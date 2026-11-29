@@ -156,3 +156,30 @@ def test_mcp_config_keeps_tools_and_permissions_hides_credentials_and_restores_f
     assert restored['env']['TAVILY_API_KEY'] == 'synthetic-tavily'
     assert restored['headers']['Authorization'] == 'synthetic-header'
     assert 'synthetic' not in json.dumps(manager.list())
+
+
+def test_packaged_probe_still_executes_checks_with_python_optimization(tmp_path):
+    import os
+    import subprocess
+    import sys
+    report = tmp_path/'optimized-smoke.json'
+    script = '''
+import sys, json
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+class Native:
+ def __init__(self,allow_interaction=True):self.values={};self.allow_interaction=allow_interaction
+ def get_password(self,s,a):return self.values.get((s,a))
+ def set_password(self,s,a,v):self.values[(s,a)]=v
+ def delete_password(self,s,a):self.values.pop((s,a),None)
+sys.modules['Security']=SimpleNamespace(SecKeychainSetUserInteractionAllowed=lambda value:None)
+with patch('sjtu_learning_assistant.native_asr_keychain.NativeASRKeychain',Native):
+ from sjtu_learning_assistant.unified_keychain_self_test import run
+ result=run(Path(sys.argv[1]))
+ if result:raise RuntimeError('optimized smoke failed')
+'''
+    environment = {**os.environ, 'PYTHON_KEYRING_BACKEND': 'keyring.backends.fail.Keyring'}
+    subprocess.run([sys.executable, '-O', '-c', script, str(report)], env=environment, check=True, capture_output=True)
+    result = json.loads(report.read_text())
+    assert result['ok'] and result['native_reads_for_60_accesses'] == 1

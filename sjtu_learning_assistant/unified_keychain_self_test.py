@@ -38,12 +38,16 @@ def run(report: Path):
         store = module.UnifiedKeychain(backend)
         for unused in range(10):
             for index, service in enumerate(module.LEGACY_SERVICES):
-                assert store.get_password(service, "synthetic-" + str(index)) == "synthetic-test"
+                if store.get_password(service, "synthetic-" + str(index)) != "synthetic-test":
+                    raise RuntimeError("synthetic read mismatch")
+        result["native_reads_for_60_accesses"] = backend.reads
         result["one_native_read_for_60_accesses"] = backend.reads == 1
         store.set_password(module.MCP_SERVICE, "synthetic-mcp", "synthetic-updated")
-        assert module.UnifiedKeychain(backend).get_password(module.MCP_SERVICE, "synthetic-mcp") == "synthetic-updated"
+        if module.UnifiedKeychain(backend).get_password(module.MCP_SERVICE, "synthetic-mcp") != "synthetic-updated":
+            raise RuntimeError("synthetic update mismatch")
         store.delete_password(module.MCP_SERVICE, "synthetic-mcp")
-        assert module.UnifiedKeychain(backend).get_password(module.MCP_SERVICE, "synthetic-mcp") is None
+        if module.UnifiedKeychain(backend).get_password(module.MCP_SERVICE, "synthetic-mcp") is not None:
+            raise RuntimeError("synthetic delete mismatch")
         result["native_update_roundtrip"] = True
         result["ok"] = result["one_native_read_for_60_accesses"]
     except Exception as exc:
