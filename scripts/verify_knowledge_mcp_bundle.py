@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -19,11 +20,32 @@ def main():
     }
     forbidden = ("search_messages", "native_calendar_save", "propose_file_change", "list_workspace_files")
     with tempfile.TemporaryDirectory(prefix="sjtu-knowledge-mcp-") as directory:
-        base = Path(directory)
+        base = Path(directory).resolve()
         support, archive = base / "support", base / "archive"
         support.mkdir()
         archive.mkdir()
         (support / "settings.json").write_text(json.dumps({"archive_root": str(archive)}))
+        isolated_env = dict(os.environ, SJTU_APP_SUPPORT_DIR=str(support),
+                            SJTU_DATABASE_URL="sqlite:///" + str(support / "test.sqlite3"),
+                            SJTU_ARCHIVE_ROOT=str(archive))
+        # 模拟已初始化的应用资料库；所有建表和样本文档只存在于临时目录。
+        subprocess.run(
+            (sys.executable, "-c", "from sjtu_learning_assistant.database import create_database_engine; "
+             "from sjtu_learning_assistant.models import Base; "
+             "engine=create_database_engine(); Base.metadata.create_all(engine); engine.dispose()"),
+            env=isolated_env, check=True, timeout=30,
+        )
+        relative = "学期/合成课程/课件/笔记.txt"
+        original = archive / relative
+        original.parent.mkdir(parents=True)
+        original.write_text("合成原件", encoding="utf-8")
+        mirror = archive / "Knowledge Markdown" / "Courses" / (relative + ".md")
+        mirror.parent.mkdir(parents=True)
+        mirror.write_text("# 知识库检索验收\n隔离验收：正文读取成功。\n", encoding="utf-8")
+        marker = archive / "Knowledge Markdown" / "99_System" / "Course-Sync.json"
+        marker.parent.mkdir()
+        marker.write_text(json.dumps({"version": 1, "source_root": str(archive),
+                                     "items": {relative: {"text_ready": True, "status": "completed"}}}))
         requests = [
             {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}},
             {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
@@ -35,9 +57,7 @@ def main():
             (str(args.binary.resolve()), "--knowledge-mcp-stdio"),
             input="\n".join(json.dumps(request) for request in requests) + "\n",
             capture_output=True, text=True, encoding="utf-8", timeout=60,
-            env=dict(os.environ, SJTU_APP_SUPPORT_DIR=str(support),
-                     SJTU_DATABASE_URL="sqlite:///" + str(support / "test.sqlite3"),
-                     SJTU_ARCHIVE_ROOT=str(archive)),
+            env=isolated_env,
         )
         assert process.returncode == 0, "课程知识库冻结 MCP 退出异常"
         replies = {row["id"]: row for row in (json.loads(line) for line in process.stdout.splitlines() if line.strip())}
@@ -46,11 +66,14 @@ def main():
         tools = replies[2]["result"]["tools"]
         assert {tool["name"] for tool in tools} == allowed
         assert all(tool["annotations"]["readOnlyHint"] for tool in tools)
-        assert replies[3]["result"]["isError"] is False, "只读检索执行失败"
+        assert replies[3]["result"]["isError"] is False, "只读检索执行失败：" + json.dumps(replies[3], ensure_ascii=False)
+        assert "正文读取成功" in json.dumps(replies[3], ensure_ascii=False), "冻结 MCP 未返回真实样本文字"
+        assert original.read_text(encoding="utf-8") == "合成原件"
         assert all(replies[index]["error"]["code"] == -32602 for index in range(4, 8))
         report = dict(ok=True, version=info["version"], server=info["name"],
                       transport="frozen-binary-stdio", tools=sorted(allowed),
-                      read_only=True, search_executed=True, forbidden_calls_blocked=list(forbidden),
+                      read_only=True, search_executed=True, synthetic_text_found=True,
+                      synthetic_original_unchanged=True, forbidden_calls_blocked=list(forbidden),
                       production_database_accesses=0, real_mail_sent=False)
         args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2))
         print(json.dumps(report, ensure_ascii=False))
