@@ -8,7 +8,7 @@ import {
   Search,
   Server,
   Settings2,
-  Puzzle,
+  SlidersHorizontal,
   ListChecks,
   Trash2,
   X,
@@ -176,7 +176,7 @@ export function AIWorkspaceNavigation({
       <div className="ui2-config-bars">
         {(
           [
-            { id: "skills", label: "技能配置", icon: Puzzle },
+            { id: "skills", label: "技能配置", icon: SlidersHorizontal },
             { id: "mcp", label: "MCP 服务", icon: Server },
             { id: "workspace", label: "工作区", icon: FolderOpen },
           ] as const

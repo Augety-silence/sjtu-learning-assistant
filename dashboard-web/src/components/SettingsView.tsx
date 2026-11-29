@@ -5,6 +5,7 @@ import {
   Database,
   ExternalLink,
   Mail,
+  KeyRound,
   Monitor,
   Moon,
   PackageOpen,
@@ -44,6 +45,7 @@ import {
 } from "@/components/ui/SelectionIndicator";
 import {
   checkForUpdates,
+  authorizeUnifiedKeychain,
   deleteCredential,
   exportDebugBundle,
   getSettings,
@@ -172,6 +174,26 @@ export function SettingsView({
     busyFocusRef.current =
       active instanceof HTMLElement && active !== document.body ? active : null;
     setBusy(action);
+  };
+  const authorizeKeychain = async () => {
+    startBusy("keychain");
+    try {
+      const next = await authorizeUnifiedKeychain();
+      applyStatus(next);
+      showToast({
+        id: "keychain-authorize",
+        kind: next.unified_keychain?.state === "ready" ? "success" : "error",
+        message: next.unified_keychain?.message ?? "钥匙串状态已更新。",
+      });
+    } catch (reason) {
+      showToast({
+        id: "keychain-authorize",
+        kind: "error",
+        message: reason instanceof Error ? reason.message : "钥匙串授权失败。",
+      });
+    } finally {
+      setBusy("");
+    }
   };
   useEffect(() => {
     if (busy) return;
@@ -550,6 +572,26 @@ export function SettingsView({
             <ExternalLink aria-hidden="true" />
           </button>
         </div>
+        {status.unified_keychain?.supported && (
+          <div className="settings-keychain-status" role="status">
+            <KeyRound aria-hidden="true" />
+            <div>
+              <strong>统一钥匙串</strong>
+              <p>{status.unified_keychain.message}</p>
+            </div>
+            <Button
+              variant="outline"
+              disabled={Boolean(busy)}
+              onClick={() => void authorizeKeychain()}
+            >
+              {busy === "keychain"
+                ? "授权中…"
+                : status.unified_keychain.state === "migration_required"
+                  ? "迁移并授权"
+                  : "重新授权"}
+            </Button>
+          </div>
+        )}
         {isFirstConfig && (
           <div
             className="settings-first-config-illustration"

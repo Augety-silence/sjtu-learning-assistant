@@ -68,6 +68,11 @@ export function V2Materials({
     [downloading, setDownloading] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const anchor = useRef<number | null>(null);
+  const breadcrumb = useRef<HTMLOListElement>(null);
+  useEffect(() => {
+    if (breadcrumb.current)
+      breadcrumb.current.scrollLeft = breadcrumb.current.scrollWidth;
+  }, [directory?.id]);
   const [cache, setCache] = useState(false);
   useEffect(() => {
     setChecked(new Set());
@@ -172,22 +177,31 @@ export function V2Materials({
           </V2Button>
         </div>
         <nav className="v2-file-path" aria-label="资料路径">
-          {path.length > 1 && (
-            <V2Button
-              aria-label="返回上级资料目录"
-              onClick={() => onSelect(path[path.length - 2].id)}
-            >
-              <ArrowUp />
-            </V2Button>
-          )}
-          {path.map((p, i) => (
-            <span key={p.id}>
-              <button type="button" onClick={() => onSelect(p.id)}>
-                {p.name}
-              </button>
-              {i < path.length - 1 && <i>/</i>}
-            </span>
-          ))}
+          <V2Button
+            className="v2-file-path-up"
+            aria-label="返回上级资料目录"
+            disabled={path.length <= 1}
+            onClick={() => {
+              if (path.length > 1) onSelect(path[path.length - 2].id);
+            }}
+          >
+            <ArrowUp />
+          </V2Button>
+          <ol ref={breadcrumb} className="v2-file-breadcrumb">
+            {path.map((p, i) => (
+              <li key={p.id}>
+                {i > 0 && <i aria-hidden="true">/</i>}
+                <button
+                  type="button"
+                  title={p.name}
+                  aria-current={i === path.length - 1 ? "location" : undefined}
+                  onClick={() => onSelect(p.id)}
+                >
+                  {p.name}
+                </button>
+              </li>
+            ))}
+          </ol>
         </nav>
         <div className="v2-material-columns">
           <input

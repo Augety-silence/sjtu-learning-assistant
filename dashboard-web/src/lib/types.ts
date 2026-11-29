@@ -444,7 +444,13 @@ export interface MaterialNode {
 }
 
 export type MaterialPreview =
-  | { kind: "office"; name: string; format: "docx" | "pptx"; data_url: string; note?: string }
+  | {
+      kind: "office";
+      name: string;
+      format: "docx" | "pptx";
+      data_url: string;
+      note?: string;
+    }
   | { kind: "text"; name: string; text: string }
   | { kind: "image"; name: string; data_url: string }
   | {
@@ -478,6 +484,17 @@ export interface SyncStatus {
 }
 
 export interface SettingsStatus {
+  unified_keychain?: {
+    supported: boolean;
+    state:
+      | "not_initialized"
+      | "ready"
+      | "locked"
+      | "migration_required"
+      | "platform_store";
+    message: string;
+    pending: number;
+  };
   asr_endpoint?: string;
   asr_model?: string;
   asr_key_saved?: boolean;

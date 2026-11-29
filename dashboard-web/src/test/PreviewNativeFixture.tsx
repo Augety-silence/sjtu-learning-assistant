@@ -4,6 +4,7 @@ import { Folder } from "lucide-react";
 import { FilePreviewContent } from "@/components/FilePreviewDialog";
 import { AIWorkspaceNavigation } from "@/components/AIWorkspaceNavigation";
 import { AIExtensionSkills } from "@/components/AIExtensionSkills";
+import { MaterialNavigationFixture } from "./MaterialNavigationFixture";
 import type {
   MaterialPreview,
   AIChatSessionSummary,
@@ -59,10 +60,22 @@ const skills = builtin.map(([id, name]) => ({
 })) as AIExtensionSkill[];
 function Fixture() {
   const [preview, setPreview] = useState<MaterialPreview | null>(null);
+  const [materials, setMaterials] = useState(false);
   (window as unknown as { previewTest: unknown }).previewTest = {
-    show: setPreview,
-    showUI: () => setPreview(null),
+    show: (value: MaterialPreview) => {
+      setMaterials(false);
+      setPreview(value);
+    },
+    showUI: () => {
+      setMaterials(false);
+      setPreview(null);
+    },
+    showMaterials: () => {
+      setPreview(null);
+      setMaterials(true);
+    },
   };
+  if (materials) return <MaterialNavigationFixture />;
   if (preview)
     return (
       <main

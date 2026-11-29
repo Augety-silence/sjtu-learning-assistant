@@ -31,7 +31,7 @@ def main():
     def wait_for(script,timeout=40):
         deadline=time.monotonic()+timeout
         while not window.evaluate_js(script):
-            if time.monotonic()>deadline:raise RuntimeError('等待正文超时: '+str(window.evaluate_js('window.__previewErrors')))
+            if time.monotonic()>deadline:raise RuntimeError('等待正文超时: '+script+'；'+str(window.evaluate_js("({text:document.body.textContent,errors:window.__previewErrors,scroll:document.querySelector('.pdf-page-scroll')?.scrollTop,canvas:document.querySelectorAll('canvas').length,marks:document.querySelectorAll('mark').length})")))
             threading.Event().wait(.15)
     def screenshot(name):
         from AppKit import NSBitmapImageRep,NSJPEGFileType,NSImageCompressionFactor
@@ -58,40 +58,86 @@ def main():
                       const n=name.getBoundingClientRect(),c=count.getBoundingClientRect();
                       return {aligned:n.right<=c.left,ellipsis:getComputedStyle(name).textOverflow,overflow:document.documentElement.scrollWidth>innerWidth,
                         barBottom:document.querySelector('.ui2-all-tasks').getBoundingClientRect().bottom,
+                        historyGap:document.querySelector('.ai-sidebar-label').getBoundingClientRect().top-document.querySelector('.ui2-all-tasks').getBoundingClientRect().bottom,
+                        historyHeights:[...document.querySelectorAll('.ai-history-item')].map(e=>e.getBoundingClientRect().height),
                         states:[...document.querySelectorAll('[data-task-state]')].map(x=>x.dataset.taskState),
                         skillIcons:[...document.querySelectorAll('.extension-row>svg')].map(x=>x.innerHTML)};
                     })()''')
                     assert state['aligned'] and state['ellipsis']=='ellipsis' and not state['overflow'],state
                     assert state['barBottom']<330 and 'incomplete' in state['states'],state
+                    assert state['historyGap']>=16 and max(state['historyHeights'])<=34,state
                     assert len(set(state['skillIcons']))==8,state
                     result['checks'].append({'width':width,'theme':theme,'ui':state});screenshot(f'ui-{width}-{theme}')
+            for width in (1000,760):
+                window.resize(width,820)
+                for theme in ('light','dark'):
+                    window.evaluate_js('document.documentElement.dataset.theme='+json.dumps(theme))
+                    window.evaluate_js('window.previewTest.showMaterials()')
+                    wait_for('Boolean(document.querySelector(".v2-file-breadcrumb"))')
+                    baseline=None
+                    for depth in range(6):
+                        state=window.evaluate_js('''(() => {
+                          const path=document.querySelector('.v2-file-path'),columns=document.querySelector('.v2-material-columns'),files=document.querySelector('.v2-material-file-scroll'),tree=document.querySelector('.v2-material-tree'),last=document.querySelector('.v2-file-breadcrumb li:last-child button');
+                          const r=last.getBoundingClientRect(),p=path.getBoundingClientRect();
+                          return {pathHeight:p.height,columnTop:columns.getBoundingClientRect().top,fileHeight:files.getBoundingClientRect().height,treeOverflow:tree.scrollWidth>tree.clientWidth+1,
+                            rows:[...tree.querySelectorAll('.tree-row')].map(e=>e.getBoundingClientRect().top),
+                            leftCourses:[...tree.querySelectorAll('[role=treeitem][aria-level="3"] > .tree-row .tree-name')].map(e=>e.textContent),
+                            rightFolders:[...document.querySelectorAll('.v2-material-folder-row strong')].map(e=>e.textContent),
+                            currentVisible:r.right<=p.right+1 && r.left>=p.left,overflow:document.documentElement.scrollWidth>innerWidth+1};
+                        })()''')
+                        assert state['pathHeight']==44 and not state['treeOverflow'] and not state['overflow'] and state['currentVisible'],state
+                        assert all(b>a for a,b in zip(state['rows'],state['rows'][1:])),state
+                        if baseline is None:baseline=state
+                        assert state['columnTop']==baseline['columnTop'] and state['fileHeight']==baseline['fileHeight'],state
+                        if depth==1:assert len(state['leftCourses'])==8 and state['leftCourses']==state['rightFolders'],state
+                        result['checks'].append({'width':width,'theme':theme,'directoryDepth':depth,'layout':state})
+                        if depth in (0,1,5):screenshot(f'directory-{width}-{theme}-{depth}')
+                        if depth<5:
+                            window.evaluate_js('document.querySelector(".v2-material-folder-row").click()')
+                            threading.Event().wait(.15)
+                    for depth in range(5):window.evaluate_js('document.querySelector(".v2-file-path-up").click()');threading.Event().wait(.1)
+                    assert window.evaluate_js('document.querySelector(".v2-file-path-up").disabled')
+                    window.evaluate_js('window.previewTest.showUI()');threading.Event().wait(.1)
             window.resize(1000,820);window.evaluate_js('document.documentElement.dataset.theme="light"')
             study=Path('/Users/bytedance/Documents/SJTU Study/2026-2027 Fall')
             pdf=study/'市场调研分析/其他/Section 3-1.pdf'
             ppt=study/'数据库原理与系统/其他/2+索引结构1.pptx'
-            cases=[('pdf',{'kind':'pdf','name':pdf.name,'data_url':'data:application/pdf;base64,'+base64.b64encode(pdf.read_bytes()).decode()},'market'),('docx',docx_fixture(),'market'),('pptx',office_preview(ppt.read_bytes(),ppt.name),'索引')]
-            for kind,payload,query in cases:
+            cases=[('pdf',{'kind':'pdf','name':pdf.name,'data_url':'data:application/pdf;base64,'+base64.b64encode(pdf.read_bytes()).decode()},'market'),('docx',docx_fixture(),'market'),('pptx',office_preview(ppt.read_bytes(),ppt.name),'索引'),('text',{'kind':'text','name':'字幕和正文注意力测试.md','text':'# 索引测试\n\n索引内容与索引定位。'},'索引')]
+            themed_cases = [(kind,payload,query,theme) for theme in ('light','dark') for kind,payload,query in cases]
+            for kind,payload,query,theme in themed_cases:
+                window.evaluate_js('document.documentElement.dataset.theme='+json.dumps(theme))
                 window.evaluate_js('window.previewTest.show('+json.dumps(payload,ensure_ascii=False)+')')
                 if kind=='pdf':
                     wait_for('Boolean(document.querySelector(".pdf-text-layer span"))',60)
                     wait_for('document.querySelector(".preview-page-tools").textContent.includes("页")')
+                elif kind=='text':wait_for('Boolean(document.querySelector(".content-search"))')
                 else:wait_for('Boolean(document.querySelector("iframe")?.contentDocument?.querySelector("#stage")?.textContent.length)',60)
                 threading.Event().wait(.6)
                 window.evaluate_js('''(() => {const i=document.querySelector('input[type=search]');const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;setter.call(i,'''+json.dumps(query)+''');i.dispatchEvent(new Event('input',{bubbles:true}));})()''')
-                wait_for('document.querySelector(".content-search-count").textContent.match(/[1-9]/)',60)
-                wait_for('Boolean((document.querySelector("iframe")?.contentDocument||document).querySelector("mark[data-preview-hit]"))',40)
-                state=window.evaluate_js('''(() => {const frame=document.querySelector('iframe'),root=frame?.contentDocument?.querySelector('#stage')||document.querySelector('.pdf-page-scroll');
+                wait_for('parseInt(document.querySelector(".content-search-count").textContent.split("/").pop())>0',60)
+                wait_for('Boolean((document.querySelector("iframe")?.contentDocument||document).querySelector("mark.content-search-hit"))',40)
+                state=window.evaluate_js('''(() => {const frame=document.querySelector('iframe'),root=frame?.contentDocument?.querySelector('#stage')||document.querySelector('.pdf-page-scroll')||document.querySelector('.content-search-body');
                   const marks=[...root.querySelectorAll('mark')];const canvas=root.querySelector('canvas');return {marks:marks.length,current:root.querySelectorAll('[data-search-current=true]').length,
                     count:document.querySelector('.content-search-count').textContent,canvasBytes:canvas?canvas.toDataURL().length:0,table:root.querySelectorAll('table').length,
                     images:root.querySelectorAll('img,svg').length,overflow:document.documentElement.scrollWidth>innerWidth,errors:window.__previewErrors,
-                    transparent:marks[0]?getComputedStyle(marks[0]).color:null};})()''')
+                    transparent:marks[0]?getComputedStyle(marks[0]).color:null,
+                    currentBackground:getComputedStyle(root.querySelector('[data-search-current=true]')).backgroundColor,
+                    otherBackground:root.querySelector('mark:not([data-search-current=true])')?getComputedStyle(root.querySelector('mark:not([data-search-current=true])')).backgroundColor:null};})()''')
                 assert state['marks']>0 and state['current']>0 and not state['overflow'],state
+                if kind in ('docx','pptx'):
+                    assert window.evaluate_js('Boolean(document.querySelector("iframe").contentDocument.head.querySelector("meta[http-equiv=Content-Security-Policy]"))')
+                import re
+                current_rgb=list(map(float,re.findall(r'[\d.]+',state['currentBackground'])))
+                assert current_rgb[1]>current_rgb[0] and current_rgb[1]>current_rgb[2],state
+                if state['otherBackground']:
+                    other_rgb=list(map(float,re.findall(r'[\d.]+',state['otherBackground'])))
+                    assert other_rgb[2]>other_rgb[0] and other_rgb[2]>other_rgb[1],state
                 if kind=='pdf':assert state['canvasBytes']>10000 and state['transparent']=='rgba(0, 0, 0, 0)',state
                 if kind=='docx':assert state['table']>0,state
-                result['checks'].append({'format':kind,'render':state});screenshot(kind)
+                result['checks'].append({'format':kind,'theme':theme,'render':state});screenshot(kind+'-'+theme)
                 window.evaluate_js('document.querySelector("button[aria-label=\\"下一个匹配\\"]").click()');threading.Event().wait(.3)
                 window.evaluate_js('document.querySelector("button[aria-label=\\"清除搜索\\"]").click()');threading.Event().wait(.3)
-                assert window.evaluate_js('''(() => {const f=document.querySelector('iframe');return !(f?.contentDocument||document).querySelector('mark[data-preview-hit]');})()''')
+                assert window.evaluate_js('''(() => {const f=document.querySelector('iframe');return !(f?.contentDocument||document).querySelector('mark.content-search-hit');})()''')
             result['ok']=True
         except Exception as exc:result['error']=str(exc);screenshot('failure')
         finally:window.destroy()

@@ -83,7 +83,9 @@ class ExternalMCPTests(unittest.TestCase):
         self.assertEqual([],self.store.definitions())
         with self.assertRaises(MCPClientError):self.store.call(tool['model_name'],{'query':'hello'})
     def test_import_preserves_standard_env_without_returning_secret(self):
-        self.store.import_config({'mcpServers':{'secret-service':{'command':'program','args':[],'env':{'TOKEN':'fixture-only'}}}})
+        # 此测试覆盖非 macOS 的标准配置兼容；Mac 转存使用隔离合成后端专项验证。
+        with patch('sjtu_learning_assistant.unified_keychain.enabled', return_value=False):
+            self.store.import_config({'mcpServers':{'secret-service':{'command':'program','args':[],'env':{'TOKEN':'fixture-only'}}}})
         self.assertEqual('fixture-only',self.store.load()['secret-service']['config']['env']['TOKEN'])
         self.assertNotIn('fixture-only',json.dumps(self.store.list()))
     def test_bad_json_and_remote_http_rejected(self):

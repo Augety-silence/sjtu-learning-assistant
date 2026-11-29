@@ -496,7 +496,9 @@ export function MaterialsView({
     try {
       const extension = file.name.split(".").pop()?.toLocaleLowerCase() ?? "";
       const nextPreview =
-        !file.markdown_ready && !["docx", "pptx"].includes(extension) && structuredPreviewExtensions.has(extension)
+        !file.markdown_ready &&
+        !["docx", "pptx"].includes(extension) &&
+        structuredPreviewExtensions.has(extension)
           ? await getMediaPreview(file.source_id).then(
               (result): MaterialPreview => ({
                 kind: "text",
@@ -700,6 +702,12 @@ export function MaterialsView({
         onSelect={(id) => {
           setSelectedId(id);
           setActiveId(id);
+          const ancestors = findNodePath(tree.root, id);
+          if (ancestors)
+            setExpandedIds(
+              (previous) =>
+                new Set([...previous, ...ancestors.map((node) => node.id)]),
+            );
         }}
         preview={preview}
         onClosePreview={closeV2Preview}

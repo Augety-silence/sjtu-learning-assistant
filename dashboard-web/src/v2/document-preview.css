@@ -10,8 +10,9 @@
 .pdf-text-layer :is(span,br) { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0 0; }
 .pdf-text-layer > :not(.markedContent), .pdf-text-layer .markedContent span:not(.markedContent) { z-index: 1; font-size: calc(var(--text-scale-factor) * var(--font-height)); transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv)); }
 .pdf-text-layer .markedContent { display: contents; }
-.pdf-text-layer mark.content-search-hit { color: transparent !important; background: #ffe04d88; padding: 0; }
-.pdf-text-layer mark.content-search-hit[data-search-current=true] { background: #ffbb0099; outline: 1px solid #866100; }
+/* 白色原始纸页使用透明叠色，不随外层深色主题变成不透明背景。 */
+.pdf-text-layer mark.content-search-hit { color: transparent !important; background: #79b8ed66 !important; padding: 0; }
+.pdf-text-layer mark.content-search-hit[data-search-current=true] { background: #7dd89880 !important; outline: 1px solid #408454; }
 .pdf-text-layer ::selection { background: #5275a266; }
 .office-render-frame { flex: 1; min-height: 0; width: 100%; border: 0; }
 .preview-error { padding: 20px; font-size: 13px; }

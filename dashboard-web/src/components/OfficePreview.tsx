@@ -4,8 +4,8 @@ import { PreviewSearchToolbar } from "./PreviewSearchToolbar";
 import "@/v2/document-preview.css";
 
 const frameDocument = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; font-src data: blob:; style-src 'unsafe-inline'; connect-src 'none'; object-src 'none'; frame-src 'none'"><style>
-html,body{margin:0;padding:0;background:#ececec;font-family:Arial,'PingFang SC',sans-serif;color:#111}body{overflow-x:hidden}#stage{position:absolute;top:0;left:16px;transform-origin:top left}#sizing{width:1px} .docx-wrapper{background:transparent!important;padding:0!important} .docx-wrapper>section.docx{margin-bottom:16px!important} mark.content-search-hit{background:#ffe590;color:inherit;padding:0}mark[data-search-current=true]{background:#ffc84a;outline:1px solid #866100}a{color:inherit;text-decoration:none}
-</style></head><body><div id="stage"></div><div id="sizing"></div></body></html>`;
+html,body{margin:0;padding:0;background:#ececec;font-family:Arial,'PingFang SC',sans-serif;color:#111}body{overflow-x:hidden}#stage{position:absolute;top:0;left:16px;transform-origin:top left}#sizing{width:1px} .docx-wrapper{background:transparent!important;padding:0!important} .docx-wrapper>section.docx{margin-bottom:16px!important} mark.content-search-hit{background:#dbeafe!important;color:inherit;padding:0}mark.content-search-hit[data-search-current=true]{background:#d9f2df!important;outline:1px solid #408454}a{color:inherit;text-decoration:none}
+</style></head><body><div id="renderer-styles" hidden></div><div id="stage"></div><div id="sizing"></div></body></html>`;
 
 export function OfficePreview({
   dataUrl,
@@ -38,7 +38,8 @@ export function OfficePreview({
     const doc = frame?.contentDocument;
     const stage = doc?.getElementById("stage");
     const sizing = doc?.getElementById("sizing");
-    if (!frame || !doc || !stage || !sizing) return;
+    const rendererStyles = doc?.getElementById("renderer-styles");
+    if (!frame || !doc || !stage || !sizing || !rendererStyles) return;
     const controller = new AbortController();
     let dispose: (() => void) | undefined;
     const base = format === "docx" ? 816 : 960;
@@ -80,7 +81,8 @@ export function OfficePreview({
         if (format === "docx") {
           const { renderAsync } = await import("docx-preview");
           if (controller.signal.aborted) return;
-          await renderAsync(data, stage, doc.head, {
+          // 渲染库会清空样式容器；不能传 head，否则会删除 CSP 和应用样式。
+          await renderAsync(data, stage, rendererStyles, {
             className: "docx",
             inWrapper: true,
             breakPages: true,

@@ -92,6 +92,56 @@ class ExternalMCP:
     def __init__(self, path: Path):
         self.path = path
 
+    def _protect_config(self, identity, config):
+        from .unified_keychain import enabled, unified_backend, MCP_SERVICE
+        if not enabled() or config.get('_credential_ref'):
+            return config
+        values = {field: dict(config.get(field, {})) for field in ('env', 'headers') if config.get(field)}
+        if not values:
+            return config
+        reference = hashlib.sha256((str(self.path.resolve())+'\0'+identity).encode()).hexdigest()
+        try:
+            unified_backend().set_password(MCP_SERVICE, reference, json.dumps(values, ensure_ascii=False))
+        except Exception:
+            raise MCPClientError('MCP 凭据未保存，请先在设置中授权统一钥匙串。') from None
+        result = dict(config, _credential_ref=reference)
+        for field, mapping in values.items():
+            result[field] = {key: '' for key in mapping}
+        return result
+
+    def _request_config(self, config):
+        reference = config.get('_credential_ref')
+        if not reference:
+            return config
+        from .unified_keychain import unified_backend, enabled, MCP_SERVICE
+        if not enabled():
+            raise MCPClientError('此 MCP 凭据保存在 macOS 钥匙串中，请在当前设备重新导入。')
+        try:
+            raw = unified_backend().get_password(MCP_SERVICE, reference)
+            values = json.loads(raw) if raw is not None else None
+            if (type(values) is not dict or set(values)-{'env','headers'}
+                    or any(type(mapping) is not dict or any(type(k) is not str or type(v) is not str for k,v in mapping.items()) for mapping in values.values())):
+                raise ValueError()
+            return {**config, **values}
+        except Exception:
+            raise MCPClientError('无法读取 MCP 凭据，请在设置中重新授权统一钥匙串。') from None
+
+    def migrate_credentials(self):
+        """只移动凭据，保留原服务、命令、工具和启用权限。"""
+        from .unified_keychain import enabled
+        if not enabled():
+            return
+        with LOCK:
+            data = self.load()
+            changed = False
+            for identity, row in data.items():
+                protected = self._protect_config(identity, row['config'])
+                if protected != row['config']:
+                    row['config'] = protected
+                    changed = True
+            if changed:
+                write_json(self.path, data)
+
     def load(self):
         try:
             result = json.loads(self.path.read_text(encoding='utf-8'))
@@ -160,11 +210,12 @@ class ExternalMCP:
                 raise MCPClientError(f'最多保存 {MAX_SERVICES} 个服务。')
             for name, config in clean.items():
                 # 更新配置需重新连接，不沿用上一版本工具的授权。
-                data[name] = {'config':config,'enabled':False,'permission':'read_only','tools':[],'error':''}
+                data[name] = {'config':self._protect_config(name, config),'enabled':False,'permission':'read_only','tools':[],'error':''}
             write_json(self.path, data)
         return self.list()
 
     async def _request(self, config, method, arguments=None):
+        config = self._request_config(config)
         from mcp import ClientSession, StdioServerParameters
         from mcp.client.stdio import stdio_client
         from mcp.client.sse import sse_client

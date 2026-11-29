@@ -68,7 +68,8 @@ def _load_keyring() -> Any:
         import keyring  # type: ignore[import-not-found]
     except ImportError as exc:
         raise CloudAuthError("缺少 keyring 依赖，无法读取交大云盘凭据。") from exc
-    return keyring
+    from sjtu_learning_assistant.unified_keychain import platform_keyring
+    return platform_keyring(keyring)
 
 
 def validate_user_token_value(value: object) -> str:

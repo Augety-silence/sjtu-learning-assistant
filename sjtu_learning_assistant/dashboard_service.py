@@ -4735,6 +4735,7 @@ class DashboardService:
         except Exception:
             ai_saved = settings.ai_key_saved
             credential_errors = True
+        from sjtu_learning_assistant.unified_keychain import unified_status
         storage_name = credential_storage_name()
         try:
             asr_saved = asr_api_key_saved() if settings.asr_key_saved else False
@@ -4748,6 +4749,7 @@ class DashboardService:
             "archive_root_ready": self.archive_root.is_dir(),
             "archive_root": str(self.archive_root),
             "credential_storage_name": storage_name,
+            "unified_keychain": unified_status(),
             "auto_download_current_term": settings.auto_download_current_term,
             "course_markdown_enabled": settings.course_markdown_enabled,
             "current_term_md_enabled": settings.current_term_md_enabled,

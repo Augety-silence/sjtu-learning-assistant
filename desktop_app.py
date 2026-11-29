@@ -510,6 +510,7 @@ class DesktopBridge:
             "material_preview": lambda payload: service.material_preview(_source_id(payload)),
             "material_reveal": lambda payload: service.reveal_material(_source_id(payload)),
             "settings_status": self._settings_status,
+            "settings_keychain_authorize": self._settings_keychain_authorize,
             "settings_update": self._settings_update,
             "settings_ai_import": self._settings_ai_import,
             "settings_ai_test": self._settings_ai_test,
@@ -694,6 +695,13 @@ class DesktopBridge:
 
     def _settings_status(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         _empty_payload(payload)
+        return self._service.settings_status()
+
+    def _settings_keychain_authorize(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        _empty_payload(payload)
+        from sjtu_learning_assistant.unified_keychain import unified_status
+        migrate = unified_status()["state"] in {"not_initialized", "migration_required"}
+        _initialize_keychain(self._service, retry=True, migrate_interactively=migrate)
         return self._service.settings_status()
 
     def _settings_update(self, payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -2728,6 +2736,19 @@ def _initialize_desktop_window(window: object) -> None:
         _install_native_file_drop_bridge(window)
 
 
+def _initialize_keychain(service, *, retry=False, migrate_interactively=False):
+    from sjtu_learning_assistant.unified_keychain import enabled, unified_backend
+    if not enabled():
+        return
+    state = unified_backend().initialize(retry=retry, migrate_interactively=migrate_interactively)
+    if state["state"] != "locked":
+        try:
+            service._external_mcp().migrate_credentials()
+        except Exception:
+            # 不记录底层异常；异常可能包含 MCP 环境变量和请求头。
+            LOGGER.warning("MCP 凭据尚未迁移到统一钥匙串。")
+
+
 def _report_startup_error(message: str) -> None:
     """Show a fatal startup error even in windowed builds without a console.
 
@@ -2915,6 +2936,8 @@ def run_desktop_app() -> int:
                     service._updating = False
                     raise
             service.automatic_updater = AutomaticUpdater(service.update_service, APP_SUPPORT_DIR / "updates", target, shutdown_for_update)
+        if sys.platform == "darwin" and getattr(sys, "frozen", False):
+            _initialize_keychain(service)
         scheduler.start()
         current_term_start = getattr(service, "start_current_term_markdown", None)
         if callable(current_term_start):
@@ -2975,6 +2998,11 @@ def run_desktop_app() -> int:
 
 def main() -> int:
     """Dispatch frozen helper modes without opening a desktop window."""
+    if getattr(sys, "frozen", False) and sys.argv[1:2] == ["--keychain-self-test"]:
+        if len(sys.argv) != 3:
+            return 2
+        from sjtu_learning_assistant.unified_keychain_self_test import run
+        return run(Path(sys.argv[2]))
     if sys.argv[1:2] == ["--apply-update"]:
         if len(sys.argv) != 3:
             return 2

@@ -30,7 +30,8 @@ def load_keyring_module() -> Any:
         import keyring  # type: ignore[import-not-found]
     except ImportError as exc:
         raise AIKeychainError("缺少 keyring 依赖，无法使用 AI 分类凭据。") from exc
-    return keyring
+    from sjtu_learning_assistant.unified_keychain import platform_keyring
+    return platform_keyring(keyring)
 
 
 def validate_ai_api_key(value: object) -> str:

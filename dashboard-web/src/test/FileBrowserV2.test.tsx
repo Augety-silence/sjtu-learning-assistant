@@ -149,6 +149,71 @@ async function openKnowledgeFolder() {
 }
 
 describe("2.0 文件目录与悬浮预览", () => {
+  it("学期的全部课程同时出现在左右目录，右侧导航展开对应的左侧祖先", async () => {
+    const tree = material("讲义.md");
+    const template = tree.root.children![0];
+    const courses = Array.from({ length: 8 }, (_, index) => ({
+      ...template,
+      id: `course-${index}`,
+      name: `课程 ${index + 1}`,
+      children: [
+        {
+          id: `folder-${index}`,
+          kind: "folder" as const,
+          name: `课件 ${index + 1}`,
+          children: [],
+        },
+      ],
+    }));
+    tree.root.children = [
+      { id: "term", name: "2026-2027 Fall", kind: "term", children: courses },
+    ];
+    vi.mocked(invoke).mockResolvedValue(tree);
+    render(<MaterialsView />);
+    const path = await screen.findByRole("navigation", { name: "资料路径" });
+    const up = within(path).getByRole("button", { name: "返回上级资料目录" });
+    expect(up.hasAttribute("disabled")).toBe(true);
+    const files = window.document.querySelector(
+      ".v2-material-files",
+    ) as HTMLElement;
+    fireEvent.click(
+      within(files).getByRole("button", { name: "2026-2027 Fall" }),
+    );
+    for (const course of courses) {
+      expect(screen.getByRole("treeitem", { name: course.name })).toBeTruthy();
+      expect(
+        within(files).getByRole("button", { name: course.name }),
+      ).toBeTruthy();
+    }
+    expect(within(path).getByRole("button", { name: "返回上级资料目录" })).toBe(
+      up,
+    );
+    expect(up.hasAttribute("disabled")).toBe(false);
+    fireEvent.click(within(files).getByRole("button", { name: "课程 1" }));
+    expect(
+      screen
+        .getByRole("treeitem", { name: "课程 1" })
+        .getAttribute("aria-expanded"),
+    ).toBe("true");
+    fireEvent.click(within(files).getByRole("button", { name: "课件 1" }));
+    expect(
+      screen
+        .getByRole("treeitem", { name: /课件 1/ })
+        .getAttribute("aria-selected"),
+    ).toBe("true");
+    expect(
+      within(path)
+        .getByRole("button", { name: "课件 1" })
+        .getAttribute("aria-current"),
+    ).toBe("location");
+    fireEvent.click(up);
+    expect(
+      within(path)
+        .getByRole("button", { name: "课程 1" })
+        .getAttribute("aria-current"),
+    ).toBe("location");
+  });
+
   it("资料左侧只放目录，右侧有文件和子文件夹，点击打开独立 Markdown 预览并返回焦点", async () => {
     const row = await openMaterials();
     const fileButton = within(row).getByRole("button");

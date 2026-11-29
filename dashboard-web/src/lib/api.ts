@@ -371,6 +371,12 @@ export function openCompiledKnowledge(sourceId: string, documentId = "") {
   });
 }
 
+export function authorizeUnifiedKeychain() {
+  return invoke<import("@/lib/types").SettingsStatus>(
+    "settings_keychain_authorize",
+  );
+}
+
 export function getKnowledgeMCPConfig() {
   return invoke<{
     command: string;

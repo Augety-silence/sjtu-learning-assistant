@@ -232,6 +232,8 @@ function PdfPage({
   const [visible, setVisible] = useState(number === 1);
   const [rendered, setRendered] = useState(0);
   const [error, setError] = useState(false);
+  const paint = useRef<ReturnType<PDFPageProxy["render"]> | null>(null);
+  const shouldRender = visible || selected !== null;
   const ready = useRef(onReady);
   ready.current = onReady;
   useEffect(() => {
@@ -244,7 +246,7 @@ function PdfPage({
     return () => observer.disconnect();
   }, [root]);
   useEffect(() => {
-    if (!visible && selected === null) return;
+    if (!shouldRender) return;
     let stopped = false;
     let render: ReturnType<PDFPageProxy["render"]> | undefined;
     let textLayer:
@@ -254,28 +256,35 @@ function PdfPage({
       try {
         const lib = await pdfEngine();
         const page = await pdf.getPage(number);
+        const content = await page.getTextContent();
+        // 搜索定位与滚动可同时发生；先等上一轮取消，避免同一 canvas 并发绘制。
+        await paint.current?.promise.catch(() => {});
         if (stopped || !canvas.current || !layer.current) return;
+        setError(false);
+        const targetCanvas = canvas.current;
+        const targetLayer = layer.current;
         const viewport = page.getViewport({
           scale: width / page.getViewport({ scale: 1 }).width,
         });
         const ratio = Math.min(window.devicePixelRatio || 1, 2);
-        canvas.current.width = Math.ceil(viewport.width * ratio);
-        canvas.current.height = Math.ceil(viewport.height * ratio);
-        canvas.current.style.width = `${viewport.width}px`;
-        canvas.current.style.height = `${viewport.height}px`;
-        layer.current.replaceChildren();
-        layer.current.style.setProperty(
+        targetCanvas.width = Math.ceil(viewport.width * ratio);
+        targetCanvas.height = Math.ceil(viewport.height * ratio);
+        targetCanvas.style.width = `${viewport.width}px`;
+        targetCanvas.style.height = `${viewport.height}px`;
+        targetLayer.replaceChildren();
+        targetLayer.style.setProperty(
           "--total-scale-factor",
           String(viewport.scale),
         );
         render = page.render({
-          canvas: canvas.current,
+          canvas: targetCanvas,
           viewport,
           transform: ratio === 1 ? undefined : [ratio, 0, 0, ratio, 0, 0],
         });
+        paint.current = render;
         textLayer = new lib.TextLayer({
-          textContentSource: await page.getTextContent(),
-          container: layer.current,
+          textContentSource: content,
+          container: targetLayer,
           viewport,
         });
         await Promise.all([render.promise, textLayer.render()]);
@@ -295,7 +304,7 @@ function PdfPage({
       render?.cancel();
       textLayer?.cancel();
     };
-  }, [pdf, number, width, visible, selected !== null]);
+  }, [pdf, number, width, shouldRender]);
   useEffect(() => {
     if (!layer.current || !rendered) return;
     markPreviewText(layer.current, query);
@@ -310,7 +319,7 @@ function PdfPage({
       style={{ width, height }}
       aria-label={`第 ${number} 页`}
     >
-      {(visible || selected !== null) && (
+      {shouldRender && (
         <>
           <canvas ref={canvas} aria-label={`第 ${number} 页画面`} />
           <div ref={layer} className="pdf-text-layer" />

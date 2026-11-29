@@ -108,3 +108,16 @@
 .v2-material-tree svg { flex: none; }
 .v2-file-path > span { min-width: 0; max-width: 100%; }
 .v2-file-path button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+
+/* 目录导航固定占位，只有路径自身可横向滚动。 */
+.v2-file-browser-materials .v2-file-path { flex: none; height: 44px; flex-wrap: nowrap; padding: 6px 12px; gap: 8px; color: var(--v2-ink); }
+.v2-file-path .v2-file-path-up { flex: none; width: 30px; height: 30px; min-height: 30px; padding: 6px; }
+.v2-file-breadcrumb { display: flex; align-items: center; flex: 1; min-width: 0; gap: 6px; height: 30px; margin: 0; padding: 0; list-style: none; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain; }
+.v2-file-breadcrumb::-webkit-scrollbar { display: none; }
+.v2-file-breadcrumb li { display: flex; align-items: center; gap: 6px; flex: none; min-width: 0; max-width: 240px; }
+.v2-file-breadcrumb button { height: 28px; line-height: 20px; padding: 4px; color: inherit; }
+.v2-file-breadcrumb button[aria-current=location] { font-weight: 600; }
+.v2-file-breadcrumb button:focus-visible { outline: 1px solid currentColor; outline-offset: -1px; }
+.v2-material-tree { overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+.v2-material-tree .tree-branch { min-width: 0; }
+.v2-material-tree .tree-children { display: block; min-width: 0; }
