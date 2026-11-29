@@ -12,7 +12,6 @@ import {
   MessageSquare,
   Plus,
   RefreshCw,
-  Settings,
   Video,
   X,
 } from "lucide-react";
@@ -27,6 +26,7 @@ import { formatDateTime } from "@/lib/format";
 import type { SyncStatus, ViewName } from "@/lib/types";
 import { useMainSidebar } from "@/lib/useMainSidebar";
 import { V2Button } from "./primitives";
+import { SidebarSettings } from "./SidebarSettings";
 import "./sync-loading.css";
 
 const navigation = [
@@ -213,6 +213,7 @@ export function V2Shell({
         <nav aria-label="主导航">
           {navigation.map((n) => (
             <button
+              className="sidebar-nav-item"
               key={n.id}
               type="button"
               aria-label={n.label}
@@ -224,19 +225,10 @@ export function V2Shell({
             </button>
           ))}
         </nav>
-        <footer>
-          {[{ id: "settings", label: "设置", icon: Settings }].map((n) => (
-            <button
-              type="button"
-              key={n.id}
-              aria-current={view === n.id ? "page" : undefined}
-              onClick={() => select(n.id as ViewName)}
-            >
-              <n.icon size={19} />
-              {n.label}
-            </button>
-          ))}
-        </footer>
+        <SidebarSettings
+          active={view === "settings"}
+          onClick={() => select("settings")}
+        />
       </aside>
       <div
         className="v2-sidebar-resizer"

@@ -1484,6 +1484,16 @@ class DashboardService:
             "calendar_write_requires_connection": True,
         }
 
+    @staticmethod
+    def knowledge_mcp_config() -> dict[str, Any]:
+        from sjtu_learning_assistant.mcp_server import KNOWLEDGE_TOOLS
+        if getattr(sys, "frozen", False):
+            command, args = sys.executable, ["--knowledge-mcp-stdio"]
+        else:
+            command, args = sys.executable, ["-m", "sjtu_learning_assistant.mcp_server", "--knowledge-only"]
+        return dict(name="课程知识库", transport="stdio", command=command, args=args,
+                    read_only=True, tools=list(KNOWLEDGE_TOOLS), startup="on_demand")
+
     # Small semantic aliases keep the service usable outside the pywebview bridge.
     calendar_overview = calendar
     media = course_media

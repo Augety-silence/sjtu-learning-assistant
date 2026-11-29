@@ -28,7 +28,10 @@ export function useVideoPresentation({
   const [controlsVisible, setVisible] = useState(true);
   const focused = useRef(false);
   const keyboardMode = useRef(false);
-  const hoverControls = useRef(false);
+  const pointerActive = useRef(false);
+  const openMenu = useRef(menuOpen);
+  const previousMenu = useRef(false);
+  openMenu.current = menuOpen;
   const clear = useCallback(() => {
     if (timer.current !== null) clearTimeout(timer.current);
     timer.current = null;
@@ -38,16 +41,17 @@ export function useVideoPresentation({
     setVisible(true);
     if (
       !mediaRef.current?.paused &&
-      !menuOpen &&
+      !mediaRef.current?.ended &&
+      !openMenu.current &&
       !focused.current &&
-      !hoverControls.current
+      !pointerActive.current
     ) {
       timer.current = window.setTimeout(() => {
         timer.current = null;
         setVisible(false);
-      }, 2400);
+      }, 3000);
     }
-  }, [clear, mediaRef, menuOpen]);
+  }, [clear, mediaRef]);
   useLayoutEffect(() => {
     const media = mediaRef.current;
     const playing = Boolean(media && !media.paused);
@@ -57,8 +61,9 @@ export function useVideoPresentation({
       // WebKit may pause a reparented element; retain playback without seeking or load().
       if (playing && media?.paused) void media.play().catch(() => undefined);
     }
-    wake();
-  }, [fullscreen, host, mediaRef, wake]);
+    clear();
+    setVisible(!media || media.paused || openMenu.current || focused.current);
+  }, [fullscreen, host, mediaRef, clear]);
   useEffect(
     () => () => {
       clear();
@@ -69,19 +74,28 @@ export function useVideoPresentation({
   useEffect(() => {
     const media = mediaRef.current;
     focused.current = false;
-    hoverControls.current = false;
-    wake();
+    pointerActive.current = false;
+    const play = () => {
+      clear();
+      setVisible(openMenu.current || focused.current || pointerActive.current);
+    };
+    if (media && !media.paused) play();
+    else wake();
     if (!media || !source) return;
-    media.addEventListener("play", wake);
+    media.addEventListener("play", play);
     media.addEventListener("pause", wake);
     media.addEventListener("ended", wake);
     return () => {
       clear();
-      media.removeEventListener("play", wake);
+      media.removeEventListener("play", play);
       media.removeEventListener("pause", wake);
       media.removeEventListener("ended", wake);
     };
   }, [source, mediaRef, wake, clear]);
+  useEffect(() => {
+    if (menuOpen || previousMenu.current) wake();
+    previousMenu.current = menuOpen;
+  }, [menuOpen, mediaRef, wake]);
   useEffect(() => {
     if (!fullscreen) return;
     const escape = (event: KeyboardEvent) => {
@@ -99,32 +113,45 @@ export function useVideoPresentation({
     };
   }, [fullscreen, menuOpen, onExit]);
   const activity = {
-    onPointerMove: (event: React.PointerEvent) => {
-      hoverControls.current =
+    onPointerMove: () => wake(),
+    onPointerLeave: () => {
+      pointerActive.current = false;
+      wake();
+    },
+    onPointerDown: (event: React.PointerEvent) => {
+      keyboardMode.current = false;
+      focused.current = false;
+      pointerActive.current =
+        event.target instanceof Element &&
+        Boolean(event.target.closest('input[type="range"]'));
+      wake();
+    },
+    onPointerUp: () => {
+      pointerActive.current = false;
+      wake();
+    },
+    onPointerCancel: () => {
+      pointerActive.current = false;
+      wake();
+    },
+    onKeyDownCapture: () => {
+      keyboardMode.current = true;
+      focused.current = Boolean(
+        document.activeElement?.closest(
+          ".v2-playback-controls,.video-player-tools,.video-caption-toggle",
+        ),
+      );
+      wake();
+    },
+    onFocusCapture: (event: React.FocusEvent) => {
+      focused.current =
+        keyboardMode.current &&
         event.target instanceof Element &&
         Boolean(
           event.target.closest(
             ".v2-playback-controls,.video-player-tools,.video-caption-toggle",
           ),
         );
-      wake();
-    },
-    onPointerLeave: () => {
-      hoverControls.current = false;
-      wake();
-    },
-    onPointerDown: () => {
-      keyboardMode.current = false;
-      focused.current = false;
-      wake();
-    },
-    onKeyDownCapture: () => {
-      keyboardMode.current = true;
-      focused.current = true;
-      wake();
-    },
-    onFocusCapture: () => {
-      focused.current = keyboardMode.current;
       wake();
     },
     onBlurCapture: (event: React.FocusEvent) => {

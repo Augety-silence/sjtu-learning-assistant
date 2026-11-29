@@ -483,7 +483,10 @@ export function getKnowledgeMCPConfig() {
     command: string;
     args: string[];
     env?: Record<string, string>;
-  }>("mcp_config");
+    transport: string;
+    read_only: boolean;
+    tools: string[];
+  }>("knowledge_mcp_config");
 }
 
 export function saveCredential(

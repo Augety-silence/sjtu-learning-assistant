@@ -12,6 +12,12 @@
 .v2-shell[data-sidebar-side=right] .v2-main{order:0}.v2-shell[data-sidebar-side=right] .v2-sidebar-resizer{order:1}
 .v2-shell[data-sidebar-side=right] .v2-sidebar{order:2;border-right:0;border-left:1px solid var(--v2-line)}
 .v2-sidebar [aria-current=page]{font-weight:600}
+/* AI 与主工作台共用同一底部设置组件、坐标和尺寸。 */
+.v2-sidebar .v2-sidebar-footer,.ai-sidebar .v2-sidebar-footer{border-top:1px solid var(--v2-line);padding:14px 0;flex:none;margin-top:0}
+.v2-sidebar-footer>.v2-sidebar-settings{display:flex;align-items:center;gap:12px;width:100%;min-height:42px;height:42px;margin:0 0 4px;padding:0 12px;border:0;border-radius:8px;background:transparent;color:var(--v2-ink);font-size:15px;font-weight:400;line-height:22px;text-align:left}
+.v2-sidebar-settings>svg{width:19px;height:19px}
+.v2-sidebar-settings:hover{background:var(--v2-soft)}
+.v2-sidebar-settings[aria-current=page]{background:var(--v2-selected);font-weight:600}
 .info-tooltip>.info-tooltip-trigger{display:inline-grid;place-items:center;width:28px;height:28px;min-height:0;padding:4px;border:0!important;border-radius:50%;background:transparent!important;box-shadow:none!important;color:var(--v2-ink)}
 .info-tooltip>.info-tooltip-trigger:hover{background:var(--v2-soft)!important}
 .info-tooltip-bubble{position:fixed;z-index:2147483000;box-sizing:border-box;width:min(320px,calc(100vw - 24px));max-height:calc(100dvh - 24px);padding:10px 12px;overflow:auto;border:0;border-radius:10px;background:#373c43f0;color:#fff;font-size:13px;font-weight:400;line-height:1.6;overflow-wrap:anywhere;white-space:normal;box-shadow:0 6px 18px #0003}
@@ -36,3 +42,12 @@
 .knowledge-automatic-workspace .compiled-knowledge-searchbar{padding:0 0 12px}
 .knowledge-automatic-toolbar{margin-left:auto;flex:none}
 .compiled-knowledge-searchbar>label{max-width:320px}
+/* 知识库服务使用同一配置浮层，命令完整占宽且仅正文滚动。 */
+.knowledge-mcp-service>svg{flex:none}
+.knowledge-mcp-config{padding:16px 20px;display:grid;gap:14px;min-width:0}
+.knowledge-mcp-config>p{margin:0;line-height:1.7}
+.knowledge-mcp-config .extension-tool-list{display:grid;gap:0;min-width:0}
+.knowledge-mcp-config .extension-tool{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:8px 0;border-bottom:1px solid var(--v2-line)}
+.knowledge-mcp-config .extension-tool code{min-width:0;overflow-wrap:anywhere;font-size:12px}
+.knowledge-mcp-config .extension-tool>span{flex:none;font-size:12px}
+.knowledge-mcp-config textarea{display:block;width:100%;min-width:0;min-height:210px;max-height:36vh;margin:0;padding:12px;border:1px solid var(--v2-line);border-radius:6px;background:var(--v2-soft);color:var(--v2-ink);font:12px/1.7 ui-monospace,monospace;white-space:pre;overflow:auto;resize:none}

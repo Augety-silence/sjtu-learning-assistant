@@ -1,5 +1,6 @@
 import {
   ArrowLeft,
+  BookOpenCheck,
   Check,
   ChevronDown,
   ChevronRight,
@@ -8,8 +9,6 @@ import {
   Plus,
   Search,
   Server,
-  Settings2,
-  SlidersHorizontal,
   Trash2,
   X,
 } from "lucide-react";
@@ -18,6 +17,7 @@ import aiAgentLogo from "@/assets/ai-agent-logo.png";
 import { AIFloatingMenu } from "@/components/AIFloatingMenu";
 import type { AIAgentPreset, AIChatSessionSummary } from "@/lib/types";
 import { V2Brand } from "@/v2/Shell";
+import { SidebarSettings } from "@/v2/SidebarSettings";
 import { AITaskState } from "./AITaskState";
 
 export type AIWorkspacePage = "skills" | "mcp" | "workspace" | "tasks";
@@ -87,9 +87,9 @@ export function AIWorkspaceNavigation({
         </button>
       </header>
       <div className="ui2-sidebar-actions">
-        <button type="button" onClick={onBack}>
+        <button type="button" aria-label="返回工作台" onClick={onBack}>
           <ArrowLeft />
-          返回工作台
+          工作台
         </button>
         <button
           type="button"
@@ -107,7 +107,7 @@ export function AIWorkspaceNavigation({
       <button
         ref={trigger}
         type="button"
-        className="ui2-agent-row"
+        className="ui2-agent-row sidebar-nav-item"
         aria-label={`当前 Agent：${selected?.name ?? "未选择"}`}
         aria-haspopup="listbox"
         aria-expanded={picker}
@@ -173,7 +173,7 @@ export function AIWorkspaceNavigation({
       <div className="ui2-config-bars">
         {(
           [
-            { id: "skills", label: "技能配置", icon: SlidersHorizontal },
+            { id: "skills", label: "技能配置", icon: BookOpenCheck },
             { id: "mcp", label: "MCP 服务", icon: Server },
             { id: "workspace", label: "工作区", icon: FolderOpen },
           ] as const
@@ -181,7 +181,9 @@ export function AIWorkspaceNavigation({
           <button
             key={id}
             type="button"
-            className={page === id ? "is-active" : ""}
+            className={
+              page === id ? "sidebar-nav-item is-active" : "sidebar-nav-item"
+            }
             aria-current={page === id ? "page" : undefined}
             onClick={() => selectPage(id)}
           >
@@ -193,7 +195,7 @@ export function AIWorkspaceNavigation({
       </div>
       <button
         type="button"
-        className="ui2-all-tasks"
+        className="ui2-all-tasks sidebar-nav-item"
         onClick={() => selectPage("tasks")}
       >
         <ListChecks />
@@ -242,17 +244,12 @@ export function AIWorkspaceNavigation({
           ))}
         </div>
       </section>
-      <button
-        type="button"
-        className="ui2-settings-entry"
+      <SidebarSettings
         onClick={() => {
           onClose();
           onOpenSettings();
         }}
-      >
-        <Settings2 />
-        设置
-      </button>
+      />
     </aside>
   );
 }

@@ -4,11 +4,12 @@ import {
   ChartNoAxesCombined,
   MessageSquare,
   Palette,
-  Plug,
   RefreshCw,
   Search,
+  Server,
   Settings,
   SlidersHorizontal,
+  UserRound,
 } from "lucide-react";
 import { Children, isValidElement, type ReactNode, useState } from "react";
 import { TokenUsageDashboard } from "@/components/TokenUsageDashboard";
@@ -41,13 +42,13 @@ const sections = [
   {
     id: "configuration-title",
     label: "账户与连接",
-    icon: Plug,
+    icon: UserRound,
     keywords: "模型 密钥 Canvas 邮箱 云盘 语音 字幕",
   },
   {
     id: "mcp-settings-title",
     label: "MCP 服务",
-    icon: Plug,
+    icon: Server,
     keywords: "MCP Tavily 服务 工具 权限 导入 知识库 连接",
   },
   {

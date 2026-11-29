@@ -645,6 +645,7 @@ class DesktopBridge:
             "update_cancel": self._update_cancel,
             "mcp": self._mcp_config,
             "mcp_config": self._mcp_config,
+            "knowledge_mcp_config": lambda payload: self._without_payload(payload, service.knowledge_mcp_config),
             "open_external": self._open_external,
             "assignments_list": self._assignments_list,
             "detail": self._assignment_detail,
@@ -3037,7 +3038,7 @@ def main() -> int:
             return 2
         from sjtu_learning_assistant.update_installer import apply_update
         return apply_update(Path(sys.argv[2]))
-    if sys.argv[1:2] in (["--web-search-mcp"], ["--mcp-stdio"]):
+    if sys.argv[1:2] in (["--web-search-mcp"], ["--mcp-stdio"], ["--knowledge-mcp-stdio"]):
         from sjtu_learning_assistant.helper_stdio import restore_helper_stdio
         if not restore_helper_stdio():
             return 2
@@ -3067,8 +3068,8 @@ def main() -> int:
             return 2
         from sjtu_learning_assistant.asr_self_test import run
         return run(Path(sys.argv[2]))
-    if getattr(sys, "frozen", False) and sys.argv[1:2] == ["--mcp-stdio"]:
-        from sjtu_learning_assistant.mcp_server import create_stdio_registry, run_stdio_server
+    if getattr(sys, "frozen", False) and sys.argv[1:2] in (["--mcp-stdio"], ["--knowledge-mcp-stdio"]):
+        from sjtu_learning_assistant.mcp_server import create_stdio_registry, create_knowledge_stdio_registry, run_stdio_server, KNOWLEDGE_TOOLS, SERVER_NAME
 
         if sys.stdin is None or sys.stdout is None:
             _report_startup_error("错误：MCP stdio 模式需要可用的标准输入和标准输出。")
@@ -3079,7 +3080,10 @@ def main() -> int:
                 stream.reconfigure(encoding="utf-8", newline="\n")
         engine = create_database_engine()
         try:
-            run_stdio_server(create_stdio_registry(engine))
+            knowledge_only = sys.argv[1:2] == ["--knowledge-mcp-stdio"]
+            registry = create_knowledge_stdio_registry(engine) if knowledge_only else create_stdio_registry(engine)
+            run_stdio_server(registry, allowed_tools=KNOWLEDGE_TOOLS if knowledge_only else None,
+                             server_name="sjtu-knowledge" if knowledge_only else SERVER_NAME)
         finally:
             engine.dispose()
         return 0

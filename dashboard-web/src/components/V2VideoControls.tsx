@@ -133,30 +133,35 @@ export function V2VideoControls({
           {clock(state.time)} <span>/ {clock(state.duration)}</span>
         </time>
         <div className="v2-playback-right">
-          <button
-            type="button"
-            aria-label={state.muted ? "取消静音" : "静音"}
-            onClick={() => {
-              if (mediaRef.current) mediaRef.current.muted = !state.muted;
-            }}
-          >
-            {state.muted || !state.volume ? <VolumeX /> : <Volume2 />}
-          </button>
-          <input
-            className="v2-playback-volume"
-            type="range"
-            aria-label="音量"
-            min={0}
-            max={1}
-            step={0.05}
-            value={state.muted ? 0 : state.volume}
-            onChange={(event) => {
-              if (mediaRef.current) {
-                mediaRef.current.volume = Number(event.target.value);
-                mediaRef.current.muted = false;
-              }
-            }}
-          />
+          <div className="v2-volume-control">
+            <button
+              className="v2-volume-toggle"
+              type="button"
+              aria-label={state.muted ? "取消静音" : "静音"}
+              title={`音量 ${Math.round((state.muted ? 0 : state.volume) * 100)}% · ↑ / ↓`}
+              onClick={() => {
+                if (mediaRef.current) mediaRef.current.muted = !state.muted;
+              }}
+            >
+              {state.muted || !state.volume ? <VolumeX /> : <Volume2 />}
+            </button>
+            <input
+              className="v2-playback-volume"
+              type="range"
+              aria-label="音量"
+              aria-valuetext={`${Math.round((state.muted ? 0 : state.volume) * 100)}%`}
+              min={0}
+              max={1}
+              step={0.05}
+              value={state.muted ? 0 : state.volume}
+              onChange={(event) => {
+                if (mediaRef.current) {
+                  mediaRef.current.volume = Number(event.target.value);
+                  mediaRef.current.muted = false;
+                }
+              }}
+            />
+          </div>
           {speedControl}
           <button
             type="button"

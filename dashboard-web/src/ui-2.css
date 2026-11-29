@@ -74,4 +74,12 @@
 
 .ai-session-task-icon > svg { width: 17px; height: 17px; }
 
+/* 导航使用同一字号和水平坐标，最近会话保持独立分组。 */
+.v2-sidebar .sidebar-nav-item,.ai-sidebar .sidebar-nav-item{font-size:15px;line-height:22px;padding-inline:12px;gap:12px;color:var(--v2-ink)}
+.ai-sidebar .ui2-config-bars>.sidebar-nav-item,.ai-sidebar .ui2-all-tasks{min-height:42px;padding-block:6px;border-radius:8px}
+.v2-sidebar .sidebar-nav-item>svg:first-child,.ai-sidebar .sidebar-nav-item>svg:first-child{width:19px;height:19px}
+.ai-sidebar .ai-history-item strong{font-size:15px}
+.ai-sidebar .ui2-sidebar-actions{gap:6px}
+.ai-sidebar .ui2-sidebar-actions button{flex:1;min-width:0;font-size:15px;line-height:22px;padding:6px 4px;gap:4px}
+
 .ai-global-settings-entry { display:flex; align-items:center; gap:8px; padding:14px 8px; font-size:13px; border-top:1px solid var(--v2-line)!important; }

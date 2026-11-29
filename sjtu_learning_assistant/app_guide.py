@@ -6,7 +6,7 @@ import re
 
 from sjtu_learning_assistant import __version__
 
-GUIDE_REVISION = "2026-11-29-workspace-refinement"
+GUIDE_REVISION = "2026-11-29-player-idle"
 APP_OVERVIEW = (
     "SJTU Learning Assistant 的工作台包含概览、日程、消息、作业中心、课程资料、课程视频、交大云盘、课程知识库和 AI 助手。"
     "总设置统一管理通用、外观、AI 偏好、模型用量、账户与连接、本地存储、诊断与反馈、软件更新。"
@@ -77,13 +77,13 @@ GUIDE_ITEMS = ({'id': 'architecture',
  {'id': 'mcp',
   'title': 'Tavily 与 MCP 服务配置',
   'group': 'AI 助手',
-  'entry': 'AI 助手 → 左侧 MCP 服务，或总设置 → MCP 服务 → 服务卡片配置浮层',
+  'entry': 'AI 助手 → 左侧 MCP 服务，或总设置 → MCP 服务 → 服务卡片配置浮层（课程知识库服务在列表下方）',
   'keywords': ['MCP', 'tavily', '联网搜索', '网页检索', '工具权限', '重新连接', '搜索服务'],
   'steps': ['打开 AI 助手左侧的 MCP 服务，使用添加入口导入 MCP JSON 配置。',
             '点服务卡片打开配置浮层；Tavily 的本地 npx 服务需要 TAVILY_API_KEY 环境变量。',
             '启用服务，重新连接以发现工具，并授权 tavily_search；连接成功且工具已授权后综合助手才能使用。',
             '在配置浮层用测试搜索词验证实际返回的来源。',
-            '资料库助手禁止外部 MCP；需要联网时切换综合助手。'],
+            '资料库助手禁止外部 MCP；需要联网时切换综合助手。', '列表下方的课程知识库是本机只读 stdio MCP 服务，点击服务项查看5个知识工具并复制连接配置；由其他客户端按需启动，不读邮箱或日历，也不导入应用自身形成回环。'],
   'limits': '仅提供已启用且获授权的工具；未连接、未发现工具、缺少授权或上游限流会导致搜索失败。没有有效结果不能推断查询对象没有公开资料。',
   'modules': ['dashboard-web/src/components/AIExternalMCP.tsx', 'sjtu_learning_assistant/external_mcp.py']},
  {'id': 'skills',
@@ -153,8 +153,8 @@ GUIDE_ITEMS = ({'id': 'architecture',
   'title': '视频播放与字幕搜索',
   'group': '学习',
   'entry': '工作台 → 课程视频 → 选择课程和录像 → 学习工具栏的字幕搜索',
-  'keywords': ['视频', '字幕', '播放器', '在线观看', '录像', '时间戳'],
-  'steps': ['选择课程和具体录像进行播放，加载时显示动态进度。', '当前字幕位于视频画面下方；在讲义、字幕、课件上方的工具栏搜索关键词，命中文字会高亮。', '点击字幕段落或命中项可定位相应播放时间；字幕随播放同步。', '打开 PPT 分屏后，课件按视频时间切页；可拖动课件正文或悬停出现的移动图标，从四边和四角独立调整宽高。悬停查看页码、时间和操作说明。'],
+  'keywords': ['视频', '字幕', '播放器', '在线观看', '录像', '时间戳', '音量', '全屏'],
+  'steps': ['选择课程和具体录像进行播放，加载时显示动态进度。', '当前字幕位于视频画面内下方；在讲义、字幕、课件上方的工具栏搜索关键词，命中文字会高亮。', '点击字幕段落或命中项可定位相应播放时间；字幕随播放同步。', '播放开始默认隐藏控件；鼠标操作可显示，停止操作3秒后渐隐，暂停时保持可见。↑/↓按5%调节音量；按住左右方向键变速时，↑/↓继续调整临时速度。', '打开 PPT 分屏后，课件按视频时间切页；可拖动课件正文或悬停出现的移动图标，从四边和四角独立调整宽高。悬停查看页码、时间和操作说明。'],
   'limits': '需要视频可播放且有字幕；未生成或读取失败时不能凭空提供字幕段落。',
   'modules': ['dashboard-web/src/components/VideosView.tsx',
               'dashboard-web/src/components/VideoTranscript.tsx',
@@ -214,7 +214,7 @@ GUIDE_ITEMS = ({'id': 'architecture',
               'dashboard-web/src/components/MessagesView.tsx',
               'dashboard-web/src/components/MailComposer.tsx']})
 
-_FEATURE = re.compile(r"作业|提交|消息|邮件|公告|概览|归档|设置|快捷键|字号|字体|行号|外观|主题|深色|浅色|模型|tavily|mcp|skill|技能|工作区|文件|预览|pdf|word|ppt|docx|pptx|xml|字幕|视频|日程|日历|提醒|知识库|知识树|同步|更新|诊断|助手|agent|会话|任务|下载|云盘", re.I)
+_FEATURE = re.compile(r"作业|提交|消息|邮件|公告|概览|归档|设置|快捷键|字号|字体|行号|外观|主题|深色|浅色|模型|tavily|mcp|skill|技能|工作区|文件|预览|pdf|word|ppt|docx|pptx|xml|字幕|视频|音量|全屏|日程|日历|提醒|知识库|知识树|同步|更新|诊断|助手|agent|会话|任务|下载|云盘", re.I)
 _HELP = re.compile(r"在哪|哪里|哪儿|哪个位置|入口|路径|如何|怎么|怎样|如何使用|使用方法|教程|配置|是否支持|能不能|支持.{0,8}吗|找不到|设置不了|不能用|不生效", re.I)
 _ARCHITECTURE = re.compile(r"(?:应用|软件|项目|app).{0,8}(?:架构|结构|模块|功能地图)|(?:架构|功能地图).{0,8}(?:应用|软件|项目)", re.I)
 _RESEARCH = re.compile(r"^(?:请|帮我)?(?:在线(?:搜索|检索|查询)|联网(?:查|搜))|搜索.{0,8}(?:官网|文档)|网上", re.I)

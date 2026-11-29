@@ -29,6 +29,10 @@ SUPPORTED_PROTOCOL_VERSIONS = frozenset(
     {"2024-11-05", "2025-03-26", "2025-06-18"}
 )
 SERVER_NAME = "sjtu-learning-assistant"
+KNOWLEDGE_TOOLS = (
+    "list_compiled_knowledge", "get_knowledge_status", "search_compiled_knowledge",
+    "read_compiled_knowledge", "browse_knowledge_wiki",
+)
 
 _PARSE_ERROR = -32700
 _INVALID_REQUEST = -32600
@@ -321,8 +325,9 @@ def run_stdio_server(
     allowed_tools: Sequence[str] | None = None,
     input_stream: IO[str] | None = None,
     output_stream: IO[str] | None = None,
+    server_name: str = SERVER_NAME,
 ) -> None:
-    MCPServer(registry, allowed_tools=allowed_tools).serve(input_stream, output_stream)
+    MCPServer(registry, allowed_tools=allowed_tools, server_name=server_name).serve(input_stream, output_stream)
 
 
 serve_stdio = run_stdio_server
@@ -359,9 +364,20 @@ def create_stdio_registry(engine, *, settings_store=None) -> ReadOnlyToolRegistr
     )
 
 
-def main() -> int:
+def create_knowledge_stdio_registry(engine) -> ReadOnlyToolRegistry:
+    """仅装配本地知识读取，不加载工作区、日历、邮箱凭据或外部服务。"""
+    from sjtu_learning_assistant.compiled_knowledge import CompiledKnowledge
+    return ReadOnlyToolRegistry(engine, compiled_knowledge=CompiledKnowledge(engine=engine))
+
+
+def main(argv=None) -> int:
     """使用应用默认数据库启动独立服务。"""
 
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments not in ([], ["--knowledge-only"]):
+        sys.stderr.write("MCP 服务参数无效。\n")
+        return 2
+    knowledge_only = arguments == ["--knowledge-only"]
     try:
         from sjtu_learning_assistant.database import create_database_engine
 
@@ -369,7 +385,9 @@ def main() -> int:
             if stream is not None and hasattr(stream, "reconfigure"):
                 stream.reconfigure(encoding="utf-8", newline="\n")
         engine = create_database_engine()
-        run_stdio_server(create_stdio_registry(engine))
+        registry = create_knowledge_stdio_registry(engine) if knowledge_only else create_stdio_registry(engine)
+        run_stdio_server(registry, allowed_tools=KNOWLEDGE_TOOLS if knowledge_only else None,
+                         server_name="sjtu-knowledge" if knowledge_only else SERVER_NAME)
     except KeyboardInterrupt:
         return 0
     except Exception as exc:

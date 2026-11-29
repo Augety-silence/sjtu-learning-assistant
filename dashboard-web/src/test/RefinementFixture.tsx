@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
+import { AISelectedSkills } from "@/components/AISelectedSkills";
+import { AIWorkspaceNavigation } from "@/components/AIWorkspaceNavigation";
 import { ExternalNavigationGuard } from "@/components/ExternalNavigationGuard";
 import { KnowledgeCompilerView } from "@/components/KnowledgeCompilerView";
 import { MessagesView } from "@/components/MessagesView";
@@ -10,6 +12,7 @@ import { VideosView } from "@/components/VideosView";
 import { applyMailResourcePolicy } from "@/lib/mailResourcePolicy";
 import { applyThemeMode } from "@/lib/theme";
 import type { ViewName } from "@/lib/types";
+import { useMainSidebar } from "@/lib/useMainSidebar";
 import { V2Shell } from "@/v2/Shell";
 import videoUrl from "./assets/player-fixture.mp4";
 import "@/v2/design.css";
@@ -130,6 +133,20 @@ const api = {
         next_offset: null,
         truncated: false,
       };
+    else if (action === "knowledge_mcp_config")
+      data = {
+        command: "synthetic-app",
+        args: ["--knowledge-mcp-stdio"],
+        transport: "stdio",
+        read_only: true,
+        tools: [
+          "list_compiled_knowledge",
+          "get_knowledge_status",
+          "search_compiled_knowledge",
+          "read_compiled_knowledge",
+          "browse_knowledge_wiki",
+        ],
+      };
     else if (action === "provider_usage")
       data = { periods: { today: { calls: 0, metrics: {} } } };
     else if (action === "recording_asr_status")
@@ -172,44 +189,82 @@ const lesson = {
 function Fixture() {
   const [view, setView] = useState<ViewName>("messages"),
     [drawer, setDrawer] = useState(false);
+  const sidebar = useMainSidebar();
   return (
     <ToastProvider>
-      <V2Shell
-        view={view}
-        setView={setView}
-        drawerOpen={drawer}
-        setDrawerOpen={setDrawer}
-        syncStatus={null}
-        syncing={false}
-        onSync={() => {}}
-        onOpenAI={() => {}}
-        headerActions={
-          <>
-            <button type="button" onClick={() => applyThemeMode("dark")}>
-              深色验收
-            </button>
-            <InfoTooltip label="功能说明">合成提示内容</InfoTooltip>
-          </>
-        }
-      >
-        {view === "messages" ? (
-          <MessagesView />
-        ) : view === "settings" ? (
-          <SettingsView />
-        ) : view === "knowledge" ? (
-          <KnowledgeCompilerView />
-        ) : view === "videos" ? (
-          <VideosView
-            videos={[lesson]}
-            onLoadSubtitles={async () => ({
-              subtitleVtt:
-                "WEBVTT\n\n00:00:00.000 --> 00:00:10.000\n连续播放字幕\n",
-            })}
-          />
-        ) : (
-          <p>合成页面</p>
-        )}
-      </V2Shell>
+      {view === "ai-chat" ? (
+        <main className="ai-workspace">
+          <div
+            className="ai-workspace-body activity-closed"
+            style={sidebar.style}
+          >
+            <AIWorkspaceNavigation
+              open
+              onClose={() => {}}
+              onBack={() => setView("messages")}
+              onOpenSettings={() => setView("settings")}
+              onNew={() => {}}
+              presets={[
+                {
+                  id: "general",
+                  name: "综合助手",
+                  description: "",
+                  allowed_tools: [],
+                  is_default: true,
+                },
+              ]}
+              selectedPresetId="general"
+              onSelectPreset={() => {}}
+              sessions={[]}
+              onOpenSession={() => {}}
+              onDeleteSession={() => {}}
+              page={null}
+              onPage={() => {}}
+            />
+            <section className="ai-conversation">
+              <header className="ai-conversation-header">AI 助手</header>
+              <AISelectedSkills skills={[]} selected={[]} onChange={() => {}} />
+            </section>
+          </div>
+        </main>
+      ) : (
+        <V2Shell
+          view={view}
+          setView={setView}
+          drawerOpen={drawer}
+          setDrawerOpen={setDrawer}
+          syncStatus={null}
+          syncing={false}
+          onSync={() => {}}
+          onOpenAI={() => setView("ai-chat")}
+          headerActions={
+            <>
+              <button type="button" onClick={() => applyThemeMode("dark")}>
+                深色验收
+              </button>
+              <InfoTooltip label="功能说明">合成提示内容</InfoTooltip>
+            </>
+          }
+        >
+          {view === "messages" ? (
+            <MessagesView />
+          ) : view === "settings" ? (
+            <SettingsView />
+          ) : view === "knowledge" ? (
+            <KnowledgeCompilerView />
+          ) : view === "videos" ? (
+            <VideosView
+              videos={[lesson]}
+              onLoadSubtitles={async () => ({
+                subtitleVtt:
+                  "WEBVTT\n\n00:00:00.000 --> 00:00:10.000\n连续播放字幕\n",
+              })}
+            />
+          ) : (
+            <p>合成页面</p>
+          )}
+        </V2Shell>
+      )}
       <ExternalNavigationGuard />
     </ToastProvider>
   );

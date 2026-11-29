@@ -1626,6 +1626,15 @@ export function VideosView({
         return;
       }
       const media = videoRef.current;
+      const volumeKey = key === "arrowup" || key === "arrowdown";
+      const volumeButton =
+        volumeKey &&
+        event.target instanceof Element &&
+        Boolean(
+          event.target.closest(
+            ".v2-playback-row>button,.v2-volume-toggle,.v2-playback-right>button",
+          ),
+        );
       if (
         !selected ||
         !playbackUrl ||
@@ -1635,7 +1644,8 @@ export function VideosView({
         event.ctrlKey ||
         event.altKey ||
         event.isComposing ||
-        isInteractiveTarget(event.target) ||
+        event.defaultPrevented ||
+        (isInteractiveTarget(event.target) && !volumeButton) ||
         document.querySelector(
           "[data-modal-layer]:not([aria-hidden='true'])",
         ) !== null
@@ -1655,6 +1665,20 @@ export function VideosView({
       ) {
         event.preventDefault();
         stepTemporaryPlaybackRate(key === "arrowup" ? 1 : -1);
+      } else if (volumeKey) {
+        event.preventDefault();
+        const current = media.muted ? 0 : media.volume;
+        const volume = Math.min(
+          1,
+          Math.max(
+            0,
+            Math.round((current + (key === "arrowup" ? 0.05 : -0.05)) * 100) /
+              100,
+          ),
+        );
+        media.volume = volume;
+        media.muted = volume === 0;
+        showPlayerFeedback(`音量 ${Math.round(volume * 100)}%`);
       } else if (
         (key === " " || key === "space" || key === "spacebar" || key === "k") &&
         // Holding the key must not fire repeated play/pause toggles.
@@ -1708,6 +1732,7 @@ export function VideosView({
     stepPlaybackRate,
     stepTemporaryPlaybackRate,
     stopTemporaryPlayback,
+    showPlayerFeedback,
     togglePlayback,
   ]);
   const revokeSubtitleBlob = () => {
@@ -2297,6 +2322,9 @@ export function VideosView({
                 长按 <kbd>←</kbd> / <kbd>→</kbd> 临时倒退或快进
               </span>
               <span>
+                <kbd>↑</kbd> / <kbd>↓</kbd> 音量加减 5%
+              </span>
+              <span>
                 按住方向键时用 <kbd>↑</kbd> / <kbd>↓</kbd> 调整临时速度
               </span>
               <span>
@@ -2618,7 +2646,7 @@ export function VideosView({
                 ? "正在获取视频地址…"
                 : externalPlaybackSourceId === selected.id
                   ? "可在外部应用观看录像，或继续使用下方学习工具。"
-                  : "点击开始播放，字幕会自动显示在画面下方。"}
+                  : "点击开始播放，字幕会自动显示在画面内下方。"}
             </span>
             {busy !== `play:${selected.id}` && !externalPlaybackSourceId && (
               <Button
@@ -2663,16 +2691,14 @@ export function VideosView({
             )}
           </>
         )}
-      </div>
-      {playbackUrl && (
-        <div className="video-caption-strip">
+        {playbackUrl && (
           <VideoCaptions
             key={`${playbackUrl}:${subtitleUrl}`}
             videoRef={videoRef}
             cues={subtitleCues}
           />
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
   return (

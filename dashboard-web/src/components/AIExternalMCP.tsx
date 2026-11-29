@@ -70,7 +70,6 @@ export function AIExternalMCP() {
   return (
     <div className="extension-library">
       <div className="extension-toolbar">
-        <KnowledgeMCPConnection />
         <button type="button" onClick={() => setEditing((v) => !v)}>
           <Plus size={15} />
           添加 / 导入
@@ -166,7 +165,7 @@ export function AIExternalMCP() {
       {!services.length && !editing && (
         <div className="extension-empty">
           <Cable size={28} />
-          <strong>连接你的第一个 MCP 服务</strong>
+          <strong>添加外部 MCP 服务</strong>
           <p>
             支持本地 stdio、Streamable HTTP 和 SSE，以及标准 mcpServers 配置。
           </p>
@@ -220,6 +219,7 @@ export function AIExternalMCP() {
             )}
           </div>
         ))}
+        <KnowledgeMCPConnection />
       </div>
       {current && (
         <ExtensionConfigDialog

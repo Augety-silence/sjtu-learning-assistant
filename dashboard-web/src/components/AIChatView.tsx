@@ -62,6 +62,7 @@ import type {
 } from "@/lib/types";
 import { useChatMeasure } from "@/lib/useChatMeasure";
 import { useChatSessionTasks } from "@/lib/useChatSessionTasks";
+import { useMainSidebar } from "@/lib/useMainSidebar";
 import { useResizablePanes } from "@/lib/useResizablePanes";
 
 const NATIVE_FILE_DROP_EVENT = "sjtu-native-file-drop";
@@ -574,6 +575,7 @@ export function AIChatView({
     beginResize,
     resizeWithKeyboard,
   } = useResizablePanes();
+  const mainSidebar = useMainSidebar();
   const refreshSessions = useCallback(async () => {
     const result = await getAiChatSessions();
     setSessions(result.items);
@@ -1634,7 +1636,7 @@ export function AIChatView({
       onDrop={handleDrop}
     >
       <div
-        style={paneStyle}
+        style={{ ...paneStyle, ...mainSidebar.style }}
         className={
           activityOpen && !configPage
             ? "ai-workspace-body"

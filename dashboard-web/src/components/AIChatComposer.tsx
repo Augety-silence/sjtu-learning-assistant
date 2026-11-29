@@ -1,11 +1,11 @@
 import {
   ArrowUp,
+  BookOpenCheck,
   FolderOpen,
   LoaderCircle,
   Paperclip,
   Plus,
   Server,
-  Sparkles,
   Square,
   X,
 } from "lucide-react";
@@ -372,7 +372,7 @@ export function AIChatComposer({
                       onOpenResources?.("skills");
                     }}
                   >
-                    <Sparkles />
+                    <BookOpenCheck />
                     技能配置
                   </button>
                   <button

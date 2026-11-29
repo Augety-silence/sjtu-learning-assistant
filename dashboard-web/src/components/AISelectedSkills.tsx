@@ -1,4 +1,4 @@
-import { Check, Puzzle, X } from "lucide-react";
+import { BookOpenCheck, Check, X } from "lucide-react";
 import { useRef, useState } from "react";
 import { AIFloatingMenu } from "@/components/AIFloatingMenu";
 import type { AIExtensionSkill } from "@/lib/types";
@@ -69,7 +69,7 @@ export function AISelectedSkills({
         disabled={busy}
         onClick={() => setOpen((v) => !v)}
       >
-        <Puzzle size={14} />
+        <BookOpenCheck size={14} aria-hidden="true" />
         <span>技能{selected.length ? ` · ${selected.length}` : ""}</span>
       </button>
       {open && (

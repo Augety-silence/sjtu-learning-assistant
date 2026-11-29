@@ -81,7 +81,10 @@ beforeEach(() => {
   vi.mocked(openCompiledKnowledge).mockResolvedValue({ status: "opened" });
   vi.mocked(getKnowledgeMCPConfig).mockResolvedValue({
     command: "/Applications/App/Contents/MacOS/App",
-    args: ["--mcp-stdio"],
+    args: ["--knowledge-mcp-stdio"],
+    transport: "stdio",
+    read_only: true,
+    tools: [],
   });
 });
 afterEach(cleanup);

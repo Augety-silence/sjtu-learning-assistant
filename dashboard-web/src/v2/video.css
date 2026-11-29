@@ -265,18 +265,30 @@
 :root[data-ui-release="2"] .transcript-detail-drawer :is(.video-transcript-time,.video-transcript-segment:hover){background:var(--v2-soft)}
 @media(max-width:900px){:root[data-ui-release="2"] .video-caption-overlay{font-size:12px;line-height:20px;max-height:46px}}
 
-/* All player chrome shares one idle timer. Opacity only; no reflow or media reload. */
+/* 播放默认隐藏；鼠标活动后的3秒闲置触发渐隐，不改变媒体尺寸。 */
 :root[data-ui-release="2"] .video-player-mount{min-width:0;flex:none}
-:root[data-ui-release="2"] .video-player-shell :is(.v2-video-controls-top,.v2-playback-controls,.video-caption-toggle){transition:opacity 140ms ease-out}
-:root[data-ui-release="2"] .video-player-shell[data-controls-visible="false"] :is(.v2-video-controls-top,.v2-playback-controls,.video-caption-toggle){opacity:0;pointer-events:none;visibility:hidden}
+:root[data-ui-release="2"] .video-player-shell :is(.v2-video-controls-top,.v2-playback-controls,.video-caption-toggle){opacity:1;visibility:visible;transition:opacity 180ms ease-out,visibility 0s linear 0s}
+:root[data-ui-release="2"] .video-player-shell[data-controls-visible="false"] :is(.v2-video-controls-top,.v2-playback-controls,.video-caption-toggle){opacity:0;pointer-events:none;visibility:hidden;transition:opacity 260ms ease-out,visibility 260ms linear}
 :root[data-ui-release="2"] .video-player-shell[data-controls-visible="false"]{cursor:none}
 
-/* 画面与字幕独立排版，字幕不遮挡课件，空白间隔也保持高度。 */
+/* 字幕回到画面内下方；保留两行全文滚动，控件出现时平滑避让。 */
 :root[data-ui-release="2"] .video-player-shell{display:flex;flex-direction:column;aspect-ratio:auto}
 :root[data-ui-release="2"] .video-media-stage{position:relative;flex:none;width:100%;aspect-ratio:16/9;min-height:0;overflow:hidden}
-:root[data-ui-release="2"] .video-media-stage>video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#111}
-:root[data-ui-release="2"] .video-caption-strip{min-height:54px;max-height:54px;flex:none;background:var(--v2-soft);color:var(--v2-ink)}
-:root[data-ui-release="2"] .video-caption-strip .video-caption-overlay{position:relative;inset:auto;min-height:54px;max-height:54px;margin:0;padding:4px 42px;display:grid;align-items:center;background:transparent;color:inherit;border-radius:0;line-height:23px}
-:root[data-ui-release="2"] .video-caption-strip .video-caption-toggle{top:auto;bottom:12px;background:transparent;color:var(--v2-ink)}
+:root[data-ui-release="2"] .video-caption-overlay{inset:auto 8% 16px;max-height:54px;min-height:0;color:#fff;background:#000b;font-size:clamp(14px,1.4vw,20px);line-height:24px;overflow-wrap:anywhere;transition:transform 180ms ease-out}
+:root[data-ui-release="2"] .video-player-shell[data-controls-visible="true"] .video-caption-overlay{transform:translateY(-48px)}
 :root[data-ui-release="2"] .video-player-shell:fullscreen .video-media-stage,
 :root[data-ui-release="2"] .video-player-shell--pseudo-fullscreen .video-media-stage{flex:1;aspect-ratio:auto}
+
+/* 显式限定音量组件，避免通用输入框样式放大滑条。 */
+:root[data-ui-release="2"] .v2-playback-controls .v2-volume-control{display:flex;align-items:center;gap:4px;flex:none}
+:root[data-ui-release="2"] .v2-playback-row .v2-volume-control .v2-volume-toggle{min-width:24px;width:24px;min-height:24px;height:24px;padding:3px;flex:none}
+:root[data-ui-release="2"] .v2-playback-row .v2-volume-control .v2-volume-toggle svg{width:14px;height:14px}
+:root[data-ui-release="2"] .v2-playback-controls .v2-volume-control>input{width:44px;min-width:44px;max-width:44px;min-height:0;height:16px;margin:0;padding:0;border:0;background:transparent;appearance:none;cursor:pointer;flex:none;box-shadow:none}
+:root[data-ui-release="2"] .v2-volume-control>input::-webkit-slider-runnable-track{height:3px;background:#888;border-radius:3px}
+:root[data-ui-release="2"] .v2-volume-control>input::-webkit-slider-thumb{appearance:none;width:8px;height:8px;margin-top:-2.5px;background:#fff;border:0;border-radius:50%}
+:root[data-ui-release="2"] .v2-volume-control>input::-moz-range-track{height:3px;background:#888;border-radius:3px}
+:root[data-ui-release="2"] .v2-volume-control>input::-moz-range-thumb{width:8px;height:8px;background:#fff;border:0;border-radius:50%}
+@media(max-width:900px){:root[data-ui-release="2"] .video-caption-overlay{font-size:14px;line-height:20px;max-height:46px}}
+@media(prefers-reduced-motion:reduce){
+  :root[data-ui-release="2"] .video-player-shell :is(.v2-video-controls-top,.v2-playback-controls,.video-caption-toggle,.video-caption-overlay){transition:none}
+}
