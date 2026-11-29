@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing immutable release tag (for example v1.8.21)
+        description: Release tag to retry (keep the candidate version; for example v2.0.2)
         required: true
         type: string
       use_local_macos:
@@ -46,7 +46,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Resolve and validate exact immutable tag commit
+      - name: Resolve and validate exact tag commit for this attempt
         id: identity
         env:
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
