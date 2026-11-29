@@ -143,7 +143,7 @@ describe("ScheduleView", () => {
       />,
     );
     expect(await screen.findByText("尚未完成 Canvas 数据同步")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "10月6日" }));
+    fireEvent.click(screen.getByRole("button", { name: "2026-10-06" }));
     expect(await screen.findByText("Canvas 课程")).toBeTruthy();
     const derivationsAfterLoad =
       vi.mocked(mergeCalendarEvents).mock.calls.length;
@@ -186,8 +186,8 @@ describe("ScheduleView", () => {
 
   it("只保留轻量状态和 ICS 导入按钮，不展示课程配置卡", async () => {
     renderView();
-    expect(await screen.findByText("等待开放平台配置")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "导入 ICS 日历" })).toBeTruthy();
+    expect(await screen.findByText("尚未完成 Canvas 数据同步")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "导入 ICS" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /jAccount/ })).toBeNull();
     expect(screen.queryByText("连接上海交通大学")).toBeNull();
     expect(screen.queryByLabelText(/client_secret/i)).toBeNull();
@@ -204,8 +204,8 @@ describe("ScheduleView", () => {
       />,
     );
     const live = await screen.findByText("正在读取本机同步数据…");
-    expect(live.className).toContain("calm-utility-live");
-    expect(document.querySelectorAll(".calm-utility-row")).toHaveLength(1);
+    expect(live.className).toContain("v2-source-status");
+    expect(document.querySelectorAll(".v2-source-status")).toHaveLength(1);
   });
 
   it("持续展示 Canvas 数据落地时间，避免把未加载误认为无作业", async () => {
@@ -260,18 +260,20 @@ describe("ScheduleView", () => {
     expect(new Date(startAt).getUTCMonth()).toBe(8);
     expect(new Date(endAt).getUTCDate()).toBe(8);
     expect(new Date(endAt).getUTCMonth()).toBe(10);
-    fireEvent.click(screen.getByRole("button", { name: "9月28日" }));
-    const agenda = await screen.findByLabelText("当日安排");
-    expect(within(agenda).findByText("本地课程")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "10月6日" }));
-    expect(within(agenda).findByText("Canvas 作业")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "2026-09-28" }));
+    const agenda = document.body;
+    expect(
+      (await within(agenda).findAllByText("本地课程")).length,
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "2026-10-06" }));
+    expect(
+      (await within(agenda).findAllByText("Canvas 作业")).length,
+    ).toBeTruthy();
   });
 
   it("imports an ICS calendar in one action", async () => {
     renderView();
-    fireEvent.click(
-      await screen.findByRole("button", { name: "导入 ICS 日历" }),
-    );
+    fireEvent.click(await screen.findByRole("button", { name: "导入 ICS" }));
     await waitFor(() => expect(importTimetableIcs).toHaveBeenCalledOnce());
     expect(await screen.findByText("已导入 2 门课程、18 节课。")).toBeTruthy();
   });
@@ -282,7 +284,7 @@ describe("ScheduleView", () => {
     await act(async () => {
       await Promise.resolve();
     });
-    const importButton = screen.getByRole("button", { name: "导入 ICS 日历" });
+    const importButton = screen.getByRole("button", { name: "导入 ICS" });
     fireEvent.click(importButton);
     await act(async () => {
       await Promise.resolve();
@@ -306,10 +308,8 @@ describe("ScheduleView", () => {
       new Error("ICS 内容无效"),
     );
     renderView();
-    fireEvent.click(
-      await screen.findByRole("button", { name: "导入 ICS 日历" }),
-    );
-    expect(await screen.findByText("ICS 内容无效")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "导入 ICS" }));
+    expect(await screen.findAllByText("ICS 内容无效")).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
@@ -322,7 +322,7 @@ describe("ScheduleView", () => {
 
     renderView();
 
-    expect(await screen.findByText("offline")).toBeTruthy();
+    expect(await screen.findAllByText("offline")).toBeTruthy();
     expect(localStorage.getItem("sjtu-learning-timetable-cache-v1")).toBeNull();
   });
 
@@ -357,7 +357,7 @@ describe("ScheduleView", () => {
         onMonthChange={vi.fn()}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: /10月25日/ }));
+    fireEvent.click(screen.getByRole("button", { name: "2026-10-25" }));
     expect((await screen.findAllByText(staleTitle)).length).toBeGreaterThan(0);
     vi.mocked(getTimetableSchedule).mockRejectedValueOnce(
       new Error("当前月份离线"),
@@ -371,7 +371,7 @@ describe("ScheduleView", () => {
         onMonthChange={vi.fn()}
       />,
     );
-    await screen.findByText("当前月份离线");
+    await screen.findAllByText("当前月份离线");
     expect(screen.queryByText(staleTitle)).toBeNull();
     expect(screen.queryByText("离线日历")).toBeNull();
   });
@@ -379,9 +379,7 @@ describe("ScheduleView", () => {
   it("does nothing when the ICS picker is cancelled", async () => {
     vi.mocked(importTimetableIcs).mockResolvedValueOnce({ cancelled: true });
     renderView();
-    fireEvent.click(
-      await screen.findByRole("button", { name: "导入 ICS 日历" }),
-    );
+    fireEvent.click(await screen.findByRole("button", { name: "导入 ICS" }));
     await waitFor(() => expect(importTimetableIcs).toHaveBeenCalledOnce());
     expect(screen.queryByText(/^已导入/)).toBeNull();
   });

@@ -1,0 +1,8 @@
+.external-navigation-layer{position:fixed;inset:0;z-index:2147483001;display:grid;place-items:center;padding:20px}
+.external-navigation-backdrop{position:absolute;inset:0;background:#0006}
+.external-navigation-dialog{position:relative;width:min(500px,100%);max-height:80dvh;overflow:auto;display:grid;gap:12px;background:var(--v2-bg);color:var(--v2-ink);padding:24px;border-radius:12px;box-shadow:var(--shadow-popover)}
+.external-navigation-url{display:block;font:13px/1.6 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:160px;overflow:auto;padding:10px;background:var(--v2-soft);border-radius:6px}
+.external-navigation-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:8px}
+.mail-body-search{display:flex;align-items:center;gap:6px;min-height:32px;font-size:13px}
+.mail-body-search>span{margin-right:auto}.mail-body-search button{display:grid;place-items:center;width:28px;height:28px;border:0;background:transparent;border-radius:5px}
+.mail-body-search button:hover{background:var(--v2-soft)}

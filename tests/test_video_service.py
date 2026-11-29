@@ -296,6 +296,19 @@ class VideoServiceTests(unittest.TestCase):
                 "https://live.sjtu.edu.cn/1.jpg",
             )
 
+    def test_ppt_seconds_are_normalized_to_milliseconds(self) -> None:
+        service = SJTUVideoService(lambda: CanvasLaunchClient())
+        records, status = service._slide_records({"data": {"docList": [
+            {"imageUrl": "https://live.sjtu.edu.cn/a.jpg", "imageSeekTime": 1, "imageSnapshotTime": "1970-01-01 08:00:00"},
+            {"imageUrl": "https://live.sjtu.edu.cn/b.jpg", "imageSeekTime": "30.5"},
+            {"imageUrl": "https://live.sjtu.edu.cn/c.jpg", "imageSeekTime": 3294},
+        ]}})
+        self.assertEqual("ready", status)
+        self.assertEqual([1000, 30500, 3294000], [row["order_time"] for row in records])
+        self.assertEqual(1200, service._milliseconds(1200))  # Subtitle contract unchanged.
+        for value in (True, None, "nan", "inf", -1, 86401, "1970-01-01 08:00:00"):
+            self.assertIsNone(service._slide_time_ms(value))
+
     def test_slides_pdf_orders_images_and_rejects_partial_failure(self) -> None:
         red = self._jpeg("red")
         blue = self._jpeg("blue")

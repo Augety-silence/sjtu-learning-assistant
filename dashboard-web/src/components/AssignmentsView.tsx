@@ -2,6 +2,7 @@ import {
   ExternalLink,
   FileText,
   Link2,
+  Search,
   ShieldCheck,
   Upload,
 } from "lucide-react";
@@ -53,19 +54,18 @@ import type {
   SubmissionResult,
 } from "@/lib/types";
 import { useModalFocus } from "@/lib/useModalFocus";
-import "./assignments-workspace.css";
-
 export interface AssignmentTarget {
   courseId: number;
   assignmentId: number;
 }
-
 interface AssignmentsViewProps {
   initialTarget?: AssignmentTarget | null;
   onInitialTargetHandled?: () => void;
 }
-
-const filters: Array<{ value: AssignmentCategory; label: string }> = [
+const filters: Array<{
+  value: AssignmentCategory;
+  label: string;
+}> = [
   { value: "all", label: "全部" },
   { value: "today", label: "今天" },
   { value: "upcoming", label: "即将截止" },
@@ -76,13 +76,11 @@ const filters: Array<{ value: AssignmentCategory; label: string }> = [
   { value: "pending_review", label: "待批改" },
   { value: "graded", label: "已评分" },
 ];
-
 const NATIVE_FILE_DROP_EVENT = "sjtu-native-file-drop";
 type NativeDroppedFile = {
   path: string;
   drop_token: string;
 };
-
 const typeLabels: Record<string, string> = {
   online_text_entry: "文本提交",
   online_url: "网址提交",
@@ -90,28 +88,23 @@ const typeLabels: Record<string, string> = {
   external_tool: "外部工具",
   none: "无在线提交",
 };
-
 type AssignmentTone = "danger" | "warning" | "success" | "info" | "neutral";
-
 type AssignmentStatusMeta = {
   label: string;
   tone: AssignmentTone;
 };
-
 const workflowMeta: Record<string, AssignmentStatusMeta> = {
   submitted: { label: "已提交", tone: "success" },
   pending_review: { label: "待批改", tone: "info" },
   graded: { label: "已评分", tone: "info" },
   unsubmitted: { label: "未提交", tone: "neutral" },
 };
-
 function getWorkflowMeta(
   workflowState: string | null | undefined,
 ): AssignmentStatusMeta {
   const state = workflowState || "unsubmitted";
   return workflowMeta[state] ?? { label: state, tone: "neutral" };
 }
-
 function getAssignmentStatus(item: AssignmentItem): AssignmentStatusMeta {
   if (item.submission?.missing) return { label: "缺交", tone: "danger" };
   // 本地缓存路径的 submission 不带 late/missing，逾期只体现在后端计算的 categories 中。
@@ -125,13 +118,11 @@ function getAssignmentStatus(item: AssignmentItem): AssignmentStatusMeta {
   }
   return workflow;
 }
-
 type PendingSubmission = {
   type: NativeSubmissionType;
   label: string;
   run: () => Promise<SubmissionResult>;
 };
-
 function withVerifiedSubmission(
   item: AssignmentItem,
   result: SubmissionResult,
@@ -154,11 +145,9 @@ function withVerifiedSubmission(
     can_submit: false,
   };
 }
-
 function sameAssignment(left: AssignmentItem, right: AssignmentItem) {
   return left.course_id === right.course_id && left.id === right.id;
 }
-
 function VerificationDetails({ result }: { result: SubmissionResult }) {
   return (
     <div className="submission-success" role="status">
@@ -181,7 +170,6 @@ function VerificationDetails({ result }: { result: SubmissionResult }) {
     </div>
   );
 }
-
 function SubmissionConfirmDialog({
   assignment,
   pending,
@@ -205,13 +193,11 @@ function SubmissionConfirmDialog({
   // (SubmissionOutcomeUncertain / SubmissionVerificationError); a one-click
   // "重新提交" here would create a duplicate attempt the message warns against.
   const outcomeUncertain = /重复提交/.test(submissionError);
-
   useModalFocus(dialogRef, onCancel, {
     initialFocusRef: cancelRef,
     dismissible: !submitting,
     active: isPresent,
   });
-
   return createPortal(
     <div
       className="confirm-layer"
@@ -306,11 +292,11 @@ function SubmissionConfirmDialog({
     document.body,
   );
 }
-
 export function AssignmentsView({
   initialTarget,
   onInitialTargetHandled,
 }: AssignmentsViewProps = {}) {
+  const [v2Query, setV2Query] = useState("");
   const [category, setCategory] = useState<AssignmentCategory>(
     initialTarget ? "upcoming" : "all",
   );
@@ -342,7 +328,6 @@ export function AssignmentsView({
   selectedRef.current = selected;
   onInitialTargetHandledRef.current = onInitialTargetHandled;
   const { showToast } = useToast();
-
   const load = useCallback(async () => {
     const request = ++listRequestRef.current;
     setItems(null);
@@ -357,7 +342,6 @@ export function AssignmentsView({
     }
   }, [category]);
   useEffect(() => void load(), [load]);
-
   useEffect(() => {
     if (!initialTarget) return;
     const targetKey = `${initialTarget.courseId}:${initialTarget.assignmentId}`;
@@ -408,7 +392,6 @@ export function AssignmentsView({
       }
     };
   }, [initialTarget]);
-
   const selectAssignment = async (item: AssignmentItem) => {
     droppedFileRequestRef.current += 1;
     const request = ++detailRequestRef.current;
@@ -430,7 +413,6 @@ export function AssignmentsView({
       }
     }
   };
-
   const queue = (
     type: NativeSubmissionType,
     label: string,
@@ -439,7 +421,6 @@ export function AssignmentsView({
     setSubmissionError("");
     setPending({ type, label, run });
   };
-
   const submit = async () => {
     if (!pending || !selected) return;
     const submittedAssignment = selected;
@@ -501,7 +482,6 @@ export function AssignmentsView({
       setSubmitting(false);
     }
   };
-
   const chooseLocal = async () => {
     try {
       const picked = await pickAssignmentLocalFile();
@@ -513,7 +493,6 @@ export function AssignmentsView({
       });
     }
   };
-
   const registerDroppedFiles = useCallback(
     async (files: NativeDroppedFile[]) => {
       if (files.length === 0) return;
@@ -550,7 +529,6 @@ export function AssignmentsView({
     },
     [showToast],
   );
-
   useEffect(() => {
     const handleNativeDrop = (event: Event) => {
       const detail = (event as CustomEvent<unknown>).detail;
@@ -591,10 +569,8 @@ export function AssignmentsView({
       pendingNativeDropFilesRef.current = null;
     };
   }, [registerDroppedFiles]);
-
   const isFileDrag = (event: ReactDragEvent<HTMLElement>) =>
     Array.from(event.dataTransfer.types).includes("Files");
-
   const handleFileDragEnter = (event: ReactDragEvent<HTMLDivElement>) => {
     if (!isFileDrag(event)) return;
     event.preventDefault();
@@ -603,13 +579,11 @@ export function AssignmentsView({
     fileDragDepthRef.current += 1;
     setFileDragActive(true);
   };
-
   const handleFileDragOver = (event: ReactDragEvent<HTMLDivElement>) => {
     if (!isFileDrag(event)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "copy";
   };
-
   const handleFileDragLeave = (event: ReactDragEvent<HTMLDivElement>) => {
     if (!isFileDrag(event)) return;
     event.preventDefault();
@@ -618,7 +592,6 @@ export function AssignmentsView({
     if (fileDragDepthRef.current === 0)
       pendingNativeDropFilesRef.current = null;
   };
-
   const handleFileDrop = (event: ReactDragEvent<HTMLDivElement>) => {
     if (!isFileDrag(event)) return;
     event.preventDefault();
@@ -650,7 +623,6 @@ export function AssignmentsView({
       });
     }, 900);
   };
-
   const openExternal = async () => {
     if (!selected) return;
     try {
@@ -669,81 +641,95 @@ export function AssignmentsView({
       });
     }
   };
-
   const hasType = (type: string) => selected?.submission_types.includes(type);
   return (
     <ContentReveal
-      className="section-stack assignments-page"
+      className={"v2-assignments-page"}
       ready={items !== null || Boolean(error)}
     >
-      <p className="finder-empty">仅显示最新学期课程的作业</p>
-      <motion.div
-        layoutScroll
-        className="assignment-filters"
-        role="tablist"
-        aria-label="作业分类"
-        onKeyDown={(event) => {
-          // Tabs keyboard pattern: one Tab stop (roving tabindex), arrows wrap, Home/End jump.
-          // Leave modified chords (Alt+← back, Ctrl+Home, …) to the browser/WebView2.
-          if (event.altKey || event.ctrlKey || event.metaKey) return;
-          const current = filters.findIndex((item) => item.value === category);
-          const last = filters.length - 1;
-          const next =
-            event.key === "ArrowRight"
-              ? current >= last
-                ? 0
-                : current + 1
-              : event.key === "ArrowLeft"
-                ? current <= 0
-                  ? last
-                  : current - 1
-                : event.key === "Home"
+      <div className="assignment-toolbar">
+        <motion.div
+          layoutScroll
+          className="assignment-filters"
+          role="tablist"
+          aria-label="作业分类"
+          onKeyDown={(event) => {
+            // Tabs keyboard pattern: one Tab stop (roving tabindex), arrows wrap, Home/End jump.
+            // Leave modified chords (Alt+← back, Ctrl+Home, …) to the browser/WebView2.
+            if (event.altKey || event.ctrlKey || event.metaKey) return;
+            const current = filters.findIndex(
+              (item) => item.value === category,
+            );
+            const last = filters.length - 1;
+            const next =
+              event.key === "ArrowRight"
+                ? current >= last
                   ? 0
-                  : event.key === "End"
+                  : current + 1
+                : event.key === "ArrowLeft"
+                  ? current <= 0
                     ? last
-                    : -1;
-          if (next < 0) return;
-          event.preventDefault();
-          if (next !== current) {
-            droppedFileRequestRef.current += 1;
-            setSelected(null);
-            setCategory(filters[next].value);
-          }
-          event.currentTarget
-            .querySelectorAll<HTMLButtonElement>('[role="tab"]')
-            [next]?.focus();
-        }}
-      >
-        {filters.map((filter) => (
-          <button
-            key={filter.value}
-            type="button"
-            data-selection-layout-id={filterIndicatorId}
-            role="tab"
-            aria-selected={category === filter.value}
-            tabIndex={category === filter.value ? 0 : -1}
-            className={
-              category === filter.value
-                ? "selection-host selection-active assignment-filter-active"
-                : "selection-host"
-            }
-            onClick={() => {
+                    : current - 1
+                  : event.key === "Home"
+                    ? 0
+                    : event.key === "End"
+                      ? last
+                      : -1;
+            if (next < 0) return;
+            event.preventDefault();
+            if (next !== current) {
               droppedFileRequestRef.current += 1;
               setSelected(null);
-              setCategory(filter.value);
-            }}
-          >
-            {category === filter.value && (
-              <SelectionIndicator
-                layoutId={filterIndicatorId}
-                radius={9}
-                className="assignment-filter-indicator"
-              />
-            )}
-            <span className="selection-label">{filter.label}</span>
-          </button>
-        ))}
-      </motion.div>
+              setCategory(filters[next].value);
+            }
+            event.currentTarget
+              .querySelectorAll<HTMLButtonElement>('[role="tab"]')
+              [next]?.focus();
+          }}
+        >
+          {filters.map((filter) => (
+            <button
+              key={filter.value}
+              type="button"
+              data-selection-layout-id={filterIndicatorId}
+              role="tab"
+              aria-selected={category === filter.value}
+              tabIndex={category === filter.value ? 0 : -1}
+              className={
+                category === filter.value
+                  ? "selection-host selection-active assignment-filter-active"
+                  : "selection-host"
+              }
+              onClick={() => {
+                droppedFileRequestRef.current += 1;
+                setSelected(null);
+                setCategory(filter.value);
+              }}
+            >
+              {category === filter.value && (
+                <SelectionIndicator
+                  layoutId={filterIndicatorId}
+                  radius={9}
+                  className="assignment-filter-indicator"
+                />
+              )}
+              <span className="selection-label">{filter.label}</span>
+            </button>
+          ))}
+        </motion.div>
+        {
+          <label className="search-control assignment-search">
+            <Search size={16} aria-hidden="true" />
+            <input
+              type="search"
+              aria-label="搜索作业"
+              placeholder="搜索作业或课程"
+              value={v2Query}
+              onChange={(e) => setV2Query(e.target.value)}
+            />
+          </label>
+        }
+      </div>
       {error ? (
         <ErrorState message={error} retry={() => void load()} />
       ) : items === null ? (
@@ -758,42 +744,58 @@ export function AssignmentsView({
           }
         />
       ) : (
-        <div className="assignment-layout">
-          <div className="assignment-list" aria-label="作业列表">
-            {items.map((item) => {
-              const status = getAssignmentStatus(item);
-              return (
-                <button
-                  key={`${item.course_id}:${item.id}`}
-                  type="button"
-                  className={
-                    selected && sameAssignment(selected, item)
-                      ? "assignment-card assignment-card-active"
-                      : "assignment-card"
-                  }
-                  aria-current={
-                    selected && sameAssignment(selected, item)
-                      ? "true"
-                      : undefined
-                  }
-                  data-tone={status.tone}
-                  onClick={() => void selectAssignment(item)}
-                >
-                  <strong>{item.name}</strong>
-                  <span>{item.course_name}</span>
-                  <span className="assignment-card-footer">
-                    <small>{formatDateTime(item.due_at)}</small>
-                    <span
-                      className={`assignment-status assignment-status-${status.tone}`}
-                    >
-                      {status.label}
+        <div className={"v2-assignment-layout"}>
+          <div className={"v2-assignment-list"} aria-label="作业列表">
+            {
+              <header>
+                <div>
+                  <span>作业 / 课程</span>
+                  <span>截止 / 状态</span>
+                </div>
+              </header>
+            }
+            {items
+              .filter(
+                (item) =>
+                  !v2Query.trim() ||
+                  `${item.name} ${item.course_name}`
+                    .toLocaleLowerCase()
+                    .includes(v2Query.toLocaleLowerCase()),
+              )
+              .map((item) => {
+                const status = getAssignmentStatus(item);
+                return (
+                  <button
+                    key={`${item.course_id}:${item.id}`}
+                    type="button"
+                    className={
+                      selected && sameAssignment(selected, item)
+                        ? "v2-assignment-row selected"
+                        : "v2-assignment-row"
+                    }
+                    aria-current={
+                      selected && sameAssignment(selected, item)
+                        ? "true"
+                        : undefined
+                    }
+                    data-tone={status.tone}
+                    onClick={() => void selectAssignment(item)}
+                  >
+                    <strong>{item.name}</strong>
+                    <span>{item.course_name}</span>
+                    <span className="assignment-card-footer">
+                      <small>{formatDateTime(item.due_at)}</small>
+                      <span
+                        className={`assignment-status assignment-status-${status.tone}`}
+                      >
+                        {status.label}
+                      </span>
                     </span>
-                  </span>
-                </button>
-              );
-            })}
+                  </button>
+                );
+              })}
           </div>
-          <section className="assignment-detail" aria-live="polite">
+          <section className={"v2-assignment-detail"} aria-live="polite">
             {!selected ? (
               <p className="finder-empty">选择一项作业查看详情</p>
             ) : (

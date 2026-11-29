@@ -69,3 +69,14 @@ Thumbs.db
 
 # Generated chat-steering preview
 /dashboard-web/chat-steering-preview-dist/
+
+# Local 2.0 visual audits and device reports
+/dashboard-web/v2-native-preview-dist/
+/.impeccable/review/
+/docs/releases/*-preview/
+/docs/releases/v2.0.0-*.json
+
+/dashboard-web/refinement-preview-dist/
+
+# 临时原生界面构建不属于发行源码
+/dashboard-web/*-preview-dist/

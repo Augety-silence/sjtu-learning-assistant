@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ContentReveal } from "@/components/ContentReveal";
+import { emptyMailDraft, MailComposer } from "@/components/MailComposer";
 import {
   isEditableTarget,
   MessageInbox,
@@ -17,24 +18,26 @@ import {
   getMessages,
   markMessagesRead,
 } from "@/lib/api";
-import { formatDateTime } from "@/lib/format";
 import { parseMessageLink } from "@/lib/messageLink";
 import type { MessageFilter, MessageItem } from "@/lib/types";
 
-const kinds: Array<{ value: MessageFilter; label: string }> = [
+const kinds: Array<{
+  value: MessageFilter;
+  label: string;
+}> = [
   { value: "all", label: "全部" },
   { value: "email", label: "邮件" },
   { value: "announcement", label: "公告" },
   { value: "assignment", label: "作业" },
 ];
-
 const messageKey = (item: MessageItem) => `${item.kind}:${item.source_id}`;
-
 function messageError(reason: unknown, fallback = "未知错误") {
   return reason instanceof Error ? reason.message : fallback;
 }
-
 export function MessagesView() {
+  const [composeOpen, setComposeOpen] = useState(false);
+  const [composeMounted, setComposeMounted] = useState(false);
+  const [mailDraft, setMailDraft] = useState(emptyMailDraft);
   const [kind, setKind] = useState<MessageFilter>("all");
   const [items, setItems] = useState<MessageItem[] | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -56,11 +59,9 @@ export function MessagesView() {
   const allTabRef = useRef<HTMLButtonElement | null>(null);
   const focusTimerRef = useRef<number | null>(null);
   const { showToast } = useToast();
-
   const closeDetail = useCallback(() => {
     setDetailItem(null);
   }, []);
-
   const loadRequestRef = useRef(0);
   const load = useCallback(async () => {
     const requestId = ++loadRequestRef.current;
@@ -81,11 +82,9 @@ export function MessagesView() {
       if (requestId === loadRequestRef.current) setError(messageError(reason));
     }
   }, [kind, searchQuery]);
-
   useEffect(() => {
     void load();
   }, [load]);
-
   useEffect(() => {
     if (!items?.length) {
       setSelectedKey(null);
@@ -97,13 +96,11 @@ export function MessagesView() {
         : messageKey(items[0]),
     );
   }, [items]);
-
   const openDetail = useCallback((item: MessageItem) => {
     const key = messageKey(item);
     setSelectedKey(key);
     setDetailItem(item);
   }, []);
-
   const scheduleRowFocus = useCallback(
     (key: string, onlyIfFocusLost = false) => {
       if (focusTimerRef.current !== null) {
@@ -127,7 +124,6 @@ export function MessagesView() {
     },
     [],
   );
-
   useEffect(
     () => () => {
       if (focusTimerRef.current !== null) {
@@ -136,7 +132,6 @@ export function MessagesView() {
     },
     [],
   );
-
   const applyRead = useCallback((item: MessageItem) => {
     const key = messageKey(item);
     setTotalUnread((count) => Math.max(0, count - 1));
@@ -154,7 +149,6 @@ export function MessagesView() {
         : current,
     );
   }, []);
-
   const markOneRead = useCallback(
     async (item: MessageItem) => {
       if (!item.is_unread || busyKey) return;
@@ -189,7 +183,6 @@ export function MessagesView() {
     },
     [applyRead, busyKey, scheduleRowFocus, showToast],
   );
-
   const markCurrentFilterRead = useCallback(async () => {
     if (busyKey) return;
     const toastId = `messages-read-all:${kind}`;
@@ -245,7 +238,6 @@ export function MessagesView() {
     selectedKey,
     showToast,
   ]);
-
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (
@@ -320,7 +312,6 @@ export function MessagesView() {
     scheduleRowFocus,
     selectedKey,
   ]);
-
   useEffect(() => {
     if (items === null) return;
     let cancelled = false;
@@ -357,7 +348,6 @@ export function MessagesView() {
       window.removeEventListener("sjtu-message-citation-ready", openCitation);
     };
   }, [items, showToast]);
-
   const unreadCount = totalUnread;
   const selectedItem =
     detailItem ??
@@ -392,10 +382,9 @@ export function MessagesView() {
       setLoadingMore(false);
     }
   };
-
   return (
     <ContentReveal
-      className="section-stack messages-page"
+      className={"v2-messages-page messages-page"}
       ready={items !== null || Boolean(error)}
     >
       <h2 className="sr-only">消息中心</h2>
@@ -413,7 +402,20 @@ export function MessagesView() {
         busyKey={busyKey}
         unreadCount={unreadCount}
         markCurrentFilterRead={markCurrentFilterRead}
+        onCompose={() => {
+          setComposeMounted(true);
+          setComposeOpen(true);
+        }}
       />
+
+      {composeMounted && (
+        <MailComposer
+          open={composeOpen}
+          draft={mailDraft}
+          onChange={setMailDraft}
+          onClose={() => setComposeOpen(false)}
+        />
+      )}
 
       <p className="sr-only" aria-live="polite">
         {items
@@ -424,7 +426,7 @@ export function MessagesView() {
         <ErrorState message={error} retry={load} />
       ) : items === null ? (
         <LoadingState />
-      ) : items.length === 0 ? (
+      ) : items.length === 0 && !detailItem ? (
         <EmptyState
           title={
             searchQuery
@@ -459,9 +461,7 @@ export function MessagesView() {
           }
         />
       ) : (
-        <div
-          className={`message-workspace${detailItem ? " message-workspace-reading" : ""}`}
-        >
+        <div className={`v2-message-workspace${detailItem ? " reading" : ""}`}>
           <MessageInbox
             items={items}
             query={query}
@@ -479,10 +479,14 @@ export function MessagesView() {
             loadingMore={loadingMore}
             loadMore={loadMore}
           />
+          {!selectedItem && (
+            <div className="v2-message-reader-empty">选择一条消息查看内容</div>
+          )}
           {selectedItem && (
             <MessageReader
               key={messageKey(selectedItem)}
               item={selectedItem}
+              searchQuery={searchQuery}
               onBack={closeDetail}
               onRead={(item) => void markOneRead(item)}
               busy={busyKey !== null}

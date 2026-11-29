@@ -14,7 +14,7 @@ import httpx
 from sjtu_learning_assistant.credential_store import (
     CANVAS_ACCOUNT as KEYCHAIN_ACCOUNT,
     CANVAS_SERVICE as KEYCHAIN_SERVICE,
-    credential_storage_name,
+    credential_storage_name, keyring_backend_hint,
 )
 
 DEFAULT_BASE_URL = "https://oc.sjtu.edu.cn"
@@ -104,7 +104,8 @@ def load_keyring_module():
         raise CanvasCheckError(
             "缺少 keyring 依赖。请先运行：python3 -m pip install -r requirements.txt"
         ) from exc
-    return keyring, KeyringError
+    from sjtu_learning_assistant.unified_keychain import platform_keyring
+    return platform_keyring(keyring), KeyringError
 
 
 def clear_canvas_credential_cache() -> None:
@@ -126,6 +127,7 @@ def get_saved_token() -> str | None:
         except KeyringError as exc:
             raise CanvasCheckError(
                 f"无法从 {credential_storage_name()} 读取 Canvas Access Token。"
+                f"{keyring_backend_hint(exc)}请在设置 → 连接配置中迁移并重新授权。"
             ) from exc
         if not stored:
             return None

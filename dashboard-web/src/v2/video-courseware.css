@@ -1,0 +1,15 @@
+.video-courseware { min-width: 0; color: var(--v2-ink, var(--text)); }
+.video-courseware-controls { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+.video-courseware-controls label { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.video-courseware-controls select { max-width: 160px; font-size: 12px; padding: 5px 8px; }
+.video-courseware > img { display: block; width: 100%; height: auto; object-fit: contain; }
+.video-courseware > p { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 1.7; }
+.video-courseware-spinner { animation: courseware-spin 1s linear infinite; transform-origin: center; flex: none; }
+@keyframes courseware-spin { to { transform: rotate(360deg); } }
+.video-material-toolbar .search-toolbar-slot { flex: 0 1 224px; max-width: 224px; min-width: 0; }
+.video-material-toolbar .content-search-bar--compact { gap: 3px; }
+.video-material-toolbar .content-search-bar--compact .content-search-field { min-width: 76px; }
+.video-material-toolbar .content-search-bar--compact .content-search-count { min-width: 28px; font-size: 10px; }
+.video-material-toolbar .content-search-bar--compact .content-search-nav { gap: 0; }
+.video-material-toolbar .content-search-bar--compact input { padding-left: 25px; }
+@media (prefers-reduced-motion: reduce) { .video-courseware-spinner { animation: none; } }

@@ -316,7 +316,10 @@ describe("quiet classroom sync", () => {
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: "播放 第一节" }));
-    expect(await screen.findByText("机会成本与资源分配")).toBeTruthy();
+    await waitFor(() =>
+      expect(document.querySelector("video source")).toBeTruthy(),
+    );
+    expect(screen.queryByText("机会成本与资源分配")).toBeNull();
     expect(screen.queryByText(/旧失败|已完成 5 段|深度校对尚未/)).toBeNull();
   });
   it("keeps raw subtitle text selectable and does not replace it with a status message", async () => {
@@ -339,6 +342,6 @@ describe("quiet classroom sync", () => {
       button: 0,
     });
     expect((await screen.findAllByText("课堂原话")).length).toBeGreaterThan(0);
-    expect(document.querySelector(".video-raw-subtitle")).toBeTruthy();
+    expect(document.querySelector(".video-tool-panel")).toBeTruthy();
   });
 });

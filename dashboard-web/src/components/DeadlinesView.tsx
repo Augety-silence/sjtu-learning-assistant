@@ -23,22 +23,18 @@ const windows = [
   { value: "7d", label: "7 天" },
   { value: "14d", label: "14 天" },
 ];
-
 type DeadlineGroupId = "today" | "week" | "later" | "undated";
-
 interface DeadlineGroup {
   id: DeadlineGroupId;
   label: string;
   items: Deadline[];
 }
-
 const groupLabels: Record<DeadlineGroupId, string> = {
   today: "今天",
   week: "本周",
   later: "更晚",
   undated: "无日期",
 };
-
 export function groupDeadlines(
   items: Deadline[],
   now = new Date(),
@@ -55,14 +51,12 @@ export function groupDeadlines(
     1;
   const daysUntilSunday = (7 - shanghaiNow.getUTCDay()) % 7;
   const endOfWeek = endOfToday + daysUntilSunday * 24 * 60 * 60 * 1000;
-
   const groups: Record<DeadlineGroupId, Deadline[]> = {
     today: [],
     week: [],
     later: [],
     undated: [],
   };
-
   for (const item of items) {
     if (!item.due_at) {
       groups.undated.push(item);
@@ -79,7 +73,6 @@ export function groupDeadlines(
       groups.later.push(item);
     }
   }
-
   const datedSort = (left: Deadline, right: Deadline) => {
     const byTime =
       new Date(left.due_at as string).getTime() -
@@ -89,12 +82,10 @@ export function groupDeadlines(
   groups.today.sort(datedSort);
   groups.week.sort(datedSort);
   groups.later.sort(datedSort);
-
   return (Object.keys(groupLabels) as DeadlineGroupId[])
     .map((id) => ({ id, label: groupLabels[id], items: groups[id] }))
     .filter((group) => group.items.length > 0);
 }
-
 export function DeadlinesView({ embedded = false }: { embedded?: boolean }) {
   const [windowValue, setWindowValue] = useState("7d");
   const [items, setItems] = useState<Deadline[] | null>(null);
@@ -108,7 +99,9 @@ export function DeadlinesView({ embedded = false }: { embedded?: boolean }) {
     setItems(null);
     setError("");
     try {
-      const data = await invoke<{ items: Deadline[] }>("deadlines", {
+      const data = await invoke<{
+        items: Deadline[];
+      }>("deadlines", {
         window: windowValue,
       });
       if (requestId === loadRequestRef.current) setItems(data.items);
@@ -120,20 +113,16 @@ export function DeadlinesView({ embedded = false }: { embedded?: boolean }) {
   useEffect(() => {
     void load();
   }, [load]);
-
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    const timer = window.setInterval(() => setNow(Date.now()), 30000);
     return () => window.clearInterval(timer);
   }, []);
-
   const groups = useMemo(
     () => groupDeadlines(items ?? [], new Date(now)),
     [items, now],
   );
-
   const releaseText = (item: Deadline) =>
     formatDateTime(item.unlock_at ?? item.published_at ?? null);
-
   const open = async (url: string | null) => {
     if (!url) return;
     try {
@@ -147,7 +136,6 @@ export function DeadlinesView({ embedded = false }: { embedded?: boolean }) {
       });
     }
   };
-
   return (
     <ContentReveal
       className="section-stack deadlines-page"

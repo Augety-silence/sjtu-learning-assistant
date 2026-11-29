@@ -152,7 +152,7 @@ describe("ready content reveal", () => {
 
   it("only animates opacity and has a CSS reduced-motion fallback", () => {
     const css = readFileSync(
-      resolve(process.cwd(), "src/performance.css"),
+      resolve(process.cwd(), "src/v2/shared-motion.css"),
       "utf8",
     );
     const reveal =
@@ -164,7 +164,7 @@ describe("ready content reveal", () => {
       /\b(transform|height|width|filter|scale|translate)\s*:/,
     );
     expect(css).toMatch(
-      /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\[data-content-reveal\]\s*\{[^}]*animation: none/,
+      /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\[data-content-reveal\]\s*\{[^}]*animation:none/,
     );
   });
 });

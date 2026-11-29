@@ -11,7 +11,7 @@ import {
   Mail,
   MailOpen,
   Paperclip,
-  Wrench,
+  Presentation,
 } from "lucide-react";
 import type { ComponentType } from "react";
 import type { AIAgentTrace, AIToolRun } from "@/lib/types";
@@ -20,6 +20,7 @@ export const toolIcons: Record<
   string,
   ComponentType<{ "aria-hidden"?: boolean }>
 > = {
+  get_app_guide: BookOpenText,
   list_compiled_knowledge: Files,
   browse_knowledge_wiki: FolderTree,
   get_knowledge_status: FileSearch,
@@ -38,9 +39,18 @@ export const toolIcons: Record<
   list_workspace_files: FolderOpen,
   read_workspace_file: FileText,
   propose_file_change: FilePen,
+  propose_office_document: Presentation,
+  inspect_office_document: FileSearch,
 };
 
 const toolLabels: Record<string, string> = {
+  get_app_guide: "读取应用功能指南",
+  native_calendar_status: "检查日历连接",
+  native_calendar_calendars: "读取系统日历列表",
+  native_calendar_events: "读取 Mac 日程",
+  native_calendar_get: "核对日程详情",
+  native_calendar_save: "保存 Mac 日程",
+  native_calendar_delete: "删除 Mac 日程",
   list_compiled_knowledge: "列出编译知识库",
   browse_knowledge_wiki: "浏览课程知识地图",
   get_knowledge_status: "读取知识库进度",
@@ -59,6 +69,8 @@ const toolLabels: Record<string, string> = {
   list_workspace_files: "浏览工作区",
   read_workspace_file: "读取工作区文件",
   propose_file_change: "生成文件修改",
+  propose_office_document: "生成 Office 文件",
+  inspect_office_document: "检查 Office 内容",
 };
 
 export function toolLabel(toolName: string) {

@@ -79,7 +79,8 @@ def load_keyring_module():
         raise DatabaseConfigError(
             "缺少 keyring 依赖。请先运行：python3 -m pip install -r requirements.txt"
         ) from exc
-    return keyring, KeyringError
+    from sjtu_learning_assistant.unified_keychain import platform_keyring
+    return platform_keyring(keyring), KeyringError
 
 
 def _validate_postgres_url(parsed: URL, database_url: str) -> str:

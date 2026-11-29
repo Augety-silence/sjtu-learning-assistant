@@ -36,8 +36,8 @@ def load_canvas_token() -> str:
     """Read the cached Canvas credential without interactive CLI fallback."""
     try:
         token = get_saved_token()
-    except CanvasCheckError:
-        raise LearningServiceError(f"无法从 {credential_storage_name()} 读取 Canvas Access Token。") from None
+    except CanvasCheckError as exc:
+        raise LearningServiceError(str(exc)) from None
     if token is None:
         raise LearningServiceError(f"尚未在 {credential_storage_name()} 中配置 Canvas Access Token。")
     return token

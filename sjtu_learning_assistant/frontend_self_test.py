@@ -27,13 +27,16 @@ RENDERERS = dict(darwin="wkwebview", win32="edgechromium")
 # A rendered shell/navigation/header are required, not merely #root or an error
 # boundary. Rejected page-level data requests are expected in this offline mode.
 PROBE = r"""(() => {
-  const shell = document.querySelector('#root .app-shell[data-aura-shell]');
+  const shell = document.querySelector('#root .v2-shell');
   const box = shell ? shell.getBoundingClientRect() : null;
   const ready = !!(window.pywebview && window.pywebview.api &&
     typeof window.pywebview.api.invoke === 'function');
   const appShell = !!(shell && box.width > 0 && box.height > 0 &&
-    shell.querySelector('.sidebar nav[data-nav-group] button.nav-item') &&
-    shell.querySelector('.workspace .page-header') && shell.querySelector('.content'));
+    document.documentElement.dataset.uiRelease === '2' &&
+    shell.querySelector('.v2-sidebar nav[aria-label="主导航"] button') &&
+    shell.querySelector('.v2-main .v2-app-header h1')?.textContent.trim() &&
+    shell.querySelectorAll('.v2-app-header h1').length === 1 &&
+    shell.querySelector('.v2-content'));
   const rootError = !!document.querySelector('#root > main > .state-error[role="alert"]');
   const moduleScript = !!document.querySelector('script[type="module"][src]');
   if (ready && !window.__sjtuStartupProbeSent) {
@@ -332,4 +335,10 @@ def main(argv=None):
     values = sys.argv[1:] if argv is None else argv
     if len(values) != 1:
         return 2
-    return run(Path(values[0]))
+    result = run(Path(values[0]))
+    if getattr(sys, "frozen", False):
+        # run 已关闭原生窗口、清理隔离目录并写完报告。部分 WebKit/
+        # WebView2 线程会阻止 Python 解释器退出；仅结束本次冻结自检进程，
+        # 保留真实成功/失败退出码，普通应用入口不会调用这段收尾。
+        os._exit(result)
+    return result

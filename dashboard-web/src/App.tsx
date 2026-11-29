@@ -15,46 +15,28 @@ import {
 } from "@/components/AssignmentsView";
 import type { CalendarEventItem } from "@/components/CalendarView";
 import { CloudDriveView } from "@/components/CloudDriveView";
-import { ContentReveal } from "@/components/ContentReveal";
 import { CourseMaterialsView } from "@/components/CourseMaterialsView";
 import { DeadlinesView } from "@/components/DeadlinesView";
-import {
-  type GradeAssignment,
-  type GradeSaveInput,
-  GradesView,
-  type StudentGradeRow,
-} from "@/components/GradesView";
-import { type GradingSubmission, GradingView } from "@/components/GradingView";
 import { KnowledgeCompilerView } from "@/components/KnowledgeCompilerView";
-import { LocalProjectsView } from "@/components/LocalProjectsView";
 import { MessagesView } from "@/components/MessagesView";
 import { OverviewView } from "@/components/OverviewView";
 import { RetainedView } from "@/components/RetainedView";
-import {
-  type RosterExportRequest,
-  type RosterMember,
-  RosterView,
-} from "@/components/RosterView";
 import { ScheduleView } from "@/components/ScheduleView";
 import { SettingsView } from "@/components/SettingsView";
 import type { SidebarAIRequest } from "@/components/SidebarAssistant";
 import { useToast } from "@/components/Toast";
-import { Button } from "@/components/ui/Button";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/Tabs";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/Tabs";
 import { type CourseVideoItem, VideosView } from "@/components/VideosView";
 import { WorkspaceTransition } from "@/components/WorkspaceTransition";
 import { explainAIReadiness, getAICapabilities } from "@/lib/aiCapabilities";
+import { type AIComposerDraft, AIComposerDraftContext } from "@/lib/aiDrafts";
 import {
   cancelTranscriptJob,
   createVideoScreenshotPdf,
   createVideoSlidesPdf,
-  exportRoster,
   getCalendar,
   getCourseMedia,
-  getGradebook,
-  getGrading,
   getMediaCapabilities,
-  getRoster,
   getSettings,
   getTranscriptJobs,
   getTranscriptLearningSegments,
@@ -64,14 +46,12 @@ import {
   getVideoSubtitles,
   invoke,
   nextTranscriptPlaybackSequence,
-  openExternal,
   prepareTranscriptPlayback,
   retryTranscriptJob,
   revealAcademicExport,
   revealTranscriptArtifact,
   startTranscriptBatch,
   syncAllSubtitles,
-  updateGrading,
   updateTranscriptPlayback,
 } from "@/lib/api";
 import {
@@ -79,6 +59,8 @@ import {
   createBoundedReadPool,
 } from "@/lib/boundedReadPool";
 import { uniqueCalendarEventsById } from "@/lib/calendarEvents";
+import { applyChatDisplay } from "@/lib/chatDisplay";
+import { applyMailResourcePolicy } from "@/lib/mailResourcePolicy";
 import { parseMessageLink } from "@/lib/messageLink";
 import { applyThemeMode } from "@/lib/theme";
 import type {
@@ -86,8 +68,6 @@ import type {
   CalendarEventDto,
   CourseCapabilities,
   CourseMediaItemDto,
-  GradebookResult,
-  GradingSubmissionDto,
   SyncStatus,
   ThemeMode,
   TranscriptArtifact,
@@ -101,15 +81,11 @@ const views: ViewName[] = [
   "messages",
   "assignments",
   "materials",
-  "grades",
-  "roster",
-  "grading",
   "videos",
   "backup",
   "knowledge",
   "ai-chat",
   "settings",
-  "local-projects",
 ];
 const baseViews: ViewName[] = [
   "overview",
@@ -122,13 +98,11 @@ const baseViews: ViewName[] = [
   "knowledge",
   "ai-chat",
   "settings",
-  "local-projects",
 ];
 // 含未提交草稿的视图：后台同步完成后不自动用 key 重挂。
 const draftViews: ViewName[] = ["assignments", "grades", "grading"];
 // 同步进行中 sync_status 按 1.2s 轮询；连续失败约 10 次（≥12s）视为状态不可读。
 const SYNC_STATUS_FAILURE_LIMIT = 10;
-
 const pageAILabels: Record<ViewName, string> = {
   overview: "概览",
   calendar: "日程",
@@ -140,14 +114,11 @@ const pageAILabels: Record<ViewName, string> = {
   grading: "作业批改",
   videos: "课程视频",
   backup: "交大云盘",
-  "local-projects": "资料项目",
   knowledge: "课程知识库",
   "ai-chat": "AI 助手",
   settings: "设置",
 };
-
 type ReadRequest = BoundedReadRequest;
-
 // 转写任务的终态集合：没有进行中任务时降低轮询频率，避免无谓后端调用。
 // 注意与后端 transcript_service.FINAL_STATES 对齐：saved 是“为播放让路”的暂停态，
 // 属于 ACTIVE_STATES，不能当作终态，否则暂停中的任务会饿死轮询。
@@ -160,15 +131,12 @@ const transcriptTerminalStatuses = new Set<string>([
   "interrupted",
   "cancelled",
 ]);
-
 function useBoundedReadRequests(): ReadRequest {
   const pool = useRef<ReadRequest | null>(null);
   if (!pool.current) pool.current = createBoundedReadPool();
   return pool.current;
 }
-
 type ScheduleMode = "calendar" | "deadlines";
-
 function initialView(): ViewName {
   const requested = window.location.hash.replace("#/", "");
   const aliases: Record<string, ViewName> = {
@@ -178,39 +146,23 @@ function initialView(): ViewName {
   const value = aliases[requested] ?? (requested as ViewName);
   return views.includes(value) ? value : "overview";
 }
-
 function messageFrom(reason: unknown, fallback: string) {
   return reason instanceof Error ? reason.message : fallback;
 }
-
 function courseCapabilities(capabilities: AppCapabilities | null) {
   if (!capabilities) return [];
   return "items" in capabilities.courses
     ? capabilities.courses.items
     : [capabilities.courses];
 }
-
 function courseNumber(course: CourseCapabilities | undefined) {
   if (!course || !/^\d+$/.test(course.course_id)) return null;
   const value = Number(course.course_id);
   return Number.isSafeInteger(value) && value > 0 ? value : null;
 }
-
-function availableViewsFor(capabilities: AppCapabilities | null): ViewName[] {
-  const courses = courseCapabilities(capabilities);
-  const staffCourses = courses.filter(
-    (course) =>
-      course.roles.some((role) => role === "teacher" || role === "ta") &&
-      (course.can_manage_grades || course.can_view_submissions),
-  );
-  return [
-    ...baseViews,
-    ...(staffCourses.length
-      ? (["grades", "roster", "grading"] as ViewName[])
-      : []),
-  ];
+function availableViewsFor(_capabilities: AppCapabilities | null): ViewName[] {
+  return baseViews;
 }
-
 function eventDate(event: CalendarEventDto) {
   const assignment = event.assignment ?? {};
   const dueAt = assignment.due_at;
@@ -218,7 +170,6 @@ function eventDate(event: CalendarEventDto) {
     event.start_at ?? event.end_at ?? (typeof dueAt === "string" ? dueAt : null)
   );
 }
-
 function optionalIsoDate(value: unknown): string | null {
   if (typeof value !== "string" || !value.trim()) return null;
   const raw = value.trim().endsWith("Z")
@@ -227,7 +178,6 @@ function optionalIsoDate(value: unknown): string | null {
   const date = new Date(raw);
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
-
 function positiveInteger(value: unknown): number | null {
   if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) {
     return value;
@@ -236,7 +186,6 @@ function positiveInteger(value: unknown): number | null {
   const number = Number(value);
   return Number.isSafeInteger(number) && number > 0 ? number : null;
 }
-
 function adaptCalendarEvent(
   event: CalendarEventDto,
   index: number,
@@ -275,7 +224,6 @@ function adaptCalendarEvent(
           : null,
   };
 }
-
 function ScheduleAdapter({
   mode,
   syncStatus,
@@ -326,7 +274,6 @@ function ScheduleAdapter({
       calendarRequest.current += 1;
     };
   }, [loadCanvas, mode]);
-
   if (mode === "deadlines") return <DeadlinesView embedded />;
   return (
     <ScheduleView
@@ -351,437 +298,6 @@ function ScheduleAdapter({
     />
   );
 }
-
-function gradeStatus(submission: Record<string, unknown> | undefined) {
-  if (!submission) return "unsubmitted" as const;
-  if (submission.missing) return "unsubmitted" as const;
-  if (submission.late) return "late" as const;
-  if (submission.score != null || submission.grade != null)
-    return "graded" as const;
-  return submission.workflow_state === "submitted"
-    ? ("submitted" as const)
-    : ("unsubmitted" as const);
-}
-
-function adaptGradebook(result: GradebookResult) {
-  const assignments: GradeAssignment[] = result.assignments.map(
-    (assignment) => ({
-      id: String(assignment.id),
-      name: assignment.name ?? `作业 ${assignment.id}`,
-      pointsPossible:
-        typeof assignment.points_possible === "number"
-          ? assignment.points_possible
-          : null,
-    }),
-  );
-  const grouped = new Map(
-    result.submissions.map((group) => [
-      String(group.user_id ?? ""),
-      group.submissions ?? [],
-    ]),
-  );
-  const students: StudentGradeRow[] = result.students.map((student) => {
-    const studentId = String(student.id);
-    const submissions = grouped.get(studentId) ?? [];
-    return {
-      studentId,
-      studentName: student.name ?? `学生 ${studentId}`,
-      loginId: student.login_id,
-      grades: Object.fromEntries(
-        assignments.map((assignment) => {
-          const submission = submissions.find(
-            (item) => String(item.assignment_id) === assignment.id,
-          );
-          return [
-            assignment.id,
-            {
-              score:
-                typeof submission?.score === "number" ? submission.score : null,
-              displayGrade:
-                typeof submission?.grade === "string" ? submission.grade : null,
-              status: gradeStatus(submission),
-              editable: true,
-            },
-          ];
-        }),
-      ),
-    };
-  });
-  return { assignments, students };
-}
-
-function GradesAdapter({
-  courseId,
-  courseResolved,
-}: {
-  courseId: number | null;
-  courseResolved: boolean;
-}) {
-  const [book, setBook] = useState<GradebookResult | null>(null);
-  const [loading, setLoading] = useState(Boolean(courseId));
-  const [error, setError] = useState<string | null>(null);
-  const requestRef = useRef(0);
-  const load = useCallback(
-    async (silent = false) => {
-      if (!courseId) return;
-      const request = ++requestRef.current;
-      if (!silent) setLoading(true);
-      setError(null);
-      try {
-        const result = await getGradebook(courseId);
-        if (requestRef.current === request) setBook(result);
-      } catch (reason) {
-        if (requestRef.current === request)
-          setError(messageFrom(reason, "评分册加载失败"));
-      } finally {
-        if (requestRef.current === request) setLoading(false);
-      }
-    },
-    [courseId],
-  );
-  useEffect(() => {
-    void load();
-    return () => {
-      requestRef.current += 1;
-    };
-  }, [load]);
-  const adapted = useMemo(
-    () => (book ? adaptGradebook(book) : { assignments: [], students: [] }),
-    [book],
-  );
-  const save = async (input: GradeSaveInput) => {
-    if (!courseId) return;
-    const studentNumber = positiveInteger(input.studentId);
-    if (studentNumber === null) {
-      throw new Error("该成绩缺少有效学生标识，已取消保存。");
-    }
-    const assignmentNumber = positiveInteger(input.assignmentId);
-    if (assignmentNumber === null) {
-      throw new Error("作业标识无效，已取消保存。");
-    }
-    await updateGrading(courseId, assignmentNumber, studentNumber, {
-      grade: input.score,
-    });
-    await load(true);
-  };
-  return (
-    <GradesView
-      {...adapted}
-      loading={loading || !courseResolved}
-      error={error}
-      permissionDenied={courseResolved && !courseId}
-      onRetry={load}
-      onSaveGrade={save}
-    />
-  );
-}
-
-function memberRole(member: Record<string, unknown>) {
-  const roles = Array.isArray(member.academic_roles)
-    ? member.academic_roles.filter(
-        (role): role is string => typeof role === "string",
-      )
-    : [];
-  return roles.join("、") || "成员";
-}
-
-function memberSection(member: Record<string, unknown>) {
-  const enrollments = Array.isArray(member.enrollments)
-    ? member.enrollments
-    : [];
-  for (const item of enrollments) {
-    if (!item || typeof item !== "object") continue;
-    const enrollment = item as Record<string, unknown>;
-    const value = enrollment.course_section_id ?? enrollment.section_id;
-    if (typeof value === "string" || typeof value === "number")
-      return String(value);
-  }
-  return null;
-}
-
-function RosterAdapter({
-  courseId,
-  courseResolved,
-}: {
-  courseId: number | null;
-  courseResolved: boolean;
-}) {
-  const [members, setMembers] = useState<RosterMember[]>([]);
-  const [loading, setLoading] = useState(Boolean(courseId));
-  const [error, setError] = useState<string | null>(null);
-  const requestRef = useRef(0);
-  const load = useCallback(async () => {
-    if (!courseId) return;
-    const request = ++requestRef.current;
-    setLoading(true);
-    setError(null);
-    try {
-      const result = await getRoster(courseId);
-      if (requestRef.current !== request) return;
-      setMembers(
-        result.items.map((member) => ({
-          id: String(member.id),
-          name: member.name ?? `成员 ${member.id}`,
-          sortableName: member.sortable_name,
-          loginId: member.login_id,
-          email: member.email,
-          role: memberRole(member),
-          section: memberSection(member),
-          joinedAt: member.created_at,
-        })),
-      );
-    } catch (reason) {
-      if (requestRef.current === request)
-        setError(messageFrom(reason, "课程花名册加载失败"));
-    } finally {
-      if (requestRef.current === request) setLoading(false);
-    }
-  }, [courseId]);
-  useEffect(() => {
-    void load();
-    return () => {
-      requestRef.current += 1;
-    };
-  }, [load]);
-  const runExport = async (request: RosterExportRequest) => {
-    if (!courseId) return;
-    const ids = request.members
-      .map((member) => Number(member.id))
-      .filter((id) => Number.isSafeInteger(id) && id > 0);
-    // 空 user_ids 在后端表示导出全员；任何成员标识无效都取消，避免过量或静默缩水导出。
-    if (ids.length === 0 || ids.length !== request.members.length)
-      throw new Error("所选成员标识无效，已取消导出。");
-    if (ids.length > 500)
-      throw new Error("单次最多导出 500 名成员，请缩小筛选范围后重试。");
-    const result = await exportRoster(courseId, ids);
-    await revealAcademicExport(result.reveal_token);
-  };
-  return (
-    <RosterView
-      members={members}
-      loading={loading || !courseResolved}
-      error={error}
-      permissionDenied={courseResolved && !courseId}
-      onRetry={load}
-      onExport={runExport}
-    />
-  );
-}
-
-function adaptGradingSubmission(
-  submission: GradingSubmissionDto,
-  index: number,
-): GradingSubmission {
-  const user =
-    submission.user && typeof submission.user === "object"
-      ? submission.user
-      : {};
-  // 缺少真实学生 id 时不再用下标冒充，避免把评分写给另一位学生。
-  const studentId = String(submission.user_id ?? user.id ?? "");
-  const attachments = Array.isArray(submission.attachments)
-    ? submission.attachments
-    : [];
-  const comments = Array.isArray(submission.submission_comments)
-    ? submission.submission_comments
-    : [];
-  const status =
-    submission.missing ||
-    (submission.workflow_state === "unsubmitted" && !submission.submitted_at)
-      ? "missing"
-      : submission.late
-        ? "late"
-        : submission.score != null || submission.grade != null
-          ? "graded"
-          : "submitted";
-  return {
-    id: String(submission.id ?? `${studentId}:${index}`),
-    studentId,
-    studentName:
-      (typeof user.name === "string" && user.name) ||
-      (typeof user.display_name === "string" && user.display_name) ||
-      (studentId ? `学生 ${studentId}` : "学生（缺少标识）"),
-    loginId: typeof user.login_id === "string" ? user.login_id : null,
-    submittedAt: submission.submitted_at,
-    status,
-    score: submission.score,
-    displayGrade: submission.grade,
-    attempt: submission.attempt,
-    body: submission.body,
-    attachments: attachments.map((attachment, attachmentIndex) => ({
-      id: String(attachment.id ?? attachment.source_id ?? attachmentIndex),
-      name:
-        attachment.display_name ??
-        attachment.filename ??
-        `附件 ${attachmentIndex + 1}`,
-      size: attachment.size,
-      downloadStatus: "ready",
-    })),
-    comments: comments.map((comment, commentIndex) => ({
-      id: String(comment.id ?? commentIndex),
-      author: comment.author_name ?? comment.author?.display_name ?? "课程教师",
-      content: comment.comment ?? comment.text_comment ?? "",
-      createdAt: comment.created_at,
-    })),
-  };
-}
-
-function GradingAdapter({
-  courseId,
-  courseResolved,
-}: {
-  courseId: number | null;
-  courseResolved: boolean;
-}) {
-  const [assignments, setAssignments] = useState<GradeAssignment[]>([]);
-  const [selectedAssignmentId, setSelectedAssignmentId] = useState<string>("");
-  const selectedAssignmentIdRef = useRef("");
-  const [assignment, setAssignment] = useState<GradeAssignment | null>(null);
-  const [submissions, setSubmissions] = useState<GradingSubmission[]>([]);
-  const [loading, setLoading] = useState(Boolean(courseId));
-  const [error, setError] = useState<string | null>(null);
-  const gradingRequest = useRef(0);
-  // 提交附件是学生个人文件，不在课程资料表里，不能走 material_download；改用 Canvas 返回的下载链接。
-  // useRef 的初始值每次渲染都会求值，Map 改为惰性创建，避免每渲染分配一个随即丢弃的 Map。
-  const attachmentUrls = useRef<Map<string, string> | null>(null);
-  if (attachmentUrls.current === null) attachmentUrls.current = new Map();
-  const load = useCallback(
-    async (silent = false) => {
-      if (!courseId) return;
-      const request = ++gradingRequest.current;
-      if (!silent) setLoading(true);
-      setError(null);
-      try {
-        const book = await getGradebook(courseId);
-        if (gradingRequest.current !== request) return;
-        const availableAssignments = book.assignments.map((item) => ({
-          id: String(item.id),
-          name: item.name ?? `作业 ${item.id}`,
-          pointsPossible:
-            typeof item.points_possible === "number"
-              ? item.points_possible
-              : null,
-        }));
-        setAssignments(availableAssignments);
-        const nextAssignment =
-          availableAssignments.find(
-            (item) => item.id === selectedAssignmentIdRef.current,
-          ) ?? availableAssignments[0];
-        if (!nextAssignment) {
-          selectedAssignmentIdRef.current = "";
-          setSelectedAssignmentId("");
-          setAssignment(null);
-          setSubmissions([]);
-          return;
-        }
-        if (nextAssignment.id !== selectedAssignmentIdRef.current) {
-          selectedAssignmentIdRef.current = nextAssignment.id;
-          setSelectedAssignmentId(nextAssignment.id);
-        }
-        setAssignment(nextAssignment);
-        const result = await getGrading(courseId, Number(nextAssignment.id));
-        if (gradingRequest.current !== request) return;
-        const items =
-          "items" in result && Array.isArray(result.items)
-            ? result.items
-            : [result as GradingSubmissionDto];
-        const adapted = items.map(adaptGradingSubmission);
-        const urls = new Map<string, string>();
-        items.forEach((item, index) => {
-          const raw = Array.isArray(item.attachments) ? item.attachments : [];
-          adapted[index].attachments.forEach((attachment, attachmentIndex) => {
-            const url = raw[attachmentIndex]?.url;
-            if (typeof url === "string")
-              urls.set(`${adapted[index].id}\n${attachment.id}`, url);
-          });
-        });
-        attachmentUrls.current = urls;
-        setSubmissions(adapted);
-      } catch (reason) {
-        if (gradingRequest.current === request)
-          setError(messageFrom(reason, "作业提交加载失败"));
-      } finally {
-        if (gradingRequest.current === request) setLoading(false);
-      }
-    },
-    [courseId],
-  );
-  useEffect(() => {
-    void load();
-    return () => {
-      gradingRequest.current += 1;
-    };
-  }, [load]);
-  const update = async (
-    studentId: string,
-    payload: { grade?: number | null; comment?: string },
-  ) => {
-    if (!courseId || !assignment) return;
-    const studentNumber = positiveInteger(studentId);
-    if (studentNumber === null) {
-      throw new Error("该提交缺少学生标识，无法写入评分或评论。");
-    }
-    await updateGrading(
-      courseId,
-      Number(assignment.id),
-      studentNumber,
-      payload,
-    );
-    await load(true);
-  };
-  return (
-    <ContentReveal className="section-stack" ready={!loading && courseResolved}>
-      {assignments.length > 1 && (
-        <div className="finder-toolbar">
-          <label>
-            <span>作业</span>
-            <select
-              aria-label="选择要批改的作业"
-              value={selectedAssignmentId}
-              onChange={(event) => {
-                selectedAssignmentIdRef.current = event.target.value;
-                setSelectedAssignmentId(event.target.value);
-                void load();
-              }}
-            >
-              {assignments.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-      )}
-      <GradingView
-        assignmentName={assignment?.name}
-        maxScore={assignment?.pointsPossible}
-        submissions={submissions}
-        loading={loading || !courseResolved}
-        error={error}
-        permissionDenied={courseResolved && !courseId}
-        onRetry={load}
-        onSaveScore={({ studentId, score }) =>
-          update(studentId, { grade: score })
-        }
-        onAddComment={({ studentId, comment }) =>
-          update(studentId, { comment })
-        }
-        onDownloadAttachment={async (attachment, submission) => {
-          const url = attachmentUrls.current?.get(
-            `${submission.id}\n${attachment.id}`,
-          );
-          if (!url?.startsWith("https://")) {
-            throw new Error(
-              "该附件没有可用的 Canvas 下载链接，请在 Canvas 网页中查看。",
-            );
-          }
-          await openExternal(url);
-        }}
-      />
-    </ContentReveal>
-  );
-}
-
 function videoDisplayTitle(item: CourseMediaItemDto) {
   const parts: string[] = [];
   if (item.week_number) parts.push(`第${item.week_number}周`);
@@ -802,7 +318,6 @@ function videoDisplayTitle(item: CourseMediaItemDto) {
       : item.name;
   return withoutCourse || item.name;
 }
-
 function adaptVideo(item: CourseMediaItemDto): CourseVideoItem {
   const subtitle = item.subtitles?.find(
     (candidate) => typeof candidate.source_id === "string",
@@ -828,7 +343,6 @@ function adaptVideo(item: CourseMediaItemDto): CourseVideoItem {
     supportsSlidesPdf: item.supports_slides_pdf ?? false,
   };
 }
-
 function VideosAdapter({
   active = true,
   courseId,
@@ -845,7 +359,10 @@ function VideosAdapter({
   active?: boolean;
   courseId: number | null;
   courseName: string;
-  courseOptions: Array<{ id: number; name: string }>;
+  courseOptions: Array<{
+    id: number;
+    name: string;
+  }>;
   onCourseChange: (courseId: number) => void;
   courseResolved: boolean;
   courseResolutionFailed: boolean;
@@ -1041,7 +558,7 @@ function VideosAdapter({
         !force &&
         !hasActiveTranscriptJobs.current &&
         lastSuccessfulRead !== null &&
-        performance.now() - lastSuccessfulRead < 10_000
+        performance.now() - lastSuccessfulRead < 10000
       )
         return;
       // 记录本次读取启动时的本地动作版本，返回时用于识别在途期间的本地写入。
@@ -1196,6 +713,7 @@ function VideosAdapter({
           return {
             status: result.status,
             message: result.message,
+            document: result.document,
             isProcessing: result.is_processing,
             processingState: result.processing_state,
             processingDone: result.processing_done,
@@ -1328,8 +846,8 @@ function VideosAdapter({
     </>
   );
 }
-
 export default function App() {
+  const aiDrafts = useRef(new Map<string, AIComposerDraft>());
   const readRequest = useBoundedReadRequests();
   const [view, setViewState] = useState<ViewName>(initialView);
   const videoTarget = useRef<HTMLDivElement>(null);
@@ -1356,16 +874,8 @@ export default function App() {
     () => availableViewsFor(capabilities),
     [capabilities],
   );
-  const staffCourses = courseCapabilities(capabilities).filter(
-    (course) =>
-      course.roles.some((role) => role === "teacher" || role === "ta") &&
-      (course.can_manage_grades || course.can_view_submissions),
-  );
   const learnerCourses = courseCapabilities(capabilities).filter((course) =>
     course.roles.some((role) => ["student", "teacher", "ta"].includes(role)),
-  );
-  const [selectedStaffCourseId, setStaffCourseId] = useState<number | null>(
-    null,
   );
   const [selectedLearnerCourseId, setSelectedLearnerCourseId] = useState<
     number | null
@@ -1379,48 +889,10 @@ export default function App() {
     learnerCourseIds.includes(selectedLearnerCourseId)
       ? selectedLearnerCourseId
       : (learnerCourseIds[0] ?? null);
-
-  // 与 learnerCourseId 一样在渲染期派生：effect 同步会在能力解析后多提交一帧
-  // courseResolved=true 且 courseId=null，闪现并播报“无访问权限”后再重挂。
-  const staffCourseIds = staffCourses.flatMap((course) => {
-    const id = courseNumber(course);
-    return id ? [id] : [];
-  });
-  const staffCourseId =
-    selectedStaffCourseId && staffCourseIds.includes(selectedStaffCourseId)
-      ? selectedStaffCourseId
-      : (staffCourseIds[0] ?? null);
-
-  const coursePicker = (
-    courses: CourseCapabilities[],
-    value: number | null,
-    onChange: (value: number) => void,
-  ) =>
-    courses.length > 1 ? (
-      // div 的隐式 generic 角色禁止 aria-label（ARIA 1.2），补 role="group" 才能向辅助技术暴露分组名。
-      <div className="finder-toolbar" role="group" aria-label="课程范围">
-        <label>
-          <span>课程</span>
-          <select
-            aria-label="选择课程"
-            value={value ?? ""}
-            onChange={(event) => onChange(Number(event.target.value))}
-          >
-            {courses.map((course) => (
-              <option key={course.course_id} value={course.course_id}>
-                {course.course_name || `课程 ${course.course_id}`}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-    ) : null;
-
   const setView = (next: ViewName) => {
     window.location.hash = `/${next}`;
     setViewState(next);
   };
-
   const openSidebarAI = (request: SidebarAIRequest = {}) => {
     try {
       for (const key of [
@@ -1443,9 +915,6 @@ export default function App() {
       if (request.prompt) {
         const selection: Record<string, string | number | boolean | null> = {};
         if (view === "calendar") selection.schedule_mode = scheduleMode;
-        if (["grades", "roster", "grading"].includes(view) && staffCourseId) {
-          selection.course_id = staffCourseId;
-        }
         window.localStorage.setItem("ai-chat-pending-prompt", request.prompt);
         window.localStorage.setItem("ai-chat-auto-submit", "true");
         window.localStorage.setItem(
@@ -1468,7 +937,6 @@ export default function App() {
     setDrawerOpen(false);
     setView("ai-chat");
   };
-
   const headerActions: ReactNode = (
     <>
       {view === "calendar" && (
@@ -1489,19 +957,21 @@ export default function App() {
     </>
   );
   useLayoutEffect(() => applyThemeMode(themeMode), [themeMode]);
-
   useEffect(() => {
     let active = true;
     void getSettings()
       .then((settings) => {
-        if (active) setThemeMode(settings.theme_mode);
+        if (active) {
+          setThemeMode(settings.theme_mode);
+          applyChatDisplay(settings);
+          applyMailResourcePolicy(settings);
+        }
       })
       .catch(() => undefined);
     return () => {
       active = false;
     };
   }, []);
-
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
@@ -1535,11 +1005,9 @@ export default function App() {
       controller.abort();
     };
   }, [dataVersion, readRequest]);
-
   useEffect(() => {
     if (capabilities && !availableViews.includes(view)) setView("overview");
   }, [availableViews, capabilities, view]);
-
   useEffect(() => {
     if (window.location.hash === `#/${view}`) return;
     window.history.replaceState(
@@ -1548,7 +1016,6 @@ export default function App() {
       `${window.location.pathname}${window.location.search}#/${view}`,
     );
   }, [view]);
-
   useEffect(() => {
     const openMessage = (event: Event) => {
       const href = (event as CustomEvent).detail;
@@ -1560,13 +1027,11 @@ export default function App() {
     window.addEventListener("sjtu-open-message", openMessage);
     return () => window.removeEventListener("sjtu-open-message", openMessage);
   }, []);
-
   useEffect(() => {
     const onHash = () => setViewState(initialView());
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
-
   useEffect(() => {
     // macOS 原生拖放 hook 路径不会注入 document 级拦截：文件落在投放区外时阻止 WebView 默认打开文件并导航离开应用。
     // 不 stopPropagation，保证各投放区与 pywebview 的 drop 监听照常收到事件。
@@ -1586,7 +1051,6 @@ export default function App() {
       window.removeEventListener("drop", blockFileNavigation);
     };
   }, []);
-
   useEffect(() => {
     // 离开作业中心时丢弃未消费的日历定向目标，保证下次普通进入仍默认“全部”。
     if (view !== "assignments") setAssignmentTarget(null);
@@ -1596,7 +1060,6 @@ export default function App() {
     () => setAssignmentTarget(null),
     [],
   );
-
   const statusRequestPending = useRef(false);
   const syncAccepted = useRef(false);
   // 已受理的同步期间 sync_status 连续失败次数；达到上限即结束“同步中”，避免按钮永久禁用。
@@ -1705,7 +1168,6 @@ export default function App() {
       statusRequestPending.current = false;
     }
   }, [showToast, syncRequested]);
-
   useEffect(() => {
     let active = true;
     let pending = false;
@@ -1730,7 +1192,6 @@ export default function App() {
       document.removeEventListener("visibilitychange", refresh);
     };
   }, [loadStatus, syncRequested, syncStatus?.status]);
-
   const triggerSync = async () => {
     syncAccepted.current = false;
     statusFailures.current = 0;
@@ -1745,7 +1206,9 @@ export default function App() {
       duration: 0,
     });
     try {
-      const result = await invoke<{ status: string }>("sync_trigger");
+      const result = await invoke<{
+        status: string;
+      }>("sync_trigger");
       syncAccepted.current = true;
       showToast({
         id: "sync-operation",
@@ -1765,7 +1228,6 @@ export default function App() {
       });
     }
   };
-
   const syncing = syncRequested || syncStatus?.status === "syncing";
   return (
     <>
@@ -1773,7 +1235,12 @@ export default function App() {
         mode={view === "ai-chat" ? "assistant" : "workbench"}
       >
         {view === "ai-chat" ? (
-          <AIChatView onBack={() => setView("overview")} />
+          <AIComposerDraftContext.Provider value={aiDrafts.current}>
+            <AIChatView
+              onBack={() => setView("overview")}
+              onOpenSettings={() => setView("settings")}
+            />
+          </AIComposerDraftContext.Provider>
         ) : (
           <AppShell
             view={view}
@@ -1789,7 +1256,17 @@ export default function App() {
           >
             <div key={view} className="view-transition">
               {view === "overview" && (
-                <OverviewView key={dataVersion} navigate={setView} />
+                <OverviewView
+                  key={dataVersion}
+                  navigate={setView}
+                  onAssignment={(target) => {
+                    setAssignmentTarget(target);
+                    setView("assignments");
+                  }}
+                  onAskAI={(prompt) =>
+                    openSidebarAI({ prompt, newSession: true })
+                  }
+                />
               )}
               {view === "calendar" && (
                 <ScheduleAdapter
@@ -1850,62 +1327,8 @@ export default function App() {
               {view === "materials" && (
                 <CourseMaterialsView key={dataVersion} />
               )}
-              {view === "grades" && (
-                <div className="section-stack">
-                  {coursePicker(staffCourses, staffCourseId, setStaffCourseId)}
-                  <GradesAdapter
-                    key={`${dataVersion}:${staffCourseId}`}
-                    courseId={staffCourseId}
-                    courseResolved={capabilitiesInitialized}
-                  />
-                </div>
-              )}
-              {view === "roster" && (
-                <div className="section-stack">
-                  {coursePicker(staffCourses, staffCourseId, setStaffCourseId)}
-                  <RosterAdapter
-                    key={`${dataVersion}:${staffCourseId}`}
-                    courseId={staffCourseId}
-                    courseResolved={capabilitiesInitialized}
-                  />
-                </div>
-              )}
-              {view === "grading" && (
-                <div className="section-stack">
-                  {coursePicker(staffCourses, staffCourseId, setStaffCourseId)}
-                  <GradingAdapter
-                    key={`${dataVersion}:${staffCourseId}`}
-                    courseId={staffCourseId}
-                    courseResolved={capabilitiesInitialized}
-                  />
-                </div>
-              )}
               {view === "videos" && <div ref={videoTarget} />}
               {view === "backup" && <CloudDriveView />}
-              {view === "local-projects" && (
-                <LocalProjectsView
-                  onCompile={(project) => {
-                    try {
-                      window.localStorage.setItem(
-                        "knowledge-compiler-source",
-                        project.source_root,
-                      );
-                      window.localStorage.setItem(
-                        "knowledge-compiler-target",
-                        project.target_root,
-                      );
-                    } catch {
-                      showToast({
-                        kind: "error",
-                        message:
-                          "浏览器存储不可用，无法把项目路径传给知识库编译器。",
-                      });
-                      return;
-                    }
-                    setView("knowledge");
-                  }}
-                />
-              )}
               {view === "knowledge" && <KnowledgeCompilerView />}
               {view === "settings" && (
                 <SettingsView

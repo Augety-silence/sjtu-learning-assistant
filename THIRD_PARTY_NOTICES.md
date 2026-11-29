@@ -18,11 +18,14 @@
 | tzdata（Windows） | Apache-2.0 | https://github.com/python/tzdata |
 | pywebview | BSD-3-Clause | https://github.com/r0x0r/pywebview |
 | bottle、proxy_tools | MIT | https://github.com/bottlepy/bottle；https://github.com/jtushman/proxy_tools |
-| PyObjC（core、Cocoa、Quartz、Security、WebKit） | MIT | https://github.com/ronaldoussoren/pyobjc |
+| PyObjC（core、Cocoa、Quartz、Security、WebKit、EventKit） | MIT | https://github.com/ronaldoussoren/pyobjc |
 
 | imageio-ffmpeg（Python 包装库） | BSD-2-Clause | https://github.com/imageio/imageio-ffmpeg；不等于执行文件许可证。 |
 | FFmpeg（自编译独立执行文件） | LGPL-2.1-or-later；同源码另含兼容许可证 | 官方 n7.1.3 固定源码构建，禁用 GPL/nonfree 和外部自动探测；完整源码、许可、构建配方及平台清单随包发布，详见 licenses/FFmpeg.txt。 |
 | pypdf | BSD-3-Clause | https://github.com/py-pdf/pypdf |
+| python-docx 1.2.0、python-pptx 1.0.2 | MIT | https://github.com/python-openxml/python-docx；https://github.com/scanny/python-pptx；完整许可见 licenses/Python-DOCX.txt 与 Python-PPTX.txt。 |
+| lxml 6.2.0 | BSD-3-Clause 及内附第三方声明 | https://github.com/lxml/lxml；完整许可见 licenses/LXML.txt。 |
+| XlsxWriter 3.3.4 | BSD-2-Clause | https://github.com/jmcnamara/XlsxWriter；完整许可见 licenses/XlsxWriter.txt。 |
 | Pillow（运行时及构建） | MIT-CMU；另附第三方声明 | https://github.com/python-pillow/Pillow；完整声明随分发包元数据保留。 |
 
 Apple 的系统框架由 macOS 提供；Windows WebView2、.NET 运行时与系统通知框架由 Windows 提供。它们不会复制到本仓库。应用发布包应同时携带各分发包自带的完整许可证文本；本文件不是许可证全文的替代品。
@@ -97,3 +100,10 @@ SOFTWARE.
 发布构建不得收集 imageio-ffmpeg 供应商执行文件。应用使用专用 ffmpeg/bin 执行文件，由官方固定源码自编译；源码与 LGPLv2.1 全文放在 ffmpeg/source 和 ffmpeg/licenses，构建与校验脚本、平台清单随发布附带。校验实际许可证输出、编译开关、依赖、编解码和截图/音轨转换能力，缺少证据即拒绝发布。
 
 独立调用不免除许可证义务；用户可替换或按附带配方重建 FFmpeg。Windows 编译工具链的 GCC runtime linking exception 和系统依赖按实际构建清单记录；不把系统依赖误称为项目源码。
+
+## 内嵌文档渲染依赖
+
+- PDF.js / pdfjs-dist 6.5.438：Apache-2.0，https://github.com/mozilla/pdf.js；使用原 npm 包，文字层和 canvas 正文渲染，本机解析，不依赖 CDN。
+- docx-preview 0.4.1：Apache-2.0，https://github.com/VolodymyrBaydalka/docxjs；使用公开 renderAsync 接口。
+- pptx-preview 1.0.7：npm 元数据 ISC；作者 README 明确允许已发布 npm 包免费自用和商用。仅使用未经修改的已发布 npm 包及公开 init/preview 接口，不复制或修改供应商源码。作者授权原文保存在 licenses/PPTX-Preview.txt。
+- JSZip 3.10.1：MIT OR GPL-3.0-or-later；本项目选择 MIT 分支，https://github.com/Stuk/jszip，MIT 全文保存在 licenses/JSZip.txt。

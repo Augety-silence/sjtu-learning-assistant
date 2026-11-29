@@ -11,7 +11,7 @@ from sqlalchemy import inspect, select
 from sqlalchemy.orm import Session
 
 from desktop_app import DesktopBridge
-from sjtu_learning_assistant.dashboard_service import DashboardService, NotFoundError
+from sjtu_learning_assistant.dashboard_service import DashboardError, DashboardService, NotFoundError
 from sjtu_learning_assistant.local_settings import LocalSettings
 from sjtu_learning_assistant.database import create_database_engine, default_sqlite_url
 from sjtu_learning_assistant.desktop_database import SCHEMA_VERSION, bootstrap_sqlite, get_schema_version
@@ -121,6 +121,23 @@ class MessageServiceTests(unittest.TestCase):
             assignments_by_course={"1": [self.assignment]},
         )
         persist_emails(self.engine, [self.email], cursor="cursor")
+
+    def test_remote_mail_resource_obeys_global_policy_before_network(self):
+        from dataclasses import replace
+        from sjtu_learning_assistant.text_content import sanitize_html_with_resources
+        html, urls = sanitize_html_with_resources('<img src="https://images.example.com/logo.png">')
+        with Session(self.engine) as session:
+            email = session.scalar(select(Email).where(Email.source_id == "mail:1"))
+            email.body_html = html
+            session.commit()
+        resource_id = next(iter(urls))
+        with patch("sjtu_learning_assistant.dashboard_service.fetch_mail_image", return_value="data:image/png;base64,a") as fetch:
+            with self.assertRaisesRegex(DashboardError, "阻止邮件外部资源"):
+                self.service.message_resource("email", "mail:1", resource_id)
+            fetch.assert_not_called()
+            self.settings = replace(self.settings, mail_block_external_resources=False)
+            self.assertEqual({"data_url":"data:image/png;base64,a"}, self.service.message_resource("email", "mail:1", resource_id))
+            fetch.assert_called_once_with("https://images.example.com/logo.png")
 
     def test_messages_have_stable_ids_all_kinds_and_local_unread(self) -> None:
         rows = self.service.messages("all")

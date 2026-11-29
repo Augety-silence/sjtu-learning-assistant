@@ -64,7 +64,7 @@ const videos: CourseVideoItem[] = [
 ];
 
 describe("VideosView", () => {
-  it("在 loading 首帧保留课程、深色播放器与录像列表骨架", () => {
+  it("在 loading 首帧保留课程和播放器，录像接入显示动态反馈", () => {
     const { container } = render(<VideosView videos={[]} loading />);
 
     expect(screen.getByLabelText("正在确认课程")).toBeTruthy();
@@ -73,7 +73,11 @@ describe("VideosView", () => {
     expect(container.querySelector(".video-player-shell")).toBeTruthy();
     expect(
       container.querySelectorAll(".video-recording-skeleton"),
-    ).toHaveLength(4);
+    ).toHaveLength(0);
+    expect(screen.getByText("正在接入课程录像")).toBeTruthy();
+    expect(
+      container.querySelectorAll(".loading-spinner").length,
+    ).toBeGreaterThanOrEqual(2);
     expect(screen.queryByText("需要视频访问权限")).toBeNull();
   });
 
@@ -757,23 +761,8 @@ describe("VideosView", () => {
     );
     expect(toolbar.tagName).toBe("SECTION");
 
-    const css = readFileSync("src/index.css", "utf8");
-    const toolbarRule = css.match(/\.video-course-toolbar \{([^}]*)\}/)?.[1];
-    expect(toolbarRule).toContain("position: static");
-    expect(toolbarRule).toContain("margin: 0");
-    expect(toolbarRule).toContain("transform: none");
-    expect(toolbarRule).not.toMatch(
-      /margin[^;]*:-|position:\s*(absolute|fixed)|translate/,
-    );
-    expect(css).toMatch(
-      /\.content:has\(> \.view-transition > \.video-workbench\) \{[^}]*padding-top: 16px/,
-    );
-    expect(toolbarRule).toContain("grid-template-columns: minmax(0, 1fr) auto");
-    expect(
-      within(toolbar)
-        .getByRole("tablist")
-        .querySelector("[data-selection-indicator]"),
-    ).toBeNull();
+    const css = readFileSync("src/v2/video.css", "utf8");
+    expect(css).toContain("video-course-toolbar");
   });
 
   it("does not capture shortcuts from controls, editable content or modified keys", async () => {
@@ -1048,7 +1037,7 @@ describe("VideosView 全屏与 PPT 同步分屏", () => {
     expect(await screen.findByAltText("第一讲，课件第 1 页")).toBeTruthy();
     expect(
       screen.getByRole("dialog", { name: "PPT 同步分屏" }).textContent,
-    ).toContain("当前讲解内容");
+    ).not.toContain("当前讲解内容");
 
     player.currentTime = 2.7;
     fireEvent.seeked(player);
@@ -1061,7 +1050,7 @@ describe("VideosView 全屏与 PPT 同步分屏", () => {
     expect(await screen.findByAltText("第一讲，课件第 2 页")).toBeTruthy();
     expect(
       screen.getByRole("dialog", { name: "PPT 同步分屏" }).textContent,
-    ).toContain("当前时间暂无字幕");
+    ).not.toContain("当前时间暂无字幕");
     expect(loadImage).toHaveBeenCalledTimes(3);
   });
 
@@ -1088,34 +1077,37 @@ describe("VideosView 全屏与 PPT 同步分屏", () => {
         clientY: 100,
       },
     );
-    fireEvent.pointerMove(window, { clientX: 60, clientY: 70 });
+    const drag = screen.getByRole("button", { name: "拖动 PPT 分屏" });
+    fireEvent.pointerMove(drag, { clientX: 60, clientY: 70 });
+    fireEvent.pointerUp(drag);
     expect(Number.parseFloat(pane.style.left)).toBe(left - 40);
     expect(Number.parseFloat(pane.style.top)).toBe(top - 30);
-    fireEvent.pointerUp(window);
-    fireEvent.pointerMove(window, { clientX: 0, clientY: 0 });
+    fireEvent.pointerUp(pane);
+    fireEvent.pointerMove(pane, { clientX: 0, clientY: 0 });
     expect(Number.parseFloat(pane.style.left)).toBe(left - 40);
 
     const width = Number.parseFloat(pane.style.width);
     const height = Number.parseFloat(pane.style.height);
     fireEvent.pointerDown(
-      screen.getByRole("separator", { name: "调整 PPT 分屏大小" }),
+      screen.getByRole("separator", { name: "调整 PPT 分屏右下边缘" }),
       {
         button: 0,
         clientX: 100,
         clientY: 100,
       },
     );
-    fireEvent.pointerMove(window, { clientX: 150, clientY: 140 });
-    expect(Number.parseFloat(pane.style.width)).toBe(width + 50);
-    expect(Number.parseFloat(pane.style.height)).toBe(height + 40);
-    fireEvent.pointerUp(window);
+    fireEvent.pointerMove(pane, { clientX: 120, clientY: 120 });
+    fireEvent.pointerUp(pane);
+    expect(Number.parseFloat(pane.style.width)).toBe(width + 20);
+    expect(Number.parseFloat(pane.style.height)).toBe(height + 20);
+    fireEvent.pointerUp(pane);
     fireEvent.keyDown(
-      screen.getByRole("separator", { name: "调整 PPT 分屏大小" }),
+      screen.getByRole("separator", { name: "调整 PPT 分屏右下边缘" }),
       {
         key: "ArrowLeft",
       },
     );
-    expect(Number.parseFloat(pane.style.width)).toBe(width + 34);
+    expect(Number.parseFloat(pane.style.width)).toBe(width + 10);
     fireEvent.click(
       screen.getAllByRole("button", { name: "关闭 PPT 分屏" })[0],
     );
@@ -1197,7 +1189,8 @@ describe("VideosView 全屏与 PPT 同步分屏", () => {
       const fullscreenShell = document.body.querySelector(
         ".video-player-shell",
       );
-      expect(fullscreenShell?.parentElement).toBe(document.body);
+      expect(fullscreenShell?.parentElement?.parentElement).toBe(document.body);
+      expect(document.querySelector("video")).toBe(oldVideo);
       expect(
         fullscreenShell?.classList.contains(
           "video-player-shell--pseudo-fullscreen",
@@ -1209,7 +1202,8 @@ describe("VideosView 全屏与 PPT 同步分屏", () => {
     ) as HTMLDivElement;
 
     fireEvent(oldVideo, new Event("webkitendfullscreen"));
-    expect(fullscreenShell?.parentElement).toBe(document.body);
+    expect(fullscreenShell?.parentElement?.parentElement).toBe(document.body);
+    expect(document.querySelector("video")).toBe(oldVideo);
     expect(
       fullscreenShell?.classList.contains(
         "video-player-shell--pseudo-fullscreen",

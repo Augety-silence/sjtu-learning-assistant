@@ -1,0 +1,506 @@
+{
+  "version": "2.0.1",
+  "scope": "全局设置、状态图标与应用功能知识树",
+  "native": {
+    "ok": true,
+    "synthetic": true,
+    "production_writes": 0,
+    "checks": [
+      {
+        "width": 1000,
+        "theme": "light",
+        "font": "small",
+        "pixels": 14,
+        "ok": true
+      },
+      {
+        "width": 1000,
+        "theme": "light",
+        "font": "standard",
+        "pixels": 15,
+        "ok": true
+      },
+      {
+        "width": 1000,
+        "theme": "light",
+        "font": "large",
+        "pixels": 17,
+        "ok": true
+      },
+      {
+        "width": 760,
+        "theme": "dark",
+        "font": "small",
+        "pixels": 14,
+        "ok": true
+      },
+      {
+        "width": 760,
+        "theme": "dark",
+        "font": "standard",
+        "pixels": 15,
+        "ok": true
+      },
+      {
+        "width": 760,
+        "theme": "dark",
+        "font": "large",
+        "pixels": 17,
+        "ok": true
+      },
+      {
+        "search_settings": true,
+        "restore_category": true,
+        "ok": true
+      },
+      {
+        "width": 1000,
+        "mode": "light",
+        "previews": {
+          "count": 4,
+          "widths": [
+            155.5,
+            155.5,
+            155.5,
+            155.5
+          ],
+          "overflow": false,
+          "selected": "light"
+        },
+        "ok": true
+      },
+      {
+        "width": 1000,
+        "mode": "dark",
+        "previews": {
+          "count": 4,
+          "widths": [
+            155.5,
+            155.5,
+            155.5,
+            155.5
+          ],
+          "overflow": false,
+          "selected": "dark"
+        },
+        "ok": true
+      },
+      {
+        "width": 1000,
+        "mode": "system",
+        "previews": {
+          "count": 4,
+          "widths": [
+            155.5,
+            155.5,
+            155.5,
+            155.5
+          ],
+          "overflow": false,
+          "selected": "system"
+        },
+        "ok": true
+      },
+      {
+        "width": 1000,
+        "mode": "aime",
+        "previews": {
+          "count": 4,
+          "widths": [
+            155.5,
+            155.5,
+            155.5,
+            155.5
+          ],
+          "overflow": false,
+          "selected": "aime"
+        },
+        "ok": true
+      },
+      {
+        "width": 760,
+        "mode": "light",
+        "previews": {
+          "count": 4,
+          "widths": [
+            209,
+            209,
+            209,
+            209
+          ],
+          "overflow": false,
+          "selected": "light"
+        },
+        "ok": true
+      },
+      {
+        "width": 760,
+        "mode": "dark",
+        "previews": {
+          "count": 4,
+          "widths": [
+            209,
+            209,
+            209,
+            209
+          ],
+          "overflow": false,
+          "selected": "dark"
+        },
+        "ok": true
+      },
+      {
+        "width": 760,
+        "mode": "system",
+        "previews": {
+          "count": 4,
+          "widths": [
+            209,
+            209,
+            209,
+            209
+          ],
+          "overflow": false,
+          "selected": "system"
+        },
+        "ok": true
+      },
+      {
+        "width": 760,
+        "mode": "aime",
+        "previews": {
+          "count": 4,
+          "widths": [
+            209,
+            209,
+            209,
+            209
+          ],
+          "overflow": false,
+          "selected": "aime"
+        },
+        "ok": true
+      },
+      {
+        "icon_dimensions": {
+          "spinner": 10,
+          "glyph": 10,
+          "main": 17,
+          "badge": 12
+        },
+        "ok": true
+      },
+      {
+        "loading": {
+          "dynamic": true,
+          "static_skeletons": 0,
+          "warning_stroke": "none",
+          "warning_fill": "rgb(244, 196, 79)"
+        },
+        "samples": [
+          {
+            "x": 53,
+            "y": 101,
+            "transform": "matrix(0.999033, 0.043968, -0.043968, 0.999033, 0, 0)",
+            "duration": "1s",
+            "easing": "linear",
+            "viewBox": "0 0 24 24",
+            "glyph": true
+          },
+          {
+            "x": 53,
+            "y": 101,
+            "transform": "matrix(0.535827, 0.844328, -0.844328, 0.535827, 0, 0)",
+            "duration": "1s",
+            "easing": "linear",
+            "viewBox": "0 0 24 24",
+            "glyph": true
+          },
+          {
+            "x": 53,
+            "y": 101,
+            "transform": "matrix(-0.397148, 0.917755, -0.917755, -0.397148, 0, 0)",
+            "duration": "1s",
+            "easing": "linear",
+            "viewBox": "0 0 24 24",
+            "glyph": true
+          },
+          {
+            "x": 53,
+            "y": 101,
+            "transform": "matrix(-0.983445, 0.181206, -0.181206, -0.983445, 0, 0)",
+            "duration": "1s",
+            "easing": "linear",
+            "viewBox": "0 0 24 24",
+            "glyph": true
+          },
+          {
+            "x": 53,
+            "y": 101,
+            "transform": "matrix(-0.711536, -0.70265, 0.70265, -0.711536, 0, 0)",
+            "duration": "1s",
+            "easing": "linear",
+            "viewBox": "0 0 24 24",
+            "glyph": true
+          },
+          {
+            "x": 53,
+            "y": 101,
+            "transform": "matrix(0.187381, -0.982287, 0.982287, 0.187381, 0, 0)",
+            "duration": "1s",
+            "easing": "linear",
+            "viewBox": "0 0 24 24",
+            "glyph": true
+          },
+          {
+            "x": 53,
+            "y": 101,
+            "transform": "matrix(0.917755, -0.397148, 0.397148, 0.917755, 0, 0)",
+            "duration": "1s",
+            "easing": "linear",
+            "viewBox": "0 0 24 24",
+            "glyph": true
+          },
+          {
+            "x": 53,
+            "y": 101,
+            "transform": "matrix(0.840945, 0.541121, -0.541121, 0.840945, 0, 0)",
+            "duration": "1s",
+            "easing": "linear",
+            "viewBox": "0 0 24 24",
+            "glyph": true
+          }
+        ],
+        "ok": true
+      },
+      {
+        "scroll": {
+          "scrolls": [
+            "ui2-floating-menu sync-floating-menu"
+          ],
+          "scrollTop": 180,
+          "bodyScroll": 0,
+          "bottom": 462,
+          "viewport": 792
+        },
+        "ok": true
+      },
+      {
+        "calendar": {
+          "foreground": "rgb(25, 25, 25)",
+          "background": "rgb(241, 241, 241)",
+          "width": 30,
+          "height": 30,
+          "day": "29",
+          "theme": "dark"
+        },
+        "ok": true
+      },
+      {
+        "reduced_motion_rules_applied": true,
+        "keyboard_escape": true,
+        "ok": true
+      }
+    ],
+    "rotation_samples": [
+      {
+        "x": 53,
+        "y": 101,
+        "transform": "matrix(0.999033, 0.043968, -0.043968, 0.999033, 0, 0)",
+        "duration": "1s",
+        "easing": "linear",
+        "viewBox": "0 0 24 24",
+        "glyph": true
+      },
+      {
+        "x": 53,
+        "y": 101,
+        "transform": "matrix(0.535827, 0.844328, -0.844328, 0.535827, 0, 0)",
+        "duration": "1s",
+        "easing": "linear",
+        "viewBox": "0 0 24 24",
+        "glyph": true
+      },
+      {
+        "x": 53,
+        "y": 101,
+        "transform": "matrix(-0.397148, 0.917755, -0.917755, -0.397148, 0, 0)",
+        "duration": "1s",
+        "easing": "linear",
+        "viewBox": "0 0 24 24",
+        "glyph": true
+      },
+      {
+        "x": 53,
+        "y": 101,
+        "transform": "matrix(-0.983445, 0.181206, -0.181206, -0.983445, 0, 0)",
+        "duration": "1s",
+        "easing": "linear",
+        "viewBox": "0 0 24 24",
+        "glyph": true
+      },
+      {
+        "x": 53,
+        "y": 101,
+        "transform": "matrix(-0.711536, -0.70265, 0.70265, -0.711536, 0, 0)",
+        "duration": "1s",
+        "easing": "linear",
+        "viewBox": "0 0 24 24",
+        "glyph": true
+      },
+      {
+        "x": 53,
+        "y": 101,
+        "transform": "matrix(0.187381, -0.982287, 0.982287, 0.187381, 0, 0)",
+        "duration": "1s",
+        "easing": "linear",
+        "viewBox": "0 0 24 24",
+        "glyph": true
+      },
+      {
+        "x": 53,
+        "y": 101,
+        "transform": "matrix(0.917755, -0.397148, 0.397148, 0.917755, 0, 0)",
+        "duration": "1s",
+        "easing": "linear",
+        "viewBox": "0 0 24 24",
+        "glyph": true
+      },
+      {
+        "x": 53,
+        "y": 101,
+        "transform": "matrix(0.840945, 0.541121, -0.541121, 0.840945, 0, 0)",
+        "duration": "1s",
+        "easing": "linear",
+        "viewBox": "0 0 24 24",
+        "glyph": true
+      }
+    ],
+    "system_reduce_motion": false,
+    "icon_dimensions": {
+      "spinner": 10,
+      "glyph": 10,
+      "main": 17,
+      "badge": 12
+    }
+  },
+  "live_model": {
+    "ok": true,
+    "live_model": true,
+    "model": "deepseek-reasoner",
+    "isolated_database": true,
+    "production_user_data_writes": 0,
+    "cases": [
+      {
+        "question": "发送快捷键在哪？简短告诉我入口",
+        "answer": "入口：工作台 → 设置 → 通用（AI 左侧底部“设置”也可进入）。\n\n在其中调整发送快捷键，可选 Enter 或 ⌘/Ctrl+Enter，修改自动保存，已有会话立即生效。",
+        "status": "completed",
+        "tools": [
+          "get_app_guide"
+        ],
+        "seconds": 14.87,
+        "ok": true
+      },
+      {
+        "question": "怎么配置 Tavily 联网搜索？告诉我正确页面与工具权限",
+        "answer": "配置 Tavily 联网搜索的步骤和工具权限如下：\n\n## 正确页面\n\n**入口：工作台 → AI 助手 → 左侧「MCP 服务」→ 服务卡片配置浮层**\n\n## 配置步骤\n\n1. **导入配置**：在 AI 助手左侧的 MCP 服务页，使用「添加」入口导入 Tavily 的 MCP JSON 配置。\n2. **配置 API Key**：Tavily 本地 npx 服务需要 `TAVILY_API_KEY` 环境变量（在服务卡片的配置浮层中设置）。\n3. **启用并重新连接**：点服务卡片打开配置浮层，启用服务后重新连接，让应用发现工具。\n4. **授权工具**：在连接成功发现的工具列表中，授权 `tavily_search`。\n5. **验证**：在配置浮层用测试搜索词跑一次，确认返回的实际来源可用。\n\n## 关键权限/前提\n\n| 条件 | 说明 |\n|---|---|\n| 使用综合助手 | 只有**综合助手**能调用获授权的外部 MCP 服务 |\n| 授权 tavily_search | 连接成功且工具已授权后，综合助手才能执行联网搜索 |\n| 资料库助手限制 | 资料库助手**禁止外部 MCP**，联网需求必须先切换到综合助手 |\n| 上游限制 | 未连接、未发现工具、缺授权或 Tavily 上游限流都会导致搜索失败 |\n\n## 常见失败原因\n\n- 没设 `TAVILY_API_KEY` 环境变量 → 本地 npx 服务无法通过认证\n- 服务未启用或未重新连接 → 工具列表里看不到 `tavily_search`\n- 当前在资料库助手会话 → 无法使用外部 MCP，需切换综合助手\n\n需要我帮你验证当前会话是否已连接 Tavily 服务吗？",
+        "status": "completed",
+        "tools": [
+          "get_app_guide",
+          "get_app_guide",
+          "get_app_guide"
+        ],
+        "seconds": 29.21,
+        "ok": true
+      },
+      {
+        "question": "Word/PPT 怎么输出？告诉我入口和确认步骤",
+        "answer": "## Word/PPT 输出入口与确认步骤\n\n**入口**：AI 助手 → 左侧“当前 Agent”下拉 → 切换到**综合助手**，并在 AI 助手 → 左侧“工作区”授权选择一个本地文件夹。\n\n**确认步骤**：\n\n1. **提出需求**：在对话中说明文件名、格式（DOCX / PPTX / XLSX）和内容。\n2. **接收提议**：模型会用 `propose_office_document` 生成结构化 Office 文件提议，并展示预览。\n3. **确认写入**：检查预览无误后确认，文件才会写入工作区。\n\n**注意边界**：\n\n- 仅有文字回复不表示文件已生成，必须收到有效的文件提议并确认写入。\n- 旧版 .doc/.ppt 二进制格式不等于 .docx/.pptx；Markdown、纯文本等文件走 `propose_file_change`，不走 Office 输出。\n- 确认后在应用中可看到写入结果，就绪后请告诉我，我可以帮你继续调整内容或核查文件。",
+        "status": "completed",
+        "tools": [
+          "get_app_guide",
+          "get_app_guide"
+        ],
+        "seconds": 28.47,
+        "ok": true
+      },
+      {
+        "question": "我们应用的整体项目架构是怎样的？简短介绍前后端与AI模块",
+        "answer": "根据本应用自带的功能知识树（架构节点），整体项目架构如下：\n\n## 架构总览\n界面 → 桌面桥 → Python 服务 → AI 工具链，分层清晰：\n\n- **前端（dashboard-web）**：React + TypeScript。`App.tsx` 负责页面入口，`v2/Shell.tsx` 负责 2.0 导航。工作台即由这套界面构成。\n- **桌面壳（desktop_app.py）**：使用 pywebview 打开原生窗口，通过 DesktopBridge 把界面操作交给 Python 侧的 DashboardService。\n- **后端服务（DashboardService）**：管理 SQLite 学习数据、本地归档、课程知识编译、视频、Mac 原生日历与 AI 工具，是数据与能力的核心。\n- **AI 模块**：`AgentLoop` 组织模型、上下文与工具调用；`ReadOnlyToolRegistry` 负责工具注册与校验；`agent_presets` 控制“综合助手 / 资料库助手”两个 Agent 的权限边界。\n\n## 数据流\n1. 你在 React 界面操作 → DesktopBridge 调用 Python `DashboardService`\n2. 服务读写 SQLite / 本地归档中的学习数据\n3. 需要 AI 时由 `AgentLoop` 调度工具，模型与上下文在此组织\n\n## 备注\n- 知识树与课程 Wiki 是两套独立检索：指南是静态功能树，Wiki 是学习内容，不会混在一起。\n- 以上是随版本打包的架构说明，不代表当前账号已连接任何服务或凭据状态。",
+        "status": "completed",
+        "tools": [
+          "get_app_guide"
+        ],
+        "seconds": 41.16,
+        "ok": true
+      }
+    ]
+  },
+  "frozen_app_guide": {
+    "ok": true,
+    "version": "2.0.1",
+    "revision": "2026-11-29-global-settings",
+    "nodes": 18,
+    "isolated_database": true,
+    "live_model": false,
+    "production_writes": 0,
+    "cases": [
+      {
+        "agent": "general",
+        "ok": true
+      },
+      {
+        "agent": "knowledge",
+        "ok": true
+      }
+    ]
+  },
+  "installed_startup": {
+    "app_shell": true,
+    "backend": "reject-only",
+    "bridge_ready": true,
+    "data_isolated": true,
+    "frontend": {
+      "fingerprint": "6cc76691babd8e72",
+      "path": "dashboard-web/dist/index.html",
+      "sha256": "6cc76691babd8e7218f8add1d17789aff1aa18601d1260db944b1238d4066a93"
+    },
+    "network_blocked": true,
+    "reason": "ok",
+    "renderer": "wkwebview",
+    "result": "passed",
+    "schema_version": 1
+  },
+  "installed_hashes": {
+    "ok": true,
+    "version": "2.0.1",
+    "frontend_files": 280,
+    "binary_matches": true,
+    "system_authorization_window": false
+  },
+  "deployment": {
+    "installed": true,
+    "ai_restored": true,
+    "protected_files": 70033,
+    "protected_files_changed": 0,
+    "backup_created": true
+  },
+  "checks": {
+    "frontend_suite_before_guide_label": 711,
+    "final_frontend_lint": "passed",
+    "final_frontend_build": "passed",
+    "app_runtime_tests": 61,
+    "app_runtime_subtests": 15,
+    "desktop_settings_tests": 64,
+    "desktop_settings_subtests": 60,
+    "macos_bundle": "passed",
+    "office_frozen": "passed",
+    "ffmpeg": "passed"
+  },
+  "limits": [
+    "原生设置验收使用合成页面与数据；不代表生产账号全部授权。",
+    "真实模型验收使用本机配置的 deepseek-reasoner；隔离数据库，不读取生产课程或邮件。",
+    "Windows 尚未真机验收，未增加 Outlook 原生双向同步。",
+    "版本保持 2.0.1；本批不推送 GitHub。"
+  ]
+}

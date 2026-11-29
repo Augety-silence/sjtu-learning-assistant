@@ -1,3 +1,4 @@
+import { applyChatDisplay, SETTINGS_CHANGED_EVENT } from "@/lib/chatDisplay";
 import type {
   BackupStartResult,
   BackupStatus,
@@ -38,6 +39,80 @@ export type ProviderUsageSummary = {
 
 export const getProviderUsage = () =>
   invoke<ProviderUsageSummary>("provider_usage_summary");
+
+export type MailAttachment = {
+  id: string;
+  name: string;
+  size: number;
+  mime: string;
+  sha256: string;
+};
+export type MailDraft = {
+  to: string;
+  cc: string;
+  bcc: string;
+  subject: string;
+  body: string;
+  attachments?: MailAttachment[];
+};
+export type PreparedMail = {
+  draft_id: string;
+  confirmation_token: string;
+  from: string;
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  body: string;
+  attachments?: MailAttachment[];
+};
+export type MailDelivery = {
+  draft_id: string;
+  status: "draft" | "sending" | "submitted" | "failed" | "unknown";
+  message: string;
+  message_id?: string;
+};
+export const getMailSendConfig = () =>
+  invoke<{ account: string; configured: boolean }>("mail_send_status");
+export const prepareMail = (draft: MailDraft & { request_id: string }) =>
+  invoke<PreparedMail>("mail_prepare", {
+    request_id: draft.request_id,
+    to: draft.to,
+    cc: draft.cc,
+    bcc: draft.bcc,
+    subject: draft.subject,
+    body: draft.body,
+    attachment_ids: (draft.attachments ?? []).map((item) => item.id),
+  });
+export const pickMailAttachments = () =>
+  invoke<{ cancelled: boolean; attachments: MailAttachment[] }>(
+    "mail_attachment_pick",
+  );
+export const uploadMailAttachment = async (file: File) => {
+  if (file.size > 20 * 1024 * 1024) throw new Error("单个附件不能超过20MB。");
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const parts: string[] = [];
+  for (let offset = 0; offset < bytes.length; offset += 32768)
+    parts.push(String.fromCharCode(...bytes.subarray(offset, offset + 32768)));
+  return invoke<MailAttachment>("mail_attachment_upload", {
+    name: file.name,
+    content_base64: btoa(parts.join("")),
+  });
+};
+export const removeMailAttachment = (attachment: MailAttachment) =>
+  invoke<{ removed: boolean }>("mail_attachment_remove", {
+    attachment_id: attachment.id,
+  });
+export const sendMail = (draft: PreparedMail) =>
+  invoke<MailDelivery>("mail_send", {
+    draft_id: draft.draft_id,
+    confirmation_token: draft.confirmation_token,
+  });
+export const getMailDeliveryStatus = (draft: PreparedMail) =>
+  invoke<MailDelivery>("mail_send_status", {
+    draft_id: draft.draft_id,
+    confirmation_token: draft.confirmation_token,
+  });
 
 export const getMarkdownSyncProgress = () =>
   invoke<import("@/lib/types").MarkdownSyncProgressState>(
@@ -290,10 +365,12 @@ export function updateSettings(
       | "asr_endpoint"
       | "asr_model"
       | "ai_chat_send_shortcut"
+      | "ai_chat_font_size"
       | "ai_reply_language"
       | "ai_attachment_context_budget"
       | "ai_auto_open_activity"
       | "ai_code_line_numbers"
+      | "mail_block_external_resources"
       | "theme_mode"
     >
   >,
@@ -301,7 +378,17 @@ export function updateSettings(
   return invoke<import("@/lib/types").SettingsStatus>(
     "settings_update",
     payload,
-  );
+  ).then((settings) => {
+    applyChatDisplay(settings);
+    if (
+      typeof CustomEvent !== "undefined" &&
+      typeof window.dispatchEvent === "function"
+    )
+      window.dispatchEvent(
+        new CustomEvent(SETTINGS_CHANGED_EVENT, { detail: settings }),
+      );
+    return settings;
+  });
 }
 
 export function testAiConnection() {
@@ -340,6 +427,7 @@ export function searchCompiledKnowledge(
   offset = 0,
   folder = "",
   scope?: { termId: string; courseId: string },
+  directChildren = false,
 ) {
   return invoke<import("@/lib/types").CompiledKnowledgeSearch>(
     "compiled_knowledge_search",
@@ -351,6 +439,7 @@ export function searchCompiledKnowledge(
       ...(folder ? { folder } : {}),
       ...(scope?.termId ? { term_id: scope.termId } : {}),
       ...(scope?.courseId ? { course_id: scope.courseId } : {}),
+      ...(directChildren ? { direct_children: true } : {}),
     },
   );
 }
@@ -369,12 +458,35 @@ export function openCompiledKnowledge(sourceId: string, documentId = "") {
   });
 }
 
+export function authorizeUnifiedKeychain() {
+  return invoke<import("@/lib/types").SettingsStatus>(
+    "settings_keychain_authorize",
+  );
+}
+
+export function previewAiFileChange(changeId: string) {
+  return invoke<import("@/lib/types").MaterialPreview>(
+    "ai_file_change_preview",
+    { change_id: changeId },
+  );
+}
+
+export function openAiFileChange(changeId: string, reveal = false) {
+  return invoke<{ status: string }>(
+    reveal ? "ai_file_change_reveal" : "ai_file_change_open",
+    { change_id: changeId },
+  );
+}
+
 export function getKnowledgeMCPConfig() {
   return invoke<{
     command: string;
     args: string[];
     env?: Record<string, string>;
-  }>("mcp_config");
+    transport: string;
+    read_only: boolean;
+    tools: string[];
+  }>("knowledge_mcp_config");
 }
 
 export function saveCredential(
@@ -582,7 +694,8 @@ function emitAIStreamEvents(
       event.kind === "content_delta" ||
       event.kind === "reasoning_delta" ||
       event.kind === "progress_delta" ||
-      event.kind === "answer_start"
+      event.kind === "answer_start" ||
+      event.kind === "response_reset"
     ) {
       emitAIStream({
         type: event.kind,
@@ -759,6 +872,7 @@ export async function sendAiChatMessage(
     signal?: AbortSignal;
     pollSignal?: AbortSignal;
     onTaskStart?: (taskId: string) => void;
+    skillIds?: string[];
   } = {},
 ) {
   // 已中止的 signal 不再启动后端任务（避免白白创建再取消）。
@@ -772,6 +886,7 @@ export async function sendAiChatMessage(
       model,
       thinking_depth: thinkingDepth,
       preset_id: presetId,
+      ...(options.skillIds?.length ? { skill_ids: options.skillIds } : {}),
       ...(attachmentIds ? { attachment_ids: attachmentIds } : {}),
       ...(pageContext ? { page_context: pageContext } : {}),
     },
@@ -1099,9 +1214,14 @@ export function prepareDriveDownload(path: string[], transferId: string) {
   });
 }
 
-export function downloadDriveItem(path: string[], transferId?: string) {
+export function downloadDriveItem(
+  path: string[],
+  transferId?: string,
+  saveMode?: "dialog" | "downloads",
+) {
   return invoke<import("@/lib/types").DriveDownloadResult>("drive_download", {
     path,
+    ...(saveMode ? { save_mode: saveMode } : {}),
     ...(transferId ? { transfer_id: transferId } : {}),
   });
 }
@@ -1511,6 +1631,13 @@ export function nextTranscriptPlaybackSequence(previous = 0, now = Date.now()) {
 }
 
 export interface TranscriptLearningSegmentsDto {
+  document?: {
+    status: string;
+    content?: string;
+    title?: string;
+    message?: string;
+    user_modified?: boolean;
+  };
   status: "ready" | "processing" | "empty";
   message?: string;
   source_version?: string;
@@ -1656,30 +1783,6 @@ export function cancelKnowledgeCompiler() {
     "knowledge_compiler_cancel",
   );
 }
-export function listLocalProjects() {
-  return invoke<import("@/lib/types").LocalProjectList>("local_projects_list");
-}
-
-export function addLocalProject(sourceRoot: string, targetRoot: string) {
-  return invoke<import("@/lib/types").LocalProject>("local_projects_add", {
-    source_root: sourceRoot,
-    target_root: targetRoot,
-  });
-}
-
-export function refreshLocalProject(projectId: string) {
-  return invoke<import("@/lib/types").LocalProject>("local_projects_refresh", {
-    project_id: projectId,
-  });
-}
-
-export function removeLocalProject(projectId: string) {
-  return invoke<{ project_id: string; removed: boolean }>(
-    "local_projects_remove",
-    { project_id: projectId },
-  );
-}
-
 export const getRecordingASRStatus = () =>
   invoke<import("@/lib/types").RecordingASRStatus>("recording_asr_status");
 export const getRecordingASRJobs = (limit = 100) =>

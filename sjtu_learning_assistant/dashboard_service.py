@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from sjtu_learning_assistant.native_calendar import native_calendar_service
+
 import base64
 import hashlib
 import json
@@ -16,7 +18,7 @@ import threading
 import time
 import uuid
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from math import isfinite
 from urllib.parse import urljoin, urlparse, urlsplit
 from datetime import datetime, timedelta, timezone
@@ -85,10 +87,7 @@ from sjtu_learning_assistant.knowledge_compiler import (
     KnowledgeAPIError,
     KnowledgeCompilerService,
 )
-from sjtu_learning_assistant.local_projects import (
-    LocalProjectError,
-    LocalProjectService,
-)
+
 from sjtu_learning_assistant.database import APP_SUPPORT_DIR
 from sjtu_learning_assistant.sync_diagnostics import diagnostic_run, diagnostic_stage, record_event
 from sjtu_learning_assistant.course_markdown_sync import CourseMarkdownSync
@@ -420,6 +419,8 @@ class DashboardService:
         )
         self.ai_changes_dir = Path(ai_changes_dir or customization_root / "ai_file_changes")
         self.settings_store = settings_store or SettingsStore()
+        from sjtu_learning_assistant.mail_send import MailSender
+        self.mail_sender = MailSender(customization_root / "mail_outbox.sqlite3")
         self._archive_root_override = archive_root
         settings = self.settings_store.resolve(archive_root=archive_root)
         self.archive_root = Path(settings.archive_root)
@@ -531,8 +532,8 @@ class DashboardService:
         """Expose feature availability without granting permissions from renderer claims."""
         result: dict[str, Any] = {
             "media": self.media_features.capabilities(),
-            "update": {"check_only": True, "automatic_install": False},
-            "mcp": {"transport": "stdio", "read_only": True},
+            "update": {"check_only": not bool(getattr(self, "automatic_updater", None)), "automatic_install": bool(getattr(self, "automatic_updater", None))},
+            "mcp": {"transport": "stdio", "read_only": False, "calendar_write_requires_connection": True},
         }
         result["courses"] = self.course_capabilities(course_id)
         result["ai"] = self.ai_capabilities()
@@ -1305,7 +1306,11 @@ class DashboardService:
     def transcript_learning_segments(self, course_id, source_id):
         self._transcript_playback_scope(course_id, source_id)
         try:
-            return self._transcript_service().learning_segments(source_id)
+            service = self._transcript_service()
+            result = service.learning_segments(source_id)
+            if hasattr(service, "learning_document"):
+                result["document"] = service.learning_document(source_id)
+            return result
         except TranscriptError as exc:
             raise DashboardError(str(exc)) from None
 
@@ -1448,13 +1453,21 @@ class DashboardService:
         return {"data_url": f"data:{mime_type};base64,{encoded}"}
 
     def update_check(self) -> dict[str, Any]:
-        """Check metadata and return a plan; this method never installs an update."""
+        """正式桌面版本检查到新版后立即启动唯一后台下载。"""
         from sjtu_learning_assistant.sync_diagnostics import diagnostic_run, diagnostic_stage
 
         with diagnostic_run(source="update"), diagnostic_stage("update", "release_metadata"):
-            result = self.update_service.check()
+            updater = getattr(self, "automatic_updater", None)
+            result = self.update_service.check(prefer_portable=True) if updater else self.update_service.check()
         payload = self._dto(result)
-        payload["automatic_install"] = False
+        payload["automatic_install"] = bool(updater)
+        if updater:
+            if result.update_available and result.download_plan:
+                payload["installation"] = updater.start(result.download_plan)
+            else:
+                payload["installation"] = updater.status()
+                if result.update_available:
+                    payload["installation"] = dict(phase="failed", message="官方发布记录未提供可校验的本机安装包，请查看发布页。")
         return payload
 
     @staticmethod
@@ -1467,8 +1480,19 @@ class DashboardService:
             "transport": "stdio",
             "command": command,
             "args": args,
-            "read_only": True,
+            "read_only": False,
+            "calendar_write_requires_connection": True,
         }
+
+    @staticmethod
+    def knowledge_mcp_config() -> dict[str, Any]:
+        from sjtu_learning_assistant.mcp_server import KNOWLEDGE_TOOLS
+        if getattr(sys, "frozen", False):
+            command, args = sys.executable, ["--knowledge-mcp-stdio"]
+        else:
+            command, args = sys.executable, ["-m", "sjtu_learning_assistant.mcp_server", "--knowledge-only"]
+        return dict(name="课程知识库", transport="stdio", command=command, args=args,
+                    read_only=True, tools=list(KNOWLEDGE_TOOLS), startup="on_demand")
 
     # Small semantic aliases keep the service usable outside the pywebview bridge.
     calendar_overview = calendar
@@ -2337,6 +2361,8 @@ class DashboardService:
                 raise NotFoundError("未找到消息资源。")
             resource_url = resource_urls.get(resource_id)
             if resource_url is not None:
+                if self._effective_settings().mail_block_external_resources:
+                    raise DashboardError("已在设置中阻止邮件外部资源。")
                 record_event("mail_image", "resource_request", "resolved", resource_kind="remote")
                 try:
                     with diagnostic_stage("mail_image", "remote_fetch"):
@@ -2733,10 +2759,28 @@ class DashboardService:
             raise DashboardError("本地目标不是普通文件，已拒绝打开。")
         return resolved
 
-    def material_preview(self, source_id: str) -> dict[str, str]:
+    def material_preview(self, source_id: str) -> dict[str, Any]:
+        from sjtu_learning_assistant.pdf_preview_search import pdf_preview_search
+
         record = self._material_record(source_id)
         markdown = self._temporary_markdown_path(source_id)
+        name = record.display_name or record.filename or "文件"
+        if Path(name).suffix.casefold() in {".docx", ".pptx"}:
+            from sjtu_learning_assistant.office_preview import office_preview
+            from sjtu_learning_assistant.media_features import MediaFeatureError
+            try:
+                _, payload = self._material_preview_payload(source_id)
+            except NotFoundError:
+                if markdown is not None:
+                    return {"kind": "text", "name": name + " · MD", "text": markdown.read_text(encoding="utf-8")}
+                raise
+            try:
+                return office_preview(payload, name)
+            except MediaFeatureError as exc:
+                raise DashboardError(str(exc)) from None
         if markdown is not None:
+            if material_preview_kind(record.display_name or record.filename or "文件", record.content_type) == "structured":
+                return {"kind": "text", "name": record.display_name + " · MD", "text": markdown.read_text(encoding="utf-8")}
             try:
                 self._resolve_local_file(source_id)
             except NotFoundError:
@@ -2823,6 +2867,7 @@ class DashboardService:
             "kind": kind,
             "name": name,
             "data_url": f"data:{media_type};base64,{encoded}",
+            **(pdf_preview_search(payload) if kind == "pdf" else {}),
         }
 
     def open_material(self, source_id: str) -> dict[str, str]:
@@ -3002,6 +3047,62 @@ class DashboardService:
     def _preset_loader(self) -> PresetLoader:
         return PresetLoader(user_skills_path=self.agent_skills_path)
 
+    def _skill_packages(self):
+        from .skill_packages import SkillPackages
+        return SkillPackages(self.agent_skills_path, self._preset_loader().resource_root)
+
+    def _external_mcp(self):
+        from .external_mcp import ExternalMCP
+        return ExternalMCP(self.agent_skills_path.parent / 'external-mcp.json')
+
+    def ai_skill_import(self, path):
+        from .skill_packages import SkillPackageError
+        try:row=self._skill_packages().import_zip(Path(path))
+        except SkillPackageError as exc:raise DashboardError(str(exc)) from None
+        return {'skill':row,**self.ai_presets()}
+
+    def ai_skill_update(self, identity, enabled=None, allow_scripts=None):
+        from .skill_packages import SkillPackageError
+        try:self._skill_packages().update(identity,enabled=enabled,allow_scripts=allow_scripts)
+        except SkillPackageError as exc:raise DashboardError(str(exc)) from None
+        return self.ai_presets()
+
+    def ai_mcp_action(self, action, payload):
+        from .external_mcp import MCPClientError
+        manager=self._external_mcp()
+        try:
+            if action=='template':
+                if payload.get('provider')!='bing':raise MCPClientError('不支持此搜索模板。')
+                if getattr(sys,'frozen',False):command,args=sys.executable,['--web-search-mcp']
+                else:command,args=sys.executable,['-m','sjtu_learning_assistant.web_search_mcp']
+                return {'config':json.dumps({'mcpServers':{'Bing 联网搜索':{'command':command,'args':args}}},ensure_ascii=False,indent=2)}
+            if action=='list':return manager.list()
+            if action=='import':return manager.import_config(payload['config'])
+            if action=='connect':return manager.connect(payload['id'])
+            if action=='update':return manager.update(payload['id'],enabled=payload.get('enabled'),permission=payload.get('permission'),tools=payload.get('tools'))
+            if action=='delete':return manager.update(payload['id'],delete=True)
+            if action=='test':
+                identity=payload['id']
+                row=manager.load().get(identity)
+                if not row:raise MCPClientError('服务不存在。')
+                tool=next((t for t in row.get('tools',[]) if t['name']=='search'),None)
+                if not tool:raise MCPClientError('此服务没有 search 工具。')
+                query=payload.get('query','Model Context Protocol')
+                if type(query) is not str or not query.strip() or len(query)>200:raise MCPClientError('搜索词无效。')
+                result,_=manager.call(tool['model_name'],{'query':query,'max_results':3})
+                return result
+            raise MCPClientError('操作无效。')
+        except MCPClientError as exc:raise DashboardError(str(exc)) from None
+
+    def ai_skill_output_reveal(self, identity):
+        if type(identity) is not str or not re.fullmatch('[a-f0-9]{32}',identity):raise DashboardError('输出标识无效。')
+        folder=self.agent_skills_path.parent/'skill-output'/identity
+        if not folder.is_dir() or folder.is_symlink():raise DashboardError('输出目录不存在。')
+        if sys.platform=='darwin':subprocess.run(['open',str(folder)],check=True)
+        elif os.name=='nt':os.startfile(folder)
+        else:subprocess.run(['xdg-open',str(folder)],check=True)
+        return {'opened':True}
+
     def _get_preset(self, preset_id: object | None) -> AgentPreset:
         loader = self._preset_loader()
         try:
@@ -3016,6 +3117,7 @@ class DashboardService:
             raise
 
     def ai_skill_save(self, payload: object) -> dict[str, Any]:
+        from .skill_packages import SkillPackageError
         if type(payload) is not dict:
             raise DashboardError("技能内容格式无效。")
         references = payload.get("reference_attachment_ids") or []
@@ -3026,17 +3128,17 @@ class DashboardService:
                 except AIFileError:
                     raise DashboardError("技能参考资料中有附件不存在或已删除。") from None
         try:
-            skill = UserSkillStore(self.agent_skills_path).save(
-                payload, updated_at=to_shanghai(self.now()) or ""
-            )
-        except PresetError as exc:
+            skill = self._skill_packages().save_draft(payload)
+        except (PresetError, SkillPackageError) as exc:
             raise DashboardError(str(exc)) from None
         return {"skill": skill, **self.ai_presets()}
 
     def ai_skill_delete(self, skill_id: object) -> dict[str, Any]:
+        from .skill_packages import SkillPackageError
         try:
-            deleted = UserSkillStore(self.agent_skills_path).delete(skill_id)
-        except PresetError as exc:
+            self._skill_packages().update(skill_id,delete=True)
+            deleted=True
+        except SkillPackageError as exc:
             raise DashboardError(str(exc)) from None
         return {"deleted": deleted, **self.ai_presets()}
 
@@ -3117,6 +3219,30 @@ class DashboardService:
         except AIWorkspaceError as exc:
             raise DashboardError(str(exc)) from None
 
+    def ai_file_change_preview(self, change_id: object) -> dict[str, Any]:
+        from sjtu_learning_assistant.media_features import MediaFeatureError
+        from sjtu_learning_assistant.office_workspace import office_change_payload
+        from sjtu_learning_assistant.office_preview import office_preview
+        try:
+            target, data, _ = office_change_payload(self._change_store(), change_id, current_root=self._ai_workspace_root())
+            return office_preview(data, target.path.name)
+        except (AIWorkspaceError, MediaFeatureError) as exc:
+            raise DashboardError(str(exc)) from None
+
+    def ai_file_change_open(self, change_id: object, *, reveal: bool = False) -> dict[str, Any]:
+        from sjtu_learning_assistant.office_workspace import office_change_payload
+        try:
+            if self._change_store().get(change_id)['status'] != 'applied':
+                raise AIWorkspaceError('确认写入后才可在本机打开文件。')
+            target, _, artifact = office_change_payload(self._change_store(), change_id, current_root=self._ai_workspace_root())
+            command = _desktop_open_command(target.path, reveal=reveal)
+            if not command:
+                raise AIWorkspaceError('当前环境不支持本机打开文件。')
+            self.command_runner(command, check=True, capture_output=True, text=True)
+            return {'status': 'revealed' if reveal else 'opened', 'artifact_id': artifact['artifact_id']}
+        except (AIWorkspaceError, OSError, subprocess.SubprocessError) as exc:
+            raise DashboardError(str(exc) if isinstance(exc, AIWorkspaceError) else '无法打开产物文件。') from None
+
     def ai_presets(self) -> dict[str, Any]:
         try:
             default_id, presets = self._preset_loader().load()
@@ -3124,6 +3250,7 @@ class DashboardService:
             raise DashboardError(str(exc)) from None
         return {
             "default_preset_id": default_id,
+            "skills": self._skill_packages().list(),
             "items": [
                 {**preset.dto(), "is_default": preset.id == default_id}
                 for preset in presets.values()
@@ -3137,13 +3264,16 @@ class DashboardService:
                 .order_by(AIChatSession.updated_at.desc(), AIChatSession.created_at.desc())
                 .limit(100)
             ).all()
+            from sjtu_learning_assistant.chat_task_state import session_task_states
+            task_states = session_task_states(session, [row.id for row in rows])
             items = [
                 {
                     "id": row.id,
+                    "task_state": task_states.get(row.id, "unknown"),
                     "title": row.title,
                     "model": row.model,
                     "thinking_depth": row.thinking_depth,
-                    "preset_id": row.preset_id,
+                    "preset_id": self._get_preset(row.preset_id).id,
                     "created_at": to_shanghai(row.created_at),
                     "updated_at": to_shanghai(row.updated_at),
                 }
@@ -3214,7 +3344,7 @@ class DashboardService:
                 "title": row.title,
                 "model": row.model,
                 "thinking_depth": row.thinking_depth,
-                "preset_id": row.preset_id,
+                "preset_id": self._get_preset(row.preset_id).id,
                 "created_at": to_shanghai(row.created_at),
                 "updated_at": to_shanghai(row.updated_at),
                 "messages": [
@@ -3298,6 +3428,7 @@ class DashboardService:
         steering_control: ChatSteeringControl | None = None,
         page_context: Mapping[str, Any] | None = None,
         event_callback: Callable[[str, dict[str, Any]], None] | None = None,
+        skill_ids: object | None = None,
     ) -> dict[str, Any]:
         if type(content) is not str or not content.strip() or len(content) > 4000:
             raise DashboardError("消息不能为空或超过 4000 字。")
@@ -3451,6 +3582,19 @@ class DashboardService:
             preset = self._get_preset(selected_preset_id)
         except PresetError as exc:
             raise DashboardError(str(exc)) from None
+        from .skill_packages import SkillPackageError
+        try:selected_skills=self._skill_packages().selected(skill_ids)
+        except SkillPackageError as exc:raise DashboardError(str(exc)) from None
+        if selected_skills:
+            details='\n\n'.join('已选技能 '+s['name']+'（id='+s['id']+'，完整文件用 read_skill_file 读取）：\n'+s['instructions'][:4000] for s in selected_skills)
+            references=tuple(dict.fromkeys(i for s in selected_skills for i in s.get('reference_attachment_ids',[])))
+            preset=replace(preset,skill_prompt=preset.skill_prompt+'\n\n'+details,reference_attachment_ids=references)
+        external=self._external_mcp() if preset.id=='general' else None
+        if external is not None:
+            from .external_mcp import MCPClientError
+            try:external_names=tuple(d['function']['name'] for d in external.definitions())
+            except MCPClientError as exc:raise DashboardError(str(exc)) from None
+            preset=replace(preset,allowed_tools=(*preset.allowed_tools,*external_names))
         # 技能参考资料：作为增强上下文随每轮提供摘要，并允许按 ID 读取正文。
         reference_ids = [
             attachment_id
@@ -3476,7 +3620,7 @@ class DashboardService:
             )
         workspace = (
             self._ai_workspace()
-            if {"list_workspace_files", "read_workspace_file", "propose_file_change"} & set(preset.allowed_tools)
+            if {"list_workspace_files", "read_workspace_file", "propose_file_change", "inspect_office_document", "propose_office_document"} & set(preset.allowed_tools)
             else None
         )
         if workspace is not None:
@@ -3488,6 +3632,9 @@ class DashboardService:
                         "read_workspace_file 读取（路径均为工作区内相对路径）；需要新建或修改文件时调用 "
                         "propose_file_change 生成修改提议——它不会立即写入，用户确认后才生效。"
                         "回答中要说明有待确认的修改，不得声称已经修改文件；不能删除、移动或重命名文件。"
+                        "用户要求 Word 或 PPT 时，用 propose_office_document 生成真正的 DOCX/PPTX，"
+                        "document 使用结构化标题、正文、表格、本地图片；XML编辑前用 inspect_office_document 读取部件。"
+                        "这些是本地文件生成能力，不代表所选聊天模型具有图片/音频理解能力。"
                     ),
                 }
             )
@@ -3532,6 +3679,10 @@ class DashboardService:
                     workspace=workspace,
                     compiled_knowledge=self._compiled_knowledge_service(),
                     mail_account=settings.mail_account,
+                    native_calendar=native_calendar_service() if preset.id=='general' else None,
+                    external_mcp=external,
+                    skill_packages=self._skill_packages(),
+                    selected_skills=selected_skills if preset.id=='general' else [dict(s,allow_scripts=False) for s in selected_skills],
                 )
             if steering_control is not None:
                 steering_control.attach_registry(registry)
@@ -3667,12 +3818,18 @@ class DashboardService:
         preset_id: object | None = None,
         attachment_ids: object | None = None,
         page_context: object | None = None,
+        skill_ids: object | None = None,
     ) -> dict[str, Any]:
         if type(session_id) is not str or not session_id or len(session_id) > 36:
             raise DashboardError("对话标识无效。")
         if type(content) is not str or not content.strip() or len(content) > 4000:
             raise DashboardError("消息不能为空或超过 4000 字。")
+        if getattr(self, "_updating", False):
+            raise DashboardError("正在准备应用更新，请等待重启后发送。")
         context = normalize_page_context(page_context)
+        from .skill_packages import SkillPackageError
+        try:self._skill_packages().selected(skill_ids)
+        except SkillPackageError as exc:raise DashboardError(str(exc)) from None
         if attachment_ids is None:
             selected_attachments = []
         elif type(attachment_ids) is list and len(attachment_ids) <= 20 and all(type(identity) is int and 0 < identity <= 9_007_199_254_740_991 for identity in attachment_ids):
@@ -3707,6 +3864,7 @@ class DashboardService:
                 "page_context": context,
                 "persisted_user_id": original_id,
                 "steering_control": control,
+                **({'skill_ids':skill_ids} if skill_ids else {}),
             },
             name=f"ai-chat-{task_id[:8]}",
             daemon=True,
@@ -3738,6 +3896,7 @@ class DashboardService:
         page_context: Mapping[str, Any],
         persisted_user_id: int | None = None,
         steering_control: ChatSteeringControl | None = None,
+        skill_ids: object | None = None,
     ) -> None:
         def check_active() -> None:
             if self.ai_tasks.is_cancel_requested(task_id):
@@ -3759,6 +3918,7 @@ class DashboardService:
                     task_id=task_id,
                     page_context=page_context,
                     event_callback=buffer.add,
+                    **({'skill_ids':skill_ids} if skill_ids else {}),
                     **({'persisted_user_id': persisted_user_id, 'steering_control': steering_control}
                        if steering_control is not None else {}),
                 )
@@ -4049,15 +4209,6 @@ class DashboardService:
             self._knowledge_compiler_instance = service
         return service
 
-    def _local_projects_service(self) -> LocalProjectService:
-        service = getattr(self, "_local_projects_instance", None)
-        if service is None:
-            service = LocalProjectService(
-                self.local_projects_path, self._knowledge_compiler_service()
-            )
-            self._local_projects_instance = service
-        return service
-
     def _compiled_knowledge_service(self) -> CompiledKnowledge:
         return CompiledKnowledge(self._effective_settings, self.local_projects_path,
                                  metadata=lambda: knowledge_metadata(self.engine, self._effective_settings().archive_root), engine=self.engine)
@@ -4327,32 +4478,6 @@ class DashboardService:
     def knowledge_compiler_cancel(self) -> dict[str, Any]:
         return self._knowledge_compiler_service().cancel()
 
-    def local_projects_list(self) -> dict[str, Any]:
-        try:
-            return self._local_projects_service().list()
-        except (KnowledgeCompilerError, LocalProjectError) as exc:
-            raise DashboardError(str(exc)) from None
-
-    def local_projects_add(
-        self, source_root: object, target_root: object
-    ) -> dict[str, Any]:
-        try:
-            return self._local_projects_service().add(source_root, target_root)
-        except (KnowledgeCompilerError, LocalProjectError) as exc:
-            raise DashboardError(str(exc)) from None
-
-    def local_projects_refresh(self, project_id: object) -> dict[str, Any]:
-        try:
-            return self._local_projects_service().refresh(project_id)
-        except (KnowledgeCompilerError, LocalProjectError) as exc:
-            raise DashboardError(str(exc)) from None
-
-    def local_projects_remove(self, project_id: object) -> dict[str, Any]:
-        try:
-            return self._local_projects_service().remove(project_id)
-        except (KnowledgeCompilerError, LocalProjectError) as exc:
-            raise DashboardError(str(exc)) from None
-
     def prepare_recording_asr_quit(self):
         """Drain the existing worker before Cocoa native termination or cleanup.
 
@@ -4617,6 +4742,7 @@ class DashboardService:
         except Exception:
             ai_saved = settings.ai_key_saved
             credential_errors = True
+        from sjtu_learning_assistant.unified_keychain import unified_status
         storage_name = credential_storage_name()
         try:
             asr_saved = asr_api_key_saved() if settings.asr_key_saved else False
@@ -4630,6 +4756,7 @@ class DashboardService:
             "archive_root_ready": self.archive_root.is_dir(),
             "archive_root": str(self.archive_root),
             "credential_storage_name": storage_name,
+            "unified_keychain": unified_status(),
             "auto_download_current_term": settings.auto_download_current_term,
             "course_markdown_enabled": settings.course_markdown_enabled,
             "current_term_md_enabled": settings.current_term_md_enabled,
@@ -4651,10 +4778,12 @@ class DashboardService:
             "recording_asr_paused": settings.recording_asr_paused,
             "recording_asr_scope": settings.recording_asr_scope,
             "ai_chat_send_shortcut": settings.ai_chat_send_shortcut,
+            "ai_chat_font_size": settings.ai_chat_font_size,
             "ai_reply_language": settings.ai_reply_language,
             "ai_attachment_context_budget": settings.ai_attachment_context_budget,
             "ai_auto_open_activity": settings.ai_auto_open_activity,
             "ai_code_line_numbers": settings.ai_code_line_numbers,
+            "mail_block_external_resources": settings.mail_block_external_resources,
             "theme_mode": settings.theme_mode,
         }
 
@@ -4673,6 +4802,8 @@ class DashboardService:
             self._sync_lock.release()
 
     def trigger_sync(self) -> dict[str, str]:
+        if getattr(self, "_updating", False):
+            raise DashboardError("正在准备应用更新，请稍后同步。")
         if not self._sync_lock.acquire(blocking=False):
             return {"status": "already_running", "mode": "in_app"}
         try:

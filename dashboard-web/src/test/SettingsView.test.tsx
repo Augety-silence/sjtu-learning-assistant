@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SettingsView } from "@/components/SettingsView";
 import {
+  authorizeUnifiedKeychain,
   checkForUpdates,
   deleteCredential,
   exportDebugBundle,
@@ -25,7 +26,21 @@ import {
   within,
 } from "@/test/render";
 
+vi.mock("@/v2/Settings", () => ({
+  V2SettingsSurface: ({ children }: { children: React.ReactNode }) => (
+    <div
+      className="section-stack settings-page"
+      data-content-reveal="ready"
+      style={{ "--content-reveal-duration": "420ms" } as React.CSSProperties}
+    >
+      {children}
+    </div>
+  ),
+}));
+
 vi.mock("@/lib/api", () => ({
+  invoke: vi.fn().mockResolvedValue({ items: [] }),
+  authorizeUnifiedKeychain: vi.fn(),
   getProviderUsage: vi.fn(async () => ({
     periods: { today: { calls: 0, metrics: {} } },
   })),
@@ -70,6 +85,46 @@ const status: SettingsStatus = {
 };
 
 describe("SettingsView", () => {
+  it("统一钥匙串显示迁移状态，点击一次授权且不在页面收集系统密码", async () => {
+    vi.mocked(getSettings).mockResolvedValueOnce({
+      ...status,
+      unified_keychain: {
+        supported: true,
+        state: "migration_required",
+        message: "旧凭据需要首次迁移。",
+        pending: 2,
+      },
+    });
+    let finish!: (value: SettingsStatus) => void;
+    vi.mocked(authorizeUnifiedKeychain).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    render(<SettingsView />);
+    const button = await screen.findByRole("button", { name: "迁移并授权" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(authorizeUnifiedKeychain).toHaveBeenCalledTimes(1);
+    expect(button.hasAttribute("disabled")).toBe(true);
+    expect(window.document.querySelector('input[type="password"]')).toBeNull();
+    finish({
+      ...status,
+      unified_keychain: {
+        supported: true,
+        state: "ready",
+        message: "本次会话复用授权。",
+        pending: 0,
+      },
+    });
+    const section = window.document.querySelector(
+      ".settings-keychain-status",
+    ) as HTMLElement;
+    expect(await within(section).findByText("本次会话复用授权。")).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "重新授权" }).hasAttribute("disabled"),
+    ).toBe(false);
+  });
   it("语音识别只在 AI 配置页签内出现，不占用设置首页", async () => {
     render(<SettingsView />);
     const buttons = await screen.findAllByRole("button", { name: "修改配置" });
@@ -267,7 +322,7 @@ describe("SettingsView", () => {
     expect(dialog.parentElement?.parentElement).toBe(document.body);
     expect(
       within(dialog).getByRole("button", { name: "取消" }).className,
-    ).toContain("bg-transparent");
+    ).toContain("v2-button-ghost");
     const close = within(dialog).getByRole("button", {
       name: "关闭配置窗口",
     });

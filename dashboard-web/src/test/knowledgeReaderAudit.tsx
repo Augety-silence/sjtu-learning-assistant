@@ -7,8 +7,6 @@ import { KnowledgeCompilerView } from "@/components/KnowledgeCompilerView";
 import { ToastProvider } from "@/components/Toast";
 import type { BridgeResponse } from "@/lib/api";
 import type { ViewName } from "@/lib/types";
-import "@/index.css";
-import "@/aura-pages.css";
 
 const scope = "automatic-learning:fixture";
 const docs = Array.from({ length: 6 }, (_, i) => ({

@@ -1,12 +1,22 @@
 # SJTU Learning Assistant
 
+> 2.0.2 已正式发布：文档与 Office 预览、字幕和课件同步、全局设置、只读知识 MCP、邮件附件与全部界面修复。发行说明见 [2.0.2](docs/releases/v2.0.2.md)，Windows 注意事项见 [打包与更新检查](docs/windows-packaging.md)。主线同步与差异见 [2.0.2 代码差异分析](docs/releases/v2.0.2-main-sync.md)。
+
+> 历史本地补丁 2.0.2（2026-11-28）曾部署：在线追问隔离旧邮件、完整姓名相关性过滤、同源空结果停止与短回复。模型仍为 deepseek-chat，Bing 本轮仍无有效人物匹配。见 [本机修复和验收](docs/releases/v2.0.2-search-quality.md)。
+
+> 2.0.0（2026-11-28）：完整界面迭代、外部 Skill／MCP、Mac 原生日历、播放器与悬浮文件预览。Windows 日程和安装兼容范围见 [发行说明](docs/releases/v2.0.0.md)，正式包状态以 GitHub Release 为准。
+
 一个面向上海交通大学学习场景的本地桌面助手，把 **Canvas 课程、交大邮箱、作业截止时间、课程资料、交大云盘和 AI 学习助手** 集中到一个应用里。
 
 **不需要安装 Python，不需要配置数据库，也不需要打开终端。** 下载与你电脑匹配的安装包，安装后在应用“设置”中填写账号信息即可使用。
 
 [下载最新正式版](https://github.com/Augety-silence/sjtu-learning-assistant/releases/latest)
 
-## v1.8.28 发行说明
+## 2.0.0
+
+按审阅 HTML 重建完整 React + TypeScript 界面与独立 CSS，保留真实接口。综合助手与资料库助手、外部 Skill ZIP 原结构导入、多技能选择、标准 MCP 客户端、Mac EventKit 日历、文件悬浮预览已接入。Windows 支持本机个人日程和手动 ICS 导出；系统日历双向同步尚未接入。DuckDuckGo 搜索仍可能受上游反爬限制。完整能力与安装依赖见 [2.0.0 发行说明](docs/releases/v2.0.0.md)。
+
+## v1.8.28 公开发行说明
 
 完整功能版已加入 Windows 本地资源映射启动修复，并保留 Aime 工具输出、当前学期 Markdown 与云盘续传功能。公开附件仅 DMG、Windows 安装器 EXE 与便携 ZIP，详情见 [发行说明](docs/releases/v1.8.28.md)。
 
@@ -14,15 +24,14 @@
 
 - 学习概览：集中查看近期截止事项、未读消息和课程状态。
 - Canvas 同步：同步课程、公告、作业、课程资料和模块。
-- 邮件聚合：在应用内查看交大邮箱邮件、正文图片和附件。
+- 邮件聚合：查看交大邮箱正文、图片和附件；正文搜索高亮并定位，外部图片开关位于总设置，外链悬浮显示实际网址并在确认后打开。
 - 作业中心：按状态查看作业，并快速打开 Canvas 原页面。
 - 资料归档：自动下载本学期资料，按课程和类别整理到本地。
 - 云盘备份：在“云盘备份”页面手动把课程资料和邮件附件备份到交大云盘。
-- 本地项目：集中登记多组课程素材目录与 Obsidian Vault，统一查看扫描结果和编译状态。
-- 知识库编译：对每个本地项目执行基础 3 轮或完整 12 轮知识网络编译。
+- 课程知识库：集中浏览自动生成的课程资料，支持目录、正文检索与悬浮预览；自动同步配置与搜索工具栏同排。
 - 自动课件 Markdown：在“知识库”开启后，从已下载 Canvas 课件生成对应完整主题讲义；启动补扫、下载后增量更新，支持阅读、全文复制与 AI 检索，不设每日总调用额度。详见 [完整讲义说明](docs/knowledge-study-v3.md)。
 - 历史课程：点击“立即同步”自动补齐往期课程资料目录，在“课程资料”下方按学期／课程文件夹浏览，顶部仅搜索。历史原件按需下载，不改变当前待办与通知范围；知识库与 AI/MCP 支持同一学期／课程过滤。详见 [使用与验收说明](docs/course-history.md)。
-- AI Chat：基于本机已同步的学习数据进行问答和检索。
+- AI Chat：综合助手与资料库助手提供学习问答和检索；技能与 MCP 在 AI 配置浮层管理，总设置也提供 MCP 服务入口。
 - 独立语音识别与录播 Markdown：在设置中保存自己的硅基流动 API Key，默认 XingChenAGI/XingChenASR-V3.2-Ultra；明确授权后批量处理没有可用字幕原文的课程录播，提取音轨、按限制切分并断点生成完整 MD。保留原件、付费响应和人工修改，不覆盖聊天配置。使用说明见 docs/release-1.8.19.md。
 - 本地提醒：在新公告、新作业、新文件或临近截止时发送系统通知。
 
@@ -157,7 +166,7 @@ Token 通常只完整显示一次。不要发给其他人，也不要粘贴到�
 
 ### 如何更新
 
-打开 [Releases 页面](https://github.com/Augety-silence/sjtu-learning-assistant/releases/latest) 下载最新版。macOS 用新应用替换旧应用；Windows 运行新安装器覆盖安装。正常更新不会主动删除本地数据、已归档资料或系统凭据。
+在“设置 → 软件更新”检查新版，应用会自动下载、校验并安全替换。也可打开 [Releases 页面](https://github.com/Augety-silence/sjtu-learning-assistant/releases/latest) 手动下载；macOS 替换旧应用，Windows 运行新安装器覆盖安装。正常更新不会主动删除本地数据、已归档资料或系统凭据。
 
 ## 获取帮助
 
@@ -172,7 +181,7 @@ Token 通常只完整显示一次。不要发给其他人，也不要粘贴到�
 1. **macOS 本机验证与原型确认**：先在 macOS 完成功能、交互和视觉验证。
 2. **Windows 同步推进与跨平台确认**：原型确认后同步适配 Windows，并验证两个平台的行为和发布包。
 
-GitHub 上的版本均按 **正式 Release** 发布并标记为 Latest，不使用 Pre-release。每个正式版本统一提供 macOS 与 Windows 安装包及 SHA-256 校验文件。
+GitHub 上的版本均按 **正式 Release** 发布并标记为 Latest，不使用 Pre-release。每个正式版本统一提供 macOS 与 Windows 安装包；SHA-256 由 GitHub 附件摘要及发行门禁校验。
 
 ## 面向开发者
 
@@ -187,3 +196,5 @@ GitHub 上的版本均按 **正式 Release** 发布并标记为 Latest，不使�
 参与开发前，请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)、[SECURITY.md](SECURITY.md) 和 [AGENT.md](AGENT.md)。
 
 Agent接续与改进规划：[改进图谱与日志](docs/improvement-map/README.md) · [作业默认全部实施规格（待实现）](docs/improvement-map/assignments-default-all.md)。图谱区分已验证事实、用户明确需求、工程建议与实验假设。许可证及第三方依赖声明见 [LICENSE](LICENSE) 和 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+本地补丁 2.0.1（2026-11-28）：修复会话停止、执行中补充、日历参数纠正与循环输出；本机部署和真实验收记录见 [修复记录](docs/releases/v2.0.1-chat-interruption.md)。后续改动已汇总到 2.0.2 发行源码。

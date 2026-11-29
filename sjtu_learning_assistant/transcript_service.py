@@ -3694,6 +3694,40 @@ class TranscriptService:
             raise TranscriptError("Phase1 工件完整性校验失败。")
         return path, kind, record
 
+    def learning_document(self, source_id: str) -> dict[str, Any]:
+        """直接复用本录像归档讲义；不生成新内容，也不匹配其他录像。"""
+        empty = {"status": "empty", "message": "这节录像尚未生成讲义，可先查看字幕。"}
+        directory = self._video_dir(source_id)
+        manifest_path = directory / "manifest.json"
+        if directory.is_symlink() or not manifest_path.is_file() or manifest_path.is_symlink():
+            return empty
+        try:
+            directory.resolve(strict=True).relative_to(self.root.resolve(strict=True))
+            manifest = self._read_json(manifest_path)
+            if manifest.get("source", {}).get("source_id") != source_id:
+                return {"status": "error", "message": "讲义来源绑定不一致，未读取该文件。"}
+            artifacts = manifest.get("artifacts", {})
+            for kind in ("lesson_summary", "lesson"):
+                record = artifacts.get(kind)
+                if type(record) is not dict or record.get("path") != ARTIFACT_FILES[kind]:
+                    continue
+                path = directory / ARTIFACT_FILES[kind]
+                if path.is_symlink() or not path.is_file() or path.stat().st_size > 2_000_000:
+                    return {"status": "error", "message": "讲义文件无法安全预览，请检查本地归档。"}
+                with path.open("rb") as stream:
+                    data = stream.read(2_000_001)
+                if len(data) > 2_000_000:
+                    return {"status": "error", "message": "讲义超过预览大小限制。"}
+                modified = _sha256(data) != record.get("sha256")
+                if modified and manifest.get("lesson_notes", {}).get("status") != "user_modified":
+                    return {"status": "error", "message": "讲义完整性校验失败，请检查本地归档。"}
+                content = data.decode("utf-8-sig")
+                return {"status": "ready", "kind": kind, "content": content,
+                        "user_modified": modified, "title": "课堂总结" if kind == "lesson_summary" else "课堂讲义"}
+            return empty
+        except (OSError, ValueError, TypeError, AttributeError, TranscriptError):
+            return {"status": "error", "message": "讲义文件读取失败，请检查本地归档。"}
+
     def _resolve_artifact(self, artifact_id: str) -> tuple[Path, str]:
         if type(artifact_id) is not str:
             raise TranscriptError("工件标识不正确。")

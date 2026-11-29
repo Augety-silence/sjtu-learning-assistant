@@ -10,6 +10,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping
 from zoneinfo import ZoneInfo
+from sjtu_learning_assistant.app_guide import get_app_guide
+
+from sjtu_learning_assistant.native_calendar import CALENDAR_SCHEMAS, NativeCalendarError
 
 from sqlalchemy import Engine, case, func, literal, or_, select
 from sqlalchemy.exc import SQLAlchemyError
@@ -94,9 +97,11 @@ class AgentToolError(RuntimeError):
         *,
         category: str = "invalid_params",
         retryable: bool | None = None,
+        recovery: dict | None = None,
     ) -> None:
         super().__init__(message)
         self.category = category
+        self.recovery = recovery
         self.retryable = category == "execution" if retryable is None else retryable
 
 
@@ -206,7 +211,13 @@ class ReadOnlyToolRegistry:
         workspace: AIWorkspace | None = None,
         compiled_knowledge: CompiledKnowledge | None = None,
         mail_account: str | None = None,
+        native_calendar=None,
+        external_mcp=None,
+        skill_packages=None,
+        selected_skills=None,
     ) -> None:
+        self.native_calendar = native_calendar
+        self._extension_definitions = {}
         self.engine = engine
         self.mail_account = mail_account
         # 用户指定的 AI 工作区；未配置时不注册任何文件工具。
@@ -223,6 +234,7 @@ class ReadOnlyToolRegistry:
             frozenset(attachment_ids) if attachment_ids is not None else None
         )
         self._handlers = {
+            "get_app_guide": self._app_guide,
             "list_courses": self._list_courses,
             "search_course_files": self._search_course_files,
             "list_course_files": self._list_course_files,
@@ -245,13 +257,90 @@ class ReadOnlyToolRegistry:
             self._handlers["list_workspace_files"] = self._list_workspace_files
             self._handlers["read_workspace_file"] = self._read_workspace_file
             self._handlers["propose_file_change"] = self._propose_file_change
+            self._handlers["inspect_office_document"] = self._inspect_office_document
+            self._handlers["propose_office_document"] = self._propose_office_document
+
+        if native_calendar is not None:
+            for name in CALENDAR_SCHEMAS:
+                self._handlers[name] = lambda raw, op=name.removeprefix("native_calendar_"): self._calendar_call(op, raw)
+        self.web_tool_names = frozenset(external_mcp.web_tool_names()) if external_mcp is not None else frozenset()
+        if external_mcp is not None:
+            for definition in external_mcp.definitions():
+                function=definition['function'];name=function['name']
+                self._extension_definitions[name]=function
+                self._handlers[name]=lambda raw, name=name: self._extension_call(external_mcp.call,name,raw)
+        if skill_packages is not None and selected_skills:
+            identities=[s['id'] for s in selected_skills]
+            parameters={'type':'object','properties':{'skill_id':{'type':'string','enum':identities}},'required':['skill_id'],'additionalProperties':False}
+            self._extension_definitions['list_skill_files']={'name':'list_skill_files','description':'列出本轮已选技能的原始文件结构，包括 README、SKILL.md、scripts 和资源。','parameters':parameters}
+            self._handlers['list_skill_files']=lambda raw:self._skill_call(skill_packages,identities,'list',raw)
+            parameters={'type':'object','properties':{'skill_id':{'type':'string','enum':identities},'path':{'type':'string'},'offset':{'type':'integer','minimum':0}},'required':['skill_id','path'],'additionalProperties':False}
+            self._extension_definitions['read_skill_file']={'name':'read_skill_file','description':'分页读取已选技能的 SKILL.md、README、脚本源码或文本资源；未完整读取指令时继续读取。','parameters':parameters}
+            self._handlers['read_skill_file']=lambda raw:self._skill_call(skill_packages,identities,'read',raw)
+            if any(s.get('allow_scripts') for s in selected_skills):
+                parameters={'type':'object','properties':{'skill_id':{'type':'string','enum':[s['id'] for s in selected_skills if s.get('allow_scripts')]},'path':{'type':'string'},'args':{'type':'array','items':{'type':'string'},'maxItems':24}},'required':['skill_id','path'],'additionalProperties':False}
+                self._extension_definitions['run_skill_script']={'name':'run_skill_script','description':'运行用户已明确允许的技能包 scripts 脚本，按本机进程权限执行，45秒超时。输出文件保存到本次技能输出目录；返回运行编号和文件列表。','parameters':parameters}
+                self._handlers['run_skill_script']=lambda raw:self._skill_call(skill_packages,identities,'run',raw)
+
+    def _extension_call(self, function, *args):
+        from ..external_mcp import MCPClientError
+        from ..skill_packages import SkillPackageError
+        try:
+            result,summary=function(*args)
+            if result.get('isError'):
+                # 服务错误不能被执行轨迹计为ok；文本随后经过安全摘要处理。
+                raise AgentToolError('外部MCP工具执行未成功：'+_bounded_payload(result).get('text','')[:200],category='execution',retryable=False)
+            structured = result.get('structuredContent')
+            if not isinstance(structured, dict):
+                try:
+                    structured = json.loads(result.get('text', ''))
+                except (ValueError, TypeError):
+                    structured = None
+            if isinstance(structured, dict) and isinstance(structured.get('items'), list):
+                # 结构化结果按实际条目计数，不把整个协议外壳显示成“命中1项”。
+                result = {**structured, 'mcp_source': summary}
+                if not result['items'] and isinstance(result.get('note'), str):
+                    result['text'] = result['note']
+            return result,summary
+        except (MCPClientError,SkillPackageError) as exc:
+            raise AgentToolError(str(exc), category='execution') from None
+
+    def _skill_call(self, packages, identities, operation, raw):
+        from ..skill_packages import SkillPackageError
+        try:
+            if type(raw) is not dict or raw.get('skill_id') not in identities:
+                raise SkillPackageError('只能使用本轮已选择的技能。')
+            identity=raw['skill_id']
+            if operation=='list':result={'items':packages.get(identity,enabled=True)['files']}
+            elif operation=='read':result=packages.read(identity,raw.get('path'),raw.get('offset',0))
+            else:result=packages.run_script(identity,raw.get('path'),raw.get('args',[]))
+            return result, {'skill_id':identity,'operation':operation}
+        except SkillPackageError as exc:
+            raise AgentToolError(str(exc),category='execution') from None
+
+    def _calendar_call(self, operation, raw):
+        try:
+            result = self.native_calendar.call(operation, raw)
+            return result, {"operation": operation}
+        except NativeCalendarError as exc:
+            raise AgentToolError(str(exc), category="execution", recovery=exc.recovery) from None
 
     @property
     def names(self) -> frozenset[str]:
         return frozenset(self._handlers)
 
+    def _app_guide(self, raw):
+        args = _only(raw, {"query", "section_id"})
+        query = _bounded_text(args.get("query"), "query", limit=500, required=False)
+        section = _bounded_text(args.get("section_id"), "section_id", limit=64, required=False)
+        try:
+            return get_app_guide(query, section), {"section_id": section, "has_query": bool(query)}
+        except ValueError as exc:
+            raise AgentToolError(str(exc)) from None
+
     def definitions(self, allowed_tools: tuple[str, ...]) -> list[dict[str, Any]]:
         schemas: dict[str, tuple[str, dict[str, Any]]] = {
+            "get_app_guide": ("读取本应用的功能知识树、真实导航入口、操作步骤、源码模块与能力边界。问功能在哪、设置怎么用或项目架构时优先使用；不读取课程、邮件、凭据或网络。留空列功能树，query 按功能检索，section_id 读取返回的节点。", {"type": "object", "properties": {"query": {"type": "string", "maxLength": 500}, "section_id": {"type": "string", "maxLength": 64}}, "additionalProperties": False}),
             "get_knowledge_status": ("读取实际课件转换、精炼总结和可读课堂MD的进度计数，不调用模型、不重新编译。进度/索引问题先使用此工具；缺失清单为未知而非0，目录异常不等于全库失败。", {"type": "object", "properties": {}, "additionalProperties": False}),
             "browse_knowledge_wiki": ("浏览按学期和课程隔离的 LLM Wiki 概念导航，不需要关键词精确命中。留空 page_id 列课程、概念及 MD 文档ID；用 page_id 分页读取知识地图或概念页，再用 read_compiled_knowledge 按 source_ids 核对原 MD。pending 仅目录就绪，不表示 Wiki 编译完成。", {"type": "object", "properties": {"page_id": {"type": "string", "maxLength": 32}, "offset": {"type": "integer", "minimum": 0, "maximum": 60000}, "limit": {"type": "integer", "minimum": 1, "maximum": 20}, "max_chars": {"type": "integer", "minimum": 500, "maximum": 4000}, "term_id": {"type": "string", "maxLength": 140}, "course_id": {"type": "string", "maxLength": 128}}, "additionalProperties": False}),
             "list_compiled_knowledge": ("分页列出本机已编译 Markdown 知识来源；不重新编译。", {"type": "object", "properties": {"offset": {"type": "integer", "minimum": 0, "maximum": 100}, "limit": {"type": "integer", "minimum": 1, "maximum": 50}}, "additionalProperties": False}),
@@ -271,6 +360,9 @@ class ReadOnlyToolRegistry:
             "propose_file_change": ("在 AI 工作区内新建或修改文本文件。修改不会立即生效：会生成差异预览，由用户在界面确认后才写入。mode=create 新建；overwrite 整体替换；replace 按 edits 中每个 find（必须在文件中恰好出现一次）替换为 replace；append 在末尾追加（长文档请先 create 再多次 append，每次不超过约 6000 字）。", {"type": "object", "properties": {"path": {"type": "string", "maxLength": 512}, "mode": {"type": "string", "enum": ["create", "overwrite", "replace", "append"]}, "content": {"type": "string"}, "edits": {"type": "array", "maxItems": 30, "items": {"type": "object", "properties": {"find": {"type": "string"}, "replace": {"type": "string"}}, "required": ["find", "replace"], "additionalProperties": False}}, "summary": {"type": "string", "maxLength": 300, "description": "一句话说明这次修改做了什么"}}, "required": ["path", "mode"], "additionalProperties": False}),
             "read_ai_attachment_text": ("按附件 ID 按需读取有上限的正文，不接受路径", {"type": "object", "properties": {"attachment_id": {"type": "integer", "minimum": 1, "maximum": MAX_ATTACHMENT_ID}, "max_chars": {"type": "integer", "minimum": 1, "maximum": 12000}}, "required": ["attachment_id"], "additionalProperties": False}),
         }
+        schemas.update(CALENDAR_SCHEMAS)
+        from sjtu_learning_assistant.office_documents import office_tool_schemas
+        schemas.update(office_tool_schemas())
         # 学期范围共用 desktop/MCP 契约，禁止用同名课程或文件夹名猜身份。
         schemas["browse_knowledge_wiki"][1]["properties"]["max_chars"]["maximum"] = 12000
         schemas["read_compiled_knowledge"][1]["properties"]["max_chars"]["maximum"] = 16000
@@ -278,7 +370,7 @@ class ReadOnlyToolRegistry:
         schemas["search_compiled_knowledge"][1]["properties"].update({"term_id": {"type": "string", "maxLength": 140}, "course_id": {"type": "string", "maxLength": 128}})
         # 只声明本次实际注册的工具：未配置工作区时文件工具不出现在模型可选项中。
         return [
-            {"type": "function", "function": {"name": name, "description": schemas[name][0], "parameters": schemas[name][1]}}
+            {"type": "function", "function": self._extension_definitions[name] if name in self._extension_definitions else {"name": name, "description": schemas[name][0], "parameters": schemas[name][1]}}
             for name in allowed_tools
             if name in self._handlers
         ]
@@ -300,11 +392,17 @@ class ReadOnlyToolRegistry:
             "count": len(items) if isinstance(items, list) else result.get("count", 1),
             "truncated": bool(result.get("truncated", False)),
         }
-        if name == "propose_file_change":
+        if name in self.web_tool_names:
+            for key in ('provider', 'status', 'upstream_count', 'discarded_count', 'match_policy'):
+                if key in result:
+                    summary['search_status' if key == 'status' else key] = result[key]
+        if name in {"propose_file_change", "propose_office_document"}:
             for key in ("change_id", "path", "mode", "added", "removed"):
                 if key in result:
                     summary[key] = result[key]
             summary["approval"] = "pending_user"
+            if result.get("artifact"):
+                summary["artifact"] = result["artifact"]
         if name in {"read_course_file_text", "read_ai_attachment_text", "read_workspace_file"}:
             # 正文读取类工具：把“读到第几页 / 是否可读”放进安全摘要，便于逐轮核对。
             content_status = result.get("status")
@@ -767,6 +865,44 @@ class ReadOnlyToolRegistry:
             "note": "修改尚未写入，需用户在界面上确认后生效；回答中请说明这是待确认的修改提议，不要声称文件已修改。",
         }
         return result, {"mode": mode, "has_edits": bool(args.get("edits")), "content_chars": len(args.get("content") or "")}
+
+    def _inspect_office_document(self, raw: object):
+        from sjtu_learning_assistant.office_workspace import inspect_workspace_office
+        args = _only(raw, {"path", "part", "offset"})
+        relative = _bounded_text(args.get("path"), "path", limit=512)
+        try:
+            result = inspect_workspace_office(self._require_workspace(), relative, args.get("part"))
+        except AIWorkspaceError as exc:
+            raise AgentToolError(str(exc), category="execution", retryable=False) from None
+        for field in ('text', 'xml'):
+            if field in result:
+                result[field], cut = _redact_body(result[field], 60_000 if field == 'xml' else 12_000)
+                result['truncated'] = result.get('truncated', False) or cut
+        if 'xml' in result:
+            offset = args.get('offset', 0)
+            if type(offset) is not int or not 0 <= offset <= len(result['xml']):
+                raise AgentToolError('XML offset 超出范围。', retryable=False)
+            xml = result['xml']
+            result.update(xml=xml[offset:offset + 12000], offset=offset, total_chars=len(xml),
+                          next_offset=offset + 12000 if offset + 12000 < len(xml) else None,
+                          xml_truncated=offset + 12000 < len(xml), text=result['text'][:2000])
+        return result, {"format": result["format"], "has_xml_part": args.get("part") is not None}
+
+    def _propose_office_document(self, raw: object):
+        from sjtu_learning_assistant.office_workspace import propose_office
+        try:
+            args = _only(raw, {"path", "mode", "document", "xml_edits", "summary"})
+        except AgentToolError:
+            raise AgentToolError('Office参数只允许path、mode、document、xml_edits、summary。格式由path扩展名决定，不传format；新建PPT必须将title和slides放入document，Word将title和blocks放入document。请按工具JSON schema修正后调用。', retryable=True) from None
+        relative = _bounded_text(args.get("path"), "path", limit=512)
+        try:
+            change = propose_office(self._require_workspace(), relative, mode=args.get('mode'),
+                document=args.get('document'), xml_edits=args.get('xml_edits'), summary=args.get('summary'))
+        except AIWorkspaceError as exc:
+            raise AgentToolError(str(exc), category="execution", retryable=False) from None
+        result = {key: change[key] for key in ('change_id', 'path', 'mode', 'added', 'removed', 'artifact')}
+        result.update(status='pending_user_approval', note='Office包已生成并校验，可在确认卡片预览；尚未写入工作区，需用户确认。')
+        return result, {"mode": args.get('mode'), "format": change['artifact']['format']}
 
 def _paginate_document(
     document: DocumentText, base: dict[str, Any], start_page: int, max_chars: int

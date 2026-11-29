@@ -399,7 +399,7 @@ describe("课程视频首帧导航", () => {
   it("does not announce missing staff permissions before capabilities resolve", () => {
     window.location.hash = "#/roster";
     render(<App />);
-    expect(screen.getByText("正在加载课程成员…")).toBeTruthy();
+    expect(screen.queryByText("正在加载课程成员…")).toBeNull();
     expect(screen.queryByText("没有成员访问权限")).toBeNull();
   });
 
@@ -543,150 +543,28 @@ describe("课程视频首帧导航", () => {
   });
 });
 
-describe("花名册导出防护", () => {
-  beforeEach(() => {
-    window.location.hash = "#/overview";
-  });
-
-  it("ignores a roster response from the previously selected course", async () => {
-    let resolveCourse12!: (value: {
-      items: Array<{ id: number; name: string }>;
-    }) => void;
-    let resolveCourse13!: (value: {
-      items: Array<{ id: number; name: string }>;
-    }) => void;
-    vi.mocked(invoke).mockImplementation(async (action) => {
-      if (action === "capabilities") {
-        const capabilities = staffCapabilities();
-        const courses = capabilities.courses;
-        if (!("items" in courses)) throw new Error("Expected multiple courses");
-        courses.items.push({
-          ...courses.items[0],
-          course_id: "13",
-          course_name: "课程 B",
-        });
-        return capabilities as never;
-      }
-      if (action === "sync_status") return { status: "idle" } as never;
-      if (action === "overview") return overview as never;
-      if (action === "settings_status")
-        return { theme_mode: settingsTheme } as never;
-      throw new Error(`Unexpected action: ${action}`);
-    });
-    vi.mocked(getRoster).mockImplementation(
-      (courseId) =>
-        new Promise((resolve) => {
-          if (courseId === 12)
-            resolveCourse12 = resolve as typeof resolveCourse12;
-          else resolveCourse13 = resolve as typeof resolveCourse13;
-        }),
-    );
-
-    render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "花名册" }));
-    await waitFor(() => expect(getRoster).toHaveBeenCalledWith(12));
-    fireEvent.change(
-      await screen.findByRole("combobox", { name: "选择课程" }),
-      {
-        target: { value: "13" },
-      },
-    );
-    await waitFor(() => expect(getRoster).toHaveBeenCalledWith(13));
-    await act(async () =>
-      resolveCourse13({ items: [{ id: 13, name: "课程 B 成员" }] }),
-    );
-    await screen.findByText("课程 B 成员");
-    await act(async () =>
-      resolveCourse12({ items: [{ id: 12, name: "课程 A 旧响应" }] }),
-    );
-
-    expect(screen.getByText("课程 B 成员")).toBeTruthy();
-    expect(screen.queryByText("课程 A 旧响应")).toBeNull();
-  });
-
-  it("无效成员 ID 时取消导出，避免空 ID 列表退化为全员导出", async () => {
-    vi.mocked(invoke).mockImplementation(async (action) => {
-      if (action === "capabilities") return staffCapabilities() as never;
-      if (action === "sync_status") return { status: "idle" } as never;
-      if (action === "overview") return overview as never;
-      if (action === "settings_status")
-        return { theme_mode: settingsTheme } as never;
-      throw new Error(`Unexpected action: ${action}`);
-    });
-    vi.mocked(getRoster).mockResolvedValue({
-      items: [{ id: 0, name: "无效成员" }],
-    } as never);
-
-    render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "花名册" }));
-    expect(window.location.hash).toBe("#/roster");
-    await waitFor(() => expect(getRoster).toHaveBeenCalledWith(12));
-    await screen.findByRole("heading", { level: 2, name: "课程花名册" });
-    fireEvent.click(screen.getByRole("button", { name: "导出筛选结果" }));
-
-    expect(
-      await screen.findByText("所选成员标识无效，已取消导出。"),
-    ).toBeTruthy();
-    expect(exportRoster).not.toHaveBeenCalled();
-  });
-
-  it("超过 500 名成员时取消导出", async () => {
-    vi.mocked(invoke).mockImplementation(async (action) => {
-      if (action === "capabilities") return staffCapabilities() as never;
-      if (action === "sync_status") return { status: "idle" } as never;
-      if (action === "overview") return overview as never;
-      if (action === "settings_status")
-        return { theme_mode: settingsTheme } as never;
-      throw new Error(`Unexpected action: ${action}`);
-    });
-    vi.mocked(getRoster).mockResolvedValue({
-      items: Array.from({ length: 501 }, (_, index) => ({
-        id: index + 1,
-        name: `成员 ${index + 1}`,
-      })),
-    } as never);
-
-    render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "花名册" }));
-    expect(window.location.hash).toBe("#/roster");
-    await waitFor(() => expect(getRoster).toHaveBeenCalledWith(12));
-    await screen.findByRole("heading", { level: 2, name: "课程花名册" });
-    fireEvent.click(screen.getByRole("button", { name: "导出筛选结果" }));
-
-    expect(
-      await screen.findByText(
-        "单次最多导出 500 名成员，请缩小筛选范围后重试。",
-      ),
-    ).toBeTruthy();
-    expect(exportRoster).not.toHaveBeenCalled();
-  });
-});
-
-describe("GradingAdapter loading", () => {
-  it("loads the gradebook once when it selects the initial assignment", async () => {
-    vi.mocked(invoke).mockImplementation(async (action) => {
-      if (action === "capabilities") return staffCapabilities() as never;
-      if (action === "sync_status") return { status: "idle" } as never;
-      if (action === "overview") return overview as never;
-      if (action === "settings_status")
-        return { theme_mode: settingsTheme } as never;
-      throw new Error(`Unexpected action: ${action}`);
-    });
-    vi.mocked(getGradebook).mockResolvedValue({
-      course_id: "12",
-      assignments: [{ id: 42, name: "期中作业", points_possible: 100 }],
-      students: [],
-      submissions: [],
-      rows: [],
-      statistics: {},
-    });
-    vi.mocked(getGrading).mockResolvedValue({ items: [] } as never);
-
-    render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "作业批改" }));
-    await waitFor(() => expect(getGrading).toHaveBeenCalledWith(12, 42));
-    expect(getGradebook).toHaveBeenCalledTimes(1);
-  });
+describe("学生版移除教师功能", () => {
+  it.each(["grades", "roster", "grading"])(
+    "拒绝旧教师路由 %s 且不发起查询",
+    async (route) => {
+      window.location.hash = `#/${route}`;
+      vi.mocked(invoke).mockImplementation(async (action) => {
+        if (action === "capabilities") return staffCapabilities() as never;
+        if (action === "sync_status") return { status: "idle" } as never;
+        if (action === "overview") return overview as never;
+        if (action === "settings_status")
+          return { theme_mode: settingsTheme } as never;
+        throw new Error(`Unexpected action: ${action}`);
+      });
+      render(<App />);
+      await waitFor(() => expect(window.location.hash).toBe("#/overview"));
+      for (const label of ["成绩", "花名册", "作业批改"])
+        expect(screen.queryByRole("button", { name: label })).toBeNull();
+      expect(getGradebook).not.toHaveBeenCalled();
+      expect(getRoster).not.toHaveBeenCalled();
+      expect(getGrading).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("视频自动同步整理集成", () => {
@@ -723,14 +601,7 @@ describe("视频自动同步整理集成", () => {
         1,
       ),
     );
-    await waitFor(() =>
-      expect(getTranscriptLearningSegments).toHaveBeenCalledWith(
-        12,
-        "video-12",
-        expect.any(AbortSignal),
-      ),
-    );
-    await screen.findByText("对应当前录像的知识内容");
+    expect(getTranscriptLearningSegments).not.toHaveBeenCalled();
     expect(startTranscriptBatch).not.toHaveBeenCalled();
   });
 });
@@ -757,8 +628,8 @@ describe("后台轮询状态回归", () => {
       throw new Error(`Unexpected action: ${action}`);
     });
     render(<App />);
-    const button = await screen.findByRole("button", { name: "同步中" });
-    expect(button.getAttribute("aria-disabled")).toBe("true");
+    const button = await screen.findByRole("button", { name: "同步模块" });
+    await waitFor(() => expect(button.textContent).toContain("同步中"));
     fail = true;
     for (let count = 0; count < 10; count += 1) {
       await act(async () => {
@@ -770,7 +641,7 @@ describe("后台轮询状态回归", () => {
     await waitFor(() =>
       expect(
         screen
-          .getByRole("button", { name: "立即同步" })
+          .getByRole("button", { name: "同步模块" })
           .getAttribute("aria-disabled"),
       ).not.toBe("true"),
     );
@@ -1072,43 +943,18 @@ describe("application theme", () => {
   });
 });
 
-describe("overview message detail", () => {
-  it("在概览页原地打开同款详情弹窗，不切换消息视图", async () => {
+describe("概览消息导航", () => {
+  it("概览点击进入消息正文，保留同一消息身份", async () => {
     render(<App />);
-
     fireEvent.click(
       await screen.findByRole("button", { name: "打开消息详情：无链接邮件" }),
     );
-
-    await waitFor(() => {
-      expect(window.location.hash).toBe("#/overview");
-      expect(
-        screen
-          .getByRole("button", { name: "概览", hidden: true })
-          .getAttribute("aria-current"),
-      ).toBe("page");
-      expect(screen.queryByText("消息收件箱")).toBeNull();
-      expect(getMessageDetail).toHaveBeenCalledWith("email", "mail-target");
-    });
-    expect((await screen.findByRole("dialog")).textContent).toContain(
-      "邮件正文",
+    await waitFor(() => expect(window.location.hash).toBe("#/messages"));
+    await waitFor(() =>
+      expect(getMessageDetail).toHaveBeenCalledWith("email", "mail-target"),
     );
-  });
-
-  it("概览 DTO 不依赖消息列表或 URL，关闭后仍停留在概览", async () => {
-    render(<App />);
-    const trigger = await screen.findByRole("button", {
-      name: "打开消息详情：无链接邮件",
-    });
-    fireEvent.click(trigger);
-    await screen.findByRole("dialog");
-    fireEvent.click(screen.getByRole("button", { name: "关闭消息详情" }));
-
+    expect(await screen.findByText("邮件正文")).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
-    await waitFor(() => expect(document.activeElement).toBe(trigger));
-    expect(window.location.hash).toBe("#/overview");
-    expect(getMessages).not.toHaveBeenCalled();
-    expect(screen.queryByRole("button", { name: /在 Canvas 打开/ })).toBeNull();
   });
 });
 
@@ -1121,7 +967,7 @@ describe("日程到作业提交工作台", () => {
       id: "2",
       name: "项目报告",
       description: "完成报告",
-      due_at: "2026-10-19T21:59:00+08:00",
+      due_at: `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, "0")}-${String(new Date().getDate()).padStart(2, "0")}T21:59:00+08:00`,
       unlock_at: null,
       lock_at: null,
       points_possible: 100,
@@ -1177,9 +1023,10 @@ describe("日程到作业提交工作台", () => {
 
     render(<App />);
     fireEvent.click(
-      await screen.findByRole("button", {
-        name: "在 App 内完成作业：项目报告",
-      }),
+      (await screen.findAllByRole("button", { name: /项目报告/ }))[0],
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "打开作业中心" }),
     );
 
     expect(
@@ -1242,7 +1089,8 @@ describe("交大云盘页面导航", () => {
 describe("global operation toast", () => {
   it("同步操作显示在全局右上角 Toast，页面内静态通知不再出现", async () => {
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "立即同步" }));
+    fireEvent.click(await screen.findByRole("button", { name: "同步模块" }));
+    fireEvent.click(screen.getByRole("button", { name: "立即同步学习数据" }));
 
     const viewport = document.querySelector(".toast-viewport");
     expect(viewport?.getAttribute("aria-label")).toBe("操作通知");

@@ -42,7 +42,8 @@ def asr_api_key_saved() -> bool:
 def _credential_backend():
     if sys.platform == "darwin":
         from sjtu_learning_assistant.native_asr_keychain import NativeASRKeychain
-        return NativeASRKeychain()
+        from sjtu_learning_assistant.unified_keychain import enabled, unified_backend
+        return unified_backend() if enabled() else NativeASRKeychain()
     return load_keyring_module()
 
 

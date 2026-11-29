@@ -4,13 +4,11 @@ import {
   Cloud,
   Database,
   ExternalLink,
+  KeyRound,
   Mail,
-  Monitor,
-  Moon,
   PackageOpen,
   Pencil,
   ShieldCheck,
-  Sun,
   X,
 } from "lucide-react";
 import {
@@ -30,19 +28,22 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import settingsFirstConfigIllustration from "@/assets/empty-states/settings-first-config.webp";
+import { AIExternalMCP } from "@/components/AIExternalMCP";
+import { AppUpdateStatus } from "@/components/AppUpdateStatus";
 import { ASRSettingsPanel } from "@/components/ASRSettingsPanel";
-import { ContentReveal } from "@/components/ContentReveal";
+import {
+  AIReplyPreferences,
+  GeneralPreferences,
+} from "@/components/SettingsPreferences";
 import { ErrorState, LoadingState } from "@/components/States";
+import { ThemePreview } from "@/components/ThemePreview";
 import { useToast } from "@/components/Toast";
 import { TokenUsageDashboard } from "@/components/TokenUsageDashboard";
 import { Button } from "@/components/ui/Button";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import { SecretInput } from "@/components/ui/SecretInput";
 import {
-  SelectionIndicator,
-  useSelectionIndicatorId,
-} from "@/components/ui/SelectionIndicator";
-import {
+  authorizeUnifiedKeychain,
   checkForUpdates,
   deleteCredential,
   exportDebugBundle,
@@ -54,9 +55,12 @@ import {
   testAiConnection,
   updateSettings,
 } from "@/lib/api";
+import { applyChatDisplay } from "@/lib/chatDisplay";
+import { applyMailResourcePolicy } from "@/lib/mailResourcePolicy";
 import { motionDuration, motionEase } from "@/lib/motion";
 import type { SettingsStatus, ThemeMode, UpdateCheckResult } from "@/lib/types";
 import { useModalFocus } from "@/lib/useModalFocus";
+import { V2SettingsSurface } from "@/v2/Settings";
 
 const AI_MODELS = [
   "deepseek-chat",
@@ -77,15 +81,13 @@ const themeOptions = [
     mode: "system",
     label: "跟随系统",
     description: "自动匹配系统外观",
-    icon: Monitor,
   },
-  { mode: "light", label: "浅色", description: "始终使用浅色外观", icon: Sun },
-  { mode: "dark", label: "深色", description: "始终使用深色外观", icon: Moon },
+  { mode: "light", label: "浅色", description: "始终使用浅色外观" },
+  { mode: "dark", label: "深色", description: "始终使用深色外观" },
   {
     mode: "aime",
     label: "Aime 风格",
     description: "绿色点缀与简洁面板",
-    icon: Sun,
   },
 ] as const;
 
@@ -124,7 +126,6 @@ export function SettingsView({
   onThemeModeChange?: (mode: ThemeMode) => void;
 }) {
   const [status, setStatus] = useState<SettingsStatus | null>(null);
-  const themeIndicatorId = useSelectionIndicatorId("theme-option");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [editing, setEditing] = useState<ConfigKind | null>(null);
@@ -142,6 +143,8 @@ export function SettingsView({
   const applyStatus = useCallback(
     (next: SettingsStatus) => {
       setStatus(next);
+      applyChatDisplay(next);
+      applyMailResourcePolicy(next);
       setMailAccount(next.mail_account);
       setAiBaseUrl(next.ai_base_url);
       setAiModel(next.ai_model);
@@ -172,6 +175,26 @@ export function SettingsView({
       active instanceof HTMLElement && active !== document.body ? active : null;
     setBusy(action);
   };
+  const authorizeKeychain = async () => {
+    startBusy("keychain");
+    try {
+      const next = await authorizeUnifiedKeychain();
+      applyStatus(next);
+      showToast({
+        id: "keychain-authorize",
+        kind: next.unified_keychain?.state === "ready" ? "success" : "error",
+        message: next.unified_keychain?.message ?? "钥匙串状态已更新。",
+      });
+    } catch (reason) {
+      showToast({
+        id: "keychain-authorize",
+        kind: "error",
+        message: reason instanceof Error ? reason.message : "钥匙串授权失败。",
+      });
+    } finally {
+      setBusy("");
+    }
+  };
   useEffect(() => {
     if (busy) return;
     const target = busyFocusRef.current;
@@ -199,6 +222,12 @@ export function SettingsView({
         | "ai_base_url"
         | "ai_model"
         | "theme_mode"
+        | "ai_chat_font_size"
+        | "ai_chat_send_shortcut"
+        | "ai_reply_language"
+        | "ai_attachment_context_budget"
+        | "ai_code_line_numbers"
+        | "mail_block_external_resources"
       >
     >,
   ) => {
@@ -359,7 +388,9 @@ export function SettingsView({
         id: "update-check",
         kind: result.update_available ? "info" : "success",
         message: result.update_available
-          ? `发现新版本 ${result.latest_version}。`
+          ? result.automatic_install
+            ? `发现新版本 ${result.latest_version}，已开始自动更新。`
+            : `发现新版本 ${result.latest_version}。`
           : "当前已是最新版本。",
       });
     } catch (reason) {
@@ -465,44 +496,55 @@ export function SettingsView({
   const isFirstConfig = !Object.values(savedByKind).some(Boolean);
 
   return (
-    <ContentReveal className="section-stack settings-page" afterLoad>
+    <V2SettingsSurface>
+      <GeneralPreferences
+        status={status}
+        busy={Boolean(busy)}
+        onChange={(changes) => void update(changes)}
+        aria-labelledby="general-settings-title"
+      />
+      <section className="settings-panel" aria-labelledby="mcp-settings-title">
+        <div className="section-header">
+          <h3 id="mcp-settings-title">MCP 服务</h3>
+        </div>
+        <AIExternalMCP />
+      </section>
+      <AIReplyPreferences
+        status={status}
+        busy={Boolean(busy)}
+        onChange={(changes) => void update(changes)}
+        aria-labelledby="ai-preferences-title"
+      />
       {status.credential_status_error && (
         <p className="settings-warning" role="status">
           {status.credential_status_error}
         </p>
       )}
 
-      <section className="settings-panel" aria-labelledby="appearance-title">
+      <section
+        className="settings-panel settings-appearance"
+        aria-labelledby="appearance-title"
+      >
         <div className="section-header">
           <div>
             <h3 id="appearance-title">外观</h3>
           </div>
         </div>
         <div
-          className="theme-options"
+          className="theme-options theme-preview-options"
           role="radiogroup"
           aria-labelledby="appearance-title"
         >
-          {themeOptions.map(({ mode, label, description, icon: Icon }) => {
+          {themeOptions.map(({ mode, label, description }) => {
             const selected = status.theme_mode === mode;
             return (
               <label
                 key={mode}
                 title={description}
-                data-selection-layout-id={themeIndicatorId}
                 className={
-                  selected
-                    ? "theme-option selection-host selection-active is-selected"
-                    : "theme-option selection-host"
+                  selected ? "theme-option is-selected" : "theme-option"
                 }
               >
-                {selected && (
-                  <SelectionIndicator
-                    layoutId={themeIndicatorId}
-                    radius={10}
-                    className="theme-option-indicator"
-                  />
-                )}
                 <input
                   className="sr-only"
                   type="radio"
@@ -512,7 +554,7 @@ export function SettingsView({
                   disabled={Boolean(busy)}
                   onChange={() => void update({ theme_mode: mode })}
                 />
-                <Icon aria-hidden="true" />
+                <ThemePreview mode={mode} />
                 <span>
                   <strong>{label}</strong>
                 </span>
@@ -547,6 +589,26 @@ export function SettingsView({
             <ExternalLink aria-hidden="true" />
           </button>
         </div>
+        {status.unified_keychain?.supported && (
+          <div className="settings-keychain-status" role="status">
+            <KeyRound aria-hidden="true" />
+            <div>
+              <strong>统一钥匙串</strong>
+              <p>{status.unified_keychain.message}</p>
+            </div>
+            <Button
+              variant="outline"
+              disabled={Boolean(busy)}
+              onClick={() => void authorizeKeychain()}
+            >
+              {busy === "keychain"
+                ? "授权中…"
+                : status.unified_keychain.state === "migration_required"
+                  ? "迁移并授权"
+                  : "重新授权"}
+            </Button>
+          </div>
+        )}
         {isFirstConfig && (
           <div
             className="settings-first-config-illustration"
@@ -722,6 +784,7 @@ export function SettingsView({
             )}
           </div>
         </div>
+        <AppUpdateStatus initial={updateResult?.installation} />
       </section>
 
       <AnimatePresence initial={false}>
@@ -769,7 +832,7 @@ export function SettingsView({
           />
         )}
       </AnimatePresence>
-    </ContentReveal>
+    </V2SettingsSurface>
   );
 }
 

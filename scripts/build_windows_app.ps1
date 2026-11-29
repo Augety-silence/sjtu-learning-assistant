@@ -40,6 +40,11 @@ if ($LASTEXITCODE -ne 0) { throw "前端构建失败（退出码 $LASTEXITCODE�
 & $Python -m unittest `
     tests.test_dashboard_desktop_actions.DesktopActionSafetyTests.test_windows_commands_use_shell_free_system_handlers `
     tests.test_notifications.WindowsNotificationSenderTests `
+    tests.test_native_calendar `
+    tests.test_ai_extensions `
+    tests.test_frontend_self_test `
+    tests.test_helper_stdio `
+    tests.test_calendar_export `
     tests.test_ffmpeg_packaging -v
 & $Python scripts/check_licenses.py
 node scripts/check_licenses.mjs
@@ -115,9 +120,15 @@ if (-not (Test-Path -LiteralPath $BundledFfmpeg -PathType Leaf)) {
     throw "Windows bundle 缺少专用 FFmpeg：$BundledFfmpeg"
 }
 & $Python scripts/verify_ffmpeg.py --bundle $AppDir
+if ($LASTEXITCODE -ne 0) { throw "FFmpeg bundle verification failed" }
+& $Python scripts/verify_office_bundle.py "$AppDir/SJTU Learning Assistant.exe"
+if ($LASTEXITCODE -ne 0) { throw "Office bundle verification failed" }
+& $Python scripts/verify_knowledge_mcp_bundle.py $Executable --output (Join-Path $Root "build\knowledge-mcp-smoke.json")
+if ($LASTEXITCODE -ne 0) { throw "Knowledge MCP bundle verification failed" }
 
 $Zip = Join-Path $Root "dist\SJTU-Learning-Assistant-$Version-Windows-x64-portable.zip"
-Get-ChildItem -LiteralPath $AppDir -Force | Compress-Archive -DestinationPath $Zip -CompressionLevel Optimal -Force
+& $Python scripts/package_windows_portable.py $AppDir $Zip
+if ($LASTEXITCODE -ne 0) { throw "Windows portable ZIP validation failed" }
 $ZipHash = (Get-FileHash $Zip -Algorithm SHA256).Hash.ToLowerInvariant()
 [System.IO.File]::WriteAllText(
     "$Zip.sha256",

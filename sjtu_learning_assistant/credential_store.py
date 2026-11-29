@@ -33,6 +33,9 @@ def keyring_backend_hint(exc: BaseException) -> str:
     """Return a value-free hint for missing dependency/backend failures."""
     if isinstance(exc, CredentialStoreError):
         return str(exc)
+    from sjtu_learning_assistant.unified_keychain import UnifiedKeychainError
+    if isinstance(exc, UnifiedKeychainError):
+        return str(exc)
     try:
         from keyring.errors import NoKeyringError  # type: ignore[import-not-found]
     except ImportError:
@@ -58,7 +61,8 @@ def _keyring() -> Any:
         raise CredentialStoreError(
             f"缺少 keyring 依赖，无法访问 {credential_storage_name()}。"
         ) from exc
-    return keyring
+    from sjtu_learning_assistant.unified_keychain import platform_keyring
+    return platform_keyring(keyring)
 
 
 def _secret(value: object, label: str) -> str:
@@ -91,6 +95,12 @@ def normalize_mail_account(value: object) -> str:
 
 
 def keychain_item_exists(service: str, account: str) -> bool:
+    if sys.platform == "darwin":
+        from sjtu_learning_assistant.unified_keychain import enabled, cached_presence
+        if enabled():
+            known = cached_presence(service, account)
+            if known is not None:
+                return known
     if sys.platform != "darwin":
         try:
             return _keyring().get_password(service, account) is not None

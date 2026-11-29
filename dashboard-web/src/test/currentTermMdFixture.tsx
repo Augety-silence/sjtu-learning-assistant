@@ -3,9 +3,6 @@ import ReactDOM from "react-dom/client";
 import { BackupView } from "@/components/BackupView";
 import { MarkdownSyncProgress } from "@/components/MarkdownSyncProgress";
 import type { BridgeResponse } from "@/lib/api";
-import "@/index.css";
-import "@/app-brand.css";
-import "@/performance.css";
 
 const group = {
   total: 101,

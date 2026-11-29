@@ -584,8 +584,10 @@ class SJTUVideoService:
             url = _validate_https_url(
                 raw.get("imageUrl"), SLIDE_IMAGE_HOSTS, "课件图片地址"
             )
-            seek = self._milliseconds(raw.get("imageSeekTime"))
-            snapshot = self._milliseconds(raw.get("imageSnapshotTime"))
+            # /v1/course/ai/ppt uses seconds; subtitles use milliseconds.
+            # Keep the public metadata contract in milliseconds for the player.
+            seek = self._slide_time_ms(raw.get("imageSeekTime"))
+            snapshot = self._slide_time_ms(raw.get("imageSnapshotTime"))
             records.append(
                 {
                     "url": url,
@@ -601,6 +603,18 @@ class SJTUVideoService:
             )
         )
         return records, "ready"
+
+    @staticmethod
+    def _slide_time_ms(value: Any) -> int | None:
+        if isinstance(value, bool):
+            return None
+        try:
+            seconds = float(value)
+            if not 0 <= seconds <= 86400:
+                return None
+            return round(seconds * 1000)
+        except (TypeError, ValueError, OverflowError):
+            return None
 
     def slides_metadata(self, source_id: str) -> dict[str, Any]:
         with self._http_client() as client:

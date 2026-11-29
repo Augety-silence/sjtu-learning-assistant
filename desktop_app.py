@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+from sjtu_learning_assistant.native_calendar import NativeCalendarError, native_calendar_service
+from sjtu_learning_assistant.calendar_export import CalendarExportError, save_calendar_ics
+
 import hashlib
 import copy
 import json
@@ -59,6 +62,7 @@ from sjtu_learning_assistant.cloud_drive_service import (
     cloud_error_code,
     iter_folder_files,
     safe_local_filename,
+    unique_local_path,
 )
 from sjtu_learning_assistant.local_settings import LocalSettings, SettingsError
 from sjtu_learning_assistant.media_features import MediaFeatureError
@@ -429,6 +433,10 @@ def _transfer_id(value: object) -> str | None:
 DRIVE_MAX_PENDING_UPLOADS = 2000
 
 
+from sjtu_learning_assistant.mail_send import MailSendError
+from sjtu_learning_assistant.credential_store import mail_password_saved
+
+
 class DesktopBridge:
     """Single pywebview API surface; actions are explicit and allowlisted."""
 
@@ -447,6 +455,7 @@ class DesktopBridge:
         backup_manager: BackupManager | None = None,
         diagnostic_bundle: DiagnosticBundleService | None = None,
         timetable_service: TimetableService | None = None,
+        sync_scheduler: DesktopScheduler | None = None,
     ) -> None:
         self._service = service
         self._learning_service = learning_service
@@ -455,6 +464,7 @@ class DesktopBridge:
         self._save_file_picker = save_file_picker
         self._backup_manager = backup_manager
         self._diagnostic_bundle = diagnostic_bundle
+        self._sync_scheduler = sync_scheduler
         self._timetable = timetable_service
         self._picked_files: set[str] = set()
         self._multi_file_picker = multi_file_picker
@@ -469,6 +479,9 @@ class DesktopBridge:
         self._drive_pending_downloads: dict[str, tuple[Any, tuple[str, ...], float]] = {}
         self._command_runner = command_runner or subprocess.run
         self._handlers: dict[str, Callable[[Mapping[str, Any]], Any]] = {
+            "personal_calendar_export_ics": self._personal_calendar_export_ics,
+            **{f"native_calendar_{op}": (lambda payload, operation=op: native_calendar_service().call(operation, dict(payload))) for op in ("status", "connect", "disconnect", "calendars", "events", "get", "save", "delete")},
+            "sync_automation_status": lambda payload: self._without_payload(payload, self._sync_automation_status),
             "health": lambda payload: self._without_payload(
                 payload, service.health
             ),
@@ -484,6 +497,12 @@ class DesktopBridge:
             "mail_attachment_open": self._mail_attachment_open,
             "mail_attachment_reveal": self._mail_attachment_reveal,
             "message_mark_read": self._message_mark_read,
+            "mail_send_status": self._mail_send_status,
+            "mail_prepare": self._mail_prepare,
+            "mail_send": self._mail_send,
+            "mail_attachment_pick": self._mail_attachment_pick,
+            "mail_attachment_upload": self._mail_attachment_upload,
+            "mail_attachment_remove": self._mail_attachment_remove,
             "material_tree": lambda payload: self._course_scope_call(payload, "material_tree"),
             "course_catalog": lambda payload: self._course_scope_call(payload, "course_catalog"),
             "course_history_start": lambda payload: self._course_scope_call(payload, "course_history_start"),
@@ -501,6 +520,7 @@ class DesktopBridge:
             "material_preview": lambda payload: service.material_preview(_source_id(payload)),
             "material_reveal": lambda payload: service.reveal_material(_source_id(payload)),
             "settings_status": self._settings_status,
+            "settings_keychain_authorize": self._settings_keychain_authorize,
             "settings_update": self._settings_update,
             "settings_ai_import": self._settings_ai_import,
             "settings_ai_test": self._settings_ai_test,
@@ -537,10 +557,6 @@ class DesktopBridge:
             "course_markdown_status": lambda payload: self._without_payload(payload, service.course_markdown_status),
             "markdown_sync_progress": lambda payload: self._without_payload(payload, service.markdown_sync_progress),
             "compilation_diagnostics": lambda payload: self._without_payload(payload, service.compilation_diagnostics),
-            "local_projects_list": self._local_projects_list,
-            "local_projects_add": self._local_projects_add,
-            "local_projects_refresh": self._local_projects_refresh,
-            "local_projects_remove": self._local_projects_remove,
             "compiled_knowledge_sources": lambda payload: self._without_payload(payload, service.compiled_knowledge_sources),
             "compiled_knowledge_search": lambda payload: self._compiled_knowledge_call(payload, "search"),
             "compiled_knowledge_read": lambda payload: self._compiled_knowledge_call(payload, "read"),
@@ -551,12 +567,26 @@ class DesktopBridge:
             "ai_attachment_reveal": self._ai_attachment_reveal,
             "ai_skill_save": self._ai_skill_save,
             "ai_skill_delete": self._ai_skill_delete,
+            "ai_skill_import": self._ai_skill_import,
+            "ai_skill_update": self._ai_skill_update,
+            "ai_skill_read": self._ai_skill_read,
+            "ai_skill_output_reveal": self._ai_skill_output_reveal,
+            "ai_mcp_list": lambda payload: self._ai_mcp_action('list',payload),
+            "ai_mcp_template": lambda payload: self._ai_mcp_action('template',payload),
+            "ai_mcp_import": lambda payload: self._ai_mcp_action('import',payload),
+            "ai_mcp_connect": lambda payload: self._ai_mcp_action('connect',payload),
+            "ai_mcp_update": lambda payload: self._ai_mcp_action('update',payload),
+            "ai_mcp_delete": lambda payload: self._ai_mcp_action('delete',payload),
+            "ai_mcp_test": lambda payload: self._ai_mcp_action('test',payload),
             "ai_workspace_status": self._ai_workspace_status,
             "ai_workspace_pick": self._ai_workspace_pick,
             "ai_workspace_clear": self._ai_workspace_clear,
             "ai_file_change_get": self._ai_file_change_get,
             "ai_file_change_apply": self._ai_file_change_apply,
             "ai_file_change_reject": self._ai_file_change_reject,
+            "ai_file_change_preview": lambda payload: service.ai_file_change_preview(self._ai_change_id(payload)),
+            "ai_file_change_open": lambda payload: service.ai_file_change_open(self._ai_change_id(payload)),
+            "ai_file_change_reveal": lambda payload: service.ai_file_change_open(self._ai_change_id(payload), reveal=True),
             "settings_pick_archive_root": self._settings_pick_archive_root,
             "archive_organize": self._archive_organize,
             "archive_download_current_term": self._archive_download_current_term,
@@ -583,15 +613,6 @@ class DesktopBridge:
             "timetable_commit_preview": self._timetable_commit,
             "timetable_load_bundled_sample": self._timetable_sample,
             "timetable_import_ics": self._timetable_import_ics,
-            "gradebook": self._gradebook,
-            "gradebook_export": self._gradebook_export,
-            "roster": self._roster,
-            "roster_export": self._roster_export,
-            "academic_export_reveal": self._academic_export_reveal,
-            "grading": self._grading,
-            "grading_submissions": self._grading_submissions,
-            "grading_submission": self._grading_submission,
-            "grading_update": self._grading_update,
             "media": self._course_media,
             "course_media": self._course_media,
             "media_capabilities": self._media_capabilities,
@@ -620,8 +641,11 @@ class DesktopBridge:
             "transcript_artifact_reveal": self._transcript_artifact_reveal,
             "update": self._update_check,
             "update_check": self._update_check,
+            "update_status": self._update_status,
+            "update_cancel": self._update_cancel,
             "mcp": self._mcp_config,
             "mcp_config": self._mcp_config,
+            "knowledge_mcp_config": lambda payload: self._without_payload(payload, service.knowledge_mcp_config),
             "open_external": self._open_external,
             "assignments_list": self._assignments_list,
             "detail": self._assignment_detail,
@@ -662,6 +686,10 @@ class DesktopBridge:
         _empty_payload(payload)
         return callback()
 
+    def _personal_calendar_export_ics(self, payload):
+        _only_keys(payload, {"content"})
+        return save_calendar_ics(payload.get("content"))
+
     def _material_move(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         _only_keys(payload, {"source_id", "target_node_id"})
         if "source_id" not in payload or "target_node_id" not in payload:
@@ -677,6 +705,15 @@ class DesktopBridge:
 
     def _settings_status(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         _empty_payload(payload)
+        return self._service.settings_status()
+
+    def _settings_keychain_authorize(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        _empty_payload(payload)
+        _initialize_keychain(self._service, retry=True, migrate_interactively=True)
+        from sjtu_learning_assistant.canvas_sync import clear_canvas_credential_cache
+        from sjtu_learning_assistant.mail_sync import clear_mail_credential_cache
+        clear_canvas_credential_cache()
+        clear_mail_credential_cache()
         return self._service.settings_status()
 
     def _settings_update(self, payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -696,10 +733,12 @@ class DesktopBridge:
                 "asr_endpoint",
                 "asr_model",
                 "ai_chat_send_shortcut",
+                "ai_chat_font_size",
                 "ai_reply_language",
                 "ai_attachment_context_budget",
                 "ai_auto_open_activity",
                 "ai_code_line_numbers",
+                "mail_block_external_resources",
                 "theme_mode",
             },
         )
@@ -844,6 +883,7 @@ class DesktopBridge:
                 "preset_id",
                 "attachment_ids",
                 "page_context",
+                "skill_ids",
             },
         )
         preset_id = payload.get("preset_id")
@@ -867,6 +907,7 @@ class DesktopBridge:
             preset_id,
             attachment_ids,
             page_context,
+            **({'skill_ids': payload['skill_ids']} if payload.get('skill_ids') else {}),
         )
 
     def _ai_task_status(self, payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -960,14 +1001,8 @@ class DesktopBridge:
         _empty_payload(payload)
         return self._service.knowledge_compiler_cancel()
 
-    def _local_projects_list(
-        self, payload: Mapping[str, Any]
-    ) -> dict[str, Any]:
-        _empty_payload(payload)
-        return self._service.local_projects_list()
-
     def _compiled_knowledge_call(self, payload: Mapping[str, Any], operation: str) -> dict[str, Any]:
-        fields = {"search": {"query", "source_id", "offset", "limit", "folder", "term_id", "course_id"},
+        fields = {"search": {"query", "source_id", "offset", "limit", "folder", "term_id", "course_id", "direct_children"},
                   "read": {"document_id", "offset", "max_chars"},
                   "open": {"source_id", "document_id"}}[operation]
         _only_keys(payload, fields)
@@ -982,36 +1017,6 @@ class DesktopBridge:
                   "course_history_start": {"term_id", "course_ids", "download"}}[operation]
         _only_keys(payload, fields)
         return getattr(self._service, operation)(**payload)
-
-    def _local_projects_add(
-        self, payload: Mapping[str, Any]
-    ) -> dict[str, Any]:
-        _only_keys(payload, {"source_root", "target_root"})
-        source_root = _bounded_id(
-            payload.get("source_root"), limit=4096, label="素材目录"
-        )
-        target_root = _bounded_id(
-            payload.get("target_root"), limit=4096, label="输出目录"
-        )
-        return self._service.local_projects_add(source_root, target_root)
-
-    def _local_projects_refresh(
-        self, payload: Mapping[str, Any]
-    ) -> dict[str, Any]:
-        _only_keys(payload, {"project_id"})
-        project_id = _bounded_id(
-            payload.get("project_id"), limit=24, label="项目标识"
-        )
-        return self._service.local_projects_refresh(project_id)
-
-    def _local_projects_remove(
-        self, payload: Mapping[str, Any]
-    ) -> dict[str, Any]:
-        _only_keys(payload, {"project_id"})
-        project_id = _bounded_id(
-            payload.get("project_id"), limit=24, label="项目标识"
-        )
-        return self._service.local_projects_remove(project_id)
 
     def _ai_attachment_list(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         _only_keys(payload, {"limit"})
@@ -1058,6 +1063,32 @@ class DesktopBridge:
         if type(skill) is not dict or len(json.dumps(skill, ensure_ascii=False)) > 40_000:
             raise DashboardError("技能内容格式无效或过长。")
         return self._service.ai_skill_save(dict(skill))
+
+    def _ai_skill_import(self, payload):
+        _empty_payload(payload)
+        if self._file_picker is None:raise DashboardError('当前环境不支持本地文件选择。')
+        selected=self._file_picker()
+        if not selected:return {'cancelled':True}
+        return {'cancelled':False,**self._service.ai_skill_import(selected)}
+
+    def _ai_skill_update(self, payload):
+        _only_keys(payload,{'skill_id','enabled','allow_scripts'})
+        return self._service.ai_skill_update(_bounded_id(payload.get('skill_id'),limit=40,label='技能标识'),payload.get('enabled'),payload.get('allow_scripts'))
+
+    def _ai_skill_read(self, payload):
+        _only_keys(payload,{'skill_id','path'})
+        from sjtu_learning_assistant.skill_packages import SkillPackageError
+        try:return self._service._skill_packages().read(payload.get('skill_id'),payload.get('path'),require_enabled=False)
+        except SkillPackageError as exc:raise DashboardError(str(exc)) from None
+
+    def _ai_skill_output_reveal(self,payload):
+        _only_keys(payload,{'run_id'})
+        return self._service.ai_skill_output_reveal(payload.get('run_id'))
+
+    def _ai_mcp_action(self, action, payload):
+        keys={'list':set(),'template':{'provider'},'import':{'config'},'connect':{'id'},'update':{'id','enabled','permission','tools'},'delete':{'id'},'test':{'id','query'}}
+        _only_keys(payload,keys[action])
+        return self._service.ai_mcp_action(action,payload)
 
     def _ai_skill_delete(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         _only_keys(payload, {"skill_id"})
@@ -1232,6 +1263,51 @@ class DesktopBridge:
     def _messages(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         _only_keys(payload, {"kind"})
         return {"items": self._service.messages(_message_kind(payload))}
+
+    def _mail_send_status(self, payload):
+        _only_keys(payload, {"draft_id", "confirmation_token"})
+        if payload:
+            return self._service.mail_sender.status(
+                _bounded_id(payload.get("draft_id"), limit=36, label="草稿标识"),
+                _bounded_id(payload.get("confirmation_token"), limit=64, label="确认标识"))
+        account = self._service._effective_settings().mail_account
+        return {"account": account, "configured": bool(account and mail_password_saved(account)),
+                "server": "mail.sjtu.edu.cn", "port": 465}
+
+    def _mail_prepare(self, payload):
+        _only_keys(payload, {"request_id", "to", "cc", "bcc", "subject", "body", "attachment_ids"})
+        return self._service.mail_sender.prepare(self._service._effective_settings().mail_account, dict(payload))
+
+    def _mail_attachment_pick(self, payload):
+        _empty_payload(payload)
+        if self._multi_file_picker is None:
+            raise MailSendError("当前环境不支持多文件选择。")
+        paths = self._multi_file_picker()
+        if not paths: return {"cancelled": True, "attachments": []}
+        if len(paths) > 20: raise MailSendError("一次最多选择20个附件。")
+        imported = []
+        try:
+            for path in paths: imported.append(self._service.mail_sender.ingest_attachment(path))
+            if sum(item["size"] for item in imported) > 20 * 1024 * 1024:
+                raise MailSendError("附件总大小不能超过20MB。")
+            return {"cancelled": False, "attachments": imported}
+        except Exception:
+            for item in imported: self._service.mail_sender.remove_attachment(item["id"])
+            raise
+
+    def _mail_attachment_upload(self, payload):
+        _only_keys(payload, {"name", "content_base64"})
+        return self._service.mail_sender.upload_attachment(payload.get("name"), payload.get("content_base64"))
+
+    def _mail_attachment_remove(self, payload):
+        _only_keys(payload, {"attachment_id"})
+        return self._service.mail_sender.remove_attachment(payload.get("attachment_id"))
+
+    def _mail_send(self, payload):
+        _only_keys(payload, {"draft_id", "confirmation_token"})
+        return self._service.mail_sender.send(self._service._effective_settings().mail_account,
+            _bounded_id(payload.get("draft_id"), limit=36, label="草稿标识"),
+            _bounded_id(payload.get("confirmation_token"), limit=64, label="确认标识"))
 
     def _message_reference(self, payload):
         _only_keys(payload, {"kind", "ref"})
@@ -1639,9 +1715,12 @@ class DesktopBridge:
         return {"transfer_id": transfer_id}
 
     def _drive_download(self, payload: Mapping[str, Any]) -> dict[str, Any]:
-        _only_keys(payload, {"path", "transfer_id"})
+        _only_keys(payload, {"path", "transfer_id", "save_mode"})
         path = _remote_segments(payload.get("path"), allow_root=False)
         transfer_id = _transfer_id(payload.get("transfer_id"))
+        save_mode = payload.get("save_mode", "dialog")
+        if save_mode not in ("dialog", "downloads"):
+            raise DashboardError("下载保存方式不正确。")
         drive = self._drive()
         with self._drive_lock:
             pending = self._drive_pending_downloads.get(transfer_id or "")
@@ -1657,12 +1736,17 @@ class DesktopBridge:
         try:
             if transfer.cancel_event.is_set():
                 raise TransferCancelled("传输已取消。")
-            if self._save_file_picker is None:
-                raise LearningServiceError("当前环境不支持选择下载位置。")
-            destination = self._save_file_picker(safe_local_filename(path[-1]))
-            if not destination:
-                drive.transfers.finish(transfer, "cancelled", "已取消")
-                return {"status": "cancelled"}
+            if save_mode == "downloads":
+                directory = Path.home() / "Downloads"
+                directory.mkdir(parents=True, exist_ok=True)
+                destination = unique_local_path(directory, path[-1])
+            else:
+                if self._save_file_picker is None:
+                    raise LearningServiceError("当前环境不支持选择下载位置。")
+                destination = self._save_file_picker(safe_local_filename(path[-1]))
+                if not destination:
+                    drive.transfers.finish(transfer, "cancelled", "已取消")
+                    return {"status": "cancelled"}
             if transfer.cancel_event.is_set():
                 raise TransferCancelled("传输已取消。")
             selected = Path(_validated_local_attachment_path(str(destination))).expanduser()
@@ -2093,6 +2177,18 @@ class DesktopBridge:
         _empty_payload(payload)
         return self._service.update_check()
 
+    def _update_status(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        _empty_payload(payload)
+        updater = getattr(self._service, "automatic_updater", None)
+        return updater.status() if updater else dict(phase="idle", message="开发环境不自动安装。")
+
+    def _update_cancel(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        _empty_payload(payload)
+        updater = getattr(self._service, "automatic_updater", None)
+        if not updater:
+            raise DashboardError("当前环境不支持自动安装。")
+        return updater.cancel()
+
     def _mcp_config(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         _empty_payload(payload)
         return self._service.mcp_config()
@@ -2103,6 +2199,10 @@ class DesktopBridge:
         if not isinstance(value, str):
             raise DashboardError("链接不正确。")
         return self._service.open_external(value)
+
+    def _sync_automation_status(self):
+        scheduler = self._sync_scheduler
+        return {"enabled": bool(scheduler and scheduler._thread and scheduler._thread.is_alive()), "interval_seconds": scheduler.interval_seconds if scheduler else None}
 
     def invoke(self, action: str, payload: object = None) -> dict[str, Any]:
         """The only public Bridge method exposed to JavaScript."""
@@ -2122,6 +2222,7 @@ class DesktopBridge:
             return {"ok": True, "data": result}
         except (
             DashboardError,
+            MailSendError,
             AcademicFeatureError,
             ArchiveError,
             BackupError,
@@ -2136,6 +2237,8 @@ class DesktopBridge:
             CanvasError,
             CloudStorageError,
             TimetableError,
+            NativeCalendarError,
+            CalendarExportError,
         ) as exc:
             # The 交大云盘 page branches on auth/not-found/conflict/network; other pages keep
             # the historical generic code.
@@ -2657,6 +2760,19 @@ def _initialize_desktop_window(window: object) -> None:
         _install_native_file_drop_bridge(window)
 
 
+def _initialize_keychain(service, *, retry=False, migrate_interactively=False):
+    from sjtu_learning_assistant.unified_keychain import enabled, unified_backend
+    if not enabled():
+        return
+    state = unified_backend().initialize(retry=retry, migrate_interactively=migrate_interactively)
+    if state["state"] != "locked":
+        try:
+            service._external_mcp().migrate_credentials()
+        except Exception:
+            # 不记录底层异常；异常可能包含 MCP 环境变量和请求头。
+            LOGGER.warning("MCP 凭据尚未迁移到统一钥匙串。")
+
+
 def _report_startup_error(message: str) -> None:
     """Show a fatal startup error even in windowed builds without a console.
 
@@ -2782,6 +2898,7 @@ def run_desktop_app() -> int:
             config_status_provider=getattr(service, "settings_status", lambda: {}),
             status_provider=getattr(service, "sync_status", lambda: {}),
         )
+        scheduler = DesktopScheduler(service.trigger_sync)
         bridge = DesktopBridge(
             service,
             learning_service,
@@ -2792,11 +2909,11 @@ def run_desktop_app() -> int:
             folder_picker=pick_folder,
             backup_manager=backup_manager,
             diagnostic_bundle=diagnostic_bundle,
+            sync_scheduler=scheduler,
             timetable_service=TimetableService(
                 engine, PROJECT_ROOT / "resources" / "samples" / "sjtu_lessons_anonymous.json"
             ),
         )
-        scheduler = DesktopScheduler(service.trigger_sync)
         native_vibrancy = sys.platform == "darwin"
         windows_frontend = None
         if sys.platform == "win32":
@@ -2823,6 +2940,28 @@ def run_desktop_app() -> int:
         if windows_frontend:
             windows_frontend.attach(window)
         _install_recording_asr_quit_guard(window, service)
+        from sjtu_learning_assistant.automatic_update import AutomaticUpdater, installed_target
+        from sjtu_learning_assistant.update_shutdown import prepare_update_shutdown
+        target = installed_target()
+        if target:
+            def shutdown_for_update(launch_helper):
+                restore = prepare_update_shutdown(service, scheduler)
+                try:
+                    launch_helper()
+                    restore()
+                    if sys.platform == "darwin":
+                        import AppKit
+                        from PyObjCTools import AppHelper
+                        AppHelper.callAfter(AppKit.NSApplication.sharedApplication().terminate_, None)
+                    else:
+                        window.destroy()
+                except Exception:
+                    restore()
+                    service._updating = False
+                    raise
+            service.automatic_updater = AutomaticUpdater(service.update_service, APP_SUPPORT_DIR / "updates", target, shutdown_for_update)
+        if sys.platform == "darwin" and getattr(sys, "frozen", False):
+            _initialize_keychain(service)
         scheduler.start()
         current_term_start = getattr(service, "start_current_term_markdown", None)
         if callable(current_term_start):
@@ -2883,17 +3022,54 @@ def run_desktop_app() -> int:
 
 def main() -> int:
     """Dispatch frozen helper modes without opening a desktop window."""
+    if tuple(sys.argv[1:2]) == ("--mail-self-test",):
+        from sjtu_learning_assistant.mail_send_self_test import main as mail_main
+        return mail_main(sys.argv[2:])
+    if tuple(sys.argv[1:2]) == ("--office-self-test",):
+        from sjtu_learning_assistant.office_output_self_test import main as office_main
+        return office_main()
+    if getattr(sys, "frozen", False) and sys.argv[1:2] == ["--keychain-self-test"]:
+        if len(sys.argv) != 3:
+            return 2
+        from sjtu_learning_assistant.unified_keychain_self_test import run
+        return run(Path(sys.argv[2]))
+    if sys.argv[1:2] == ["--apply-update"]:
+        if len(sys.argv) != 3:
+            return 2
+        from sjtu_learning_assistant.update_installer import apply_update
+        return apply_update(Path(sys.argv[2]))
+    if sys.argv[1:2] in (["--web-search-mcp"], ["--mcp-stdio"], ["--knowledge-mcp-stdio"]):
+        from sjtu_learning_assistant.helper_stdio import restore_helper_stdio
+        if not restore_helper_stdio():
+            return 2
+    if tuple(sys.argv[1:2]) == ("--web-search-mcp",):
+        from sjtu_learning_assistant.web_search_mcp import main as web_search_main
+        return web_search_main()
+    if tuple(sys.argv[1:2]) == ("--extensions-self-test",):
+        from sjtu_learning_assistant.extensions_self_test import main as extensions_main
+        return extensions_main()
+    if tuple(sys.argv[1:2]) == ("--search-self-test",):
+        from sjtu_learning_assistant.search_self_test import main as search_main
+        return search_main()
+    if tuple(sys.argv[1:2]) == ("--chat-self-test",):
+        from sjtu_learning_assistant.chat_self_test import main as chat_main
+        return chat_main()
+    if tuple(sys.argv[1:2]) == ("--calendar-self-test",):
+        from sjtu_learning_assistant.calendar_self_test import main as calendar_main
+        return calendar_main()
     if tuple(sys.argv[1:2]) == ("--startup-self-test",):
         from sjtu_learning_assistant.frontend_self_test import main as startup_main
         return startup_main(sys.argv[2:])
+    if tuple(sys.argv[1:2]) == ("--app-guide-self-test",):
+        from sjtu_learning_assistant.app_guide_self_test import main as guide_main
+        return guide_main(sys.argv[2:])
     if getattr(sys, "frozen", False) and sys.argv[1:2] == ["--asr-self-test"]:
         if len(sys.argv) != 3 or not Path(sys.argv[2]).is_absolute():
             return 2
         from sjtu_learning_assistant.asr_self_test import run
         return run(Path(sys.argv[2]))
-    if getattr(sys, "frozen", False) and sys.argv[1:2] == ["--mcp-stdio"]:
-        from sjtu_learning_assistant.agent_runtime import ReadOnlyToolRegistry
-        from sjtu_learning_assistant.mcp_server import run_stdio_server
+    if getattr(sys, "frozen", False) and sys.argv[1:2] in (["--mcp-stdio"], ["--knowledge-mcp-stdio"]):
+        from sjtu_learning_assistant.mcp_server import create_stdio_registry, create_knowledge_stdio_registry, run_stdio_server, KNOWLEDGE_TOOLS, SERVER_NAME
 
         if sys.stdin is None or sys.stdout is None:
             _report_startup_error("错误：MCP stdio 模式需要可用的标准输入和标准输出。")
@@ -2904,8 +3080,10 @@ def main() -> int:
                 stream.reconfigure(encoding="utf-8", newline="\n")
         engine = create_database_engine()
         try:
-            from sjtu_learning_assistant.compiled_knowledge import CompiledKnowledge
-            run_stdio_server(ReadOnlyToolRegistry(engine, compiled_knowledge=CompiledKnowledge(engine=engine)))
+            knowledge_only = sys.argv[1:2] == ["--knowledge-mcp-stdio"]
+            registry = create_knowledge_stdio_registry(engine) if knowledge_only else create_stdio_registry(engine)
+            run_stdio_server(registry, allowed_tools=KNOWLEDGE_TOOLS if knowledge_only else None,
+                             server_name="sjtu-knowledge" if knowledge_only else SERVER_NAME)
         finally:
             engine.dispose()
         return 0

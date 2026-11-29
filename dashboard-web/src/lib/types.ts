@@ -9,7 +9,6 @@ export type ViewName =
   | "grading"
   | "videos"
   | "backup"
-  | "local-projects"
   | "knowledge"
   | "ai-chat"
   | "settings";
@@ -104,7 +103,12 @@ export interface AIToolRun {
 
 /** 后端推送的本轮进度（模型请求、自动重试）。 */
 export interface AIAgentLiveStatus {
-  state: "model_call" | "retrying" | "continuing";
+  state:
+    | "model_call"
+    | "retrying"
+    | "continuing"
+    | "recovering"
+    | "output_loop_blocked";
   /** continuing：当前是长回答的第几段 / 最多几段。 */
   part?: number;
   max_parts?: number;
@@ -174,11 +178,55 @@ export interface AIFileChange {
   created_at?: string | null;
   resolved_at?: string | null;
   error?: string | null;
+  artifact?: {
+    artifact_id: string;
+    name: string;
+    format: "docx" | "pptx";
+    size: number;
+    sha256: string;
+    unit_count: number;
+    validation: string;
+  };
 }
 
 export interface AIAgentPresetsResult {
   default_preset_id: string;
   items: AIAgentPreset[];
+  skills?: AIExtensionSkill[];
+}
+
+export interface AIExtensionSkill {
+  id: string;
+  name: string;
+  description: string;
+  source: "builtin" | "user";
+  enabled: boolean;
+  allow_scripts: boolean;
+  instructions: string;
+  entry?: string;
+  files: string[];
+  allowed_tools?: string[];
+  reference_attachment_ids?: number[];
+}
+
+export interface ExternalMCPService {
+  id: string;
+  name: string;
+  enabled: boolean;
+  permission: "read_only" | "all";
+  transport: string;
+  command: string;
+  url: string;
+  env_keys: string[];
+  error: string;
+  tools: {
+    name: string;
+    model_name: string;
+    description: string;
+    enabled: boolean;
+    read_only: boolean;
+    inputSchema: Record<string, unknown>;
+  }[];
 }
 
 export interface AIManagedAttachment {
@@ -208,6 +256,7 @@ export interface AIChatMessage {
 }
 
 export interface AIChatSessionSummary {
+  task_state?: "running" | "completed" | "failed" | "incomplete" | "unknown";
   id: string;
   title: string;
   model: string;
@@ -403,9 +452,22 @@ export interface MaterialNode {
 }
 
 export type MaterialPreview =
+  | {
+      kind: "office";
+      name: string;
+      format: "docx" | "pptx";
+      data_url: string;
+      note?: string;
+    }
   | { kind: "text"; name: string; text: string }
   | { kind: "image"; name: string; data_url: string }
-  | { kind: "pdf"; name: string; data_url: string };
+  | {
+      kind: "pdf";
+      name: string;
+      data_url: string;
+      search_pages?: { page: number; text: string }[];
+      search_note?: string;
+    };
 
 export interface MaterialTree {
   root: MaterialNode;
@@ -430,6 +492,19 @@ export interface SyncStatus {
 }
 
 export interface SettingsStatus {
+  mail_block_external_resources?: boolean;
+  ai_chat_font_size?: "small" | "standard" | "large";
+  unified_keychain?: {
+    supported: boolean;
+    state:
+      | "not_initialized"
+      | "ready"
+      | "locked"
+      | "migration_required"
+      | "platform_store";
+    message: string;
+    pending: number;
+  };
   asr_endpoint?: string;
   asr_model?: string;
   asr_key_saved?: boolean;
@@ -1248,7 +1323,16 @@ export interface MediaPreviewResult extends Record<string, unknown> {
   data_url?: string;
 }
 
+export interface AppInstallationStatus {
+  phase: string;
+  message: string;
+  version?: string;
+  received?: number;
+  total?: number;
+}
+
 export interface UpdateCheckResult extends Record<string, unknown> {
+  installation?: AppInstallationStatus;
   current_version: string;
   latest_version: string;
   update_available: boolean;

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { invoke } from "@/lib/api";
-import "./course-history.css";
 
 export type CourseScope = { termId: string; courseId: string };
 type Catalog = {

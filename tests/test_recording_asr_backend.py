@@ -701,20 +701,23 @@ class BackendTests(unittest.TestCase):
         publish = instance._publish
         def blocked(job):
             entered.set()
-            release.wait(2)
+            self.assertTrue(release.wait(30), "测试未释放发布屏障")
             publish(job)
         instance._publish = blocked
         results = []
         thread = threading.Thread(target=lambda: results.append(instance.import_completed_checkpoint(source)))
         thread.start()
         try:
-            self.assertTrue(entered.wait(1))
+            # Windows 上复制检查点和杀毒扫描可能超过一秒；以事件同步，
+            # 第二次导入检查结束前始终保留第一个任务的活动声明。
+            self.assertTrue(entered.wait(30), "导入任务未进入发布屏障")
             with self.assertRaisesRegex(service.RecordingASRError, "job_busy"):
                 instance.import_completed_checkpoint(source)
             self.assertEqual(2, self.disk(instance)["request_count"])
         finally:
             release.set()
-            thread.join(3)
+            thread.join(30)
+        self.assertFalse(thread.is_alive(), "导入任务未退出")
         self.assertEqual("completed", results[0]["state"])
         self.assertFalse(self.requests)
 

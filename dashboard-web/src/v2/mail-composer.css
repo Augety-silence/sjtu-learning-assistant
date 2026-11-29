@@ -1,0 +1,39 @@
+.mail-compose-layer { position: fixed; inset: 0; z-index: 140; display: flex; align-items: center; justify-content: center; padding: 20px; }
+.mail-compose-backdrop { position: absolute; inset: 0; background: rgb(0 0 0 / 28%); }
+.mail-compose-dialog { position: relative; width: min(660px, 100%); max-height: calc(100dvh - 40px); display: flex; flex-direction: column; background: var(--v2-bg, var(--surface)); color: var(--v2-ink, var(--text)); border: 1px solid var(--v2-line, var(--border)); border-radius: 12px; box-shadow: 0 16px 48px rgb(0 0 0 / 18%); overflow: hidden; }
+.mail-compose-dialog > header, .mail-compose-dialog > footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; flex: none; }
+.mail-compose-dialog > header { border-bottom: 1px solid var(--v2-line, var(--border)); }
+.mail-compose-dialog > header h2 { font-size: 16px; margin: 0; }
+.mail-compose-dialog > header button { display: flex; padding: 6px; border: 0; background: transparent; color: inherit; }
+.mail-compose-dialog > footer { border-top: 1px solid var(--v2-line, var(--border)); }
+.mail-compose-content { padding: 16px 20px; overflow-y: auto; min-height: 0; font-size: 13px; }
+.mail-compose-from { display: flex; gap: 12px; align-items: baseline; margin-bottom: 16px; overflow-wrap: anywhere; }
+.mail-compose-content form { display: grid; gap: 12px; }
+.mail-compose-content label { display: grid; gap: 6px; }
+.mail-compose-content :is(input, textarea) { width: 100%; box-sizing: border-box; background: var(--v2-bg, var(--surface)); color: inherit; border: 1px solid var(--v2-line, var(--border)); border-radius: 6px; padding: 8px 10px; font: inherit; }
+.mail-compose-content input::placeholder, .mail-compose-content textarea::placeholder { color: var(--v2-ink, var(--text)); opacity: .65; }
+.mail-compose-content textarea { min-height: 180px; max-height: 40dvh; resize: vertical; line-height: 1.7; }
+.mail-compose-expand { justify-self: start; background: transparent; border: 0; padding: 2px 0; color: inherit; font-size: 12px; cursor: pointer; }
+.mail-compose-copies { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.mail-compose-review dl { display: grid; gap: 10px; margin: 0; }
+.mail-compose-review dl > div { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 12px; }
+.mail-compose-review dd { margin: 0; overflow-wrap: anywhere; }
+.mail-compose-preview { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.8; border-top: 1px solid var(--v2-line, var(--border)); padding-top: 16px; margin-top: 16px; }
+.mail-compose-result { padding: 10px 0; line-height: 1.7; }
+.mail-compose-attachment-zone { border-top: 1px solid var(--v2-line, var(--border)); padding-top: 10px; }
+.mail-compose-attachment-zone > div { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.mail-compose-attachment-zone > div > span { font-size: 12px; }
+.mail-compose-attachments { display: grid; gap: 6px; list-style: none; margin: 8px 0 0; padding: 0; }
+.mail-compose-attachments > li { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 6px; background: var(--v2-soft, var(--surface-hover)); min-width: 0; }
+.mail-compose-attachments > li > span { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
+.mail-compose-attachments strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.mail-compose-attachments small { overflow-wrap: anywhere; font-size: 11px; color: inherit; }
+.mail-compose-attachments button { display: flex; align-items: center; justify-content: center; padding: 6px; color: inherit; }
+.mail-compose-review section h3 { font-size: 13px; margin-top: 16px; }
+.mail-compose-content [role=alert] { color: var(--status-danger); line-height: 1.7; }
+.mail-compose-dialog > footer button { background: var(--v2-ink, var(--text)); color: var(--v2-bg, var(--surface)); border: 0; }
+.mail-compose-dialog > footer :is(.v2-button-ghost, .aura-button-ghost) { background: transparent; color: inherit; }
+.mail-compose-spinner { animation: mail-compose-spin 1s linear infinite; transform-origin: center; flex: none; }
+@keyframes mail-compose-spin { to { transform: rotate(360deg); } }
+@media (max-width: 520px) { .mail-compose-layer { padding: 12px; } .mail-compose-copies { grid-template-columns: 1fr; } .mail-compose-dialog { max-height: calc(100dvh - 24px); } }
+@media (prefers-reduced-motion: reduce) { .mail-compose-spinner { animation: none; } }

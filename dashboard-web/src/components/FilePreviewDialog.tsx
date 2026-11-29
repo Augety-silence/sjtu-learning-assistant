@@ -2,7 +2,10 @@ import { motion, useIsPresent, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ContentReveal } from "@/components/ContentReveal";
+import { OfficePreview } from "@/components/OfficePreview";
+import { PdfSearchPreview } from "@/components/PdfSearchPreview";
 import { RichPreviewContent } from "@/components/RichPreviewContent";
+import { SearchToolbarHost } from "@/components/SearchToolbarHost";
 import { Button } from "@/components/ui/Button";
 import { motionDuration, motionEase } from "@/lib/motion";
 import { type PreviewerKind, selectPreviewer } from "@/lib/previewerRegistry";
@@ -19,12 +22,11 @@ const previewerLabels: Record<PreviewerKind, string> = {
 };
 
 function selectedPreviewer(preview: MaterialPreview) {
-  const mimeType =
-    preview.kind === "pdf"
-      ? "application/pdf"
-      : preview.kind === "image"
-        ? "image/*"
-        : "text/plain";
+  if (preview.kind === "office") return "text";
+  if (preview.kind === "pdf") return "pdf";
+  if (preview.kind === "text" && /(?:\.md| · MD)$/i.test(preview.name))
+    return "markdown";
+  const mimeType = preview.kind === "image" ? "image/*" : "text/plain";
   const selected = selectPreviewer(mimeType, preview.name);
   if (preview.kind === "text" && selected === "unsupported") return "text";
   return selected;
@@ -80,7 +82,19 @@ function renderPreview(
   preview: MaterialPreview,
   previewer: PreviewerKind,
   pdfSource: string | null,
+  onReady?: () => void,
 ) {
+  if (preview.kind === "office")
+    return (
+      <OfficePreview
+        key={preview.data_url}
+        dataUrl={preview.data_url}
+        format={preview.format}
+        title={preview.name}
+        note={preview.note}
+        onReady={onReady}
+      />
+    );
   const compatible =
     (preview.kind === "image" && previewer === "image") ||
     (preview.kind === "pdf" && previewer === "pdf") ||
@@ -95,6 +109,17 @@ function renderPreview(
     );
   }
   if (preview.kind === "pdf" && !pdfSource) return null;
+  if (preview.kind === "pdf" && pdfSource) {
+    return (
+      <PdfSearchPreview
+        sourceUrl={pdfSource}
+        title={preview.name}
+        onReady={onReady}
+        pages={preview.search_pages}
+        note={preview.search_note}
+      />
+    );
+  }
   return (
     <RichPreviewContent
       kind={previewer}
@@ -112,6 +137,21 @@ function renderPreview(
   );
 }
 
+/** 复用同一预览器与 PDF Blob 生命周期，供 2.0 悬浮文件窗口使用。 */
+export function FilePreviewContent({ preview }: { preview: MaterialPreview }) {
+  const previewer = selectedPreviewer(preview);
+  const pdfSource = usePdfSource(preview);
+  return (
+    <div className="v2-file-preview-content" data-format={preview.kind}>
+      {preview.kind === "pdf" && !pdfSource ? (
+        <p role="status">正在准备 PDF 预览…</p>
+      ) : (
+        renderPreview(preview, previewer, pdfSource)
+      )}
+    </div>
+  );
+}
+
 export function FilePreviewDialog({
   preview,
   onClose,
@@ -119,6 +159,7 @@ export function FilePreviewDialog({
   preview: MaterialPreview;
   onClose: () => void;
 }) {
+  const [searchHost, setSearchHost] = useState<HTMLDivElement | null>(null);
   const dialogRef = useRef<HTMLElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const isPresent = useIsPresent();
@@ -164,85 +205,96 @@ export function FilePreviewDialog({
         disabled={!isPresent}
         onClick={onClose}
       />
-      <motion.section
-        ref={dialogRef}
-        className="material-preview-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="material-preview-title"
-        aria-hidden={isPresent ? undefined : true}
-        data-motion-surface="modal"
-        tabIndex={-1}
-        initial={reduceMotion ? false : { opacity: 0.55 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        transition={{
-          type: "tween",
-          duration: reduceMotion
-            ? 0
-            : isPresent
-              ? motionDuration.overlayEnter
-              : motionDuration.fast,
-          ease: motionEase.out,
-        }}
-      >
-        <header className="material-preview-header">
-          {/* min-w-0 lets the nowrap title ellipsize instead of pushing the close button out of the clipped dialog. */}
-          <div className="material-preview-heading min-w-0">
-            <h3 id="material-preview-title" title={preview.name}>
-              {preview.name}
-            </h3>
-            <span>{previewerLabels[previewer]}</span>
-          </div>
-          <Button
-            ref={closeButtonRef}
-            type="button"
-            variant="ghost"
-            size="sm"
-            aria-label="关闭文件预览"
-            onClick={onClose}
-          >
-            关闭
-          </Button>
-        </header>
-        <ContentReveal
-          className="material-preview-content"
-          style={{ position: "relative" }}
-          variant="detail"
-          ready={mediaReady}
-          aria-busy={!mediaReady}
-          onLoadCapture={async (event) => {
-            const target = event.target;
-            const requestedMediaKey = mediaKey;
-            if (target instanceof HTMLImageElement && target.decode) {
-              try {
-                await target.decode();
-              } catch {
-                // The load event still allows a useful preview if decode is unavailable.
-              }
-            } else if (
-              !(target instanceof HTMLIFrameElement) &&
-              !(target instanceof HTMLImageElement)
-            ) {
-              return;
-            }
-            // iframe load is a reveal trigger, not proof that PDF pixels have painted.
-            if (latestMediaKey.current === requestedMediaKey)
-              setReadyMediaKey(requestedMediaKey);
+      <SearchToolbarHost.Provider value={searchHost}>
+        <motion.section
+          ref={dialogRef}
+          className="material-preview-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="material-preview-title"
+          aria-hidden={isPresent ? undefined : true}
+          data-motion-surface="modal"
+          tabIndex={-1}
+          initial={reduceMotion ? false : { opacity: 0.55 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{
+            type: "tween",
+            duration: reduceMotion
+              ? 0
+              : isPresent
+                ? motionDuration.overlayEnter
+                : motionDuration.fast,
+            ease: motionEase.out,
           }}
-          onErrorCapture={() => setReadyMediaKey(mediaKey)}
         >
-          {!mediaReady && (
-            <span
-              role="status"
-              style={{ position: "absolute", top: 12, left: 12 }}
+          <header className="material-preview-header">
+            {/* min-w-0 lets the nowrap title ellipsize instead of pushing the close button out of the clipped dialog. */}
+            <div className="material-preview-heading min-w-0">
+              <h3 id="material-preview-title" title={preview.name}>
+                {preview.name}
+              </h3>
+              <span>
+                {preview.kind === "office"
+                  ? preview.format === "docx"
+                    ? "Word"
+                    : "PPT"
+                  : previewerLabels[previewer]}
+              </span>
+            </div>
+            <div ref={setSearchHost} className="search-toolbar-slot" />
+            <Button
+              ref={closeButtonRef}
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label="关闭文件预览"
+              onClick={onClose}
             >
-              正在准备预览内容…
-            </span>
-          )}
-          {renderPreview(preview, previewer, pdfSource)}
-        </ContentReveal>
-      </motion.section>
+              关闭
+            </Button>
+          </header>
+          <ContentReveal
+            className="material-preview-content"
+            style={{ position: "relative" }}
+            variant="detail"
+            ready={mediaReady}
+            aria-busy={!mediaReady}
+            onLoadCapture={async (event) => {
+              const target = event.target;
+              const requestedMediaKey = mediaKey;
+              if (target instanceof HTMLImageElement && target.decode) {
+                try {
+                  await target.decode();
+                } catch {
+                  // The load event still allows a useful preview if decode is unavailable.
+                }
+              } else if (
+                !(target instanceof HTMLIFrameElement) &&
+                !(target instanceof HTMLImageElement)
+              ) {
+                return;
+              }
+              // iframe load is a reveal trigger, not proof that PDF pixels have painted.
+              if (latestMediaKey.current === requestedMediaKey)
+                setReadyMediaKey(requestedMediaKey);
+            }}
+            onErrorCapture={() => setReadyMediaKey(mediaKey)}
+          >
+            {!mediaReady && (
+              <span
+                role="status"
+                style={{ position: "absolute", top: 12, left: 12 }}
+              >
+                正在准备预览内容…
+              </span>
+            )}
+            {renderPreview(preview, previewer, pdfSource, () =>
+              setReadyMediaKey(mediaKey),
+            )}
+          </ContentReveal>
+        </motion.section>
+      </SearchToolbarHost.Provider>
     </div>,
     document.body,
   );

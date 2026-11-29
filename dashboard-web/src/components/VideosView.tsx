@@ -1,3 +1,27 @@
+import { ContentReveal } from "@/components/ContentReveal";
+import { useToast } from "@/components/Toast";
+import { TranscriptDetailDrawer } from "@/components/TranscriptDetailDrawer";
+import { Button } from "@/components/ui/Button";
+import { MetaTag } from "@/components/ui/CompactControls";
+import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/Tabs";
+import { useVideoPdfSync } from "@/components/useVideoPdfSync";
+import { V2VideoControls } from "@/components/V2VideoControls";
+import { syncCaptionTrack, VideoCaptions } from "@/components/VideoCaptions";
+import { VideoCourseware } from "@/components/VideoCourseware";
+import { VideoSlidePane } from "@/components/VideoSlidePane";
+import {
+  type VideoLearningSegmentsResult,
+  type VideoPlaybackPosition,
+  VideoSynchronizedLearning,
+} from "@/components/VideoSynchronizedLearning";
+import { VideoTranscript } from "@/components/VideoTranscript";
+import { authorizeUnifiedKeychain } from "@/lib/api";
+import { createBoundedReadPool } from "@/lib/boundedReadPool";
+import type { TranscriptArtifact, TranscriptJob } from "@/lib/types";
+import { useVideoPresentation } from "@/lib/useVideoPresentation";
+import { parseVttCues } from "@/lib/videoSubtitles";
+import "@/v2/sync-loading.css";
 import {
   Captions,
   Check,
@@ -5,17 +29,12 @@ import {
   CircleAlert,
   Download,
   FileText,
-  LoaderCircle,
-  Maximize2,
-  Minimize2,
   MoreHorizontal,
-  Move,
   Play,
-  X,
+  RefreshCw,
 } from "lucide-react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
-  type PointerEvent as ReactPointerEvent,
   useCallback,
   useEffect,
   useId,
@@ -25,16 +44,6 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { ContentReveal } from "@/components/ContentReveal";
-import { useToast } from "@/components/Toast";
-import { TranscriptDetailDrawer } from "@/components/TranscriptDetailDrawer";
-import { useVideoPdfSync } from "@/components/useVideoPdfSync";
-import { syncCaptionTrack, VideoCaptions } from "@/components/VideoCaptions";
-import {
-  type VideoLearningSegmentsResult,
-  type VideoPlaybackPosition,
-  VideoSynchronizedLearning,
-} from "@/components/VideoSynchronizedLearning";
 
 export type {
   VideoLearningSegment,
@@ -42,12 +51,46 @@ export type {
   VideoPlaybackPosition,
 } from "@/components/VideoSynchronizedLearning";
 
-import { Button } from "@/components/ui/Button";
-import { MetaTag } from "@/components/ui/CompactControls";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/Tabs";
-import { createBoundedReadPool } from "@/lib/boundedReadPool";
-import type { TranscriptArtifact, TranscriptJob } from "@/lib/types";
-
+function VideoCredentialRecovery({
+  onRetry,
+}: {
+  onRetry?: () => void | Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const recover = async () => {
+    if (busy) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      const status = await authorizeUnifiedKeychain();
+      if (status.unified_keychain?.state === "locked")
+        setMessage(status.unified_keychain.message);
+      else await onRetry?.();
+    } catch (error) {
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : "授权未完成，请在设置 → 连接配置中重试。",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={busy}
+        onClick={() => void recover()}
+      >
+        {busy ? "正在授权…" : "迁移凭据并重新加载"}
+      </Button>
+      {message && <span role="alert">{message}</span>}
+    </>
+  );
+}
 export type VideoSource = "canvas" | "video_space" | "legacy";
 export type VideoTaskKind = "video" | "subtitle" | "slides_pdf";
 export type VideoTaskStatus =
@@ -59,7 +102,6 @@ export type VideoTaskStatus =
   | "failed"
   | "interrupted"
   | "cancelled";
-
 export interface CourseVideoItem {
   id: string;
   title: string;
@@ -78,7 +120,6 @@ export interface CourseVideoItem {
   supportsSubtitle?: boolean;
   supportsSlidesPdf?: boolean;
 }
-
 export interface VideoTaskItem {
   id: string;
   videoId: string;
@@ -90,7 +131,6 @@ export interface VideoTaskItem {
   createdAt?: string | null;
   updatedAt?: string | null;
 }
-
 export interface VideoPlaybackResult {
   kind?: "inline" | "external_opened";
   url?: string | null;
@@ -99,19 +139,16 @@ export interface VideoPlaybackResult {
   subtitleStatus?: "ready" | "empty" | "processing" | "error";
   subtitleMessage?: string | null;
 }
-
 export interface SlidesPdfResult {
   url?: string | null;
   fileUrl?: string | null;
   scope?: "video" | "course";
   open?: () => void | Promise<void>;
 }
-
 export interface VideoSlidePage {
   index: number;
   timeMs: number | null;
 }
-
 export interface VideosViewProps {
   active?: boolean;
   videos: CourseVideoItem[];
@@ -121,7 +158,10 @@ export interface VideosViewProps {
   permissionDenied?: boolean;
   courseId?: number | null;
   courseName?: string;
-  courseOptions?: Array<{ id: number; name: string }>;
+  courseOptions?: Array<{
+    id: number;
+    name: string;
+  }>;
   onCourseChange?: (courseId: number) => void;
   transcriptJobs?: TranscriptJob[];
   aiReadiness?: {
@@ -146,9 +186,11 @@ export interface VideosViewProps {
   onLoadSubtitles?: (
     video: CourseVideoItem,
   ) => VideoPlaybackResult | Promise<VideoPlaybackResult>;
-  onLoadSlides?: (
-    video: CourseVideoItem,
-  ) => Promise<{ status: string; message: string; pages: VideoSlidePage[] }>;
+  onLoadSlides?: (video: CourseVideoItem) => Promise<{
+    status: string;
+    message: string;
+    pages: VideoSlidePage[];
+  }>;
   onLoadSlideImage?: (
     video: CourseVideoItem,
     pageIndex: number,
@@ -176,16 +218,10 @@ export interface VideosViewProps {
   onCancelTranscript?: (job: TranscriptJob) => void | Promise<void>;
   onRevealTranscript?: (artifact: TranscriptArtifact) => void | Promise<void>;
 }
-
 const sourceLabels: Record<VideoSource, string> = {
   canvas: "Canvas",
   video_space: "视频空间",
   legacy: "旧版课堂",
-};
-const taskKindLabels: Record<VideoTaskKind, string> = {
-  video: "视频下载",
-  subtitle: "字幕下载",
-  slides_pdf: "课件 PDF",
 };
 type UnifiedStatus =
   | "completed"
@@ -214,7 +250,6 @@ export function videoOrganizationReason(video: CourseVideoItem) {
     return "此录像没有可用字幕，暂不能同步课堂资料。";
   return null;
 }
-
 const playbackRates = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2] as const;
 type PlaybackRate = (typeof playbackRates)[number];
 const temporaryPlaybackRates = [1.5, 2, 3, 4] as const;
@@ -233,61 +268,11 @@ type TemporaryPlaybackState = {
 };
 const longPressDelay = 350;
 const rewindIntervalMs = 50;
-
 type WebkitFullscreenVideo = HTMLVideoElement & {
   webkitDisplayingFullscreen?: boolean;
   webkitEnterFullscreen?: () => void;
   webkitExitFullscreen?: () => void;
 };
-
-type SlidePaneRect = {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-};
-type SlidePanePointer = {
-  mode: "drag" | "resize";
-  x: number;
-  y: number;
-  rect: SlidePaneRect;
-};
-
-type SubtitleCue = { startMs: number; endMs: number; text: string };
-
-function parseVttTime(value: string) {
-  const parts = value.trim().replace(",", ".").split(":");
-  if (parts.length < 2 || parts.length > 3) return null;
-  const seconds = Number(parts.pop());
-  const minutes = Number(parts.pop());
-  const hours = parts.length ? Number(parts.pop()) : 0;
-  if (![hours, minutes, seconds].every(Number.isFinite)) return null;
-  return Math.round(((hours * 60 + minutes) * 60 + seconds) * 1000);
-}
-
-function parseVttCues(value: string | null) {
-  if (!value) return [] as SubtitleCue[];
-  return value
-    .replace(/^WEBVTT[^\n]*\n+/i, "")
-    .split(/\n\s*\n/)
-    .flatMap((block) => {
-      const lines = block.trim().split(/\r?\n/);
-      const timingIndex = lines.findIndex((line) => line.includes("-->"));
-      if (timingIndex < 0) return [];
-      const [start, end] = lines[timingIndex].split("-->");
-      const startMs = parseVttTime(start);
-      const endMs = parseVttTime(end.trim().split(/\s+/)[0]);
-      const text = lines
-        .slice(timingIndex + 1)
-        .join(" ")
-        .replace(/<[^>]*>/g, "")
-        .trim();
-      return startMs === null || endMs === null || !text
-        ? []
-        : [{ startMs, endMs, text }];
-    });
-}
-
 function formatVideoClock(seconds: number) {
   const value = Math.max(0, Math.floor(seconds));
   const hours = Math.floor(value / 3600);
@@ -297,38 +282,16 @@ function formatVideoClock(seconds: number) {
     ? `${hours}:${String(minutes).padStart(2, "0")}:${String(remainder).padStart(2, "0")}`
     : `${minutes}:${String(remainder).padStart(2, "0")}`;
 }
-
-function clampSlidePaneRect(rect: SlidePaneRect): SlidePaneRect {
-  const margin = 12;
-  const maxWidth = Math.max(320, window.innerWidth - margin * 2);
-  const maxHeight = Math.max(220, window.innerHeight - margin * 2);
-  const width = Math.min(maxWidth, Math.max(320, rect.width));
-  const height = Math.min(maxHeight, Math.max(220, rect.height));
-  return {
-    width,
-    height,
-    left: Math.min(
-      Math.max(margin, rect.left),
-      window.innerWidth - width - margin,
-    ),
-    top: Math.min(
-      Math.max(margin, rect.top),
-      window.innerHeight - height - margin,
-    ),
-  };
-}
 type TimestampedJob = {
   createdAt?: string | null;
   updatedAt?: string | null;
   created_at?: string | null;
   updated_at?: string | null;
 };
-
 type TranscriptJobWithTime = TranscriptJob & {
   created_at?: string | null;
   updated_at?: string | null;
 };
-
 type VideoLearningState = {
   status: UnifiedStatus;
   complete: boolean;
@@ -338,7 +301,6 @@ type VideoLearningState = {
   hasHistoricalComplete: boolean;
   label?: string;
 };
-
 function jobTimestamp(job: TimestampedJob) {
   for (const value of [
     job.updatedAt,
@@ -352,7 +314,6 @@ function jobTimestamp(job: TimestampedJob) {
   }
   return 0;
 }
-
 function isActiveTranscriptStatus(
   status: string,
   progress: number,
@@ -371,14 +332,12 @@ function isActiveTranscriptStatus(
     ).includes(status)
   );
 }
-
 function compareTranscriptJobs(left: TranscriptJob, right: TranscriptJob) {
   const leftTimestamp = jobTimestamp(left as TranscriptJobWithTime);
   const rightTimestamp = jobTimestamp(right as TranscriptJobWithTime);
   if (!leftTimestamp || !rightTimestamp) return 0;
   return rightTimestamp - leftTimestamp;
 }
-
 export function latestTranscriptJobs(jobs: TranscriptJob[]) {
   const latest = new Map<string, TranscriptJob>();
   for (const job of [...jobs].sort(compareTranscriptJobs)) {
@@ -386,7 +345,6 @@ export function latestTranscriptJobs(jobs: TranscriptJob[]) {
   }
   return latest;
 }
-
 export function transcriptQualityRisk(job?: TranscriptJob) {
   const quality = job?.quality;
   if (!quality) return false;
@@ -400,7 +358,6 @@ export function transcriptQualityRisk(job?: TranscriptJob) {
     unresolvedRate >= 0.8
   );
 }
-
 export function deriveVideoLearningState(
   job?: TranscriptJob,
   history: TranscriptJob[] = job ? [job] : [],
@@ -459,7 +416,6 @@ export function deriveVideoLearningState(
           : undefined,
   };
 }
-
 function isInteractiveTarget(target: EventTarget | null) {
   if (!(target instanceof Element)) return false;
   if (
@@ -473,11 +429,9 @@ function isInteractiveTarget(target: EventTarget | null) {
     ),
   );
 }
-
 function formatPlaybackRate(rate: PlaybackRate) {
   return `${rate}×`;
 }
-
 function transcriptStatus(job?: TranscriptJob): UnifiedStatus {
   if (!job) return "pending";
   if (transcriptQualityRisk(job)) return "partial";
@@ -501,14 +455,12 @@ function transcriptStatus(job?: TranscriptJob): UnifiedStatus {
     return "generating";
   return "pending";
 }
-
 function transcriptIsProcessing(job?: TranscriptJob) {
   return Boolean(
     job &&
       isActiveTranscriptStatus(job.status, job.progress, job.review_status),
   );
 }
-
 function transcriptHasLearningMaterials(job?: TranscriptJob) {
   return Boolean(
     job &&
@@ -516,12 +468,10 @@ function transcriptHasLearningMaterials(job?: TranscriptJob) {
       ["completed", "completed_with_warnings"].includes(job.status),
   );
 }
-
 function phase1IsReady(job?: TranscriptJob) {
   const status = job?.phase1_status ?? job?.pipeline_status;
   return status === "completed" || status === "completed_with_warnings";
 }
-
 function transcriptNeedsRetry(job?: TranscriptJob) {
   if (!job) return false;
   const phase1Status = job.phase1_status ?? job.pipeline_status;
@@ -536,12 +486,15 @@ function transcriptNeedsRetry(job?: TranscriptJob) {
     (job.status === "completed" && !phase1IsReady(job))
   );
 }
-
 function taskPdfResult(task?: VideoTaskItem): SlidesPdfResult | undefined {
   if (!task || task.kind !== "slides_pdf" || task.status !== "completed")
     return undefined;
   const value = task as VideoTaskItem & {
-    result?: { url?: string; file_url?: string; scope?: "video" | "course" };
+    result?: {
+      url?: string;
+      file_url?: string;
+      scope?: "video" | "course";
+    };
     url?: string;
     fileUrl?: string;
     file_url?: string;
@@ -557,7 +510,6 @@ function taskPdfResult(task?: VideoTaskItem): SlidesPdfResult | undefined {
     scope: value.result?.scope ?? value.scope ?? "video",
   };
 }
-
 function formatDuration(seconds?: number | null) {
   if (
     seconds === null ||
@@ -573,7 +525,6 @@ function formatDuration(seconds?: number | null) {
     ? `${hours}:${String(minutes).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`
     : `${minutes}:${String(total % 60).padStart(2, "0")}`;
 }
-
 function formatRecordedAt(value?: string | null) {
   if (!value) return "录制时间未知";
   const date = new Date(value);
@@ -587,7 +538,6 @@ function formatRecordedAt(value?: string | null) {
     hour12: false,
   }).format(date);
 }
-
 function findScrollContainer(element: HTMLElement): HTMLElement | Window {
   let parent = element.parentElement;
   while (parent) {
@@ -597,7 +547,6 @@ function findScrollContainer(element: HTMLElement): HTMLElement | Window {
   }
   return element.closest<HTMLElement>(".workspace") ?? window;
 }
-
 function CoursePicker({
   value,
   options,
@@ -605,7 +554,10 @@ function CoursePicker({
   onChange,
 }: {
   value?: number | null;
-  options: Array<{ id: number; name: string }>;
+  options: Array<{
+    id: number;
+    name: string;
+  }>;
   fallback: string;
   onChange?: (courseId: number) => void;
 }) {
@@ -623,7 +575,6 @@ function CoursePicker({
     useState<CoursePopupPosition | null>(null);
   const [activeIndex, setActiveIndex] = useState(selectedIndex);
   const current = options.find((option) => option.id === value);
-
   useEffect(() => setActiveIndex(selectedIndex), [selectedIndex]);
   useEffect(() => {
     if (!open) return;
@@ -659,7 +610,6 @@ function CoursePicker({
   useEffect(() => {
     if (open) optionRefs.current[activeIndex]?.focus();
   }, [activeIndex, open]);
-
   const close = (restoreFocus = false) => {
     setOpen(false);
     setPopupPosition(null);
@@ -756,7 +706,6 @@ function CoursePicker({
       close(true);
     }
   };
-
   if (options.length <= 1)
     return (
       <strong className="video-course-readonly">
@@ -827,7 +776,6 @@ function CoursePicker({
     </div>
   );
 }
-
 export function VideosView({
   active = true,
   videos,
@@ -861,6 +809,10 @@ export function VideosView({
   onRevealTranscript,
   aiReadiness,
 }: VideosViewProps) {
+  const [v2ToolsOpen, setV2ToolsOpen] = useState(true);
+  const [transcriptToolbarHost, setTranscriptToolbarHost] =
+    useState<HTMLDivElement | null>(null);
+  const [v2SlidesMain, setV2SlidesMain] = useState(false);
   const [source, setSource] = useState<"all" | VideoSource>("all");
   const [subtitleSyncBusy, setSubtitleSyncBusy] = useState(false);
   const [selected, setSelected] = useState<CourseVideoItem | null>(null);
@@ -886,17 +838,10 @@ export function VideosView({
   const [slideImageUrl, setSlideImageUrl] = useState<string | null>(null);
   const [slideImageLoading, setSlideImageLoading] = useState(false);
   const [slideImageError, setSlideImageError] = useState("");
-  const [slidePaneRect, setSlidePaneRect] = useState<SlidePaneRect>(() => ({
-    left: Math.max(16, window.innerWidth - 540),
-    top: Math.max(16, window.innerHeight - 430),
-    width: 520,
-    height: 390,
-  }));
-  const [panePointerActive, setPanePointerActive] = useState(false);
-  const [learningTab, setLearningTab] = useState<LearningTab>("summary");
+  const [learningTab, setLearningTab] = useState<LearningTab>("transcript");
   const [detailJob, setDetailJob] = useState<TranscriptJob | null>(null);
   const [detailInitialTab, setDetailInitialTab] = useState<
-    "summary" | "practice" | "cleaned"
+    "summary" | "practice" | "cleaned" | "raw_vtt"
   >("summary");
   const [preparationBusy, setPreparationBusy] = useState(false);
   const [preparationAttempt, setPreparationAttempt] = useState(0);
@@ -928,7 +873,6 @@ export function VideosView({
   const slideMetadataRequestRef = useRef(0);
   const slideImageRequestRef = useRef(0);
   const slideImageCacheRef = useRef(new Map<string, Promise<string>>());
-  const slidePanePointerRef = useRef<SlidePanePointer | null>(null);
   const listPanelRef = useRef<HTMLElement>(null);
   const menuTriggerRefs = useRef(new Map<string, HTMLButtonElement>());
   const menuRef = useRef<HTMLDivElement>(null);
@@ -945,11 +889,6 @@ export function VideosView({
   const subtitleReadRequest = useRef(0);
   const isBusy = (key: string) => operationKeys.has(key);
   const playerLoadedRef = useRef(false);
-  const playbackRestoreRef = useRef<{
-    currentTime: number;
-    paused: boolean;
-    playbackRate: number;
-  } | null>(null);
   const playbackRateRef = useRef<PlaybackRate>(1);
   const preparedVideosRef = useRef(new Set<string>());
   const syncedPdf = useVideoPdfSync(
@@ -962,7 +901,11 @@ export function VideosView({
   const selectedVideoRef = useRef(selected);
   selectedVideoRef.current = selected;
   const lastPlaybackUpdateRef = useRef<
-    { sourceId: string; at: number } | undefined
+    | {
+        sourceId: string;
+        at: number;
+      }
+    | undefined
   >(undefined);
   const lastSubtitleJobRevisionRef = useRef("");
   const prepareVideoRef = useRef(onPrepareVideo);
@@ -1076,7 +1019,6 @@ export function VideosView({
     },
     [notifyPlayback],
   );
-
   const jobsByVideo = useMemo(
     () => latestTranscriptJobs(transcriptJobs),
     [transcriptJobs],
@@ -1095,16 +1037,16 @@ export function VideosView({
     ? tasks.filter((task) => task.videoId === selected.id)
     : [];
   const subtitleCues = useMemo(() => parseVttCues(subtitleVtt), [subtitleVtt]);
-  const currentSubtitle = useMemo(
-    () =>
-      subtitleCues.find(
-        (cue) =>
-          cue.startMs <= playbackTime * 1000 && cue.endMs > playbackTime * 1000,
-      )?.text ?? "",
-    [playbackTime, subtitleCues],
-  );
   const timedSlidePages = useMemo(
-    () => slidePages.filter((page) => page.timeMs !== null),
+    () =>
+      slidePages
+        .filter(
+          (page) =>
+            page.timeMs !== null &&
+            Number.isFinite(page.timeMs) &&
+            page.timeMs >= 0,
+        )
+        .sort((left, right) => (left.timeMs ?? 0) - (right.timeMs ?? 0)),
     [slidePages],
   );
   const activeSlidePage = useMemo(() => {
@@ -1117,7 +1059,6 @@ export function VideosView({
     }
     return active;
   }, [playbackTime, timedSlidePages]);
-
   useEffect(() => {
     const valid = new Set(videos.map((video) => video.id));
     if (selected && !valid.has(selected.id)) setSelected(null);
@@ -1169,7 +1110,7 @@ export function VideosView({
     playBusyRef.current = null;
     operationsRef.current.clear();
     setOperationKeys(new Set());
-    setLearningTab("summary");
+    setLearningTab("transcript");
     setDetailJob(null);
     setOpenMenuId(null);
     setMenuPosition(null);
@@ -1301,55 +1242,6 @@ export function VideosView({
     };
   }, [playbackUrl]);
   useEffect(() => {
-    if (!splitPaneOpen) return;
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !document.fullscreenElement) {
-        setSplitPaneOpen(false);
-      }
-    };
-    const keepPaneInViewport = () =>
-      setSlidePaneRect((current) => clampSlidePaneRect(current));
-    document.addEventListener("keydown", closeOnEscape);
-    window.addEventListener("resize", keepPaneInViewport);
-    return () => {
-      document.removeEventListener("keydown", closeOnEscape);
-      window.removeEventListener("resize", keepPaneInViewport);
-    };
-  }, [splitPaneOpen]);
-  useEffect(() => {
-    const pointer = slidePanePointerRef.current;
-    if (!pointer) return;
-    const onPointerMove = (event: PointerEvent) => {
-      const dx = event.clientX - pointer.x;
-      const dy = event.clientY - pointer.y;
-      const next =
-        pointer.mode === "drag"
-          ? {
-              ...pointer.rect,
-              left: pointer.rect.left + dx,
-              top: pointer.rect.top + dy,
-            }
-          : {
-              ...pointer.rect,
-              width: pointer.rect.width + dx,
-              height: pointer.rect.height + dy,
-            };
-      setSlidePaneRect(clampSlidePaneRect(next));
-    };
-    const stopPointer = () => {
-      slidePanePointerRef.current = null;
-      setPanePointerActive(false);
-    };
-    window.addEventListener("pointermove", onPointerMove);
-    window.addEventListener("pointerup", stopPointer, { once: true });
-    window.addEventListener("pointercancel", stopPointer, { once: true });
-    return () => {
-      window.removeEventListener("pointermove", onPointerMove);
-      window.removeEventListener("pointerup", stopPointer);
-      window.removeEventListener("pointercancel", stopPointer);
-    };
-  }, [panePointerActive]);
-  useEffect(() => {
     if (
       !splitPaneOpen ||
       slideStatus !== "ready" ||
@@ -1419,7 +1311,6 @@ export function VideosView({
     splitPaneOpen,
     timedSlidePages,
   ]);
-
   const showPlayerFeedback = useCallback((text: string, persistent = false) => {
     if (feedbackTimer.current) window.clearTimeout(feedbackTimer.current);
     feedbackTimer.current = null;
@@ -1447,20 +1338,6 @@ export function VideosView({
     },
     [showPlayerFeedback],
   );
-  const beginSlidePanePointer = useCallback(
-    (mode: "drag" | "resize", event: ReactPointerEvent<HTMLElement>) => {
-      if (event.button !== 0) return;
-      event.preventDefault();
-      slidePanePointerRef.current = {
-        mode,
-        x: event.clientX,
-        y: event.clientY,
-        rect: slidePaneRect,
-      };
-      setPanePointerActive(true);
-    },
-    [slidePaneRect],
-  );
   const togglePlayerFullscreen = useCallback(async () => {
     const shell = playerShellRef.current as
       | (HTMLDivElement & {
@@ -1468,24 +1345,12 @@ export function VideosView({
         })
       | null;
     const media = videoRef.current as WebkitFullscreenVideo | null;
-    const savePlaybackState = () => {
-      playbackRestoreRef.current = media
-        ? {
-            currentTime: media.currentTime,
-            paused: media.paused,
-            playbackRate: media.playbackRate,
-          }
-        : null;
-      autoPlaySourceId.current = null;
-    };
     const enterPortalFullscreen = () => {
-      savePlaybackState();
       setPortalFullscreen(true);
       setPlayerFullscreen(true);
     };
     if (window.pywebview?.api) {
       if (portalFullscreen) {
-        savePlaybackState();
         setPortalFullscreen(false);
         setPlayerFullscreen(false);
       } else {
@@ -1498,7 +1363,6 @@ export function VideosView({
       !document.fullscreenElement &&
       !media?.webkitDisplayingFullscreen
     ) {
-      savePlaybackState();
       setPortalFullscreen(false);
       setPlayerFullscreen(false);
       return;
@@ -1628,7 +1492,6 @@ export function VideosView({
       if (state.holdTimer !== null) window.clearTimeout(state.holdTimer);
       if (state.rewindTimer !== null) window.clearInterval(state.rewindTimer);
       temporaryPlaybackRef.current = null;
-
       if (state.active) {
         state.media.playbackRate = state.basePlaybackRate;
         if (state.wasPaused) {
@@ -1636,14 +1499,11 @@ export function VideosView({
         } else if (state.media.paused) {
           try {
             Promise.resolve(state.media.play()).catch(() => undefined);
-          } catch {
-            // Restoring the rate still leaves the player in a safe state.
-          }
+          } catch {}
         }
       } else if (seekOnShortPress) {
         seekVideo(state.direction === "forward" ? 5 : -5);
       }
-
       if (clearFeedback && state.active) {
         if (feedbackTimer.current) window.clearTimeout(feedbackTimer.current);
         feedbackTimer.current = null;
@@ -1661,7 +1521,6 @@ export function VideosView({
       const current = temporaryPlaybackRef.current;
       if (current?.key === key) return;
       if (current) stopTemporaryPlayback();
-
       const state: TemporaryPlaybackState = {
         key,
         direction,
@@ -1680,15 +1539,12 @@ export function VideosView({
         state.active = true;
         state.basePlaybackRate = playbackRateRef.current;
         state.wasPaused = media.paused;
-
         if (direction === "forward") {
           media.playbackRate = state.speed;
           if (media.paused) {
             try {
               Promise.resolve(media.play()).catch(() => undefined);
-            } catch {
-              // The release path still restores the base player state.
-            }
+            } catch {}
           }
         } else {
           media.pause();
@@ -1725,7 +1581,6 @@ export function VideosView({
     },
     [showPlayerFeedback],
   );
-
   useEffect(() => {
     playbackRateRef.current = playbackRate;
   }, [playbackRate]);
@@ -1771,6 +1626,15 @@ export function VideosView({
         return;
       }
       const media = videoRef.current;
+      const volumeKey = key === "arrowup" || key === "arrowdown";
+      const volumeButton =
+        volumeKey &&
+        event.target instanceof Element &&
+        Boolean(
+          event.target.closest(
+            ".v2-playback-row>button,.v2-volume-toggle,.v2-playback-right>button",
+          ),
+        );
       if (
         !selected ||
         !playbackUrl ||
@@ -1780,13 +1644,13 @@ export function VideosView({
         event.ctrlKey ||
         event.altKey ||
         event.isComposing ||
-        isInteractiveTarget(event.target) ||
+        event.defaultPrevented ||
+        (isInteractiveTarget(event.target) && !volumeButton) ||
         document.querySelector(
           "[data-modal-layer]:not([aria-hidden='true'])",
         ) !== null
       )
         return;
-
       if (key === "arrowleft" || key === "arrowright") {
         event.preventDefault();
         if (event.repeat) return;
@@ -1801,6 +1665,20 @@ export function VideosView({
       ) {
         event.preventDefault();
         stepTemporaryPlaybackRate(key === "arrowup" ? 1 : -1);
+      } else if (volumeKey) {
+        event.preventDefault();
+        const current = media.muted ? 0 : media.volume;
+        const volume = Math.min(
+          1,
+          Math.max(
+            0,
+            Math.round((current + (key === "arrowup" ? 0.05 : -0.05)) * 100) /
+              100,
+          ),
+        );
+        media.volume = volume;
+        media.muted = volume === 0;
+        showPlayerFeedback(`音量 ${Math.round(volume * 100)}%`);
       } else if (
         (key === " " || key === "space" || key === "spacebar" || key === "k") &&
         // Holding the key must not fire repeated play/pause toggles.
@@ -1854,9 +1732,9 @@ export function VideosView({
     stepPlaybackRate,
     stepTemporaryPlaybackRate,
     stopTemporaryPlayback,
+    showPlayerFeedback,
     togglePlayback,
   ]);
-
   const revokeSubtitleBlob = () => {
     if (subtitleBlobUrl.current) {
       URL.revokeObjectURL(subtitleBlobUrl.current);
@@ -1904,7 +1782,7 @@ export function VideosView({
     slideMetadataRequestRef.current += 1;
     slideImageRequestRef.current += 1;
     setPreservedAcrossSource(false);
-    setLearningTab("summary");
+    setLearningTab("transcript");
   };
   useEffect(
     () => () => {
@@ -1920,7 +1798,6 @@ export function VideosView({
     },
     [stopTemporaryPlayback],
   );
-
   const run = async (
     key: string,
     label: string,
@@ -1958,7 +1835,6 @@ export function VideosView({
         setOperationKeys(new Set(operationsRef.current.keys()));
     }
   };
-
   const selectLearningVideo = (video: CourseVideoItem) => {
     if (selected?.id !== video.id) {
       stopTemporaryPlayback();
@@ -1989,7 +1865,6 @@ export function VideosView({
     }
     setSelected(video);
   };
-
   const applySubtitleResult = (result: VideoPlaybackResult) => {
     revokeSubtitleBlob();
     if (result.subtitleVtt) {
@@ -2005,7 +1880,6 @@ export function VideosView({
     );
     setSubtitleMessage(result.subtitleMessage ?? null);
   };
-
   const beginSubtitleRead = (video: CourseVideoItem) => {
     subtitleWaitRef.current?.abort();
     const controller = new AbortController();
@@ -2056,7 +1930,6 @@ export function VideosView({
     selectedJob?.progress,
     playbackUrl,
   ]);
-
   useEffect(() => {
     if (subtitleStatus !== "processing" || !selected || !hasSubtitleLoader)
       return;
@@ -2097,7 +1970,6 @@ export function VideosView({
       window.clearTimeout(timer);
     };
   }, [selected?.id, subtitleStatus, hasSubtitleLoader]);
-
   const loadSubtitles = (video: CourseVideoItem) => {
     selectLearningVideo(video);
     const request = playRequest.current;
@@ -2121,7 +1993,6 @@ export function VideosView({
       isRelevant,
     );
   };
-
   const failMediaLoad = () => {
     playerLoadedRef.current = false;
     autoPlaySourceId.current = null;
@@ -2130,7 +2001,6 @@ export function VideosView({
       "录像加载失败：播放地址可能已过期或格式不受支持，请重新播放。",
     );
   };
-
   const play = async (video: CourseVideoItem, shouldAutoPlay = true) => {
     if (video.playable === false || playBusyRef.current === video.id) return;
     stopTemporaryPlayback();
@@ -2200,11 +2070,7 @@ export function VideosView({
       }
       setPlaybackUrl(nextUrl);
       if (!nextUrl) setPlaybackError("该节录像未返回可播放地址。");
-      if (
-        video.source === "video_space" &&
-        video.supportsSubtitle &&
-        onLoadSubtitles
-      ) {
+      if (video.supportsSubtitle && onLoadSubtitles) {
         const reading = beginSubtitleRead(video);
         void reading.promise
           .then((subtitleResult) => {
@@ -2242,7 +2108,6 @@ export function VideosView({
       }
     }
   };
-
   const renderLearningContent = (tab: LearningTab) => {
     if (!selected)
       return <p className="video-tool-empty">选择录像开始观看。</p>;
@@ -2254,6 +2119,7 @@ export function VideosView({
       return (
         <VideoSynchronizedLearning
           quiet
+          toolbarHost={transcriptToolbarHost}
           video={selected}
           courseId={courseId}
           playbackTime={playbackTime}
@@ -2278,33 +2144,27 @@ export function VideosView({
               window.open(pdfResult.fileUrl ?? pdfResult.url ?? "", "_blank");
             }
           : undefined);
-      return open ? (
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => {
-            void Promise.resolve()
-              .then(open)
-              .catch((reason) =>
-                showToast({
-                  kind: "error",
-                  message:
-                    reason instanceof Error ? reason.message : "无法打开课件。",
-                }),
-              );
-          }}
-        >
-          打开课件 PDF
-        </Button>
-      ) : (
-        <p className="video-tool-empty">课件可用时会自动同步。</p>
+      return (
+        <VideoCourseware
+          key={`${courseId}:${selected.id}`}
+          video={selected}
+          time={playbackTime}
+          onLoad={onLoadSlides}
+          onLoadImage={onLoadSlideImage}
+          onSeek={seekToTime}
+          onOpenPdf={open}
+        />
       );
     }
     if (tab === "transcript" && subtitleVtt)
       return (
-        <pre className="video-raw-subtitle">
-          {subtitleCues.map((cue) => cue.text).join("\n\n")}
-        </pre>
+        <VideoTranscript
+          toolbarHost={transcriptToolbarHost}
+          sourceId={selected?.id}
+          cues={subtitleCues}
+          playbackTime={playbackTime}
+          onSeek={seekToTime}
+        />
       );
     if (selectedJob)
       return (
@@ -2312,7 +2172,7 @@ export function VideosView({
           variant="ghost"
           size="sm"
           onClick={() => {
-            setDetailInitialTab(tab === "transcript" ? "cleaned" : "summary");
+            setDetailInitialTab(tab === "transcript" ? "raw_vtt" : "summary");
             setDetailJob(selectedJob);
           }}
         >
@@ -2327,234 +2187,525 @@ export function VideosView({
       </p>
     );
   };
-
-  const playerShell = (
-    <div
-      ref={playerShellRef}
-      className={`video-player-shell${portalFullscreen ? " video-player-shell--pseudo-fullscreen" : ""}`}
-      data-testid="video-player-shell"
-    >
-      {playbackUrl ? (
-        <video
-          key={playbackUrl}
-          ref={videoRef}
-          controls
-          preload="metadata"
-          aria-label={selected ? `播放 ${selected.title}` : "课程视频"}
-          onPlay={(event) => {
-            if (!active) {
-              event.currentTarget.pause();
-              return;
-            }
-            if (selected)
-              notifyPlayback(
-                selected,
-                {
-                  positionSeconds: event.currentTarget.currentTime,
-                  playbackRate: event.currentTarget.playbackRate,
-                },
-                true,
-              );
-            setPreservedAcrossSource(
-              Boolean(
-                selected && source !== "all" && selected.source !== source,
-              ),
-            );
-          }}
-          onPause={() => setPreservedAcrossSource(false)}
-          onEnded={() => setPreservedAcrossSource(false)}
-          onError={(event) => {
-            // Code 1 is MEDIA_ERR_ABORTED: switching videos / unmounting is not
-            // a playback failure and must not tear down the new playback URL.
-            if (event.currentTarget.error?.code === 1) return;
-            failMediaLoad();
-          }}
-          onTimeUpdate={(event) => {
-            setPlaybackTime(event.currentTarget.currentTime);
-            if (selected)
-              notifyPlayback(selected, {
-                positionSeconds: event.currentTarget.currentTime,
-                playbackRate: event.currentTarget.playbackRate,
-              });
-          }}
-          onSeeked={(event) => {
-            setPlaybackTime(event.currentTarget.currentTime);
-            if (selected)
-              notifyPlayback(
-                selected,
-                {
-                  positionSeconds: event.currentTarget.currentTime,
-                  playbackRate: event.currentTarget.playbackRate,
-                },
-                true,
-              );
-          }}
-          onRateChange={(event) => {
-            if (selected)
-              notifyPlayback(
-                selected,
-                {
-                  positionSeconds: event.currentTarget.currentTime,
-                  playbackRate: event.currentTarget.playbackRate,
-                },
-                true,
-              );
-          }}
-          onLoadedMetadata={(event) => {
-            playerLoadedRef.current = true;
-            if (!active) {
-              event.currentTarget.pause();
-              return;
-            }
-            const playbackRestore = playbackRestoreRef.current;
-            if (playbackRestore) {
-              event.currentTarget.currentTime = playbackRestore.currentTime;
-              event.currentTarget.playbackRate = playbackRestore.playbackRate;
-              playbackRateRef.current =
-                playbackRestore.playbackRate as PlaybackRate;
-              playbackRestoreRef.current = null;
-              autoPlaySourceId.current = null;
-              setPlaybackTime(event.currentTarget.currentTime);
-              if (!playbackRestore.paused) {
-                Promise.resolve(event.currentTarget.play()).catch(
-                  () => undefined,
-                );
-              }
-              return;
-            }
-            event.currentTarget.playbackRate = playbackRateRef.current;
-            setPlaybackTime(event.currentTarget.currentTime);
-            if (selected && autoPlaySourceId.current === selected.id) {
-              autoPlaySourceId.current = null;
-              try {
-                Promise.resolve(event.currentTarget.play()).catch(
-                  () => undefined,
-                );
-              } catch {
-                // Native controls remain available when autoplay is blocked.
-              }
-            }
-          }}
-        >
-          <source
-            src={playbackUrl}
-            onError={(event) => {
-              // Ignore aborts from switching sources; real network/decode
-              // failures surface on the <video> element with a concrete code.
-              const mediaError = event.currentTarget
-                .parentElement as HTMLVideoElement | null;
-              if ((mediaError?.error?.code ?? 2) === 1) return;
-              failMediaLoad();
-            }}
-          />
-          {subtitleUrl && (
-            <track
-              key={subtitleUrl}
-              kind="subtitles"
-              src={subtitleUrl}
-              srcLang="zh"
-              label="中文字幕"
-              default
-              onLoad={(event) => {
-                const video = event.currentTarget
-                  .parentElement as HTMLVideoElement;
-                syncCaptionTrack(video);
-              }}
-            />
-          )}
-        </video>
-      ) : loading ? (
-        <div className="video-player-empty video-player-loading" role="status">
-          <LoaderCircle aria-hidden="true" />
-          <strong>正在准备视频工作台</strong>
-          <span>课程与录像会在这里原位载入</span>
-        </div>
-      ) : permissionDenied ? (
-        <div className="video-player-empty" role="status">
-          <CircleAlert aria-hidden="true" />
-          <strong>需要视频访问权限</strong>
-          <span>完成视频平台登录或联系课程教师开通权限</span>
-        </div>
-      ) : error ? (
-        <div className="video-player-empty" role="status">
-          <CircleAlert aria-hidden="true" />
-          <strong>课程视频暂时无法载入</strong>
-          <span>{error}</span>
-        </div>
-      ) : playbackError && selected ? (
-        <div className="video-player-empty" role="alert">
-          <CircleAlert aria-hidden="true" />
-          <strong>{selected.title} 无法载入</strong>
-          <span>{playbackError}</span>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void play(selected)}
-          >
-            重新播放
-          </Button>
-        </div>
-      ) : selected ? (
-        <div className="video-player-empty" role="status">
-          <Play aria-hidden="true" />
-          <strong>
-            {busy === `play:${selected.id}`
-              ? "正在准备播放"
-              : externalPlaybackSourceId === selected.id
-                ? "已在本地播放器或外部应用打开"
-                : "已选择当前录像"}
-          </strong>
-          <span>
-            {busy === `play:${selected.id}`
-              ? "正在获取视频地址…"
-              : externalPlaybackSourceId === selected.id
-                ? "可在外部应用观看录像，或继续使用下方学习工具。"
-                : "可继续使用下方学习工具，或再次选择播放"}
-          </span>
-        </div>
-      ) : (
-        <div className="video-player-empty">
-          <Play aria-hidden="true" />
-          <strong>尚未选择播放内容</strong>
-          <span>从右侧录像列表选择一节开始学习</span>
-        </div>
-      )}
-      {playbackUrl && (
-        <VideoCaptions
-          key={`${playbackUrl}:${subtitleUrl}`}
-          videoRef={videoRef}
-          cues={subtitleCues}
-        />
-      )}
-      {playerFeedback && (
+  const speedControl = (
+    <div className="video-player-tool">
+      <button
+        ref={speedTriggerRef}
+        type="button"
+        className="video-player-tool-trigger"
+        aria-label={`播放速度 ${formatPlaybackRate(playbackRate)}`}
+        aria-haspopup="menu"
+        aria-expanded={speedMenuOpen}
+        onClick={() => {
+          setShortcutsOpen(false);
+          setSpeedMenuOpen((open) => !open);
+        }}
+      >
+        {formatPlaybackRate(playbackRate)}
+        <ChevronDown aria-hidden="true" />
+      </button>
+      {speedMenuOpen && (
         <div
-          key={playerFeedback.id}
-          className="video-player-feedback"
-          role="status"
-          aria-live="polite"
+          className="video-player-popover video-speed-menu"
+          role="menu"
+          aria-label="播放速度"
         >
-          {playerFeedback.text}
+          {playbackRates.map((rate, index) => (
+            <button
+              key={rate}
+              ref={(node) => {
+                speedOptionRefs.current[index] = node;
+              }}
+              type="button"
+              role="menuitemradio"
+              aria-checked={rate === playbackRate}
+              onClick={() => choosePlaybackRate(rate)}
+              onKeyDown={(event) => {
+                let nextIndex: number | null = null;
+                if (event.key === "ArrowDown")
+                  nextIndex = (index + 1) % playbackRates.length;
+                else if (event.key === "ArrowUp")
+                  nextIndex =
+                    (index - 1 + playbackRates.length) % playbackRates.length;
+                else if (event.key === "Home") nextIndex = 0;
+                else if (event.key === "End")
+                  nextIndex = playbackRates.length - 1;
+                else if (event.key === "Escape") {
+                  event.preventDefault();
+                  setSpeedMenuOpen(false);
+                  speedTriggerRef.current?.focus();
+                } else if (event.key === "Tab") {
+                  event.preventDefault();
+                  setSpeedMenuOpen(false);
+                  speedTriggerRef.current?.focus();
+                }
+                if (nextIndex !== null) {
+                  event.preventDefault();
+                  speedOptionRefs.current[nextIndex]?.focus();
+                }
+              }}
+            >
+              <span>{formatPlaybackRate(rate)}</span>
+              {rate === playbackRate && <Check aria-hidden="true" />}
+            </button>
+          ))}
         </div>
-      )}
-      {portalFullscreen && (
-        <button
-          type="button"
-          className="video-player-fullscreen-exit"
-          aria-label="退出全屏"
-          onClick={() => void togglePlayerFullscreen()}
-        >
-          <Minimize2 aria-hidden="true" />
-          退出全屏
-        </button>
       )}
     </div>
   );
+  const playerActions = selected && (
+    <div className="video-player-meta-row">
+      <div className="video-now-playing">
+        <strong>{selected.title}</strong>
+        <span>
+          {[
+            preservedAcrossSource
+              ? `正在播放 · ${sourceLabels[selected.source]}`
+              : null,
+            selected.classroom,
+            formatRecordedAt(selected.recordedAt),
+            formatDuration(selected.duration),
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </span>
+      </div>
+      <div className="video-player-tools" ref={playerToolsRef}>
+        {selected.source === "video_space" &&
+          selected.supportsSlidesPdf &&
+          onLoadSlides &&
+          onLoadSlideImage && (
+            <button
+              type="button"
+              className="video-player-tool-trigger video-player-tool-button"
+              aria-label={splitPaneOpen ? "关闭 PPT 分屏" : "打开 PPT 分屏"}
+              aria-pressed={splitPaneOpen}
+              onClick={() => {
+                if (splitPaneOpen) setSplitPaneOpen(false);
+                else void openSlidePane();
+              }}
+            >
+              <FileText aria-hidden="true" />
+              <span>PPT 分屏</span>
+            </button>
+          )}
 
+        <div className="video-player-tool">
+          <button
+            type="button"
+            className="video-shortcuts-trigger"
+            aria-haspopup="dialog"
+            aria-expanded={shortcutsOpen}
+            onClick={() => {
+              setSpeedMenuOpen(false);
+              setShortcutsOpen((open) => !open);
+            }}
+          >
+            快捷键
+          </button>
+          {shortcutsOpen && (
+            <div
+              className="video-player-popover video-shortcuts-popover"
+              role="dialog"
+              aria-label="播放器快捷键"
+            >
+              <span>
+                <kbd>Space</kbd> / <kbd>K</kbd> 播放或暂停
+              </span>
+              <span>
+                <kbd>J</kbd> / <kbd>L</kbd> 后退或前进 10 秒
+              </span>
+              <span>
+                短按 <kbd>←</kbd> / <kbd>→</kbd> 后退或前进 5 秒
+              </span>
+              <span>
+                长按 <kbd>←</kbd> / <kbd>→</kbd> 临时倒退或快进
+              </span>
+              <span>
+                <kbd>↑</kbd> / <kbd>↓</kbd> 音量加减 5%
+              </span>
+              <span>
+                按住方向键时用 <kbd>↑</kbd> / <kbd>↓</kbd> 调整临时速度
+              </span>
+              <span>
+                <kbd>[</kbd> / <kbd>]</kbd> 降低或提高基础倍速
+              </span>
+              <span>
+                <kbd>Shift</kbd> + <kbd>,</kbd> / <kbd>.</kbd> 调整倍速
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+  const syncActions = (
+    <>
+      {onSyncAllSubtitles && (
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={subtitleSyncBusy}
+          title="提前同步全部课程字幕，复用已有下载"
+          aria-label="同步全部字幕"
+          onClick={() => {
+            setSubtitleSyncBusy(true);
+            void onSyncAllSubtitles()
+              .then(() => {
+                showToast({
+                  message: "已加入后台字幕同步",
+                  kind: "success",
+                });
+              })
+              .catch((reason) => {
+                showToast({
+                  message:
+                    reason instanceof Error
+                      ? reason.message
+                      : "字幕同步启动失败。",
+                  kind: "error",
+                });
+              })
+              .finally(() => setSubtitleSyncBusy(false));
+          }}
+        >
+          {<Captions size={15} />}
+        </Button>
+      )}
+      <Button
+        variant="ghost"
+        size="sm"
+        aria-label="重试同步"
+        disabled={
+          (!selected && !onRetrySync) ||
+          preparationBusy ||
+          syncedPdf.busy ||
+          syncRetryBusy
+        }
+        title={
+          (preparationError && preparationError.sourceId === selected?.id
+            ? preparationError.message
+            : syncedPdf.error) ||
+          syncIssue ||
+          (subtitleStatus === "error" ? subtitleMessage : null) ||
+          "保留已同步内容，从断点重试字幕与课件"
+        }
+        onClick={() => {
+          onRetrySync?.();
+          if (!selected) return;
+          preparedVideosRef.current.delete(
+            `${courseId ?? "unscoped"}:${selected.id}`,
+          );
+          if (
+            selectedJob &&
+            transcriptNeedsRetry(selectedJob) &&
+            onRetryTranscript
+          ) {
+            const sourceId = selected.id;
+            const generation = operationGenerationRef.current;
+            setSyncRetryBusy(true);
+            void Promise.resolve()
+              .then(() => onRetryTranscript(selectedJob))
+              .catch((reason) => {
+                if (
+                  operationGenerationRef.current === generation &&
+                  selectedVideoRef.current?.id === sourceId
+                )
+                  setPreparationError({
+                    sourceId,
+                    message:
+                      reason instanceof Error
+                        ? reason.message
+                        : "同步重试失败。",
+                  });
+              })
+              .finally(() => {
+                if (operationGenerationRef.current !== generation) return;
+                setSyncRetryBusy(false);
+                setPreparationAttempt((value) => value + 1);
+              });
+          } else setPreparationAttempt((value) => value + 1);
+        }}
+      >
+        {<RefreshCw size={15} />}
+      </Button>
+    </>
+  );
+  const learningPanel = (
+    <Tabs
+      value={learningTab}
+      onValueChange={(value) => setLearningTab(value as LearningTab)}
+    >
+      <div className="video-material-toolbar">
+        <TabsList className="video-learning-tabs" aria-label="学习工具">
+          <TabsTrigger value="summary" onClick={() => setV2ToolsOpen(true)}>
+            讲义
+          </TabsTrigger>
+          <TabsTrigger value="transcript" onClick={() => setV2ToolsOpen(true)}>
+            字幕
+          </TabsTrigger>
+          <TabsTrigger value="pdf" onClick={() => setV2ToolsOpen(true)}>
+            课件
+          </TabsTrigger>
+        </TabsList>
+        {syncActions}
+        {
+          <div
+            ref={setTranscriptToolbarHost}
+            className="search-toolbar-slot"
+            hidden={!v2ToolsOpen}
+          />
+        }
+      </div>
+      {(["transcript", "summary", "pdf"] as LearningTab[]).map((tab) => (
+        <TabsContent key={tab} value={tab} className="video-tool-panel">
+          {renderLearningContent(tab)}
+        </TabsContent>
+      ))}
+    </Tabs>
+  );
+  const exitPresentation = useCallback(() => {
+    setPortalFullscreen(false);
+    setPlayerFullscreen(false);
+  }, []);
+  const presentation = useVideoPresentation({
+    fullscreen: portalFullscreen,
+    source: playbackUrl,
+    mediaRef: videoRef,
+    menuOpen: speedMenuOpen || shortcutsOpen,
+    onExit: exitPresentation,
+  });
+  const playerShell = (
+    <div
+      ref={playerShellRef}
+      {...presentation.activity}
+      data-controls-visible={presentation.controlsVisible}
+      className={`video-player-shell${v2SlidesMain && splitPaneOpen ? " v2-slides-main" : ""}${portalFullscreen ? " video-player-shell--pseudo-fullscreen" : ""}`}
+      data-testid="video-player-shell"
+      onDoubleClick={v2SlidesMain ? () => setV2SlidesMain(false) : undefined}
+    >
+      <div className="video-media-stage">
+        {playbackUrl ? (
+          <video
+            key={playbackUrl}
+            ref={videoRef}
+            controls={false}
+            playsInline
+            preload="metadata"
+            aria-label={selected ? `播放 ${selected.title}` : "课程视频"}
+            onPlay={(event) => {
+              if (!active) {
+                event.currentTarget.pause();
+                return;
+              }
+              if (selected)
+                notifyPlayback(
+                  selected,
+                  {
+                    positionSeconds: event.currentTarget.currentTime,
+                    playbackRate: event.currentTarget.playbackRate,
+                  },
+                  true,
+                );
+              setPreservedAcrossSource(
+                Boolean(
+                  selected && source !== "all" && selected.source !== source,
+                ),
+              );
+            }}
+            onPause={() => setPreservedAcrossSource(false)}
+            onEnded={() => setPreservedAcrossSource(false)}
+            onError={(event) => {
+              // Code 1 is MEDIA_ERR_ABORTED: switching videos / unmounting is not
+              // a playback failure and must not tear down the new playback URL.
+              if (event.currentTarget.error?.code === 1) return;
+              failMediaLoad();
+            }}
+            onTimeUpdate={(event) => {
+              setPlaybackTime(event.currentTarget.currentTime);
+              if (selected)
+                notifyPlayback(selected, {
+                  positionSeconds: event.currentTarget.currentTime,
+                  playbackRate: event.currentTarget.playbackRate,
+                });
+            }}
+            onSeeked={(event) => {
+              setPlaybackTime(event.currentTarget.currentTime);
+              if (selected)
+                notifyPlayback(
+                  selected,
+                  {
+                    positionSeconds: event.currentTarget.currentTime,
+                    playbackRate: event.currentTarget.playbackRate,
+                  },
+                  true,
+                );
+            }}
+            onRateChange={(event) => {
+              if (selected)
+                notifyPlayback(
+                  selected,
+                  {
+                    positionSeconds: event.currentTarget.currentTime,
+                    playbackRate: event.currentTarget.playbackRate,
+                  },
+                  true,
+                );
+            }}
+            onLoadedMetadata={(event) => {
+              playerLoadedRef.current = true;
+              if (!active) {
+                event.currentTarget.pause();
+                return;
+              }
+              event.currentTarget.playbackRate = playbackRateRef.current;
+              setPlaybackTime(event.currentTarget.currentTime);
+              if (selected && autoPlaySourceId.current === selected.id) {
+                autoPlaySourceId.current = null;
+                try {
+                  Promise.resolve(event.currentTarget.play()).catch(
+                    () => undefined,
+                  );
+                } catch {}
+              }
+            }}
+          >
+            <source
+              src={playbackUrl}
+              onError={(event) => {
+                // Ignore aborts from switching sources; real network/decode
+                // failures surface on the <video> element with a concrete code.
+                const mediaError = event.currentTarget
+                  .parentElement as HTMLVideoElement | null;
+                if ((mediaError?.error?.code ?? 2) === 1) return;
+                failMediaLoad();
+              }}
+            />
+            {subtitleUrl && (
+              <track
+                key={subtitleUrl}
+                kind="subtitles"
+                src={subtitleUrl}
+                srcLang="zh"
+                label="中文字幕"
+                default
+                onLoad={(event) => {
+                  const video = event.currentTarget
+                    .parentElement as HTMLVideoElement;
+                  syncCaptionTrack(video);
+                }}
+              />
+            )}
+          </video>
+        ) : loading ? (
+          <div
+            className="video-player-empty video-player-loading"
+            role="status"
+          >
+            <LoadingSpinner size={32} />
+            <strong>正在准备视频工作台</strong>
+            <span>课程与录像会在这里原位载入</span>
+          </div>
+        ) : permissionDenied ? (
+          <div className="video-player-empty" role="status">
+            <CircleAlert aria-hidden="true" />
+            <strong>需要视频访问权限</strong>
+            <span>完成视频平台登录或联系课程教师开通权限</span>
+          </div>
+        ) : error ? (
+          <div className="video-player-empty" role="status">
+            <CircleAlert aria-hidden="true" />
+            <strong>课程视频暂时无法载入</strong>
+            <span>{error}</span>
+          </div>
+        ) : playbackError && selected ? (
+          <div className="video-player-empty" role="alert">
+            <CircleAlert aria-hidden="true" />
+            <strong>{selected.title} 无法载入</strong>
+            <span>{playbackError}</span>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void play(selected)}
+            >
+              重新播放
+            </Button>
+          </div>
+        ) : selected ? (
+          <div className="video-player-empty" role="status">
+            <Play aria-hidden="true" />
+            <strong>
+              {busy === `play:${selected.id}`
+                ? "正在准备播放"
+                : externalPlaybackSourceId === selected.id
+                  ? "已在本地播放器或外部应用打开"
+                  : "已选择当前录像"}
+            </strong>
+            <span>
+              {busy === `play:${selected.id}`
+                ? "正在获取视频地址…"
+                : externalPlaybackSourceId === selected.id
+                  ? "可在外部应用观看录像，或继续使用下方学习工具。"
+                  : "点击开始播放，字幕会自动显示在画面内下方。"}
+            </span>
+            {busy !== `play:${selected.id}` && !externalPlaybackSourceId && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void play(selected)}
+              >
+                开始播放
+              </Button>
+            )}
+          </div>
+        ) : (
+          <div className="video-player-empty">
+            <Play aria-hidden="true" />
+            <strong>尚未选择播放内容</strong>
+            <span>从左侧录像列表选择一节开始学习</span>
+          </div>
+        )}
+        {playerFeedback && (
+          <div
+            key={playerFeedback.id}
+            className="video-player-feedback"
+            role="status"
+            aria-live="polite"
+          >
+            {playerFeedback.text}
+          </div>
+        )}{" "}
+        {selected && (
+          <>
+            <div className="v2-video-controls-top">{playerActions}</div>
+            {playbackUrl && (
+              <V2VideoControls
+                mediaRef={videoRef}
+                source={playbackUrl}
+                fullscreen={portalFullscreen || playerFullscreen}
+                onFullscreen={() => void togglePlayerFullscreen()}
+                onSeek={seekToTime}
+                onToggle={togglePlayback}
+                speedControl={speedControl}
+              />
+            )}
+          </>
+        )}
+        {playbackUrl && (
+          <VideoCaptions
+            key={`${playbackUrl}:${subtitleUrl}`}
+            videoRef={videoRef}
+            cues={subtitleCues}
+          />
+        )}
+      </div>
+    </div>
+  );
   return (
     <ContentReveal
       as="main"
       ready={!loading}
-      className="video-workbench"
+      className={"video-workbench v2-video-workbench"}
       aria-busy={loading || undefined}
       data-state={
         loading
@@ -2598,314 +2749,10 @@ export function VideosView({
             <TabsTrigger value="legacy">旧版课堂</TabsTrigger>
           </TabsList>
         </Tabs>
+        {!selected && <div className="video-sync-toolbar">{syncActions}</div>}
       </section>
 
       <section className="video-learning-grid" aria-label="课程视频学习工作台">
-        <div className="video-player-column">
-          {portalFullscreen
-            ? createPortal(playerShell, document.body)
-            : playerShell}
-          <Button
-            variant="outline"
-            size="sm"
-            className="video-list-jump"
-            onClick={() => {
-              const list = listPanelRef.current;
-              if (!list) return;
-              const reduceMotion =
-                window.matchMedia?.("(prefers-reduced-motion: reduce)")
-                  .matches ?? false;
-              list.scrollIntoView({
-                behavior: reduceMotion ? "auto" : "smooth",
-                block: "start",
-              });
-              list.focus({ preventScroll: true });
-            }}
-          >
-            查看录像列表
-          </Button>
-          {selected && (
-            <div className="video-player-meta-row">
-              <div className="video-now-playing">
-                <strong>{selected.title}</strong>
-                <span>
-                  {[
-                    preservedAcrossSource
-                      ? `正在播放 · ${sourceLabels[selected.source]}`
-                      : null,
-                    selected.classroom,
-                    formatRecordedAt(selected.recordedAt),
-                    formatDuration(selected.duration),
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </span>
-              </div>
-              <div className="video-player-tools" ref={playerToolsRef}>
-                {playbackUrl && (
-                  <button
-                    type="button"
-                    className="video-player-tool-trigger video-player-tool-button"
-                    aria-label={
-                      portalFullscreen || playerFullscreen
-                        ? "退出全屏"
-                        : "全屏播放"
-                    }
-                    aria-pressed={portalFullscreen || playerFullscreen}
-                    onClick={() => void togglePlayerFullscreen()}
-                  >
-                    {portalFullscreen || playerFullscreen ? (
-                      <Minimize2 aria-hidden="true" />
-                    ) : (
-                      <Maximize2 aria-hidden="true" />
-                    )}
-                    <span>
-                      {portalFullscreen || playerFullscreen
-                        ? "退出全屏"
-                        : "全屏"}
-                    </span>
-                  </button>
-                )}
-                {selected.source === "video_space" &&
-                  selected.supportsSlidesPdf &&
-                  onLoadSlides &&
-                  onLoadSlideImage && (
-                    <button
-                      type="button"
-                      className="video-player-tool-trigger video-player-tool-button"
-                      aria-label={
-                        splitPaneOpen ? "关闭 PPT 分屏" : "打开 PPT 分屏"
-                      }
-                      aria-pressed={splitPaneOpen}
-                      onClick={() => {
-                        if (splitPaneOpen) setSplitPaneOpen(false);
-                        else void openSlidePane();
-                      }}
-                    >
-                      <FileText aria-hidden="true" />
-                      <span>PPT 分屏</span>
-                    </button>
-                  )}
-                <div className="video-player-tool">
-                  <button
-                    ref={speedTriggerRef}
-                    type="button"
-                    className="video-player-tool-trigger"
-                    aria-label={`播放速度 ${formatPlaybackRate(playbackRate)}`}
-                    aria-haspopup="menu"
-                    aria-expanded={speedMenuOpen}
-                    onClick={() => {
-                      setShortcutsOpen(false);
-                      setSpeedMenuOpen((open) => !open);
-                    }}
-                  >
-                    {formatPlaybackRate(playbackRate)}
-                    <ChevronDown aria-hidden="true" />
-                  </button>
-                  {speedMenuOpen && (
-                    <div
-                      className="video-player-popover video-speed-menu"
-                      role="menu"
-                      aria-label="播放速度"
-                    >
-                      {playbackRates.map((rate, index) => (
-                        <button
-                          key={rate}
-                          ref={(node) => {
-                            speedOptionRefs.current[index] = node;
-                          }}
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={rate === playbackRate}
-                          onClick={() => choosePlaybackRate(rate)}
-                          onKeyDown={(event) => {
-                            let nextIndex: number | null = null;
-                            if (event.key === "ArrowDown")
-                              nextIndex = (index + 1) % playbackRates.length;
-                            else if (event.key === "ArrowUp")
-                              nextIndex =
-                                (index - 1 + playbackRates.length) %
-                                playbackRates.length;
-                            else if (event.key === "Home") nextIndex = 0;
-                            else if (event.key === "End")
-                              nextIndex = playbackRates.length - 1;
-                            else if (event.key === "Escape") {
-                              event.preventDefault();
-                              setSpeedMenuOpen(false);
-                              speedTriggerRef.current?.focus();
-                            } else if (event.key === "Tab") {
-                              event.preventDefault();
-                              setSpeedMenuOpen(false);
-                              speedTriggerRef.current?.focus();
-                            }
-                            if (nextIndex !== null) {
-                              event.preventDefault();
-                              speedOptionRefs.current[nextIndex]?.focus();
-                            }
-                          }}
-                        >
-                          <span>{formatPlaybackRate(rate)}</span>
-                          {rate === playbackRate && (
-                            <Check aria-hidden="true" />
-                          )}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-                <div className="video-player-tool">
-                  <button
-                    type="button"
-                    className="video-shortcuts-trigger"
-                    aria-haspopup="dialog"
-                    aria-expanded={shortcutsOpen}
-                    onClick={() => {
-                      setSpeedMenuOpen(false);
-                      setShortcutsOpen((open) => !open);
-                    }}
-                  >
-                    快捷键
-                  </button>
-                  {shortcutsOpen && (
-                    <div
-                      className="video-player-popover video-shortcuts-popover"
-                      role="dialog"
-                      aria-label="播放器快捷键"
-                    >
-                      <span>
-                        <kbd>Space</kbd> / <kbd>K</kbd> 播放或暂停
-                      </span>
-                      <span>
-                        <kbd>J</kbd> / <kbd>L</kbd> 后退或前进 10 秒
-                      </span>
-                      <span>
-                        短按 <kbd>←</kbd> / <kbd>→</kbd> 后退或前进 5 秒
-                      </span>
-                      <span>
-                        长按 <kbd>←</kbd> / <kbd>→</kbd> 临时倒退或快进
-                      </span>
-                      <span>
-                        按住方向键时用 <kbd>↑</kbd> / <kbd>↓</kbd> 调整临时速度
-                      </span>
-                      <span>
-                        <kbd>[</kbd> / <kbd>]</kbd> 降低或提高基础倍速
-                      </span>
-                      <span>
-                        <kbd>Shift</kbd> + <kbd>,</kbd> / <kbd>.</kbd> 调整倍速
-                      </span>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
-          <Tabs
-            value={learningTab}
-            onValueChange={(value) => setLearningTab(value as LearningTab)}
-          >
-            <div className="video-material-toolbar">
-              <TabsList className="video-learning-tabs" aria-label="学习工具">
-                <TabsTrigger value="summary">讲义</TabsTrigger>
-                <TabsTrigger value="transcript">字幕</TabsTrigger>
-                <TabsTrigger value="pdf">课件</TabsTrigger>
-              </TabsList>
-              {onSyncAllSubtitles && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={subtitleSyncBusy}
-                  title="提前同步全部课程字幕，复用已有下载"
-                  onClick={() => {
-                    setSubtitleSyncBusy(true);
-                    void onSyncAllSubtitles()
-                      .then(() => {
-                        showToast({
-                          message: "已加入后台字幕同步",
-                          kind: "success",
-                        });
-                      })
-                      .catch((reason) => {
-                        showToast({
-                          message:
-                            reason instanceof Error
-                              ? reason.message
-                              : "字幕同步启动失败。",
-                          kind: "error",
-                        });
-                      })
-                      .finally(() => setSubtitleSyncBusy(false));
-                  }}
-                >
-                  同步全部字幕
-                </Button>
-              )}
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={
-                  (!selected && !onRetrySync) ||
-                  preparationBusy ||
-                  syncedPdf.busy ||
-                  syncRetryBusy
-                }
-                title={
-                  (preparationError &&
-                  preparationError.sourceId === selected?.id
-                    ? preparationError.message
-                    : syncedPdf.error) ||
-                  syncIssue ||
-                  (subtitleStatus === "error" ? subtitleMessage : null) ||
-                  "保留已同步内容，从断点重试字幕与课件"
-                }
-                onClick={() => {
-                  onRetrySync?.();
-                  if (!selected) return;
-                  preparedVideosRef.current.delete(
-                    `${courseId ?? "unscoped"}:${selected.id}`,
-                  );
-                  if (
-                    selectedJob &&
-                    transcriptNeedsRetry(selectedJob) &&
-                    onRetryTranscript
-                  ) {
-                    const sourceId = selected.id;
-                    const generation = operationGenerationRef.current;
-                    setSyncRetryBusy(true);
-                    void Promise.resolve()
-                      .then(() => onRetryTranscript(selectedJob))
-                      .catch((reason) => {
-                        if (
-                          operationGenerationRef.current === generation &&
-                          selectedVideoRef.current?.id === sourceId
-                        )
-                          setPreparationError({
-                            sourceId,
-                            message:
-                              reason instanceof Error
-                                ? reason.message
-                                : "同步重试失败。",
-                          });
-                      })
-                      .finally(() => {
-                        if (operationGenerationRef.current !== generation)
-                          return;
-                        setSyncRetryBusy(false);
-                        setPreparationAttempt((value) => value + 1);
-                      });
-                  } else setPreparationAttempt((value) => value + 1);
-                }}
-              >
-                重试同步
-              </Button>
-            </div>
-            {(["transcript", "summary", "pdf"] as LearningTab[]).map((tab) => (
-              <TabsContent key={tab} value={tab} className="video-tool-panel">
-                {renderLearningContent(tab)}
-              </TabsContent>
-            ))}
-          </Tabs>
-        </div>
-
         <aside
           ref={listPanelRef}
           className="video-list-panel"
@@ -2919,17 +2766,14 @@ export function VideosView({
             </div>
           </div>
           {loading ? (
-            <div className="video-list-skeleton" aria-label="正在加载录像列表">
-              {[0, 1, 2, 3].map((item) => (
-                <div className="video-recording-skeleton" key={item}>
-                  <span />
-                  <div>
-                    <span />
-                    <span />
-                    <span />
-                  </div>
-                </div>
-              ))}
+            <div
+              className="video-list-loading"
+              role="status"
+              aria-label="正在加载录像列表"
+            >
+              <LoadingSpinner size={24} />
+              <strong>正在接入课程录像</strong>
+              <span>正在读取课程与可播放录像</span>
             </div>
           ) : permissionDenied ? (
             <div className="video-list-empty">
@@ -2949,14 +2793,18 @@ export function VideosView({
             <div className="video-list-empty">
               <strong>录像列表加载失败</strong>
               <span>{error}</span>
-              {onRetry && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void onRetry()}
-                >
-                  重新加载
-                </Button>
+              {/Keychain|钥匙串/.test(error) ? (
+                <VideoCredentialRecovery onRetry={onRetry} />
+              ) : (
+                onRetry && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void onRetry()}
+                  >
+                    重新加载
+                  </Button>
+                )
               )}
             </div>
           ) : videos.length === 0 ? (
@@ -3144,7 +2992,7 @@ export function VideosView({
                                       onClick={() => {
                                         closeVideoMenu();
                                         selectLearningVideo(video);
-                                        setLearningTab("summary");
+                                        setLearningTab("transcript");
                                       }}
                                     >
                                       <FileText aria-hidden="true" />
@@ -3156,7 +3004,7 @@ export function VideosView({
                                       type="button"
                                       role="menuitem"
                                       onClick={() => {
-                                        setDetailInitialTab("cleaned");
+                                        setDetailInitialTab("raw_vtt");
                                         setDetailJob(job || null);
                                         closeVideoMenu();
                                       }}
@@ -3256,10 +3104,7 @@ export function VideosView({
                           aria-live={rowIsLoading ? "polite" : undefined}
                         >
                           {rowIsLoading ? (
-                            <LoaderCircle
-                              className="is-loading"
-                              aria-hidden="true"
-                            />
+                            <LoadingSpinner size={16} />
                           ) : (
                             <Play aria-hidden="true" />
                           )}
@@ -3272,12 +3117,56 @@ export function VideosView({
             </ul>
           )}
         </aside>
+        <div className="video-player-column">
+          <div ref={presentation.slot} className="video-player-mount" />
+          {createPortal(playerShell, presentation.host)}
+          {selected && (
+            <section
+              className={`v2-video-learning ${v2ToolsOpen ? "expanded" : ""}`}
+              aria-label="视频学习资料"
+            >
+              <button
+                type="button"
+                className="v2-video-tools-close"
+                aria-label={
+                  v2ToolsOpen ? "收起视频学习面板" : "展开视频学习面板"
+                }
+                aria-expanded={v2ToolsOpen}
+                onClick={() => setV2ToolsOpen(!v2ToolsOpen)}
+              >
+                {v2ToolsOpen ? "收起" : "展开"}
+              </button>
+              {learningPanel}
+            </section>
+          )}
+          <Button
+            variant="outline"
+            size="sm"
+            className="video-list-jump"
+            onClick={() => {
+              const list = listPanelRef.current;
+              if (!list) return;
+              const reduceMotion =
+                window.matchMedia?.("(prefers-reduced-motion: reduce)")
+                  .matches ?? false;
+              list.scrollIntoView({
+                behavior: reduceMotion ? "auto" : "smooth",
+                block: "start",
+              });
+              list.focus({ preventScroll: true });
+            }}
+          >
+            查看录像列表
+          </Button>
+        </div>
       </section>
 
       {detailJob && (
         <TranscriptDetailDrawer
           job={detailJob}
+          portalContainer={playerShellRef.current}
           initialTab={detailInitialTab}
+          playbackTime={playbackTime}
           onClose={() => setDetailJob(null)}
           onRetry={
             videos.some(
@@ -3324,133 +3213,49 @@ export function VideosView({
           }
         />
       )}
-      {splitPaneOpen &&
-        createPortal(
-          <aside
-            className="video-slide-pane"
-            role="dialog"
-            aria-label="PPT 同步分屏"
-            style={{
-              left: slidePaneRect.left,
-              top: slidePaneRect.top,
-              width: slidePaneRect.width,
-              height: slidePaneRect.height,
-            }}
-          >
-            <header className="video-slide-pane-header">
-              <button
-                type="button"
-                className="video-slide-pane-drag"
-                aria-label="拖动 PPT 分屏"
-                title="拖动分屏"
-                onPointerDown={(event) => beginSlidePanePointer("drag", event)}
-                onKeyDown={(event) => {
-                  if (!event.altKey || !event.key.startsWith("Arrow")) return;
-                  event.preventDefault();
-                  const delta = event.shiftKey ? 48 : 16;
-                  setSlidePaneRect((current) =>
-                    clampSlidePaneRect({
-                      ...current,
-                      left:
-                        current.left +
-                        (event.key === "ArrowLeft"
-                          ? -delta
-                          : event.key === "ArrowRight"
-                            ? delta
-                            : 0),
-                      top:
-                        current.top +
-                        (event.key === "ArrowUp"
-                          ? -delta
-                          : event.key === "ArrowDown"
-                            ? delta
-                            : 0),
-                    }),
-                  );
-                }}
-              >
-                <Move aria-hidden="true" />
-              </button>
-              <div className="video-slide-pane-title">
-                <strong>PPT 同步分屏</strong>
-                <span>{selected?.title ?? "当前录像"}</span>
-              </div>
-              <button
-                type="button"
-                className="video-slide-pane-close"
-                aria-label="关闭 PPT 分屏"
-                onClick={() => setSplitPaneOpen(false)}
-              >
-                <X aria-hidden="true" />
-              </button>
-            </header>
-            <div className="video-slide-pane-content" aria-live="polite">
-              {slideStatus === "loading" || slideStatus === "processing" ? (
-                <p className="video-slide-pane-message">{slideMessage}</p>
-              ) : slideStatus === "error" || slideStatus === "empty" ? (
-                <p className="video-slide-pane-message">{slideMessage}</p>
-              ) : slideStatus === "ready" && timedSlidePages.length === 0 ? (
-                <p className="video-slide-pane-message">{slideMessage}</p>
-              ) : slideImageLoading ? (
-                <p className="video-slide-pane-message">正在载入当前课件页…</p>
-              ) : slideImageError ? (
-                <p className="video-slide-pane-message">{slideImageError}</p>
-              ) : slideImageUrl && activeSlidePage ? (
-                <img
-                  src={slideImageUrl}
-                  alt={`${selected?.title ?? "课程视频"}，课件第 ${activeSlidePage.index + 1} 页`}
-                />
-              ) : (
-                <p className="video-slide-pane-message">等待视频时间信息…</p>
+      <VideoSlidePane
+        open={splitPaneOpen}
+        containerRef={playerShellRef}
+        minimal={true}
+        title={`${selected?.title ?? "当前录像"}${activeSlidePage ? ` · 第 ${activeSlidePage.index + 1} 页` : ""} · ${formatVideoClock(playbackTime)}`}
+        maximized={v2SlidesMain}
+        onToggleMaximized={() => setV2SlidesMain((value) => !value)}
+        onClose={() => setSplitPaneOpen(false)}
+        footer={
+          <>
+            <div>
+              <span>视频时间</span>
+              <time>{formatVideoClock(playbackTime)}</time>
+              {activeSlidePage && (
+                <span>第 {activeSlidePage.index + 1} 页</span>
               )}
             </div>
-            <footer className="video-slide-pane-footer">
-              <div>
-                <span>视频时间</span>
-                <time>{formatVideoClock(playbackTime)}</time>
-                {activeSlidePage && (
-                  <span>第 {activeSlidePage.index + 1} 页</span>
-                )}
-              </div>
-              <p>{currentSubtitle || "当前时间暂无字幕"}</p>
-            </footer>
-            <div
-              className="video-slide-pane-resize"
-              role="separator"
-              aria-label="调整 PPT 分屏大小"
-              aria-orientation="horizontal"
-              tabIndex={0}
-              onPointerDown={(event) => beginSlidePanePointer("resize", event)}
-              onKeyDown={(event) => {
-                if (!event.key.startsWith("Arrow")) return;
-                event.preventDefault();
-                const delta = event.shiftKey ? 48 : 16;
-                setSlidePaneRect((current) =>
-                  clampSlidePaneRect({
-                    ...current,
-                    width:
-                      current.width +
-                      (event.key === "ArrowLeft"
-                        ? -delta
-                        : event.key === "ArrowRight"
-                          ? delta
-                          : 0),
-                    height:
-                      current.height +
-                      (event.key === "ArrowUp"
-                        ? -delta
-                        : event.key === "ArrowDown"
-                          ? delta
-                          : 0),
-                  }),
-                );
-              }}
-            />
-          </aside>,
-          playerFullscreen && playerShellRef.current
-            ? playerShellRef.current
-            : document.body,
+          </>
+        }
+      >
+        {slideStatus === "loading" || slideStatus === "processing" ? (
+          <p className="video-slide-pane-message">
+            <LoadingSpinner /> {slideMessage}
+          </p>
+        ) : slideStatus === "error" || slideStatus === "empty" ? (
+          <p className="video-slide-pane-message">{slideMessage}</p>
+        ) : slideStatus === "ready" && timedSlidePages.length === 0 ? (
+          <p className="video-slide-pane-message">{slideMessage}</p>
+        ) : slideImageLoading ? (
+          <p className="video-slide-pane-message">
+            <LoadingSpinner /> 正在载入当前课件页…
+          </p>
+        ) : slideImageError ? (
+          <p className="video-slide-pane-message">{slideImageError}</p>
+        ) : slideImageUrl && activeSlidePage ? (
+          <img
+            src={slideImageUrl}
+            alt={`${selected?.title ?? "课程视频"}，课件第 ${activeSlidePage.index + 1} 页`}
+          />
+        ) : (
+          <p className="video-slide-pane-message">等待视频时间信息…</p>
         )}
+      </VideoSlidePane>
     </ContentReveal>
   );
 }

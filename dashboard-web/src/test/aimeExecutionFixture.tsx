@@ -5,14 +5,6 @@ import { InlineAgentExecution } from "@/components/AIExecutionCard";
 import { MessageInbox } from "@/components/MessageInbox";
 import { applyThemeMode } from "@/lib/theme";
 import type { AIAgentTrace, MessageItem, ThemeMode } from "@/lib/types";
-import "@/index.css";
-import "@/aura-pages.css";
-import "@/ai-chat-aura.css";
-import "@/app-brand.css";
-import "@/performance.css";
-import "@/selection-indicator.css";
-import "@/message-center.css";
-import "@/aime-chat.css";
 
 const trace: AIAgentTrace = {
   id: "preview",

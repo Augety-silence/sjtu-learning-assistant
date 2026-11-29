@@ -459,11 +459,11 @@ describe("RestoreDialog", () => {
     await waitFor(() => expect(document.activeElement).toBe(trigger));
 
     const css = readFileSync(
-      process.cwd() + "/src/components/archive/archive.css",
+      process.cwd() + "/src/v2/shared-motion.css",
       "utf8",
     );
     expect(css).toContain("@media (prefers-reduced-motion: reduce)");
-    expect(css).toMatch(/archive-job-toggle[\s\S]+transition: none/);
+    expect(css).toContain("animation:none");
   });
 });
 

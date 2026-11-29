@@ -8,6 +8,7 @@ import {
 import {
   type DragEvent as ReactDragEvent,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -17,12 +18,16 @@ import aiAgentLogo from "@/assets/ai-agent-logo.png";
 import aiChatNewIllustration from "@/assets/empty-states/ai-chat-new.webp";
 import { AIChatComposer } from "@/components/AIChatComposer";
 import { AIChatMessageBubble } from "@/components/AIChatMessageBubble";
-import { AIChatSidebar } from "@/components/AIChatSidebar";
 import { AIChatTracePanel } from "@/components/AIChatTracePanel";
 import { InlineAgentExecution } from "@/components/AIExecutionCard";
-import { AISkillManager } from "@/components/AISkillManager";
+import {
+  AIWorkspaceNavigation,
+  type AIWorkspacePage,
+} from "@/components/AIWorkspaceNavigation";
+import { AIWorkspacePanel } from "@/components/AIWorkspacePanel";
 import { ContentReveal } from "@/components/ContentReveal";
 import { Button } from "@/components/ui/Button";
+import { AIComposerDraftContext } from "@/lib/aiDrafts";
 import {
   AI_CHAT_STREAM_EVENT,
   clearAiWorkspace,
@@ -40,8 +45,8 @@ import {
   revealAiAttachment,
   sendAiChatMessage,
   steerAiChatTask,
-  updateSettings,
 } from "@/lib/api";
+import { SETTINGS_CHANGED_EVENT } from "@/lib/chatDisplay";
 import { motionDuration, motionEase } from "@/lib/motion";
 import type {
   AIAgentPreset,
@@ -49,22 +54,28 @@ import type {
   AIChatPreferences,
   AIChatSession,
   AIChatSessionSummary,
+  AIExtensionSkill,
   AIManagedAttachment,
   AIModel,
   AIThinkingDepth,
   AIWorkspaceStatus,
 } from "@/lib/types";
+import { useChatMeasure } from "@/lib/useChatMeasure";
 import { useChatSessionTasks } from "@/lib/useChatSessionTasks";
+import { useMainSidebar } from "@/lib/useMainSidebar";
 import { useResizablePanes } from "@/lib/useResizablePanes";
 
 const NATIVE_FILE_DROP_EVENT = "sjtu-native-file-drop";
-
 const starters = [
   "列出本周所有课程的截止事项，并按紧急程度排序",
   "搜索最近的课程消息，告诉我有哪些需要处理",
   "梳理每门课程的文件，并给出本周复习建议",
 ];
-const models: Array<{ value: AIModel; label: string; detail: string }> = [
+const models: Array<{
+  value: AIModel;
+  label: string;
+  detail: string;
+}> = [
   { value: "auto", label: "自动", detail: "按任务自动匹配模型" },
   { value: "deepseek-chat", label: "DeepSeek Flash", detail: "快速通用对话" },
   {
@@ -84,7 +95,6 @@ const depths: Array<{
   { value: "standard", label: "标准", detail: "速度与质量平衡" },
   { value: "deep", label: "深度", detail: "更多推理步骤" },
 ];
-
 const defaultPreferences: AIChatPreferences = {
   ai_chat_send_shortcut: "enter",
   ai_reply_language: "auto",
@@ -92,7 +102,6 @@ const defaultPreferences: AIChatPreferences = {
   ai_auto_open_activity: false,
   ai_code_line_numbers: false,
 };
-
 interface PendingChatRequest {
   sessionId: string;
   text: string;
@@ -101,26 +110,23 @@ interface PendingChatRequest {
   model: AIModel;
   depth: AIThinkingDepth;
   presetId: string;
+  skillIds?: string[];
   steeringTaskId?: string;
 }
-
 interface FailedChatRequest {
   request: PendingChatRequest;
   message: string;
   retryable: boolean;
 }
-
 interface PersistedChatTask {
   taskId: string;
   request: PendingChatRequest;
 }
-
 const ACTIVE_CHAT_TASK_PREFIX = "ai-chat-running-task:";
 const RESUME_RETRY_NOTICE = "暂时无法确认后台任务状态，正在自动重新连接…";
 const PENDING_STEERING_PREFIX = "ai-chat-pending-steering:";
 const STEERING_RETRY_NOTICE =
   "补充指令暂未确认，已保留；重新连接后将按原标识重试。";
-
 function readPersistedChatTask(sessionId: string): PersistedChatTask | null {
   const key = `${ACTIVE_CHAT_TASK_PREFIX}${sessionId}`;
   const raw = window.localStorage.getItem(key);
@@ -142,14 +148,12 @@ function readPersistedChatTask(sessionId: string): PersistedChatTask | null {
     return null;
   }
 }
-
 function persistChatTask(taskId: string, request: PendingChatRequest) {
   window.localStorage.setItem(
     `${ACTIVE_CHAT_TASK_PREFIX}${request.sessionId}`,
     JSON.stringify({ taskId, request } satisfies PersistedChatTask),
   );
 }
-
 function clearPersistedChatTask(sessionId: string, taskId: string | null) {
   if (!taskId) return;
   const current = readPersistedChatTask(sessionId);
@@ -157,7 +161,6 @@ function clearPersistedChatTask(sessionId: string, taskId: string | null) {
     window.localStorage.removeItem(`${ACTIVE_CHAT_TASK_PREFIX}${sessionId}`);
   }
 }
-
 function chatPreferences(settings: AIChatPreferences): AIChatPreferences {
   return {
     ai_chat_send_shortcut: settings.ai_chat_send_shortcut,
@@ -167,9 +170,30 @@ function chatPreferences(settings: AIChatPreferences): AIChatPreferences {
     ai_code_line_numbers: settings.ai_code_line_numbers,
   };
 }
-
-export function AIChatView({ onBack }: { onBack: () => void }) {
+export function AIChatView({
+  onBack,
+  onOpenSettings = onBack,
+}: {
+  onBack: () => void;
+  onOpenSettings?: () => void;
+}) {
+  const [configPage, setConfigPage] = useState<AIWorkspacePage | null>(null);
+  const { conversationRef, readingStyle } = useChatMeasure(true, !configPage);
+  const inheritedDrafts = useContext(AIComposerDraftContext);
   const [presets, setPresets] = useState<AIAgentPreset[]>([]);
+  const [skills, setSkills] = useState<AIExtensionSkill[]>([]);
+  const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
+  const skillsBySession = useRef(new Map<string, string[]>());
+  const changeSelectedSkills = (ids: string[]) => {
+    setSelectedSkills(ids);
+    if (activeSessionIdRef.current) {
+      skillsBySession.current.set(activeSessionIdRef.current, ids);
+      window.localStorage.setItem(
+        `ai-chat-skills:${activeSessionIdRef.current}`,
+        JSON.stringify(ids),
+      );
+    }
+  };
   const [selectedPresetId, setSelectedPresetId] = useState("");
   const [sessions, setSessions] = useState<AIChatSessionSummary[]>([]);
   const [active, setActive] = useState<AIChatSession | null>(null);
@@ -185,11 +209,12 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
   const runningStartedAt = activeTask?.startedAt ?? null;
   const liveStatus = activeTask?.liveStatus ?? null;
   // 自定义技能管理与 AI 工作区。
-  const [skillManager, setSkillManager] = useState<{
+  const [] = useState<{
     skillId: string | null;
   } | null>(null);
   const [workspace, setWorkspace] = useState<AIWorkspaceStatus | null>(null);
   const [workspaceBusy, setWorkspaceBusy] = useState(false);
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
   useEffect(() => {
     let cancelled = false;
     // 放进 then 中调用：旧版桥接或测试替身缺少该动作时只当作“未设置工作区”。
@@ -206,15 +231,17 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
   const changeWorkspace = async (action: "pick" | "clear") => {
     if (workspaceBusy) return;
     setWorkspaceBusy(true);
+    setWorkspaceError(null);
     try {
       const status = await (action === "pick"
         ? pickAiWorkspace()
         : clearAiWorkspace());
       if (!status.cancelled) setWorkspace(status);
     } catch (reason) {
-      setError(
-        reason instanceof Error ? reason.message : "设置 AI 工作区失败。",
-      );
+      const message =
+        reason instanceof Error ? reason.message : "设置 AI 工作区失败。";
+      setWorkspaceError(message);
+      setError(message);
     } finally {
       setWorkspaceBusy(false);
     }
@@ -224,8 +251,6 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
   const [dragActive, setDragActive] = useState(false);
   const [preferences, setPreferences] =
     useState<AIChatPreferences>(defaultPreferences);
-  const [settingsSaving, setSettingsSaving] = useState(false);
-  const [settingsStatus, setSettingsStatus] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [canRetry, setCanRetry] = useState(false);
@@ -237,7 +262,14 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
   const steeringInFlightRef = useRef(new Set<string>());
   const steeringFlushingRef = useRef(new Set<string>());
   const composerBySessionRef = useRef(
-    new Map<string, { draft: string; attachments: AIManagedAttachment[] }>(),
+    inheritedDrafts ??
+      new Map<
+        string,
+        {
+          draft: string;
+          attachments: AIManagedAttachment[];
+        }
+      >(),
   );
   // Failed requests whose session was no longer active; restored on reopen.
   const failedRequestsRef = useRef(new Map<string, FailedChatRequest[]>());
@@ -313,7 +345,9 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
       window.localStorage.setItem("ai-chat-active-context", pendingContext);
       window.localStorage.removeItem("ai-chat-pending-context");
       try {
-        const parsed = JSON.parse(pendingContext) as { title?: unknown };
+        const parsed = JSON.parse(pendingContext) as {
+          title?: unknown;
+        };
         if (typeof parsed.title === "string") setContextTitle(parsed.title);
       } catch {
         window.localStorage.removeItem("ai-chat-active-context");
@@ -342,7 +376,10 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
       if (!task || (task.taskId && task.taskId !== taskId)) return;
       if (!task.taskId && detail.type !== "start") return;
       const streamId = `stream-${taskId}`;
-      if (detail.type === "steering_applied") {
+      if (
+        detail.type === "steering_applied" ||
+        detail.type === "response_reset"
+      ) {
         setActive((current) =>
           current?.id === sessionId
             ? {
@@ -368,7 +405,9 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
         if (
           value.state !== "model_call" &&
           value.state !== "retrying" &&
-          value.state !== "continuing"
+          value.state !== "continuing" &&
+          value.state !== "recovering" &&
+          value.state !== "output_loop_blocked"
         )
           return;
         const number = (key: string) =>
@@ -536,13 +575,12 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
     beginResize,
     resizeWithKeyboard,
   } = useResizablePanes();
-
+  const mainSidebar = useMainSidebar();
   const refreshSessions = useCallback(async () => {
     const result = await getAiChatSessions();
     setSessions(result.items);
     return result.items;
   }, []);
-
   const restoreFailedRequest = useCallback((failed: FailedChatRequest) => {
     const { request } = failed;
     const alreadyRestored = restoredFailedRequestIdsRef.current.has(
@@ -566,7 +604,6 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
     setCanRetry(failed.retryable);
     setError(failed.message);
   }, []);
-
   function persistPendingSteering(sessionId: string) {
     const pending = pendingQueueRef.current.filter(
       (request) => request.sessionId === sessionId,
@@ -576,7 +613,6 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
       window.localStorage.setItem(key, JSON.stringify(pending));
     else window.localStorage.removeItem(key);
   }
-
   function restorePendingSteering(sessionId: string) {
     try {
       const raw = window.localStorage.getItem(
@@ -601,11 +637,8 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
           pendingQueueRef.current.push(item);
         }
       }
-    } catch {
-      /* A corrupt local record never starts a new model turn. */
-    }
+    } catch {}
   }
-
   function preserveSteeringDraft(request: PendingChatRequest, message: string) {
     setActive((current) =>
       current?.id === request.sessionId
@@ -628,7 +661,6 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
       failedRequestsRef.current.set(request.sessionId, [...saved, failed]);
     }
   }
-
   async function flushSteering(sessionId: string, taskId: string) {
     if (steeringFlushingRef.current.has(sessionId)) return;
     steeringFlushingRef.current.add(sessionId);
@@ -696,8 +728,11 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
           });
         } catch (reason) {
           if (
-            (reason as { category?: string })?.category ===
-            "steering_unconfirmed"
+            (
+              reason as {
+                category?: string;
+              }
+            )?.category === "steering_unconfirmed"
           ) {
             if (activeSessionIdRef.current === sessionId) {
               setError(STEERING_RETRY_NOTICE);
@@ -732,7 +767,6 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
       steeringFlushingRef.current.delete(sessionId);
     }
   }
-
   const applySession = useCallback(
     (session: AIChatSession) => {
       if (
@@ -742,6 +776,12 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
         const saved = composerBySessionRef.current.get(session.id);
         setDraft(saved?.draft ?? "");
         setAttachments(saved?.attachments ?? []);
+      } else if (!activeSessionIdRef.current) {
+        const saved = composerBySessionRef.current.get(session.id);
+        if (saved) {
+          setDraft((current) => (current.trim() ? current : saved.draft));
+          setAttachments(saved.attachments);
+        }
       }
       setMotionMessageIds([]);
       stickToBottomRef.current = true;
@@ -750,6 +790,23 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
       setModel((session.model as AIModel) || "auto");
       setDepth(session.thinking_depth);
       setSelectedPresetId(session.preset_id);
+      let attached = skillsBySession.current.get(session.id);
+      if (!attached) {
+        try {
+          const saved = JSON.parse(
+            window.localStorage.getItem(`ai-chat-skills:${session.id}`) || "[]",
+          );
+          attached = Array.isArray(saved)
+            ? saved
+                .filter((id): id is string => typeof id === "string")
+                .slice(0, 8)
+            : [];
+        } catch {
+          attached = [];
+        }
+        skillsBySession.current.set(session.id, attached);
+      }
+      setSelectedSkills(attached);
       setCanRetry(false);
       const failed = failedRequestsRef.current.get(session.id);
       if (failed) {
@@ -759,7 +816,6 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
     },
     [restoreFailedRequest],
   );
-
   const openSession = useCallback(
     async (sessionId: string) => {
       const sequence = ++sessionLoadSequenceRef.current;
@@ -779,7 +835,6 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
     },
     [applySession],
   );
-
   const newSession = useCallback(
     async (presetId = selectedPresetId) => {
       if (!presetId) return;
@@ -801,7 +856,6 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
     },
     [applySession, refreshSessions, selectedPresetId],
   );
-
   useEffect(() => {
     let cancelled = false;
     const initialLoad = async () => {
@@ -812,6 +866,7 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
         ]);
         if (cancelled) return;
         setPresets(presetResult.items);
+        setSkills(presetResult.skills ?? []);
         setSessions(sessionResult.items);
         const defaultPresetId =
           presetResult.default_preset_id || presetResult.items[0]?.id || "";
@@ -867,7 +922,6 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
       cancelled = true;
     };
   }, [applySession, refreshSessions]);
-
   useEffect(() => {
     let cancelled = false;
     void getSettings()
@@ -876,7 +930,7 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
       })
       .catch((reason) => {
         if (!cancelled) {
-          setSettingsStatus(
+          setError(
             reason instanceof Error
               ? `设置读取失败：${reason.message}`
               : "设置读取失败，正在使用默认值。",
@@ -887,7 +941,6 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
       cancelled = true;
     };
   }, []);
-
   useEffect(() => {
     if (!isPresent) return;
     const handleWorkspaceResize = () => {
@@ -915,7 +968,6 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
       window.removeEventListener("keydown", handleEscape);
     };
   }, [activityOpen, isPresent, focusIfPresent]);
-
   useEffect(() => {
     // 流式渐显时内容逐帧增高、messages 并不变化；运行中观察消息列表尺寸，
     // 仅当用户停留在底部时保持贴底（直接设置 scrollTop，避免平滑滚动抖动）。
@@ -930,7 +982,6 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
     observer.observe(list);
     return () => observer.disconnect();
   }, [busy, isPresent]);
-
   useEffect(() => {
     if (!isPresent || !stickToBottomRef.current) return;
     endRef.current?.scrollIntoView?.({
@@ -938,32 +989,18 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
       block: "end",
     });
   }, [active?.messages, busy, shouldReduceMotion, isPresent]);
-
-  const updatePreference = async (change: Partial<AIChatPreferences>) => {
-    if (settingsSaving) return;
-    const previous = preferences;
-    setPreferences((current) => ({ ...current, ...change }));
-    setSettingsSaving(true);
-    setSettingsStatus(null);
-    try {
-      const settings = await updateSettings(change);
-      setPreferences(chatPreferences(settings));
-      setSettingsStatus("已保存");
-    } catch (reason) {
-      setPreferences(previous);
-      setSettingsStatus(
-        reason instanceof Error
-          ? `保存失败：${reason.message}`
-          : "保存失败，请重试。",
+  useEffect(() => {
+    const onSettingsChanged = (event: Event) => {
+      setPreferences(
+        chatPreferences((event as CustomEvent<AIChatPreferences>).detail),
       );
-    } finally {
-      setSettingsSaving(false);
-    }
-  };
-
+    };
+    window.addEventListener(SETTINGS_CHANGED_EVENT, onSettingsChanged);
+    return () =>
+      window.removeEventListener(SETTINGS_CHANGED_EVENT, onSettingsChanged);
+  }, []);
   const isFileDrag = (event: ReactDragEvent) =>
     Array.from(event.dataTransfer.types).includes("Files");
-
   const handleDragEnter = (event: ReactDragEvent<HTMLElement>) => {
     if (!isFileDrag(event)) return;
     event.preventDefault();
@@ -972,20 +1009,17 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
     dragDepthRef.current += 1;
     setDragActive(true);
   };
-
   const handleDragOver = (event: ReactDragEvent<HTMLElement>) => {
     if (!isFileDrag(event)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "copy";
   };
-
   const handleDragLeave = (event: ReactDragEvent<HTMLElement>) => {
     if (!isFileDrag(event)) return;
     event.preventDefault();
     dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
     if (dragDepthRef.current === 0) setDragActive(false);
   };
-
   const pickAttachment = async () => {
     if (attachmentBusy || attachments.length >= 20) return;
     setAttachmentBusy(true);
@@ -1006,7 +1040,6 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
       window.setTimeout(() => focusIfPresent(textareaRef.current), 0);
     }
   };
-
   const ingestDroppedPaths = useCallback(
     async (paths: string[]) => {
       if (paths.length === 0) return;
@@ -1019,7 +1052,6 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
         setError("一次最多添加 20 个附件，请先移除部分附件。");
         return;
       }
-
       setAttachmentBusy(true);
       setError(null);
       const ingested: AIManagedAttachment[] = [];
@@ -1055,7 +1087,6 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
     },
     [attachmentBusy, attachments.length, focusIfPresent],
   );
-
   useEffect(() => {
     const handleNativeDrop = (event: Event) => {
       const detail = (event as CustomEvent<unknown>).detail;
@@ -1081,14 +1112,17 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
         window.clearTimeout(nativeDropTimerRef.current);
     };
   }, [ingestDroppedPaths]);
-
   const handleDrop = (event: ReactDragEvent<HTMLElement>) => {
     if (!isFileDrag(event)) return;
     event.preventDefault();
     dragDepthRef.current = 0;
     setDragActive(false);
     const paths = Array.from(event.dataTransfer.files).flatMap((file) => {
-      const path = (file as File & { path?: string }).path;
+      const path = (
+        file as File & {
+          path?: string;
+        }
+      ).path;
       return path ? [path] : [];
     });
     // Native pywebview drops omit File.path in JavaScript. Its DOM bridge emits
@@ -1109,7 +1143,6 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
       }, 900);
     }
   };
-
   const revealAttachment = useCallback(async (attachmentId: number) => {
     try {
       await revealAiAttachment(attachmentId);
@@ -1119,9 +1152,7 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
       );
     }
   }, []);
-
   const openActivity = useCallback(() => setActivityOpen(true), []);
-
   const cancelCurrentTask = () => {
     const sessionId = activeSessionIdRef.current;
     const task = sessionId ? sessionTasks.tasks.current.get(sessionId) : null;
@@ -1154,7 +1185,6 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
         : current,
     );
   };
-
   async function runSubmission(
     request: PendingChatRequest,
     resumeTaskId: string | null = null,
@@ -1210,6 +1240,7 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
               {
                 signal: controller.signal,
                 pollSignal: pollController.signal,
+                skillIds: request.skillIds,
                 onTaskStart: (taskId) => {
                   trackedTaskId = taskId;
                   sessionTasks.update(request.sessionId, { taskId });
@@ -1228,6 +1259,7 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
               {
                 signal: controller.signal,
                 pollSignal: pollController.signal,
+                skillIds: request.skillIds,
                 onTaskStart: (taskId) => {
                   trackedTaskId = taskId;
                   sessionTasks.update(request.sessionId, { taskId });
@@ -1285,7 +1317,11 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
     } catch (reason) {
       const category =
         reason instanceof Error
-          ? (reason as Error & { category?: string }).category
+          ? (
+              reason as Error & {
+                category?: string;
+              }
+            ).category
           : undefined;
       if (category === "detached") {
         // The backend may still own and complete this task. Keep its persisted
@@ -1303,7 +1339,7 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
           taskId: trackedTaskId,
           failures,
           notBefore:
-            Date.now() + Math.min(5_000, 500 * 2 ** Math.min(failures - 1, 4)),
+            Date.now() + Math.min(5000, 500 * 2 ** Math.min(failures - 1, 4)),
           // Keep an unconfirmed stop (user or timeout) alive across retries;
           // otherwise the reconnect silently resumes a task the user stopped.
           cancel:
@@ -1358,13 +1394,15 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
             : "Agent 暂时无法完成检索，请稍后重试。",
         retryable:
           !(reason instanceof Error) ||
-          (reason as Error & { retryable?: boolean }).retryable !== false,
+          (
+            reason as Error & {
+              retryable?: boolean;
+            }
+          ).retryable !== false,
       };
       if (activeSessionIdRef.current === request.sessionId) {
         restoreFailedRequest(failed);
       } else if (deletedSessionIdsRef.current.has(request.sessionId)) {
-        // The original conversation was deleted: nothing to restore into.
-        // A deleted background session cannot replace the active session's error.
       } else {
         // The user switched conversations meanwhile: keep the draft and
         // attachments with their own session instead of the visible composer,
@@ -1403,7 +1441,6 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
       }
     }
   }
-
   useEffect(() => {
     if (loading || !active) return;
     restorePendingSteering(active.id);
@@ -1417,7 +1454,6 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
         void flushSteering(active.id, request.steeringTaskId);
     }
   }, [active?.id, loading, busy]);
-
   useEffect(() => {
     if (loading || !active || busy) return;
     const persisted = readPersistedChatTask(active.id);
@@ -1438,10 +1474,7 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
       sessionTasks.update(active.id, { stopping: true });
       sessionTasks.tasks.current.get(active.id)?.controller.abort();
     }
-    // Re-check when busy clears: a session opened while another task was
-    // running must still reconnect, otherwise submit() stays blocked.
   }, [active?.id, loading, busy, resumeRetryTick]);
-
   const submit = (content: string) => {
     const text =
       content.trim() ||
@@ -1468,8 +1501,10 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
       model,
       depth,
       presetId: selectedPresetId,
+      skillIds: selectedSkills.filter((id) =>
+        skills.some((skill) => skill.id === id && skill.enabled),
+      ),
     };
-
     stickToBottomRef.current = true;
     setMotionMessageIds([optimisticId]);
     setActive((current) =>
@@ -1481,7 +1516,6 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
     setAttachments([]);
     setError(null);
     setCanRetry(false);
-
     const running = sessionTasks.tasks.current.get(request.sessionId);
     if (running) {
       if (running.stopping) {
@@ -1500,14 +1534,12 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
     }
     void runSubmission(request);
   };
-
   useEffect(() => {
     const prompt = sidebarAutoSubmitRef.current;
     if (!prompt || loading || !active || !selectedPresetId) return;
     sidebarAutoSubmitRef.current = null;
     submit(prompt);
   }, [active, loading, selectedPresetId, submit]);
-
   const toggleActivity = () => {
     const input = textareaRef.current;
     const selectionStart = input?.selectionStart ?? null;
@@ -1525,14 +1557,12 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
       });
     }
   };
-
   const closeActivity = () => {
     setActivityOpen(false);
     window.requestAnimationFrame(() =>
       focusIfPresent(activityToggleRef.current),
     );
   };
-
   const removeSession = async (sessionId: string) => {
     if (!window.confirm("确定删除这段历史对话？")) return;
     try {
@@ -1554,7 +1584,6 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
       setError(reason instanceof Error ? reason.message : "删除对话失败");
     }
   };
-
   const selectedPreset =
     presets.find((preset) => preset.id === selectedPresetId) ?? null;
   const hasMessages = Boolean(active?.messages.length);
@@ -1591,7 +1620,11 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
     () => new Map(active?.traces.map((trace) => [trace.id, trace]) ?? []),
     [active?.traces],
   );
-
+  const navigationSessions = sessions.map((session) =>
+    session.id === active?.id && visibleBusy
+      ? { ...session, task_state: "running" as const }
+      : session,
+  );
   return (
     <ContentReveal
       as="main"
@@ -1603,56 +1636,38 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
       onDrop={handleDrop}
     >
       <div
-        style={paneStyle}
+        style={{ ...paneStyle, ...mainSidebar.style }}
         className={
-          activityOpen
+          activityOpen && !configPage
             ? "ai-workspace-body"
             : "ai-workspace-body activity-closed"
         }
       >
-        <AIChatSidebar
-          open={historyOpen}
-          onClose={() => setHistoryOpen(false)}
-          onBack={onBack}
-          onNew={() => void newSession()}
-          presets={presets}
-          selectedPresetId={selectedPresetId}
-          onSelectPreset={setSelectedPresetId}
-          sessions={sessions}
-          activeSessionId={active?.id}
-          onOpenSession={(id) => void openSession(id)}
-          onDeleteSession={(id) => void removeSession(id)}
-          busy={busy}
-          preferences={preferences}
-          settingsSaving={settingsSaving}
-          settingsStatus={settingsStatus}
-          onPreferenceChange={(change) => void updatePreference(change)}
-          onManageSkills={(skillId) =>
-            setSkillManager({ skillId: skillId ?? null })
-          }
-          workspace={workspace}
-          workspaceBusy={workspaceBusy}
-          onPickWorkspace={() => void changeWorkspace("pick")}
-          onClearWorkspace={() => void changeWorkspace("clear")}
-        />
-        {skillManager && (
-          <AISkillManager
-            presets={presets}
-            initialSkillId={skillManager.skillId}
-            onClose={() => setSkillManager(null)}
-            onSaved={(result, selectedId) => {
-              setPresets(result.items);
-              setSkillManager(null);
-              setSelectedPresetId(
-                (current) =>
-                  selectedId ??
-                  (result.items.some((item) => item.id === current)
-                    ? current
-                    : result.default_preset_id),
-              );
+        {
+          <AIWorkspaceNavigation
+            open={historyOpen}
+            onClose={() => setHistoryOpen(false)}
+            onBack={onBack}
+            onOpenSettings={onOpenSettings}
+            onNew={() => {
+              setConfigPage(null);
+              void newSession();
             }}
+            presets={presets}
+            selectedPresetId={selectedPresetId}
+            onSelectPreset={setSelectedPresetId}
+            sessions={navigationSessions}
+            activeSessionId={active?.id}
+            onOpenSession={(id) => {
+              setConfigPage(null);
+              void openSession(id);
+            }}
+            onDeleteSession={(id) => void removeSession(id)}
+            page={configPage}
+            onPage={setConfigPage}
           />
-        )}
+        }
+
         <div
           className="ai-pane-resizer ai-pane-resizer-left"
           role="separator"
@@ -1683,7 +1698,39 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
           )}
         </AnimatePresence>
 
+        {configPage && (
+          <AIWorkspacePanel
+            key={configPage}
+            page={configPage}
+            onClose={() => setConfigPage(null)}
+            skills={skills}
+            onSkillsSaved={(result) => {
+              setPresets(result.items);
+              setSkills(result.skills ?? []);
+              changeSelectedSkills(
+                selectedSkills.filter((id) =>
+                  result.skills?.some(
+                    (skill) => skill.id === id && skill.enabled,
+                  ),
+                ),
+              );
+            }}
+            sessions={navigationSessions}
+            onOpenSession={(id) => {
+              setConfigPage(null);
+              void openSession(id);
+            }}
+            workspace={workspace}
+            workspaceBusy={workspaceBusy}
+            workspaceError={workspaceError}
+            onPickWorkspace={() => void changeWorkspace("pick")}
+            onClearWorkspace={() => void changeWorkspace("clear")}
+          />
+        )}
         <section
+          hidden={Boolean(configPage)}
+          ref={conversationRef}
+          style={readingStyle}
           className={
             hasMessages
               ? "ai-conversation has-messages"
@@ -1786,7 +1833,7 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
                   alt=""
                   aria-hidden="true"
                 />
-                <h1>今天想从学习数据里查什么？</h1>
+                <h1>{"今天想一起完成什么？"}</h1>
                 <p>
                   {selectedPreset?.name ?? "学习 Agent"}
                   会按需调用只读工具，查询课程、课程文件、截止日期、消息和资料树；每一步都可在
@@ -1877,12 +1924,23 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
 
           <AIChatComposer
             draft={draft}
+            workspace={workspace}
+            onOpenWorkspace={() => setConfigPage("workspace")}
+            onOpenResources={setConfigPage}
+            onChangeWorkspace={(action) => void changeWorkspace(action)}
+            workspaceBusy={workspaceBusy}
+            workspaceError={workspaceError}
             error={error}
             attachmentBusy={attachmentBusy}
             attachments={attachments}
             active={Boolean(active)}
             presets={presets}
             selectedPresetId={selectedPresetId}
+            skills={skills}
+            selectedSkills={selectedSkills.filter((id) =>
+              skills.some((skill) => skill.id === id && skill.enabled),
+            )}
+            onSelectSkills={changeSelectedSkills}
             model={model}
             depth={depth}
             models={models}
@@ -1915,7 +1973,7 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
 
         <div
           className={
-            activityOpen
+            activityOpen && !configPage
               ? "ai-pane-resizer ai-pane-resizer-right"
               : "ai-pane-resizer ai-pane-resizer-right is-hidden"
           }
@@ -1933,7 +1991,7 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
         </div>
 
         <AIChatTracePanel
-          open={activityOpen}
+          open={activityOpen && !configPage}
           onClose={closeActivity}
           preset={selectedPreset}
           traces={active?.traces ?? []}

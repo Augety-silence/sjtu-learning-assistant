@@ -1,3 +1,7 @@
+// All production surfaces use the current interface.
+if (typeof document !== "undefined")
+  document.documentElement.dataset.uiRelease = "2";
+
 import {
   type RenderOptions,
   render as testingLibraryRender,

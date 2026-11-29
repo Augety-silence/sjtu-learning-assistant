@@ -142,7 +142,9 @@ export function MaterialTreeBranch({
           <span className="tree-chevron-placeholder" aria-hidden="true" />
         )}
         <Folder className="tree-kind-icon" aria-hidden="true" />
-        <span>{node.name}</span>
+        <span className="tree-name" title={node.name}>
+          {node.name}
+        </span>
       </div>
       {expanded && (
         <div className="tree-children" role="group">

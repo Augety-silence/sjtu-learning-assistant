@@ -16,7 +16,7 @@ for (const [location, metadata] of Object.entries(lock.packages ?? {})) {
   const license = typeof metadata.license === "string" ? metadata.license.trim() : "";
   checked += 1;
   if (!license) errors.push(`${name} 缺少许可证元数据`);
-  else if (forbidden.test(license)) {
+  else if (forbidden.test(license) && !license.replace(/[()]/g, "").split(/\s+OR\s+/i).some((branch) => ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC"].includes(branch.trim()))) {
     errors.push(`${name} 使用禁止的强 copyleft 许可证 ${license}`);
   }
 }

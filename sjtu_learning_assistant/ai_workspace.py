@@ -127,7 +127,7 @@ class AIWorkspace:
             raise AIWorkspaceError("文件路径无效，请使用工作区内的相对路径。")
         text = relative.strip().replace("\\", "/")
         candidate = Path(text)
-        if candidate.is_absolute() or text.startswith("/") or (len(text) > 1 and text[1] == ":"):
+        if candidate.is_absolute() or text.startswith("/") or "://" in text or (len(text) > 1 and text[1] == ":"):
             raise AIWorkspaceError("只接受工作区内的相对路径。")
         parts = [part for part in text.split("/") if part not in {"", "."}]
         if not parts or any(part == ".." for part in parts):
@@ -410,6 +410,7 @@ def public_change(change: dict[str, Any]) -> dict[str, Any]:
         "created_at": change.get("created_at"),
         "resolved_at": change.get("resolved_at"),
         "error": change.get("error"),
+        **({"artifact": change["artifact"]} if change.get("kind") == "office" else {}),
     }
 
 
@@ -453,6 +454,9 @@ class AIFileChangeStore:
 
     def apply(self, change_id: object, *, current_root: str | None) -> dict[str, Any]:
         path, change = self._load(change_id)
+        if change.get("kind") == "office":
+            from .office_workspace import apply_office
+            return apply_office(self, change_id, current_root=current_root)
         if change["status"] != "pending":
             return public_change(change)
         if not current_root or os.path.abspath(current_root) != change["workspace_root"]:

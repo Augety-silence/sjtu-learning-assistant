@@ -1,0 +1,493 @@
+{
+  "version": "2.0.1",
+  "completed_at": "2026-11-29T17:14:55.788215+08:00",
+  "production_build": "passed",
+  "native": {
+    "ok": true,
+    "synthetic": true,
+    "production_writes": 0,
+    "checks": [
+      {
+        "theme": "light",
+        "width": 1280,
+        "before": {
+          "width": 300,
+          "height": 38.796875,
+          "borders": [
+            "1px",
+            "1px",
+            "1px",
+            "1px"
+          ],
+          "outline": "none",
+          "shadow": "none",
+          "appearance": "none",
+          "color": "rgb(226, 226, 226)",
+          "ink": "#171717",
+          "fontWeight": "400",
+          "value": "模型"
+        },
+        "focused": {
+          "width": 300,
+          "height": 38.796875,
+          "borders": [
+            "1px",
+            "1px",
+            "1px",
+            "1px"
+          ],
+          "outline": "none",
+          "shadow": "none",
+          "appearance": "none",
+          "color": "rgb(23, 23, 23)",
+          "ink": "#171717",
+          "fontWeight": "400",
+          "value": "模型"
+        }
+      },
+      {
+        "theme": "light",
+        "width": 600,
+        "before": {
+          "width": 300,
+          "height": 38.796875,
+          "borders": [
+            "1px",
+            "1px",
+            "1px",
+            "1px"
+          ],
+          "outline": "none",
+          "shadow": "none",
+          "appearance": "none",
+          "color": "rgb(226, 226, 226)",
+          "ink": "#171717",
+          "fontWeight": "400",
+          "value": "模型"
+        },
+        "focused": {
+          "width": 300,
+          "height": 38.796875,
+          "borders": [
+            "1px",
+            "1px",
+            "1px",
+            "1px"
+          ],
+          "outline": "none",
+          "shadow": "none",
+          "appearance": "none",
+          "color": "rgb(23, 23, 23)",
+          "ink": "#171717",
+          "fontWeight": "400",
+          "value": "模型"
+        }
+      },
+      {
+        "theme": "dark",
+        "width": 1280,
+        "before": {
+          "width": 300,
+          "height": 38.796875,
+          "borders": [
+            "1px",
+            "1px",
+            "1px",
+            "1px"
+          ],
+          "outline": "none",
+          "shadow": "none",
+          "appearance": "none",
+          "color": "rgb(61, 61, 61)",
+          "ink": "#f1f1f1",
+          "fontWeight": "400",
+          "value": "模型"
+        },
+        "focused": {
+          "width": 300,
+          "height": 38.796875,
+          "borders": [
+            "1px",
+            "1px",
+            "1px",
+            "1px"
+          ],
+          "outline": "none",
+          "shadow": "none",
+          "appearance": "none",
+          "color": "rgb(241, 241, 241)",
+          "ink": "#f1f1f1",
+          "fontWeight": "400",
+          "value": "模型"
+        }
+      },
+      {
+        "theme": "dark",
+        "width": 600,
+        "before": {
+          "width": 300,
+          "height": 38.796875,
+          "borders": [
+            "1px",
+            "1px",
+            "1px",
+            "1px"
+          ],
+          "outline": "none",
+          "shadow": "none",
+          "appearance": "none",
+          "color": "rgb(61, 61, 61)",
+          "ink": "#f1f1f1",
+          "fontWeight": "400",
+          "value": "模型"
+        },
+        "focused": {
+          "width": 300,
+          "height": 38.796875,
+          "borders": [
+            "1px",
+            "1px",
+            "1px",
+            "1px"
+          ],
+          "outline": "none",
+          "shadow": "none",
+          "appearance": "none",
+          "color": "rgb(241, 241, 241)",
+          "ink": "#f1f1f1",
+          "fontWeight": "400",
+          "value": "模型"
+        }
+      }
+    ]
+  },
+  "build": {
+    "commit": "5e5ceba16f56b0f2899a6fbd99025845a13a74ce",
+    "frontend_files": 277,
+    "bundle": "/private/tmp/sjtu-focus-build/dist/SJTU Learning Assistant.app",
+    "knowledge_mcp": {
+      "ok": true,
+      "version": "2.0.1",
+      "server": "sjtu-knowledge",
+      "transport": "frozen-binary-stdio",
+      "tools": [
+        "browse_knowledge_wiki",
+        "get_knowledge_status",
+        "list_compiled_knowledge",
+        "read_compiled_knowledge",
+        "search_compiled_knowledge"
+      ],
+      "read_only": true,
+      "search_executed": true,
+      "synthetic_text_found": true,
+      "synthetic_original_unchanged": true,
+      "forbidden_calls_blocked": [
+        "search_messages",
+        "native_calendar_save",
+        "propose_file_change",
+        "list_workspace_files"
+      ],
+      "production_database_accesses": 0,
+      "real_mail_sent": false
+    },
+    "mail": {
+      "ok": true,
+      "synthetic": true,
+      "production_writes": 0,
+      "real_mail_sent": false,
+      "attachment_formats": 6,
+      "confirmation": true,
+      "deduplicated": true,
+      "bcc_hidden": true
+    },
+    "startup": {
+      "app_shell": true,
+      "backend": "reject-only",
+      "bridge_ready": true,
+      "data_isolated": true,
+      "frontend": {
+        "fingerprint": "8196c8370c81f0ca",
+        "path": "dashboard-web/dist/index.html",
+        "sha256": "8196c8370c81f0cac4091591fb8d0eeaafab527a5f1b788bb965556ae452bcd0"
+      },
+      "network_blocked": true,
+      "reason": "ok",
+      "renderer": "wkwebview",
+      "result": "passed",
+      "schema_version": 1
+    },
+    "guide": {
+      "ok": true,
+      "version": "2.0.1",
+      "revision": "2026-11-29-player-idle",
+      "nodes": 18,
+      "isolated_database": true,
+      "live_model": false,
+      "production_writes": 0,
+      "cases": [
+        {
+          "agent": "general",
+          "ok": true
+        },
+        {
+          "agent": "knowledge",
+          "ok": true
+        }
+      ]
+    }
+  },
+  "deployment": {
+    "implementation_commit": "5e5ceba16f56b0f2899a6fbd99025845a13a74ce",
+    "frontend_files": 277,
+    "changed": [],
+    "binary_matches": true,
+    "installed": {
+      "ai_enabled": true,
+      "backup": "/Users/bytedance/Applications/SJTU App Backups/before-2.0.1-20261129-171344",
+      "paused_at": 1795943624.745941,
+      "installed": true,
+      "installed_at": 1795943641.486163,
+      "protected_files": 70281,
+      "resumed_at": 1795943645.359148
+    },
+    "startup": {
+      "app_shell": true,
+      "backend": "reject-only",
+      "bridge_ready": true,
+      "data_isolated": true,
+      "frontend": {
+        "fingerprint": "8196c8370c81f0ca",
+        "path": "dashboard-web/dist/index.html",
+        "sha256": "8196c8370c81f0cac4091591fb8d0eeaafab527a5f1b788bb965556ae452bcd0"
+      },
+      "network_blocked": true,
+      "reason": "ok",
+      "renderer": "wkwebview",
+      "result": "passed",
+      "schema_version": 1
+    },
+    "mail": {
+      "ok": true,
+      "synthetic": true,
+      "production_writes": 0,
+      "real_mail_sent": false,
+      "attachment_formats": 6,
+      "confirmation": true,
+      "deduplicated": true,
+      "bcc_hidden": true
+    },
+    "guide": {
+      "ok": true,
+      "version": "2.0.1",
+      "revision": "2026-11-29-player-idle",
+      "nodes": 18,
+      "isolated_database": true,
+      "live_model": false,
+      "production_writes": 0,
+      "cases": [
+        {
+          "agent": "general",
+          "ok": true
+        },
+        {
+          "agent": "knowledge",
+          "ok": true
+        }
+      ]
+    },
+    "knowledge_mcp": {
+      "ok": true,
+      "version": "2.0.1",
+      "server": "sjtu-knowledge",
+      "transport": "frozen-binary-stdio",
+      "tools": [
+        "browse_knowledge_wiki",
+        "get_knowledge_status",
+        "list_compiled_knowledge",
+        "read_compiled_knowledge",
+        "search_compiled_knowledge"
+      ],
+      "read_only": true,
+      "search_executed": true,
+      "synthetic_text_found": true,
+      "synthetic_original_unchanged": true,
+      "forbidden_calls_blocked": [
+        "search_messages",
+        "native_calendar_save",
+        "propose_file_change",
+        "list_workspace_files"
+      ],
+      "production_database_accesses": 0,
+      "real_mail_sent": false
+    },
+    "native": {
+      "ok": true,
+      "synthetic": true,
+      "production_writes": 0,
+      "checks": [
+        {
+          "theme": "light",
+          "width": 1280,
+          "before": {
+            "width": 300,
+            "height": 38.796875,
+            "borders": [
+              "1px",
+              "1px",
+              "1px",
+              "1px"
+            ],
+            "outline": "none",
+            "shadow": "none",
+            "appearance": "none",
+            "color": "rgb(226, 226, 226)",
+            "ink": "#171717",
+            "fontWeight": "400",
+            "value": "模型"
+          },
+          "focused": {
+            "width": 300,
+            "height": 38.796875,
+            "borders": [
+              "1px",
+              "1px",
+              "1px",
+              "1px"
+            ],
+            "outline": "none",
+            "shadow": "none",
+            "appearance": "none",
+            "color": "rgb(23, 23, 23)",
+            "ink": "#171717",
+            "fontWeight": "400",
+            "value": "模型"
+          }
+        },
+        {
+          "theme": "light",
+          "width": 600,
+          "before": {
+            "width": 300,
+            "height": 38.796875,
+            "borders": [
+              "1px",
+              "1px",
+              "1px",
+              "1px"
+            ],
+            "outline": "none",
+            "shadow": "none",
+            "appearance": "none",
+            "color": "rgb(226, 226, 226)",
+            "ink": "#171717",
+            "fontWeight": "400",
+            "value": "模型"
+          },
+          "focused": {
+            "width": 300,
+            "height": 38.796875,
+            "borders": [
+              "1px",
+              "1px",
+              "1px",
+              "1px"
+            ],
+            "outline": "none",
+            "shadow": "none",
+            "appearance": "none",
+            "color": "rgb(23, 23, 23)",
+            "ink": "#171717",
+            "fontWeight": "400",
+            "value": "模型"
+          }
+        },
+        {
+          "theme": "dark",
+          "width": 1280,
+          "before": {
+            "width": 300,
+            "height": 38.796875,
+            "borders": [
+              "1px",
+              "1px",
+              "1px",
+              "1px"
+            ],
+            "outline": "none",
+            "shadow": "none",
+            "appearance": "none",
+            "color": "rgb(61, 61, 61)",
+            "ink": "#f1f1f1",
+            "fontWeight": "400",
+            "value": "模型"
+          },
+          "focused": {
+            "width": 300,
+            "height": 38.796875,
+            "borders": [
+              "1px",
+              "1px",
+              "1px",
+              "1px"
+            ],
+            "outline": "none",
+            "shadow": "none",
+            "appearance": "none",
+            "color": "rgb(241, 241, 241)",
+            "ink": "#f1f1f1",
+            "fontWeight": "400",
+            "value": "模型"
+          }
+        },
+        {
+          "theme": "dark",
+          "width": 600,
+          "before": {
+            "width": 300,
+            "height": 38.796875,
+            "borders": [
+              "1px",
+              "1px",
+              "1px",
+              "1px"
+            ],
+            "outline": "none",
+            "shadow": "none",
+            "appearance": "none",
+            "color": "rgb(61, 61, 61)",
+            "ink": "#f1f1f1",
+            "fontWeight": "400",
+            "value": "模型"
+          },
+          "focused": {
+            "width": 300,
+            "height": 38.796875,
+            "borders": [
+              "1px",
+              "1px",
+              "1px",
+              "1px"
+            ],
+            "outline": "none",
+            "shadow": "none",
+            "appearance": "none",
+            "color": "rgb(241, 241, 241)",
+            "ink": "#f1f1f1",
+            "fontWeight": "400",
+            "value": "模型"
+          }
+        }
+      ]
+    },
+    "status": {
+      "ai_enabled": true,
+      "running": true,
+      "inflight": 0,
+      "queued": 0
+    },
+    "protected_source_files_changed": []
+  },
+  "real_mail_sent": false,
+  "github_pushed": false,
+  "windows_native_tested": false
+}

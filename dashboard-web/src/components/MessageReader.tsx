@@ -12,11 +12,13 @@ export function MessageReader({
   onBack,
   onRead,
   busy,
+  searchQuery = "",
 }: {
   item: MessageItem;
   onBack: () => void;
   onRead: (item: MessageItem) => void;
   busy: boolean;
+  searchQuery?: string;
 }) {
   const [detail, setDetail] = useState<MessageDetail | null>(null);
   const [error, setError] = useState("");
@@ -98,6 +100,7 @@ export function MessageReader({
             detail={detail}
             kind={item.kind}
             sourceId={item.source_id}
+            searchQuery={searchQuery}
           />
         ) : (
           <LoadingState label="正在加载消息详情…" />

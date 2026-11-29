@@ -271,43 +271,18 @@ class DesktopBridgeTests(unittest.TestCase):
             )["error"]["code"],
         )
 
-    def test_local_project_actions_are_allowlisted_and_strict(self):
-        listed = self.bridge.invoke("local_projects_list", {})
-        self.assertEqual([], listed["data"]["items"])
-
-        added = self.bridge.invoke(
-            "local_projects_add",
-            {
-                "source_root": "/Users/student/Courses",
-                "target_root": "/Users/student/Vault",
-            },
-        )
-        self.assertTrue(added["ok"])
-        self.assertEqual(
-            "/Users/student/Courses", added["data"]["source_root"]
-        )
-
-        project_id = "0123456789abcdef01234567"
-        refreshed = self.bridge.invoke(
-            "local_projects_refresh", {"project_id": project_id}
-        )
-        self.assertEqual("refreshed", refreshed["data"]["status"])
-        removed = self.bridge.invoke(
-            "local_projects_remove", {"project_id": project_id}
-        )
-        self.assertTrue(removed["data"]["removed"])
-
-        for action, payload in (
-            ("local_projects_list", {"unexpected": True}),
-            ("local_projects_add", {"source_root": "/tmp/source"}),
-            ("local_projects_refresh", {"project_id": ""}),
-            ("local_projects_remove", {"project_id": project_id, "extra": True}),
-        ):
+    def test_student_ui_rejects_teacher_management_actions(self):
+        for action in ("gradebook", "gradebook_export", "roster", "roster_export",
+                       "academic_export_reveal", "grading", "grading_submissions",
+                       "grading_submission", "grading_update"):
             with self.subTest(action=action):
-                self.assertEqual(
-                    "operation_failed",
-                    self.bridge.invoke(action, payload)["error"]["code"],
-                )
+                result = self.bridge.invoke(action, {"course_id": 1})
+                self.assertFalse(result["ok"])
+                self.assertEqual("not_allowed", result["error"]["code"])
+
+    def test_retired_local_projects_are_not_exposed(self):
+        for action in ("local_projects_list", "local_projects_add", "local_projects_refresh", "local_projects_remove"):
+            self.assertEqual("not_allowed", self.bridge.invoke(action, {})["error"]["code"])
 
     def test_debug_bundle_export_is_allowlisted_and_does_not_return_path(self):
         bundle = FakeDiagnosticBundle()
@@ -1056,12 +1031,12 @@ class DesktopMcpStdioTests(unittest.TestCase):
         with (
             patch("desktop_app.sys.stdin", None),
             patch("desktop_app.sys.stdout", None),
+            patch("sjtu_learning_assistant.helper_stdio.restore_helper_stdio", return_value=False),
             patch("desktop_app._report_startup_error") as report,
             patch("desktop_app.create_database_engine") as create_engine,
         ):
             self.assertEqual(2, main())
-        report.assert_called_once()
-        self.assertIn("标准输入", report.call_args.args[0])
+        report.assert_not_called()  # CLI pipe failure must not open a desktop dialog.
         create_engine.assert_not_called()
 
 

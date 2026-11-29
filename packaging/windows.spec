@@ -13,6 +13,7 @@ subprocess.run(
 )
 
 from PyInstaller.utils.hooks import collect_data_files, copy_metadata
+from PyInstaller.utils.win32.versioninfo import VSVersionInfo, FixedFileInfo, StringFileInfo, StringTable, StringStruct, VarFileInfo, VarStruct
 
 from sjtu_learning_assistant import __version__
 
@@ -33,7 +34,19 @@ datas = [
     (str(ROOT / "agent_presets"), "agent_presets"),
     *collect_data_files("pypdfium2"),
     *copy_metadata("pypdfium2"),
+    *collect_data_files("tzdata"),
+    *copy_metadata("mcp"),
+    *copy_metadata("PyYAML"),
+    *collect_data_files("docx"),
+    *collect_data_files("pptx"),
+    *copy_metadata("python-docx"),
+    *copy_metadata("python-pptx"),
+    *copy_metadata("lxml"),
+    *copy_metadata("XlsxWriter"),
 ]
+
+for notice in ("Python-DOCX.txt", "Python-PPTX.txt", "LXML.txt", "XlsxWriter.txt"):
+    datas.append((str(ROOT / "licenses" / notice), "licenses"))
 
 hiddenimports = [
     "logging.config",
@@ -43,6 +56,10 @@ hiddenimports = [
     "keyring.backends.Windows",
     "pypdf",
     "pypdfium2",
+    "yaml",
+    "mcp.client.stdio",
+    "mcp.client.sse",
+    "mcp.client.streamable_http",
     "sqlalchemy.dialects.postgresql",
     "sqlalchemy.dialects.sqlite",
     "sqlalchemy.dialects.sqlite.pysqlite",
@@ -73,6 +90,10 @@ excludes = [
     "webview.platforms.gtk",
     "webview.platforms.mshtml",
     "webview.platforms.qt",
+    "EventKit",
+    "Foundation",
+    "AppKit",
+    "objc",
 ]
 
 analysis = Analysis(
@@ -101,6 +122,12 @@ exe = EXE(
     upx=False,
     console=False,
     icon=str(ICON),
+    version=VSVersionInfo(
+        ffi=FixedFileInfo(filevers=tuple(int(part) for part in __version__.split(".")) + (0,),
+                          prodvers=tuple(int(part) for part in __version__.split(".")) + (0,),
+                          mask=0x3f, flags=0x0, OS=0x40004, fileType=0x1, subtype=0x0, date=(0,0)),
+        kids=[StringFileInfo([StringTable("040904B0", [StringStruct("FileVersion", __version__), StringStruct("ProductVersion", __version__), StringStruct("ProductName", APP_NAME)])]),
+              VarFileInfo([VarStruct("Translation", [1033,1200])])]),
 )
 collection = COLLECT(
     exe,

@@ -34,18 +34,6 @@ import type {
   TimetableSchedule,
   TimetableStatus,
 } from "@/lib/types";
-import "@/index.css";
-import "@/aura-pages.css";
-import "@/ai-chat-aura.css";
-import "@/app-brand.css";
-import "@/performance.css";
-import "@/workspace-motion.css";
-import "@/page-motion.css";
-import "@/sidebar-assistant.css";
-import "@/nav-indicator.css";
-import "@/selection-indicator.css";
-import "@/message-center.css";
-import "@/aime-chat.css";
 
 declare global {
   interface Window {
