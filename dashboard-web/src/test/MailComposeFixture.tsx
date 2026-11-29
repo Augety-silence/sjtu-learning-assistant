@@ -31,7 +31,7 @@ const fakeBridge: NonNullable<Window["pywebview"]> = {
         data = {
           ...payload,
           draft_id: "synthetic-draft",
-          confirmation_token: "synthetic-confirmation",
+          confirmation_token: "fixture-confirm",
           from: "fixture@sjtu.edu.cn",
           to: String(payload.to).split(","),
           cc: [],

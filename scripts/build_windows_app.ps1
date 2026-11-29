@@ -123,9 +123,12 @@ if (-not (Test-Path -LiteralPath $BundledFfmpeg -PathType Leaf)) {
 if ($LASTEXITCODE -ne 0) { throw "FFmpeg bundle verification failed" }
 & $Python scripts/verify_office_bundle.py "$AppDir/SJTU Learning Assistant.exe"
 if ($LASTEXITCODE -ne 0) { throw "Office bundle verification failed" }
+& $Python scripts/verify_knowledge_mcp_bundle.py $Executable --output (Join-Path $Root "build\knowledge-mcp-smoke.json")
+if ($LASTEXITCODE -ne 0) { throw "Knowledge MCP bundle verification failed" }
 
 $Zip = Join-Path $Root "dist\SJTU-Learning-Assistant-$Version-Windows-x64-portable.zip"
-Get-ChildItem -LiteralPath $AppDir -Force | Compress-Archive -DestinationPath $Zip -CompressionLevel Optimal -Force
+& $Python scripts/package_windows_portable.py $AppDir $Zip
+if ($LASTEXITCODE -ne 0) { throw "Windows portable ZIP validation failed" }
 $ZipHash = (Get-FileHash $Zip -Algorithm SHA256).Hash.ToLowerInvariant()
 [System.IO.File]::WriteAllText(
     "$Zip.sha256",

@@ -154,17 +154,31 @@ def parent_alive(pid: int) -> bool:
         return True
 
 
+def _rename_package(source: Path, destination: Path) -> None:
+    """等待 WebView2 子进程释放短暂文件锁，权限错误立即返回。"""
+    deadline = time.monotonic() + 30
+    while True:
+        try:
+            source.rename(destination)
+            return
+        except PermissionError as error:
+            if (sys.platform != 'win32' or getattr(error, 'winerror', None) not in (32, 33)
+                    or time.monotonic() >= deadline):
+                raise
+            time.sleep(.2)
+
+
 def atomic_install(staged: Path, target: Path, launch) -> Path:
     """保留旧包；替换或重启失败时恢复，绝不改动资料/配置。"""
     backup = target.with_name('.' + target.name + '.backup-' + uuid.uuid4().hex)
-    target.rename(backup)
+    _rename_package(target, backup)
     try:
-        staged.rename(target)
+        _rename_package(staged, target)
         launch(target)
     except Exception:
         if target.exists():
-            target.rename(staged)
-        backup.rename(target)
+            _rename_package(target, staged)
+        _rename_package(backup, target)
         launch(target)
         raise
     return backup

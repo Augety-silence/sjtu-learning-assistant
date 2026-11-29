@@ -29,6 +29,7 @@ CODE_PATHS = (
     "scripts/prepare_release_evidence.py", "scripts/verify_release_assets.py",
     "scripts/build_macos_app.sh", "scripts/build_macos_dmg.sh",
     "scripts/build_windows_app.ps1", "scripts/verify_macos_bundle.py",
+    "scripts/package_windows_portable.py", "scripts/verify_knowledge_mcp_bundle.py",
     "scripts/verify_windows_manifest.py", "packaging/desktop.spec",
     "packaging/windows.spec", "packaging/windows-installer.iss",
     "packaging/common-hooks/hook-imageio_ffmpeg.py",

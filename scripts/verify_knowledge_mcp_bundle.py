@@ -8,6 +8,14 @@ import sys
 import tempfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from sjtu_learning_assistant import __version__
+
+
+def require(value, message):
+    if not value:
+        raise RuntimeError(message)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -24,7 +32,7 @@ def main():
         support, archive = base / "support", base / "archive"
         support.mkdir()
         archive.mkdir()
-        (support / "settings.json").write_text(json.dumps({"archive_root": str(archive)}))
+        (support / "settings.json").write_text(json.dumps({"archive_root": str(archive)}), encoding="utf-8")
         isolated_env = dict(os.environ, SJTU_APP_SUPPORT_DIR=str(support),
                             SJTU_DATABASE_URL="sqlite:///" + str(support / "test.sqlite3"),
                             SJTU_ARCHIVE_ROOT=str(archive))
@@ -45,7 +53,7 @@ def main():
         marker = archive / "Knowledge Markdown" / "99_System" / "Course-Sync.json"
         marker.parent.mkdir()
         marker.write_text(json.dumps({"version": 1, "source_root": str(archive),
-                                     "items": {relative: {"text_ready": True, "status": "completed"}}}))
+                                     "items": {relative: {"text_ready": True, "status": "completed"}}}), encoding="utf-8")
         requests = [
             {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}},
             {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
@@ -59,23 +67,23 @@ def main():
             capture_output=True, text=True, encoding="utf-8", timeout=60,
             env=isolated_env,
         )
-        assert process.returncode == 0, "课程知识库冻结 MCP 退出异常"
+        require(process.returncode == 0, "课程知识库冻结 MCP 退出异常")
         replies = {row["id"]: row for row in (json.loads(line) for line in process.stdout.splitlines() if line.strip())}
         info = replies[1]["result"]["serverInfo"]
-        assert info["name"] == "sjtu-knowledge" and info["version"] == "2.0.1"
+        require(info["name"] == "sjtu-knowledge" and info["version"] == __version__, "MCP 身份或版本不一致")
         tools = replies[2]["result"]["tools"]
-        assert {tool["name"] for tool in tools} == allowed
-        assert all(tool["annotations"]["readOnlyHint"] for tool in tools)
-        assert replies[3]["result"]["isError"] is False, "只读检索执行失败：" + json.dumps(replies[3], ensure_ascii=False)
-        assert "正文读取成功" in json.dumps(replies[3], ensure_ascii=False), "冻结 MCP 未返回真实样本文字"
-        assert original.read_text(encoding="utf-8") == "合成原件"
-        assert all(replies[index]["error"]["code"] == -32602 for index in range(4, 8))
+        require({tool["name"] for tool in tools} == allowed, "MCP 工具范围不一致")
+        require(all(tool["annotations"]["readOnlyHint"] for tool in tools), "MCP 工具不是只读")
+        require(replies[3]["result"]["isError"] is False, "只读检索执行失败")
+        require("正文读取成功" in json.dumps(replies[3], ensure_ascii=False), "冻结 MCP 未返回真实样本文字")
+        require(original.read_text(encoding="utf-8") == "合成原件", "样本原件被修改")
+        require(all(replies[index]["error"]["code"] == -32602 for index in range(4, 8)), "越权调用未阻止")
         report = dict(ok=True, version=info["version"], server=info["name"],
                       transport="frozen-binary-stdio", tools=sorted(allowed),
                       read_only=True, search_executed=True, synthetic_text_found=True,
                       synthetic_original_unchanged=True, forbidden_calls_blocked=list(forbidden),
                       production_database_accesses=0, real_mail_sent=False)
-        args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2))
+        args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
         print(json.dumps(report, ensure_ascii=False))
 
 

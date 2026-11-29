@@ -1,14 +1,6 @@
 # SJTU Learning Assistant
 
-> 最新接续（2026-11-29，全局控件焦点）：全局取消控件聚焦时额外的粗外框和阴影，搜索、输入、设置选项、MCP浮层与视频控件共用细边框、底色或下划线反馈；输入边框不再变黑，主题选中预览统一1px。生产构建、Biome和40组WKWebView合成检查通过，870次实际聚焦尺寸及内容稳定。2.0.1已在Mac可回退安装并重启，277个前端文件及二进制一致，70,281个学习保护文件安装期间无变化，AI恢复且无在途/排队。 证据：docs/releases/v2.0.1-global-focus-evidence.json。
-
-> 最新接续（2026-11-29，搜索框焦点）：知识库搜索框取消叠加的原生外观与外侧焦点描边，改为四边1px的主题色焦点边框。搜索输入、字号字重和聚焦前后尺寸保持一致。1280/600宽度与浅色/深色四组WKWebView合成检查、生产构建、冻结包与安装后启动检查通过。2.0.1已在Mac可回退更新并重新打开，277个前端文件及主程序一致，70,281个学习保护文件安装期间无变化，AI恢复。 证据：docs/releases/v2.0.1-search-focus-evidence.json。
-
-> 最新接续（2026-11-29，知识库MCP与播放器）：课程知识库已作为 MCP 服务列表末项，点击浮层配置，独立 stdio 仅提供5个知识只读工具。自动字幕改回画面内部；播放默认隐藏控件，鼠标停留3秒渐隐，上下键调音量，音量按钮缩小。主工作台与AI共享设置控件、侧栏15px字号与技能图标，账户与MCP图标区分。632前端测试、66相关后端及61子测试、Biome、生产构建、WKWebView合成交互和冻结知识MCP真实样本检索通过。2.0.1已在Mac可回退安装；277个前端文件及主二进制一致，70,281个保护文件安装期间无变化，AI已恢复。Windows真机和硬件三指未验收。本批仅本地提交与安装。证据：docs/releases/v2.0.1-player-idle-evidence.json。
-
-> 最新接续（2026-11-29，工作台收敛）：邮件正文高亮定位与外链确认、全局资源策略和 MCP 入口、移除旧界面与资料项目、单标题与无描边说明、侧栏停靠调宽、连续全屏播放及独立字幕区已完成。本批 2.0.1 已在 Mac 可回退安装并重新启动，AI 已恢复，在途和排队均为 0。624 项前端测试、113 项本机后端及 93 子测试、Biome 与生产构建通过；签名、FFmpeg、Office、功能知识树、冻结包和安装后启动通过。277 个前端文件及主程序与构建包一致，70,281 个学习保护文件在安装期间核对无变化。 原生界面使用合成事件；Windows 真机和真实三指硬件手势未验证，未发送真实测试邮件。本批仅本地提交与安装，不推送 GitHub或修改既有 Release。 证据见 docs/releases/v2.0.1-workspace-refinement-evidence.json。
-
-> 最新接续（2026-11-29，滚动、加载与外观预览）：同步浮层统一单层滚动；AI状态使用Lucide圆弧与完成/异常素材，修复共享加载样式未应用到2.0的构建范围；视频接入与播放器准备显示动态圆弧，四种现有风格提供预览缩略图。711前端测试、Lint、生产构建和Mac原生11组通过，减少动态效果以CSS规则模拟。已完成2.0.1本地可回退安装，280前端文件和主二进制一致，70033保护文件零变化，AI恢复。Windows未真机验证，本批不推送GitHub。证据：docs/releases/v2.0.1-scroll-motion-evidence.json。
+> 2.0.2 完整更新：文档与 Office 预览、字幕和课件同步、全局设置、只读知识 MCP、邮件附件与全部界面修复。发行说明见 [2.0.2](docs/releases/v2.0.2.md)，Windows 注意事项见 [打包与更新检查](docs/windows-packaging.md)。
 
 > 历史本地补丁 2.0.2（2026-11-28）曾部署：在线追问隔离旧邮件、完整姓名相关性过滤、同源空结果停止与短回复。模型仍为 deepseek-chat，Bing 本轮仍无有效人物匹配。见 [本机修复和验收](docs/releases/v2.0.2-search-quality.md)。
 
@@ -174,7 +166,7 @@ Token 通常只完整显示一次。不要发给其他人，也不要粘贴到�
 
 ### 如何更新
 
-打开 [Releases 页面](https://github.com/Augety-silence/sjtu-learning-assistant/releases/latest) 下载最新版。macOS 用新应用替换旧应用；Windows 运行新安装器覆盖安装。正常更新不会主动删除本地数据、已归档资料或系统凭据。
+在“设置 → 软件更新”检查新版，应用会自动下载、校验并安全替换。也可打开 [Releases 页面](https://github.com/Augety-silence/sjtu-learning-assistant/releases/latest) 手动下载；macOS 替换旧应用，Windows 运行新安装器覆盖安装。正常更新不会主动删除本地数据、已归档资料或系统凭据。
 
 ## 获取帮助
 
@@ -189,7 +181,7 @@ Token 通常只完整显示一次。不要发给其他人，也不要粘贴到�
 1. **macOS 本机验证与原型确认**：先在 macOS 完成功能、交互和视觉验证。
 2. **Windows 同步推进与跨平台确认**：原型确认后同步适配 Windows，并验证两个平台的行为和发布包。
 
-GitHub 上的版本均按 **正式 Release** 发布并标记为 Latest，不使用 Pre-release。每个正式版本统一提供 macOS 与 Windows 安装包及 SHA-256 校验文件。
+GitHub 上的版本均按 **正式 Release** 发布并标记为 Latest，不使用 Pre-release。每个正式版本统一提供 macOS 与 Windows 安装包；SHA-256 由 GitHub 附件摘要及发行门禁校验。
 
 ## 面向开发者
 
@@ -205,5 +197,4 @@ GitHub 上的版本均按 **正式 Release** 发布并标记为 Latest，不使�
 
 Agent接续与改进规划：[改进图谱与日志](docs/improvement-map/README.md) · [作业默认全部实施规格（待实现）](docs/improvement-map/assignments-default-all.md)。图谱区分已验证事实、用户明确需求、工程建议与实验假设。许可证及第三方依赖声明见 [LICENSE](LICENSE) 和 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
-
-本地补丁 2.0.1（2026-11-28）：修复会话停止、执行中补充、日历参数纠正与循环输出；本机部署和真实验收记录见 [修复记录](docs/releases/v2.0.1-chat-interruption.md)。GitHub 正式发行仍为 v2.0.0。
+本地补丁 2.0.1（2026-11-28）：修复会话停止、执行中补充、日历参数纠正与循环输出；本机部署和真实验收记录见 [修复记录](docs/releases/v2.0.1-chat-interruption.md)。后续改动已汇总到 2.0.2 发行源码。

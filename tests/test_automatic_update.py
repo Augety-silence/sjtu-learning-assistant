@@ -11,6 +11,7 @@ import httpx
 from sjtu_learning_assistant.automatic_update import download_package, AutomaticUpdater
 from sjtu_learning_assistant.update_service import DownloadPlan, UpdateService, UpdateServiceError, ChecksumMismatchError, UnsafeUpdateURLError
 from sjtu_learning_assistant.update_installer import atomic_install, extract_windows_package
+from sjtu_learning_assistant import update_installer
 
 URL = 'https://github.com/Augety-silence/sjtu-learning-assistant/releases/download/v2.0.1/app.dmg'
 
@@ -79,6 +80,45 @@ class AutomaticUpdateTests(unittest.TestCase):
             z.writestr('_internal/support.txt',b'support')
         result=extract_windows_package(archive,self.root/'out')
         self.assertEqual(result,self.root/'out')
+
+    def test_windows_transient_lock_retries_and_preserves_backup(self):
+        target, stage = self.root/'app', self.root/'stage'
+        target.mkdir(); stage.mkdir()
+        (target/'old').write_text('preserved')
+        (stage/'new').write_text('ready')
+        original_rename = Path.rename
+        calls = []
+        lock = PermissionError('sharing violation'); lock.winerror = 32
+        def rename(source, destination):
+            if source == target and not calls:
+                calls.append('locked')
+                raise lock
+            return original_rename(source, destination)
+        with patch.object(update_installer.sys, 'platform', 'win32'), patch.object(Path, 'rename', rename), patch.object(update_installer.time, 'sleep') as sleep:
+            backup = atomic_install(stage, target, lambda _: None)
+        sleep.assert_called_once_with(.2)
+        self.assertEqual((backup/'old').read_text(), 'preserved')
+        self.assertEqual((target/'new').read_text(), 'ready')
+
+    def test_permission_denial_does_not_retry_or_change_old_package(self):
+        target, stage = self.root/'app', self.root/'stage'
+        target.mkdir(); stage.mkdir()
+        (target/'old').write_text('preserved')
+        error = PermissionError('access denied'); error.winerror = 5
+        with patch.object(update_installer.sys, 'platform', 'win32'), patch.object(Path, 'rename', side_effect=error), patch.object(update_installer.time, 'sleep') as sleep:
+            with self.assertRaises(PermissionError): atomic_install(stage, target, lambda _: None)
+        sleep.assert_not_called()
+        self.assertEqual((target/'old').read_text(), 'preserved')
+
+    def test_persistent_windows_lock_exits_without_moving_old_package(self):
+        target, stage = self.root/'app', self.root/'stage'
+        target.mkdir(); stage.mkdir()
+        (target/'old').write_text('preserved')
+        error = PermissionError('sharing violation'); error.winerror = 33
+        with patch.object(update_installer.sys, 'platform', 'win32'), patch.object(Path, 'rename', side_effect=error), patch.object(update_installer.time, 'monotonic', side_effect=[0, 31]), patch.object(update_installer.time, 'sleep') as sleep:
+            with self.assertRaises(PermissionError): atomic_install(stage, target, lambda _: None)
+        sleep.assert_not_called()
+        self.assertEqual((target/'old').read_text(), 'preserved')
 
     def test_shutdown_timeout_restores_preferences_and_scheduler(self):
         from types import SimpleNamespace
