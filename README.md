@@ -1,5 +1,7 @@
 # SJTU Learning Assistant
 
+> 最新源码分支已归并：Windows 同步防挂起修复和冲突处理见 [分支归并记录](docs/branch-consolidation-2026-11-29.md)。应用版本仍为 2.0.2，已发布安装包未替换。
+
 > 2.0.2 已正式发布：文档与 Office 预览、字幕和课件同步、全局设置、只读知识 MCP、邮件附件与全部界面修复。发行说明见 [2.0.2](docs/releases/v2.0.2.md)，Windows 注意事项见 [打包与更新检查](docs/windows-packaging.md)。主线同步与差异见 [2.0.2 代码差异分析](docs/releases/v2.0.2-main-sync.md)。
 
 > 历史本地补丁 2.0.2（2026-11-28）曾部署：在线追问隔离旧邮件、完整姓名相关性过滤、同源空结果停止与短回复。模型仍为 deepseek-chat，Bing 本轮仍无有效人物匹配。见 [本机修复和验收](docs/releases/v2.0.2-search-quality.md)。
