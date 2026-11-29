@@ -121,3 +121,6 @@
 .v2-material-tree { overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
 .v2-material-tree .tree-branch { min-width: 0; }
 .v2-material-tree .tree-children { display: block; min-width: 0; }
+
+.v2-knowledge-browser .compiled-knowledge-searchbar { flex-wrap: wrap; }
+.v2-knowledge-browser .compiled-knowledge-searchbar label { flex: 0 1 300px; max-width: 100%; }

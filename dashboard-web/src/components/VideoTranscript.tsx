@@ -19,14 +19,17 @@ export function VideoTranscript({
   playbackTime,
   onSeek,
   sourceId,
+  toolbarHost,
 }: {
   cues: Cue[];
   playbackTime: number;
   onSeek: (seconds: number) => void;
   sourceId?: string;
+  toolbarHost?: HTMLElement | null;
 }) {
   return (
     <ContentSearch
+      toolbarHost={toolbarHost}
       label="搜索字幕"
       resetKey={sourceId}
       className="video-transcript-search"

@@ -72,3 +72,12 @@
 .settings-keychain-status strong{font-weight:600}
 .settings-keychain-status p{margin:4px 0 0;line-height:1.6;font-size:12px}
 .settings-keychain-status>button{flex:none;white-space:nowrap}
+
+/* 作业短搜索并入分类工具栏；资料、消息和云盘继续复用已有工具栏。 */
+.assignment-toolbar { display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap; }
+.assignment-toolbar .assignment-search { flex: 0 1 260px; margin-left: auto; min-width: 160px; max-width: 100%; }
+.v2-assignment-list header > div { padding-top: 0; }
+:root[data-ui-release="2"] .message-toolbar .search-control { flex: 0 1 300px; }
+.v2-feature-toolbar .v2-search { flex: 0 1 300px; }
+:root[data-ui-release="2"] .finder-toolbar .search-control { flex: 0 1 300px; max-width: 100%; }
+@media(max-width:599px) { .assignment-toolbar .assignment-search { margin-left: 0; flex-basis: 260px; } }

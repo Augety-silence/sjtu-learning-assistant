@@ -180,3 +180,65 @@ it("在线观看字幕过滤、实体解码、高亮与时间定位不受播放�
     ).toBeTruthy(),
   );
 });
+
+it("字幕工具条移入上栏后仍可导航、清除和跳转，播放更新不会重建搜索框", async () => {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const seek = vi.fn();
+  const props = {
+    sourceId: "portal-video",
+    cues: [
+      { startMs: 1000, endMs: 3000, text: "优化第一段" },
+      { startMs: 4000, endMs: 6000, text: "优化第二段" },
+    ],
+    onSeek: seek,
+    toolbarHost: host,
+  };
+  const view = render(<VideoTranscript {...props} playbackTime={1} />);
+  const input = screen.getByRole("searchbox", { name: "搜索字幕" });
+  expect(host.contains(input)).toBe(true);
+  expect(
+    document.querySelector(".video-transcript-search .content-search-bar"),
+  ).toBeNull();
+  fireEvent.change(input, { target: { value: "优化" } });
+  await waitFor(() => expect(host.textContent).toContain("1 / 2"));
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(host.textContent).toContain("2 / 2");
+  view.rerender(<VideoTranscript {...props} playbackTime={4} />);
+  expect(screen.getByRole("searchbox", { name: "搜索字幕" })).toBe(input);
+  expect((input as HTMLInputElement).value).toBe("优化");
+  fireEvent.click(
+    screen.getByRole("button", { name: "跳转到 00:04：优化第二段" }),
+  );
+  expect(seek).toHaveBeenCalledWith(4);
+  input.focus();
+  fireEvent.keyDown(document, { key: "f", metaKey: true });
+  expect(document.activeElement).toBe(input);
+  fireEvent.keyDown(input, { key: "Escape" });
+  await waitFor(() => expect(hits()).toHaveLength(0));
+  view.unmount();
+  host.remove();
+});
+
+it("文档搜索并入标题栏后只保留一个搜索入口，正文区域完整保留", async () => {
+  render(
+    <FilePreviewDialog
+      preview={{
+        kind: "text",
+        name: "长标题".repeat(20) + ".md",
+        text: "正文检索",
+      }}
+      onClose={() => {}}
+    />,
+  );
+  const input = screen.getByRole("searchbox");
+  expect(input.closest(".material-preview-header")).toBeTruthy();
+  expect(
+    document.querySelector(".material-preview-content .content-search-bar"),
+  ).toBeNull();
+  fireEvent.change(input, { target: { value: "检索" } });
+  await waitFor(() => expect(hits()).toHaveLength(1));
+  expect(
+    document.querySelector(".material-preview-content")?.textContent,
+  ).toContain("正文检索");
+});

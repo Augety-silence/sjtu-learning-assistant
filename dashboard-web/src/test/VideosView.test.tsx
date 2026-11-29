@@ -1092,34 +1092,37 @@ describe("VideosView 全屏与 PPT 同步分屏", () => {
         clientY: 100,
       },
     );
-    fireEvent.pointerMove(window, { clientX: 60, clientY: 70 });
+    const drag = screen.getByRole("button", { name: "拖动 PPT 分屏" });
+    fireEvent.pointerMove(drag, { clientX: 60, clientY: 70 });
+    fireEvent.pointerUp(drag);
     expect(Number.parseFloat(pane.style.left)).toBe(left - 40);
     expect(Number.parseFloat(pane.style.top)).toBe(top - 30);
-    fireEvent.pointerUp(window);
-    fireEvent.pointerMove(window, { clientX: 0, clientY: 0 });
+    fireEvent.pointerUp(pane);
+    fireEvent.pointerMove(pane, { clientX: 0, clientY: 0 });
     expect(Number.parseFloat(pane.style.left)).toBe(left - 40);
 
     const width = Number.parseFloat(pane.style.width);
     const height = Number.parseFloat(pane.style.height);
     fireEvent.pointerDown(
-      screen.getByRole("separator", { name: "调整 PPT 分屏大小" }),
+      screen.getByRole("separator", { name: "调整 PPT 分屏右下边缘" }),
       {
         button: 0,
         clientX: 100,
         clientY: 100,
       },
     );
-    fireEvent.pointerMove(window, { clientX: 150, clientY: 140 });
-    expect(Number.parseFloat(pane.style.width)).toBe(width + 50);
-    expect(Number.parseFloat(pane.style.height)).toBe(height + 40);
-    fireEvent.pointerUp(window);
+    fireEvent.pointerMove(pane, { clientX: 120, clientY: 120 });
+    fireEvent.pointerUp(pane);
+    expect(Number.parseFloat(pane.style.width)).toBe(width + 20);
+    expect(Number.parseFloat(pane.style.height)).toBe(height + 20);
+    fireEvent.pointerUp(pane);
     fireEvent.keyDown(
-      screen.getByRole("separator", { name: "调整 PPT 分屏大小" }),
+      screen.getByRole("separator", { name: "调整 PPT 分屏右下边缘" }),
       {
         key: "ArrowLeft",
       },
     );
-    expect(Number.parseFloat(pane.style.width)).toBe(width + 34);
+    expect(Number.parseFloat(pane.style.width)).toBe(width + 10);
     fireEvent.click(
       screen.getAllByRole("button", { name: "关闭 PPT 分屏" })[0],
     );

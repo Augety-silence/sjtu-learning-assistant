@@ -2,6 +2,7 @@ import {
   ExternalLink,
   FileText,
   Link2,
+  Search,
   ShieldCheck,
   Upload,
 } from "lucide-react";
@@ -684,73 +685,89 @@ export function AssignmentsView({
       ready={items !== null || Boolean(error)}
     >
       <p className="finder-empty">仅显示最新学期课程的作业</p>
-      <motion.div
-        layoutScroll
-        className="assignment-filters"
-        role="tablist"
-        aria-label="作业分类"
-        onKeyDown={(event) => {
-          // Tabs keyboard pattern: one Tab stop (roving tabindex), arrows wrap, Home/End jump.
-          // Leave modified chords (Alt+← back, Ctrl+Home, …) to the browser/WebView2.
-          if (event.altKey || event.ctrlKey || event.metaKey) return;
-          const current = filters.findIndex((item) => item.value === category);
-          const last = filters.length - 1;
-          const next =
-            event.key === "ArrowRight"
-              ? current >= last
-                ? 0
-                : current + 1
-              : event.key === "ArrowLeft"
-                ? current <= 0
-                  ? last
-                  : current - 1
-                : event.key === "Home"
+      <div className="assignment-toolbar">
+        <motion.div
+          layoutScroll
+          className="assignment-filters"
+          role="tablist"
+          aria-label="作业分类"
+          onKeyDown={(event) => {
+            // Tabs keyboard pattern: one Tab stop (roving tabindex), arrows wrap, Home/End jump.
+            // Leave modified chords (Alt+← back, Ctrl+Home, …) to the browser/WebView2.
+            if (event.altKey || event.ctrlKey || event.metaKey) return;
+            const current = filters.findIndex(
+              (item) => item.value === category,
+            );
+            const last = filters.length - 1;
+            const next =
+              event.key === "ArrowRight"
+                ? current >= last
                   ? 0
-                  : event.key === "End"
+                  : current + 1
+                : event.key === "ArrowLeft"
+                  ? current <= 0
                     ? last
-                    : -1;
-          if (next < 0) return;
-          event.preventDefault();
-          if (next !== current) {
-            droppedFileRequestRef.current += 1;
-            setSelected(null);
-            setCategory(filters[next].value);
-          }
-          event.currentTarget
-            .querySelectorAll<HTMLButtonElement>('[role="tab"]')
-            [next]?.focus();
-        }}
-      >
-        {filters.map((filter) => (
-          <button
-            key={filter.value}
-            type="button"
-            data-selection-layout-id={filterIndicatorId}
-            role="tab"
-            aria-selected={category === filter.value}
-            tabIndex={category === filter.value ? 0 : -1}
-            className={
-              category === filter.value
-                ? "selection-host selection-active assignment-filter-active"
-                : "selection-host"
-            }
-            onClick={() => {
+                    : current - 1
+                  : event.key === "Home"
+                    ? 0
+                    : event.key === "End"
+                      ? last
+                      : -1;
+            if (next < 0) return;
+            event.preventDefault();
+            if (next !== current) {
               droppedFileRequestRef.current += 1;
               setSelected(null);
-              setCategory(filter.value);
-            }}
-          >
-            {category === filter.value && (
-              <SelectionIndicator
-                layoutId={filterIndicatorId}
-                radius={9}
-                className="assignment-filter-indicator"
-              />
-            )}
-            <span className="selection-label">{filter.label}</span>
-          </button>
-        ))}
-      </motion.div>
+              setCategory(filters[next].value);
+            }
+            event.currentTarget
+              .querySelectorAll<HTMLButtonElement>('[role="tab"]')
+              [next]?.focus();
+          }}
+        >
+          {filters.map((filter) => (
+            <button
+              key={filter.value}
+              type="button"
+              data-selection-layout-id={filterIndicatorId}
+              role="tab"
+              aria-selected={category === filter.value}
+              tabIndex={category === filter.value ? 0 : -1}
+              className={
+                category === filter.value
+                  ? "selection-host selection-active assignment-filter-active"
+                  : "selection-host"
+              }
+              onClick={() => {
+                droppedFileRequestRef.current += 1;
+                setSelected(null);
+                setCategory(filter.value);
+              }}
+            >
+              {category === filter.value && (
+                <SelectionIndicator
+                  layoutId={filterIndicatorId}
+                  radius={9}
+                  className="assignment-filter-indicator"
+                />
+              )}
+              <span className="selection-label">{filter.label}</span>
+            </button>
+          ))}
+        </motion.div>
+        {release === "2" && (
+          <label className="search-control assignment-search">
+            <Search size={16} aria-hidden="true" />
+            <input
+              type="search"
+              aria-label="搜索作业"
+              placeholder="搜索作业或课程"
+              value={v2Query}
+              onChange={(e) => setV2Query(e.target.value)}
+            />
+          </label>
+        )}
+      </div>
       {error ? (
         <ErrorState message={error} retry={() => void load()} />
       ) : items === null ? (
@@ -778,13 +795,6 @@ export function AssignmentsView({
           >
             {release === "2" && (
               <header>
-                <input
-                  type="search"
-                  aria-label="搜索作业"
-                  placeholder="搜索作业或课程"
-                  value={v2Query}
-                  onChange={(e) => setV2Query(e.target.value)}
-                />
                 <div>
                   <span>作业 / 课程</span>
                   <span>截止 / 状态</span>

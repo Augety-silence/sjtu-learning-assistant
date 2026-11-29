@@ -4,7 +4,7 @@
 .content-search-bar .content-search-field input { width: 100%; min-width: 0; height: 28px; padding: 3px 6px; border: 1px solid var(--v2-line, var(--border)); border-radius: 5px; background: var(--v2-soft, var(--surface-hover)); color: inherit; font-size: 13px !important; line-height: 20px; }
 .content-search-field input::-webkit-search-cancel-button { display: none; }
 .content-search-count { flex: none; min-width: 46px; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; }
-.content-search .content-search-bar button { display: flex; flex: none; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border-radius: 5px; color: var(--v2-ink, var(--text-primary)) !important; background: transparent; }
+.content-search-bar button { display: flex; flex: none; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border-radius: 5px; color: var(--v2-ink, var(--text-primary)) !important; background: transparent; }
 .content-search-bar button:hover:not(:disabled) { background: var(--v2-soft, var(--surface-hover)); }
 .content-search-bar button:disabled { opacity: .4; }
 .content-search-bar :is(button,input):focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
@@ -35,3 +35,15 @@ mark.content-search-hit[data-search-current=true] { background: #d9f2df; color: 
 .pdf-search-results pre { font-size: 13px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; }
 .pdf-search-page { font-size: 12px; font-weight: 600; padding: 4px 8px; border-radius: 4px; background: var(--v2-soft, var(--surface-hover)); color: inherit; }
 @media(max-width:699px) { .pdf-search-layout[data-searching=true] { flex-direction: column; } .pdf-search-results { flex: 0 0 45%; min-width: 0; max-width: none; border-left: 0; border-top: 1px solid var(--v2-line); } .knowledge-reader-search > .content-search-bar { padding-inline: 16px; } }
+
+/* 短语查找与所属标题/工具栏同排；预留计数和清除位置，输入后不挤动邻项。 */
+.search-toolbar-slot { display: flex; flex: 0 1 344px; min-width: 0; max-width: min(100%, 344px); margin-left: auto; }
+.search-toolbar-slot:empty, .search-toolbar-slot[hidden] { display: none; }
+.content-search-bar--compact { position: static; flex: 1; min-width: 0; min-height: 32px; padding: 0; margin: 0; border: 0; background: transparent; }
+.content-search-bar--compact .content-search-field { flex: 1 1 180px; min-width: 100px; }
+.content-search-bar--compact .content-search-count { min-width: 42px; }
+.content-search-bar:not(.content-search-bar--compact) .content-search-field { flex: 0 1 320px; }
+.v2-file-preview-header, .material-preview-header { flex-wrap: wrap; gap: 8px 12px; }
+.v2-file-preview-header > .v2-file-preview-heading, .material-preview-header > .material-preview-heading { flex: 1 1 180px; }
+.v2-file-preview-header > .v2-file-preview-actions { flex: none; }
+@media(max-width:599px) { .search-toolbar-slot { flex-basis: 100%; order: 3; } }

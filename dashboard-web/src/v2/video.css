@@ -222,10 +222,6 @@
 }
 :root[data-ui-release="2"] .video-slide-pane-resize {position:absolute;right:0;bottom:0;width:14px;height:14px;cursor:nwse-resize;touch-action:none
 }
-:root[data-ui-release="2"] .v2-slides-main .v2-slide-overlay {inset:0!important;width:100%!important;height:100%!important;max-width:none;max-height:none;border:0;border-radius:0;z-index:4;box-shadow:none
-}
-:root[data-ui-release="2"] .v2-slides-main :is(.video-slide-pane-header,.video-slide-pane-footer,.video-slide-pane-resize) {display:none
-}
 :root[data-ui-release="2"] .v2-slides-main>video {inset:auto 12px 106px auto;width:30%;height:30%;z-index:11;border:1px solid #777;border-radius:6px
 }
 @media(max-width:1250px) {

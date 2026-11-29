@@ -9,6 +9,8 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
+import { useSearchToolbarHost } from "@/components/SearchToolbarHost";
 import { findTextMatches, rehypeSearchHighlight } from "@/lib/contentSearch";
 import "@/v2/content-search.css";
 
@@ -64,19 +66,24 @@ export function ContentSearch({
   resetKey,
   note,
   className = "",
+  toolbarHost: suppliedHost,
 }: {
   children: ReactNode;
   label?: string;
   resetKey?: string;
   note?: ReactNode;
   className?: string;
+  toolbarHost?: HTMLElement | null;
 }) {
+  const contextHost = useSearchToolbarHost();
+  const toolbarHost = suppliedHost ?? contextHost;
   const [input, setInput] = useState("");
   const [query, setQuery] = useState("");
   const [count, setCount] = useState(0);
   const [active, setActive] = useState(0);
   const root = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
   const hits = useRef<HTMLElement[][]>([]);
   const pendingScroll = useRef(false);
   useEffect(() => {
@@ -93,6 +100,7 @@ export function ContentSearch({
       if (
         activeElement &&
         (root.current?.contains(activeElement) ||
+          barRef.current?.contains(activeElement) ||
           modal?.contains(activeElement))
       ) {
         event.preventDefault();
@@ -117,9 +125,7 @@ export function ContentSearch({
         continue;
       const rect = hit.getBoundingClientRect();
       const bounds = scroll.getBoundingClientRect();
-      const bar = root.current?.querySelector<HTMLElement>(
-        ".content-search-bar",
-      );
+      const bar = barRef.current;
       const top =
         Math.max(
           bounds.top,
@@ -188,6 +194,59 @@ export function ContentSearch({
     // A single match still needs to be revealable.
     if (count === 1) reveal(hits.current[0]?.[0]);
   };
+  const toolbar = (
+    <div
+      ref={barRef}
+      className={`content-search-bar${toolbarHost ? " content-search-bar--compact" : ""}`}
+      role="search"
+      aria-label={label}
+    >
+      <label className="content-search-field">
+        <Search size={15} aria-hidden="true" />
+        <input
+          ref={field}
+          type="search"
+          aria-label={label}
+          placeholder={label}
+          value={input}
+          onChange={(event) => setInput(event.target.value)}
+        />
+      </label>
+      <span className="content-search-count" role="status" aria-live="polite">
+        {query ? (count ? `${active + 1} / ${count}` : "无匹配") : ""}
+      </span>
+      <button
+        type="button"
+        aria-label="上一个匹配"
+        title="上一个（Shift + Enter）"
+        disabled={!count}
+        onClick={() => move(-1)}
+      >
+        <ChevronUp size={16} />
+      </button>
+      <button
+        type="button"
+        aria-label="下一个匹配"
+        title="下一个（Enter）"
+        disabled={!count}
+        onClick={() => move(1)}
+      >
+        <ChevronDown size={16} />
+      </button>
+      <button
+        type="button"
+        aria-label="清除搜索"
+        disabled={!input}
+        onClick={() => {
+          setInput("");
+          setQuery("");
+          field.current?.focus();
+        }}
+      >
+        <X size={15} />
+      </button>
+    </div>
+  );
   return (
     <SearchContext.Provider value={query}>
       <div
@@ -223,57 +282,8 @@ export function ContentSearch({
           }
         }}
       >
-        <div className="content-search-bar" role="search" aria-label={label}>
-          <label className="content-search-field">
-            <Search size={15} aria-hidden="true" />
-            <input
-              ref={field}
-              type="search"
-              aria-label={label}
-              placeholder={label}
-              value={input}
-              onChange={(event) => setInput(event.target.value)}
-            />
-          </label>
-          <span
-            className="content-search-count"
-            role="status"
-            aria-live="polite"
-          >
-            {query ? (count ? `${active + 1} / ${count}` : "无匹配") : ""}
-          </span>
-          <button
-            type="button"
-            aria-label="上一个匹配"
-            title="上一个（Shift + Enter）"
-            disabled={!count}
-            onClick={() => move(-1)}
-          >
-            <ChevronUp size={16} />
-          </button>
-          <button
-            type="button"
-            aria-label="下一个匹配"
-            title="下一个（Enter）"
-            disabled={!count}
-            onClick={() => move(1)}
-          >
-            <ChevronDown size={16} />
-          </button>
-          {input && (
-            <button
-              type="button"
-              aria-label="清除搜索"
-              onClick={() => {
-                setInput("");
-                setQuery("");
-                field.current?.focus();
-              }}
-            >
-              <X size={15} />
-            </button>
-          )}
-        </div>
+        {toolbarHost ? createPortal(toolbar, toolbarHost) : toolbar}
+
         {note && <small className="content-search-note">{note}</small>}
         <div className="content-search-body">{children}</div>
       </div>

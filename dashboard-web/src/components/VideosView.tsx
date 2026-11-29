@@ -8,7 +8,6 @@ import {
   Maximize2,
   Minimize2,
   MoreHorizontal,
-  Move,
   Play,
   X,
 } from "lucide-react";
@@ -16,7 +15,6 @@ import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import "@/v2/sync-loading.css";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
-  type PointerEvent as ReactPointerEvent,
   useCallback,
   useEffect,
   useId,
@@ -32,6 +30,7 @@ import { TranscriptDetailDrawer } from "@/components/TranscriptDetailDrawer";
 import { useVideoPdfSync } from "@/components/useVideoPdfSync";
 import { V2VideoControls } from "@/components/V2VideoControls";
 import { syncCaptionTrack, VideoCaptions } from "@/components/VideoCaptions";
+import { VideoSlidePane } from "@/components/VideoSlidePane";
 import {
   type VideoLearningSegmentsResult,
   type VideoPlaybackPosition,
@@ -287,19 +286,6 @@ type WebkitFullscreenVideo = HTMLVideoElement & {
   webkitExitFullscreen?: () => void;
 };
 
-type SlidePaneRect = {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-};
-type SlidePanePointer = {
-  mode: "drag" | "resize";
-  x: number;
-  y: number;
-  rect: SlidePaneRect;
-};
-
 type SubtitleCue = { startMs: number; endMs: number; text: string };
 
 function formatVideoClock(seconds: number) {
@@ -312,25 +298,6 @@ function formatVideoClock(seconds: number) {
     : `${minutes}:${String(remainder).padStart(2, "0")}`;
 }
 
-function clampSlidePaneRect(rect: SlidePaneRect): SlidePaneRect {
-  const margin = 12;
-  const maxWidth = Math.max(320, window.innerWidth - margin * 2);
-  const maxHeight = Math.max(220, window.innerHeight - margin * 2);
-  const width = Math.min(maxWidth, Math.max(320, rect.width));
-  const height = Math.min(maxHeight, Math.max(220, rect.height));
-  return {
-    width,
-    height,
-    left: Math.min(
-      Math.max(margin, rect.left),
-      window.innerWidth - width - margin,
-    ),
-    top: Math.min(
-      Math.max(margin, rect.top),
-      window.innerHeight - height - margin,
-    ),
-  };
-}
 type TimestampedJob = {
   createdAt?: string | null;
   updatedAt?: string | null;
@@ -877,6 +844,8 @@ export function VideosView({
 }: VideosViewProps) {
   const release = useUIRelease();
   const [v2ToolsOpen, setV2ToolsOpen] = useState(true);
+  const [transcriptToolbarHost, setTranscriptToolbarHost] =
+    useState<HTMLDivElement | null>(null);
   const [v2SlidesMain, setV2SlidesMain] = useState(false);
   const [source, setSource] = useState<"all" | VideoSource>("all");
   const [subtitleSyncBusy, setSubtitleSyncBusy] = useState(false);
@@ -903,13 +872,6 @@ export function VideosView({
   const [slideImageUrl, setSlideImageUrl] = useState<string | null>(null);
   const [slideImageLoading, setSlideImageLoading] = useState(false);
   const [slideImageError, setSlideImageError] = useState("");
-  const [slidePaneRect, setSlidePaneRect] = useState<SlidePaneRect>(() => ({
-    left: Math.max(16, window.innerWidth - 540),
-    top: Math.max(16, window.innerHeight - 430),
-    width: 520,
-    height: 390,
-  }));
-  const [panePointerActive, setPanePointerActive] = useState(false);
   const [learningTab, setLearningTab] = useState<LearningTab>(
     release === "2" ? "transcript" : "summary",
   );
@@ -947,7 +909,6 @@ export function VideosView({
   const slideMetadataRequestRef = useRef(0);
   const slideImageRequestRef = useRef(0);
   const slideImageCacheRef = useRef(new Map<string, Promise<string>>());
-  const slidePanePointerRef = useRef<SlidePanePointer | null>(null);
   const listPanelRef = useRef<HTMLElement>(null);
   const menuTriggerRefs = useRef(new Map<string, HTMLButtonElement>());
   const menuRef = useRef<HTMLDivElement>(null);
@@ -1123,7 +1084,15 @@ export function VideosView({
     [playbackTime, subtitleCues],
   );
   const timedSlidePages = useMemo(
-    () => slidePages.filter((page) => page.timeMs !== null),
+    () =>
+      slidePages
+        .filter(
+          (page) =>
+            page.timeMs !== null &&
+            Number.isFinite(page.timeMs) &&
+            page.timeMs >= 0,
+        )
+        .sort((left, right) => (left.timeMs ?? 0) - (right.timeMs ?? 0)),
     [slidePages],
   );
   const activeSlidePage = useMemo(() => {
@@ -1319,83 +1288,6 @@ export function VideosView({
       media?.removeEventListener("webkitendfullscreen", onWebkitFullscreen);
     };
   }, [playbackUrl]);
-  const constrainSlidePane = useCallback(
-    (rect: SlidePaneRect) => {
-      if (release !== "2" || !playerShellRef.current)
-        return clampSlidePaneRect(rect);
-      const area = playerShellRef.current.getBoundingClientRect();
-      const top = Math.min(56, area.height * 0.18);
-      const bottom = Math.min(84, area.height * 0.24);
-      const maxWidth = Math.max(
-        120,
-        Math.min(420, area.width - 24, (area.height - top - bottom) * 1.6),
-      );
-      const width = Math.min(maxWidth, Math.max(132, rect.width));
-      const height = width / 1.6;
-      return {
-        width,
-        height,
-        left: Math.max(
-          area.left + 12,
-          Math.min(rect.left, area.right - width - 12),
-        ),
-        top: Math.max(
-          area.top + top,
-          Math.min(rect.top, area.bottom - height - bottom),
-        ),
-      };
-    },
-    [release],
-  );
-  useEffect(() => {
-    if (!splitPaneOpen) return;
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !document.fullscreenElement) {
-        setSplitPaneOpen(false);
-      }
-    };
-    const keepPaneInViewport = () =>
-      setSlidePaneRect((current) => constrainSlidePane(current));
-    document.addEventListener("keydown", closeOnEscape);
-    window.addEventListener("resize", keepPaneInViewport);
-    return () => {
-      document.removeEventListener("keydown", closeOnEscape);
-      window.removeEventListener("resize", keepPaneInViewport);
-    };
-  }, [splitPaneOpen, constrainSlidePane]);
-  useEffect(() => {
-    const pointer = slidePanePointerRef.current;
-    if (!pointer) return;
-    const onPointerMove = (event: PointerEvent) => {
-      const dx = event.clientX - pointer.x;
-      const dy = event.clientY - pointer.y;
-      const next =
-        pointer.mode === "drag"
-          ? {
-              ...pointer.rect,
-              left: pointer.rect.left + dx,
-              top: pointer.rect.top + dy,
-            }
-          : {
-              ...pointer.rect,
-              width: pointer.rect.width + dx,
-              height: pointer.rect.height + dy,
-            };
-      setSlidePaneRect(constrainSlidePane(next));
-    };
-    const stopPointer = () => {
-      slidePanePointerRef.current = null;
-      setPanePointerActive(false);
-    };
-    window.addEventListener("pointermove", onPointerMove);
-    window.addEventListener("pointerup", stopPointer, { once: true });
-    window.addEventListener("pointercancel", stopPointer, { once: true });
-    return () => {
-      window.removeEventListener("pointermove", onPointerMove);
-      window.removeEventListener("pointerup", stopPointer);
-      window.removeEventListener("pointercancel", stopPointer);
-    };
-  }, [panePointerActive, constrainSlidePane]);
   useEffect(() => {
     if (
       !splitPaneOpen ||
@@ -1493,20 +1385,6 @@ export function VideosView({
       setSpeedMenuOpen(false);
     },
     [showPlayerFeedback],
-  );
-  const beginSlidePanePointer = useCallback(
-    (mode: "drag" | "resize", event: ReactPointerEvent<HTMLElement>) => {
-      if (event.button !== 0) return;
-      event.preventDefault();
-      slidePanePointerRef.current = {
-        mode,
-        x: event.clientX,
-        y: event.clientY,
-        rect: slidePaneRect,
-      };
-      setPanePointerActive(true);
-    },
-    [slidePaneRect],
   );
   const togglePlayerFullscreen = useCallback(async () => {
     const shell = playerShellRef.current as
@@ -2352,6 +2230,7 @@ export function VideosView({
     if (tab === "transcript" && subtitleVtt)
       return (
         <VideoTranscript
+          toolbarHost={release === "2" ? transcriptToolbarHost : null}
           sourceId={selected?.id}
           cues={subtitleCues}
           playbackTime={playbackTime}
@@ -2652,6 +2531,13 @@ export function VideosView({
         >
           重试同步
         </Button>
+        {release === "2" && (
+          <div
+            ref={setTranscriptToolbarHost}
+            className="search-toolbar-slot"
+            hidden={!v2ToolsOpen}
+          />
+        )}
       </div>
       {(["transcript", "summary", "pdf"] as LearningTab[]).map((tab) => (
         <TabsContent key={tab} value={tab} className="video-tool-panel">
@@ -3435,159 +3321,50 @@ export function VideosView({
           }
         />
       )}
-      {splitPaneOpen &&
-        createPortal(
-          <aside
-            className={`video-slide-pane ${release === "2" ? "v2-slide-overlay" : ""}`}
-            onDoubleClick={
-              release === "2"
-                ? (event) => {
-                    event.stopPropagation();
-                    setV2SlidesMain((value) => !value);
-                  }
-                : undefined
-            }
-            role="dialog"
-            aria-label="PPT 同步分屏"
-            style={
-              release === "2"
-                ? (() => {
-                    const rect = constrainSlidePane(slidePaneRect);
-                    const bounds =
-                      playerShellRef.current?.getBoundingClientRect();
-                    return {
-                      left: rect.left - (bounds?.left ?? 0),
-                      top: rect.top - (bounds?.top ?? 0),
-                      width: rect.width,
-                      height: rect.height,
-                    };
-                  })()
-                : {
-                    left: slidePaneRect.left,
-                    top: slidePaneRect.top,
-                    width: slidePaneRect.width,
-                    height: slidePaneRect.height,
-                  }
-            }
-          >
-            <header className="video-slide-pane-header">
-              <button
-                type="button"
-                className="video-slide-pane-drag"
-                aria-label="拖动 PPT 分屏"
-                title="拖动分屏"
-                onPointerDown={(event) => beginSlidePanePointer("drag", event)}
-                onKeyDown={(event) => {
-                  if (!event.altKey || !event.key.startsWith("Arrow")) return;
-                  event.preventDefault();
-                  const delta = event.shiftKey ? 48 : 16;
-                  setSlidePaneRect((current) =>
-                    constrainSlidePane({
-                      ...current,
-                      left:
-                        current.left +
-                        (event.key === "ArrowLeft"
-                          ? -delta
-                          : event.key === "ArrowRight"
-                            ? delta
-                            : 0),
-                      top:
-                        current.top +
-                        (event.key === "ArrowUp"
-                          ? -delta
-                          : event.key === "ArrowDown"
-                            ? delta
-                            : 0),
-                    }),
-                  );
-                }}
-              >
-                <Move aria-hidden="true" />
-              </button>
-              <div className="video-slide-pane-title">
-                <strong>PPT 同步分屏</strong>
-                <span>{selected?.title ?? "当前录像"}</span>
-              </div>
-              <button
-                type="button"
-                className="video-slide-pane-close"
-                aria-label="关闭 PPT 分屏"
-                onClick={() => setSplitPaneOpen(false)}
-              >
-                <X aria-hidden="true" />
-              </button>
-            </header>
-            <div className="video-slide-pane-content" aria-live="polite">
-              {slideStatus === "loading" || slideStatus === "processing" ? (
-                <p className="video-slide-pane-message">
-                  <LoadingSpinner /> {slideMessage}
-                </p>
-              ) : slideStatus === "error" || slideStatus === "empty" ? (
-                <p className="video-slide-pane-message">{slideMessage}</p>
-              ) : slideStatus === "ready" && timedSlidePages.length === 0 ? (
-                <p className="video-slide-pane-message">{slideMessage}</p>
-              ) : slideImageLoading ? (
-                <p className="video-slide-pane-message">
-                  <LoadingSpinner /> 正在载入当前课件页…
-                </p>
-              ) : slideImageError ? (
-                <p className="video-slide-pane-message">{slideImageError}</p>
-              ) : slideImageUrl && activeSlidePage ? (
-                <img
-                  src={slideImageUrl}
-                  alt={`${selected?.title ?? "课程视频"}，课件第 ${activeSlidePage.index + 1} 页`}
-                />
-              ) : (
-                <p className="video-slide-pane-message">等待视频时间信息…</p>
+      <VideoSlidePane
+        open={splitPaneOpen}
+        containerRef={playerShellRef}
+        minimal={release === "2"}
+        title={`${selected?.title ?? "当前录像"}${activeSlidePage ? ` · 第 ${activeSlidePage.index + 1} 页` : ""} · ${formatVideoClock(playbackTime)}`}
+        maximized={v2SlidesMain}
+        onToggleMaximized={() => setV2SlidesMain((value) => !value)}
+        onClose={() => setSplitPaneOpen(false)}
+        footer={
+          <>
+            <div>
+              <span>视频时间</span>
+              <time>{formatVideoClock(playbackTime)}</time>
+              {activeSlidePage && (
+                <span>第 {activeSlidePage.index + 1} 页</span>
               )}
             </div>
-            <footer className="video-slide-pane-footer">
-              <div>
-                <span>视频时间</span>
-                <time>{formatVideoClock(playbackTime)}</time>
-                {activeSlidePage && (
-                  <span>第 {activeSlidePage.index + 1} 页</span>
-                )}
-              </div>
-              <p>{currentSubtitle || "当前时间暂无字幕"}</p>
-            </footer>
-            <div
-              className="video-slide-pane-resize"
-              role="separator"
-              aria-label="调整 PPT 分屏大小"
-              aria-orientation="horizontal"
-              tabIndex={0}
-              onPointerDown={(event) => beginSlidePanePointer("resize", event)}
-              onKeyDown={(event) => {
-                if (!event.key.startsWith("Arrow")) return;
-                event.preventDefault();
-                const delta = event.shiftKey ? 48 : 16;
-                setSlidePaneRect((current) =>
-                  constrainSlidePane({
-                    ...current,
-                    width:
-                      current.width +
-                      (event.key === "ArrowLeft"
-                        ? -delta
-                        : event.key === "ArrowRight"
-                          ? delta
-                          : 0),
-                    height:
-                      current.height +
-                      (event.key === "ArrowUp"
-                        ? -delta
-                        : event.key === "ArrowDown"
-                          ? delta
-                          : 0),
-                  }),
-                );
-              }}
-            />
-          </aside>,
-          (release === "2" || playerFullscreen) && playerShellRef.current
-            ? playerShellRef.current
-            : document.body,
+            {release !== "2" && <p>{currentSubtitle || "当前时间暂无字幕"}</p>}
+          </>
+        }
+      >
+        {slideStatus === "loading" || slideStatus === "processing" ? (
+          <p className="video-slide-pane-message">
+            <LoadingSpinner /> {slideMessage}
+          </p>
+        ) : slideStatus === "error" || slideStatus === "empty" ? (
+          <p className="video-slide-pane-message">{slideMessage}</p>
+        ) : slideStatus === "ready" && timedSlidePages.length === 0 ? (
+          <p className="video-slide-pane-message">{slideMessage}</p>
+        ) : slideImageLoading ? (
+          <p className="video-slide-pane-message">
+            <LoadingSpinner /> 正在载入当前课件页…
+          </p>
+        ) : slideImageError ? (
+          <p className="video-slide-pane-message">{slideImageError}</p>
+        ) : slideImageUrl && activeSlidePage ? (
+          <img
+            src={slideImageUrl}
+            alt={`${selected?.title ?? "课程视频"}，课件第 ${activeSlidePage.index + 1} 页`}
+          />
+        ) : (
+          <p className="video-slide-pane-message">等待视频时间信息…</p>
         )}
+      </VideoSlidePane>
     </ContentReveal>
   );
 }

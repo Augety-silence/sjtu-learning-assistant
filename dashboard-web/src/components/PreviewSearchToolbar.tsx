@@ -1,5 +1,7 @@
 import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import { useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
+import { useSearchToolbarHost } from "@/components/SearchToolbarHost";
 import "@/v2/content-search.css";
 
 export function PreviewSearchToolbar({
@@ -17,6 +19,7 @@ export function PreviewSearchToolbar({
   onActive: (index: number) => void;
   scanning?: boolean;
 }) {
+  const host = useSearchToolbarHost();
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
@@ -31,8 +34,10 @@ export function PreviewSearchToolbar({
   }, []);
   const next = (delta: number) =>
     count && onActive((active + delta + count) % count);
-  return (
-    <div className="content-search-bar preview-search-toolbar">
+  const toolbar = (
+    <div
+      className={`content-search-bar preview-search-toolbar${host ? " content-search-bar--compact" : ""}`}
+    >
       <label className="content-search-field">
         <Search size={15} aria-hidden="true" />
         <input
@@ -89,4 +94,5 @@ export function PreviewSearchToolbar({
       </button>
     </div>
   );
+  return host ? createPortal(toolbar, host) : toolbar;
 }
