@@ -1,0 +1,36 @@
+"""会话徽标只描述真实执行状态；没有记录时不推断完成。"""
+from sqlalchemy import func, select
+from sjtu_learning_assistant.models import AIChatMessage, AIAgentTrace, AITask, AITaskEvent
+
+def trace_state(status: str | None, runs: list | None) -> str:
+    if not status: return 'unknown'
+    if status == 'failed': return 'failed'
+    if status not in {'completed','complete','ok'}: return 'incomplete'
+    for run in runs or []:
+        summary = run.get('result_summary') or {}
+        if run.get('status') != 'ok' or (isinstance(summary, dict) and (summary.get('approval') == 'pending_user' or summary.get('content_status') in {'unavailable','unsupported','failed','out_of_range'} or summary.get('status') in {'pending','pending_confirmation','pending_user_approval','proposed','cancelled','failed','unavailable','unsupported'})):
+            return 'incomplete'
+    return 'completed'
+
+def session_task_states(session, ids: list[str]) -> dict[str,str]:
+    if not ids: return {}
+    latest = select(AIChatMessage.session_id, AIChatMessage.trace_id,
+        func.row_number().over(partition_by=AIChatMessage.session_id, order_by=AIChatMessage.sequence.desc()).label('rank')
+    ).where(AIChatMessage.session_id.in_(ids)).subquery()
+    rows = session.execute(select(latest.c.session_id, AIAgentTrace.status, AIAgentTrace.tool_runs)
+        .outerjoin(AIAgentTrace, latest.c.trace_id == AIAgentTrace.id).where(latest.c.rank == 1)).all()
+    states = {sid: trace_state(status,runs) for sid,status,runs in rows}
+    # 活动任务的真实绑定覆盖已完成的上一轮；不读取对话正文。
+    bindings = session.execute(select(AITask.status,AITaskEvent.payload)
+        .join(AITaskEvent,AITask.id == AITaskEvent.task_id)
+        .where(AITaskEvent.kind == 'chat_binding', AITaskEvent.payload['session_id'].as_string().in_(ids))
+        .order_by(AITask.created_at.desc())).all()
+    visited = set()
+    for status,payload in bindings:
+        sid = payload.get('session_id')
+        if sid in visited: continue
+        visited.add(sid)
+        if status in {'queued','running'}: states[sid] = 'running'
+        elif states.get(sid, 'unknown') == 'unknown' and status in {'cancelled','failed'}:
+            states[sid] = 'failed' if status == 'failed' else 'incomplete'
+    return states

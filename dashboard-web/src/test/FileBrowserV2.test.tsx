@@ -202,25 +202,24 @@ describe("2.0 文件目录与悬浮预览", () => {
     expect(screen.queryByText("晚到内容")).toBeNull();
   });
   it.each(["pptx", "docx"])(
-    "%s 保留真实结构化内容预览接口和本地打开",
+    "%s 调用原件页面预览接口并保留本地打开",
     async (extension) => {
       vi.mocked(invoke).mockResolvedValue(
         material(extension === "pptx" ? "课件.pptx" : "文档.docx"),
       );
-      vi.mocked(getMediaPreview).mockResolvedValue(
-        extension === "pptx"
-          ? { kind: "pptx", slides: [{ number: 1, text: "演示文稿正文" }] }
-          : { kind: "docx", text: "Word 正文" },
-      );
+      const name = extension === "pptx" ? "课件.pptx" : "文档.docx";
+      vi.mocked(previewMaterial).mockResolvedValue({
+        kind: "office",
+        name,
+        format: extension as "docx" | "pptx",
+        data_url: "data:application/octet-stream;base64,dGVzdA==",
+      });
       const row = await openMaterials();
       fireEvent.click(within(row).getByRole("button"));
       const dialog = screen.getByRole("dialog");
-      await waitFor(() =>
-        expect(dialog.textContent).toContain(
-          extension === "pptx" ? "演示文稿正文" : "Word 正文",
-        ),
-      );
-      expect(getMediaPreview).toHaveBeenCalledWith("file1");
+      expect(await within(dialog).findByTitle(`${name} 文档页面`)).toBeTruthy();
+      expect(previewMaterial).toHaveBeenCalledWith("file1");
+      expect(getMediaPreview).not.toHaveBeenCalled();
       fireEvent.click(within(dialog).getByRole("button", { name: "本地打开" }));
       await waitFor(() =>
         expect(invoke).toHaveBeenCalledWith("material_open", {

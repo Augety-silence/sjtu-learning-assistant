@@ -1,4 +1,5 @@
 import { ArrowLeft, ChevronRight, FolderOpen, Search } from "lucide-react";
+import { AITaskState } from "./AITaskState";
 import { useState } from "react";
 import { AIChatSettingsPanel } from "@/components/AIChatSettingsPanel";
 import { AIExtensionSkills } from "@/components/AIExtensionSkills";
@@ -144,6 +145,7 @@ export function AIWorkspacePanel({
                   key={s.id}
                   onClick={() => onOpenSession(s.id)}
                 >
+                  <AITaskState state={s.task_state} />
                   <span>
                     <strong>{s.title}</strong>
                     <small>

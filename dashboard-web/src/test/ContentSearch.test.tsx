@@ -8,7 +8,6 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { FilePreviewDialog } from "@/components/FilePreviewDialog";
-import { PdfSearchPreview } from "@/components/PdfSearchPreview";
 import { RichPreviewContent } from "@/components/RichPreviewContent";
 import { VideoTranscript } from "@/components/VideoTranscript";
 import { findTextMatches } from "@/lib/contentSearch";
@@ -182,25 +181,3 @@ it("在线观看字幕过滤、实体解码、高亮与时间定位不受播放�
   );
 });
 
-it("PDF 搜索结果高亮并定位实际页码，清除后恢复整页预览", async () => {
-  render(
-    <PdfSearchPreview
-      title="课件"
-      sourceUrl="blob:document"
-      pages={[
-        { page: 1, text: "简介" },
-        { page: 12, text: "对偶理论" },
-      ]}
-    />,
-  );
-  search("搜索文档", "对偶");
-  await waitFor(() => expect(screen.getByText("1 / 1")).toBeTruthy());
-  expect(hits()[0].textContent).toBe("对偶");
-  fireEvent.click(screen.getByRole("button", { name: "定位第 12 页" }));
-  expect(screen.getByTitle("课件 PDF 预览").getAttribute("src")).toBe(
-    "blob:document#page=12",
-  );
-  fireEvent.click(screen.getByRole("button", { name: "清除搜索" }));
-  await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
-  expect(screen.getByTitle("课件 PDF 预览")).toBeTruthy();
-});

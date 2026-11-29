@@ -1,4 +1,5 @@
-import { Check, Sparkles, X } from "lucide-react";
+import { Check, Puzzle, X } from "lucide-react";
+import { SkillIcon } from "./SkillIcon";
 import { useRef, useState } from "react";
 import { AIFloatingMenu } from "@/components/AIFloatingMenu";
 import type { AIExtensionSkill } from "@/lib/types";
@@ -23,7 +24,7 @@ export function AISelectedSkillAttachments({
             .filter((s) => selected.includes(s.id))
             .map((s) => (
               <span key={s.id} className="ai-attachment-chip">
-                <Sparkles size={13} />
+                <SkillIcon id={s.id} name={s.name} size={13} />
                 <span>{s.name}</span>
                 <button
                   type="button"
@@ -68,7 +69,7 @@ export function AISelectedSkills({
         disabled={busy}
         onClick={() => setOpen((v) => !v)}
       >
-        <Sparkles size={14} />
+        <Puzzle size={14} />
         <span>技能{selected.length ? ` · ${selected.length}` : ""}</span>
       </button>
       {open && (

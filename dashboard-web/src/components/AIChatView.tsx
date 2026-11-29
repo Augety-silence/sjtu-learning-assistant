@@ -1665,6 +1665,12 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
     [active?.traces],
   );
 
+  const navigationSessions = sessions.map((session) =>
+    session.id === active?.id && visibleBusy
+      ? { ...session, task_state: "running" as const }
+      : session,
+  );
+
   return (
     <ContentReveal
       as="main"
@@ -1695,7 +1701,7 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
             presets={presets}
             selectedPresetId={selectedPresetId}
             onSelectPreset={setSelectedPresetId}
-            sessions={sessions}
+            sessions={navigationSessions}
             activeSessionId={active?.id}
             onOpenSession={(id) => {
               setConfigPage(null);
@@ -1714,7 +1720,7 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
             presets={presets}
             selectedPresetId={selectedPresetId}
             onSelectPreset={setSelectedPresetId}
-            sessions={sessions}
+            sessions={navigationSessions}
             activeSessionId={active?.id}
             onOpenSession={(id) => void openSession(id)}
             onDeleteSession={(id) => void removeSession(id)}
@@ -1797,7 +1803,7 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
                 ),
               );
             }}
-            sessions={sessions}
+            sessions={navigationSessions}
             onOpenSession={(id) => {
               setConfigPage(null);
               void openSession(id);

@@ -2749,6 +2749,20 @@ class DashboardService:
 
         record = self._material_record(source_id)
         markdown = self._temporary_markdown_path(source_id)
+        name = record.display_name or record.filename or "文件"
+        if Path(name).suffix.casefold() in {".docx", ".pptx"}:
+            from sjtu_learning_assistant.office_preview import office_preview
+            from sjtu_learning_assistant.media_features import MediaFeatureError
+            try:
+                _, payload = self._material_preview_payload(source_id)
+            except NotFoundError:
+                if markdown is not None:
+                    return {"kind": "text", "name": name + " · MD", "text": markdown.read_text(encoding="utf-8")}
+                raise
+            try:
+                return office_preview(payload, name)
+            except MediaFeatureError as exc:
+                raise DashboardError(str(exc)) from None
         if markdown is not None:
             if material_preview_kind(record.display_name or record.filename or "文件", record.content_type) == "structured":
                 return {"kind": "text", "name": record.display_name + " · MD", "text": markdown.read_text(encoding="utf-8")}
@@ -3211,9 +3225,12 @@ class DashboardService:
                 .order_by(AIChatSession.updated_at.desc(), AIChatSession.created_at.desc())
                 .limit(100)
             ).all()
+            from sjtu_learning_assistant.chat_task_state import session_task_states
+            task_states = session_task_states(session, [row.id for row in rows])
             items = [
                 {
                     "id": row.id,
+                    "task_state": task_states.get(row.id, "unknown"),
                     "title": row.title,
                     "model": row.model,
                     "thinking_depth": row.thinking_depth,

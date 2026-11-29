@@ -1,4 +1,5 @@
-import { FileArchive, FileText, Folder, Sparkles, Trash2 } from "lucide-react";
+import { FileArchive, FileText, Folder, Trash2 } from "lucide-react";
+import { SkillIcon } from "./SkillIcon";
 import { useRef, useState } from "react";
 import { ExtensionConfigDialog } from "@/components/ExtensionConfigDialog";
 import { invoke } from "@/lib/api";
@@ -142,7 +143,7 @@ export function AIExtensionSkills({
               key={skill.id}
               className={`extension-row ${selected === skill.id ? "is-selected" : ""}`}
             >
-              <Sparkles size={19} />
+              <SkillIcon id={skill.id} name={skill.name} size={19} />
               <button
                 type="button"
                 className="extension-row-info"

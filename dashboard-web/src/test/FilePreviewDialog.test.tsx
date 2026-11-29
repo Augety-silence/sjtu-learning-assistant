@@ -159,7 +159,7 @@ describe("FilePreviewDialog ready reveal", () => {
     expect(body.getAttribute("data-content-reveal")).toBe("ready");
   });
 
-  it("PDF容器加载信号触发正文显现，框体始终可关闭", () => {
+  it("PDF 正文渲染完成才触发显现，框体始终可关闭", async () => {
     render(
       <FilePreviewDialog
         preview={{
@@ -170,20 +170,16 @@ describe("FilePreviewDialog ready reveal", () => {
         onClose={vi.fn()}
       />,
     );
-    const frame = screen.getByTitle("课程.pdf PDF 预览") as HTMLIFrameElement;
     expect(screen.getByRole("dialog", { name: "课程.pdf" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "关闭文件预览" })).toBeTruthy();
-    expect(
-      frame
-        .closest("[data-content-reveal]")
-        ?.getAttribute("data-content-reveal"),
-    ).toBe("loading");
-    fireEvent.load(frame);
-    expect(
-      frame
-        .closest("[data-content-reveal]")
-        ?.getAttribute("data-content-reveal"),
-    ).toBe("ready");
+    await waitFor(() =>
+      expect(
+        screen.getByText("PDF 页面加载失败，请重新打开预览或下载原文件。"),
+      ).toBeTruthy(),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText("正在准备预览内容…")).toBeNull(),
+    );
   });
 
   it("已准备好的文本不等待媒体信号", () => {

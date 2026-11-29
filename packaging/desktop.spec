@@ -62,6 +62,8 @@ datas += copy_metadata("Pillow", recursive=True)
 datas += copy_metadata("mcp")
 datas += copy_metadata("PyYAML")
 datas.append((str(ROOT / "licenses" / "FFmpeg.txt"), "licenses"))
+for notice in ("PDFjs.txt", "DOCX-Preview.txt", "JSZip.txt", "PPTX-Preview.txt"):
+    datas.append((str(ROOT / "licenses" / notice), "licenses"))
 
 hiddenimports = [
     "EventKit",

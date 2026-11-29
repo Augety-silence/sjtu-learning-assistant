@@ -248,6 +248,7 @@ export interface AIChatMessage {
 }
 
 export interface AIChatSessionSummary {
+  task_state?: "running" | "completed" | "failed" | "incomplete" | "unknown";
   id: string;
   title: string;
   model: string;
@@ -443,6 +444,7 @@ export interface MaterialNode {
 }
 
 export type MaterialPreview =
+  | { kind: "office"; name: string; format: "docx" | "pptx"; data_url: string; note?: string }
   | { kind: "text"; name: string; text: string }
   | { kind: "image"; name: string; data_url: string }
   | {

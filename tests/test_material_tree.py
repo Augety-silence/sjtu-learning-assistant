@@ -142,7 +142,7 @@ if __name__ == "__main__":
     unittest.main()
 
 class OfficeMarkdownPreviewTests(unittest.TestCase):
-    def test_downloaded_office_uses_existing_markdown_preview(self):
+    def test_spreadsheet_keeps_existing_markdown_preview(self):
         import tempfile
         from types import SimpleNamespace
         from unittest.mock import Mock
@@ -150,7 +150,7 @@ class OfficeMarkdownPreviewTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             markdown = Path(directory) / 'lecture.md'
             markdown.write_text('# 可读课件\n\n课程正文', encoding='utf-8')
-            for extension in ('pptx', 'docx', 'xlsx'):
+            for extension in ('xlsx',):
                 with self.subTest(extension=extension):
                     service = DashboardService.__new__(DashboardService)
                     service._material_record = lambda _: SimpleNamespace(display_name='lecture.'+extension, filename='lecture.'+extension, content_type=None)
@@ -161,3 +161,31 @@ class OfficeMarkdownPreviewTests(unittest.TestCase):
                     self.assertEqual(result['text'], markdown.read_text(encoding='utf-8'))
                     self.assertTrue(result['name'].endswith(' · MD'))
                     service._resolve_local_file.assert_not_called()
+
+    def test_word_and_ppt_prefer_original_even_when_markdown_exists(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        from sjtu_learning_assistant.dashboard_service import DashboardService
+        for extension in ('docx', 'pptx'):
+            service = DashboardService.__new__(DashboardService)
+            service._material_record = lambda _: SimpleNamespace(display_name='lecture.'+extension, filename='lecture.'+extension, content_type=None)
+            service._temporary_markdown_path = Mock(return_value=Path('existing.md'))
+            service._material_preview_payload = Mock(return_value=(None, b'original'))
+            with patch('sjtu_learning_assistant.office_preview.office_preview', return_value={'kind':'office','format':extension}) as renderer:
+                result = service.material_preview('fixture')
+                self.assertEqual(result['kind'], 'office')
+                renderer.assert_called_once_with(b'original','lecture.'+extension)
+
+    def test_original_missing_falls_back_to_available_markdown(self):
+        import tempfile
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from sjtu_learning_assistant.dashboard_service import DashboardService, NotFoundError
+        with tempfile.TemporaryDirectory() as directory:
+            markdown=Path(directory)/'existing.md'; markdown.write_text('# 原始正文',encoding='utf-8')
+            service=DashboardService.__new__(DashboardService)
+            service._material_record=lambda _:SimpleNamespace(display_name='lecture.docx',filename='lecture.docx',content_type=None)
+            service._temporary_markdown_path=lambda _:markdown
+            service._material_preview_payload=Mock(side_effect=NotFoundError('不可用'))
+            result=service.material_preview('fixture')
+            self.assertEqual(result['kind'],'text');self.assertEqual(result['text'],'# 原始正文')

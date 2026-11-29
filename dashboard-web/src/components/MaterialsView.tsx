@@ -496,7 +496,7 @@ export function MaterialsView({
     try {
       const extension = file.name.split(".").pop()?.toLocaleLowerCase() ?? "";
       const nextPreview =
-        !file.markdown_ready && structuredPreviewExtensions.has(extension)
+        !file.markdown_ready && !["docx", "pptx"].includes(extension) && structuredPreviewExtensions.has(extension)
           ? await getMediaPreview(file.source_id).then(
               (result): MaterialPreview => ({
                 kind: "text",

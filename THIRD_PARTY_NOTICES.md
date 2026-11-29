@@ -97,3 +97,10 @@ SOFTWARE.
 发布构建不得收集 imageio-ffmpeg 供应商执行文件。应用使用专用 ffmpeg/bin 执行文件，由官方固定源码自编译；源码与 LGPLv2.1 全文放在 ffmpeg/source 和 ffmpeg/licenses，构建与校验脚本、平台清单随发布附带。校验实际许可证输出、编译开关、依赖、编解码和截图/音轨转换能力，缺少证据即拒绝发布。
 
 独立调用不免除许可证义务；用户可替换或按附带配方重建 FFmpeg。Windows 编译工具链的 GCC runtime linking exception 和系统依赖按实际构建清单记录；不把系统依赖误称为项目源码。
+
+## 内嵌文档渲染依赖
+
+- PDF.js / pdfjs-dist 6.5.438：Apache-2.0，https://github.com/mozilla/pdf.js；使用原 npm 包，文字层和 canvas 正文渲染，本机解析，不依赖 CDN。
+- docx-preview 0.4.1：Apache-2.0，https://github.com/VolodymyrBaydalka/docxjs；使用公开 renderAsync 接口。
+- pptx-preview 1.0.7：npm 元数据 ISC；作者 README 明确允许已发布 npm 包免费自用和商用。仅使用未经修改的已发布 npm 包及公开 init/preview 接口，不复制或修改供应商源码。作者授权原文保存在 licenses/PPTX-Preview.txt。
+- JSZip 3.10.1：MIT OR GPL-3.0-or-later；本项目选择 MIT 分支，https://github.com/Stuk/jszip，MIT 全文保存在 licenses/JSZip.txt。

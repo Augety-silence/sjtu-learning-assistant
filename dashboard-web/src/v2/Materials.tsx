@@ -212,7 +212,7 @@ export function V2Materials({
               onClick={() => onSelect(folder.id)}
             >
               <Folder />
-              <strong>{folder.name}</strong>
+              <strong title={folder.name}>{folder.name}</strong>
             </button>
           ))}
           {files.map((f, i) => (

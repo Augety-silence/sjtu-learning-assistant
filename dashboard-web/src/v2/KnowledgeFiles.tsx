@@ -117,7 +117,7 @@ export function V2KnowledgeFiles({
                 onClick={() => onSelectFolder(item.source_id, item.path)}
               >
                 <Folder />
-                <span>{item.name}</span>
+                <span title={item.name}>{item.name}</span>
                 <small>{item.count} 份资料</small>
               </button>
             </div>

@@ -8,12 +8,14 @@ import {
   Search,
   Server,
   Settings2,
-  Sparkles,
+  Puzzle,
+  ListChecks,
   Trash2,
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import aiAgentLogo from "@/assets/ai-agent-logo.png";
+import { AITaskState } from "./AITaskState";
 import { AIFloatingMenu } from "@/components/AIFloatingMenu";
 import type { AIAgentPreset, AIChatSessionSummary } from "@/lib/types";
 import { V2Brand } from "@/v2/Shell";
@@ -174,7 +176,7 @@ export function AIWorkspaceNavigation({
       <div className="ui2-config-bars">
         {(
           [
-            { id: "skills", label: "技能配置", icon: Sparkles },
+            { id: "skills", label: "技能配置", icon: Puzzle },
             { id: "mcp", label: "MCP 服务", icon: Server },
             { id: "workspace", label: "工作区", icon: FolderOpen },
           ] as const
@@ -197,7 +199,7 @@ export function AIWorkspaceNavigation({
         className="ui2-all-tasks"
         onClick={() => selectPage("tasks")}
       >
-        <Search />
+        <ListChecks />
         <span>全部任务</span>
         <Search />
       </button>
@@ -228,6 +230,7 @@ export function AIWorkspaceNavigation({
                   onClose();
                 }}
               >
+                <AITaskState state={session.task_state} />
                 <strong>{session.title}</strong>
               </button>
               <button

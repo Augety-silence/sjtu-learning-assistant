@@ -2,6 +2,7 @@ import { motion, useIsPresent, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ContentReveal } from "@/components/ContentReveal";
+import { OfficePreview } from "@/components/OfficePreview";
 import { PdfSearchPreview } from "@/components/PdfSearchPreview";
 import { RichPreviewContent } from "@/components/RichPreviewContent";
 import { Button } from "@/components/ui/Button";
@@ -20,14 +21,11 @@ const previewerLabels: Record<PreviewerKind, string> = {
 };
 
 function selectedPreviewer(preview: MaterialPreview) {
+  if (preview.kind === "office") return "text";
+  if (preview.kind === "pdf") return "pdf";
   if (preview.kind === "text" && /(?:\.md| · MD)$/i.test(preview.name))
     return "markdown";
-  const mimeType =
-    preview.kind === "pdf"
-      ? "application/pdf"
-      : preview.kind === "image"
-        ? "image/*"
-        : "text/plain";
+  const mimeType = preview.kind === "image" ? "image/*" : "text/plain";
   const selected = selectPreviewer(mimeType, preview.name);
   if (preview.kind === "text" && selected === "unsupported") return "text";
   return selected;
@@ -83,7 +81,19 @@ function renderPreview(
   preview: MaterialPreview,
   previewer: PreviewerKind,
   pdfSource: string | null,
+  onReady?: () => void,
 ) {
+  if (preview.kind === "office")
+    return (
+      <OfficePreview
+        key={preview.data_url}
+        dataUrl={preview.data_url}
+        format={preview.format}
+        title={preview.name}
+        note={preview.note}
+        onReady={onReady}
+      />
+    );
   const compatible =
     (preview.kind === "image" && previewer === "image") ||
     (preview.kind === "pdf" && previewer === "pdf") ||
@@ -98,11 +108,12 @@ function renderPreview(
     );
   }
   if (preview.kind === "pdf" && !pdfSource) return null;
-  if (preview.kind === "pdf" && pdfSource && preview.search_pages) {
+  if (preview.kind === "pdf" && pdfSource) {
     return (
       <PdfSearchPreview
         sourceUrl={pdfSource}
         title={preview.name}
+        onReady={onReady}
         pages={preview.search_pages}
         note={preview.search_note}
       />
@@ -220,7 +231,13 @@ export function FilePreviewDialog({
             <h3 id="material-preview-title" title={preview.name}>
               {preview.name}
             </h3>
-            <span>{previewerLabels[previewer]}</span>
+            <span>
+              {preview.kind === "office"
+                ? preview.format === "docx"
+                  ? "Word"
+                  : "PPT"
+                : previewerLabels[previewer]}
+            </span>
           </div>
           <Button
             ref={closeButtonRef}
@@ -268,7 +285,9 @@ export function FilePreviewDialog({
               正在准备预览内容…
             </span>
           )}
-          {renderPreview(preview, previewer, pdfSource)}
+          {renderPreview(preview, previewer, pdfSource, () =>
+            setReadyMediaKey(mediaKey),
+          )}
         </ContentReveal>
       </motion.section>
     </div>,

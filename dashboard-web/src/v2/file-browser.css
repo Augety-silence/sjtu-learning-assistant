@@ -100,3 +100,11 @@
   .v2-file-preview-body .compiled-knowledge-reader { padding: 16px; }
   .v2-file-preview-footer { padding: 10px 12px; }
 }
+
+.v2-knowledge-folder-row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v2-material-folder-row > strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v2-material-folder-row > svg { flex: none; }
+.v2-material-tree .tree-name { min-width: 0; flex: 1; }
+.v2-material-tree svg { flex: none; }
+.v2-file-path > span { min-width: 0; max-width: 100%; }
+.v2-file-path button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
