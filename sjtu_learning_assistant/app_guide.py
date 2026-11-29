@@ -6,7 +6,7 @@ import re
 
 from sjtu_learning_assistant import __version__
 
-GUIDE_REVISION = "2026-11-29-mail-materials"
+GUIDE_REVISION = "2026-11-29-workspace-refinement"
 APP_OVERVIEW = (
     "SJTU Learning Assistant 的工作台包含概览、日程、消息、作业中心、课程资料、课程视频、交大云盘、课程知识库和 AI 助手。"
     "总设置统一管理通用、外观、AI 偏好、模型用量、账户与连接、本地存储、诊断与反馈、软件更新。"
@@ -77,7 +77,7 @@ GUIDE_ITEMS = ({'id': 'architecture',
  {'id': 'mcp',
   'title': 'Tavily 与 MCP 服务配置',
   'group': 'AI 助手',
-  'entry': 'AI 助手 → 左侧 MCP 服务 → 服务卡片配置浮层',
+  'entry': 'AI 助手 → 左侧 MCP 服务，或总设置 → MCP 服务 → 服务卡片配置浮层',
   'keywords': ['MCP', 'tavily', '联网搜索', '网页检索', '工具权限', '重新连接', '搜索服务'],
   'steps': ['打开 AI 助手左侧的 MCP 服务，使用添加入口导入 MCP JSON 配置。',
             '点服务卡片打开配置浮层；Tavily 的本地 npx 服务需要 TAVILY_API_KEY 环境变量。',
@@ -200,21 +200,21 @@ GUIDE_ITEMS = ({'id': 'architecture',
   'limits': '需要可用的版本资产和网络；同版本号本地部署不等于发布新的远端版本。',
   'modules': ['dashboard-web/src/components/SettingsView.tsx', 'sjtu_learning_assistant/update_service.py']},
  {'id': 'study-navigation',
-  'title': '作业提交、消息与资料项目',
+  'title': '作业提交与消息',
   'group': '学习',
-  'entry': '工作台 → 作业中心 / 消息 / 资料项目',
-  'keywords': ['作业', '提交', '消息', '邮件', '公告', '资料项目', '概览', '备份'],
+  'entry': '工作台 → 作业中心 / 消息',
+  'keywords': ['作业', '提交', '消息', '邮件', '公告', '概览', '备份'],
   'steps': ['工作台左侧概览汇总学习状态；作业中心按课程和提交状态查看作业，打开作业详情进入提交操作。',
             '作业提交按 Canvas 支持的方式选择文本、网址或文件，检查内容后在提交确认窗口确认；提交结果需以 Canvas 验证为准。',
-            '消息页面查看邮件、Canvas 公告和作业消息，支持筛选、搜索和详情。上方写邮件打开草稿，填写收件人、可选抄送与密送、主题和纯文本正文，确认邮件后再点击确认发送。关闭浮窗保留当前页面草稿。可添加附件或拖入文件，多选、移除及确认附件列表；支持文档、图片、音频、视频等原文件，最多20个且总大小20MB。',
+            '消息页面查看邮件、Canvas 公告和作业消息，支持筛选、搜索和详情；搜索词在正文高亮并自动定位，可用上下箭头逐个跳转。外链悬浮显示真实网址，点击确认后在浏览器打开。上方写邮件打开草稿，填写收件人、可选抄送与密送、主题和纯文本正文，确认邮件后再点击确认发送。关闭浮窗保留当前页面草稿。可添加附件或拖入文件，多选、移除及确认附件列表；支持文档、图片、音频、视频等原文件，最多20个且总大小20MB。',
             '邮件发送复用总设置中保存的交大邮箱密码，SMTP SSL 465；成功只表示已提交发件服务器，连接中断时检查发送状态，不能自动重发。AI 当前不开放自动发信工具。',
-            '资料项目从工作台左侧底部入口进入，用于本地项目资料；归档下载偏好在总设置 → 本地存储。'],
+            '归档下载偏好在总设置 → 本地存储；邮件外部资源开关在总设置 → 通用。'],
   'limits': '作业提交需要 Canvas 连接及该作业允许的提交方式；外部工具和不允许在线提交的作业按实际页面提示操作。',
   'modules': ['dashboard-web/src/components/AssignmentsView.tsx',
               'dashboard-web/src/components/MessagesView.tsx',
-              'dashboard-web/src/components/LocalProjectsView.tsx']})
+              'dashboard-web/src/components/MailComposer.tsx']})
 
-_FEATURE = re.compile(r"作业|提交|消息|邮件|公告|资料项目|概览|归档|设置|快捷键|字号|字体|行号|外观|主题|深色|浅色|模型|tavily|mcp|skill|技能|工作区|文件|预览|pdf|word|ppt|docx|pptx|xml|字幕|视频|日程|日历|提醒|知识库|知识树|同步|更新|诊断|助手|agent|会话|任务|下载|云盘", re.I)
+_FEATURE = re.compile(r"作业|提交|消息|邮件|公告|概览|归档|设置|快捷键|字号|字体|行号|外观|主题|深色|浅色|模型|tavily|mcp|skill|技能|工作区|文件|预览|pdf|word|ppt|docx|pptx|xml|字幕|视频|日程|日历|提醒|知识库|知识树|同步|更新|诊断|助手|agent|会话|任务|下载|云盘", re.I)
 _HELP = re.compile(r"在哪|哪里|哪儿|哪个位置|入口|路径|如何|怎么|怎样|如何使用|使用方法|教程|配置|是否支持|能不能|支持.{0,8}吗|找不到|设置不了|不能用|不生效", re.I)
 _ARCHITECTURE = re.compile(r"(?:应用|软件|项目|app).{0,8}(?:架构|结构|模块|功能地图)|(?:架构|功能地图).{0,8}(?:应用|软件|项目)", re.I)
 _RESEARCH = re.compile(r"^(?:请|帮我)?(?:在线(?:搜索|检索|查询)|联网(?:查|搜))|搜索.{0,8}(?:官网|文档)|网上", re.I)

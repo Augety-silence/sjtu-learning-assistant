@@ -411,8 +411,10 @@ describe("CloudDriveView", () => {
       expect(downloadDriveItem).toHaveBeenCalledWith(
         ["报告.pdf"],
         expect.any(String),
+        "downloads",
       ),
     );
+    fireEvent.click(screen.getByRole("button", { name: "查看传输列表" }));
     const tray = await screen.findByRole("region", { name: "传输列表" });
     expect(await within(tray).findByText("全部传输已完成")).toBeTruthy();
     expect(
@@ -436,6 +438,7 @@ describe("CloudDriveView", () => {
     const first = driveTransfers.download(item(["第一份.pdf"]));
     const second = driveTransfers.download(item(["第二份.pdf"]));
     render();
+    fireEvent.click(screen.getByRole("button", { name: "查看传输列表" }));
     const cancel = await screen.findByRole("button", {
       name: "取消下载“第二份.pdf”",
     });
@@ -478,7 +481,11 @@ describe("CloudDriveView", () => {
     finishPrepare({ transfer_id: id });
     expect((await download).status).toBe("cancelled");
     expect(cancelDriveTransfer).toHaveBeenCalledWith(id);
-    expect(downloadDriveItem).toHaveBeenCalledWith(["文件.pdf"], id);
+    expect(downloadDriveItem).toHaveBeenCalledWith(
+      ["文件.pdf"],
+      id,
+      "downloads",
+    );
     expect(
       vi.mocked(cancelDriveTransfer).mock.invocationCallOrder[0],
     ).toBeLessThan(vi.mocked(downloadDriveItem).mock.invocationCallOrder[0]);

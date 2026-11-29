@@ -81,7 +81,7 @@
 }
 :root[data-ui-release="2"] .video-player-shell {position:relative;width:100%;aspect-ratio:16/9;min-height:0;overflow:hidden;isolation:isolate;border:1px solid #333;border-radius:9px;background:#111;color:#fff
 }
-:root[data-ui-release="2"] .video-player-shell>video {position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#111
+:root[data-ui-release="2"] .video-media-stage>video {position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#111
 }
 :root[data-ui-release="2"] .video-player-empty {position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:10px;padding:48px 24px;text-align:center
 }
@@ -222,7 +222,7 @@
 }
 :root[data-ui-release="2"] .video-slide-pane-resize {position:absolute;right:0;bottom:0;width:14px;height:14px;cursor:nwse-resize;touch-action:none
 }
-:root[data-ui-release="2"] .v2-slides-main>video {inset:auto 12px 106px auto;width:30%;height:30%;z-index:11;border:1px solid #777;border-radius:6px
+:root[data-ui-release="2"] .v2-slides-main .video-media-stage>video {inset:auto 12px 106px auto;width:30%;height:30%;z-index:11;border:1px solid #777;border-radius:6px
 }
 @media(max-width:1250px) {
 :root[data-ui-release="2"] .video-learning-grid {grid-template-columns:220px minmax(0,1fr);gap:12px
@@ -243,8 +243,6 @@
 }
 }
 
-:root[data-ui-release="classic"] .video-list-panel {grid-column:2;grid-row:1}
-:root[data-ui-release="classic"] .video-player-column {grid-column:1;grid-row:1}
 
 /* 整行命中真实按钮，更多操作独立可点；不再把播放热区留在空白位置。 */
 :root[data-ui-release="2"] .video-recording-play-target{position:absolute;inset:0;width:100%;height:100%;padding:0;z-index:1;border-radius:6px;background:transparent!important}
@@ -266,3 +264,19 @@
 :root[data-ui-release="2"] .transcript-detail-drawer :is(.video-transcript-segment,.video-transcript-segment>span,.video-transcript-time){color:var(--v2-ink)}
 :root[data-ui-release="2"] .transcript-detail-drawer :is(.video-transcript-time,.video-transcript-segment:hover){background:var(--v2-soft)}
 @media(max-width:900px){:root[data-ui-release="2"] .video-caption-overlay{font-size:12px;line-height:20px;max-height:46px}}
+
+/* All player chrome shares one idle timer. Opacity only; no reflow or media reload. */
+:root[data-ui-release="2"] .video-player-mount{min-width:0;flex:none}
+:root[data-ui-release="2"] .video-player-shell :is(.v2-video-controls-top,.v2-playback-controls,.video-caption-toggle){transition:opacity 140ms ease-out}
+:root[data-ui-release="2"] .video-player-shell[data-controls-visible="false"] :is(.v2-video-controls-top,.v2-playback-controls,.video-caption-toggle){opacity:0;pointer-events:none;visibility:hidden}
+:root[data-ui-release="2"] .video-player-shell[data-controls-visible="false"]{cursor:none}
+
+/* 画面与字幕独立排版，字幕不遮挡课件，空白间隔也保持高度。 */
+:root[data-ui-release="2"] .video-player-shell{display:flex;flex-direction:column;aspect-ratio:auto}
+:root[data-ui-release="2"] .video-media-stage{position:relative;flex:none;width:100%;aspect-ratio:16/9;min-height:0;overflow:hidden}
+:root[data-ui-release="2"] .video-media-stage>video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#111}
+:root[data-ui-release="2"] .video-caption-strip{min-height:54px;max-height:54px;flex:none;background:var(--v2-soft);color:var(--v2-ink)}
+:root[data-ui-release="2"] .video-caption-strip .video-caption-overlay{position:relative;inset:auto;min-height:54px;max-height:54px;margin:0;padding:4px 42px;display:grid;align-items:center;background:transparent;color:inherit;border-radius:0;line-height:23px}
+:root[data-ui-release="2"] .video-caption-strip .video-caption-toggle{top:auto;bottom:12px;background:transparent;color:var(--v2-ink)}
+:root[data-ui-release="2"] .video-player-shell:fullscreen .video-media-stage,
+:root[data-ui-release="2"] .video-player-shell--pseudo-fullscreen .video-media-stage{flex:1;aspect-ratio:auto}

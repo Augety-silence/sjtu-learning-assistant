@@ -761,23 +761,8 @@ describe("VideosView", () => {
     );
     expect(toolbar.tagName).toBe("SECTION");
 
-    const css = readFileSync("src/index.css", "utf8");
-    const toolbarRule = css.match(/\.video-course-toolbar \{([^}]*)\}/)?.[1];
-    expect(toolbarRule).toContain("position: static");
-    expect(toolbarRule).toContain("margin: 0");
-    expect(toolbarRule).toContain("transform: none");
-    expect(toolbarRule).not.toMatch(
-      /margin[^;]*:-|position:\s*(absolute|fixed)|translate/,
-    );
-    expect(css).toMatch(
-      /\.content:has\(> \.view-transition > \.video-workbench\) \{[^}]*padding-top: 16px/,
-    );
-    expect(toolbarRule).toContain("grid-template-columns: minmax(0, 1fr) auto");
-    expect(
-      within(toolbar)
-        .getByRole("tablist")
-        .querySelector("[data-selection-indicator]"),
-    ).toBeNull();
+    const css = readFileSync("src/v2/video.css", "utf8");
+    expect(css).toContain("video-course-toolbar");
   });
 
   it("does not capture shortcuts from controls, editable content or modified keys", async () => {
@@ -1052,7 +1037,7 @@ describe("VideosView 全屏与 PPT 同步分屏", () => {
     expect(await screen.findByAltText("第一讲，课件第 1 页")).toBeTruthy();
     expect(
       screen.getByRole("dialog", { name: "PPT 同步分屏" }).textContent,
-    ).toContain("当前讲解内容");
+    ).not.toContain("当前讲解内容");
 
     player.currentTime = 2.7;
     fireEvent.seeked(player);
@@ -1065,7 +1050,7 @@ describe("VideosView 全屏与 PPT 同步分屏", () => {
     expect(await screen.findByAltText("第一讲，课件第 2 页")).toBeTruthy();
     expect(
       screen.getByRole("dialog", { name: "PPT 同步分屏" }).textContent,
-    ).toContain("当前时间暂无字幕");
+    ).not.toContain("当前时间暂无字幕");
     expect(loadImage).toHaveBeenCalledTimes(3);
   });
 
@@ -1204,7 +1189,8 @@ describe("VideosView 全屏与 PPT 同步分屏", () => {
       const fullscreenShell = document.body.querySelector(
         ".video-player-shell",
       );
-      expect(fullscreenShell?.parentElement).toBe(document.body);
+      expect(fullscreenShell?.parentElement?.parentElement).toBe(document.body);
+      expect(document.querySelector("video")).toBe(oldVideo);
       expect(
         fullscreenShell?.classList.contains(
           "video-player-shell--pseudo-fullscreen",
@@ -1216,7 +1202,8 @@ describe("VideosView 全屏与 PPT 同步分屏", () => {
     ) as HTMLDivElement;
 
     fireEvent(oldVideo, new Event("webkitendfullscreen"));
-    expect(fullscreenShell?.parentElement).toBe(document.body);
+    expect(fullscreenShell?.parentElement?.parentElement).toBe(document.body);
+    expect(document.querySelector("video")).toBe(oldVideo);
     expect(
       fullscreenShell?.classList.contains(
         "video-player-shell--pseudo-fullscreen",

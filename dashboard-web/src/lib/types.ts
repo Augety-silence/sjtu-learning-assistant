@@ -9,7 +9,6 @@ export type ViewName =
   | "grading"
   | "videos"
   | "backup"
-  | "local-projects"
   | "knowledge"
   | "ai-chat"
   | "settings";
@@ -493,6 +492,7 @@ export interface SyncStatus {
 }
 
 export interface SettingsStatus {
+  mail_block_external_resources?: boolean;
   ai_chat_font_size?: "small" | "standard" | "large";
   unified_keychain?: {
     supported: boolean;

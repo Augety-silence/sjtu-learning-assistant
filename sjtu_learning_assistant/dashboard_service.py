@@ -87,10 +87,7 @@ from sjtu_learning_assistant.knowledge_compiler import (
     KnowledgeAPIError,
     KnowledgeCompilerService,
 )
-from sjtu_learning_assistant.local_projects import (
-    LocalProjectError,
-    LocalProjectService,
-)
+
 from sjtu_learning_assistant.database import APP_SUPPORT_DIR
 from sjtu_learning_assistant.sync_diagnostics import diagnostic_run, diagnostic_stage, record_event
 from sjtu_learning_assistant.course_markdown_sync import CourseMarkdownSync
@@ -2354,6 +2351,8 @@ class DashboardService:
                 raise NotFoundError("未找到消息资源。")
             resource_url = resource_urls.get(resource_id)
             if resource_url is not None:
+                if self._effective_settings().mail_block_external_resources:
+                    raise DashboardError("已在设置中阻止邮件外部资源。")
                 record_event("mail_image", "resource_request", "resolved", resource_kind="remote")
                 try:
                     with diagnostic_stage("mail_image", "remote_fetch"):
@@ -4200,15 +4199,6 @@ class DashboardService:
             self._knowledge_compiler_instance = service
         return service
 
-    def _local_projects_service(self) -> LocalProjectService:
-        service = getattr(self, "_local_projects_instance", None)
-        if service is None:
-            service = LocalProjectService(
-                self.local_projects_path, self._knowledge_compiler_service()
-            )
-            self._local_projects_instance = service
-        return service
-
     def _compiled_knowledge_service(self) -> CompiledKnowledge:
         return CompiledKnowledge(self._effective_settings, self.local_projects_path,
                                  metadata=lambda: knowledge_metadata(self.engine, self._effective_settings().archive_root), engine=self.engine)
@@ -4477,32 +4467,6 @@ class DashboardService:
 
     def knowledge_compiler_cancel(self) -> dict[str, Any]:
         return self._knowledge_compiler_service().cancel()
-
-    def local_projects_list(self) -> dict[str, Any]:
-        try:
-            return self._local_projects_service().list()
-        except (KnowledgeCompilerError, LocalProjectError) as exc:
-            raise DashboardError(str(exc)) from None
-
-    def local_projects_add(
-        self, source_root: object, target_root: object
-    ) -> dict[str, Any]:
-        try:
-            return self._local_projects_service().add(source_root, target_root)
-        except (KnowledgeCompilerError, LocalProjectError) as exc:
-            raise DashboardError(str(exc)) from None
-
-    def local_projects_refresh(self, project_id: object) -> dict[str, Any]:
-        try:
-            return self._local_projects_service().refresh(project_id)
-        except (KnowledgeCompilerError, LocalProjectError) as exc:
-            raise DashboardError(str(exc)) from None
-
-    def local_projects_remove(self, project_id: object) -> dict[str, Any]:
-        try:
-            return self._local_projects_service().remove(project_id)
-        except (KnowledgeCompilerError, LocalProjectError) as exc:
-            raise DashboardError(str(exc)) from None
 
     def prepare_recording_asr_quit(self):
         """Drain the existing worker before Cocoa native termination or cleanup.
@@ -4809,6 +4773,7 @@ class DashboardService:
             "ai_attachment_context_budget": settings.ai_attachment_context_budget,
             "ai_auto_open_activity": settings.ai_auto_open_activity,
             "ai_code_line_numbers": settings.ai_code_line_numbers,
+            "mail_block_external_resources": settings.mail_block_external_resources,
             "theme_mode": settings.theme_mode,
         }
 

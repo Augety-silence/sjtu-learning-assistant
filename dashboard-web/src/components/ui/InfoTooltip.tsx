@@ -8,8 +8,6 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { Button } from "@/components/ui/Button";
-import "./info-tooltip.css";
 
 export function InfoTooltip({
   label,
@@ -99,15 +97,14 @@ export function InfoTooltip({
         }
       }}
     >
-      <Button
+      <button
         type="button"
-        variant="ghost"
-        size="icon"
+        className="info-tooltip-trigger"
         aria-label={label}
         aria-describedby={id}
       >
         <Info aria-hidden="true" size={16} strokeWidth={1.5} />
-      </Button>
+      </button>
       {createPortal(
         <span
           ref={bubble}

@@ -26,7 +26,20 @@ import {
   within,
 } from "@/test/render";
 
+vi.mock("@/v2/Settings", () => ({
+  V2SettingsSurface: ({ children }: { children: React.ReactNode }) => (
+    <div
+      className="section-stack settings-page"
+      data-content-reveal="ready"
+      style={{ "--content-reveal-duration": "420ms" } as React.CSSProperties}
+    >
+      {children}
+    </div>
+  ),
+}));
+
 vi.mock("@/lib/api", () => ({
+  invoke: vi.fn().mockResolvedValue({ items: [] }),
   authorizeUnifiedKeychain: vi.fn(),
   getProviderUsage: vi.fn(async () => ({
     periods: { today: { calls: 0, metrics: {} } },
@@ -309,7 +322,7 @@ describe("SettingsView", () => {
     expect(dialog.parentElement?.parentElement).toBe(document.body);
     expect(
       within(dialog).getByRole("button", { name: "取消" }).className,
-    ).toContain("bg-transparent");
+    ).toContain("v2-button-ghost");
     const close = within(dialog).getByRole("button", {
       name: "关闭配置窗口",
     });

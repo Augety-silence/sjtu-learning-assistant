@@ -189,7 +189,7 @@ describe("AIChatView", () => {
 
     expect(
       await screen.findByRole("heading", {
-        name: "今天想从学习数据里查什么？",
+        name: "今天想一起完成什么？",
       }),
     ).toBeTruthy();
     expect(createAiChatSession).toHaveBeenCalledWith(
@@ -200,24 +200,14 @@ describe("AIChatView", () => {
     expect(
       screen.getByRole("button", { name: "当前 Agent：学习数据 Agent" }),
     ).toBeTruthy();
-    for (const capability of [
-      "课程",
-      "课程文件",
-      "截止日期",
-      "消息",
-      "资料树",
-    ]) {
-      expect(screen.getByText(capability)).toBeTruthy();
-    }
+    expect(screen.getByRole("button", { name: "MCP 服务" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "技能配置" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "模型：自动" }).textContent).toBe(
       "模型：自动",
     );
     expect(
       screen.getByRole("button", { name: "推理强度：标准" }).textContent,
     ).toBe("推理：标准");
-    expect(
-      screen.getByText("简洁时间线展示检索与整理进度", { exact: false }),
-    ).toBeTruthy();
   });
 
   it("opens a recent session selected from the workbench sidebar", async () => {
@@ -455,7 +445,9 @@ describe("AIChatView", () => {
     expect(
       screen.getByRole("button", { name: "正在停止本次任务" }),
     ).toHaveProperty("disabled", true);
-    expect(screen.getByText("正在停止")).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "正在停止本次任务" }),
+    ).toBeTruthy();
   });
 
   it("detaches on unmount and resumes the same task before allowing another send", async () => {
@@ -939,7 +931,8 @@ describe("AIChatView", () => {
   it("picks, removes and sends local attachment chips", async () => {
     render(<AIChatView onBack={vi.fn()} />);
     const input = await screen.findByRole("textbox", { name: "输入问题" });
-    const attach = screen.getByRole("button", { name: "添加本地附件" });
+    fireEvent.click(screen.getByRole("button", { name: "唤起技能与工具" }));
+    const attach = screen.getByRole("menuitem", { name: "添加本地文件" });
 
     fireEvent.click(attach);
     expect(await screen.findByText("复习提纲.txt")).toBeTruthy();
@@ -950,7 +943,8 @@ describe("AIChatView", () => {
     expect(screen.queryByText("复习提纲.txt")).toBeNull();
     expect(document.activeElement).toBe(input);
 
-    fireEvent.click(attach);
+    fireEvent.click(screen.getByRole("button", { name: "唤起技能与工具" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "添加本地文件" }));
     await screen.findByText("复习提纲.txt");
     fireEvent.change(input, { target: { value: "总结附件" } });
     fireEvent.keyDown(input, { key: "Enter" });
@@ -1318,7 +1312,7 @@ describe("AIChatView", () => {
     ).toBe(false);
     expect(
       screen
-        .getByRole("button", { name: "添加本地附件" })
+        .getByRole("button", { name: "唤起技能与工具" })
         .hasAttribute("disabled"),
     ).toBe(false);
     fireEvent.keyDown(input, { key: "Enter" });
@@ -1696,7 +1690,7 @@ describe("AIChatView", () => {
         ).value,
       ).toBe("A 的待发草稿"),
     );
-    expect(screen.getByRole("button", { name: "停止本次任务" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "补充指令" })).toBeTruthy();
     expect(sendAiChatMessage).toHaveBeenCalledTimes(1);
   });
 
@@ -1863,8 +1857,9 @@ describe("2.0 workspace integration", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "输入问题" }), {
       target: { value: "界面切换草稿" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "切换界面版本" }));
-    expect(await screen.findByText("今天想从学习数据里查什么？")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "技能配置" }));
+    fireEvent.click(screen.getByRole("button", { name: "返回对话" }));
+    expect(await screen.findByText("今天想一起完成什么？")).toBeTruthy();
     expect(
       (screen.getByRole("textbox", { name: "输入问题" }) as HTMLTextAreaElement)
         .value,

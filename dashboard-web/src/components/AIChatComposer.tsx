@@ -9,7 +9,6 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { AnimatePresence } from "motion/react";
 import {
   type FormEvent,
   type RefObject,
@@ -38,12 +37,10 @@ import type {
   AIThinkingDepth,
   AIWorkspaceStatus,
 } from "@/lib/types";
-import { useUIRelease } from "@/lib/uiRelease";
 
 const COMPOSER_MIN_HEIGHT = 42;
 const COMPOSER_MAX_HEIGHT = 160;
 const COMPOSER_MAX_VIEWPORT_RATIO = 0.32;
-
 function attachmentTextStatusLabel(attachment: AIManagedAttachment) {
   if (attachment.text_status === "ready") return "正文已就绪";
   if (attachment.text_status === "unsupported")
@@ -55,7 +52,6 @@ function attachmentTextStatusLabel(attachment: AIManagedAttachment) {
     return "仅可查看文件名，正文不可读取";
   return "正文仍在处理中";
 }
-
 export function AIChatComposer({
   draft,
   error,
@@ -129,7 +125,6 @@ export function AIChatComposer({
   stopping?: boolean;
   onCancel?: () => void;
 }) {
-  const uiRelease = useUIRelease();
   const [openMenu, setOpenMenu] = useState<
     | "agent"
     | "model"
@@ -142,10 +137,7 @@ export function AIChatComposer({
   const controlsRef = useRef<HTMLDivElement>(null);
   const resourceTrigger = useRef<HTMLButtonElement>(null);
   const hasDraft = Boolean(draft.trim()) || attachments.length > 0;
-  const showStop = Boolean(
-    busy && onCancel && (uiRelease !== "2" || !hasDraft),
-  );
-
+  const showStop = Boolean(busy && onCancel && !hasDraft);
   useEffect(() => {
     const input = textareaRef.current;
     if (!input) return;
@@ -155,13 +147,9 @@ export function AIChatComposer({
     );
     input.style.height = "0px";
     const contentHeight = draft ? input.scrollHeight : COMPOSER_MIN_HEIGHT;
-    input.style.height = `${Math.min(
-      Math.max(contentHeight, COMPOSER_MIN_HEIGHT),
-      maxHeight,
-    )}px`;
+    input.style.height = `${Math.min(Math.max(contentHeight, COMPOSER_MIN_HEIGHT), maxHeight)}px`;
     input.style.overflowY = contentHeight > maxHeight ? "auto" : "hidden";
   }, [draft, hasMessages, textareaRef]);
-
   useEffect(() => {
     const closeOnOutside = (event: MouseEvent) => {
       if (
@@ -185,12 +173,10 @@ export function AIChatComposer({
       document.removeEventListener("keydown", closeOnEscape);
     };
   }, []);
-
   const submit = (event: FormEvent) => {
     event.preventDefault();
     onSubmit(draft);
   };
-
   const attachmentChips = attachments.length > 0 && (
     <div className="ai-attachment-chips" role="group" aria-label="待发送附件">
       {attachments.map((attachment) => (
@@ -227,7 +213,6 @@ export function AIChatComposer({
       ))}
     </div>
   );
-
   const modelControls = (
     <>
       <ChoiceMenu
@@ -281,15 +266,15 @@ export function AIChatComposer({
         </div>
       )}
       <div className="ai-composer-box">
-        {uiRelease === "2" && attachmentChips}
-        {uiRelease === "2" && (
+        {attachmentChips}
+        {
           <AISelectedSkillAttachments
             skills={skills}
             selected={selectedSkills}
             onChange={onSelectSkills}
             busy={busy}
           />
-        )}
+        }
         <textarea
           ref={textareaRef}
           className="ai-composer-input"
@@ -297,11 +282,7 @@ export function AIChatComposer({
           maxLength={4000}
           rows={1}
           aria-label="输入问题"
-          placeholder={
-            uiRelease === "2"
-              ? "输入你的问题，添加文件或选择技能与工具"
-              : "让 Agent 检索课程、文件、截止日期或消息…"
-          }
+          placeholder={"输入你的问题，添加文件或选择技能与工具"}
           onChange={(event) => onDraftChange(event.target.value)}
           onKeyDown={(event) => {
             // Ignore Enter while an IME (e.g. Chinese pinyin) is composing a candidate.
@@ -332,9 +313,7 @@ export function AIChatComposer({
                   ? "正在添加附件"
                   : attachments.length >= 20
                     ? "已达到20个附件上限"
-                    : uiRelease === "2"
-                      ? "唤起技能与工具"
-                      : "添加本地附件"
+                    : "唤起技能与工具"
               }
               title={
                 attachments.length >= 20
@@ -343,20 +322,16 @@ export function AIChatComposer({
               }
               disabled={attachmentBusy || attachments.length >= 20}
               onClick={() =>
-                uiRelease === "2"
-                  ? setOpenMenu(openMenu === "resources" ? null : "resources")
-                  : onPickAttachment()
+                setOpenMenu(openMenu === "resources" ? null : "resources")
               }
             >
               {attachmentBusy ? (
                 <LoaderCircle className="ai-spin" aria-hidden="true" />
-              ) : uiRelease === "2" ? (
-                <Plus aria-hidden="true" />
               ) : (
-                <Paperclip aria-hidden="true" />
+                <Plus aria-hidden="true" />
               )}
             </button>
-            {uiRelease === "2" && openMenu === "resources" && (
+            {openMenu === "resources" && (
               <AIFloatingMenu
                 anchorRef={resourceTrigger}
                 onClose={() => setOpenMenu(null)}
@@ -414,7 +389,7 @@ export function AIChatComposer({
                 </div>
               </AIFloatingMenu>
             )}
-            {uiRelease !== "2" && attachmentChips}
+
             <AgentChoice
               presets={presets}
               selectedPresetId={selectedPresetId}
@@ -425,26 +400,22 @@ export function AIChatComposer({
               onClose={() => setOpenMenu(null)}
               onSelectPreset={onSelectPreset}
             />
-            {uiRelease === "2" && (
+            {
               <AISelectedSkills
                 skills={skills}
                 selected={selectedSkills}
                 onChange={onSelectSkills}
                 busy={busy}
               />
-            )}
-            {uiRelease !== "2" && modelControls}
+            }
           </div>
-          <div
-            className="ai-composer-actions"
-            style={uiRelease !== "2" ? { display: "contents" } : undefined}
-          >
-            {uiRelease === "2" && modelControls}
+          <div className="ai-composer-actions" style={undefined}>
+            {modelControls}
             {showStop && (
               <Button
                 type="button"
                 className="ai-stop-button"
-                size={uiRelease === "2" ? "icon" : stopping ? "sm" : "icon"}
+                size={"icon"}
                 aria-label={stopping ? "正在停止本次任务" : "停止本次任务"}
                 title={
                   stopping
@@ -454,23 +425,14 @@ export function AIChatComposer({
                 disabled={stopping}
                 onClick={onCancel}
               >
-                {uiRelease === "2" ? (
-                  stopping ? (
-                    <LoaderCircle className="ai-spin" aria-hidden="true" />
-                  ) : (
-                    <Square aria-hidden="true" />
-                  )
-                ) : stopping ? (
-                  <>
-                    <LoaderCircle className="ai-spin" aria-hidden="true" />
-                    正在停止
-                  </>
+                {stopping ? (
+                  <LoaderCircle className="ai-spin" aria-hidden="true" />
                 ) : (
-                  <X aria-hidden="true" />
+                  <Square aria-hidden="true" />
                 )}
               </Button>
             )}
-            {!(uiRelease === "2" && showStop) && (
+            {!showStop && (
               <Button
                 type="submit"
                 size="icon"
@@ -489,7 +451,7 @@ export function AIChatComposer({
           </div>
         </div>
       </div>
-      {uiRelease === "2" ? (
+      {
         <AIComposerFooter
           workspace={workspace}
           workspaceBusy={workspaceBusy}
@@ -506,11 +468,7 @@ export function AIChatComposer({
           setOpenMenu={setOpenMenu}
           length={draft.length}
         />
-      ) : (
-        <div className="ai-composer-footer">
-          <p className="ai-chat-notice">{draft.length}/4000 字</p>
-        </div>
-      )}
+      }
     </form>
   );
 }

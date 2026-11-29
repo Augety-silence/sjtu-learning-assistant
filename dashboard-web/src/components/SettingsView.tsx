@@ -28,6 +28,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import settingsFirstConfigIllustration from "@/assets/empty-states/settings-first-config.webp";
+import { AIExternalMCP } from "@/components/AIExternalMCP";
 import { AppUpdateStatus } from "@/components/AppUpdateStatus";
 import { ASRSettingsPanel } from "@/components/ASRSettingsPanel";
 import {
@@ -55,6 +56,7 @@ import {
   updateSettings,
 } from "@/lib/api";
 import { applyChatDisplay } from "@/lib/chatDisplay";
+import { applyMailResourcePolicy } from "@/lib/mailResourcePolicy";
 import { motionDuration, motionEase } from "@/lib/motion";
 import type { SettingsStatus, ThemeMode, UpdateCheckResult } from "@/lib/types";
 import { useModalFocus } from "@/lib/useModalFocus";
@@ -142,6 +144,7 @@ export function SettingsView({
     (next: SettingsStatus) => {
       setStatus(next);
       applyChatDisplay(next);
+      applyMailResourcePolicy(next);
       setMailAccount(next.mail_account);
       setAiBaseUrl(next.ai_base_url);
       setAiModel(next.ai_model);
@@ -224,6 +227,7 @@ export function SettingsView({
         | "ai_reply_language"
         | "ai_attachment_context_budget"
         | "ai_code_line_numbers"
+        | "mail_block_external_resources"
       >
     >,
   ) => {
@@ -499,6 +503,12 @@ export function SettingsView({
         onChange={(changes) => void update(changes)}
         aria-labelledby="general-settings-title"
       />
+      <section className="settings-panel" aria-labelledby="mcp-settings-title">
+        <div className="section-header">
+          <h3 id="mcp-settings-title">MCP 服务</h3>
+        </div>
+        <AIExternalMCP />
+      </section>
       <AIReplyPreferences
         status={status}
         busy={Boolean(busy)}

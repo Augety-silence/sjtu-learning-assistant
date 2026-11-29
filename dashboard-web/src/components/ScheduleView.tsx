@@ -1,9 +1,5 @@
-import { Upload } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type CalendarEventItem } from "@/components/CalendarView";
-import { ContentReveal } from "@/components/ContentReveal";
-import { CalmSchedule } from "@/components/calm/CalmSchedule";
-import { Button } from "@/components/ui/Button";
 import {
   getTimetableSchedule,
   getTimetableStatus,
@@ -12,11 +8,9 @@ import {
 import { mergeCalendarEvents } from "@/lib/calendarEvents";
 import { formatDateTime } from "@/lib/format";
 import type { TimetableStatus } from "@/lib/types";
-import { useUIRelease } from "@/lib/uiRelease";
 import { V2Schedule } from "@/v2/Schedule";
 
 const CACHE_KEY = "sjtu-learning-timetable-cache-v1";
-
 interface ScheduleViewProps {
   canvasEvents: CalendarEventItem[];
   canvasLoading?: boolean;
@@ -28,11 +22,9 @@ interface ScheduleViewProps {
   onOpenCanvasEvent?: (event: CalendarEventItem) => void;
   onAskAI?: (prompt: string) => void;
 }
-
 function messageFrom(reason: unknown, fallback: string) {
   return reason instanceof Error ? reason.message : fallback;
 }
-
 function visibleCalendarRange(month: Date) {
   const year = month.getFullYear();
   const monthIndex = month.getMonth();
@@ -42,10 +34,9 @@ function visibleCalendarRange(month: Date) {
   const shanghaiOffset = 8 * 60 * 60 * 1000;
   return {
     startAt: new Date(startUtc - shanghaiOffset).toISOString(),
-    endAt: new Date(startUtc + 42 * 86_400_000 - shanghaiOffset).toISOString(),
+    endAt: new Date(startUtc + 42 * 86400000 - shanghaiOffset).toISOString(),
   };
 }
-
 export function ScheduleView({
   canvasEvents,
   canvasLoading = false,
@@ -57,14 +48,12 @@ export function ScheduleView({
   onOpenCanvasEvent,
   onAskAI,
 }: ScheduleViewProps) {
-  const release = useUIRelease();
-  const [status, setStatus] = useState<TimetableStatus | null>(null);
+  const [, setStatus] = useState<TimetableStatus | null>(null);
   const [courseEvents, setCourseEvents] = useState<CalendarEventItem[]>([]);
-  const [offline, setOffline] = useState(false);
+  const [, setOffline] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [notice, setNotice] = useState("");
-
   const loadRequestRef = useRef(0);
   const load = useCallback(async () => {
     const requestId = ++loadRequestRef.current;
@@ -88,9 +77,7 @@ export function ScheduleView({
           CACHE_KEY,
           JSON.stringify({ status: nextStatus, events: nextEvents, range }),
         );
-      } catch {
-        // Quota or privacy mode: the fresh schedule is already shown, only the offline cache is skipped.
-      }
+      } catch {}
     } catch (reason) {
       if (requestId !== loadRequestRef.current) return;
       let cached: string | null = null;
@@ -104,7 +91,10 @@ export function ScheduleView({
           const parsed = JSON.parse(cached) as {
             status: TimetableStatus;
             events: CalendarEventItem[];
-            range?: { startAt: string; endAt: string };
+            range?: {
+              startAt: string;
+              endAt: string;
+            };
           };
           if (
             !parsed.range ||
@@ -140,9 +130,7 @@ export function ScheduleView({
           setLoadError(messageFrom(reason, "课表加载失败"));
           try {
             localStorage.removeItem(CACHE_KEY);
-          } catch {
-            // Storage blocked: the error state above is already shown; an unusable cache is rejected again on the next read.
-          }
+          } catch {}
         }
       } else {
         setStatus(null);
@@ -152,15 +140,12 @@ export function ScheduleView({
       }
     }
   }, [month]);
-
   useEffect(() => void load(), [load]);
-
   useEffect(() => {
     if (!notice) return;
     const timer = window.setTimeout(() => setNotice(""), 5000);
     return () => window.clearTimeout(timer);
   }, [notice]);
-
   const importIcs = async () => {
     setImporting(true);
     setNotice("");
@@ -177,23 +162,12 @@ export function ScheduleView({
       setImporting(false);
     }
   };
-
-  const hasCourseData = Boolean(status?.hasLocalData || courseEvents.length);
   const allEvents = useMemo(
     () => mergeCalendarEvents(canvasEvents, courseEvents),
     [canvasEvents, courseEvents],
   );
-  // Never let other rows hide a Canvas failure: local course sessions are no
-  // substitute for deadlines, and Canvas rows kept from a previous load are stale.
   const calendarError = canvasError || null;
   const displayError = loadError || calendarError;
-  const statusLabel = hasCourseData
-    ? offline
-      ? "离线日历"
-      : "本地日历"
-    : status?.state === "awaiting_configuration"
-      ? "等待开放平台配置"
-      : "日历";
   const liveStatus = displayError
     ? displayError
     : canvasLoading
@@ -202,72 +176,21 @@ export function ScheduleView({
         (canvasSyncedAt
           ? `Canvas 数据已落地 · ${formatDateTime(canvasSyncedAt)}`
           : "尚未完成 Canvas 数据同步");
-
-  if (release === "2")
-    return (
-      <V2Schedule
-        events={allEvents}
-        month={month}
-        onMonthChange={onMonthChange}
-        onOpenEvent={onOpenCanvasEvent}
-        onAskAI={onAskAI}
-        onImport={() => void importIcs()}
-        importing={importing}
-        status={liveStatus}
-        error={displayError}
-        onRetry={() => {
-          if (loadError) void load();
-          if (calendarError) void onRetryCanvas?.();
-        }}
-      />
-    );
   return (
-    <ContentReveal
-      className="section-stack schedule-workspace calm-schedule"
-      ready={Boolean(status || loadError) && !canvasLoading}
-    >
-      <div className="calm-utility-row">
-        <div className="calm-utility-meta">
-          <span className="calm-utility-label">{statusLabel}</span>
-          <span className="calm-utility-live" aria-live="polite">
-            {liveStatus}
-          </span>
-          {displayError ? (
-            <button
-              type="button"
-              className="calm-utility-retry"
-              onClick={() => {
-                // Both sources can fail together: retry each failed one, so the shown
-                // timetable error is never stuck behind a Canvas-only retry.
-                if (loadError) void load();
-                if (calendarError) void onRetryCanvas?.();
-              }}
-            >
-              重试
-            </button>
-          ) : null}
-        </div>
-        <Button
-          variant="outline"
-          size="sm"
-          className="calm-ics-button"
-          onClick={() => void importIcs()}
-          loading={importing}
-          loadingLabel="导入中…"
-        >
-          <Upload aria-hidden="true" />
-          {hasCourseData ? "重新导入 ICS" : "导入 ICS 日历"}
-        </Button>
-      </div>
-      <CalmSchedule
-        events={allEvents}
-        month={month}
-        onMonthChange={onMonthChange}
-        onOpenEvent={(event) =>
-          event.eventType !== "course" ? onOpenCanvasEvent?.(event) : undefined
-        }
-        onAskAI={onAskAI}
-      />
-    </ContentReveal>
+    <V2Schedule
+      events={allEvents}
+      month={month}
+      onMonthChange={onMonthChange}
+      onOpenEvent={onOpenCanvasEvent}
+      onAskAI={onAskAI}
+      onImport={() => void importIcs()}
+      importing={importing}
+      status={liveStatus}
+      error={displayError}
+      onRetry={() => {
+        if (loadError) void load();
+        if (calendarError) void onRetryCanvas?.();
+      }}
+    />
   );
 }

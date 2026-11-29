@@ -15,32 +15,17 @@ import {
 } from "@/components/AssignmentsView";
 import type { CalendarEventItem } from "@/components/CalendarView";
 import { CloudDriveView } from "@/components/CloudDriveView";
-import { ContentReveal } from "@/components/ContentReveal";
 import { CourseMaterialsView } from "@/components/CourseMaterialsView";
 import { DeadlinesView } from "@/components/DeadlinesView";
-import {
-  type GradeAssignment,
-  type GradeSaveInput,
-  GradesView,
-  type StudentGradeRow,
-} from "@/components/GradesView";
-import { type GradingSubmission, GradingView } from "@/components/GradingView";
 import { KnowledgeCompilerView } from "@/components/KnowledgeCompilerView";
-import { LocalProjectsView } from "@/components/LocalProjectsView";
 import { MessagesView } from "@/components/MessagesView";
 import { OverviewView } from "@/components/OverviewView";
 import { RetainedView } from "@/components/RetainedView";
-import {
-  type RosterExportRequest,
-  type RosterMember,
-  RosterView,
-} from "@/components/RosterView";
 import { ScheduleView } from "@/components/ScheduleView";
 import { SettingsView } from "@/components/SettingsView";
 import type { SidebarAIRequest } from "@/components/SidebarAssistant";
 import { useToast } from "@/components/Toast";
-import { Button } from "@/components/ui/Button";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/Tabs";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/Tabs";
 import { type CourseVideoItem, VideosView } from "@/components/VideosView";
 import { WorkspaceTransition } from "@/components/WorkspaceTransition";
 import { explainAIReadiness, getAICapabilities } from "@/lib/aiCapabilities";
@@ -49,13 +34,9 @@ import {
   cancelTranscriptJob,
   createVideoScreenshotPdf,
   createVideoSlidesPdf,
-  exportRoster,
   getCalendar,
   getCourseMedia,
-  getGradebook,
-  getGrading,
   getMediaCapabilities,
-  getRoster,
   getSettings,
   getTranscriptJobs,
   getTranscriptLearningSegments,
@@ -65,14 +46,12 @@ import {
   getVideoSubtitles,
   invoke,
   nextTranscriptPlaybackSequence,
-  openExternal,
   prepareTranscriptPlayback,
   retryTranscriptJob,
   revealAcademicExport,
   revealTranscriptArtifact,
   startTranscriptBatch,
   syncAllSubtitles,
-  updateGrading,
   updateTranscriptPlayback,
 } from "@/lib/api";
 import {
@@ -81,6 +60,7 @@ import {
 } from "@/lib/boundedReadPool";
 import { uniqueCalendarEventsById } from "@/lib/calendarEvents";
 import { applyChatDisplay } from "@/lib/chatDisplay";
+import { applyMailResourcePolicy } from "@/lib/mailResourcePolicy";
 import { parseMessageLink } from "@/lib/messageLink";
 import { applyThemeMode } from "@/lib/theme";
 import type {
@@ -88,15 +68,12 @@ import type {
   CalendarEventDto,
   CourseCapabilities,
   CourseMediaItemDto,
-  GradebookResult,
-  GradingSubmissionDto,
   SyncStatus,
   ThemeMode,
   TranscriptArtifact,
   TranscriptJob,
   ViewName,
 } from "@/lib/types";
-import { useUIRelease } from "@/lib/uiRelease";
 
 const views: ViewName[] = [
   "overview",
@@ -109,7 +86,6 @@ const views: ViewName[] = [
   "knowledge",
   "ai-chat",
   "settings",
-  "local-projects",
 ];
 const baseViews: ViewName[] = [
   "overview",
@@ -122,13 +98,11 @@ const baseViews: ViewName[] = [
   "knowledge",
   "ai-chat",
   "settings",
-  "local-projects",
 ];
 // 含未提交草稿的视图：后台同步完成后不自动用 key 重挂。
 const draftViews: ViewName[] = ["assignments", "grades", "grading"];
 // 同步进行中 sync_status 按 1.2s 轮询；连续失败约 10 次（≥12s）视为状态不可读。
 const SYNC_STATUS_FAILURE_LIMIT = 10;
-
 const pageAILabels: Record<ViewName, string> = {
   overview: "概览",
   calendar: "日程",
@@ -140,14 +114,11 @@ const pageAILabels: Record<ViewName, string> = {
   grading: "作业批改",
   videos: "课程视频",
   backup: "交大云盘",
-  "local-projects": "资料项目",
   knowledge: "课程知识库",
   "ai-chat": "AI 助手",
   settings: "设置",
 };
-
 type ReadRequest = BoundedReadRequest;
-
 // 转写任务的终态集合：没有进行中任务时降低轮询频率，避免无谓后端调用。
 // 注意与后端 transcript_service.FINAL_STATES 对齐：saved 是“为播放让路”的暂停态，
 // 属于 ACTIVE_STATES，不能当作终态，否则暂停中的任务会饿死轮询。
@@ -160,15 +131,12 @@ const transcriptTerminalStatuses = new Set<string>([
   "interrupted",
   "cancelled",
 ]);
-
 function useBoundedReadRequests(): ReadRequest {
   const pool = useRef<ReadRequest | null>(null);
   if (!pool.current) pool.current = createBoundedReadPool();
   return pool.current;
 }
-
 type ScheduleMode = "calendar" | "deadlines";
-
 function initialView(): ViewName {
   const requested = window.location.hash.replace("#/", "");
   const aliases: Record<string, ViewName> = {
@@ -178,28 +146,23 @@ function initialView(): ViewName {
   const value = aliases[requested] ?? (requested as ViewName);
   return views.includes(value) ? value : "overview";
 }
-
 function messageFrom(reason: unknown, fallback: string) {
   return reason instanceof Error ? reason.message : fallback;
 }
-
 function courseCapabilities(capabilities: AppCapabilities | null) {
   if (!capabilities) return [];
   return "items" in capabilities.courses
     ? capabilities.courses.items
     : [capabilities.courses];
 }
-
 function courseNumber(course: CourseCapabilities | undefined) {
   if (!course || !/^\d+$/.test(course.course_id)) return null;
   const value = Number(course.course_id);
   return Number.isSafeInteger(value) && value > 0 ? value : null;
 }
-
 function availableViewsFor(_capabilities: AppCapabilities | null): ViewName[] {
   return baseViews;
 }
-
 function eventDate(event: CalendarEventDto) {
   const assignment = event.assignment ?? {};
   const dueAt = assignment.due_at;
@@ -207,7 +170,6 @@ function eventDate(event: CalendarEventDto) {
     event.start_at ?? event.end_at ?? (typeof dueAt === "string" ? dueAt : null)
   );
 }
-
 function optionalIsoDate(value: unknown): string | null {
   if (typeof value !== "string" || !value.trim()) return null;
   const raw = value.trim().endsWith("Z")
@@ -216,7 +178,6 @@ function optionalIsoDate(value: unknown): string | null {
   const date = new Date(raw);
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
-
 function positiveInteger(value: unknown): number | null {
   if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) {
     return value;
@@ -225,7 +186,6 @@ function positiveInteger(value: unknown): number | null {
   const number = Number(value);
   return Number.isSafeInteger(number) && number > 0 ? number : null;
 }
-
 function adaptCalendarEvent(
   event: CalendarEventDto,
   index: number,
@@ -264,7 +224,6 @@ function adaptCalendarEvent(
           : null,
   };
 }
-
 function ScheduleAdapter({
   mode,
   syncStatus,
@@ -315,7 +274,6 @@ function ScheduleAdapter({
       calendarRequest.current += 1;
     };
   }, [loadCanvas, mode]);
-
   if (mode === "deadlines") return <DeadlinesView embedded />;
   return (
     <ScheduleView
@@ -340,7 +298,6 @@ function ScheduleAdapter({
     />
   );
 }
-
 function videoDisplayTitle(item: CourseMediaItemDto) {
   const parts: string[] = [];
   if (item.week_number) parts.push(`第${item.week_number}周`);
@@ -361,7 +318,6 @@ function videoDisplayTitle(item: CourseMediaItemDto) {
       : item.name;
   return withoutCourse || item.name;
 }
-
 function adaptVideo(item: CourseMediaItemDto): CourseVideoItem {
   const subtitle = item.subtitles?.find(
     (candidate) => typeof candidate.source_id === "string",
@@ -387,7 +343,6 @@ function adaptVideo(item: CourseMediaItemDto): CourseVideoItem {
     supportsSlidesPdf: item.supports_slides_pdf ?? false,
   };
 }
-
 function VideosAdapter({
   active = true,
   courseId,
@@ -404,7 +359,10 @@ function VideosAdapter({
   active?: boolean;
   courseId: number | null;
   courseName: string;
-  courseOptions: Array<{ id: number; name: string }>;
+  courseOptions: Array<{
+    id: number;
+    name: string;
+  }>;
   onCourseChange: (courseId: number) => void;
   courseResolved: boolean;
   courseResolutionFailed: boolean;
@@ -600,7 +558,7 @@ function VideosAdapter({
         !force &&
         !hasActiveTranscriptJobs.current &&
         lastSuccessfulRead !== null &&
-        performance.now() - lastSuccessfulRead < 10_000
+        performance.now() - lastSuccessfulRead < 10000
       )
         return;
       // 记录本次读取启动时的本地动作版本，返回时用于识别在途期间的本地写入。
@@ -888,9 +846,7 @@ function VideosAdapter({
     </>
   );
 }
-
 export default function App() {
-  const uiRelease = useUIRelease();
   const aiDrafts = useRef(new Map<string, AIComposerDraft>());
   const readRequest = useBoundedReadRequests();
   const [view, setViewState] = useState<ViewName>(initialView);
@@ -933,37 +889,10 @@ export default function App() {
     learnerCourseIds.includes(selectedLearnerCourseId)
       ? selectedLearnerCourseId
       : (learnerCourseIds[0] ?? null);
-
-  const coursePicker = (
-    courses: CourseCapabilities[],
-    value: number | null,
-    onChange: (value: number) => void,
-  ) =>
-    courses.length > 1 ? (
-      // div 的隐式 generic 角色禁止 aria-label（ARIA 1.2），补 role="group" 才能向辅助技术暴露分组名。
-      <div className="finder-toolbar" role="group" aria-label="课程范围">
-        <label>
-          <span>课程</span>
-          <select
-            aria-label="选择课程"
-            value={value ?? ""}
-            onChange={(event) => onChange(Number(event.target.value))}
-          >
-            {courses.map((course) => (
-              <option key={course.course_id} value={course.course_id}>
-                {course.course_name || `课程 ${course.course_id}`}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-    ) : null;
-
   const setView = (next: ViewName) => {
     window.location.hash = `/${next}`;
     setViewState(next);
   };
-
   const openSidebarAI = (request: SidebarAIRequest = {}) => {
     try {
       for (const key of [
@@ -1008,7 +937,6 @@ export default function App() {
     setDrawerOpen(false);
     setView("ai-chat");
   };
-
   const headerActions: ReactNode = (
     <>
       {view === "calendar" && (
@@ -1029,7 +957,6 @@ export default function App() {
     </>
   );
   useLayoutEffect(() => applyThemeMode(themeMode), [themeMode]);
-
   useEffect(() => {
     let active = true;
     void getSettings()
@@ -1037,6 +964,7 @@ export default function App() {
         if (active) {
           setThemeMode(settings.theme_mode);
           applyChatDisplay(settings);
+          applyMailResourcePolicy(settings);
         }
       })
       .catch(() => undefined);
@@ -1044,7 +972,6 @@ export default function App() {
       active = false;
     };
   }, []);
-
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
@@ -1078,11 +1005,9 @@ export default function App() {
       controller.abort();
     };
   }, [dataVersion, readRequest]);
-
   useEffect(() => {
     if (capabilities && !availableViews.includes(view)) setView("overview");
   }, [availableViews, capabilities, view]);
-
   useEffect(() => {
     if (window.location.hash === `#/${view}`) return;
     window.history.replaceState(
@@ -1091,7 +1016,6 @@ export default function App() {
       `${window.location.pathname}${window.location.search}#/${view}`,
     );
   }, [view]);
-
   useEffect(() => {
     const openMessage = (event: Event) => {
       const href = (event as CustomEvent).detail;
@@ -1103,13 +1027,11 @@ export default function App() {
     window.addEventListener("sjtu-open-message", openMessage);
     return () => window.removeEventListener("sjtu-open-message", openMessage);
   }, []);
-
   useEffect(() => {
     const onHash = () => setViewState(initialView());
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
-
   useEffect(() => {
     // macOS 原生拖放 hook 路径不会注入 document 级拦截：文件落在投放区外时阻止 WebView 默认打开文件并导航离开应用。
     // 不 stopPropagation，保证各投放区与 pywebview 的 drop 监听照常收到事件。
@@ -1129,7 +1051,6 @@ export default function App() {
       window.removeEventListener("drop", blockFileNavigation);
     };
   }, []);
-
   useEffect(() => {
     // 离开作业中心时丢弃未消费的日历定向目标，保证下次普通进入仍默认“全部”。
     if (view !== "assignments") setAssignmentTarget(null);
@@ -1139,7 +1060,6 @@ export default function App() {
     () => setAssignmentTarget(null),
     [],
   );
-
   const statusRequestPending = useRef(false);
   const syncAccepted = useRef(false);
   // 已受理的同步期间 sync_status 连续失败次数；达到上限即结束“同步中”，避免按钮永久禁用。
@@ -1248,7 +1168,6 @@ export default function App() {
       statusRequestPending.current = false;
     }
   }, [showToast, syncRequested]);
-
   useEffect(() => {
     let active = true;
     let pending = false;
@@ -1273,7 +1192,6 @@ export default function App() {
       document.removeEventListener("visibilitychange", refresh);
     };
   }, [loadStatus, syncRequested, syncStatus?.status]);
-
   const triggerSync = async () => {
     syncAccepted.current = false;
     statusFailures.current = 0;
@@ -1288,7 +1206,9 @@ export default function App() {
       duration: 0,
     });
     try {
-      const result = await invoke<{ status: string }>("sync_trigger");
+      const result = await invoke<{
+        status: string;
+      }>("sync_trigger");
       syncAccepted.current = true;
       showToast({
         id: "sync-operation",
@@ -1308,7 +1228,6 @@ export default function App() {
       });
     }
   };
-
   const syncing = syncRequested || syncStatus?.status === "syncing";
   return (
     <>
@@ -1352,7 +1271,7 @@ export default function App() {
               {view === "calendar" && (
                 <ScheduleAdapter
                   key={dataVersion}
-                  mode={uiRelease === "2" ? "calendar" : scheduleMode}
+                  mode={scheduleMode}
                   syncStatus={syncStatus}
                   onNavigateAssignments={(target) => {
                     setAssignmentTarget(target ?? null);
@@ -1410,30 +1329,6 @@ export default function App() {
               )}
               {view === "videos" && <div ref={videoTarget} />}
               {view === "backup" && <CloudDriveView />}
-              {view === "local-projects" && (
-                <LocalProjectsView
-                  onCompile={(project) => {
-                    try {
-                      window.localStorage.setItem(
-                        "knowledge-compiler-source",
-                        project.source_root,
-                      );
-                      window.localStorage.setItem(
-                        "knowledge-compiler-target",
-                        project.target_root,
-                      );
-                    } catch {
-                      showToast({
-                        kind: "error",
-                        message:
-                          "浏览器存储不可用，无法把项目路径传给知识库编译器。",
-                      });
-                      return;
-                    }
-                    setView("knowledge");
-                  }}
-                />
-              )}
               {view === "knowledge" && <KnowledgeCompilerView />}
               {view === "settings" && (
                 <SettingsView

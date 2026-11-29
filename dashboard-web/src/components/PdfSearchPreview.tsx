@@ -1,9 +1,9 @@
-import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
-import { useEffect, useMemo, useRef, useState } from "react";
 import { findTextMatches } from "@/lib/contentSearch";
 import { markPreviewText, selectPreviewHit } from "@/lib/previewDomSearch";
-import { PreviewSearchToolbar } from "./PreviewSearchToolbar";
 import "@/v2/document-preview.css";
+import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { PreviewSearchToolbar } from "./PreviewSearchToolbar";
 
 type PdfProps = {
   sourceUrl: string;

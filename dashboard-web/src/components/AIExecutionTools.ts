@@ -12,7 +12,6 @@ import {
   MailOpen,
   Paperclip,
   Presentation,
-  Wrench,
 } from "lucide-react";
 import type { ComponentType } from "react";
 import type { AIAgentTrace, AIToolRun } from "@/lib/types";

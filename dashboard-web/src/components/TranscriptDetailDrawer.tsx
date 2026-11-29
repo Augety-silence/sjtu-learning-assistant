@@ -1,9 +1,6 @@
 import { ExternalLink, RefreshCw, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import ReactMarkdown from "react-markdown";
-import rehypeSanitize from "rehype-sanitize";
-import remarkGfm from "remark-gfm";
 import { ContentReveal } from "@/components/ContentReveal";
 import { RichPreviewContent } from "@/components/RichPreviewContent";
 import { Button } from "@/components/ui/Button";

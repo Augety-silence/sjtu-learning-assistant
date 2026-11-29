@@ -5,8 +5,6 @@ import ReactDOM from "react-dom/client";
 import { CompiledKnowledgeBrowser } from "@/components/CompiledKnowledgeBrowser";
 import { ToastProvider } from "@/components/Toast";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/Tabs";
-import "@/components/cloud-drive.css";
-import "@/index.css";
 
 const source = {
   id: "automatic-courses",

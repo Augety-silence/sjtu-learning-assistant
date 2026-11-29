@@ -11,9 +11,7 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { Children, isValidElement, type ReactNode, useState } from "react";
-import { ContentReveal } from "@/components/ContentReveal";
 import { TokenUsageDashboard } from "@/components/TokenUsageDashboard";
-import { useUIRelease } from "@/lib/uiRelease";
 
 const sections = [
   {
@@ -47,6 +45,12 @@ const sections = [
     keywords: "模型 密钥 Canvas 邮箱 云盘 语音 字幕",
   },
   {
+    id: "mcp-settings-title",
+    label: "MCP 服务",
+    icon: Plug,
+    keywords: "MCP Tavily 服务 工具 权限 导入 知识库 连接",
+  },
+  {
     id: "archive-settings-title",
     label: "本地存储",
     icon: Archive,
@@ -66,11 +70,14 @@ const sections = [
   },
 ];
 export function V2SettingsSurface({ children }: { children: ReactNode }) {
-  const release = useUIRelease();
   const [selected, setSelected] = useState("general-settings-title");
   const [query, setQuery] = useState("");
   const items = Children.toArray(children).map((child) => {
-    if (!isValidElement<{ "aria-labelledby"?: string }>(child))
+    if (
+      !isValidElement<{
+        "aria-labelledby"?: string;
+      }>(child)
+    )
       return { child, id: undefined };
     const id =
       child.type === TokenUsageDashboard
@@ -88,12 +95,6 @@ export function V2SettingsSurface({ children }: { children: ReactNode }) {
   const activeId = visible.some((section) => section.id === selected)
     ? selected
     : visible[0]?.id;
-  if (release !== "2")
-    return (
-      <ContentReveal className="section-stack settings-page" afterLoad>
-        {children}
-      </ContentReveal>
-    );
   return (
     <div className="v2-settings-workspace">
       <nav aria-label="设置分类">

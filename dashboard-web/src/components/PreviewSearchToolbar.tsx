@@ -1,8 +1,8 @@
+import { useSearchToolbarHost } from "@/components/SearchToolbarHost";
+import "@/v2/content-search.css";
 import { ChevronDown, ChevronUp, Eraser, Search } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { useSearchToolbarHost } from "@/components/SearchToolbarHost";
-import "@/v2/content-search.css";
 
 export function PreviewSearchToolbar({
   query,

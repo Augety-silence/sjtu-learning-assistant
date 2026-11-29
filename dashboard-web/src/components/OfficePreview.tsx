@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
 import { markPreviewText, selectPreviewHit } from "@/lib/previewDomSearch";
-import { PreviewSearchToolbar } from "./PreviewSearchToolbar";
 import "@/v2/document-preview.css";
+import { useEffect, useRef, useState } from "react";
+import { PreviewSearchToolbar } from "./PreviewSearchToolbar";
 
 const frameDocument = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; font-src data: blob:; style-src 'unsafe-inline'; connect-src 'none'; object-src 'none'; frame-src 'none'"><style>
 html,body{margin:0;padding:0;background:#ececec;font-family:Arial,'PingFang SC',sans-serif;color:#111}body{overflow-x:hidden}#stage{position:absolute;top:0;left:16px;transform-origin:top left}#sizing{width:1px} .docx-wrapper{background:transparent!important;padding:0!important} .docx-wrapper>section.docx{margin-bottom:16px!important} mark.content-search-hit{background:#dbeafe!important;color:inherit;padding:0}mark.content-search-hit[data-search-current=true]{background:#d9f2df!important;outline:1px solid #408454}a{color:inherit;text-decoration:none}

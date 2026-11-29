@@ -8,12 +8,6 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/Tabs";
 import { VideosView } from "@/components/VideosView";
 import type { BridgeResponse } from "@/lib/api";
 import type { TranscriptJob } from "@/lib/types";
-import "@/index.css";
-import "@/aura-pages.css";
-import "@/performance.css";
-import "@/workspace-motion.css";
-import "@/page-motion.css";
-import "@/selection-indicator.css";
 
 const job: TranscriptJob = {
   id: "a".repeat(32),

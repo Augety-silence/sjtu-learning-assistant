@@ -32,6 +32,16 @@ class LocalSettingsTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temp.cleanup()
 
+    def test_mail_resource_default_migration_and_strict_switch(self):
+        self.store.path.parent.mkdir(parents=True, exist_ok=True)
+        self.store.path.write_text('{"mail_account":"fixture@local.invalid"}')
+        self.assertTrue(self.store.load(environ={}).mail_block_external_resources)
+        self.assertFalse(self.store.update({"mail_block_external_resources": False}).mail_block_external_resources)
+        self.assertFalse(self.store.load().mail_block_external_resources)
+        for value in (0, 1, "false", None):
+            with self.subTest(value=value), self.assertRaises(SettingsError):
+                self.store.update({"mail_block_external_resources": value})
+
     def test_all_four_theme_modes_persist_without_losing_archive_preferences(self) -> None:
         archive = self.root / "archive"
         self.store.update({"archive_root": str(archive), "auto_download_current_term": False})
@@ -83,6 +93,7 @@ class LocalSettingsTests(unittest.TestCase):
                 "ai_code_line_numbers",
                 "theme_mode",
                 "mail_account",
+                "mail_block_external_resources",
             },
             set(payload),
         )
@@ -249,7 +260,7 @@ class ArchiveOrganizerTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name) / "archive"
         self.root.mkdir()
-        self.client = httpx.Client(base_url="https://oc.sjtu.edu.cn")
+        self.client = httpx.Client(base_url="https://oc.sjtu.edu.cn", trust_env=False)
         self.service = ArchiveService(
             SimpleNamespace(),
             self.client,
@@ -489,7 +500,7 @@ class ActiveCourseScopeTests(unittest.TestCase):
             f"sqlite+pysqlite:///{Path(self.temp.name) / 'scope.db'}"
         )
         Base.metadata.create_all(self.engine)
-        self.client = httpx.Client(base_url="https://oc.sjtu.edu.cn")
+        self.client = httpx.Client(base_url="https://oc.sjtu.edu.cn", trust_env=False)
 
     def tearDown(self) -> None:
         self.client.close()

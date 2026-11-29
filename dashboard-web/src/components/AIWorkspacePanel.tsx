@@ -3,7 +3,6 @@ import { useState } from "react";
 import { AIExtensionSkills } from "@/components/AIExtensionSkills";
 import { AIExternalMCP } from "@/components/AIExternalMCP";
 import type { AIWorkspacePage } from "@/components/AIWorkspaceNavigation";
-import { UIReleaseToggle } from "@/components/UIReleaseToggle";
 import type {
   AIAgentPresetsResult,
   AIChatSessionSummary,
@@ -58,7 +57,6 @@ export function AIWorkspacePanel({
           <ArrowLeft />
         </button>
         <h1>{labels[page]}</h1>
-        <UIReleaseToggle />
       </header>
       <div className="ui2-config-scroll">
         {page === "skills" && (

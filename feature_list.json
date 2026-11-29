@@ -3,6 +3,24 @@
   "project": "SJTU Learning Assistant",
   "features": [
     {
+      "id": "workspace-refinement-20261129",
+      "category": "functional",
+      "priority": 1,
+      "description": "邮件正文定位、总设置MCP与资源策略、当前界面收敛、可移动侧栏和连续全屏播放",
+      "steps": [
+        "正文高亮与定位",
+        "配置全局化与删除旧入口",
+        "侧栏停靠和标题密度",
+        "播放器固定实例及字幕独立区域",
+        "原生检查和本地安装"
+      ],
+      "test_command": "npm --prefix dashboard-web test -- --exclude **/._*",
+      "status": "completed",
+      "test_status": "passed",
+      "passes": true,
+      "test_output": "当前完整前端回归迁移；邮件与设置103后端/89子测试，Mac合成界面与视频连续播放通过。安装结果见发行证据。"
+    },
+    {
       "id": "feat-001",
       "category": "bugfix",
       "priority": 1,

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ExternalNavigationGuard } from "@/components/ExternalNavigationGuard";
 import {
   MessageDetailContent,
   sanitizeMessageHtml,
@@ -11,8 +12,16 @@ import {
   openMailAttachment,
   revealMailAttachment,
 } from "@/lib/api";
+import { applyMailResourcePolicy } from "@/lib/mailResourcePolicy";
 import type { MessageDetail } from "@/lib/types";
-import { cleanup, fireEvent, render, screen, waitFor } from "@/test/render";
+import {
+  act,
+  render as baseRender,
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+} from "@/test/render";
 
 vi.mock("@/lib/api", () => ({
   getMessageResource: vi.fn(),
@@ -36,7 +45,17 @@ const makeDetail = (overrides: Partial<MessageDetail> = {}): MessageDetail => ({
   ...overrides,
 });
 
+function render(ui: React.ReactNode) {
+  return baseRender(
+    <>
+      {ui}
+      <ExternalNavigationGuard />
+    </>,
+  );
+}
+
 beforeEach(() => {
+  applyMailResourcePolicy({ mail_block_external_resources: false });
   vi.clearAllMocks();
   vi.mocked(openExternal).mockResolvedValue({ status: "opened" });
   vi.mocked(openMailAttachment).mockResolvedValue({
@@ -54,7 +73,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("MessageDetailContent", () => {
-  it("公网邮件图片自动显示，可暂停与重试，暂停时不接受旧请求结果", async () => {
+  it("总设置的阻止开关生效，正文没有旧开关，迟到的请求不会覆盖阻止状态", async () => {
     let resolveOld: ((value: { data_url: string }) => void) | undefined;
     vi.mocked(getMessageResource).mockImplementationOnce(
       () =>
@@ -62,42 +81,34 @@ describe("MessageDetailContent", () => {
           resolveOld = resolve;
         }),
     );
-    const detail = makeDetail({
-      body_html: '<img data-resource-id="public-logo" alt="51Job">',
-      resources: [
-        { id: "public-logo", type: "image", requires_consent: false },
-      ],
-    });
     render(
       <MessageDetailContent
-        detail={detail}
+        detail={makeDetail({
+          body_html: '<img data-resource-id="public-logo" alt="logo">',
+          resources: [{ id: "public-logo", type: "image" }],
+        })}
         kind="email"
         sourceId="mail-public"
       />,
     );
-    expect(getMessageResource).toHaveBeenCalledWith(
-      "email",
-      "mail-public",
-      "public-logo",
-    );
-    expect(screen.queryByText(/已拦截/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "暂停外部图片" }));
+    expect(getMessageResource).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "暂停外部图片" })).toBeNull();
+    act(() => applyMailResourcePolicy({ mail_block_external_resources: true }));
     resolveOld?.({ data_url: "data:image/png;base64,old" });
     await waitFor(() =>
-      expect(screen.getByAltText("51Job").getAttribute("src")).toBeNull(),
+      expect(screen.getByAltText("logo").getAttribute("src")).toBeNull(),
     );
     vi.mocked(getMessageResource).mockResolvedValue({
       data_url: "data:image/png;base64,new",
     });
-    fireEvent.click(screen.getByRole("button", { name: "加载外部图片" }));
+    act(() =>
+      applyMailResourcePolicy({ mail_block_external_resources: false }),
+    );
     await waitFor(() =>
-      expect(screen.getByAltText("51Job").getAttribute("src")).toBe(
+      expect(screen.getByAltText("logo").getAttribute("src")).toBe(
         "data:image/png;base64,new",
       ),
     );
-    fireEvent.click(screen.getByRole("button", { name: "暂停外部图片" }));
-    expect(screen.getByAltText("51Job").getAttribute("src")).toBeNull();
-    expect(openExternal).not.toHaveBeenCalled();
   });
 
   it("通用 MIME 的已恢复内嵌 PNG 直接显示，不访问外部地址", () => {
@@ -229,37 +240,25 @@ describe("MessageDetailContent", () => {
     expect(unsafe).not.toContain('role="button"');
   });
 
-  it("外部图片需明确同意，切换邮件后同意状态与图片均不沿用", async () => {
-    vi.mocked(getMessageResource).mockResolvedValue({
-      data_url: "data:image/png;base64,logo",
-    });
-    const detail = makeDetail({
-      body_html: '<img data-resource-id="logo" alt="校徽">',
-      resources: [{ id: "logo", type: "image", requires_consent: true }],
-    });
-    const { rerender } = render(
-      <MessageDetailContent detail={detail} kind="email" sourceId="mail-a" />,
+  it("默认阻止外部资源，切换邮件仍遵守全局设置", async () => {
+    applyMailResourcePolicy({ mail_block_external_resources: true });
+    const props = {
+      kind: "email" as const,
+      sourceId: "mail-1",
+      detail: makeDetail({
+        body_html: '<img data-resource-id="external" alt="外部图片">',
+        resources: [{ id: "external", type: "image", requires_consent: true }],
+      }),
+    };
+    const view = render(<MessageDetailContent {...props} />);
+    expect(getMessageResource).not.toHaveBeenCalled();
+    view.rerender(
+      <>
+        <MessageDetailContent {...props} sourceId="mail-2" />
+        <ExternalNavigationGuard />
+      </>,
     );
     expect(getMessageResource).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "加载此邮件外部图片" }));
-    await waitFor(() =>
-      expect(screen.getByAltText("校徽").getAttribute("src")).toBe(
-        "data:image/png;base64,logo",
-      ),
-    );
-    expect(getMessageResource).toHaveBeenCalledTimes(1);
-    rerender(
-      <MessageDetailContent detail={detail} kind="email" sourceId="mail-b" />,
-    );
-    expect(screen.getByAltText("校徽").getAttribute("src")).toBeNull();
-    expect(
-      screen.getByRole("button", { name: "加载此邮件外部图片" }),
-    ).toBeTruthy();
-    rerender(
-      <MessageDetailContent detail={detail} kind="email" sourceId="mail-a" />,
-    );
-    expect(screen.getByAltText("校徽").getAttribute("src")).toBeNull();
-    expect(getMessageResource).toHaveBeenCalledTimes(1);
   });
 
   it("未知外部图片以拦截说明显示，不静默丢失或请求", () => {
@@ -356,6 +355,7 @@ describe("MessageDetailContent", () => {
     );
 
     expect(fireEvent.click(screen.getByText("外部页面"))).toBe(false);
+    fireEvent.click(await screen.findByRole("button", { name: "确认访问" }));
     await waitFor(() =>
       expect(openExternal).toHaveBeenCalledWith("https://example.edu/page"),
     );
@@ -581,6 +581,7 @@ describe("MessageDetailContent", () => {
       screen.getAllByRole("button", { name: "在浏览器打开" }),
     ).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "在浏览器打开" }));
+    fireEvent.click(await screen.findByRole("button", { name: "确认访问" }));
     await waitFor(() =>
       expect(openExternal).toHaveBeenCalledWith(
         "https://oc.sjtu.edu.cn/files/1",

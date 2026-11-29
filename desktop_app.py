@@ -557,10 +557,6 @@ class DesktopBridge:
             "course_markdown_status": lambda payload: self._without_payload(payload, service.course_markdown_status),
             "markdown_sync_progress": lambda payload: self._without_payload(payload, service.markdown_sync_progress),
             "compilation_diagnostics": lambda payload: self._without_payload(payload, service.compilation_diagnostics),
-            "local_projects_list": self._local_projects_list,
-            "local_projects_add": self._local_projects_add,
-            "local_projects_refresh": self._local_projects_refresh,
-            "local_projects_remove": self._local_projects_remove,
             "compiled_knowledge_sources": lambda payload: self._without_payload(payload, service.compiled_knowledge_sources),
             "compiled_knowledge_search": lambda payload: self._compiled_knowledge_call(payload, "search"),
             "compiled_knowledge_read": lambda payload: self._compiled_knowledge_call(payload, "read"),
@@ -741,6 +737,7 @@ class DesktopBridge:
                 "ai_attachment_context_budget",
                 "ai_auto_open_activity",
                 "ai_code_line_numbers",
+                "mail_block_external_resources",
                 "theme_mode",
             },
         )
@@ -1003,12 +1000,6 @@ class DesktopBridge:
         _empty_payload(payload)
         return self._service.knowledge_compiler_cancel()
 
-    def _local_projects_list(
-        self, payload: Mapping[str, Any]
-    ) -> dict[str, Any]:
-        _empty_payload(payload)
-        return self._service.local_projects_list()
-
     def _compiled_knowledge_call(self, payload: Mapping[str, Any], operation: str) -> dict[str, Any]:
         fields = {"search": {"query", "source_id", "offset", "limit", "folder", "term_id", "course_id", "direct_children"},
                   "read": {"document_id", "offset", "max_chars"},
@@ -1025,36 +1016,6 @@ class DesktopBridge:
                   "course_history_start": {"term_id", "course_ids", "download"}}[operation]
         _only_keys(payload, fields)
         return getattr(self._service, operation)(**payload)
-
-    def _local_projects_add(
-        self, payload: Mapping[str, Any]
-    ) -> dict[str, Any]:
-        _only_keys(payload, {"source_root", "target_root"})
-        source_root = _bounded_id(
-            payload.get("source_root"), limit=4096, label="素材目录"
-        )
-        target_root = _bounded_id(
-            payload.get("target_root"), limit=4096, label="输出目录"
-        )
-        return self._service.local_projects_add(source_root, target_root)
-
-    def _local_projects_refresh(
-        self, payload: Mapping[str, Any]
-    ) -> dict[str, Any]:
-        _only_keys(payload, {"project_id"})
-        project_id = _bounded_id(
-            payload.get("project_id"), limit=24, label="项目标识"
-        )
-        return self._service.local_projects_refresh(project_id)
-
-    def _local_projects_remove(
-        self, payload: Mapping[str, Any]
-    ) -> dict[str, Any]:
-        _only_keys(payload, {"project_id"})
-        project_id = _bounded_id(
-            payload.get("project_id"), limit=24, label="项目标识"
-        )
-        return self._service.local_projects_remove(project_id)
 
     def _ai_attachment_list(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         _only_keys(payload, {"limit"})

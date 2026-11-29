@@ -1,3 +1,9 @@
+import { AIFloatingMenu } from "@/components/AIFloatingMenu";
+import { useToast } from "@/components/Toast";
+import { Button } from "@/components/ui/Button";
+import { revealDriveDownload } from "@/lib/api";
+import { formatSize } from "@/lib/format";
+import "@/v2/transfer.css";
 import {
   ChevronDown,
   ChevronUp,
@@ -10,12 +16,6 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { AIFloatingMenu } from "@/components/AIFloatingMenu";
-import "@/v2/transfer.css";
-import { useToast } from "@/components/Toast";
-import { Button } from "@/components/ui/Button";
-import { revealDriveDownload } from "@/lib/api";
-import { formatSize } from "@/lib/format";
 import {
   driveTransfers,
   isActiveTransfer,

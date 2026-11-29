@@ -135,7 +135,6 @@ export function V2Materials({
       <aside className="v2-material-folders">
         <header>
           <strong>所有学期</strong>
-          <small>课程资料目录</small>
         </header>
         <div className="v2-material-tree" role="tree" aria-label="资料目录">
           {treeContent}

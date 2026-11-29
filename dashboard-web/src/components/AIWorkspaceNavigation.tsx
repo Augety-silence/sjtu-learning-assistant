@@ -219,6 +219,7 @@ export function AIWorkspaceNavigation({
               <button
                 type="button"
                 title={session.title}
+                aria-label={session.title}
                 aria-current={
                   session.id === activeSessionId && !page ? "true" : undefined
                 }

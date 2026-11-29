@@ -1,9 +1,9 @@
-import { X } from "lucide-react";
-import { type ReactNode, useId, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { SearchToolbarHost } from "@/components/SearchToolbarHost";
 import { useModalFocus } from "@/lib/useModalFocus";
 import "@/v2/file-browser.css";
+import { X } from "lucide-react";
+import { type ReactNode, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 /** 文件快速查看独立于目录布局，关闭后回到原文件和滚动位置。 */
 export function FloatingDocumentPreview({

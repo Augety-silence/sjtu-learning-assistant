@@ -211,8 +211,14 @@ export function V2Overview({
                   key={`${item.kind}:${item.source_id}`}
                   aria-label={`打开消息详情：${item.title}`}
                   onClick={() => {
+                    window.sessionStorage.setItem(
+                      "sjtu-message-citation",
+                      `#/messages?kind=${item.kind}&source_id=${encodeURIComponent(item.source_id)}`,
+                    );
                     navigate("messages");
-                    window.location.hash = `/messages?kind=${item.kind}&source_id=${encodeURIComponent(item.source_id)}`;
+                    window.dispatchEvent(
+                      new Event("sjtu-message-citation-ready"),
+                    );
                   }}
                 >
                   <div>

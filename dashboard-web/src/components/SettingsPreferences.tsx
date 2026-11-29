@@ -1,6 +1,6 @@
-import { useId } from "react";
 import type { SettingsStatus } from "@/lib/types";
 import "@/v2/settings-preferences.css";
+import { useId } from "react";
 
 export type SettingsPreferenceChanges = Partial<
   Pick<
@@ -10,6 +10,7 @@ export type SettingsPreferenceChanges = Partial<
     | "ai_reply_language"
     | "ai_attachment_context_budget"
     | "ai_code_line_numbers"
+    | "mail_block_external_resources"
   >
 >;
 
@@ -134,6 +135,22 @@ export function GeneralPreferences({
           }
         />
       </label>
+      <label className="settings-preference-row settings-preference-switch">
+        <div>
+          <strong>阻止邮件外部资源</strong>
+          <p>阻止正文从外部服务器加载图片；邮件附件与内嵌图片可正常查看。</p>
+        </div>
+        <input
+          type="checkbox"
+          role="switch"
+          aria-label="阻止邮件外部资源"
+          checked={status.mail_block_external_resources ?? true}
+          disabled={busy}
+          onChange={(event) =>
+            onChange({ mail_block_external_resources: event.target.checked })
+          }
+        />
+      </label>
       <p className="settings-preference-footnote">
         偏好保存在这台设备，修改后自动生效。
       </p>
@@ -191,6 +208,7 @@ export function AIReplyPreferences({
           })
         }
       />
+
       <p className="settings-preference-footnote">
         实际回复与阅读范围仍取决于所选模型和任务。模型连接在“账户与连接”中配置。
       </p>

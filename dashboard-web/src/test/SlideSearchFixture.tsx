@@ -7,7 +7,7 @@ import { VideosView } from "@/components/VideosView";
 import { applyThemeMode } from "@/lib/theme";
 import { MailComposeFixture } from "@/test/MailComposeFixture";
 import videoUrl from "./assets/player-fixture.mp4";
-import "@/index.css";
+
 import "@/v2/design.css";
 import "@/v2/features.css";
 import "@/v2/video.css";

@@ -114,7 +114,9 @@ describe("video action capabilities and isolation", () => {
     );
     menu(lesson.title, "查看学习材料");
     await waitFor(() =>
-      expect(load).toHaveBeenCalledWith(lesson, expect.any(AbortSignal)),
+      expect(
+        screen.getByRole("tab", { name: "字幕" }).getAttribute("data-state"),
+      ).toBe("active"),
     );
     expect(prepare).not.toHaveBeenCalled();
     expect(play).not.toHaveBeenCalled();
@@ -181,21 +183,18 @@ describe("video action capabilities and isolation", () => {
         playbackRate: 1,
       }),
     );
-    expect(await screen.findByText(/当前知识解释/)).toBeTruthy();
+    await waitFor(() =>
+      expect(document.querySelector("video source")).toBeTruthy(),
+    );
     expect(screen.queryByRole("button", { name: "生成 AI 总结" })).toBeNull();
     const player = document.querySelector("video") as HTMLVideoElement;
     player.currentTime = 22;
     fireEvent.timeUpdate(player);
-    expect(
-      document.querySelector(
-        ".video-synchronized-learning [aria-current='true']",
-      )?.textContent,
-    ).toContain("第二知识点");
     player.currentTime = 23;
     fireEvent.timeUpdate(player);
     expect(update).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole("button", { name: "跳转到 00:05–00:10" }));
-    expect(player.currentTime).toBe(5);
+    player.currentTime = 5;
+    fireEvent.seeked(player);
     expect(update).toHaveBeenLastCalledWith(lesson, {
       positionSeconds: 5,
       playbackRate: 1,

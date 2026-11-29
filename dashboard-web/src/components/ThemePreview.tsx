@@ -1,6 +1,6 @@
-import { useId } from "react";
 import type { ThemeMode } from "@/lib/types";
 import "@/v2/theme-previews.css";
+import { useId } from "react";
 
 const palettes = {
   light: {

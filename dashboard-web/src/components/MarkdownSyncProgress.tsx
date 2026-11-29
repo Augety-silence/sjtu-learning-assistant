@@ -7,7 +7,6 @@ import type {
   MarkdownProgressGroup,
   MarkdownSyncProgressState,
 } from "@/lib/types";
-import "./markdown-sync-progress.css";
 
 const reasons: Record<string, string> = {
   timeout: "请求超时",

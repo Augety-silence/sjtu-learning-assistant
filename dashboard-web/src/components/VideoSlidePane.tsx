@@ -1,3 +1,4 @@
+import "@/components/video-slide-pane.css";
 import { Maximize2, Minimize2, Move, X } from "lucide-react";
 import {
   type ReactNode,
@@ -17,7 +18,6 @@ import {
   paneEdges,
   resizePane,
 } from "@/lib/floatingPane";
-import "@/components/video-slide-pane.css";
 
 const edgeLabels: Record<PaneEdge, string> = {
   n: "上",

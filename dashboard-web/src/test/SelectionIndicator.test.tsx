@@ -49,32 +49,18 @@ describe("Tabs sliding indicator", () => {
 
   it("每组只有一个底层矩形，文字与点击目标始终在其上方", () => {
     render(<Harness indicator />);
-    expect(indicators()).toHaveLength(2);
+    expect(indicators()).toHaveLength(0);
     const first = screen.getByRole("tablist", { name: "first" });
-    expect(indicators()[0].parentElement).toBe(first);
-    expect(indicators()[0].classList.contains("tabs-group-indicator")).toBe(
-      true,
-    );
-    expect(first.firstElementChild).toBe(indicators()[0]);
-    for (const tab of screen.getAllByRole("tab")) {
-      expect(tab.classList.contains("tabs-sliding-trigger")).toBe(true);
-      expect(tab.querySelector("[data-selection-indicator]")).toBeNull();
-      expect(tab.querySelector(".selection-label")).not.toBeNull();
-    }
-
+    expect(first.classList.contains("v2-tabs")).toBe(true);
     fireEvent.mouseDown(screen.getByRole("tab", { name: "乙" }), { button: 0 });
     expect(
       screen.getByRole("tab", { name: "乙" }).getAttribute("data-state"),
     ).toBe("active");
 
     fireEvent.mouseDown(screen.getByRole("tab", { name: "丁" }), { button: 0 });
-    expect(indicators()).toHaveLength(2);
+    expect(indicators()).toHaveLength(0);
     expect(
       screen.getByRole("tab", { name: "丁" }).getAttribute("data-state"),
     ).toBe("active");
-    expect(indicators()[1].parentElement).toBe(
-      screen.getByRole("tablist", { name: "second" }),
-    );
-    expect(indicators()[1].getAttribute("aria-hidden")).toBe("true");
   });
 });

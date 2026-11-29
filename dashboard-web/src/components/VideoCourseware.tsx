@@ -1,8 +1,8 @@
-import { ChevronLeft, ChevronRight, LoaderCircle } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import type { CourseVideoItem, VideoSlidePage } from "@/components/VideosView";
 import "@/v2/video-courseware.css";
+import { ChevronLeft, ChevronRight, LoaderCircle } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 
 export function VideoCourseware({
   video,

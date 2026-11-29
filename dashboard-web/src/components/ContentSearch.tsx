@@ -1,3 +1,6 @@
+import { useSearchToolbarHost } from "@/components/SearchToolbarHost";
+import { findTextMatches, rehypeSearchHighlight } from "@/lib/contentSearch";
+import "@/v2/content-search.css";
 import { ChevronDown, ChevronUp, Eraser, Search } from "lucide-react";
 import {
   createContext,
@@ -10,9 +13,6 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { useSearchToolbarHost } from "@/components/SearchToolbarHost";
-import { findTextMatches, rehypeSearchHighlight } from "@/lib/contentSearch";
-import "@/v2/content-search.css";
 
 const SearchContext = createContext("");
 export const useContentSearch = () => useContext(SearchContext);

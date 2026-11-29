@@ -69,7 +69,8 @@ ALLOWED_KEYS = ALLOWED_KEYS | RECORDING_ASR_KEYS
 CURRENT_TERM_MD_KEYS = frozenset({"current_term_md_enabled"})
 ALLOWED_KEYS = ALLOWED_KEYS | CURRENT_TERM_MD_KEYS
 CHAT_DISPLAY_KEYS = frozenset({"ai_chat_font_size"})
-ALLOWED_KEYS = ALLOWED_KEYS | CHAT_DISPLAY_KEYS
+MAIL_RESOURCE_KEYS = frozenset({"mail_block_external_resources"})
+ALLOWED_KEYS = ALLOWED_KEYS | CHAT_DISPLAY_KEYS | MAIL_RESOURCE_KEYS
 SENSITIVE_KEY_PARTS = ("token", "password", "secret", "credential", "api_key")
 # ERROR_ACCESS_DENIED / SHARING_VIOLATION / LOCK_VIOLATION while a reader or
 # scanner holds settings.json open without FILE_SHARE_DELETE.
@@ -108,6 +109,7 @@ class LocalSettings:
     recording_asr_paused: bool = True
     recording_asr_scope: str = "all_unfinished"
     current_term_md_enabled: bool = False
+    mail_block_external_resources: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -289,6 +291,7 @@ def _validate_mapping(payload: object, *, partial: bool) -> dict[str, Any]:
         "asr_key_saved",
         "ai_auto_open_activity",
         "ai_code_line_numbers",
+        "mail_block_external_resources",
     ):
         if key in payload:
             value = payload[key]
@@ -440,7 +443,7 @@ class SettingsStore:
             defaults = LocalSettings()
             payload = {**payload, **{key: getattr(defaults, key) for key in ASR_KEYS}}
         if isinstance(payload, dict) and not (set(payload) - ALLOWED_KEYS):
-            for key in RECORDING_ASR_KEYS | CURRENT_TERM_MD_KEYS | CHAT_DISPLAY_KEYS:
+            for key in RECORDING_ASR_KEYS | CURRENT_TERM_MD_KEYS | CHAT_DISPLAY_KEYS | MAIL_RESOURCE_KEYS:
                 payload.setdefault(key, getattr(LocalSettings(), key))
         try:
             values = _validate_mapping(payload, partial=False)

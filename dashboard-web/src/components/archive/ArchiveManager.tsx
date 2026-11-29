@@ -7,7 +7,7 @@ import {
   Search,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import "@/components/archive/archive.css";
+
 import { ArchiveDetailDrawer } from "@/components/archive/ArchiveDetailDrawer";
 import { ArchiveJobsPanel } from "@/components/archive/ArchiveJobsPanel";
 import { ArchiveStatusChip } from "@/components/archive/ArchiveStatusChip";

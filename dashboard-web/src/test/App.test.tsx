@@ -601,14 +601,7 @@ describe("视频自动同步整理集成", () => {
         1,
       ),
     );
-    await waitFor(() =>
-      expect(getTranscriptLearningSegments).toHaveBeenCalledWith(
-        12,
-        "video-12",
-        expect.any(AbortSignal),
-      ),
-    );
-    await screen.findByText("对应当前录像的知识内容");
+    expect(getTranscriptLearningSegments).not.toHaveBeenCalled();
     expect(startTranscriptBatch).not.toHaveBeenCalled();
   });
 });
@@ -635,8 +628,8 @@ describe("后台轮询状态回归", () => {
       throw new Error(`Unexpected action: ${action}`);
     });
     render(<App />);
-    const button = await screen.findByRole("button", { name: "同步中" });
-    expect(button.getAttribute("aria-disabled")).toBe("true");
+    const button = await screen.findByRole("button", { name: "同步模块" });
+    await waitFor(() => expect(button.textContent).toContain("同步中"));
     fail = true;
     for (let count = 0; count < 10; count += 1) {
       await act(async () => {
@@ -648,7 +641,7 @@ describe("后台轮询状态回归", () => {
     await waitFor(() =>
       expect(
         screen
-          .getByRole("button", { name: "立即同步" })
+          .getByRole("button", { name: "同步模块" })
           .getAttribute("aria-disabled"),
       ).not.toBe("true"),
     );
@@ -950,43 +943,18 @@ describe("application theme", () => {
   });
 });
 
-describe("overview message detail", () => {
-  it("在概览页原地打开同款详情弹窗，不切换消息视图", async () => {
+describe("概览消息导航", () => {
+  it("概览点击进入消息正文，保留同一消息身份", async () => {
     render(<App />);
-
     fireEvent.click(
       await screen.findByRole("button", { name: "打开消息详情：无链接邮件" }),
     );
-
-    await waitFor(() => {
-      expect(window.location.hash).toBe("#/overview");
-      expect(
-        screen
-          .getByRole("button", { name: "概览", hidden: true })
-          .getAttribute("aria-current"),
-      ).toBe("page");
-      expect(screen.queryByText("消息收件箱")).toBeNull();
-      expect(getMessageDetail).toHaveBeenCalledWith("email", "mail-target");
-    });
-    expect((await screen.findByRole("dialog")).textContent).toContain(
-      "邮件正文",
+    await waitFor(() => expect(window.location.hash).toBe("#/messages"));
+    await waitFor(() =>
+      expect(getMessageDetail).toHaveBeenCalledWith("email", "mail-target"),
     );
-  });
-
-  it("概览 DTO 不依赖消息列表或 URL，关闭后仍停留在概览", async () => {
-    render(<App />);
-    const trigger = await screen.findByRole("button", {
-      name: "打开消息详情：无链接邮件",
-    });
-    fireEvent.click(trigger);
-    await screen.findByRole("dialog");
-    fireEvent.click(screen.getByRole("button", { name: "关闭消息详情" }));
-
+    expect(await screen.findByText("邮件正文")).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
-    await waitFor(() => expect(document.activeElement).toBe(trigger));
-    expect(window.location.hash).toBe("#/overview");
-    expect(getMessages).not.toHaveBeenCalled();
-    expect(screen.queryByRole("button", { name: /在 Canvas 打开/ })).toBeNull();
   });
 });
 
@@ -999,7 +967,7 @@ describe("日程到作业提交工作台", () => {
       id: "2",
       name: "项目报告",
       description: "完成报告",
-      due_at: "2026-10-19T21:59:00+08:00",
+      due_at: `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, "0")}-${String(new Date().getDate()).padStart(2, "0")}T21:59:00+08:00`,
       unlock_at: null,
       lock_at: null,
       points_possible: 100,
@@ -1055,9 +1023,10 @@ describe("日程到作业提交工作台", () => {
 
     render(<App />);
     fireEvent.click(
-      await screen.findByRole("button", {
-        name: "在 App 内完成作业：项目报告",
-      }),
+      (await screen.findAllByRole("button", { name: /项目报告/ }))[0],
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "打开作业中心" }),
     );
 
     expect(
@@ -1120,7 +1089,8 @@ describe("交大云盘页面导航", () => {
 describe("global operation toast", () => {
   it("同步操作显示在全局右上角 Toast，页面内静态通知不再出现", async () => {
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "立即同步" }));
+    fireEvent.click(await screen.findByRole("button", { name: "同步模块" }));
+    fireEvent.click(screen.getByRole("button", { name: "立即同步学习数据" }));
 
     const viewport = document.querySelector(".toast-viewport");
     expect(viewport?.getAttribute("aria-label")).toBe("操作通知");

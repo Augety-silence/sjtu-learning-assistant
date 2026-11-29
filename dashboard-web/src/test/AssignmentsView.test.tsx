@@ -92,7 +92,7 @@ describe("AssignmentsView", () => {
       }),
     );
     const { container } = render(<AssignmentsView />);
-    const root = container.querySelector(".assignments-page") as HTMLElement;
+    const root = container.querySelector(".v2-assignments-page") as HTMLElement;
     expect(root.getAttribute("data-content-reveal")).toBe("loading");
     await waitFor(() => expect(api.getAssignments).toHaveBeenCalledWith("all"));
     expect(
@@ -101,7 +101,7 @@ describe("AssignmentsView", () => {
     expect(screen.getByRole("tab", { name: "今天" })).toBeTruthy();
     finish?.({ category: "all", items: [assignment] });
     await screen.findByText("项目报告");
-    expect(container.querySelector(".assignments-page")).toBe(root);
+    expect(container.querySelector(".v2-assignments-page")).toBe(root);
     expect(root.getAttribute("data-content-reveal")).toBe("ready");
     expect(root.style.getPropertyValue("--content-reveal-duration")).toBe(
       "420ms",

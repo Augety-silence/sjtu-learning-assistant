@@ -1,3 +1,25 @@
+import { ContentReveal } from "@/components/ContentReveal";
+import { requestExternalNavigation } from "@/components/ExternalNavigationGuard";
+import { useToast } from "@/components/Toast";
+import { Button } from "@/components/ui/Button";
+import {
+  getMessageResource,
+  openMailAttachment,
+  revealMailAttachment,
+} from "@/lib/api";
+import { formatSize } from "@/lib/format";
+import { useMailResourcePolicy } from "@/lib/mailResourcePolicy";
+import { isHttpsUrl, sanitizeMessageHtml } from "@/lib/messageHtml";
+import { motionDuration, motionEase } from "@/lib/motion";
+import { markPreviewText, selectPreviewHit } from "@/lib/previewDomSearch";
+import type {
+  MailMessageAttachment,
+  MessageDetail,
+  MessageKind,
+} from "@/lib/types";
+import { useModalFocus } from "@/lib/useModalFocus";
+import "@/v2/content-search.css";
+import { ChevronDown, ChevronUp } from "lucide-react";
 import {
   AnimatePresence,
   motion,
@@ -7,31 +29,13 @@ import {
 import {
   type KeyboardEvent,
   type MouseEvent,
-  useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { ContentReveal } from "@/components/ContentReveal";
-import { useToast } from "@/components/Toast";
-import { Button } from "@/components/ui/Button";
-import {
-  getMessageResource,
-  openExternal,
-  openMailAttachment,
-  revealMailAttachment,
-} from "@/lib/api";
-import { formatSize } from "@/lib/format";
-import { isHttpsUrl, sanitizeMessageHtml } from "@/lib/messageHtml";
-import { motionDuration, motionEase } from "@/lib/motion";
-import type {
-  MailMessageAttachment,
-  MessageDetail,
-  MessageKind,
-} from "@/lib/types";
-import { useModalFocus } from "@/lib/useModalFocus";
 
 export { sanitizeMessageHtml } from "@/lib/messageHtml";
 
@@ -60,6 +64,7 @@ interface MessageDetailContentProps {
   detail: MessageDetail;
   kind: MessageKind;
   sourceId: string;
+  searchQuery?: string;
 }
 
 type PreviewImage = {
@@ -182,6 +187,7 @@ export function MessageDetailContent({
   detail,
   kind,
   sourceId,
+  searchQuery = "",
 }: MessageDetailContentProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const [busyAttachment, setBusyAttachment] = useState<string | null>(null);
@@ -191,21 +197,8 @@ export function MessageDetailContent({
   const [previewImage, setPreviewImage] = useState<PreviewImage | null>(null);
   const { showToast } = useToast();
   const messageKey = `${kind}:${sourceId}`;
-  const messageIdentity = useMemo(() => ({ key: messageKey }), [messageKey]);
-  const [imageConsent, setImageConsent] = useState<
-    typeof messageIdentity | null
-  >(null);
-  const needsImageConsent =
-    kind === "email" &&
-    detail.resources.some((resource) => resource.requires_consent);
-  const imagesAllowed = imageConsent === messageIdentity;
-  const [pausedImages, setPausedImages] = useState<
-    typeof messageIdentity | null
-  >(null);
-  const imagesPaused = pausedImages === messageIdentity;
-  const hasPublicImages =
-    kind === "email" &&
-    detail.resources.some((resource) => !resource.requires_consent);
+  const imagesPaused = useMailResourcePolicy();
+  const [searchIndex, setSearchIndex] = useState(0);
   const safeHtml = useMemo(
     () =>
       detail.body_html?.trim()
@@ -213,6 +206,39 @@ export function MessageDetailContent({
         : "",
     [detail.body_html, kind],
   );
+
+  const searchedBody = useMemo(() => {
+    const root = document.createElement("div");
+    if (safeHtml) root.innerHTML = safeHtml;
+    else root.textContent = detail.body || "（无正文）";
+    const count = markPreviewText(root, searchQuery);
+    return { html: root.innerHTML, count };
+  }, [safeHtml, detail.body, searchQuery]);
+  useEffect(() => setSearchIndex(0), [messageKey, searchQuery]);
+  const currentIndex = Math.min(
+    searchIndex,
+    Math.max(0, searchedBody.count - 1),
+  );
+  useLayoutEffect(() => {
+    const container = bodyRef.current;
+    if (!container || !searchedBody.count || detail.pending_body_sync) return;
+    selectPreviewHit(container, String(currentIndex), false);
+    const frame = requestAnimationFrame(() => {
+      const hit = container.querySelector<HTMLElement>(
+        'mark[data-search-current="true"]',
+      );
+      const scroll = container.closest<HTMLElement>(
+        ".message-reader-scroll, .message-dialog-body",
+      );
+      if (hit && scroll) {
+        const bounds = scroll.getBoundingClientRect();
+        const rect = hit.getBoundingClientRect();
+        scroll.scrollTop +=
+          rect.top - bounds.top - Math.max(40, bounds.height / 3);
+      } else hit?.scrollIntoView?.({ block: "center", inline: "nearest" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [searchedBody, currentIndex, detail.pending_body_sync]);
 
   useEffect(() => {
     const container = bodyRef.current;
@@ -234,11 +260,6 @@ export function MessageDetailContent({
         .filter(isMailAttachment)
         .map((attachment) => attachment.id),
     ]);
-    const consentIds = new Set(
-      detail.resources
-        .filter((resource) => resource.requires_consent)
-        .map((resource) => resource.id),
-    );
     const requests = new Map<string, Promise<string>>();
     const cleanups: Array<() => void> = [];
 
@@ -360,7 +381,7 @@ export function MessageDetailContent({
         markFailed("missing");
         continue;
       }
-      if (imagesPaused || (consentIds.has(resourceId) && !imagesAllowed)) {
+      if (imagesPaused) {
         image.alt = originalAlt || "外部图片未加载";
         continue;
       }
@@ -378,24 +399,9 @@ export function MessageDetailContent({
     kind,
     safeHtml,
     sourceId,
-    imagesAllowed,
     imagesPaused,
+    searchedBody,
   ]);
-
-  const openLink = useCallback(
-    async (url: string) => {
-      try {
-        await openExternal(url);
-        showToast({ kind: "success", message: "已在浏览器打开链接。" });
-      } catch (reason) {
-        showToast({
-          kind: "error",
-          message: messageError(reason, "链接打开失败"),
-        });
-      }
-    },
-    [showToast],
-  );
 
   const handleBodyClick = (event: MouseEvent<HTMLDivElement>) => {
     const target = event.target;
@@ -415,7 +421,7 @@ export function MessageDetailContent({
     event.stopPropagation();
     const href = anchor.getAttribute("href");
     if (href && isHttpsUrl(href)) {
-      void openLink(href);
+      requestExternalNavigation(href);
     } else if (anchor.hasAttribute("data-link-blocked")) {
       showToast({
         kind: "info",
@@ -487,38 +493,39 @@ export function MessageDetailContent({
           旧邮件图片地址可能已被旧版本清洗，请同步邮箱后重新打开；不安全来源不会加载。
         </p>
       )}
-      {needsImageConsent && !imagesAllowed && !detail.pending_body_sync && (
-        <div className="message-image-consent">
-          <span>
-            外部图片默认不加载。加载会向发件方图片服务器暴露访问记录，不会发送邮箱或
-            Canvas 凭据。
+      {searchQuery.trim() && !detail.pending_body_sync && (
+        <div
+          className="mail-body-search"
+          role="search"
+          aria-label="正文搜索结果"
+        >
+          <span role="status">
+            {searchedBody.count
+              ? `正文 ${currentIndex + 1} / ${searchedBody.count}`
+              : "正文无匹配"}
           </span>
-          <Button
+          <button
             type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setImageConsent(messageIdentity)}
-          >
-            加载此邮件外部图片
-          </Button>
-        </div>
-      )}
-      {hasPublicImages && !detail.pending_body_sync && (
-        <div className="message-image-consent">
-          <span>
-            外部图片匿名加载，发件方可能获知访问记录；不会发送邮箱或 Canvas
-            凭据。
-          </span>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
+            aria-label="上一个正文匹配"
+            disabled={!searchedBody.count}
             onClick={() =>
-              setPausedImages(imagesPaused ? null : messageIdentity)
+              setSearchIndex(
+                (currentIndex + searchedBody.count - 1) % searchedBody.count,
+              )
             }
           >
-            {imagesPaused ? "加载外部图片" : "暂停外部图片"}
-          </Button>
+            <ChevronUp size={16} />
+          </button>
+          <button
+            type="button"
+            aria-label="下一个正文匹配"
+            disabled={!searchedBody.count}
+            onClick={() =>
+              setSearchIndex((currentIndex + 1) % searchedBody.count)
+            }
+          >
+            <ChevronDown size={16} />
+          </button>
         </div>
       )}
       {detail.pending_body_sync ? (
@@ -533,12 +540,16 @@ export function MessageDetailContent({
           tabIndex={0}
           onClick={handleBodyClick}
           onKeyDown={handleBodyKeyDown}
-          dangerouslySetInnerHTML={{ __html: safeHtml }}
+          dangerouslySetInnerHTML={{ __html: searchedBody.html }}
         />
       ) : (
-        <div className="message-detail-body" role="document" tabIndex={0}>
-          {detail.body || "（无正文）"}
-        </div>
+        <div
+          ref={bodyRef}
+          className="message-detail-body"
+          role="document"
+          tabIndex={0}
+          dangerouslySetInnerHTML={{ __html: searchedBody.html }}
+        />
       )}
 
       {detail.attachments.length > 0 && (
@@ -604,7 +615,9 @@ export function MessageDetailContent({
                         type="button"
                         variant="outline"
                         size="sm"
-                        onClick={() => void openLink(attachment.url)}
+                        onClick={() =>
+                          requestExternalNavigation(attachment.url)
+                        }
                       >
                         在浏览器打开
                       </Button>

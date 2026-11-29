@@ -370,6 +370,7 @@ export function updateSettings(
       | "ai_attachment_context_budget"
       | "ai_auto_open_activity"
       | "ai_code_line_numbers"
+      | "mail_block_external_resources"
       | "theme_mode"
     >
   >,
@@ -1779,30 +1780,6 @@ export function cancelKnowledgeCompiler() {
     "knowledge_compiler_cancel",
   );
 }
-export function listLocalProjects() {
-  return invoke<import("@/lib/types").LocalProjectList>("local_projects_list");
-}
-
-export function addLocalProject(sourceRoot: string, targetRoot: string) {
-  return invoke<import("@/lib/types").LocalProject>("local_projects_add", {
-    source_root: sourceRoot,
-    target_root: targetRoot,
-  });
-}
-
-export function refreshLocalProject(projectId: string) {
-  return invoke<import("@/lib/types").LocalProject>("local_projects_refresh", {
-    project_id: projectId,
-  });
-}
-
-export function removeLocalProject(projectId: string) {
-  return invoke<{ project_id: string; removed: boolean }>(
-    "local_projects_remove",
-    { project_id: projectId },
-  );
-}
-
 export const getRecordingASRStatus = () =>
   invoke<import("@/lib/types").RecordingASRStatus>("recording_asr_status");
 export const getRecordingASRJobs = (limit = 100) =>

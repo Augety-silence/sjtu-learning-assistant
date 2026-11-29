@@ -167,8 +167,8 @@ describe("Canvas Helper 页面集成", () => {
     render(<App />);
     expect(await screen.findByRole("button", { name: "日程" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "课程视频" })).toBeTruthy();
-    expect(screen.getByRole("region", { name: "AI 对话" })).toBeTruthy();
-    expect(screen.getByRole("textbox", { name: "直接询问 AI" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "AI 助手" })).toBeTruthy();
+
     expect(screen.queryByRole("button", { name: "截止事项" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Canvas Agent" })).toBeNull();
     expect(screen.queryByRole("button", { name: "成绩" })).toBeNull();
@@ -180,7 +180,7 @@ describe("Canvas Helper 页面集成", () => {
       await screen.findByRole("heading", { level: 1, name: "日程" }),
     ).toBeTruthy();
     expect(screen.getByRole("tab", { name: "月历" })).toBeTruthy();
-    fireEvent.mouseDown(screen.getByRole("tab", { name: "待处理" }), {
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "待处理" }), {
       button: 0,
       ctrlKey: false,
     });
@@ -246,6 +246,6 @@ describe("Canvas Helper 页面集成", () => {
       await screen.findByRole("heading", { name: "课程视频" }),
     ).toBeTruthy();
     expect(getCourseMedia).toHaveBeenCalledWith(12);
-    expect(screen.getByRole("region", { name: "AI 对话" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "AI 助手" })).toBeTruthy();
   });
 });

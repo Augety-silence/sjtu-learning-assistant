@@ -10,7 +10,7 @@ import {
   updateSettings,
 } from "@/lib/api";
 import type { SettingsStatus } from "@/lib/types";
-import "./asr-settings.css";
+
 import { RecordingASRPanel } from "./RecordingASRPanel";
 
 export function ASRSettingsPanel({

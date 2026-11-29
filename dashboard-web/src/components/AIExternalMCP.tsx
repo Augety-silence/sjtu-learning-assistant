@@ -10,6 +10,7 @@ import {
 import { useEffect, useState } from "react";
 import { ExtensionSwitch } from "@/components/AIExtensionSkills";
 import { ExtensionConfigDialog } from "@/components/ExtensionConfigDialog";
+import { KnowledgeMCPConnection } from "@/components/KnowledgeMCPConnection";
 import { invoke } from "@/lib/api";
 import type { ExternalMCPService } from "@/lib/types";
 
@@ -69,7 +70,7 @@ export function AIExternalMCP() {
   return (
     <div className="extension-library">
       <div className="extension-toolbar">
-        <p>启用服务后，综合助手可按需调用；资料库助手不连接外部服务。</p>
+        <KnowledgeMCPConnection />
         <button type="button" onClick={() => setEditing((v) => !v)}>
           <Plus size={15} />
           添加 / 导入

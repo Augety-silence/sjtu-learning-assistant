@@ -280,43 +280,9 @@ class DesktopBridgeTests(unittest.TestCase):
                 self.assertFalse(result["ok"])
                 self.assertEqual("not_allowed", result["error"]["code"])
 
-    def test_local_project_actions_are_allowlisted_and_strict(self):
-        listed = self.bridge.invoke("local_projects_list", {})
-        self.assertEqual([], listed["data"]["items"])
-
-        added = self.bridge.invoke(
-            "local_projects_add",
-            {
-                "source_root": "/Users/student/Courses",
-                "target_root": "/Users/student/Vault",
-            },
-        )
-        self.assertTrue(added["ok"])
-        self.assertEqual(
-            "/Users/student/Courses", added["data"]["source_root"]
-        )
-
-        project_id = "0123456789abcdef01234567"
-        refreshed = self.bridge.invoke(
-            "local_projects_refresh", {"project_id": project_id}
-        )
-        self.assertEqual("refreshed", refreshed["data"]["status"])
-        removed = self.bridge.invoke(
-            "local_projects_remove", {"project_id": project_id}
-        )
-        self.assertTrue(removed["data"]["removed"])
-
-        for action, payload in (
-            ("local_projects_list", {"unexpected": True}),
-            ("local_projects_add", {"source_root": "/tmp/source"}),
-            ("local_projects_refresh", {"project_id": ""}),
-            ("local_projects_remove", {"project_id": project_id, "extra": True}),
-        ):
-            with self.subTest(action=action):
-                self.assertEqual(
-                    "operation_failed",
-                    self.bridge.invoke(action, payload)["error"]["code"],
-                )
+    def test_retired_local_projects_are_not_exposed(self):
+        for action in ("local_projects_list", "local_projects_add", "local_projects_refresh", "local_projects_remove"):
+            self.assertEqual("not_allowed", self.bridge.invoke(action, {})["error"]["code"])
 
     def test_debug_bundle_export_is_allowlisted_and_does_not_return_path(self):
         bundle = FakeDiagnosticBundle()

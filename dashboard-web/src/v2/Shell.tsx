@@ -2,8 +2,8 @@ import {
   CalendarDays,
   ChevronDown,
   ClipboardCheck,
-  FolderKanban,
   FolderOpen,
+  GripVertical,
   HardDrive,
   Home,
   LibraryBig,
@@ -25,7 +25,8 @@ import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import { invoke } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import type { SyncStatus, ViewName } from "@/lib/types";
-import { V2Button, V2Dialog } from "./primitives";
+import { useMainSidebar } from "@/lib/useMainSidebar";
+import { V2Button } from "./primitives";
 import "./sync-loading.css";
 
 const navigation = [
@@ -40,11 +41,10 @@ const navigation = [
   { id: "ai-chat", label: "AI 助手", icon: MessageSquare },
 ] as const;
 export const pageTitles: Record<string, string> = Object.fromEntries(
-  [
-    ...navigation,
-    { id: "settings", label: "设置" },
-    { id: "local-projects", label: "资料项目" },
-  ].map((n) => [n.id, n.label]),
+  [...navigation, { id: "settings", label: "设置" }].map((n) => [
+    n.id,
+    n.label,
+  ]),
 );
 export function V2Brand({ onClick }: { onClick: () => void }) {
   return (
@@ -100,12 +100,12 @@ export function V2Sync({
       <button
         type="button"
         ref={trigger}
-        className="v2-button"
+        className="v2-button v2-sync-trigger"
         aria-expanded={open}
         aria-label="同步模块"
         onClick={() => setOpen(!open)}
       >
-        {syncing ? <LoadingSpinner size={15} /> : <RefreshCw size={15} />}
+        {syncing ? <LoadingSpinner size={18} /> : <RefreshCw size={18} />}
         {syncing ? "同步中" : "同步"}
         <ChevronDown size={14} />
       </button>
@@ -146,110 +146,6 @@ export function V2Sync({
     </>
   );
 }
-export function V2OperationTree() {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <V2Button onClick={() => setOpen(true)}>功能操作树</V2Button>
-      {open && (
-        <V2Dialog title="功能操作树" onClose={() => setOpen(false)}>
-          <div className="v2-operation-tree">
-            {[
-              {
-                name: "概览",
-                steps: [
-                  "查看24小时内截止 → 作业中心",
-                  "查看最新消息 → 消息详情",
-                  "查看今日日程 → 日程",
-                  "本周学习安排 → AI 助手",
-                ],
-              },
-              {
-                name: "日程",
-                steps: [
-                  "选择日期 → 查看日程详情",
-                  "空白日历／添加日程 → 本机个人日程",
-                  "导入ICS → 原课表同步",
-                  "Canvas作业日程 → 作业中心",
-                ],
-              },
-              {
-                name: "消息",
-                steps: [
-                  "邮件／Canvas公告／Canvas作业 → 搜索、已读与详情",
-                  "附件 → 本地打开／下载",
-                ],
-              },
-              {
-                name: "作业中心",
-                steps: [
-                  "课程及状态筛选 → 作业列表 → 详细要求",
-                  "文件／文本／链接 → 确认提交 → Canvas回读",
-                ],
-              },
-              {
-                name: "课程资料",
-                steps: [
-                  "所有学期 → 课程目录 → 文件",
-                  "下载／本地打开／Finder定位／预览",
-                  "移动／恢复分类 → 原文件操作",
-                ],
-              },
-              {
-                name: "课程视频",
-                steps: [
-                  "课程选择 → 录像 → 流式播放",
-                  "倍速／字幕跳转／全屏／PPT切换",
-                  "进度记忆／字幕同步／课件PDF",
-                ],
-              },
-              {
-                name: "交大云盘",
-                steps: [
-                  "我的文件 → 浏览、搜索、上传、多选下载",
-                  "本地同步 → 原备份与传输任务",
-                  "冲突确认 → 原续传队列",
-                ],
-              },
-              {
-                name: "课程知识库",
-                steps: [
-                  "编译产物目录 → 已完成文档 → 阅读／本地打开",
-                  "同步与编译队列 → 状态／重试／安全停止",
-                ],
-              },
-              {
-                name: "AI 助手",
-                steps: [
-                  "助理选择 → 新建／历史会话 → 流式对话",
-                  "技能／MCP／工作区 → 中央配置",
-                  "本地附件／文件修改提议 → 差异确认",
-                  "Activity工具轨迹／补充指令／停止任务",
-                ],
-              },
-              {
-                name: "设置",
-                steps: [
-                  "账户、模型、语音与同步配置",
-                  "本地目录／数据库／诊断／更新",
-                ],
-              },
-            ].map((group) => (
-              <details key={group.name} open>
-                <summary>{group.name}</summary>
-                <ul>
-                  {group.steps.map((step) => (
-                    <li key={step}>{step}</li>
-                  ))}
-                </ul>
-              </details>
-            ))}
-          </div>
-        </V2Dialog>
-      )}
-    </>
-  );
-}
 export function V2Shell({
   view,
   setView,
@@ -274,18 +170,46 @@ export function V2Shell({
   headerActions?: ReactNode;
   children: ReactNode;
 }) {
+  const sidebar = useMainSidebar();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const previousView = useRef(view);
+  useEffect(() => {
+    if (previousView.current !== view)
+      heading.current?.focus({ preventScroll: true });
+    previousView.current = view;
+  }, [view]);
   const select = (id: ViewName) => {
     if (id === "ai-chat") onOpenAI();
     else setView(id);
     setDrawerOpen(false);
   };
   return (
-    <div className="v2-shell" data-view={view}>
+    <div
+      className="v2-shell"
+      data-view={view}
+      data-sidebar-side={sidebar.side}
+      style={sidebar.style}
+    >
       <aside
         className={`v2-sidebar ${drawerOpen ? "open" : ""}`}
         aria-label="学习空间"
       >
-        <V2Brand onClick={() => select("overview")} />
+        <div className="v2-brand-row">
+          <V2Brand onClick={() => select("overview")} />
+          <button
+            type="button"
+            className="v2-sidebar-grip"
+            title="拖动以左右停靠；点击切换位置"
+            aria-label="移动主侧边栏"
+            onPointerDown={(event) => sidebar.begin("move", event)}
+            onClick={(event) => {
+              if (event.detail === 0)
+                sidebar.dock(sidebar.side === "left" ? "right" : "left");
+            }}
+          >
+            <GripVertical size={16} />
+          </button>
+        </div>
         <nav aria-label="主导航">
           {navigation.map((n) => (
             <button
@@ -301,10 +225,7 @@ export function V2Shell({
           ))}
         </nav>
         <footer>
-          {[
-            { id: "settings", label: "设置", icon: Settings },
-            { id: "local-projects", label: "资料项目", icon: FolderKanban },
-          ].map((n) => (
+          {[{ id: "settings", label: "设置", icon: Settings }].map((n) => (
             <button
               type="button"
               key={n.id}
@@ -317,6 +238,31 @@ export function V2Shell({
           ))}
         </footer>
       </aside>
+      <div
+        className="v2-sidebar-resizer"
+        role="separator"
+        aria-label="调整主侧边栏宽度"
+        aria-orientation="vertical"
+        aria-valuenow={sidebar.width}
+        aria-valuemin={192}
+        aria-valuemax={340}
+        tabIndex={0}
+        onPointerDown={(event) => sidebar.begin("resize", event)}
+        onKeyDown={(event) => {
+          if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key))
+            return;
+          event.preventDefault();
+          sidebar.resize(
+            event.key === "Home"
+              ? 192
+              : event.key === "End"
+                ? 340
+                : sidebar.width +
+                  (event.key === "ArrowRight" ? 8 : -8) *
+                    (sidebar.side === "left" ? 1 : -1),
+          );
+        }}
+      />
       {drawerOpen && (
         <button
           type="button"
@@ -337,12 +283,28 @@ export function V2Shell({
             >
               <Menu size={18} />
             </V2Button>
-            <span>学习空间</span>
-            <i>/</i>
-            <strong>{pageTitles[view]}</strong>
+            <h1 ref={heading} tabIndex={-1}>
+              {pageTitles[view]}
+            </h1>
           </div>
           <div>
-            <V2OperationTree />
+            {view === "overview" ? (
+              <V2Button
+                onClick={() => {
+                  select("calendar");
+                  window.setTimeout(
+                    () =>
+                      window.dispatchEvent(new Event("sjtu-v2-create-event")),
+                    50,
+                  );
+                }}
+              >
+                <Plus />
+                添加日程
+              </V2Button>
+            ) : (
+              headerActions
+            )}
             <V2Sync
               status={syncStatus}
               syncing={syncing}
@@ -356,28 +318,6 @@ export function V2Shell({
           id="main-content"
           tabIndex={-1}
         >
-          <header className="v2-page-heading">
-            <h1 tabIndex={-1}>{pageTitles[view]}</h1>
-            <div>
-              {view === "overview" ? (
-                <V2Button
-                  onClick={() => {
-                    select("calendar");
-                    window.setTimeout(
-                      () =>
-                        window.dispatchEvent(new Event("sjtu-v2-create-event")),
-                      50,
-                    );
-                  }}
-                >
-                  <Plus />
-                  添加日程
-                </V2Button>
-              ) : view !== "calendar" ? (
-                headerActions
-              ) : null}
-            </div>
-          </header>
           {children}
         </main>
       </div>

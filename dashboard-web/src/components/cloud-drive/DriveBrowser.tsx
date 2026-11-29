@@ -4,7 +4,6 @@ import {
   CloudOff,
   Copy,
   Download,
-  Eye,
   FileUp,
   FolderInput,
   FolderOpen,
@@ -55,7 +54,6 @@ import type {
   DriveSortOrder,
   DriveSpace,
 } from "@/lib/types";
-import { useUIRelease } from "@/lib/uiRelease";
 import { cn } from "@/lib/utils";
 import { DriveDetails } from "./DriveDetails";
 import { DeleteDialog, NameDialog, TransferDialog } from "./DriveDialogs";
@@ -80,13 +78,22 @@ const DEFAULT_ORDER: Record<DriveSortField, DriveSortOrder> = {
   modified: "desc",
   size: "desc",
 };
-
 type Dialog =
-  | { kind: "mkdir" }
-  | { kind: "rename"; item: DriveItem }
-  | { kind: "delete"; items: DriveItem[] }
-  | { kind: "move" | "copy"; items: DriveItem[] };
-
+  | {
+      kind: "mkdir";
+    }
+  | {
+      kind: "rename";
+      item: DriveItem;
+    }
+  | {
+      kind: "delete";
+      items: DriveItem[];
+    }
+  | {
+      kind: "move" | "copy";
+      items: DriveItem[];
+    };
 type MenuState =
   | {
       kind: "items";
@@ -99,12 +106,10 @@ type MenuState =
       anchor: MenuAnchor;
       trigger: HTMLElement | null;
     };
-
 interface LoadError {
   code: string;
   message: string;
 }
-
 function isTypingTarget(target: EventTarget | null) {
   if (!(target instanceof HTMLElement)) return false;
   return (
@@ -112,17 +117,14 @@ function isTypingTarget(target: EventTarget | null) {
     ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)
   );
 }
-
 function refs(items: DriveItem[]) {
   return items.map((item) => ({
     path: item.path,
     is_directory: item.is_directory,
   }));
 }
-
 /** 交大云盘文件浏览器：浏览、搜索、上传、下载与整理个人空间中的文件。 */
 export function DriveBrowser({ active }: { active: boolean }) {
-  const release = useUIRelease();
   const { showToast } = useToast();
   const { conflict, completion } = useDriveTransfers();
   const [path, setPath] = useState<string[]>([]);
@@ -150,14 +152,12 @@ export function DriveBrowser({ active }: { active: boolean }) {
   const searchRef = useRef<HTMLInputElement>(null);
   const uploadButtonRef = useRef<HTMLButtonElement>(null);
   const lastCompletionRef = useRef(completion.seq);
-
   const items = data?.items ?? [];
   const selectedItems = useMemo(
     () => items.filter((item) => selected.has(itemKey(item))),
     [items, selected],
   );
   const currentName = path.length ? path[path.length - 1] : ROOT_LABEL;
-
   const loadSpace = useCallback(() => {
     const request = ++spaceRequestRef.current;
     getDriveSpace()
@@ -168,16 +168,13 @@ export function DriveBrowser({ active }: { active: boolean }) {
         if (request === spaceRequestRef.current) setSpace(null);
       });
   }, []);
-
   const reload = useCallback((refresh = true) => {
     refreshNextRef.current = refresh;
     setReloadToken((value) => value + 1);
   }, []);
-
   useEffect(() => {
     loadSpace();
   }, [loadSpace]);
-
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setQuery(queryInput.trim());
@@ -185,7 +182,6 @@ export function DriveBrowser({ active }: { active: boolean }) {
     }, 300);
     return () => window.clearTimeout(timer);
   }, [queryInput]);
-
   useEffect(() => {
     const request = ++requestRef.current;
     const refresh = refreshNextRef.current;
@@ -226,7 +222,6 @@ export function DriveBrowser({ active }: { active: boolean }) {
         if (request === requestRef.current) setLoading(false);
       });
   }, [path, page, pageSize, sortBy, order, query, reloadToken]);
-
   // 上传批次结束后，若涉及当前文件夹则刷新列表与容量。
   useEffect(() => {
     if (completion.seq === lastCompletionRef.current) return;
@@ -234,7 +229,6 @@ export function DriveBrowser({ active }: { active: boolean }) {
     if (completion.uploaded > 0) loadSpace();
     if (completion.parents.includes(pathKey(path))) reload(true);
   }, [completion, path, reload, loadSpace]);
-
   const navigate = useCallback((next: string[]) => {
     setPath(next);
     setPage(1);
@@ -245,16 +239,18 @@ export function DriveBrowser({ active }: { active: boolean }) {
     setFocusIndex(0);
     setMenu(null);
   }, []);
-
   const selectOnly = (item: DriveItem, index: number) => {
     setSelected(new Set([itemKey(item)]));
     setAnchorIndex(index);
     setFocusIndex(index);
   };
-
   const handleSelect = (
     { item, index }: RowIntent,
-    mode: { toggle: boolean; range: boolean; checkbox?: boolean },
+    mode: {
+      toggle: boolean;
+      range: boolean;
+      checkbox?: boolean;
+    },
   ) => {
     const key = itemKey(item);
     setFocusIndex(index);
@@ -279,7 +275,6 @@ export function DriveBrowser({ active }: { active: boolean }) {
     }
     setSelected(new Set([key]));
   };
-
   const reportBatch = (result: DriveBatchResult, verb: string) => {
     if (result.failed.length === 0) {
       showToast({
@@ -298,7 +293,6 @@ export function DriveBrowser({ active }: { active: boolean }) {
       duration: 8000,
     });
   };
-
   const withBusy = async <T,>(targets: DriveItem[], run: () => Promise<T>) => {
     const keys = targets.map(itemKey);
     setBusyKeys((previous) => new Set([...previous, ...keys]));
@@ -312,7 +306,6 @@ export function DriveBrowser({ active }: { active: boolean }) {
       });
     }
   };
-
   const download = (targets: DriveItem[]) => {
     const files = targets.filter((item) => !item.is_directory);
     if (files.length === 0) {
@@ -337,12 +330,10 @@ export function DriveBrowser({ active }: { active: boolean }) {
       });
     }
   };
-
   const open = (item: DriveItem) => {
     if (item.is_directory) navigate(item.path);
     else download([item]);
   };
-
   const enqueue = (files: DriveLocalFile[], emptyHint: string) => {
     if (files.length === 0) {
       showToast({ kind: "info", message: emptyHint });
@@ -355,7 +346,6 @@ export function DriveBrowser({ active }: { active: boolean }) {
         message: `${rejected} 个文件超过 2 GiB，无法上传；其余 ${queued} 个已加入传输列表。`,
       });
   };
-
   const pickUpload = async (folder: boolean) => {
     let picked: DriveLocalPick;
     try {
@@ -380,7 +370,6 @@ export function DriveBrowser({ active }: { active: boolean }) {
       folder ? "所选文件夹中没有可上传的文件。" : "没有选择文件。",
     );
   };
-
   const registerDropped = async (files: NativeDroppedFile[]) => {
     const targets = files.slice(0, 200);
     const accepted: DriveLocalFile[] = [];
@@ -412,7 +401,6 @@ export function DriveBrowser({ active }: { active: boolean }) {
     const registered = accepted.filter(Boolean);
     if (registered.length > 0) enqueue(registered, "");
   };
-
   const drop = useNativeFileDrop({
     enabled: active && !error,
     onFiles: (files) => void registerDropped(files),
@@ -422,7 +410,6 @@ export function DriveBrowser({ active }: { active: boolean }) {
         message: "无法读取拖入文件的本地路径，请改用“上传文件”。",
       }),
   });
-
   const sort = (field: DriveSortField) => {
     if (field === sortBy)
       setOrder((value) => (value === "asc" ? "desc" : "asc"));
@@ -432,14 +419,12 @@ export function DriveBrowser({ active }: { active: boolean }) {
     }
     setPage(1);
   };
-
   const askDelete = (targets: DriveItem[]) => {
     if (targets.length) setDialog({ kind: "delete", items: targets });
   };
   const askRename = (targets: DriveItem[]) => {
     if (targets.length === 1) setDialog({ kind: "rename", item: targets[0] });
   };
-
   const itemMenu = (targets: DriveItem[]): DriveMenuItem[] => {
     const single = targets.length === 1 ? targets[0] : null;
     const files = targets.filter((item) => !item.is_directory);
@@ -510,7 +495,6 @@ export function DriveBrowser({ active }: { active: boolean }) {
       },
     ];
   };
-
   const uploadMenu: DriveMenuItem[] = [
     {
       key: "files",
@@ -525,7 +509,6 @@ export function DriveBrowser({ active }: { active: boolean }) {
       onSelect: () => void pickUpload(true),
     },
   ];
-
   const backgroundMenu: DriveMenuItem[] = [
     {
       key: "mkdir",
@@ -542,7 +525,6 @@ export function DriveBrowser({ active }: { active: boolean }) {
       onSelect: () => reload(true),
     },
   ];
-
   const openRowMenu = (target: HTMLElement, targets: DriveItem[]) => {
     const rect = target.getBoundingClientRect();
     setMenu({
@@ -552,7 +534,6 @@ export function DriveBrowser({ active }: { active: boolean }) {
       trigger: target,
     });
   };
-
   const handleRowKey = (
     event: ReactKeyboardEvent<HTMLElement>,
     { item, index }: RowIntent,
@@ -619,7 +600,6 @@ export function DriveBrowser({ active }: { active: boolean }) {
       default:
     }
   };
-
   // 页面级快捷键：/ 搜索、Ctrl/⌘+A 全选、Esc 取消选择、Backspace / Alt+↑ 返回上一级。
   useEffect(() => {
     if (!active) return;
@@ -658,7 +638,6 @@ export function DriveBrowser({ active }: { active: boolean }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [active, dialog, menu, conflict, items, selected, path, navigate]);
-
   const confirmTransfer = async (
     mode: "move" | "copy",
     targets: DriveItem[],
@@ -684,7 +663,6 @@ export function DriveBrowser({ active }: { active: boolean }) {
       });
     }
   };
-
   const confirmDelete = async (targets: DriveItem[]) => {
     try {
       const result = await withBusy(targets, () =>
@@ -699,12 +677,10 @@ export function DriveBrowser({ active }: { active: boolean }) {
       showToast({ kind: "error", message: errorMessage(reason, "删除失败") });
     }
   };
-
   const used = space?.used ?? null;
   const capacity = space?.capacity ?? null;
   const ratio = used !== null && capacity ? Math.min(1, used / capacity) : null;
   const pages = Math.max(1, data?.pages ?? 1);
-
   const renderBody = () => {
     if (error) {
       if (error.code === "auth_required")
@@ -830,7 +806,6 @@ export function DriveBrowser({ active }: { active: boolean }) {
       />
     );
   };
-
   return (
     <div className="drive-browser" hidden={!active}>
       <div className="drive-space-bar">
@@ -865,9 +840,9 @@ export function DriveBrowser({ active }: { active: boolean }) {
       </div>
 
       <div className="drive-toolbar" role="toolbar" aria-label="文件操作">
-        {release === "2" && selectedItems.length > 0 ? (
+        {selectedItems.length > 0 ? (
           <DriveSelectionActions
-            inline={release === "2"}
+            inline={true}
             items={selectedItems}
             onOpen={open}
             onDownload={download}
@@ -1012,22 +987,8 @@ export function DriveBrowser({ active }: { active: boolean }) {
             全部路径搜索“{query}”：{data.total} 个结果
           </span>
         )}
-        {release === "2" && <TransferTray placement="header" active={active} />}
+        {<TransferTray placement="header" active={active} />}
       </div>
-
-      {release !== "2" && selectedItems.length > 0 && (
-        <DriveSelectionActions
-          inline={false}
-          items={selectedItems}
-          onOpen={open}
-          onDownload={download}
-          onRename={askRename}
-          onMove={(items) => setDialog({ kind: "move", items })}
-          onCopy={(items) => setDialog({ kind: "copy", items })}
-          onDelete={askDelete}
-          onClear={() => setSelected(new Set())}
-        />
-      )}
 
       <div className={cn("drive-workspace", detailsOpen && "has-details")}>
         <section

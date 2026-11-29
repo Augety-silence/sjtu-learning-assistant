@@ -1,6 +1,6 @@
-// 既有测试验证保留的经典业务；2.0 测试显式切换版本。
+// All production surfaces use the current interface.
 if (typeof document !== "undefined")
-  document.documentElement.dataset.uiRelease = "classic";
+  document.documentElement.dataset.uiRelease = "2";
 
 import {
   type RenderOptions,

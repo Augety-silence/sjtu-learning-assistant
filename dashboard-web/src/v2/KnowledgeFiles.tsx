@@ -50,9 +50,6 @@ export function V2KnowledgeFiles({
   return (
     <div className="v2-knowledge-file-layout">
       <aside className="v2-knowledge-directory">
-        <header>
-          <strong>课程知识库</strong>
-        </header>
         <nav aria-label="课程与课时文件夹">
           <V2Button
             aria-pressed={!folder && !sourceId}

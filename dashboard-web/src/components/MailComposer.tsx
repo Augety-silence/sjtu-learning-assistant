@@ -1,15 +1,3 @@
-import {
-  FileAudio,
-  FileText,
-  FileVideo,
-  Image,
-  LoaderCircle,
-  Paperclip,
-  Send,
-  X,
-} from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/Button";
 import {
   getMailDeliveryStatus,
@@ -26,6 +14,18 @@ import {
 } from "@/lib/api";
 import { useModalFocus } from "@/lib/useModalFocus";
 import "@/v2/mail-composer.css";
+import {
+  FileAudio,
+  FileText,
+  FileVideo,
+  Image,
+  LoaderCircle,
+  Paperclip,
+  Send,
+  X,
+} from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 export const emptyMailDraft = (): MailDraft => ({
   to: "",

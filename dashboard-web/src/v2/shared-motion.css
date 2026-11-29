@@ -1,0 +1,91 @@
+:root { --motion-instant:80ms; --motion-fast:120ms; --motion-control:160ms; --motion-enter:220ms; --motion-panel:300ms; --ease-motion-out:cubic-bezier(.22,.8,.22,1); --ease-motion-in:cubic-bezier(.4,0,1,1); }
+@keyframes ai-stream-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes archive-pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+@keyframes drive-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes drive-indeterminate {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}
+@keyframes drive-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes drive-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes toast-countdown {
+  to {
+    transform: scaleX(0);
+  }
+}
+@keyframes ai-pulse {
+  to { opacity: 0.35; transform: translateX(2px); }
+}
+@keyframes ai-attachment-spin { to { transform: rotate(360deg); } }
+@keyframes status-running-pulse {
+  50% {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--action-primary) 16%, transparent);
+  }
+}
+@keyframes video-skeleton-pulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.9; }
+}
+@keyframes video-status-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes video-feedback-in {
+  from { opacity: 0; transform: translate(-50%, 4px); }
+}
+@keyframes schedule-skeleton {
+  50% {
+    opacity: 0.56;
+  }
+}
+@keyframes page-block-enter {
+  from { opacity: 0.64; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes page-block-fade {
+  from { opacity: 0.64; }
+  to { opacity: 1; }
+}
+@keyframes content-reveal-in {
+  from { opacity: 0.55; }
+  to { opacity: 1; }
+}
+
+[data-content-reveal="ready"] { animation:content-reveal-in var(--content-reveal-duration,320ms) ease-out; }
+[data-content-reveal="loading"] { animation:none; }
+@media (prefers-reduced-motion: reduce) { [data-content-reveal] { animation:none; } }
