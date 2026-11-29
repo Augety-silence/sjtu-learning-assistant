@@ -2,6 +2,12 @@ name: CI
 
 on:
   workflow_dispatch:
+    inputs:
+      windows_only:
+        description: 仅生成 Windows 安装包，跳过 macOS 构建
+        required: false
+        default: false
+        type: boolean
   push:
     branches:
       - main
@@ -102,6 +108,7 @@ jobs:
         run: python3 scripts/scan_secrets.py
 
   macos-app:
+    if: github.event_name != 'workflow_dispatch' || !inputs.windows_only
     runs-on: macos-15
     needs: [python-tests, frontend, licenses, secret-scan]
     steps:
@@ -145,7 +152,7 @@ jobs:
 
   windows-app:
     runs-on: windows-latest
-    needs: [python-tests, frontend, licenses, secret-scan]
+    needs: [python-tests, windows-pytest, frontend, licenses, secret-scan]
     steps:
       - name: Preserve source and recipe bytes
         shell: pwsh
