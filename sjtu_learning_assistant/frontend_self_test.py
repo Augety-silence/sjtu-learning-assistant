@@ -34,8 +34,9 @@ PROBE = r"""(() => {
   const appShell = !!(shell && box.width > 0 && box.height > 0 &&
     document.documentElement.dataset.uiRelease === '2' &&
     shell.querySelector('.v2-sidebar nav[aria-label="主导航"] button') &&
-    shell.querySelector('.v2-main .v2-app-header') &&
-    shell.querySelector('.v2-content .v2-page-heading h1'));
+    shell.querySelector('.v2-main .v2-app-header h1')?.textContent.trim() &&
+    shell.querySelectorAll('.v2-app-header h1').length === 1 &&
+    shell.querySelector('.v2-content'));
   const rootError = !!document.querySelector('#root > main > .state-error[role="alert"]');
   const moduleScript = !!document.querySelector('script[type="module"][src]');
   if (ready && !window.__sjtuStartupProbeSent) {
