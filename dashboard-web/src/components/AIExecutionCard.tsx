@@ -3,7 +3,6 @@ import {
   CheckCircle2,
   ChevronRight,
   CircleSlash2,
-  LoaderCircle,
 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { ExecutionNote } from "@/components/AIExecutionNote";
@@ -14,6 +13,7 @@ import {
   traceFailed,
   traceRejectedCount,
 } from "@/components/AIExecutionTools";
+import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import type { AIAgentLiveStatus, AIAgentTrace, AIToolRun } from "@/lib/types";
 
 export { ExecutionNote } from "@/components/AIExecutionNote";
@@ -227,7 +227,7 @@ export function InlineAgentExecution({
       >
         <span className="ai-turn-trace-status" aria-hidden="true">
           {running ? (
-            <LoaderCircle className="animate-spin" />
+            <LoadingSpinner />
           ) : failed ? (
             <CircleSlash2 />
           ) : (
@@ -256,14 +256,14 @@ export function InlineAgentExecution({
               )}
               {running && (
                 <li className="ai-turn-step-live" aria-live="off">
-                  <LoaderCircle className="animate-spin" aria-hidden="true" />
+                  <LoadingSpinner />
                   <span>{liveText}</span>
                 </li>
               )}
             </ol>
           ) : running ? (
             <p className="ai-turn-step-live">
-              <LoaderCircle className="animate-spin" aria-hidden="true" />
+              <LoadingSpinner />
               <span>{liveText}</span>
             </p>
           ) : (

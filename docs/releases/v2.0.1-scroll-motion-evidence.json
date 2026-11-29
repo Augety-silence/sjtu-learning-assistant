@@ -1,0 +1,358 @@
+{
+  "version": "2.0.1",
+  "native": {
+    "ok": true,
+    "synthetic": true,
+    "production_writes": 0,
+    "checks": [
+      {
+        "width": 1000,
+        "mode": "light",
+        "previews": {
+          "count": 4,
+          "widths": [
+            155.5,
+            155.5,
+            155.5,
+            155.5
+          ],
+          "overflow": false,
+          "selected": "light"
+        },
+        "ok": true
+      },
+      {
+        "width": 1000,
+        "mode": "dark",
+        "previews": {
+          "count": 4,
+          "widths": [
+            155.5,
+            155.5,
+            155.5,
+            155.5
+          ],
+          "overflow": false,
+          "selected": "dark"
+        },
+        "ok": true
+      },
+      {
+        "width": 1000,
+        "mode": "system",
+        "previews": {
+          "count": 4,
+          "widths": [
+            155.5,
+            155.5,
+            155.5,
+            155.5
+          ],
+          "overflow": false,
+          "selected": "system"
+        },
+        "ok": true
+      },
+      {
+        "width": 1000,
+        "mode": "aime",
+        "previews": {
+          "count": 4,
+          "widths": [
+            155.5,
+            155.5,
+            155.5,
+            155.5
+          ],
+          "overflow": false,
+          "selected": "aime"
+        },
+        "ok": true
+      },
+      {
+        "width": 760,
+        "mode": "light",
+        "previews": {
+          "count": 4,
+          "widths": [
+            209,
+            209,
+            209,
+            209
+          ],
+          "overflow": false,
+          "selected": "light"
+        },
+        "ok": true
+      },
+      {
+        "width": 760,
+        "mode": "dark",
+        "previews": {
+          "count": 4,
+          "widths": [
+            209,
+            209,
+            209,
+            209
+          ],
+          "overflow": false,
+          "selected": "dark"
+        },
+        "ok": true
+      },
+      {
+        "width": 760,
+        "mode": "system",
+        "previews": {
+          "count": 4,
+          "widths": [
+            209,
+            209,
+            209,
+            209
+          ],
+          "overflow": false,
+          "selected": "system"
+        },
+        "ok": true
+      },
+      {
+        "width": 760,
+        "mode": "aime",
+        "previews": {
+          "count": 4,
+          "widths": [
+            209,
+            209,
+            209,
+            209
+          ],
+          "overflow": false,
+          "selected": "aime"
+        },
+        "ok": true
+      },
+      {
+        "loading": {
+          "dynamic": true,
+          "static_skeletons": 0,
+          "warning_stroke": "none",
+          "warning_fill": "rgb(244, 196, 79)"
+        },
+        "samples": [
+          {
+            "x": 43,
+            "y": 95,
+            "transform": "matrix(0.998402, 0.056519, -0.056519, 0.998402, 0, 0)",
+            "duration": "1s",
+            "easing": "linear",
+            "viewBox": "0 0 24 24",
+            "glyph": true
+          },
+          {
+            "x": 43,
+            "y": 95,
+            "transform": "matrix(0.509041, 0.860742, -0.860742, 0.509041, 0, 0)",
+            "duration": "1s",
+            "easing": "linear",
+            "viewBox": "0 0 24 24",
+            "glyph": true
+          },
+          {
+            "x": 43,
+            "y": 95,
+            "transform": "matrix(-0.425779, 0.904827, -0.904827, -0.425779, 0, 0)",
+            "duration": "1s",
+            "easing": "linear",
+            "viewBox": "0 0 24 24",
+            "glyph": true
+          },
+          {
+            "x": 43,
+            "y": 95,
+            "transform": "matrix(-0.988652, 0.150226, -0.150226, -0.988652, 0, 0)",
+            "duration": "1s",
+            "easing": "linear",
+            "viewBox": "0 0 24 24",
+            "glyph": true
+          },
+          {
+            "x": 43,
+            "y": 95,
+            "transform": "matrix(-0.689114, -0.724653, 0.724653, -0.689114, 0, 0)",
+            "duration": "1s",
+            "easing": "linear",
+            "viewBox": "0 0 24 24",
+            "glyph": true
+          },
+          {
+            "x": 43,
+            "y": 95,
+            "transform": "matrix(0.218143, -0.975917, 0.975917, 0.218143, 0, 0)",
+            "duration": "1s",
+            "easing": "linear",
+            "viewBox": "0 0 24 24",
+            "glyph": true
+          },
+          {
+            "x": 43,
+            "y": 95,
+            "transform": "matrix(0.920232, -0.391374, 0.391374, 0.920232, 0, 0)",
+            "duration": "1s",
+            "easing": "linear",
+            "viewBox": "0 0 24 24",
+            "glyph": true
+          },
+          {
+            "x": 43,
+            "y": 95,
+            "transform": "matrix(0.837528, 0.546394, -0.546394, 0.837528, 0, 0)",
+            "duration": "1s",
+            "easing": "linear",
+            "viewBox": "0 0 24 24",
+            "glyph": true
+          }
+        ],
+        "ok": true
+      },
+      {
+        "scroll": {
+          "scrolls": [
+            "ui2-floating-menu sync-floating-menu"
+          ],
+          "scrollTop": 180,
+          "bodyScroll": 0,
+          "bottom": 462,
+          "viewport": 792
+        },
+        "ok": true
+      },
+      {
+        "reduced_motion_rules_applied": true,
+        "keyboard_escape": true,
+        "ok": true
+      }
+    ],
+    "rotation_samples": [
+      {
+        "x": 43,
+        "y": 95,
+        "transform": "matrix(0.998402, 0.056519, -0.056519, 0.998402, 0, 0)",
+        "duration": "1s",
+        "easing": "linear",
+        "viewBox": "0 0 24 24",
+        "glyph": true
+      },
+      {
+        "x": 43,
+        "y": 95,
+        "transform": "matrix(0.509041, 0.860742, -0.860742, 0.509041, 0, 0)",
+        "duration": "1s",
+        "easing": "linear",
+        "viewBox": "0 0 24 24",
+        "glyph": true
+      },
+      {
+        "x": 43,
+        "y": 95,
+        "transform": "matrix(-0.425779, 0.904827, -0.904827, -0.425779, 0, 0)",
+        "duration": "1s",
+        "easing": "linear",
+        "viewBox": "0 0 24 24",
+        "glyph": true
+      },
+      {
+        "x": 43,
+        "y": 95,
+        "transform": "matrix(-0.988652, 0.150226, -0.150226, -0.988652, 0, 0)",
+        "duration": "1s",
+        "easing": "linear",
+        "viewBox": "0 0 24 24",
+        "glyph": true
+      },
+      {
+        "x": 43,
+        "y": 95,
+        "transform": "matrix(-0.689114, -0.724653, 0.724653, -0.689114, 0, 0)",
+        "duration": "1s",
+        "easing": "linear",
+        "viewBox": "0 0 24 24",
+        "glyph": true
+      },
+      {
+        "x": 43,
+        "y": 95,
+        "transform": "matrix(0.218143, -0.975917, 0.975917, 0.218143, 0, 0)",
+        "duration": "1s",
+        "easing": "linear",
+        "viewBox": "0 0 24 24",
+        "glyph": true
+      },
+      {
+        "x": 43,
+        "y": 95,
+        "transform": "matrix(0.920232, -0.391374, 0.391374, 0.920232, 0, 0)",
+        "duration": "1s",
+        "easing": "linear",
+        "viewBox": "0 0 24 24",
+        "glyph": true
+      },
+      {
+        "x": 43,
+        "y": 95,
+        "transform": "matrix(0.837528, 0.546394, -0.546394, 0.837528, 0, 0)",
+        "duration": "1s",
+        "easing": "linear",
+        "viewBox": "0 0 24 24",
+        "glyph": true
+      }
+    ],
+    "system_reduce_motion": false
+  },
+  "installed": {
+    "version": "2.0.1",
+    "executable_equal": true,
+    "frontend_equal": true,
+    "frontend_files": 280,
+    "running": true,
+    "ai_enabled": true
+  },
+  "startup": {
+    "app_shell": true,
+    "backend": "reject-only",
+    "bridge_ready": true,
+    "data_isolated": true,
+    "frontend": {
+      "fingerprint": "9f00089f05a2d87b",
+      "path": "dashboard-web/dist/index.html",
+      "sha256": "9f00089f05a2d87b526dbbb994f7ad2a0d26cc6ce93c68a0aab797827e07cbeb"
+    },
+    "network_blocked": true,
+    "reason": "ok",
+    "renderer": "wkwebview",
+    "result": "passed",
+    "schema_version": 1
+  },
+  "deployment": {
+    "installed": true,
+    "protected_files": 70033,
+    "protected_files_changed": 0,
+    "restored": true
+  },
+  "tests": {
+    "frontend": 711,
+    "lint": true,
+    "production_build": true
+  },
+  "gates": {
+    "macos_bundle": true,
+    "ffmpeg": true,
+    "office_generation_readback": true,
+    "frozen_startup": true
+  },
+  "signing": "ad-hoc",
+  "github_pushed": false,
+  "windows_native_tested": false,
+  "reduced_motion": "CSS rules simulated; system setting unchanged"
+}

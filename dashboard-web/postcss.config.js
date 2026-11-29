@@ -12,6 +12,7 @@ const classicScope = {
         ""
       ).replaceAll("\\", "/");
       if (!file.includes("/src/") || file.includes("node_modules")) return;
+      if (file.endsWith("/components/ui/loading-spinner.css")) return;
       let parent = rule.parent;
       while (parent) {
         if (parent.type === "atrule" && /keyframes$/i.test(parent.name)) return;

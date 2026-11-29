@@ -1,6 +1,7 @@
 import { Slot } from "@radix-ui/react-slot";
 import { cva, type VariantProps } from "class-variance-authority";
 import * as React from "react";
+import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import { useUIRelease } from "@/lib/uiRelease";
 import { cn } from "@/lib/utils";
 
@@ -69,7 +70,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         disabled={!asChild ? disabled || loading : undefined}
         {...props}
       >
-        {loading && <span className="button-spinner" aria-hidden="true" />}
+        {loading && <LoadingSpinner size={14} />}
         {loading && loadingLabel ? loadingLabel : children}
       </Component>
     );

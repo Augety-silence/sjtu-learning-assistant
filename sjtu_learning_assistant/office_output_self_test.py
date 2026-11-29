@@ -142,7 +142,7 @@ def _native(html, ids, store, root, report):
                     window.load_url(html.resolve().as_uri()+'?id='+ident+('&dark=1' if dark else ''))
                     wait("!!Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='预览文件')")
                     phase = 'warning_style'
-                    warning = window.evaluate_js("(()=>{const badges=Array.from(document.querySelectorAll('.ai-session-task-badge'));return badges.length===2&&badges.every(b=>getComputedStyle(b).borderWidth==='0px'&&getComputedStyle(b).backgroundColor==='rgb(244, 196, 79)'&&!b.querySelector('svg')&&b.textContent==='!')})()")
+                    warning = window.evaluate_js("(()=>{const badges=Array.from(document.querySelectorAll('.ai-session-task-badge'));return badges.length===2&&badges.every(b=>{const c=b.querySelector('svg circle');return getComputedStyle(b).borderWidth==='0px'&&c&&getComputedStyle(c).stroke==='none'&&getComputedStyle(c).fill==='rgb(244, 196, 79)'})})()")
                     if not warning:raise RuntimeError('黄色感叹号样式验收失败')
                     phase = 'office_preview'
                     window.evaluate_js("Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='预览文件').click()")

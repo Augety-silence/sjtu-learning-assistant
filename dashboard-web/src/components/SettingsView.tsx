@@ -6,12 +6,9 @@ import {
   ExternalLink,
   KeyRound,
   Mail,
-  Monitor,
-  Moon,
   PackageOpen,
   Pencil,
   ShieldCheck,
-  Sun,
   X,
 } from "lucide-react";
 import {
@@ -34,15 +31,12 @@ import settingsFirstConfigIllustration from "@/assets/empty-states/settings-firs
 import { AppUpdateStatus } from "@/components/AppUpdateStatus";
 import { ASRSettingsPanel } from "@/components/ASRSettingsPanel";
 import { ErrorState, LoadingState } from "@/components/States";
+import { ThemePreview } from "@/components/ThemePreview";
 import { useToast } from "@/components/Toast";
 import { TokenUsageDashboard } from "@/components/TokenUsageDashboard";
 import { Button } from "@/components/ui/Button";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import { SecretInput } from "@/components/ui/SecretInput";
-import {
-  SelectionIndicator,
-  useSelectionIndicatorId,
-} from "@/components/ui/SelectionIndicator";
 import {
   authorizeUnifiedKeychain,
   checkForUpdates,
@@ -80,15 +74,13 @@ const themeOptions = [
     mode: "system",
     label: "跟随系统",
     description: "自动匹配系统外观",
-    icon: Monitor,
   },
-  { mode: "light", label: "浅色", description: "始终使用浅色外观", icon: Sun },
-  { mode: "dark", label: "深色", description: "始终使用深色外观", icon: Moon },
+  { mode: "light", label: "浅色", description: "始终使用浅色外观" },
+  { mode: "dark", label: "深色", description: "始终使用深色外观" },
   {
     mode: "aime",
     label: "Aime 风格",
     description: "绿色点缀与简洁面板",
-    icon: Sun,
   },
 ] as const;
 
@@ -127,7 +119,6 @@ export function SettingsView({
   onThemeModeChange?: (mode: ThemeMode) => void;
 }) {
   const [status, setStatus] = useState<SettingsStatus | null>(null);
-  const themeIndicatorId = useSelectionIndicatorId("theme-option");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [editing, setEditing] = useState<ConfigKind | null>(null);
@@ -497,37 +488,30 @@ export function SettingsView({
         </p>
       )}
 
-      <section className="settings-panel" aria-labelledby="appearance-title">
+      <section
+        className="settings-panel settings-appearance"
+        aria-labelledby="appearance-title"
+      >
         <div className="section-header">
           <div>
             <h3 id="appearance-title">外观</h3>
           </div>
         </div>
         <div
-          className="theme-options"
+          className="theme-options theme-preview-options"
           role="radiogroup"
           aria-labelledby="appearance-title"
         >
-          {themeOptions.map(({ mode, label, description, icon: Icon }) => {
+          {themeOptions.map(({ mode, label, description }) => {
             const selected = status.theme_mode === mode;
             return (
               <label
                 key={mode}
                 title={description}
-                data-selection-layout-id={themeIndicatorId}
                 className={
-                  selected
-                    ? "theme-option selection-host selection-active is-selected"
-                    : "theme-option selection-host"
+                  selected ? "theme-option is-selected" : "theme-option"
                 }
               >
-                {selected && (
-                  <SelectionIndicator
-                    layoutId={themeIndicatorId}
-                    radius={10}
-                    className="theme-option-indicator"
-                  />
-                )}
                 <input
                   className="sr-only"
                   type="radio"
@@ -537,7 +521,7 @@ export function SettingsView({
                   disabled={Boolean(busy)}
                   onChange={() => void update({ theme_mode: mode })}
                 />
-                <Icon aria-hidden="true" />
+                <ThemePreview mode={mode} />
                 <span>
                   <strong>{label}</strong>
                 </span>

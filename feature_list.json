@@ -34,6 +34,24 @@
       "test_status": "passed",
       "test_output": "真机迁移/录像、模型生成、冻结包回读、原生预览、安装启动与资源一致性已通过。",
       "passes": true
+    },
+    {
+      "id": "feat-003",
+      "category": "ui",
+      "priority": 2,
+      "description": "同步单层滚动、共享圆弧加载、视频接入动态反馈和四模式外观预览",
+      "steps": [
+        "取消同步进度内层滚动",
+        "Lucide统一状态图标并修正CSS构建范围",
+        "视频列表与播放器加载反馈",
+        "四模式缩略图与响应布局",
+        "Mac原生验收与可回退安装"
+      ],
+      "test_command": "npm test && npm run lint && npm run build; python scripts/verify_scroll_motion_macos.py",
+      "status": "completed",
+      "test_status": "passed",
+      "test_output": "711前端测试、Mac原生11组、冻结包门禁与安装后启动通过；280前端文件和主二进制一致，70033保护文件零变化，AI已恢复。",
+      "passes": true
     }
   ]
 }

@@ -1,0 +1,15 @@
+.loading-spinner {
+  display: inline-flex; flex: none; align-items: center; justify-content: center;
+  padding: 0; border: 0; border-radius: 0; vertical-align: middle;
+  transform-origin: 50% 50%; animation: loading-spinner-turn 1s linear infinite;
+}
+.loading-spinner > svg.loading-spinner-glyph {
+  display: block; width: 100%; height: 100%; flex: none; margin: 0;
+  animation: none; transform: none; stroke-width: 2;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+.loading-spinner[data-active="false"] { animation-play-state: paused; }
+@keyframes loading-spinner-turn { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) {
+  .loading-spinner { animation: none; }
+}

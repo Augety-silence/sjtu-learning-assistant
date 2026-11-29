@@ -64,7 +64,7 @@ const videos: CourseVideoItem[] = [
 ];
 
 describe("VideosView", () => {
-  it("在 loading 首帧保留课程、深色播放器与录像列表骨架", () => {
+  it("在 loading 首帧保留课程和播放器，录像接入显示动态反馈", () => {
     const { container } = render(<VideosView videos={[]} loading />);
 
     expect(screen.getByLabelText("正在确认课程")).toBeTruthy();
@@ -73,7 +73,11 @@ describe("VideosView", () => {
     expect(container.querySelector(".video-player-shell")).toBeTruthy();
     expect(
       container.querySelectorAll(".video-recording-skeleton"),
-    ).toHaveLength(4);
+    ).toHaveLength(0);
+    expect(screen.getByText("正在接入课程录像")).toBeTruthy();
+    expect(
+      container.querySelectorAll(".loading-spinner").length,
+    ).toBeGreaterThanOrEqual(2);
     expect(screen.queryByText("需要视频访问权限")).toBeNull();
   });
 

@@ -51,6 +51,11 @@ export function AIFloatingMenu({
       });
     };
     position();
+    const reposition = (event: Event) => {
+      if (event.target instanceof Node && root.current?.contains(event.target))
+        return;
+      position();
+    };
     const dismiss = (e: Event) => {
       const target = e.target as Node;
       if (
@@ -70,12 +75,12 @@ export function AIFloatingMenu({
     document.addEventListener("pointerdown", dismiss);
     document.addEventListener("keydown", keyboard, true);
     window.addEventListener("resize", position);
-    window.addEventListener("scroll", position, true);
+    window.addEventListener("scroll", reposition, true);
     return () => {
       document.removeEventListener("pointerdown", dismiss);
       document.removeEventListener("keydown", keyboard, true);
       window.removeEventListener("resize", position);
-      window.removeEventListener("scroll", position, true);
+      window.removeEventListener("scroll", reposition, true);
     };
   }, [anchorRef, width, placement]);
   return createPortal(

@@ -21,10 +21,12 @@ import logo from "@/assets/app-logo.png";
 import { AIFloatingMenu } from "@/components/AIFloatingMenu";
 import { MarkdownSyncProgress } from "@/components/MarkdownSyncProgress";
 import type { SidebarAIRequest } from "@/components/SidebarAssistant";
+import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import { invoke } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import type { SyncStatus, ViewName } from "@/lib/types";
 import { V2Button, V2Dialog } from "./primitives";
+import "./sync-loading.css";
 
 const navigation = [
   { id: "overview", label: "概览", icon: Home },
@@ -103,7 +105,7 @@ export function V2Sync({
         aria-label="同步模块"
         onClick={() => setOpen(!open)}
       >
-        <RefreshCw size={15} className={syncing ? "v2-spin" : ""} />
+        {syncing ? <LoadingSpinner size={15} /> : <RefreshCw size={15} />}
         {syncing ? "同步中" : "同步"}
         <ChevronDown size={14} />
       </button>
@@ -112,6 +114,7 @@ export function V2Sync({
           anchorRef={trigger}
           onClose={() => setOpen(false)}
           width={360}
+          className="sync-floating-menu"
         >
           <div className="v2-sync">
             <h2>学习数据同步</h2>
@@ -133,6 +136,7 @@ export function V2Sync({
               <strong>{formatDateTime(status?.last_success_at ?? null)}</strong>
             </div>
             <V2Button disabled={syncing} className="primary" onClick={onSync}>
+              {syncing && <LoadingSpinner size={14} />}
               {syncing ? "正在同步…" : "立即同步学习数据"}
             </V2Button>
             <MarkdownSyncProgress embedded onNavigate={onNavigate} />

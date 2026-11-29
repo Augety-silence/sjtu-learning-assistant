@@ -1,6 +1,7 @@
 import { motion, useReducedMotion } from "motion/react";
 import { type ReactNode, useState } from "react";
 import { Button } from "@/components/ui/Button";
+import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import { motionDuration, motionEase } from "@/lib/motion";
 
 export function LoadingState({ label = "正在加载…" }: { label?: string }) {
@@ -15,7 +16,7 @@ export function LoadingState({ label = "正在加载…" }: { label?: string }) 
       animate={{ opacity: 1 }}
       transition={{ duration: motionDuration.fast, ease: motionEase.out }}
     >
-      <span className="spinner" aria-hidden="true" />
+      <LoadingSpinner size={18} />
       {label}
     </motion.div>
   );

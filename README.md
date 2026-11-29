@@ -1,5 +1,7 @@
 # SJTU Learning Assistant
 
+> 最新接续（2026-11-29，滚动、加载与外观预览）：同步浮层统一单层滚动；AI状态使用Lucide圆弧与完成/异常素材，修复共享加载样式未应用到2.0的构建范围；视频接入与播放器准备显示动态圆弧，四种现有风格提供预览缩略图。711前端测试、Lint、生产构建和Mac原生11组通过，减少动态效果以CSS规则模拟。已完成2.0.1本地可回退安装，280前端文件和主二进制一致，70033保护文件零变化，AI恢复。Windows未真机验证，本批不推送GitHub。证据：docs/releases/v2.0.1-scroll-motion-evidence.json。
+
 > 本地补丁 2.0.2（2026-11-28）已安装：在线追问隔离旧邮件、完整姓名相关性过滤、同源空结果停止与短回复。模型仍为 deepseek-chat，Bing 本轮仍无有效人物匹配。见 [本机修复和验收](docs/releases/v2.0.2-search-quality.md)。
 
 > 2.0.0（2026-11-28）：完整界面迭代、外部 Skill／MCP、Mac 原生日历、播放器与悬浮文件预览。Windows 日程和安装兼容范围见 [发行说明](docs/releases/v2.0.0.md)，正式包状态以 GitHub Release 为准。

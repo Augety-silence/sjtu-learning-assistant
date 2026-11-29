@@ -58,12 +58,11 @@
 .ai-history-item.active strong { font-weight: 600; }
 .ai-history-item strong { flex: 1; min-width: 0; }
 .ai-session-task-icon { position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; width: 24px; height: 24px; color: var(--v2-ink); background: var(--v2-bg); border-radius: 5px; }
-.ai-session-task-badge { position: absolute; right: -2px; bottom: -2px; display: flex; align-items: center; justify-content: center; width: 13px; height: 13px; border-radius: 50%; background: #f4c44f; color: #392900; border: 1px solid var(--v2-sidebar); }
-.ai-session-task-badge svg { width: 11px; height: 11px; stroke-width: 2.5; }
-.ai-session-task-icon:is([data-task-state=incomplete], [data-task-state=unknown]) .ai-session-task-badge { border: 0; }
-.ai-session-task-exclamation { font-size: 12px; font-weight: 800; line-height: 1; }
-.ai-session-task-icon[data-task-state=completed] .ai-session-task-badge { background: #258b47; color: white; }
-.ai-session-task-icon[data-task-state=failed] .ai-session-task-badge { background: #c53b41; color: white; }
+.ai-session-task-badge { position: absolute; right: -2px; bottom: -2px; display: flex; align-items: center; justify-content: center; width: 14px; height: 14px; border-radius: 50%; background: transparent; color: #392900; border: 0; --task-badge-fill: #f4c44f; }
+.ai-session-task-badge > svg.ai-session-task-symbol { width: 14px; height: 14px; stroke-width: 2.5; }
+.ai-session-task-symbol > circle { fill: var(--task-badge-fill); stroke: none; }
+.ai-session-task-icon[data-task-state=completed] .ai-session-task-badge { --task-badge-fill: #258b47; color: white; }
+.ai-session-task-icon[data-task-state=failed] .ai-session-task-badge { --task-badge-fill: #c53b41; color: white; }
 .ai-session-task-icon[data-task-state=running] .ai-session-task-badge { background: var(--v2-ink); color: var(--v2-bg); }
 .ui2-task-list > button > span:not(.ai-session-task-icon) { flex: 1; min-width: 0; }
 .ui2-task-list strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

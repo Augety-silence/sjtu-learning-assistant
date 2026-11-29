@@ -5,7 +5,6 @@ import {
   CircleAlert,
   Download,
   FileText,
-  LoaderCircle,
   Maximize2,
   Minimize2,
   MoreHorizontal,
@@ -13,6 +12,8 @@ import {
   Play,
   X,
 } from "lucide-react";
+import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
+import "@/v2/sync-loading.css";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
@@ -2802,7 +2803,7 @@ export function VideosView({
         </video>
       ) : loading ? (
         <div className="video-player-empty video-player-loading" role="status">
-          <LoaderCircle aria-hidden="true" />
+          <LoadingSpinner size={32} />
           <strong>正在准备视频工作台</strong>
           <span>课程与录像会在这里原位载入</span>
         </div>
@@ -2980,17 +2981,14 @@ export function VideosView({
             </div>
           </div>
           {loading ? (
-            <div className="video-list-skeleton" aria-label="正在加载录像列表">
-              {[0, 1, 2, 3].map((item) => (
-                <div className="video-recording-skeleton" key={item}>
-                  <span />
-                  <div>
-                    <span />
-                    <span />
-                    <span />
-                  </div>
-                </div>
-              ))}
+            <div
+              className="video-list-loading"
+              role="status"
+              aria-label="正在加载录像列表"
+            >
+              <LoadingSpinner size={24} />
+              <strong>正在接入课程录像</strong>
+              <span>正在读取课程与可播放录像</span>
             </div>
           ) : permissionDenied ? (
             <div className="video-list-empty">
@@ -3325,10 +3323,7 @@ export function VideosView({
                           aria-live={rowIsLoading ? "polite" : undefined}
                         >
                           {rowIsLoading ? (
-                            <LoaderCircle
-                              className="is-loading"
-                              aria-hidden="true"
-                            />
+                            <LoadingSpinner size={16} />
                           ) : (
                             <Play aria-hidden="true" />
                           )}
@@ -3524,13 +3519,17 @@ export function VideosView({
             </header>
             <div className="video-slide-pane-content" aria-live="polite">
               {slideStatus === "loading" || slideStatus === "processing" ? (
-                <p className="video-slide-pane-message">{slideMessage}</p>
+                <p className="video-slide-pane-message">
+                  <LoadingSpinner /> {slideMessage}
+                </p>
               ) : slideStatus === "error" || slideStatus === "empty" ? (
                 <p className="video-slide-pane-message">{slideMessage}</p>
               ) : slideStatus === "ready" && timedSlidePages.length === 0 ? (
                 <p className="video-slide-pane-message">{slideMessage}</p>
               ) : slideImageLoading ? (
-                <p className="video-slide-pane-message">正在载入当前课件页…</p>
+                <p className="video-slide-pane-message">
+                  <LoadingSpinner /> 正在载入当前课件页…
+                </p>
               ) : slideImageError ? (
                 <p className="video-slide-pane-message">{slideImageError}</p>
               ) : slideImageUrl && activeSlidePage ? (

@@ -1,4 +1,5 @@
-import { Check, ClipboardList, LoaderCircle, X } from "lucide-react";
+import { CircleAlert, CircleCheck, CircleX, ClipboardList } from "lucide-react";
+import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import type { AIChatSessionSummary } from "@/lib/types";
 
 export function AITaskState({
@@ -24,13 +25,13 @@ export function AITaskState({
       <ClipboardList size={17} aria-hidden="true" />
       <span className="ai-session-task-badge" aria-hidden="true">
         {state === "running" ? (
-          <LoaderCircle className="animate-spin" />
+          <LoadingSpinner size={11} />
         ) : state === "completed" ? (
-          <Check />
+          <CircleCheck className="ai-session-task-symbol" />
         ) : state === "failed" ? (
-          <X />
+          <CircleX className="ai-session-task-symbol" />
         ) : (
-          <span className="ai-session-task-exclamation">!</span>
+          <CircleAlert className="ai-session-task-symbol" />
         )}
       </span>
     </span>

@@ -1,0 +1,15 @@
+/* 浮层外框负责唯一的滚动，进度内容自然延伸，不再生成内层滚动条。 */
+.sync-floating-menu { overscroll-behavior: contain; scrollbar-gutter: stable; }
+.sync-floating-menu .v2-sync { max-height: none; overflow: visible; }
+.sync-floating-menu .markdown-progress-host.is-embedded .markdown-progress-window {
+  max-height: none; overflow: visible; width: 100%; border: 0; border-radius: 0;
+  box-shadow: none; padding: 16px 0 0; border-top: 1px solid var(--v2-line);
+}
+.sync-floating-menu .markdown-progress-row { margin-top: 0; }
+.video-list-loading {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 10px; min-height: 180px; padding: 24px 16px; text-align: center; color: var(--v2-ink);
+}
+.video-list-loading strong { font-size: 13px; font-weight: 500; }
+.video-list-loading > span:not(.loading-spinner) { font-size: 12px; line-height: 1.6; }
+.video-player-empty > .loading-spinner { color: currentColor; }
