@@ -102,6 +102,22 @@
       "test_status": "passed",
       "test_output": "716完整/51最终相关前端、16后端和19子测试通过；WKWebView和已安装启动通过，280文件与主程序一致，70042保护文件零变化。",
       "passes": true
+    },
+    {
+      "id": "feat-007",
+      "category": "functional",
+      "priority": 1,
+      "description": "紧凑消息、手动邮件与多模态附件发送、课堂讲义课件可见及单关闭入口",
+      "steps": [
+        "消息卡片固定间距与长标题截断",
+        "原格式多附件、冻结确认、MIME回读、发送去重和未知状态",
+        "读取已有课堂Markdown与课件画面",
+        "原生和冻结包验收、可回退本地部署"
+      ],
+      "status": "completed",
+      "test_status": "passed",
+      "test_output": "726前端、73相关后端；原生与冻结MIME回读通过，280资源及主程序一致，70154保护文件零变化；未发送真实邮件。",
+      "passes": true
     }
   ]
 }

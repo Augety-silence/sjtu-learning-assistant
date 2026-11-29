@@ -1,0 +1,190 @@
+{
+  "implementation_commit": "d84b6562a1710894e4858f64e305ab9fa7fea808",
+  "frontend_files": 280,
+  "changed": [],
+  "binary_matches": true,
+  "installed": {
+    "ai_enabled": true,
+    "backup": "/Users/bytedance/Applications/SJTU App Backups/before-2.0.1-20261129-141646",
+    "paused_at": 1795933006.620432,
+    "installed": true,
+    "installed_at": 1795933022.533833,
+    "protected_files": 70154,
+    "resumed_at": 1795933026.131897
+  },
+  "startup": {
+    "app_shell": true,
+    "backend": "reject-only",
+    "bridge_ready": true,
+    "data_isolated": true,
+    "frontend": {
+      "fingerprint": "99e8c7597b93ef96",
+      "path": "dashboard-web/dist/index.html",
+      "sha256": "99e8c7597b93ef963ebec2d684e73bbd3a6881ed75cff49252f175b5f3600213"
+    },
+    "network_blocked": true,
+    "reason": "ok",
+    "renderer": "wkwebview",
+    "result": "passed",
+    "schema_version": 1
+  },
+  "mail": {
+    "ok": true,
+    "synthetic": true,
+    "production_writes": 0,
+    "real_mail_sent": false,
+    "attachment_formats": 6,
+    "confirmation": true,
+    "deduplicated": true,
+    "bcc_hidden": true
+  },
+  "guide": {
+    "ok": true,
+    "version": "2.0.1",
+    "revision": "2026-11-29-mail-materials",
+    "nodes": 18,
+    "isolated_database": true,
+    "live_model": false,
+    "production_writes": 0,
+    "cases": [
+      {
+        "agent": "general",
+        "ok": true
+      },
+      {
+        "agent": "knowledge",
+        "ok": true
+      }
+    ]
+  },
+  "native": {
+    "ok": true,
+    "synthetic": true,
+    "production_writes": 0,
+    "pointer_events": "simulated",
+    "hardware_three_finger_test": false,
+    "checks": [
+      {
+        "playback": true,
+        "forward_seek": true,
+        "backward_seek": true,
+        "borderless": true,
+        "labels_removed": true
+      },
+      {
+        "width": 1280,
+        "search": {
+          "same_row": true,
+          "search_width": 224,
+          "input_width": 106,
+          "toolbar_width": 962,
+          "inside_toolbar": true,
+          "body_searches": 0,
+          "overflow": false
+        }
+      },
+      {
+        "width": 1000,
+        "search": {
+          "same_row": true,
+          "search_width": 224,
+          "input_width": 106,
+          "toolbar_width": 734,
+          "inside_toolbar": true,
+          "body_searches": 0,
+          "overflow": false
+        }
+      },
+      {
+        "width": 600,
+        "search": {
+          "same_row": true,
+          "search_width": 224,
+          "input_width": 106,
+          "toolbar_width": 558,
+          "inside_toolbar": true,
+          "body_searches": 0,
+          "overflow": false
+        }
+      },
+      {
+        "drag": true,
+        "independent_resize": true,
+        "restore": true
+      },
+      {
+        "document": {
+          "same_row": true,
+          "only_header": true,
+          "overflow": false
+        },
+        "search_highlights": true,
+        "subtitle_seeks": true
+      },
+      {
+        "messages_width": 1280,
+        "density": {
+          "gaps": [
+            4,
+            4
+          ],
+          "first_height": 136.359375,
+          "overflow": false
+        }
+      },
+      {
+        "messages_width": 760,
+        "density": {
+          "gaps": [
+            4,
+            4
+          ],
+          "first_height": 156.15625,
+          "overflow": false
+        }
+      }
+    ],
+    "frame": {
+      "border": "0px",
+      "footer": false,
+      "title": "",
+      "classes": "video-slide-pane video-slide-pane-free video-slide-pane-minimal"
+    },
+    "single_close": true,
+    "materials": {
+      "existing_markdown": true,
+      "inline_courseware": true,
+      "page_navigation": true
+    },
+    "mail": {
+      "synthetic_only": true,
+      "no_real_mail": true,
+      "confirmation": true,
+      "single_submit": true,
+      "attachments": true
+    }
+  },
+  "status": {
+    "ai_enabled": true,
+    "running": true,
+    "inflight": 0,
+    "queued": 0
+  },
+  "version": "2.0.1",
+  "frontend_tests": {
+    "passed": 726,
+    "files": 89,
+    "excluded": "macOS AppleDouble ._*元数据文件"
+  },
+  "targeted_backend_tests": 73,
+  "github_pushed": false,
+  "real_mail_sent": false,
+  "windows_device_tested": false,
+  "bundle_gates": {
+    "codesign": true,
+    "macos": true,
+    "ffmpeg": true,
+    "office": true
+  },
+  "smtp_reference": "https://net.sjtu.edu.cn/info/1191/2699.htm"
+}
