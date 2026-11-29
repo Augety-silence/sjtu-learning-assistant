@@ -1,0 +1,257 @@
+{
+  "version": "2.0.1",
+  "completed_at": "2026-11-29T16:52:21.953332+08:00",
+  "scope": "课程知识库MCP服务、播放器交互与共享导航",
+  "frontend_tests": {
+    "files": 83,
+    "passed": 632,
+    "followup_knowledge_tests": 2,
+    "biome_files": 269,
+    "production_build": "passed"
+  },
+  "backend_tests": {
+    "sandbox_passed": 66,
+    "macos_passed": 66,
+    "subtests_passed": 61
+  },
+  "build": {
+    "commit": "94142d76efbe72060428e3c4dfe71225e92d4b92",
+    "frontend_files": 277,
+    "bundle": "/private/tmp/sjtu-player-build/dist/SJTU Learning Assistant.app",
+    "mail": {
+      "ok": true,
+      "synthetic": true,
+      "production_writes": 0,
+      "real_mail_sent": false,
+      "attachment_formats": 6,
+      "confirmation": true,
+      "deduplicated": true,
+      "bcc_hidden": true
+    },
+    "startup": {
+      "app_shell": true,
+      "backend": "reject-only",
+      "bridge_ready": true,
+      "data_isolated": true,
+      "frontend": {
+        "fingerprint": "bab211cf956967a6",
+        "path": "dashboard-web/dist/index.html",
+        "sha256": "bab211cf956967a6ee8fb1d67e0d7fd6b4b2e4c6648502fb58a58ca3ea3f6064"
+      },
+      "network_blocked": true,
+      "reason": "ok",
+      "renderer": "wkwebview",
+      "result": "passed",
+      "schema_version": 1
+    },
+    "startup_exit": "normal",
+    "startup_seconds": 1.76,
+    "guide": {
+      "ok": true,
+      "version": "2.0.1",
+      "revision": "2026-11-29-player-idle",
+      "nodes": 18,
+      "isolated_database": true,
+      "live_model": false,
+      "production_writes": 0,
+      "cases": [
+        {
+          "agent": "general",
+          "ok": true
+        },
+        {
+          "agent": "knowledge",
+          "ok": true
+        }
+      ]
+    },
+    "knowledge_mcp": {
+      "ok": true,
+      "version": "2.0.1",
+      "server": "sjtu-knowledge",
+      "transport": "frozen-binary-stdio",
+      "tools": [
+        "browse_knowledge_wiki",
+        "get_knowledge_status",
+        "list_compiled_knowledge",
+        "read_compiled_knowledge",
+        "search_compiled_knowledge"
+      ],
+      "read_only": true,
+      "search_executed": true,
+      "synthetic_text_found": true,
+      "synthetic_original_unchanged": true,
+      "forbidden_calls_blocked": [
+        "search_messages",
+        "native_calendar_save",
+        "propose_file_change",
+        "list_workspace_files"
+      ],
+      "production_database_accesses": 0,
+      "real_mail_sent": false
+    }
+  },
+  "deployment": {
+    "implementation_commit": "94142d76efbe72060428e3c4dfe71225e92d4b92",
+    "frontend_files": 277,
+    "changed": [],
+    "binary_matches": true,
+    "installed": {
+      "ai_enabled": true,
+      "backup": "/Users/bytedance/Applications/SJTU App Backups/before-2.0.1-20261129-165121",
+      "paused_at": 1795942281.843955,
+      "installed": true,
+      "installed_at": 1795942297.26385,
+      "protected_files": 70281,
+      "resumed_at": 1795942302.132758
+    },
+    "startup": {
+      "app_shell": true,
+      "backend": "reject-only",
+      "bridge_ready": true,
+      "data_isolated": true,
+      "frontend": {
+        "fingerprint": "bab211cf956967a6",
+        "path": "dashboard-web/dist/index.html",
+        "sha256": "bab211cf956967a6ee8fb1d67e0d7fd6b4b2e4c6648502fb58a58ca3ea3f6064"
+      },
+      "network_blocked": true,
+      "reason": "ok",
+      "renderer": "wkwebview",
+      "result": "passed",
+      "schema_version": 1
+    },
+    "mail": {
+      "ok": true,
+      "synthetic": true,
+      "production_writes": 0,
+      "real_mail_sent": false,
+      "attachment_formats": 6,
+      "confirmation": true,
+      "deduplicated": true,
+      "bcc_hidden": true
+    },
+    "guide": {
+      "ok": true,
+      "version": "2.0.1",
+      "revision": "2026-11-29-player-idle",
+      "nodes": 18,
+      "isolated_database": true,
+      "live_model": false,
+      "production_writes": 0,
+      "cases": [
+        {
+          "agent": "general",
+          "ok": true
+        },
+        {
+          "agent": "knowledge",
+          "ok": true
+        }
+      ]
+    },
+    "knowledge_mcp": {
+      "ok": true,
+      "version": "2.0.1",
+      "server": "sjtu-knowledge",
+      "transport": "frozen-binary-stdio",
+      "tools": [
+        "browse_knowledge_wiki",
+        "get_knowledge_status",
+        "list_compiled_knowledge",
+        "read_compiled_knowledge",
+        "search_compiled_knowledge"
+      ],
+      "read_only": true,
+      "search_executed": true,
+      "synthetic_text_found": true,
+      "synthetic_original_unchanged": true,
+      "forbidden_calls_blocked": [
+        "search_messages",
+        "native_calendar_save",
+        "propose_file_change",
+        "list_workspace_files"
+      ],
+      "production_database_accesses": 0,
+      "real_mail_sent": false
+    },
+    "native": {
+      "ok": true,
+      "synthetic": true,
+      "production_writes": 0,
+      "real_mail_sent": false,
+      "navigation": {
+        "main": {
+          "x": 16,
+          "y": 782,
+          "width": 215,
+          "height": 42,
+          "font": "15px",
+          "navFont": "15px",
+          "iconWidth": 19
+        },
+        "assistant": {
+          "x": 16,
+          "y": 782,
+          "width": 215,
+          "height": 42,
+          "font": "15px",
+          "navFont": "15px",
+          "iconWidth": 19
+        },
+        "shared_settings": true,
+        "skill_icon_replaced": true
+      },
+      "knowledge_mcp_service": {
+        "last_service_row": true,
+        "read_only_tools": 5,
+        "distinct_stdio_mode": true,
+        "config_full_width": true
+      },
+      "default_controls_hidden": true,
+      "captions": {
+        "inside": true,
+        "captionHeight": 29.984375,
+        "videoHeight": 397.125,
+        "noOutsideStrip": true
+      },
+      "keyboard_volume": true,
+      "fade": {
+        "idle_seconds": 3,
+        "first_transition_ms": 3009,
+        "intermediate_frames": 16,
+        "sample_count": 223,
+        "stationary_control_pointer_hides": true
+      },
+      "volume_dimensions": {
+        "buttonWidth": 24,
+        "buttonHeight": 24,
+        "sliderWidth": 44,
+        "sliderHeight": 16,
+        "iconWidth": 14,
+        "iconHeight": 14
+      },
+      "fullscreen": {
+        "round_trips": 3,
+        "same_element": true,
+        "metadata_reload_count": 0,
+        "continues_playing": true
+      },
+      "pause_controls_visible": true
+    },
+    "status": {
+      "ai_enabled": true,
+      "running": true,
+      "inflight": 0,
+      "queued": 0
+    },
+    "protected_source_files_changed": []
+  },
+  "limitations": [
+    "原生界面使用合成事件",
+    "Windows真机及真实三指手势未验证",
+    "没有复验全部长录像"
+  ],
+  "github_pushed": false,
+  "real_mail_sent": false
+}

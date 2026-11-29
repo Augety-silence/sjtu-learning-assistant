@@ -3,6 +3,23 @@
   "project": "SJTU Learning Assistant",
   "features": [
     {
+      "id": "knowledge-mcp-player-idle-20261129",
+      "category": "functional",
+      "priority": 1,
+      "description": "知识库MCP列表服务、共享导航、字幕画面内与3秒渐隐及键盘音量",
+      "steps": [
+        "独立只读知识MCP及服务浮层",
+        "共享设置导航和技能图标",
+        "画面内字幕、3秒渐隐、上下键音量",
+        "原生及冻结协议检查、可回退安装"
+      ],
+      "test_command": "npm --prefix dashboard-web test -- --exclude **/._*",
+      "status": "completed",
+      "test_status": "passed",
+      "passes": true,
+      "test_output": "课程知识库已作为 MCP 服务列表末项，点击浮层配置，独立 stdio 仅提供5个知识只读工具。自动字幕改回画面内部；播放默认隐藏控件，鼠标停留3秒渐隐，上下键调音量，音量按钮缩小。主工作台与AI共享设置控件、侧栏15px字号与技能图标，账户与MCP图标区分。632前端测试、66相关后端及61子测试、Biome、生产构建、WKWebView合成交互和冻结知识MCP真实样本检索通过。2.0.1已在Mac可回退安装；277个前端文件及主二进制一致，70,281个保护文件安装期间无变化，AI已恢复。Windows真机和硬件三指未验收。本批仅本地提交与安装。证据：docs/releases/v2.0.1-player-idle-evidence.json。"
+    },
+    {
       "id": "workspace-refinement-20261129",
       "category": "functional",
       "priority": 1,
