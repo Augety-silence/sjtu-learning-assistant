@@ -20,17 +20,13 @@ import type { AIAgentPreset, AIChatSessionSummary } from "@/lib/types";
 import { V2Brand } from "@/v2/Shell";
 import { AITaskState } from "./AITaskState";
 
-export type AIWorkspacePage =
-  | "skills"
-  | "mcp"
-  | "workspace"
-  | "tasks"
-  | "settings";
+export type AIWorkspacePage = "skills" | "mcp" | "workspace" | "tasks";
 
 export function AIWorkspaceNavigation({
   open,
   onClose,
   onBack,
+  onOpenSettings = onBack,
   onNew,
   presets,
   selectedPresetId,
@@ -45,6 +41,7 @@ export function AIWorkspaceNavigation({
   open: boolean;
   onClose: () => void;
   onBack: () => void;
+  onOpenSettings?: () => void;
   onNew: () => void;
   presets: AIAgentPreset[];
   selectedPresetId: string;
@@ -247,10 +244,13 @@ export function AIWorkspaceNavigation({
       <button
         type="button"
         className="ui2-settings-entry"
-        onClick={() => selectPage("settings")}
+        onClick={() => {
+          onClose();
+          onOpenSettings();
+        }}
       >
         <Settings2 />
-        个性化设置
+        设置
       </button>
     </aside>
   );

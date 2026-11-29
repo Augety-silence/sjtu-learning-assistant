@@ -1,13 +1,11 @@
 import { ArrowLeft, ChevronRight, FolderOpen, Search } from "lucide-react";
 import { useState } from "react";
-import { AIChatSettingsPanel } from "@/components/AIChatSettingsPanel";
 import { AIExtensionSkills } from "@/components/AIExtensionSkills";
 import { AIExternalMCP } from "@/components/AIExternalMCP";
 import type { AIWorkspacePage } from "@/components/AIWorkspaceNavigation";
 import { UIReleaseToggle } from "@/components/UIReleaseToggle";
 import type {
   AIAgentPresetsResult,
-  AIChatPreferences,
   AIChatSessionSummary,
   AIExtensionSkill,
   AIWorkspaceStatus,
@@ -19,7 +17,6 @@ const labels: Record<AIWorkspacePage, string> = {
   mcp: "MCP 服务",
   workspace: "工作区",
   tasks: "全部任务",
-  settings: "个性化设置",
 };
 
 export function AIWorkspacePanel({
@@ -34,10 +31,6 @@ export function AIWorkspacePanel({
   workspaceError,
   onPickWorkspace,
   onClearWorkspace,
-  preferences,
-  settingsSaving,
-  settingsStatus,
-  onPreferenceChange,
 }: {
   page: AIWorkspacePage;
   onClose: () => void;
@@ -53,10 +46,6 @@ export function AIWorkspacePanel({
   workspaceError: string | null;
   onPickWorkspace: () => void;
   onClearWorkspace: () => void;
-  preferences: AIChatPreferences;
-  settingsSaving: boolean;
-  settingsStatus: string | null;
-  onPreferenceChange: (change: Partial<AIChatPreferences>) => void;
 }) {
   const [query, setQuery] = useState("");
   const filtered = sessions.filter((s) =>
@@ -162,15 +151,6 @@ export function AIWorkspacePanel({
               )}
             </div>
           </>
-        )}
-        {page === "settings" && (
-          <AIChatSettingsPanel
-            embedded
-            preferences={preferences}
-            saving={settingsSaving}
-            status={settingsStatus}
-            onChange={onPreferenceChange}
-          />
         )}
       </div>
     </section>

@@ -46,6 +46,7 @@ def main():
         phase = "appearance"
         try:
             wait("document.querySelectorAll('.theme-preview-image').length===4")
+            window.evaluate_js("Array.from(document.querySelectorAll('nav button')).find(b=>b.textContent==='外观').click()")
             for width in (1000, 760):
                 window.resize(width, 820)
                 for mode in ("light", "dark", "system", "aime"):

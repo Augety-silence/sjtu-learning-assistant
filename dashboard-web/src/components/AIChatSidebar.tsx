@@ -10,6 +10,7 @@ import {
   Mail,
   Paperclip,
   Plus,
+  Settings2,
   Sparkles,
   Trash2,
   X,
@@ -17,17 +18,11 @@ import {
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import aiAgentLogo from "@/assets/ai-agent-logo.png";
-import { AIChatSettingsPanel } from "@/components/AIChatSettingsPanel";
 import { AppBrand } from "@/components/AppBrand";
 import { Button } from "@/components/ui/Button";
 import { MetaTag } from "@/components/ui/CompactControls";
 import { motionDuration, motionEase } from "@/lib/motion";
-import type {
-  AIAgentPreset,
-  AIChatPreferences,
-  AIChatSessionSummary,
-  AIWorkspaceStatus,
-} from "@/lib/types";
+import type { AIAgentPreset, AIChatSessionSummary } from "@/lib/types";
 
 const capabilities = [
   { label: "课程", tools: ["list_courses"], icon: GraduationCap },
@@ -132,6 +127,7 @@ export function AIChatSidebar({
   open,
   onClose,
   onBack,
+  onOpenSettings = onBack,
   onNew,
   presets,
   selectedPresetId,
@@ -140,19 +136,12 @@ export function AIChatSidebar({
   activeSessionId,
   onOpenSession,
   onDeleteSession,
-  preferences,
-  settingsSaving,
-  settingsStatus,
-  onPreferenceChange,
   onManageSkills,
-  workspace = null,
-  workspaceBusy = false,
-  onPickWorkspace,
-  onClearWorkspace,
 }: {
   open: boolean;
   onClose: () => void;
   onBack: () => void;
+  onOpenSettings?: () => void;
   onNew: () => void;
   presets: AIAgentPreset[];
   selectedPresetId: string;
@@ -162,15 +151,7 @@ export function AIChatSidebar({
   onOpenSession: (id: string) => void;
   onDeleteSession: (id: string) => void;
   busy: boolean;
-  preferences: AIChatPreferences;
-  settingsSaving: boolean;
-  settingsStatus: string | null;
-  onPreferenceChange: (change: Partial<AIChatPreferences>) => void;
   onManageSkills?: (skillId?: string | null) => void;
-  workspace?: AIWorkspaceStatus | null;
-  workspaceBusy?: boolean;
-  onPickWorkspace?: () => void;
-  onClearWorkspace?: () => void;
 }) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const pickerTriggerRef = useRef<HTMLButtonElement>(null);
@@ -379,16 +360,16 @@ export function AIChatSidebar({
         </div>
       </section>
 
-      <AIChatSettingsPanel
-        preferences={preferences}
-        saving={settingsSaving}
-        status={settingsStatus}
-        onChange={onPreferenceChange}
-        workspace={workspace}
-        workspaceBusy={workspaceBusy}
-        onPickWorkspace={onPickWorkspace}
-        onClearWorkspace={onClearWorkspace}
-      />
+      <button
+        type="button"
+        className="ai-global-settings-entry"
+        onClick={() => {
+          onClose();
+          onOpenSettings();
+        }}
+      >
+        <Settings2 aria-hidden="true" /> 设置
+      </button>
     </aside>
   );
 }

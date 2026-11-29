@@ -1,0 +1,44 @@
+:root[data-chat-font-size="small"] { --ai-chat-font-size: 14px; --ai-chat-line-height: 23px; }
+:root[data-chat-font-size="standard"] { --ai-chat-font-size: 15px; --ai-chat-line-height: 24px; }
+:root[data-chat-font-size="large"] { --ai-chat-font-size: 17px; --ai-chat-line-height: 28px; }
+.ai-markdown { font-size: var(--ai-chat-font-size, 15px); }
+.ai-composer-input { font-size: var(--ai-chat-font-size, 15px)!important; line-height: var(--ai-chat-line-height, 24px); }
+.v2-settings-workspace { grid-template-columns: 184px minmax(0,1fr); gap: 28px; max-width: 1120px; margin-inline: auto; }
+.v2-settings-workspace > nav { border: 0; background: transparent; padding: 0; }
+.v2-settings-workspace > nav header { padding: 4px 10px 12px; margin: 0; font-size: 12px; }
+.v2-settings-workspace > nav button { min-height: 36px; padding: 7px 10px; margin-bottom: 2px; font-size: 13px; }
+.v2-settings-workspace > nav button[aria-current="page"] { font-weight: 600; }
+.v2-settings-workspace > nav button[data-group-start="true"] { margin-top: 16px; }
+.v2-settings-search { display: flex; align-items: center; gap: 6px; padding: 0 8px; margin-bottom: 16px; border: 1px solid var(--v2-line); border-radius: 7px; background: var(--v2-soft); }
+.v2-settings-search > svg { width: 14px; height: 14px; }
+.v2-settings-search > input { width: 100%; padding: 7px 0!important; border: 0!important; border-radius: 0!important; background: transparent!important; font-size: 12px; }
+.v2-settings-search:focus-within { outline: 2px solid var(--v2-ink); outline-offset: 2px; }
+.v2-settings-search > input:focus-visible { outline: none; }
+.settings-preferences .section-header { margin-bottom: 4px; }
+.settings-preference-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 20px 0; border-bottom: 1px solid var(--v2-line); }
+.settings-preference-row > div:first-child { min-width: 0; }
+.settings-preference-row strong { font-size: 14px; }
+.settings-preference-row p { margin-top: 4px; font-size: 12px; line-height: 1.7; color: var(--v2-muted); }
+.settings-preference-choices { display: flex; gap: 3px; flex: none; padding: 3px; border-radius: 7px; background: var(--v2-soft); }
+.settings-preference-choices label { position: relative; padding: 4px 10px; min-width: 40px; text-align: center; font-size: 12px; line-height: 22px; cursor: pointer; border-radius: 5px; }
+.settings-preference-choices label.is-selected { background: var(--v2-bg); font-weight: 600; box-shadow: 0 1px 3px #00000014; }
+.settings-preference-choices label:has(input:focus-visible) { outline: 2px solid var(--v2-ink); outline-offset: 2px; }
+.settings-preference-choices label:has(input:disabled) { cursor: default; opacity: .6; }
+.settings-reading-preview { padding: 16px; margin-top: 12px; background: var(--v2-soft); border-radius: 7px; }
+.settings-reading-preview small { display: block; margin-top: 8px; font-size: 11px; }
+.settings-preference-footnote { margin-top: 18px!important; font-size: 12px; line-height: 1.8; }
+.settings-preference-switch { cursor: pointer; }
+.settings-preference-switch input[role="switch"] { appearance: none; position: relative; width: 36px; height: 21px; flex: none; border: 1px solid var(--v2-line); border-radius: 20px; background: var(--v2-soft); }
+.settings-preference-switch input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 13px; height: 13px; border-radius: 50%; background: var(--v2-ink); }
+.settings-preference-switch input:checked { background: var(--v2-ink); border-color: var(--v2-ink); }
+.settings-preference-switch input:checked::after { transform: translateX(15px); background: var(--v2-bg); }
+.v2-settings-no-results { padding: 20px 0; font-size: 13px; }
+@media (max-width: 850px) {
+  .settings-preference-row { align-items: flex-start; flex-wrap: wrap; gap: 12px; }
+  .settings-preference-switch { flex-wrap: nowrap; align-items: center; }
+}
+@media (max-width: 699px) {
+  .v2-settings-workspace { grid-template-columns: 1fr; gap: 16px; }
+  .v2-settings-search { flex-basis: 100%; margin: 0 0 6px; }
+  .v2-settings-workspace > nav button[data-group-start="true"] { margin-top: 0; }
+}

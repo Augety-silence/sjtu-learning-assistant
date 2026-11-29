@@ -68,6 +68,8 @@ RECORDING_ASR_KEYS = frozenset(("recording_asr_enabled", "recording_asr_paused",
 ALLOWED_KEYS = ALLOWED_KEYS | RECORDING_ASR_KEYS
 CURRENT_TERM_MD_KEYS = frozenset({"current_term_md_enabled"})
 ALLOWED_KEYS = ALLOWED_KEYS | CURRENT_TERM_MD_KEYS
+CHAT_DISPLAY_KEYS = frozenset({"ai_chat_font_size"})
+ALLOWED_KEYS = ALLOWED_KEYS | CHAT_DISPLAY_KEYS
 SENSITIVE_KEY_PARTS = ("token", "password", "secret", "credential", "api_key")
 # ERROR_ACCESS_DENIED / SHARING_VIOLATION / LOCK_VIOLATION while a reader or
 # scanner holds settings.json open without FILE_SHARE_DELETE.
@@ -96,6 +98,7 @@ class LocalSettings:
     ai_auto_open_activity: bool = True
     ai_code_line_numbers: bool = False
     theme_mode: str = "system"
+    ai_chat_font_size: str = "standard"
     course_markdown_enabled: bool = False
     course_markdown_daily_calls: int = 0  # 兼容旧设置字段；自动同步不再使用每日额度。
     asr_endpoint: str = "https://api.siliconflow.cn/v1/audio/transcriptions"
@@ -233,6 +236,10 @@ def _validate_mapping(payload: object, *, partial: bool) -> dict[str, Any]:
         raise SettingsError("没有可更新的设置。")
 
     result: dict[str, Any] = {}
+    if "ai_chat_font_size" in payload:
+        result["ai_chat_font_size"] = _validate_choice(
+            payload["ai_chat_font_size"], frozenset({"small", "standard", "large"}), "对话字号"
+        )
     if "recording_asr_scope" in payload:
         result.update(recording_asr_scope=_validate_choice(payload.get("recording_asr_scope"), frozenset(("all_unfinished",)), "录播转写范围"))
     if "asr_endpoint" in payload:
@@ -433,7 +440,7 @@ class SettingsStore:
             defaults = LocalSettings()
             payload = {**payload, **{key: getattr(defaults, key) for key in ASR_KEYS}}
         if isinstance(payload, dict) and not (set(payload) - ALLOWED_KEYS):
-            for key in RECORDING_ASR_KEYS | CURRENT_TERM_MD_KEYS:
+            for key in RECORDING_ASR_KEYS | CURRENT_TERM_MD_KEYS | CHAT_DISPLAY_KEYS:
                 payload.setdefault(key, getattr(LocalSettings(), key))
         try:
             values = _validate_mapping(payload, partial=False)

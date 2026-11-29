@@ -76,6 +76,7 @@ class LocalSettingsTests(unittest.TestCase):
                 "recording_asr_paused",
                 "recording_asr_scope",
                 "ai_chat_send_shortcut",
+                "ai_chat_font_size",
                 "ai_reply_language",
                 "ai_attachment_context_budget",
                 "ai_auto_open_activity",
@@ -85,6 +86,21 @@ class LocalSettingsTests(unittest.TestCase):
             },
             set(payload),
         )
+
+    def test_chat_font_migrates_and_preserves_existing_preferences(self) -> None:
+        original = LocalSettings(archive_root=str(self.root / "archive"), ai_reply_language="en")
+        payload = original.to_dict()
+        payload.pop("ai_chat_font_size")
+        self.store.path.parent.mkdir(parents=True)
+        self.store.path.write_text(json.dumps(payload), encoding="utf-8")
+        self.assertEqual("standard", self.store.load().ai_chat_font_size)
+        self.store.update({"ai_chat_font_size": "large"})
+        loaded = self.store.load()
+        self.assertEqual("large", loaded.ai_chat_font_size)
+        self.assertEqual(original.archive_root, loaded.archive_root)
+        self.assertEqual("en", loaded.ai_reply_language)
+        with self.assertRaises(SettingsError):
+            self.store.update({"ai_chat_font_size": "enormous"})
 
     def test_windows_skips_unsupported_directory_fsync(self) -> None:
         with patch("sjtu_learning_assistant.local_settings.os.open") as open_directory:

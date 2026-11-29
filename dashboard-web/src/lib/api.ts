@@ -1,3 +1,4 @@
+import { applyChatDisplay, SETTINGS_CHANGED_EVENT } from "@/lib/chatDisplay";
 import type {
   BackupStartResult,
   BackupStatus,
@@ -290,6 +291,7 @@ export function updateSettings(
       | "asr_endpoint"
       | "asr_model"
       | "ai_chat_send_shortcut"
+      | "ai_chat_font_size"
       | "ai_reply_language"
       | "ai_attachment_context_budget"
       | "ai_auto_open_activity"
@@ -301,7 +303,17 @@ export function updateSettings(
   return invoke<import("@/lib/types").SettingsStatus>(
     "settings_update",
     payload,
-  );
+  ).then((settings) => {
+    applyChatDisplay(settings);
+    if (
+      typeof CustomEvent !== "undefined" &&
+      typeof window.dispatchEvent === "function"
+    )
+      window.dispatchEvent(
+        new CustomEvent(SETTINGS_CHANGED_EVENT, { detail: settings }),
+      );
+    return settings;
+  });
 }
 
 export function testAiConnection() {

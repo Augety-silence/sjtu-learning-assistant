@@ -493,6 +493,7 @@ export interface SyncStatus {
 }
 
 export interface SettingsStatus {
+  ai_chat_font_size?: "small" | "standard" | "large";
   unified_keychain?: {
     supported: boolean;
     state:

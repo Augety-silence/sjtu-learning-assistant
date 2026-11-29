@@ -25,7 +25,7 @@ export function AITaskState({
       <ClipboardList size={17} aria-hidden="true" />
       <span className="ai-session-task-badge" aria-hidden="true">
         {state === "running" ? (
-          <LoadingSpinner size={11} />
+          <LoadingSpinner size={10} />
         ) : state === "completed" ? (
           <CircleCheck className="ai-session-task-symbol" />
         ) : state === "failed" ? (

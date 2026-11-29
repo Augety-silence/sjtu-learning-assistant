@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping
 from zoneinfo import ZoneInfo
+from sjtu_learning_assistant.app_guide import get_app_guide
 
 from sjtu_learning_assistant.native_calendar import CALENDAR_SCHEMAS, NativeCalendarError
 
@@ -233,6 +234,7 @@ class ReadOnlyToolRegistry:
             frozenset(attachment_ids) if attachment_ids is not None else None
         )
         self._handlers = {
+            "get_app_guide": self._app_guide,
             "list_courses": self._list_courses,
             "search_course_files": self._search_course_files,
             "list_course_files": self._list_course_files,
@@ -327,8 +329,18 @@ class ReadOnlyToolRegistry:
     def names(self) -> frozenset[str]:
         return frozenset(self._handlers)
 
+    def _app_guide(self, raw):
+        args = _only(raw, {"query", "section_id"})
+        query = _bounded_text(args.get("query"), "query", limit=500, required=False)
+        section = _bounded_text(args.get("section_id"), "section_id", limit=64, required=False)
+        try:
+            return get_app_guide(query, section), {"section_id": section, "has_query": bool(query)}
+        except ValueError as exc:
+            raise AgentToolError(str(exc)) from None
+
     def definitions(self, allowed_tools: tuple[str, ...]) -> list[dict[str, Any]]:
         schemas: dict[str, tuple[str, dict[str, Any]]] = {
+            "get_app_guide": ("读取本应用的功能知识树、真实导航入口、操作步骤、源码模块与能力边界。问功能在哪、设置怎么用或项目架构时优先使用；不读取课程、邮件、凭据或网络。留空列功能树，query 按功能检索，section_id 读取返回的节点。", {"type": "object", "properties": {"query": {"type": "string", "maxLength": 500}, "section_id": {"type": "string", "maxLength": 64}}, "additionalProperties": False}),
             "get_knowledge_status": ("读取实际课件转换、精炼总结和可读课堂MD的进度计数，不调用模型、不重新编译。进度/索引问题先使用此工具；缺失清单为未知而非0，目录异常不等于全库失败。", {"type": "object", "properties": {}, "additionalProperties": False}),
             "browse_knowledge_wiki": ("浏览按学期和课程隔离的 LLM Wiki 概念导航，不需要关键词精确命中。留空 page_id 列课程、概念及 MD 文档ID；用 page_id 分页读取知识地图或概念页，再用 read_compiled_knowledge 按 source_ids 核对原 MD。pending 仅目录就绪，不表示 Wiki 编译完成。", {"type": "object", "properties": {"page_id": {"type": "string", "maxLength": 32}, "offset": {"type": "integer", "minimum": 0, "maximum": 60000}, "limit": {"type": "integer", "minimum": 1, "maximum": 20}, "max_chars": {"type": "integer", "minimum": 500, "maximum": 4000}, "term_id": {"type": "string", "maxLength": 140}, "course_id": {"type": "string", "maxLength": 128}}, "additionalProperties": False}),
             "list_compiled_knowledge": ("分页列出本机已编译 Markdown 知识来源；不重新编译。", {"type": "object", "properties": {"offset": {"type": "integer", "minimum": 0, "maximum": 100}, "limit": {"type": "integer", "minimum": 1, "maximum": 50}}, "additionalProperties": False}),

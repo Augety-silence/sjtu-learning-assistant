@@ -21,6 +21,7 @@ export const toolIcons: Record<
   string,
   ComponentType<{ "aria-hidden"?: boolean }>
 > = {
+  get_app_guide: BookOpenText,
   list_compiled_knowledge: Files,
   browse_knowledge_wiki: FolderTree,
   get_knowledge_status: FileSearch,
@@ -44,6 +45,7 @@ export const toolIcons: Record<
 };
 
 const toolLabels: Record<string, string> = {
+  get_app_guide: "读取应用功能指南",
   native_calendar_status: "检查日历连接",
   native_calendar_calendars: "读取系统日历列表",
   native_calendar_events: "读取 Mac 日程",

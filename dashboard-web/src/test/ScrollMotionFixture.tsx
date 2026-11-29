@@ -1,3 +1,6 @@
+import { dateKey } from "@/v2/calendarData";
+import { ScheduleGrid } from "@/v2/ScheduleGrid";
+import "@/v2/Schedule.css";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { AITaskState } from "@/components/AITaskState";
@@ -17,6 +20,11 @@ document.documentElement.dataset.uiRelease = "2";
 applyThemeMode("light");
 const settings = {
   theme_mode: "light" as ThemeMode,
+  ai_chat_font_size: "standard",
+  ai_chat_send_shortcut: "enter",
+  ai_reply_language: "auto",
+  ai_attachment_context_budget: "balanced",
+  ai_code_line_numbers: false,
   ai_enabled: false,
   ai_model: "deepseek-chat",
   ai_base_url: "https://example.invalid",
@@ -84,6 +92,12 @@ window.addEventListener(
 );
 
 function Fixture() {
+  const now = new Date();
+  const days = Array.from(
+    { length: 7 },
+    (_, offset) =>
+      new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6 + offset),
+  );
   const [view, setView] = useState("settings");
   return (
     <ToastProvider>
@@ -117,9 +131,35 @@ function Fixture() {
             onSync={() => {}}
             onNavigate={() => {}}
           />
+          <button
+            type="button"
+            onClick={() => {
+              applyThemeMode("dark");
+              setView("calendar");
+            }}
+          >
+            日历与图标
+          </button>
         </header>
         {view === "settings" ? (
           <SettingsView onThemeModeChange={applyThemeMode} />
+        ) : view === "calendar" ? (
+          <div
+            className="v2-schedule-layout"
+            style={{ gridTemplateColumns: "1fr" }}
+          >
+            <ScheduleGrid
+              mode="week"
+              days={days}
+              monthDays={[]}
+              events={[]}
+              selected={dateKey(now)}
+              onChoose={() => {}}
+              onCreate={() => {}}
+              onOpen={() => {}}
+              onOpenDay={() => {}}
+            />
+          </div>
         ) : (
           <>
             <div
@@ -128,7 +168,12 @@ function Fixture() {
             >
               {(["running", "completed", "incomplete", "failed"] as const).map(
                 (state) => (
-                  <AITaskState key={state} state={state} />
+                  <div className="ai-history-item" key={state}>
+                    <button type="button">
+                      <AITaskState state={state} />
+                      <span>测试会话</span>
+                    </button>
+                  </div>
                 ),
               )}
             </div>

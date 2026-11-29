@@ -30,6 +30,10 @@ import { createPortal } from "react-dom";
 import settingsFirstConfigIllustration from "@/assets/empty-states/settings-first-config.webp";
 import { AppUpdateStatus } from "@/components/AppUpdateStatus";
 import { ASRSettingsPanel } from "@/components/ASRSettingsPanel";
+import {
+  AIReplyPreferences,
+  GeneralPreferences,
+} from "@/components/SettingsPreferences";
 import { ErrorState, LoadingState } from "@/components/States";
 import { ThemePreview } from "@/components/ThemePreview";
 import { useToast } from "@/components/Toast";
@@ -50,6 +54,7 @@ import {
   testAiConnection,
   updateSettings,
 } from "@/lib/api";
+import { applyChatDisplay } from "@/lib/chatDisplay";
 import { motionDuration, motionEase } from "@/lib/motion";
 import type { SettingsStatus, ThemeMode, UpdateCheckResult } from "@/lib/types";
 import { useModalFocus } from "@/lib/useModalFocus";
@@ -136,6 +141,7 @@ export function SettingsView({
   const applyStatus = useCallback(
     (next: SettingsStatus) => {
       setStatus(next);
+      applyChatDisplay(next);
       setMailAccount(next.mail_account);
       setAiBaseUrl(next.ai_base_url);
       setAiModel(next.ai_model);
@@ -213,6 +219,11 @@ export function SettingsView({
         | "ai_base_url"
         | "ai_model"
         | "theme_mode"
+        | "ai_chat_font_size"
+        | "ai_chat_send_shortcut"
+        | "ai_reply_language"
+        | "ai_attachment_context_budget"
+        | "ai_code_line_numbers"
       >
     >,
   ) => {
@@ -482,6 +493,18 @@ export function SettingsView({
 
   return (
     <V2SettingsSurface>
+      <GeneralPreferences
+        status={status}
+        busy={Boolean(busy)}
+        onChange={(changes) => void update(changes)}
+        aria-labelledby="general-settings-title"
+      />
+      <AIReplyPreferences
+        status={status}
+        busy={Boolean(busy)}
+        onChange={(changes) => void update(changes)}
+        aria-labelledby="ai-preferences-title"
+      />
       {status.credential_status_error && (
         <p className="settings-warning" role="status">
           {status.credential_status_error}

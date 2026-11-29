@@ -4798,6 +4798,7 @@ class DashboardService:
             "recording_asr_paused": settings.recording_asr_paused,
             "recording_asr_scope": settings.recording_asr_scope,
             "ai_chat_send_shortcut": settings.ai_chat_send_shortcut,
+            "ai_chat_font_size": settings.ai_chat_font_size,
             "ai_reply_language": settings.ai_reply_language,
             "ai_attachment_context_budget": settings.ai_attachment_context_budget,
             "ai_auto_open_activity": settings.ai_auto_open_activity,

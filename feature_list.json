@@ -52,6 +52,40 @@
       "test_status": "passed",
       "test_output": "711前端测试、Mac原生11组、冻结包门禁与安装后启动通过；280前端文件和主二进制一致，70033保护文件零变化，AI已恢复。",
       "passes": true
+    },
+    {
+      "id": "feat-004",
+      "category": "ui",
+      "priority": 1,
+      "description": "总设置统一AI偏好，修复状态图标尺寸与深色当天日期",
+      "steps": [
+        "迁移旧偏好并保留连接配置",
+        "实时字号和发送快捷键",
+        "分类搜索和单一设置入口",
+        "原生验收与可回退安装"
+      ],
+      "test_command": "npm run lint && npm run build; python -m pytest tests/test_local_archive_settings.py tests/test_desktop_app.py tests/test_dashboard_desktop_actions.py",
+      "status": "completed",
+      "test_status": "passed",
+      "test_output": "64项与60子测试通过；原生设置、图标、日历验收通过；本地部署2.0.1。",
+      "passes": true
+    },
+    {
+      "id": "feat-005",
+      "category": "functional",
+      "priority": 1,
+      "description": "内嵌AI应用功能知识树与操作问答路由",
+      "steps": [
+        "18个真实功能节点与源码映射",
+        "两个助手只读指南",
+        "应用问答避开课程和外部工具",
+        "真实模型及冻结包验收"
+      ],
+      "test_command": "python -m pytest tests/test_app_guide.py tests/test_agent_runtime.py tests/test_agent_interruption_repair.py; python scripts/verify_app_guide.py --live --output /tmp/app-guide.json",
+      "status": "completed",
+      "test_status": "passed",
+      "test_output": "61项与15子测试通过，四类真实模型回答正确；最终安装包含18节点，280前端文件及主程序一致，70033保护文件零变化。",
+      "passes": true
     }
   ]
 }

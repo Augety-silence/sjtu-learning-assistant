@@ -80,6 +80,7 @@ import {
   createBoundedReadPool,
 } from "@/lib/boundedReadPool";
 import { uniqueCalendarEventsById } from "@/lib/calendarEvents";
+import { applyChatDisplay } from "@/lib/chatDisplay";
 import { parseMessageLink } from "@/lib/messageLink";
 import { applyThemeMode } from "@/lib/theme";
 import type {
@@ -1032,7 +1033,10 @@ export default function App() {
     let active = true;
     void getSettings()
       .then((settings) => {
-        if (active) setThemeMode(settings.theme_mode);
+        if (active) {
+          setThemeMode(settings.theme_mode);
+          applyChatDisplay(settings);
+        }
       })
       .catch(() => undefined);
     return () => {
@@ -1312,7 +1316,10 @@ export default function App() {
       >
         {view === "ai-chat" ? (
           <AIComposerDraftContext.Provider value={aiDrafts.current}>
-            <AIChatView onBack={() => setView("overview")} />
+            <AIChatView
+              onBack={() => setView("overview")}
+              onOpenSettings={() => setView("settings")}
+            />
           </AIComposerDraftContext.Provider>
         ) : (
           <AppShell

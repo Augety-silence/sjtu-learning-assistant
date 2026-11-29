@@ -1241,21 +1241,21 @@ describe("AIChatView", () => {
     ).toBeTruthy();
   });
 
-  it("persists personalization and applies the Cmd+Enter shortcut", async () => {
+  it("全局设置更新后，既有会话立即使用新的发送快捷键", async () => {
     render(<AIChatView onBack={vi.fn()} />);
     const input = await screen.findByRole("textbox", { name: "输入问题" });
-    fireEvent.click(screen.getByRole("button", { name: "个性化设置" }));
-    expect(
-      screen.getByRole("dialog", { name: "AI 助手个性化设置" }),
-    ).toBeTruthy();
-    fireEvent.click(
-      screen.getByRole("radio", { name: /(?:⌘|Ctrl) \+ Enter 发送/ }),
+    fireEvent(
+      window,
+      new CustomEvent("sjtu-settings-changed", {
+        detail: {
+          ai_chat_send_shortcut: "cmd_enter",
+          ai_reply_language: "auto",
+          ai_attachment_context_budget: "balanced",
+          ai_auto_open_activity: false,
+          ai_code_line_numbers: false,
+        },
+      }),
     );
-
-    await screen.findByText("已保存");
-    expect(updateSettings).toHaveBeenCalledWith({
-      ai_chat_send_shortcut: "cmd_enter",
-    });
     fireEvent.change(input, { target: { value: "保留换行" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(sendAiChatMessage).not.toHaveBeenCalled();
@@ -1791,16 +1791,16 @@ describe("AIChatView", () => {
     expect((input as HTMLTextAreaElement).value).toBe("");
   });
 
-  it("closes personalization with Escape and restores trigger focus", async () => {
-    render(<AIChatView onBack={vi.fn()} />);
-    const trigger = await screen.findByRole("button", { name: "个性化设置" });
+  it("设置入口直接打开总设置，不再弹出个性化面板", async () => {
+    const onOpenSettings = vi.fn();
+    render(<AIChatView onBack={vi.fn()} onOpenSettings={onOpenSettings} />);
+    const trigger = await screen.findByRole("button", { name: "设置" });
     fireEvent.click(trigger);
-    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onOpenSettings).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button", { name: "个性化设置" })).toBeNull();
     expect(
       screen.queryByRole("dialog", { name: "AI 助手个性化设置" }),
     ).toBeNull();
-    await waitFor(() => expect(document.activeElement).toBe(trigger));
-    expect(getSettings).toHaveBeenCalled();
   });
 
   it("keeps pane resizing within an accessible keyboard control", async () => {

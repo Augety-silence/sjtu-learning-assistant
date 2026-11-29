@@ -50,6 +50,7 @@ import {
   steerAiChatTask,
   updateSettings,
 } from "@/lib/api";
+import { SETTINGS_CHANGED_EVENT } from "@/lib/chatDisplay";
 import { motionDuration, motionEase } from "@/lib/motion";
 import type {
   AIAgentPreset,
@@ -180,7 +181,13 @@ function chatPreferences(settings: AIChatPreferences): AIChatPreferences {
   };
 }
 
-export function AIChatView({ onBack }: { onBack: () => void }) {
+export function AIChatView({
+  onBack,
+  onOpenSettings = onBack,
+}: {
+  onBack: () => void;
+  onOpenSettings?: () => void;
+}) {
   const uiRelease = useUIRelease();
   const [configPage, setConfigPage] = useState<AIWorkspacePage | null>(null);
   const { conversationRef, readingStyle } = useChatMeasure(
@@ -262,8 +269,6 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
   const [dragActive, setDragActive] = useState(false);
   const [preferences, setPreferences] =
     useState<AIChatPreferences>(defaultPreferences);
-  const [settingsSaving, setSettingsSaving] = useState(false);
-  const [settingsStatus, setSettingsStatus] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [canRetry, setCanRetry] = useState(false);
@@ -944,7 +949,7 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
       })
       .catch((reason) => {
         if (!cancelled) {
-          setSettingsStatus(
+          setError(
             reason instanceof Error
               ? `设置读取失败：${reason.message}`
               : "设置读取失败，正在使用默认值。",
@@ -1007,27 +1012,16 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
     });
   }, [active?.messages, busy, shouldReduceMotion, isPresent]);
 
-  const updatePreference = async (change: Partial<AIChatPreferences>) => {
-    if (settingsSaving) return;
-    const previous = preferences;
-    setPreferences((current) => ({ ...current, ...change }));
-    setSettingsSaving(true);
-    setSettingsStatus(null);
-    try {
-      const settings = await updateSettings(change);
-      setPreferences(chatPreferences(settings));
-      setSettingsStatus("已保存");
-    } catch (reason) {
-      setPreferences(previous);
-      setSettingsStatus(
-        reason instanceof Error
-          ? `保存失败：${reason.message}`
-          : "保存失败，请重试。",
+  useEffect(() => {
+    const onSettingsChanged = (event: Event) => {
+      setPreferences(
+        chatPreferences((event as CustomEvent<AIChatPreferences>).detail),
       );
-    } finally {
-      setSettingsSaving(false);
-    }
-  };
+    };
+    window.addEventListener(SETTINGS_CHANGED_EVENT, onSettingsChanged);
+    return () =>
+      window.removeEventListener(SETTINGS_CHANGED_EVENT, onSettingsChanged);
+  }, []);
 
   const isFileDrag = (event: ReactDragEvent) =>
     Array.from(event.dataTransfer.types).includes("Files");
@@ -1694,6 +1688,7 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
             open={historyOpen}
             onClose={() => setHistoryOpen(false)}
             onBack={onBack}
+            onOpenSettings={onOpenSettings}
             onNew={() => {
               setConfigPage(null);
               void newSession();
@@ -1716,6 +1711,7 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
             open={historyOpen}
             onClose={() => setHistoryOpen(false)}
             onBack={onBack}
+            onOpenSettings={onOpenSettings}
             onNew={() => void newSession()}
             presets={presets}
             selectedPresetId={selectedPresetId}
@@ -1725,17 +1721,9 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
             onOpenSession={(id) => void openSession(id)}
             onDeleteSession={(id) => void removeSession(id)}
             busy={busy}
-            preferences={preferences}
-            settingsSaving={settingsSaving}
-            settingsStatus={settingsStatus}
-            onPreferenceChange={(change) => void updatePreference(change)}
             onManageSkills={(skillId) =>
               setSkillManager({ skillId: skillId ?? null })
             }
-            workspace={workspace}
-            workspaceBusy={workspaceBusy}
-            onPickWorkspace={() => void changeWorkspace("pick")}
-            onClearWorkspace={() => void changeWorkspace("clear")}
           />
         )}
         {skillManager && uiRelease !== "2" && (
@@ -1813,10 +1801,6 @@ export function AIChatView({ onBack }: { onBack: () => void }) {
             workspaceError={workspaceError}
             onPickWorkspace={() => void changeWorkspace("pick")}
             onClearWorkspace={() => void changeWorkspace("clear")}
-            preferences={preferences}
-            settingsSaving={settingsSaving}
-            settingsStatus={settingsStatus}
-            onPreferenceChange={(change) => void updatePreference(change)}
           />
         )}
         <section

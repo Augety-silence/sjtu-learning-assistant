@@ -8,6 +8,7 @@
       "description": "连接本地资料、已启用技能与 MCP 服务，按实际需求调用工具。",
       "skill": "skills/general.md",
       "allowed_tools": [
+        "get_app_guide",
         "get_knowledge_status",
         "list_courses",
         "search_course_files",
@@ -44,6 +45,7 @@
       "description": "只读取本机课程资料与知识库，不连接外部 MCP、日历或执行脚本。",
       "skill": "skills/knowledge.md",
       "allowed_tools": [
+        "get_app_guide",
         "list_courses",
         "search_course_files",
         "list_course_files",

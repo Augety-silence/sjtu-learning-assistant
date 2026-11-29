@@ -726,6 +726,7 @@ class DesktopBridge:
                 "asr_endpoint",
                 "asr_model",
                 "ai_chat_send_shortcut",
+                "ai_chat_font_size",
                 "ai_reply_language",
                 "ai_attachment_context_budget",
                 "ai_auto_open_activity",
@@ -3038,6 +3039,9 @@ def main() -> int:
     if tuple(sys.argv[1:2]) == ("--startup-self-test",):
         from sjtu_learning_assistant.frontend_self_test import main as startup_main
         return startup_main(sys.argv[2:])
+    if tuple(sys.argv[1:2]) == ("--app-guide-self-test",):
+        from sjtu_learning_assistant.app_guide_self_test import main as guide_main
+        return guide_main(sys.argv[2:])
     if getattr(sys, "frozen", False) and sys.argv[1:2] == ["--asr-self-test"]:
         if len(sys.argv) != 3 or not Path(sys.argv[2]).is_absolute():
             return 2
