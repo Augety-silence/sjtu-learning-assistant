@@ -1,3 +1,3 @@
 """Core package for SJTU Learning Assistant."""
 
-__version__ = "2.0.4"
+__version__ = "2.0.5"

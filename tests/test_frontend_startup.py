@@ -1,5 +1,8 @@
 from pathlib import Path
 from types import SimpleNamespace
+import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -136,6 +139,29 @@ class FrontendStartupTests(unittest.TestCase):
             window.events.loaded.fire()
         self.assertEqual([], calls)
         self.assertNotIn('secret/user/path', reports[0])
+
+    def test_frozen_probe_finishes_report_and_preserves_exit_code_with_native_threads(self):
+        # 合成子进程仅验证退出收尾；正式发行仍须执行真实原生界面验收。
+        script = '''
+import sys, threading
+from pathlib import Path
+from sjtu_learning_assistant import frontend_self_test as probe
+sys.frozen = True
+code = int(sys.argv[2])
+def fake_run(path):
+    threading.Thread(target=threading.Event().wait, args=(60,), daemon=False).start()
+    probe._write_report(path, {"exit_code": code})
+    return code
+probe.run = fake_run
+raise SystemExit(probe.main([sys.argv[1]]))
+'''
+        for code in (0, 2):
+            with self.subTest(code=code):
+                report = self.root / f'probe-{code}.json'
+                result = subprocess.run((sys.executable, '-c', script, str(report), str(code)),
+                    capture_output=True, timeout=15)
+                self.assertEqual(code, result.returncode)
+                self.assertEqual({'exit_code': code}, json.loads(report.read_text(encoding='utf-8')))
 
 
 if __name__ == '__main__': unittest.main()

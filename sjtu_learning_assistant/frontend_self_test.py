@@ -335,4 +335,10 @@ def main(argv=None):
     values = sys.argv[1:] if argv is None else argv
     if len(values) != 1:
         return 2
-    return run(Path(values[0]))
+    result = run(Path(values[0]))
+    if getattr(sys, "frozen", False):
+        # run 已关闭原生窗口、清理隔离目录并写完报告。部分 WebKit/
+        # WebView2 线程会阻止 Python 解释器退出；仅结束本次冻结自检进程，
+        # 保留真实成功/失败退出码，普通应用入口不会调用这段收尾。
+        os._exit(result)
+    return result
