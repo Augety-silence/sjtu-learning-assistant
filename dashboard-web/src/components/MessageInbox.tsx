@@ -1,4 +1,11 @@
-import { FileText, Mail, Megaphone, Paperclip, Search } from "lucide-react";
+import {
+  FileText,
+  Mail,
+  Megaphone,
+  Paperclip,
+  Search,
+  SquarePen,
+} from "lucide-react";
 import type { ReactNode, RefObject } from "react";
 import { Button } from "@/components/ui/Button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/Tabs";
@@ -157,6 +164,7 @@ export function MessageToolbar({
   busyKey,
   unreadCount,
   markCurrentFilterRead,
+  onCompose,
 }: {
   info: ReactNode;
   kinds: Array<{ value: MessageFilter; label: string }>;
@@ -169,10 +177,17 @@ export function MessageToolbar({
   busyKey: string | null;
   unreadCount: number;
   markCurrentFilterRead: () => Promise<void>;
+  onCompose?: () => void;
 }) {
   return (
     <div className="message-toolbar">
       {info}
+      {onCompose && (
+        <Button variant="outline" size="sm" onClick={onCompose}>
+          <SquarePen size={15} />
+          写邮件
+        </Button>
+      )}
       <label className="search-control">
         <Search aria-hidden="true" />
         <input

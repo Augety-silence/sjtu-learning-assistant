@@ -9,9 +9,11 @@ import {
   Minimize2,
   MoreHorizontal,
   Play,
+  RefreshCw,
   X,
 } from "lucide-react";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
+import { VideoCourseware } from "@/components/VideoCourseware";
 import "@/v2/sync-loading.css";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
@@ -2175,6 +2177,7 @@ export function VideosView({
       return (
         <VideoSynchronizedLearning
           quiet
+          toolbarHost={release === "2" ? transcriptToolbarHost : null}
           video={selected}
           courseId={courseId}
           playbackTime={playbackTime}
@@ -2199,26 +2202,16 @@ export function VideosView({
               window.open(pdfResult.fileUrl ?? pdfResult.url ?? "", "_blank");
             }
           : undefined);
-      return open ? (
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => {
-            void Promise.resolve()
-              .then(open)
-              .catch((reason) =>
-                showToast({
-                  kind: "error",
-                  message:
-                    reason instanceof Error ? reason.message : "无法打开课件。",
-                }),
-              );
-          }}
-        >
-          打开课件 PDF
-        </Button>
-      ) : (
-        <p className="video-tool-empty">课件可用时会自动同步。</p>
+      return (
+        <VideoCourseware
+          key={`${courseId}:${selected.id}`}
+          video={selected}
+          time={playbackTime}
+          onLoad={onLoadSlides}
+          onLoadImage={onLoadSlideImage}
+          onSeek={seekToTime}
+          onOpenPdf={open}
+        />
       );
     }
     if (tab === "transcript" && subtitleVtt && release !== "2")
@@ -2451,6 +2444,7 @@ export function VideosView({
             size="sm"
             disabled={subtitleSyncBusy}
             title="提前同步全部课程字幕，复用已有下载"
+            aria-label="同步全部字幕"
             onClick={() => {
               setSubtitleSyncBusy(true);
               void onSyncAllSubtitles()
@@ -2472,12 +2466,13 @@ export function VideosView({
                 .finally(() => setSubtitleSyncBusy(false));
             }}
           >
-            同步全部字幕
+            {release === "2" ? <Captions size={15} /> : "同步全部字幕"}
           </Button>
         )}
         <Button
           variant="ghost"
           size="sm"
+          aria-label="重试同步"
           disabled={
             (!selected && !onRetrySync) ||
             preparationBusy ||
@@ -2529,7 +2524,7 @@ export function VideosView({
             } else setPreparationAttempt((value) => value + 1);
           }}
         >
-          重试同步
+          {release === "2" ? <RefreshCw size={15} /> : "重试同步"}
         </Button>
         {release === "2" && (
           <div

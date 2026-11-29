@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Eraser, Search } from "lucide-react";
 import {
   createContext,
   type ReactNode,
@@ -211,6 +211,21 @@ export function ContentSearch({
           value={input}
           onChange={(event) => setInput(event.target.value)}
         />
+        {input && (
+          <button
+            type="button"
+            className="content-search-clear"
+            aria-label="清除搜索"
+            title="清除搜索"
+            onClick={() => {
+              setInput("");
+              setQuery("");
+              field.current?.focus();
+            }}
+          >
+            <Eraser size={14} />
+          </button>
+        )}
       </label>
       <span className="content-search-count" role="status" aria-live="polite">
         {query ? (count ? `${active + 1} / ${count}` : "无匹配") : ""}
@@ -232,18 +247,6 @@ export function ContentSearch({
         onClick={() => move(1)}
       >
         <ChevronDown size={16} />
-      </button>
-      <button
-        type="button"
-        aria-label="清除搜索"
-        disabled={!input}
-        onClick={() => {
-          setInput("");
-          setQuery("");
-          field.current?.focus();
-        }}
-      >
-        <X size={15} />
       </button>
     </div>
   );

@@ -79,7 +79,7 @@ export function V2MessageList({
                 </div>
                 <h3>
                   {item.is_unread && <i aria-label="未读" />}
-                  {item.title}
+                  <span title={item.title}>{item.title}</span>
                 </h3>
                 <p>{item.source_label}</p>
                 {item.preview && <small>{item.preview}</small>}

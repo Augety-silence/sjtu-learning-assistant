@@ -433,6 +433,10 @@ def _transfer_id(value: object) -> str | None:
 DRIVE_MAX_PENDING_UPLOADS = 2000
 
 
+from sjtu_learning_assistant.mail_send import MailSendError
+from sjtu_learning_assistant.credential_store import mail_password_saved
+
+
 class DesktopBridge:
     """Single pywebview API surface; actions are explicit and allowlisted."""
 
@@ -493,6 +497,12 @@ class DesktopBridge:
             "mail_attachment_open": self._mail_attachment_open,
             "mail_attachment_reveal": self._mail_attachment_reveal,
             "message_mark_read": self._message_mark_read,
+            "mail_send_status": self._mail_send_status,
+            "mail_prepare": self._mail_prepare,
+            "mail_send": self._mail_send,
+            "mail_attachment_pick": self._mail_attachment_pick,
+            "mail_attachment_upload": self._mail_attachment_upload,
+            "mail_attachment_remove": self._mail_attachment_remove,
             "material_tree": lambda payload: self._course_scope_call(payload, "material_tree"),
             "course_catalog": lambda payload: self._course_scope_call(payload, "course_catalog"),
             "course_history_start": lambda payload: self._course_scope_call(payload, "course_history_start"),
@@ -1291,6 +1301,51 @@ class DesktopBridge:
     def _messages(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         _only_keys(payload, {"kind"})
         return {"items": self._service.messages(_message_kind(payload))}
+
+    def _mail_send_status(self, payload):
+        _only_keys(payload, {"draft_id", "confirmation_token"})
+        if payload:
+            return self._service.mail_sender.status(
+                _bounded_id(payload.get("draft_id"), limit=36, label="草稿标识"),
+                _bounded_id(payload.get("confirmation_token"), limit=64, label="确认标识"))
+        account = self._service._effective_settings().mail_account
+        return {"account": account, "configured": bool(account and mail_password_saved(account)),
+                "server": "mail.sjtu.edu.cn", "port": 465}
+
+    def _mail_prepare(self, payload):
+        _only_keys(payload, {"request_id", "to", "cc", "bcc", "subject", "body", "attachment_ids"})
+        return self._service.mail_sender.prepare(self._service._effective_settings().mail_account, dict(payload))
+
+    def _mail_attachment_pick(self, payload):
+        _empty_payload(payload)
+        if self._multi_file_picker is None:
+            raise MailSendError("当前环境不支持多文件选择。")
+        paths = self._multi_file_picker()
+        if not paths: return {"cancelled": True, "attachments": []}
+        if len(paths) > 20: raise MailSendError("一次最多选择20个附件。")
+        imported = []
+        try:
+            for path in paths: imported.append(self._service.mail_sender.ingest_attachment(path))
+            if sum(item["size"] for item in imported) > 20 * 1024 * 1024:
+                raise MailSendError("附件总大小不能超过20MB。")
+            return {"cancelled": False, "attachments": imported}
+        except Exception:
+            for item in imported: self._service.mail_sender.remove_attachment(item["id"])
+            raise
+
+    def _mail_attachment_upload(self, payload):
+        _only_keys(payload, {"name", "content_base64"})
+        return self._service.mail_sender.upload_attachment(payload.get("name"), payload.get("content_base64"))
+
+    def _mail_attachment_remove(self, payload):
+        _only_keys(payload, {"attachment_id"})
+        return self._service.mail_sender.remove_attachment(payload.get("attachment_id"))
+
+    def _mail_send(self, payload):
+        _only_keys(payload, {"draft_id", "confirmation_token"})
+        return self._service.mail_sender.send(self._service._effective_settings().mail_account,
+            _bounded_id(payload.get("draft_id"), limit=36, label="草稿标识"),
+            _bounded_id(payload.get("confirmation_token"), limit=64, label="确认标识"))
 
     def _message_reference(self, payload):
         _only_keys(payload, {"kind", "ref"})
@@ -2205,6 +2260,7 @@ class DesktopBridge:
             return {"ok": True, "data": result}
         except (
             DashboardError,
+            MailSendError,
             AcademicFeatureError,
             ArchiveError,
             BackupError,
@@ -3004,6 +3060,9 @@ def run_desktop_app() -> int:
 
 def main() -> int:
     """Dispatch frozen helper modes without opening a desktop window."""
+    if tuple(sys.argv[1:2]) == ("--mail-self-test",):
+        from sjtu_learning_assistant.mail_send_self_test import main as mail_main
+        return mail_main(sys.argv[2:])
     if tuple(sys.argv[1:2]) == ("--office-self-test",):
         from sjtu_learning_assistant.office_output_self_test import main as office_main
         return office_main()

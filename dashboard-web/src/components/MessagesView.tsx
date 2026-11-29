@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ContentReveal } from "@/components/ContentReveal";
+import { emptyMailDraft, MailComposer } from "@/components/MailComposer";
 import {
   isEditableTarget,
   MessageInbox,
@@ -37,6 +38,9 @@ function messageError(reason: unknown, fallback = "未知错误") {
 
 export function MessagesView() {
   const release = useUIRelease();
+  const [composeOpen, setComposeOpen] = useState(false);
+  const [composeMounted, setComposeMounted] = useState(false);
+  const [mailDraft, setMailDraft] = useState(emptyMailDraft);
   const [kind, setKind] = useState<MessageFilter>("all");
   const [items, setItems] = useState<MessageItem[] | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -419,7 +423,20 @@ export function MessagesView() {
         busyKey={busyKey}
         unreadCount={unreadCount}
         markCurrentFilterRead={markCurrentFilterRead}
+        onCompose={() => {
+          setComposeMounted(true);
+          setComposeOpen(true);
+        }}
       />
+
+      {composeMounted && (
+        <MailComposer
+          open={composeOpen}
+          draft={mailDraft}
+          onChange={setMailDraft}
+          onClose={() => setComposeOpen(false)}
+        />
+      )}
 
       <p className="sr-only" aria-live="polite">
         {items

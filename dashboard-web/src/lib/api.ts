@@ -40,6 +40,80 @@ export type ProviderUsageSummary = {
 export const getProviderUsage = () =>
   invoke<ProviderUsageSummary>("provider_usage_summary");
 
+export type MailAttachment = {
+  id: string;
+  name: string;
+  size: number;
+  mime: string;
+  sha256: string;
+};
+export type MailDraft = {
+  to: string;
+  cc: string;
+  bcc: string;
+  subject: string;
+  body: string;
+  attachments?: MailAttachment[];
+};
+export type PreparedMail = {
+  draft_id: string;
+  confirmation_token: string;
+  from: string;
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  body: string;
+  attachments?: MailAttachment[];
+};
+export type MailDelivery = {
+  draft_id: string;
+  status: "draft" | "sending" | "submitted" | "failed" | "unknown";
+  message: string;
+  message_id?: string;
+};
+export const getMailSendConfig = () =>
+  invoke<{ account: string; configured: boolean }>("mail_send_status");
+export const prepareMail = (draft: MailDraft & { request_id: string }) =>
+  invoke<PreparedMail>("mail_prepare", {
+    request_id: draft.request_id,
+    to: draft.to,
+    cc: draft.cc,
+    bcc: draft.bcc,
+    subject: draft.subject,
+    body: draft.body,
+    attachment_ids: (draft.attachments ?? []).map((item) => item.id),
+  });
+export const pickMailAttachments = () =>
+  invoke<{ cancelled: boolean; attachments: MailAttachment[] }>(
+    "mail_attachment_pick",
+  );
+export const uploadMailAttachment = async (file: File) => {
+  if (file.size > 20 * 1024 * 1024) throw new Error("单个附件不能超过20MB。");
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const parts: string[] = [];
+  for (let offset = 0; offset < bytes.length; offset += 32768)
+    parts.push(String.fromCharCode(...bytes.subarray(offset, offset + 32768)));
+  return invoke<MailAttachment>("mail_attachment_upload", {
+    name: file.name,
+    content_base64: btoa(parts.join("")),
+  });
+};
+export const removeMailAttachment = (attachment: MailAttachment) =>
+  invoke<{ removed: boolean }>("mail_attachment_remove", {
+    attachment_id: attachment.id,
+  });
+export const sendMail = (draft: PreparedMail) =>
+  invoke<MailDelivery>("mail_send", {
+    draft_id: draft.draft_id,
+    confirmation_token: draft.confirmation_token,
+  });
+export const getMailDeliveryStatus = (draft: PreparedMail) =>
+  invoke<MailDelivery>("mail_send_status", {
+    draft_id: draft.draft_id,
+    confirmation_token: draft.confirmation_token,
+  });
+
 export const getMarkdownSyncProgress = () =>
   invoke<import("@/lib/types").MarkdownSyncProgressState>(
     "markdown_sync_progress",
@@ -1553,6 +1627,13 @@ export function nextTranscriptPlaybackSequence(previous = 0, now = Date.now()) {
 }
 
 export interface TranscriptLearningSegmentsDto {
+  document?: {
+    status: string;
+    content?: string;
+    title?: string;
+    message?: string;
+    user_modified?: boolean;
+  };
   status: "ready" | "processing" | "empty";
   message?: string;
   source_version?: string;

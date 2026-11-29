@@ -1,4 +1,7 @@
+import { LoaderCircle } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { RichPreviewContent } from "@/components/RichPreviewContent";
+import { SearchToolbarHost } from "@/components/SearchToolbarHost";
 import {
   asTranscriptProcessingState,
   formatFutureRetryTime,
@@ -25,6 +28,13 @@ export interface VideoLearningSegment {
 }
 
 export interface VideoLearningSegmentsResult {
+  document?: {
+    status: string;
+    content?: string;
+    title?: string;
+    message?: string;
+    user_modified?: boolean;
+  };
   status: "ready" | "processing" | "empty";
   message?: string;
   /** C3 contract; absent on older responses (legacy flags are used then). */
@@ -124,6 +134,7 @@ export function VideoSynchronizedLearning({
   onSeek,
   onRetry,
   quiet = false,
+  toolbarHost = null,
 }: {
   video: CourseVideoItem;
   courseId?: number | null;
@@ -137,6 +148,7 @@ export function VideoSynchronizedLearning({
   onSeek: (seconds: number) => void;
   onRetry?: () => void | Promise<void>;
   quiet?: boolean;
+  toolbarHost?: HTMLElement | null;
 }) {
   const [result, setResult] = useState<VideoLearningSegmentsResult>();
   const [error, setError] = useState("");
@@ -258,6 +270,45 @@ export function VideoSynchronizedLearning({
       .padStart(2, "0")}:${Math.floor(seconds % 60)
       .toString()
       .padStart(2, "0")}`;
+  if (
+    quiet &&
+    visible?.document?.status === "ready" &&
+    visible.document.content
+  ) {
+    return (
+      <SearchToolbarHost.Provider value={toolbarHost}>
+        <RichPreviewContent
+          kind="markdown"
+          title={visible.document.title}
+          content={visible.document.content.replace(
+            /^---\r?\n[\s\S]*?\r?\n---\r?\n/,
+            "",
+          )}
+        />
+      </SearchToolbarHost.Provider>
+    );
+  }
+  if (quiet && segments.length === 0)
+    return (
+      <div className="video-tool-empty" role="status">
+        {!visible && !error ? (
+          <>
+            <LoaderCircle className="mail-compose-spinner" size={16} />{" "}
+            正在读取课堂讲义…
+          </>
+        ) : (
+          error ||
+          visible?.document?.message ||
+          visible?.message ||
+          "这节录像尚未生成讲义，可先查看字幕。"
+        )}
+        {(error || visible?.document?.status === "error") && (
+          <button type="button" onClick={refresh}>
+            重新读取
+          </button>
+        )}
+      </div>
+    );
   return (
     <div
       className="video-synchronized-learning learning-flow"
@@ -352,7 +403,7 @@ export function VideoSynchronizedLearning({
           )}
         </>
       )}
-      <div style={{ maxHeight: 360, overflowY: "auto" }}>
+      <div style={quiet ? undefined : { maxHeight: 360, overflowY: "auto" }}>
         {segments.map((segment) => (
           <section
             key={segment.id}

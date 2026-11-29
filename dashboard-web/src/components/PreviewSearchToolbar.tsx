@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Eraser, Search } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useSearchToolbarHost } from "@/components/SearchToolbarHost";
@@ -62,6 +62,21 @@ export function PreviewSearchToolbar({
             }
           }}
         />
+        {query && (
+          <button
+            type="button"
+            className="content-search-clear"
+            aria-label="清除搜索"
+            title="清除搜索"
+            onClick={() => {
+              onQuery("");
+              onActive(0);
+              input.current?.focus();
+            }}
+          >
+            <Eraser size={14} />
+          </button>
+        )}
       </label>
       <span className="content-search-count" role="status" aria-live="polite">
         {query
@@ -83,14 +98,6 @@ export function PreviewSearchToolbar({
         onClick={() => next(1)}
       >
         <ChevronDown size={15} />
-      </button>
-      <button
-        type="button"
-        aria-label="清除搜索"
-        disabled={!query}
-        onClick={() => onQuery("")}
-      >
-        <X size={15} />
       </button>
     </div>
   );

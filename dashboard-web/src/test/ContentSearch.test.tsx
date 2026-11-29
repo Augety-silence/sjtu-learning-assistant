@@ -6,8 +6,11 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { FilePreviewDialog } from "@/components/FilePreviewDialog";
+import { FloatingDocumentPreview } from "@/components/FloatingDocumentPreview";
+import { PreviewSearchToolbar } from "@/components/PreviewSearchToolbar";
 import { RichPreviewContent } from "@/components/RichPreviewContent";
 import { VideoTranscript } from "@/components/VideoTranscript";
 import { findTextMatches } from "@/lib/contentSearch";
@@ -241,4 +244,39 @@ it("文档搜索并入标题栏后只保留一个搜索入口，正文区域完�
   expect(
     document.querySelector(".material-preview-content")?.textContent,
   ).toContain("正文检索");
+});
+
+it("Office/PDF 标题栏只显示一个关闭叉，输入后擦除仅清空搜索并保持预览", async () => {
+  const close = vi.fn();
+  function Preview() {
+    const [query, setQuery] = useState("");
+    return (
+      <FloatingDocumentPreview title="课件.pptx" onClose={close}>
+        <PreviewSearchToolbar
+          query={query}
+          onQuery={setQuery}
+          count={2}
+          active={0}
+          onActive={() => {}}
+        />
+        <p>课件正文</p>
+      </FloatingDocumentPreview>
+    );
+  }
+  render(<Preview />);
+  const header = document.querySelector(".v2-file-preview-header")!;
+  expect(header.querySelectorAll(".lucide-x")).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: "清除搜索" })).toBeNull();
+  const input = screen.getByRole("searchbox");
+  fireEvent.change(input, { target: { value: "优化" } });
+  const clear = screen.getByRole("button", { name: "清除搜索" });
+  expect(clear.closest(".content-search-field")).toBeTruthy();
+  expect(header.querySelectorAll(".lucide-x")).toHaveLength(1);
+  expect(clear.querySelector(".lucide-eraser")).toBeTruthy();
+  fireEvent.click(clear);
+  expect((input as HTMLInputElement).value).toBe("");
+  expect(document.activeElement).toBe(input);
+  expect(close).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "关闭文件预览" }));
+  expect(close).toHaveBeenCalledOnce();
 });

@@ -422,6 +422,8 @@ class DashboardService:
         )
         self.ai_changes_dir = Path(ai_changes_dir or customization_root / "ai_file_changes")
         self.settings_store = settings_store or SettingsStore()
+        from sjtu_learning_assistant.mail_send import MailSender
+        self.mail_sender = MailSender(customization_root / "mail_outbox.sqlite3")
         self._archive_root_override = archive_root
         settings = self.settings_store.resolve(archive_root=archive_root)
         self.archive_root = Path(settings.archive_root)
@@ -1307,7 +1309,11 @@ class DashboardService:
     def transcript_learning_segments(self, course_id, source_id):
         self._transcript_playback_scope(course_id, source_id)
         try:
-            return self._transcript_service().learning_segments(source_id)
+            service = self._transcript_service()
+            result = service.learning_segments(source_id)
+            if hasattr(service, "learning_document"):
+                result["document"] = service.learning_document(source_id)
+            return result
         except TranscriptError as exc:
             raise DashboardError(str(exc)) from None
 

@@ -755,6 +755,7 @@ function VideosAdapter({
           return {
             status: result.status,
             message: result.message,
+            document: result.document,
             isProcessing: result.is_processing,
             processingState: result.processing_state,
             processingDone: result.processing_done,
