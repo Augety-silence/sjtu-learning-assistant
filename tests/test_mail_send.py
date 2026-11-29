@@ -174,8 +174,8 @@ class LearningDocumentTests(unittest.TestCase):
         self.manifest = {"source":{"source_id":self.source},"artifacts":{"lesson":{"path":"lesson.md","sha256":hashlib.sha256(self.text.encode()).hexdigest()}}}
         self.write()
     def write(self):
-        (self.directory/"lesson.md").write_text(self.text)
-        (self.directory/"manifest.json").write_text(json.dumps(self.manifest))
+        (self.directory/"lesson.md").write_text(self.text, encoding="utf-8", newline="\n")
+        (self.directory/"manifest.json").write_text(json.dumps(self.manifest), encoding="utf-8", newline="\n")
     def tearDown(self): self.tmp.cleanup()
     def test_reads_existing_markdown_even_without_segments(self):
         result = self.service.learning_document(self.source)

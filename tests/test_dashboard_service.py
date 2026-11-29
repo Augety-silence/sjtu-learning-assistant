@@ -287,6 +287,8 @@ class DashboardSettingsTests(unittest.TestCase):
                 "recording_asr_paused",
                 "recording_asr_scope",
                 "ai_chat_send_shortcut",
+                "ai_chat_font_size",
+                "mail_block_external_resources",
                 "ai_reply_language",
                 "ai_attachment_context_budget",
                 "ai_auto_open_activity",

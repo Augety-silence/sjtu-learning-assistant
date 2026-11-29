@@ -4,7 +4,7 @@
 
 | 常见问题 | 本项目处理方式 | 验收入口 |
 | --- | --- | --- |
-| PowerShell 中文编码、脚本失败后仍继续 | Python UTF-8，原生命令严格失败；npm 垫片显式检查退出码 | Windows preflight 完整测试、构建脚本 |
+| PowerShell 中文编码、脚本失败后仍继续 | 发行和构建全程 Python UTF-8，测试文件显式 UTF-8/LF；原生命令严格失败；npm 垫片显式检查退出码 | Windows preflight 完整测试、构建脚本 |
 | 中文用户名、空格路径、长路径 | Path/结构化参数传递；PE 清单包含 longPathAware，用户数据存入 LocalAppData | 原生启动和便携包中文路径测试 |
 | ZIP 遗漏隐藏资源 | Python 收录完整文件，CRC 与 SHA-256 回读后再生成最终 ZIP | package_windows_portable.py |
 | WebView2 未安装或启动白屏 | 安装器检测机器/用户注册表并提供官方安装入口；便携版也需 WebView2 | 隔离冻结程序 startup 自检 |
@@ -19,4 +19,4 @@
 
 发行流水线先运行 Windows 全量测试，再原生构建 EXE、便携 ZIP、WebView2 启动、Office、MCP 和 FFmpeg 检查。macOS 与 Windows 都通过、下载的三个 GitHub 附件字节校验一致后，草稿才转为正式 Latest。CI 原生验收不等于已覆盖所有 Windows 用户机器、杀毒软件或企业策略。
 
-本版修复以 2.0.2 为新补丁版本发布，2.0.1 标签与附件保留。应用检查到较新正式版本后自动下载并校验，数据和账号配置保持原位。
+本版修复以 2.0.3 为新补丁版本发布，2.0.1 标签与附件保留。应用检查到较新正式版本后自动下载并校验，数据和账号配置保持原位。

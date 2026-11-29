@@ -110,6 +110,7 @@ def test_delete_tombstone_prevents_legacy_secret_resurrection_after_restart():
 
 
 def test_multiple_process_stores_merge_latest_write_and_failure_preserves_good_value(tmp_path):
+    pytest.importorskip('fcntl', reason='统一钥匙串文件锁仅用于 macOS；Windows 使用系统凭据后端')
     native = FakeNative()
     first = UnifiedKeychain(native, tmp_path/'lock');second = UnifiedKeychain(native, tmp_path/'lock')
     first.get_password(MCP_SERVICE, 'a');second.get_password(MCP_SERVICE, 'b')
@@ -124,6 +125,17 @@ def test_multiple_process_stores_merge_latest_write_and_failure_preserves_good_v
     assert 'unsafe-provider-detail' not in str(error.value)
     native.write_failure = None
     assert UnifiedKeychain(native).get_password(MCP_SERVICE, 'a') == 'synthetic-a'
+
+
+def test_windows_uses_system_store_without_constructing_mac_keychain(monkeypatch):
+    from sjtu_learning_assistant import unified_keychain
+    monkeypatch.setattr(unified_keychain.sys, 'platform', 'win32')
+    def forbid_mac_backend():
+        raise AssertionError('Windows 不应访问 macOS 钥匙串')
+    monkeypatch.setattr(unified_keychain, 'unified_backend', forbid_mac_backend)
+    fallback = object()
+    assert unified_keychain.platform_keyring(fallback) is fallback
+    assert unified_keychain.unified_status()['state'] == 'platform_store'
 
 
 def test_explicit_migration_stops_at_first_denial_instead_of_stacking_dialogs():

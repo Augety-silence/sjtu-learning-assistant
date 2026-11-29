@@ -58,8 +58,8 @@ def test_xml_edit_backs_up_original_and_tampered_binary_never_applies(workspace)
     assert (workspace.changes_dir/'backups'/second['change_id']/'review.docx').read_bytes() == original
     third = propose_office(workspace, 'tampered.docx', mode='create', document=word_spec())
     path = workspace.changes_dir/(third['change_id']+'.json')
-    raw = json.loads(path.read_text()); raw['binary_content'] = 'aW52YWxpZA=='
-    path.write_text(json.dumps(raw))
+    raw = json.loads(path.read_text(encoding='utf-8')); raw['binary_content'] = 'aW52YWxpZA=='
+    path.write_text(json.dumps(raw), encoding='utf-8', newline='\n')
     assert store.apply(third['change_id'], current_root=str(workspace.root))['status'] == 'failed'
     assert not (workspace.root/'tampered.docx').exists()
 

@@ -285,6 +285,7 @@ class DashboardRichResourceTests(unittest.TestCase):
 
     def test_remote_image_failure_records_http_code_without_private_url(self) -> None:
         from dataclasses import replace
+        self.settings = replace(self.settings, mail_block_external_resources=False)
         record = replace(self.email_record("mail:remote", "unused"),
                          body_html='<img src="https://s3.jcloud.sjtu.edu.cn/private/path.png?secret=private-query">',
                          attachments=())
@@ -305,6 +306,7 @@ class DashboardRichResourceTests(unittest.TestCase):
 
     def test_email_remote_resources_survive_storage_and_do_not_use_canvas_credentials(self) -> None:
         from dataclasses import replace
+        self.settings = replace(self.settings, mail_block_external_resources=False)
         from sjtu_learning_assistant.mail_client import _message_content
         from email.message import EmailMessage
         message = EmailMessage()
