@@ -33,7 +33,9 @@
         "native_calendar_delete",
         "list_skill_files",
         "read_skill_file",
-        "run_skill_script"
+        "run_skill_script",
+        "inspect_office_document",
+        "propose_office_document"
       ]
     },
     {

@@ -377,6 +377,20 @@ export function authorizeUnifiedKeychain() {
   );
 }
 
+export function previewAiFileChange(changeId: string) {
+  return invoke<import("@/lib/types").MaterialPreview>(
+    "ai_file_change_preview",
+    { change_id: changeId },
+  );
+}
+
+export function openAiFileChange(changeId: string, reveal = false) {
+  return invoke<{ status: string }>(
+    reveal ? "ai_file_change_reveal" : "ai_file_change_open",
+    { change_id: changeId },
+  );
+}
+
 export function getKnowledgeMCPConfig() {
   return invoke<{
     command: string;

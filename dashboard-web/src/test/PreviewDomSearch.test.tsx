@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
+
+import { CodeXml, FileArchive, GraduationCap } from "lucide-react";
 import { expect, it } from "vitest";
+import { skillIcon } from "@/components/SkillIcon";
 import {
   clearPreviewMarks,
   markPreviewText,
   selectPreviewHit,
 } from "@/lib/previewDomSearch";
-import { skillIcon } from "@/components/SkillIcon";
-import { GraduationCap, CodeXml, FileArchive } from "lucide-react";
 
 it("正文跨文字节点匹配，不改版式、图片和标签，清除恢复原文", () => {
   const root = document.createElement("div");

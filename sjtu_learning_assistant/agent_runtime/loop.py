@@ -948,7 +948,7 @@ class AgentLoop:
                             tool_definitions = deepcopy(definitions)
                     if execution.name in {"search_course_files", "search_compiled_knowledge"}:
                         knowledge_requests.append((execution.name, arguments, tool_result))
-                    if execution.name == "propose_file_change" and isinstance(function, dict):
+                    if execution.name in {"propose_file_change", "propose_office_document"} and isinstance(function, dict):
                         # 文件正文已保存为修改提议；从对话中移除大段参数，避免后续请求上下文膨胀。
                         function["arguments"] = json.dumps(
                             {

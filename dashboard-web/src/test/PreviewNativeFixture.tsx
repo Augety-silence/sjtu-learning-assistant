@@ -1,15 +1,15 @@
+import { Folder } from "lucide-react";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Folder } from "lucide-react";
-import { FilePreviewContent } from "@/components/FilePreviewDialog";
-import { AIWorkspaceNavigation } from "@/components/AIWorkspaceNavigation";
 import { AIExtensionSkills } from "@/components/AIExtensionSkills";
-import { MaterialNavigationFixture } from "./MaterialNavigationFixture";
+import { AIWorkspaceNavigation } from "@/components/AIWorkspaceNavigation";
+import { FilePreviewContent } from "@/components/FilePreviewDialog";
 import type {
-  MaterialPreview,
   AIChatSessionSummary,
   AIExtensionSkill,
+  MaterialPreview,
 } from "@/lib/types";
+import { MaterialNavigationFixture } from "./MaterialNavigationFixture";
 import "@/v2/design.css";
 import "@/v2/features.css";
 import "@/v2/file-browser.css";

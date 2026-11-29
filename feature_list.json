@@ -1,0 +1,39 @@
+{
+  "version": "1.1",
+  "project": "SJTU Learning Assistant",
+  "features": [
+    {
+      "id": "feat-001",
+      "category": "bugfix",
+      "priority": 1,
+      "description": "修复macOS旧凭据迁移参数错误和Canvas录像读取",
+      "steps": [
+        "账户枚举与逐项读取",
+        "原生无密钥泄露验证",
+        "本地安装验证"
+      ],
+      "test_command": "python -m pytest tests/test_unified_keychain.py tests/test_desktop_learning_service.py",
+      "status": "completed",
+      "test_status": "passed",
+      "test_output": "真机迁移/录像、模型生成、冻结包回读、原生预览、安装启动与资源一致性已通过。",
+      "passes": true
+    },
+    {
+      "id": "feat-002",
+      "category": "functional",
+      "priority": 2,
+      "description": "Word和PPTX结构化生成、受控XML编辑、校验与预览交付",
+      "steps": [
+        "OOXML生成与校验",
+        "接入助手与MCP",
+        "确认预览和附件打开",
+        "原生渲染验收"
+      ],
+      "test_command": "python -m pytest tests/test_office_documents.py tests/test_office_workspace.py",
+      "status": "completed",
+      "test_status": "passed",
+      "test_output": "真机迁移/录像、模型生成、冻结包回读、原生预览、安装启动与资源一致性已通过。",
+      "passes": true
+    }
+  ]
+}

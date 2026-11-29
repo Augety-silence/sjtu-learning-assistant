@@ -61,8 +61,14 @@ datas += copy_metadata("pypdf", recursive=True)
 datas += copy_metadata("Pillow", recursive=True)
 datas += copy_metadata("mcp")
 datas += copy_metadata("PyYAML")
+for package in ("docx", "pptx"):
+    datas += collect_data_files(package)
+for distribution in ("python-docx", "python-pptx", "lxml", "XlsxWriter"):
+    datas += copy_metadata(distribution)
 datas.append((str(ROOT / "licenses" / "FFmpeg.txt"), "licenses"))
 for notice in ("PDFjs.txt", "DOCX-Preview.txt", "JSZip.txt", "PPTX-Preview.txt"):
+    datas.append((str(ROOT / "licenses" / notice), "licenses"))
+for notice in ("Python-DOCX.txt", "Python-PPTX.txt", "LXML.txt", "XlsxWriter.txt"):
     datas.append((str(ROOT / "licenses" / notice), "licenses"))
 
 hiddenimports = [

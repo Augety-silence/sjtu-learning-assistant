@@ -255,6 +255,8 @@ class ReadOnlyToolRegistry:
             self._handlers["list_workspace_files"] = self._list_workspace_files
             self._handlers["read_workspace_file"] = self._read_workspace_file
             self._handlers["propose_file_change"] = self._propose_file_change
+            self._handlers["inspect_office_document"] = self._inspect_office_document
+            self._handlers["propose_office_document"] = self._propose_office_document
 
         if native_calendar is not None:
             for name in CALENDAR_SCHEMAS:
@@ -347,6 +349,8 @@ class ReadOnlyToolRegistry:
             "read_ai_attachment_text": ("按附件 ID 按需读取有上限的正文，不接受路径", {"type": "object", "properties": {"attachment_id": {"type": "integer", "minimum": 1, "maximum": MAX_ATTACHMENT_ID}, "max_chars": {"type": "integer", "minimum": 1, "maximum": 12000}}, "required": ["attachment_id"], "additionalProperties": False}),
         }
         schemas.update(CALENDAR_SCHEMAS)
+        from sjtu_learning_assistant.office_documents import office_tool_schemas
+        schemas.update(office_tool_schemas())
         # 学期范围共用 desktop/MCP 契约，禁止用同名课程或文件夹名猜身份。
         schemas["browse_knowledge_wiki"][1]["properties"]["max_chars"]["maximum"] = 12000
         schemas["read_compiled_knowledge"][1]["properties"]["max_chars"]["maximum"] = 16000
@@ -380,11 +384,13 @@ class ReadOnlyToolRegistry:
             for key in ('provider', 'status', 'upstream_count', 'discarded_count', 'match_policy'):
                 if key in result:
                     summary['search_status' if key == 'status' else key] = result[key]
-        if name == "propose_file_change":
+        if name in {"propose_file_change", "propose_office_document"}:
             for key in ("change_id", "path", "mode", "added", "removed"):
                 if key in result:
                     summary[key] = result[key]
             summary["approval"] = "pending_user"
+            if result.get("artifact"):
+                summary["artifact"] = result["artifact"]
         if name in {"read_course_file_text", "read_ai_attachment_text", "read_workspace_file"}:
             # 正文读取类工具：把“读到第几页 / 是否可读”放进安全摘要，便于逐轮核对。
             content_status = result.get("status")
@@ -847,6 +853,44 @@ class ReadOnlyToolRegistry:
             "note": "修改尚未写入，需用户在界面上确认后生效；回答中请说明这是待确认的修改提议，不要声称文件已修改。",
         }
         return result, {"mode": mode, "has_edits": bool(args.get("edits")), "content_chars": len(args.get("content") or "")}
+
+    def _inspect_office_document(self, raw: object):
+        from sjtu_learning_assistant.office_workspace import inspect_workspace_office
+        args = _only(raw, {"path", "part", "offset"})
+        relative = _bounded_text(args.get("path"), "path", limit=512)
+        try:
+            result = inspect_workspace_office(self._require_workspace(), relative, args.get("part"))
+        except AIWorkspaceError as exc:
+            raise AgentToolError(str(exc), category="execution", retryable=False) from None
+        for field in ('text', 'xml'):
+            if field in result:
+                result[field], cut = _redact_body(result[field], 60_000 if field == 'xml' else 12_000)
+                result['truncated'] = result.get('truncated', False) or cut
+        if 'xml' in result:
+            offset = args.get('offset', 0)
+            if type(offset) is not int or not 0 <= offset <= len(result['xml']):
+                raise AgentToolError('XML offset 超出范围。', retryable=False)
+            xml = result['xml']
+            result.update(xml=xml[offset:offset + 12000], offset=offset, total_chars=len(xml),
+                          next_offset=offset + 12000 if offset + 12000 < len(xml) else None,
+                          xml_truncated=offset + 12000 < len(xml), text=result['text'][:2000])
+        return result, {"format": result["format"], "has_xml_part": args.get("part") is not None}
+
+    def _propose_office_document(self, raw: object):
+        from sjtu_learning_assistant.office_workspace import propose_office
+        try:
+            args = _only(raw, {"path", "mode", "document", "xml_edits", "summary"})
+        except AgentToolError:
+            raise AgentToolError('Office参数只允许path、mode、document、xml_edits、summary。格式由path扩展名决定，不传format；新建PPT必须将title和slides放入document，Word将title和blocks放入document。请按工具JSON schema修正后调用。', retryable=True) from None
+        relative = _bounded_text(args.get("path"), "path", limit=512)
+        try:
+            change = propose_office(self._require_workspace(), relative, mode=args.get('mode'),
+                document=args.get('document'), xml_edits=args.get('xml_edits'), summary=args.get('summary'))
+        except AIWorkspaceError as exc:
+            raise AgentToolError(str(exc), category="execution", retryable=False) from None
+        result = {key: change[key] for key in ('change_id', 'path', 'mode', 'added', 'removed', 'artifact')}
+        result.update(status='pending_user_approval', note='Office包已生成并校验，可在确认卡片预览；尚未写入工作区，需用户确认。')
+        return result, {"mode": args.get('mode'), "format": change['artifact']['format']}
 
 def _paginate_document(
     document: DocumentText, base: dict[str, Any], start_page: int, max_chars: int

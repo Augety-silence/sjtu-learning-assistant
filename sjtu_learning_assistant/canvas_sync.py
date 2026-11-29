@@ -14,7 +14,7 @@ import httpx
 from sjtu_learning_assistant.credential_store import (
     CANVAS_ACCOUNT as KEYCHAIN_ACCOUNT,
     CANVAS_SERVICE as KEYCHAIN_SERVICE,
-    credential_storage_name,
+    credential_storage_name, keyring_backend_hint,
 )
 
 DEFAULT_BASE_URL = "https://oc.sjtu.edu.cn"
@@ -127,6 +127,7 @@ def get_saved_token() -> str | None:
         except KeyringError as exc:
             raise CanvasCheckError(
                 f"无法从 {credential_storage_name()} 读取 Canvas Access Token。"
+                f"{keyring_backend_hint(exc)}请在设置 → 连接配置中迁移并重新授权。"
             ) from exc
         if not stored:
             return None

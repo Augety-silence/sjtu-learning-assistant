@@ -1,8 +1,8 @@
 import { Check, Puzzle, X } from "lucide-react";
-import { SkillIcon } from "./SkillIcon";
 import { useRef, useState } from "react";
 import { AIFloatingMenu } from "@/components/AIFloatingMenu";
 import type { AIExtensionSkill } from "@/lib/types";
+import { SkillIcon } from "./SkillIcon";
 
 export function AISelectedSkillAttachments({
   skills,

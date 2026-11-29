@@ -578,6 +578,9 @@ class DesktopBridge:
             "ai_file_change_get": self._ai_file_change_get,
             "ai_file_change_apply": self._ai_file_change_apply,
             "ai_file_change_reject": self._ai_file_change_reject,
+            "ai_file_change_preview": lambda payload: service.ai_file_change_preview(self._ai_change_id(payload)),
+            "ai_file_change_open": lambda payload: service.ai_file_change_open(self._ai_change_id(payload)),
+            "ai_file_change_reveal": lambda payload: service.ai_file_change_open(self._ai_change_id(payload), reveal=True),
             "settings_pick_archive_root": self._settings_pick_archive_root,
             "archive_organize": self._archive_organize,
             "archive_download_current_term": self._archive_download_current_term,
@@ -699,9 +702,11 @@ class DesktopBridge:
 
     def _settings_keychain_authorize(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         _empty_payload(payload)
-        from sjtu_learning_assistant.unified_keychain import unified_status
-        migrate = unified_status()["state"] in {"not_initialized", "migration_required"}
-        _initialize_keychain(self._service, retry=True, migrate_interactively=migrate)
+        _initialize_keychain(self._service, retry=True, migrate_interactively=True)
+        from sjtu_learning_assistant.canvas_sync import clear_canvas_credential_cache
+        from sjtu_learning_assistant.mail_sync import clear_mail_credential_cache
+        clear_canvas_credential_cache()
+        clear_mail_credential_cache()
         return self._service.settings_status()
 
     def _settings_update(self, payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -2998,6 +3003,9 @@ def run_desktop_app() -> int:
 
 def main() -> int:
     """Dispatch frozen helper modes without opening a desktop window."""
+    if tuple(sys.argv[1:2]) == ("--office-self-test",):
+        from sjtu_learning_assistant.office_output_self_test import main as office_main
+        return office_main()
     if getattr(sys, "frozen", False) and sys.argv[1:2] == ["--keychain-self-test"]:
         if len(sys.argv) != 3:
             return 2

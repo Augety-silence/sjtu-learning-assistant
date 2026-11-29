@@ -179,6 +179,15 @@ export interface AIFileChange {
   created_at?: string | null;
   resolved_at?: string | null;
   error?: string | null;
+  artifact?: {
+    artifact_id: string;
+    name: string;
+    format: "docx" | "pptx";
+    size: number;
+    sha256: string;
+    unit_count: number;
+    validation: string;
+  };
 }
 
 export interface AIAgentPresetsResult {

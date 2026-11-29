@@ -4,8 +4,8 @@ import {
   Cloud,
   Database,
   ExternalLink,
-  Mail,
   KeyRound,
+  Mail,
   Monitor,
   Moon,
   PackageOpen,
@@ -44,8 +44,8 @@ import {
   useSelectionIndicatorId,
 } from "@/components/ui/SelectionIndicator";
 import {
-  checkForUpdates,
   authorizeUnifiedKeychain,
+  checkForUpdates,
   deleteCredential,
   exportDebugBundle,
   getSettings,

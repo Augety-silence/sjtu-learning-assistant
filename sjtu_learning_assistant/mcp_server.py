@@ -137,7 +137,7 @@ class MCPServer:
                 {
                     "name": function["name"],
                     "description": function.get("description", ""),
-                    "annotations": {"readOnlyHint": function["name"] not in {"native_calendar_save", "native_calendar_delete", "propose_file_change"}, "destructiveHint": function["name"] == "native_calendar_delete", "openWorldHint": False},
+                    "annotations": {"readOnlyHint": function["name"] not in {"native_calendar_save", "native_calendar_delete", "propose_file_change", "propose_office_document"}, "destructiveHint": function["name"] == "native_calendar_delete", "openWorldHint": False},
                     "inputSchema": function.get(
                         "parameters",
                         {"type": "object", "additionalProperties": False},

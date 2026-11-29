@@ -33,6 +33,9 @@ def keyring_backend_hint(exc: BaseException) -> str:
     """Return a value-free hint for missing dependency/backend failures."""
     if isinstance(exc, CredentialStoreError):
         return str(exc)
+    from sjtu_learning_assistant.unified_keychain import UnifiedKeychainError
+    if isinstance(exc, UnifiedKeychainError):
+        return str(exc)
     try:
         from keyring.errors import NoKeyringError  # type: ignore[import-not-found]
     except ImportError:

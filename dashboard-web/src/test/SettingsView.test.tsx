@@ -104,7 +104,9 @@ describe("SettingsView", () => {
         pending: 0,
       },
     });
-    const section = window.document.querySelector(".settings-keychain-status") as HTMLElement;
+    const section = window.document.querySelector(
+      ".settings-keychain-status",
+    ) as HTMLElement;
     expect(await within(section).findByText("本次会话复用授权。")).toBeTruthy();
     expect(
       screen.getByRole("button", { name: "重新授权" }).hasAttribute("disabled"),

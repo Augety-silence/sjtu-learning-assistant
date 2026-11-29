@@ -137,6 +137,7 @@ fi
 
 "$PYTHON_BIN" scripts/verify_macos_bundle.py "$APP_PATH"
 "$PYTHON_BIN" scripts/verify_ffmpeg.py --bundle "$APP_PATH"
+"$PYTHON_BIN" scripts/verify_office_bundle.py "$APP_PATH"
 /usr/bin/plutil -lint "$APP_PATH/Contents/Info.plist"
 
 printf '已生成并验证应用：%s\n' "$APP_PATH"

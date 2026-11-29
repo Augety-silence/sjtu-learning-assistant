@@ -1,11 +1,28 @@
-import { Check, ChevronRight, FilePen, LoaderCircle, X } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import {
+  Check,
+  ChevronRight,
+  Eye,
+  FilePen,
+  FolderOpen,
+  LoaderCircle,
+  Presentation,
+  X,
+} from "lucide-react";
+import { lazy, Suspense, useEffect, useId, useState } from "react";
 import {
   applyAiFileChange,
   getAiFileChange,
+  openAiFileChange,
+  previewAiFileChange,
   rejectAiFileChange,
 } from "@/lib/api";
-import type { AIFileChange, AIToolRun } from "@/lib/types";
+import type { AIFileChange, AIToolRun, MaterialPreview } from "@/lib/types";
+
+const FilePreviewDialog = lazy(() =>
+  import("@/components/FilePreviewDialog").then((module) => ({
+    default: module.FilePreviewDialog,
+  })),
+);
 
 const statusLabels: Record<AIFileChange["status"], string> = {
   pending: "待确认",
@@ -19,7 +36,12 @@ const statusLabels: Record<AIFileChange["status"], string> = {
 export function fileChangeIds(runs: AIToolRun[] | undefined): string[] {
   const ids: string[] = [];
   for (const run of runs ?? []) {
-    if (run.tool_name !== "propose_file_change" || run.status !== "ok")
+    if (
+      !["propose_file_change", "propose_office_document"].includes(
+        run.tool_name,
+      ) ||
+      run.status !== "ok"
+    )
       continue;
     const summary = run.result_summary;
     const id =
@@ -64,7 +86,10 @@ function DiffView({ diff }: { diff: string }) {
 export function AIFileChangeCard({ changeId }: { changeId: string }) {
   const [change, setChange] = useState<AIFileChange | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<"apply" | "reject" | null>(null);
+  const [busy, setBusy] = useState<
+    "apply" | "reject" | "preview" | "open" | "reveal" | null
+  >(null);
+  const [preview, setPreview] = useState<MaterialPreview | null>(null);
   const [open, setOpen] = useState(false);
   const [reload, setReload] = useState(0);
   const diffId = useId();
@@ -105,6 +130,20 @@ export function AIFileChangeCard({ changeId }: { changeId: string }) {
     }
   };
 
+  const view = async (kind: "preview" | "open" | "reveal") => {
+    if (busy) return;
+    setBusy(kind);
+    setError(null);
+    try {
+      if (kind === "preview") setPreview(await previewAiFileChange(changeId));
+      else await openAiFileChange(changeId, kind === "reveal");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "无法打开文件。");
+    } finally {
+      setBusy(null);
+    }
+  };
+
   if (!change) {
     return (
       <section className="ai-file-change is-loading" aria-label="文件修改提议">
@@ -128,15 +167,33 @@ export function AIFileChangeCard({ changeId }: { changeId: string }) {
     >
       <header>
         <span className="ai-file-change-icon">
-          <FilePen aria-hidden="true" />
+          {change.artifact?.format === "pptx" ? (
+            <Presentation aria-hidden="true" />
+          ) : (
+            <FilePen aria-hidden="true" />
+          )}
         </span>
         <span className="ai-file-change-title">
           <strong title={change.path}>{change.path}</strong>
           <small>
             {change.mode === "create" ? "新建文件" : "修改文件"}
             {change.workspace ? ` · ${change.workspace}` : ""} ·{" "}
-            <span className="ai-diff-count is-add">+{change.added}</span>{" "}
-            <span className="ai-diff-count is-del">−{change.removed}</span> 行
+            {change.artifact ? (
+              <span>
+                {change.artifact.format.toUpperCase()} ·{" "}
+                {Math.ceil(change.artifact.size / 1024)} KB
+                {change.artifact.format === "pptx"
+                  ? ` · ${change.artifact.unit_count} 页`
+                  : ""}{" "}
+                · 已校验
+              </span>
+            ) : (
+              <>
+                <span className="ai-diff-count is-add">+{change.added}</span>{" "}
+                <span className="ai-diff-count is-del">−{change.removed}</span>{" "}
+                行
+              </>
+            )}
           </small>
         </span>
         <span className={`ai-file-change-status is-${change.status}`}>
@@ -152,6 +209,17 @@ export function AIFileChangeCard({ changeId }: { changeId: string }) {
         </p>
       )}
       <footer className="ai-file-change-footer">
+        {change.artifact && ["pending", "applied"].includes(change.status) && (
+          <button
+            type="button"
+            className="ai-file-change-toggle"
+            disabled={busy !== null}
+            onClick={() => void view("preview")}
+          >
+            <Eye aria-hidden="true" />
+            {busy === "preview" ? "准备预览…" : "预览文件"}
+          </button>
+        )}
         <button
           type="button"
           className="ai-file-change-toggle"
@@ -160,7 +228,7 @@ export function AIFileChangeCard({ changeId }: { changeId: string }) {
           onClick={() => setOpen((value) => !value)}
         >
           <ChevronRight aria-hidden="true" />
-          {open ? "收起差异" : "查看差异"}
+          {open ? "收起差异" : change.artifact ? "正文变化" : "查看差异"}
         </button>
         {change.status === "pending" && (
           <div className="ai-file-change-actions">
@@ -187,6 +255,26 @@ export function AIFileChangeCard({ changeId }: { changeId: string }) {
             </button>
           </div>
         )}
+        {change.artifact && change.status === "applied" && (
+          <div className="ai-file-change-actions">
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => void view("reveal")}
+            >
+              <FolderOpen aria-hidden="true" />
+              定位文件
+            </button>
+            <button
+              type="button"
+              className="is-primary"
+              disabled={busy !== null}
+              onClick={() => void view("open")}
+            >
+              打开文件
+            </button>
+          </div>
+        )}
       </footer>
       {open && (
         <div id={diffId}>
@@ -209,6 +297,14 @@ export function AIFileChangeCard({ changeId }: { changeId: string }) {
             ? "文件已创建到工作区。"
             : "已写入工作区，原文件已备份。"}
         </p>
+      )}
+      {preview && (
+        <Suspense fallback={<span role="status">正在加载预览…</span>}>
+          <FilePreviewDialog
+            preview={preview}
+            onClose={() => setPreview(null)}
+          />
+        </Suspense>
       )}
     </section>
   );

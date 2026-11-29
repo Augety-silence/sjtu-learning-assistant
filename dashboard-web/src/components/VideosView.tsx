@@ -37,6 +37,7 @@ import {
   VideoSynchronizedLearning,
 } from "@/components/VideoSynchronizedLearning";
 import { VideoTranscript } from "@/components/VideoTranscript";
+import { authorizeUnifiedKeychain } from "@/lib/api";
 import { useUIRelease } from "@/lib/uiRelease";
 import { parseVttCues } from "@/lib/videoSubtitles";
 
@@ -45,6 +46,47 @@ export type {
   VideoLearningSegmentsResult,
   VideoPlaybackPosition,
 } from "@/components/VideoSynchronizedLearning";
+
+function VideoCredentialRecovery({
+  onRetry,
+}: {
+  onRetry?: () => void | Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const recover = async () => {
+    if (busy) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      const status = await authorizeUnifiedKeychain();
+      if (status.unified_keychain?.state === "locked")
+        setMessage(status.unified_keychain.message);
+      else await onRetry?.();
+    } catch (error) {
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : "授权未完成，请在设置 → 连接配置中重试。",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={busy}
+        onClick={() => void recover()}
+      >
+        {busy ? "正在授权…" : "迁移凭据并重新加载"}
+      </Button>
+      {message && <span role="alert">{message}</span>}
+    </>
+  );
+}
 
 import { Button } from "@/components/ui/Button";
 import { MetaTag } from "@/components/ui/CompactControls";
@@ -2968,14 +3010,18 @@ export function VideosView({
             <div className="video-list-empty">
               <strong>录像列表加载失败</strong>
               <span>{error}</span>
-              {onRetry && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void onRetry()}
-                >
-                  重新加载
-                </Button>
+              {/Keychain|钥匙串/.test(error) ? (
+                <VideoCredentialRecovery onRetry={onRetry} />
+              ) : (
+                onRetry && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void onRetry()}
+                  >
+                    重新加载
+                  </Button>
+                )
               )}
             </div>
           ) : videos.length === 0 ? (

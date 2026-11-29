@@ -211,8 +211,10 @@ class UnifiedKeychain:
                     if service in document["legacy_scanned"] and not migrate_interactively:
                         continue
                     with self._interaction(migrate_interactively):
+                        # macOS 不支持 MatchLimitAll + ReturnData，返回 errSecParam(-50)。
+                        # 先仅列账户属性，再用 MatchLimitOne 逐账户读取数据。
                         query = {native.kSecClass: native.kSecClassGenericPassword,
-                                 native.kSecAttrService: service, native.kSecReturnData: True,
+                                 native.kSecAttrService: service,
                                  native.kSecReturnAttributes: True, native.kSecMatchLimit: native.kSecMatchLimitAll}
                         if not migrate_interactively:
                             query[native.kSecUseAuthenticationUI] = native.kSecUseAuthenticationUIFail
@@ -226,14 +228,28 @@ class UnifiedKeychain:
                         if migrate_interactively:
                             break
                         continue
-                    scanned.append(service)
                     self.legacy_blocked.discard(service)
+                    service_complete = True
                     for row in rows or []:
                         account = str(row[native.kSecAttrAccount])
                         identity = credential_id(service, account)
                         if identity not in document["entries"] and identity not in document["deleted"]:
-                            additions[identity] = {"service": service, "account": account,
-                                                   "value": bytes(row[native.kSecValueData]).decode("utf-8")}
+                            try:
+                                with self._interaction(migrate_interactively):
+                                    value = self.native.get_password(service, account)
+                            except Exception:
+                                self.legacy_blocked.add(identity)
+                                service_complete = False
+                                if migrate_interactively:
+                                    break
+                                continue
+                            if value is not None:
+                                additions[identity] = {"service": service, "account": account,
+                                                       "value": value}
+                    if service_complete:
+                        scanned.append(service)
+                    elif migrate_interactively:
+                        break
                 if additions or scanned:
                     self._persist(additions, scanned=scanned)
                     self.migrated += len(additions)

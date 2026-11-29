@@ -23,6 +23,9 @@
 | imageio-ffmpeg（Python 包装库） | BSD-2-Clause | https://github.com/imageio/imageio-ffmpeg；不等于执行文件许可证。 |
 | FFmpeg（自编译独立执行文件） | LGPL-2.1-or-later；同源码另含兼容许可证 | 官方 n7.1.3 固定源码构建，禁用 GPL/nonfree 和外部自动探测；完整源码、许可、构建配方及平台清单随包发布，详见 licenses/FFmpeg.txt。 |
 | pypdf | BSD-3-Clause | https://github.com/py-pdf/pypdf |
+| python-docx 1.2.0、python-pptx 1.0.2 | MIT | https://github.com/python-openxml/python-docx；https://github.com/scanny/python-pptx；完整许可见 licenses/Python-DOCX.txt 与 Python-PPTX.txt。 |
+| lxml 6.2.0 | BSD-3-Clause 及内附第三方声明 | https://github.com/lxml/lxml；完整许可见 licenses/LXML.txt。 |
+| XlsxWriter 3.3.4 | BSD-2-Clause | https://github.com/jmcnamara/XlsxWriter；完整许可见 licenses/XlsxWriter.txt。 |
 | Pillow（运行时及构建） | MIT-CMU；另附第三方声明 | https://github.com/python-pillow/Pillow；完整声明随分发包元数据保留。 |
 
 Apple 的系统框架由 macOS 提供；Windows WebView2、.NET 运行时与系统通知框架由 Windows 提供。它们不会复制到本仓库。应用发布包应同时携带各分发包自带的完整许可证文本；本文件不是许可证全文的替代品。

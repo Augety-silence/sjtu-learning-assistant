@@ -3204,6 +3204,30 @@ class DashboardService:
         except AIWorkspaceError as exc:
             raise DashboardError(str(exc)) from None
 
+    def ai_file_change_preview(self, change_id: object) -> dict[str, Any]:
+        from sjtu_learning_assistant.media_features import MediaFeatureError
+        from sjtu_learning_assistant.office_workspace import office_change_payload
+        from sjtu_learning_assistant.office_preview import office_preview
+        try:
+            target, data, _ = office_change_payload(self._change_store(), change_id, current_root=self._ai_workspace_root())
+            return office_preview(data, target.path.name)
+        except (AIWorkspaceError, MediaFeatureError) as exc:
+            raise DashboardError(str(exc)) from None
+
+    def ai_file_change_open(self, change_id: object, *, reveal: bool = False) -> dict[str, Any]:
+        from sjtu_learning_assistant.office_workspace import office_change_payload
+        try:
+            if self._change_store().get(change_id)['status'] != 'applied':
+                raise AIWorkspaceError('确认写入后才可在本机打开文件。')
+            target, _, artifact = office_change_payload(self._change_store(), change_id, current_root=self._ai_workspace_root())
+            command = _desktop_open_command(target.path, reveal=reveal)
+            if not command:
+                raise AIWorkspaceError('当前环境不支持本机打开文件。')
+            self.command_runner(command, check=True, capture_output=True, text=True)
+            return {'status': 'revealed' if reveal else 'opened', 'artifact_id': artifact['artifact_id']}
+        except (AIWorkspaceError, OSError, subprocess.SubprocessError) as exc:
+            raise DashboardError(str(exc) if isinstance(exc, AIWorkspaceError) else '无法打开产物文件。') from None
+
     def ai_presets(self) -> dict[str, Any]:
         try:
             default_id, presets = self._preset_loader().load()
@@ -3581,7 +3605,7 @@ class DashboardService:
             )
         workspace = (
             self._ai_workspace()
-            if {"list_workspace_files", "read_workspace_file", "propose_file_change"} & set(preset.allowed_tools)
+            if {"list_workspace_files", "read_workspace_file", "propose_file_change", "inspect_office_document", "propose_office_document"} & set(preset.allowed_tools)
             else None
         )
         if workspace is not None:
@@ -3593,6 +3617,9 @@ class DashboardService:
                         "read_workspace_file 读取（路径均为工作区内相对路径）；需要新建或修改文件时调用 "
                         "propose_file_change 生成修改提议——它不会立即写入，用户确认后才生效。"
                         "回答中要说明有待确认的修改，不得声称已经修改文件；不能删除、移动或重命名文件。"
+                        "用户要求 Word 或 PPT 时，用 propose_office_document 生成真正的 DOCX/PPTX，"
+                        "document 使用结构化标题、正文、表格、本地图片；XML编辑前用 inspect_office_document 读取部件。"
+                        "这些是本地文件生成能力，不代表所选聊天模型具有图片/音频理解能力。"
                     ),
                 }
             )

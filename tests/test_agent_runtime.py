@@ -540,7 +540,8 @@ class AgentRuntimeTests(unittest.TestCase):
         AgentLoop(client, registry, selected).run([{"role": "user", "content": "知识"}], user_text="知识", max_tokens=500, temperature=0)
         sent = client.requests[0][1]["tools"]
         names = {item["function"]["name"] for item in sent}
-        self.assertLessEqual(len(sent), 16)
+        from sjtu_learning_assistant.ai_limits import MAX_CHAT_TOOL_DEFINITIONS
+        self.assertLessEqual(len(sent), MAX_CHAT_TOOL_DEFINITIONS)
         self.assertIn("browse_knowledge_wiki", names)
         self.assertIn("read_compiled_knowledge", names)
         self.assertNotIn("list_compiled_knowledge", names)

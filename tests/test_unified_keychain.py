@@ -28,6 +28,8 @@ class FakeNative:
         self.gets.append((service, account, self.allow_interaction))
         if self.failure and service == SERVICE:
             raise self.failure
+        if service in self.denied_services:
+            raise RuntimeError('denied')
         return self.values.get((service, account))
 
     def set_password(self, service, account, value):
@@ -37,6 +39,8 @@ class FakeNative:
 
     def scan(self, query, unused):
         self.scans.append(query)
+        if query.get('kSecReturnData'):
+            return -50, None
         service = query['kSecAttrService']
         if service in self.denied_services:
             return -128, None

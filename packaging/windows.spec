@@ -37,7 +37,16 @@ datas = [
     *collect_data_files("tzdata"),
     *copy_metadata("mcp"),
     *copy_metadata("PyYAML"),
+    *collect_data_files("docx"),
+    *collect_data_files("pptx"),
+    *copy_metadata("python-docx"),
+    *copy_metadata("python-pptx"),
+    *copy_metadata("lxml"),
+    *copy_metadata("XlsxWriter"),
 ]
+
+for notice in ("Python-DOCX.txt", "Python-PPTX.txt", "LXML.txt", "XlsxWriter.txt"):
+    datas.append((str(ROOT / "licenses" / notice), "licenses"))
 
 hiddenimports = [
     "logging.config",

@@ -1,5 +1,4 @@
 import { ArrowLeft, ChevronRight, FolderOpen, Search } from "lucide-react";
-import { AITaskState } from "./AITaskState";
 import { useState } from "react";
 import { AIChatSettingsPanel } from "@/components/AIChatSettingsPanel";
 import { AIExtensionSkills } from "@/components/AIExtensionSkills";
@@ -13,6 +12,7 @@ import type {
   AIExtensionSkill,
   AIWorkspaceStatus,
 } from "@/lib/types";
+import { AITaskState } from "./AITaskState";
 
 const labels: Record<AIWorkspacePage, string> = {
   skills: "技能配置",

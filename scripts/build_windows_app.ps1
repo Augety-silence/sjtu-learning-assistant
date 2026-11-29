@@ -120,6 +120,9 @@ if (-not (Test-Path -LiteralPath $BundledFfmpeg -PathType Leaf)) {
     throw "Windows bundle 缺少专用 FFmpeg：$BundledFfmpeg"
 }
 & $Python scripts/verify_ffmpeg.py --bundle $AppDir
+if ($LASTEXITCODE -ne 0) { throw "FFmpeg bundle verification failed" }
+& $Python scripts/verify_office_bundle.py "$AppDir/SJTU Learning Assistant.exe"
+if ($LASTEXITCODE -ne 0) { throw "Office bundle verification failed" }
 
 $Zip = Join-Path $Root "dist\SJTU-Learning-Assistant-$Version-Windows-x64-portable.zip"
 Get-ChildItem -LiteralPath $AppDir -Force | Compress-Archive -DestinationPath $Zip -CompressionLevel Optimal -Force

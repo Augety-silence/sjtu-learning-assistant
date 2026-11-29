@@ -1,10 +1,4 @@
-import {
-  Check,
-  CircleAlert,
-  ClipboardList,
-  LoaderCircle,
-  X,
-} from "lucide-react";
+import { Check, ClipboardList, LoaderCircle, X } from "lucide-react";
 import type { AIChatSessionSummary } from "@/lib/types";
 
 export function AITaskState({
@@ -36,7 +30,7 @@ export function AITaskState({
         ) : state === "failed" ? (
           <X />
         ) : (
-          <CircleAlert />
+          <span className="ai-session-task-exclamation">!</span>
         )}
       </span>
     </span>

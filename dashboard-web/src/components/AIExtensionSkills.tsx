@@ -1,9 +1,9 @@
 import { FileArchive, FileText, Folder, Trash2 } from "lucide-react";
-import { SkillIcon } from "./SkillIcon";
 import { useRef, useState } from "react";
 import { ExtensionConfigDialog } from "@/components/ExtensionConfigDialog";
 import { invoke } from "@/lib/api";
 import type { AIAgentPresetsResult, AIExtensionSkill } from "@/lib/types";
+import { SkillIcon } from "./SkillIcon";
 
 export function ExtensionSwitch({
   checked,

@@ -4,21 +4,21 @@ import {
   ChevronDown,
   ChevronRight,
   FolderOpen,
+  ListChecks,
   Plus,
   Search,
   Server,
   Settings2,
   SlidersHorizontal,
-  ListChecks,
   Trash2,
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import aiAgentLogo from "@/assets/ai-agent-logo.png";
-import { AITaskState } from "./AITaskState";
 import { AIFloatingMenu } from "@/components/AIFloatingMenu";
 import type { AIAgentPreset, AIChatSessionSummary } from "@/lib/types";
 import { V2Brand } from "@/v2/Shell";
+import { AITaskState } from "./AITaskState";
 
 export type AIWorkspacePage =
   | "skills"

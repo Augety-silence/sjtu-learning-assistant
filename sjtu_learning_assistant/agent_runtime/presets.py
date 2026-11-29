@@ -40,6 +40,8 @@ KNOWN_TOOLS = frozenset(
         "list_workspace_files",
         "read_workspace_file",
         "propose_file_change",
+        "inspect_office_document",
+        "propose_office_document",
     }
 )
 USER_SKILL_ID = re.compile(r"^u-[a-z0-9]{4,24}$")
