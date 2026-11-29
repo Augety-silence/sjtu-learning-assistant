@@ -65,3 +65,4 @@ import "./v2/extensions.css";
 import "./v2/monochrome.css";
 
 import "./v2/shared-motion.css";
+import "./v2/control-focus.css";

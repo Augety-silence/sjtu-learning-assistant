@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { AIChatComposer } from "@/components/AIChatComposer";
 import { AISelectedSkills } from "@/components/AISelectedSkills";
 import { AIWorkspaceNavigation } from "@/components/AIWorkspaceNavigation";
 import { ExternalNavigationGuard } from "@/components/ExternalNavigationGuard";
@@ -15,6 +16,7 @@ import type { ViewName } from "@/lib/types";
 import { useMainSidebar } from "@/lib/useMainSidebar";
 import { V2Shell } from "@/v2/Shell";
 import videoUrl from "./assets/player-fixture.mp4";
+import "@/ui-2.css";
 import "@/v2/design.css";
 import "@/v2/features.css";
 import "@/v2/video.css";
@@ -22,7 +24,8 @@ import "@/v2/extensions.css";
 import "@/v2/settings-controls.css";
 import "@/v2/workspace-refinement.css";
 import "@/v2/shared-motion.css";
-import "@/ui-2.css";
+import "@/v2/monochrome.css";
+import "@/v2/control-focus.css";
 
 const settings = {
   theme_mode: "light",
@@ -187,6 +190,8 @@ const lesson = {
   supportsSubtitle: true,
 };
 function Fixture() {
+  const [draft, setDraft] = useState("聚焦验收");
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [view, setView] = useState<ViewName>("messages"),
     [drawer, setDrawer] = useState(false);
   const sidebar = useMainSidebar();
@@ -224,6 +229,29 @@ function Fixture() {
             <section className="ai-conversation">
               <header className="ai-conversation-header">AI 助手</header>
               <AISelectedSkills skills={[]} selected={[]} onChange={() => {}} />
+              <AIChatComposer
+                draft={draft}
+                onDraftChange={setDraft}
+                textareaRef={textareaRef}
+                error={null}
+                attachmentBusy={false}
+                attachments={[]}
+                active
+                presets={[]}
+                selectedPresetId="general"
+                model="deepseek-chat"
+                depth="standard"
+                models={[]}
+                depths={[]}
+                hasMessages={false}
+                sendShortcut="enter"
+                onSelectPreset={() => {}}
+                onModelChange={() => {}}
+                onDepthChange={() => {}}
+                onPickAttachment={() => {}}
+                onRemoveAttachment={() => {}}
+                onSubmit={() => {}}
+              />
             </section>
           </div>
         </main>
