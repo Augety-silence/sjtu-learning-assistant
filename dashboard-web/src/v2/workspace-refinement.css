@@ -42,6 +42,8 @@
 .knowledge-automatic-workspace .compiled-knowledge-searchbar{padding:0 0 12px}
 .knowledge-automatic-toolbar{margin-left:auto;flex:none}
 .compiled-knowledge-searchbar>label{max-width:320px}
+.compiled-knowledge-searchbar input[type=search]{appearance:none;-webkit-appearance:none;outline:none;box-shadow:none}
+.compiled-knowledge-searchbar input[type=search]:focus{border-color:var(--v2-ink);outline:none;box-shadow:none}
 /* 知识库服务使用同一配置浮层，命令完整占宽且仅正文滚动。 */
 .knowledge-mcp-service>svg{flex:none}
 .knowledge-mcp-config{padding:16px 20px;display:grid;gap:14px;min-width:0}
