@@ -1,6 +1,6 @@
 # SJTU Learning Assistant
 
-> 最新源码分支已归并：Windows 同步防挂起修复和冲突处理见 [分支归并记录](docs/branch-consolidation-2026-11-29.md)。应用版本仍为 2.0.2，已发布安装包未替换。
+> 2.0.3 发行准备：将已完成本机验收的界面、配置确认、语音输入、跨页草稿、同步恢复及原生预览修复同步至 GitHub。功能与验收范围见 [2.0.3](docs/releases/v2.0.3.md)，正式安装包状态以 GitHub Release 为准。
 
 > 2.0.2 已正式发布：文档与 Office 预览、字幕和课件同步、全局设置、只读知识 MCP、邮件附件与全部界面修复。发行说明见 [2.0.2](docs/releases/v2.0.2.md)，Windows 注意事项见 [打包与更新检查](docs/windows-packaging.md)。主线同步与差异见 [2.0.2 代码差异分析](docs/releases/v2.0.2-main-sync.md)。
 
