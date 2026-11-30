@@ -40,6 +40,7 @@ export function AIFloatingMenu({
         (availableBelow < 220 && r.top > availableBelow);
       setStyle({
         width: w,
+        transformOrigin: above ? "left bottom" : "left top",
         left: Math.max(12, Math.min(r.left, window.innerWidth - w - 12)),
         ...(above
           ? { bottom: window.innerHeight - r.top + 6 }

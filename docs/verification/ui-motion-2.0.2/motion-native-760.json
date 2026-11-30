@@ -1,0 +1,54 @@
+{
+  "ok": true,
+  "native": "WKWebView",
+  "width": 760,
+  "production_accesses": 0,
+  "checks": [
+    {
+      "completed_round_badge": "completed"
+    },
+    {
+      "scrollbar": {
+        "theme": "light",
+        "idle_thumb": "transparent",
+        "active_thumb": "color-mix(in srgb,#171717 18%,transparent)",
+        "global_thumb": "color-mix(in srgb,#171717 18%,transparent)",
+        "layout_stable": true
+      }
+    },
+    {
+      "scrollbar": {
+        "theme": "dark",
+        "idle_thumb": "transparent",
+        "active_thumb": "color-mix(in srgb,#f1f1f1 18%,transparent)",
+        "global_thumb": "color-mix(in srgb,#f1f1f1 18%,transparent)",
+        "layout_stable": true
+      }
+    },
+    {
+      "voice_wave": {
+        "bars": 5,
+        "changing_samples": 5,
+        "transcription_to_draft": true
+      }
+    },
+    {
+      "rapid_navigation": {
+        "round_trips": 4,
+        "single_active_scene": true,
+        "frame_samples": 22,
+        "frames_over_50ms": 0,
+        "max_frame_ms": 18
+      }
+    },
+    {
+      "reduced_motion": {
+        "production_rules_applied": 16,
+        "method": "CSS分支模拟；系统设置未改变",
+        "recording_feedback_retained": true
+      }
+    }
+  ],
+  "production_css_sha256": "2725737805cc03dde1764fc214f42f25cb4939a07951555ccb5a87925bbbe053",
+  "js_errors": []
+}

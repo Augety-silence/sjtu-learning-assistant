@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { AIChatView } from "@/components/AIChatView";
 import { SettingsView } from "@/components/SettingsView";
 import { ToastProvider } from "@/components/Toast";
+import { WorkspaceTransition } from "@/components/WorkspaceTransition";
 import { type AIComposerDraft, AIComposerDraftContext } from "@/lib/aiDrafts";
 import { V2Overview } from "@/v2/Overview";
 import { V2Shell } from "@/v2/Shell";
@@ -14,6 +15,10 @@ const state = {
   creates: 0,
   applied: false,
   started: false,
+  history: false,
+  speechStarts: 0,
+  speechFinishes: 0,
+  speechCancels: 0,
   settings: {
     ai_enabled: true,
     ai_key_saved: true,
@@ -90,6 +95,19 @@ const fixtureBridge = {
       invoke: async (action: string, payload: Record<string, unknown> = {}) => {
         let data: unknown = {};
         switch (action) {
+          case "speech_input":
+            if (payload.action === "start") {
+              state.speechStarts++;
+              data = { recording_id: "synthetic-voice" };
+            } else if (payload.action === "finish") {
+              state.speechFinishes++;
+              await new Promise((resolve) => setTimeout(resolve, 200));
+              data = { text: "语音合成验收草稿" };
+            } else {
+              state.speechCancels++;
+              data = { cancelled: true };
+            }
+            break;
           case "settings_status":
             data = state.settings;
             break;
@@ -118,14 +136,21 @@ const fixtureBridge = {
             break;
           case "ai_chat_sessions":
             data = {
-              items: state.started
-                ? [
-                    {
-                      ...chat,
-                      task_state: state.applied ? "completed" : "running",
-                    },
-                  ]
-                : [],
+              items: state.history
+                ? Array.from({ length: 8 }, (_, index) => ({
+                    ...chat,
+                    id: index === 0 ? chat.id : `history-${index}`,
+                    title: index === 0 ? chat.title : `合成会话 ${index}`,
+                    task_state: "completed",
+                  }))
+                : state.started
+                  ? [
+                      {
+                        ...chat,
+                        task_state: state.applied ? "completed" : "running",
+                      },
+                    ]
+                  : [],
             };
             break;
           case "ai_chat_session":
@@ -296,34 +321,40 @@ function Fixture() {
   const [page, setPage] = useState("ai");
   return (
     <ToastProvider>
-      {page === "ai" ? (
-        <AIComposerDraftContext.Provider value={drafts}>
-          <AIChatView
-            onBack={() => setPage("home")}
-            onOpenSettings={() => setPage("settings")}
-          />
-        </AIComposerDraftContext.Provider>
-      ) : (
-        <V2Shell
-          view={page === "settings" ? "settings" : "overview"}
-          setView={(view) => setPage(view === "settings" ? "settings" : "home")}
-          drawerOpen={false}
-          setDrawerOpen={() => undefined}
-          syncStatus={null}
-          syncing={false}
-          onSync={() => undefined}
-          onOpenAI={() => setPage("ai")}
-        >
-          <button id="reopen-ai" onClick={() => setPage("ai")}>
-            返回AI
-          </button>
-          {page === "settings" ? (
-            <SettingsView />
-          ) : (
-            <V2Overview navigate={() => undefined} />
-          )}
-        </V2Shell>
-      )}
+      <WorkspaceTransition mode={page === "ai" ? "assistant" : "workbench"}>
+        {page === "ai" ? (
+          <AIComposerDraftContext.Provider value={drafts}>
+            <AIChatView
+              onBack={() => setPage("home")}
+              onOpenSettings={() => setPage("settings")}
+            />
+          </AIComposerDraftContext.Provider>
+        ) : (
+          <V2Shell
+            view={page === "settings" ? "settings" : "overview"}
+            setView={(view) =>
+              setPage(view === "settings" ? "settings" : "home")
+            }
+            drawerOpen={false}
+            setDrawerOpen={() => undefined}
+            syncStatus={null}
+            syncing={false}
+            onSync={() => undefined}
+            onOpenAI={() => setPage("ai")}
+          >
+            <button id="reopen-ai" onClick={() => setPage("ai")}>
+              返回AI
+            </button>
+            {page === "settings" ? (
+              <SettingsView />
+            ) : (
+              <div className="view-transition">
+                <V2Overview navigate={() => undefined} />
+              </div>
+            )}
+          </V2Shell>
+        )}
+      </WorkspaceTransition>
     </ToastProvider>
   );
 }

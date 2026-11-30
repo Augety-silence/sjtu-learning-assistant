@@ -21,7 +21,7 @@
 :root[data-ui-release="2"] ::placeholder{color:var(--v2-muted);opacity:1}
 :root[data-ui-release="2"] ::selection{background:#dce7ff;color:#193c82}
 :root[data-ui-release="2"] ::-webkit-scrollbar{width:8px;height:8px}
-:root[data-ui-release="2"] ::-webkit-scrollbar-thumb{background:#bdc5d1;border-radius:10px;border:2px solid transparent;background-clip:content-box}
+:root[data-ui-release="2"] ::-webkit-scrollbar-thumb{background:var(--scrollbar-thumb);border-radius:10px;border:2px solid transparent;background-clip:content-box}
 :root[data-ui-release="2"] ::-webkit-scrollbar-track{background:transparent}
 :root[data-ui-release="2"] :is(h1,h2,h3,h4,p){margin:0;overflow-wrap:anywhere}
 :root[data-ui-release="2"] h1{font-size:25px;line-height:1.4;font-weight:600}

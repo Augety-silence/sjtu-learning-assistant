@@ -23,19 +23,19 @@ describe("motion contract", () => {
       fast: 0.12,
       control: 0.16,
       enter: 0.22,
-      panel: 0.3,
-      contentReveal: 0.32,
-      loadedReveal: 0.42,
-      overlayEnter: 0.28,
+      panel: 0.24,
+      contentReveal: 0.2,
+      loadedReveal: 0.24,
+      overlayEnter: 0.22,
       popoverEnter: 0.2,
-      detailReveal: 0.36,
+      detailReveal: 0.22,
     });
     expect(motionEase.out).toEqual([0.22, 0.8, 0.22, 1]);
     expect(css).toContain("--motion-instant:80ms");
     expect(css).toContain("--motion-fast:120ms");
     expect(css).toContain("--motion-control:160ms");
     expect(css).toContain("--motion-enter:220ms");
-    expect(css).toContain("--motion-panel:300ms");
+    expect(css).toContain("--motion-panel:240ms");
     expect(css).toContain("--ease-motion-out:cubic-bezier(.22,.8,.22,1)");
   });
 

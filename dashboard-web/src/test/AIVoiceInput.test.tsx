@@ -108,3 +108,21 @@ it("Escape 取消录音，不显示旁边提示或上传音频", async () => {
   expect(finishDictation).not.toHaveBeenCalled();
   expect(status.mock.calls.flat().every((value) => value === "")).toBe(true);
 });
+
+it("录音保留五条波形，结束转写仍只写入草稿", async () => {
+  native();
+  vi.mocked(startDictation).mockResolvedValue({ recording_id: "synthetic" });
+  vi.mocked(finishDictation).mockResolvedValue({ text: "新草稿" });
+  const text = vi.fn();
+  render(<AIVoiceInput onText={text} onStatus={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "语音输入" }));
+  const button = await screen.findByRole("button", { name: "停止录音并转写" });
+  expect(button.dataset.voiceState).toBe("recording");
+  expect(button.querySelectorAll(".ai-voice-wave rect")).toHaveLength(5);
+  expect(button.querySelector(".lucide-square")).toBeNull();
+  fireEvent.click(button);
+  await waitFor(() => expect(text).toHaveBeenCalledWith("新草稿"));
+  expect(
+    screen.getByRole("button", { name: "语音输入" }).dataset.voiceState,
+  ).toBe("idle");
+});

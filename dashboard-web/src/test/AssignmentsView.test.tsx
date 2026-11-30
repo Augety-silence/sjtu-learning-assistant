@@ -104,7 +104,7 @@ describe("AssignmentsView", () => {
     expect(container.querySelector(".v2-assignments-page")).toBe(root);
     expect(root.getAttribute("data-content-reveal")).toBe("ready");
     expect(root.style.getPropertyValue("--content-reveal-duration")).toBe(
-      "420ms",
+      "240ms",
     );
   });
 

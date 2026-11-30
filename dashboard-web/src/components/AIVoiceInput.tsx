@@ -1,4 +1,4 @@
-import { LoaderCircle, Square } from "lucide-react";
+import { LoaderCircle } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
   cancelDictation,
@@ -23,6 +23,12 @@ export function AIVoiceInput({
   const [state, setState] = useState<
     "idle" | "starting" | "recording" | "transcribing"
   >("idle");
+  const [visible, setVisible] = useState(document.visibilityState !== "hidden");
+  useEffect(() => {
+    const refresh = () => setVisible(document.visibilityState !== "hidden");
+    document.addEventListener("visibilitychange", refresh);
+    return () => document.removeEventListener("visibilitychange", refresh);
+  }, []);
   const [seconds, setSeconds] = useState(0);
   const capture = useRef<Capture | null>(null);
   const revision = useRef(0);
@@ -178,6 +184,8 @@ export function AIVoiceInput({
     <button
       type="button"
       className="ai-voice-button"
+      data-voice-state={state}
+      data-voice-visible={visible}
       aria-label={
         state === "recording"
           ? "停止录音并转写"
@@ -201,10 +209,13 @@ export function AIVoiceInput({
     >
       {state === "starting" || state === "transcribing" ? (
         <LoaderCircle className="ai-spin" />
-      ) : state === "recording" ? (
-        <Square />
       ) : (
-        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <svg
+          className="ai-voice-wave"
+          viewBox="0 0 24 24"
+          fill="currentColor"
+          aria-hidden="true"
+        >
           <rect x="1" y="10" width="3" height="4" rx="1.5" />
           <rect x="6" y="6" width="3" height="12" rx="1.5" />
           <rect x="11" y="3" width="3" height="18" rx="1.5" />

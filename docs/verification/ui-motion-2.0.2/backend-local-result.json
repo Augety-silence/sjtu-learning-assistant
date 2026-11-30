@@ -1,0 +1,12 @@
+{
+  "ok": true,
+  "passed_tests": 50,
+  "passed_subtests": 4,
+  "pytest_summary": "..................................................                   [100%]\n50 passed, 4 subtests passed in 13.61s",
+  "scope": [
+    "tests/test_chat_task_state.py",
+    "tests/test_config_confirmation_continuation.py",
+    "tests/test_chat_request_interrupt_20261124.py",
+    "tests/test_frontend_self_test.py"
+  ]
+}

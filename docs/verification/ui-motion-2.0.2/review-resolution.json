@@ -1,0 +1,25 @@
+{
+  "resolved": true,
+  "items": [
+    {
+      "path": "dashboard-web/src/lib/useIdleScrollbar.ts",
+      "priority": 2,
+      "description": "在历史列表空白处按住鼠标后切换到其他应用，并在外部松开而未向当前窗口派发 `pointerup` 或 `pointercancel` 时，`pressed` 会一直保持 `true`。窗口失焦没有调用 `release`，返回后即使继续移动鼠标或滚动，`hideLater` 也不会再启动定时器，导致 `data-scroll-active` 残留、滚动条无法按空闲时间隐藏，直到再次按下并松开鼠标或卸载列表。"
+    },
+    {
+      "path": "scripts/verify_ui_motion_macos.py",
+      "priority": 2,
+      "description": "在启用普通动效时，工作台按钮出现并不表示旧 AI 场景已经卸载：`WorkspaceTransition` 使用 `AnimatePresence mode=\"sync\"`，旧场景仍会退出 120 毫秒。如果此处立即切回，`assistant` 键对应的原组件会恢复，`AIChatView` 的初始化请求不会重跑；此前设置的 `window.__bugfixNative.history=true` 也不会主动刷新会话列表。因此列表会保持原来的一条会话，第 52 行等待八条历史会话将超时，使正常实现的原生验收出现时序相关失败。"
+    },
+    {
+      "path": "scripts/verify_search_highlight_macos.py",
+      "priority": 2,
+      "description": "`evaluate()` 的参数使用双引号包围整个 Python 字符串，但内部的 `document.querySelector(\".pdf-text-layer\")` 又使用了未转义的双引号，提前结束了字符串。这会导致脚本在解析阶段出现 `SyntaxError`，原生窗口与全部高亮验收都无法启动，异常报告也不会生成。"
+    },
+    {
+      "path": "dashboard-web/src/v2/document-preview.css",
+      "priority": 2,
+      "description": "PDF高亮混合位于受transform隔离的mark内；已移至与画布同层的完整文字层，并用原生截图像素对照验证黑字保持。"
+    }
+  ]
+}

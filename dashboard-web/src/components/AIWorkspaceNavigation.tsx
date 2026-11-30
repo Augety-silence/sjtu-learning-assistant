@@ -16,6 +16,7 @@ import { useEffect, useRef, useState } from "react";
 import aiAgentLogo from "@/assets/ai-agent-logo.png";
 import { AIFloatingMenu } from "@/components/AIFloatingMenu";
 import type { AIAgentPreset, AIChatSessionSummary } from "@/lib/types";
+import { useIdleScrollbar } from "@/lib/useIdleScrollbar";
 import { V2Brand } from "@/v2/Shell";
 import { SidebarSettings } from "@/v2/SidebarSettings";
 import { AITaskState } from "./AITaskState";
@@ -53,6 +54,7 @@ export function AIWorkspaceNavigation({
   page: AIWorkspacePage | null;
   onPage: (page: AIWorkspacePage) => void;
 }) {
+  const historyRef = useIdleScrollbar();
   const [picker, setPicker] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -207,7 +209,7 @@ export function AIWorkspaceNavigation({
           <span>最近会话</span>
           <small>{Math.min(8, sessions.length)}</small>
         </div>
-        <div className="ai-history-list">
+        <div className="ai-history-list" ref={historyRef}>
           {sessions.length === 0 && <p>还没有历史会话</p>}
           {sessions.slice(0, 8).map((session) => (
             <div
