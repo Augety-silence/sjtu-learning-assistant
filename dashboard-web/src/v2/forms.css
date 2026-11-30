@@ -1,0 +1,148 @@
+/* 所有二级表单共享：固定标题和操作区，只有内容滚动。 */
+:is(.drive-dialog,.config-dialog){display:flex;flex-direction:column;width:min(540px,100%);max-height:calc(100dvh - 48px);padding:0;overflow:hidden;font-size:14px;line-height:1.6;color:var(--v2-ink)}
+.drive-dialog-wide{width:min(640px,100%)}
+:is(.drive-dialog-header,.config-dialog>header){display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex:none;padding:18px 20px;border-bottom:1px solid var(--v2-line)}
+:is(.drive-dialog-header,.config-dialog>header) h3{margin:0;font-size:17px;font-weight:400;line-height:1.5;overflow-wrap:anywhere}
+.drive-dialog-header>div{min-width:0}
+.drive-dialog-header p{margin:8px 0 0;color:var(--v2-muted);font-size:13px;overflow-wrap:anywhere}
+:is(.drive-dialog-header,.config-dialog>header)>button{flex:none;display:grid;place-items:center;width:32px;height:32px;padding:6px;border:0!important;box-shadow:none!important;background:transparent;border-radius:6px}
+:is(.drive-dialog-header,.config-dialog>header)>button:hover{background:var(--v2-soft)}
+:is(.drive-dialog-header,.config-dialog>header)>button svg{width:18px;height:18px}
+.drive-dialog-content{min-height:0;overflow:auto;overscroll-behavior:contain;padding:20px}
+.drive-dialog-body{display:grid;gap:12px;padding:0}
+.drive-field,.config-secret-field,.config-dialog form>label{display:grid;gap:6px;min-width:0;font-size:14px}
+.drive-field input,.config-dialog :is(input:not([type=checkbox]),select,textarea){width:100%;min-width:0;padding:9px 12px;font:inherit;color:var(--v2-ink);background:var(--v2-bg);border:1px solid var(--v2-line);border-radius:7px}
+.drive-field input{height:40px}
+.drive-field-error,.drive-picker-error,.config-dialog [role=alert]{color:var(--status-danger);overflow-wrap:anywhere}
+.drive-dialog-footer{display:flex;flex:none;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px;padding:14px 20px;margin:0!important;border-top:1px solid var(--v2-line)}
+.drive-dialog-footer button,.config-dialog footer button,.config-dialog .settings-actions button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:7px 12px;font-size:14px;white-space:nowrap}
+.drive-dialog-footer button svg{width:16px;height:16px;flex:none}
+.drive-dialog-hint{flex:1;min-width:160px;font-size:13px;color:var(--v2-muted)}
+.drive-picker-crumbs{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:12px;font-size:13px}
+.drive-picker-crumbs button,.drive-crumb-item{display:inline-flex;align-items:center;gap:6px;min-height:32px;max-width:100%;overflow-wrap:anywhere;text-align:left}
+.drive-picker-crumbs svg{width:16px;height:16px;flex:none}
+.drive-picker-list{height:min(300px,38dvh);overflow:auto;border:1px solid var(--v2-line);border-radius:7px}
+.drive-picker-list ul,.drive-dialog-list{list-style:none;padding:6px;margin:0}
+.drive-picker-list li>button{display:flex;align-items:center;gap:10px;width:100%;min-height:40px;padding:8px 10px;text-align:left;border-radius:5px;font-size:14px}
+.drive-picker-list li>button:hover{background:var(--v2-soft)}
+.drive-picker-list li>button span{flex:1;min-width:0;overflow-wrap:anywhere}
+.drive-picker-list svg,.drive-dialog-list svg{width:18px;height:18px;flex:none}
+.drive-picker-state{padding:16px;color:var(--v2-muted);font-size:13px}
+.drive-dialog-list li{display:flex;align-items:center;gap:8px;padding:6px;overflow-wrap:anywhere}
+.drive-checkbox-row{display:flex;align-items:flex-start;gap:8px}
+.drive-checkbox-row input{flex:none;margin-top:5px}
+.config-dialog>[id^=ai-config-panel]{min-height:0;overflow:auto;overscroll-behavior:contain;padding:20px}
+.config-dialog [hidden]{display:none!important}
+.config-dialog form{display:grid;gap:16px;min-width:0}
+.config-dialog .credential-note{display:flex;align-items:flex-start;gap:8px;margin:0;color:var(--v2-muted);font-size:13px}
+.config-dialog .credential-note svg{width:16px;height:16px;flex:none;margin-top:3px}
+.config-secret-input{display:flex;align-items:center;gap:6px;min-width:0}
+.config-secret-input input{flex:1;min-width:0}
+.config-secret-toggle{display:grid;place-items:center;width:32px;height:36px;flex:none;padding:6px;border-radius:6px}
+.config-secret-toggle svg{width:18px;height:18px}
+.config-secret-toggle:hover{background:var(--v2-soft)}
+.config-dialog form>footer{position:sticky;bottom:-20px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:14px 0 0;background:var(--v2-bg);border-top:1px solid var(--v2-line)}
+.config-dialog form>footer>span{flex:1}
+.ai-config-tabs{display:flex;gap:6px;padding:12px 20px 0;flex:none}
+.ai-config-tabs button{padding:6px 12px;border-radius:6px;font-size:14px}
+.ai-config-tabs [aria-selected=true]{background:var(--v2-selected)}
+.config-dialog .settings-row{display:grid;gap:6px;padding:0;border:0}
+.config-dialog .settings-list{gap:16px}
+.config-dialog .settings-actions{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}
+.asr-settings-panel .section-header{margin-bottom:12px}
+.asr-settings-panel h4{font-size:15px;font-weight:400;margin:0}
+.asr-guide{margin-bottom:16px;padding-bottom:16px;border-bottom:1px solid var(--v2-line)}
+.asr-guide summary{cursor:pointer;font-size:14px}
+.asr-guide ol{padding-left:20px;margin:8px 0;font-size:13px;color:var(--v2-muted)}
+.asr-purpose{margin-top:24px;padding-top:20px;border-top:1px solid var(--v2-line)}
+.asr-purpose p{font-size:13px;margin:8px 0;color:var(--v2-muted)}
+.asr-scope{display:grid;gap:6px;margin:12px 0;font-size:14px}
+.asr-consent{display:flex;gap:8px;align-items:flex-start;font-size:13px}
+.asr-consent input{flex:none;margin-top:4px}
+.course-sync-issues{list-style:none;margin:16px 0 0;padding:0}
+.course-sync-issues>li{padding:16px 0;border-top:1px solid var(--v2-line);display:grid;gap:8px;min-width:0}
+.course-sync-issues h3{font-size:14px;font-weight:400;overflow-wrap:anywhere;margin:0}
+.course-sync-issues p{font-size:13px;color:var(--v2-muted);overflow-wrap:anywhere;margin:0}
+.course-sync-actions{display:flex;flex-wrap:wrap;gap:8px}
+.course-sync-actions button{min-height:34px;padding:6px 10px}
+.course-sync-progress{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0;font-size:14px}
+.course-sync-progress progress{width:100%;height:6px;accent-color:var(--v2-accent)}
+.ai-sidebar .ui2-agent-row,.ai-sidebar .ui2-config-bars>.sidebar-nav-item,.ai-sidebar .ui2-all-tasks{display:flex;align-items:center;gap:12px;min-height:38px;font-size:var(--v2-sidebar-font-size);line-height:22px;padding:7px 12px;text-align:left}
+.ai-sidebar .sidebar-nav-item>span{flex:1;min-width:0}
+.ai-sidebar .sidebar-nav-item>:first-child{width:19px;height:19px;flex:none;object-fit:contain}
+.ai-sidebar .sidebar-nav-item>:last-child:is(svg){width:14px;height:14px;flex:none;margin-left:auto}
+.ai-sidebar .ui2-config-bars{padding-top:8px;gap:2px}
+.ai-sidebar .ai-history-section{margin-top:18px}
+.ai-sidebar .ai-history-item{min-height:34px;padding-block:5px;align-items:center}
+.ai-sidebar .ai-history-item strong{font-size:var(--v2-sidebar-font-size);font-weight:400;line-height:22px}
+.ai-voice-button{display:grid;place-items:center;width:32px;height:32px;flex:none;border:0;border-radius:50%;background:#dff6f0;color:#137d68}
+.ai-voice-button svg{width:18px;height:18px}
+.ai-voice-button:hover{background:#cceee4}
+.ai-voice-button[aria-pressed=true]{background:#cceee4}
+[data-theme=dark] .ai-voice-button{background:#143d35;color:#72d6b8}
+[data-theme=dark] .ai-voice-button:hover,[data-theme=dark] .ai-voice-button[aria-pressed=true]{background:#1c5044}
+.ai-composer-actions{flex-wrap:nowrap}
+.ai-composer-actions>.ai-send-button:last-child,.ai-composer-actions>.ai-stop-button:last-child{width:32px;height:32px;min-width:32px;min-height:32px;padding:5px;border-radius:50%}
+.ai-composer-footer{min-height:30px}
+.ai-composer-footer>.ai-composer-controls{flex:0 1 auto;max-width:52%}
+.ai-composer-footer .ai-composer-controls button span{max-width:100px}
+.ai-composer-feedback{display:flex;align-items:center;gap:6px;flex:1;min-width:0;color:var(--status-danger);font-size:11px;line-height:20px}
+.ai-composer-feedback>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ai-composer-feedback button{flex:none;padding:0;background:transparent;color:inherit;font-size:inherit;text-decoration:underline;text-underline-offset:3px}
+:root[data-ui-release="2"] .extension-modal.speech-config-dialog{width:min(640px,100%)}
+:root[data-ui-release="2"] .speech-config-dialog>.extension-modal-body{padding:20px}
+.speech-config-dialog .asr-settings-panel,.speech-config-dialog fieldset{min-width:0}
+.speech-config-dialog .settings-list{gap:16px}
+.speech-config-dialog .settings-row{display:grid;justify-content:stretch;gap:6px;padding:0;border:0}
+.speech-config-dialog .settings-row strong{font-weight:400}
+.speech-config-dialog :is(input:not([type=checkbox]),select,textarea){width:100%;min-width:0;padding:9px 12px;font:inherit;color:var(--v2-ink);background:var(--v2-bg);border:1px solid var(--v2-line);border-radius:7px}
+.speech-config-dialog .config-secret-field{display:grid;gap:6px}
+.speech-config-dialog .settings-actions{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}
+@media(max-width:699px){
+ :root[data-ui-release="2"] .speech-config-dialog>.extension-modal-body{padding:16px}
+ :is(.drive-dialog-layer,.config-dialog-layer){padding:12px}
+ :is(.drive-dialog,.config-dialog){max-height:calc(100dvh - 24px)}
+ :is(.drive-dialog-header,.config-dialog>header){padding:14px 16px}
+ .drive-dialog-content,.config-dialog>[id^=ai-config-panel]{padding:16px}
+ .drive-dialog-footer{padding:12px 16px}
+ .config-dialog form>footer{bottom:-16px}
+}
+.ai-config-change{margin:12px 0;padding:14px 16px;border-radius:12px;background:var(--v2-soft);color:var(--v2-ink);max-width:100%;}
+.ai-config-change header{display:flex;align-items:center;gap:8px;font-size:14px;}
+.ai-config-change svg{width:17px;height:17px;flex-shrink:0;}
+.ai-config-change-status{margin-left:auto;color:var(--v2-muted);font-size:12px;}
+.ai-config-change dl{display:grid;gap:10px;margin:14px 0;font-size:13px;}
+.ai-config-change dl>div{display:grid;grid-template-columns:96px minmax(0,1fr);gap:10px;}
+.ai-config-change dt{color:var(--v2-muted);}
+.ai-config-change dd{margin:0;overflow-wrap:anywhere;}
+.ai-config-before{color:var(--v2-muted);}
+.ai-config-secret{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--v2-muted);}
+.ai-config-change footer{display:flex;justify-content:flex-end;gap:8px;}
+.ai-config-change button{display:inline-flex;align-items:center;gap:5px;border:0;box-shadow:none;border-radius:8px;padding:7px 12px;background:var(--v2-selected);color:var(--v2-ink);font-size:13px;}
+.ai-config-change .is-primary{background:var(--v2-ink);color:var(--v2-bg);}
+.ai-config-change [role=alert]{font-size:13px;color:var(--v2-ink);}
+.asr-settings-panel form .settings-actions{position:sticky;bottom:0;padding:12px 0;background:var(--v2-bg);z-index:1}
+.course-recovery-progress{margin-top:12px;padding:12px 14px;background:var(--v2-soft);border-radius:8px;font-size:13px;overflow-wrap:anywhere}
+.course-recovery-progress>p{display:flex;align-items:center;gap:7px;margin:0 0 6px}
+.course-recovery-progress svg{width:15px;height:15px;flex:none}
+.course-recovery-progress[data-status=completed] svg{color:var(--status-success)}
+.course-recovery-progress:is([data-status=failed],[data-status=paused]) svg{color:var(--status-warning)}
+.course-recovery-meta,.course-recovery-time{color:var(--v2-muted);font-variant-numeric:tabular-nums}
+.course-recovery-time{margin-left:auto}
+.course-recovery-pages{display:grid;gap:5px;margin:8px 0}
+.course-recovery-pages progress{width:100%;height:5px;accent-color:var(--status-success)}
+.course-recovery-steps{margin-top:8px}
+.course-recovery-steps ol{display:grid;gap:6px;margin:8px 0;padding-left:20px}
+.course-recovery-steps li{padding-left:2px}
+.course-recovery-steps time{margin-left:8px;color:var(--v2-muted);font-variant-numeric:tabular-nums}
+
+/* 录音活动保持原五条波形，持续流动而不切成停止方块。 */
+@keyframes voice-wave-flow { 0%,100% { transform:scaleY(.45); } 50% { transform:scaleY(1); } }
+.ai-voice-wave rect { transform-box:fill-box; transform-origin:center; }
+.ai-voice-button[data-voice-state="recording"] .ai-voice-wave rect { animation:voice-wave-flow 900ms ease-in-out infinite; }
+.ai-voice-wave rect:nth-child(2) { animation-delay:-180ms; }
+.ai-voice-wave rect:nth-child(3) { animation-delay:-360ms; }
+.ai-voice-wave rect:nth-child(4) { animation-delay:-540ms; }
+.ai-voice-wave rect:nth-child(5) { animation-delay:-720ms; }
+.ai-voice-button[data-voice-visible="false"] :is(rect,.ai-spin),[hidden] .ai-voice-button :is(rect,.ai-spin) { animation-play-state:paused; }
+@media (prefers-reduced-motion:reduce) { .ai-voice-button .ai-voice-wave rect { animation:none!important; } }

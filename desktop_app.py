@@ -524,10 +524,11 @@ class DesktopBridge:
             "settings_update": self._settings_update,
             "settings_ai_import": self._settings_ai_import,
             "settings_ai_test": self._settings_ai_test,
+            "speech_input": self._speech_input,
             "settings_asr_transcribe": self._settings_asr_transcribe,
             "recording_asr_status": lambda payload: self._without_payload(payload, service.recording_asr_status),
             "recording_asr_jobs": self._recording_asr_jobs,
-            "recording_asr_scan": lambda payload: self._without_payload(payload, service.recording_asr_scan),
+            "recording_asr_scan": self._recording_asr_scan,
             "recording_asr_start": self._recording_asr_start,
             "recording_asr_pause": lambda payload: self._without_payload(payload, service.recording_asr_pause),
             "recording_asr_resume": lambda payload: self._without_payload(payload, service.recording_asr_resume),
@@ -554,6 +555,7 @@ class DesktopBridge:
             "knowledge_compiler_start": self._knowledge_compiler_start,
             "knowledge_compiler_status": self._knowledge_compiler_status,
             "knowledge_compiler_cancel": self._knowledge_compiler_cancel,
+            "course_markdown_recover": self._course_markdown_recover,
             "course_markdown_status": lambda payload: self._without_payload(payload, service.course_markdown_status),
             "markdown_sync_progress": lambda payload: self._without_payload(payload, service.markdown_sync_progress),
             "compilation_diagnostics": lambda payload: self._without_payload(payload, service.compilation_diagnostics),
@@ -582,6 +584,10 @@ class DesktopBridge:
             "ai_workspace_pick": self._ai_workspace_pick,
             "ai_workspace_clear": self._ai_workspace_clear,
             "ai_file_change_get": self._ai_file_change_get,
+            "ai_config_change_get": lambda payload:self._ai_config_change(payload,'get'),
+            "ai_config_input_mask": self._ai_config_input_mask,
+            "ai_config_change_apply": lambda payload:self._ai_config_change(payload,'apply'),
+            "ai_config_change_reject": lambda payload:self._ai_config_change(payload,'reject'),
             "ai_file_change_apply": self._ai_file_change_apply,
             "ai_file_change_reject": self._ai_file_change_reject,
             "ai_file_change_preview": lambda payload: service.ai_file_change_preview(self._ai_change_id(payload)),
@@ -756,6 +762,16 @@ class DesktopBridge:
         _empty_payload(payload)
         return self._service.test_ai_connection()
 
+    def _speech_input(self, payload):
+        _only_keys(payload, {'action', 'recording_id', 'content_base64', 'mime_type'})
+        action = payload.get('action')
+        expected = {'start': {'action'}, 'cancel': {'action', 'recording_id'},
+                    'finish': {'action', 'recording_id'}, 'upload': {'action', 'content_base64', 'mime_type'}}
+        if action not in expected or set(payload) != expected[action]:
+            raise DashboardError('语音输入参数不正确。')
+        return self._service.speech_input(action, recording_id=payload.get('recording_id'),
+            content_base64=payload.get('content_base64'), mime_type=payload.get('mime_type'))
+
     def _settings_asr_transcribe(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         _empty_payload(payload)
         if self._file_picker is None:
@@ -766,6 +782,28 @@ class DesktopBridge:
         # 路径只能来自原生文件选择器，前端不能传任意文件路径。
         return self._service.transcribe_selected_audio(Path(selected))
 
+    def _course_markdown_recover(self, payload):
+        source_id = payload.get('source_id')
+        action = payload.get('action')
+        request_id = payload.get('request_id')
+        if set(payload) != {'source_id', 'action', 'request_id'}:
+            raise DashboardError('课件恢复参数不正确。')
+        markdown = None
+        if action == 'import_md':
+            if self._file_picker is None:
+                raise DashboardError('当前环境不支持选择 Markdown 文件。')
+            selected = self._file_picker()
+            if not selected:
+                return {'cancelled': True}
+            path = Path(selected)
+            if path.suffix.lower() != '.md' or path.is_symlink() or not path.is_file() or path.stat().st_size > 8 * 1024 * 1024:
+                raise DashboardError('请选择8 MiB以内的普通 Markdown 文件。')
+            try:
+                markdown = path.read_text(encoding='utf-8-sig')
+            except (OSError, UnicodeError):
+                raise DashboardError('Markdown 文件无法读取，请使用 UTF-8 编码。') from None
+        return self._service.course_markdown_recover(source_id, action, request_id, markdown)
+
     def _recording_asr_jobs(self, payload):
         _only_keys(payload, set(("limit",)))
         limit = payload.get("limit", 100)
@@ -773,11 +811,19 @@ class DesktopBridge:
             raise DashboardError("录播转写任务数量限制不正确。")
         return self._service.recording_asr_jobs(limit=limit)
 
+    def _recording_asr_scan(self, payload):
+        _only_keys(payload, {'scope'})
+        if payload.get('scope') not in (None, 'current_term', 'all_unfinished'):
+            raise DashboardError('录播范围不正确。')
+        return self._service.recording_asr_scan(scope=payload.get('scope'))
+
     def _recording_asr_start(self, payload):
-        _only_keys(payload, set(("consent",)))
+        _only_keys(payload, set(("consent", "scope")))
         if payload.get("consent") is not True:
             raise DashboardError("请先明确授权将全部未完成录播音频发送到语音识别接口。")
-        return self._service.recording_asr_start(consent=True)
+        if payload.get("scope") not in (None, "current_term", "all_unfinished"):
+            raise DashboardError("录播范围不正确。")
+        return self._service.recording_asr_start(consent=True, scope=payload.get("scope"))
 
     def _recording_asr_retry(self, payload):
         _only_keys(payload, set(("source_id", "confirm_unknown")))
@@ -1111,6 +1157,18 @@ class DesktopBridge:
     def _ai_change_id(self, payload: Mapping[str, Any]) -> str:
         _only_keys(payload, {"change_id"})
         return _bounded_id(payload.get("change_id"), limit=32, label="修改记录标识")
+
+    def _ai_config_change(self,payload,action):
+        _only_keys(payload,{'session_id','proposal_id'})
+        if set(payload)!={'session_id','proposal_id'}:
+            raise DashboardError('配置提议缺少对话或提议标识。')
+        return self._service.ai_config_change(payload['session_id'],payload['proposal_id'],action)
+
+    def _ai_config_input_mask(self,payload):
+        _only_keys(payload,{'session_id','content','target','credential','api_url','model'})
+        if 'session_id' not in payload:
+            raise DashboardError('配置输入缺少会话标识。')
+        return self._service.ai_mask_config_input(**payload)
 
     def _ai_file_change_get(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         return self._service.ai_file_change_get(self._ai_change_id(payload))
@@ -3022,9 +3080,15 @@ def run_desktop_app() -> int:
 
 def main() -> int:
     """Dispatch frozen helper modes without opening a desktop window."""
+    if tuple(sys.argv[1:2]) == ("--speech-input-self-test",):
+        from sjtu_learning_assistant.speech_input_self_test import main as speech_test
+        return speech_test(sys.argv[2:])
     if tuple(sys.argv[1:2]) == ("--mail-self-test",):
         from sjtu_learning_assistant.mail_send_self_test import main as mail_main
         return mail_main(sys.argv[2:])
+    if tuple(sys.argv[1:2]) == ("--config-self-test",):
+        from sjtu_learning_assistant.config_self_test import main as config_test
+        return config_test(sys.argv[2:])
     if tuple(sys.argv[1:2]) == ("--office-self-test",):
         from sjtu_learning_assistant.office_output_self_test import main as office_main
         return office_main()

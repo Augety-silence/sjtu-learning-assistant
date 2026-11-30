@@ -72,7 +72,7 @@ describe("FilePreviewDialog ready reveal", () => {
       expect(body.getAttribute("data-content-reveal")).toBe("ready"),
     );
     expect(body.style.getPropertyValue("--content-reveal-duration")).toBe(
-      "360ms",
+      "220ms",
     );
     expect(screen.queryByText("正在准备预览内容…")).toBeNull();
   });

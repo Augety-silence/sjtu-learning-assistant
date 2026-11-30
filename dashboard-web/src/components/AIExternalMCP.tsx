@@ -13,6 +13,7 @@ import { ExtensionConfigDialog } from "@/components/ExtensionConfigDialog";
 import { KnowledgeMCPConnection } from "@/components/KnowledgeMCPConnection";
 import { invoke } from "@/lib/api";
 import type { ExternalMCPService } from "@/lib/types";
+import { usePageDraft } from "@/lib/usePageDraft";
 
 const DDG = JSON.stringify(
   {
@@ -34,12 +35,18 @@ const DDG = JSON.stringify(
 
 export function AIExternalMCP() {
   const [services, setServices] = useState<ExternalMCPService[]>([]);
-  const [editing, setEditing] = useState(false);
-  const [config, setConfig] = useState(DDG);
+  const [editing, setEditing] = usePageDraft(
+    "AIExternalMCP.tsx:editing",
+    false,
+  );
+  const [config, setConfig] = usePageDraft("AIExternalMCP.tsx:config", DDG);
   const [selected, setSelected] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [query, setQuery] = useState("Model Context Protocol");
+  const [query, setQuery] = usePageDraft(
+    "AIExternalMCP.tsx:query",
+    "Model Context Protocol",
+  );
   const [result, setResult] = useState("");
   const perform = async (
     action: string,

@@ -1,5 +1,6 @@
 alembic>=1.14,<2
 certifi>=2024.2.2
+cryptography>=46,<51
 httpx>=0.28,<1
 keyring>=25.6,<26
 platformdirs>=4.3,<5
@@ -14,3 +15,4 @@ SQLAlchemy>=2.0,<3
 mcp>=1.20,<2
 PyYAML>=6,<7
 pyobjc-framework-EventKit>=11,<13; sys_platform == "darwin"
+pyobjc-framework-AVFoundation>=11,<13; sys_platform == "darwin"

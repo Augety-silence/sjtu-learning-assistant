@@ -1,0 +1,357 @@
+{
+  "ok": true,
+  "native": "WKWebView",
+  "width": 1000,
+  "production_accesses": 0,
+  "checks": [
+    {
+      "sidebar_resize": {
+        "before": 248,
+        "after": 298
+      }
+    },
+    {
+      "sidebar_fonts": {
+        "main": "13px",
+        "ai": "13px",
+        "settings": "13px"
+      }
+    },
+    {
+      "agenda_auto_expiry": true
+    },
+    {
+      "draft_text_attachment_restored": true
+    },
+    {
+      "proposal_visible_before_confirmation": true
+    },
+    {
+      "waiting_task_restored_and_auto_continued": true
+    },
+    {
+      "typography": {
+        "theme": "light",
+        "ai_rows": [
+          {
+            "text": "工作台",
+            "font": "13px"
+          },
+          {
+            "text": "新对话",
+            "font": "13px"
+          },
+          {
+            "text": "综合助手",
+            "font": "13px"
+          },
+          {
+            "text": "技能配置",
+            "font": "13px"
+          },
+          {
+            "text": "MCP 服务",
+            "font": "13px"
+          },
+          {
+            "text": "工作区",
+            "font": "13px"
+          },
+          {
+            "text": "全部任务",
+            "font": "13px"
+          },
+          {
+            "text": "配置主题",
+            "font": "13px"
+          },
+          {
+            "text": "设置",
+            "font": "13px"
+          }
+        ],
+        "navigation_rows": [
+          {
+            "text": "概览",
+            "font": "13px"
+          },
+          {
+            "text": "日程",
+            "font": "13px"
+          },
+          {
+            "text": "消息",
+            "font": "13px"
+          },
+          {
+            "text": "作业中心",
+            "font": "13px"
+          },
+          {
+            "text": "课程资料",
+            "font": "13px"
+          },
+          {
+            "text": "课程视频",
+            "font": "13px"
+          },
+          {
+            "text": "交大云盘",
+            "font": "13px"
+          },
+          {
+            "text": "课程知识库",
+            "font": "13px"
+          },
+          {
+            "text": "AI 助手",
+            "font": "13px"
+          },
+          {
+            "text": "设置",
+            "font": "13px"
+          },
+          {
+            "text": "通用",
+            "font": "13px"
+          },
+          {
+            "text": "外观",
+            "font": "13px"
+          },
+          {
+            "text": "AI 偏好",
+            "font": "13px"
+          },
+          {
+            "text": "模型用量",
+            "font": "13px"
+          },
+          {
+            "text": "账户与连接",
+            "font": "13px"
+          },
+          {
+            "text": "MCP 服务",
+            "font": "13px"
+          },
+          {
+            "text": "本地存储",
+            "font": "13px"
+          },
+          {
+            "text": "诊断与反馈",
+            "font": "13px"
+          },
+          {
+            "text": "软件更新",
+            "font": "13px"
+          }
+        ],
+        "cards": [
+          {
+            "title": "Canvas",
+            "heading": "14px",
+            "status": "13px",
+            "button": "13px"
+          },
+          {
+            "title": "交大邮箱",
+            "heading": "14px",
+            "status": "13px",
+            "button": "13px"
+          },
+          {
+            "title": "交大云盘",
+            "heading": "14px",
+            "status": "13px",
+            "button": "13px"
+          },
+          {
+            "title": "AI 模型",
+            "heading": "14px",
+            "status": "13px",
+            "button": "13px"
+          },
+          {
+            "title": "语音识别",
+            "heading": "14px",
+            "status": "13px",
+            "button": "13px"
+          }
+        ],
+        "settings_search": "12px",
+        "section_title": "15px",
+        "chat_choices": {
+          "small": "14px",
+          "standard": "15px",
+          "large": "17px"
+        },
+        "overflow": false
+      }
+    },
+    {
+      "typography": {
+        "theme": "dark",
+        "ai_rows": [
+          {
+            "text": "工作台",
+            "font": "13px"
+          },
+          {
+            "text": "新对话",
+            "font": "13px"
+          },
+          {
+            "text": "综合助手",
+            "font": "13px"
+          },
+          {
+            "text": "技能配置",
+            "font": "13px"
+          },
+          {
+            "text": "MCP 服务",
+            "font": "13px"
+          },
+          {
+            "text": "工作区",
+            "font": "13px"
+          },
+          {
+            "text": "全部任务",
+            "font": "13px"
+          },
+          {
+            "text": "配置主题",
+            "font": "13px"
+          },
+          {
+            "text": "设置",
+            "font": "13px"
+          }
+        ],
+        "navigation_rows": [
+          {
+            "text": "概览",
+            "font": "13px"
+          },
+          {
+            "text": "日程",
+            "font": "13px"
+          },
+          {
+            "text": "消息",
+            "font": "13px"
+          },
+          {
+            "text": "作业中心",
+            "font": "13px"
+          },
+          {
+            "text": "课程资料",
+            "font": "13px"
+          },
+          {
+            "text": "课程视频",
+            "font": "13px"
+          },
+          {
+            "text": "交大云盘",
+            "font": "13px"
+          },
+          {
+            "text": "课程知识库",
+            "font": "13px"
+          },
+          {
+            "text": "AI 助手",
+            "font": "13px"
+          },
+          {
+            "text": "设置",
+            "font": "13px"
+          },
+          {
+            "text": "通用",
+            "font": "13px"
+          },
+          {
+            "text": "外观",
+            "font": "13px"
+          },
+          {
+            "text": "AI 偏好",
+            "font": "13px"
+          },
+          {
+            "text": "模型用量",
+            "font": "13px"
+          },
+          {
+            "text": "账户与连接",
+            "font": "13px"
+          },
+          {
+            "text": "MCP 服务",
+            "font": "13px"
+          },
+          {
+            "text": "本地存储",
+            "font": "13px"
+          },
+          {
+            "text": "诊断与反馈",
+            "font": "13px"
+          },
+          {
+            "text": "软件更新",
+            "font": "13px"
+          }
+        ],
+        "cards": [
+          {
+            "title": "Canvas",
+            "heading": "14px",
+            "status": "13px",
+            "button": "13px"
+          },
+          {
+            "title": "交大邮箱",
+            "heading": "14px",
+            "status": "13px",
+            "button": "13px"
+          },
+          {
+            "title": "交大云盘",
+            "heading": "14px",
+            "status": "13px",
+            "button": "13px"
+          },
+          {
+            "title": "AI 模型",
+            "heading": "14px",
+            "status": "13px",
+            "button": "13px"
+          },
+          {
+            "title": "语音识别",
+            "heading": "14px",
+            "status": "13px",
+            "button": "13px"
+          }
+        ],
+        "settings_search": "12px",
+        "section_title": "15px",
+        "chat_choices": {
+          "small": "14px",
+          "standard": "15px",
+          "large": "17px"
+        },
+        "overflow": false
+      }
+    }
+  ],
+  "production_css_sha256": "a1722f37d1e0e58c25d038fe8cf379cd305be7d8b0299eabdbf3efc860a96d19",
+  "js_errors": []
+}

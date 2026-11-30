@@ -1,0 +1,11 @@
+{
+  "ok": true,
+  "bundle": "/private/tmp/sjtu-ui-motion/build/dist/SJTU Learning Assistant.app",
+  "version": "2.0.2",
+  "base_commit": "785619a8f098a47f925f6a67dc34ecefb0f92b89",
+  "branch": "aime/1796019876-forms-sync-voice",
+  "files": 5,
+  "frontend_files": 277,
+  "protected_source_preserved": true,
+  "reference_source_packaged": false
+}

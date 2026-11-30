@@ -1,0 +1,48 @@
+{
+  "version": "2.0.2",
+  "publication": "local_acceptance_only",
+  "frontend": {
+    "test_files": 86,
+    "tests_passed": 643
+  },
+  "native_ui": {
+    "checks_passed": 54,
+    "themes": [
+      "light",
+      "dark"
+    ],
+    "widths": [
+      600,
+      1000
+    ],
+    "synthetic_data_only": true
+  },
+  "backend": {
+    "initial_sync_speech_asr_tests_passed": 165,
+    "security_asr_tests_passed": 70,
+    "security_steering_tests_passed": 43
+  },
+  "lint": "passed",
+  "secret_scan": "passed",
+  "licenses": "passed",
+  "real_microphone_asr_upload": "not_run",
+  "frozen_bundle": "passed",
+  "mac_python_tests": {
+    "tests_passed": 33,
+    "scope": "sensitive_config, speech_input, course_sync_recovery"
+  },
+  "installation": {
+    "installed_version": "2.0.2",
+    "protected_files": 70404,
+    "protected_files_changed": 0,
+    "compared_files": 278,
+    "hashes_match": true,
+    "rollback_available": true,
+    "recording_asr_scope": "current_term",
+    "paid_recording_asr_auto_started": false
+  },
+  "runtime_config_guard": {
+    "tests_passed": 2,
+    "front_card_tests_passed": 3
+  }
+}

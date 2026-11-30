@@ -52,7 +52,7 @@ describe("ready content reveal", () => {
     expect(container.querySelector("main")).toBe(body);
     expect(body?.getAttribute("data-content-reveal")).toBe("ready");
     expect(body?.style.getPropertyValue("--content-reveal-duration")).toBe(
-      "420ms",
+      "240ms",
     );
     expect(screen.getByRole("textbox")).toBe(input);
     expect((input as HTMLInputElement).value).toBe("保留编辑");
@@ -72,7 +72,7 @@ describe("ready content reveal", () => {
     );
     const body = container.querySelector("section");
     expect(body?.style.getPropertyValue("--content-reveal-duration")).toBe(
-      "320ms",
+      "200ms",
     );
     rerender(
       <ContentReveal as="section" afterLoad>
@@ -80,7 +80,7 @@ describe("ready content reveal", () => {
       </ContentReveal>,
     );
     expect(body?.style.getPropertyValue("--content-reveal-duration")).toBe(
-      "420ms",
+      "240ms",
     );
     rerender(
       <ContentReveal as="section" variant="detail" afterLoad>
@@ -88,7 +88,7 @@ describe("ready content reveal", () => {
       </ContentReveal>,
     );
     expect(body?.style.getPropertyValue("--content-reveal-duration")).toBe(
-      "360ms",
+      "220ms",
     );
     expect(body?.style.animationDelay).toBe("");
     expect(screen.getByText("详情正文")).toBeTruthy();

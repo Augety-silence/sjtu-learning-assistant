@@ -61,6 +61,7 @@ datas += copy_metadata("pypdf", recursive=True)
 datas += copy_metadata("Pillow", recursive=True)
 datas += copy_metadata("mcp")
 datas += copy_metadata("PyYAML")
+datas += copy_metadata("cryptography")
 for package in ("docx", "pptx"):
     datas += collect_data_files(package)
 for distribution in ("python-docx", "python-pptx", "lxml", "XlsxWriter"):
@@ -72,6 +73,7 @@ for notice in ("Python-DOCX.txt", "Python-PPTX.txt", "LXML.txt", "XlsxWriter.txt
     datas.append((str(ROOT / "licenses" / notice), "licenses"))
 
 hiddenimports = [
+    "AVFoundation",
     "EventKit",
     "logging.config",
     "keyring.backends.chainer",
@@ -167,6 +169,7 @@ app = PostSignedBundle(
         "CFBundleVersion": __version__,
         "LSMinimumSystemVersion": "12.0",
         "NSHighResolutionCapable": True,
+        "NSMicrophoneUsageDescription": "点击语音输入时录制短音频，停止后使用您配置的语音接口转换为草稿文字。",
         "NSCalendarsFullAccessUsageDescription": "学习助手需要读取和修改您授权的日历，让日程与 AI 助手双向同步并设置提醒。",
         "NSCalendarsUsageDescription": "学习助手需要访问日历以同步个人日程与提醒。",
         "NSHumanReadableCopyright": "Copyright 2026 周济睿",

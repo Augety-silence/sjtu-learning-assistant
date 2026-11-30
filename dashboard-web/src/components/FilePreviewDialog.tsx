@@ -1,152 +1,36 @@
 import { motion, useIsPresent, useReducedMotion } from "motion/react";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ContentReveal } from "@/components/ContentReveal";
-import { OfficePreview } from "@/components/OfficePreview";
-import { PdfSearchPreview } from "@/components/PdfSearchPreview";
-import { RichPreviewContent } from "@/components/RichPreviewContent";
+import { NativePreviewBody } from "@/components/NativePreviewBody";
 import { SearchToolbarHost } from "@/components/SearchToolbarHost";
 import { Button } from "@/components/ui/Button";
 import { motionDuration, motionEase } from "@/lib/motion";
-import { type PreviewerKind, selectPreviewer } from "@/lib/previewerRegistry";
+import {
+  nativePreviewIdentity,
+  resolveNativePreview,
+} from "@/lib/nativePreview";
 import type { MaterialPreview } from "@/lib/types";
+import { useLocalPreviewSource } from "@/lib/useLocalPreviewSource";
 import { useModalFocus } from "@/lib/useModalFocus";
-
-const previewerLabels: Record<PreviewerKind, string> = {
-  pdf: "PDF",
-  image: "图片",
-  markdown: "Markdown",
-  text: "文本",
-  code: "代码",
-  unsupported: "不支持预览",
-};
-
-function selectedPreviewer(preview: MaterialPreview) {
-  if (preview.kind === "office") return "text";
-  if (preview.kind === "pdf") return "pdf";
-  if (preview.kind === "text" && /(?:\.md| · MD)$/i.test(preview.name))
-    return "markdown";
-  const mimeType = preview.kind === "image" ? "image/*" : "text/plain";
-  const selected = selectPreviewer(mimeType, preview.name);
-  if (preview.kind === "text" && selected === "unsupported") return "text";
-  return selected;
-}
-
-function usePdfSource(preview: MaterialPreview): string | null {
-  const dataUrl = preview.kind === "pdf" ? preview.data_url : null;
-  const [source, setSource] = useState<{
-    dataUrl: string;
-    src: string;
-  } | null>(null);
-  useEffect(() => {
-    if (!dataUrl) {
-      setSource(null);
-      return;
-    }
-    const isPdfDataUrl = /^data:application\/pdf(;[^,]*)?;base64,/i.test(
-      dataUrl,
-    );
-    if (
-      !isPdfDataUrl ||
-      typeof fetch !== "function" ||
-      typeof URL.createObjectURL !== "function"
-    ) {
-      setSource({ dataUrl, src: dataUrl });
-      return;
-    }
-    const controller = new AbortController();
-    let objectUrl: string | null = null;
-    // Chromium/WebView2 caps data: URLs at 2MB. Let the browser decode the
-    // Base64 asynchronously so a 30 MiB PDF cannot block the dialog controls.
-    void fetch(dataUrl, { signal: controller.signal })
-      .then((response) => response.blob())
-      .then((blob) => {
-        if (controller.signal.aborted) return;
-        objectUrl = URL.createObjectURL(
-          new Blob([blob], { type: "application/pdf" }),
-        );
-        setSource({ dataUrl, src: objectUrl });
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setSource({ dataUrl, src: dataUrl });
-      });
-    return () => {
-      controller.abort();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [dataUrl]);
-  return source && source.dataUrl === dataUrl ? source.src : null;
-}
-
-function renderPreview(
-  preview: MaterialPreview,
-  previewer: PreviewerKind,
-  pdfSource: string | null,
-  onReady?: () => void,
-) {
-  if (preview.kind === "office")
-    return (
-      <OfficePreview
-        key={preview.data_url}
-        dataUrl={preview.data_url}
-        format={preview.format}
-        title={preview.name}
-        note={preview.note}
-        onReady={onReady}
-      />
-    );
-  const compatible =
-    (preview.kind === "image" && previewer === "image") ||
-    (preview.kind === "pdf" && previewer === "pdf") ||
-    (preview.kind === "text" &&
-      ["text", "code", "markdown"].includes(previewer));
-  if (!compatible) {
-    return (
-      <RichPreviewContent
-        kind="unsupported"
-        content="你仍可关闭预览，并在资料列表中打开或下载该文件。"
-      />
-    );
-  }
-  if (preview.kind === "pdf" && !pdfSource) return null;
-  if (preview.kind === "pdf" && pdfSource) {
-    return (
-      <PdfSearchPreview
-        sourceUrl={pdfSource}
-        title={preview.name}
-        onReady={onReady}
-        pages={preview.search_pages}
-        note={preview.search_note}
-      />
-    );
-  }
-  return (
-    <RichPreviewContent
-      kind={previewer}
-      title={preview.name}
-      content={preview.kind === "text" ? preview.text : undefined}
-      sourceUrl={
-        preview.kind === "text"
-          ? undefined
-          : preview.kind === "pdf"
-            ? pdfSource
-            : preview.data_url
-      }
-      alt={preview.name}
-    />
-  );
-}
 
 /** 复用同一预览器与 PDF Blob 生命周期，供 2.0 悬浮文件窗口使用。 */
 export function FilePreviewContent({ preview }: { preview: MaterialPreview }) {
-  const previewer = selectedPreviewer(preview);
-  const pdfSource = usePdfSource(preview);
+  const resolved = resolveNativePreview(preview);
+  const pdfSource = useLocalPreviewSource(
+    preview.kind === "pdf" ? preview.data_url : null,
+    "application/pdf",
+  );
   return (
-    <div className="v2-file-preview-content" data-format={preview.kind}>
+    <div
+      className="v2-file-preview-content"
+      data-format={preview.kind}
+      data-preview-renderer={resolved.renderer}
+    >
       {preview.kind === "pdf" && !pdfSource ? (
         <p role="status">正在准备 PDF 预览…</p>
       ) : (
-        renderPreview(preview, previewer, pdfSource)
+        <NativePreviewBody preview={resolved} pdfSource={pdfSource} />
       )}
     </div>
   );
@@ -164,17 +48,16 @@ export function FilePreviewDialog({
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const isPresent = useIsPresent();
   const reduceMotion = useReducedMotion();
-  const previewer = selectedPreviewer(preview);
-  const pdfSource = usePdfSource(preview);
-  const mediaKey =
-    preview.kind === "text" ? null : `${preview.kind}:${preview.data_url}`;
+  const resolved = resolveNativePreview(preview);
+  const pdfSource = useLocalPreviewSource(
+    preview.kind === "pdf" ? preview.data_url : null,
+    "application/pdf",
+  );
+  const mediaKey = nativePreviewIdentity(resolved);
   const [readyMediaKey, setReadyMediaKey] = useState<string | null>(null);
   const latestMediaKey = useRef(mediaKey);
   latestMediaKey.current = mediaKey;
-  const mediaReady =
-    preview.kind === "text" ||
-    previewer === "unsupported" ||
-    readyMediaKey === mediaKey;
+  const mediaReady = preview.kind === "text" || readyMediaKey === mediaKey;
   useModalFocus(dialogRef, onClose, {
     initialFocusRef: closeButtonRef,
     active: isPresent,
@@ -214,6 +97,7 @@ export function FilePreviewDialog({
           aria-labelledby="material-preview-title"
           aria-hidden={isPresent ? undefined : true}
           data-motion-surface="modal"
+          data-preview-renderer={resolved.renderer}
           tabIndex={-1}
           initial={reduceMotion ? false : { opacity: 0.55 }}
           animate={{ opacity: 1 }}
@@ -234,13 +118,7 @@ export function FilePreviewDialog({
               <h3 id="material-preview-title" title={preview.name}>
                 {preview.name}
               </h3>
-              <span>
-                {preview.kind === "office"
-                  ? preview.format === "docx"
-                    ? "Word"
-                    : "PPT"
-                  : previewerLabels[previewer]}
-              </span>
+              <span>{resolved.label}</span>
             </div>
             <div ref={setSearchHost} className="search-toolbar-slot" />
             <Button
@@ -289,9 +167,14 @@ export function FilePreviewDialog({
                 正在准备预览内容…
               </span>
             )}
-            {renderPreview(preview, previewer, pdfSource, () =>
-              setReadyMediaKey(mediaKey),
-            )}
+            <NativePreviewBody
+              preview={resolved}
+              pdfSource={pdfSource}
+              onReady={() => {
+                if (latestMediaKey.current === mediaKey)
+                  setReadyMediaKey(mediaKey);
+              }}
+            />
           </ContentReveal>
         </motion.section>
       </SearchToolbarHost.Provider>

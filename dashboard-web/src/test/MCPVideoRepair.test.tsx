@@ -10,12 +10,14 @@ import { createRef } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AIExternalMCP } from "@/components/AIExternalMCP";
 import { captionAt, VideoCaptions } from "@/components/VideoCaptions";
+import { pageDrafts } from "@/lib/usePageDraft";
 import { parseVttCues } from "@/lib/videoSubtitles";
 
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/api", () => ({ invoke }));
 afterEach(() => {
   cleanup();
+  pageDrafts.clear();
   invoke.mockReset();
 });
 

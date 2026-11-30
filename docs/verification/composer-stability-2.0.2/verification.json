@@ -1,0 +1,48 @@
+{
+  "version": "2.0.2",
+  "base_head": "389430db56a41fe002a7d8170727b5db0743b456",
+  "branch": "aime/1796019876-forms-sync-voice",
+  "frontend_related_tests_passed": 72,
+  "local_guide_and_config_tests_passed": 35,
+  "local_guide_and_config_subtests_passed": 21,
+  "native_checks": 20,
+  "native_widths": [
+    600,
+    1000
+  ],
+  "native_themes": [
+    "light",
+    "dark"
+  ],
+  "stable_states": [
+    "starting",
+    "recording",
+    "cancelled",
+    "transcribing",
+    "completed",
+    "error",
+    "error-cleared",
+    "chat-error"
+  ],
+  "source_deployed": true,
+  "installed_app_running": true,
+  "protected_files": 70417,
+  "protected_files_changed": 0,
+  "installed_resource_hash_checks": 278,
+  "api_secrets_and_recording_asr_preferences_preserved": true,
+  "previous_guide_and_navigation_fix_installed": true,
+  "signature": "ad-hoc",
+  "bundle_checks": [
+    "codesign",
+    "macos_bundle",
+    "ffmpeg",
+    "office",
+    "sensitive_config"
+  ],
+  "windows_real_device_tested": false,
+  "microphone_capture_tested_this_round": false,
+  "previous_microphone_blocker": "macOS 麦克风权限未允许",
+  "github_push_performed": false,
+  "release_replaced": false,
+  "git_commit": null
+}

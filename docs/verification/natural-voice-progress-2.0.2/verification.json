@@ -1,0 +1,40 @@
+{
+  "version": "2.0.2",
+  "base_head": "389430db56a41fe002a7d8170727b5db0743b456",
+  "branch": "aime/1796019876-forms-sync-voice",
+  "backend_prior_passed": 96,
+  "backend_prior_subtests_passed": 5,
+  "guide_and_configuration_passed": 35,
+  "guide_and_configuration_subtests_passed": 21,
+  "frontend_related_passed": 76,
+  "final_retry_scroll_passed": 4,
+  "production_frontend_build": true,
+  "biome_passed": true,
+  "native_layout_checks": 16,
+  "native_widths": [
+    600,
+    1000
+  ],
+  "native_themes": [
+    "light",
+    "dark"
+  ],
+  "screenshots_use_synthetic_data": true,
+  "real_model_natural_configuration_verified": true,
+  "real_production_configuration_written": false,
+  "frozen_bridge_synthetic_asr_verified": true,
+  "microphone_capture_verified": false,
+  "microphone_blocker": "macOS 未允许麦克风权限",
+  "core_changes_installed_before_disconnect": true,
+  "installed_files_compared": 278,
+  "protected_files_unchanged": 70415,
+  "final_app_guide_installed": false,
+  "final_route_navigation_fix_installed": false,
+  "final_runtime_recheck_completed": false,
+  "git_commit_created_this_round": false,
+  "github_push_performed": false,
+  "release_replaced": false,
+  "windows_real_device_verified": false,
+  "pending_reason": "收尾时本机连接离线；最后指南与导航路由修正已在代码目录并通过测试，未同步、重新打包或提交到 Mac。",
+  "resolved_by_followup": "docs/verification/composer-stability-2.0.2/verification.json"
+}

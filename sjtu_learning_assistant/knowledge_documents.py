@@ -392,7 +392,8 @@ class DocumentCompiler:
     def __init__(self, runner: Callable[[str, str, Any], str], cancel: threading.Event, *, max_calls: int = 0,
                  slice_calls: int = 0, text_first: bool = False, renderer: Callable = page_images,
                  review_percent: int = 100, parallel_batches: int = 1, auto_recovery: bool = False,
-                 content_recovery: bool = False, authorized_recovery=None, static_pptx: bool = False):
+                 content_recovery: bool = False, authorized_recovery=None, static_pptx: bool = False,
+                 progress_callback: Callable | None = None):
         if type(max_calls) is not int or not 0 <= max_calls <= 10_000:
             raise ValueError("max_calls 必须在 0—10000 内；0 表示不限")
         self.runner, self.cancel, self.renderer = runner, cancel, renderer
@@ -406,10 +407,15 @@ class DocumentCompiler:
             raise ValueError("Authorized recovery requires the explicit single-request CLI transport.")
         self.authorized_recovery = authorized_recovery
         self.static_pptx = static_pptx
+        self.progress_callback = progress_callback
         # 分段并发后调用计数与轮转额度会被多个线程同时判断，必须原子化。
         self._calls_lock = threading.Lock()
         self.model_fallbacks: list[dict[str, str]] = []
         self._persist_model_fallbacks: Callable | None = None
+
+    def _progress(self, phase, **values):
+        if self.progress_callback is not None:
+            self.progress_callback(dict(phase=phase, **values))
 
     def _request(self, model: str, system: str, content: Any) -> str:
         from sjtu_learning_assistant.ai_classifier import AIClassificationError
@@ -443,6 +449,7 @@ class DocumentCompiler:
         raise DocumentTextError("课件接口不可用；已完成页面保留。")
 
     def compile(self, source: Path, path: Path, target: Path) -> Path:
+        self._progress('checking_source')
         relative = path.relative_to(source).as_posix()
         if path.is_symlink() or not path.resolve().is_relative_to(source) or path.stat().st_size > MAX_SOURCE_BYTES:
             raise DocumentTextError("课件路径无效或超过 100 MiB。")
@@ -557,6 +564,7 @@ class DocumentCompiler:
             candidate = safe_destination(target, directory / name)
             if not candidate.is_file() or candidate.stat().st_size > MAX_SOURCE_BYTES or digest(candidate.read_bytes()) != expected:
                 raise DocumentTextError("生成文件已被修改或丢失，已保留并停止此课件自动更新。")
+        self._progress('checking_checkpoints', completed_pages=len(state['pages']))
         # 分段并发只并行网络请求；清单与状态写入仍串行，避免多个线程同时改写 outputs。
         def commit(contents: dict[str, str | bytes], number: int | None = None):
             with state_lock:
@@ -586,6 +594,8 @@ class DocumentCompiler:
                     del state["pending"]
                     raise
                 recover()
+                if number:
+                    self._progress('page_saved', current_page=number, completed_pages=len(state['pages']))
             finally:
                 if "pending" not in state:
                     for item in items:
@@ -607,6 +617,7 @@ class DocumentCompiler:
             state.update(status='completed', quality_status='source-only', skipped_parts=skipped)
             persist()  # 完成的是原样收纳，不登记 source-reviewed／AI 总结契约。
             return directory / 'document.md'
+        self._progress('extracting_text')
         document = extract_document(path, path.name, max_chars=MAX_COMPILED_TEXT_CHARS)
         if document.truncated:
             raise DocumentTextError("正文提取达到上限，未将不完整课件标为完成。")
@@ -614,6 +625,7 @@ class DocumentCompiler:
         persist()
         notes = []
         all_cached = set(state["pages"]) == {str(n) for n in range(1, document.unit_count + 1)}
+        self._progress('checking_checkpoints' if all_cached else 'rendering_pages', total_pages=document.unit_count, completed_pages=len(state['pages']))
         if self.authorized_recovery is not None and not all_cached:
             raise DocumentTextError("Authorized segmented repair requires preserved complete page evidence; no implicit rendering or page requests.")
         saved_pdf = directory / "source-render.pdf"
@@ -737,6 +749,7 @@ class DocumentCompiler:
                 verified.append({**entry, 'text': response, 'visual_rechecked': True})
             return verified
         try:
+            self._progress('summarizing')
             recovery = self.authorized_recovery.for_source(source_id) if self.authorized_recovery is not None else None
             study, plan, report = SummaryCompiler(self.runner if recovery is not None else self._request, cached, commit,
                 verify_sources=None if recovery is not None else verify_sources,
@@ -764,6 +777,7 @@ class DocumentCompiler:
                 if historical not in state['outputs']:
                     commit({historical: previous})
         commit({"review.json": json.dumps(report, ensure_ascii=False, indent=2)})
+        self._progress('saving_markdown')
         commit({"document.md": body})
         state["status"] = "completed"
         state["page_count"] = len(notes)
@@ -777,6 +791,7 @@ class DocumentCompiler:
                         directory, state, commit, persist):
         """Separate revision, same summary compiler; no fictitious visual pages."""
         from .pptx_static import STATIC_PPTX_POLICY
+        self._progress('extracting_text', total_pages=len(static.pages), completed_pages=len(state['pages']))
         if state.get('status') == 'completed' and state.get('quality_status', '').startswith('static-source-'):
             return directory / 'document.md'
         def cached(name):
@@ -802,6 +817,7 @@ class DocumentCompiler:
             if name not in state.get('outputs', dict()):
                 save(name, payload)
         recovery = self.authorized_recovery.for_source(source_id) if self.authorized_recovery is not None else None
+        self._progress('summarizing')
         summary, plan, report = SummaryCompiler(self.runner if recovery is not None else self._request,
             cached, commit, verify_sources=None, review_percent=self.review_percent,
             parallel_batches=self.parallel_batches, auto_recovery=self.auto_recovery,

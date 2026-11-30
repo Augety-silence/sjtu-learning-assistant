@@ -14,7 +14,7 @@
 .v2-sidebar [aria-current=page]{font-weight:600}
 /* AI 与主工作台共用同一底部设置组件、坐标和尺寸。 */
 .v2-sidebar .v2-sidebar-footer,.ai-sidebar .v2-sidebar-footer{border-top:1px solid var(--v2-line);padding:14px 0;flex:none;margin-top:0}
-.v2-sidebar-footer>.v2-sidebar-settings{display:flex;align-items:center;gap:12px;width:100%;min-height:42px;height:42px;margin:0 0 4px;padding:0 12px;border:0;border-radius:8px;background:transparent;color:var(--v2-ink);font-size:15px;font-weight:400;line-height:22px;text-align:left}
+.v2-sidebar-footer>.v2-sidebar-settings{display:flex;align-items:center;gap:12px;width:100%;min-height:42px;height:42px;margin:0 0 4px;padding:0 12px;border:0;border-radius:8px;background:transparent;color:var(--v2-ink);font-size:var(--v2-sidebar-font-size);font-weight:400;line-height:22px;text-align:left}
 .v2-sidebar-settings>svg{width:19px;height:19px}
 .v2-sidebar-settings:hover{background:var(--v2-soft)}
 .v2-sidebar-settings[aria-current=page]{background:var(--v2-selected);font-weight:600}

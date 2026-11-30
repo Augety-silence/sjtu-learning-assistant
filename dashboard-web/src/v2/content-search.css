@@ -11,12 +11,12 @@
 .content-search-body { min-width: 0; }
 .content-search-note { display: block; margin: 0 0 8px; font-size: 12px; }
 /* 当前阅读项浅绿，其余搜索命中浅蓝；深色主题保留对应色相。 */
-mark.content-search-hit { background: #dbeafe; color: #172e45; border-radius: 2px; padding: 0; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
-mark.content-search-hit[data-search-current=true] { background: #d9f2df; color: #142d20; outline: 1px solid #408454; }
+mark.content-search-hit { background: #9cc7f5; color: #112c46; border-radius: 2px; padding: 0; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+mark.content-search-hit[data-search-current=true] { background: #fff24b; color: #27220a; outline: 1px solid #bba400; }
 :root[data-theme=dark] mark.content-search-hit,
-.dark mark.content-search-hit { background: #223d56; color: #dcecff; }
+.dark mark.content-search-hit { background: #84b7ef; color: #112c46; }
 :root[data-theme=dark] mark.content-search-hit[data-search-current=true],
-.dark mark.content-search-hit[data-search-current=true] { background: #234a35; color: #e1f6e8; outline-color: #80c99b; }
+.dark mark.content-search-hit[data-search-current=true] { background: #fff24b; color: #27220a; outline-color: #bba400; }
 .content-search-empty { padding: 18px 4px; font-size: 13px; }
 .video-transcript-search .content-search-bar { margin-bottom: 4px; }
 .knowledge-reader-search { display: flex; flex-direction: column; flex: 1; overflow: hidden; }

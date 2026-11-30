@@ -27,6 +27,7 @@ import {
   AISelectedSkillAttachments,
   AISelectedSkills,
 } from "@/components/AISelectedSkills";
+import { AIVoiceInput } from "@/components/AIVoiceInput";
 import { Button } from "@/components/ui/Button";
 import type {
   AIAgentPreset,
@@ -54,6 +55,7 @@ function attachmentTextStatusLabel(attachment: AIManagedAttachment) {
 }
 export function AIChatComposer({
   draft,
+  sessionId,
   error,
   attachmentBusy,
   attachments,
@@ -90,6 +92,7 @@ export function AIChatComposer({
   onCancel,
 }: {
   draft: string;
+  sessionId?: string;
   workspace?: AIWorkspaceStatus | null;
   onOpenWorkspace?: () => void;
   onOpenResources?: (page: "skills" | "mcp") => void;
@@ -134,6 +137,14 @@ export function AIChatComposer({
     | "permission"
     | null
   >(null);
+  const [voiceStatus, setVoiceStatus] = useState("");
+  const [voiceOverflow, setVoiceOverflow] = useState("");
+  useEffect(() => {
+    setVoiceStatus("");
+    setVoiceOverflow("");
+  }, [sessionId]);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const controlsRef = useRef<HTMLDivElement>(null);
   const resourceTrigger = useRef<HTMLButtonElement>(null);
   const hasDraft = Boolean(draft.trim()) || attachments.length > 0;
@@ -250,21 +261,6 @@ export function AIChatComposer({
   );
   return (
     <form className="ai-composer" onSubmit={submit}>
-      {error && (
-        <div className="ai-chat-error" role="status">
-          <span>{error}</span>
-          {onRetry && (
-            <button
-              type="button"
-              disabled={retryDisabled}
-              title={retryDisabled ? "当前任务完成或停止后可重试" : undefined}
-              onClick={onRetry}
-            >
-              {retryDisabled ? "当前任务结束后可重试" : "重试本次"}
-            </button>
-          )}
-        </div>
-      )}
       <div className="ai-composer-box">
         {attachmentChips}
         {
@@ -409,8 +405,28 @@ export function AIChatComposer({
               />
             }
           </div>
-          <div className="ai-composer-actions" style={undefined}>
+          <div className="ai-composer-actions">
             {modelControls}
+            <AIVoiceInput
+              key={`voice-${sessionId}`}
+              onStatus={setVoiceStatus}
+              onText={(text) => {
+                const previous = draftRef.current;
+                const next =
+                  previous +
+                  (previous && !/\s$/.test(previous) ? " " : "") +
+                  text;
+                if (next.length > 4000) {
+                  setVoiceStatus(
+                    "识别文字超过草稿剩余空间，已保留在下方，可选择复制。",
+                  );
+                  setVoiceOverflow(text);
+                  return false;
+                }
+                onDraftChange(next);
+                textareaRef.current?.focus();
+              }}
+            />
             {showStop && (
               <Button
                 type="button"
@@ -435,6 +451,7 @@ export function AIChatComposer({
             {!showStop && (
               <Button
                 type="submit"
+                className="ai-send-button"
                 size="icon"
                 aria-label={busy ? "补充指令" : "发送消息"}
                 title={busy ? "立即补充当前任务的要求" : "发送消息"}
@@ -451,24 +468,41 @@ export function AIChatComposer({
           </div>
         </div>
       </div>
-      {
-        <AIComposerFooter
-          workspace={workspace}
-          workspaceBusy={workspaceBusy}
-          workspaceError={workspaceError}
-          onChangeWorkspace={onChangeWorkspace}
-          onOpenWorkspace={onOpenWorkspace}
-          attachmentBusy={attachmentBusy}
-          attachmentCount={attachments.length}
-          onPickAttachment={onPickAttachment}
-          models={models}
-          model={model}
-          onModelChange={onModelChange}
-          openMenu={openMenu}
-          setOpenMenu={setOpenMenu}
-          length={draft.length}
+      {voiceOverflow && (
+        <textarea
+          aria-label="未插入草稿的完整识别文字，可选择复制"
+          readOnly
+          value={voiceOverflow}
+          rows={3}
         />
-      }
+      )}
+      <AIComposerFooter
+        workspace={workspace}
+        workspaceBusy={workspaceBusy}
+        workspaceError={workspaceError}
+        onChangeWorkspace={onChangeWorkspace}
+        onOpenWorkspace={onOpenWorkspace}
+        attachmentBusy={attachmentBusy}
+        attachmentCount={attachments.length}
+        onPickAttachment={onPickAttachment}
+        openMenu={openMenu}
+        setOpenMenu={setOpenMenu}
+        length={draft.length}
+        status={voiceStatus || error}
+        retry={
+          error && onRetry ? (
+            <button
+              type="button"
+              disabled={retryDisabled}
+              aria-label="重试本次"
+              title={retryDisabled ? "当前任务完成或停止后可重试" : undefined}
+              onClick={onRetry}
+            >
+              重试
+            </button>
+          ) : null
+        }
+      />
     </form>
   );
 }

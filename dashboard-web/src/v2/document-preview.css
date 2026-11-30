@@ -6,13 +6,13 @@
 .pdf-page-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; background: var(--v2-soft, var(--surface-hover)); padding: 16px; }
 .pdf-rendered-page { position: relative; margin: 0 auto 16px; background: white; box-shadow: 0 2px 6px #00000018; flex: none; }
 .pdf-rendered-page canvas { display: block; }
-.pdf-text-layer { position: absolute; inset: 0; overflow: clip; line-height: 1; text-align: initial; transform-origin: 0 0; -webkit-text-size-adjust: none; text-size-adjust: none; caret-color: CanvasText; --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size)); }
+.pdf-text-layer { mix-blend-mode: multiply; position: absolute; inset: 0; overflow: clip; line-height: 1; text-align: initial; transform-origin: 0 0; -webkit-text-size-adjust: none; text-size-adjust: none; caret-color: CanvasText; --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size)); }
 .pdf-text-layer :is(span,br) { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0 0; }
 .pdf-text-layer > :not(.markedContent), .pdf-text-layer .markedContent span:not(.markedContent) { z-index: 1; font-size: calc(var(--text-scale-factor) * var(--font-height)); transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv)); }
 .pdf-text-layer .markedContent { display: contents; }
 /* 白色原始纸页使用透明叠色，不随外层深色主题变成不透明背景。 */
-.pdf-text-layer mark.content-search-hit { color: transparent !important; background: #79b8ed66 !important; padding: 0; }
-.pdf-text-layer mark.content-search-hit[data-search-current=true] { background: #7dd89880 !important; outline: 1px solid #408454; }
+.pdf-text-layer mark.content-search-hit { color: transparent !important; background: #398eed80 !important; padding: 0; }
+.pdf-text-layer mark.content-search-hit[data-search-current=true] { background: #fff235b3 !important; outline: 1px solid #bba400; }
 .pdf-text-layer ::selection { background: #5275a266; }
 .office-render-frame { flex: 1; min-height: 0; width: 100%; border: 0; }
 .preview-error { padding: 20px; font-size: 13px; }

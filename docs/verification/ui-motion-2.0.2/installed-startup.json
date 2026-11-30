@@ -1,0 +1,1 @@
+{"app_shell": true, "backend": "reject-only", "bridge_ready": true, "data_isolated": true, "frontend": {"fingerprint": "7d8074ca208f44ca", "path": "dashboard-web/dist/index.html", "sha256": "7d8074ca208f44caf360354c161edf0c5a69a15bfc777edfbd5fe10bcb56a650"}, "network_blocked": true, "reason": "ok", "renderer": "wkwebview", "result": "passed", "schema_version": 1}

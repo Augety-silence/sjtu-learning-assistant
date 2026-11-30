@@ -1,0 +1,12 @@
+{
+  "mode": "read_only",
+  "records_checked": 8,
+  "completed_records": 8,
+  "sidebar_completed": 8,
+  "target_trace_completed": true,
+  "target_contains_rejected_lookup": true,
+  "target_sidebar_state": "completed",
+  "conversation_bodies_read": false,
+  "credentials_read": false,
+  "live_model_requests": 0
+}

@@ -87,7 +87,9 @@ describe("录播批量ASR", () => {
       paused: false,
     });
     fireEvent.click(start);
-    await waitFor(() => expect(startRecordingASR).toHaveBeenCalledWith(true));
+    await waitFor(() =>
+      expect(startRecordingASR).toHaveBeenCalledWith(true, "current_term"),
+    );
   });
   it("扫描不代替外发授权，缺少ASR密钥不能开始", async () => {
     vi.mocked(scanRecordingASR).mockResolvedValue({

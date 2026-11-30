@@ -107,7 +107,7 @@ class LocalSettings:
     asr_key_saved: bool = False
     recording_asr_enabled: bool = False
     recording_asr_paused: bool = True
-    recording_asr_scope: str = "all_unfinished"
+    recording_asr_scope: str = "current_term"
     current_term_md_enabled: bool = False
     mail_block_external_resources: bool = True
 
@@ -243,7 +243,7 @@ def _validate_mapping(payload: object, *, partial: bool) -> dict[str, Any]:
             payload["ai_chat_font_size"], frozenset({"small", "standard", "large"}), "对话字号"
         )
     if "recording_asr_scope" in payload:
-        result.update(recording_asr_scope=_validate_choice(payload.get("recording_asr_scope"), frozenset(("all_unfinished",)), "录播转写范围"))
+        result.update(recording_asr_scope=_validate_choice(payload.get("recording_asr_scope"), frozenset(("all_unfinished", "current_term")), "录播转写范围"))
     if "asr_endpoint" in payload:
         result["asr_endpoint"] = validate_ai_base_url(payload["asr_endpoint"])
     if "asr_model" in payload:

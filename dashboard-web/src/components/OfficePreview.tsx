@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { PreviewSearchToolbar } from "./PreviewSearchToolbar";
 
 const frameDocument = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; font-src data: blob:; style-src 'unsafe-inline'; connect-src 'none'; object-src 'none'; frame-src 'none'"><style>
-html,body{margin:0;padding:0;background:#ececec;font-family:Arial,'PingFang SC',sans-serif;color:#111}body{overflow-x:hidden}#stage{position:absolute;top:0;left:16px;transform-origin:top left}#sizing{width:1px} .docx-wrapper{background:transparent!important;padding:0!important} .docx-wrapper>section.docx{margin-bottom:16px!important} mark.content-search-hit{background:#dbeafe!important;color:inherit;padding:0}mark.content-search-hit[data-search-current=true]{background:#d9f2df!important;outline:1px solid #408454}a{color:inherit;text-decoration:none}
+html,body{margin:0;padding:0;background:#ececec;font-family:Arial,'PingFang SC',sans-serif;color:#111}body{overflow-x:hidden}#stage{position:absolute;top:0;left:16px;transform-origin:top left}#sizing{width:1px} .docx-wrapper{background:transparent!important;padding:0!important} .docx-wrapper>section.docx{margin-bottom:16px!important} mark.content-search-hit{background:#9cc7f5!important;color:inherit;padding:0}mark.content-search-hit[data-search-current=true]{background:#fff24b!important;outline:1px solid #bba400}a{color:inherit;text-decoration:none}
+*{scrollbar-color:#d2d2d2 transparent}::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:#d2d2d2;border-radius:10px;border:2px solid transparent;background-clip:content-box}::-webkit-scrollbar-thumb:hover{background-color:#bdbdbd}::-webkit-scrollbar-track{background:transparent}
 </style></head><body><div id="renderer-styles" hidden></div><div id="stage"></div><div id="sizing"></div></body></html>`;
 
 export function OfficePreview({

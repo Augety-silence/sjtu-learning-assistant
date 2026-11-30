@@ -112,6 +112,25 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(300000, FakeRuntime.calls[0][2]["tpm"])
         self.assertNotIn("synthetic-test-key", FakeRuntime.calls[0][1])
 
+    def test_worker_does_not_execute_previously_queued_historical_recording(self):
+        import threading
+        allowed=[True]
+        examined=threading.Event()
+        def in_scope(job):
+            if not allowed[0]:examined.set()
+            return allowed[0]
+        self.configuration.recording_asr_paused=True
+        instance=self.create(in_scope=in_scope)
+        instance.scan()
+        self.wait(lambda: instance._directory(SOURCE).joinpath('job.json').exists())
+        self.assertEqual(self.disk(instance)['state'],'queued')
+        allowed[0]=False
+        self.configuration.recording_asr_paused=False
+        instance.start(consent=True)
+        self.assertTrue(examined.wait(2))
+        self.assertEqual(self.requests,[])
+        self.assertEqual(self.disk(instance)['state'],'queued')
+
     def test_scan_and_start_are_background_and_consent_gated(self):
         blocked = threading.Event()
         entered = threading.Event()

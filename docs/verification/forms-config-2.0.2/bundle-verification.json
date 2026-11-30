@@ -1,0 +1,24 @@
+{
+  "ok": true,
+  "version": "2.0.2",
+  "bundle": "/private/tmp/sjtu-forms-config-2.0.2/dist/SJTU Learning Assistant.app",
+  "persistent_local_signing": false,
+  "existing_app_adhoc": true,
+  "checks": [
+    "codesign",
+    "macos_bundle",
+    "ffmpeg",
+    "office",
+    "sensitive_config"
+  ],
+  "config": {
+    "ok": true,
+    "encrypted_roundtrip": true,
+    "scope_isolation": true,
+    "masked_provider_body": true,
+    "no_write_before_confirm": true,
+    "no_plaintext_on_disk": true,
+    "confirmed_injection": true,
+    "idempotent_apply": true
+  }
+}

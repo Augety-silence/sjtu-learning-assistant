@@ -43,7 +43,8 @@ class AppGuideTests(unittest.TestCase):
     def test_search_real_entries_and_return_independent_data(self):
         for query, identity in (("发送快捷键在哪", "settings"), ("怎么配置 Tavily", "mcp"),
                                 ("Word PPT 怎么输出", "office-output"), ("PDF 搜索正文标注", "materials"),
-                                ("项目架构", "architecture"), ("作业提交在哪", "study-navigation")):
+                                ("项目架构", "architecture"), ("作业提交在哪", "study-navigation"),
+                                ("语音输入在哪", "speech")):
             with self.subTest(query=query):
                 guide = get_app_guide(query)
                 self.assertIn(identity, {row["id"] for row in guide["items"]})
@@ -72,7 +73,7 @@ class AppGuideTests(unittest.TestCase):
 
     def test_full_turn_only_prefetches_app_guide_and_exposes_help_tool(self):
         for identity in ("general", "knowledge"):
-            for question in ("发送快捷键在哪", "怎么配置联网搜索 Tavily", "Word/PPT怎么输出", "课程知识库文件怎么预览"):
+            for question in ("发送快捷键在哪", "怎么配置联网搜索 Tavily", "Word/PPT怎么输出", "课程知识库文件怎么预览", "模型配置在哪", "如何配置模型", "语音输入在哪"):
                 with self.subTest(agent=identity, question=question):
                     client = Client()
                     loop = AgentLoop(client, self.registry, self.presets[identity])

@@ -1,0 +1,42 @@
+{
+  "frontend": {
+    "full-front": {
+      "passed": 647,
+      "failed": 1
+    },
+    "continuity-final-front": {
+      "passed": 54,
+      "failed": 0
+    },
+    "new-front-2": {
+      "passed": 41,
+      "failed": 0
+    },
+    "timer-test": {
+      "passed": 5,
+      "failed": 0
+    },
+    "last-front": {
+      "passed": 9,
+      "failed": 0
+    },
+    "extensions-final": {
+      "passed": 5,
+      "failed": 0
+    },
+    "settings-event-final": {
+      "passed": 1,
+      "failed": 0
+    }
+  },
+  "full_suite_note": "全量回归初次647通过、1项测试隔离失败；共享草稿缓存的测试隔离修正后，受影响5项全部通过。新增无载荷通知回归1项通过。",
+  "macos_backend": {
+    "passed": 47,
+    "subtests_passed": 21
+  },
+  "production_build": "passed",
+  "version": "2.0.2",
+  "windows_native": "not_tested",
+  "synthetic_configuration_only": true,
+  "real_mail_sent": false
+}

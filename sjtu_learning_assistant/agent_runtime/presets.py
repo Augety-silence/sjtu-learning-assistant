@@ -16,6 +16,7 @@ PRESET_ID = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 KNOWN_TOOLS = frozenset(
     {
         "get_app_guide",
+        "get_system_config", "propose_system_config",
         "list_skill_files", "read_skill_file", "run_skill_script",
         "native_calendar_status",
         "native_calendar_calendars",

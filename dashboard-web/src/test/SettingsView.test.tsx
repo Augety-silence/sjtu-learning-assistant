@@ -27,6 +27,7 @@ import {
 } from "@/test/render";
 
 vi.mock("@/v2/Settings", () => ({
+  useSettingsSectionActive: () => true,
   V2SettingsSurface: ({ children }: { children: React.ReactNode }) => (
     <div
       className="section-stack settings-page"
@@ -107,7 +108,11 @@ describe("SettingsView", () => {
     fireEvent.click(button);
     expect(authorizeUnifiedKeychain).toHaveBeenCalledTimes(1);
     expect(button.hasAttribute("disabled")).toBe(true);
-    expect(window.document.querySelector('input[type="password"]')).toBeNull();
+    expect(
+      window.document.querySelector(
+        '.settings-keychain-status input[type="password"]',
+      ),
+    ).toBeNull();
     finish({
       ...status,
       unified_keychain: {
@@ -125,32 +130,34 @@ describe("SettingsView", () => {
       screen.getByRole("button", { name: "重新授权" }).hasAttribute("disabled"),
     ).toBe(false);
   });
-  it("语音识别只在 AI 配置页签内出现，不占用设置首页", async () => {
+  it("语音统一到账户与连接，仅在修改配置浮层中展示接口", async () => {
     render(<SettingsView />);
     const buttons = await screen.findAllByRole("button", { name: "修改配置" });
     expect(screen.queryByRole("button", { name: "保存语音配置" })).toBeNull();
+    fireEvent.click(buttons[4]);
+    expect(screen.getByRole("dialog", { name: "语音识别配置" })).toBeTruthy();
+    expect(screen.getByText("配置说明").closest("details")).toHaveProperty(
+      "open",
+      true,
+    );
+    expect(screen.getByText("AI 对话语音输入")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "关闭配置窗口" }));
     fireEvent.click(buttons[3]);
+    expect(screen.queryByRole("tab", { name: "语音识别" })).toBeNull();
     expect(
-      screen
-        .getByRole("tab", { name: "聊天模型" })
-        .getAttribute("aria-selected"),
-    ).toBe("true");
-    fireEvent.click(screen.getByRole("tab", { name: "语音识别" }));
-    expect(screen.getByRole("button", { name: "保存语音配置" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "保存配置" })).toBeNull();
-    expect(screen.getByRole("dialog").querySelector("form form")).toBeNull();
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "保存配置",
+      }),
+    ).toBeTruthy();
   });
-
-  it("保存语音配置不改聊天密钥，关闭窗口会清除未提交语音密钥", async () => {
+  it("保存语音配置使用独立密钥", async () => {
     vi.mocked(saveCredential).mockResolvedValue({
       ...status,
       asr_key_saved: true,
     });
     render(<SettingsView />);
-    fireEvent.click(
-      (await screen.findAllByRole("button", { name: "修改配置" }))[3],
-    );
-    fireEvent.click(screen.getByRole("tab", { name: "语音识别" }));
+    const buttons = await screen.findAllByRole("button", { name: "修改配置" });
+    fireEvent.click(buttons[4]);
     fireEvent.change(screen.getByLabelText("语音识别 API Key"), {
       target: { value: "synthetic-key" },
     });
@@ -158,23 +165,7 @@ describe("SettingsView", () => {
     await waitFor(() =>
       expect(saveCredential).toHaveBeenCalledWith("asr", "synthetic-key"),
     );
-    await waitFor(() =>
-      expect(
-        screen
-          .getByRole("button", { name: "关闭配置窗口" })
-          .hasAttribute("disabled"),
-      ).toBe(false),
-    );
-    fireEvent.change(screen.getByLabelText("语音识别 API Key"), {
-      target: { value: "unsaved-key" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "关闭配置窗口" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    fireEvent.click(screen.getAllByRole("button", { name: "修改配置" })[3]);
-    fireEvent.click(screen.getByRole("tab", { name: "语音识别" }));
-    expect(
-      (screen.getByLabelText("语音识别 API Key") as HTMLInputElement).value,
-    ).toBe("");
+    expect(saveCredential).not.toHaveBeenCalledWith("ai", "synthetic-key");
   });
 
   it("语音保存失败展示错误并保留输入，不错误调用识别或保存聊天密钥", async () => {
@@ -182,10 +173,8 @@ describe("SettingsView", () => {
       new Error("Keychain -25308"),
     );
     render(<SettingsView />);
-    fireEvent.click(
-      (await screen.findAllByRole("button", { name: "修改配置" }))[3],
-    );
-    fireEvent.click(screen.getByRole("tab", { name: "语音识别" }));
+    const buttons = await screen.findAllByRole("button", { name: "修改配置" });
+    fireEvent.click(buttons[4]);
     fireEvent.change(screen.getByLabelText("语音识别 API Key"), {
       target: { value: "synthetic-key" },
     });

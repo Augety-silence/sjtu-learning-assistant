@@ -80,3 +80,5 @@ Thumbs.db
 
 # 临时原生界面构建不属于发行源码
 /dashboard-web/*-preview-dist/
+
+/dashboard-web/bugfix-native-dist/

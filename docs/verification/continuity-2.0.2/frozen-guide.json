@@ -1,0 +1,19 @@
+{
+  "ok": true,
+  "version": "2.0.2",
+  "revision": "2026-11-30-natural-config-voice-progress",
+  "nodes": 19,
+  "isolated_database": true,
+  "live_model": false,
+  "production_writes": 0,
+  "cases": [
+    {
+      "agent": "general",
+      "ok": true
+    },
+    {
+      "agent": "knowledge",
+      "ok": true
+    }
+  ]
+}

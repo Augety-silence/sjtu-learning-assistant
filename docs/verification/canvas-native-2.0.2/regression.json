@@ -1,0 +1,61 @@
+{
+  "version": "2.0.2",
+  "frontend_full": {
+    "passed": 658,
+    "failed": 0
+  },
+  "front_final_lifecycle_and_mcp": {
+    "passed": 9,
+    "failed": 0
+  },
+  "scope_note": "完整回归658项通过，之后新增A→B→A回归并定向执行9项通过；未将其写成重新完整执行659项。",
+  "audit_tests": {
+    "passed": 2
+  },
+  "production_build": "passed",
+  "native_cases": 40,
+  "review": {
+    "reviewed_files": 15,
+    "issues_found": 1,
+    "fixed": 1,
+    "fixed_issue": "P2：A→B→A复用已撤销的Blob地址；按请求对象身份隔离并增加回归"
+  },
+  "windows_native": "not_tested",
+  "real_account_changes": false,
+  "real_mail_sent": false,
+  "macos_backend": {
+    "passed": 44,
+    "subtests_passed": 9
+  },
+  "typography_frontend": {
+    "passed": 68,
+    "failed": 0
+  },
+  "typography_native": {
+    "widths": [
+      1000,
+      760
+    ],
+    "themes": [
+      "light",
+      "dark"
+    ],
+    "production_css_sha256": "a1722f37d1e0e58c25d038fe8cf379cd305be7d8b0299eabdbf3efc860a96d19",
+    "sidebar_and_settings_nav_px": 13,
+    "connection_heading_px": 14,
+    "connection_status_action_px": 13,
+    "chat_choices_px": [
+      14,
+      15,
+      17
+    ],
+    "js_errors": [],
+    "overflow": false
+  },
+  "typography_review": {
+    "reviewed_files": 8,
+    "issues_found": 2,
+    "fixed": 2
+  },
+  "final_installation": "passed"
+}

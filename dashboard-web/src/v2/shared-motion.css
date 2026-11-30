@@ -1,4 +1,4 @@
-:root { --motion-instant:80ms; --motion-fast:120ms; --motion-control:160ms; --motion-enter:220ms; --motion-panel:300ms; --ease-motion-out:cubic-bezier(.22,.8,.22,1); --ease-motion-in:cubic-bezier(.4,0,1,1); }
+:root { --motion-instant:80ms; --motion-fast:120ms; --motion-control:160ms; --motion-enter:220ms; --motion-panel:240ms; --ease-motion-out:cubic-bezier(.22,.8,.22,1); --ease-motion-in:cubic-bezier(.4,0,1,1); }
 @keyframes ai-stream-fade {
   from {
     opacity: 0;
@@ -89,3 +89,20 @@
 [data-content-reveal="ready"] { animation:content-reveal-in var(--content-reveal-duration,320ms) ease-out; }
 [data-content-reveal="loading"] { animation:none; }
 @media (prefers-reduced-motion: reduce) { [data-content-reveal] { animation:none; } }
+
+/* 短反馈与一致的界面转场；滚动与拖拽不动画布局。 */
+:root[data-ui-release="2"] { --scrollbar-quiet:color-mix(in srgb,var(--v2-ink) 18%,transparent); --scrollbar-active:color-mix(in srgb,var(--v2-ink) 28%,transparent); --scrollbar-thumb:var(--scrollbar-quiet); }
+:root[data-ui-release="2"] * { scrollbar-color:var(--scrollbar-thumb) transparent; }
+:root[data-ui-release="2"] ::-webkit-scrollbar-thumb:hover { background-color:var(--scrollbar-active); }
+:root[data-ui-release="2"] .ai-history-list { --scrollbar-thumb:transparent; scrollbar-gutter:stable; }
+:root[data-ui-release="2"] .ai-history-list[data-scroll-active="true"],
+:root[data-ui-release="2"] .ai-history-list:focus-within { --scrollbar-thumb:var(--scrollbar-quiet); }
+:root[data-ui-release="2"] .ai-history-list:not([data-scroll-active="true"]):not(:focus-within)::-webkit-scrollbar-thumb:hover { background-color:transparent; }
+.view-transition:not(:has([data-content-reveal])) { animation:page-block-fade var(--motion-enter) var(--ease-motion-out); }
+.ui2-floating-menu { animation:drive-pop-in var(--motion-control) var(--ease-motion-out); }
+@media (hover:hover) and (pointer:fine) {
+  :is(.sidebar-nav-item,.v2-sidebar-settings,.ai-history-item,.v2-button) { transition:background-color var(--motion-fast) var(--ease-motion-out),color var(--motion-fast) var(--ease-motion-out); }
+}
+@media (prefers-reduced-motion:reduce) {
+  .view-transition,.ui2-floating-menu { animation:none; }
+}

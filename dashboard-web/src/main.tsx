@@ -6,15 +6,7 @@ import { ExternalNavigationGuard } from "./components/ExternalNavigationGuard";
 import { ToastProvider } from "./components/Toast";
 import { Button } from "./components/ui/Button";
 import { readUIRelease } from "./lib/uiRelease";
-
-import "./ui-2.css";
-import "./v2/design.css";
-import "./v2/features.css";
-import "./v2/file-changes.css";
-import "./v2/Schedule.css";
-import "./v2/settings-controls.css";
-import "./v2/video.css";
-import "./v2/workspace-refinement.css";
+import "./productionStyles";
 
 document.documentElement.dataset.uiRelease = readUIRelease();
 
@@ -60,9 +52,3 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
     </RootErrorBoundary>
   </React.StrictMode>,
 );
-
-import "./v2/extensions.css";
-import "./v2/monochrome.css";
-
-import "./v2/shared-motion.css";
-import "./v2/control-focus.css";

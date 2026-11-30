@@ -11,9 +11,20 @@ import {
   SlidersHorizontal,
   UserRound,
 } from "lucide-react";
-import { Children, isValidElement, type ReactNode, useState } from "react";
+import {
+  Children,
+  createContext,
+  isValidElement,
+  type ReactNode,
+  useContext,
+  useState,
+} from "react";
 import { TokenUsageDashboard } from "@/components/TokenUsageDashboard";
 
+const SectionActive = createContext(true);
+export function useSettingsSectionActive() {
+  return useContext(SectionActive);
+}
 const sections = [
   {
     id: "general-settings-title",
@@ -43,7 +54,8 @@ const sections = [
     id: "configuration-title",
     label: "账户与连接",
     icon: UserRound,
-    keywords: "模型 密钥 Canvas 邮箱 云盘 语音 字幕",
+    keywords:
+      "模型 密钥 Canvas 邮箱 云盘 语音 麦克风 ASR 录音 字幕 本学期 转写 配置",
   },
   {
     id: "mcp-settings-title",
@@ -143,7 +155,9 @@ export function V2SettingsSurface({ children }: { children: ReactNode }) {
               hidden={activeId !== id}
               className="v2-settings-section"
             >
-              {child}
+              <SectionActive.Provider value={activeId === id}>
+                {child}
+              </SectionActive.Provider>
             </div>
           ) : (
             child

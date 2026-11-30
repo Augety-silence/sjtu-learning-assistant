@@ -1,0 +1,11 @@
+{
+  "ok": true,
+  "bundle": "/private/tmp/sjtu-canvas-font/build/dist/SJTU Learning Assistant.app",
+  "version": "2.0.2",
+  "base_commit": "b587eb3edcc40b7de232c3d4a79b15c0af2a17d7",
+  "branch": "aime/1796019876-forms-sync-voice",
+  "files": 8,
+  "frontend_files": 277,
+  "protected_source_preserved": true,
+  "reference_source_packaged": false
+}

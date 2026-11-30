@@ -11,6 +11,7 @@ import type {
   MessageKind,
   MessageMarkReadPayload,
 } from "@/lib/types";
+import { AI_CONFIG_RESOLVED_EVENT } from "./aiConfigEvents";
 
 export interface BridgeError {
   code: string;
@@ -712,6 +713,21 @@ function emitAIStreamEvents(
         run: event.payload,
       });
     }
+    if (event.kind === "configuration_resolved") {
+      window.dispatchEvent(
+        new CustomEvent(AI_CONFIG_RESOLVED_EVENT, {
+          detail: { ...event.payload, session_id: sessionId },
+        }),
+      );
+      if (event.payload.status === "applied")
+        window.dispatchEvent(new Event(SETTINGS_CHANGED_EVENT));
+      emitAIStream({
+        type: "configuration_resolved",
+        session_id: sessionId,
+        task_id: taskId,
+        configuration: event.payload,
+      });
+    }
     if (event.kind === "status") {
       // 模型请求 / 自动重试等进度，让长时间等待时界面有明确反馈。
       emitAIStream({
@@ -750,11 +766,23 @@ async function pollAiChatTask(
   // 另设绝对上限防止任务永久挂起。
   const idleTimeoutMs = 180_000;
   // 长会话：后端整轮上限 5 分钟，最后一步流式输出还可能持续数分钟。
-  const hardDeadline = Date.now() + 900_000;
+  let hardDeadline = Date.now() + 900_000;
   let deadline = Math.min(Date.now() + idleTimeoutMs, hardDeadline);
   let lastStatus = snapshot.task.status;
   let transientPollFailures = 0;
   let cancelRequested = Boolean(snapshot.task.cancel_requested);
+  let waitingForConfiguration = false;
+  let lastClock = Date.now();
+  const observeWait = () => {
+    for (const event of snapshot.events) {
+      if (event.kind === "status" && typeof event.payload.state === "string")
+        waitingForConfiguration =
+          event.payload.state === "waiting_confirmation";
+      if (event.kind === "configuration_resolved")
+        waitingForConfiguration = false;
+    }
+  };
+  observeWait();
   // 先处理最近一次快照的终态，再判断截止：截止前最后一次轮询若已 completed/failed，
   // 不能被当作超时丢弃（否则已入库的回答会被前端回滚、用户重发造成重复）。
   for (;;) {
@@ -806,7 +834,14 @@ async function pollAiChatTask(
       }
       continue;
     }
-    if (Date.now() >= deadline) break;
+    const now = Date.now();
+    // 用户确认不消耗执行期限；网络异常仍由独立、有界的失败重试处理。
+    if (waitingForConfiguration) {
+      hardDeadline += Math.max(0, now - lastClock);
+      deadline = Math.min(now + idleTimeoutMs, hardDeadline);
+    }
+    lastClock = now;
+    if (now >= deadline) break;
     await waitForTaskPoll();
     if (options.pollSignal?.aborted) throw aiTaskDetachedError();
     try {
@@ -832,6 +867,7 @@ async function pollAiChatTask(
     }
     if (options.pollSignal?.aborted) throw aiTaskDetachedError();
     sequence = snapshot.next_sequence;
+    observeWait();
     if (snapshot.events.length > 0 || snapshot.task.status !== lastStatus) {
       deadline = Math.min(Date.now() + idleTimeoutMs, hardDeadline);
       lastStatus = snapshot.task.status;
@@ -1789,11 +1825,18 @@ export const getRecordingASRJobs = (limit = 100) =>
   invoke<import("@/lib/types").RecordingASRJobs>("recording_asr_jobs", {
     limit,
   });
-export const scanRecordingASR = () =>
-  invoke<import("@/lib/types").RecordingASRStatus>("recording_asr_scan");
-export const startRecordingASR = (consent: boolean) =>
+export const scanRecordingASR = (scope?: "current_term" | "all_unfinished") =>
+  invoke<import("@/lib/types").RecordingASRStatus>(
+    "recording_asr_scan",
+    scope ? { scope } : {},
+  );
+export const startRecordingASR = (
+  consent: boolean,
+  scope?: "current_term" | "all_unfinished",
+) =>
   invoke<import("@/lib/types").RecordingASRStatus>("recording_asr_start", {
     consent,
+    ...(scope ? { scope } : {}),
   });
 export const pauseRecordingASR = () =>
   invoke<import("@/lib/types").RecordingASRStatus>("recording_asr_pause");
@@ -1804,3 +1847,61 @@ export const retryRecordingASR = (sourceId: string, confirmUnknown = false) =>
     source_id: sourceId,
     confirm_unknown: confirmUnknown,
   });
+
+export const recoverCourseMarkdown = (
+  sourceId: string,
+  action: "retry" | "local_text" | "import_md",
+) =>
+  invoke<{ status?: string; cancelled?: boolean }>("course_markdown_recover", {
+    source_id: sourceId,
+    action,
+    request_id: crypto.randomUUID(),
+  });
+
+export const startDictation = () =>
+  invoke<{ recording_id: string }>("speech_input", { action: "start" });
+export const finishDictation = (id: string) =>
+  invoke<{ text: string }>("speech_input", {
+    action: "finish",
+    recording_id: id,
+  });
+export const cancelDictation = (id: string) =>
+  invoke<{ cancelled: boolean }>("speech_input", {
+    action: "cancel",
+    recording_id: id,
+  });
+export async function uploadDictation(blob: Blob) {
+  if (blob.size > 8 * 1024 * 1024)
+    throw new Error("录音超过8 MiB，请分段录入。");
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const parts: string[] = [];
+  for (let i = 0; i < bytes.length; i += 32768)
+    parts.push(String.fromCharCode(...bytes.subarray(i, i + 32768)));
+  return invoke<{ text: string }>("speech_input", {
+    action: "upload",
+    content_base64: btoa(parts.join("")),
+    mime_type: blob.type,
+  });
+}
+export function maskAiConfigInput(
+  sessionId: string,
+  input:
+    | { content: string }
+    | { target: string; credential: string; api_url?: string; model?: string },
+) {
+  return invoke<{ text: string }>("ai_config_input_mask", {
+    session_id: sessionId,
+    ...input,
+  });
+}
+
+export function getAiConfigChange(
+  sessionId: string,
+  proposalId: string,
+  action: "get" | "apply" | "reject" = "get",
+) {
+  return invoke<import("@/lib/types").AIConfigChange>(
+    `ai_config_change_${action}`,
+    { session_id: sessionId, proposal_id: proposalId },
+  );
+}

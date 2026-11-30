@@ -43,7 +43,11 @@ export function useMainSidebar() {
     setWidth(value);
     save("sjtu-main-sidebar-width", String(value));
   };
-  const begin = (mode: "move" | "resize", event: PointerEvent<HTMLElement>) => {
+  const begin = (
+    mode: "move" | "resize",
+    event: PointerEvent<HTMLElement>,
+    resizeSide = side,
+  ) => {
     if (event.button !== 0 || window.innerWidth < 700) return;
     event.preventDefault();
     dragCleanup.current?.();
@@ -69,7 +73,7 @@ export function useMainSidebar() {
         MIN,
         Math.min(
           MAX,
-          startWidth + (e.clientX - startX) * (side === "left" ? 1 : -1),
+          startWidth + (e.clientX - startX) * (resizeSide === "left" ? 1 : -1),
         ),
       );
       if (frame === null) frame = requestAnimationFrame(apply);

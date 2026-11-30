@@ -1,0 +1,11 @@
+{
+  "ok": false,
+  "frozen_app": true,
+  "microphone_requested": true,
+  "synthetic_transcription": true,
+  "synthetic_seconds": 6.97,
+  "microphone_permission_before": 0,
+  "stage": "microphone_start",
+  "exception_type": "DashboardError",
+  "error": "麦克风权限未允许，请在系统设置 → 隐私与安全性 → 麦克风中允许学习助手。"
+}

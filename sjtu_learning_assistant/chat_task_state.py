@@ -6,9 +6,18 @@ def trace_state(status: str | None, runs: list | None) -> str:
     if not status: return 'unknown'
     if status == 'failed': return 'failed'
     if status not in {'completed','complete','ok'}: return 'incomplete'
+    # 徽标描述整轮执行是否终止；检索拒绝/内容缺失在轨迹中保留，
+    # 不能把已完成且已处理这些反馈的会话永久标成未完成。
     for run in runs or []:
+        if not isinstance(run, dict):
+            continue
         summary = run.get('result_summary') or {}
-        if run.get('status') != 'ok' or (isinstance(summary, dict) and (summary.get('approval') == 'pending_user' or summary.get('content_status') in {'unavailable','unsupported','failed','out_of_range'} or summary.get('status') in {'pending','pending_confirmation','pending_user_approval','proposed','cancelled','failed','unavailable','unsupported'})):
+        if isinstance(summary, dict) and (
+            summary.get('approval') == 'pending_user'
+            or summary.get('status') in {
+                'pending', 'pending_confirmation', 'pending_user_approval', 'proposed'
+            }
+        ):
             return 'incomplete'
     return 'completed'
 

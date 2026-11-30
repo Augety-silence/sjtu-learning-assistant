@@ -1,0 +1,169 @@
+"""本地文本脱敏与短期加密保管。模型和磁盘只接触不可恢复的引用。"""
+from __future__ import annotations
+
+import json
+import re
+import threading
+import time
+import uuid
+from urllib.parse import unquote
+
+from cryptography.fernet import Fernet
+
+REF = re.compile(r"^\[masked_config_[a-f0-9]{32}\]$")
+REF_IN_TEXT = re.compile(r"\[masked_config_[a-f0-9]{32}\]")
+SECRET_FIELD = re.compile(r"^(?:(?:[a-z0-9_]+_)?api[_ -]?key|key|token|password|passwd|secret|credential|authorization|access[_ -]?token|client[_ -]?secret|密钥|密码|口令)$", re.I)
+LABEL = re.compile(r'''(?P<label>(?<![A-Za-z0-9_])["']?(?:api[_ -]?key|key|token|password|passwd|secret|credential|authorization|access[_ -]?token|client[_ -]?secret|密钥|密码|口令)["']?\s*(?:[:：=]|是|为|改成|改为|换成|换为|\s)\s*)(?P<value>"[^"\r\n]+"|'[^'\r\n]+'|(?:(?:Bearer|Basic)\s+)?[^\s,，。；;}&<>]+)''', re.I)
+TOKEN = re.compile(r"(?<![\w])(?:sk-[A-Za-z0-9_-]{8,}|tvly-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|AIza[A-Za-z0-9_-]{30,}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)(?![\w])")
+BEARER = re.compile(r"(?i)(Bearer\s+)([A-Za-z0-9._~+/=-]{8,})")
+URL_AUTH = re.compile(r"(https?://)([^\s/@]+(?::[^\s/@]*)?)(@)", re.I)
+CONFIG_INTENT = re.compile(r"配置|密钥|API|设置.*(?:模型|接口|网址)|(?:api[_ -]?key|password|token)\s*[:=]", re.I)
+CONFIG_CHANGE = re.compile(r'\[masked_config_|(?:配置|设置|修改|更换|换成|改成|改为).{0,24}(?:模型|接口|密钥|key|token|密码|API)|(?:模型|接口|密钥|key|token|密码|API).{0,24}(?:配置|设置|修改|更换|换成|改成|改为)', re.I)
+
+
+def is_system_config_change(text: str) -> bool:
+    """带凭据引用的配置请求优先，纯入口和用法问句仍读取应用指南。"""
+    if REF_IN_TEXT.search(text):
+        return True
+    if re.search(r"在哪|哪里|哪儿|入口|路径|使用方法|教程|(?:如何|怎么|怎样).{0,12}(?:配置|设置)", text):
+        return False
+    return bool(CONFIG_CHANGE.search(text))
+
+
+class SensitiveConfigError(ValueError):
+    pass
+
+
+class SensitiveConfigVault:
+    """进程内随机密钥；未确认的密钥不落盘，重启/过期后必须重新输入。"""
+    def __init__(self, *, clock=time.monotonic, ttl=3600):
+        self.clock, self.ttl = clock, ttl
+        self.lock = threading.RLock()
+        self.cipher = None
+        self.entries = {}
+
+    def _prune(self):
+        now = self.clock()
+        for ref, row in list(self.entries.items()):
+            if row["expires"] <= now:
+                del self.entries[ref]
+
+    def _open(self, row):
+        return self.cipher.decrypt(row["sealed"]).decode("utf-8")
+
+    def seal(self, scope, value):
+        if REF.fullmatch(value):
+            return value
+        if not value or len(value.encode("utf-8")) > 8192:
+            raise SensitiveConfigError("敏感配置值不能为空或过长，请在系统设置中输入。")
+        with self.lock:
+            self._prune()
+            if self.cipher is None:
+                self.cipher = Fernet(Fernet.generate_key())
+            for ref, row in self.entries.items():
+                if row["scope"] == scope and not row.get('revoked') and self._open(row) == value:
+                    return ref
+            if len(self.entries) >= 256:
+                raise SensitiveConfigError("暂存配置已达上限，请先确认或放弃已有提议。")
+            ref = "[masked_config_" + uuid.uuid4().hex + "]"
+            self.entries[ref] = dict(scope=scope, sealed=self.cipher.encrypt(value.encode("utf-8")), expires=self.clock()+self.ttl, target=None)
+            return ref
+
+    def mask_text(self, scope, text, *, trusted=False):
+        # 已知值即使出现在无标签正文、网址或旧历史中，也替换；不修改引用。
+        with self.lock:
+            self._prune()
+            known = sorted(((self._open(row), ref) for ref, row in self.entries.items()), key=lambda item: -len(item[0]))
+        parts = re.split(r'(\[masked_config_[a-f0-9]{32}\])',text)
+        for index in range(0,len(parts),2):
+            for value, ref in known:
+                if len(value)>=8 and value in parts[index]:
+                    parts[index]=parts[index].replace(value,self.seal(scope,value) if trusted else ref)
+        text=''.join(parts)
+        storage_scope = scope if trusted else "untrusted:" + scope
+        def labelled(match):
+            value = match["value"]
+            quote = value[0] if value[0] in "\"'" and value[-1] == value[0] else ""
+            raw = value[1:-1] if quote else value
+            prefix = "Bearer " if raw.lower().startswith("bearer ") else ""
+            raw = raw[len(prefix):]
+            if REF.fullmatch(raw):
+                return match[0]
+            return match["label"] + quote + prefix + self.seal(storage_scope, raw) + quote
+        text = LABEL.sub(labelled, text)
+        text = URL_AUTH.sub(lambda m: m[1]+self.seal(storage_scope, unquote(m[2]))+m[3], text)
+        text = BEARER.sub(lambda m: m[1]+self.seal(storage_scope, m[2]), text)
+        return TOKEN.sub(lambda m: self.seal(storage_scope, m[0]), text)
+
+    def safe(self, scope, value, *, trusted=False):
+        if isinstance(value, str):
+            if value.lstrip().startswith(("{", "[")):
+                try:
+                    parsed = json.loads(value)
+                except (ValueError, TypeError):
+                    pass
+                else:
+                    if isinstance(parsed, (dict, list)):
+                        return json.dumps(self.safe(scope, parsed, trusted=trusted), ensure_ascii=False, separators=(",", ":"))
+            return self.mask_text(scope, value, trusted=trusted)
+        if isinstance(value, dict):
+            return {key: self.seal(scope if trusted else "untrusted:"+scope, item) if SECRET_FIELD.fullmatch(str(key)) and isinstance(item, str) and item else self.safe(scope, item, trusted=trusted) for key, item in value.items()}
+        if isinstance(value, (tuple, list)):
+            return [self.safe(scope, item, trusted=trusted) for item in value]
+        return value
+
+    def bind(self, scope, ref, target):
+        with self.lock:
+            self._prune()
+            row = self.entries.get(ref)
+            if row is None or row["scope"] != scope or row.get("revoked"):
+                raise SensitiveConfigError("密钥引用已过期或不属于当前会话，请重新输入配置。")
+            if row["target"] not in (None, target):
+                raise SensitiveConfigError("该密钥已用于另一类配置，请重新提供对应凭据。")
+            row["target"] = target
+
+    def resolve(self, scope, ref, target):
+        with self.lock:
+            self.bind(scope, ref, target)
+            return self._open(self.entries[ref])
+
+    def available(self,scope,ref,target):
+        with self.lock:
+            self._prune()
+            row=self.entries.get(ref)
+            return bool(row and row['scope']==scope and not row.get('revoked') and row['target'] in (None,target))
+
+    def forget(self, ref):
+        with self.lock:
+            if ref in self.entries:
+                self.entries[ref]["revoked"] = True
+
+    def close(self):
+        with self.lock:
+            self.entries.clear()
+            self.cipher = None
+
+
+class MaskedAIClient:
+    """在每次模型调用前过滤消息/工具上下文，保留正常 HTTP 鉴权。"""
+    def __init__(self, client, vault, scope):
+        self.client, self.vault, self.scope = client, vault, scope
+        self.model = getattr(client, "model", "unknown")
+        # 配置对话整体返回，避免分块输出绕过完整文本脱敏。
+        self.supports_streaming = bool(getattr(client, "supports_streaming", callable(getattr(client, "chat_completion_stream", None)))) and not any(row["scope"] == scope for row in vault.entries.values())
+
+    def chat_completion(self, messages, **kwargs):
+        return self.vault.safe(self.scope, self.client.chat_completion(self.vault.safe(self.scope, messages), **self.vault.safe(self.scope, kwargs)))
+
+    def chat(self, messages, **kwargs):
+        return self.vault.safe(self.scope, self.client.chat(self.vault.safe(self.scope, messages), **self.vault.safe(self.scope, kwargs)))
+
+    def chat_completion_stream(self, messages, **kwargs):
+        callback = kwargs.get("on_delta")
+        safe_kwargs = self.vault.safe(self.scope, kwargs)
+        if callback:
+            safe_kwargs["on_delta"] = lambda kind, value: callback(kind, self.vault.safe(self.scope, value))
+        return self.vault.safe(self.scope, self.client.chat_completion_stream(self.vault.safe(self.scope, messages), **safe_kwargs))
+
+    def __getattr__(self, name):
+        return getattr(self.client, name)

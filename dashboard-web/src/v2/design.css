@@ -1,3 +1,4 @@
+:root{--v2-sidebar-font-size:13px}
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -20,7 +21,7 @@
 :root[data-ui-release="2"] ::placeholder{color:var(--v2-muted);opacity:1}
 :root[data-ui-release="2"] ::selection{background:#dce7ff;color:#193c82}
 :root[data-ui-release="2"] ::-webkit-scrollbar{width:8px;height:8px}
-:root[data-ui-release="2"] ::-webkit-scrollbar-thumb{background:#bdc5d1;border-radius:10px;border:2px solid transparent;background-clip:content-box}
+:root[data-ui-release="2"] ::-webkit-scrollbar-thumb{background:var(--scrollbar-thumb);border-radius:10px;border:2px solid transparent;background-clip:content-box}
 :root[data-ui-release="2"] ::-webkit-scrollbar-track{background:transparent}
 :root[data-ui-release="2"] :is(h1,h2,h3,h4,p){margin:0;overflow-wrap:anywhere}
 :root[data-ui-release="2"] h1{font-size:25px;line-height:1.4;font-weight:600}
@@ -38,9 +39,9 @@
 .v2-brand{height:84px;min-height:84px;padding:0 8px;display:flex;align-items:center;gap:10px;width:100%;border:0;background:transparent}
 .v2-brand img{width:36px;height:36px;object-fit:contain}
 .v2-brand span{display:flex;flex-direction:column;line-height:1.35}
-.v2-brand strong{font-size:18px}.v2-brand small{font-size:13px}
+.v2-brand strong{font-size:17px}.v2-brand small{font-size:12px}
 .v2-sidebar nav{flex:1;min-height:0;overflow:auto;padding-top:6px}
-.v2-sidebar :is(nav,footer)>button{display:flex;align-items:center;gap:12px;width:100%;padding:0 12px;min-height:42px;margin-bottom:4px;border-radius:8px;color:var(--v2-muted);font-size:15px;font-weight:400}
+.v2-sidebar :is(nav,footer)>button{display:flex;align-items:center;gap:12px;width:100%;padding:0 12px;min-height:42px;margin-bottom:4px;border-radius:8px;color:var(--v2-muted);font-size:var(--v2-sidebar-font-size);font-weight:400}
 .v2-sidebar :is(nav,footer)>button:hover{background:var(--v2-soft);color:var(--v2-ink)}
 .v2-sidebar [aria-current=page]{background:var(--v2-selected);color:var(--v2-ink)}
 .v2-sidebar footer{border-top:1px solid var(--v2-line);padding:14px 0;flex:none}
