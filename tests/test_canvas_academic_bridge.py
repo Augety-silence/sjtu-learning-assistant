@@ -13,7 +13,7 @@ from sjtu_learning_assistant.dashboard_service import DashboardService
 from sjtu_learning_assistant.models import Base
 
 
-class CanvasHelperClientContractTests(unittest.TestCase):
+class CanvasClientRoutesTests(unittest.TestCase):
     def test_calendar_roster_submission_and_grading_routes(self) -> None:
         requests: list[httpx.Request] = []
 

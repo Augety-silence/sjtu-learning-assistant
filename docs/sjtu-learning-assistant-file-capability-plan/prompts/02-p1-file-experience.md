@@ -66,20 +66,9 @@
 - 回答显示来源文件和版本；文件更新后历史会话仍指向原版本。
 - 限制解析大小、页数和 Token，错误可理解且可重试。
 
-## 参考代码与开源规范
+## 架构约束
 
-重点参考：
-
-- `reference/SJTU-Canvas-Helper/src/components/renderers.tsx`
-- `preview_modal.tsx`
-- `renderer_shell.tsx`
-- `pdf_renderer.tsx`
-- `file_ai_chat_modal.tsx`
-- `src/lib/events.ts`
-
-参考其 renderer 注册、ResizeObserver、Blob URL 释放、监听卸载和流式消息状态。目标实现必须沿用现有组件/CSS/motion，不整体引入 MUI。Rust parser 只作为边界和错误处理参考，Python 端重新实现。
-
-若复制或改编代码，完成 README 致谢、THIRD_PARTY_NOTICES、原始 MIT LICENSE、文件来源注释、依赖许可证和发布包检查。
+预览共用 `NativePreviewBody`，以 `nativePreview.ts` 分发类型，以 `useLocalPreviewSource.ts` 处理取消、迟到结果与 Blob URL 释放。保留现有组件、CSS、窗口和流式消息协议。新增渲染依赖需要核对许可、WebView 兼容性和包体积。
 
 ## 测试
 
