@@ -2,18 +2,12 @@
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { AIChatView } from "@/components/AIChatView";
+import { SettingsView } from "@/components/SettingsView";
 import { ToastProvider } from "@/components/Toast";
 import { type AIComposerDraft, AIComposerDraftContext } from "@/lib/aiDrafts";
 import { V2Overview } from "@/v2/Overview";
 import { V2Shell } from "@/v2/Shell";
-import "@/v2/design.css";
-import "@/v2/features.css";
-import "@/ui-2.css";
-import "@/v2/extensions.css";
-import "@/v2/monochrome.css";
-import "@/v2/file-changes.css";
-import "@/v2/settings-controls.css";
-import "@/v2/workspace-refinement.css";
+import "@/productionStyles";
 
 const state = {
   errors: [] as string[],
@@ -23,6 +17,11 @@ const state = {
   settings: {
     ai_enabled: true,
     ai_key_saved: true,
+    ai_chat_font_size: "standard",
+    canvas_token_saved: true,
+    mail_password_saved: true,
+    cloud_token_saved: true,
+    asr_key_saved: true,
     ai_model: "deepseek-chat",
     ai_base_url: "https://example.invalid/v1",
     theme_mode: "light",
@@ -93,6 +92,13 @@ const fixtureBridge = {
         switch (action) {
           case "settings_status":
             data = state.settings;
+            break;
+          case "settings_update":
+            Object.assign(state.settings, payload);
+            data = state.settings;
+            break;
+          case "provider_usage_summary":
+            data = { periods: {} };
             break;
           case "ai_presets":
             data = {
@@ -294,13 +300,13 @@ function Fixture() {
         <AIComposerDraftContext.Provider value={drafts}>
           <AIChatView
             onBack={() => setPage("home")}
-            onOpenSettings={() => setPage("home")}
+            onOpenSettings={() => setPage("settings")}
           />
         </AIComposerDraftContext.Provider>
       ) : (
         <V2Shell
-          view="overview"
-          setView={() => undefined}
+          view={page === "settings" ? "settings" : "overview"}
+          setView={(view) => setPage(view === "settings" ? "settings" : "home")}
           drawerOpen={false}
           setDrawerOpen={() => undefined}
           syncStatus={null}
@@ -311,7 +317,11 @@ function Fixture() {
           <button id="reopen-ai" onClick={() => setPage("ai")}>
             返回AI
           </button>
-          <V2Overview navigate={() => undefined} />
+          {page === "settings" ? (
+            <SettingsView />
+          ) : (
+            <V2Overview navigate={() => undefined} />
+          )}
         </V2Shell>
       )}
     </ToastProvider>

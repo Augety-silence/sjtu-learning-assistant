@@ -2,6 +2,15 @@
 
 本项目本身使用 MIT License。下表仅列入由当前锁文件/已安装包元数据确认、且会进入桌面应用运行时或前端产物的直接依赖及其运行时依赖；版本以发布构建时的锁文件和 Python 环境为准。许可证检查脚本会读取实际元数据，发现未知许可证或 GPL/AGPL 强 copyleft 运行时依赖即失败。
 
+## SJTU Canvas Helper 设计调研参考
+
+- 来源：https://github.com/Okabe-Rintarou-0/SJTU-Canvas-Helper
+- 仓库内参考提交：`8f57a2b1c50998b4b2b7e53168824625d7e81b78`
+- 版权：Copyright (c) 2025 Zihong Lin；许可证：MIT。
+- 原始源码、来源与完整许可保留于 `docs/sjtu-learning-assistant-file-capability-plan/reference/SJTU-Canvas-Helper/`，不进入桌面产品运行时。
+- 参考主题：文件预览组织、下载任务进度、文件级 AI 交互。当前对比未检出大段连续重复，具体范围见 `docs/verification/canvas-native-2.0.2/comparison.md`。此次预览重构按本系统内容协议实现，并非将参考代码改名后声明原创。
+- 两边都依赖的 React、React DOM、docx-preview、react-markdown、remark-gfm 各自保持上游许可。当前构建依赖、版本与声明以锁文件及下文为准。
+
 ## Python 运行时
 
 | 包/组件 | 许可证 | 来源 |

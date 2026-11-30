@@ -6,12 +6,19 @@
 .v2-settings-workspace { grid-template-columns: 184px minmax(0,1fr); gap: 28px; max-width: 1120px; margin-inline: auto; }
 .v2-settings-workspace > nav { border: 0; background: transparent; padding: 0; }
 .v2-settings-workspace > nav header { padding: 4px 10px 12px; margin: 0; font-size: 12px; }
-.v2-settings-workspace > nav button { min-height: 36px; padding: 7px 10px; margin-bottom: 2px; font-size: 13px; }
+:root[data-ui-release="2"] .v2-settings-workspace > nav[aria-label] button { min-height: 36px; padding: 7px 10px; margin-bottom: 2px; font-size: var(--v2-sidebar-font-size); }
 .v2-settings-workspace > nav button[aria-current="page"] { font-weight: 600; }
 .v2-settings-workspace > nav button[data-group-start="true"] { margin-top: 16px; }
 .v2-settings-search { display: flex; align-items: center; gap: 6px; padding: 0 8px; margin-bottom: 16px; border: 1px solid var(--v2-line); border-radius: 7px; background: var(--v2-soft); }
 .v2-settings-search > svg { width: 14px; height: 14px; }
-.v2-settings-search > input { width: 100%; padding: 7px 0!important; border: 0!important; border-radius: 0!important; background: transparent!important; font-size: 12px; }
+:root[data-ui-release="2"] .v2-settings-search > input { width: 100%; padding: 7px 0!important; border: 0!important; border-radius: 0!important; background: transparent!important; font-size: 12px; }
+
+:root[data-ui-release="2"] .v2-settings-content { font-size: 13px; }
+:root[data-ui-release="2"] .v2-settings-content .section-header h3 { font-size: 15px; }
+:root[data-ui-release="2"] .v2-settings-content :is(.configuration-card h4,.settings-keychain-status strong) { font-size: 14px; }
+:root[data-ui-release="2"] .v2-settings-content .configuration-card :is(p,.config-status) { font-size: 13px; }
+:root[data-ui-release="2"] .v2-settings-content :is(button,input,textarea,select) { font-size: 13px; }
+:root[data-ui-release="2"] .v2-settings-content button.v2-button { font-size: 13px!important; }
 .v2-settings-search:focus-within { outline: 2px solid var(--v2-ink); outline-offset: 2px; }
 .v2-settings-search > input:focus-visible { outline: none; }
 .settings-preferences .section-header { margin-bottom: 4px; }

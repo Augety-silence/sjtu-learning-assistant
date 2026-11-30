@@ -3,7 +3,10 @@ import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { AIExtensionSkills } from "@/components/AIExtensionSkills";
 import { AIWorkspaceNavigation } from "@/components/AIWorkspaceNavigation";
-import { FilePreviewContent } from "@/components/FilePreviewDialog";
+import {
+  FilePreviewContent,
+  FilePreviewDialog,
+} from "@/components/FilePreviewDialog";
 import type {
   AIChatSessionSummary,
   AIExtensionSkill,
@@ -60,9 +63,16 @@ const skills = builtin.map(([id, name]) => ({
 })) as AIExtensionSkill[];
 function Fixture() {
   const [preview, setPreview] = useState<MaterialPreview | null>(null);
+  const [dialog, setDialog] = useState(false);
   const [materials, setMaterials] = useState(false);
   (window as unknown as { previewTest: unknown }).previewTest = {
     show: (value: MaterialPreview) => {
+      setDialog(false);
+      setMaterials(false);
+      setPreview(value);
+    },
+    showDialog: (value: MaterialPreview) => {
+      setDialog(true);
       setMaterials(false);
       setPreview(value);
     },
@@ -76,6 +86,10 @@ function Fixture() {
     },
   };
   if (materials) return <MaterialNavigationFixture />;
+  if (preview && dialog)
+    return (
+      <FilePreviewDialog preview={preview} onClose={() => setPreview(null)} />
+    );
   if (preview)
     return (
       <main

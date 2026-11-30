@@ -1,4 +1,4 @@
-:root{--v2-sidebar-font-size:14px}
+:root{--v2-sidebar-font-size:13px}
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
