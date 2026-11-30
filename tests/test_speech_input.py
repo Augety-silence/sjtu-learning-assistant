@@ -2,6 +2,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 import base64
+import os
+import tempfile
 import pytest
 from sjtu_learning_assistant.speech_input import NativeDictation, transcribe_upload
 from sjtu_learning_assistant.asr_service import ASRError
@@ -49,12 +51,17 @@ def test_upload_validation_precedes_provider(payload, mime):
     transcribe.assert_not_called()
 
 
-def test_uploaded_audio_private_and_removed_on_success():
+def test_uploaded_audio_isolated_and_removed_on_success():
     paths=[]
     def run(path, settings):
         paths.append(path)
         assert path.read_bytes() == b'synthetic'
-        assert path.stat().st_mode & 0o077 == 0
+        assert path.parent.name.startswith("sjtu-dictation-")
+        assert path.parent.parent.resolve() == Path(tempfile.gettempdir()).resolve()
+        # Windows权限由ACL管理；POSIX权限位只在支持的平台验证。
+        if os.name != "nt":
+            assert path.stat().st_mode & 0o077 == 0
+            assert path.parent.stat().st_mode & 0o077 == 0
         return {'text':'合成识别文字'}
     with patch('sjtu_learning_assistant.speech_input.transcribe_path',side_effect=run):
         assert transcribe_upload(base64.b64encode(b'synthetic').decode(), 'audio/mp4', SimpleNamespace())['text'] == '合成识别文字'
