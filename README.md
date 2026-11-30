@@ -201,8 +201,6 @@ Agent接续与改进规划：[改进图谱与日志](docs/improvement-map/README
 
 本地补丁 2.0.1（2026-11-28）：修复会话停止、执行中补充、日历参数纠正与循环输出；本机部署和真实验收记录见 [修复记录](docs/releases/v2.0.1-chat-interruption.md)。后续改动已汇总到 2.0.2 发行源码。
 
-## 设计调研与源码归属
+## 文件预览架构
 
-文件能力设计调研包含 [SJTU Canvas Helper](https://github.com/Okabe-Rintarou-0/SJTU-Canvas-Helper)，仓库内保留固定提交 `8f57a2b1c50998b4b2b7e53168824625d7e81b78` 的精选源码及 Zihong Lin 的 MIT 许可证。参考包有明确来源，不作为本产品运行时依赖。
-
-本系统按 Python/pywebview 的内容协议、资源生命周期和任务服务实现预览与同步。此次对比的范围、相同点、差异、重构及验收记录见 [Canvas Helper 对比与本地重构](docs/verification/canvas-native-2.0.2/comparison.md)。源代码比对是核查线索，不能据此证明所有代码均为独立创作；后续若复制或改编参考代码，应继续保留作者、许可与具体映射。
+文件预览沿用 Python/pywebview 内容协议。普通与悬浮窗口共用 `NativePreviewBody`，类型分发由 `lib/nativePreview.ts` 管理，异步读取、取消与 Blob 释放由 `lib/useLocalPreviewSource.ts` 管理。PDF、Word、PPTX 渲染依赖及许可见 [第三方软件声明](THIRD_PARTY_NOTICES.md)。

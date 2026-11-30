@@ -272,7 +272,7 @@ def _csv_cell(value: object) -> str:
 
 
 class AcademicFeatureService:
-    """CanvasHelper-like read/export/grading features for desktop backends.
+    """桌面端 Canvas 课程读取、导出与批改服务。
 
     ``export_root`` is backend configuration, not request input.  Public export methods
     accept only a plain filename and reject path separators and traversal.

@@ -162,7 +162,7 @@ afterEach(() => {
   window.location.hash = "";
 });
 
-describe("Canvas Helper 页面集成", () => {
+describe("Canvas 课程页面集成", () => {
   it("学生只看到合并后的日程与侧栏 AI 对话入口", async () => {
     render(<App />);
     expect(await screen.findByRole("button", { name: "日程" })).toBeTruthy();

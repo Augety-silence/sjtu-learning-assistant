@@ -68,11 +68,9 @@
 - 恢复计划与冲突对比
 - 键盘、焦点、ARIA、reduced-motion
 
-## 参考代码与开源规范
+## 架构约束
 
-可以参考 `reference/SJTU-Canvas-Helper/src/lib/events.ts` 的监听生命周期，以及 `file_download_table.tsx` 的任务状态表达；Rust 下载代码只作为分块下载和进度节流的算法参考。适配到 Python/pywebview 和现有 UI，不引入 Tauri/MUI。
-
-发生代码复制或实质性改编时，必须执行 `OPEN_SOURCE_ATTRIBUTION.md` 中的 README、THIRD_PARTY_NOTICES、LICENSE、文件注释和发布包要求。
+下载与归档的进度由后台持久任务提供，监听清理、重试和取消沿用现有服务边界；界面使用现有 Python/pywebview 桥接及组件样式。新增依赖运行许可证检查并更新第三方声明。
 
 ## 测试
 
