@@ -115,7 +115,7 @@ def test_propose_confirm_idempotence_conflict_and_plaintext_not_on_disk(tmp_path
     row=svc.propose('a',raw)
     assert not calls
     assert svc.propose('a',raw)['proposal_id']==row['proposal_id']
-    assert 'my-private-key' not in ''.join(p.read_text() for p in tmp_path.iterdir())
+    assert 'my-private-key' not in ''.join(p.read_text(encoding="utf-8") for p in tmp_path.iterdir())
     with pytest.raises(SensitiveConfigError):svc.get(row['proposal_id'],'b')
     result=svc.act(row['proposal_id'],'a','apply')
     assert result['status']=='applied' and len(calls)==1 and calls[0][2]=='my-private-key'

@@ -16,7 +16,7 @@ def worker(tmp_path):
     path=build_pdf(source/'课程.pdf', ('Retained local text',))
     target=source/'Knowledge Markdown'; marker=target/'99_System/Course-Sync.json'; marker.parent.mkdir(parents=True)
     state=dict(version=1,source_root=str(source),quota=dict(day='2026-11-30',used=29),items={path.name:dict(status='failed',error='既有恢复预算已用尽',attempts=8,auto_paused=True,diagnostic_checks=3)})
-    marker.write_text(json.dumps(state))
+    marker.write_text(json.dumps(state), encoding="utf-8", newline="\n")
     settings=LocalSettings(archive_root=str(source), course_markdown_enabled=False)
     run=Mock()
     job=CourseMarkdownSync(lambda: settings, lambda: [path], run, today=lambda:'2026-11-30')
@@ -29,23 +29,23 @@ def test_selected_local_recovery_preserves_paid_budget_and_reports_unreviewed(tm
     source_id=digest(path.name.encode())[:16]
     job.request_recovery(source_id,'local_text','request-12345')
     job.run_once()
-    saved=json.loads(marker.read_text()); item=saved['items'][path.name]
+    saved=json.loads(marker.read_text(encoding="utf-8")); item=saved['items'][path.name]
     assert item['status']=='source_only' and item['text_ready'] and item['attempts']==8
     assert item['diagnostic_checks']==3 and saved['quota']['used']==29
     mirror=marker.parents[1]/'Courses'/(path.name+'.md')
-    assert 'multimodal_status: unreviewed' in mirror.read_text()
-    assert 'Retained local text' in mirror.read_text()
+    assert 'multimodal_status: unreviewed' in mirror.read_text(encoding="utf-8")
+    assert 'Retained local text' in mirror.read_text(encoding="utf-8")
     run.assert_not_called()
     assert job.status()['issue_items'][0]['last_recovery']['status']=='completed'
 
 
 def test_manual_output_is_not_overwritten_by_selected_import(tmp_path):
     job,path,marker,run=worker(tmp_path)
-    mirror=marker.parents[1]/'Courses'/(path.name+'.md'); mirror.parent.mkdir();mirror.write_text('人工资料')
+    mirror=marker.parents[1]/'Courses'/(path.name+'.md'); mirror.parent.mkdir();mirror.write_text('人工资料', encoding="utf-8", newline="\n")
     sid=digest(path.name.encode())[:16]
     job.request_recovery(sid,'import_md','request-12345','新稿')
     job.run_once()
-    assert mirror.read_text()=='人工资料'
+    assert mirror.read_text(encoding="utf-8")=='人工资料'
     assert job.status()['issue_items'][0]['last_recovery']['status']=='failed'
     run.assert_not_called()
 
@@ -123,7 +123,7 @@ def test_manual_retry_changes_strategy_and_persists_text_fallback(tmp_path):
     with patch.object(DocumentCompiler, 'compile', fail_compile):
         job.run_once()
     assert captured == dict(content_recovery=True, auto_recovery=True, text_first=True, max_calls=10)
-    saved = json.loads(marker.read_text())['items'][path.name]
+    saved = json.loads(marker.read_text(encoding="utf-8"))['items'][path.name]
     assert saved['status']=='source_only' and saved['attempts']==9
     recovery = saved['last_recovery']
     assert recovery['status']=='source_only' and '正文优先' in recovery['strategy']
@@ -134,4 +134,4 @@ def test_manual_retry_changes_strategy_and_persists_text_fallback(tmp_path):
     restored = CourseMarkdownSync(lambda: paused, lambda:[path], Mock())
     restored.run_once()
     assert restored.status()['issue_items'][0]['last_recovery']==recovery
-    assert 'Retained local text' in (marker.parents[1]/'Courses'/(path.name+'.md')).read_text()
+    assert 'Retained local text' in (marker.parents[1]/'Courses'/(path.name+'.md')).read_text(encoding="utf-8")
