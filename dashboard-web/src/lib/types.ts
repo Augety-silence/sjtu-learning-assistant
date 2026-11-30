@@ -11,7 +11,8 @@ export type ViewName =
   | "backup"
   | "knowledge"
   | "ai-chat"
-  | "settings";
+  | "settings"
+  | "campus-web";
 
 export interface CompiledKnowledgeSource {
   id: string;

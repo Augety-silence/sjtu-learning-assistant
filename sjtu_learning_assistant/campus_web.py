@@ -1,0 +1,184 @@
+"""校内网页实验：专用进程、共享会话与有限的本地控制消息。"""
+from __future__ import annotations
+
+import json
+import os
+import platform
+import subprocess
+import sys
+import threading
+import uuid
+from pathlib import Path
+from urllib.parse import urlsplit
+
+SITES = {
+    'canvas': ('Canvas', 'https://oc.sjtu.edu.cn/'),
+    'mail': ('交大邮箱', 'https://mail.sjtu.edu.cn/'),
+    'drive': ('交大云盘', 'https://pan.sjtu.edu.cn/'),
+    'questionnaire': ('交大问卷', 'https://wj.sjtu.edu.cn/'),
+    'community': ('水源社区', 'https://shuiyuan.sjtu.edu.cn/'),
+}
+PROFILES = {'default': '默认账户', 'secondary': '备用账户'}
+PHASES = frozenset({'opening', 'loaded', 'needs_login', 'failed', 'blocked', 'clearing', 'cleared', 'closed', 'authenticating'})
+
+class CampusWebError(ValueError):
+    pass
+
+def validate_site(site: object) -> str:
+    if type(site) is not str or site not in SITES:
+        raise CampusWebError('请选择已提供的校内网页。')
+    return site
+
+def validate_profile(profile: object) -> str:
+    if type(profile) is not str or profile not in PROFILES:
+        raise CampusWebError('请选择默认账户或备用账户。')
+    return profile
+
+def navigation_kind(url: str) -> str:
+    """顶层导航必须为HTTPS；校外站点另行确认，不接收本地文件或自定义协议。"""
+    if url == 'about:blank':
+        return 'blank'
+    try:
+        parsed = urlsplit(url)
+        host = (parsed.hostname or '').lower()
+        valid = parsed.scheme == 'https' and parsed.port in (None, 443) and bool(host)
+    except (ValueError, AttributeError):
+        return 'blocked'
+    if not valid or parsed.username is not None or parsed.password is not None:
+        return 'blocked'
+    return 'campus' if host == 'sjtu.edu.cn' or host.endswith('.sjtu.edu.cn') else 'external'
+
+def store_identifier(support_root: Path, profile: str) -> str:
+    validate_profile(profile)
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, support_root.resolve().as_uri() + '/campus-web/' + profile))
+
+def available() -> bool:
+    try:
+        return sys.platform == 'darwin' and int(platform.mac_ver()[0].split('.')[0]) >= 14
+    except (ValueError, IndexError):
+        return False
+
+class CampusWebService:
+    """只向无本地业务桥接的网页进程传递固定站点ID，不导出Cookie。"""
+    def __init__(self, support_root: Path, *, launcher=subprocess.Popen, supported=None):
+        self.root = support_root.resolve()
+        self.launcher = launcher
+        self.supported = available() if supported is None else supported
+        self.lock = threading.RLock()
+        self.processes = {}
+        self.states = {}
+        self.closed = False
+
+    def status(self):
+        with self.lock:
+            states = []
+            for profile, state in self.states.items():
+                process = self.processes.get(profile)
+                if process is not None and process.poll() is not None:
+                    state = dict(state, phase=('cleared' if state['phase'] == 'cleared' else 'closed') if process.returncode == 0 else 'failed', host='')
+                states.append(dict(state, profile=profile))
+            return dict(supported=self.supported, profiles=[dict(id=k, label=v) for k,v in PROFILES.items()],
+                        sites=[dict(id=k, label=v[0], url=v[1]) for k,v in SITES.items()], states=states,
+                        platform_scope='macOS 14及以上实验入口；Windows暂使用系统浏览器。')
+
+    def _read_events(self, profile, process):
+        try:
+            for line in process.stdout:
+                if len(line) > 1024:
+                    continue
+                try:
+                    value = json.loads(line)
+                    phase, site, host = value.get('phase'), value.get('site'), value.get('host', '')
+                    if phase not in PHASES or site not in SITES or type(host) is not str:
+                        continue
+                    if host and (len(host) > 253 or host != urlsplit('https://' + host + '/').hostname or navigation_kind('https://' + host + '/') != 'campus'):
+                        continue
+                    with self.lock:
+                        if self.processes.get(profile) is process:
+                            if self.states.get(profile, {}).get('phase') == 'clearing' and phase not in {'clearing', 'cleared', 'failed'}:
+                                continue
+                            self.states[profile] = dict(phase=phase, site=site, host=host)
+                except (ValueError, TypeError, AttributeError):
+                    continue
+        finally:
+            process.stdout.close()
+
+    def _send(self, profile, command, site):
+        process = self.processes.get(profile)
+        if process is None or process.poll() is not None:
+            if getattr(sys, 'frozen', False):
+                args = [sys.executable, '--campus-web', '--site', site, '--profile', profile, '--controlled']
+            else:
+                args = [sys.executable, '-m', 'sjtu_learning_assistant.campus_web', '--site', site, '--profile', profile, '--controlled']
+            env = dict(os.environ, SJTU_APP_SUPPORT_DIR=str(self.root))
+            try:
+                process = self.launcher(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                       stderr=subprocess.DEVNULL, text=True, encoding='utf-8', env=env,
+                                       cwd=str(Path(__file__).resolve().parents[1]))
+            except OSError:
+                self.states[profile] = dict(phase='failed', site=site, host='')
+                raise CampusWebError('无法启动校内网页窗口，请重新打开应用后重试。') from None
+            self.processes[profile] = process
+            threading.Thread(target=self._read_events, args=(profile,process), daemon=True).start()
+        try:
+            process.stdin.write(json.dumps(dict(command=command, site=site)) + '\n')
+            process.stdin.flush()
+        except (OSError, ValueError):
+            self.states[profile] = dict(phase='failed', site=site, host='')
+            raise CampusWebError('校内网页窗口已关闭，请重新打开。') from None
+
+    def open(self, site, profile='default'):
+        site = validate_site(site); profile = validate_profile(profile)
+        with self.lock:
+            if self.closed or not self.supported:
+                raise CampusWebError('网页共享登录态实验需要macOS 14或以上。')
+            if self.states.get(profile, {}).get('phase') == 'clearing':
+                raise CampusWebError('正在清除这个账户的网页登录数据，请稍后再打开。')
+            self.states[profile] = dict(phase='opening', site=site, host='')
+            self._send(profile, 'open', site)
+        return dict(status='opening', site=site, profile=profile)
+
+    def clear(self, profile='default', *, confirmed=False):
+        profile = validate_profile(profile)
+        if confirmed is not True:
+            raise CampusWebError('请先确认清除这个账户的网页登录数据。')
+        with self.lock:
+            if self.closed or not self.supported:
+                raise CampusWebError('网页共享登录态实验需要macOS 14或以上。')
+            if self.states.get(profile, {}).get('phase') == 'clearing':
+                return dict(status='clearing', profile=profile)
+            site = self.states.get(profile, {}).get('site', 'canvas')
+            self.states[profile] = dict(phase='clearing', site=site, host='')
+            self._send(profile, 'clear', site)
+        return dict(status='clearing', profile=profile)
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+            processes = tuple(self.processes.values())
+        for process in processes:
+            try:
+                process.stdin.close()
+                process.wait(timeout=5)
+            except (OSError, ValueError, subprocess.TimeoutExpired):
+                process.terminate()
+                try:
+                    process.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    process.kill(); process.wait(timeout=2)
+
+def main(argv=None):
+    import argparse
+    parser = argparse.ArgumentParser(description='校内网页共享会话实验')
+    parser.add_argument('--site', choices=tuple(SITES), default='canvas')
+    parser.add_argument('--profile', choices=tuple(PROFILES), default='default')
+    parser.add_argument('--controlled', action='store_true')
+    args = parser.parse_args(argv)
+    if not available():
+        return 2
+    from sjtu_learning_assistant.database import APP_SUPPORT_DIR
+    from sjtu_learning_assistant.campus_web_macos import run_browser
+    return run_browser(APP_SUPPORT_DIR, args.profile, args.site, controlled=args.controlled)
+
+if __name__ == '__main__':
+    raise SystemExit(main())

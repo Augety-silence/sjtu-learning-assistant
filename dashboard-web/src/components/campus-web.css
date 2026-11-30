@@ -1,0 +1,14 @@
+.campus-web { display: flex; flex-direction: column; gap: 16px; max-width: 1080px; margin: 0 auto; }
+.campus-web-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.campus-web-toolbar label { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.campus-web-toolbar select { font: inherit; padding: 6px 10px; background: var(--v2-bg); color: var(--v2-ink); border: 1px solid var(--v2-line); border-radius: 8px; }
+.campus-web-intro,.campus-web-note { margin: 0; color: var(--v2-muted); font-size: 13px; line-height: 1.65; }
+.campus-web-state { display: flex; align-items: center; gap: 8px; min-height: 24px; font-size: 13px; overflow-wrap: anywhere; }
+.campus-web-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; }
+.campus-web-card { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 20px; background: var(--v2-bg); border: 1px solid var(--v2-line); border-radius: 14px; min-width: 0; }
+.campus-web-card-title { display: flex; align-items: center; gap: 9px; }
+.campus-web-card-title h2 { margin: 0; font-size: 14px; font-weight: 400; }
+.campus-web-domain { font-size: 12px; color: var(--v2-muted); overflow-wrap: anywhere; }
+.campus-web-actions,.campus-web-confirm { display: flex; align-items: center; gap: 8px; }
+.campus-web-confirm { justify-content: flex-end; margin-top: 20px; }
+@media (max-width:760px) { .campus-web-grid { grid-template-columns: minmax(0,1fr); } }

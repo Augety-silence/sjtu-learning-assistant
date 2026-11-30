@@ -3,6 +3,7 @@ import {
   ChevronDown,
   ClipboardCheck,
   FolderOpen,
+  Globe,
   GripVertical,
   HardDrive,
   Home,
@@ -39,6 +40,7 @@ const navigation = [
   { id: "backup", label: "交大云盘", icon: HardDrive },
   { id: "knowledge", label: "课程知识库", icon: LibraryBig },
   { id: "ai-chat", label: "AI 助手", icon: MessageSquare },
+  { id: "campus-web", label: "校内网页", icon: Globe },
 ] as const;
 export const pageTitles: Record<string, string> = Object.fromEntries(
   [...navigation, { id: "settings", label: "设置" }].map((n) => [

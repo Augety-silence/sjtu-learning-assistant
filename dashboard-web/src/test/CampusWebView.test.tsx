@@ -1,0 +1,102 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CampusWebView } from "@/components/CampusWebView";
+import { invoke, openExternal } from "@/lib/api";
+import { cleanup, fireEvent, render, screen, waitFor } from "@/test/render";
+
+vi.mock("@/lib/api", () => ({ invoke: vi.fn(), openExternal: vi.fn() }));
+let supported = true;
+function snapshot() {
+  return {
+    supported,
+    profiles: [
+      { id: "default", label: "默认账户" },
+      { id: "secondary", label: "备用账户" },
+    ],
+    sites: [{ id: "canvas", label: "Canvas", url: "https://oc.sjtu.edu.cn/" }],
+    states: [
+      {
+        profile: "default",
+        site: "canvas",
+        phase: "loaded",
+        host: "oc.sjtu.edu.cn",
+      },
+    ],
+    platform_scope: "macOS 14及以上实验入口；Windows暂使用系统浏览器。",
+  };
+}
+beforeEach(() => {
+  supported = true;
+  localStorage.clear();
+  vi.resetAllMocks();
+  vi.mocked(invoke).mockImplementation(
+    async (name) =>
+      (name === "campus_web_status"
+        ? snapshot()
+        : { status: "opening" }) as never,
+  );
+  vi.mocked(openExternal).mockResolvedValue({ status: "opened" });
+});
+afterEach(() => cleanup());
+describe("校内网页实验入口", () => {
+  it("只发送固定站点与账户，不把网址传给原生桥接", async () => {
+    render(<CampusWebView />);
+    fireEvent.click(await screen.findByText("在应用内打开"));
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("campus_web_open", {
+        site: "canvas",
+        profile: "default",
+      }),
+    );
+    expect(screen.getByRole("status").textContent).toContain("页面已加载");
+    expect(screen.queryByText("已登录")).toBeNull();
+  });
+  it("取消清除保留登录数据，确认只清除选中账户", async () => {
+    render(<CampusWebView />);
+    await screen.findByText("Canvas");
+    fireEvent.click(screen.getByRole("button", { name: "清除网页登录态" }));
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(
+      vi
+        .mocked(invoke)
+        .mock.calls.some(([name]) => name === "campus_web_clear"),
+    ).toBe(false);
+    fireEvent.change(screen.getByLabelText("网页登录账户"), {
+      target: { value: "secondary" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "清除网页登录态" }));
+    fireEvent.click(screen.getByRole("button", { name: "确认" }));
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("campus_web_clear", {
+        profile: "secondary",
+        confirmed: true,
+      }),
+    );
+  });
+  it("切换页面后保留网页登录账户选择", async () => {
+    const view = render(<CampusWebView />);
+    await screen.findByText("Canvas");
+    fireEvent.change(screen.getByLabelText("网页登录账户"), {
+      target: { value: "secondary" },
+    });
+    view.unmount();
+    render(<CampusWebView />);
+    expect(
+      (screen.getByLabelText("网页登录账户") as HTMLSelectElement).value,
+    ).toBe("secondary");
+  });
+  it("不支持的平台提供经过确认的系统浏览器入口", async () => {
+    supported = false;
+    render(<CampusWebView />);
+    await screen.findByText("Canvas");
+    expect(screen.queryByText("在应用内打开")).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "在系统浏览器打开Canvas" }),
+    );
+    expect(openExternal).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "确认" }));
+    await waitFor(() =>
+      expect(openExternal).toHaveBeenCalledWith("https://oc.sjtu.edu.cn/"),
+    );
+  });
+});

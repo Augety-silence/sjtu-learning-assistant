@@ -1,6 +1,6 @@
 #define AppName "SJTU Learning Assistant"
 #ifndef AppVersion
-  #define AppVersion "2.0.3"
+  #define AppVersion "2.1.0"
 #endif
 #define RootDir SourcePath + "\.."
 

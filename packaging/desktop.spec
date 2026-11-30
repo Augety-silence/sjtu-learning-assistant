@@ -6,6 +6,8 @@ from pathlib import Path
 
 # Fail closed before importing application code or running PyInstaller analysis.
 ROOT = Path(SPECPATH).parent
+CAMPUS_NATIVE = ROOT / "build" / "native" / "campus_web_callbacks.dylib"
+subprocess.run((sys.executable, str(ROOT / "scripts" / "build_campus_web.py"), "--output", str(CAMPUS_NATIVE)), check=True)
 FFMPEG_STAGE = Path(os.environ.get("SJTU_FFMPEG_STAGE", str(ROOT / "dist" / "ffmpeg"))).resolve()
 subprocess.run(
     (sys.executable, str(ROOT / "scripts" / "verify_ffmpeg.py"), "--stage", str(FFMPEG_STAGE)),
@@ -121,7 +123,7 @@ excludes = [
 analysis = Analysis(
     [str(ROOT / "desktop_app.py")],
     pathex=[str(ROOT)],
-    binaries=[(str(FFMPEG_STAGE / "bin" / "ffmpeg"), "ffmpeg/bin")],
+    binaries=[(str(FFMPEG_STAGE / "bin" / "ffmpeg"), "ffmpeg/bin"), (str(CAMPUS_NATIVE), "native")],
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[str(ROOT / "packaging" / "common-hooks"), str(ROOT / "packaging" / "hooks")],

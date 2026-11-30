@@ -14,6 +14,7 @@ import {
   type AssignmentTarget,
 } from "@/components/AssignmentsView";
 import type { CalendarEventItem } from "@/components/CalendarView";
+import { CampusWebView } from "@/components/CampusWebView";
 import { CloudDriveView } from "@/components/CloudDriveView";
 import { CourseMaterialsView } from "@/components/CourseMaterialsView";
 import { DeadlinesView } from "@/components/DeadlinesView";
@@ -86,6 +87,7 @@ const views: ViewName[] = [
   "knowledge",
   "ai-chat",
   "settings",
+  "campus-web",
 ];
 const baseViews: ViewName[] = [
   "overview",
@@ -98,6 +100,7 @@ const baseViews: ViewName[] = [
   "knowledge",
   "ai-chat",
   "settings",
+  "campus-web",
 ];
 // 含未提交草稿的视图：后台同步完成后不自动用 key 重挂。
 const draftViews: ViewName[] = ["assignments", "grades", "grading"];
@@ -117,6 +120,7 @@ const pageAILabels: Record<ViewName, string> = {
   knowledge: "课程知识库",
   "ai-chat": "AI 助手",
   settings: "设置",
+  "campus-web": "校内网页",
 };
 type ReadRequest = BoundedReadRequest;
 // 转写任务的终态集合：没有进行中任务时降低轮询频率，避免无谓后端调用。
@@ -1329,6 +1333,7 @@ export default function App() {
               )}
               {view === "videos" && <div ref={videoTarget} />}
               {view === "backup" && <CloudDriveView />}
+              {view === "campus-web" && <CampusWebView />}
               {view === "knowledge" && <KnowledgeCompilerView />}
               {view === "settings" && (
                 <SettingsView

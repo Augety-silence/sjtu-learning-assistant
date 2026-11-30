@@ -1,0 +1,229 @@
+import {
+  BookOpen,
+  ExternalLink,
+  HardDrive,
+  ListChecks,
+  Mail,
+  MessagesSquare,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
+import { useEffect, useState } from "react";
+import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
+import { invoke, openExternal } from "@/lib/api";
+import { V2Button, V2Dialog } from "@/v2/primitives";
+import "./campus-web.css";
+
+type Site = { id: string; label: string; url: string };
+type Snapshot = {
+  supported: boolean;
+  profiles: { id: string; label: string }[];
+  sites: Site[];
+  states: { profile: string; site: string; phase: string; host: string }[];
+  platform_scope: string;
+};
+const icons = {
+  canvas: BookOpen,
+  mail: Mail,
+  drive: HardDrive,
+  questionnaire: ListChecks,
+  community: MessagesSquare,
+};
+const phases: Record<string, string> = {
+  opening: "正在打开网页",
+  loaded: "页面已加载",
+  authenticating: "jAccount 认证页面",
+  needs_login: "需要在官方页面登录",
+  failed: "网页加载失败，可重新打开",
+  blocked: "已阻止不支持的导航",
+  clearing: "正在清除网页登录数据",
+  cleared: "网页登录数据已清除",
+  closed: "网页窗口已关闭",
+};
+export function CampusWebView() {
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [profile, setProfile] = useState(() =>
+    localStorage.getItem("sjtu.campus-web.profile") === "secondary"
+      ? "secondary"
+      : "default",
+  );
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState<
+    | { kind: "clear"; profile: string; label: string }
+    | { kind: "external"; site: Site }
+    | null
+  >(null);
+  useEffect(() => {
+    let active = true;
+    const read = () =>
+      void invoke<Snapshot>("campus_web_status")
+        .then((data) => {
+          if (active) {
+            setSnapshot(data);
+            setError("");
+          }
+        })
+        .catch(() => {
+          if (active) setError("暂时无法读取网页服务，请重新进入这个页面。");
+        });
+    read();
+    const timer = window.setInterval(read, 2000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+  const state = snapshot?.states.find((item) => item.profile === profile);
+  const label =
+    snapshot?.profiles.find((item) => item.id === profile)?.label ?? "默认账户";
+  const act = async (action: () => Promise<unknown>) => {
+    setError("");
+    setBusy(true);
+    try {
+      await action();
+      setSnapshot(await invoke<Snapshot>("campus_web_status"));
+    } catch (reason) {
+      setError(
+        reason instanceof Error ? reason.message : "操作失败，请稍后重试。",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="campus-web">
+      <div className="campus-web-toolbar">
+        <label>
+          网页登录账户
+          <select
+            aria-label="网页登录账户"
+            value={profile}
+            disabled={busy}
+            onChange={(event) => {
+              setProfile(event.target.value);
+              localStorage.setItem(
+                "sjtu.campus-web.profile",
+                event.target.value,
+              );
+              setError("");
+            }}
+          >
+            {(
+              snapshot?.profiles ?? [
+                { id: "default", label: "默认账户" },
+                { id: "secondary", label: "备用账户" },
+              ]
+            ).map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <V2Button
+          disabled={busy || !snapshot?.supported || state?.phase === "clearing"}
+          onClick={() => setConfirm({ kind: "clear", profile, label })}
+        >
+          <Trash2 size={15} />
+          清除网页登录态
+        </V2Button>
+      </div>
+      <p className="campus-web-intro">
+        在官方网页完成登录后，同一账户的校内页面会尝试复用有效会话。默认账户与备用账户分别保存网页登录数据。
+      </p>
+      {snapshot && !snapshot.supported && (
+        <p className="campus-web-note">{snapshot.platform_scope}</p>
+      )}
+      <div className="campus-web-state" role="status">
+        {error ||
+          (state
+            ? `${phases[state.phase] ?? "状态待确认"}${state.host ? ` · ${state.host}` : ""}`
+            : snapshot
+              ? "首次使用请在应用内完成 jAccount 登录"
+              : "正在读取网页服务")}
+        {!error && state?.phase === "opening" && <LoadingSpinner size={14} />}
+      </div>
+      <div className="campus-web-grid">
+        {snapshot?.sites.map((site) => {
+          const Icon = icons[site.id as keyof typeof icons] ?? BookOpen;
+          return (
+            <section className="campus-web-card" key={site.id}>
+              <div className="campus-web-card-title">
+                <Icon size={21} />
+                <h2>{site.label}</h2>
+              </div>
+              <span className="campus-web-domain">
+                {new URL(site.url).hostname}
+              </span>
+              <div className="campus-web-actions">
+                {snapshot.supported && (
+                  <V2Button
+                    disabled={busy || state?.phase === "clearing"}
+                    onClick={() =>
+                      void act(() =>
+                        invoke("campus_web_open", { site: site.id, profile }),
+                      )
+                    }
+                  >
+                    <RefreshCw size={15} />
+                    在应用内打开
+                  </V2Button>
+                )}
+                <V2Button
+                  disabled={busy}
+                  aria-label={`在系统浏览器打开${site.label}`}
+                  title="使用系统浏览器自己的登录态"
+                  onClick={() => setConfirm({ kind: "external", site })}
+                >
+                  <ExternalLink size={16} />
+                </V2Button>
+              </div>
+            </section>
+          );
+        })}
+      </div>
+      <p className="campus-web-note">
+        页面加载成功不代表登录已完成，请以网页中的身份信息为准。Canvas
+        API、邮箱收发和云盘同步继续使用账户与连接里的配置。
+      </p>
+      {confirm && (
+        <V2Dialog
+          title={confirm.kind === "clear" ? "清除网页登录态" : "打开系统浏览器"}
+          onClose={() => !busy && setConfirm(null)}
+        >
+          <p>
+            {confirm.kind === "clear"
+              ? `清除“${confirm.label}”的 Cookie、网页存储与缓存，并关闭这个账户的网页窗口。`
+              : `通过系统浏览器打开 ${confirm.site.url}，登录态由系统浏览器管理。`}
+          </p>
+          {confirm.kind === "clear" && (
+            <p>本地学习资料、接口密钥和其他网页登录账户保留。</p>
+          )}
+          <div className="campus-web-confirm">
+            <V2Button disabled={busy} onClick={() => setConfirm(null)}>
+              取消
+            </V2Button>
+            <V2Button
+              disabled={busy}
+              onClick={() => {
+                const request = confirm;
+                setConfirm(null);
+                void act(() =>
+                  request.kind === "clear"
+                    ? invoke("campus_web_clear", {
+                        profile: request.profile,
+                        confirmed: true,
+                      })
+                    : openExternal(request.site.url),
+                );
+              }}
+            >
+              确认
+            </V2Button>
+          </div>
+        </V2Dialog>
+      )}
+    </div>
+  );
+}

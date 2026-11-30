@@ -153,6 +153,23 @@
       "test_status": "passed",
       "test_output": "726前端、73相关后端；原生与冻结MIME回读通过，280资源及主程序一致，70154保护文件零变化；未发送真实邮件。",
       "passes": true
+    },
+    {
+      "id": "campus-web-210",
+      "category": "functional",
+      "priority": 1,
+      "description": "2.1.0校内网页专用会话、账户隔离与共享登录实验",
+      "steps": [
+        "独立WebKit窗口与固定站点入口",
+        "专用持久存储与账户隔离",
+        "导航和清除确认边界",
+        "原生打包及真实jAccount跨站验收"
+      ],
+      "test_command": "python -m pytest tests/test_campus_web.py; packaged --campus-web-self-test",
+      "status": "in_progress",
+      "test_status": "passed",
+      "passes": false,
+      "test_output": "前端666项、相关后端65项/92子用例、macOS源码和安装包的共享/隔离/跨进程持久化/清除、官方Canvas导航、安装包主界面与MCP均通过；1040/760宽度深浅主题及确认弹层通过。真实jAccount跨站登录、Session Cookie重启与Windows WebView2仍待人工验收，功能保持in_progress且passes=false。"
     }
   ]
 }

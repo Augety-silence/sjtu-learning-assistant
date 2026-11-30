@@ -15,7 +15,16 @@ APP_OVERVIEW = (
     "功能入口、使用方法与能力边界通过 get_app_guide 读取。应用指南不是当前账号连接状态，也不是课程知识库。"
 )
 
-GUIDE_ITEMS = ({'id': 'architecture',
+GUIDE_ITEMS = ({'id': 'campus-web',
+  'title': '校内网页与共享登录态实验',
+  'group': '应用',
+  'entry': '工作台 → 校内网页',
+  'keywords': ['校内网页', 'jAccount', '网页登录', '登录态', '问卷', '水源', '备用账户'],
+  'steps': ['选择默认账户或备用账户，在应用内打开Canvas、邮箱、云盘、问卷或水源。',
+            '在官方页面手动完成登录；同一网页登录账户的窗口共用专用WebKit存储。',
+            '系统浏览器入口使用系统浏览器自己的会话；清除网页登录态需要确认。'],
+  'limits': '2.1.0本地实验支持macOS 14及以上，Windows暂使用系统浏览器。持久Cookie可跨重启保留，服务器过期、首次授权和二次验证仍由站点决定。网页加载不代表已登录，不替代Canvas API、IMAP/SMTP或云盘UserToken，不向AI提供Cookie、密码或网页正文。',
+  'modules': ['dashboard-web/src/components/CampusWebView.tsx', 'sjtu_learning_assistant/campus_web.py', 'sjtu_learning_assistant/campus_web_macos.py']},{'id': 'architecture',
   'title': '应用架构与功能地图',
   'group': '应用',
   'entry': '工作台 → 左侧导航',

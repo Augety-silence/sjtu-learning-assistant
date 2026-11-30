@@ -1,0 +1,50 @@
+{
+  "passed": true,
+  "synthetic_only": true,
+  "checks": [
+    {
+      "width": 1040,
+      "theme": "light",
+      "state": {
+        "overflow": false,
+        "cards": 5,
+        "background": "rgb(255, 255, 255)",
+        "titleSize": "14px",
+        "actionsFit": true
+      }
+    },
+    {
+      "width": 1040,
+      "theme": "dark",
+      "state": {
+        "overflow": false,
+        "cards": 5,
+        "background": "rgb(25, 25, 25)",
+        "titleSize": "14px",
+        "actionsFit": true
+      }
+    },
+    {
+      "width": 760,
+      "theme": "light",
+      "state": {
+        "overflow": false,
+        "cards": 5,
+        "background": "rgb(255, 255, 255)",
+        "titleSize": "14px",
+        "actionsFit": true
+      }
+    },
+    {
+      "width": 760,
+      "theme": "dark",
+      "state": {
+        "overflow": false,
+        "cards": 5,
+        "background": "rgb(25, 25, 25)",
+        "titleSize": "14px",
+        "actionsFit": true
+      }
+    }
+  ]
+}

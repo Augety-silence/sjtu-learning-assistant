@@ -1,0 +1,47 @@
+{
+  "version": "2.1.0",
+  "environment": "macOS 27.0.1 arm64",
+  "scope": "本地实验，未替换现有应用，未发布正式Release",
+  "frontend": {
+    "tests": 666,
+    "files": 91,
+    "lint": "passed",
+    "production_build": "passed"
+  },
+  "backend_related": {
+    "tests": 65,
+    "subtests": 92,
+    "status": "passed"
+  },
+  "native_source": {
+    "shared_views": true,
+    "account_isolation": true,
+    "persistent_cookie_across_processes": true,
+    "clear": true,
+    "popup_shared_store": true,
+    "toolbar_widths": [
+      1040,
+      760
+    ]
+  },
+  "native_package": {
+    "built": true,
+    "shared_views": true,
+    "account_isolation": true,
+    "persistent_cookie_across_processes": true,
+    "clear": true,
+    "official_canvas_navigation": true,
+    "same_account_process_reused": true,
+    "app_shell_startup": true,
+    "mcp_stdio": true
+  },
+  "manual_pending": [
+    "真实jAccount首次登录",
+    "Canvas/邮箱/云盘/问卷/水源跨站登录",
+    "真实Session Cookie的重启行为",
+    "退出与二次验证传播",
+    "Windows内嵌WebView2共享会话"
+  ],
+  "credential_data_exported": false,
+  "cookie_test_data": "仅随机隔离存储内的合成持久Cookie"
+}

@@ -1,0 +1,78 @@
+from __future__ import annotations
+import io
+import json
+import unittest
+from pathlib import Path
+from sjtu_learning_assistant.campus_web import CampusWebError, CampusWebService, navigation_kind, store_identifier
+
+class Process:
+    def __init__(self, events=''):
+        self.stdin=io.StringIO(); self.stdout=io.StringIO(events); self.returncode=None
+    def poll(self): return self.returncode
+    def wait(self, timeout): self.returncode=0
+
+class CampusWebTests(unittest.TestCase):
+    def service(self):
+        process=Process()
+        service=CampusWebService(Path('/tmp/synthetic-campus-test'),launcher=lambda *a,**k:process,supported=True)
+        service._read_events=lambda *a:None
+        return service,process
+    def test_navigation_rejects_local_protocols_and_ambiguous_authorities(self):
+        for url in ('file:///tmp/test','javascript:alert(1)','data:text/html,test','http://oc.sjtu.edu.cn/','https://sjtu.edu.cn:444/','https://u:p@sjtu.edu.cn/','https://sjtu.edu.cn:invalid/','https:///oc.sjtu.edu.cn',None):
+            with self.subTest(url=url): self.assertEqual('blocked',navigation_kind(url))
+        self.assertEqual('blank',navigation_kind('about:blank'))
+        self.assertEqual('campus',navigation_kind('https://jaccount.sjtu.edu.cn/jaccount/login?code=example'))
+        for url in ('https://sjtu.edu.cn.example.org/','https://fake-sjtu.edu.cn/','https://example.org/'):
+            self.assertEqual('external',navigation_kind(url))
+    def test_store_identity_is_stable_and_accounts_and_roots_are_separate(self):
+        root=Path('/tmp/synthetic-campus-test')
+        self.assertEqual(store_identifier(root,'default'),store_identifier(root/'.','default'))
+        self.assertNotEqual(store_identifier(root,'default'),store_identifier(root,'secondary'))
+        self.assertNotEqual(store_identifier(root,'default'),store_identifier(Path('/tmp/another'),'default'))
+    def test_open_only_accepts_fixed_site_and_profile_ids(self):
+        service,process=self.service()
+        for site,profile in (('https://oc.sjtu.edu.cn/','default'),('canvas','../default'),({},'default'),('mail',None)):
+            with self.subTest(site=site,profile=profile),self.assertRaises(CampusWebError):service.open(site,profile)
+        self.assertEqual('',process.stdin.getvalue())
+        self.assertEqual('opening',service.open('mail','secondary')['status'])
+        self.assertEqual({'command':'open','site':'mail'},json.loads(process.stdin.getvalue()))
+    def test_clear_requires_boolean_confirmation_and_is_idempotent(self):
+        service,process=self.service()
+        for confirmed in (False,1,'true',None):
+            with self.subTest(confirmed=confirmed),self.assertRaises(CampusWebError):service.clear(confirmed=confirmed)
+        self.assertEqual('',process.stdin.getvalue());service.clear(confirmed=True);first=process.stdin.getvalue()
+        service.clear(confirmed=True);self.assertEqual(first,process.stdin.getvalue())
+        with self.assertRaises(CampusWebError):service.open('canvas')
+    def test_unsupported_platform_cannot_launch(self):
+        service=CampusWebService(Path('/tmp/synthetic'),supported=False,launcher=lambda *a,**k:self.fail('must not launch'))
+        self.assertFalse(service.status()['supported'])
+        with self.assertRaises(CampusWebError):service.open('canvas')
+        with self.assertRaises(CampusWebError):service.clear(confirmed=True)
+    def test_launch_failure_returns_actionable_message_without_environment_details(self):
+        def launch(*a,**k):raise OSError('/private/example')
+        service=CampusWebService(Path('/tmp/synthetic'),supported=True,launcher=launch)
+        with self.assertRaises(CampusWebError) as failure:service.open('canvas')
+        self.assertNotIn('/private',str(failure.exception));self.assertEqual('failed',service.status()['states'][0]['phase'])
+    def test_only_sanitized_metadata_reaches_main_window(self):
+        values=[[],{'phase':'loaded','site':'canvas','host':'jaccount.sjtu.edu.cn/login?code=private'},{'phase':'loaded','site':'canvas','host':'evil.example'},{'phase':'loaded','site':'canvas','host':'jaccount.sjtu.edu.cn','cookie':'private','url':'?code=private'}]
+        process=Process('\n'.join(json.dumps(v) for v in values));service=CampusWebService(Path('/tmp/synthetic'),supported=True)
+        service.processes['default']=process;service._read_events('default',process)
+        self.assertEqual({'phase':'loaded','site':'canvas','host':'jaccount.sjtu.edu.cn','profile':'default'},service.status()['states'][0])
+        self.assertNotIn('private',json.dumps(service.status()))
+    def test_old_process_cannot_overwrite_restarted_account(self):
+        old=Process(json.dumps({'phase':'failed','site':'canvas','host':''})+'\n');service=CampusWebService(Path('/tmp/synthetic'),supported=True)
+        service.processes['default']=Process();service.states['default']=dict(phase='opening',site='mail',host='')
+        service._read_events('default',old);self.assertEqual('opening',service.status()['states'][0]['phase'])
+    def test_navigation_events_cannot_interrupt_clear_and_terminal_status_survives_exit(self):
+        process=Process(json.dumps(dict(phase='loaded',site='canvas',host='oc.sjtu.edu.cn'))+'\n')
+        service=CampusWebService(Path('/tmp/synthetic'),supported=True);service.processes['default']=process
+        service.states['default']=dict(phase='clearing',site='canvas',host='');service._read_events('default',process)
+        self.assertEqual('clearing',service.status()['states'][0]['phase'])
+        service.states['default']['phase']='cleared';process.returncode=0;self.assertEqual('cleared',service.status()['states'][0]['phase'])
+    def test_desktop_payload_does_not_allow_arbitrary_urls(self):
+        from desktop_app import DesktopBridge
+        from sjtu_learning_assistant.dashboard_service import DashboardError
+        bridge=DesktopBridge.__new__(DesktopBridge);bridge._campus_browser,_=self.service()
+        for operation,payload in (('open',{'site':'canvas','url':'file:///tmp'}),('clear',{'confirmed':True,'all_accounts':True}),('status',{'cookie':'private'})):
+            with self.subTest(operation=operation),self.assertRaises(DashboardError):bridge._campus_web(operation,payload)
+        self.assertTrue(bridge._campus_web('status',{})['supported'])

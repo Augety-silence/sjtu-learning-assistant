@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from sjtu_learning_assistant.campus_web import CampusWebError, CampusWebService
 from sjtu_learning_assistant.native_calendar import NativeCalendarError, native_calendar_service
 from sjtu_learning_assistant.calendar_export import CalendarExportError, save_calendar_ics
 
@@ -458,6 +459,7 @@ class DesktopBridge:
         sync_scheduler: DesktopScheduler | None = None,
     ) -> None:
         self._service = service
+        self._campus_browser: CampusWebService | None = None
         self._learning_service = learning_service
         self._file_picker = file_picker
         self._ics_file_picker = ics_file_picker
@@ -479,6 +481,9 @@ class DesktopBridge:
         self._drive_pending_downloads: dict[str, tuple[Any, tuple[str, ...], float]] = {}
         self._command_runner = command_runner or subprocess.run
         self._handlers: dict[str, Callable[[Mapping[str, Any]], Any]] = {
+            "campus_web_status": lambda payload: self._campus_web("status", payload),
+            "campus_web_open": lambda payload: self._campus_web("open", payload),
+            "campus_web_clear": lambda payload: self._campus_web("clear", payload),
             "personal_calendar_export_ics": self._personal_calendar_export_ics,
             **{f"native_calendar_{op}": (lambda payload, operation=op: native_calendar_service().call(operation, dict(payload))) for op in ("status", "connect", "disconnect", "calendars", "events", "get", "save", "delete")},
             "sync_automation_status": lambda payload: self._without_payload(payload, self._sync_automation_status),
@@ -684,6 +689,21 @@ class DesktopBridge:
             "drive_transfers": self._drive_transfers,
             "drive_cancel": self._drive_cancel,
         }
+
+    def _campus_web(self, operation: str, payload: Mapping[str, Any]):
+        if operation == "status":
+            _empty_payload(payload)
+        elif operation == "open":
+            _only_keys(payload, {"site", "profile"})
+        else:
+            _only_keys(payload, {"profile", "confirmed"})
+        if self._campus_browser is None:
+            self._campus_browser = CampusWebService(APP_SUPPORT_DIR)
+        if operation == "status":
+            return self._campus_browser.status()
+        if operation == "open":
+            return self._campus_browser.open(payload.get("site"), payload.get("profile", "default"))
+        return self._campus_browser.clear(payload.get("profile", "default"), confirmed=payload.get("confirmed"))
 
     @staticmethod
     def _without_payload(
@@ -2280,6 +2300,7 @@ class DesktopBridge:
             return {"ok": True, "data": result}
         except (
             DashboardError,
+            CampusWebError,
             MailSendError,
             AcademicFeatureError,
             ArchiveError,
@@ -2890,6 +2911,7 @@ def run_desktop_app() -> int:
     service: DashboardService | None = None
     learning_service: DesktopLearningService | None = None
     backup_manager: BackupManager | None = None
+    bridge: DesktopBridge | None = None
     try:
         if engine.dialect.name == "sqlite":
             # Desktop startup must never migrate/import a real legacy database implicitly.
@@ -3067,6 +3089,8 @@ def run_desktop_app() -> int:
                 # dispose the engine) even if one component fails to close.
                 LOGGER.exception("应用退出时关闭 %s 失败", name)
 
+        if bridge is not None and bridge._campus_browser is not None:
+            _close_quietly("校内网页", bridge._campus_browser.close)
         if scheduler is not None:
             _close_quietly("计划调度器", scheduler.stop)
         if backup_manager is not None:
@@ -3160,4 +3184,12 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--campus-web"]:
+        from sjtu_learning_assistant.campus_web import main as campus_main
+        raise SystemExit(campus_main(sys.argv[2:]))
+    if sys.argv[1:2] == ["--campus-web-self-test"]:
+        from sjtu_learning_assistant.campus_web_self_test import main as campus_test
+        code = campus_test(sys.argv[2:])
+        os._exit(code)
+
     raise SystemExit(main())
