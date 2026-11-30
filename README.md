@@ -1,6 +1,6 @@
 # SJTU Learning Assistant
 
-> 2.0.3 发行准备：将已完成本机验收的界面、配置确认、语音输入、跨页草稿、同步恢复及原生预览修复同步至 GitHub。功能与验收范围见 [2.0.3](docs/releases/v2.0.3.md)，正式安装包状态以 GitHub Release 为准。
+> 2.0.3 已正式发布：界面、配置确认、语音输入、跨页草稿、同步恢复及原生预览修复已同步 GitHub，完整回归与双平台原生发行门禁通过。下载 macOS DMG、Windows 安装器或便携包见 [2.0.3 Release](https://github.com/Augety-silence/sjtu-learning-assistant/releases/tag/v2.0.3)，功能与验收范围见 [发行说明](docs/releases/v2.0.3.md)。
 
 > 2.0.2 已正式发布：文档与 Office 预览、字幕和课件同步、全局设置、只读知识 MCP、邮件附件与全部界面修复。发行说明见 [2.0.2](docs/releases/v2.0.2.md)，Windows 注意事项见 [打包与更新检查](docs/windows-packaging.md)。主线同步与差异见 [2.0.2 代码差异分析](docs/releases/v2.0.2-main-sync.md)。
 
