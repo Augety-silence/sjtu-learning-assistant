@@ -39,6 +39,8 @@ export const toolIcons: Record<
   list_workspace_files: FolderOpen,
   read_workspace_file: FileText,
   propose_file_change: FilePen,
+  get_system_config: FileSearch,
+  propose_system_config: FilePen,
   propose_office_document: Presentation,
   inspect_office_document: FileSearch,
 };
@@ -69,6 +71,8 @@ const toolLabels: Record<string, string> = {
   list_workspace_files: "浏览工作区",
   read_workspace_file: "读取工作区文件",
   propose_file_change: "生成文件修改",
+  get_system_config: "读取系统设置",
+  propose_system_config: "准备配置修改",
   propose_office_document: "生成 Office 文件",
   inspect_office_document: "检查 Office 内容",
 };

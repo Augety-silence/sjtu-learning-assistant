@@ -1789,11 +1789,18 @@ export const getRecordingASRJobs = (limit = 100) =>
   invoke<import("@/lib/types").RecordingASRJobs>("recording_asr_jobs", {
     limit,
   });
-export const scanRecordingASR = () =>
-  invoke<import("@/lib/types").RecordingASRStatus>("recording_asr_scan");
-export const startRecordingASR = (consent: boolean) =>
+export const scanRecordingASR = (scope?: "current_term" | "all_unfinished") =>
+  invoke<import("@/lib/types").RecordingASRStatus>(
+    "recording_asr_scan",
+    scope ? { scope } : {},
+  );
+export const startRecordingASR = (
+  consent: boolean,
+  scope?: "current_term" | "all_unfinished",
+) =>
   invoke<import("@/lib/types").RecordingASRStatus>("recording_asr_start", {
     consent,
+    ...(scope ? { scope } : {}),
   });
 export const pauseRecordingASR = () =>
   invoke<import("@/lib/types").RecordingASRStatus>("recording_asr_pause");
@@ -1804,3 +1811,61 @@ export const retryRecordingASR = (sourceId: string, confirmUnknown = false) =>
     source_id: sourceId,
     confirm_unknown: confirmUnknown,
   });
+
+export const recoverCourseMarkdown = (
+  sourceId: string,
+  action: "retry" | "local_text" | "import_md",
+) =>
+  invoke<{ status?: string; cancelled?: boolean }>("course_markdown_recover", {
+    source_id: sourceId,
+    action,
+    request_id: crypto.randomUUID(),
+  });
+
+export const startDictation = () =>
+  invoke<{ recording_id: string }>("speech_input", { action: "start" });
+export const finishDictation = (id: string) =>
+  invoke<{ text: string }>("speech_input", {
+    action: "finish",
+    recording_id: id,
+  });
+export const cancelDictation = (id: string) =>
+  invoke<{ cancelled: boolean }>("speech_input", {
+    action: "cancel",
+    recording_id: id,
+  });
+export async function uploadDictation(blob: Blob) {
+  if (blob.size > 8 * 1024 * 1024)
+    throw new Error("录音超过8 MiB，请分段录入。");
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const parts: string[] = [];
+  for (let i = 0; i < bytes.length; i += 32768)
+    parts.push(String.fromCharCode(...bytes.subarray(i, i + 32768)));
+  return invoke<{ text: string }>("speech_input", {
+    action: "upload",
+    content_base64: btoa(parts.join("")),
+    mime_type: blob.type,
+  });
+}
+export function maskAiConfigInput(
+  sessionId: string,
+  input:
+    | { content: string }
+    | { target: string; credential: string; api_url?: string; model?: string },
+) {
+  return invoke<{ text: string }>("ai_config_input_mask", {
+    session_id: sessionId,
+    ...input,
+  });
+}
+
+export function getAiConfigChange(
+  sessionId: string,
+  proposalId: string,
+  action: "get" | "apply" | "reject" = "get",
+) {
+  return invoke<import("@/lib/types").AIConfigChange>(
+    `ai_config_change_${action}`,
+    { session_id: sessionId, proposal_id: proposalId },
+  );
+}

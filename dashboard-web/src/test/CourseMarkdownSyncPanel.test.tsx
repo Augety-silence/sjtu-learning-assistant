@@ -1,12 +1,17 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CourseMarkdownSyncPanel } from "@/components/CourseMarkdownSyncPanel";
-import { getCourseMarkdownStatus, updateSettings } from "@/lib/api";
+import {
+  getCourseMarkdownStatus,
+  recoverCourseMarkdown,
+  updateSettings,
+} from "@/lib/api";
 import { cleanup, fireEvent, render, screen, waitFor } from "@/test/render";
 
 vi.mock("@/lib/api", () => ({
   getCourseMarkdownStatus: vi.fn(),
   updateSettings: vi.fn(),
+  recoverCourseMarkdown: vi.fn(),
 }));
 const state = {
   enabled: false,
@@ -69,4 +74,40 @@ it("已启用时没有每日额度控件，仍可暂停并显示问题", async (
       ?.textContent,
   ).toContain("没有每日调用上限");
   expect(screen.getByText("bad.ppt：需导出 PDF")).toBeTruthy();
+});
+
+it("按课件名称区分相同失败原因，只重试所选课件", async () => {
+  vi.mocked(getCourseMarkdownStatus).mockResolvedValue({
+    ...state,
+    enabled: true,
+    issue_items: [
+      {
+        source_id: "a",
+        name: "讲义A.pdf",
+        course: "本学期",
+        status: "failed",
+        reason: "预算已用尽",
+        advice: "保留本地正文",
+        text_ready: true,
+      },
+      {
+        source_id: "b",
+        name: "讲义B.pdf",
+        course: "本学期",
+        status: "failed",
+        reason: "预算已用尽",
+        advice: "保留本地正文",
+        text_ready: true,
+      },
+    ],
+  });
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  vi.mocked(recoverCourseMarkdown).mockResolvedValue({ status: "queued" });
+  render(<CourseMarkdownSyncPanel />);
+  const buttons = await screen.findAllByRole("button", { name: "重试该课件" });
+  fireEvent.click(buttons[1]);
+  await waitFor(() =>
+    expect(recoverCourseMarkdown).toHaveBeenCalledWith("b", "retry"),
+  );
+  expect(recoverCourseMarkdown).toHaveBeenCalledOnce();
 });

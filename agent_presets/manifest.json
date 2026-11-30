@@ -9,6 +9,8 @@
       "skill": "skills/general.md",
       "allowed_tools": [
         "get_app_guide",
+        "get_system_config",
+        "propose_system_config",
         "get_knowledge_status",
         "list_courses",
         "search_course_files",

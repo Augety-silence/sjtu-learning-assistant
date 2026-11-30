@@ -68,7 +68,7 @@ def test_bridge_consent_and_payloads_strict():
 def bare_dashboard(tmp_path):
     service = object.__new__(DashboardService)
     service.settings_store = SettingsStore(tmp_path / "settings.json")
-    service.settings_store.save(LocalSettings())
+    service.settings_store.save(LocalSettings(recording_asr_scope="all_unfinished"))
     service._archive_root_override = None
     service._effective_settings = service.settings_store.load
     service._recording_asr_instance = Mock()
@@ -370,3 +370,27 @@ def test_catalog_releases_state_lock_before_markdown_read(tmp_path):
     with patch.object(module, "_read_bytes", side_effect=read_bytes):
         assert catalog.search(source_id="automatic-recording-asr").get("count") == 1
     assert observed
+
+
+def test_current_term_discovery_excludes_historical_courses(tmp_path):
+    service = bare_dashboard(tmp_path)
+    service.settings_store.update(dict(recording_asr_scope='current_term'))
+    service.engine = object()
+    service._subtitle_courses = lambda: (('1','本学期'),('2','历史学期'))
+    videos=Mock();videos.list_course_videos.return_value=(dict(source_id='sjtu-video:1:10',title='无字幕课堂'),)
+    service._video_service=lambda:videos
+    with patch('sjtu_learning_assistant.dashboard_service.transcript_course_metadata', return_value={}), patch('sjtu_learning_assistant.dashboard_service.Session'), patch('sjtu_learning_assistant.current_term_markdown.latest_ids',return_value={1}):
+        sources=tuple(service._recording_asr_sources())
+    assert len(sources)==1 and sources[0]['course_id']=='1'
+    assert videos.list_course_videos.call_count==1
+    assert videos.list_course_videos.call_args.args[0]=='1'
+
+
+def test_missing_term_is_explicit_and_not_all_courses_fallback(tmp_path):
+    service=bare_dashboard(tmp_path);service.settings_store.update(dict(recording_asr_scope='current_term'))
+    service.engine=object();service._subtitle_courses=lambda:(('1','未知学期'),)
+    videos=Mock();service._video_service=lambda:videos
+    with patch('sjtu_learning_assistant.dashboard_service.transcript_course_metadata', return_value={}), patch('sjtu_learning_assistant.dashboard_service.Session'), patch('sjtu_learning_assistant.current_term_markdown.latest_ids',return_value=set()):
+        assert tuple(service._recording_asr_sources())==()
+    assert service._recording_asr_coverage['scope_error']
+    videos.list_course_videos.assert_not_called()

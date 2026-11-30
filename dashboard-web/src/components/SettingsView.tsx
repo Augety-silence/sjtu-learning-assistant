@@ -60,7 +60,7 @@ import { applyMailResourcePolicy } from "@/lib/mailResourcePolicy";
 import { motionDuration, motionEase } from "@/lib/motion";
 import type { SettingsStatus, ThemeMode, UpdateCheckResult } from "@/lib/types";
 import { useModalFocus } from "@/lib/useModalFocus";
-import { V2SettingsSurface } from "@/v2/Settings";
+import { useSettingsSectionActive, V2SettingsSurface } from "@/v2/Settings";
 
 const AI_MODELS = [
   "deepseek-chat",
@@ -136,6 +136,10 @@ export function SettingsView({
   const [updateError, setUpdateError] = useState("");
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(
     null,
+  );
+  const handleASRBusy = useCallback(
+    (active: boolean) => setBusy(active ? "asr-task" : ""),
+    [],
   );
   const configTriggerRef = useRef<HTMLButtonElement>(null);
   const { showToast } = useToast();
@@ -491,7 +495,7 @@ export function SettingsView({
     canvas: status.canvas_token_saved,
     mail: status.mail_password_saved,
     cloud: status.cloud_token_saved,
-    ai: status.ai_key_saved || Boolean(status.asr_key_saved),
+    ai: status.ai_key_saved,
   };
   const isFirstConfig = !Object.values(savedByKind).some(Boolean);
 
@@ -509,6 +513,12 @@ export function SettingsView({
         </div>
         <AIExternalMCP />
       </section>
+      <SpeechSettings
+        aria-labelledby="speech-settings-title"
+        status={status}
+        onChange={applyStatus}
+        onBusyChange={handleASRBusy}
+      />
       <AIReplyPreferences
         status={status}
         busy={Boolean(busy)}
@@ -794,9 +804,6 @@ export function SettingsView({
             saved={
               editing === "ai" ? status.ai_key_saved : savedByKind[editing]
             }
-            settings={status}
-            onSettings={applyStatus}
-            onASRBusy={setBusy}
             busy={Boolean(busy)}
             busyAction={
               busy === `save-${editing}`
@@ -855,9 +862,6 @@ function ConfigDialog({
   onSave,
   onDelete,
   onTestAI,
-  settings,
-  onSettings,
-  onASRBusy,
 }: {
   kind: ConfigKind;
   saved: boolean;
@@ -877,20 +881,12 @@ function ConfigDialog({
   onSave: (event: FormEvent) => void;
   onDelete: () => void;
   onTestAI: () => void;
-  settings: SettingsStatus;
-  onSettings: (status: SettingsStatus) => void;
-  onASRBusy: (action: string) => void;
 }) {
   const dialogRef = useRef<HTMLElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const isPresent = useIsPresent();
   const reduceMotion = useReducedMotion();
   const meta = configMeta[kind];
-  const [aiTab, setAiTab] = useState<"chat" | "asr">("chat");
-  const handleASRBusy = useCallback(
-    (active: boolean) => onASRBusy(active ? "asr-task" : ""),
-    [onASRBusy],
-  );
   const canSave =
     (kind === "mail" ? Boolean(mailAccount.trim()) : true) &&
     (kind === "ai" || kind === "mail" ? true : Boolean(secret.trim()));
@@ -982,54 +978,7 @@ function ConfigDialog({
             <X aria-hidden="true" />
           </Button>
         </header>
-        {kind === "ai" && (
-          <div
-            className="ai-config-tabs"
-            role="tablist"
-            aria-label="AI 配置类型"
-          >
-            {(["chat", "asr"] as const).map((tab) => (
-              <button
-                key={tab}
-                type="button"
-                role="tab"
-                id={`ai-config-tab-${tab}`}
-                aria-controls={`ai-config-panel-${tab}`}
-                aria-selected={aiTab === tab}
-                tabIndex={aiTab === tab ? 0 : -1}
-                disabled={busy}
-                onClick={() => setAiTab(tab)}
-                onKeyDown={(event) => {
-                  if (
-                    ["ArrowLeft", "ArrowRight", "Home", "End"].includes(
-                      event.key,
-                    )
-                  ) {
-                    event.preventDefault();
-                    const next =
-                      event.key === "Home"
-                        ? "chat"
-                        : event.key === "End"
-                          ? "asr"
-                          : tab === "chat"
-                            ? "asr"
-                            : "chat";
-                    setAiTab(next);
-                    document.getElementById(`ai-config-tab-${next}`)?.focus();
-                  }
-                }}
-              >
-                {tab === "chat" ? "聊天模型" : "语音识别"}
-              </button>
-            ))}
-          </div>
-        )}
-        <div
-          id="ai-config-panel-chat"
-          role={kind === "ai" ? "tabpanel" : undefined}
-          aria-labelledby={kind === "ai" ? "ai-config-tab-chat" : undefined}
-          hidden={kind === "ai" && aiTab !== "chat"}
-        >
+        <div id="ai-config-panel-chat">
           <form onSubmit={onSave}>
             <div className="credential-note">
               <ShieldCheck aria-hidden="true" />
@@ -1139,22 +1088,6 @@ function ConfigDialog({
             </footer>
           </form>
         </div>
-        {kind === "ai" && (
-          <div
-            id="ai-config-panel-asr"
-            role="tabpanel"
-            aria-labelledby="ai-config-tab-asr"
-            hidden={aiTab !== "asr"}
-          >
-            <ASRSettingsPanel
-              status={settings}
-              onChange={onSettings}
-              onBusyChange={handleASRBusy}
-              active={aiTab === "asr" && isPresent}
-              discardDraft={!isPresent}
-            />
-          </div>
-        )}
       </motion.section>
     </div>,
     document.body,
@@ -1192,5 +1125,32 @@ function ToggleRow({
         onChange={(event) => onChange(event.target.checked)}
       />
     </div>
+  );
+}
+
+function SpeechSettings({
+  status,
+  onChange,
+  onBusyChange,
+}: {
+  "aria-labelledby": string;
+  status: SettingsStatus;
+  onChange: (status: SettingsStatus) => void;
+  onBusyChange: (active: boolean) => void;
+}) {
+  const active = useSettingsSectionActive();
+  return (
+    <section className="settings-panel" aria-labelledby="speech-settings-title">
+      <div className="section-header">
+        <h3 id="speech-settings-title">语音识别</h3>
+      </div>
+      <ASRSettingsPanel
+        status={status}
+        onChange={onChange}
+        onBusyChange={onBusyChange}
+        active={active}
+        discardDraft={!active}
+      />
+    </section>
   );
 }

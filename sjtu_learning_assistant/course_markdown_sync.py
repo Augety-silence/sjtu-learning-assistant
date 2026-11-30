@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import quote
 
+from sjtu_learning_assistant.course_sync_recovery import issue_items, recover_local
 from sjtu_learning_assistant.document_text import DocumentTextError, extract_document
 from sjtu_learning_assistant.knowledge_compiler import KnowledgeCompilerError, _atomic_write
 from sjtu_learning_assistant.knowledge_documents import (
@@ -49,6 +50,8 @@ class CourseMarkdownSync:
         self._stop, self._wake, self._cancel = threading.Event(), threading.Event(), threading.Event()
         self._thread: threading.Thread | None = None
         self._guard = threading.RLock()
+        self._manual_requests = {}
+        self._manual_results = {}
         self._status: dict[str, Any] = {"status": "disabled", "total": 0, "completed": 0,
                                       "failed": 0, "pending": 0, "calls_today": 0, "issues": []}
 
@@ -75,6 +78,28 @@ class CourseMarkdownSync:
         with self._guard:
             return {**self._status, "issues": list(self._status["issues"])}
 
+    def request_recovery(self, source_id, action, request_id, markdown=None):
+        import re
+        if (not isinstance(source_id, str) or not re.fullmatch(r'[a-f0-9]{16}', source_id)
+                or action not in ('retry', 'local_text', 'import_md')
+                or not isinstance(request_id, str) or not re.fullmatch(r'[A-Za-z0-9-]{8,80}', request_id)):
+            raise DocumentTextError('课件恢复参数不正确。')
+        with self._guard:
+            if request_id in self._manual_results:
+                return dict(self._manual_results[request_id])
+            if source_id in self._manual_requests or any(row['source_id'] == source_id and (row.get('last_recovery') or {}).get('status') == 'queued' for row in self._status.get('issue_items', [])):
+                return dict(status='queued', source_id=source_id)
+            if not any(row['source_id'] == source_id for row in self._status.get('issue_items', [])):
+                raise DocumentTextError('课件不在待处理列表中，请刷新后重试。')
+            if action == 'retry' and not self.settings().course_markdown_enabled:
+                raise DocumentTextError('请先开启自动同步，再重试指定课件。')
+            self._manual_requests[source_id] = dict(action=action, request_id=request_id, markdown=markdown)
+            self._manual_results[request_id] = dict(status='queued', source_id=source_id)
+            while len(self._manual_results) > 200:
+                self._manual_results.pop(next(iter(self._manual_results)))
+        self._wake.set()
+        return dict(status='queued', source_id=source_id)
+
     def _set(self, **values) -> None:
         with self._guard:
             self._status.update(values)
@@ -98,7 +123,7 @@ class CourseMarkdownSync:
         """只由单一 worker 调用；测试可同步调用，不需要启动 UI。"""
         try:
             settings = self.settings()
-            if self._stop.is_set() or not settings.course_markdown_enabled:
+            if self._stop.is_set():
                 self._set(status="disabled")
                 return
             source = Path(validate_archive_root(settings.archive_root))
@@ -113,6 +138,13 @@ class CourseMarkdownSync:
                 skeleton = set(target.iterdir()) == {system} and system.is_dir() and set(system.iterdir()) == {lock} and lock.is_file() and lock.read_bytes() == b"0"
                 if not skeleton:
                     raise KnowledgeCompilerError("自动输出目录已有非本功能文件，未写入。")
+            if not settings.course_markdown_enabled and not self._manual_requests:
+                if marker.is_file() and marker.stat().st_size <= MAX_MANIFEST_BYTES:
+                    saved = json.loads(marker.read_text(encoding='utf-8'))
+                    if saved.get('source_root') == str(source) and type(saved.get('items')) is dict:
+                        self._set(issue_items=issue_items(saved))
+                self._set(status='disabled')
+                return
             target.mkdir(exist_ok=True)
             with target_lock(target):
                 self._cancel = threading.Event()
@@ -150,6 +182,7 @@ class CourseMarkdownSync:
                 if len(payload.encode()) > MAX_MANIFEST_BYTES:
                     raise KnowledgeCompilerError("课件同步清单超过上限。")
                 _atomic_write(safe_destination(target, marker), payload)
+                self._set(issue_items=issue_items(state))
 
         def call(model, system, content):
             current = self.settings()
@@ -197,6 +230,43 @@ class CourseMarkdownSync:
         persist()
         candidates = sorted(set(self.paths()), key=lambda path: str(path).casefold())
         candidates = [path for path in candidates if path.suffix.casefold() in AUTO_COURSE_SUFFIXES]
+        with self._guard:
+            requests = self._manual_requests
+            self._manual_requests = {}
+        manual_retries = set()
+        for path in candidates:
+            request = item = None
+            try:
+                relative = path.relative_to(source).as_posix()
+                sid = digest(relative.encode())[:16]
+                request = requests.pop(sid, None)
+                if request is None:
+                    continue
+                item = state['items'].get(relative)
+                if not item or item.get('status') not in ('failed', 'pending', 'source_only'):
+                    raise DocumentTextError('课件状态已变化，未执行恢复。')
+                if request['action'] == 'retry':
+                    if not settings.course_markdown_enabled:
+                        raise DocumentTextError('自动同步已暂停，未执行模型重试。')
+                    manual_retries.add(relative)
+                    item.pop('local_only', None)
+                else:
+                    recover_local(source, target, path, relative, item, publish,
+                                  request.get('markdown') if request['action'] == 'import_md' else None)
+                item['last_recovery'] = dict(request_id=request['request_id'], action=request['action'], status='queued' if request['action'] == 'retry' else 'completed')
+                persist()
+                with self._guard:
+                    self._manual_results[request['request_id']] = dict(status=item['last_recovery']['status'], source_id=sid)
+            except (DocumentTextError, KnowledgeCompilerError, ValueError) as exc:
+                if request is not None and item is not None:
+                    item['last_recovery'] = dict(request_id=request['request_id'], action=request['action'], status='failed', error=str(exc))
+                    persist()
+        for sid, request in requests.items():
+            with self._guard:
+                self._manual_results[request['request_id']] = dict(status='failed', source_id=sid, error='来源已不在同步范围内。')
+        if not settings.course_markdown_enabled:
+            self._set(status='disabled')
+            return
         completed, failed, pending, text_ready = 0, 0, 0, 0
         retained = 0
         issues = []
@@ -215,6 +285,11 @@ class CourseMarkdownSync:
                 if not path.is_file() or path.stat().st_size > MAX_SOURCE_BYTES:
                     raise DocumentTextError("来源不存在或超过单文件 100 MiB 上限。")
                 relative = path.relative_to(source).as_posix()
+                if item_check := state["items"].get(relative):
+                    if item_check.get("local_only"):
+                        text_ready += int(bool(item_check.get("text_ready")))
+                        retained += 1
+                        continue
                 if path.is_relative_to(target):
                     raise DocumentTextError("自动输出不能再次作为来源。")
                 source_hash = digest(path.read_bytes())
@@ -327,7 +402,7 @@ class CourseMarkdownSync:
         if not self.max_documents_per_cycle:
             self._set(phase="wiki", current_file=None)
             update_wiki()
-        prepared.sort(key=lambda entry: str(entry[3].get("last_dispatched_at") or ""))
+        prepared.sort(key=lambda entry: (entry[1] not in manual_retries, str(entry[3].get("last_dispatched_at") or "")))
         dispatched = 0
         selected = []
         has_runnable = False
@@ -343,7 +418,7 @@ class CourseMarkdownSync:
                         raise DocumentTextError("对应 MD 已被人工修改或删除，已保留；自动更新暂停。")
                     completed += 1
                     continue
-                if self.deterministic_diagnostics:
+                if self.deterministic_diagnostics and relative not in manual_retries:
                     from .compilation_diagnostics import diagnose_source, DIAGNOSTIC_POLICY, _result
                     check_key = digest((fingerprint + str(item.get('attempts', 0)) + str(item.get('error', ''))).encode())
                     checks = item.get('diagnostic_checks', 0)
@@ -377,15 +452,15 @@ class CourseMarkdownSync:
                         continue
                 # 失败逐步退避，不设每日调用总额，也不因3次失败锁死任务。
                 attempts = item.get("attempts", 0) if item.get("fingerprint") == fingerprint else 0
-                if self.auto_recovery and attempts >= 8:
+                if self.auto_recovery and attempts >= 8 and relative not in manual_retries:
                     # 版本唤醒也不能补充失败预算；局部兼容修复可离线复验检查点。
                     item.update(auto_paused=True, status='failed')
                     persist()
-                if self.auto_recovery and item.get('fingerprint') == fingerprint and item.get('auto_paused'):
+                if self.auto_recovery and item.get('fingerprint') == fingerprint and item.get('auto_paused') and relative not in manual_retries:
                     failed += 1
                     issues.append(relative + '：自动恢复已暂停；已有内容保留。')
                     continue
-                if item.get("fingerprint") == fingerprint and item.get("retry_after"):
+                if item.get("fingerprint") == fingerprint and item.get("retry_after") and relative not in manual_retries:
                     try:
                         retry_at = datetime.fromisoformat(item['retry_after'])
                         if retry_at.tzinfo is None:
@@ -401,7 +476,7 @@ class CourseMarkdownSync:
                 allowed_hashes = {item.get("mirror_hash"), item.get("pending_hash")} - {None}
                 if mirror.exists() and (not mirror.is_file() or digest(mirror.read_bytes()) not in allowed_hashes):
                     raise DocumentTextError("对应 MD 为未登记文件或已被人工修改，未覆盖。")
-                if self.max_documents_per_cycle and dispatched >= self.max_documents_per_cycle:
+                if relative not in manual_retries and self.max_documents_per_cycle and dispatched >= self.max_documents_per_cycle:
                     pending += 1
                     has_runnable = True
                     continue
@@ -429,10 +504,12 @@ class CourseMarkdownSync:
             if self._stop.is_set() or self._cancel.is_set():
                 raise CompilationDeferred('同步已取消，检查点保留。')
             kwargs = {'max_calls': 0}
+            if entry[1] in manual_retries:
+                kwargs["max_calls"] = 10
             if self.compiler_factory is DocumentCompiler:
                 kwargs.update(review_percent=self.review_percent, parallel_batches=self.parallel_batches,
                               auto_recovery=self.auto_recovery, static_pptx=self.static_pptx_policy)
-            if self.slice_calls:
+            if self.slice_calls and entry[1] not in manual_retries:
                 kwargs.update(slice_calls=effective_slice_calls, text_first=True)
             local = self.compiler_factory(call, self._cancel, **kwargs)
             from .ai_runtime import cancellation_scope
@@ -492,6 +569,11 @@ class CourseMarkdownSync:
                         else:
                             next_retry = min(next_retry, retry_at) if next_retry else retry_at
                         issues.append(relative + '：处理失败；已有文件保留。')
+                        persist()
+                    if relative in manual_retries:
+                        item['last_recovery']['status'] = 'completed' if item.get('status') == 'completed' else 'failed'
+                        if item.get('error'):
+                            item['last_recovery']['error'] = item['error']
                         persist()
                     self._set(completed=completed, failed=failed, pending=pending, issues=issues[:20])
         # 没有可执行的总结时才补 Wiki，不挡首批正文。

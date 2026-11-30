@@ -1,0 +1,10 @@
+{
+  "ok": true,
+  "version": "2.0.2",
+  "installed": "/Applications/SJTU Learning Assistant.app",
+  "backup": "/Users/bytedance/Applications/SJTU App Backups/before-2.0.2-20261130-150914",
+  "compared_files": 278,
+  "production_data_preserved": true,
+  "recording_asr_scope": "current_term",
+  "recording_asr_auto_started": false
+}

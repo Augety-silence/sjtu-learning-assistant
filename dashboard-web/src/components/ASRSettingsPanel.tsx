@@ -72,6 +72,25 @@ export function ASRSettingsPanel({
           </InfoTooltip>
         </div>
       </div>
+      <details className="asr-guide" open>
+        <summary>配置说明</summary>
+        <ol>
+          <li>
+            填写支持 audio/transcriptions
+            的接口地址、识别模型与独立语音密钥，保存后生效。
+          </li>
+          <li>
+            课堂无字幕降级：默认仅本学期，先扫描，再授权转写；已有字幕、完成稿和付费响应会保留。
+          </li>
+          <li>
+            AI
+            语音输入：点击输入框右侧麦克风开始，停止后将识别文字放入草稿，编辑后再发送。
+          </li>
+          <li>
+            麦克风权限在系统设置中允许。录音最多60秒，识别使用本页接口；取消录音不上传。
+          </li>
+        </ol>
+      </details>
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -188,6 +207,13 @@ export function ASRSettingsPanel({
           </div>
         </fieldset>
       </form>
+      <section className="asr-purpose" aria-labelledby="asr-chat-title">
+        <h4 id="asr-chat-title">AI 对话语音输入</h4>
+        <p>
+          保存语音配置后，在 AI
+          输入框点击麦克风。录音期间可停止并转写或取消；识别文字加入草稿，不会自动发送问题。
+        </p>
+      </section>
       <RecordingASRPanel
         settings={status}
         active={active}

@@ -7,9 +7,8 @@ import {
   X,
 } from "lucide-react";
 import { useRef } from "react";
-import type { Choice } from "@/components/AIComposerChoice";
 import { AIFloatingMenu } from "@/components/AIFloatingMenu";
-import type { AIModel, AIWorkspaceStatus } from "@/lib/types";
+import type { AIWorkspaceStatus } from "@/lib/types";
 export function AIComposerFooter({
   workspace,
   workspaceBusy,
@@ -19,9 +18,6 @@ export function AIComposerFooter({
   attachmentBusy,
   attachmentCount,
   onPickAttachment,
-  models,
-  model,
-  onModelChange,
   openMenu,
   setOpenMenu,
   length,
@@ -34,9 +30,6 @@ export function AIComposerFooter({
   attachmentBusy: boolean;
   attachmentCount: number;
   onPickAttachment: () => void;
-  models: Choice<AIModel>[];
-  model: AIModel;
-  onModelChange: (value: AIModel) => void;
   openMenu: string | null;
   setOpenMenu: (value: "workspace" | "permission" | null) => void;
   length: number;
@@ -68,8 +61,8 @@ export function AIComposerFooter({
               placement="above"
               className="ai-composer-popover"
             >
-              <section role="dialog" aria-label="当前对话配置">
-                <header>当前对话配置</header>
+              <section role="dialog" aria-label="工作区配置">
+                <header>工作区配置</header>
                 <div className="ai-workspace-summary">
                   <FolderOpen />
                   <span>
@@ -131,22 +124,6 @@ export function AIComposerFooter({
                     </button>
                   )}
                 </div>
-                <fieldset className="ai-inline-models">
-                  <legend>对话模型</legend>
-                  {models.map((item) => (
-                    <button
-                      type="button"
-                      key={item.value}
-                      aria-pressed={model === item.value}
-                      onClick={() => {
-                        onModelChange(item.value);
-                      }}
-                    >
-                      <span>{item.label}</span>
-                      {model === item.value && <Check />}
-                    </button>
-                  ))}
-                </fieldset>
               </section>
             </AIFloatingMenu>
           )}

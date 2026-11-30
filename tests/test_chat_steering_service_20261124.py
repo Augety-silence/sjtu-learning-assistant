@@ -52,6 +52,29 @@ def test_original_input_is_saved_before_model_and_task_is_bound(service):
     assert other_session != session_id and other_task != task_id
 
 
+def test_credentials_masked_before_steering_event_and_idempotent_replay(service):
+    session_id, task_id, control = start(service)
+    synthetic_value='synthetic-steering-private-value'
+    first=service.ai_chat_steer(session_id,task_id,'请配置 API Key: '+synthetic_value,'private-request')
+    assert first==service.ai_chat_steer(session_id,task_id,'请配置 API Key: '+synthetic_value,'private-request')
+    import json
+    assert synthetic_value not in json.dumps(service.ai_tasks.get(task_id),ensure_ascii=False)
+    assert synthetic_value not in json.dumps(service.ai_chat_session(session_id),ensure_ascii=False)
+    assert '[masked_config_' in first['user_message']['content']
+
+
+def test_active_model_turn_cannot_replace_its_own_configuration(service):
+    session_id,task_id,_=start(service)
+    proposal=service._system_config_changes().propose(session_id,dict(target='appearance',changes={'theme_mode':'dark'}))
+    with patch.object(service,'update_settings') as save:
+        with pytest.raises(DashboardError,match='等回答完成'):
+            service.ai_config_change(session_id,proposal['proposal_id'],'apply')
+        save.assert_not_called()
+        service.ai_tasks.fail(task_id,'合成测试结束')
+        assert service.ai_config_change(session_id,proposal['proposal_id'],'apply')['status']=='applied'
+        save.assert_called_once()
+
+
 def test_supplement_is_same_task_fifo_and_idempotent_even_after_completion(service):
     session_id, task_id, control = start(service)
     first = service.ai_chat_steer(session_id, task_id, '改用中文', 'request-1')

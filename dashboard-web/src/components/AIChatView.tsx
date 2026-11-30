@@ -39,6 +39,7 @@ import {
   getAiWorkspaceStatus,
   getSettings,
   ingestAiAttachment,
+  maskAiConfigInput,
   pickAiAttachment,
   pickAiWorkspace,
   resumeAiChatMessageTask,
@@ -48,6 +49,7 @@ import {
 } from "@/lib/api";
 import { SETTINGS_CHANGED_EVENT } from "@/lib/chatDisplay";
 import { motionDuration, motionEase } from "@/lib/motion";
+import { mayContainCredential } from "@/lib/sensitiveConfig";
 import type {
   AIAgentPreset,
   AIChatMessage,
@@ -198,6 +200,7 @@ export function AIChatView({
   const [sessions, setSessions] = useState<AIChatSessionSummary[]>([]);
   const [active, setActive] = useState<AIChatSession | null>(null);
   const [draft, setDraft] = useState("");
+  const maskingRef = useRef(false);
   const [contextTitle, setContextTitle] = useState<string | null>(null);
   const [model, setModel] = useState<AIModel>("auto");
   const [depth, setDepth] = useState<AIThinkingDepth>("standard");
@@ -1475,11 +1478,25 @@ export function AIChatView({
       sessionTasks.tasks.current.get(active.id)?.controller.abort();
     }
   }, [active?.id, loading, busy, resumeRetryTick]);
-  const submit = (content: string) => {
-    const text =
+  const submit = async (content: string) => {
+    let text =
       content.trim() ||
       (attachments.length > 0 ? "请总结并分析这些附件。" : "");
     if (!text || attachmentBusy || !active || !selectedPresetId) return;
+    if (maskingRef.current) return;
+    if (mayContainCredential(text)) {
+      const origin = active.id;
+      maskingRef.current = true;
+      try {
+        text = (await maskAiConfigInput(origin, { content: text })).text;
+        if (activeSessionIdRef.current !== origin) return;
+      } catch {
+        setError("本地脱敏未完成，消息尚未发送。请使用钥匙图标输入敏感配置。");
+        return;
+      } finally {
+        maskingRef.current = false;
+      }
+    }
     if (!busy && readPersistedChatTask(active.id)) {
       setError("这段对话仍有任务在运行，正在重新连接，请稍候。");
       return;
@@ -1871,6 +1888,7 @@ export function AIChatView({
                     <AIChatMessageBubble
                       key={message.id}
                       message={message}
+                      sessionId={active.id}
                       trace={trace}
                       agentName={selectedPreset?.name ?? "学习 Agent"}
                       onOpenActivity={openActivity}
@@ -1923,6 +1941,7 @@ export function AIChatView({
           </ContentReveal>
 
           <AIChatComposer
+            sessionId={active?.id}
             draft={draft}
             workspace={workspace}
             onOpenWorkspace={() => setConfigPage("workspace")}

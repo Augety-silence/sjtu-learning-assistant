@@ -22,11 +22,13 @@ import {
   ChoiceMenu,
 } from "@/components/AIComposerChoice";
 import { AIComposerFooter } from "@/components/AIComposerFooter";
+import { AIConfigInput } from "@/components/AIConfigInput";
 import { AIFloatingMenu } from "@/components/AIFloatingMenu";
 import {
   AISelectedSkillAttachments,
   AISelectedSkills,
 } from "@/components/AISelectedSkills";
+import { AIVoiceInput } from "@/components/AIVoiceInput";
 import { Button } from "@/components/ui/Button";
 import type {
   AIAgentPreset,
@@ -54,6 +56,7 @@ function attachmentTextStatusLabel(attachment: AIManagedAttachment) {
 }
 export function AIChatComposer({
   draft,
+  sessionId,
   error,
   attachmentBusy,
   attachments,
@@ -90,6 +93,7 @@ export function AIChatComposer({
   onCancel,
 }: {
   draft: string;
+  sessionId?: string;
   workspace?: AIWorkspaceStatus | null;
   onOpenWorkspace?: () => void;
   onOpenResources?: (page: "skills" | "mcp") => void;
@@ -134,6 +138,10 @@ export function AIChatComposer({
     | "permission"
     | null
   >(null);
+  const [voiceStatus, setVoiceStatus] = useState("");
+  const [voiceOverflow, setVoiceOverflow] = useState("");
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const controlsRef = useRef<HTMLDivElement>(null);
   const resourceTrigger = useRef<HTMLButtonElement>(null);
   const hasDraft = Boolean(draft.trim()) || attachments.length > 0;
@@ -411,6 +419,37 @@ export function AIChatComposer({
           </div>
           <div className="ai-composer-actions" style={undefined}>
             {modelControls}
+            {sessionId && selectedPresetId === "general" && (
+              <AIConfigInput
+                key={`config-${sessionId}`}
+                sessionId={sessionId}
+                onText={(text) =>
+                  onDraftChange(
+                    draftRef.current + (draftRef.current ? "\n" : "") + text,
+                  )
+                }
+              />
+            )}
+            <AIVoiceInput
+              key={`voice-${sessionId}`}
+              onStatus={setVoiceStatus}
+              onText={(text) => {
+                const previous = draftRef.current;
+                const next =
+                  previous +
+                  (previous && !/\s$/.test(previous) ? " " : "") +
+                  text;
+                if (next.length > 4000) {
+                  setVoiceStatus(
+                    "识别文字超过草稿剩余空间，已保留在下方，可选择复制。",
+                  );
+                  setVoiceOverflow(text);
+                  return false;
+                }
+                onDraftChange(next);
+                textareaRef.current?.focus();
+              }}
+            />
             {showStop && (
               <Button
                 type="button"
@@ -451,24 +490,32 @@ export function AIChatComposer({
           </div>
         </div>
       </div>
-      {
-        <AIComposerFooter
-          workspace={workspace}
-          workspaceBusy={workspaceBusy}
-          workspaceError={workspaceError}
-          onChangeWorkspace={onChangeWorkspace}
-          onOpenWorkspace={onOpenWorkspace}
-          attachmentBusy={attachmentBusy}
-          attachmentCount={attachments.length}
-          onPickAttachment={onPickAttachment}
-          models={models}
-          model={model}
-          onModelChange={onModelChange}
-          openMenu={openMenu}
-          setOpenMenu={setOpenMenu}
-          length={draft.length}
+      {voiceOverflow && (
+        <textarea
+          aria-label="未插入草稿的完整识别文字，可选择复制"
+          readOnly
+          value={voiceOverflow}
+          rows={3}
         />
-      }
+      )}
+      {voiceStatus && (
+        <div className="ai-voice-status" role="status">
+          {voiceStatus}
+        </div>
+      )}
+      <AIComposerFooter
+        workspace={workspace}
+        workspaceBusy={workspaceBusy}
+        workspaceError={workspaceError}
+        onChangeWorkspace={onChangeWorkspace}
+        onOpenWorkspace={onOpenWorkspace}
+        attachmentBusy={attachmentBusy}
+        attachmentCount={attachments.length}
+        onPickAttachment={onPickAttachment}
+        openMenu={openMenu}
+        setOpenMenu={setOpenMenu}
+        length={draft.length}
+      />
     </form>
   );
 }

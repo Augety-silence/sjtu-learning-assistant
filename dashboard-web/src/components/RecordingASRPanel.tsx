@@ -50,6 +50,9 @@ export function RecordingASRPanel({
   const [state, setState] = useState<RecordingASRStatus | null>(null);
   const [jobs, setJobs] = useState<RecordingASRJobs>({ items: [] });
   const [consent, setConsent] = useState(false);
+  const [scope, setScope] = useState<"current_term" | "all_unfinished">(
+    settings.recording_asr_scope ?? "current_term",
+  );
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
@@ -95,26 +98,45 @@ export function RecordingASRPanel({
       setBusy("");
     }
   };
-  const enabled = state?.enabled ?? settings.recording_asr_enabled ?? false;
+  const scopeChanged =
+    scope !== (state?.scope ?? settings.recording_asr_scope ?? "current_term");
+  const enabled =
+    !scopeChanged &&
+    (state?.enabled ?? settings.recording_asr_enabled ?? false);
   const paused = state?.paused ?? settings.recording_asr_paused ?? true;
   const coverage = state?.coverage;
   const unavailable = disabled || Boolean(busy) || !settings.asr_key_saved;
   return (
-    <section aria-labelledby="recording-asr-title" style={{ marginTop: 20 }}>
-      <h4 id="recording-asr-title">全部未完成录播 → 完整原文 MD</h4>
+    <section className="asr-purpose" aria-labelledby="recording-asr-title">
+      <h4 id="recording-asr-title">课堂无字幕降级转写</h4>
       <p>
         保留现有字幕、完成稿和付费检查点。只需语音密钥，不需要聊天密钥。无时间戳原文不进入字幕轨道或时间轴；MD完成不代表
         AI 审阅或人工校对通过。
       </p>
+      <label className="asr-scope">
+        转写范围
+        <select
+          value={scope}
+          disabled={Boolean(busy) || Boolean(state?.busy)}
+          onChange={(e) => {
+            setScope(e.target.value as typeof scope);
+            setConsent(false);
+          }}
+        >
+          <option value="current_term">本学期无字幕录播</option>
+          <option value="all_unfinished">全部学期无字幕录播</option>
+        </select>
+      </label>
       {!enabled && (
-        <label>
+        <label className="asr-consent">
           <input
             type="checkbox"
             checked={consent}
             onChange={(e) => setConsent(e.target.checked)}
             disabled={Boolean(busy)}
           />
-          我同意将全部可访问课程中未完成的录播音频发送至已保存的语音接口，可能产生费用；授权和暂停状态保存在本机。
+          我同意将{scope === "current_term" ? "本学期" : "全部学期"}
+          无字幕且未完成转写的录播音频发送至已保存的语音接口。
         </label>
       )}
       <div className="settings-actions">
@@ -122,7 +144,7 @@ export function RecordingASRPanel({
           type="button"
           variant="outline"
           disabled={Boolean(busy)}
-          onClick={() => void run("scan", scanRecordingASR)}
+          onClick={() => void run("scan", () => scanRecordingASR(scope))}
         >
           扫描录播
         </Button>
@@ -133,10 +155,10 @@ export function RecordingASRPanel({
             onClick={() => {
               if (
                 window.confirm(
-                  `将全部未完成录播音频发送到 ${settings.asr_endpoint}，模型 ${settings.asr_model}，可能产生费用。授权后持续处理并在下次启动继续，直到暂停。确认开始？`,
+                  `将${scope === "current_term" ? "本学期" : "全部学期"}无字幕录播音频发送到 ${settings.asr_endpoint}，模型 ${settings.asr_model}，可能产生费用。授权后持续处理并在下次启动继续，直到暂停。确认开始？`,
                 )
               )
-                void run("start", () => startRecordingASR(true));
+                void run("start", () => startRecordingASR(true, scope));
             }}
           >
             授权并开始
@@ -204,6 +226,7 @@ export function RecordingASRPanel({
           </p>
         )}
       </div>
+      {coverage?.scope_error && <p role="status">{coverage.scope_error}</p>}
       {coverage && coverage.inaccessible_courses.length > 0 && (
         <details>
           <summary>未覆盖的课程</summary>

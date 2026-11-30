@@ -221,7 +221,8 @@ def _request_audio(*, path, api_key, endpoint, model):
 class RecordingASRService:
     def __init__(self, *, settings, discover_sources, fetch_subtitles, fetch_playback,
                  root: Path, markdown_root, on_updated=None, extractor=None,
-                 request_runner=None, key_provider=None, runtime_factory=None):
+                 request_runner=None, key_provider=None, runtime_factory=None, in_scope=None):
+        self.in_scope = in_scope or (lambda job: True)
         self.settings, self.discover_sources = settings, discover_sources
         self.fetch_subtitles, self.fetch_playback = fetch_subtitles, fetch_playback
         self.root = Path(root).absolute()
@@ -441,13 +442,13 @@ class RecordingASRService:
     def jobs(self, limit=100):
         limit = max(0, min(1000, int(limit)))
         with self._locked():
-            jobs = self._load_jobs()
+            jobs = [j for j in self._load_jobs() if self.in_scope(j)]
         return [self._preview(j) for j in sorted(jobs, key=lambda j: j.get("updated_at", 0), reverse=True)[:limit]]
 
     def status(self):
         with self._locked():
             manifest = self._manifest()
-            jobs = self._load_jobs()
+            jobs = [j for j in self._load_jobs() if self.in_scope(j)]
         counts = dict(Counter(j["state"] for j in jobs))
         counts["total"] = len(jobs)
         counts["requests"] = sum(j.get("request_count", 0) for j in jobs)
@@ -474,6 +475,10 @@ class RecordingASRService:
         return state["active"] is not None or state["state"] in {"running", "discovering"}
 
     def retry(self, source_id, confirm_unknown=False):
+        with self._locked():
+            existing = next((j for j in self._load_jobs() if j['source_id'] == source_id), None)
+        if existing is not None and not self.in_scope(existing):
+            raise RecordingASRError('source_outside_scope')
         _record({"source_id": source_id})
         with self._locked():
             path = self._directory(source_id) / "job.json"
@@ -559,7 +564,7 @@ class RecordingASRService:
                     self._discover()
                 if not self._cancelled():
                     with self._locked():
-                        job = next((j for j in self._load_jobs() if j["state"] in RUNNABLE), None)
+                        job = next((j for j in self._load_jobs() if j["state"] in RUNNABLE and self.in_scope(j)), None)
                     if job:
                         with self._locked():
                             latest = json.loads(_read(self._directory(job["source_id"]) / "job.json"))

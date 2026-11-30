@@ -423,6 +423,8 @@ class DashboardService:
             ai_workspace_config_path or customization_root / "ai_workspace.json"
         )
         self.ai_changes_dir = Path(ai_changes_dir or customization_root / "ai_file_changes")
+        self.ai_config_changes_dir = customization_root / "ai_config_changes"
+        self._config_vault_instance = None
         self.settings_store = settings_store or SettingsStore()
         from sjtu_learning_assistant.mail_send import MailSender
         self.mail_sender = MailSender(customization_root / "mail_outbox.sqlite3")
@@ -1046,6 +1048,16 @@ class DashboardService:
         """Discover every synced course; partial coverage is explicit."""
         metadata = transcript_course_metadata(self.engine)
         courses = self._subtitle_courses()
+        if self._effective_settings().recording_asr_scope == 'current_term':
+            from .current_term_markdown import latest_ids
+            with Session(self.engine) as session:
+                allowed = {str(cid) for cid in latest_ids(session)}
+            if not allowed:
+                self._recording_asr_coverage = dict(status='partial', total_courses=0, scanned_courses=0,
+                    inaccessible_courses=[], missing_sources=0, scope_error='无法可靠识别本学期，请先同步课程列表。')
+                return
+            courses = [(cid, name) for cid, name in courses if str(cid) in allowed]
+            metadata = {cid: row for cid, row in metadata.items() if str(cid) in allowed}
         known_ids = set(course_id for course_id, _ in courses)
         missing_courses = tuple(course_id for course_id in metadata if course_id not in known_ids)
         coverage = dict(status="scanning", total_courses=len(courses) + len(missing_courses), scanned_courses=0,
@@ -1096,7 +1108,8 @@ class DashboardService:
                     settings=self._effective_settings, discover_sources=self._recording_asr_sources,
                     fetch_subtitles=self.video_subtitles, fetch_playback=self.video,
                     root=self.local_projects_path.parent / "recording-asr" / "v1",
-                    markdown_root=lambda: Path(self._effective_settings().archive_root) / "Knowledge Markdown")
+                    markdown_root=lambda: Path(self._effective_settings().archive_root) / "Knowledge Markdown",
+                    in_scope=self._recording_asr_in_scope)
             return self._recording_asr_instance
 
     def _recording_asr_call(self, method, *args, **kwargs):
@@ -1166,14 +1179,31 @@ class DashboardService:
         total = self._recording_asr_call("status").get("counts", dict()).get("total", len(items))
         return dict(items=items, total=total, truncated=total > len(items))
 
-    def recording_asr_scan(self):
+    def _recording_asr_in_scope(self, job):
+        if self._effective_settings().recording_asr_scope == 'all_unfinished':
+            return True
+        from .current_term_markdown import latest_ids
+        with Session(self.engine) as session:
+            return str(job.get('course_id')) in {str(cid) for cid in latest_ids(session)}
+
+    def _set_recording_scope(self, scope):
+        if scope not in ('current_term', 'all_unfinished'):
+            raise DashboardError('录播范围不正确。')
+        if scope != self._effective_settings().recording_asr_scope:
+            self._notify_recording_asr_settings()
+            self.settings_store.update(dict(recording_asr_scope=scope, recording_asr_enabled=False, recording_asr_paused=True))
+
+    def recording_asr_scan(self, scope=None):
+        if scope is not None:
+            self._set_recording_scope(scope)
         return self._recording_asr_call("scan")
 
-    def recording_asr_start(self, *, consent):
+    def recording_asr_start(self, *, consent, scope=None):
         if consent is not True:
             raise DashboardError("尚未授权批量外发录播音频。")
-        self.settings_store.update(dict(recording_asr_enabled=True, recording_asr_paused=False,
-                                       recording_asr_scope="all_unfinished"))
+        if scope is not None:
+            self._set_recording_scope(scope)
+        self.settings_store.update(dict(recording_asr_enabled=True, recording_asr_paused=False))
         try:
             return self._recording_asr_call("start", consent=True)
         except Exception:
@@ -3015,6 +3045,7 @@ class DashboardService:
             self._discard_ai_client()
         except (SettingsError, AIKeychainError) as exc:
             raise DashboardError(str(exc)) from exc
+        self._bump_config_revision('ai')
         return self.settings_status()
 
     @staticmethod
@@ -3419,6 +3450,92 @@ class DashboardService:
         except Exception:
             pass
 
+    def _config_vault(self):
+        from .sensitive_config import SensitiveConfigVault
+        with self._client_lock:
+            if getattr(self, '_config_vault_instance', None) is None:
+                self._config_vault_instance = SensitiveConfigVault()
+            return self._config_vault_instance
+
+    def _mask_chat_input(self, scope, content, attachment_ids=None):
+        from .sensitive_config import CONFIG_INTENT, REF_IN_TEXT, SensitiveConfigError
+        try:
+            text = self._config_vault().safe(scope, content.strip(), trusted=True)
+        except SensitiveConfigError as exc:
+            raise DashboardError(str(exc), category='privacy', retryable=False) from None
+        if attachment_ids and (CONFIG_INTENT.search(content) or REF_IN_TEXT.search(text)):
+            raise DashboardError('配置消息请只粘贴文本，先移除附件；截图和文档中的敏感信息尚未完成本地脱敏。', category='privacy', retryable=False)
+        return text
+
+    def _system_config_changes(self):
+        from .system_config_changes import SystemConfigChanges
+        with self._client_lock:
+            if not hasattr(self, '_config_changes_instance'):
+                self._config_changes_instance = SystemConfigChanges(self.ai_config_changes_dir,self._config_vault(),self._effective_settings,self._apply_system_config,self._config_revision)
+            return self._config_changes_instance
+
+    def _config_revision(self,target):
+        with self._client_lock:
+            return getattr(self,'_config_revisions',{}).get(target,0)
+
+    def _bump_config_revision(self,target):
+        with self._client_lock:
+            if not hasattr(self,'_config_revisions'):self._config_revisions={}
+            self._config_revisions[target]=self._config_revisions.get(target,0)+1
+
+    def _apply_system_config(self, target, changes, key):
+        # 此回调只由界面的 apply 入口调用，模型 registry 只持有 propose 回调。
+        if key is not None:
+            self.save_credential(target,key,changes.get('mail_account',self._effective_settings().mail_account))
+        if changes:
+            self.update_settings(changes)
+
+    def ai_config_change(self, session_id, proposal_id, action='get'):
+        from .sensitive_config import SensitiveConfigError
+        if type(session_id) is not str or len(session_id)>36:
+            raise DashboardError('对话标识无效。')
+        with Session(self.engine) as session:
+            if session.get(AIChatSession,session_id) is None:
+                raise DashboardError('对话不存在或已被删除。')
+            if action=='apply' and active_chat_task(session,session_id):
+                raise DashboardError('当前对话仍在执行，请等回答完成后确认保存配置。',category='configuration',retryable=True)
+        try:
+            service = self._system_config_changes()
+            return service.get(proposal_id,session_id) if action=='get' else service.act(proposal_id,session_id,action)
+        except SensitiveConfigError as exc:
+            raise DashboardError(str(exc),category='configuration',retryable=False) from None
+
+    def ai_mask_config_input(self, session_id, content=None, target=None, credential=None, api_url=None, model=None):
+        from .system_config_changes import TARGETS
+        from .sensitive_config import SensitiveConfigError
+        if type(session_id) is not str or len(session_id)>36:
+            raise DashboardError('对话标识无效。')
+        with Session(self.engine) as session:
+            if session.get(AIChatSession,session_id) is None:
+                raise DashboardError('对话不存在或已被删除。')
+        if content is not None:
+            if any(value is not None for value in (target,credential,api_url,model)) or type(content) is not str or len(content)>4000:
+                raise DashboardError('配置输入字段不正确。')
+            return {'text':self._mask_chat_input(session_id,content)}
+        if type(target) is not str or target not in TARGETS or target=='appearance' or type(credential) is not str or not credential.strip():
+            raise DashboardError('请选择配置类型并输入密钥或密码。')
+        changes = {}
+        if api_url:
+            if target not in ('ai','asr'):
+                raise DashboardError('此配置不接受 API 网址。')
+            changes['ai_base_url' if target=='ai' else 'asr_endpoint'] = api_url
+        if model:
+            if target not in ('ai','asr'):
+                raise DashboardError('此配置不接受模型名称。')
+            changes['ai_model' if target=='ai' else 'asr_model'] = model
+        changes = validate_settings_payload(changes,partial=True) if changes else {}
+        try:
+            ref = self._config_vault().seal(session_id,credential)
+            self._config_vault().bind(session_id,ref,target)
+        except SensitiveConfigError as exc:
+            raise DashboardError(str(exc),category='privacy',retryable=False) from None
+        return {'text':'请为 '+TARGETS[target][0]+' 生成系统配置提议（待我确认）：'+json.dumps(dict(target=target,changes=changes,credential_ref=ref),ensure_ascii=False)}
+
     def ai_chat_send(
         self,
         session_id: str,
@@ -3463,7 +3580,7 @@ class DashboardService:
             ]
         except AIFileError as exc:
             raise DashboardError(str(exc)) from None
-        text = content.strip()
+        text = self._mask_chat_input(session_id, content, selected_attachment_ids)
         settings = self._effective_settings()
         selected_model, selected_depth = self._chat_model(model, depth, settings.ai_model)
         try:
@@ -3674,6 +3791,9 @@ class DashboardService:
                 else raw_client
             )
             assert client is not None
+            from .sensitive_config import MaskedAIClient
+            vault = self._config_vault()
+            client = MaskedAIClient(client,vault,session_id)
             options = CHAT_DEPTH_OPTIONS[selected_depth]
             registry = ReadOnlyToolRegistry(
                     self.engine,
@@ -3688,6 +3808,9 @@ class DashboardService:
                     external_mcp=external,
                     skill_packages=self._skill_packages(),
                     selected_skills=selected_skills if preset.id=='general' else [dict(s,allow_scripts=False) for s in selected_skills],
+                    system_config=self._system_config_changes() if preset.id=='general' else None,
+                    config_scope=session_id,
+                    sanitizer=lambda value: vault.safe(session_id,value),
                 )
             if steering_control is not None:
                 steering_control.attach_registry(registry)
@@ -3721,7 +3844,7 @@ class DashboardService:
 
         now = self.now()
         trace_id = str(uuid.uuid4())
-        safe_tool_runs = [dict(run) for run in agent_result.tool_runs]
+        safe_tool_runs = self._config_vault().safe(session_id,[dict(run) for run in agent_result.tool_runs])
         # 仅重试持久化事务，不重复模型调用，并保留本地分支的时间/附件字段。
         for save_attempt in range(2):
             try:
@@ -3759,8 +3882,8 @@ class DashboardService:
                         session_id=session_id,
                         sequence=next_sequence if persisted_user_id is not None else next_sequence + 1,
                         role="assistant",
-                        content=agent_result.content,
-                        reasoning_content=agent_result.reasoning_content,
+                        content=self._config_vault().safe(session_id,agent_result.content),
+                        reasoning_content=self._config_vault().safe(session_id,agent_result.reasoning_content),
                         model=selected_model,
                         trace_id=trace_id,
                         created_at=now,
@@ -3851,7 +3974,8 @@ class DashboardService:
         # 页面上下文（如“来自：概览”）只决定证据范围；预算始终按学习对话计，
         # 否则会套用概览页“单次调用”的预算，多步工具调用在第 2 次就失败。
         try:
-            snapshot, original_id = create_chat_task(self.ai_tasks, context, session_id, content.strip(), selected_model, selected_attachments)
+            text = self._mask_chat_input(session_id,content,selected_attachments)
+            snapshot, original_id = create_chat_task(self.ai_tasks, context, session_id, text, selected_model, selected_attachments)
         except AITaskError as exc:
             raise DashboardError(str(exc)) from None
         task_id = str(snapshot["task"]["id"])
@@ -3861,7 +3985,7 @@ class DashboardService:
             kwargs={
                 "task_id": task_id,
                 "session_id": session_id,
-                "content": content,
+                "content": text,
                 "model": model,
                 "depth": depth,
                 "preset_id": preset_id,
@@ -3965,7 +4089,7 @@ class DashboardService:
             raise DashboardError('补充消息不能为空或超过 4000 字。')
         if type(request_id) is not str or not request_id.strip() or len(request_id) > 128 or not request_id.isprintable():
             raise DashboardError('补充消息请求标识无效。')
-        text = content.strip()
+        text = self._mask_chat_input(session_id,content,attachment_ids)
         if attachment_ids is None:
             identities = []
         elif type(attachment_ids) is list and len(attachment_ids) <= 20 and all(type(identity) is int and 0 < identity <= 9_007_199_254_740_991 for identity in attachment_ids):
@@ -4026,7 +4150,7 @@ class DashboardService:
                         session.add_all(AIChatMessageAttachment(message_id=row.id, managed_file_id=identity, position=index)
                                         for index, identity in enumerate(identities))
                         payload = dict(content=text, message_id=row.id, request_id=request_id, attachment_ids=identities,
-                                       attachment_context=summaries)
+                                       attachment_context=self._config_vault().safe(session_id,summaries))
                         self.ai_tasks._event(session, task_id, 'steering_requested', payload)
                         session.get(AIChatSession, session_id).updated_at = self.now()
                         return self._chat_message_dto(row, [], metadata), payload
@@ -4072,7 +4196,8 @@ class DashboardService:
         client = self._get_ai_client(settings, required=True)
         assert client is not None
         try:
-            reply = client.chat(messages, context=self._learning_context())
+            from .sensitive_config import MaskedAIClient
+            reply = MaskedAIClient(client,self._config_vault(),'legacy').chat(messages, context=self._learning_context())
         except AIKeychainError:
             # 与 ai_chat_send / _run_knowledge_compiler_ai 保持同一凭据分类，
             # 否则 keychain 瞬时不可读会穿透成无文案的内部错误并被误判为可重试。
@@ -4316,6 +4441,13 @@ class DashboardService:
                 "daily_limit": 0,
                 "output_root": str(Path(settings.archive_root) / "Knowledge Markdown")}
 
+    def course_markdown_recover(self, source_id, action, request_id, markdown=None):
+        self.start_course_markdown_sync()
+        try:
+            return self._course_markdown_instance.request_recovery(source_id, action, request_id, markdown)
+        except DocumentTextError as exc:
+            raise DashboardError(str(exc)) from None
+
     def compilation_diagnostics(self) -> dict[str, Any]:
         """Strictly read-only, asynchronous local snapshot; no credential or provider lookup."""
         from .compilation_diagnostics import DiagnosticSnapshotCache, catalog_snapshot, asr_snapshot_counts, ffmpeg_status
@@ -4524,6 +4656,10 @@ class DashboardService:
         with self._client_lock:
             if self._closed:
                 return
+        if getattr(self, "_dictation", None) is not None:
+            self._dictation.cancel()
+        if getattr(self, '_config_vault_instance', None) is not None:
+            self._config_vault_instance.close()
         self.prepare_recording_asr_quit()
         subtitles = getattr(self, "_subtitle_sync_instance", None)
         if subtitles is not None:
@@ -4602,6 +4738,7 @@ class DashboardService:
                 raise DashboardError("配置类型不受支持。")
         except (CredentialStoreError, AIKeychainError, ASRError) as exc:
             raise DashboardError(str(exc)) from exc
+        self._bump_config_revision(kind)
         return self.settings_status()
 
     def delete_credential(self, kind: object, account: object = "") -> dict[str, Any]:
@@ -4630,6 +4767,7 @@ class DashboardService:
                 raise DashboardError("配置类型不受支持。")
         except (CredentialStoreError, AIKeychainError, ASRError) as exc:
             raise DashboardError(str(exc)) from exc
+        self._bump_config_revision(kind)
         return self.settings_status()
 
     def update_settings(self, payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -4649,7 +4787,31 @@ class DashboardService:
             self._discard_ai_client()
         if {"archive_root", "ai_enabled", "ai_base_url", "ai_key_saved", "course_markdown_enabled", "course_markdown_daily_calls", "current_term_md_enabled"} & set(payload):
             self._notify_course_markdown_sync(settings_changed=True)
+        from .system_config_changes import TARGETS
+        for target,(_,fields) in TARGETS.items():
+            if set(fields)&set(changes):self._bump_config_revision(target)
         return self.settings_status()
+
+    def speech_input(self, action, recording_id=None, content_base64=None, mime_type=None):
+        from .speech_input import NativeDictation, transcribe_upload
+        try:
+            if action == 'upload':
+                return transcribe_upload(content_base64, mime_type, self._effective_settings())
+            with self._client_lock:
+                recorder = getattr(self, '_dictation', None)
+                if recorder is None:
+                    recorder = self._dictation = NativeDictation()
+            if action == 'start':
+                if not self._effective_settings().asr_key_saved:
+                    raise ASRError('请在设置 → 语音识别中保存语音接口和密钥。')
+                return recorder.start()
+            if action == 'finish':
+                return recorder.finish(recording_id, self._effective_settings())
+            if action == 'cancel':
+                return recorder.cancel(recording_id)
+            raise ASRError('语音输入操作不正确。')
+        except ASRError as exc:
+            raise DashboardError(str(exc)) from None
 
     def transcribe_selected_audio(self, path: Path) -> dict[str, Any]:
         settings = self._effective_settings()

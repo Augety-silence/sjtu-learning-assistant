@@ -215,8 +215,13 @@ class ReadOnlyToolRegistry:
         external_mcp=None,
         skill_packages=None,
         selected_skills=None,
+        system_config=None,
+        config_scope=None,
+        sanitizer=None,
     ) -> None:
         self.native_calendar = native_calendar
+        self.sanitizer = sanitizer or (lambda value:value)
+        self.system_config, self.config_scope = system_config, config_scope
         self._extension_definitions = {}
         self.engine = engine
         self.mail_account = mail_account
@@ -247,6 +252,9 @@ class ReadOnlyToolRegistry:
         }
         if course_file_resolver is not None:
             self._handlers["read_course_file_text"] = self._read_course_file_text
+        if system_config is not None:
+            self._handlers['get_system_config'] = self._get_system_config
+            self._handlers['propose_system_config'] = self._propose_system_config
         if compiled_knowledge is not None:
             self._handlers.update({"list_compiled_knowledge": self._knowledge_sources,
                                    "get_knowledge_status": self._knowledge_status,
@@ -281,6 +289,20 @@ class ReadOnlyToolRegistry:
                 parameters={'type':'object','properties':{'skill_id':{'type':'string','enum':[s['id'] for s in selected_skills if s.get('allow_scripts')]},'path':{'type':'string'},'args':{'type':'array','items':{'type':'string'},'maxItems':24}},'required':['skill_id','path'],'additionalProperties':False}
                 self._extension_definitions['run_skill_script']={'name':'run_skill_script','description':'运行用户已明确允许的技能包 scripts 脚本，按本机进程权限执行，45秒超时。输出文件保存到本次技能输出目录；返回运行编号和文件列表。','parameters':parameters}
                 self._handlers['run_skill_script']=lambda raw:self._skill_call(skill_packages,identities,'run',raw)
+
+    def _get_system_config(self, raw):
+        if raw != {}:
+            raise AgentToolError('读取设置不接受额外参数。')
+        return self.sanitizer(self.system_config.guide()), {}
+
+    def _propose_system_config(self, raw):
+        from ..sensitive_config import SensitiveConfigError
+        from ..local_settings import SettingsError
+        try:
+            result = self.system_config.propose(self.config_scope,raw)
+            return result, {'target':result['target'], 'has_credential':result['has_credential']}
+        except (SensitiveConfigError,SettingsError) as exc:
+            raise AgentToolError(str(exc),category='validation',retryable=False) from None
 
     def _extension_call(self, function, *args):
         from ..external_mcp import MCPClientError
@@ -361,6 +383,8 @@ class ReadOnlyToolRegistry:
             "read_ai_attachment_text": ("按附件 ID 按需读取有上限的正文，不接受路径", {"type": "object", "properties": {"attachment_id": {"type": "integer", "minimum": 1, "maximum": MAX_ATTACHMENT_ID}, "max_chars": {"type": "integer", "minimum": 1, "maximum": 12000}}, "required": ["attachment_id"], "additionalProperties": False}),
         }
         schemas.update(CALENDAR_SCHEMAS)
+        from sjtu_learning_assistant.system_config_changes import tool_schemas
+        schemas.update(tool_schemas())
         from sjtu_learning_assistant.office_documents import office_tool_schemas
         schemas.update(office_tool_schemas())
         # 学期范围共用 desktop/MCP 契约，禁止用同名课程或文件夹名猜身份。
@@ -381,11 +405,12 @@ class ReadOnlyToolRegistry:
         if name not in allowed_tools:
             raise AgentToolError("当前 agent preset 未授权该工具。")
         try:
-            result, arg_summary = self._handlers[name](arguments)
+            result, arg_summary = self._handlers[name](self.sanitizer(arguments))
         except SQLAlchemyError:
             # loop 只捕获 AgentToolError；数据库锁/损坏不应让整轮对话失败。
             raise AgentToolError("本地数据库暂时不可用，请稍后重试。", category="execution") from None
-        result = _bounded_payload(result)
+        result = _bounded_payload(self.sanitizer(result))
+        arg_summary = self.sanitizer(arg_summary)
         items = result.get("items")
         summary = {
             "status": "ok",
@@ -403,6 +428,8 @@ class ReadOnlyToolRegistry:
             summary["approval"] = "pending_user"
             if result.get("artifact"):
                 summary["artifact"] = result["artifact"]
+        if name == 'propose_system_config':
+            summary.update(proposal_id=result['proposal_id'],target=result['target'],approval='pending_user')
         if name in {"read_course_file_text", "read_ai_attachment_text", "read_workspace_file"}:
             # 正文读取类工具：把“读到第几页 / 是否可读”放进安全摘要，便于逐轮核对。
             content_status = result.get("status")

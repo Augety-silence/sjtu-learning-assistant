@@ -10,6 +10,7 @@
 | httpx、httpcore | BSD-3-Clause | https://github.com/encode/httpx；https://github.com/encode/httpcore |
 | anyio、h11 | MIT | https://github.com/agronholm/anyio；https://github.com/python-hyper/h11 |
 | certifi | MPL-2.0 | https://github.com/certifi/python-certifi |
+| cryptography | Apache-2.0 OR BSD-3-Clause | https://github.com/pyca/cryptography；用于本地短期凭据的认证加密，分发包保留许可证元数据。 |
 | idna、MarkupSafe | BSD-3-Clause | https://github.com/kjd/idna；https://github.com/pallets/markupsafe |
 | typing_extensions | PSF-2.0 | https://github.com/python/typing_extensions |
 | keyring、jaraco.classes、jaraco.context、jaraco.functools、more-itertools | MIT | https://github.com/jaraco/keyring；https://github.com/jaraco/jaraco.classes；https://github.com/jaraco/jaraco.context；https://github.com/jaraco/jaraco.functools；https://github.com/more-itertools/more-itertools |

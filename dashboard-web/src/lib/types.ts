@@ -510,7 +510,7 @@ export interface SettingsStatus {
   asr_key_saved?: boolean;
   recording_asr_enabled?: boolean;
   recording_asr_paused?: boolean;
-  recording_asr_scope?: "all_unfinished";
+  recording_asr_scope?: "all_unfinished" | "current_term";
   course_markdown_enabled: boolean;
   current_term_md_enabled?: boolean;
   course_markdown_daily_calls: number;
@@ -548,6 +548,17 @@ export interface CourseMarkdownStatus {
   pending: number;
   failed: number;
   issues: string[];
+  issue_items?: CourseSyncIssue[];
+}
+export interface CourseSyncIssue {
+  source_id: string;
+  name: string;
+  course: string;
+  status: string;
+  reason: string;
+  advice: string;
+  text_ready: boolean;
+  last_recovery?: { status: string; action: string; error?: string };
 }
 
 export interface MarkdownProgressGroup {
@@ -1593,6 +1604,7 @@ export interface RecordingASRStatus {
   scope?: string;
   counts?: Record<string, number>;
   coverage?: {
+    scope_error?: string;
     status: string;
     total_courses: number | null;
     scanned_courses: number;
@@ -1608,4 +1620,21 @@ export interface RecordingASRJobs {
   items: Array<RecordingASRJob>;
   total?: number;
   truncated?: boolean;
+}
+export interface AIConfigChange {
+  proposal_id: string;
+  target: string;
+  title: string;
+  changes: Record<string, string | boolean>;
+  before: Record<string, string | boolean>;
+  status:
+    | "pending"
+    | "applied"
+    | "rejected"
+    | "expired"
+    | "conflict"
+    | "applying"
+    | "failed";
+  has_credential: boolean;
+  error: string;
 }

@@ -1,0 +1,85 @@
+// @vitest-environment jsdom
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  AIConfigChangeCard,
+  configChangeIds,
+} from "@/components/AIConfigChangeCard";
+import { getAiConfigChange } from "@/lib/api";
+import type { AIConfigChange } from "@/lib/types";
+
+vi.mock("@/lib/api", () => ({ getAiConfigChange: vi.fn() }));
+const pending: AIConfigChange = {
+  proposal_id: "a".repeat(32),
+  target: "ai",
+  title: "AI 模型",
+  changes: { ai_base_url: "https://api.example.com/v1" },
+  before: { ai_base_url: "https://old.example.com/v1" },
+  has_credential: true,
+  status: "pending",
+  error: "",
+};
+beforeEach(() => {
+  vi.mocked(getAiConfigChange).mockReset();
+  vi.mocked(getAiConfigChange).mockResolvedValue(pending);
+});
+it("确认前仅预览，确认后更新状态且不展示密钥", async () => {
+  render(
+    <AIConfigChangeCard sessionId="session" proposalId={pending.proposal_id} />,
+  );
+  await screen.findByText("https://api.example.com/v1");
+  expect(getAiConfigChange).toHaveBeenCalledTimes(1);
+  expect(screen.getByText(/本地加密暂存/)).toBeTruthy();
+  vi.mocked(getAiConfigChange).mockResolvedValue({
+    ...pending,
+    status: "applied",
+  });
+  fireEvent.click(screen.getByRole("button", { name: "确认保存" }));
+  await screen.findByText("已保存");
+  expect(getAiConfigChange).toHaveBeenLastCalledWith(
+    "session",
+    pending.proposal_id,
+    "apply",
+  );
+  expect(screen.queryByRole("button", { name: "确认保存" })).toBeNull();
+});
+it("失效与失败状态不允许直接重放写入", async () => {
+  vi.mocked(getAiConfigChange).mockResolvedValue({
+    ...pending,
+    status: "expired",
+    error: "请重新输入配置",
+  });
+  render(
+    <AIConfigChangeCard sessionId="session" proposalId={pending.proposal_id} />,
+  );
+  await screen.findByText("请重新输入配置");
+  expect(screen.queryByRole("button", { name: "确认保存" })).toBeNull();
+});
+it("只从成功配置工具中提取去重后的提议 ID", () => {
+  expect(
+    configChangeIds([
+      {
+        tool_name: "propose_system_config",
+        phase: "model",
+        status: "ok",
+        arguments_summary: {},
+        result_summary: { proposal_id: pending.proposal_id },
+      },
+      {
+        tool_name: "propose_system_config",
+        phase: "model",
+        status: "rejected",
+        arguments_summary: {},
+        result_summary: { proposal_id: "b".repeat(32) },
+      },
+    ]),
+  ).toEqual([pending.proposal_id]);
+});
+
+afterEach(cleanup);

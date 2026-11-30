@@ -10,6 +10,7 @@ import {
   getAiWorkspaceStatus,
   getSettings,
   ingestAiAttachment,
+  maskAiConfigInput,
   pickAiAttachment,
   pickAiWorkspace,
   resumeAiChatMessageTask,
@@ -84,6 +85,9 @@ vi.mock("@/lib/api", () => ({
   getAiChatSessions: vi.fn(async () => ({ items: [] })),
   getAiChatSession: vi.fn(),
   getSettings: vi.fn(async () => defaultSettings),
+  maskAiConfigInput: vi.fn(async () => ({
+    text: "API Key: [masked_config_" + "a".repeat(32) + "]",
+  })),
   updateSettings: vi.fn(async (change) => ({ ...defaultSettings, ...change })),
   createAiChatSession: vi.fn(async () => ({
     id: "session-1",
@@ -184,6 +188,32 @@ afterEach(() => {
 });
 
 describe("AIChatView", () => {
+  it("敏感消息在任务重试记录持久化之前已在本地脱敏", async () => {
+    vi.mocked(sendAiChatMessage).mockImplementationOnce(
+      (_session, _content, _model, _depth, _preset, _attachments, options) => {
+        options?.onTaskStart?.("task-masked");
+        return new Promise(() => undefined);
+      },
+    );
+    render(<AIChatView onBack={vi.fn()} />);
+    const input = await screen.findByRole("textbox", { name: "输入问题" });
+    fireEvent.change(input, {
+      target: { value: "API Key: synthetic-frontend-private-value" },
+    });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() =>
+      expect(
+        window.localStorage.getItem("ai-chat-running-task:session-1"),
+      ).toContain("[masked_config_"),
+    );
+    expect(
+      window.localStorage.getItem("ai-chat-running-task:session-1"),
+    ).not.toContain("synthetic-frontend-private-value");
+    expect(vi.mocked(sendAiChatMessage).mock.calls.at(-1)?.[1]).not.toContain(
+      "synthetic-frontend-private-value",
+    );
+    expect(maskAiConfigInput).toHaveBeenCalled();
+  });
   it("loads presets and presents the workspace as a learning-data agent", async () => {
     render(<AIChatView onBack={vi.fn()} />);
 

@@ -103,14 +103,14 @@ it("工作区名就地展开目录、文件、模型配置，修改前确认不�
     />,
   );
   fireEvent.click(screen.getByRole("button", { name: "Trial" }));
-  const config = screen.getByRole("dialog", { name: "当前对话配置" });
+  const config = screen.getByRole("dialog", { name: "工作区配置" });
   expect(config.closest("[data-ai-floating-menu]")).toBeTruthy();
   fireEvent.click(within(config).getByRole("button", { name: "更换工作区" }));
   expect(change).toHaveBeenCalledWith("pick");
-  fireEvent.click(
-    within(config).getByRole("button", { name: "DeepSeek Flash" }),
-  );
-  expect(model).toHaveBeenCalledWith("deepseek-chat");
+  expect(
+    within(config).queryByRole("button", { name: "DeepSeek Flash" }),
+  ).toBeNull();
+  expect(model).not.toHaveBeenCalled();
   fireEvent.click(within(config).getByRole("button", { name: "添加本地文件" }));
   expect(attachment).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole("button", { name: "修改前确认" }));

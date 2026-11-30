@@ -30,7 +30,7 @@ import {
   validateName,
 } from "./driveUtils";
 
-function DialogFrame({
+export function DialogFrame({
   title,
   description,
   busy = false,
@@ -102,7 +102,7 @@ function DialogFrame({
             <X aria-hidden="true" />
           </Button>
         </header>
-        {children}
+        <div className="drive-dialog-content">{children}</div>
         <footer className="drive-dialog-footer">{footer}</footer>
       </section>
     </div>,

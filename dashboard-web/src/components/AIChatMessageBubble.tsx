@@ -2,6 +2,10 @@ import { Check, ChevronDown, Copy, FileText } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { memo, useEffect, useId, useRef, useState } from "react";
 import aiAgentLogo from "@/assets/ai-agent-logo.png";
+import {
+  AIConfigChangeCard,
+  configChangeIds,
+} from "@/components/AIConfigChangeCard";
 import { InlineAgentExecution } from "@/components/AIExecutionCard";
 import { AIFileChangeCard, fileChangeIds } from "@/components/AIFileChangeCard";
 import { MessageMarkdown } from "@/components/AIMarkdown";
@@ -43,6 +47,7 @@ export const AIChatMessageBubble = memo(function AIChatMessageBubble({
   running = false,
   startedAt,
   liveStatus,
+  sessionId,
 }: {
   message: AIChatMessage;
   trace?: AIAgentTrace | null;
@@ -55,6 +60,7 @@ export const AIChatMessageBubble = memo(function AIChatMessageBubble({
   running?: boolean;
   startedAt?: number | string | null;
   liveStatus?: AIAgentLiveStatus | null;
+  sessionId?: string;
 }) {
   const collapsible =
     message.role === "user" && isLongUserMessage(message.content);
@@ -181,6 +187,17 @@ export const AIChatMessageBubble = memo(function AIChatMessageBubble({
             {expanded ? "收起" : `展开全文（共 ${message.content.length} 字）`}
           </button>
         )}
+        {message.role === "assistant" &&
+          sessionId &&
+          configChangeIds(trace?.tool_runs ?? message.tool_runs).map(
+            (proposalId) => (
+              <AIConfigChangeCard
+                key={proposalId}
+                sessionId={sessionId}
+                proposalId={proposalId}
+              />
+            ),
+          )}
         {message.role === "assistant" &&
           fileChangeIds(trace?.tool_runs ?? message.tool_runs).map(
             (changeId) => (
