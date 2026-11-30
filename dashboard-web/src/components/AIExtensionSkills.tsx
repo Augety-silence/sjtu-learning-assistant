@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import { ExtensionConfigDialog } from "@/components/ExtensionConfigDialog";
 import { invoke } from "@/lib/api";
 import type { AIAgentPresetsResult, AIExtensionSkill } from "@/lib/types";
+import { usePageDraft } from "@/lib/usePageDraft";
 import { SkillIcon } from "./SkillIcon";
 
 export function ExtensionSwitch({
@@ -40,8 +41,11 @@ export function AIExtensionSkills({
 }) {
   const [source, setSource] = useState<"builtin" | "user">("builtin");
   const [selected, setSelected] = useState<string | null>(null);
-  const [content, setContent] = useState("");
-  const [file, setFile] = useState("");
+  const [content, setContent] = usePageDraft(
+    "AIExtensionSkills.tsx:content",
+    "",
+  );
+  const [file, setFile] = usePageDraft("AIExtensionSkills.tsx:file", "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const readRequest = useRef(0);

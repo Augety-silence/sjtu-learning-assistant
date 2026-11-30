@@ -7,6 +7,7 @@ import type {
   MarkdownProgressGroup,
   MarkdownSyncProgressState,
 } from "@/lib/types";
+import { CourseRecoveryProgress } from "./CourseRecoveryProgress";
 
 const reasons: Record<string, string> = {
   timeout: "请求超时",
@@ -262,6 +263,36 @@ export function MarkdownSyncProgress({
           )}
           {data && (
             <>
+              {!!data.recoveries?.length && (
+                <section
+                  className="markdown-progress-row"
+                  aria-label="单份课件重试"
+                >
+                  <h3>单份课件重试</h3>
+                  {data.recoveries
+                    .slice()
+                    .sort((a, b) =>
+                      (
+                        b.last_recovery?.updated_at ??
+                        b.last_recovery?.started_at ??
+                        ""
+                      ).localeCompare(
+                        a.last_recovery?.updated_at ??
+                          a.last_recovery?.started_at ??
+                          "",
+                      ),
+                    )
+                    .slice(0, 5)
+                    .map((item) => (
+                      <div key={item.source_id}>
+                        <p title={item.name}>{item.name}</p>
+                        {item.last_recovery && (
+                          <CourseRecoveryProgress value={item.last_recovery} />
+                        )}
+                      </div>
+                    ))}
+                </section>
+              )}
               <ProgressRow name="课件" group={data.courses} />
               {data.current_term_md && (
                 <section

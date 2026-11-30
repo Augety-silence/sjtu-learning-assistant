@@ -16,14 +16,17 @@ import {
 } from "@/components/AISelectedSkills";
 import { V2VideoControls } from "@/components/V2VideoControls";
 import type { AIExtensionSkill } from "@/lib/types";
+import { pageDrafts } from "@/lib/usePageDraft";
 
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/api", () => ({ invoke }));
 beforeEach(() => {
+  pageDrafts.clear();
   document.documentElement.dataset.uiRelease = "2";
   invoke.mockReset();
 });
 afterEach(() => {
+  pageDrafts.clear();
   cleanup();
   document.documentElement.dataset.uiRelease = "classic";
 });

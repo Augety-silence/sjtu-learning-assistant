@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getCalendar, getTimetableSchedule, invoke } from "@/lib/api";
 import { cleanup, fireEvent, render, screen, waitFor } from "@/test/render";
 import type { NativeEvent } from "@/v2/nativeCalendar";
@@ -28,7 +28,14 @@ const event: NativeEvent = {
   recurring: false,
   alarms: [],
 };
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(
+    new Date(now.getFullYear(), now.getMonth(), now.getDate(), 17),
+  );
+});
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   localStorage.clear();
   sessionStorage.clear();

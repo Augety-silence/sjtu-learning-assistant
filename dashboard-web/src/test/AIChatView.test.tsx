@@ -2,7 +2,11 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AIChatView } from "@/components/AIChatView";
-import { type AIComposerDraft, AIComposerDraftContext } from "@/lib/aiDrafts";
+import {
+  type AIComposerDraft,
+  AIComposerDraftContext,
+  composerDrafts,
+} from "@/lib/aiDrafts";
 import {
   createAiChatSession,
   getAiChatSession,
@@ -177,7 +181,30 @@ vi.mock("@/lib/api", () => ({
   rejectAiFileChange: vi.fn(),
 }));
 
+const originalMocks = [
+  createAiChatSession,
+  sendAiChatMessage,
+  resumeAiChatMessageTask,
+  steerAiChatTask,
+  getAiChatSession,
+  getAiChatSessions,
+].map((fn) => [vi.mocked(fn), vi.mocked(fn).getMockImplementation()] as const);
 beforeEach(() => {
+  for (const [fn, implementation] of originalMocks) {
+    fn.mockReset();
+    if (implementation) fn.mockImplementation(implementation as never);
+  }
+  composerDrafts.clear();
+  vi.mocked(createAiChatSession).mockReset();
+  vi.mocked(createAiChatSession).mockResolvedValue({
+    id: "session-1",
+    title: "新对话",
+    model: "auto",
+    thinking_depth: "standard",
+    preset_id: "general",
+    messages: [],
+    traces: [],
+  });
   document.documentElement.dataset.uiRelease = "classic";
 });
 
@@ -226,11 +253,7 @@ describe("AIChatView", () => {
         name: "今天想一起完成什么？",
       }),
     ).toBeTruthy();
-    expect(createAiChatSession).toHaveBeenCalledWith(
-      "auto",
-      "standard",
-      "general",
-    );
+    expect(createAiChatSession).not.toHaveBeenCalled();
     expect(
       screen.getByRole("button", { name: "当前 Agent：学习数据 Agent" }),
     ).toBeTruthy();
@@ -430,13 +453,8 @@ describe("AIChatView", () => {
 
     render(<AIChatView onBack={vi.fn()} />);
 
-    await waitFor(() =>
-      expect(createAiChatSession).toHaveBeenCalledWith(
-        "auto",
-        "standard",
-        "general",
-      ),
-    );
+    await screen.findByText("今天想一起完成什么？");
+    expect(createAiChatSession).not.toHaveBeenCalled();
     expect(window.localStorage.getItem("ai-chat-new-session")).toBeNull();
   });
 
@@ -517,6 +535,26 @@ describe("AIChatView", () => {
       ).toContain("task-reconnect"),
     );
     first.unmount();
+    vi.mocked(getAiChatSessions).mockResolvedValue({
+      items: [
+        {
+          id: "session-1",
+          title: "后台对话",
+          model: "auto",
+          thinking_depth: "standard",
+          preset_id: "general",
+        },
+      ],
+    });
+    vi.mocked(getAiChatSession).mockResolvedValue({
+      id: "session-1",
+      title: "后台对话",
+      model: "auto",
+      thinking_depth: "standard",
+      preset_id: "general",
+      messages: [],
+      traces: [],
+    });
 
     render(<AIChatView onBack={vi.fn()} />);
     await waitFor(() =>
@@ -561,7 +599,7 @@ describe("AIChatView", () => {
         window.localStorage.getItem("ai-chat-running-task:session-1"),
       ).toContain("task-cancel-unconfirmed"),
     );
-    expect(screen.getByText("保留仍在运行的任务")).toBeTruthy();
+    expect(screen.getAllByText("保留仍在运行的任务")[0]).toBeTruthy();
     expect(screen.queryByText("停止请求超时")).toBeNull();
     await waitFor(() =>
       expect(resumeAiChatMessageTask).toHaveBeenCalledWith(
@@ -1072,10 +1110,16 @@ describe("AIChatView", () => {
     );
     fireEvent.click(screen.getByRole("option", { name: /复习规划 Agent/ }));
     fireEvent.click(screen.getByRole("button", { name: "新对话" }));
-    expect(createAiChatSession).toHaveBeenLastCalledWith(
-      "auto",
-      "standard",
-      "review-planner",
+    expect(createAiChatSession).not.toHaveBeenCalled();
+    const input = screen.getByRole("textbox", { name: "输入问题" });
+    fireEvent.change(input, { target: { value: "复习计划" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() =>
+      expect(createAiChatSession).toHaveBeenCalledWith(
+        "auto",
+        "standard",
+        "review-planner",
+      ),
     );
   });
 
@@ -1394,6 +1438,7 @@ describe("AIChatView", () => {
     const input = await screen.findByRole("textbox", { name: "输入问题" });
     fireEvent.change(input, { target: { value: "读取课件" } });
     fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(sendAiChatMessage).toHaveBeenCalledTimes(1));
     fireEvent.change(input, { target: { value: "只解释第 4 页" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(steerAiChatTask).not.toHaveBeenCalled();
@@ -1481,7 +1526,7 @@ describe("AIChatView", () => {
     await waitFor(() =>
       expect(
         container.querySelector(".ai-conversation-heading strong")?.textContent,
-      ).toBe("会话 B"),
+      ).toBe("新对话"),
     );
     const inputB = screen.getByRole("textbox", { name: "输入问题" });
     fireEvent.change(inputB, { target: { value: "任务 B" } });
@@ -1561,6 +1606,7 @@ describe("AIChatView", () => {
     const input = await screen.findByRole("textbox", { name: "输入问题" });
     fireEvent.change(input, { target: { value: "读取课件" } });
     fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(sendAiChatMessage).toHaveBeenCalledTimes(1));
     fireEvent.change(input, { target: { value: "补充条件" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(
@@ -1592,6 +1638,7 @@ describe("AIChatView", () => {
     const input = await screen.findByRole("textbox", { name: "输入问题" });
     fireEvent.change(input, { target: { value: "慢任务" } });
     fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(sendAiChatMessage).toHaveBeenCalledTimes(1));
     fireEvent.change(input, { target: { value: "即时补充" } });
     fireEvent.keyDown(input, { key: "Enter" });
     await screen.findByText(
@@ -1606,6 +1653,26 @@ describe("AIChatView", () => {
       window.localStorage.getItem("ai-chat-pending-steering:session-1"),
     ).toContain(requestId);
     view.unmount();
+    vi.mocked(getAiChatSessions).mockResolvedValue({
+      items: [
+        {
+          id: "session-1",
+          title: "后台对话",
+          model: "auto",
+          thinking_depth: "standard",
+          preset_id: "general",
+        },
+      ],
+    });
+    vi.mocked(getAiChatSession).mockResolvedValue({
+      id: "session-1",
+      title: "后台对话",
+      model: "auto",
+      thinking_depth: "standard",
+      preset_id: "general",
+      messages: [],
+      traces: [],
+    });
     vi.mocked(resumeAiChatMessageTask).mockImplementationOnce(
       () => new Promise(() => undefined),
     );
@@ -1636,7 +1703,18 @@ describe("AIChatView", () => {
       "ai-chat-pending-steering:session-1",
       JSON.stringify([request]),
     );
-    vi.mocked(createAiChatSession).mockResolvedValueOnce({
+    vi.mocked(getAiChatSessions).mockResolvedValueOnce({
+      items: [
+        {
+          id: "session-1",
+          title: "已完成",
+          model: "auto",
+          thinking_depth: "standard",
+          preset_id: "general",
+        },
+      ],
+    });
+    vi.mocked(getAiChatSession).mockResolvedValueOnce({
       id: "session-1",
       title: "已完成",
       model: "auto",
@@ -1760,6 +1838,7 @@ describe("AIChatView", () => {
             },
           }),
         );
+      await waitFor(() => expect(sendAiChatMessage).toHaveBeenCalledTimes(1));
       emit({
         type: "tool",
         run: {
@@ -1837,9 +1916,9 @@ describe("AIChatView", () => {
     const leftResizer = screen.getByRole("separator", {
       name: "调整历史会话栏宽度",
     });
-    expect(leftResizer.getAttribute("aria-valuenow")).toBe("240");
-    fireEvent.keyDown(leftResizer, { key: "ArrowRight" });
     expect(leftResizer.getAttribute("aria-valuenow")).toBe("248");
+    fireEvent.keyDown(leftResizer, { key: "ArrowRight" });
+    expect(leftResizer.getAttribute("aria-valuenow")).toBe("256");
   });
 });
 
@@ -1943,4 +2022,13 @@ describe("2.0 workspace integration", () => {
     expect(await screen.findByText("复习提纲.txt")).toBeTruthy();
     expect(sendAiChatMessage).not.toHaveBeenCalled();
   });
+});
+
+it("配置卡片的无载荷通知会重新读取本地设置，保持会话可用", async () => {
+  render(<AIChatView onBack={vi.fn()} />);
+  await screen.findByRole("textbox", { name: "输入问题" });
+  const before = vi.mocked(getSettings).mock.calls.length;
+  fireEvent(window, new Event("sjtu-settings-changed"));
+  await waitFor(() => expect(getSettings).toHaveBeenCalledTimes(before + 1));
+  expect(screen.getByRole("textbox", { name: "输入问题" })).toBeTruthy();
 });

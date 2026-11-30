@@ -170,3 +170,54 @@ it("重试受理和模型进度只出现在对应课件下，已完成项目仍�
   expect(row.textContent).toContain("已保存页稿 3/5");
   expect(row.textContent).toContain("本次模型请求 2/10");
 });
+
+it("退出后重开仍显示服务持久化的该课件步骤和降级结果", async () => {
+  const recovery = {
+    request_id: "persisted-progress",
+    action: "retry",
+    status: "running",
+    phase: "waiting_model",
+    calls: 2,
+    max_calls: 10,
+    strategy: "正文优先 → 内容修复",
+  };
+  const issue = {
+    source_id: "a",
+    name: "持久化课件.pdf",
+    course: "本学期",
+    status: "failed",
+    reason: "原失败",
+    advice: "恢复中",
+    text_ready: true,
+    last_recovery: recovery,
+  };
+  vi.mocked(getCourseMarkdownStatus).mockResolvedValue({
+    ...state,
+    enabled: true,
+    issue_items: [issue],
+  });
+  const first = render(<CourseMarkdownSyncPanel />);
+  await screen.findByText("本次模型请求 2/10");
+  first.unmount();
+  vi.mocked(getCourseMarkdownStatus).mockResolvedValue({
+    ...state,
+    enabled: true,
+    issue_items: [
+      {
+        ...issue,
+        status: "source_only",
+        last_recovery: {
+          ...recovery,
+          status: "source_only",
+          phase: "source_only",
+          outcome: "可阅读正文已保存",
+        },
+      },
+    ],
+  });
+  render(<CourseMarkdownSyncPanel />);
+  await screen.findByText("可阅读正文已保存");
+  expect(screen.getByText("正文优先 → 内容修复")).toBeTruthy();
+  expect(screen.getByText("本次模型请求 2/10")).toBeTruthy();
+  expect(recoverCourseMarkdown).not.toHaveBeenCalled();
+});

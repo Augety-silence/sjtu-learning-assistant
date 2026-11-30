@@ -792,3 +792,71 @@ describe("cloud archive bridge payloads", () => {
     });
   });
 });
+
+it("等待用户确认超过执行期限仍保持任务，确认后继续收到最终结果", async () => {
+  vi.useFakeTimers();
+  try {
+    const start = Date.now();
+    let confirmed = false;
+    const task = {
+      id: "wait-task",
+      status: "running",
+      cancel_requested: false,
+    };
+    const bridge = vi.fn(async (action: string) => {
+      if (action === "ai_chat_stream_start")
+        return {
+          ok: true,
+          data: {
+            task,
+            events: [
+              { kind: "status", payload: { state: "waiting_confirmation" } },
+            ],
+            next_sequence: 1,
+          },
+        };
+      if (action === "ai_task_status")
+        return {
+          ok: true,
+          data: confirmed
+            ? {
+                task: {
+                  ...task,
+                  status: "completed",
+                  result: {
+                    chat_result: {
+                      session: { id: "wait-session" },
+                      assistant_message: { content: "已保存" },
+                    },
+                  },
+                },
+                events: [],
+                next_sequence: 2,
+              }
+            : { task, events: [], next_sequence: 1 },
+        };
+      throw new Error("不应取消正在等待确认的任务");
+    });
+    vi.stubGlobal("pywebview", { api: { invoke: bridge } });
+    const result = sendAiChatMessage(
+      "wait-session",
+      "改主题",
+      "auto",
+      "standard",
+      "general",
+    ).catch((error) => error);
+    await vi.advanceTimersByTimeAsync(1000);
+    vi.setSystemTime(start + 3_600_000);
+    await vi.advanceTimersByTimeAsync(1000);
+    confirmed = true;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await result).toMatchObject({
+      assistant_message: { content: "已保存" },
+    });
+    expect(bridge.mock.calls.some((call) => call[0] === "ai_task_cancel")).toBe(
+      false,
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});

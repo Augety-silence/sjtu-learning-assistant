@@ -39,7 +39,7 @@ def recover_local(source, target, path, relative, item, publish, markdown=None):
         raise DocumentTextError('来源不可用或超过100 MiB。')
     source_hash = digest(path.read_bytes())
     mirror = safe_destination(target, target / 'Courses' / (relative + '.md'))
-    if markdown is None and item.get('text_ready') and mirror.is_file():
+    if markdown is None and item.get('text_ready') and mirror.is_file() and f"source_sha256: {source_hash}" in mirror.read_text(encoding="utf-8")[:2000]:
         if digest(mirror.read_bytes()) != item.get('mirror_hash'):
             raise DocumentTextError('已有正文经过人工修改，已保留；请在资料中直接阅读。')
     else:

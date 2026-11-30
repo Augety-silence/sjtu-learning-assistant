@@ -11,6 +11,7 @@ import type {
   CourseMarkdownStatus,
   CourseRecoveryProgress as Recovery,
 } from "@/lib/types";
+import { usePageDraft } from "@/lib/usePageDraft";
 
 const labels: Record<string, string> = {
   disabled: "未开启",
@@ -29,7 +30,10 @@ export function CourseMarkdownSyncPanel() {
   const [actions, setActions] = useState<
     Record<string, Recovery & { previousRequestId?: string }>
   >({});
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = usePageDraft(
+    "CourseMarkdownSyncPanel.tsx:search",
+    "",
+  );
   const rowsRef = useRef<Record<string, HTMLLIElement | null>>({});
   const lastActionRef = useRef("");
   const lastScrollStatus = useRef("");
@@ -192,6 +196,11 @@ export function CourseMarkdownSyncPanel() {
                       },
                     }));
                     setState(await getCourseMarkdownStatus());
+                    setActions((rows) => {
+                      const next = { ...rows };
+                      delete next[item.source_id];
+                      return next;
+                    });
                   } catch (reason) {
                     setActions((rows) => ({
                       ...rows,
@@ -235,7 +244,7 @@ export function CourseMarkdownSyncPanel() {
                         onClick={() => {
                           if (
                             window.confirm(
-                              "仅重试这份课件，保留付费响应和检查点；最多10次新增模型调用，可能产生费用。原有恢复预算仍适用；也可选择本地正文或导入 MD。继续？",
+                              "仅重试这份课件，保留付费响应和检查点；改用正文优先和内容结构修复；最多10次新增模型调用，可能产生费用。仍失败时自动保留可阅读正文，原有恢复预算不重置。继续？",
                             )
                           )
                             void run("retry");

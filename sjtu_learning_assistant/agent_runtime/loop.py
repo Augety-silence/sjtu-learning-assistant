@@ -550,6 +550,7 @@ class AgentLoop:
         attachment_ids: list[int] | tuple[int, ...] | None = None,
         event_callback: Callable[[str, dict[str, Any]], None] | None = None,
         steering_control: Any = None,
+        configuration_wait: Callable | None = None,
     ) -> AgentResult:
         started = self.clock()
         question = self._followup_question(messages, user_text)
@@ -1004,6 +1005,18 @@ class AgentLoop:
                     runs[-1]["result_summary"] = {"status": "omitted", "reason": "context_budget"}
                 if event_callback is not None:
                     event_callback("tool", dict(runs[-1]))
+                if (configuration_wait is not None and name == 'propose_system_config'
+                        and tool_result.get('status') == 'pending' and tool_result.get('proposal_id')):
+                    # Publish the proposal before suspending; no model request runs
+                    # until the user's decision has been applied locally.
+                    wait_started = self.clock()
+                    tool_result = configuration_wait(tool_result)
+                    started += max(0, self.clock() - wait_started)
+                    runs[-1]['result_summary'].update(
+                        status=tool_result.get('status', 'pending'),
+                        approval=tool_result.get('status', 'pending'),
+                        configuration_status=tool_result.get('status'))
+                    tool_content = json.dumps(tool_result, ensure_ascii=False, separators=(",", ":"))
                 conversation.append({"role": "tool", "tool_call_id": call_id, "name": str(name or "unknown")[:80], "content": tool_content})
             if steering_control is not None and steering_control.has_pending():
                 step -= 1

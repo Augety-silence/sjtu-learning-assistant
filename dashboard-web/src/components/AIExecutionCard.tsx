@@ -82,6 +82,7 @@ export function liveStepText({
   const step = status.step && status.step > 1 ? `（第 ${status.step} 步）` : "";
   if (status.state === "output_loop_blocked") return "检测到重复输出，正在纠正";
   if (status.state === "recovering") return "已接收调整，继续执行";
+  if (status.state === "waiting_confirmation") return "持续进行 · 等待确认配置";
   if (status.state === "retrying") {
     const delay = Math.max(0, Math.ceil(status.delay_seconds ?? 0) - waited);
     const attempt =

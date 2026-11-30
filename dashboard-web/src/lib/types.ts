@@ -108,6 +108,7 @@ export interface AIAgentLiveStatus {
     | "retrying"
     | "continuing"
     | "recovering"
+    | "waiting_confirmation"
     | "output_loop_blocked";
   /** continuing：当前是长回答的第几段 / 最多几段。 */
   part?: number;
@@ -563,6 +564,10 @@ export interface CourseSyncIssue {
 
 export interface CourseRecoveryProgress {
   request_id?: string;
+  strategy?: string;
+  fallback_reason?: string;
+  fallback_error?: string;
+  outcome?: string;
   status: string;
   action: string;
   phase?: string;
@@ -622,6 +627,7 @@ export interface MarkdownSyncProgressState {
     failed: number;
     current_file?: string | null;
   } | null;
+  recoveries?: CourseSyncIssue[];
   courses: MarkdownProgressGroup;
   transcripts: MarkdownProgressGroup;
   automatic: boolean;

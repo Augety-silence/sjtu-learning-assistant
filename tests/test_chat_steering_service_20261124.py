@@ -67,7 +67,7 @@ def test_active_model_turn_cannot_replace_its_own_configuration(service):
     session_id,task_id,_=start(service)
     proposal=service._system_config_changes().propose(session_id,dict(target='appearance',changes={'theme_mode':'dark'}))
     with patch.object(service,'update_settings') as save:
-        with pytest.raises(DashboardError,match='等回答完成'):
+        with pytest.raises(DashboardError,match='尚未等待此配置确认'):
             service.ai_config_change(session_id,proposal['proposal_id'],'apply')
         save.assert_not_called()
         service.ai_tasks.fail(task_id,'合成测试结束')

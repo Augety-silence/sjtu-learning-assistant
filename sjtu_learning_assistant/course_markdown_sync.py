@@ -383,7 +383,7 @@ class CourseMarkdownSync:
                     body = ("---\n" + f"type: course-document\nsource: {json.dumps(relative, ensure_ascii=False)}\nsource_type: {path.suffix.casefold()[1:]}\nsource_sha256: {source_hash}\nconverted_by: local-text\nmultimodal_status: pending\n" + "---\n\n"
                             + f"# {path.stem}\n\n> 已提取本地正文；图像、图表与公式的多模态复核待自动续编，不视为视觉编译完成。\n\n"
                             + "\n\n".join(f"## 第 {number} 页\n\n{unit}" for number, unit in enumerate(extracted.units, 1)) + "\n")
-                    item.update(fingerprint=fingerprint, attempts=0, status="pending", contract=CONTRACT)
+                    item.update(fingerprint=fingerprint, attempts=item.get("attempts", 0) if relative in manual_retries else 0, status="pending", contract=CONTRACT)
                     item.pop('retry_after', None)
                     # 升级编译契约时保留旧稿，只有完整新稿验收后才原子替换镜像。
                     if not item.get("text_ready"):
@@ -466,7 +466,7 @@ class CourseMarkdownSync:
                         persist()
                         continue
                 # 失败逐步退避，不设每日调用总额，也不因3次失败锁死任务。
-                attempts = item.get("attempts", 0) if item.get("fingerprint") == fingerprint else 0
+                attempts = item.get("attempts", 0) if item.get("fingerprint") == fingerprint or relative in manual_retries else 0
                 if self.auto_recovery and attempts >= 8 and relative not in manual_retries:
                     # 版本唤醒也不能补充失败预算；局部兼容修复可离线复验检查点。
                     item.update(auto_paused=True, status='failed')
@@ -544,10 +544,12 @@ class CourseMarkdownSync:
             progress(dict(phase='checking_source', attempt=item.get('attempts', 0)))
             kwargs = {'max_calls': 0}
             if entry[1] in manual_retries:
-                kwargs["max_calls"] = 10
+                kwargs.update(max_calls=10, text_first=True)
+                progress(dict(phase='repairing_content', strategy='正文优先 → 内容/结构修复 → 本地正文兜底（总结上限5000字）'))
             if self.compiler_factory is DocumentCompiler:
                 kwargs.update(review_percent=self.review_percent, parallel_batches=self.parallel_batches,
-                              auto_recovery=self.auto_recovery, static_pptx=self.static_pptx_policy,
+                              auto_recovery=self.auto_recovery or entry[1] in manual_retries,
+                              content_recovery=entry[1] in manual_retries, static_pptx=self.static_pptx_policy,
                               progress_callback=progress)
             if self.slice_calls and entry[1] not in manual_retries:
                 kwargs.update(slice_calls=effective_slice_calls, text_first=True)
@@ -615,8 +617,21 @@ class CourseMarkdownSync:
                             next_retry = min(next_retry, retry_at) if next_retry else retry_at
                         issues.append(relative + '：处理失败；已有文件保留。')
                         persist()
+                    if relative in manual_retries and item.get('status') == 'failed':
+                        recovery = item['last_recovery']
+                        recovery.update(phase='local_text_fallback', fallback_reason=item.get('error'))
+                        recovery.setdefault('steps', []).append(dict(phase='local_text_fallback', at=self.now_provider().isoformat()))
+                        persist()
+                        try:
+                            recover_local(source, target, path, relative, item, publish)
+                        except (DocumentTextError, KnowledgeCompilerError, OSError) as exc:
+                            recovery['fallback_error'] = str(exc)
+                        else:
+                            item.pop('retry_after', None)
+                            item['auto_paused'] = True
+                            recovery['outcome'] = '已保留可阅读正文；AI总结及视觉复核未完成。'
                     if item.get('last_recovery', {}).get('status') in ('queued', 'running'):
-                        status = 'completed' if item.get('status') == 'completed' else 'paused' if item.get('status') == 'pending' else 'failed'
+                        status = 'source_only' if item.get('status') == 'source_only' else 'completed'  if item.get('status') == 'completed' else 'paused' if item.get('status') == 'pending' else 'failed'
                         item['last_recovery'].update(status=status, phase=status, updated_at=self.now_provider().isoformat())
                         item['last_recovery'].setdefault('steps', []).append(dict(phase=status, at=self.now_provider().isoformat()))
                         del item['last_recovery']['steps'][:-20]

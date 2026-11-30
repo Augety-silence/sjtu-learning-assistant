@@ -3297,6 +3297,7 @@ class DashboardService:
         with Session(self.engine) as session:
             rows = session.scalars(
                 select(AIChatSession)
+                .where(AIChatSession.messages.any())
                 .order_by(AIChatSession.updated_at.desc(), AIChatSession.created_at.desc())
                 .limit(100)
             ).all()
@@ -3497,13 +3498,43 @@ class DashboardService:
         with Session(self.engine) as session:
             if session.get(AIChatSession,session_id) is None:
                 raise DashboardError('对话不存在或已被删除。')
-            if action=='apply' and active_chat_task(session,session_id):
-                raise DashboardError('当前对话仍在执行，请等回答完成后确认保存配置。',category='configuration',retryable=True)
+            task_id = active_chat_task(session,session_id)
+            waiting = getattr(self, '_config_confirmation_waits', {}).get(task_id)
+            if action=='apply' and task_id and waiting != (session_id, proposal_id):
+                raise DashboardError('当前任务尚未等待此配置确认，请稍后重试。',category='configuration',retryable=True)
         try:
             service = self._system_config_changes()
             return service.get(proposal_id,session_id) if action=='get' else service.act(proposal_id,session_id,action)
         except SensitiveConfigError as exc:
             raise DashboardError(str(exc),category='configuration',retryable=False) from None
+
+    def _await_config_confirmation(self, row, session_id, task_id, event_callback, control=None):
+        identity = row['proposal_id']
+        with self._ai_task_lock:
+            if not hasattr(self, '_config_confirmation_waits'):
+                self._config_confirmation_waits = {}
+            self._config_confirmation_waits[task_id] = (session_id, identity)
+        try:
+            self.ai_tasks.append_event(task_id, 'configuration_wait', {'session_id':session_id, 'proposal_id':identity})
+            event_callback('status', {'state':'waiting_confirmation', 'reason':'等待确认配置；任务持续进行', 'proposal_id':identity})
+            while True:
+                if self.ai_tasks.is_cancel_requested(task_id):
+                    raise AITaskCancelled('AI 任务已取消；未确认的配置没有写入。')
+                value = self._system_config_changes().get(identity, session_id)
+                if value['status'] != 'pending':
+                    self.ai_tasks.append_event(task_id, 'configuration_resolved', value)
+                    event_callback('status', {'state':'recovering', 'reason':'配置确认已有结果，继续对话'})
+                    return {**value, 'instruction':'这是本地实际执行结果。向用户明确说明保存、放弃或失败状态；不要再次索要同一次确认。'}
+                if control is not None and control.has_pending():
+                    # 新反馈撤回尚未执行的旧提议，供同一任务重新规划；不写设置。
+                    value = self._system_config_changes().act(identity, session_id, 'reject')
+                    self.ai_tasks.append_event(task_id, 'configuration_resolved', value)
+                    event_callback('status', {'state':'recovering', 'reason':'已撤回未执行提议，继续处理用户反馈'})
+                    return {**value, 'instruction':'用户补充了反馈，旧提议已撤回且未保存。处理用户最新反馈；如需修改，重新生成确认卡片。'}
+                threading.Event().wait(0.25)
+        finally:
+            with self._ai_task_lock:
+                self._config_confirmation_waits.pop(task_id, None)
 
     def ai_mask_config_input(self, session_id, content=None, target=None, credential=None, api_url=None, model=None):
         from .system_config_changes import TARGETS
@@ -3822,6 +3853,9 @@ class DashboardService:
                 attachment_ids=selected_attachment_ids,
                 event_callback=event_callback,
                 **({'steering_control': steering_control} if steering_control is not None else {}),
+                **({'configuration_wait': lambda row: self._await_config_confirmation(
+                    row, session_id, task_id, event_callback, steering_control)}
+                   if task_id is not None and event_callback is not None else {}),
             )
         except (AIKeychainError, AIClassificationError) as exc:
             self._persist_failed_agent_trace(session_id, preset.id)
@@ -4156,6 +4190,12 @@ class DashboardService:
                         return self._chat_message_dto(row, [], metadata), payload
                 message, payload = retry_ai_write(write)
                 if payload is not None:
+                    waiting = getattr(self, '_config_confirmation_waits', {}).get(task_id)
+                    if waiting and waiting[0] == session_id and not identities:
+                        decision = text.strip().rstrip('。.!！').lower()
+                        action = 'apply' if decision in ('确认','确认保存','确认修改','同意','同意修改','可以，确认','confirm') else 'reject' if decision in ('取消','放弃','不修改','拒绝','cancel') else None
+                        if action:
+                            self.ai_config_change(session_id, waiting[1], action)
                     control.queue_persisted(payload)
             return {'task_id': task_id, 'user_message': message}
         except AITaskError as exc:
@@ -4490,6 +4530,7 @@ class DashboardService:
             "automatic": settings.course_markdown_enabled,
             "ai_ready": settings.ai_enabled and settings.ai_key_saved,
             "ai_model": settings.ai_model,
+            "recoveries": [row for row in live.get('issue_items', []) if row.get('last_recovery')],
             "current": {key: live.get(key) for key in ("status", "phase", "current_file")},
             "updated_at": self.now().isoformat(),
         }

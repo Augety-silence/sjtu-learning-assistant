@@ -4,7 +4,13 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 export default defineConfig(({ mode }) => {
-  const outputPath = mode === "preview-native" ? "preview-native-dist" : "dist";
+  const nativeMode = mode === "preview-native" || mode === "bugfix-native";
+  const outputPath =
+    mode === "bugfix-native"
+      ? "bugfix-native-dist"
+      : mode === "preview-native"
+        ? "preview-native-dist"
+        : "dist";
   return {
     base: "./",
     plugins: [
@@ -30,8 +36,13 @@ export default defineConfig(({ mode }) => {
       outDir: outputPath,
       emptyOutDir: true,
       rollupOptions: {
-        ...(mode === "preview-native"
-          ? { input: "preview-native-check.html" }
+        ...(nativeMode
+          ? {
+              input:
+                mode === "bugfix-native"
+                  ? "bugfix-native-check.html"
+                  : "preview-native-check.html",
+            }
           : {}),
         output: {
           manualChunks(id) {

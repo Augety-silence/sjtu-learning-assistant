@@ -83,3 +83,19 @@ it("只从成功配置工具中提取去重后的提议 ID", () => {
 });
 
 afterEach(cleanup);
+
+it("自然对话确认后自动刷新卡片，不需要再次点击", async () => {
+  render(
+    <AIConfigChangeCard sessionId="session" proposalId={pending.proposal_id} />,
+  );
+  await screen.findByRole("button", { name: "确认保存" });
+  fireEvent(
+    window,
+    new CustomEvent("sjtu-ai-config-resolved", {
+      detail: { ...pending, status: "applied", session_id: "session" },
+    }),
+  );
+  await screen.findByText("已保存");
+  expect(screen.queryByRole("button", { name: "确认保存" })).toBeNull();
+  expect(getAiConfigChange).toHaveBeenCalledTimes(1);
+});

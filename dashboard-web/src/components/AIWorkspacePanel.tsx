@@ -9,6 +9,7 @@ import type {
   AIExtensionSkill,
   AIWorkspaceStatus,
 } from "@/lib/types";
+import { usePageDraft } from "@/lib/usePageDraft";
 import { AITaskState } from "./AITaskState";
 
 const labels: Record<AIWorkspacePage, string> = {
@@ -46,7 +47,7 @@ export function AIWorkspacePanel({
   onPickWorkspace: () => void;
   onClearWorkspace: () => void;
 }) {
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = usePageDraft("AIWorkspacePanel.tsx:query", "");
   const filtered = sessions.filter((s) =>
     s.title.toLocaleLowerCase().includes(query.toLocaleLowerCase()),
   );

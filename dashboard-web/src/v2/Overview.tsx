@@ -7,8 +7,9 @@ import { deadlineDistance, formatDateTime } from "@/lib/format";
 import type { Deadline, OverviewData, ViewName } from "@/lib/types";
 import { calendarEvent, usePersonalEvents } from "./calendarData";
 import { useNativeCalendar } from "./nativeCalendar";
+import { agendaEnd, remainingToday } from "./overviewAgenda";
 import { V2Button, V2Section } from "./primitives";
-import { deadlineLabel, isAllDay, onDay } from "./ScheduleGrid";
+import { deadlineLabel, isAllDay } from "./ScheduleGrid";
 export function V2Overview({
   navigate,
   onAssignment,
@@ -24,6 +25,7 @@ export function V2Overview({
     [scheduleError, setScheduleError] = useState(""),
     [scheduleLoading, setScheduleLoading] = useState(true);
   const [personal] = usePersonalEvents();
+  const [now, setNow] = useState(() => new Date());
   const load = useCallback(async () => {
     setError("");
     try {
@@ -65,19 +67,45 @@ export function V2Overview({
   }, []);
   useEffect(() => {
     void load();
-    void loadSchedule();
   }, [load, loadSchedule]);
-  const nativeCalendar = useNativeCalendar(new Date());
+  const nativeCalendar = useNativeCalendar(now);
+  const dayKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
+  useEffect(() => {
+    void loadSchedule();
+  }, [dayKey, loadSchedule]);
+  useEffect(() => {
+    const nextBoundary = Math.min(
+      ...[...schedule, ...personal, ...nativeCalendar.events]
+        .map(agendaEnd)
+        .filter((end) => end > now.getTime()),
+    );
+    const timer = window.setTimeout(
+      () => setNow(new Date()),
+      Math.max(
+        10,
+        Math.min(now.getTime() + 30_000, nextBoundary + 10) - Date.now(),
+      ),
+    );
+    const refreshClock = () => setNow(new Date());
+    window.addEventListener("focus", refreshClock);
+    document.addEventListener("visibilitychange", refreshClock);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", refreshClock);
+      document.removeEventListener("visibilitychange", refreshClock);
+    };
+  }, [now, schedule, personal, nativeCalendar.events]);
   const calendarLoading = scheduleLoading || nativeCalendar.loading;
   const calendarError =
     scheduleError || (nativeCalendar.error ? "Apple 日历未能读取" : "");
-  const today = [...schedule, ...personal, ...nativeCalendar.events]
-    .filter((e) => onDay(e, new Date()))
-    .sort(
-      (a, b) =>
-        Number(isAllDay(b)) - Number(isAllDay(a)) ||
-        new Date(a.startAt).getTime() - new Date(b.startAt).getTime(),
-    );
+  const today = remainingToday(
+    [...schedule, ...personal, ...nativeCalendar.events],
+    now,
+  ).sort(
+    (a, b) =>
+      Number(isAllDay(b)) - Number(isAllDay(a)) ||
+      new Date(a.startAt).getTime() - new Date(b.startAt).getTime(),
+  );
   const deadlines = [...(data?.deadlines ?? [])].sort((a, b) =>
     (a.due_at ?? "9999").localeCompare(b.due_at ?? "9999"),
   );

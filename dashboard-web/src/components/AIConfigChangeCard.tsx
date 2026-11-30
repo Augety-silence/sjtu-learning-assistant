@@ -1,5 +1,6 @@
 import { Check, KeyRound, LoaderCircle, Settings2, X } from "lucide-react";
 import { useEffect, useState } from "react";
+import { AI_CONFIG_RESOLVED_EVENT } from "@/lib/aiConfigEvents";
 import { getAiConfigChange } from "@/lib/api";
 import { SETTINGS_CHANGED_EVENT } from "@/lib/chatDisplay";
 import type { AIConfigChange, AIToolRun } from "@/lib/types";
@@ -69,6 +70,39 @@ export function AIConfigChangeCard({
       alive = false;
     };
   }, [sessionId, proposalId, revision]);
+  useEffect(() => {
+    let alive = true;
+    const resolved = (event: Event) => {
+      const row = (
+        event as CustomEvent<AIConfigChange & { session_id: string }>
+      ).detail;
+      if (row?.session_id === sessionId && row.proposal_id === proposalId)
+        setValue(row);
+    };
+    window.addEventListener(AI_CONFIG_RESOLVED_EVENT, resolved);
+    const timer =
+      value?.status === "pending"
+        ? window.setInterval(() => {
+            getAiConfigChange(sessionId, proposalId)
+              .then((row) => {
+                if (alive)
+                  setValue((previous) =>
+                    previous &&
+                    previous.status !== "pending" &&
+                    row.status === "pending"
+                      ? previous
+                      : row,
+                  );
+              })
+              .catch(() => undefined);
+          }, 2000)
+        : undefined;
+    return () => {
+      alive = false;
+      window.removeEventListener(AI_CONFIG_RESOLVED_EVENT, resolved);
+      if (timer !== undefined) window.clearInterval(timer);
+    };
+  }, [sessionId, proposalId, value?.status]);
   const act = async (action: "apply" | "reject") => {
     if (busy) return;
     setBusy(true);

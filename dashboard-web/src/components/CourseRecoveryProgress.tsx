@@ -2,6 +2,9 @@ import { Check, CircleAlert, LoaderCircle } from "lucide-react";
 import type { CourseRecoveryProgress as Progress } from "@/lib/types";
 
 const phases: Record<string, string> = {
+  repairing_content: "启用正文优先与内容结构修复",
+  local_text_fallback: "AI复核未完成，正在保留可阅读正文",
+  source_only: "已保存可阅读正文，AI总结与视觉复核未完成",
   submitting: "正在提交这份课件的恢复请求",
   queued: "已加入队列，等待当前处理结束",
   checking_source: "检查原课件与已有稿",
@@ -43,6 +46,13 @@ export function CourseRecoveryProgress({ value }: { value: Progress }) {
           <span className="course-recovery-time">{elapsed} 秒</span>
         )}
       </p>
+      {value.strategy && (
+        <p className="course-recovery-meta">{value.strategy}</p>
+      )}
+      {value.outcome && <p>{value.outcome}</p>}
+      {value.fallback_error && (
+        <p role="alert">本地正文保存也未完成：{value.fallback_error}</p>
+      )}
       {value.total_pages !== undefined && (
         <div className="course-recovery-pages">
           <span>
