@@ -13,11 +13,21 @@ from cryptography.fernet import Fernet
 REF = re.compile(r"^\[masked_config_[a-f0-9]{32}\]$")
 REF_IN_TEXT = re.compile(r"\[masked_config_[a-f0-9]{32}\]")
 SECRET_FIELD = re.compile(r"^(?:(?:[a-z0-9_]+_)?api[_ -]?key|key|token|password|passwd|secret|credential|authorization|access[_ -]?token|client[_ -]?secret|密钥|密码|口令)$", re.I)
-LABEL = re.compile(r'''(?P<label>["']?(?:api[_ -]?key|key|token|password|passwd|secret|credential|authorization|access[_ -]?token|client[_ -]?secret|密钥|密码|口令)["']?\s*(?:[:：=]|(?:是|为))\s*)(?P<value>"[^"\r\n]+"|'[^'\r\n]+'|(?:(?:Bearer|Basic)\s+)?[^\s,，。；;}&<>]+)''', re.I)
+LABEL = re.compile(r'''(?P<label>(?<![A-Za-z0-9_])["']?(?:api[_ -]?key|key|token|password|passwd|secret|credential|authorization|access[_ -]?token|client[_ -]?secret|密钥|密码|口令)["']?\s*(?:[:：=]|是|为|改成|改为|换成|换为|\s)\s*)(?P<value>"[^"\r\n]+"|'[^'\r\n]+'|(?:(?:Bearer|Basic)\s+)?[^\s,，。；;}&<>]+)''', re.I)
 TOKEN = re.compile(r"(?<![\w])(?:sk-[A-Za-z0-9_-]{8,}|tvly-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|AIza[A-Za-z0-9_-]{30,}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)(?![\w])")
 BEARER = re.compile(r"(?i)(Bearer\s+)([A-Za-z0-9._~+/=-]{8,})")
 URL_AUTH = re.compile(r"(https?://)([^\s/@]+(?::[^\s/@]*)?)(@)", re.I)
 CONFIG_INTENT = re.compile(r"配置|密钥|API|设置.*(?:模型|接口|网址)|(?:api[_ -]?key|password|token)\s*[:=]", re.I)
+CONFIG_CHANGE = re.compile(r'\[masked_config_|(?:配置|设置|修改|更换|换成|改成|改为).{0,24}(?:模型|接口|密钥|key|token|密码|API)|(?:模型|接口|密钥|key|token|密码|API).{0,24}(?:配置|设置|修改|更换|换成|改成|改为)', re.I)
+
+
+def is_system_config_change(text: str) -> bool:
+    """带凭据引用的配置请求优先，纯入口和用法问句仍读取应用指南。"""
+    if REF_IN_TEXT.search(text):
+        return True
+    if re.search(r"在哪|哪里|哪儿|入口|路径|使用方法|教程|(?:如何|怎么|怎样).{0,12}(?:配置|设置)", text):
+        return False
+    return bool(CONFIG_CHANGE.search(text))
 
 
 class SensitiveConfigError(ValueError):

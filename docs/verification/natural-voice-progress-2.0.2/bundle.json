@@ -1,0 +1,1 @@
+{"ok": true, "version": "2.0.2", "bundle": "/private/tmp/sjtu-forms-config-2.0.2/dist/SJTU Learning Assistant.app", "ad_hoc_signature": true, "checks": ["codesign", "macos_bundle", "ffmpeg", "office", "sensitive_config"]}

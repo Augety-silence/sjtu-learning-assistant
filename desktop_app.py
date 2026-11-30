@@ -3080,6 +3080,9 @@ def run_desktop_app() -> int:
 
 def main() -> int:
     """Dispatch frozen helper modes without opening a desktop window."""
+    if tuple(sys.argv[1:2]) == ("--speech-input-self-test",):
+        from sjtu_learning_assistant.speech_input_self_test import main as speech_test
+        return speech_test(sys.argv[2:])
     if tuple(sys.argv[1:2]) == ("--mail-self-test",):
         from sjtu_learning_assistant.mail_send_self_test import main as mail_main
         return mail_main(sys.argv[2:])

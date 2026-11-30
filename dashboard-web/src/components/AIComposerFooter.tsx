@@ -6,7 +6,7 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
-import { useRef } from "react";
+import { type ReactNode, useRef } from "react";
 import { AIFloatingMenu } from "@/components/AIFloatingMenu";
 import type { AIWorkspaceStatus } from "@/lib/types";
 export function AIComposerFooter({
@@ -21,6 +21,8 @@ export function AIComposerFooter({
   openMenu,
   setOpenMenu,
   length,
+  status,
+  retry,
 }: {
   workspace?: AIWorkspaceStatus | null;
   workspaceBusy: boolean;
@@ -33,6 +35,8 @@ export function AIComposerFooter({
   openMenu: string | null;
   setOpenMenu: (value: "workspace" | "permission" | null) => void;
   length: number;
+  status?: string | null;
+  retry?: ReactNode;
 }) {
   const workspaceTrigger = useRef<HTMLButtonElement>(null);
   const permissionTrigger = useRef<HTMLButtonElement>(null);
@@ -138,7 +142,7 @@ export function AIComposerFooter({
             title="读取已选择的文件和工作区；文件修改需要确认"
           >
             <ShieldCheck />
-            修改前确认
+            <span>修改前确认</span>
             <ChevronDown />
           </button>
           {openMenu === "permission" && (
@@ -167,6 +171,14 @@ export function AIComposerFooter({
           )}
         </div>
       }
+      <div
+        className="ai-composer-feedback"
+        role={status ? "alert" : undefined}
+        aria-atomic="true"
+      >
+        <span title={status || undefined}>{status}</span>
+        {retry}
+      </div>
       <p className="ai-chat-notice">{length}/4000 字</p>
     </div>
   );

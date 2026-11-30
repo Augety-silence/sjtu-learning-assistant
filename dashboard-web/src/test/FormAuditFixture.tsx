@@ -75,6 +75,9 @@ const issues = ["讲义A.pdf", "PPT_文件名很长_图表和公式转写失败�
       ? "可先保留本地文字，或将原件导出 PDF 后重新同步。"
       : "重试仅处理本课件；预算耗尽时可保留本地正文或导入人工稿。",
     text_ready: true,
+    last_recovery: undefined as
+      | import("@/lib/types").CourseRecoveryProgress
+      | undefined,
   }),
 );
 const api = {
@@ -98,6 +101,23 @@ const api = {
       };
     else if (action === "course_markdown_recover") {
       document.body.dataset.recovered = String(payload.source_id);
+      const issue = issues.find((row) => row.source_id === payload.source_id);
+      if (issue)
+        issue.last_recovery = {
+          request_id: `synthetic-retry-${Date.now()}`,
+          action: "retry",
+          status: "running",
+          phase: "waiting_model",
+          calls: 2,
+          max_calls: 10,
+          completed_pages: 3,
+          total_pages: 5,
+          started_at: new Date().toISOString(),
+          steps: [
+            { phase: "checking_checkpoints", at: new Date().toISOString() },
+            { phase: "waiting_model", at: new Date().toISOString(), calls: 2 },
+          ],
+        };
       data = { status: "queued" };
     } else if (action === "drive_list")
       data = {
@@ -165,13 +185,24 @@ const api = {
     else if (action === "ai_config_input_mask")
       data = { text: "请确认配置 [masked_config_" + "a".repeat(32) + "]" };
     else if (action === "app_update_status") data = { status: "idle" };
-    else if (action === "speech_input")
+    else if (action === "speech_input") {
+      if (payload.action === "start" || payload.action === "finish")
+        await new Promise((resolve) => window.setTimeout(resolve, 500));
+      if (document.body.dataset.voiceFail === payload.action)
+        return {
+          ok: false,
+          error: {
+            code: "transcription_empty",
+            message: "语音接口未返回可用文字。",
+          },
+        };
       data =
         payload.action === "start"
           ? { recording_id: "synthetic-dictation" }
           : payload.action === "finish"
             ? { text: "合成语音输入文字" }
             : { cancelled: true };
+    }
     return { ok: true, data: data as T };
   },
 };
@@ -195,9 +226,14 @@ function Fixture() {
   useEffect(() => {
     const handle = (event: Event) => {
       const next = (event as CustomEvent<string>).detail;
+      if (next === "ai") setDraft("原有草稿");
+      if (next === "sync")
+        issues.forEach((issue) => {
+          issue.last_recovery = undefined;
+        });
       setPanel(next);
       setView(
-        next === "ai"
+        next.startsWith("ai")
           ? "ai-chat"
           : next === "settings"
             ? "settings"
@@ -244,7 +280,12 @@ function Fixture() {
                 draft={draft}
                 onDraftChange={setDraft}
                 textareaRef={textarea}
-                error={null}
+                error={
+                  panel === "ai-error"
+                    ? "合成错误：连接失败，请检查接口。"
+                    : null
+                }
+                onRetry={noop}
                 attachmentBusy={false}
                 attachments={[]}
                 active

@@ -87,13 +87,16 @@ class CourseMarkdownSync:
         with self._guard:
             if request_id in self._manual_results:
                 return dict(self._manual_results[request_id])
-            if source_id in self._manual_requests or any(row['source_id'] == source_id and (row.get('last_recovery') or {}).get('status') == 'queued' for row in self._status.get('issue_items', [])):
+            if source_id in self._manual_requests or any(row['source_id'] == source_id and (row.get('last_recovery') or {}).get('status') in ('queued', 'running') for row in self._status.get('issue_items', [])):
                 return dict(status='queued', source_id=source_id)
             if not any(row['source_id'] == source_id for row in self._status.get('issue_items', [])):
                 raise DocumentTextError('课件不在待处理列表中，请刷新后重试。')
             if action == 'retry' and not self.settings().course_markdown_enabled:
                 raise DocumentTextError('请先开启自动同步，再重试指定课件。')
             self._manual_requests[source_id] = dict(action=action, request_id=request_id, markdown=markdown)
+            for row in self._status.get('issue_items', []):
+                if row['source_id'] == source_id:
+                    row['last_recovery'] = dict(request_id=request_id, action=action, status='queued', phase='queued', calls=0, max_calls=10 if action == 'retry' else 0, updated_at=self.now_provider().isoformat())
             self._manual_results[request_id] = dict(status='queued', source_id=source_id)
             while len(self._manual_results) > 200:
                 self._manual_results.pop(next(iter(self._manual_results)))
@@ -182,7 +185,13 @@ class CourseMarkdownSync:
                 if len(payload.encode()) > MAX_MANIFEST_BYTES:
                     raise KnowledgeCompilerError("课件同步清单超过上限。")
                 _atomic_write(safe_destination(target, marker), payload)
-                self._set(issue_items=issue_items(state))
+                with self._guard:
+                    rows = issue_items(state)
+                    for row in rows:
+                        request = self._manual_requests.get(row['source_id'])
+                        if request:
+                            row['last_recovery'] = dict(request_id=request['request_id'], action=request['action'], status='queued', phase='queued', calls=0, max_calls=10 if request['action'] == 'retry' else 0)
+                    self._set(issue_items=rows)
 
         def call(model, system, content):
             current = self.settings()
@@ -253,7 +262,7 @@ class CourseMarkdownSync:
                 else:
                     recover_local(source, target, path, relative, item, publish,
                                   request.get('markdown') if request['action'] == 'import_md' else None)
-                item['last_recovery'] = dict(request_id=request['request_id'], action=request['action'], status='queued' if request['action'] == 'retry' else 'completed')
+                item['last_recovery'] = dict(request_id=request['request_id'], action=request['action'], status='queued' if request['action'] == 'retry' else 'completed', phase='queued' if request['action'] == 'retry' else 'completed', calls=0, max_calls=10 if request['action'] == 'retry' else 0, started_at=self.now_provider().isoformat())
                 persist()
                 with self._guard:
                     self._manual_results[request['request_id']] = dict(status=item['last_recovery']['status'], source_id=sid)
@@ -388,6 +397,8 @@ class CourseMarkdownSync:
                 issues.append((relative + "：" if relative else "") + str(exc))
                 if relative is not None:
                     state["items"].setdefault(relative, {}).update(status="failed", error=str(exc))
+                    if state['items'][relative].get('last_recovery', {}).get('status') in ('queued', 'running'):
+                        state['items'][relative]['last_recovery'].update(status='failed', phase='failed', error=str(exc))
                     persist()
             except Exception:
                 failed += 1
@@ -395,6 +406,10 @@ class CourseMarkdownSync:
             self._set(text_ready=text_ready, failed=failed, issues=issues[:20])
         # 基础正文转换无需 AI；配置缺失不应挡住所有本地 MD。
         if not settings.ai_enabled or not settings.ai_key_saved:
+            for item in state['items'].values():
+                if item.get('last_recovery', {}).get('status') == 'queued':
+                    item['last_recovery'].update(status='paused', phase='paused', error='等待 AI 连接配置，已保留本次恢复请求和已有稿。')
+            persist()
             self._set(status="needs_ai", phase="waiting_ai", current_file=None,
                       pending=len(prepared), issues=issues[:20])
             return
@@ -490,6 +505,8 @@ class CourseMarkdownSync:
                 failed += 1
                 issues.append(relative + '：' + str(exc))
                 item.update(status='failed', error=str(exc))
+                if item.get('last_recovery', {}).get('status') == 'queued':
+                    item['last_recovery'].update(status='failed', phase='failed', error=str(exc))
                 persist()
 
         # 只剩一两份可执行课件时，短切片会让第三页因额度提前退出，
@@ -501,17 +518,40 @@ class CourseMarkdownSync:
 
         def compile_one(entry):
             path = entry[0]
+            item = entry[2]
+            recovery = item.get('last_recovery')
+            tracking = bool(recovery and recovery.get('status') in ('queued', 'running'))
+            def progress(values):
+                if not tracking:
+                    return
+                with state_lock:
+                    recovery.update(values, status='running', updated_at=self.now_provider().isoformat())
+                    events = recovery.setdefault('steps', [])
+                    event = dict(phase=recovery.get('phase'), at=recovery['updated_at'], current_page=recovery.get('current_page') if recovery.get('phase') == 'page_saved' else None, calls=recovery.get('calls', 0))
+                    if not events or any(events[-1].get(key) != event.get(key) for key in ('phase', 'current_page', 'calls')):
+                        events.append(event)
+                        del events[:-20]
+                    persist()
+            def scoped_call(model, system, content):
+                if tracking:
+                    with state_lock:
+                        progress(dict(phase='waiting_model', model=model, calls=recovery.get('calls', 0)+1))
+                response = call(model, system, content)
+                progress(dict(phase='model_returned'))
+                return response
             if self._stop.is_set() or self._cancel.is_set():
                 raise CompilationDeferred('同步已取消，检查点保留。')
+            progress(dict(phase='checking_source', attempt=item.get('attempts', 0)))
             kwargs = {'max_calls': 0}
             if entry[1] in manual_retries:
                 kwargs["max_calls"] = 10
             if self.compiler_factory is DocumentCompiler:
                 kwargs.update(review_percent=self.review_percent, parallel_batches=self.parallel_batches,
-                              auto_recovery=self.auto_recovery, static_pptx=self.static_pptx_policy)
+                              auto_recovery=self.auto_recovery, static_pptx=self.static_pptx_policy,
+                              progress_callback=progress)
             if self.slice_calls and entry[1] not in manual_retries:
                 kwargs.update(slice_calls=effective_slice_calls, text_first=True)
-            local = self.compiler_factory(call, self._cancel, **kwargs)
+            local = self.compiler_factory(scoped_call, self._cancel, **kwargs)
             from .ai_runtime import cancellation_scope
             with cancellation_scope(lambda: self._stop.is_set() or self._cancel.is_set() or not self.settings().ai_enabled):
                 return local.compile(source, path, target)
@@ -526,6 +566,9 @@ class CourseMarkdownSync:
                         note = future.result()
                         if self._stop.is_set() or self._cancel.is_set():
                             raise CompilationDeferred('同步已取消，检查点保留。')
+                        if item.get('last_recovery', {}).get('status') == 'running':
+                            item['last_recovery'].update(phase='saving_markdown')
+                            persist()
                         self._publish_compiled_note(note, mirror, target, item, publish)
                         if not item.get('static_policy'):
                             item['attempts'] = 0
@@ -544,6 +587,8 @@ class CourseMarkdownSync:
                     except (DocumentTextError, KnowledgeCompilerError) as exc:
                         if self._stop.is_set() or self._cancel.is_set():
                             item.update(status='pending', attempts=attempts)
+                            if item.get('last_recovery', {}).get('status') in ('queued', 'running'):
+                                item['last_recovery'].update(status='paused', phase='paused')
                             persist()
                             pending += 1
                             continue
@@ -570,8 +615,11 @@ class CourseMarkdownSync:
                             next_retry = min(next_retry, retry_at) if next_retry else retry_at
                         issues.append(relative + '：处理失败；已有文件保留。')
                         persist()
-                    if relative in manual_retries:
-                        item['last_recovery']['status'] = 'completed' if item.get('status') == 'completed' else 'failed'
+                    if item.get('last_recovery', {}).get('status') in ('queued', 'running'):
+                        status = 'completed' if item.get('status') == 'completed' else 'paused' if item.get('status') == 'pending' else 'failed'
+                        item['last_recovery'].update(status=status, phase=status, updated_at=self.now_provider().isoformat())
+                        item['last_recovery'].setdefault('steps', []).append(dict(phase=status, at=self.now_provider().isoformat()))
+                        del item['last_recovery']['steps'][:-20]
                         if item.get('error'):
                             item['last_recovery']['error'] = item['error']
                         persist()
@@ -580,6 +628,11 @@ class CourseMarkdownSync:
         if not self.max_documents_per_cycle or not has_runnable and not next_retry:
             self._set(phase="wiki", current_file=None)
             update_wiki()
+        if self._stop.is_set() or self._cancel.is_set():
+            for item in state['items'].values():
+                if item.get('last_recovery', {}).get('status') in ('queued', 'running'):
+                    item['last_recovery'].update(status='paused', phase='paused')
+            persist()
         self._set(status="paused" if self._cancel.is_set() else "running" if has_runnable else "completed_with_warnings" if failed or issues else "completed",
                   phase="idle", current_file=None,
                   completed=completed, retained=retained, failed=failed, pending=pending, has_runnable=has_runnable,

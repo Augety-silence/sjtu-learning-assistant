@@ -130,15 +130,18 @@ describe("SettingsView", () => {
       screen.getByRole("button", { name: "重新授权" }).hasAttribute("disabled"),
     ).toBe(false);
   });
-  it("语音拥有独立总设置，配置说明覆盖课堂与对话两个用途", async () => {
+  it("语音统一到账户与连接，仅在修改配置浮层中展示接口", async () => {
     render(<SettingsView />);
     const buttons = await screen.findAllByRole("button", { name: "修改配置" });
-    expect(screen.getByRole("button", { name: "保存语音配置" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "保存语音配置" })).toBeNull();
+    fireEvent.click(buttons[4]);
+    expect(screen.getByRole("dialog", { name: "语音识别配置" })).toBeTruthy();
     expect(screen.getByText("配置说明").closest("details")).toHaveProperty(
       "open",
       true,
     );
     expect(screen.getByText("AI 对话语音输入")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "关闭配置窗口" }));
     fireEvent.click(buttons[3]);
     expect(screen.queryByRole("tab", { name: "语音识别" })).toBeNull();
     expect(
@@ -153,7 +156,8 @@ describe("SettingsView", () => {
       asr_key_saved: true,
     });
     render(<SettingsView />);
-    await screen.findAllByRole("button", { name: "修改配置" });
+    const buttons = await screen.findAllByRole("button", { name: "修改配置" });
+    fireEvent.click(buttons[4]);
     fireEvent.change(screen.getByLabelText("语音识别 API Key"), {
       target: { value: "synthetic-key" },
     });
@@ -169,7 +173,8 @@ describe("SettingsView", () => {
       new Error("Keychain -25308"),
     );
     render(<SettingsView />);
-    await screen.findAllByRole("button", { name: "修改配置" });
+    const buttons = await screen.findAllByRole("button", { name: "修改配置" });
+    fireEvent.click(buttons[4]);
     fireEvent.change(screen.getByLabelText("语音识别 API Key"), {
       target: { value: "synthetic-key" },
     });

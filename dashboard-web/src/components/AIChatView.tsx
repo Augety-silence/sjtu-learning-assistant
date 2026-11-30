@@ -1491,7 +1491,9 @@ export function AIChatView({
         text = (await maskAiConfigInput(origin, { content: text })).text;
         if (activeSessionIdRef.current !== origin) return;
       } catch {
-        setError("本地脱敏未完成，消息尚未发送。请使用钥匙图标输入敏感配置。");
+        setError(
+          "本地脱敏未完成，消息尚未发送。请重试，或到设置 → 账户与连接中保存配置。",
+        );
         return;
       } finally {
         maskingRef.current = false;

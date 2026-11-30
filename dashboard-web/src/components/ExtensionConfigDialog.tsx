@@ -9,11 +9,13 @@ export function ExtensionConfigDialog({
   onClose,
   actions,
   children,
+  className = "",
 }: {
   title: string;
   onClose: () => void;
   actions?: ReactNode;
   children: ReactNode;
+  className?: string;
 }) {
   const titleId = useId();
   const dialog = useRef<HTMLElement>(null);
@@ -30,7 +32,7 @@ export function ExtensionConfigDialog({
       />
       <section
         ref={dialog}
-        className="extension-modal"
+        className={`extension-modal ${className}`.trim()}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

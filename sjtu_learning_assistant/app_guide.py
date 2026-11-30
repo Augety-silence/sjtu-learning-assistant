@@ -6,7 +6,7 @@ import re
 
 from sjtu_learning_assistant import __version__
 
-GUIDE_REVISION = "2026-11-29-player-idle"
+GUIDE_REVISION = "2026-11-30-natural-config-voice-progress"
 APP_OVERVIEW = (
     "SJTU Learning Assistant 的工作台包含概览、日程、消息、作业中心、课程资料、课程视频、交大云盘、课程知识库和 AI 助手。"
     "总设置统一管理通用、外观、AI 偏好、模型用量、账户与连接、本地存储、诊断与反馈、软件更新。"
@@ -68,12 +68,28 @@ GUIDE_ITEMS = ({'id': 'architecture',
   'group': '设置',
   'entry': '设置 → 账户与连接 → AI 模型',
   'keywords': ['模型配置', '连接', '密钥', 'API', 'deepseek', '模型', 'Canvas', '邮箱', '账号'],
-  'steps': ['在账户与连接选择 Canvas、交大邮箱、交大云盘或 AI 模型的配置入口。',
-            'AI 模型浮层中设置服务地址、模型名称与密钥；聊天模型和语音识别使用对应配置页签。',
+  'steps': ['在账户与连接选择 Canvas、交大邮箱、交大云盘、AI 模型或语音识别的修改配置入口。',
+            'AI 模型浮层可设置服务地址、模型名称与密钥；语音识别使用账户与连接中的独立配置浮层。',
+            '综合助手也支持自然对话配置：说明目标、API 网址、模型名称及带 Key、密钥或密码标签的凭据；文本先在本地脱敏，模型生成待确认配置提议，确认后才保存。',
             '模型用量分类查看实际 token 统计。'],
-  'limits': '密钥存入系统凭据存储；配置路径不能证明连接已成功。不要把密钥发送到聊天。',
+  'limits': '确认后的密钥存入系统凭据存储；配置路径或保存成功不能证明连接已成功。对话脱敏覆盖带标签的文本凭据及已识别令牌，不保证任意截图、附件或无标签字符串都被识别；未确认引用会过期，重启后需重新输入。',
   'modules': ['dashboard-web/src/components/SettingsView.tsx',
-              'sjtu_learning_assistant/credential_store.py']},
+              'sjtu_learning_assistant/credential_store.py',
+              'sjtu_learning_assistant/sensitive_config.py',
+              'sjtu_learning_assistant/system_config_changes.py']},
+ {'id': 'speech',
+  'title': '语音输入与课堂转写',
+  'group': '设置',
+  'entry': '设置 → 账户与连接 → 语音识别 → 修改配置',
+  'keywords': ['语音', '转写', '转录', '麦克风', '语音输入', '无字幕', 'ASR'],
+  'steps': ['在语音识别配置浮层设置转写接口、模型与密钥，查看配置说明。',
+            'AI 对话输入框的声波按钮开始录音，停止后转写到输入框；发送前仍可修改文字，取消录音不上传。',
+            '课堂录像没有字幕时，可启用语音识别降级；范围、暂停与启动在课堂转写配置中管理，优先选择当前学期。',
+            '麦克风录音需要系统授权；macOS 在系统设置 → 隐私与安全性 → 麦克风中允许学习助手。'],
+  'limits': '接口转写成功不代表麦克风权限已获得。课堂降级转写需要启用及可用音频，可能产生接口用量；不会因保存接口配置自动扩大范围或开启课堂上传。',
+  'modules': ['dashboard-web/src/components/AIVoiceInput.tsx',
+              'dashboard-web/src/components/SettingsView.tsx',
+              'sjtu_learning_assistant/speech_input_self_test.py']},
  {'id': 'mcp',
   'title': 'Tavily 与 MCP 服务配置',
   'group': 'AI 助手',
@@ -188,7 +204,7 @@ GUIDE_ITEMS = ({'id': 'architecture',
   'group': '学习',
   'entry': '工作台 → 顶部 同步 / 交大云盘',
   'keywords': ['自动同步', '下载', '云盘', '同步'],
-  'steps': ['顶部同步按钮展开单层滚动的同步面板。', '交大云盘下载进度从顶部下载入口打开，下载状态保留在该面板。', '设置 → 本地存储可选择归档与自动下载偏好。'],
+  'steps': ['顶部同步按钮展开单层滚动的同步面板。', '课件自动同步面板中可对单份失败课件重试；该课件下方显示排队、正文提取、页面渲染、模型等待、保存页数及完成或失败结果。步骤仅按实际处理事件更新，模型等待不等于已完成。', '重试保留已完成页面及检查点；也可保留本地正文或导入人工 Markdown。', '交大云盘下载进度从顶部下载入口打开，下载状态保留在该面板。', '设置 → 本地存储可选择归档与自动下载偏好。'],
   'limits': 'Canvas、邮箱、云盘依赖各自连接；日历授权单独配置。',
   'modules': ['dashboard-web/src/App.tsx', 'dashboard-web/src/components/SettingsView.tsx']},
  {'id': 'updates',
@@ -214,7 +230,7 @@ GUIDE_ITEMS = ({'id': 'architecture',
               'dashboard-web/src/components/MessagesView.tsx',
               'dashboard-web/src/components/MailComposer.tsx']})
 
-_FEATURE = re.compile(r"作业|提交|消息|邮件|公告|概览|归档|设置|快捷键|字号|字体|行号|外观|主题|深色|浅色|模型|tavily|mcp|skill|技能|工作区|文件|预览|pdf|word|ppt|docx|pptx|xml|字幕|视频|音量|全屏|日程|日历|提醒|知识库|知识树|同步|更新|诊断|助手|agent|会话|任务|下载|云盘", re.I)
+_FEATURE = re.compile(r"作业|提交|消息|邮件|公告|概览|归档|设置|快捷键|字号|字体|行号|外观|主题|深色|浅色|模型|tavily|mcp|skill|技能|工作区|文件|预览|pdf|word|ppt|docx|pptx|xml|字幕|语音|转写|麦克风|视频|音量|全屏|日程|日历|提醒|知识库|知识树|同步|更新|诊断|助手|agent|会话|任务|下载|云盘", re.I)
 _HELP = re.compile(r"在哪|哪里|哪儿|哪个位置|入口|路径|如何|怎么|怎样|如何使用|使用方法|教程|配置|是否支持|能不能|支持.{0,8}吗|找不到|设置不了|不能用|不生效", re.I)
 _ARCHITECTURE = re.compile(r"(?:应用|软件|项目|app).{0,8}(?:架构|结构|模块|功能地图)|(?:架构|功能地图).{0,8}(?:应用|软件|项目)", re.I)
 _RESEARCH = re.compile(r"^(?:请|帮我)?(?:在线(?:搜索|检索|查询)|联网(?:查|搜))|搜索.{0,8}(?:官网|文档)|网上", re.I)

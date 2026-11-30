@@ -1,0 +1,82 @@
+{
+  "base_head": "389430db56a41fe002a7d8170727b5db0743b456",
+  "branch": "aime/1796019876-forms-sync-voice",
+  "version": "2.0.2",
+  "files": [
+    {
+      "path": "dashboard-web/src/components/AIVoiceInput.tsx",
+      "before_sha256": "dcbee8f9c6038e57cf9ec1cc982a5ba36fd61ab0be002ce99137fd2a7a6d2185",
+      "after_sha256": "7131d2882f1f3eebbb703a7907f7346b9b6a023f1d4da216251e38a76887e1f1"
+    },
+    {
+      "path": "dashboard-web/src/components/AIChatComposer.tsx",
+      "before_sha256": "e2229e777374ddfc7738f441f1cee731b018d8ad6af0d377848f287e049a49eb",
+      "after_sha256": "c71158219cb1c67d48ddc919eac70923929cc18a4786b9c11f5c2bfcfec3e3f2"
+    },
+    {
+      "path": "dashboard-web/src/components/AIComposerFooter.tsx",
+      "before_sha256": "8bce2104f29cc9df8201989b909677e2f9b66d8a8b2c416462cb2b1661f9030f",
+      "after_sha256": "6b9fffaaf0ec901da27fe3716984b94d16be906eceaeb98a28a319d0f3cb3d47"
+    },
+    {
+      "path": "dashboard-web/src/components/ASRSettingsPanel.tsx",
+      "before_sha256": "ceb0a3c3d6122b19f0e85709873e8004a98e92793a7e385fb70914375b66995b",
+      "after_sha256": "71952e946471eec6c27737a3a29af9602ba25cc91b601aac6460ae536cc36389"
+    },
+    {
+      "path": "dashboard-web/src/components/SettingsView.tsx",
+      "before_sha256": "211b1b054be9d80f58b34084df7fa1c5873981ce833b1d6c38477b40e24cd97a",
+      "after_sha256": "be7c9efae4fabd2817beaf948a875fa347b697c332fcb434b97046548cd8dae4"
+    },
+    {
+      "path": "dashboard-web/src/components/ExtensionConfigDialog.tsx",
+      "before_sha256": "30ae02e766fe6e4e7d3b4f57bf41fa2a0c6dba059e453f93bbfb303e54a81c1b",
+      "after_sha256": "5c976a40d86bcfad7f205f34d1b8545181ca8cfd862683dcac38e0dc354011de"
+    },
+    {
+      "path": "dashboard-web/src/v2/forms.css",
+      "before_sha256": "6c9103181d30bf32856b904253b1f69c2100936654f561ee0372fb2d94d09e5c",
+      "after_sha256": "850b3f36f543ec9cdad468cde8e498202ff9ecdcf3b5fd5d12df1b5325d4d0b3"
+    },
+    {
+      "path": "dashboard-web/src/test/AIVoiceInput.test.tsx",
+      "before_sha256": "c9d4d5ee1a51129ebd2cd1087dd579dd3d7d0dea4d3cd40940827bf74f8aceff",
+      "after_sha256": "ecabc691e01b028f7ecca1629afab0c3ad75684ddca82d617a442f69ed5bd44c"
+    },
+    {
+      "path": "scripts/verify_natural_voice_macos.py",
+      "before_sha256": "bdd519e05b79eef833d933e7296ba43cfddcb7a727c08b10b0b2592ec687b37d",
+      "after_sha256": "b225942643ba502b7d3f38e48c98b7a0f6e5172743c9a90561730de5a6a82664"
+    },
+    {
+      "path": "dashboard-web/src/test/FormAuditFixture.tsx",
+      "before_sha256": "7c656f9bd011936aff4824128016bbd3e6b368a0c4a6a9589e6b136f2075d9b5",
+      "after_sha256": "000da1b635bcb2f1a6232861455974e41b2ffe1f3bf2c31331c066617585439a"
+    },
+    {
+      "path": "sjtu_learning_assistant/app_guide.py",
+      "before_sha256": "2862603735f0389d72b7abb7017a14c1fce6e2d94ab367fd72b196f362a61aca",
+      "after_sha256": "40c05d366c1a5cfb0798630d4d3e541f1b6f1bfe982f9884afce92c33ba451d2"
+    },
+    {
+      "path": "sjtu_learning_assistant/sensitive_config.py",
+      "before_sha256": "3572b41d4c23ffeba30b151123843f3e76c72e360d8c7f59a806a6fc019c998b",
+      "after_sha256": "7e2178d3e6ce38c240e44038ac47dd9caf97b5fa9214dd2edd5647d377af0577"
+    },
+    {
+      "path": "sjtu_learning_assistant/agent_runtime/loop.py",
+      "before_sha256": "6bd87928a3711212e1ef3423e6e458c64a5312904552a23c4cde6a0fe009aa52",
+      "after_sha256": "ae42a89fbd6df63267253be3cc4522a528a5d8dd02e9db9e4cf3b30fb5173bb5"
+    },
+    {
+      "path": "tests/test_app_guide.py",
+      "before_sha256": "ee2f8311792a2cba460f906a9069578514b5a537400e5a8698c7eee7d5e6dff7",
+      "after_sha256": "b7d701fedea6b26b3f19bbe1ea43cbe9c680170242412a5e1dee377ac9be1449"
+    },
+    {
+      "path": "tests/test_sensitive_config.py",
+      "before_sha256": "9f6a40ba6218b0164cb0dfadb116afc1ed5d340a4bd8ef7e979fe4c817628417",
+      "after_sha256": "8e9db69bc7338c44c5fdba2d75b3e66d09a0af127cc283629d242d1b3affeeea"
+    }
+  ]
+}

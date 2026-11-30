@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { CourseRecoveryProgress } from "@/components/CourseRecoveryProgress";
 import { Button } from "@/components/ui/Button";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import {
@@ -6,7 +7,10 @@ import {
   recoverCourseMarkdown,
   updateSettings,
 } from "@/lib/api";
-import type { CourseMarkdownStatus } from "@/lib/types";
+import type {
+  CourseMarkdownStatus,
+  CourseRecoveryProgress as Recovery,
+} from "@/lib/types";
 
 const labels: Record<string, string> = {
   disabled: "未开启",
@@ -22,8 +26,23 @@ export function CourseMarkdownSyncPanel() {
   const [state, setState] = useState<CourseMarkdownStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [actionMessage, setActionMessage] = useState("");
+  const [actions, setActions] = useState<
+    Record<string, Recovery & { previousRequestId?: string }>
+  >({});
   const [search, setSearch] = useState("");
+  const rowsRef = useRef<Record<string, HTMLLIElement | null>>({});
+  const lastActionRef = useRef("");
+  const lastScrollStatus = useRef("");
+  useEffect(() => {
+    const node = rowsRef.current[lastActionRef.current]?.querySelector(
+      ".course-recovery-progress",
+    );
+    const status = `${lastActionRef.current}:${node?.getAttribute("data-status")}`;
+    if (node && status !== lastScrollStatus.current) {
+      node.scrollIntoView?.({ block: "nearest", behavior: "auto" });
+      lastScrollStatus.current = status;
+    }
+  }, [actions, state]);
   useEffect(() => {
     let active = true;
     const load = () =>
@@ -109,7 +128,6 @@ export function CourseMarkdownSyncPanel() {
         </Button>
       </div>
       {error && <p role="alert">{error}</p>}
-      {actionMessage && <p role="status">{actionMessage}</p>}
       {(state?.issue_items?.length ?? 0) > 0 && (
         <>
           <label className="asr-scope">
@@ -129,49 +147,91 @@ export function CourseMarkdownSyncPanel() {
                   .includes(search.toLowerCase()),
               )
               .map((item) => {
-                const recovering = item.last_recovery?.status === "queued";
+                const local = actions[item.source_id];
+                const progress =
+                  local &&
+                  (!item.last_recovery?.request_id ||
+                    item.last_recovery.request_id === local.previousRequestId)
+                    ? local
+                    : item.last_recovery;
+                const recovering = ["queued", "running", "submitting"].includes(
+                  progress?.status ?? "",
+                );
                 const run = async (
                   action: "retry" | "local_text" | "import_md",
                 ) => {
                   setBusy(true);
+                  lastActionRef.current = item.source_id;
                   setError("");
-                  setActionMessage("");
+                  const previousRequestId = item.last_recovery?.request_id;
+                  setActions((rows) => ({
+                    ...rows,
+                    [item.source_id]: {
+                      status: "submitting",
+                      phase: "submitting",
+                      action,
+                      previousRequestId,
+                    },
+                  }));
                   try {
                     const next = await recoverCourseMarkdown(
                       item.source_id,
                       action,
                     );
-                    if (!next.cancelled)
-                      setActionMessage(`${item.name}：已加入恢复队列`);
+                    setActions((rows) => ({
+                      ...rows,
+                      [item.source_id]: {
+                        status: next.cancelled
+                          ? "cancelled"
+                          : (next.status ?? "queued"),
+                        phase: next.cancelled
+                          ? "cancelled"
+                          : (next.status ?? "queued"),
+                        action,
+                        previousRequestId,
+                      },
+                    }));
                     setState(await getCourseMarkdownStatus());
                   } catch (reason) {
-                    setError(
-                      reason instanceof Error ? reason.message : "课件恢复失败",
-                    );
+                    setActions((rows) => ({
+                      ...rows,
+                      [item.source_id]: {
+                        status: "failed",
+                        phase: "failed",
+                        action,
+                        previousRequestId,
+                        error:
+                          reason instanceof Error
+                            ? reason.message
+                            : "课件恢复失败",
+                      },
+                    }));
                   } finally {
                     setBusy(false);
                   }
                 };
                 return (
-                  <li key={item.source_id}>
+                  <li
+                    key={item.source_id}
+                    ref={(node) => {
+                      rowsRef.current[item.source_id] = node;
+                    }}
+                  >
                     <h3>{item.name}</h3>
                     <p>{item.course}</p>
-                    <p>{item.reason}</p>
+                    <p>
+                      {recovering ? `上次未完成：${item.reason}` : item.reason}
+                    </p>
                     <p>{item.advice}</p>
-                    {item.last_recovery && (
-                      <p role="status">
-                        {recovering
-                          ? "正在恢复…"
-                          : item.last_recovery.status === "completed"
-                            ? "恢复已完成"
-                            : item.last_recovery.error ||
-                              "恢复未完成，已有稿保留"}
-                      </p>
-                    )}
                     <div className="course-sync-actions">
                       <Button
                         variant="outline"
-                        disabled={busy || recovering || !state.enabled}
+                        disabled={
+                          busy ||
+                          recovering ||
+                          !state.enabled ||
+                          item.status === "completed"
+                        }
                         onClick={() => {
                           if (
                             window.confirm(
@@ -185,19 +245,24 @@ export function CourseMarkdownSyncPanel() {
                       </Button>
                       <Button
                         variant="outline"
-                        disabled={busy || recovering}
+                        disabled={
+                          busy || recovering || item.status === "completed"
+                        }
                         onClick={() => void run("local_text")}
                       >
                         保留本地正文
                       </Button>
                       <Button
                         variant="ghost"
-                        disabled={busy || recovering}
+                        disabled={
+                          busy || recovering || item.status === "completed"
+                        }
                         onClick={() => void run("import_md")}
                       >
                         导入人工 Markdown
                       </Button>
                     </div>
+                    {progress && <CourseRecoveryProgress value={progress} />}
                   </li>
                 );
               })}

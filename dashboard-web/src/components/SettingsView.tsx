@@ -1,4 +1,5 @@
 import {
+  AudioLines,
   BookOpen,
   Bot,
   Cloud,
@@ -31,6 +32,7 @@ import settingsFirstConfigIllustration from "@/assets/empty-states/settings-firs
 import { AIExternalMCP } from "@/components/AIExternalMCP";
 import { AppUpdateStatus } from "@/components/AppUpdateStatus";
 import { ASRSettingsPanel } from "@/components/ASRSettingsPanel";
+import { ExtensionConfigDialog } from "@/components/ExtensionConfigDialog";
 import {
   AIReplyPreferences,
   GeneralPreferences,
@@ -60,7 +62,7 @@ import { applyMailResourcePolicy } from "@/lib/mailResourcePolicy";
 import { motionDuration, motionEase } from "@/lib/motion";
 import type { SettingsStatus, ThemeMode, UpdateCheckResult } from "@/lib/types";
 import { useModalFocus } from "@/lib/useModalFocus";
-import { useSettingsSectionActive, V2SettingsSurface } from "@/v2/Settings";
+import { V2SettingsSurface } from "@/v2/Settings";
 
 const AI_MODELS = [
   "deepseek-chat",
@@ -129,6 +131,7 @@ export function SettingsView({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [editing, setEditing] = useState<ConfigKind | null>(null);
+  const [asrEditing, setASREditing] = useState(false);
   const [mailAccount, setMailAccount] = useState("");
   const [aiBaseUrl, setAiBaseUrl] = useState("");
   const [aiModel, setAiModel] = useState("");
@@ -513,12 +516,6 @@ export function SettingsView({
         </div>
         <AIExternalMCP />
       </section>
-      <SpeechSettings
-        aria-labelledby="speech-settings-title"
-        status={status}
-        onChange={applyStatus}
-        onBusyChange={handleASRBusy}
-      />
       <AIReplyPreferences
         status={status}
         busy={Boolean(busy)}
@@ -666,6 +663,33 @@ export function SettingsView({
               </article>
             );
           })}
+          <article className="configuration-card">
+            <span className="configuration-icon">
+              <AudioLines aria-hidden="true" />
+            </span>
+            <div>
+              <h4>语音识别</h4>
+              <span
+                className={
+                  status.asr_key_saved
+                    ? "config-status configured"
+                    : "config-status"
+                }
+              >
+                {status.asr_key_saved ? "已配置" : "未配置"}
+              </span>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              className="configuration-edit-button"
+              disabled={Boolean(busy)}
+              onClick={() => setASREditing(true)}
+            >
+              <Pencil aria-hidden="true" />
+              修改配置
+            </Button>
+          </article>
         </div>
       </section>
 
@@ -797,6 +821,21 @@ export function SettingsView({
         <AppUpdateStatus initial={updateResult?.installation} />
       </section>
 
+      {asrEditing && (
+        <ExtensionConfigDialog
+          title="语音识别配置"
+          className="speech-config-dialog"
+          onClose={() => {
+            if (!busy) setASREditing(false);
+          }}
+        >
+          <ASRSettingsPanel
+            status={status}
+            onChange={applyStatus}
+            onBusyChange={handleASRBusy}
+          />
+        </ExtensionConfigDialog>
+      )}
       <AnimatePresence initial={false}>
         {editing && (
           <ConfigDialog
@@ -1125,32 +1164,5 @@ function ToggleRow({
         onChange={(event) => onChange(event.target.checked)}
       />
     </div>
-  );
-}
-
-function SpeechSettings({
-  status,
-  onChange,
-  onBusyChange,
-}: {
-  "aria-labelledby": string;
-  status: SettingsStatus;
-  onChange: (status: SettingsStatus) => void;
-  onBusyChange: (active: boolean) => void;
-}) {
-  const active = useSettingsSectionActive();
-  return (
-    <section className="settings-panel" aria-labelledby="speech-settings-title">
-      <div className="section-header">
-        <h3 id="speech-settings-title">语音识别</h3>
-      </div>
-      <ASRSettingsPanel
-        status={status}
-        onChange={onChange}
-        onBusyChange={onBusyChange}
-        active={active}
-        discardDraft={!active}
-      />
-    </section>
   );
 }

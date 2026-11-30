@@ -1,4 +1,4 @@
-import { LoaderCircle, Mic, Square } from "lucide-react";
+import { LoaderCircle, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
   cancelDictation,
@@ -32,6 +32,31 @@ export function AIVoiceInput({
   statusCallback.current = onStatus;
   const stopTracks = (current: Capture | null) =>
     current?.stream?.getTracks().forEach((track) => track.stop());
+  const cancel = () => {
+    revision.current += 1;
+    const current = capture.current;
+    capture.current = null;
+    if (current?.nativeId) void cancelDictation(current.nativeId).catch(fail);
+    else {
+      current?.recorder?.stop();
+      stopTracks(current);
+    }
+    setState("idle");
+    statusCallback.current("");
+  };
+  const cancelRef = useRef(cancel);
+  cancelRef.current = cancel;
+  useEffect(() => {
+    if (state === "idle") return;
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.isComposing) {
+        event.preventDefault();
+        cancelRef.current();
+      }
+    };
+    document.addEventListener("keydown", onEscape);
+    return () => document.removeEventListener("keydown", onEscape);
+  }, [state]);
   useEffect(
     () => () => {
       revision.current += 1;
@@ -58,7 +83,7 @@ export function AIVoiceInput({
     capture.current = null;
     const version = revision.current;
     setState("transcribing");
-    statusCallback.current("正在识别录音…");
+    statusCallback.current("");
     try {
       let result: { text: string };
       if (current.nativeId) result = await finishDictation(current.nativeId);
@@ -75,8 +100,7 @@ export function AIVoiceInput({
         result = await uploadDictation(blob);
       }
       if (version !== revision.current) return;
-      if (textCallback.current(result.text) !== false)
-        statusCallback.current("识别文字已加入草稿，可编辑后发送。");
+      textCallback.current(result.text);
       setState("idle");
     } catch (reason) {
       if (version === revision.current) fail(reason);
@@ -146,56 +170,48 @@ export function AIVoiceInput({
       capture.current = current;
       setSeconds(0);
       setState("recording");
-      statusCallback.current("录音中，停止后将发送到配置的语音接口识别。");
     } catch (reason) {
       if (version === revision.current) fail(reason);
     }
   };
   return (
-    <>
-      <button
-        type="button"
-        className="ai-voice-button"
-        aria-label={state === "recording" ? "停止录音并转写" : "语音输入"}
-        aria-pressed={state === "recording"}
-        disabled={state === "starting" || state === "transcribing"}
-        title={
-          state === "recording"
-            ? `录音 ${seconds} 秒，点击停止并转写`
-            : "语音输入 · 使用设置中的语音接口"
-        }
-        onClick={() => void (state === "recording" ? finish() : start())}
-      >
-        {state === "starting" || state === "transcribing" ? (
-          <LoaderCircle className="ai-spin" />
-        ) : state === "recording" ? (
-          <Square />
-        ) : (
-          <Mic />
-        )}
-      </button>
-      {state === "recording" && (
-        <button
-          type="button"
-          className="ai-voice-cancel"
-          aria-label="取消录音"
-          onClick={() => {
-            revision.current += 1;
-            const current = capture.current;
-            capture.current = null;
-            if (current?.nativeId)
-              void cancelDictation(current.nativeId).catch(fail);
-            else {
-              current?.recorder?.stop();
-              stopTracks(current);
-            }
-            setState("idle");
-            statusCallback.current("录音已取消。");
-          }}
-        >
-          取消
-        </button>
+    <button
+      type="button"
+      className="ai-voice-button"
+      aria-label={
+        state === "recording"
+          ? "停止录音并转写"
+          : state === "starting"
+            ? "正在启动录音"
+            : state === "transcribing"
+              ? "正在转写"
+              : "语音输入"
+      }
+      aria-pressed={state === "recording"}
+      aria-busy={state === "starting" || state === "transcribing"}
+      aria-description={
+        state === "recording"
+          ? `录音 ${seconds} 秒，点击停止并转写，Escape 取消`
+          : state !== "idle"
+            ? "Escape 取消本次语音输入"
+            : undefined
+      }
+      disabled={state === "starting" || state === "transcribing"}
+      onClick={() => void (state === "recording" ? finish() : start())}
+    >
+      {state === "starting" || state === "transcribing" ? (
+        <LoaderCircle className="ai-spin" />
+      ) : state === "recording" ? (
+        <Square />
+      ) : (
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <rect x="1" y="10" width="3" height="4" rx="1.5" />
+          <rect x="6" y="6" width="3" height="12" rx="1.5" />
+          <rect x="11" y="3" width="3" height="18" rx="1.5" />
+          <rect x="16" y="8" width="3" height="8" rx="1.5" />
+          <rect x="21" y="10" width="3" height="4" rx="1.5" />
+        </svg>
       )}
-    </>
+    </button>
   );
 }

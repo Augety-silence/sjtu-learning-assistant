@@ -4803,7 +4803,7 @@ class DashboardService:
                     recorder = self._dictation = NativeDictation()
             if action == 'start':
                 if not self._effective_settings().asr_key_saved:
-                    raise ASRError('请在设置 → 语音识别中保存语音接口和密钥。')
+                    raise ASRError('请在设置 → 账户与连接 → 语音识别中保存接口和密钥。')
                 return recorder.start()
             if action == 'finish':
                 return recorder.finish(recording_id, self._effective_settings())

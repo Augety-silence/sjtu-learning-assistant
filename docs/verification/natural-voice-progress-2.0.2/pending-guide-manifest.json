@@ -1,0 +1,32 @@
+{
+  "base_head": "389430db56a41fe002a7d8170727b5db0743b456",
+  "branch": "aime/1796019876-forms-sync-voice",
+  "version": "2.0.2",
+  "files": [
+    {
+      "path": "sjtu_learning_assistant/app_guide.py",
+      "before_sha256": "2862603735f0389d72b7abb7017a14c1fce6e2d94ab367fd72b196f362a61aca",
+      "after_sha256": "40c05d366c1a5cfb0798630d4d3e541f1b6f1bfe982f9884afce92c33ba451d2"
+    },
+    {
+      "path": "sjtu_learning_assistant/sensitive_config.py",
+      "before_sha256": "3572b41d4c23ffeba30b151123843f3e76c72e360d8c7f59a806a6fc019c998b",
+      "after_sha256": "7e2178d3e6ce38c240e44038ac47dd9caf97b5fa9214dd2edd5647d377af0577"
+    },
+    {
+      "path": "sjtu_learning_assistant/agent_runtime/loop.py",
+      "before_sha256": "6bd87928a3711212e1ef3423e6e458c64a5312904552a23c4cde6a0fe009aa52",
+      "after_sha256": "ae42a89fbd6df63267253be3cc4522a528a5d8dd02e9db9e4cf3b30fb5173bb5"
+    },
+    {
+      "path": "tests/test_app_guide.py",
+      "before_sha256": "ee2f8311792a2cba460f906a9069578514b5a537400e5a8698c7eee7d5e6dff7",
+      "after_sha256": "b7d701fedea6b26b3f19bbe1ea43cbe9c680170242412a5e1dee377ac9be1449"
+    },
+    {
+      "path": "tests/test_sensitive_config.py",
+      "before_sha256": "9f6a40ba6218b0164cb0dfadb116afc1ed5d340a4bd8ef7e979fe4c817628417",
+      "after_sha256": "8e9db69bc7338c44c5fdba2d75b3e66d09a0af127cc283629d242d1b3affeeea"
+    }
+  ]
+}

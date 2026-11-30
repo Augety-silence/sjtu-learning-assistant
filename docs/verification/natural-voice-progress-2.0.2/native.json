@@ -1,0 +1,270 @@
+{
+  "ok": true,
+  "checks": [
+    {
+      "mode": "speech-config",
+      "width": 1000,
+      "theme": "light",
+      "geometry": {
+        "x": 70,
+        "y": 24,
+        "width": 860,
+        "height": 774,
+        "bottom": 798,
+        "windowHeight": 822,
+        "overflow": false,
+        "closeAtRight": true,
+        "closeInHeader": true,
+        "inputWidth": 460,
+        "inputHeight": 40.390625,
+        "footerBottom": null,
+        "ink": "rgb(23, 23, 23)",
+        "bg": "rgb(255, 255, 255)",
+        "visibleButtons": 7
+      }
+    },
+    {
+      "mode": "speech-config-purposes",
+      "width": 1000,
+      "theme": "light",
+      "state": {
+        "overflow": false,
+        "guide": true,
+        "scope": "current_term",
+        "purposes": 2
+      }
+    },
+    {
+      "mode": "voice-composer",
+      "width": 1000,
+      "theme": "light",
+      "state": {
+        "rects": 5,
+        "radius": "50%",
+        "title": null,
+        "status": false
+      }
+    },
+    {
+      "mode": "retry-progress",
+      "width": 1000,
+      "theme": "light",
+      "geometry": {
+        "x": 70,
+        "y": 24,
+        "width": 860,
+        "height": 774,
+        "bottom": 798,
+        "windowHeight": 822,
+        "overflow": false,
+        "closeAtRight": true,
+        "closeInHeader": true,
+        "inputWidth": 818,
+        "inputHeight": 40.390625,
+        "footerBottom": null,
+        "ink": "rgb(23, 23, 23)",
+        "bg": "rgb(255, 255, 255)",
+        "visibleButtons": 10
+      }
+    },
+    {
+      "mode": "speech-config",
+      "width": 1000,
+      "theme": "dark",
+      "geometry": {
+        "x": 70,
+        "y": 24,
+        "width": 860,
+        "height": 774,
+        "bottom": 798,
+        "windowHeight": 822,
+        "overflow": false,
+        "closeAtRight": true,
+        "closeInHeader": true,
+        "inputWidth": 460,
+        "inputHeight": 40.390625,
+        "footerBottom": null,
+        "ink": "rgb(241, 241, 241)",
+        "bg": "rgb(25, 25, 25)",
+        "visibleButtons": 7
+      }
+    },
+    {
+      "mode": "speech-config-purposes",
+      "width": 1000,
+      "theme": "dark",
+      "state": {
+        "overflow": false,
+        "guide": true,
+        "scope": "current_term",
+        "purposes": 2
+      }
+    },
+    {
+      "mode": "voice-composer",
+      "width": 1000,
+      "theme": "dark",
+      "state": {
+        "rects": 5,
+        "radius": "50%",
+        "title": null,
+        "status": false
+      }
+    },
+    {
+      "mode": "retry-progress",
+      "width": 1000,
+      "theme": "dark",
+      "geometry": {
+        "x": 70,
+        "y": 24,
+        "width": 860,
+        "height": 774,
+        "bottom": 798,
+        "windowHeight": 822,
+        "overflow": false,
+        "closeAtRight": true,
+        "closeInHeader": true,
+        "inputWidth": 818,
+        "inputHeight": 40.390625,
+        "footerBottom": null,
+        "ink": "rgb(241, 241, 241)",
+        "bg": "rgb(25, 25, 25)",
+        "visibleButtons": 10
+      }
+    },
+    {
+      "mode": "speech-config",
+      "width": 600,
+      "theme": "light",
+      "geometry": {
+        "x": 12,
+        "y": 12,
+        "width": 576,
+        "height": 798,
+        "bottom": 810,
+        "windowHeight": 822,
+        "overflow": false,
+        "closeAtRight": true,
+        "closeInHeader": true,
+        "inputWidth": 460,
+        "inputHeight": 40.390625,
+        "footerBottom": null,
+        "ink": "rgb(23, 23, 23)",
+        "bg": "rgb(255, 255, 255)",
+        "visibleButtons": 7
+      }
+    },
+    {
+      "mode": "speech-config-purposes",
+      "width": 600,
+      "theme": "light",
+      "state": {
+        "overflow": false,
+        "guide": true,
+        "scope": "current_term",
+        "purposes": 2
+      }
+    },
+    {
+      "mode": "voice-composer",
+      "width": 600,
+      "theme": "light",
+      "state": {
+        "rects": 5,
+        "radius": "50%",
+        "title": null,
+        "status": false
+      }
+    },
+    {
+      "mode": "retry-progress",
+      "width": 600,
+      "theme": "light",
+      "geometry": {
+        "x": 12,
+        "y": 12,
+        "width": 576,
+        "height": 798,
+        "bottom": 810,
+        "windowHeight": 822,
+        "overflow": false,
+        "closeAtRight": true,
+        "closeInHeader": true,
+        "inputWidth": 534,
+        "inputHeight": 40.390625,
+        "footerBottom": null,
+        "ink": "rgb(23, 23, 23)",
+        "bg": "rgb(255, 255, 255)",
+        "visibleButtons": 10
+      }
+    },
+    {
+      "mode": "speech-config",
+      "width": 600,
+      "theme": "dark",
+      "geometry": {
+        "x": 12,
+        "y": 12,
+        "width": 576,
+        "height": 798,
+        "bottom": 810,
+        "windowHeight": 822,
+        "overflow": false,
+        "closeAtRight": true,
+        "closeInHeader": true,
+        "inputWidth": 460,
+        "inputHeight": 40.390625,
+        "footerBottom": null,
+        "ink": "rgb(241, 241, 241)",
+        "bg": "rgb(25, 25, 25)",
+        "visibleButtons": 7
+      }
+    },
+    {
+      "mode": "speech-config-purposes",
+      "width": 600,
+      "theme": "dark",
+      "state": {
+        "overflow": false,
+        "guide": true,
+        "scope": "current_term",
+        "purposes": 2
+      }
+    },
+    {
+      "mode": "voice-composer",
+      "width": 600,
+      "theme": "dark",
+      "state": {
+        "rects": 5,
+        "radius": "50%",
+        "title": null,
+        "status": false
+      }
+    },
+    {
+      "mode": "retry-progress",
+      "width": 600,
+      "theme": "dark",
+      "geometry": {
+        "x": 12,
+        "y": 12,
+        "width": 576,
+        "height": 798,
+        "bottom": 810,
+        "windowHeight": 822,
+        "overflow": false,
+        "closeAtRight": true,
+        "closeInHeader": true,
+        "inputWidth": 534,
+        "inputHeight": 40.390625,
+        "footerBottom": null,
+        "ink": "rgb(241, 241, 241)",
+        "bg": "rgb(25, 25, 25)",
+        "visibleButtons": 10
+      }
+    }
+  ],
+  "errors": []
+}

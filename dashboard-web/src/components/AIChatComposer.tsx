@@ -22,7 +22,6 @@ import {
   ChoiceMenu,
 } from "@/components/AIComposerChoice";
 import { AIComposerFooter } from "@/components/AIComposerFooter";
-import { AIConfigInput } from "@/components/AIConfigInput";
 import { AIFloatingMenu } from "@/components/AIFloatingMenu";
 import {
   AISelectedSkillAttachments,
@@ -140,6 +139,10 @@ export function AIChatComposer({
   >(null);
   const [voiceStatus, setVoiceStatus] = useState("");
   const [voiceOverflow, setVoiceOverflow] = useState("");
+  useEffect(() => {
+    setVoiceStatus("");
+    setVoiceOverflow("");
+  }, [sessionId]);
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const controlsRef = useRef<HTMLDivElement>(null);
@@ -258,21 +261,6 @@ export function AIChatComposer({
   );
   return (
     <form className="ai-composer" onSubmit={submit}>
-      {error && (
-        <div className="ai-chat-error" role="status">
-          <span>{error}</span>
-          {onRetry && (
-            <button
-              type="button"
-              disabled={retryDisabled}
-              title={retryDisabled ? "当前任务完成或停止后可重试" : undefined}
-              onClick={onRetry}
-            >
-              {retryDisabled ? "当前任务结束后可重试" : "重试本次"}
-            </button>
-          )}
-        </div>
-      )}
       <div className="ai-composer-box">
         {attachmentChips}
         {
@@ -417,19 +405,8 @@ export function AIChatComposer({
               />
             }
           </div>
-          <div className="ai-composer-actions" style={undefined}>
+          <div className="ai-composer-actions">
             {modelControls}
-            {sessionId && selectedPresetId === "general" && (
-              <AIConfigInput
-                key={`config-${sessionId}`}
-                sessionId={sessionId}
-                onText={(text) =>
-                  onDraftChange(
-                    draftRef.current + (draftRef.current ? "\n" : "") + text,
-                  )
-                }
-              />
-            )}
             <AIVoiceInput
               key={`voice-${sessionId}`}
               onStatus={setVoiceStatus}
@@ -474,6 +451,7 @@ export function AIChatComposer({
             {!showStop && (
               <Button
                 type="submit"
+                className="ai-send-button"
                 size="icon"
                 aria-label={busy ? "补充指令" : "发送消息"}
                 title={busy ? "立即补充当前任务的要求" : "发送消息"}
@@ -498,11 +476,6 @@ export function AIChatComposer({
           rows={3}
         />
       )}
-      {voiceStatus && (
-        <div className="ai-voice-status" role="status">
-          {voiceStatus}
-        </div>
-      )}
       <AIComposerFooter
         workspace={workspace}
         workspaceBusy={workspaceBusy}
@@ -515,6 +488,20 @@ export function AIChatComposer({
         openMenu={openMenu}
         setOpenMenu={setOpenMenu}
         length={draft.length}
+        status={voiceStatus || error}
+        retry={
+          error && onRetry ? (
+            <button
+              type="button"
+              disabled={retryDisabled}
+              aria-label="重试本次"
+              title={retryDisabled ? "当前任务完成或停止后可重试" : undefined}
+              onClick={onRetry}
+            >
+              重试
+            </button>
+          ) : null
+        }
       />
     </form>
   );

@@ -175,22 +175,26 @@ class AgentLoop:
         if not app_help and resolve_turn_scope([], text).web_only:
             return [], []
         plans: list[tuple[str, dict[str, Any]]] = []
+        from ..sensitive_config import is_system_config_change
+        config_change = 'propose_system_config' in self.preset.allowed_tools and is_system_config_change(text)
         external_only = any(word in text.casefold() for word in ('联网','网络搜索','互联网','网上','web search','online search','duckduckgo','bing')) and not any(word in text for word in ('本地','课件','资料库','作业'))
         progress_query = any(word in text for word in ("索引", "编译进度", "转换进度", "精炼进度", "总结进度"))
-        if app_help:
+        if config_change and 'get_system_config' in self.preset.allowed_tools and 'get_system_config' in self.tools.names:
+            plans.append(('get_system_config', {}))
+        elif app_help:
             plans.append(("get_app_guide", {"query": text[:500]}))
         elif progress_query and "get_knowledge_status" in self.preset.allowed_tools and "get_knowledge_status" in self.tools.names:
             plans.append(("get_knowledge_status", {}))
         elif not external_only and "browse_knowledge_wiki" in self.preset.allowed_tools and "browse_knowledge_wiki" in self.tools.names:
             plans.append(("browse_knowledge_wiki", {"limit": 8}))
-        if not app_help and attachment_ids and "search_ai_attachments" in self.preset.allowed_tools:
+        if not (app_help or config_change) and attachment_ids and "search_ai_attachments" in self.preset.allowed_tools:
             plans.append(("search_ai_attachments", {"query": "", "limit": min(len(attachment_ids), 20)}))
         lowered = text.casefold()
-        if not app_help and any(word in lowered for word in ("课程文件", "课件", "资料", "讲义", "文件")):
+        if not (app_help or config_change) and any(word in lowered for word in ("课程文件", "课件", "资料", "讲义", "文件")):
             plans.append(("get_material_tree", {"limit": 200}))
-        if not app_help and any(word in lowered for word in ("截止日期", "截止", "ddl", "作业", "due")):
+        if not (app_help or config_change) and any(word in lowered for word in ("截止日期", "截止", "ddl", "作业", "due")):
             plans.append(("get_deadlines", {"hours": 24 * 90, "limit": 30}))
-        if not app_help and any(word in lowered for word in ("消息", "邮件", "邮箱", "公告", "通知", "作业", "email", "message", "announcement", "assignment")):
+        if not (app_help or config_change) and any(word in lowered for word in ("消息", "邮件", "邮箱", "公告", "通知", "作业", "email", "message", "announcement", "assignment")):
             # 不支持模型工具调用时也按用户指定的来源和关键词读全库。
             # 引号内的原文优先，常见学习主题仅取用户实际写出的词。
             kinds = [kind for kind, markers in (
@@ -210,7 +214,7 @@ class AgentLoop:
                 match = re.search(r"\b(?:exam|deadline)\b", text, re.I)
                 query = match.group(0) if match else ""
             plans.append(("search_messages", {"query": query[:160], "kind": kind, "limit": 20}))
-        if not app_help and "课程" in lowered:
+        if not (app_help or config_change) and "课程" in lowered:
             plans.append(("list_courses", {"limit": 50}))
         messages: list[dict[str, Any]] = []
         runs: list[dict[str, Any]] = []
@@ -550,6 +554,9 @@ class AgentLoop:
         started = self.clock()
         question = self._followup_question(messages, user_text)
         def turn_scope(history, text):
+            from ..sensitive_config import is_system_config_change
+            if 'propose_system_config' in self.preset.allowed_tools and is_system_config_change(text):
+                return TurnScope('local', text)
             if is_app_guide_question(text):
                 return TurnScope("app_guide", text)
             return resolve_turn_scope(history, text)
@@ -612,9 +619,10 @@ class AgentLoop:
         # 被跳过时也要保留 tools，否则模型拿不到缺失的数据，只能凭空作答。
         prefetch_incomplete = any(run.get("status") != "ok" for run in runs)
         needs_knowledge = bool({"get_app_guide", "search_compiled_knowledge", "browse_knowledge_wiki"} & set(allowed_tools) & getattr(self.tools, "names", frozenset()))
+        needs_configuration = 'propose_system_config' in allowed_tools and 'propose_system_config' in self.tools.names
         definitions = (
             self.tools.definitions(allowed_tools)
-            if needs_knowledge or attachment_ids or not prefetch_messages or prefetch_incomplete
+            if needs_knowledge or needs_configuration or attachment_ids or not prefetch_messages or prefetch_incomplete
             else []
         )
         # 自定义预设全选时新增 Wiki 会超过兼容客户端的 16 工具上限。

@@ -64,3 +64,44 @@ def test_operation_id_is_idempotent_and_names_distinguish_equal_errors(tmp_path)
     assert not job._manual_requests
     items=issue_items({'items':{'a.pdf':{'status':'failed','error':'相同错误'},'b.pdf':{'status':'failed','error':'相同错误'}}})
     assert items[0]['name']!=items[1]['name'] and items[0]['source_id']!=items[1]['source_id']
+
+
+def test_retry_progress_is_visible_while_model_waits_and_error_is_local(tmp_path):
+    import threading
+    job, path, marker, _ = worker(tmp_path)
+    settings = replace(job.settings(), course_markdown_enabled=True, ai_enabled=True, ai_key_saved=True)
+    job.settings = lambda: settings
+    entered, release = threading.Event(), threading.Event()
+    def runner(*args):
+        entered.set()
+        assert release.wait(5)
+        raise DocumentTextError('合成接口错误')
+    class Compiler:
+        def __init__(self, call, cancel, **kwargs):
+            self.call = call
+        def compile(self, *args):
+            return self.call('synthetic-model', 'synthetic-prompt', 'synthetic-content')
+    job.runner = runner
+    job.compiler_factory = Compiler
+    sid = digest(path.name.encode())[:16]
+    job.request_recovery(sid, 'retry', 'progress-request')
+    assert job.status()['issue_items'][0]['last_recovery']['phase'] == 'queued'
+    thread = threading.Thread(target=job.run_once)
+    thread.start()
+    try:
+        assert entered.wait(5)
+        row = job.status()['issue_items'][0]
+        progress = row['last_recovery']
+        assert row['source_id'] == sid and progress['status'] == 'running'
+        assert progress['phase'] == 'waiting_model' and progress['calls'] == 1
+        assert progress['model'] == 'synthetic-model' and progress['steps']
+    finally:
+        release.set()
+        thread.join(5)
+    progress = job.status()['issue_items'][0]['last_recovery']
+    assert progress['status'] == 'failed' and '合成接口错误' in progress['error']
+
+
+def test_completed_recovery_remains_visible_for_verification():
+    row = {'status': 'completed', 'last_recovery': {'action': 'retry', 'status': 'completed'}}
+    assert issue_items({'items': {'done.pdf': row}})[0]['last_recovery']['status'] == 'completed'

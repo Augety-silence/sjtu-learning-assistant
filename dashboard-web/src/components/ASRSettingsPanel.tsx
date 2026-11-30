@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
-import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import { SecretInput } from "@/components/ui/SecretInput";
 import {
   deleteCredential,
@@ -61,17 +60,7 @@ export function ASRSettingsPanel({
     }
   };
   return (
-    <section className="asr-settings-panel" aria-labelledby="asr-title">
-      <div className="section-header">
-        <div className="heading-with-info">
-          <h4 id="asr-title">硅基流动</h4>
-          <InfoTooltip label="语音接口说明">
-            独立于交大聊天模型，只需自己的语音 API Key。全部未完成录播仅在下方
-            明确授权后外发处理，可暂停、续传和有界手动重试。费用以账户权限为准，
-            不自动切换模型。完整原文 MD 标记为人工未校对，不伪造字幕时间轴。
-          </InfoTooltip>
-        </div>
-      </div>
+    <section className="asr-settings-panel" aria-label="语音接口与转写">
       <details className="asr-guide" open>
         <summary>配置说明</summary>
         <ol>
@@ -120,7 +109,6 @@ export function ASRSettingsPanel({
                 value={endpoint}
                 onChange={(e) => setEndpoint(e.target.value)}
                 required
-                style={{ width: "min(100%, 460px)", minWidth: 0 }}
               />
             </label>
             <label className="settings-row">
@@ -131,7 +119,6 @@ export function ASRSettingsPanel({
                 onChange={(e) => setModel(e.target.value)}
                 list="asr-models"
                 required
-                style={{ width: "min(100%, 460px)", minWidth: 0 }}
               />
             </label>
             <datalist id="asr-models">
@@ -149,7 +136,7 @@ export function ASRSettingsPanel({
               }
               value={secret}
               onChange={setSecret}
-              placeholder="粘贴硅基流动 API Key"
+              placeholder="粘贴语音服务 API Key"
               autoComplete="new-password"
               active={!busy && active}
               required={false}

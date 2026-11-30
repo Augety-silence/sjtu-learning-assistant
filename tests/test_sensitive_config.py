@@ -10,16 +10,35 @@ from sqlalchemy.orm import Session
 from sjtu_learning_assistant.dashboard_service import DashboardService, DashboardError
 from sjtu_learning_assistant.desktop_database import bootstrap_sqlite
 from sjtu_learning_assistant.local_settings import SettingsStore, LocalSettings, SettingsError
-from sjtu_learning_assistant.sensitive_config import SensitiveConfigVault, SensitiveConfigError, MaskedAIClient
+from sjtu_learning_assistant.sensitive_config import SensitiveConfigVault, SensitiveConfigError, MaskedAIClient, is_system_config_change
 from sjtu_learning_assistant.system_config_changes import SystemConfigChanges
 from sjtu_learning_assistant.agent_runtime.tools import ReadOnlyToolRegistry, AgentToolError
 from sjtu_learning_assistant.models import AIChatMessage
+
+
+@pytest.mark.parametrize('text,expected', [
+    ('模型配置在哪', False),
+    ('如何配置模型', False),
+    ('API 密钥设置入口在哪里', False),
+    ('把模型换成 deepseek-chat', True),
+    ('帮我配置 AI 模型', True),
+])
+def test_configuration_actions_and_navigation_are_distinct(text, expected):
+    assert is_system_config_change(text) is expected
+
+
+def test_masked_configuration_value_takes_priority_over_navigation_words():
+    vault = SensitiveConfigVault()
+    text = vault.safe('a', '怎么配置模型，Key: sk-unit-test-not-a-real-secret', trusted=True)
+    assert is_system_config_change(text)
 
 
 @pytest.mark.parametrize('message',[
     '请配置 API Key: sk-unit-test-not-a-real-secret',
     '{"url":"https://example.com/v1","key":"arbitrary-%25-password","model":"deepseek-chat"}',
     '密码是 "中文 空格 password"',
+    '把 AI 接口换成 https://example.com/v1，密钥 改成 natural-conversation-secret',
+    'API Key\nnatural-newline-secret',
     'Authorization: Bearer example-secret-value',
     'https://example.com?token=example-secret-value&limit=2',
     'https://account:example-secret-value@example.com/v1',
@@ -192,3 +211,20 @@ def test_config_attachments_blocked_before_task_is_created(dashboard):
     chat=service.ai_chat_new('deepseek-chat','standard','general')
     with pytest.raises(DashboardError,match='配置消息'):
         service._mask_chat_input(chat['id'],'请配置 API Key: my-test-secret',[1])
+
+
+def test_natural_configuration_prefetch_does_not_read_mail_or_course_data(dashboard):
+    from sjtu_learning_assistant.agent_runtime.loop import AgentLoop
+    from sjtu_learning_assistant.agent_runtime.presets import PresetLoader
+    service, client = dashboard
+    chat = service.ai_chat_new('deepseek-chat', 'standard', 'general')
+    registry = ReadOnlyToolRegistry(service.engine, system_config=service._system_config_changes(), config_scope=chat['id'])
+    from dataclasses import replace
+    preset = replace(PresetLoader().get('general'), allowed_tools=('get_system_config', 'propose_system_config'))
+    loop = AgentLoop(client('deepseek-chat'), registry, preset)
+    _, runs = loop._prefetch('把邮箱密码改成 [masked_config_'+'a'*32+']')
+    assert [run['tool_name'] for run in runs] == ['get_system_config']
+    text = '把 AI 模型配置的 API 地址改成 https://example.com/v1，Key: [masked_config_'+'a'*32+']'
+    loop.run([{'role': 'user', 'content': text}], user_text=text, max_tokens=600, temperature=0)
+    definitions = client.requests[-1][1]['tools']
+    assert 'propose_system_config' in [tool['function']['name'] for tool in definitions]

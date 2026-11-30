@@ -9,12 +9,14 @@ from .knowledge_documents import MAX_COMPILED_TEXT_CHARS, digest, safe_destinati
 def issue_items(state):
     result = []
     for relative, item in state.get('items', {}).items():
-        if item.get('status') not in ('failed', 'pending', 'source_only') and not item.get('auto_paused'):
+        if item.get('status') not in ('failed', 'pending', 'source_only') and not item.get('auto_paused') and not item.get('last_recovery'):
             continue
-        if item.get('status') == 'pending' and not item.get('error') and not item.get('auto_paused'):
+        if item.get('status') == 'pending' and not item.get('error') and not item.get('auto_paused') and not item.get('last_recovery'):
             continue
-        reason = item.get('error') or (item.get('diagnosis') or {}).get('reason') or '多模态复核尚未完成。'
-        if item.get('status') == 'source_only':
+        reason = '课件已恢复，完整 Markdown 已保存。' if item.get('status') == 'completed' else item.get('error') or (item.get('diagnosis') or {}).get('reason') or '多模态复核尚未完成。'
+        if item.get('status') == 'completed':
+            advice = '可在课程资料中查看恢复后的 Markdown。'
+        elif item.get('status') == 'source_only':
             advice = '已保存可阅读原文；图表、公式和视觉复核仍待处理。'
         elif '人工' in reason or '损坏' in reason:
             advice = '先检查已有稿和检查点；不会覆盖人工修改。可另存人工 Markdown。'

@@ -198,7 +198,10 @@ describe("AIChatView", () => {
     render(<AIChatView onBack={vi.fn()} />);
     const input = await screen.findByRole("textbox", { name: "输入问题" });
     fireEvent.change(input, {
-      target: { value: "API Key: synthetic-frontend-private-value" },
+      target: {
+        value:
+          "把 AI 模型接口改成 https://example.invalid/v1，Key 改成 synthetic-frontend-private-value",
+      },
     });
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() =>
@@ -213,6 +216,7 @@ describe("AIChatView", () => {
       "synthetic-frontend-private-value",
     );
     expect(maskAiConfigInput).toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "输入敏感配置" })).toBeNull();
   });
   it("loads presets and presents the workspace as a learning-data agent", async () => {
     render(<AIChatView onBack={vi.fn()} />);

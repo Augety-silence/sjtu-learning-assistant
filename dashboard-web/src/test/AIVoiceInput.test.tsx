@@ -40,7 +40,7 @@ it("停止后将结果交给草稿，不自动提交对话", async () => {
   );
   await waitFor(() => expect(text).toHaveBeenCalledWith("识别文字"));
   expect(finishDictation).toHaveBeenCalledOnce();
-  expect(status).toHaveBeenLastCalledWith("识别文字已加入草稿，可编辑后发送。");
+  expect(status).toHaveBeenLastCalledWith("");
 });
 it("取消录音不上传并释放原生录音", async () => {
   native();
@@ -49,7 +49,9 @@ it("取消录音不上传并释放原生录音", async () => {
   const text = vi.fn();
   render(<AIVoiceInput onText={text} onStatus={vi.fn()} />);
   fireEvent.click(screen.getByRole("button", { name: "语音输入" }));
-  fireEvent.click(await screen.findByRole("button", { name: "取消录音" }));
+  await screen.findByRole("button", { name: "停止录音并转写" });
+  expect(screen.queryByRole("button", { name: "取消录音" })).toBeNull();
+  fireEvent.keyDown(document, { key: "Escape" });
   expect(cancelDictation).toHaveBeenCalledWith("synthetic");
   expect(finishDictation).not.toHaveBeenCalled();
   expect(text).not.toHaveBeenCalled();
@@ -88,4 +90,21 @@ it("权限错误恢复按钮且不重试请求", async () => {
     screen.getByRole("button", { name: "语音输入" }).hasAttribute("disabled"),
   ).toBe(false);
   expect(startDictation).toHaveBeenCalledOnce();
+});
+
+it("Escape 取消录音，不显示旁边提示或上传音频", async () => {
+  native();
+  vi.mocked(startDictation).mockResolvedValue({ recording_id: "synthetic" });
+  vi.mocked(cancelDictation).mockResolvedValue({ cancelled: true });
+  const status = vi.fn();
+  render(<AIVoiceInput onText={vi.fn()} onStatus={status} />);
+  const button = screen.getByRole("button", { name: "语音输入" });
+  expect(button.querySelector("svg rect")).toBeTruthy();
+  expect(button.getAttribute("title")).toBeNull();
+  fireEvent.click(button);
+  await screen.findByRole("button", { name: "停止录音并转写" });
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(cancelDictation).toHaveBeenCalledWith("synthetic");
+  expect(finishDictation).not.toHaveBeenCalled();
+  expect(status.mock.calls.flat().every((value) => value === "")).toBe(true);
 });

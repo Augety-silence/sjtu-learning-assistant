@@ -33,7 +33,7 @@ def transcribe_upload(content_base64, mime_type, settings):
 
 def transcribe_path(path, settings):
     if not settings.asr_key_saved:
-        raise ASRError('请在设置 → 语音识别中保存语音接口和密钥。')
+        raise ASRError('请在设置 → 账户与连接 → 语音识别中保存接口和密钥。')
     key = get_asr_api_key()
     if not key:
         raise ASRError('语音密钥不可用，请重新保存配置。')

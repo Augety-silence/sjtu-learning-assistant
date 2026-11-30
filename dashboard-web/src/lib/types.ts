@@ -558,7 +558,30 @@ export interface CourseSyncIssue {
   reason: string;
   advice: string;
   text_ready: boolean;
-  last_recovery?: { status: string; action: string; error?: string };
+  last_recovery?: CourseRecoveryProgress;
+}
+
+export interface CourseRecoveryProgress {
+  request_id?: string;
+  status: string;
+  action: string;
+  phase?: string;
+  error?: string;
+  calls?: number;
+  max_calls?: number;
+  attempt?: number;
+  completed_pages?: number;
+  total_pages?: number;
+  current_page?: number;
+  model?: string;
+  started_at?: string;
+  updated_at?: string;
+  steps?: {
+    phase: string;
+    at: string;
+    current_page?: number;
+    calls?: number;
+  }[];
 }
 
 export interface MarkdownProgressGroup {

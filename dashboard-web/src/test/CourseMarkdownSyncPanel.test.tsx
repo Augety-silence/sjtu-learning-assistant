@@ -111,3 +111,62 @@ it("按课件名称区分相同失败原因，只重试所选课件", async () =
   );
   expect(recoverCourseMarkdown).toHaveBeenCalledOnce();
 });
+
+it("重试受理和模型进度只出现在对应课件下，已完成项目仍可核对", async () => {
+  const items = ["A", "B"].map((name) => ({
+    source_id: name,
+    name: `讲义${name}.pdf`,
+    course: "本学期",
+    status: "failed",
+    reason: "相同错误",
+    advice: "保留原文",
+    text_ready: true,
+  }));
+  vi.mocked(getCourseMarkdownStatus).mockResolvedValue({
+    ...state,
+    enabled: true,
+    issue_items: items,
+  });
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  let accept!: (value: { status: string }) => void;
+  vi.mocked(recoverCourseMarkdown).mockReturnValue(
+    new Promise((resolve) => {
+      accept = resolve;
+    }),
+  );
+  render(<CourseMarkdownSyncPanel />);
+  const buttons = await screen.findAllByRole("button", { name: "重试该课件" });
+  fireEvent.click(buttons[1]);
+  const row = buttons[1].closest("li")!;
+  expect(row.querySelector(".course-recovery-progress")?.textContent).toContain(
+    "正在提交",
+  );
+  expect(
+    buttons[0].closest("li")!.querySelector(".course-recovery-progress"),
+  ).toBeNull();
+  vi.mocked(getCourseMarkdownStatus).mockResolvedValue({
+    ...state,
+    enabled: true,
+    issue_items: [
+      items[0],
+      {
+        ...items[1],
+        status: "pending",
+        last_recovery: {
+          request_id: "new-request",
+          action: "retry",
+          status: "running",
+          phase: "waiting_model",
+          calls: 2,
+          max_calls: 10,
+          total_pages: 5,
+          completed_pages: 3,
+        },
+      },
+    ],
+  });
+  accept({ status: "queued" });
+  await waitFor(() => expect(row.textContent).toContain("等待模型响应"));
+  expect(row.textContent).toContain("已保存页稿 3/5");
+  expect(row.textContent).toContain("本次模型请求 2/10");
+});

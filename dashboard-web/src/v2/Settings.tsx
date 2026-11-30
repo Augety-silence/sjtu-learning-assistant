@@ -3,7 +3,6 @@ import {
   Bot,
   ChartNoAxesCombined,
   MessageSquare,
-  Mic,
   Palette,
   RefreshCw,
   Search,
@@ -55,13 +54,8 @@ const sections = [
     id: "configuration-title",
     label: "账户与连接",
     icon: UserRound,
-    keywords: "模型 密钥 Canvas 邮箱 云盘 语音 字幕",
-  },
-  {
-    id: "speech-settings-title",
-    label: "语音识别",
-    icon: Mic,
-    keywords: "麦克风 ASR 录音 字幕 本学期 转写 配置",
+    keywords:
+      "模型 密钥 Canvas 邮箱 云盘 语音 麦克风 ASR 录音 字幕 本学期 转写 配置",
   },
   {
     id: "mcp-settings-title",
