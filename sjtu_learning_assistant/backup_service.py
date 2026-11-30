@@ -1386,9 +1386,13 @@ class BackupManager:
             with self._lock:
                 if result is not None:
                     self._last_result = result
-                self._state = "finished"
-                self._thread = None
-            self._save_progress()
+            try:
+                self._save_progress()
+            finally:
+                # 持久化结束后再发布完成状态，close才能等待真正的收尾。
+                with self._lock:
+                    self._state = "finished"
+                    self._thread = None
 
     def close(self, timeout: float = 10.0) -> None:
         with self._lock:

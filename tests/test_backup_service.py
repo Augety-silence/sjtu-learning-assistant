@@ -932,6 +932,68 @@ class BackupServiceTests(unittest.TestCase):
         self.assertNotIn("items", result)
         manager.close()
 
+    def test_manager_remains_running_and_close_waits_for_result_persistence(self) -> None:
+        manager = BackupManager(
+            self.engine, archive_root=self.archive, mail_attachments_root=self.mail,
+            provider_factory=lambda: (_ for _ in ()).throw(RuntimeError("synthetic")),
+            token_loader=lambda: "configured", transcript_root=self.transcripts,
+        )
+        entered, release, joining, closed = (threading.Event() for _ in range(4))
+        save = manager._save_progress
+
+        def blocked_save():
+            entered.set()
+            self.assertTrue(release.wait(10))
+            save()
+
+        closer = None
+        with patch.object(manager, "_save_progress", side_effect=blocked_save):
+            try:
+                self.assertEqual("started", manager.start()["status"])
+                self.assertTrue(entered.wait(5))
+                self.assertEqual("running", manager.status()["status"])
+                self.assertEqual("already_running", manager.start()["status"])
+                worker = manager._thread
+                self.assertIsNotNone(worker)
+                join = worker.join
+
+                def observed_join(timeout=None):
+                    joining.set()
+                    join(timeout)
+
+                def close():
+                    manager.close(timeout=5)
+                    closed.set()
+
+                with patch.object(worker, "join", side_effect=observed_join):
+                    closer = threading.Thread(target=close)
+                    closer.start()
+                    self.assertTrue(joining.wait(5))
+                    self.assertFalse(closed.is_set())
+                    release.set()
+                    closer.join(5)
+                self.assertTrue(closed.is_set())
+                self.assertFalse(worker.is_alive())
+                self.assertEqual("finished", manager.status()["status"])
+            finally:
+                release.set()
+                manager.close(timeout=5)
+                if closer is not None:
+                    closer.join(5)
+
+    def test_manager_releases_worker_state_when_result_persistence_fails(self) -> None:
+        manager = BackupManager(
+            self.engine, archive_root=self.archive, mail_attachments_root=self.mail,
+            provider_factory=lambda: (_ for _ in ()).throw(RuntimeError("synthetic")),
+            token_loader=lambda: "configured", transcript_root=self.transcripts,
+        )
+        with patch.object(manager, "_save_progress", side_effect=RuntimeError("synthetic save")):
+            with self.assertRaisesRegex(RuntimeError, "synthetic save"):
+                manager._run(remove_local=False)
+        self.assertEqual("finished", manager.status()["status"])
+        self.assertIsNone(manager._thread)
+        manager.close()
+
     def test_backend_status_dto_mirrors_frontend_typescript_contract(self) -> None:
         types_path = Path(__file__).parents[1] / "dashboard-web" / "src" / "lib" / "types.ts"
         source = types_path.read_text(encoding="utf-8")
