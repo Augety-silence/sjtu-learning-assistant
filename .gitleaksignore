@@ -1,0 +1,18 @@
+# 已逐条核实：历史验收记录中的源码文件 SHA-256 摘要。
+# 仅排除精确提交、文件、规则和行号的16条误报，其余内容继续完整扫描。
+785619a8f098a47f925f6a67dc34ecefb0f92b89:docs/verification/canvas-native-2.0.2/after.json:generic-api-key:99
+785619a8f098a47f925f6a67dc34ecefb0f92b89:docs/verification/canvas-native-2.0.2/after.json:generic-api-key:130
+785619a8f098a47f925f6a67dc34ecefb0f92b89:docs/verification/canvas-native-2.0.2/after.json:generic-api-key:138
+785619a8f098a47f925f6a67dc34ecefb0f92b89:docs/verification/canvas-native-2.0.2/after.json:generic-api-key:204
+785619a8f098a47f925f6a67dc34ecefb0f92b89:docs/verification/canvas-native-2.0.2/after.json:generic-api-key:247
+785619a8f098a47f925f6a67dc34ecefb0f92b89:docs/verification/canvas-native-2.0.2/after.json:generic-api-key:282
+785619a8f098a47f925f6a67dc34ecefb0f92b89:docs/verification/canvas-native-2.0.2/after.json:generic-api-key:318
+785619a8f098a47f925f6a67dc34ecefb0f92b89:docs/verification/canvas-native-2.0.2/after.json:generic-api-key:319
+785619a8f098a47f925f6a67dc34ecefb0f92b89:docs/verification/canvas-native-2.0.2/before.json:generic-api-key:98
+785619a8f098a47f925f6a67dc34ecefb0f92b89:docs/verification/canvas-native-2.0.2/before.json:generic-api-key:129
+785619a8f098a47f925f6a67dc34ecefb0f92b89:docs/verification/canvas-native-2.0.2/before.json:generic-api-key:137
+785619a8f098a47f925f6a67dc34ecefb0f92b89:docs/verification/canvas-native-2.0.2/before.json:generic-api-key:200
+785619a8f098a47f925f6a67dc34ecefb0f92b89:docs/verification/canvas-native-2.0.2/before.json:generic-api-key:243
+785619a8f098a47f925f6a67dc34ecefb0f92b89:docs/verification/canvas-native-2.0.2/before.json:generic-api-key:278
+785619a8f098a47f925f6a67dc34ecefb0f92b89:docs/verification/canvas-native-2.0.2/before.json:generic-api-key:314
+785619a8f098a47f925f6a67dc34ecefb0f92b89:docs/verification/canvas-native-2.0.2/before.json:generic-api-key:315
