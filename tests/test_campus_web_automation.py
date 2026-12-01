@@ -1,0 +1,128 @@
+import json
+import stat
+import uuid
+import pytest
+from sqlalchemy import create_engine
+from sjtu_learning_assistant.campus_web import CampusWebError
+from sjtu_learning_assistant.campus_web_automation import CampusWebBroker,CampusWebClient,TOOL_NAMES,schemas
+from sjtu_learning_assistant.campus_web_exports import CampusExports
+from sjtu_learning_assistant.agent_runtime.tools import ReadOnlyToolRegistry,AgentToolError
+
+class Site:
+    def __init__(self): self.calls=[];self.stale=False
+    def status(self):return {'supported':True}
+    def open(self,site,profile):return {'status':'opening','site':site,'profile':profile}
+    def rpc(self,site,profile,args):
+        self.calls.append((site,profile,args))
+        if self.stale: raise CampusWebError('页面已经变化，请重新读取。')
+        if args['operation']=='read':return {'status':'ready','text':'token=synthetic-secret-123','items':[]}
+        if args['operation']=='inspect':return {'status':'ready','label':'问卷标题','before':'旧标题'}
+        return {'status':'filled' if args['operation']=='fill' else 'dispatched'}
+
+@pytest.fixture
+def bridge(tmp_path):
+    site=Site(); broker=CampusWebBroker(tmp_path,lambda:site).start();client=CampusWebClient(tmp_path)
+    try:yield broker,client,site
+    finally:broker.close()
+
+def proposal(client):
+    return client.call('propose',{'site':'questionnaire','operation':'fill','ref':'e1','snapshot_id':str(uuid.uuid4()),'value':'新问卷标题'},'session-one')
+
+def test_socket_private_and_no_script_or_apply(bridge):
+    broker,client,site=bridge
+    assert stat.S_IMODE(broker.path.stat().st_mode)==0o600
+    assert stat.S_IMODE(broker.path.parent.stat().st_mode)==0o700
+    assert {d['function']['name'] for d in schemas()}==set(TOOL_NAMES)
+    assert not any('script' in d['function']['parameters']['properties'] or 'confirmed' in d['function']['parameters']['properties'] for d in schemas())
+    for op,args in [('read',{'site':'questionnaire','script':'document.cookie'}),('apply',{}),('read',{'site':'file:///tmp'})]:
+        with pytest.raises(CampusWebError):client.call(op,args,'session-one')
+
+def test_read_masks_secrets(bridge):
+    _,client,_=bridge
+    text=json.dumps(client.call('read',{'site':'questionnaire'},'session-one'))
+    assert 'synthetic-secret-123' not in text and 'masked_config_' in text
+
+def test_confirmation_idempotent_and_scoped(bridge):
+    _,client,site=bridge
+    row=proposal(client);identity=row['proposal_id']
+    assert row['status']=='pending' and site.calls[-1][2]['operation']=='inspect'
+    assert client.act(identity,'session-one','apply')['status']=='applied'
+    assert site.calls[-1][2]['value']=='新问卷标题'
+    count=len(site.calls);client.act(identity,'session-one','apply');assert len(site.calls)==count
+    with pytest.raises(CampusWebError):client.act(identity,'different-session','apply')
+
+def test_cancel_and_stale_ref(bridge):
+    _,client,site=bridge
+    row=proposal(client);count=len(site.calls)
+    assert client.act(row['proposal_id'],'session-one','reject')['status']=='rejected'
+    client.act(row['proposal_id'],'session-one','apply');assert len(site.calls)==count
+    row=proposal(client);site.stale=True
+    assert client.act(row['proposal_id'],'session-one','apply')['status']=='conflict'
+
+def test_sensitive_fill_blocked(bridge):
+    _,client,_=bridge
+    args={'site':'questionnaire','operation':'fill','ref':'e1','snapshot_id':str(uuid.uuid4()),'value':'api_key=synthetic-secret-123'}
+    with pytest.raises(CampusWebError):client.call('propose',args,'session-one')
+    with pytest.raises(CampusWebError):client.call('propose',{**args,'url':'file:///tmp'},'session-one')
+
+def test_registry_cannot_apply(bridge):
+    _,client,_=bridge; engine=create_engine('sqlite://')
+    try:
+        registry=ReadOnlyToolRegistry(engine,campus_web=client,config_scope='session-one')
+        assert registry.execute('campus_web_read',{'site':'canvas'},TOOL_NAMES).result['status']=='ready'
+        with pytest.raises(AgentToolError):registry.execute('proposal_apply',{},TOOL_NAMES)
+        with pytest.raises(AgentToolError):registry.execute('campus_web_read',{'site':'canvas'},())
+    finally:engine.dispose()
+
+def test_csv_statistics_refs_and_paging(tmp_path):
+    path=tmp_path/'演示问卷.csv';path.write_text('分数,评价\n1,满意\n3,满意\n,一般\n',encoding='utf-8')
+    exports=CampusExports();exports.completed(path);items=exports.list()
+    assert str(tmp_path) not in json.dumps(items)
+    result=exports.read(items[0]['export_ref']);assert result['total_rows']==3
+    assert result['statistics'][0]['numeric']['mean']==2 and result['statistics'][0]['missing']==1
+    assert result['statistics'][1]['top_values'][0]==('满意',2)
+    assert exports.read(items[0]['export_ref'],2)['rows']==[['','一般']]
+    with pytest.raises(CampusWebError):exports.read(str(path))
+
+@pytest.mark.parametrize('decision,status',[('apply','applied'),('reject','rejected'),('natural','applied')])
+def test_web_confirmation_pauses_and_resumes_same_chat(bridge,tmp_path,monkeypatch,decision,status):
+    import time
+    from sjtu_learning_assistant.dashboard_service import DashboardService
+    from sjtu_learning_assistant.desktop_database import bootstrap_sqlite
+    from sjtu_learning_assistant.local_settings import SettingsStore
+    _,client,site=bridge;requests=[]
+    monkeypatch.setattr(DashboardService,'_campus_web_client',lambda self:client)
+    class Model:
+        def __init__(self,**kwargs):pass
+        def close(self):pass
+        def chat_completion(self,messages,**kwargs):
+            requests.append(json.loads(json.dumps(messages)))
+            if len(requests)==1:
+                args={'site':'questionnaire','operation':'fill','ref':'e1','snapshot_id':str(uuid.uuid4()),'value':'新问卷标题'}
+                return {'content':'','tool_calls':[{'id':'web-1','type':'function','function':{'name':'propose_campus_web_action','arguments':json.dumps(args)}}]}
+            return {'content':'已收到本机实际操作结果，继续核对。','tool_calls':[]}
+    engine=create_engine(f'sqlite:///{tmp_path / "chat.db"}');bootstrap_sqlite(engine)
+    settings=SettingsStore(tmp_path/'settings.json');settings.update({'ai_key_saved':True})
+    service=DashboardService(engine,archive_root=tmp_path/'archive',settings_store=settings,ai_key_loader=lambda:'synthetic-only',ai_client_factory=Model)
+    def wait(predicate):
+        deadline=time.monotonic()+10
+        while time.monotonic()<deadline:
+            result=service.ai_task_status(tid)
+            if predicate(result):return result
+            time.sleep(.02)
+        raise AssertionError('合成会话未达到预期状态')
+    try:
+        sid=service.ai_chat_new('deepseek-chat','standard','general')['id']
+        tid=service.ai_chat_stream_start(sid,'将演示问卷标题改为新问卷标题','deepseek-chat','standard','general')['task']['id']
+        result=wait(lambda v:any(e['kind']=='status' and e['payload'].get('state')=='waiting_confirmation' for e in v['events']))
+        identity=next(e['payload']['proposal_id'] for e in result['events'] if e['kind']=='configuration_wait')
+        assert len(requests)==1 and site.calls[-1][2]['operation']=='inspect'
+        assert service.ai_task_status(tid)['task']['status']=='running'
+        if decision=='natural':service.ai_chat_steer(sid,tid,'确认','synthetic-confirm')
+        else:assert service.ai_config_change(sid,identity,decision)['status']==status
+        result=wait(lambda v:v['task']['status'] in {'completed','failed','cancelled'})
+        assert result['task']['status']=='completed',result['task'].get('error')
+        actual=next(json.loads(m['content']) for m in requests[-1] if m.get('name')=='propose_campus_web_action')
+        assert len(requests)==2 and actual['status']==status
+        assert service.ai_chat_sessions()['items'][0]['task_state']=='completed'
+    finally:service.close();engine.dispose()

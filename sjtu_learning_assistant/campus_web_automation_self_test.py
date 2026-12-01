@@ -1,0 +1,93 @@
+"""隔离的本机网页执行验收；只使用演示问卷，不访问真实账户。"""
+from __future__ import annotations
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from .campus_web import CampusWebService,available
+from .campus_web_automation import CampusWebBroker,CampusWebClient
+
+HTML='''<!doctype html><meta charset="utf-8"><title>演示问卷</title><h1>演示问卷编辑</h1>
+<label>问卷标题<input id="title" value="初始标题"></label><input type="password" value="synthetic-secret">
+<input type="hidden" name="token" value="synthetic-hidden-secret"><p style="display:none">hidden-secret-text</p>
+<button id="save" onclick="document.querySelector('#result').textContent=document.querySelector('#title').value+' 已保存'">保存草稿</button>
+<p id="result">尚未保存</p><table><tr><th>分数</th></tr><tr><td>3</td></tr></table>'''
+
+def worker(root):
+    import AppKit
+    import Foundation
+    from PyObjCTools import AppHelper
+    from .campus_web_macos import CampusBrowser
+    app=AppKit.NSApplication.sharedApplication();app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyProhibited)
+    browser=CampusBrowser(root,'default','questionnaire',controlled=True);browser.create_window();browser.window.orderOut_(None)
+    path=root/'演示导出.csv';path.write_text('分数,评价\n1,满意\n3,满意\n,一般\n',encoding='utf-8');browser.exports.completed(path)
+    def commands():
+        for line in (sys.stdin or os.fdopen(0,'r',encoding='utf-8',closefd=False)):
+            try: AppHelper.callAfter(browser.handle,json.loads(line))
+            except ValueError:pass
+        AppHelper.callAfter(browser.shutdown)
+    import threading
+    threading.Thread(target=commands,daemon=True).start()
+    AppHelper.callAfter(browser.web.loadHTMLString_baseURL_,HTML,Foundation.NSURL.URLWithString_('https://wj.sjtu.edu.cn/synthetic-test'))
+    AppHelper.runEventLoop()
+    return 0
+
+
+def run():
+    checks={}
+    with tempfile.TemporaryDirectory(prefix='sjtu-campus-automation-test-') as temporary:
+        root=Path(temporary)
+        def launch(args,**kwargs):
+            prefix=[sys.executable,'--campus-web-automation-self-test'] if getattr(sys,'frozen',False) else [sys.executable,'-m','sjtu_learning_assistant.campus_web_automation_self_test']
+            return subprocess.Popen(prefix+['--worker',str(root)],**kwargs)
+        service=CampusWebService(root,launcher=launch,supported=True)
+        broker=CampusWebBroker(root,lambda:service).start();client=CampusWebClient(root)
+        scope='synthetic-test-session'
+        try:
+            client.call('open',{'site':'questionnaire'},scope)
+            end=time.monotonic()+15
+            while time.monotonic()<end:
+                states=service.status()['states']
+                if states and states[0]['phase']=='loaded':break
+                time.sleep(.1)
+            read=client.call('read',{'site':'questionnaire'},scope)
+            checks['read_native']=read.get('status')=='ready' and '演示问卷' in read['text']
+            checks['secrets_excluded']=not any(s in json.dumps(read) for s in ('synthetic-secret','synthetic-hidden-secret','hidden-secret-text'))
+            def propose(snapshot,ref,operation,value=''):
+                return client.call('propose',dict(site='questionnaire',snapshot_id=snapshot,ref=ref,operation=operation,value=value),scope)
+            field=next(v for v in read['items'] if v['role']=='input')
+            row=propose(read['snapshot_id'],field['ref'],'fill','修改后的问卷标题')
+            checks['pending_no_write']=client.call('read',{'site':'questionnaire'},scope)['items'][0]['value']=='初始标题'
+            # 新快照使旧提议失效，不能误执行旧ref。
+            checks['stale_snapshot_blocked']=client.act(row['proposal_id'],scope,'apply')['status']=='conflict'
+            read=client.call('read',{'site':'questionnaire'},scope);field=next(v for v in read['items'] if v['role']=='input')
+            row=propose(read['snapshot_id'],field['ref'],'fill','修改后的问卷标题')
+            checks['confirmed_fill']=client.act(row['proposal_id'],scope,'apply').get('execution',{}).get('verified') is True
+            read=client.call('read',{'site':'questionnaire'},scope);button=next(v for v in read['items'] if v['role']=='button')
+            row=propose(read['snapshot_id'],button['ref'],'click')
+            checks['cancel_does_not_save']=client.act(row['proposal_id'],scope,'reject')['status']=='rejected' and '尚未保存' in client.call('read',{'site':'questionnaire'},scope)['text']
+            read=client.call('read',{'site':'questionnaire'},scope);button=next(v for v in read['items'] if v['role']=='button')
+            row=propose(read['snapshot_id'],button['ref'],'click');client.act(row['proposal_id'],scope,'apply')
+            read=client.call('read',{'site':'questionnaire'},scope)
+            checks['save_result_verified']='修改后的问卷标题 已保存' in read['text']
+            exported=client.call('export',dict(site='questionnaire',export_ref=read['exports'][0]['export_ref']),scope)
+            checks['local_statistics']=exported['total_rows']==3 and exported['statistics'][0]['numeric']['mean']==2
+        finally:broker.close();service.close()
+    result={'passed':bool(checks) and all(checks.values()),'synthetic_only':True,'checks':checks}
+    print(json.dumps(result,ensure_ascii=False),flush=True)
+    return 0 if result['passed'] else 1
+
+
+def main(argv=None):
+    args=sys.argv[1:] if argv is None else argv
+    if not available():return 2
+    if args[:1]==['--worker']:
+        root=Path(args[1]).resolve()
+        if not root.name.startswith('sjtu-campus-automation-test-'):return 2
+        return worker(root)
+    return run()
+
+if __name__=='__main__':os._exit(main())

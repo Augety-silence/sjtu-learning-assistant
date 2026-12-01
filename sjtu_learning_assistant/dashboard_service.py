@@ -3468,6 +3468,14 @@ class DashboardService:
             raise DashboardError('配置消息请只粘贴文本，先移除附件；截图和文档中的敏感信息尚未完成本地脱敏。', category='privacy', retryable=False)
         return text
 
+    def _campus_web_client(self):
+        from .campus_web_automation import CampusWebClient
+        from .database import APP_SUPPORT_DIR
+        return CampusWebClient(APP_SUPPORT_DIR)
+
+    def _proposal_service(self, identity):
+        return self._campus_web_client() if identity.startswith('web-') else self._system_config_changes()
+
     def _system_config_changes(self):
         from .system_config_changes import SystemConfigChanges
         with self._client_lock:
@@ -3503,9 +3511,9 @@ class DashboardService:
             if action=='apply' and task_id and waiting != (session_id, proposal_id):
                 raise DashboardError('当前任务尚未等待此配置确认，请稍后重试。',category='configuration',retryable=True)
         try:
-            service = self._system_config_changes()
+            service = self._proposal_service(proposal_id)
             return service.get(proposal_id,session_id) if action=='get' else service.act(proposal_id,session_id,action)
-        except SensitiveConfigError as exc:
+        except (SensitiveConfigError, ValueError) as exc:
             raise DashboardError(str(exc),category='configuration',retryable=False) from None
 
     def _await_config_confirmation(self, row, session_id, task_id, event_callback, control=None):
@@ -3516,18 +3524,18 @@ class DashboardService:
             self._config_confirmation_waits[task_id] = (session_id, identity)
         try:
             self.ai_tasks.append_event(task_id, 'configuration_wait', {'session_id':session_id, 'proposal_id':identity})
-            event_callback('status', {'state':'waiting_confirmation', 'reason':'等待确认配置；任务持续进行', 'proposal_id':identity})
+            event_callback('status', {'state':'waiting_confirmation', 'reason':'等待确认操作；任务持续进行', 'proposal_id':identity})
             while True:
                 if self.ai_tasks.is_cancel_requested(task_id):
                     raise AITaskCancelled('AI 任务已取消；未确认的配置没有写入。')
-                value = self._system_config_changes().get(identity, session_id)
+                value = self._proposal_service(identity).get(identity, session_id)
                 if value['status'] != 'pending':
                     self.ai_tasks.append_event(task_id, 'configuration_resolved', value)
-                    event_callback('status', {'state':'recovering', 'reason':'配置确认已有结果，继续对话'})
-                    return {**value, 'instruction':'这是本地实际执行结果。向用户明确说明保存、放弃或失败状态；不要再次索要同一次确认。'}
+                    event_callback('status', {'state':'recovering', 'reason':'确认已有结果，继续对话'})
+                    return {**value, 'instruction':'这是本地实际执行结果。说明执行、放弃或失败状态；不要再次索要同一次确认。网页点击只表示已发出，必须回读核对保存、发布或导出是否成功。'}
                 if control is not None and control.has_pending():
                     # 新反馈撤回尚未执行的旧提议，供同一任务重新规划；不写设置。
-                    value = self._system_config_changes().act(identity, session_id, 'reject')
+                    value = self._proposal_service(identity).act(identity, session_id, 'reject')
                     self.ai_tasks.append_event(task_id, 'configuration_resolved', value)
                     event_callback('status', {'state':'recovering', 'reason':'已撤回未执行提议，继续处理用户反馈'})
                     return {**value, 'instruction':'用户补充了反馈，旧提议已撤回且未保存。处理用户最新反馈；如需修改，重新生成确认卡片。'}
@@ -3841,6 +3849,7 @@ class DashboardService:
                     selected_skills=selected_skills if preset.id=='general' else [dict(s,allow_scripts=False) for s in selected_skills],
                     system_config=self._system_config_changes() if preset.id=='general' else None,
                     config_scope=session_id,
+                    campus_web=self._campus_web_client() if preset.id=="general" else None,
                     sanitizer=lambda value: vault.safe(session_id,value),
                 )
             if steering_control is not None:

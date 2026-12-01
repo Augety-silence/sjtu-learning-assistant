@@ -690,6 +690,11 @@ class DesktopBridge:
             "drive_cancel": self._drive_cancel,
         }
 
+    def _campus_service(self):
+        if self._campus_browser is None:
+            self._campus_browser = CampusWebService(APP_SUPPORT_DIR)
+        return self._campus_browser
+
     def _campus_web(self, operation: str, payload: Mapping[str, Any]):
         if operation == "status":
             _empty_payload(payload)
@@ -697,8 +702,7 @@ class DesktopBridge:
             _only_keys(payload, {"site", "profile"})
         else:
             _only_keys(payload, {"profile", "confirmed"})
-        if self._campus_browser is None:
-            self._campus_browser = CampusWebService(APP_SUPPORT_DIR)
+        self._campus_service()
         if operation == "status":
             return self._campus_browser.status()
         if operation == "open":
@@ -2912,6 +2916,7 @@ def run_desktop_app() -> int:
     learning_service: DesktopLearningService | None = None
     backup_manager: BackupManager | None = None
     bridge: DesktopBridge | None = None
+    campus_broker = None
     try:
         if engine.dialect.name == "sqlite":
             # Desktop startup must never migrate/import a real legacy database implicitly.
@@ -2994,6 +2999,9 @@ def run_desktop_app() -> int:
                 engine, PROJECT_ROOT / "resources" / "samples" / "sjtu_lessons_anonymous.json"
             ),
         )
+        if sys.platform == 'darwin':
+            from sjtu_learning_assistant.campus_web_automation import CampusWebBroker
+            campus_broker = CampusWebBroker(APP_SUPPORT_DIR, lambda: bridge._campus_service()).start()
         native_vibrancy = sys.platform == "darwin"
         windows_frontend = None
         if sys.platform == "win32":
@@ -3089,6 +3097,8 @@ def run_desktop_app() -> int:
                 # dispose the engine) even if one component fails to close.
                 LOGGER.exception("应用退出时关闭 %s 失败", name)
 
+        if campus_broker is not None:
+            _close_quietly("校内网页执行", campus_broker.close)
         if bridge is not None and bridge._campus_browser is not None:
             _close_quietly("校内网页", bridge._campus_browser.close)
         if scheduler is not None:
@@ -3187,6 +3197,9 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["--campus-web"]:
         from sjtu_learning_assistant.campus_web import main as campus_main
         raise SystemExit(campus_main(sys.argv[2:]))
+    if sys.argv[1:2] == ["--campus-web-automation-self-test"]:
+        from sjtu_learning_assistant.campus_web_automation_self_test import main as automation_test
+        os._exit(automation_test(sys.argv[2:]))
     if sys.argv[1:2] == ["--campus-web-self-test"]:
         from sjtu_learning_assistant.campus_web_self_test import main as campus_test
         code = campus_test(sys.argv[2:])

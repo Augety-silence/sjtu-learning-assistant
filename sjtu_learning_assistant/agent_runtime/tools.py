@@ -218,6 +218,7 @@ class ReadOnlyToolRegistry:
         system_config=None,
         config_scope=None,
         sanitizer=None,
+        campus_web=None,
     ) -> None:
         self.native_calendar = native_calendar
         self.sanitizer = sanitizer or (lambda value:value)
@@ -252,6 +253,13 @@ class ReadOnlyToolRegistry:
         }
         if course_file_resolver is not None:
             self._handlers["read_course_file_text"] = self._read_course_file_text
+        if campus_web is not None:
+            from ..campus_web_automation import schemas
+            operations = {'campus_web_status':'status','campus_web_open':'open','campus_web_read':'read','propose_campus_web_action':'propose','campus_web_read_export':'export'}
+            for definition in schemas():
+                function = definition['function']; name = function['name']
+                self._extension_definitions[name] = function
+                self._handlers[name] = lambda raw, op=operations[name]: self._campus_call(campus_web,op,raw)
         if system_config is not None:
             self._handlers['get_system_config'] = self._get_system_config
             self._handlers['propose_system_config'] = self._propose_system_config
@@ -339,6 +347,14 @@ class ReadOnlyToolRegistry:
             return result, {'skill_id':identity,'operation':operation}
         except SkillPackageError as exc:
             raise AgentToolError(str(exc),category='execution') from None
+
+    def _campus_call(self, client, operation, raw):
+        from ..campus_web import CampusWebError
+        try:
+            result = client.call(operation,raw,self.config_scope)
+            return result, {'operation':operation,'site':raw.get('site')}
+        except CampusWebError as exc:
+            raise AgentToolError(str(exc),category='execution',retryable=False) from None
 
     def _calendar_call(self, operation, raw):
         try:
@@ -428,7 +444,7 @@ class ReadOnlyToolRegistry:
             summary["approval"] = "pending_user"
             if result.get("artifact"):
                 summary["artifact"] = result["artifact"]
-        if name == 'propose_system_config':
+        if name in {'propose_system_config','propose_campus_web_action'}:
             summary.update(proposal_id=result['proposal_id'],target=result['target'],approval='pending_user')
         if name in {"read_course_file_text", "read_ai_attachment_text", "read_workspace_file"}:
             # 正文读取类工具：把“读到第几页 / 是否可读”放进安全摘要，便于逐轮核对。

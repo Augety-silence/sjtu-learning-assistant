@@ -99,3 +99,35 @@ it("自然对话确认后自动刷新卡片，不需要再次点击", async () =
   expect(screen.queryByRole("button", { name: "确认保存" })).toBeNull();
   expect(getAiConfigChange).toHaveBeenCalledTimes(1);
 });
+
+it("网页操作确认后显示待核对", async () => {
+  const web = {
+    ...pending,
+    proposal_id: `web-${"c".repeat(32)}`,
+    target: "campus_web",
+    title: "交大问卷 · 点击",
+    changes: { 操作: "点击保存草稿" },
+    before: {},
+    has_credential: false,
+  };
+  vi.mocked(getAiConfigChange).mockResolvedValue(web);
+  render(
+    <AIConfigChangeCard sessionId="session" proposalId={web.proposal_id} />,
+  );
+  await screen.findByRole("button", { name: "确认执行" });
+  expect(screen.getByRole("region", { name: "网页操作提议" })).toBeTruthy();
+  vi.mocked(getAiConfigChange).mockResolvedValue({ ...web, status: "applied" });
+  fireEvent.click(screen.getByRole("button", { name: "确认执行" }));
+  await screen.findByText("已执行，待核对");
+  expect(
+    configChangeIds([
+      {
+        tool_name: "propose_campus_web_action",
+        phase: "model",
+        status: "ok",
+        arguments_summary: {},
+        result_summary: { proposal_id: web.proposal_id },
+      },
+    ]),
+  ).toEqual([web.proposal_id]);
+});

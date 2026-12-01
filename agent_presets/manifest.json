@@ -38,7 +38,12 @@
         "read_skill_file",
         "run_skill_script",
         "inspect_office_document",
-        "propose_office_document"
+        "propose_office_document",
+        "campus_web_status",
+        "campus_web_open",
+        "campus_web_read",
+        "propose_campus_web_action",
+        "campus_web_read_export"
       ]
     },
     {

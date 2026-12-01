@@ -56,6 +56,10 @@ class CampusWebDelegate(Foundation.NSObject, protocols=[objc.protocolNamed('WKNa
         url = str(action.request().URL().absoluteString())
         kind = navigation_kind(url)
         top = action.targetFrame() is None or action.targetFrame().isMainFrame()
+        blob_download = (url.startswith('blob:' + SITES[self.owner.site][1]) and action.shouldPerformDownload())
+        if blob_download:
+            _policy(decide, WebKit.WKNavigationActionPolicyDownload)
+            return
         if kind == 'blocked':
             self.owner.emit('blocked', view)
             _policy(decide, WebKit.WKNavigationActionPolicyCancel)
@@ -87,7 +91,13 @@ class CampusWebDelegate(Foundation.NSObject, protocols=[objc.protocolNamed('WKNa
     def download_decideDestinationUsingResponse_suggestedFilename_completionHandler_(self, download, response, filename, complete):
         panel = AppKit.NSSavePanel.savePanel()
         panel.setNameFieldStringValue_(Path(str(filename)).name[:120] or '下载文件')
-        _object(complete, panel.URL() if panel.runModal() == AppKit.NSModalResponseOK else None)
+        url = panel.URL() if panel.runModal() == AppKit.NSModalResponseOK else None
+        if url is not None: self.owner.download_paths[download] = str(url.path())
+        _object(complete, url)
+    def downloadDidFinish_(self, download):
+        path = self.owner.download_paths.pop(download, None)
+        if path: self.owner.exports.completed(path)
+
     def download_didFailWithError_resumeData_(self, download, error, resume): self.owner.emit('failed', self.owner.web)
 
     def webView_runJavaScriptAlertPanelWithMessage_initiatedByFrame_completionHandler_(self, view, message, frame, complete):
@@ -107,6 +117,12 @@ class CampusBrowser:
         self.delegate = CampusWebDelegate.alloc().init(); self.delegate.owner = self
         self.views = {}; self.window = None; self.web = None; self.clearing = False; self.stopping = False
         self.phase = 'opening'
+        self.automation_world = WebKit.WKContentWorld.worldWithName_('SJTU Campus Automation')
+        self.automation_source = Path(__file__).with_name('campus_web_dom.js').read_text(encoding='utf-8')
+        self.rpc_busy = False
+        from .campus_web_exports import CampusExports
+        self.exports = CampusExports()
+        self.download_paths = {}
         self.event_stream = (sys.stdout or os.fdopen(1,'w',encoding='utf-8',closefd=False)) if controlled else None
 
     def create_window(self, *, config=None, popup=False):
@@ -186,9 +202,38 @@ class CampusBrowser:
             self.clearing=False;self.emit('cleared',self.web);self.shutdown()
         self.store.removeDataOfTypes_modifiedSince_completionHandler_(WebKit.WKWebsiteDataStore.allWebsiteDataTypes(),Foundation.NSDate.dateWithTimeIntervalSince1970_(0),done)
 
+    def automation(self, value):
+        identity = value.get('request_id'); arguments = value.get('arguments')
+        if type(identity) is not str or len(identity) != 32 or type(arguments) is not dict: return
+        def reply(result):
+            self.rpc_busy = False
+            print(json.dumps({'request_id':identity,'result':result},ensure_ascii=False),file=self.event_stream,flush=True)
+        if self.rpc_busy or self.clearing or value.get('site') != self.site:
+            reply({'error':'网页正在处理其他操作，请重新读取。'});return
+        url = self.web.URL()
+        host = urlsplit(str(url.absoluteString())).hostname if url else ''
+        allowed_host = urlsplit(SITES[self.site][1]).hostname
+        if host != allowed_host or self.phase != 'loaded':
+            reply({'status':'needs_login','instruction':'请在官方登录页手动完成认证，再读取指定平台。'});return
+        if arguments.get('operation') == 'export':
+            try: reply(self.exports.read(arguments.get('export_ref'),arguments.get('offset',0)))
+            except Exception: reply({'error':'导出文件无法读取，请检查格式或重新导出。'})
+            return
+        self.rpc_busy = True
+        source = self.automation_source.replace('CAMPUS_ARGS',json.dumps(arguments,ensure_ascii=True))
+        def finished(result, error):
+            if error is not None:
+                reply({'error':'网页读取或操作失败，请重新读取页面。'});return
+            try: output=json.loads(str(result))
+            except (TypeError,ValueError): output={'error':'网页未返回结构化结果。'}
+            output['exports'] = self.exports.list()
+            reply(output)
+        self.web.evaluateJavaScript_inFrame_inContentWorld_completionHandler_(source,None,self.automation_world,finished)
+
     def handle(self, value):
         if value.get('command') == 'open' and value.get('site') in SITES: self.open_site(value['site'])
         elif value.get('command') == 'clear': self.clear()
+        elif value.get('command') == 'automation': self.automation(value)
 
     def window_closed(self, window):
         for view,item in tuple(self.views.items()):
@@ -215,7 +260,7 @@ def run_browser(support_root, profile, site, *, controlled=False):
     if controlled:
         def commands():
             for line in (sys.stdin or os.fdopen(0,'r',encoding='utf-8',closefd=False)):
-                if len(line)>512: continue
+                if len(line.encode('utf-8'))>32_000: continue
                 try:
                     value=json.loads(line)
                     if type(value) is dict: AppHelper.callAfter(browser.handle,value)

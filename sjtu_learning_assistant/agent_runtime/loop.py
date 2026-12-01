@@ -1005,7 +1005,7 @@ class AgentLoop:
                     runs[-1]["result_summary"] = {"status": "omitted", "reason": "context_budget"}
                 if event_callback is not None:
                     event_callback("tool", dict(runs[-1]))
-                if (configuration_wait is not None and name == 'propose_system_config'
+                if (configuration_wait is not None and name in {'propose_system_config','propose_campus_web_action'}
                         and tool_result.get('status') == 'pending' and tool_result.get('proposal_id')):
                     # Publish the proposal before suspending; no model request runs
                     # until the user's decision has been applied locally.

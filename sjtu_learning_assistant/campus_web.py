@@ -7,6 +7,7 @@ import platform
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -68,6 +69,8 @@ class CampusWebService:
         self.processes = {}
         self.states = {}
         self.closed = False
+        self.pending = {}
+        self.rpc_locks = {p: threading.Lock() for p in PROFILES}
 
     def status(self):
         with self.lock:
@@ -84,10 +87,17 @@ class CampusWebService:
     def _read_events(self, profile, process):
         try:
             for line in process.stdout:
-                if len(line) > 1024:
+                if len(line.encode('utf-8')) > 250_000:
                     continue
                 try:
                     value = json.loads(line)
+                    if isinstance(value, dict) and value.get('request_id'):
+                        with self.lock:
+                            pending = self.pending.get(value['request_id'])
+                            if pending and pending[0] is process:
+                                pending[2].update(value)
+                                pending[1].set()
+                        continue
                     phase, site, host = value.get('phase'), value.get('site'), value.get('host', '')
                     if phase not in PHASES or site not in SITES or type(host) is not str:
                         continue
@@ -103,7 +113,7 @@ class CampusWebService:
         finally:
             process.stdout.close()
 
-    def _send(self, profile, command, site):
+    def _send(self, profile, command, site, payload=None):
         process = self.processes.get(profile)
         if process is None or process.poll() is not None:
             if getattr(sys, 'frozen', False):
@@ -121,7 +131,7 @@ class CampusWebService:
             self.processes[profile] = process
             threading.Thread(target=self._read_events, args=(profile,process), daemon=True).start()
         try:
-            process.stdin.write(json.dumps(dict(command=command, site=site)) + '\n')
+            process.stdin.write(json.dumps(dict(command=command, site=site, **(payload or {})), ensure_ascii=False) + '\n')
             process.stdin.flush()
         except (OSError, ValueError):
             self.states[profile] = dict(phase='failed', site=site, host='')
@@ -151,6 +161,40 @@ class CampusWebService:
             self.states[profile] = dict(phase='clearing', site=site, host='')
             self._send(profile, 'clear', site)
         return dict(status='clearing', profile=profile)
+
+    def rpc(self, site, profile, arguments):
+        site = validate_site(site); profile = validate_profile(profile)
+        with self.rpc_locks[profile]:
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                with self.lock:
+                    state = self.states.get(profile, {})
+                    loading = state.get('site') == site and state.get('phase') == 'opening'
+                if not loading: break
+                time.sleep(.05)
+            with self.lock:
+                process = self.processes.get(profile)
+                if self.closed or process is None or process.poll() is not None:
+                    raise CampusWebError('请先打开此校内网页，并在官方页面完成登录。')
+                state = self.states.get(profile, {})
+                if state.get('site') != site or state.get('phase') not in {'loaded', 'authenticating'}:
+                    raise CampusWebError('页面尚未就绪，请先打开指定平台并等待加载。')
+                identity = uuid.uuid4().hex
+                ready = threading.Event(); response = {}
+                self.pending[identity] = (process, ready, response)
+            try:
+                with self.lock:
+                    self._send(profile, 'automation', site, {'request_id':identity, 'arguments':arguments})
+                if not ready.wait(25):
+                    raise CampusWebError('网页操作未在时限内确认，请回读页面；写操作不要自动重发。')
+                result = response.get('result')
+                if type(result) is not dict:
+                    raise CampusWebError('网页操作没有有效结果。')
+                if result.get('error'):
+                    raise CampusWebError(result['error'])
+                return result
+            finally:
+                with self.lock: self.pending.pop(identity, None)
 
     def close(self):
         with self.lock:

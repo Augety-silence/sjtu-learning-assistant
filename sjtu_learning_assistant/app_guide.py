@@ -6,7 +6,7 @@ import re
 
 from sjtu_learning_assistant import __version__
 
-GUIDE_REVISION = "2026-11-30-natural-config-voice-progress"
+GUIDE_REVISION = "2026-12-01-campus-web-execution"
 APP_OVERVIEW = (
     "SJTU Learning Assistant 的工作台包含概览、日程、消息、作业中心、课程资料、课程视频、交大云盘、课程知识库和 AI 助手。"
     "总设置统一管理通用、外观、AI 偏好、模型用量、账户与连接、本地存储、诊断与反馈、软件更新。"
@@ -22,8 +22,8 @@ GUIDE_ITEMS = ({'id': 'campus-web',
   'keywords': ['校内网页', 'jAccount', '网页登录', '登录态', '问卷', '水源', '备用账户'],
   'steps': ['选择默认账户或备用账户，在应用内打开Canvas、邮箱、云盘、问卷或水源。',
             '在官方页面手动完成登录；同一网页登录账户的窗口共用专用WebKit存储。',
-            '系统浏览器入口使用系统浏览器自己的会话；清除网页登录态需要确认。'],
-  'limits': '2.1.0本地实验支持macOS 14及以上，Windows暂使用系统浏览器。持久Cookie可跨重启保留，服务器过期、首次授权和二次验证仍由站点决定。网页加载不代表已登录，不替代Canvas API、IMAP/SMTP或云盘UserToken，不向AI提供Cookie、密码或网页正文。',
+            '登录后可在综合助手中要求读取校内网页、填写问卷或点击导出；写操作先显示具体页面、账户和内容的确认卡片。', '确认前页面或目标变化会拒绝执行；点击已发出不代表已保存或发布，需要回读核对。', '系统浏览器入口使用独立会话；清除网页登录态需要确认。'],
+  'limits': '2.1.0本地实验支持macOS 14及以上，Windows暂使用系统浏览器。持久Cookie可跨重启保留，服务器过期、首次授权和二次验证仍由站点决定。网页加载不代表已登录，不替代Canvas API、IMAP/SMTP或云盘UserToken，Cookie和密码留在本机；综合助手通过campus_web工具读取脱敏后的可见正文和表格、提议填写和点击；网页操作卡片确认后自动继续同一会话并回读核对。跨站共享的是本机浏览环境，各平台会话仍分别由服务器签发。',
   'modules': ['dashboard-web/src/components/CampusWebView.tsx', 'sjtu_learning_assistant/campus_web.py', 'sjtu_learning_assistant/campus_web_macos.py']},{'id': 'architecture',
   'title': '应用架构与功能地图',
   'group': '应用',

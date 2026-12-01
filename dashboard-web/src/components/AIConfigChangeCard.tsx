@@ -13,10 +13,12 @@ export function configChangeIds(runs: AIToolRun[] | undefined): string[] {
           run.result_summary && typeof run.result_summary === "object"
             ? (run.result_summary as Record<string, unknown>).proposal_id
             : undefined;
-        return run.tool_name === "propose_system_config" &&
+        return ["propose_system_config", "propose_campus_web_action"].includes(
+          run.tool_name,
+        ) &&
           run.status === "ok" &&
           typeof id === "string" &&
-          /^[a-f0-9]{32}$/.test(id)
+          /^(web-)?[a-f0-9]{32}$/.test(id)
           ? [id]
           : [];
       }),
@@ -31,6 +33,15 @@ const labels: Record<AIConfigChange["status"], string> = {
   conflict: "设置已变化",
   applying: "请核对设置",
   failed: "保存未确认",
+};
+const webLabels: Record<AIConfigChange["status"], string> = {
+  pending: "待确认",
+  applied: "已执行，待核对",
+  rejected: "已放弃",
+  expired: "操作已过期",
+  conflict: "页面已变化",
+  applying: "正在执行",
+  failed: "执行未确认",
 };
 const fields: Record<string, string> = {
   ai_base_url: "API 网址",
@@ -110,7 +121,7 @@ export function AIConfigChangeCard({
     try {
       const row = await getAiConfigChange(sessionId, proposalId, action);
       setValue(row);
-      if (row.status === "applied")
+      if (row.status === "applied" && row.target !== "campus_web")
         window.dispatchEvent(new Event(SETTINGS_CHANGED_EVENT));
     } catch (reason) {
       setError(
@@ -123,12 +134,21 @@ export function AIConfigChangeCard({
     }
   };
   return (
-    <section className="ai-config-change" aria-label="系统配置提议">
+    <section
+      className="ai-config-change"
+      aria-label={
+        proposalId.startsWith("web-") ? "网页操作提议" : "系统配置提议"
+      }
+    >
       <header>
         <Settings2 aria-hidden="true" />
         <span>{value?.title ?? "系统配置"}</span>
         <span className="ai-config-change-status">
-          {value ? labels[value.status] : "读取中"}
+          {value
+            ? value.target === "campus_web"
+              ? webLabels[value.status]
+              : labels[value.status]
+            : "读取中"}
         </span>
       </header>
       {value && (
@@ -138,10 +158,14 @@ export function AIConfigChangeCard({
               <div key={key}>
                 <dt>{fields[key] ?? key}</dt>
                 <dd>
-                  <span className="ai-config-before">
-                    {String(value.before[key] ?? "未设置")}
-                  </span>
-                  <span aria-hidden="true"> → </span>
+                  {(value.target !== "campus_web" || key in value.before) && (
+                    <>
+                      <span className="ai-config-before">
+                        {String(value.before[key] ?? "未设置")}
+                      </span>
+                      <span aria-hidden="true"> → </span>
+                    </>
+                  )}
                   <span>
                     {typeof after === "boolean"
                       ? after
@@ -181,7 +205,7 @@ export function AIConfigChangeCard({
                 ) : (
                   <Check aria-hidden="true" />
                 )}
-                确认保存
+                {value.target === "campus_web" ? "确认执行" : "确认保存"}
               </button>
             </footer>
           )}
