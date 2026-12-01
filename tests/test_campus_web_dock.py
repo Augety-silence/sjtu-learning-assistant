@@ -25,9 +25,25 @@ def test_address_navigation_uses_same_profile_and_selects_matching_platform():
     service._send=lambda *args:sent.append(args)
     service.navigate('drive','secondary','url','wj.sjtu.edu.cn/questionnaire/list')
     assert sent==[('secondary','navigate','questionnaire',{'action':'url','url':'https://wj.sjtu.edu.cn/questionnaire/list'})]
-    for url in ('javascript:alert(1)','file:///tmp/test','https://sjtu.edu.cn.evil.example/','https://account@wj.sjtu.edu.cn/','https://wj.sjtu.edu.cn/\npath'):
+    service.navigate('drive','secondary','url','http://localhost:8080/page?q=1#section')
+    assert sent[-1]==('secondary','navigate','web',{'action':'url','url':'http://localhost:8080/page?q=1#section'})
+    service.navigate('questionnaire','default','url','https://www.wikipedia.org/')
+    assert sent[-1][2]=='web'
+    for url in ('javascript:alert(1)','file:///tmp/test','https://account@wj.sjtu.edu.cn/','https://wj.sjtu.edu.cn/\npath'):
         with pytest.raises(CampusWebError):service.navigate('drive','default','url',url)
-    assert len(sent)==1
+    assert len(sent)==3
+
+
+def test_external_address_status_keeps_query_only_for_application_ui():
+    from test_campus_web import Process
+    import json
+    url='http://localhost:8080/view?filter=latest#section'
+    process=Process(json.dumps({'phase':'loaded','site':'web','host':'localhost','url':url,'display_url':url})+'\n')
+    service=CampusWebService(Path('/tmp/synthetic-web-address'),supported=True)
+    service.processes['default']=process;service._read_events('default',process)
+    assert service.status()['states'][0]['url']=='http://localhost:8080/view'
+    assert 'display_url' not in service.status()['states'][0]
+    assert service.status(include_address=True)['states'][0]['display_url']==url
 
 
 @pytest.mark.parametrize('fails', [False, True])

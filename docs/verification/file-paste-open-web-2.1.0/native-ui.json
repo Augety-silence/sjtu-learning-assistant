@@ -1,0 +1,16 @@
+{
+  "runtime": "installed_application",
+  "checks": {
+    "command_v_added_actual_file_attachment": true,
+    "clipboard_file_not_only_filename": true,
+    "external_https_loaded_in_sidebar": true,
+    "address_query_and_fragment_retained": true,
+    "no_extra_browser_window": true,
+    "ai_can_read_external_page": true,
+    "close_hides_browser": true,
+    "school_session_reused": true
+  },
+  "passed": true,
+  "clipboard_restored": true,
+  "assertion_correction": "页面标题与正文分别返回，改为独立验证title和非空正文；不是页面读取失败。"
+}

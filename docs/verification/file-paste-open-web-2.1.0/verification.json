@@ -1,0 +1,20 @@
+{
+  "version": "2.1.0",
+  "installed": true,
+  "native_ui_passed": true,
+  "full_ai_passed": true,
+  "questionnaire_id": 160364,
+  "new_questionnaires": 0,
+  "published": false,
+  "answers_submitted": false,
+  "github_pushed": false,
+  "tests": {
+    "python": 101,
+    "drop_regression": 3,
+    "frontend": 94,
+    "frontend_build": "passed",
+    "frozen_native": 73
+  },
+  "protected_files": 70569,
+  "protected_files_changed": 0
+}

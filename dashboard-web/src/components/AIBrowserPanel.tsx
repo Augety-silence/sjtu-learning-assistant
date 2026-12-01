@@ -17,6 +17,7 @@ type PageState = {
   phase: string;
   host: string;
   url?: string;
+  display_url?: string;
   auth?: string;
   placement?: string;
   quality?: {
@@ -76,7 +77,7 @@ export function AIBrowserPanel({
     () => Number(localStorage.getItem("sjtu.ai.browser-width")) || 500,
   );
   const state = snapshot?.states.find((s) => s.profile === profile);
-  const currentUrl = state?.url || (state?.host ? `https://${state.host}` : "");
+  const currentUrl = state?.display_url || state?.url || (state?.host ? `https://${state.host}` : "");
   const [address, setAddress] = useState("");
   const addressEditing = useRef(false);
   const addressInput = useRef<HTMLInputElement>(null);
@@ -93,7 +94,7 @@ export function AIBrowserPanel({
         action: "url",
         url: value,
       });
-      setAddress(/^https:\/\//i.test(value) ? value : `https://${value}`);
+      setAddress(/^https?:\/\//i.test(value) ? value : `https://${value}`);
       addressEditing.current = false;
       addressInput.current?.blur();
     } catch (reason) {
@@ -363,7 +364,7 @@ export function AIBrowserPanel({
               autoCapitalize="none"
               autoCorrect="off"
               spellCheck={false}
-              placeholder="输入交大网址，Enter 跳转"
+              placeholder="输入网址，Enter 跳转"
               title={state?.url}
               onChange={(event) => setAddress(event.target.value)}
               onFocus={(event) => {

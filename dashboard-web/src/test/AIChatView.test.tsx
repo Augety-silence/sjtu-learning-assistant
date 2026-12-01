@@ -1285,6 +1285,23 @@ describe("AIChatView", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("pastes native file attachments into the focused composer and preserves draft text", async () => {
+    render(<AIChatView onBack={vi.fn()} />);
+    const input = await screen.findByRole("textbox", { name: "输入问题" });
+    fireEvent.change(input, { target: { value: "请分析这个文件" } });
+    window.dispatchEvent(new CustomEvent("sjtu-native-file-drop", {
+      detail: { source: "paste", target: "another-uploader", paths: ["/tmp/其他文件.md"] },
+    }));
+    expect(ingestAiAttachment).not.toHaveBeenCalled();
+    window.dispatchEvent(new CustomEvent("sjtu-native-file-drop", {
+      detail: { source: "paste", target: "ai-attachments", paths: ["/tmp/粘贴文件.md"] },
+    }));
+    expect(await screen.findByText("拖入笔记.md")).toBeTruthy();
+    expect(ingestAiAttachment).toHaveBeenCalledWith("/tmp/粘贴文件.md");
+    expect((input as HTMLTextAreaElement).value).toBe("请分析这个文件");
+    expect(pickAiAttachment).not.toHaveBeenCalled();
+  });
+
   it("accepts a native path that arrives before the DOM drop event", async () => {
     render(<AIChatView onBack={vi.fn()} />);
     await screen.findByRole("textbox", { name: "输入问题" });

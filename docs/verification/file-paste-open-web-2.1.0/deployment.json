@@ -1,0 +1,267 @@
+{
+  "installation": {
+    "installed_version": "2.1.0",
+    "app": "/Applications/SJTU Learning Assistant.app",
+    "backup": "/Users/bytedance/Applications/SJTU App Backups/before-2.1.0-20261201-231743",
+    "frontend_files": 279,
+    "frontend_matches": true,
+    "configuration_preserved": true,
+    "protected_files": 70569,
+    "protected_files_changed": 0,
+    "running": true,
+    "campus_web_entry_in_package": true,
+    "app_shell_startup": "passed",
+    "state": "/Users/bytedance/Applications/SJTU App Backups/install-2.1.0-20261201-231742.json"
+  },
+  "frozen_checks": [
+    {
+      "flag": "--campus-web-automation-self-test",
+      "result": {
+        "passed": true,
+        "synthetic_only": true,
+        "checks": {
+          "hidden_dialog_nodes_do_not_block_editor": true,
+          "type_detected_from_actual_answer_controls": true,
+          "configuration_fields_are_not_questions": true,
+          "actual_question_types_associated": true,
+          "question_fields_belong_to_type": true,
+          "custom_option_fields_belong_to_question": true,
+          "spaced_chinese_button_search": true,
+          "spaced_query_finds_normalized_button": true,
+          "read_native": true,
+          "create_delegated_control_has_ref": true,
+          "search_field_identified": true,
+          "secrets_excluded": true,
+          "query_matches_safe_current_value": true,
+          "switch_parent_keeps_selected_state": true,
+          "query_prefers_direct_control_matches": true,
+          "required_state_is_not_inferred_from_label": true,
+          "pending_no_write": true,
+          "read_refresh_keeps_valid_snapshot": true,
+          "business_error_preserved": true,
+          "stale_snapshot_blocked": true,
+          "status_probe_keeps_snapshot": true,
+          "confirmed_fill": true,
+          "close_keeps_background_process": true,
+          "hidden_read_keeps_draft": true,
+          "cloud_wait_does_not_block_web": true,
+          "cancel_does_not_save": true,
+          "save_result_verified": true,
+          "hidden_confirm_keeps_window_hidden": true,
+          "background_reopen_keeps_same_process_and_draft_hidden": true,
+          "local_statistics": true,
+          "identical_react_replacement_rebound": true,
+          "same_snapshot_distinct_fields": true,
+          "ambiguous_replacement_blocked": true,
+          "same_label_different_form_not_rebound": true,
+          "async_editor_reports_loading": true,
+          "loading_exposes_no_actionable_refs": true,
+          "loading_snapshot_cannot_execute": true,
+          "async_editor_becomes_ready": true,
+          "settings_step_is_ready_without_type_palette": true,
+          "settings_can_return_to_editor": true,
+          "returned_editor_is_ready": true,
+          "dialog_limits_controls_to_active_modal": true,
+          "historical_answer_warning_is_structured": true,
+          "background_control_blocked_during_dialog": true,
+          "historical_answer_loss_confirmation_blocked": true,
+          "warning_cancel_is_verified_after_animation": true,
+          "warning_cancel_preserves_answers": true,
+          "opacity_closed_dialog_buttons_excluded": true,
+          "ordinary_save_confirmation_still_works": true,
+          "chat_tools_exposed": true,
+          "chat_read_native": true,
+          "chat_old_history_current_capability": true,
+          "chat_loss_cancel_stops_model_requests": true,
+          "chat_loss_cancel_reports_unsaved": true,
+          "chat_loss_cancel_no_remaining_dialog": true,
+          "cloud_cookie_to_local_configuration": true,
+          "cloud_token_not_in_status": true
+        }
+      }
+    },
+    {
+      "flag": "--campus-web-dock-self-test",
+      "result": {
+        "passed": true,
+        "checks": {
+          "mounted_in_host": true,
+          "desktop_document_width": true,
+          "horizontal_scroll_moves": true,
+          "native_bounds_match": true,
+          "late_hide_request_ignored": true,
+          "other_platform_cleanup_keeps_current_visible": true,
+          "full_access_direct_click": true,
+          "legacy_detach_stays_embedded": true,
+          "reattached_visible": true,
+          "reattached_same_page": true,
+          "confirm_mode_pending": true,
+          "status_poll_does_not_expire_card": true,
+          "hidden_readable": true,
+          "hidden_keeps_host_alive": true,
+          "background_open_does_not_show": true,
+          "host_adapter_shutdown_completed": true
+        },
+        "synthetic_only": true,
+        "error_types": []
+      }
+    }
+  ],
+  "installed_ui": {
+    "ui": {
+      "conversation": false,
+      "panel": false,
+      "config": false,
+      "popup_button": false,
+      "address_editable": false,
+      "external_address_preserved": false,
+      "fixture_attachment": false,
+      "composer_focused": false,
+      "viewport": null
+    },
+    "native": [
+      {
+        "placement": "hidden",
+        "window_visible": false,
+        "surface_hidden": false,
+        "alive": true,
+        "horizontal_offset": 0.0,
+        "document_width": 1040.0,
+        "url_path": "/questionnaire/edit/160364",
+        "vertical_offset": 0,
+        "vertical_range": 985,
+        "literal_markup_count": 0
+      }
+    ],
+    "runtime": "installed_application"
+  },
+  "source_regression": [
+    "101 passed, 19 subtests passed in 1.06s"
+  ],
+  "notes_survey": {
+    "questionnaire_id": 160358,
+    "title": "需求场景验证与定价研究问卷",
+    "revision": "c6ba83752fa28c80580418f5",
+    "access": "public",
+    "published": false,
+    "answer_count": 0,
+    "questions": [
+      {
+        "title": "【一般场景】你在家或学校、工作场所，想吃猪脚饭了。你会选择以下哪种产品？",
+        "kind": "single_choice",
+        "required": true,
+        "question_id": 10822618,
+        "choices": [
+          "A. 网购预制卤猪肘（需要刷锅、切配、热米饭，耗时约 20-30 分钟）",
+          "B. 普通外卖猪肘饭（下单到送达预计 30-40 分钟，期间你可以继续工作）",
+          "C. 猪脚饭预制包（微波炉【不一定有】 10 分钟，洗碗与餐具 5 分钟）",
+          "D. 自热猪脚饭（加水等待 12 分钟，即开即食）"
+        ]
+      },
+      {
+        "title": "【时间压力场景】你正处于高强度的加班或学习中，闲暇时间非常有限，之后必须立即投入下一项任务。你不仅饿，而且极度追求效率。你会选择以下哪种产品？",
+        "kind": "single_choice",
+        "required": true,
+        "question_id": 10822619,
+        "choices": [
+          "A. 网购预制卤猪肘（需要刷锅、切配、热米饭，耗时约 20-30 分钟）",
+          "B. 普通外卖猪肘饭（下单到送达预计 30-40 分钟，期间你可以继续工作）",
+          "C. 猪脚饭预制包（微波炉【不一定有】 10 分钟，洗碗与餐具 5 分钟）",
+          "D. 自热猪脚饭（加水等待 12 分钟，即开即食）"
+        ]
+      },
+      {
+        "title": "【空间条件受限场景】你正在高铁站候车、在没有外卖配送覆盖的郊区露营，或者在深夜的公司茶水间，周围没有炉灶或餐具。你会选择以下哪种产品？",
+        "kind": "single_choice",
+        "required": true,
+        "question_id": 10822620,
+        "choices": [
+          "A. 网购预制卤猪肘（需要刷锅、切配、热米饭，耗时约 20-30 分钟）",
+          "B. 普通外卖猪肘饭（下单到送达预计 30-40 分钟）",
+          "C. 猪脚饭预制包（需微波炉10 分钟，洗碗与餐具 5 分钟）",
+          "D. 自热猪脚饭（需加水等待 12 分钟，即开即食）",
+          "E. 不吃/吃饼干面包充饥"
+        ],
+        "description": "E. 不吃/吃饼干面包充饥。"
+      },
+      {
+        "title": "【食品安全敏感场景】最近新闻报道了预制菜，虽然知道预制菜是合法合规的，但你还是有所顾虑，据你所知大部分猪脚饭都是预制的，但你还是想吃。你会选择以下哪种产品？",
+        "kind": "single_choice",
+        "required": true,
+        "question_id": 10822621,
+        "choices": [
+          "A. 网购预制卤猪肘",
+          "B. 普通外卖猪肘饭（一般是预制的）",
+          "C. 猪脚饭预制包（称用优质米和肉）",
+          "D. 自热猪脚饭（标准生产，无菌封装，配料表透明）"
+        ]
+      },
+      {
+        "title": "【囤货/防御性消费场景】连续降雨导致不想出门，你希望家里有一些食物储备。你会选择以下哪种产品？",
+        "kind": "single_choice",
+        "required": true,
+        "question_id": 10822622,
+        "choices": [
+          "A. 网购预制卤猪肘（需要刷锅、切配、热米饭，耗时约 20-30 分钟）",
+          "B. 普通外卖猪肘饭（下单到送达预计 30-40 分钟，无法保存）",
+          "C. 猪脚饭预制包（微波炉10 分钟，洗碗与餐具 5 分钟）",
+          "D. 自热猪脚饭（加水等待 12 分钟，即开即食）"
+        ]
+      },
+      {
+        "title": "【“伪下厨”心理奖励场景】虽然你很累，但你觉得吃外卖太颓废了。你希望这顿晚餐看起来像是一份“正经的饭”，最好能摆个盘，拍个照发朋友圈。你会选择以下哪种产品？",
+        "kind": "single_choice",
+        "required": true,
+        "question_id": 10822623,
+        "choices": [
+          "A. 网购预制卤猪肘（需要刷锅、切配、热米饭，耗时约 20-30 分钟）",
+          "B. 普通外卖猪肘饭（下单到送达预计 30-40 分钟，期间你可以继续工作）",
+          "C. 猪脚饭预制包（微波炉【不一定有】 10 分钟，洗碗与餐具 5 分钟）",
+          "D. 自热猪脚饭（加水等待 12 分钟，即开即食）"
+        ]
+      },
+      {
+        "title": "Q1. (太便宜以至于不敢买) 价格低到多少元时，您会觉得这个产品可能是劣质材料做的，从而不敢购买？",
+        "kind": "number",
+        "required": true,
+        "question_id": 10822624,
+        "description": "请输入数字，需精确到小数点后一位。",
+        "step": 0.1,
+        "precision": 1
+      },
+      {
+        "title": "Q2. (划算/性价比高) 价格在多少元时，您会觉得这个产品非常划算，一定会购买？",
+        "kind": "number",
+        "required": true,
+        "question_id": 10822625,
+        "description": "请输入数字。",
+        "step": 1,
+        "precision": 0
+      },
+      {
+        "title": "Q3. (有点贵但会买) 价格在多少元时，您会觉得虽然有点贵，但考虑到它的便利性，还是愿意购买？",
+        "kind": "number",
+        "required": true,
+        "question_id": 10822626,
+        "description": "请输入数字。",
+        "step": 1,
+        "precision": 0
+      },
+      {
+        "title": "Q4. (太贵绝对不买) 价格高到多少元时，无论它多方便，您都绝对不会购买？",
+        "kind": "number",
+        "required": true,
+        "question_id": 10822627,
+        "description": "请输入数字。",
+        "step": 1,
+        "precision": 0
+      }
+    ],
+    "edit_url": "https://wj.sjtu.edu.cn/questionnaire/edit/160358",
+    "fill_url": "https://wj.sjtu.edu.cn/q/zJuwrdoC",
+    "layout_valid": true,
+    "verified": true,
+    "status": "ready",
+    "source": "platform_api"
+  }
+}

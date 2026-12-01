@@ -2,6 +2,7 @@ import {
   type DragEvent as ReactDragEvent,
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
 } from "react";
@@ -49,6 +50,9 @@ export function useNativeFileDrop({
   onUnavailable: () => void;
 }) {
   const [active, setActive] = useState(false);
+  const pasteTarget = useId();
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
   const depthRef = useRef(0);
   const pendingRef = useRef<NativeDroppedFile[] | null>(null);
   const awaitingRef = useRef(false);
@@ -68,8 +72,15 @@ export function useNativeFileDrop({
 
   useEffect(() => {
     const handle = (event: Event) => {
-      const files = parseDetail((event as CustomEvent<unknown>).detail);
+      const detail = (event as CustomEvent<unknown>).detail;
+      const files = parseDetail(detail);
       if (!files) return;
+      if (typeof detail === "object" && detail !== null &&
+          "source" in detail && detail.source === "paste") {
+        if (enabledRef.current && "target" in detail && detail.target === pasteTarget)
+          onFilesRef.current(files);
+        return;
+      }
       if (!awaitingRef.current) {
         if (depthRef.current > 0) pendingRef.current = files;
         return;
@@ -87,12 +98,13 @@ export function useNativeFileDrop({
       pendingRef.current = null;
       awaitingHandlerRef.current = null;
     };
-  }, [clearTimer]);
+  }, [clearTimer, pasteTarget]);
 
   const isFileDrag = (event: ReactDragEvent<HTMLElement>) =>
     enabled && Array.from(event.dataTransfer?.types ?? []).includes("Files");
 
   const handlers = {
+    "data-native-file-paste": enabled ? pasteTarget : undefined,
     onDragEnter(event: ReactDragEvent<HTMLElement>) {
       if (!isFileDrag(event)) return;
       event.preventDefault();

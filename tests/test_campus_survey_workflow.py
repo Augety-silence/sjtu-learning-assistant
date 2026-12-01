@@ -79,3 +79,41 @@ def test_system_configuration_never_exposes_browser_tools():
         result=AgentLoop(Model(),registry,PresetLoader().get('general')).run([{'role':'user','content':question}],user_text=question,max_tokens=800,temperature=0)
         assert result.status=='completed'
     finally:engine.dispose()
+
+
+def test_existing_survey_edit_uses_api_and_keeps_existing_identifiers():
+    from sjtu_learning_assistant.agent_runtime.campus_intent import survey_workflow_prompt
+    text='编辑交大问卷平台编号160364的既有公开草稿，通过API保存，不发布。'
+    assert campus_intent(text).workflow=='survey_edit'
+    prompt=survey_workflow_prompt(text)
+    assert '必须带同一questionnaire_id和最新revision' in prompt
+    assert '新建必须省略questionnaire_id' not in prompt
+
+
+def test_explicit_api_edit_exposes_only_survey_tools_and_keeps_the_draft(tmp_path):
+    platform=Platform();broker=CampusWebBroker(tmp_path,lambda:platform,access_provider=lambda:'full')
+    seed=broker.dispatch({'operation':'survey_save','arguments':{'design':design()},'scope':'seed'})
+    qid=seed['execution']['questionnaire_id'];before=broker.dispatch({'operation':'survey_read','arguments':{'questionnaire_id':qid},'scope':'seed'})
+    class Client:
+        def call(self,operation,arguments,scope):
+            if operation=='status':return {'access_mode':'full','supported':True,'states':[]}
+            if operation=='open':return {'status':'opening','site':'questionnaire'}
+            return broker.dispatch({'operation':operation,'arguments':arguments,'scope':scope})
+    class Model:
+        calls=0
+        def chat_completion(self,messages,**kwargs):
+            self.calls+=1
+            names={x['function']['name'] for x in kwargs.get('tools',[])}
+            assert 'propose_campus_survey_save' in names and 'campus_web_read' not in names
+            if self.calls==1:
+                args={'questionnaire_id':qid,'revision':before['revision'],'design':design()}
+                return {'content':'','tool_calls':[{'id':'save','type':'function','function':{'name':'propose_campus_survey_save','arguments':json.dumps(args)}}]}
+            return {'content':'已保存并核对同一份草稿。','tool_calls':[]}
+    engine=create_engine('sqlite://')
+    try:
+        text=f'编辑交大问卷平台编号{qid}的既有草稿，通过API保存，不发布。'
+        result=AgentLoop(Model(),ReadOnlyToolRegistry(engine,campus_web=Client(),config_scope='edit'),PresetLoader().get('general')).run([{'role':'user','content':text}],user_text=text,max_tokens=800,temperature=0)
+        assert result.status=='completed' and len(platform.meta)==1 and platform.meta[qid]['status']==0
+        after=broker.dispatch({'operation':'survey_read','arguments':{'questionnaire_id':qid},'scope':'seed'})
+        assert [q['question_id'] for q in after['questions']]==[q['question_id'] for q in before['questions']]
+    finally:broker.vault.close();engine.dispose()

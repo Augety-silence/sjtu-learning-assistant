@@ -721,7 +721,7 @@ class DesktopBridge:
         self._campus_service()
         if operation == "status":
             mode=self._service._effective_settings().campus_web_access_mode if hasattr(self,"_service") else "confirm"
-            return dict(self._campus_browser.status(),access_mode=mode)
+            return dict(self._campus_browser.status(include_address=True),access_mode=mode)
         if operation == 'mount':return self._campus_browser.mount(payload.get('site'),payload.get('profile','default'),payload.get('rect'),visible=payload.get('visible',True),detached=payload.get('detached',False),revision=payload.get('revision'))
         if operation == 'navigate':return self._campus_browser.navigate(payload.get('site'),payload.get('profile','default'),payload.get('action'),payload.get('url'))
         if operation == "open":
@@ -2630,6 +2630,8 @@ def _install_macos_native_file_drop_hook() -> bool:
         return False
     if _MACOS_NATIVE_DROP_HOOK_INSTALLED:
         return True
+    from sjtu_learning_assistant.native_file_paste import install_macos_file_paste
+    install_macos_file_paste(_authorize_native_drop_paths)
     try:
         import AppKit  # type: ignore[import-not-found]
         from webview.platforms.cocoa import BrowserView  # type: ignore[import-not-found]

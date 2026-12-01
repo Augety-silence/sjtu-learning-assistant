@@ -156,7 +156,7 @@
     if (e.href) {
       const target = new URL(e.href,location.href);
       const download = e.hasAttribute('download') && target.protocol === 'blob:' && target.origin === location.origin;
-      if (!download && (target.protocol !== 'https:' || target.hostname !== location.hostname)) return JSON.stringify({error:'跨站链接请通过固定站点入口打开。'});
+      if (!download && !['http:','https:'].includes(target.protocol)) return JSON.stringify({error:'只支持HTTP或HTTPS网页链接。'});
     }
     consume();e.click();
     return JSON.stringify({status:'dispatched',label:label(e),instruction:'点击已发出，保存、发布或导出的最终结果仍需重新读取页面或下载结果核对。'});

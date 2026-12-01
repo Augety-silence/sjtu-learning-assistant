@@ -971,7 +971,7 @@ class AgentLoop:
                     if not campus_loss.permits(name, arguments):
                         raise AgentToolError("历史答卷丢失警告后，只能取消当前操作；本轮不再保存或执行其他写入。", category="data_loss", retryable=False)
                     if scope.kind != 'default' and name not in allowed_tools:
-                        reason = ('本轮问卷新建使用API，不能读取网页寻找按钮。请调用propose_campus_survey_save，省略编号新建，传入附件完整design。' if scope.kind == 'campus_survey' else '本轮检索来源未授权此工具。')
+                        reason = (survey_workflow_prompt(scope.query) if scope.kind == 'campus_survey' else '本轮检索来源未授权此工具。')
                         raise AgentToolError(reason, category='workflow_route', retryable=False)
                     if scope.web_only and name in failed_web_tools:
                         raise AgentToolError('此搜索工具本轮已失败或未取得有效匹配，不更换关键词重复请求；使用已启用的其他来源。', category='duplicate_failure', retryable=False)

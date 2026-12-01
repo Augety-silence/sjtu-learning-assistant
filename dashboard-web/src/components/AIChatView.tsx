@@ -1179,6 +1179,8 @@ export function AIChatView({
         detail.paths.some((path) => typeof path !== "string")
       )
         return;
+      if ("source" in detail && detail.source === "paste" &&
+          (!("target" in detail) || detail.target !== "ai-attachments")) return;
       nativeDropSeenRef.current = true;
       if (nativeDropTimerRef.current !== null) {
         window.clearTimeout(nativeDropTimerRef.current);

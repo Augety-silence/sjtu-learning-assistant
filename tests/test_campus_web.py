@@ -18,10 +18,12 @@ class CampusWebTests(unittest.TestCase):
         service._read_events=lambda *a:None
         return service,process
     def test_navigation_rejects_local_protocols_and_ambiguous_authorities(self):
-        for url in ('file:///tmp/test','javascript:alert(1)','data:text/html,test','http://oc.sjtu.edu.cn/','https://sjtu.edu.cn:444/','https://u:p@sjtu.edu.cn/','https://sjtu.edu.cn:invalid/','https:///oc.sjtu.edu.cn',None):
+        for url in ('file:///tmp/test','javascript:alert(1)','data:text/html,test','https://u:p@sjtu.edu.cn/','https://sjtu.edu.cn:invalid/','https:///oc.sjtu.edu.cn','https://example.com:0/',None):
             with self.subTest(url=url): self.assertEqual('blocked',navigation_kind(url))
         self.assertEqual('blank',navigation_kind('about:blank'))
         self.assertEqual('campus',navigation_kind('https://jaccount.sjtu.edu.cn/jaccount/login?code=example'))
+        self.assertEqual('campus',navigation_kind('http://oc.sjtu.edu.cn/'))
+        self.assertEqual('external',navigation_kind('http://localhost:8080/'))
         for url in ('https://sjtu.edu.cn.example.org/','https://fake-sjtu.edu.cn/','https://example.org/'):
             self.assertEqual('external',navigation_kind(url))
     def test_store_identity_is_stable_and_accounts_and_roots_are_separate(self):
@@ -54,7 +56,7 @@ class CampusWebTests(unittest.TestCase):
         with self.assertRaises(CampusWebError) as failure:service.open('canvas')
         self.assertNotIn('/private',str(failure.exception));self.assertEqual('failed',service.status()['states'][0]['phase'])
     def test_only_sanitized_metadata_reaches_main_window(self):
-        values=[[],{'phase':'loaded','site':'canvas','host':'jaccount.sjtu.edu.cn/login?code=private'},{'phase':'loaded','site':'canvas','host':'evil.example'},{'phase':'loaded','site':'canvas','host':'jaccount.sjtu.edu.cn','cookie':'private','url':'?code=private'}]
+        values=[[],{'phase':'loaded','site':'canvas','host':'jaccount.sjtu.edu.cn/login?code=private'},{'phase':'loaded','site':'web','host':'evil.example'},{'phase':'loaded','site':'canvas','host':'jaccount.sjtu.edu.cn','cookie':'private','url':'?code=private'}]
         process=Process('\n'.join(json.dumps(v) for v in values));service=CampusWebService(Path('/tmp/synthetic'),supported=True)
         service.processes['default']=process;service._read_events('default',process)
         self.assertEqual({'phase':'loaded','site':'canvas','host':'jaccount.sjtu.edu.cn','profile':'default'},service.status()['states'][0])

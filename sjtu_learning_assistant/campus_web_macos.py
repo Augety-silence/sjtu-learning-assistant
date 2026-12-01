@@ -129,9 +129,6 @@ class CampusWebDelegate(Foundation.NSObject, protocols=[objc.protocolNamed('WKNa
         if kind == 'blocked':
             self.owner.emit('blocked', view)
             _policy(decide, WebKit.WKNavigationActionPolicyCancel)
-        elif kind == 'external' and top:
-            self.owner.external(url)
-            _policy(decide, WebKit.WKNavigationActionPolicyCancel)
         else:
             download = action.shouldPerformDownload()
             _policy(decide, WebKit.WKNavigationActionPolicyDownload if download else WebKit.WKNavigationActionPolicyAllow)
@@ -139,11 +136,10 @@ class CampusWebDelegate(Foundation.NSObject, protocols=[objc.protocolNamed('WKNa
     def webView_createWebViewWithConfiguration_forNavigationAction_windowFeatures_(self, view, config, action, features):
         url = str(action.request().URL().absoluteString())
         kind = navigation_kind(url)
-        if kind == 'external': self.owner.external(url); return None
-        if kind not in {'campus', 'blank'}: self.owner.emit('blocked', view); return None
+        if kind not in {'campus', 'external', 'blank'}: self.owner.emit('blocked', view); return None
         if self.owner.controlled:
             # window.open与target=_blank仍在当前侧栏处理，不创建额外浏览器窗口。
-            if kind == 'campus': view.loadRequest_(action.request())
+            if kind in {'campus','external'}: view.loadRequest_(action.request())
             return None
         return self.owner.create_window(config=config, popup=True)
 
@@ -263,7 +259,11 @@ class CampusBrowser:
         if self.clearing and phase != 'clearing': return
         url=view.URL() if view is not None else None
         host=(urlsplit(str(url.absoluteString())).hostname or '') if url else ''
-        if host and navigation_kind('https://'+host+'/') != 'campus': host=''
+        actual_url=str(url.absoluteString()) if url else ''
+        kind=navigation_kind(actual_url)
+        if kind not in {'campus','external'}:host=''
+        elif view == self.web and phase == 'loaded':
+            _,self.site=address_target(actual_url,self.site)
         if phase == 'loaded' and host == 'jaccount.sjtu.edu.cn': phase='authenticating'
         if view == self.web:
             self.phase = phase
@@ -278,8 +278,8 @@ class CampusBrowser:
             window.setTitle_('校内网页 · '+PROFILES[self.profile]+' · '+(host or SITES[self.site][0]))
         if self.controlled and view == self.web:
             parts=urlsplit(str(url.absoluteString())) if url else None
-            safe_url='https://'+host+parts.path if host and parts else ''
-            print(json.dumps(dict(phase=phase,site=self.site,host=host,url=safe_url,auth=self.auth,quality=self.quality,session=dict(self.session_cache.status(),sso_attempts=sum(self.sso_attempts.values())),placement=self.placement,visibility='visible' if self.placement=='embedded' or self.window and self.window.isVisible() else 'hidden')),file=self.event_stream,flush=True)
+            safe_url=parts._replace(query='',fragment='').geturl() if host and parts else ''
+            print(json.dumps(dict(phase=phase,site=self.site,host=host,url=safe_url,display_url=actual_url if host else '',auth=self.auth,quality=self.quality,session=dict(self.session_cache.status(),sso_attempts=sum(self.sso_attempts.values())),placement=self.placement,visibility='visible' if self.placement=='embedded' or self.window and self.window.isVisible() else 'hidden')),file=self.event_stream,flush=True)
 
     def restore_session(self):
         generation=self.session_generation
@@ -471,8 +471,11 @@ class CampusBrowser:
         url = self.web.URL()
         host = urlsplit(str(url.absoluteString())).hostname if url else ''
         allowed_host = urlsplit(SITES[self.site][1]).hostname
-        if host != allowed_host or self.phase != 'loaded':
+        generic=self.site=='web' and navigation_kind(str(url.absoluteString()) if url else '') in {'campus','external'}
+        if (not generic and host != allowed_host) or self.phase != 'loaded':
             reply({'status':'needs_login','instruction':'请在官方登录页手动完成认证，再读取指定平台。'});return
+        if self.site=='web' and arguments.get('operation') in {'survey_request','survey_view'}:
+            reply({'error':'问卷API只在交大问卷平台执行。','category':'invalid_params'});return
         if arguments.get('operation') == 'survey_view':
             qid=arguments.get('questionnaire_id');surface=arguments.get('surface')
             if self.site!='questionnaire' or type(qid) is not int or not 0<qid<2**31 or surface not in {'edit','fill'}:

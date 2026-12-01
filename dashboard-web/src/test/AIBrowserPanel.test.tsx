@@ -105,9 +105,9 @@ it("shows live identity and desktop policy without cloud binding confusion", asy
       "已登录",
     ),
   );
-  expect(
+  await waitFor(() => expect(
     (screen.getByLabelText("当前网页地址") as HTMLInputElement).value,
-  ).toBe("https://pan.sjtu.edu.cn/files");
+  ).toBe("https://pan.sjtu.edu.cn/files"));
   expect(screen.queryByLabelText("浏览器账户")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "浏览器选项" }));
   expect((screen.getByLabelText("完全访问") as HTMLInputElement).checked).toBe(
@@ -156,4 +156,17 @@ it("keeps browser in the side panel and hides it when the workspace leaves", asy
       expect.objectContaining({ visible: false, detached: false }),
     ),
   );
+});
+
+it("accepts an HTTP address without rewriting its scheme", async () => {
+  render(<AIBrowserPanel onClose={() => {}} busy={false} />);
+  const input = screen.getByLabelText("当前网页地址") as HTMLInputElement;
+  await waitFor(() => expect(input.value).toContain("pan.sjtu.edu.cn"));
+  fireEvent.focus(input);
+  fireEvent.change(input, { target: { value: "http://localhost:8080/view?q=1#section" } });
+  fireEvent.submit(screen.getByRole("form", { name: "网页地址跳转" }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("campus_web_navigate", {
+    site: "drive", profile: "default", action: "url", url: "http://localhost:8080/view?q=1#section",
+  }));
+  expect(input.value).toBe("http://localhost:8080/view?q=1#section");
 });

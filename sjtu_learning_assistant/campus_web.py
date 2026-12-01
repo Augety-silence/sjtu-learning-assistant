@@ -18,6 +18,7 @@ SITES = {
     'mail': ('交大邮箱', 'https://mail.sjtu.edu.cn/'),
     'questionnaire': ('交大问卷', 'https://wj.sjtu.edu.cn/questionnaire/list'),
     'community': ('水源社区', 'https://shuiyuan.sjtu.edu.cn/'),
+    'web': ('网页', 'https://example.com/'),
 }
 PROFILES = {'default': '默认账户', 'secondary': '备用账户'}
 PHASES = frozenset({'opening', 'loaded', 'needs_login', 'failed', 'blocked', 'clearing', 'cleared', 'closed', 'authenticating'})
@@ -40,13 +41,15 @@ def validate_profile(profile: object) -> str:
     return profile
 
 def navigation_kind(url: str) -> str:
-    """顶层导航必须为HTTPS；校外站点另行确认，不接收本地文件或自定义协议。"""
+    """浏览器接受HTTP/HTTPS网址，不接收本地文件或脚本协议。"""
     if url == 'about:blank':
         return 'blank'
     try:
         parsed = urlsplit(url)
         host = (parsed.hostname or '').lower()
-        valid = parsed.scheme == 'https' and parsed.port in (None, 443) and bool(host)
+        valid = (parsed.scheme in {'http', 'https'} and bool(host)
+                 and (parsed.port is None or 0 < parsed.port <= 65535)
+                 and not any(c.isspace() or ord(c) < 32 for c in url) and '\\' not in url)
     except (ValueError, AttributeError):
         return 'blocked'
     if not valid or parsed.username is not None or parsed.password is not None:
@@ -56,14 +59,16 @@ def navigation_kind(url: str) -> str:
 
 def address_target(value, site):
     if type(value) is not str or not value.strip() or len(value) > 2048 or any(ord(c) < 32 or c.isspace() for c in value.strip()) or '\\' in value:
-        raise CampusWebError('请输入有效的交大网页地址。')
+        raise CampusWebError('请输入有效的网页地址。')
     url = value.strip()
     if '://' not in url:
         url = 'https://' + url
-    if navigation_kind(url) != 'campus':
-        raise CampusWebError('请输入交大 HTTPS 网页地址。')
+    if navigation_kind(url) not in {'campus', 'external'}:
+        raise CampusWebError('请输入 HTTP 或 HTTPS 网页地址。')
     host = urlsplit(url).hostname
-    target = next((key for key, (_, start) in SITES.items() if urlsplit(start).hostname == host), site)
+    target = next((key for key, (_, start) in SITES.items() if key != 'web' and urlsplit(start).hostname == host), 'web')
+    if host == 'jaccount.sjtu.edu.cn':
+        target = site
     return url, target
 
 def store_identifier(support_root: Path, profile: str) -> str:
@@ -91,14 +96,16 @@ class CampusWebService:
         self.pending = {}
         self.rpc_locks = {p: threading.Lock() for p in PROFILES}
 
-    def status(self):
+    def status(self, *, include_address=False):
         with self.lock:
             states = []
             for profile, state in self.states.items():
                 process = self.processes.get(profile)
                 if process is not None and process.poll() is not None:
                     state = dict(state, phase=('cleared' if state['phase'] == 'cleared' else 'closed') if process.returncode == 0 else 'failed', host='')
-                states.append(dict(state, profile=profile))
+                state = dict(state, profile=profile)
+                if not include_address:state.pop('display_url', None)
+                states.append(state)
             return dict(supported=self.supported, profiles=[dict(id=k, label=v) for k,v in PROFILES.items()],
                         sites=[dict(id=k, label=v[0], url=v[1]) for k,v in SITES.items()], states=states,
                         cloud_connection=self.cloud_binding.status() if self.cloud_binding else {'status':'not_enabled'},
@@ -126,7 +133,7 @@ class CampusWebService:
                     phase, site, host = value.get('phase'), value.get('site'), value.get('host', '')
                     if phase not in PHASES or site not in SITES or type(host) is not str:
                         continue
-                    if host and (len(host) > 253 or host != urlsplit('https://' + host + '/').hostname or navigation_kind('https://' + host + '/') != 'campus'):
+                    if host and (len(host) > 253 or host != urlsplit('https://' + ('['+host+']' if ':' in host else host) + '/').hostname or any(c.isspace() or ord(c)<32 for c in host)):
                         continue
                     with self.lock:
                         if self.processes.get(profile) is process:
@@ -134,9 +141,12 @@ class CampusWebService:
                                 continue
                             self.states[profile] = dict(phase=phase, site=site, host=host)
                             url=value.get('url')
-                            if type(url) is str and len(url)<=2048 and navigation_kind(url)=='campus':
+                            if type(url) is str and len(url)<=2048 and navigation_kind(url) in {'campus','external'}:
                                 parts=urlsplit(url)
                                 self.states[profile]['url']=parts._replace(query='',fragment='').geturl()
+                            display_url=value.get('display_url')
+                            if type(display_url) is str and len(display_url)<=2048 and navigation_kind(display_url) in {'campus','external'}:
+                                self.states[profile]['display_url']=display_url
                             for key,allowed in (('auth',{'signed_in','needs_login','unknown'}),('placement',{'embedded','detached','hidden'})):
                                 if value.get(key) in allowed:self.states[profile][key]=value[key]
                             quality=value.get('quality')

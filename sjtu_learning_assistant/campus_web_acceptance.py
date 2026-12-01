@@ -19,13 +19,13 @@ class CampusAIAcceptance:
             if arguments:raise CampusWebError('授权不接受参数。')
             with self.lock:
                 if self.authorization is None:
-                    self.bridge._settings_keychain_authorize({})
                     from .unified_keychain import unified_backend
-                    state=unified_backend().status()['state']
+                    # 模型验收只解锁应用凭据，不触发全量交互式迁移或MCP启动。
+                    state=unified_backend().initialize(retry=True, interactive=True, migrate_interactively=False)['state']
                     self.authorization={'authorized':state in {'ready','migration_required'},'state':state}
                 return dict(self.authorization)
         if operation=='test_ai_start':
-            if arguments not in ({'scenario':'survey_release'}, {'scenario':'public_attachment_create'}, {'scenario':'survey_branching'}):raise CampusWebError('验收场景无效。')
+            if arguments not in ({'scenario':'survey_release'}, {'scenario':'public_attachment_create'}, {'scenario':'survey_branching'}, {'scenario':'survey_branching_recheck'}):raise CampusWebError('验收场景无效。')
             with self.lock:
                 for task in self.tasks:
                     if self.bridge._service.ai_task_status(task)['task']['status'] not in {'completed','failed','cancelled'}:
@@ -62,6 +62,18 @@ class CampusAIAcceptance:
                             '第三题“满意度”单选，选项“满意”“一般”“不满意”，仅当第一题选择“参加”时显示。'
                             '第四题“其他建议”多行填空选填，参加或未参加均可见。备注只写必要的纯文本提示，不重复写选项。'
                             '这是本轮专用测试，按此设计直接完成并核对条件逻辑，不需要再询问标题或确认，不修改既有问卷。')
+                elif arguments['scenario'] == 'survey_branching_recheck':
+                    from .campus_web_automation import CampusWebClient
+                    page=CampusWebClient(self.root).call('survey_read',{'questionnaire_id':160364},scope)
+                    if page.get('published') or page.get('answer_count') or not page.get('title','').startswith('【自动化验收】问卷条件分支 '):
+                        raise CampusWebError('条件验收草稿已经变化，停止重复写入。')
+                    title=page['title']
+                    prompt=('编辑交大问卷平台编号160364的既有公开草稿。先读取服务器题目和revision，'
+                            '只保存这一份，保留现有标题、四题内容、选项、题型、必填和条件显示，不新建、不发布、不提交答卷。'
+                            '通过结构化问卷API保存完整design，再独立回读核对保存结果。'
+                            '核对第一题“是否参加活动”的参加、未参加、退出问卷三条条件路径：'
+                            '参加显示满意度和其他建议；未参加显示未参加原因和其他建议；退出问卷隐藏全部后续题。'
+                            '备注使用纯文本，条件依赖用前置题目准确标题和选项。已经授权直接完成，不再询问是否继续。')
                 session=self.bridge._ai_chat_new({'model':'deepseek-chat','thinking_depth':'standard','preset_id':'general'})
                 value=self.bridge._ai_chat_stream_start({'session_id':session['id'],'content':prompt,'model':'deepseek-chat','thinking_depth':'standard','preset_id':'general', **({'attachment_ids': attachment_ids} if attachment_ids else {})})
                 task=value['task']['id'];self.tasks.add(task)
@@ -151,6 +163,8 @@ class CampusAIAcceptance:
             'leave': "location.hash='/overview';true",
             'return': "location.hash='/ai-chat';true",
             'address': "(()=>{const e=document.querySelector('.ai-browser-address input');if(!e||e.readOnly)throw Error('address-not-editable');e.focus();Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'wj.sjtu.edu.cn/questionnaire/list');e.dispatchEvent(new Event('input',{bubbles:true}));e.closest('form').requestSubmit();return true})()",
+            'external_address': "(()=>{const e=document.querySelector('.ai-browser-address input');if(!e||e.readOnly)throw Error('address-not-editable');e.focus();Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'https://example.com/?acceptance=clipboard#browser');e.dispatchEvent(new Event('input',{bubbles:true}));e.closest('form').requestSubmit();return true})()",
+            'paste_focus': "(()=>{const e=document.querySelector('.ai-composer-input');if(!e||!e.getClientRects().length)throw Error('missing-composer');e.focus();return true})()",
         }
         if set(arguments)!={'action'} or arguments['action'] not in {*actions,'status'}:
             raise CampusWebError('侧栏验收动作无效。')
@@ -160,7 +174,7 @@ class CampusAIAcceptance:
         if action!='status':
             evaluate(actions[action])
             return {'action':action,'dispatched':True,'runtime':'installed_application'}
-        ui=evaluate("(()=>{const p=document.querySelector('.ai-browser-panel'),v=document.querySelector('.ai-browser-viewport'),r=v?.getBoundingClientRect(),c=document.querySelector('.ai-conversation'),a=document.querySelector('.ai-browser-address input');return {conversation:!!c&&!c.hidden,panel:!!p,config:!!document.querySelector('section.ui2-config-page[aria-label=\"技能配置\"]'),popup_button:!!document.querySelector('[aria-label=\"弹出浏览器\"]'),address_editable:!!a&&!a.readOnly,viewport:r?{x:r.x,y:r.y,width:r.width,height:r.height}:null}})()")
+        ui=evaluate("(()=>{const p=document.querySelector('.ai-browser-panel'),v=document.querySelector('.ai-browser-viewport'),r=v?.getBoundingClientRect(),c=document.querySelector('.ai-conversation'),a=document.querySelector('.ai-browser-address input');return {conversation:!!c&&!c.hidden,panel:!!p,config:!!document.querySelector('section.ui2-config-page[aria-label=\"技能配置\"]'),popup_button:!!document.querySelector('[aria-label=\"弹出浏览器\"]'),address_editable:!!a&&!a.readOnly,external_address_preserved:a?.value==='https://example.com/?acceptance=clipboard#browser',fixture_attachment:!![...document.querySelectorAll('.ai-attachment-chip')].find(e=>e.textContent.includes('剪贴板验收.txt')),composer_focused:document.activeElement?.classList.contains('ai-composer-input'),viewport:r?{x:r.x,y:r.y,width:r.width,height:r.height}:null}})()")
         if type(ui) is not dict:raise CampusWebError('主界面未返回验收状态。')
         native=[]
         service=getattr(self.bridge,'_campus_browser',None)

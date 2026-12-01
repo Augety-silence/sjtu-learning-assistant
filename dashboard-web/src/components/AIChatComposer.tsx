@@ -220,7 +220,7 @@ export function AIChatComposer({
     />
   );
   return (
-    <form className="ai-composer" onSubmit={submit}>
+    <form className="ai-composer" data-native-file-paste="ai-attachments" onSubmit={submit}>
       <div className="ai-composer-box">
         {attachmentChips}
         {

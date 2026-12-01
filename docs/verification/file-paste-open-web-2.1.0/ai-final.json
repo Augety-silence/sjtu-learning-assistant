@@ -1,0 +1,244 @@
+{
+  "runtime": "installed_application",
+  "real_model": "deepseek-chat",
+  "questionnaire_id": 160364,
+  "passed": true,
+  "before": {
+    "questionnaire_id": 160364,
+    "title": "【自动化验收】问卷条件分支 1201-222346",
+    "revision": "70ee04c0eeb33e55bc1beae3",
+    "access": "public",
+    "published": false,
+    "answer_count": 0,
+    "questions": [
+      {
+        "title": "是否参加活动",
+        "kind": "single_choice",
+        "required": true,
+        "question_id": 10822654,
+        "choices": [
+          "参加",
+          "未参加",
+          "退出问卷"
+        ]
+      },
+      {
+        "title": "未参加原因",
+        "kind": "multiple_choice",
+        "required": true,
+        "question_id": 10822655,
+        "choices": [
+          "课程冲突",
+          "个人事务",
+          "其他"
+        ],
+        "show_when": [
+          [
+            {
+              "question": "是否参加活动",
+              "operator": "equals",
+              "choice": "未参加"
+            },
+            {
+              "question": "是否参加活动",
+              "operator": "not_equals",
+              "choice": "退出问卷"
+            }
+          ]
+        ]
+      },
+      {
+        "title": "满意度",
+        "kind": "single_choice",
+        "required": true,
+        "question_id": 10822656,
+        "choices": [
+          "满意",
+          "一般",
+          "不满意"
+        ],
+        "show_when": [
+          [
+            {
+              "question": "是否参加活动",
+              "operator": "equals",
+              "choice": "参加"
+            },
+            {
+              "question": "是否参加活动",
+              "operator": "not_equals",
+              "choice": "退出问卷"
+            }
+          ]
+        ]
+      },
+      {
+        "title": "其他建议",
+        "kind": "long_text",
+        "required": false,
+        "question_id": 10822657,
+        "show_when": [
+          [
+            {
+              "question": "是否参加活动",
+              "operator": "not_equals",
+              "choice": "退出问卷"
+            }
+          ]
+        ]
+      }
+    ],
+    "edit_url": "https://wj.sjtu.edu.cn/questionnaire/edit/160364",
+    "fill_url": "https://wj.sjtu.edu.cn/q/k3QYtioA",
+    "layout_valid": true,
+    "verified": true,
+    "status": "ready",
+    "source": "platform_api"
+  },
+  "phase": "finished",
+  "authorization": {
+    "authorized": true,
+    "state": "ready"
+  },
+  "task_id": "425a81a0-5406-4b65-bfd7-23faf0b45167",
+  "session_id": "e566266c-d138-4766-b201-2d7a82c3b0d9",
+  "title": "【自动化验收】问卷条件分支 1201-222346",
+  "started": true,
+  "task_status": "completed",
+  "trace_status": "completed",
+  "tools": [
+    {
+      "sequence": 5,
+      "name": "campus_web_status",
+      "status": "ok",
+      "category": null,
+      "result_status": "ok"
+    },
+    {
+      "sequence": 9,
+      "name": "campus_survey_read",
+      "status": "ok",
+      "category": null,
+      "result_status": "ok"
+    },
+    {
+      "sequence": 84,
+      "name": "propose_campus_survey_save",
+      "status": "ok",
+      "category": null,
+      "result_status": "applied"
+    },
+    {
+      "sequence": 97,
+      "name": "campus_survey_read",
+      "status": "ok",
+      "category": null,
+      "result_status": "ok"
+    }
+  ],
+  "model_calls": 4,
+  "server": {
+    "questionnaire_id": 160364,
+    "title": "【自动化验收】问卷条件分支 1201-222346",
+    "revision": "1fedc1812ae400f3df828b1a",
+    "access": "public",
+    "published": false,
+    "answer_count": 0,
+    "questions": [
+      {
+        "title": "是否参加活动",
+        "kind": "single_choice",
+        "required": true,
+        "question_id": 10822654,
+        "choices": [
+          "参加",
+          "未参加",
+          "退出问卷"
+        ]
+      },
+      {
+        "title": "未参加原因",
+        "kind": "multiple_choice",
+        "required": true,
+        "question_id": 10822655,
+        "choices": [
+          "课程冲突",
+          "个人事务",
+          "其他"
+        ],
+        "show_when": [
+          [
+            {
+              "question": "是否参加活动",
+              "operator": "equals",
+              "choice": "未参加"
+            },
+            {
+              "question": "是否参加活动",
+              "operator": "not_equals",
+              "choice": "退出问卷"
+            }
+          ]
+        ]
+      },
+      {
+        "title": "满意度",
+        "kind": "single_choice",
+        "required": true,
+        "question_id": 10822656,
+        "choices": [
+          "满意",
+          "一般",
+          "不满意"
+        ],
+        "show_when": [
+          [
+            {
+              "question": "是否参加活动",
+              "operator": "equals",
+              "choice": "参加"
+            },
+            {
+              "question": "是否参加活动",
+              "operator": "not_equals",
+              "choice": "退出问卷"
+            }
+          ]
+        ]
+      },
+      {
+        "title": "其他建议",
+        "kind": "long_text",
+        "required": false,
+        "question_id": 10822657,
+        "show_when": [
+          [
+            {
+              "question": "是否参加活动",
+              "operator": "not_equals",
+              "choice": "退出问卷"
+            }
+          ]
+        ]
+      }
+    ],
+    "edit_url": "https://wj.sjtu.edu.cn/questionnaire/edit/160364",
+    "fill_url": "https://wj.sjtu.edu.cn/q/k3QYtioA",
+    "layout_valid": true,
+    "verified": true,
+    "status": "ready",
+    "source": "platform_api"
+  },
+  "checks": {
+    "actual_model_api_save": true,
+    "same_draft_and_question_ids": true,
+    "title_and_four_questions_preserved": true,
+    "public_unpublished_zero_answers": true,
+    "attended_branch": true,
+    "absent_branch": true,
+    "finish_branch": true,
+    "no_dom_actions": true,
+    "task_and_trace_completed": true
+  },
+  "elapsed_seconds": 120.5
+}
