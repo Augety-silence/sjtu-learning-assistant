@@ -386,7 +386,7 @@ class AgentLoop:
             )
             return completion, definitions
 
-    def _retry_delay(self, exc: AIClassificationError, attempt: int, started: float) -> float | None:
+    def _retry_delay(self, exc: AIClassificationError, attempt: int, started: float, *, timeout_limit: float | None = None) -> float | None:
         """尚未输出内容的可恢复错误返回重试前等待秒数，否则返回 None。"""
         if isinstance(exc, AIToolsUnsupportedError):
             return None
@@ -396,7 +396,7 @@ class AgentLoop:
             return None
         delay = 8.0 if exc.category == "rate_limit_or_quota" else 2.0 * attempt
         # 剩余整轮时间不足以再等一次时不再重试，直接把错误交给用户。
-        if self.clock() - started + delay > self.timeout_seconds:
+        if self.clock() - started + delay > (self.timeout_seconds if timeout_limit is None else timeout_limit):
             return None
         return delay
 
@@ -667,10 +667,12 @@ class AgentLoop:
         duplicate_rounds = 0
         output_repairs = 0
         campus_repairs = 0
+        campus_read_streak = 0
+        campus_stall_repairs = 0
         continuation_messages: list[dict[str, Any]] = []
-        base_step_limit = 24 if scope.kind == "campus_web" and self.max_steps == MAX_STEPS else self.max_steps
+        base_step_limit = 64 if scope.kind == "campus_web" and self.max_steps == MAX_STEPS else self.max_steps
         step_limit = base_step_limit
-        timeout_limit = min(MAX_TIMEOUT_SECONDS, self.timeout_seconds * 2) if scope.kind == "campus_web" else self.timeout_seconds
+        timeout_limit = min(1200.0, self.timeout_seconds * 4) if scope.kind == "campus_web" else self.timeout_seconds
         finalizing = False
         tool_definitions = deepcopy(definitions)
         web_sources = []
@@ -695,7 +697,7 @@ class AgentLoop:
                     content += '\n\n（已保存新的补充指令，但本轮已达到执行上限，补充尚未完成执行；请继续发送。）'
                     steering_control.ledger.append_event(steering_control.task_id, 'steering_deferred',
                                                         {'request_ids': [item['request_id'] for item in pending]})
-            return AgentResult(content, reasoning, status, min(steps, self.max_steps), tuple(runs))
+            return AgentResult(content, reasoning, status, steps, tuple(runs))
 
         def apply_steering():
             nonlocal definitions, finalizing, scope, allowed_tools, tool_definitions
@@ -747,6 +749,9 @@ class AgentLoop:
                           '当前没有已启用且获授权的网页检索工具，请在 MCP 服务中启用搜索服务。')
                 return finish(reason, None, 'completed', step)
             step += 1
+            if scope.kind == "campus_web":
+                from .campus_context import compact_campus_pages
+                compact_campus_pages(conversation)
             # 证据不因补充被清空；超过上下文时明确停止，完整输入和结果仍在持久记录中。
             if steering_control is not None and (len(conversation) > MAX_CHAT_MESSAGES or
                     sum(_content_chars(item.get('content')) for item in conversation) > CONTEXT_CHAR_BUDGET):
@@ -815,7 +820,17 @@ class AgentLoop:
                         steering_control.record_response(partial)
                     if not isinstance(exc, AIClassificationError):
                         raise
-                    retry_delay = self._retry_delay(exc, attempt, started)
+                    # 工具只在完整模型响应后执行；网页任务的半截响应可丢弃后续读，
+                    # 不重放此前成功的操作，付费片段仍留在同一预算账本。
+                    if (scope.kind == 'campus_web' and partial and exc.category in {'timeout', 'network'}
+                            and attempt <= MODEL_RETRY_LIMIT and self.clock()-started < timeout_limit):
+                        if event_callback is not None:
+                            event_callback('response_reset', {})
+                            event_callback('status', {'state':'recovering', 'reason':'模型响应中断，正在保留已有成果并继续', 'attempt':attempt+1})
+                        request_conversation = [*conversation, {'role':'user','content':'刚才模型响应中断，其中未完成的工具调用没有执行。此前已成功的网页操作保留。先读取当前页面，填写已有默认空题，不重复添加、不重复询问确认，继续完成原任务。'}]
+                        attempt += 1
+                        continue
+                    retry_delay = self._retry_delay(exc, attempt, started, timeout_limit=timeout_limit)
                     if retry_delay is None:
                         raise
                     if event_callback is not None:
@@ -840,18 +855,18 @@ class AgentLoop:
             metadata = completion.get("response_metadata")
             truncated = isinstance(metadata, dict) and metadata.get("finish_reason") == "length"
             segment = content if isinstance(content, str) else ""
-            if not tool_calls and scope.kind == 'campus_web' and not finalizing:
+            if not tool_calls and scope.kind == 'campus_web':
                 mode = next((r.get('result_summary',{}).get('access_mode') for r in reversed(runs) if r.get('tool_name')=='campus_web_status'), None)
                 actions = [r for r in runs if r.get('tool_name')=='propose_campus_web_action']
-                unfinished = bool(re.search(r'现在点击|接下来.{0,8}(?:点击|创建|填写)|确认后|请确认|是否继续|请问.{0,20}标题',segment))
-                rejected = bool(actions and (actions[-1].get('status')=='rejected' or actions[-1].get('result_summary',{}).get('status') in {'conflict','failed','expired'}))
+                unfinished = bool(re.search(r'现在点击|接下来.{0,8}(?:点击|创建|填写)|确认后|请确认|是否继续|请问.{0,20}标题|需要我继续|希望我继续|题目尚未|尚未添加|未完成|(?:建议|请你).{0,20}手动操作',segment))
+                rejected = bool(actions and (actions[-1].get('status')=='rejected' or actions[-1].get('result_summary',{}).get('status') in {'conflict','failed','expired','error'}))
                 if mode == 'full' and (unfinished or rejected):
-                    if campus_repairs < 2:
+                    if campus_repairs < 2 and not finalizing:
                         campus_repairs += 1
                         conversation.extend([{'role':'assistant','content':segment[:1200]}, {'role':'user','content':'网页完整访问已授权，任务尚未完成。不要追加确认，不要用计划文字结束。使用campus_web_read(query=目标控件名称)取得短页面引用和ref，然后真实调用propose_campus_web_action并回读。已有引用无效时重新定位；真实阻塞需说明具体错误与未完成范围。'}])
                         if event_callback is not None:
                             event_callback('response_reset',{})
-                            event_callback('status',{'state':'web_relocating','attempt':campus_repairs})
+                            event_callback('status',{'state':'recovering','reason':'网页控件已变化，正在重新定位并继续执行','attempt':campus_repairs})
                         continue
                     error = actions[-1].get('result_summary',{}).get('error','') if actions else ''
                     return finish('网页任务尚未完成。'+(error or segment or '模型未执行后续网页操作。'),None,'failed',step)
@@ -899,7 +914,7 @@ class AgentLoop:
                 if scope.web_only:
                     visible = with_search_links(visible, web_sources)
                 combined = "\n\n".join(reasoning_parts)[:12_000] or None
-                return AgentResult(visible, combined, "completed", min(step, self.max_steps), tuple(runs))
+                return AgentResult(visible, combined, "completed", step, tuple(runs))
             available_slots = max(0, MAX_CHAT_MESSAGES - len(conversation) - 1)
             if available_slots == 0:
                 return finish("本轮工具交互达到消息数量上限，请缩小问题范围后重试。", "\n\n".join(reasoning_parts)[:12_000] or None, "max_steps", step)
@@ -1027,6 +1042,9 @@ class AgentLoop:
                     runs[-1]["progress_text"] = _clip(segment, 2000)
                 tool_content = json.dumps(tool_result, ensure_ascii=False, separators=(",", ":"))
                 # 按 Agent 本地预算追加，始终保留 tool_call_id 配对。
+                if scope.kind == "campus_web" and (name == "campus_web_read" or tool_result.get("execution",{}).get("page")):
+                    from .campus_context import compact_campus_pages
+                    compact_campus_pages(conversation,keep_latest=False)
                 used = sum(_content_chars(item.get("content")) for item in conversation)
                 # 正文超出剩余容量时仍返回可用片段及准确续读位置，不将整次读取丢弃。
                 if used + len(tool_content) > CONTEXT_CHAR_BUDGET and name in {"read_compiled_knowledge", "browse_knowledge_wiki"} and type(tool_result.get("text")) is str:
@@ -1045,6 +1063,11 @@ class AgentLoop:
                     runs[-1]["result_summary"] = {"status": "omitted", "reason": "context_budget"}
                 if event_callback is not None:
                     event_callback("tool", dict(runs[-1]))
+                if scope.kind == 'campus_web':
+                    if name == 'campus_web_read': campus_read_streak += 1
+                    elif name == 'propose_campus_web_action' and tool_result.get('status') == 'applied':
+                        campus_read_streak = 0
+                        campus_stall_repairs = 0
                 if (configuration_wait is not None and name in {'propose_system_config','propose_campus_web_action'}
                         and tool_result.get('status') == 'pending' and tool_result.get('proposal_id')):
                     # Publish the proposal before suspending; no model request runs
@@ -1061,6 +1084,15 @@ class AgentLoop:
             if steering_control is not None and steering_control.has_pending():
                 step -= 1
                 continue
+            if (scope.kind == 'campus_web' and campus_read_streak >= 3
+                    and re.search(r'创建|编辑|填写|设置题目|题目设置', effective_question)):
+                if campus_stall_repairs >= 2:
+                    return finish('网页任务未完成：模型连续读取页面，未执行后续编辑。已执行成果保留，未设置的题目没有完成。', None, 'failed', step)
+                campus_stall_repairs += 1
+                campus_read_streak = 0
+                conversation.append({'role':'user','content':'当前页面已经成功读取，连续读取没有推进编辑。forms/form_count描述的是当前已存在题目；没有查到学号、班级或默认空题，表示这些题目尚未创建，不是读取失败。只使用最新页面真实ref，查询题型入口一次后立即真实点击正确题型，核对新增forms中的type，再填写新题标题与选项；不反复查找不存在的字段，不用计划结束。'} )
+                if event_callback is not None:
+                    event_callback('status', {'state':'recovering','reason':'页面已经读取，正在按实际题型继续编辑','attempt':campus_stall_repairs})
             duplicate_rounds = duplicate_rounds + 1 if not executed_this_round else 0
             self._knowledge_fallback(knowledge_requests, conversation, runs, fallback_state, started, event_callback)
         combined = "\n\n".join(reasoning_parts)[:12_000] or None

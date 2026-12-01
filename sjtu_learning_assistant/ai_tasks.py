@@ -179,6 +179,17 @@ class AITaskLedger:
             self._event(session, task_id, "queued", {"page_id": row.page_id, "capability_id": row.capability_id})
         return self.get(task_id)
 
+    def allow_campus_workflow(self, task_id: str) -> None:
+        """仅本机识别的网页任务扩展回合数；Token总预算和计费累计不重置。"""
+        def write():
+            with Session(self.engine) as session, session.begin():
+                row = session.get(AITask, task_id)
+                if row is None or row.capability_id != 'learning_chat' or row.status not in {'queued','running'}: return
+                if row.max_model_calls < 64:
+                    row.max_model_calls = 64
+                    self._event(session,task_id,'workflow_budget',{'kind':'campus_web','max_model_calls':64,'max_seconds':1200})
+        _retry_write(write)
+
     def start(self, task_id: str) -> None:
         # Read-then-write like append_event: a concurrent cancel/sync writer can
         # make WAL return SQLITE_BUSY_SNAPSHOT; the rolled-back transaction is safe to rerun.
@@ -337,10 +348,15 @@ class AITaskLedger:
                 row.finished_at = self.now()
                 self._event(session, task_id, "cancelled", {})
                 return
-            row.status = "completed"
+            chat = result.get('chat_result',{})
+            failed = chat.get('trace',{}).get('status') in {'failed','timeout','max_steps'}
+            row.status = 'failed' if failed else 'completed'
             row.result = dict(result)
+            if failed:
+                row.error_text = '网页或会话任务尚未完成，请查看本轮执行记录。'
+                row.result['failure'] = {'message':row.error_text,'category':'execution','retryable':True}
             row.finished_at = self.now()
-            self._event(session, task_id, "completed", {})
+            self._event(session, task_id, row.status, row.result.get('failure',{}))
 
     def fail(
         self,

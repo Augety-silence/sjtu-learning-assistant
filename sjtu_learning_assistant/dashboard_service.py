@@ -312,6 +312,17 @@ def pack_chat_history(
     return picked, omitted
 
 
+def _trace_execution_steps(trace: AIAgentTrace) -> int:
+    for run in reversed(trace.tool_runs or []):
+        if run.get('kind') == 'execution_metadata' and type(run.get('execution_steps')) is int:
+            return max(trace.steps, run['execution_steps'])
+    return trace.steps
+
+
+def _trace_tool_runs(trace: AIAgentTrace) -> list[dict[str, Any]]:
+    return [run for run in trace.tool_runs or [] if run.get('kind') != 'execution_metadata']
+
+
 def _turn_duration_ms(values: list[datetime]) -> int | None:
     """由同一轮用户/助手消息的入库时刻推算耗时；旧记录两者相同，返回未知。"""
     if len(values) < 2:
@@ -3387,7 +3398,7 @@ class DashboardService:
                 "messages": [
                     self._chat_message_dto(
                         message,
-                        list(trace_by_id[message.trace_id].tool_runs)
+                        _trace_tool_runs(trace_by_id[message.trace_id])
                         if message.trace_id in trace_by_id
                         else [],
                     )
@@ -3398,8 +3409,8 @@ class DashboardService:
                         "id": trace.id,
                         "preset_id": trace.preset_id,
                         "status": trace.status,
-                        "steps": trace.steps,
-                        "tool_runs": list(trace.tool_runs),
+                        "steps": _trace_execution_steps(trace),
+                        "tool_runs": _trace_tool_runs(trace),
                         "created_at": to_shanghai(trace.created_at),
                         "duration_ms": _turn_duration_ms(turn_times.get(trace.id, [])),
                     }
@@ -3800,6 +3811,9 @@ class DashboardService:
                 }
             )
         prompt.append({"role": "user", "content": user_content})
+        from .agent_runtime.campus_intent import campus_intent
+        if task_id is not None and preset.id == 'general' and campus_intent(AgentLoop._followup_question(prompt,text)):
+            self.ai_tasks.allow_campus_workflow(task_id)
         scoped_attachment_ids = (
             [*selected_attachment_ids, *[item["id"] for item in reference_context]]
             if selected_attachment_ids
@@ -3888,6 +3902,10 @@ class DashboardService:
         now = self.now()
         trace_id = str(uuid.uuid4())
         safe_tool_runs = self._config_vault().safe(session_id,[dict(run) for run in agent_result.tool_runs])
+        # 兼容用户现有数据库的steps<=6约束；真实轮数另存JSON，避免重建用户表。
+        persisted_tool_runs = list(safe_tool_runs)
+        if agent_result.steps > 6:
+            persisted_tool_runs.append({'kind': 'execution_metadata', 'execution_steps': agent_result.steps})
         # 仅重试持久化事务，不重复模型调用，并保留本地分支的时间/附件字段。
         for save_attempt in range(2):
             try:
@@ -3908,8 +3926,8 @@ class DashboardService:
                         session_id=session_id,
                         preset_id=preset.id,
                         status=agent_result.status,
-                        steps=agent_result.steps,
-                        tool_runs=safe_tool_runs,
+                        steps=min(agent_result.steps, 6),
+                        tool_runs=persisted_tool_runs,
                     )
                     if persisted_user_id is not None:
                         user_row = session.get(AIChatMessage, persisted_user_id)
@@ -3952,7 +3970,7 @@ class DashboardService:
                         "id": trace_row.id,
                         "preset_id": trace_row.preset_id,
                         "status": trace_row.status,
-                        "steps": trace_row.steps,
+                        "steps": agent_result.steps,
                         "tool_runs": safe_tool_runs,
                         "created_at": to_shanghai(trace_row.created_at),
                         "duration_ms": max(0, int(round((time.monotonic() - turn_started) * 1000))),

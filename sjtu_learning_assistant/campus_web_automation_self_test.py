@@ -11,10 +11,11 @@ from .campus_web import CampusWebService,available
 from .campus_web_automation import CampusWebBroker,CampusWebClient
 
 HTML='''<!doctype html><meta charset="utf-8"><title>演示问卷</title><h1>演示问卷编辑</h1>
-<label>问卷标题<input id="title" value="初始标题"></label><input type="password" value="synthetic-secret">
+<label>问卷标题<input id="title" aria-label="问卷标题" value="初始标题"></label><input type="password" value="synthetic-secret">
 <input type="hidden" name="token" value="synthetic-hidden-secret"><p style="display:none">hidden-secret-text</p>
 <button id="save" onclick="document.querySelector('#result').textContent=document.querySelector('#title').value+' 已保存'">保存草稿</button>
-<div id="create" style="cursor:pointer"><span>创建问卷</span></div><script>document.getElementById("create").addEventListener("click",function(){document.getElementById("result").textContent="创建入口已打开";});</script><input type="search" aria-label="输入问卷标题" placeholder="搜索问卷"><p id="result">尚未保存</p><table><tr><th>分数</th></tr><tr><td>3</td></tr></table>'''
+<div id="create" style="cursor:pointer"><span>创建问卷</span></div><script>document.getElementById("create").addEventListener("click",function(){document.getElementById("result").textContent="创建入口已打开";});</script><input type="search" aria-label="输入问卷标题" placeholder="搜索问卷"><button id="rerender" onclick="const old=document.getElementById('title');old.replaceWith(old.cloneNode(true))">同语义重绘</button>
+<button id="duplicate" onclick="const old=document.getElementById('title');const one=old.cloneNode(true),two=old.cloneNode(true);old.replaceWith(one,two)">歧义重绘</button><section>必填<label><input type="radio" name="required" value="yes" checked>是</label><label><input type="radio" name="required" value="no">否</label></section><section>可编辑<button aria-checked="true" role="switch"><span style="cursor:pointer">是</span></button></section><div><input value="类型验证单选"><label><input type="radio" aria-label="参加">参加</label><label><input type="radio" aria-label="未参加">未参加</label><textarea placeholder="问题描述"></textarea><input aria-label="选项" value="参加"><input aria-label="选项" value="未参加"></div><div><input value="类型验证多选"><label><input type="checkbox" aria-label="课程冲突">课程冲突</label><label><input type="checkbox" aria-label="其他">其他</label><textarea placeholder="问题描述"></textarea><input aria-label="选项" value="课程冲突"><input aria-label="选项" value="其他"></div><aside><div>提示<input value="请输入"></div><input value="不限制"><textarea placeholder="正则表达式校验"></textarea><label><input type="radio" name="width">25</label><label><input type="radio" name="width">50</label></aside><nav>题型选择<div style="cursor:pointer">填空</div><div style="cursor:pointer">单选</div><div style="cursor:pointer">多选</div></nav><button id="move" onclick="const old=document.getElementById('save'),copy=old.cloneNode(true),section=document.createElement('section');section.textContent='另一表单';section.append(copy);old.remove();document.body.append(section)">移动同名按钮</button><button onclick="document.body.setAttribute('aria-busy','true');setTimeout(()=>document.body.removeAttribute('aria-busy'),600)">模拟异步加载</button><p id="result">尚未保存</p><table><tr><th>分数</th></tr><tr><td>3</td></tr></table>'''
 
 def worker(root, cloud=False):
     import AppKit
@@ -39,7 +40,7 @@ def worker(root, cloud=False):
         import WebKit
         cookie=Foundation.NSHTTPCookie.cookieWithProperties_({Foundation.NSHTTPCookieDomain:'pan.sjtu.edu.cn',Foundation.NSHTTPCookieName:'USER_TOKEN',Foundation.NSHTTPCookieValue:'synthetic-cloud-user-token',Foundation.NSHTTPCookiePath:'/',Foundation.NSHTTPCookieSecure:'TRUE'})
         browser.store.httpCookieStore().setCookie_completionHandler_(cookie,lambda:None)
-    AppHelper.callAfter(browser.web.loadHTMLString_baseURL_,HTML,Foundation.NSURL.URLWithString_('https://pan.sjtu.edu.cn/synthetic-test' if cloud else 'https://wj.sjtu.edu.cn/synthetic-test'))
+    AppHelper.callAfter(browser.web.loadHTMLString_baseURL_,HTML,Foundation.NSURL.URLWithString_('https://pan.sjtu.edu.cn/synthetic-test' if cloud else 'https://wj.sjtu.edu.cn/questionnaire/edit/0'))
     AppHelper.runEventLoop()
     return 0
 
@@ -63,10 +64,22 @@ def run():
                 if states and states[0]['phase']=='loaded':break
                 time.sleep(.1)
             read=client.call('read',{'site':'questionnaire'},scope)
+            checks['type_detected_from_actual_answer_controls']=all(f['type_source']=='answer_controls' for f in read.get('forms',[]))
+            checks['configuration_fields_are_not_questions']=not any(f['title'] in {'请输入','不限制'} for f in read.get('forms',[]))
+            checks['actual_question_types_associated']= [(f['title'],f['type']) for f in read.get('forms',[])]==[('类型验证单选','单选'),('类型验证多选','多选')]
+            checks['question_fields_belong_to_type']=all(f.get('title_ref') and f['fields'][0]['value']==f['title'] for f in read.get('forms',[]))
             checks['read_native']=read.get('status')=='ready' and '演示问卷' in read['text']
             checks['create_delegated_control_has_ref']=any(v['label']=='创建问卷' and v['role']=='span' and 'click' in v['operations'] for v in read['items'])
             checks['search_field_identified']=any(v['purpose']=='search' for v in read['items'])
             checks['secrets_excluded']=not any(s in json.dumps(read) for s in ('synthetic-secret','synthetic-hidden-secret','hidden-secret-text'))
+            by_value=client.call('read',{'site':'questionnaire','query':'初始标题'},scope)
+            checks['query_matches_safe_current_value']=any(v['value']=='初始标题' for v in by_value['items'])
+            required=client.call('read',{'site':'questionnaire','query':'必填'},scope)
+            switch=client.call('read',{'site':'questionnaire','query':'可编辑'},scope)
+            checks['switch_parent_keeps_selected_state']=len(switch['items'])==1 and switch['items'][0]['role']=='button' and switch['items'][0].get('checked') is True
+            save=client.call('read',{'site':'questionnaire','query':'保存草稿'},scope)
+            checks['query_prefers_direct_control_matches']=len(save['items'])==1 and save['items'][0]['label']=='保存草稿'
+            checks['required_state_is_not_inferred_from_label']=any(v.get('checked') is True and v['label'].endswith('· 是') for v in required['items']) and any(v.get('checked') is False and v['label'].endswith('· 否') for v in required['items'])
             def propose(snapshot,ref,operation,value=''):
                 return client.call('propose',dict(site='questionnaire',snapshot_id=snapshot,ref=ref,operation=operation,value=value),scope)
             field=next(v for v in read['items'] if v['role']=='input')
@@ -108,6 +121,40 @@ def run():
             checks['reopen_same_process_and_draft']=service.processes['default'] is process and '修改后的问卷标题 已保存' in reopened['text'] and service.status()['states'][0].get('visibility')=='visible'
             exported=client.call('export',dict(site='questionnaire',export_ref=read['exports'][0]['export_ref']),scope)
             checks['local_statistics']=exported['total_rows']==3 and exported['statistics'][0]['numeric']['mean']==2
+            read=client.call('read',{'site':'questionnaire'},scope)
+            field=next(v for v in read['items'] if v['role']=='input' and v['purpose']!='search')
+            pending=propose(read['snapshot_id'],field['ref'],'fill','重绘后标题')
+            rerender=next(v for v in read['items'] if v['label']=='同语义重绘')
+            redraw=propose(read['snapshot_id'],rerender['ref'],'click');client.act(redraw['proposal_id'],scope,'apply')
+            checks['identical_react_replacement_rebound']=client.act(pending['proposal_id'],scope,'apply')['status']=='applied'
+            read=client.call('read',{'site':'questionnaire'},scope)
+            field=next(v for v in read['items'] if v['role']=='input' and v['purpose']!='search')
+            search=next(v for v in read['items'] if v['purpose']=='search')
+            first=propose(read['snapshot_id'],field['ref'],'fill','批量字段一')
+            second=propose(read['snapshot_id'],search['ref'],'fill','批量字段二')
+            checks['same_snapshot_distinct_fields']=client.act(first['proposal_id'],scope,'apply')['status']=='applied' and client.act(second['proposal_id'],scope,'apply')['status']=='applied'
+            read=client.call('read',{'site':'questionnaire'},scope)
+            field=next(v for v in read['items'] if v['role']=='input' and v['purpose']!='search')
+            pending=propose(read['snapshot_id'],field['ref'],'fill','不得写入歧义控件')
+            duplicate=next(v for v in read['items'] if v['label']=='歧义重绘')
+            redraw=propose(read['snapshot_id'],duplicate['ref'],'click');client.act(redraw['proposal_id'],scope,'apply')
+            checks['ambiguous_replacement_blocked']=client.act(pending['proposal_id'],scope,'apply')['status']=='conflict'
+            read=client.call('read',{'site':'questionnaire'},scope)
+            save=next(v for v in read['items'] if v['label']=='保存草稿')
+            pending=propose(read['snapshot_id'],save['ref'],'click')
+            move=next(v for v in read['items'] if v['label']=='移动同名按钮')
+            moving=propose(read['snapshot_id'],move['ref'],'click');client.act(moving['proposal_id'],scope,'apply')
+            checks['same_label_different_form_not_rebound']=client.act(pending['proposal_id'],scope,'apply')['status']=='conflict'
+            read=client.call('read',{'site':'questionnaire'},scope)
+            loading=next(v for v in read['items'] if v['label']=='模拟异步加载')
+            busy=propose(read['snapshot_id'],loading['ref'],'click');client.act(busy['proposal_id'],scope,'apply')
+            pending_page=client.call('read',{'site':'questionnaire'},scope)
+            checks['async_editor_reports_loading']=pending_page['status']=='loading'
+            try:propose(pending_page['snapshot_id'],pending_page['items'][0]['ref'],'fill','不得写入')
+            except Exception as exc:checks['loading_snapshot_cannot_execute']=getattr(exc,'category',None)=='conflict'
+            else:checks['loading_snapshot_cannot_execute']=False
+            time.sleep(.7)
+            checks['async_editor_becomes_ready']=client.call('read',{'site':'questionnaire'},scope)['status']=='ready'
             # 使用冻结包的真实AgentLoop与registry走到原生WebKit，网络模型仅用替身。
             from dataclasses import replace
             from sqlalchemy import create_engine

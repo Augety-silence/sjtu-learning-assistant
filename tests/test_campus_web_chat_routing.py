@@ -36,6 +36,89 @@ class WebClient:
         raise AssertionError(operation)
 
 
+def test_read_ignores_only_surplus_snapshot_and_keeps_request_strict():
+    from sjtu_learning_assistant.campus_web import CampusWebError
+    from sjtu_learning_assistant.agent_runtime.tools import AgentToolError
+    class StrictClient:
+        def call(self, operation, arguments, scope):
+            assert operation == 'read' and 'snapshot_id' not in arguments
+            if set(arguments) - {'site', 'profile', 'query'}:
+                raise CampusWebError('网页操作未授权。')
+            return {'status':'ready', 'snapshot_id':'fresh-current-page', 'items':[]}
+    engine = create_engine('sqlite://')
+    try:
+        registry = ReadOnlyToolRegistry(engine, campus_web=StrictClient(), config_scope='regression')
+        args = {'site':'questionnaire', 'snapshot_id':'p999', 'query':'姓名'}
+        result = registry.execute('campus_web_read', args, ('campus_web_read',)).result
+        assert result['snapshot_id'] == 'p1' and args['snapshot_id'] == 'p999'
+        with pytest.raises(AgentToolError):
+            registry.execute('campus_web_read', dict(args, script='untrusted'), ('campus_web_read',))
+    finally:
+        engine.dispose()
+
+
+def test_campus_partial_timeout_recovers_without_replaying_completed_action():
+    class Client(WebClient):
+        def call(self, operation, arguments, scope):
+            if operation == 'status':return {'access_mode':'full','supported':True,'states':[]}
+            return super().call(operation, arguments, scope)
+    class Model:
+        def __init__(self):self.calls=0
+        def chat_completion(self, messages, **kwargs):
+            self.calls+=1
+            if self.calls == 1:
+                error=AIClassificationError('模型响应中断', category='timeout')
+                error.partial_response={'content':'未完成片段','tool_calls':[{'function':{'name':'propose_campus_web_action','arguments':'{"operation":"click"'}}]}
+                error.emitted_output=True
+                raise error
+            assert '其中未完成的工具调用没有执行' in messages[-1]['content']
+            return {'content':'已重新读取核对。','tool_calls':[]}
+    engine=create_engine('sqlite://');model=Model();events=[]
+    try:
+        _,presets=PresetLoader().load()
+        registry=ReadOnlyToolRegistry(engine,campus_web=Client(),config_scope='regression')
+        question='读取问卷平台当前页面'
+        result=AgentLoop(model,registry,presets['general']).run([{'role':'user','content':question}],user_text=question,max_tokens=400,temperature=0,event_callback=lambda kind,payload:events.append((kind,payload)))
+        assert result.status=='completed' and model.calls==2
+        assert not any(r['tool_name']=='propose_campus_web_action' for r in result.tool_runs)
+        assert any(kind=='status' and payload['state']=='recovering' for kind,payload in events)
+    finally:engine.dispose()
+
+
+def test_campus_no_output_retry_uses_extended_task_time_limit():
+    clock=[0.0];calls=[]
+    class Model:
+        def chat_completion(self, messages, **kwargs):
+            calls.append(True)
+            if len(calls)==1:
+                clock[0]=350.0
+                raise AIClassificationError('首次响应超时',category='timeout')
+            return {'content':'已读取核对。','tool_calls':[]}
+    engine=create_engine('sqlite://')
+    try:
+        _,presets=PresetLoader().load()
+        registry=ReadOnlyToolRegistry(engine,campus_web=WebClient(),config_scope='regression')
+        question='读取问卷平台当前页面'
+        result=AgentLoop(Model(),registry,presets['general'],clock=lambda:clock[0],sleeper=lambda _:None).run([{'role':'user','content':question}],user_text=question,max_tokens=400,temperature=0)
+        assert result.status=='completed' and len(calls)==2
+    finally:engine.dispose()
+
+
+def test_repeated_reads_in_edit_task_stop_without_false_completion():
+    class Model:
+        def chat_completion(self, messages, **kwargs):
+            return {'content':'再读取不存在的题目','tool_calls':[{'id':str(len(messages)),'type':'function','function':{'name':'campus_web_read','arguments':'{"site":"questionnaire"}'}}]}
+    engine=create_engine('sqlite://')
+    try:
+        _,presets=PresetLoader().load()
+        registry=ReadOnlyToolRegistry(engine,campus_web=WebClient(),config_scope='regression')
+        question='继续编辑问卷平台并设置题目'
+        result=AgentLoop(Model(),registry,presets['general']).run([{'role':'user','content':question}],user_text=question,max_tokens=400,temperature=0)
+        assert result.status=='failed' and result.steps==9
+        assert '未执行后续编辑' in result.content
+    finally:engine.dispose()
+
+
 @pytest.mark.parametrize('large_context',[False,True])
 def test_actual_chat_definitions_and_live_preflight_with_old_history(large_context):
     engine=create_engine('sqlite://');web=WebClient();requests=[]
@@ -189,4 +272,44 @@ def test_campus_workflow_can_continue_beyond_six_model_rounds():
         question='读取问卷平台当前网页'
         result=AgentLoop(Model(),registry,presets['general']).run([{'role':'user','content':question}],user_text=question,max_tokens=400,temperature=0)
         assert result.status=='completed' and len(calls)==8
+    finally:engine.dispose()
+
+
+def test_post_action_page_has_local_short_handle():
+    import uuid
+    identity=str(uuid.uuid4())
+    class Client:
+        def call(self,operation,args,scope):
+            if operation=='read':return dict(status='ready',snapshot_id=identity,items=[],text='')
+            assert args['snapshot_id']==identity
+            return dict(status='applied',proposal_id='web-test',target='campus_web',execution={'page':dict(status='ready',snapshot_id=identity,items=[],text='')})
+    engine=create_engine('sqlite://')
+    try:
+        registry=ReadOnlyToolRegistry(engine,campus_web=Client(),config_scope='regression')
+        allowed=('campus_web_read','propose_campus_web_action')
+        p=registry.execute('campus_web_read',{'site':'questionnaire'},allowed).result
+        action=registry.execute('propose_campus_web_action',dict(site='questionnaire',snapshot_id=p['snapshot_id'],ref='e1',operation='click'),allowed).result
+        assert action['execution']['page']['snapshot_id']=='p2'
+        registry.execute('propose_campus_web_action',dict(site='questionnaire',snapshot_id='p2',ref='e2',operation='fill',value='下一题'),allowed)
+    finally:engine.dispose()
+
+
+def test_final_budget_summary_of_unfinished_web_task_is_failed():
+    class Client:
+        def call(self,operation,args,scope):
+            if operation=='status':return {'supported':True,'access_mode':'full','states':[]}
+            if operation=='open':return {'status':'opening'}
+            return {'status':'ready','items':[],'text':'空白编辑页'}
+    class Model:
+        def __init__(self):self.calls=0
+        def chat_completion(self,messages,**kwargs):
+            self.calls+=1
+            if self.calls==1:return {'content':'','tool_calls':[{'id':'read','type':'function','function':{'name':'campus_web_read','arguments':'{"site":"questionnaire"}'}}]}
+            return {'content':'题目尚未添加，任务未完成。','tool_calls':[]}
+    engine=create_engine('sqlite://')
+    try:
+        registry=ReadOnlyToolRegistry(engine,campus_web=Client(),config_scope='regression')
+        _,presets=PresetLoader().load();question='继续编辑交大问卷平台，完成七题'
+        result=AgentLoop(Model(),registry,presets['general'],max_steps=2).run([{'role':'user','content':question}],user_text=question,max_tokens=300,temperature=0)
+        assert result.status=='failed' and result.steps==2
     finally:engine.dispose()

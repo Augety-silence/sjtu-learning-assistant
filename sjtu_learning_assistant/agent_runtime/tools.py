@@ -353,6 +353,9 @@ class ReadOnlyToolRegistry:
     def _campus_call(self, client, operation, raw):
         from ..campus_web import CampusWebError
         try:
+            if operation == 'read' and 'snapshot_id' in raw:
+                # 读取始终生成当前页面快照；兼容模型误带的旧引用，不放宽其他参数。
+                raw = {key: value for key, value in raw.items() if key != 'snapshot_id'}
             if operation == 'propose':
                 snapshots = getattr(self, '_campus_snapshot_refs', {})
                 binding = snapshots.get(raw.get('snapshot_id'))
@@ -360,17 +363,23 @@ class ReadOnlyToolRegistry:
                     raise CampusWebError('页面引用无效，请重新读取并原样使用返回的短页面引用。', category='conflict', retryable=True)
                 raw = dict(raw, snapshot_id=binding[2])
             result = client.call(operation,raw,self.config_scope)
-            if operation == 'read' and result.get('snapshot_id'):
+            page = result if operation == 'read' else result.get('execution',{}).get('page',{})
+            if page.get('snapshot_id'):
                 self._campus_snapshot_sequence = getattr(self, '_campus_snapshot_sequence', 0) + 1
                 handle = 'p' + str(self._campus_snapshot_sequence)
                 snapshots = getattr(self, '_campus_snapshot_refs', {})
-                snapshots[handle] = (raw.get('site'),raw.get('profile','default'),result['snapshot_id'])
+                snapshots[handle] = (raw.get('site'),raw.get('profile','default'),page['snapshot_id'])
                 self._campus_snapshot_refs = dict(list(snapshots.items())[-8:])
-                result = dict(result, snapshot_id=handle)
+                page = dict(page, snapshot_id=handle)
+                page['items'] = [{k:v for k,v in item.items() if v != '' and not (k == 'disabled' and v is False)} for item in page.get('items',[])]
+                while len(json.dumps(page,ensure_ascii=False,separators=(',',':'))) > 20000 and page.get('items'):
+                    page['items'].pop();page['truncated']=True
                 # 页面工具同时携带正文和控件，优先保留可执行引用，不让重复列表挤掉控件。
-                text = result.get('text','')
-                result['text'] = text[:6000]
-                result['text_truncated'] = len(text) > 6000
+                text = page.get('text','')
+                page['text'] = text[:6000]
+                page['text_truncated'] = len(text) > 6000
+                if operation == 'read': result = page
+                else: result = dict(result, execution=dict(result['execution'],page=page))
             return result, {'operation':operation,'site':raw.get('site')}
         except CampusWebError as exc:
             recovery = None

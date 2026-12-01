@@ -2,15 +2,37 @@
 (function (args) {
   const state = globalThis.__sjtuCampusState ??= {snapshots: new Map()};
   const sensitive = /password|passwd|secret|token|credential|api.?key|authorization|one.time.code|\botp\b|密码|密钥|验证码|口令|一次性/i;
-  const label = e => (e.getAttribute('aria-label') || e.labels?.[0]?.innerText || e.innerText || e.getAttribute('placeholder') || e.getAttribute('title') || e.name || e.id || '').trim().slice(0, 160);
+  const label = e => {
+    const explicit = e.getAttribute('aria-label') || e.labels?.[0]?.innerText || e.getAttribute('title');
+    let text = (explicit || e.innerText || e.getAttribute('placeholder') || e.name || e.id || '').trim();
+    if (/^(是|否|开|关)$/.test(text)) {
+      for (let parent=e.parentElement,depth=0;parent && depth<4;parent=parent.parentElement,depth++) {
+        const context=(parent.innerText || '').trim();
+        if (context.length<=80 && /必填|可编辑|多行文本|重复提交/.test(context)) {text=context.replace(/\s+/g,' ')+' · '+text;break;}
+      }
+    }
+    if (!text) {
+      const icon=e.querySelector('svg[data-icon]')?.getAttribute('data-icon');
+      text=({delete:'删除',plus:'添加',edit:'编辑',close:'关闭',check:'确认'})[icon] || '';
+    }
+    return text.slice(0,160);
+  };
   const visible = e => {
     const style = getComputedStyle(e);
     return style.display !== 'none' && style.visibility !== 'hidden' && e.getClientRects().length > 0 && !e.closest('[hidden],[aria-hidden="true"]');
   };
   const secret = e => e.matches('input[type=password],input[type=hidden]') || sensitive.test([e.name,e.id,e.type,e.autocomplete,label(e)].join(' '));
+  const context = e => {
+    for (let parent=e.parentElement,depth=0;parent && depth<3;parent=parent.parentElement,depth++) {
+      if (parent.querySelector('input[type=password],input[type=hidden]') || sensitive.test(parent.innerText || '')) continue;
+      const text=(parent.innerText || '').trim().replace(/\s+/g,' ');
+      if (text && !/^(\*|\d+\s*\/\s*\d+)$/.test(text) && text !== label(e) && text.length<=160) return text;
+    }
+    return '';
+  };
   const operations = e => e.matches('input:not([type=file]):not([type=checkbox]):not([type=radio]),textarea,select,[contenteditable=true]') ? ['fill','click'] : ['click'];
   const purpose = e => e.matches('input[type=search]') || (/输入问卷标题/.test(label(e)) && document.body.innerText.includes('我创建的问卷') && !e.closest('[role=dialog]')) || e.closest('[role=search]') || /搜索|search/i.test([e.name,e.id,label(e)].join(' ')) ? 'search' : 'control';
-  const signature = e => JSON.stringify([e.tagName,label(e),e.value ?? '',e.getAttribute('href'),e.getAttribute('type'),e.form?.getAttribute('action'),e.disabled]);
+  const signature = e => JSON.stringify([e.tagName,label(e),context(e),e.value ?? '',e.getAttribute('href'),e.getAttribute('type'),e.form?.getAttribute('action'),e.disabled,e.checked ?? null,e.getAttribute('aria-checked')]);
   const safeUrl = raw => { const u = new URL(raw, location.href); return u.origin + u.pathname; };
   const semantic = 'a,button,input,textarea,select,[contenteditable=true],[role=button],[role=link],[role=menuitem],[role=tab],[onclick],[tabindex]:not([tabindex="-1"])';
   const controls = () => {
@@ -20,7 +42,7 @@
     const candidates = [...new Set([...standard,...pointers])].filter(e => visible(e) && !secret(e));
     const groups = new Map();
     for (const e of candidates) {const key = label(e); if (!groups.has(key)) groups.set(key,[]); groups.get(key).push(e);}
-    return candidates.filter(e => !groups.get(label(e)).some(child => child !== e && e.contains(child)));
+    return candidates.filter(e => !candidates.some(parent => parent !== e && parent.contains(e) && parent.hasAttribute('aria-checked')) && !candidates.some(child => child !== e && e.contains(child) && !e.hasAttribute('aria-checked') && (label(e)===label(child) || label(e).length>80)));
   };
   if (args.operation === 'status') {
     const text = document.body?.innerText ?? '', items = controls();
@@ -29,15 +51,18 @@
     return JSON.stringify({auth:login ? 'needs_login' : authenticated ? 'signed_in' : 'unknown', quality:{controls:items.length,has_text:!!text.trim(),missing_create_control:text.includes('创建问卷') && !items.some(e => label(e).includes('创建问卷'))}});
   }
   const read = () => {
-    const refs = new Map(), items = []; let index = 0;
+    const refs = new Map(), byElement = new Map(), items = []; let index = 0;
     const all = controls(), query = String(args.query || '').trim().toLocaleLowerCase();
-    const selected = query ? all.filter(e => label(e).toLocaleLowerCase().includes(query)) : all;
+    const direct = query ? all.filter(e => (label(e)+' '+String(e.value ?? '')).toLocaleLowerCase().includes(query)) : [];
+    const selected = query ? direct.length ? direct : all.filter(e => context(e).toLocaleLowerCase().includes(query)) : [...all.filter(e => operations(e).includes('fill')), ...all.filter(e => !operations(e).includes('fill'))];
     for (const e of selected) {
-      if (!visible(e) || secret(e) || index >= 80) continue;
+      if (!visible(e) || secret(e) || index >= 160) continue;
       const ref = 'e' + (++index), role = e.tagName.toLowerCase();
-      const value = ['input','textarea','select'].includes(role) ? String(e.value ?? '').slice(0, 500) : '';
+      const value = ['input','textarea','select'].includes(role) ? String(e.value ?? '').slice(0, 500) : e.matches('[contenteditable=true]') ? String(e.textContent ?? '').slice(0,500) : '';
       refs.set(ref, {element:e, signature:signature(e)});
-      items.push({ref,role,label:label(e),value,operations:operations(e),purpose:purpose(e),disabled:!!e.disabled,href:e.href ? safeUrl(e.href) : ''});
+      byElement.set(e,ref);
+      const checked=e.matches('input[type=checkbox],input[type=radio]') ? e.checked : e.hasAttribute('aria-checked') ? e.getAttribute('aria-checked')==='true' : null;
+      items.push({ref,role,label:label(e),context:context(e),value,...(checked===null ? {} : {checked}),operations:operations(e),purpose:purpose(e),disabled:!!e.disabled,href:e.href ? safeUrl(e.href) : ''});
     }
     const chunks = [], walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); let chars = 0, node;
     while ((node=walker.nextNode()) && chars < 16000) {
@@ -47,16 +72,45 @@
     }
     const tables = Array.from(document.querySelectorAll('table')).filter(visible).slice(0,5).map(t =>
       Array.from(t.rows).slice(0,51).map(r => Array.from(r.cells).slice(0,20).map(c => secret(c) ? '[已隐藏]' : c.innerText.slice(0,400))));
+    const editing=location.hostname==='wj.sjtu.edu.cn' && /\/questionnaire\/edit\/\d+$/.test(location.pathname);
+    const emptyLanding=location.hostname==='wj.sjtu.edu.cn' && location.pathname==='/' && !all.length;
+    const loading=emptyLanding || editing && (!all.some(e => label(e)==='填空' && context(e).startsWith('题型选择')) || Array.from(document.querySelectorAll('[aria-busy=true],.ant-spin-spinning')).some(visible));
     const snapshot = crypto.randomUUID();
-    state.snapshots.set(snapshot,{refs,url:location.href});
+    state.snapshots.set(snapshot,{refs,url:location.href,ready:!loading});
     while (state.snapshots.size > 8) state.snapshots.delete(state.snapshots.keys().next().value);
-    return {status:'ready',snapshot_id:snapshot,url:safeUrl(location.href),title:document.title.slice(0,200),text:chunks.join('\n').slice(0,6000),items,tables,truncated:chars>=6000 || selected.length>items.length,query};
+    // 题目编辑区的实际静态题型标签与标题字段关联，避免把左侧题型入口当成已添加题目。
+    const forms=[], seen=new Set();
+    if (editing) {
+      for (const title of all.filter(e => e.tagName==='INPUT' && !label(e) && e.value && !/占位|默认值|正则表达式|提示|高级设置|校验|不限制|宽度|长度/.test(context(e)))) {
+        for (let parent=title.parentElement,depth=0;parent && depth<12;parent=parent.parentElement,depth++) {
+          const elements=Array.from(parent.querySelectorAll('input,textarea,select,[contenteditable=true]')).filter(e => visible(e) && !secret(e));
+          const fields=elements.filter(e => operations(e).includes('fill'));
+          const types=[...new Set(Array.from(parent.querySelectorAll('span')).filter(visible).map(e => (e.innerText || '').trim()).filter(t => /^(填空|单选|多选|数字|日期时间|打分|图文描述)$/.test(t)))];
+          const answers=elements.filter(e => e.matches('input[type=radio],input[type=checkbox]'));
+          const inferred=answers.some(e => e.type==='checkbox') ? '多选' : answers.length ? '单选' : fields.some(e => e.type==='number') ? '数字' : fields.some(e => /date|time/.test(e.type || '')) ? '日期时间' : fields.length>=3 ? '填空' : '';
+          const type=types.length===1 ? types[0] : types.length===0 ? inferred : '';
+          if (elements.length<3 || elements.length>24 || !type || fields[0]!==title) continue;
+          if (!seen.has(parent)) {seen.add(parent);forms.push({title:String(title.value).slice(0,500),type,type_source:types.length===1 ? 'question_label' : 'answer_controls',title_ref:byElement.get(title) || '',fields:fields.map(e => ({ref:byElement.get(e) || '',label:label(e),value:String(e.value ?? e.textContent ?? '').slice(0,500)})),options:answers.map(e => ({label:label(e),ref:byElement.get(e) || ''}))});}
+          break;
+        }
+      }
+    }
+    return {status:loading ? 'loading' : 'ready',snapshot_id:snapshot,url:safeUrl(location.href),title:document.title.slice(0,200),text:chunks.join('\n').slice(0,6000),items,tables,...(editing ? {forms,form_count:forms.length} : {}),truncated:chars>=6000 || selected.length>items.length,query};
   };
   if (args.operation === 'read') return JSON.stringify(read());
   const snapshot = state.snapshots.get(args.snapshot_id);
-  if (!snapshot || location.href !== snapshot.url) return JSON.stringify({error:'页面已经变化，请重新读取后生成操作提议。',category:'conflict'});
-  const row = snapshot.refs.get(args.ref), e = row?.element;
-  if (!e || !e.isConnected || !visible(e) || secret(e) || e.disabled || row.signature !== signature(e)) return JSON.stringify({error:'目标已经变化，请重新读取页面。',category:'conflict'});
+  if (!snapshot || snapshot.ready===false || location.href !== snapshot.url) return JSON.stringify({error:'页面正在加载或已经变化，请重新读取后生成操作提议。',category:'conflict'});
+  const row = snapshot.refs.get(args.ref); let e = row?.element;
+  // React只替换了节点时，仅对完全相同且唯一的控件重绑；内容变化或歧义继续拒绝。
+  if (row && e && !e.isConnected) {
+    const matches = controls().filter(candidate => !candidate.disabled && signature(candidate) === row.signature);
+    if (matches.length === 1) row.element = e = matches[0];
+  }
+  const consume = () => {
+    for (const saved of state.snapshots.values())
+      for (const [ref, target] of saved.refs) if (target.element === e) saved.refs.delete(ref);
+  };
+  if (!e || !e.isConnected || !visible(e) || secret(e) || e.disabled || row.signature !== signature(e)) return JSON.stringify({error:'页面已经变化：目标已经变化，请重新读取页面。',category:'conflict'});
   if (args.operation === 'inspect') return JSON.stringify({status:'ready',label:label(e),role:e.tagName.toLowerCase(),operations:operations(e),purpose:purpose(e),before:String(e.value ?? '').slice(0,500),href:e.href ? safeUrl(e.href) : ''});
   if (args.operation === 'fill') {
     if (!e.matches('input:not([type=file]):not([type=checkbox]):not([type=radio]),textarea,select,[contenteditable=true]')) return JSON.stringify({error:'此元素不能填写。'});
@@ -66,7 +120,7 @@
       Object.getOwnPropertyDescriptor(proto,'value').set.call(e,args.value);
     }
     e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));
-    state.snapshots.clear();
+    consume();
     return JSON.stringify({status:'filled',label:label(e),verified: String(e.value ?? e.textContent)===args.value,instruction:'已填写页面，尚未证明保存或发布。请重新读取并核对。'});
   }
   if (args.operation === 'click') {
@@ -76,7 +130,7 @@
       const download = e.hasAttribute('download') && target.protocol === 'blob:' && target.origin === location.origin;
       if (!download && (target.protocol !== 'https:' || target.hostname !== location.hostname)) return JSON.stringify({error:'跨站链接请通过固定站点入口打开。'});
     }
-    state.snapshots.clear();e.click();
+    consume();e.click();
     return JSON.stringify({status:'dispatched',label:label(e),instruction:'点击已发出，保存、发布或导出的最终结果仍需重新读取页面或下载结果核对。'});
   }
   return JSON.stringify({error:'不支持的网页操作。'});

@@ -46,17 +46,6 @@
   .ai-composer-box{padding:9px}
   .ai-compact-trigger-copy>span{display:none}
 }
-@container ai-conversation (max-width: 640px){
-  .ai-workspace .ai-composer-toolbar{flex-direction:column;align-items:stretch;gap:5px}
-  .ai-composer-toolbar .ai-chat-controls{width:100%;flex-wrap:nowrap;gap:5px}
-  .ai-composer-toolbar .ai-composer-actions{width:100%;margin:0;flex-wrap:nowrap;gap:5px}
-  .ai-composer-actions .ai-compact-choice{min-width:0;flex:1}
-  .ai-composer-actions .ai-compact-trigger{width:100%;min-width:0;justify-content:flex-end;padding-inline:3px}
-  .ai-composer-actions .ai-compact-trigger-copy strong{max-width:85px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .ai-agent-trigger{max-width:130px}
-  .ai-composer-controls button span{max-width:65px}
-  .ai-workspace .ai-composer-controls{gap:5px}
-}
 @container ai-conversation (max-width: 340px){
   .ai-agent-trigger span,.ai-skill-select-trigger span{display:none}
   .ai-workspace .ai-composer-footer .ai-composer-controls button span{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
@@ -65,3 +54,21 @@
 
 :root[data-ui-release="2"] .ai-workspace .ai-browser-panel .ai-browser-address input[readonly]{border:0;border-radius:0;background:transparent;padding:0;font-size:11px;line-height:18px}
 .ai-workspace .ai-browser-panel .ai-browser-mode{font-size:11px}
+
+.ai-browser-heading{height:40px;min-height:40px;padding:0 10px;font-size:12px}
+.ai-browser-panel .ai-browser-tab{gap:7px;padding-inline:9px;min-width:0;color:var(--v2-ink)}
+.ai-browser-tab>span:first-of-type{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ai-browser-tab .ai-browser-status{padding:0;min-height:0}
+.ai-browser-toolbar{padding:6px 10px 8px;border-bottom:1px solid var(--v2-line)}
+.ai-browser-identity{color:var(--v2-muted);margin:0 0 12px}
+.ai-workspace .ai-activity-toggle{width:30px;min-width:30px;padding:5px;flex:none}
+.ai-workspace .ai-composer-toolbar{flex-direction:row;align-items:center;gap:8px;flex-wrap:nowrap}
+.ai-composer-toolbar .ai-chat-controls{flex:none;width:auto}
+.ai-composer-toolbar .ai-composer-actions{min-width:0;margin-left:auto;flex-wrap:nowrap;gap:6px}
+.ai-composer-actions .ai-compact-trigger{max-width:150px;min-width:0;gap:5px}
+.ai-composer-actions .ai-compact-trigger strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ai-resource-actions>div[role=menu]>button{width:100%}
+.ai-resource-current{margin-left:auto;max-width:95px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--v2-muted);font-size:11px}
+.ai-model-option-list,.ai-resource-agent-options{position:static;box-shadow:none;border:0;width:100%;max-height:240px;overflow:auto}
+.ai-model-option-list+ .ai-model-option-list{border-top:1px solid var(--v2-line);margin-top:8px;padding-top:8px}
+@container ai-conversation (max-width:340px){.ai-composer-actions .ai-compact-trigger{max-width:110px}}

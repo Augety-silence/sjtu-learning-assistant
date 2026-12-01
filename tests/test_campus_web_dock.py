@@ -18,3 +18,27 @@ def test_mount_accepts_only_bounded_viewport_and_fixed_platform():
     for rect in ({'x':0,'y':0,'width':-5,'height':10},{'x':0,'y':0,'width':float('nan'),'height':10},{'x':0,'y':0,'width':500,'height':500,'script':'arbitrary'}):
         with pytest.raises(CampusWebError):service.mount('drive','default',rect)
     with pytest.raises(CampusWebError):service.navigate('drive','default','javascript')
+
+
+@pytest.mark.parametrize('fails', [False, True])
+def test_native_host_publishes_only_initialized_browser(monkeypatch, tmp_path, fails):
+    import sys, threading
+    from types import SimpleNamespace
+    from sjtu_learning_assistant.campus_web_native_host import NativeCampusProcess, EventPipe
+    process=NativeCampusProcess.__new__(NativeCampusProcess)
+    process.browser=None;process.root=tmp_path;process.profile='default';process.site='questionnaire'
+    process.view_provider=lambda:'host';process.stdout=EventPipe();process.returncode=None;process.done=threading.Event()
+    instances=[]
+    class Browser:
+        def __init__(self,*args,**kwargs):self.closed=False;instances.append(self)
+        def create_window(self,**kwargs):
+            assert process.browser is None
+            if fails:raise ValueError('fixture initialization failure')
+            self.web='ready'
+        def shutdown(self):self.closed=True
+    monkeypatch.setitem(sys.modules,'sjtu_learning_assistant.campus_web_macos',SimpleNamespace(CampusBrowser=Browser))
+    process.initialize()
+    if fails:
+        assert process.browser is None and instances[0].closed and process.poll()==0
+    else:
+        assert process.browser.web=='ready' and process.poll() is None

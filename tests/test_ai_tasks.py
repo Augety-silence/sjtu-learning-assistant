@@ -485,3 +485,27 @@ def test_stream_unexpected_client_exception_is_safely_classified():
 def test_nonstream_tool_call_with_null_id_gets_generated_id():
     parsed = OpenAIClassificationClient._parse_tool_calls([{"id": None, "function": {"name": "list_courses", "arguments": "{}"}}])
     assert parsed[0]["id"] == "call-0"
+
+
+def test_web_workflow_budget_is_bounded_and_keeps_usage():
+    store=ledger()
+    task=store.create({'page_id':'ai-chat'})['task'];tid=task['id']
+    store.start(tid)
+    store.reserve_call(tid,100)
+    store.allow_campus_workflow(tid);store.allow_campus_workflow(tid)
+    value=store.get(tid)
+    assert value['task']['budget']['max_model_calls']==64
+    assert value['task']['usage']['model_calls']==1
+    assert len([e for e in value['events'] if e['kind']=='workflow_budget'])==1
+    other=store.create({'page_id':'calendar'})['task'];store.allow_campus_workflow(other['id'])
+    assert store.get(other['id'])['task']['budget']['max_model_calls']==1
+
+
+def test_unfinished_trace_does_not_become_green_completed_task():
+    store=ledger();tid=store.create({'page_id':'ai-chat'})['task']['id'];store.start(tid)
+    result={'chat_result':{'trace':{'status':'failed'},'assistant_message':{'content':'还有题目未完成。'}}}
+    store.complete(tid,result)
+    value=store.get(tid)
+    assert value['task']['status']=='failed'
+    assert value['task']['result']['chat_result']==result['chat_result']
+    assert value['events'][-1]['kind']=='failed'

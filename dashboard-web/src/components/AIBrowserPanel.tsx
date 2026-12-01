@@ -52,6 +52,7 @@ const phaseLabels: Record<string, string> = {
   closed: "会话已关闭",
   authenticating: "正在官方页面认证",
 };
+let viewportRevision = 0;
 
 export function AIBrowserPanel({
   onClose,
@@ -93,6 +94,7 @@ export function AIBrowserPanel({
       const modal = Boolean(
         document.querySelector('[role="dialog"],[aria-modal="true"]'),
       );
+      viewportRevision = Math.max(Date.now(), viewportRevision + 1);
       await invoke("campus_web_mount", {
         site,
         profile,
@@ -104,6 +106,7 @@ export function AIBrowserPanel({
         },
         visible: visible && !modal && bounds.width > 10 && bounds.height > 10,
         detached,
+        revision: viewportRevision,
       });
     },
     [site, profile, detached],
@@ -251,7 +254,33 @@ export function AIBrowserPanel({
       />
       <aside className="ai-browser-panel" ref={panel} aria-label="Agent 浏览器">
         <header className="ai-browser-heading">
-          <span>浏览器</span>
+          <button
+            type="button"
+            className="ai-browser-tab"
+            onClick={() => setOptionsOpen((v) => !v)}
+            aria-label="选择校内平台"
+          >
+            <Globe size={14} aria-hidden="true" />
+            <span>
+              {(snapshot?.sites || initialSites).find((s) => s.id === site)
+                ?.label || "校内网页"}
+            </span>
+            <span
+              className="ai-browser-status"
+              role="status"
+              data-auth={state?.auth || "unknown"}
+              aria-label={
+                phaseLabels[state?.phase || ""] ||
+                authLabels[state?.auth || "unknown"]
+              }
+              title={
+                phaseLabels[state?.phase || ""] ||
+                authLabels[state?.auth || "unknown"]
+              }
+            >
+              <span className="ai-browser-status-dot" />
+            </span>
+          </button>
           <div>
             <button
               type="button"
@@ -293,6 +322,17 @@ export function AIBrowserPanel({
           >
             <ArrowRight size={15} />
           </button>
+          <div className="ai-browser-address">
+            <Globe size={13} aria-hidden="true" />
+            <input
+              aria-label="当前网页地址"
+              readOnly
+              value={state?.url || (state?.host ? `https://${state.host}` : "")}
+              placeholder="正在打开网页"
+              title={state?.url}
+              onFocus={(event) => event.target.select()}
+            />
+          </div>
           <button
             type="button"
             aria-label="刷新网页"
@@ -306,17 +346,6 @@ export function AIBrowserPanel({
           >
             <RefreshCw size={15} />
           </button>
-          <div className="ai-browser-address">
-            <Globe size={13} aria-hidden="true" />
-            <input
-              aria-label="当前网页地址"
-              readOnly
-              value={state?.url || (state?.host ? `https://${state.host}` : "")}
-              placeholder="正在打开网页"
-              title={state?.url}
-              onFocus={(event) => event.target.select()}
-            />
-          </div>
           <button
             ref={optionsTrigger}
             type="button"
@@ -325,31 +354,6 @@ export function AIBrowserPanel({
             onClick={() => setOptionsOpen(!optionsOpen)}
           >
             <MoreHorizontal size={17} />
-          </button>
-        </div>
-        <div
-          className="ai-browser-status"
-          role="status"
-          data-auth={state?.auth || "unknown"}
-        >
-          <span className="ai-browser-status-dot" />
-          <span>
-            {phaseLabels[state?.phase || ""] ||
-              authLabels[state?.auth || "unknown"]}
-          </span>
-          <span className="ai-browser-site-name">
-            {
-              (snapshot?.sites || initialSites).find((s) => s.id === site)
-                ?.label
-            }
-          </span>
-          <button
-            type="button"
-            className="ai-browser-mode"
-            onClick={() => setOptionsOpen(true)}
-            aria-label="修改网页操作权限"
-          >
-            {mode === "full" ? "完全访问" : "先确认后执行"}
           </button>
         </div>
         {optionsOpen && (
@@ -363,6 +367,10 @@ export function AIBrowserPanel({
               role="dialog"
               aria-label="浏览器选项"
             >
+              <p className="ai-browser-identity">
+                {phaseLabels[state?.phase || ""] ||
+                  authLabels[state?.auth || "unknown"]}
+              </p>
               <label>
                 校内平台
                 <select
@@ -443,19 +451,16 @@ export function AIBrowserPanel({
             </div>
           ) : null}
         </div>
-        <footer className="ai-browser-footer">
-          <span role={error ? "alert" : undefined}>
-            {error ||
-              (state?.quality?.missing_create_control
-                ? "页面存在创建入口，控件识别需要检查"
-                : busy
-                  ? "Agent 正在执行，可在左侧补充指令"
-                  : state?.quality
-                    ? `可操作控件 ${state.quality.controls} 项`
-                    : "正在检查当前页面")}
-          </span>
-          <span>会话保留在本机</span>
-        </footer>
+        {(error || busy || state?.quality?.missing_create_control) && (
+          <footer className="ai-browser-footer">
+            <span role={error ? "alert" : undefined}>
+              {error ||
+                (state?.quality?.missing_create_control
+                  ? "创建控件识别需要检查"
+                  : "Agent 正在操作网页")}
+            </span>
+          </footer>
+        )}
       </aside>
     </>
   );

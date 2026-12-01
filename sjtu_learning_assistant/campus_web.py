@@ -16,7 +16,7 @@ SITES = {
     'drive': ('交大云盘', 'https://pan.sjtu.edu.cn/'),
     'canvas': ('Canvas', 'https://oc.sjtu.edu.cn/'),
     'mail': ('交大邮箱', 'https://mail.sjtu.edu.cn/'),
-    'questionnaire': ('交大问卷', 'https://wj.sjtu.edu.cn/'),
+    'questionnaire': ('交大问卷', 'https://wj.sjtu.edu.cn/user/login'),
     'community': ('水源社区', 'https://shuiyuan.sjtu.edu.cn/'),
 }
 PROFILES = {'default': '默认账户', 'secondary': '备用账户'}
@@ -172,16 +172,17 @@ class CampusWebService:
             self._send(profile, 'open', site)
         return dict(status='opening', site=site, profile=profile)
 
-    def mount(self, site, profile, rect, *, visible=True, detached=False):
+    def mount(self, site, profile, rect, *, visible=True, detached=False, revision=None):
         site=validate_site(site);profile=validate_profile(profile)
         if type(rect) is not dict or set(rect)!={'x','y','width','height'} or any(type(v) not in (int,float) or not 0 <= v <= 6000 for v in rect.values()):
             raise CampusWebError('网页面板位置无效。')
         if type(visible) is not bool or type(detached) is not bool:raise CampusWebError('网页面板显示参数无效。')
+        if revision is not None and (type(revision) is not int or not 0 <= revision <= 9007199254740991):raise CampusWebError('网页显示请求序号无效。')
         with self.lock:
             if self.closed or not self.supported:raise CampusWebError('当前系统不支持内嵌校内网页。')
             if not visible and profile not in self.processes:return {'status':'hidden'}
             if profile not in self.states:self.states[profile]={'phase':'opening','site':site,'host':''}
-            self._send(profile,'mount',site,{'rect':rect,'visible':visible,'detached':detached})
+            self._send(profile,'mount',site,{'rect':rect,'visible':visible,'detached':detached,**({'revision':revision} if revision is not None else {})})
         return {'status':'mounted' if visible else 'hidden'}
 
     def navigate(self, site, profile, action):

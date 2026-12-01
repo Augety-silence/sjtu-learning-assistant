@@ -260,11 +260,10 @@ describe("AIChatView", () => {
     expect(screen.getByRole("button", { name: "MCP 服务" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "技能配置" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "模型：自动" }).textContent).toBe(
-      "模型：自动",
+      "自动",
     );
-    expect(
-      screen.getByRole("button", { name: "推理强度：标准" }).textContent,
-    ).toBe("推理：标准");
+    fireEvent.click(screen.getByRole("button", { name: "模型：自动" }));
+    expect(screen.getByRole("listbox", { name: "推理强度" })).toBeTruthy();
   });
 
   it("opens a recent session selected from the workbench sidebar", async () => {
@@ -926,7 +925,7 @@ describe("AIChatView", () => {
   it("sends model, depth and preset and renders the returned trace", async () => {
     render(<AIChatView onBack={vi.fn()} />);
     await screen.findByRole("textbox", { name: "输入问题" });
-    fireEvent.click(screen.getByRole("button", { name: "推理强度：标准" }));
+    fireEvent.click(screen.getByRole("button", { name: "模型：自动" }));
     fireEvent.click(screen.getByRole("option", { name: /深度/ }));
     const input = screen.getByRole("textbox", { name: "输入问题" });
     fireEvent.change(input, { target: { value: "最近有什么消息？" } });
@@ -1104,10 +1103,10 @@ describe("AIChatView", () => {
     });
 
     render(<AIChatView onBack={vi.fn()} />);
-    await screen.findByRole("button", { name: "Agent：学习数据 Agent" });
     fireEvent.click(
-      screen.getByRole("button", { name: "Agent：学习数据 Agent" }),
+      await screen.findByRole("button", { name: "唤起技能与工具" }),
     );
+    fireEvent.click(screen.getByRole("menuitem", { name: /选择助理/ }));
     fireEvent.click(screen.getByRole("option", { name: /复习规划 Agent/ }));
     fireEvent.click(screen.getByRole("button", { name: "新对话" }));
     expect(createAiChatSession).not.toHaveBeenCalled();

@@ -54,9 +54,7 @@ export function AISelectedSkills({
   busy?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const [source, setSource] = useState<"builtin" | "user">("builtin");
   const anchor = useRef<HTMLButtonElement>(null);
-  const available = skills.filter((s) => s.enabled);
   return (
     <div className="ai-skill-selection">
       <button
@@ -79,63 +77,82 @@ export function AISelectedSkills({
           placement="above"
           width={300}
         >
-          <section aria-label="附加技能" role="dialog">
-            <div
-              className="ui2-tabbar"
-              role="tablist"
-              aria-label="附加技能来源"
-            >
-              {(
-                [
-                  ["builtin", "内置"],
-                  ["user", "外部"],
-                ] as const
-              ).map(([id, label]) => (
-                <button
-                  type="button"
-                  key={id}
-                  role="tab"
-                  aria-selected={source === id}
-                  onClick={() => setSource(id)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            <div className="ai-skill-select-options">
-              {available
-                .filter((s) => s.source === source)
-                .map((s) => (
-                  <label key={s.id}>
-                    <input
-                      type="checkbox"
-                      aria-label={s.name}
-                      checked={selected.includes(s.id)}
-                      disabled={
-                        !selected.includes(s.id) && selected.length >= 8
-                      }
-                      onChange={(e) =>
-                        onChange(
-                          e.target.checked
-                            ? [...selected, s.id]
-                            : selected.filter((id) => id !== s.id),
-                        )
-                      }
-                    />
-                    <span>
-                      <strong>{s.name}</strong>
-                      <small>{s.description}</small>
-                    </span>
-                    {selected.includes(s.id) && <Check size={13} />}
-                  </label>
-                ))}
-            </div>
-            <p className="ai-skill-select-note">
-              不选择技能时使用当前助理的基础能力。
-            </p>
-          </section>
+          <AISelectedSkillPicker
+            skills={skills}
+            selected={selected}
+            onChange={onChange}
+            busy={busy}
+          />
         </AIFloatingMenu>
       )}
     </div>
+  );
+}
+
+export function AISelectedSkillPicker({
+  skills,
+  selected,
+  onChange,
+  busy = false,
+}: {
+  skills: AIExtensionSkill[];
+  selected: string[];
+  onChange: (ids: string[]) => void;
+  busy?: boolean;
+}) {
+  const [source, setSource] = useState<"builtin" | "user">("builtin");
+  const available = skills.filter((s) => s.enabled);
+  return (
+    <section aria-label="附加技能" role="dialog">
+      <div className="ui2-tabbar" role="tablist" aria-label="附加技能来源">
+        {(
+          [
+            ["builtin", "内置"],
+            ["user", "外部"],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            type="button"
+            key={id}
+            role="tab"
+            aria-selected={source === id}
+            onClick={() => setSource(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <div className="ai-skill-select-options">
+        {available
+          .filter((s) => s.source === source)
+          .map((s) => (
+            <label key={s.id}>
+              <input
+                type="checkbox"
+                aria-label={s.name}
+                checked={selected.includes(s.id)}
+                disabled={
+                  busy || (!selected.includes(s.id) && selected.length >= 8)
+                }
+                onChange={(e) =>
+                  onChange(
+                    e.target.checked
+                      ? [...selected, s.id]
+                      : selected.filter((id) => id !== s.id),
+                  )
+                }
+              />
+              <span>
+                <strong>{s.name}</strong>
+                <small>{s.description}</small>
+              </span>
+              {selected.includes(s.id) && <Check size={13} />}
+            </label>
+          ))}
+      </div>
+      <p className="ai-skill-select-note">
+        不选择技能时使用当前助理的基础能力。
+      </p>
+    </section>
   );
 }

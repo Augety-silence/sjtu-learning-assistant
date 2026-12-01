@@ -175,7 +175,8 @@ def test_full_web_access_executes_without_pending_confirmation(bridge):
     broker.access_provider=lambda:'full'
     row=proposal(client)
     assert row['status']=='applied'
-    assert site.calls[-1][2]['operation']=='fill'
+    assert any(c[2]['operation']=='fill' for c in site.calls)
+    assert row['execution']['page']['status']=='ready'
     assert client.call('status')['access_mode']=='full'
     # 权限来自桌面策略，模型不能通过参数自行授予。
     with pytest.raises(CampusWebError):
@@ -188,3 +189,15 @@ def test_confirm_web_access_keeps_card_and_scope(bridge):
     assert row['status']=='pending' and site.calls[-1][2]['operation']=='inspect'
     broker.access_provider=lambda:'full'
     assert client.act(row['proposal_id'],'session-one','reject')['status']=='rejected'
+
+
+def test_click_button_name_value_is_ignored_but_invalid_values_still_blocked(bridge):
+    broker,client,site=bridge;broker.access_provider=lambda:'full'
+    args=dict(site='questionnaire',operation='click',ref='e1',snapshot_id=str(uuid.uuid4()),value='填空')
+    result=client.call('propose',args,'regression')
+    assert result['status']=='applied'
+    assert next(c[2] for c in site.calls if c[2]['operation']=='click')['value']==''
+    for value in (False,'x'*5001,'\x00'):
+        with pytest.raises(CampusWebError):client.call('propose',dict(args,value=value),'regression')
+    with pytest.raises(CampusWebError,match='缺少value'):
+        client.call('propose',{k:v for k,v in dict(args,operation='fill').items() if k!='value'},'regression')

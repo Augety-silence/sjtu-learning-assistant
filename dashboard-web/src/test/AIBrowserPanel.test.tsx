@@ -52,7 +52,9 @@ afterEach(() => {
 it("shows live identity and desktop policy without cloud binding confusion", async () => {
   render(<AIBrowserPanel onClose={() => {}} busy={false} />);
   await waitFor(() =>
-    expect(screen.getByRole("status").textContent).toContain("已登录"),
+    expect(screen.getByRole("status").getAttribute("aria-label")).toContain(
+      "已登录",
+    ),
   );
   expect(
     (screen.getByLabelText("当前网页地址") as HTMLInputElement).value,

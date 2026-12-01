@@ -41,17 +41,30 @@ class NativeCampusProcess:
         self.browser=None;self.done=threading.Event();self.root=root;self.profile=profile;self.site=site;self.view_provider=view_provider
         AppHelper.callAfter(self.initialize)
     def initialize(self):
+        browser=None
         try:
             from .campus_web_macos import CampusBrowser
-            self.browser=CampusBrowser(self.root,self.profile,self.site,controlled=True)
-            self.browser.event_stream=self.stdout
-            self.browser.host_parent=self.view_provider()
-            self.browser.on_host_shutdown=self.finish
-            self.browser.create_window(show=False)
+            browser=CampusBrowser(self.root,self.profile,self.site,controlled=True)
+            browser.event_stream=self.stdout
+            browser.host_parent=self.view_provider()
+            browser.on_host_shutdown=self.finish
+            browser.create_window(show=False)
+            # 构建完成后才公开对象，后台状态读取不能拿到半初始化的WebView。
+            self.browser=browser
         except Exception:
+            if browser is not None:
+                try:browser.shutdown()
+                except Exception:pass
             self.stdout.write(json.dumps({'phase':'failed','site':self.site,'host':''})+'\n');self.finish()
     def handle(self,value):
-        if self.browser is not None and self.returncode is None:self.browser.handle(value)
+        if self.browser is not None and self.returncode is None:
+            if value.get('command')=='mount':
+                revision=value.get('revision')
+                if type(revision) is int:
+                    if revision < getattr(self,'last_mount_revision',-1):return
+                    self.last_mount_revision=revision
+                if not value.get('visible',True) and value.get('site') != self.browser.site:return
+            self.browser.handle(value)
     def finish(self):
         if self.returncode is not None:return
         self.returncode=0

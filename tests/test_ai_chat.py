@@ -83,6 +83,23 @@ class AIChatHistoryTests(unittest.TestCase):
         self.assertGreaterEqual(result["trace"]["duration_ms"], 0)
         self.assertGreaterEqual(restored["traces"][0]["duration_ms"], 0)
 
+    def test_long_execution_persists_with_legacy_steps_constraint(self) -> None:
+        from sjtu_learning_assistant.agent_runtime.loop import AgentResult
+        from sjtu_learning_assistant.models import AIAgentTrace
+        chat = self.service.ai_chat_new('deepseek-chat', 'standard', 'general')
+        execution = AgentResult(content='已保存并回读。', reasoning_content=None,
+                                status='completed', steps=12, tool_runs=[])
+        with patch('sjtu_learning_assistant.dashboard_service.AgentLoop.run', return_value=execution):
+            result = self.service.ai_chat_send(chat['id'], '长任务保存回归')
+        self.assertEqual(12, result['trace']['steps'])
+        restored = self.service.ai_chat_session(chat['id'])
+        self.assertEqual(12, restored['traces'][0]['steps'])
+        self.assertEqual([], restored['traces'][0]['tool_runs'])
+        with Session(self.engine) as session:
+            trace = session.get(AIAgentTrace, result['trace']['id'])
+            self.assertEqual(6, trace.steps)
+            self.assertEqual(12, trace.tool_runs[-1]['execution_steps'])
+
     def test_history_persists_and_deep_auto_routes_to_reasoner(self) -> None:
         chat = self.service.ai_chat_new("auto", "standard")
         result = self.service.ai_chat_send(

@@ -38,6 +38,25 @@ def _boolean(block, value): _native.sjtu_web_boolean(objc.pyobjc_id(block), valu
 def _object(block, value): _native.sjtu_web_object(objc.pyobjc_id(block), objc.pyobjc_id(value) if value is not None else None)
 def _done(block): _native.sjtu_web_done(objc.pyobjc_id(block))
 
+class CampusScrollView(AppKit.NSScrollView):
+    """外层水平裁剪，内层WebKit保持桌面宽度及自身垂直滚动。"""
+    def resizeSubviewsWithOldSize_(self, old):
+        objc.super(CampusScrollView,self).resizeSubviewsWithOldSize_(old)
+        document=self.documentView()
+        if document is not None:
+            size=self.contentSize()
+            document.setFrame_(Foundation.NSMakeRect(0,0,max(1024,size.width),max(1,size.height)))
+
+def campus_scroll_surface(view, frame):
+    scroll=CampusScrollView.alloc().initWithFrame_(frame)
+    scroll.setBorderType_(AppKit.NSNoBorder)
+    scroll.setHasHorizontalScroller_(True);scroll.setHasVerticalScroller_(False)
+    scroll.setScrollerStyle_(AppKit.NSScrollerStyleOverlay)
+    scroll.setAutohidesScrollers_(True)
+    view.setAutoresizingMask_(0);scroll.setDocumentView_(view)
+    scroll.resizeSubviewsWithOldSize_(scroll.frame().size)
+    return scroll
+
 class CampusWebDelegate(Foundation.NSObject, protocols=[objc.protocolNamed('WKNavigationDelegate'), objc.protocolNamed('WKUIDelegate'), objc.protocolNamed('NSWindowDelegate'), objc.protocolNamed('WKDownloadDelegate'), objc.protocolNamed('NSApplicationDelegate')]):
     def back_(self, sender): self.owner.web.goBack()
     def forward_(self, sender): self.owner.web.goForward()
@@ -153,8 +172,10 @@ class CampusBrowser:
         flags = AppKit.NSWindowStyleMaskTitled | AppKit.NSWindowStyleMaskClosable | AppKit.NSWindowStyleMaskResizable | AppKit.NSWindowStyleMaskMiniaturizable
         window = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(Foundation.NSMakeRect(160,140,1040,780),flags,AppKit.NSBackingStoreBuffered,False)
         window.setReleasedWhenClosed_(False); window.setMinSize_(Foundation.NSMakeSize(760,560)); window.setDelegate_(self.delegate)
-        content = window.contentView(); content.addSubview_(view)
-        view.setAutoresizingMask_(AppKit.NSViewWidthSizable | AppKit.NSViewHeightSizable)
+        content = window.contentView()
+        scroll = campus_scroll_surface(view, Foundation.NSMakeRect(0,0,1040,720))
+        content.addSubview_(scroll)
+        scroll.setAutoresizingMask_(AppKit.NSViewWidthSizable | AppKit.NSViewHeightSizable)
         view.setNavigationDelegate_(self.delegate); view.setUIDelegate_(self.delegate)
         toolbar = AppKit.NSView.alloc().initWithFrame_(Foundation.NSMakeRect(0,720,1040,60))
         toolbar.setAutoresizingMask_(AppKit.NSViewWidthSizable | AppKit.NSViewMinYMargin);content.addSubview_(toolbar)
@@ -174,7 +195,7 @@ class CampusBrowser:
         toolbar.subviews()[-1].setAutoresizingMask_(AppKit.NSViewMinXMargin)
         address.setFrame_(Foundation.NSMakeRect(12 if popup else 288,20,846 if popup else 570,24))
         self.views[view]=(window,address,picker)
-        if not popup: self.web=view;self.window=window
+        if not popup: self.web=view;self.window=window;self.host_container=scroll
         window.center()
         if show:window.makeKeyAndOrderFront_(None)
         return view
@@ -234,26 +255,24 @@ class CampusBrowser:
     def mount(self, rect, visible, detached):
         if self.host_parent is None:return
         parent=self.host_parent
+        scroll=self.host_container
         if detached:
-            self.web.removeFromSuperview()
-            if self.host_container:self.host_container.removeFromSuperview();self.host_container=None
-            self.window.contentView().addSubview_(self.web)
-            self.web.setFrame_(Foundation.NSMakeRect(0,0,self.window.contentView().bounds().size.width,self.window.contentView().bounds().size.height-60))
+            if scroll.superview() != self.window.contentView():
+                scroll.removeFromSuperview();self.window.contentView().addSubview_(scroll)
+            scroll.setAutoresizingMask_(AppKit.NSViewWidthSizable | AppKit.NSViewHeightSizable)
+            size=self.window.contentView().bounds().size
+            scroll.setFrame_(Foundation.NSMakeRect(0,0,size.width,size.height-60));scroll.setHidden_(False)
             self.placement='detached';self.window.makeKeyAndOrderFront_(None)
         elif not visible:
-            if self.host_container:self.host_container.setHidden_(True)
-            self.window.orderOut_(None);self.placement='hidden'
+            scroll.setHidden_(True);self.window.orderOut_(None);self.placement='hidden'
         else:
-            if self.host_container is None:
-                self.host_container=AppKit.NSView.alloc().initWithFrame_(Foundation.NSMakeRect(0,0,1,1));parent.addSubview_(self.host_container)
+            if scroll.superview() != parent:
+                scroll.removeFromSuperview();parent.addSubview_(scroll)
+            scroll.setAutoresizingMask_(0)
             height=parent.bounds().size.height
             y=rect['y'] if parent.isFlipped() else height-rect['y']-rect['height']
-            self.host_container.setFrame_(Foundation.NSMakeRect(rect['x'],y,rect['width'],rect['height']))
-            self.host_container.setHidden_(False)
-            if self.web.superview() != self.host_container:
-                self.web.removeFromSuperview();self.host_container.addSubview_(self.web)
-            self.web.setFrame_(Foundation.NSMakeRect(0,0,rect['width'],rect['height']))
-            self.window.orderOut_(None);self.placement='embedded'
+            scroll.setFrame_(Foundation.NSMakeRect(rect['x'],y,rect['width'],rect['height']))
+            scroll.setHidden_(False);self.window.orderOut_(None);self.placement='embedded'
         self.emit(self.phase,self.web)
         if not self.probe_started:self.probe_started=True;AppHelper.callLater(1,self.probe_status)
 
@@ -278,7 +297,8 @@ class CampusBrowser:
         self.emit(self.phase, self.web)
 
     def show_primary(self):
-        if self.host_parent is not None and self.host_container is not None:
+        if self.host_container:self.host_container.setHidden_(False)
+        if self.host_parent is not None and self.host_container is not None and self.host_container.superview() == self.host_parent:
             self.host_container.setHidden_(False);self.placement="embedded";self.emit(self.phase,self.web);return
         self.placement="detached"
         self.window.makeKeyAndOrderFront_(None)

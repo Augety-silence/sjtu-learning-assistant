@@ -36,8 +36,21 @@ def main():
                 service.mount('questionnaire','default',rect)
                 deadline=time.monotonic()+5
                 while service.status()['states'][0].get('placement')!='embedded' and time.monotonic()<deadline:time.sleep(.05)
-                checks['mounted_in_host']=browser.host_container.superview()==parent and browser.web.superview()==browser.host_container
+                checks['mounted_in_host']=browser.host_container.superview()==parent and browser.host_container.documentView()==browser.web
+                checks['desktop_document_width']=round(browser.web.frame().size.width)>=1024
+                def horizontal_scroll():
+                    clip=browser.host_container.contentView()
+                    clip.scrollToPoint_(Foundation.NSMakePoint(220,0));browser.host_container.reflectScrolledClipView_(clip)
+                AppHelper.callAfter(horizontal_scroll);time.sleep(.2)
+                checks['horizontal_scroll_moves']=round(browser.host_container.contentView().bounds().origin.x)==220
                 checks['native_bounds_match']=round(browser.host_container.frame().size.width)==520 and round(browser.host_container.frame().origin.y)==round(rect['y'] if parent.isFlipped() else parent.bounds().size.height-rect['y']-rect['height'])
+                service.mount('questionnaire','default',rect,revision=20)
+                service.mount('questionnaire','default',rect,visible=False,revision=19)
+                time.sleep(.2)
+                checks['late_hide_request_ignored']=not browser.host_container.isHidden()
+                service.mount('drive','default',rect,visible=False,revision=21)
+                time.sleep(.2)
+                checks['other_platform_cleanup_keeps_current_visible']=not browser.host_container.isHidden() and browser.site=='questionnaire'
                 mode=['full'];broker=CampusWebBroker(root,lambda:service,access_provider=lambda:mode[0]).start();client=CampusWebClient(root);scope='synthetic-dock'
                 page=client.call('read',{'site':'questionnaire'},scope)
                 create=next(e for e in page['items'] if e['label']=='创建问卷')
@@ -46,9 +59,10 @@ def main():
                 original=browser.web
                 service.mount('questionnaire','default',rect,detached=True)
                 time.sleep(.2)
-                checks['detached_same_webview']=browser.web is original and original.superview()==browser.window.contentView()
+                checks['detached_same_webview']=browser.web is original and browser.host_container.superview()==browser.window.contentView()
                 service.mount('questionnaire','default',dict(rect,width=420,height=450))
                 time.sleep(.2)
+                checks['reattached_visible']=not browser.host_container.isHidden()
                 checks['reattached_same_page']=browser.web is original and '创建入口已打开' in client.call('read',{'site':'questionnaire'},scope)['text']
                 page=client.call('read',{'site':'questionnaire'},scope);field=next(v for v in page['items'] if v['role']=='input' and v['purpose']!='search')
                 mode[0]='confirm';result=client.call('propose',dict(site='questionnaire',snapshot_id=page['snapshot_id'],ref=field['ref'],operation='fill',value='确认后标题'),scope)

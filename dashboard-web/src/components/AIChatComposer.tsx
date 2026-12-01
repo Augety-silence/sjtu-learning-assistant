@@ -1,14 +1,4 @@
-import {
-  ArrowUp,
-  BookOpenCheck,
-  FolderOpen,
-  LoaderCircle,
-  Paperclip,
-  Plus,
-  Server,
-  Square,
-  X,
-} from "lucide-react";
+import { ArrowUp, LoaderCircle, Square, X } from "lucide-react";
 import {
   type FormEvent,
   type RefObject,
@@ -16,17 +6,11 @@ import {
   useRef,
   useState,
 } from "react";
-import {
-  AgentChoice,
-  type Choice,
-  ChoiceMenu,
-} from "@/components/AIComposerChoice";
+import type { Choice } from "@/components/AIComposerChoice";
 import { AIComposerFooter } from "@/components/AIComposerFooter";
-import { AIFloatingMenu } from "@/components/AIFloatingMenu";
-import {
-  AISelectedSkillAttachments,
-  AISelectedSkills,
-} from "@/components/AISelectedSkills";
+import { AIComposerResources } from "@/components/AIComposerResources";
+import { AIModelOptions } from "@/components/AIModelOptions";
+import { AISelectedSkillAttachments } from "@/components/AISelectedSkills";
 import { AIVoiceInput } from "@/components/AIVoiceInput";
 import { Button } from "@/components/ui/Button";
 import type {
@@ -146,7 +130,6 @@ export function AIChatComposer({
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const controlsRef = useRef<HTMLDivElement>(null);
-  const resourceTrigger = useRef<HTMLButtonElement>(null);
   const hasDraft = Boolean(draft.trim()) || attachments.length > 0;
   const showStop = Boolean(busy && onCancel && !hasDraft);
   useEffect(() => {
@@ -225,39 +208,16 @@ export function AIChatComposer({
     </div>
   );
   const modelControls = (
-    <>
-      <ChoiceMenu
-        label="模型"
-        menuId="ai-model-menu"
-        value={model}
-        items={models}
-        open={openMenu === "model"}
-        disabled={false}
-        onToggle={() =>
-          setOpenMenu((menu) => (menu === "model" ? null : "model"))
-        }
-        onSelect={(value) => {
-          onModelChange(value);
-          setOpenMenu(null);
-        }}
-      />
-      <ChoiceMenu
-        label="推理强度"
-        triggerLabel="推理"
-        menuId="ai-depth-menu"
-        value={depth}
-        items={depths}
-        open={openMenu === "depth"}
-        disabled={false}
-        onToggle={() =>
-          setOpenMenu((menu) => (menu === "depth" ? null : "depth"))
-        }
-        onSelect={(value) => {
-          onDepthChange(value);
-          setOpenMenu(null);
-        }}
-      />
-    </>
+    <AIModelOptions
+      model={model}
+      depth={depth}
+      models={models}
+      depths={depths}
+      open={openMenu === "model"}
+      onToggle={() => setOpenMenu((m) => (m === "model" ? null : "model"))}
+      onModelChange={onModelChange}
+      onDepthChange={onDepthChange}
+    />
   );
   return (
     <form className="ai-composer" onSubmit={submit}>
@@ -300,110 +260,20 @@ export function AIChatComposer({
           aria-label="Agent 与输入工具"
         >
           <div className="ai-chat-controls">
-            <button
-              type="button"
-              ref={resourceTrigger}
-              className="ai-attachment-button"
-              aria-label={
-                attachmentBusy
-                  ? "正在添加附件"
-                  : attachments.length >= 20
-                    ? "已达到20个附件上限"
-                    : "唤起技能与工具"
-              }
-              title={
-                attachments.length >= 20
-                  ? "每段对话最多添加 20 个附件"
-                  : undefined
-              }
-              disabled={attachmentBusy || attachments.length >= 20}
-              onClick={() =>
-                setOpenMenu(openMenu === "resources" ? null : "resources")
-              }
-            >
-              {attachmentBusy ? (
-                <LoaderCircle className="ai-spin" aria-hidden="true" />
-              ) : (
-                <Plus aria-hidden="true" />
-              )}
-            </button>
-            {openMenu === "resources" && (
-              <AIFloatingMenu
-                anchorRef={resourceTrigger}
-                onClose={() => setOpenMenu(null)}
-                width={260}
-              >
-                <div
-                  className="ai-resource-actions"
-                  role="menu"
-                  aria-label="添加与控制"
-                >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setOpenMenu(null);
-                      onPickAttachment();
-                    }}
-                  >
-                    <Paperclip />
-                    添加本地文件
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setOpenMenu(null);
-                      onOpenWorkspace?.();
-                    }}
-                  >
-                    <FolderOpen />
-                    工作区文件
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setOpenMenu(null);
-                      onOpenResources?.("skills");
-                    }}
-                  >
-                    <BookOpenCheck />
-                    技能配置
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setOpenMenu(null);
-                      onOpenResources?.("mcp");
-                    }}
-                  >
-                    <Server />
-                    MCP 与工具权限
-                  </button>
-                </div>
-              </AIFloatingMenu>
-            )}
-
-            <AgentChoice
+            <AIComposerResources
               presets={presets}
               selectedPresetId={selectedPresetId}
-              open={openMenu === "agent"}
-              onToggle={() =>
-                setOpenMenu((menu) => (menu === "agent" ? null : "agent"))
-              }
-              onClose={() => setOpenMenu(null)}
               onSelectPreset={onSelectPreset}
+              skills={skills}
+              selectedSkills={selectedSkills}
+              onSelectSkills={onSelectSkills}
+              attachmentBusy={attachmentBusy}
+              attachmentLimit={attachments.length >= 20}
+              busy={busy}
+              onPickAttachment={onPickAttachment}
+              onOpenWorkspace={onOpenWorkspace}
+              onOpenResources={onOpenResources}
             />
-            {
-              <AISelectedSkills
-                skills={skills}
-                selected={selectedSkills}
-                onChange={onSelectSkills}
-                busy={busy}
-              />
-            }
           </div>
           <div className="ai-composer-actions">
             {modelControls}
