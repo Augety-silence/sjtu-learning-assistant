@@ -1,0 +1,643 @@
+{
+  "real_platform": true,
+  "local_test_mode": true,
+  "access_mode": "full",
+  "observations": [
+    {
+      "site": "drive",
+      "page_status": "ready",
+      "auth": "unknown",
+      "host": "pan.sjtu.edu.cn",
+      "phase": "loaded",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "cloud_connection": "waiting_login",
+      "controls": 4,
+      "has_text": true,
+      "questionnaire_list": false
+    },
+    {
+      "site": "drive",
+      "page_status": "ready",
+      "auth": "unknown",
+      "host": "pan.sjtu.edu.cn",
+      "phase": "loaded",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "cloud_connection": "waiting_login",
+      "controls": 4,
+      "has_text": true,
+      "questionnaire_list": false
+    },
+    {
+      "site": "drive",
+      "page_status": "ready",
+      "auth": "unknown",
+      "host": "pan.sjtu.edu.cn",
+      "phase": "loaded",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "cloud_connection": "waiting_login",
+      "controls": 4,
+      "has_text": true,
+      "questionnaire_list": false
+    },
+    {
+      "site": "drive",
+      "page_status": "ready",
+      "auth": "unknown",
+      "host": "pan.sjtu.edu.cn",
+      "phase": "loaded",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "cloud_connection": "waiting_login",
+      "controls": 4,
+      "has_text": true,
+      "questionnaire_list": false
+    },
+    {
+      "site": "drive",
+      "page_status": "ready",
+      "auth": "unknown",
+      "host": "pan.sjtu.edu.cn",
+      "phase": "loaded",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "cloud_connection": "waiting_login",
+      "controls": 4,
+      "has_text": true,
+      "questionnaire_list": false
+    },
+    {
+      "site": "drive",
+      "page_status": "ready",
+      "auth": "unknown",
+      "host": "pan.sjtu.edu.cn",
+      "phase": "loaded",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "cloud_connection": "waiting_login",
+      "controls": 4,
+      "has_text": true,
+      "questionnaire_list": false
+    },
+    {
+      "site": "drive",
+      "page_status": "ready",
+      "auth": "unknown",
+      "host": "pan.sjtu.edu.cn",
+      "phase": "loaded",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "cloud_connection": "waiting_login",
+      "controls": 4,
+      "has_text": true,
+      "questionnaire_list": false
+    },
+    {
+      "site": "drive",
+      "page_status": "ready",
+      "auth": "unknown",
+      "host": "pan.sjtu.edu.cn",
+      "phase": "loaded",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "cloud_connection": "waiting_login",
+      "controls": 4,
+      "has_text": true,
+      "questionnaire_list": false
+    },
+    {
+      "site": "drive",
+      "page_status": "ready",
+      "auth": "unknown",
+      "host": "pan.sjtu.edu.cn",
+      "phase": "loaded",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "cloud_connection": "waiting_login",
+      "controls": 4,
+      "has_text": true,
+      "questionnaire_list": false
+    },
+    {
+      "site": "drive",
+      "page_status": "ready",
+      "auth": "unknown",
+      "host": "pan.sjtu.edu.cn",
+      "phase": "loaded",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "cloud_connection": "waiting_login",
+      "controls": 4,
+      "has_text": true,
+      "questionnaire_list": false
+    },
+    {
+      "site": "drive",
+      "page_status": "ready",
+      "auth": "unknown",
+      "host": "pan.sjtu.edu.cn",
+      "phase": "loaded",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "cloud_connection": "waiting_login",
+      "controls": 4,
+      "has_text": true,
+      "questionnaire_list": false
+    },
+    {
+      "site": "drive",
+      "page_status": "ready",
+      "auth": "unknown",
+      "host": "pan.sjtu.edu.cn",
+      "phase": "loaded",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "cloud_connection": "waiting_login",
+      "controls": 4,
+      "has_text": true,
+      "questionnaire_list": false
+    },
+    {
+      "site": "drive",
+      "page_status": "ready",
+      "auth": "unknown",
+      "host": "pan.sjtu.edu.cn",
+      "phase": "loaded",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "cloud_connection": "waiting_login",
+      "controls": 4,
+      "has_text": true,
+      "questionnaire_list": false
+    },
+    {
+      "site": "drive",
+      "page_status": "ready",
+      "auth": "unknown",
+      "host": "pan.sjtu.edu.cn",
+      "phase": "loaded",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "cloud_connection": "waiting_login",
+      "controls": 4,
+      "has_text": true,
+      "questionnaire_list": false
+    },
+    {
+      "site": "drive",
+      "page_status": "ready",
+      "auth": "unknown",
+      "host": "pan.sjtu.edu.cn",
+      "phase": "loaded",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "cloud_connection": "waiting_login",
+      "controls": 4,
+      "has_text": true,
+      "questionnaire_list": false
+    },
+    {
+      "site": "drive",
+      "page_status": "ready",
+      "auth": "unknown",
+      "host": "pan.sjtu.edu.cn",
+      "phase": "loaded",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "cloud_connection": "waiting_login",
+      "controls": 4,
+      "has_text": true,
+      "questionnaire_list": false
+    },
+    {
+      "site": "drive",
+      "page_status": "ready",
+      "auth": "unknown",
+      "host": "pan.sjtu.edu.cn",
+      "phase": "loaded",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "cloud_connection": "waiting_login",
+      "controls": 4,
+      "has_text": true,
+      "questionnaire_list": false
+    },
+    {
+      "site": "drive",
+      "page_status": "ready",
+      "auth": "unknown",
+      "host": "pan.sjtu.edu.cn",
+      "phase": "loaded",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "cloud_connection": "waiting_login",
+      "controls": 4,
+      "has_text": true,
+      "questionnaire_list": false
+    },
+    {
+      "site": "drive",
+      "page_status": "ready",
+      "auth": "unknown",
+      "host": "pan.sjtu.edu.cn",
+      "phase": "loaded",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "cloud_connection": "waiting_login",
+      "controls": 4,
+      "has_text": true,
+      "questionnaire_list": false
+    },
+    {
+      "site": "drive",
+      "page_status": "ready",
+      "auth": "unknown",
+      "host": "pan.sjtu.edu.cn",
+      "phase": "loaded",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "cloud_connection": "waiting_login",
+      "controls": 4,
+      "has_text": true,
+      "questionnaire_list": false
+    },
+    {
+      "site": "drive",
+      "page_status": "ready",
+      "auth": "unknown",
+      "host": "pan.sjtu.edu.cn",
+      "phase": "loaded",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "cloud_connection": "waiting_login",
+      "controls": 4,
+      "has_text": true,
+      "questionnaire_list": false
+    },
+    {
+      "site": "drive",
+      "page_status": "ready",
+      "auth": "unknown",
+      "host": "pan.sjtu.edu.cn",
+      "phase": "loaded",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "cloud_connection": "waiting_login",
+      "controls": 4,
+      "has_text": true,
+      "questionnaire_list": false
+    },
+    {
+      "site": "drive",
+      "page_status": "ready",
+      "auth": "unknown",
+      "host": "pan.sjtu.edu.cn",
+      "phase": "loaded",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "cloud_connection": "waiting_login",
+      "controls": 4,
+      "has_text": true,
+      "questionnaire_list": false
+    },
+    {
+      "site": "drive",
+      "page_status": "ready",
+      "auth": "unknown",
+      "host": "pan.sjtu.edu.cn",
+      "phase": "loaded",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "cloud_connection": "waiting_login",
+      "controls": 4,
+      "has_text": true,
+      "questionnaire_list": false
+    },
+    {
+      "site": "drive",
+      "page_status": "ready",
+      "auth": "unknown",
+      "host": "pan.sjtu.edu.cn",
+      "phase": "loaded",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "cloud_connection": "waiting_login",
+      "controls": 4,
+      "has_text": true,
+      "questionnaire_list": false
+    },
+    {
+      "site": "drive",
+      "page_status": "ready",
+      "auth": "unknown",
+      "host": "pan.sjtu.edu.cn",
+      "phase": "loaded",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "cloud_connection": "waiting_login",
+      "controls": 4,
+      "has_text": true,
+      "questionnaire_list": false
+    },
+    {
+      "site": "drive",
+      "page_status": "ready",
+      "auth": "unknown",
+      "host": "pan.sjtu.edu.cn",
+      "phase": "loaded",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "cloud_connection": "waiting_login",
+      "controls": 4,
+      "has_text": true,
+      "questionnaire_list": false
+    },
+    {
+      "site": "drive",
+      "page_status": "ready",
+      "auth": "unknown",
+      "host": "pan.sjtu.edu.cn",
+      "phase": "loaded",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "cloud_connection": "waiting_login",
+      "controls": 4,
+      "has_text": true,
+      "questionnaire_list": false
+    },
+    {
+      "site": "drive",
+      "page_status": "ready",
+      "auth": "unknown",
+      "host": "pan.sjtu.edu.cn",
+      "phase": "loaded",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "cloud_connection": "waiting_login",
+      "controls": 4,
+      "has_text": true,
+      "questionnaire_list": false
+    },
+    {
+      "site": "drive",
+      "page_status": "ready",
+      "auth": "unknown",
+      "host": "pan.sjtu.edu.cn",
+      "phase": "loaded",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "cloud_connection": "waiting_login",
+      "controls": 4,
+      "has_text": true,
+      "questionnaire_list": false
+    },
+    {
+      "site": "questionnaire",
+      "page_status": "loading",
+      "auth": "unknown",
+      "host": "wj.sjtu.edu.cn",
+      "phase": "loaded",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "cloud_connection": "waiting_login",
+      "controls": 0,
+      "has_text": true,
+      "questionnaire_list": false
+    },
+    {
+      "site": "questionnaire",
+      "page_status": "ready",
+      "auth": "unknown",
+      "host": "wj.sjtu.edu.cn",
+      "phase": "loaded",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "cloud_connection": "waiting_login",
+      "controls": 160,
+      "has_text": true,
+      "questionnaire_list": true
+    },
+    {
+      "site": "questionnaire",
+      "page_status": "ready",
+      "auth": "unknown",
+      "host": "wj.sjtu.edu.cn",
+      "phase": "loaded",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "cloud_connection": "waiting_login",
+      "controls": 160,
+      "has_text": true,
+      "questionnaire_list": true
+    },
+    {
+      "site": "questionnaire",
+      "page_status": "ready",
+      "auth": "unknown",
+      "host": "wj.sjtu.edu.cn",
+      "phase": "loaded",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "cloud_connection": "waiting_login",
+      "controls": 160,
+      "has_text": true,
+      "questionnaire_list": true
+    }
+  ],
+  "authenticated": true,
+  "read_only": true,
+  "final_states": [
+    {
+      "phase": "loaded",
+      "site": "questionnaire",
+      "host": "wj.sjtu.edu.cn",
+      "auth": "unknown",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "visibility": "visible",
+      "profile": "default"
+    }
+  ],
+  "transport_connected": true,
+  "local_encrypted_cache_saved": true,
+  "cache_and_transport_passed": true,
+  "passed": true,
+  "full_login_flow_passed": true
+}

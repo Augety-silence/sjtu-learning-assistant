@@ -66,7 +66,7 @@ def test_all_connections_share_one_read_in_concurrent_session():
         return store.get_password(LEGACY_SERVICES[index % 6], f'account-{index % 6}')
     with ThreadPoolExecutor(max_workers=12) as pool:
         assert all(value.startswith('synthetic-') for value in pool.map(read, range(60)))
-    assert native.gets == [(SERVICE, ACCOUNT, True)]
+    assert native.gets == [(SERVICE, ACCOUNT, False)]
 
 
 def test_cancel_is_cached_and_status_never_prompts_until_explicit_retry():
@@ -199,3 +199,13 @@ with patch('sjtu_learning_assistant.native_asr_keychain.NativeASRKeychain',Nativ
     subprocess.run([sys.executable, '-O', '-c', script, str(report)], env=environment, check=True, capture_output=True)
     result = json.loads(report.read_text())
     assert result['ok'] and result['native_reads_for_60_accesses'] == 1
+
+
+def test_local_web_prototype_defers_system_queries_until_explicit_authorization(tmp_path):
+    (tmp_path/'campus-web-local-test.json').write_text(json.dumps({'session_cache':'local_test','web_access':'full'}))
+    native=populated();store=UnifiedKeychain(native,lock_path=tmp_path/'unified-credentials.lock')
+    with pytest.raises(UnifiedKeychainError):store.get_password(LEGACY_SERVICES[0],'account-0')
+    assert native.gets==[] and native.scans==[]
+    assert store.initialize(retry=True,interactive=True)['state']=='ready'
+    assert store.get_password(LEGACY_SERVICES[0],'account-0') is not None
+    assert len([row for row in native.gets if row[0]==SERVICE and row[2] is True])==1

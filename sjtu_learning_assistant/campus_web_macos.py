@@ -112,7 +112,9 @@ class CampusWebDelegate(Foundation.NSObject, protocols=[objc.protocolNamed('WKNa
         return self.owner.create_window(config=config, popup=True)
 
     def webView_didStartProvisionalNavigation_(self, view, navigation): self.owner.emit('opening', view)
-    def webView_didFinishNavigation_(self, view, navigation): self.owner.emit('loaded', view)
+    def webView_didFinishNavigation_(self, view, navigation):
+        self.owner.emit('loaded', view)
+        AppHelper.callLater(.25,self.owner.resume_sso,view)
     def webView_didFailProvisionalNavigation_withError_(self, view, navigation, error):
         if error.code() != -999: self.owner.emit('failed', view)
     def webView_didFailNavigation_withError_(self, view, navigation, error):
@@ -144,10 +146,14 @@ class CampusWebDelegate(Foundation.NSObject, protocols=[objc.protocolNamed('WKNa
         _object(complete, panel.URLs() if panel.runModal() == AppKit.NSModalResponseOK else None)
 
 class CampusBrowser:
-    def __init__(self, support_root, profile, site, *, controlled=False):
+    def __init__(self, support_root, profile, site, *, controlled=False, session_cache=None):
         self.profile = profile; self.site = site; self.controlled = controlled
+        from .campus_web_session import CampusSessionCache
+        self.session_cache=session_cache or CampusSessionCache(support_root,profile)
+        self.session_ready=False;self.session_pending_site=None;self.session_generation=0
+        self.sso_attempts={};self.sso_last_attempt={};self.sso_scan_pending=False;self.sso_revision=0
         identifier = Foundation.NSUUID.alloc().initWithUUIDString_(store_identifier(support_root, profile))
-        self.store = WebKit.WKWebsiteDataStore.dataStoreForIdentifier_(identifier)
+        self.store = WebKit.WKWebsiteDataStore.nonPersistentDataStore() if self.session_cache.local_test else WebKit.WKWebsiteDataStore.dataStoreForIdentifier_(identifier)
         self.delegate = CampusWebDelegate.alloc().init(); self.delegate.owner = self
         self.views = {}; self.window = None; self.web = None; self.clearing = False; self.stopping = False
         self.phase = 'opening'
@@ -198,6 +204,7 @@ class CampusBrowser:
         if not popup: self.web=view;self.window=window;self.host_container=scroll
         window.center()
         if show:window.makeKeyAndOrderFront_(None)
+        if not popup:self.restore_session()
         return view
 
     def alert(self, message, *, confirm=False):
@@ -232,7 +239,97 @@ class CampusBrowser:
         if self.controlled and view == self.web:
             parts=urlsplit(str(url.absoluteString())) if url else None
             safe_url='https://'+host+parts.path if host and parts else ''
-            print(json.dumps(dict(phase=phase,site=self.site,host=host,url=safe_url,auth=self.auth,quality=self.quality,placement=self.placement,visibility='visible' if self.placement=='embedded' or self.window and self.window.isVisible() else 'hidden')),file=self.event_stream,flush=True)
+            print(json.dumps(dict(phase=phase,site=self.site,host=host,url=safe_url,auth=self.auth,quality=self.quality,session=dict(self.session_cache.status(),sso_attempts=sum(self.sso_attempts.values())),placement=self.placement,visibility='visible' if self.placement=='embedded' or self.window and self.window.isVisible() else 'hidden')),file=self.event_stream,flush=True)
+
+    def restore_session(self):
+        generation=self.session_generation
+        def work():
+            rows=self.session_cache.load()
+            # 复用已有云盘连接凭据，免去重新复制UserToken；备用账户不覆盖默认连接。
+            if self.profile=='default' and not any(r['domain'].lstrip('.')=='pan.sjtu.edu.cn' and r['name']=='USER_TOKEN' for r in rows):
+                try:
+                    from .unified_keychain import unified_backend
+                    from .cloud_storage.sjtu_pan import load_user_token
+                    backend=unified_backend()
+                    token=load_user_token(keyring_module=backend) if backend.status()['state'] in {'ready','migration_required'} else None
+                    if token:rows.append({'domain':'pan.sjtu.edu.cn','path':'/','name':'USER_TOKEN','value':token,'secure':True,'http_only':False,'expires':None})
+                except Exception:pass
+            def apply(current):
+                existing={(str(c.domain()),str(c.path()),str(c.name())) for c in current}
+                missing=[r for r in rows if (r['domain'],r['path'],r['name']) not in existing]
+                if self.stopping or self.clearing or generation!=self.session_generation:return
+                pending=[len(missing)]
+                def ready():
+                    if self.stopping or self.clearing or generation!=self.session_generation:return
+                    self.session_ready=True
+                    site=self.session_pending_site;self.session_pending_site=None
+                    if site:self.open_site(site)
+                    self.checkpoint_session()
+                if not missing:ready();return
+                def restored():
+                    pending[0]-=1
+                    if pending[0]==0:ready()
+                for row in missing:
+                    properties={Foundation.NSHTTPCookieDomain:row['domain'],Foundation.NSHTTPCookiePath:row['path'],Foundation.NSHTTPCookieName:row['name'],Foundation.NSHTTPCookieValue:row['value'],Foundation.NSHTTPCookieSecure:'TRUE' if row['secure'] else 'FALSE'}
+                    if row.get('expires') is not None:properties[Foundation.NSHTTPCookieExpires]=Foundation.NSDate.dateWithTimeIntervalSince1970_(row['expires'])
+                    if row.get('http_only'):properties['HttpOnly']='TRUE'
+                    cookie=Foundation.NSHTTPCookie.cookieWithProperties_(properties)
+                    if cookie is None:restored()
+                    else:self.store.httpCookieStore().setCookie_completionHandler_(cookie,restored)
+            AppHelper.callAfter(self.store.httpCookieStore().getAllCookies_,apply)
+        threading.Thread(target=work,daemon=True).start()
+
+    @staticmethod
+    def cookie_rows(cookies):
+        from .campus_web_session import campus_domain
+        rows=[]
+        for c in cookies:
+            if not campus_domain(str(c.domain())):continue
+            expires=c.expiresDate()
+            rows.append({'name':str(c.name()),'domain':str(c.domain()),'path':str(c.path()),'value':str(c.value()),'secure':bool(c.isSecure()),'http_only':bool(c.isHTTPOnly()),'expires':float(expires.timeIntervalSince1970()) if expires is not None else None})
+        return rows
+
+    def checkpoint_session(self, completion=None):
+        if self.stopping and completion is None:return
+        if self.clearing or self.session_cache.state=='cleared':
+            if completion:completion()
+            return
+        if completion:self.session_cache.invalidate_pending()
+        generation=self.session_cache.generation
+        def received(cookies):
+            rows=self.cookie_rows(cookies)
+            def save():
+                self.session_cache.save(rows,generation=generation)
+                def saved():
+                    if completion:completion()
+                    elif not self.stopping and not self.clearing:AppHelper.callLater(3,self.checkpoint_session)
+                AppHelper.callAfter(saved)
+            threading.Thread(target=save,daemon=True).start()
+        self.store.httpCookieStore().getAllCookies_(received)
+
+    def resume_sso(self, view, remaining=40, revision=None):
+        if revision is not None and revision!=self.sso_revision:return
+        if view!=self.web or self.stopping or self.clearing or self.site!='questionnaire':return
+        url=str(view.URL().absoluteString()) if view.URL() else ''
+        parts=urlsplit(url)
+        if parts.hostname!='wj.sjtu.edu.cn' or parts.path not in {'/','/questionnaire/list','/user/login'} or self.sso_attempts.get(self.site,0)>=1:return
+        if self.sso_scan_pending:return
+        # SPA 路由和按钮可能晚于 didFinish；只有真正点击才消耗一次登录尝试。
+        revision=self.sso_revision;self.sso_scan_pending=True
+        def again():
+            if revision!=self.sso_revision:return
+            self.sso_scan_pending=False
+            if remaining>0:AppHelper.callLater(.5,self.resume_sso,view,remaining-1,revision)
+        if parts.path!='/user/login':again();return
+        from .campus_web_session import SSO_ENTRY_SCRIPT
+        def completed(clicked,error):
+            if revision!=self.sso_revision:return
+            self.sso_scan_pending=False
+            if self.stopping or self.clearing:return
+            if error is None and str(clicked)=='true':
+                self.sso_attempts[self.site]=1;self.sso_last_attempt[self.site]=time.monotonic()
+            elif remaining>0:AppHelper.callLater(.5,self.resume_sso,view,remaining-1,revision)
+        view.evaluateJavaScript_inFrame_inContentWorld_completionHandler_(SSO_ENTRY_SCRIPT,None,self.automation_world,completed)
 
     def poll_cloud_token(self):
         if self.stopping or self.clearing: self.cloud_cookie_polling=False;return
@@ -307,9 +404,12 @@ class CampusBrowser:
 
     def open_site(self, site):
         if self.clearing: return
+        if not self.session_ready:self.session_pending_site=site;self.show_primary();return
         if self.site == site and self.web.URL() is not None and self.phase in {'opening','loaded','authenticating'}:
             self.show_primary();return
         self.site=site
+        self.sso_revision+=1;self.sso_scan_pending=False
+        self.sso_attempts.pop(site,None)
         for window,address,picker in self.views.values():
             if picker is not None: picker.selectItemAtIndex_(tuple(SITES).index(site))
         self.web.loadRequest_(Foundation.NSURLRequest.requestWithURL_(Foundation.NSURL.URLWithString_(SITES[site][1])))
@@ -317,7 +417,7 @@ class CampusBrowser:
 
     def clear(self):
         if self.clearing: return
-        self.clearing=True;self.emit('clearing',self.web)
+        self.clearing=True;self.sso_revision+=1;self.sso_scan_pending=False;self.session_generation+=1;self.session_cache.clear();self.emit('clearing',self.web)
         for view in tuple(self.views): view.stopLoading();view.loadHTMLString_baseURL_('',None)
         def done():
             self.clearing=False;self.emit('cleared',self.web);self.shutdown()
@@ -373,10 +473,12 @@ class CampusBrowser:
     def shutdown(self):
         if self.stopping: return
         self.stopping=True
-        for window,_,_ in tuple(self.views.values()): window.close()
-        if self.host_container:self.host_container.removeFromSuperview();self.host_container=None
-        if self.on_host_shutdown:self.on_host_shutdown()
-        else:AppHelper.stopEventLoop()
+        def finished():
+            for window,_,_ in tuple(self.views.values()): window.close()
+            if self.host_container:self.host_container.removeFromSuperview();self.host_container=None
+            if self.on_host_shutdown:self.on_host_shutdown()
+            else:AppHelper.stopEventLoop()
+        self.checkpoint_session(finished)
 
 def run_browser(support_root, profile, site, *, controlled=False):
     app=AppKit.NSApplication.sharedApplication();app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyRegular)

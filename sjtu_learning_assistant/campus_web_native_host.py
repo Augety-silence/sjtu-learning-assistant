@@ -38,7 +38,7 @@ class NativeCampusProcess:
     def __init__(self,root,profile,site,view_provider):
         from PyObjCTools import AppHelper
         self.returncode=None;self.stdout=EventPipe();self.stdin=CommandPipe(self)
-        self.browser=None;self.done=threading.Event();self.root=root;self.profile=profile;self.site=site;self.view_provider=view_provider
+        self.browser=None;self.closing=False;self.done=threading.Event();self.root=root;self.profile=profile;self.site=site;self.view_provider=view_provider
         AppHelper.callAfter(self.initialize)
     def initialize(self):
         browser=None
@@ -47,7 +47,7 @@ class NativeCampusProcess:
             browser=CampusBrowser(self.root,self.profile,self.site,controlled=True)
             browser.event_stream=self.stdout
             browser.host_parent=self.view_provider()
-            browser.on_host_shutdown=self.finish
+            browser.on_host_shutdown=self.complete
             browser.create_window(show=False)
             # 构建完成后才公开对象，后台状态读取不能拿到半初始化的WebView。
             self.browser=browser
@@ -66,13 +66,23 @@ class NativeCampusProcess:
                 if not value.get('visible',True) and value.get('site') != self.browser.site:return
             self.browser.handle(value)
     def finish(self):
+        if self.returncode is not None or self.closing:return
+        self.closing=True
+        if self.browser is not None:self.browser.shutdown()
+        else:self.complete()
+    def complete(self):
         if self.returncode is not None:return
         self.returncode=0
-        if self.browser is not None:self.browser.shutdown()
         self.stdout.close();self.done.set()
     def poll(self):return self.returncode
     def wait(self,timeout=None):
-        if not self.done.wait(timeout):raise subprocess.TimeoutExpired('campus-native-host',timeout)
+        import Foundation,time
+        if Foundation.NSThread.isMainThread():
+            deadline=time.monotonic()+timeout if timeout is not None else float('inf')
+            while not self.done.is_set():
+                if time.monotonic()>=deadline:raise subprocess.TimeoutExpired('campus-native-host',timeout)
+                Foundation.NSRunLoop.currentRunLoop().runMode_beforeDate_(Foundation.NSDefaultRunLoopMode,Foundation.NSDate.dateWithTimeIntervalSinceNow_(.03))
+        elif not self.done.wait(timeout):raise subprocess.TimeoutExpired('campus-native-host',timeout)
         return self.returncode
     def terminate(self):self.stdin.close()
     def kill(self):self.stdin.close()

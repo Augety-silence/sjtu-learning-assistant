@@ -1,0 +1,11 @@
+{
+  "real_platform": true,
+  "local_test_mode": true,
+  "access_mode": null,
+  "observations": [],
+  "authenticated": false,
+  "read_only": true,
+  "passed": false,
+  "error_type": "CampusWebError",
+  "error_category": "connection"
+}

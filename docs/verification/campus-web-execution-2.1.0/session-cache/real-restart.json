@@ -1,0 +1,29 @@
+{
+  "version": "2.1.0",
+  "normal_restart": true,
+  "test_entered_credentials": false,
+  "observations": [
+    {
+      "page_status": "ready",
+      "auth": "unknown",
+      "session": {
+        "state": "saved",
+        "cached_cookies": 8,
+        "encrypted": true,
+        "key_storage": "local_test_file",
+        "sso_attempts": 0
+      },
+      "cloud_connection": "waiting_login",
+      "has_text": true,
+      "controls": 160,
+      "questionnaire_list": true
+    }
+  ],
+  "passed": true,
+  "before_cached_cookies": 8,
+  "old_application_stopped": true,
+  "after_cached_cookies": 8,
+  "configuration_preserved": true,
+  "authenticated_after_restart": true,
+  "cache_survived_restart": true
+}

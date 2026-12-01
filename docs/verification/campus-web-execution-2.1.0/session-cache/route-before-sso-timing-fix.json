@@ -1,0 +1,93 @@
+{
+  "observations": [
+    {
+      "ready": "complete",
+      "text_chars": 71,
+      "controls": 1,
+      "root_children": 1,
+      "login_button": true,
+      "questionnaire_list": false,
+      "network_error": false,
+      "scripts": 5,
+      "resource_count": 19,
+      "seconds": 5,
+      "host": "wj.sjtu.edu.cn",
+      "path": "/user/login",
+      "phase": "loaded",
+      "cache": {
+        "state": "saved",
+        "cached_cookies": 4,
+        "encrypted": true,
+        "maximum_age_hours": 24,
+        "key_storage": "local_test_file"
+      }
+    },
+    {
+      "ready": "complete",
+      "text_chars": 71,
+      "controls": 1,
+      "root_children": 1,
+      "login_button": true,
+      "questionnaire_list": false,
+      "network_error": false,
+      "scripts": 5,
+      "resource_count": 19,
+      "seconds": 12,
+      "host": "wj.sjtu.edu.cn",
+      "path": "/user/login",
+      "phase": "loaded",
+      "cache": {
+        "state": "saved",
+        "cached_cookies": 4,
+        "encrypted": true,
+        "maximum_age_hours": 24,
+        "key_storage": "local_test_file"
+      }
+    },
+    {
+      "ready": "complete",
+      "text_chars": 71,
+      "controls": 1,
+      "root_children": 1,
+      "login_button": true,
+      "questionnaire_list": false,
+      "network_error": false,
+      "scripts": 5,
+      "resource_count": 19,
+      "seconds": 19,
+      "host": "wj.sjtu.edu.cn",
+      "path": "/user/login",
+      "phase": "loaded",
+      "cache": {
+        "state": "saved",
+        "cached_cookies": 4,
+        "encrypted": true,
+        "maximum_age_hours": 24,
+        "key_storage": "local_test_file"
+      }
+    },
+    {
+      "ready": "complete",
+      "text_chars": 71,
+      "controls": 1,
+      "root_children": 1,
+      "login_button": true,
+      "questionnaire_list": false,
+      "network_error": false,
+      "scripts": 5,
+      "resource_count": 19,
+      "seconds": 26,
+      "host": "wj.sjtu.edu.cn",
+      "path": "/user/login",
+      "phase": "loaded",
+      "cache": {
+        "state": "saved",
+        "cached_cookies": 4,
+        "encrypted": true,
+        "maximum_age_hours": 24,
+        "key_storage": "local_test_file"
+      }
+    }
+  ],
+  "authenticated": false
+}

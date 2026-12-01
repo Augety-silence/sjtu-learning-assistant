@@ -1,0 +1,61 @@
+{
+  "version": "2.1.0",
+  "real_platform": true,
+  "read_only": true,
+  "observations": [],
+  "access_mode": "full",
+  "transient_errors": [
+    {
+      "site": "questionnaire",
+      "category": "connection"
+    },
+    {
+      "site": "questionnaire",
+      "category": "connection"
+    },
+    {
+      "site": "questionnaire",
+      "category": "connection"
+    },
+    {
+      "site": "questionnaire",
+      "category": "connection"
+    },
+    {
+      "site": "questionnaire",
+      "category": "connection"
+    },
+    {
+      "site": "questionnaire",
+      "category": "connection"
+    },
+    {
+      "site": "drive",
+      "category": "connection"
+    },
+    {
+      "site": "drive",
+      "category": "connection"
+    },
+    {
+      "site": "drive",
+      "category": "connection"
+    },
+    {
+      "site": "drive",
+      "category": "connection"
+    },
+    {
+      "site": "drive",
+      "category": "connection"
+    },
+    {
+      "site": "drive",
+      "category": "connection"
+    }
+  ],
+  "questionnaire": null,
+  "drive": null,
+  "overall_passed": false,
+  "error_category": "AttributeError"
+}

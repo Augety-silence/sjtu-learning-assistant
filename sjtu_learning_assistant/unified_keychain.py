@@ -22,7 +22,16 @@ LEGACY_SERVICES = (
     "SJTU Learning Assistant - PostgreSQL",
 )
 MCP_SERVICE = "SJTU Learning Assistant - MCP Secrets"
+CAMPUS_SESSION_SERVICE = "SJTU Learning Assistant - Campus Web Session"
 MAX_BYTES = 1_048_576
+
+
+def local_web_test(root=None):
+    from .campus_web_session import local_test_enabled
+    if root is None:
+        configured=os.environ.get('SJTU_APP_SUPPORT_DIR')
+        root=Path(configured) if configured else Path.home()/'Library/Application Support/SJTU Learning Assistant'
+    return local_test_enabled(root)
 
 
 class UnifiedKeychainError(KeyringError):
@@ -91,10 +100,13 @@ class UnifiedKeychain:
         with self._interaction(interactive):
             return decode_document(self.native.get_password(SERVICE, ACCOUNT))
 
-    def _load(self, interactive=True):
+    def _load(self, interactive=False):
         if self.blocked:
             raise UnifiedKeychainError()
         if self.document is None:
+            if not interactive and self.lock_path is not None and local_web_test(self.lock_path.parent):
+                self.blocked=True
+                raise UnifiedKeychainError('本机网页原理测试暂缓凭据读取；需要时在设置中主动授权。')
             try:
                 self.document = self._read(interactive)
             except Exception as exc:
@@ -171,7 +183,7 @@ class UnifiedKeychain:
             return value
 
     def set_password(self, service, account, value):
-        if service not in LEGACY_SERVICES + (MCP_SERVICE,) or not isinstance(value, str):
+        if service not in LEGACY_SERVICES + (MCP_SERVICE, CAMPUS_SESSION_SERVICE,) or not isinstance(value, str):
             raise UnifiedKeychainError("不支持此应用凭据类型。")
         with self.lock:
             self._load()
@@ -196,14 +208,14 @@ class UnifiedKeychain:
                 return False
             return None
 
-    def initialize(self, *, retry=False, migrate_interactively=False):
+    def initialize(self, *, retry=False, migrate_interactively=False, interactive=True):
         with self.lock:
             if retry:
                 self.blocked = False
                 self.document = None
                 self.legacy_blocked.clear()
             try:
-                document = self._load()
+                document = self._load(interactive)
                 additions = {}
                 scanned = []
                 native = self.native.security
@@ -298,4 +310,6 @@ def unified_status():
 
 
 def cached_presence(service, account):
+    if enabled() and local_web_test() and (_default is None or _default.document is None or _default.blocked):
+        return False  # 测试模式不回退到security命令，避免后台授权和初始化等待。
     return _default.exists(service, account) if enabled() and _default is not None else None

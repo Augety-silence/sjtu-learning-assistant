@@ -1,0 +1,7 @@
+{
+  "sample_collected": true,
+  "stack_markers": [
+    "+                 758 SecItemCopyMatching  (in Security) + 344  [0x18dad8dc8]",
+    "+                   758 SecItemCopyMatching_osx(__CFDictionary const*, void const**)  (in Security) + 2140  [0x18dad7f68]"
+  ]
+}

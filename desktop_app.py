@@ -759,6 +759,10 @@ class DesktopBridge:
     def _settings_keychain_authorize(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         _empty_payload(payload)
         _initialize_keychain(self._service, retry=True, migrate_interactively=True)
+        if self._campus_browser is not None:
+            for process in self._campus_browser.processes.values():
+                browser=getattr(process,'browser',None)
+                if browser is not None:browser.session_cache.retry()
         from sjtu_learning_assistant.canvas_sync import clear_canvas_credential_cache
         from sjtu_learning_assistant.mail_sync import clear_mail_credential_cache
         clear_canvas_credential_cache()
@@ -2866,7 +2870,7 @@ def _initialize_keychain(service, *, retry=False, migrate_interactively=False):
     from sjtu_learning_assistant.unified_keychain import enabled, unified_backend
     if not enabled():
         return
-    state = unified_backend().initialize(retry=retry, migrate_interactively=migrate_interactively)
+    state = unified_backend().initialize(retry=retry, migrate_interactively=migrate_interactively, interactive=retry or migrate_interactively)
     if state["state"] != "locked":
         try:
             service._external_mcp().migrate_credentials()
@@ -3155,6 +3159,9 @@ def main() -> int:
     if tuple(sys.argv[1:2]) == ("--office-self-test",):
         from sjtu_learning_assistant.office_output_self_test import main as office_main
         return office_main()
+    if sys.argv[1:2] == ["--campus-web-session-self-test"]:
+        from sjtu_learning_assistant.campus_web_session_self_test import run
+        raise SystemExit(run())
     if getattr(sys, "frozen", False) and sys.argv[1:2] == ["--keychain-self-test"]:
         if len(sys.argv) != 3:
             return 2

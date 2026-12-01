@@ -16,7 +16,7 @@ SITES = {
     'drive': ('交大云盘', 'https://pan.sjtu.edu.cn/'),
     'canvas': ('Canvas', 'https://oc.sjtu.edu.cn/'),
     'mail': ('交大邮箱', 'https://mail.sjtu.edu.cn/'),
-    'questionnaire': ('交大问卷', 'https://wj.sjtu.edu.cn/user/login'),
+    'questionnaire': ('交大问卷', 'https://wj.sjtu.edu.cn/questionnaire/list'),
     'community': ('水源社区', 'https://shuiyuan.sjtu.edu.cn/'),
 }
 PROFILES = {'default': '默认账户', 'secondary': '备用账户'}
@@ -129,6 +129,9 @@ class CampusWebService:
                             quality=value.get('quality')
                             if type(quality) is dict:
                                 self.states[profile]['quality']={k:v for k,v in quality.items() if k in {'controls','has_text','missing_create_control'} and type(v) in (int,bool)}
+                            session=value.get('session')
+                            if isinstance(session,dict):
+                                self.states[profile]['session']={k:v for k,v in session.items() if k in {'state','cached_cookies','encrypted','maximum_age_hours','sso_attempts','key_storage'} and type(v) in (str,int,bool)}
                             visibility = value.get('visibility')
                             if visibility in {'visible', 'hidden'}:
                                 self.states[profile]['visibility'] = visibility

@@ -93,7 +93,7 @@
     const tables = Array.from(document.querySelectorAll('table')).filter(visible).slice(0,5).map(t =>
       Array.from(t.rows).slice(0,51).map(r => Array.from(r.cells).slice(0,20).map(c => secret(c) ? '[已隐藏]' : c.innerText.slice(0,400))));
     const editing=location.hostname==='wj.sjtu.edu.cn' && /\/questionnaire\/edit\/\d+$/.test(location.pathname);
-    const emptyLanding=location.hostname==='wj.sjtu.edu.cn' && location.pathname==='/' && !all.length;
+    const emptyLanding=location.hostname==='wj.sjtu.edu.cn' && !all.length && !chunks.some(t => t.trim());
     const activeSteps=Array.from(document.querySelectorAll('.ant-steps-item-process .ant-steps-item-title')).filter(visible).map(e => normalizeLabel(e.innerText || ''));
     const laterStep=activeSteps.some(t => /^(问卷设置|问卷发布|设置|发布)$/.test(t));
     const loading=!dialog && (emptyLanding || editing && ((!laterStep && !all.some(e => label(e)==='填空' && context(e).startsWith('题型选择'))) || Array.from(document.querySelectorAll('[aria-busy=true],.ant-spin-spinning')).some(visible)));

@@ -1,0 +1,13 @@
+{
+  "AGENT.md": "da0b3db9f41bd68594408943ba3a78f59b8b046c5cc9061fe68bd1bd6c68b1f8",
+  "desktop_app.py": "acee65517158309584c50e75e830bdd0427d32b2f6e287cf402b00cb173a6272",
+  "sjtu_learning_assistant/campus_web.py": "a06189350f3759a299a93dbf5d5e297c5528552e509e08236616e0cfcf509b93",
+  "sjtu_learning_assistant/campus_web_macos.py": "5c1275076426402220a1ae9e267a29eeb30e68dcc9b32263f26e72e4e73909cb",
+  "sjtu_learning_assistant/campus_web_native_host.py": "f5be44b3c5fc7c3282a99fdbff49fb3e75fb4e260eacbe2ffba4e54ac247504b",
+  "sjtu_learning_assistant/campus_web_session.py": "aecb4ef75e4467698f40f9108b882759960ba4e642979a8b20dfe2ab6286606d",
+  "sjtu_learning_assistant/campus_web_dom.js": "11054753da11ec4996741cfa7ac73e02323f4f0381a28b26a15bbde246f7dbd1",
+  "sjtu_learning_assistant/campus_web_session_self_test.py": "f014e9d1b1c0473606934f9498c9651f85cca9a457bf415926cf9a734bd12631",
+  "sjtu_learning_assistant/unified_keychain.py": "b222d35c5bd2646c031e95b74bb892a762e85ffe2ce3ad19d3eb53a46b81bd89",
+  "tests/test_campus_web_session.py": "72149f5d4e4b4d3b06f226bf41bc56515fd58c76801c2fdcce31e994c8cb1300",
+  "tests/test_unified_keychain.py": "51b9cd565f47aa514f62a3892f7389f6c3a0962c450a41c04f4840bc7ef59742"
+}
