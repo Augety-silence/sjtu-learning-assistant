@@ -107,3 +107,20 @@ def test_named_platform_creation_has_browser_intent():
 @pytest.mark.parametrize('text', ['查看Canvas课程要求', '查看交大云盘文件', '查看交大邮箱邮件'])
 def test_platform_data_queries_do_not_silently_open_web(text):
     assert campus_intent(text) is None
+
+
+def test_campus_workflow_can_continue_beyond_six_model_rounds():
+    engine=create_engine('sqlite://');web=WebClient()
+    registry=ReadOnlyToolRegistry(engine,campus_web=web,config_scope='test-session')
+    _,presets=PresetLoader().load();calls=[]
+    class Model:
+        def chat_completion(self,messages,**kwargs):
+            calls.append(True)
+            if len(calls)<=7:
+                return {'content':'','tool_calls':[{'id':'step-'+str(len(calls)),'type':'function','function':{'name':'campus_web_read','arguments':json.dumps({'site':'questionnaire'})}}]}
+            return {'content':'回读完成。','tool_calls':[]}
+    try:
+        question='读取问卷平台当前网页'
+        result=AgentLoop(Model(),registry,presets['general']).run([{'role':'user','content':question}],user_text=question,max_tokens=400,temperature=0)
+        assert result.status=='completed' and len(calls)==8
+    finally:engine.dispose()

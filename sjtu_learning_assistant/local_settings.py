@@ -70,7 +70,7 @@ CURRENT_TERM_MD_KEYS = frozenset({"current_term_md_enabled"})
 ALLOWED_KEYS = ALLOWED_KEYS | CURRENT_TERM_MD_KEYS
 CHAT_DISPLAY_KEYS = frozenset({"ai_chat_font_size"})
 MAIL_RESOURCE_KEYS = frozenset({"mail_block_external_resources"})
-ALLOWED_KEYS = ALLOWED_KEYS | CHAT_DISPLAY_KEYS | MAIL_RESOURCE_KEYS
+ALLOWED_KEYS = ALLOWED_KEYS | CHAT_DISPLAY_KEYS | MAIL_RESOURCE_KEYS | {"campus_web_access_mode"}
 SENSITIVE_KEY_PARTS = ("token", "password", "secret", "credential", "api_key")
 # ERROR_ACCESS_DENIED / SHARING_VIOLATION / LOCK_VIOLATION while a reader or
 # scanner holds settings.json open without FILE_SHARE_DELETE.
@@ -110,6 +110,7 @@ class LocalSettings:
     recording_asr_scope: str = "current_term"
     current_term_md_enabled: bool = False
     mail_block_external_resources: bool = True
+    campus_web_access_mode: str = "full"
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -238,6 +239,8 @@ def _validate_mapping(payload: object, *, partial: bool) -> dict[str, Any]:
         raise SettingsError("没有可更新的设置。")
 
     result: dict[str, Any] = {}
+    if "campus_web_access_mode" in payload:
+        result["campus_web_access_mode"] = _validate_choice(payload["campus_web_access_mode"], frozenset({"full", "confirm"}), "网页访问权限")
     if "ai_chat_font_size" in payload:
         result["ai_chat_font_size"] = _validate_choice(
             payload["ai_chat_font_size"], frozenset({"small", "standard", "large"}), "对话字号"

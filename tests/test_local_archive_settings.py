@@ -94,6 +94,7 @@ class LocalSettingsTests(unittest.TestCase):
                 "theme_mode",
                 "mail_account",
                 "mail_block_external_resources",
+                "campus_web_access_mode",
             },
             set(payload),
         )

@@ -14,7 +14,7 @@ HTML='''<!doctype html><meta charset="utf-8"><title>演示问卷</title><h1>演�
 <label>问卷标题<input id="title" value="初始标题"></label><input type="password" value="synthetic-secret">
 <input type="hidden" name="token" value="synthetic-hidden-secret"><p style="display:none">hidden-secret-text</p>
 <button id="save" onclick="document.querySelector('#result').textContent=document.querySelector('#title').value+' 已保存'">保存草稿</button>
-<a id="create" role="button" onclick="document.querySelector('#result').textContent='创建入口已打开'">创建问卷</a><input type="search" aria-label="输入问卷标题" placeholder="搜索问卷"><p id="result">尚未保存</p><table><tr><th>分数</th></tr><tr><td>3</td></tr></table>'''
+<div id="create" style="cursor:pointer"><span>创建问卷</span></div><script>document.getElementById("create").addEventListener("click",function(){document.getElementById("result").textContent="创建入口已打开";});</script><input type="search" aria-label="输入问卷标题" placeholder="搜索问卷"><p id="result">尚未保存</p><table><tr><th>分数</th></tr><tr><td>3</td></tr></table>'''
 
 def worker(root, cloud=False):
     import AppKit
@@ -64,7 +64,7 @@ def run():
                 time.sleep(.1)
             read=client.call('read',{'site':'questionnaire'},scope)
             checks['read_native']=read.get('status')=='ready' and '演示问卷' in read['text']
-            checks['create_anchor_has_ref']=any(v['label']=='创建问卷' and v['role']=='a' and 'click' in v['operations'] for v in read['items'])
+            checks['create_delegated_control_has_ref']=any(v['label']=='创建问卷' and v['role']=='span' and 'click' in v['operations'] for v in read['items'])
             checks['search_field_identified']=any(v['purpose']=='search' for v in read['items'])
             checks['secrets_excluded']=not any(s in json.dumps(read) for s in ('synthetic-secret','synthetic-hidden-secret','hidden-secret-text'))
             def propose(snapshot,ref,operation,value=''):
@@ -81,6 +81,8 @@ def run():
             checks['stale_snapshot_blocked']=client.act(row['proposal_id'],scope,'apply')['status']=='conflict'
             read=client.call('read',{'site':'questionnaire'},scope);field=next(v for v in read['items'] if v['role']=='input')
             row=propose(read['snapshot_id'],field['ref'],'fill','修改后的问卷标题')
+            state=service.rpc('questionnaire','default',{'operation':'status'})
+            checks['status_probe_keeps_snapshot']=state.get('auth')=='needs_login' and bool(state.get('quality'))
             checks['confirmed_fill']=client.act(row['proposal_id'],scope,'apply').get('execution',{}).get('verified') is True
             # 触发macOS关闭按钮；不把测试命令暴露给产品执行通道。
             process=service.processes['default']

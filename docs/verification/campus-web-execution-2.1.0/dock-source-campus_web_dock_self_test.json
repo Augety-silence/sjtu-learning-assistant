@@ -1,0 +1,17 @@
+{
+  "passed": true,
+  "checks": {
+    "mounted_in_host": true,
+    "native_bounds_match": true,
+    "full_access_direct_click": true,
+    "detached_same_webview": true,
+    "reattached_same_page": true,
+    "confirm_mode_pending": true,
+    "status_poll_does_not_expire_card": true,
+    "hidden_readable": true,
+    "hidden_keeps_host_alive": true,
+    "host_adapter_shutdown_completed": true
+  },
+  "synthetic_only": true,
+  "error_types": []
+}

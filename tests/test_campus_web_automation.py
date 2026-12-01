@@ -166,3 +166,22 @@ def test_apply_needs_login_is_not_success(bridge):
 def test_missing_socket_is_connection_error(tmp_path):
     with pytest.raises(CampusWebError) as error: CampusWebClient(tmp_path).call('status')
     assert error.value.category == 'connection' and '未连接' in str(error.value)
+
+def test_full_web_access_executes_without_pending_confirmation(bridge):
+    broker,client,site=bridge
+    broker.access_provider=lambda:'full'
+    row=proposal(client)
+    assert row['status']=='applied'
+    assert site.calls[-1][2]['operation']=='fill'
+    assert client.call('status')['access_mode']=='full'
+    # 权限来自桌面策略，模型不能通过参数自行授予。
+    with pytest.raises(CampusWebError):
+        client.call('propose',{'site':'questionnaire','operation':'click','ref':'e1','snapshot_id':str(uuid.uuid4()),'full':True},'session-one')
+
+
+def test_confirm_web_access_keeps_card_and_scope(bridge):
+    broker,client,site=bridge;broker.access_provider=lambda:'confirm'
+    row=proposal(client)
+    assert row['status']=='pending' and site.calls[-1][2]['operation']=='inspect'
+    broker.access_provider=lambda:'full'
+    assert client.act(row['proposal_id'],'session-one','reject')['status']=='rejected'

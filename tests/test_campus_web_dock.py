@@ -1,0 +1,20 @@
+import pytest
+from pathlib import Path
+from sjtu_learning_assistant.campus_web import CampusWebService,CampusWebError
+from sjtu_learning_assistant.local_settings import SettingsStore
+
+def test_access_mode_is_persistent_and_independent_of_file_permissions(tmp_path):
+    settings=SettingsStore(tmp_path/'settings.json')
+    assert settings.load().campus_web_access_mode=='full'
+    settings.update({'campus_web_access_mode':'confirm'})
+    assert SettingsStore(tmp_path/'settings.json').load().campus_web_access_mode=='confirm'
+    with pytest.raises(ValueError):settings.update({'campus_web_access_mode':'admin'})
+
+
+def test_mount_accepts_only_bounded_viewport_and_fixed_platform():
+    service=CampusWebService(Path('/tmp/synthetic-canvas-dock'),supported=True)
+    service._send=lambda *args:None
+    assert service.mount('drive','default',{'x':200,'y':160,'width':500,'height':500})['status']=='mounted'
+    for rect in ({'x':0,'y':0,'width':-5,'height':10},{'x':0,'y':0,'width':float('nan'),'height':10},{'x':0,'y':0,'width':500,'height':500,'script':'arbitrary'}):
+        with pytest.raises(CampusWebError):service.mount('drive','default',rect)
+    with pytest.raises(CampusWebError):service.navigate('drive','default','javascript')

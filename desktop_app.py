@@ -484,6 +484,9 @@ class DesktopBridge:
             "campus_web_status": lambda payload: self._campus_web("status", payload),
             "campus_web_open": lambda payload: self._campus_web("open", payload),
             "campus_web_clear": lambda payload: self._campus_web("clear", payload),
+            "campus_web_mount": lambda payload: self._campus_web("mount", payload),
+            "campus_web_navigate": lambda payload: self._campus_web("navigate", payload),
+            "campus_web_access": lambda payload: self._campus_web("access", payload),
             "personal_calendar_export_ics": self._personal_calendar_export_ics,
             **{f"native_calendar_{op}": (lambda payload, operation=op: native_calendar_service().call(operation, dict(payload))) for op in ("status", "connect", "disconnect", "calendars", "events", "get", "save", "delete")},
             "sync_automation_status": lambda payload: self._without_payload(payload, self._sync_automation_status),
@@ -692,7 +695,11 @@ class DesktopBridge:
 
     def _campus_service(self):
         if self._campus_browser is None:
-            self._campus_browser = CampusWebService(APP_SUPPORT_DIR, cloud_token_handler=lambda token: self._service.save_credential("cloud", token))
+            options={}
+            if sys.platform=='darwin' and getattr(self,'_campus_view_provider',None):
+                from sjtu_learning_assistant.campus_web_native_host import native_launcher
+                options['launcher']=native_launcher(self._campus_view_provider)
+            self._campus_browser = CampusWebService(APP_SUPPORT_DIR, **options, cloud_token_handler=lambda token: self._service.save_credential("cloud", token))
         return self._campus_browser
 
     def _campus_web(self, operation: str, payload: Mapping[str, Any]):
@@ -700,11 +707,23 @@ class DesktopBridge:
             _empty_payload(payload)
         elif operation == "open":
             _only_keys(payload, {"site", "profile"})
+        elif operation == 'mount':
+            _only_keys(payload, {'site','profile','rect','visible','detached'})
+        elif operation == 'navigate':
+            _only_keys(payload, {'site','profile','action'})
+        elif operation == 'access':
+            _only_keys(payload, {'mode'})
+            if payload:
+                return self._service.update_settings({'campus_web_access_mode':payload.get('mode')})
+            return {'mode':self._service._effective_settings().campus_web_access_mode}
         else:
             _only_keys(payload, {"profile", "confirmed"})
         self._campus_service()
         if operation == "status":
-            return self._campus_browser.status()
+            mode=self._service._effective_settings().campus_web_access_mode if hasattr(self,"_service") else "confirm"
+            return dict(self._campus_browser.status(),access_mode=mode)
+        if operation == 'mount':return self._campus_browser.mount(payload.get('site'),payload.get('profile','default'),payload.get('rect'),visible=payload.get('visible',True),detached=payload.get('detached',False))
+        if operation == 'navigate':return self._campus_browser.navigate(payload.get('site'),payload.get('profile','default'),payload.get('action'))
         if operation == "open":
             return self._campus_browser.open(payload.get("site"), payload.get("profile", "default"))
         return self._campus_browser.clear(payload.get("profile", "default"), confirmed=payload.get("confirmed"))
@@ -3001,7 +3020,7 @@ def run_desktop_app() -> int:
         )
         if sys.platform == 'darwin':
             from sjtu_learning_assistant.campus_web_automation import CampusWebBroker
-            campus_broker = CampusWebBroker(APP_SUPPORT_DIR, lambda: bridge._campus_service()).start()
+            campus_broker = CampusWebBroker(APP_SUPPORT_DIR, lambda: bridge._campus_service(), access_provider=lambda: service._effective_settings().campus_web_access_mode).start()
         native_vibrancy = sys.platform == "darwin"
         windows_frontend = None
         if sys.platform == "win32":
@@ -3025,6 +3044,13 @@ def run_desktop_app() -> int:
             vibrancy=native_vibrancy,
             text_select=True,
         )
+        if sys.platform=='darwin':
+            def campus_view_provider():
+                from webview.platforms.cocoa import BrowserView
+                instance=BrowserView.instances.get(window.uid)
+                if instance is None:raise RuntimeError('主窗口尚未就绪')
+                return instance.webview
+            bridge._campus_view_provider=campus_view_provider
         if windows_frontend:
             windows_frontend.attach(window)
         _install_recording_asr_quit_guard(window, service)
@@ -3114,6 +3140,9 @@ def run_desktop_app() -> int:
 
 def main() -> int:
     """Dispatch frozen helper modes without opening a desktop window."""
+    if tuple(sys.argv[1:2]) == ("--campus-web-dock-self-test",):
+        from sjtu_learning_assistant.campus_web_dock_self_test import main as dock_test
+        return dock_test()
     if tuple(sys.argv[1:2]) == ("--speech-input-self-test",):
         from sjtu_learning_assistant.speech_input_self_test import main as speech_test
         return speech_test(sys.argv[2:])

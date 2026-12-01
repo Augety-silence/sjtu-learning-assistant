@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronRight,
   FolderOpen,
+  Globe,
   ListChecks,
   Plus,
   Search,
@@ -36,6 +37,8 @@ export function AIWorkspaceNavigation({
   activeSessionId,
   onOpenSession,
   onDeleteSession,
+  browserOpen = false,
+  onBrowser,
   page,
   onPage,
 }: {
@@ -51,6 +54,8 @@ export function AIWorkspaceNavigation({
   activeSessionId?: string;
   onOpenSession: (id: string) => void;
   onDeleteSession: (id: string) => void;
+  browserOpen?: boolean;
+  onBrowser?: () => void;
   page: AIWorkspacePage | null;
   onPage: (page: AIWorkspacePage) => void;
 }) {
@@ -173,6 +178,18 @@ export function AIWorkspaceNavigation({
         </AIFloatingMenu>
       )}
       <div className="ui2-config-bars">
+        <button
+          type="button"
+          className={
+            browserOpen ? "sidebar-nav-item is-active" : "sidebar-nav-item"
+          }
+          aria-expanded={browserOpen}
+          onClick={onBrowser}
+        >
+          <Globe />
+          <span>浏览器</span>
+          <ChevronRight />
+        </button>
         {(
           [
             { id: "skills", label: "技能配置", icon: BookOpenCheck },

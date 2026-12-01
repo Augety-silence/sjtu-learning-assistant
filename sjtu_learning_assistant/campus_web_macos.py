@@ -132,6 +132,8 @@ class CampusBrowser:
         self.delegate = CampusWebDelegate.alloc().init(); self.delegate.owner = self
         self.views = {}; self.window = None; self.web = None; self.clearing = False; self.stopping = False
         self.phase = 'opening'
+        self.host_parent = None; self.host_container = None; self.placement = 'detached'; self.auth='unknown'; self.quality={}
+        self.on_host_shutdown=None; self.probe_started=False
         self.automation_world = WebKit.WKContentWorld.worldWithName_('SJTU Campus Automation')
         self.automation_source = Path(__file__).with_name('campus_web_dom.js').read_text(encoding='utf-8')
         self.rpc_busy = False
@@ -143,7 +145,7 @@ class CampusBrowser:
         self.cloud_cookie_last_emit = 0
         self.event_stream = (sys.stdout or os.fdopen(1,'w',encoding='utf-8',closefd=False)) if controlled else None
 
-    def create_window(self, *, config=None, popup=False):
+    def create_window(self, *, config=None, popup=False, show=True):
         config = config or WebKit.WKWebViewConfiguration.new()
         config.setWebsiteDataStore_(self.store)
         # 不注册脚本处理器或业务API；网页只能使用WebKit原生网页能力。
@@ -173,7 +175,8 @@ class CampusBrowser:
         address.setFrame_(Foundation.NSMakeRect(12 if popup else 288,20,846 if popup else 570,24))
         self.views[view]=(window,address,picker)
         if not popup: self.web=view;self.window=window
-        window.center();window.makeKeyAndOrderFront_(None)
+        window.center()
+        if show:window.makeKeyAndOrderFront_(None)
         return view
 
     def alert(self, message, *, confirm=False):
@@ -194,7 +197,10 @@ class CampusBrowser:
         host=(urlsplit(str(url.absoluteString())).hostname or '') if url else ''
         if host and navigation_kind('https://'+host+'/') != 'campus': host=''
         if phase == 'loaded' and host == 'jaccount.sjtu.edu.cn': phase='authenticating'
-        if view == self.web: self.phase = phase
+        if view == self.web:
+            self.phase = phase
+            if phase in {'opening','failed','blocked'}:self.auth='unknown';self.quality={}
+            if phase=='authenticating':self.auth='needs_login'
         if phase == 'loaded' and host == 'pan.sjtu.edu.cn' and self.profile == 'default' and self.controlled and not self.cloud_cookie_polling:
             self.cloud_cookie_polling = True
             AppHelper.callLater(1, self.poll_cloud_token)
@@ -203,7 +209,7 @@ class CampusBrowser:
             address.setStringValue_('https://'+host if host else '校内网页')
             window.setTitle_('校内网页 · '+PROFILES[self.profile]+' · '+(host or SITES[self.site][0]))
         if self.controlled and view == self.web:
-            print(json.dumps(dict(phase=phase,site=self.site,host=host,visibility='visible' if self.window and self.window.isVisible() else 'hidden')),file=self.event_stream,flush=True)
+            print(json.dumps(dict(phase=phase,site=self.site,host=host,auth=self.auth,quality=self.quality,placement=self.placement,visibility='visible' if self.placement=='embedded' or self.window and self.window.isVisible() else 'hidden')),file=self.event_stream,flush=True)
 
     def poll_cloud_token(self):
         if self.stopping or self.clearing: self.cloud_cookie_polling=False;return
@@ -223,12 +229,56 @@ class CampusBrowser:
             AppHelper.callLater(3,self.poll_cloud_token)
         self.store.httpCookieStore().getAllCookies_(received)
 
+    def mount(self, rect, visible, detached):
+        if self.host_parent is None:return
+        parent=self.host_parent
+        if detached:
+            self.web.removeFromSuperview()
+            if self.host_container:self.host_container.removeFromSuperview();self.host_container=None
+            self.window.contentView().addSubview_(self.web)
+            self.web.setFrame_(Foundation.NSMakeRect(0,0,self.window.contentView().bounds().size.width,self.window.contentView().bounds().size.height-60))
+            self.placement='detached';self.window.makeKeyAndOrderFront_(None)
+        elif not visible:
+            if self.host_container:self.host_container.setHidden_(True)
+            self.window.orderOut_(None);self.placement='hidden'
+        else:
+            if self.host_container is None:
+                self.host_container=AppKit.NSView.alloc().initWithFrame_(Foundation.NSMakeRect(0,0,1,1));parent.addSubview_(self.host_container)
+            height=parent.bounds().size.height
+            y=rect['y'] if parent.isFlipped() else height-rect['y']-rect['height']
+            self.host_container.setFrame_(Foundation.NSMakeRect(rect['x'],y,rect['width'],rect['height']))
+            self.host_container.setHidden_(False)
+            if self.web.superview() != self.host_container:
+                self.web.removeFromSuperview();self.host_container.addSubview_(self.web)
+            self.web.setFrame_(Foundation.NSMakeRect(0,0,rect['width'],rect['height']))
+            self.window.orderOut_(None);self.placement='embedded'
+        self.emit(self.phase,self.web)
+        if not self.probe_started:self.probe_started=True;AppHelper.callLater(1,self.probe_status)
+
+    def probe_status(self):
+        if self.stopping:return
+        def completed(result,error):
+            if self.stopping:return
+            if error is None:
+                try:
+                    value=json.loads(str(result));self.auth=value.get('auth','unknown');self.quality=value.get('quality',{});self.emit(self.phase,self.web)
+                except (ValueError,TypeError):pass
+            AppHelper.callLater(2,self.probe_status)
+        if self.phase=='authenticating':self.auth='needs_login';self.emit(self.phase,self.web)
+        source=self.automation_source.replace('CAMPUS_ARGS',json.dumps({'operation':'status'}))
+        self.web.evaluateJavaScript_inFrame_inContentWorld_completionHandler_(source,None,self.automation_world,completed)
+
     def hide_primary(self):
         # 关闭受主应用管理的窗口仅隐藏，保留WebKit页面、草稿与会话Cookie。
         self.window.orderOut_(None)
+        if self.host_container:self.host_container.setHidden_(True)
+        self.placement="hidden"
         self.emit(self.phase, self.web)
 
     def show_primary(self):
+        if self.host_parent is not None and self.host_container is not None:
+            self.host_container.setHidden_(False);self.placement="embedded";self.emit(self.phase,self.web);return
+        self.placement="detached"
         self.window.makeKeyAndOrderFront_(None)
         AppKit.NSApp.activateIgnoringOtherApps_(True)
         self.emit(self.phase, self.web)
@@ -280,7 +330,15 @@ class CampusBrowser:
         self.web.evaluateJavaScript_inFrame_inContentWorld_completionHandler_(source,None,self.automation_world,finished)
 
     def handle(self, value):
-        if value.get('command') == 'open' and value.get('site') in SITES: self.open_site(value['site'])
+        if value.get('command') == 'mount':
+            self.mount(value['rect'],value['visible'],value['detached'])
+            if value['visible'] and self.web.URL() is None:self.open_site(value['site'])
+        elif value.get('command') == 'navigate':
+            action=value.get('action')
+            if action=='back':self.web.goBack()
+            elif action=='forward':self.web.goForward()
+            elif action=='reload':self.web.reload()
+        elif value.get('command') == 'open' and value.get('site') in SITES: self.open_site(value['site'])
         elif value.get('command') == 'clear': self.clear()
         elif value.get('command') == 'automation': self.automation(value)
 
@@ -294,7 +352,9 @@ class CampusBrowser:
         if self.stopping: return
         self.stopping=True
         for window,_,_ in tuple(self.views.values()): window.close()
-        AppHelper.stopEventLoop()
+        if self.host_container:self.host_container.removeFromSuperview();self.host_container=None
+        if self.on_host_shutdown:self.on_host_shutdown()
+        else:AppHelper.stopEventLoop()
 
 def run_browser(support_root, profile, site, *, controlled=False):
     app=AppKit.NSApplication.sharedApplication();app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyRegular)

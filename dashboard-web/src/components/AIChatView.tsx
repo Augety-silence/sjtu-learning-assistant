@@ -16,6 +16,7 @@ import {
 } from "react";
 import aiAgentLogo from "@/assets/ai-agent-logo.png";
 import aiChatNewIllustration from "@/assets/empty-states/ai-chat-new.webp";
+import { AIBrowserPanel } from "@/components/AIBrowserPanel";
 import { AIChatComposer } from "@/components/AIChatComposer";
 import { AIChatMessageBubble } from "@/components/AIChatMessageBubble";
 import { AIChatTracePanel } from "@/components/AIChatTracePanel";
@@ -616,6 +617,17 @@ export function AIChatView({
     resizeWithKeyboard,
   } = useResizablePanes();
   const mainSidebar = useMainSidebar();
+  const [browserOpen, setBrowserOpen] = useState(
+    () =>
+      localStorage.getItem("sjtu.ai.browser-open") === "true" ||
+      (localStorage.getItem("sjtu.ai.browser-open") !== "false" &&
+        Boolean(window.pywebview?.api)),
+  );
+  const toggleBrowser = () =>
+    setBrowserOpen((value) => {
+      localStorage.setItem("sjtu.ai.browser-open", String(!value));
+      return !value;
+    });
   const refreshSessions = useCallback(async () => {
     const result = await getAiChatSessions();
     setSessions(result.items);
@@ -1758,9 +1770,11 @@ export function AIChatView({
       <div
         style={{ ...paneStyle, ...mainSidebar.style }}
         className={
-          activityOpen && !configPage
-            ? "ai-workspace-body"
-            : "ai-workspace-body activity-closed"
+          browserOpen && !configPage
+            ? "ai-workspace-body has-browser"
+            : activityOpen && !configPage
+              ? "ai-workspace-body"
+              : "ai-workspace-body activity-closed"
         }
       >
         {
@@ -1783,6 +1797,8 @@ export function AIChatView({
               void openSession(id);
             }}
             onDeleteSession={(id) => void removeSession(id)}
+            browserOpen={browserOpen}
+            onBrowser={toggleBrowser}
             page={configPage}
             onPage={setConfigPage}
           />
@@ -1894,6 +1910,17 @@ export function AIChatView({
               </span>
             </div>
             <Button
+              variant={browserOpen ? "outline" : "ghost"}
+              size="sm"
+              className="ai-activity-toggle"
+              aria-label="切换浏览器栏"
+              aria-expanded={browserOpen}
+              onClick={toggleBrowser}
+            >
+              <PanelRightOpen aria-hidden="true" />
+              浏览器
+            </Button>
+            <Button
               ref={activityToggleRef}
               variant={activityOpen ? "outline" : "ghost"}
               size="sm"
@@ -1905,7 +1932,10 @@ export function AIChatView({
                 restoreComposerFocusRef.current =
                   document.activeElement === textareaRef.current;
               }}
-              onClick={toggleActivity}
+              onClick={() => {
+                setBrowserOpen(false);
+                toggleActivity();
+              }}
             >
               {activityOpen ? (
                 <Activity aria-hidden="true" />
@@ -2118,7 +2148,7 @@ export function AIChatView({
 
         <div
           className={
-            activityOpen && !configPage
+            activityOpen && !configPage && !browserOpen
               ? "ai-pane-resizer ai-pane-resizer-right"
               : "ai-pane-resizer ai-pane-resizer-right is-hidden"
           }
@@ -2135,8 +2165,11 @@ export function AIChatView({
           <span aria-hidden="true" />
         </div>
 
+        {browserOpen && !configPage && (
+          <AIBrowserPanel busy={visibleBusy} onClose={toggleBrowser} />
+        )}
         <AIChatTracePanel
-          open={activityOpen && !configPage}
+          open={activityOpen && !configPage && !browserOpen}
           onClose={closeActivity}
           preset={selectedPreset}
           traces={active?.traces ?? []}

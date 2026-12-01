@@ -99,8 +99,8 @@ class CampusWebClient:
 
 class CampusWebBroker:
     """仅私有Unix socket，确认写入只从桌面卡片入口调用；无网络端口。"""
-    def __init__(self, root, service_provider):
-        self.path=socket_path(root); self.provider=service_provider; self.server=None
+    def __init__(self, root, service_provider, *, access_provider=lambda: "confirm"):
+        self.path=socket_path(root); self.provider=service_provider; self.server=None; self.access_provider=access_provider
         self.vault=SensitiveConfigVault(); self.rows={}; self.lock=threading.RLock()
 
     def start(self):
@@ -137,7 +137,7 @@ class CampusWebBroker:
         service=self.provider()
         if op=='status':
             if args: raise CampusWebError('状态查询不接受参数。')
-            return dict(service.status(), execution_connection={'status':'connected'}, cloud_connection_scope='仅表示云盘UserToken自动绑定；不表示其他平台网页执行或登录状态。')
+            return dict(service.status(), access_mode=self.access_provider(), execution_connection={'status':'connected'}, cloud_connection_scope='仅表示云盘UserToken自动绑定；不表示其他平台网页执行或登录状态。')
         if op.startswith('proposal_'):
             if set(args)!={'proposal_id'} or not scope: raise CampusWebError('提议标识无效。')
             return self.proposal(args['proposal_id'],scope,op.removeprefix('proposal_'))
@@ -168,6 +168,8 @@ class CampusWebBroker:
             if len(self.rows)>=256: self.rows={k:v for k,v in self.rows.items() if v['status']=='pending' and time.monotonic()-v['created']<3600}
             if len(self.rows)>=256: raise CampusWebError('待确认操作过多，请先处理已有提议。')
             self.rows[identity]=row
+        if self.access_provider() == 'full':
+            return self.proposal(identity,scope,'apply')
         return self.public(row)
 
     def public(self,row):

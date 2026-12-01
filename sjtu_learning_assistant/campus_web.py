@@ -120,6 +120,11 @@ class CampusWebService:
                             if self.states.get(profile, {}).get('phase') == 'clearing' and phase not in {'clearing', 'cleared', 'failed'}:
                                 continue
                             self.states[profile] = dict(phase=phase, site=site, host=host)
+                            for key,allowed in (('auth',{'signed_in','needs_login','unknown'}),('placement',{'embedded','detached','hidden'})):
+                                if value.get(key) in allowed:self.states[profile][key]=value[key]
+                            quality=value.get('quality')
+                            if type(quality) is dict:
+                                self.states[profile]['quality']={k:v for k,v in quality.items() if k in {'controls','has_text','missing_create_control'} and type(v) in (int,bool)}
                             visibility = value.get('visibility')
                             if visibility in {'visible', 'hidden'}:
                                 self.states[profile]['visibility'] = visibility
@@ -162,6 +167,24 @@ class CampusWebService:
             self.states[profile] = dict(phase='opening', site=site, host='')
             self._send(profile, 'open', site)
         return dict(status='opening', site=site, profile=profile)
+
+    def mount(self, site, profile, rect, *, visible=True, detached=False):
+        site=validate_site(site);profile=validate_profile(profile)
+        if type(rect) is not dict or set(rect)!={'x','y','width','height'} or any(type(v) not in (int,float) or not 0 <= v <= 6000 for v in rect.values()):
+            raise CampusWebError('网页面板位置无效。')
+        if type(visible) is not bool or type(detached) is not bool:raise CampusWebError('网页面板显示参数无效。')
+        with self.lock:
+            if self.closed or not self.supported:raise CampusWebError('当前系统不支持内嵌校内网页。')
+            if not visible and profile not in self.processes:return {'status':'hidden'}
+            if profile not in self.states:self.states[profile]={'phase':'opening','site':site,'host':''}
+            self._send(profile,'mount',site,{'rect':rect,'visible':visible,'detached':detached})
+        return {'status':'mounted' if visible else 'hidden'}
+
+    def navigate(self, site, profile, action):
+        site=validate_site(site);profile=validate_profile(profile)
+        if action not in {'back','forward','reload'}:raise CampusWebError('不支持的网页导航。')
+        with self.lock:self._send(profile,'navigate',site,{'action':action})
+        return {'status':'dispatched'}
 
     def clear(self, profile='default', *, confirmed=False):
         profile = validate_profile(profile)

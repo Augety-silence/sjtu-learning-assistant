@@ -667,15 +667,17 @@ class AgentLoop:
         duplicate_rounds = 0
         output_repairs = 0
         continuation_messages: list[dict[str, Any]] = []
-        step_limit = self.max_steps
+        base_step_limit = 24 if scope.kind == "campus_web" and self.max_steps == MAX_STEPS else self.max_steps
+        step_limit = base_step_limit
+        timeout_limit = min(MAX_TIMEOUT_SECONDS, self.timeout_seconds * 2) if scope.kind == "campus_web" else self.timeout_seconds
         finalizing = False
         tool_definitions = deepcopy(definitions)
         web_sources = []
         # 补充与参数修复共享固定恢复额度，不重置 Token、请求数、上下文或总时间。
         def recovery(reason, current_step):
             nonlocal step_limit
-            extended = (self.max_steps + MAX_RECOVERY_ROUNDS if reason == "steering" else
-                        min(self.max_steps + MAX_RECOVERY_ROUNDS, max(step_limit, current_step + 3)))
+            extended = (base_step_limit + MAX_RECOVERY_ROUNDS if reason == "steering" else
+                        min(base_step_limit + MAX_RECOVERY_ROUNDS, max(step_limit, current_step + 3)))
             if extended > step_limit:
                 step_limit = extended
                 if event_callback is not None:
@@ -757,7 +759,7 @@ class AgentLoop:
             request_conversation = conversation
             if finalizing:
                 request_conversation = [*conversation, {"role": "user", "content": "本轮最后一次请求用于整理结果，不再调用工具。直接回答原问题，仅依据已取得的真实数据和已读正文；没有查证、未取得、不完整或冲突的范围明确说明，不声称全库完成，不输出规划过程。"}]
-            if self.clock() - started > self.timeout_seconds:
+            if self.clock() - started > timeout_limit:
                 if answer_parts:
                     partial = "".join(answer_parts).strip() + "\n\n（回复较长，已达到本轮时间上限，后续内容未完成。）"
                     return finish(partial, "\n\n".join(reasoning_parts)[:12_000] or None, "timeout", step - 1)
@@ -768,7 +770,7 @@ class AgentLoop:
                         sum(_content_chars(item.get('content')) for item in conversation) > CONTEXT_CHAR_BUDGET):
                     return finish('本轮上下文容量已达到上限，原任务、已读证据及补充消息均已保存，请缩小后续问题范围。',
                                   None, 'max_steps', step - 1)
-                if self.clock() - started > self.timeout_seconds:
+                if self.clock() - started > timeout_limit:
                     return finish("智能体执行超时，已有证据和补充消息已保存，请继续发送。", None, "timeout", step - 1)
                 if event_callback is not None:
                     event_callback("status", {"state": "model_call", "step": step, "attempt": attempt})

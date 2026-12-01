@@ -9,12 +9,28 @@
   };
   const secret = e => e.matches('input[type=password],input[type=hidden]') || sensitive.test([e.name,e.id,e.type,e.autocomplete,label(e)].join(' '));
   const operations = e => e.matches('input:not([type=file]):not([type=checkbox]):not([type=radio]),textarea,select,[contenteditable=true]') ? ['fill','click'] : ['click'];
-  const purpose = e => e.matches('input[type=search]') || e.closest('[role=search]') || /搜索|search/i.test([e.name,e.id,label(e)].join(' ')) ? 'search' : 'control';
+  const purpose = e => e.matches('input[type=search]') || (/输入问卷标题/.test(label(e)) && document.body.innerText.includes('我创建的问卷') && !e.closest('[role=dialog]')) || e.closest('[role=search]') || /搜索|search/i.test([e.name,e.id,label(e)].join(' ')) ? 'search' : 'control';
   const signature = e => JSON.stringify([e.tagName,label(e),e.value ?? '',e.getAttribute('href'),e.getAttribute('type'),e.form?.getAttribute('action'),e.disabled]);
   const safeUrl = raw => { const u = new URL(raw, location.href); return u.origin + u.pathname; };
+  const semantic = 'a,button,input,textarea,select,[contenteditable=true],[role=button],[role=link],[role=menuitem],[role=tab],[onclick],[tabindex]:not([tabindex="-1"])';
+  const controls = () => {
+    const standard = Array.from(document.querySelectorAll(semantic));
+    // React委托点击可能没有onclick属性。读取短文本指针控件，保留最具体的可见目标。
+    const pointers = Array.from(document.querySelectorAll('div,span,label')).filter(e => visible(e) && !secret(e) && getComputedStyle(e).cursor === 'pointer' && label(e).length > 0 && label(e).length <= 80 && !e.querySelector(semantic));
+    const candidates = [...new Set([...standard,...pointers])].filter(e => visible(e) && !secret(e));
+    const groups = new Map();
+    for (const e of candidates) {const key = label(e); if (!groups.has(key)) groups.set(key,[]); groups.get(key).push(e);}
+    return candidates.filter(e => !groups.get(label(e)).some(child => child !== e && e.contains(child)));
+  };
+  if (args.operation === 'status') {
+    const text = document.body?.innerText ?? '', items = controls();
+    const login = /(?:\/user\/login|\/jaccount\/|\/login(?:[/?]|$))/i.test(location.pathname) || /登录|登入|sign.?in|log.?in/i.test(document.title) || Array.from(document.querySelectorAll('input[type=password]')).some(visible);
+    const authenticated = !login && (/我创建的问卷/.test(text) || items.some(e => /退出登录|注销|log.?out|sign.?out/i.test(label(e))));
+    return JSON.stringify({auth:login ? 'needs_login' : authenticated ? 'signed_in' : 'unknown', quality:{controls:items.length,has_text:!!text.trim(),missing_create_control:text.includes('创建问卷') && !items.some(e => label(e).includes('创建问卷'))}});
+  }
   const read = () => {
     const refs = new Map(), items = []; let index = 0;
-    for (const e of document.querySelectorAll('a,button,input,textarea,select,[contenteditable=true],[role=button],[role=link],[role=menuitem],[role=tab],[onclick],[tabindex]:not([tabindex="-1"])')) {
+    for (const e of controls()) {
       if (!visible(e) || secret(e) || index >= 100) continue;
       const ref = 'e' + (++index), role = e.tagName.toLowerCase();
       const value = ['input','textarea','select'].includes(role) ? String(e.value ?? '').slice(0, 500) : '';
