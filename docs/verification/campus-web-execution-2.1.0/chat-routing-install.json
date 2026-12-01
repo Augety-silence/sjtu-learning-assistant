@@ -1,0 +1,34 @@
+{
+  "installed_version": "2.1.0",
+  "configuration_preserved": true,
+  "protected_files_changed": 0,
+  "frontend_matches": true,
+  "native": {
+    "passed": true,
+    "synthetic_only": true,
+    "checks": {
+      "read_native": true,
+      "secrets_excluded": true,
+      "pending_no_write": true,
+      "stale_snapshot_blocked": true,
+      "confirmed_fill": true,
+      "cancel_does_not_save": true,
+      "save_result_verified": true,
+      "local_statistics": true,
+      "chat_tools_exposed": true,
+      "chat_read_native": true,
+      "chat_old_history_current_capability": true,
+      "cloud_cookie_to_local_configuration": true,
+      "cloud_token_not_in_status": true
+    }
+  },
+  "runtime_resources_match": true,
+  "web_execution_service_running": true,
+  "questionnaire_page": {
+    "status": "ready",
+    "has_snapshot": true,
+    "visible_elements": 0,
+    "has_text": false
+  },
+  "cloud_connection_status": "waiting_login"
+}
