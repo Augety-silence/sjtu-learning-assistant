@@ -129,7 +129,7 @@ def run():
             checks['hidden_confirm_keeps_window_hidden']=service.status()['states'][0].get('visibility')=='hidden'
             client.call('open',{'site':'questionnaire'},scope)
             reopened=client.call('read',{'site':'questionnaire'},scope)
-            checks['reopen_same_process_and_draft']=service.processes['default'] is process and '修改后的问卷标题 已保存' in reopened['text'] and service.status()['states'][0].get('visibility')=='visible'
+            checks['background_reopen_keeps_same_process_and_draft_hidden']=service.processes['default'] is process and '修改后的问卷标题 已保存' in reopened['text'] and service.status()['states'][0].get('visibility')=='hidden'
             exported=client.call('export',dict(site='questionnaire',export_ref=read['exports'][0]['export_ref']),scope)
             checks['local_statistics']=exported['total_rows']==3 and exported['statistics'][0]['numeric']['mean']==2
             read=client.call('read',{'site':'questionnaire'},scope)

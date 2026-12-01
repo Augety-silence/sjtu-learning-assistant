@@ -277,7 +277,7 @@ def test_full_access_repairs_confirmation_and_bad_page_reference():
     engine=create_engine('sqlite://');client=Client();model=Model()
     registry=ReadOnlyToolRegistry(engine,campus_web=client,config_scope='regression')
     _,presets=PresetLoader().load();events=[]
-    question='做一个问卷，统计团日活动参与'
+    question='点击问卷平台当前页面的创建入口'
     result=AgentLoop(model,registry,presets['general']).run([{'role':'user','content':question}],user_text=question,max_tokens=500,temperature=0,event_callback=lambda name,payload:events.append(name))
     assert result.status=='completed' and len(client.actions)==1 and model.round==7
     assert events.count('response_reset')==2

@@ -618,16 +618,23 @@ export function AIChatView({
   } = useResizablePanes();
   const mainSidebar = useMainSidebar();
   const [browserOpen, setBrowserOpen] = useState(
-    () =>
-      localStorage.getItem("sjtu.ai.browser-open") === "true" ||
-      (localStorage.getItem("sjtu.ai.browser-open") !== "false" &&
-        Boolean(window.pywebview?.api)),
+    () => localStorage.getItem("sjtu.ai.browser-open") === "true",
   );
-  const toggleBrowser = () =>
-    setBrowserOpen((value) => {
-      localStorage.setItem("sjtu.ai.browser-open", String(!value));
-      return !value;
-    });
+  const toggleBrowser = () => {
+    const next = configPage !== null || !browserOpen;
+    setConfigPage(null);
+    setBrowserOpen(next);
+    localStorage.setItem("sjtu.ai.browser-open", String(next));
+  };
+  useEffect(() => {
+    const open = () => {
+      setConfigPage(null);
+      setBrowserOpen(true);
+      localStorage.setItem("sjtu.ai.browser-open", "true");
+    };
+    window.addEventListener("sjtu-open-ai-browser", open);
+    return () => window.removeEventListener("sjtu-open-ai-browser", open);
+  }, []);
   const refreshSessions = useCallback(async () => {
     const result = await getAiChatSessions();
     setSessions(result.items);
@@ -2164,7 +2171,11 @@ export function AIChatView({
         </div>
 
         {browserOpen && !configPage && (
-          <AIBrowserPanel busy={visibleBusy} onClose={toggleBrowser} />
+          <AIBrowserPanel
+            active={isPresent}
+            busy={visibleBusy}
+            onClose={toggleBrowser}
+          />
         )}
         <AIChatTracePanel
           open={activityOpen && !configPage && !browserOpen}

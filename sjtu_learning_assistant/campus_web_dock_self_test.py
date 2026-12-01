@@ -59,7 +59,7 @@ def main():
                 original=browser.web
                 service.mount('questionnaire','default',rect,detached=True)
                 time.sleep(.2)
-                checks['detached_same_webview']=browser.web is original and browser.host_container.superview()==browser.window.contentView()
+                checks['legacy_detach_stays_embedded']=browser.web is original and browser.host_container.superview()==parent and not browser.window.isVisible()
                 service.mount('questionnaire','default',dict(rect,width=420,height=450))
                 time.sleep(.2)
                 checks['reattached_visible']=not browser.host_container.isHidden()
@@ -73,6 +73,8 @@ def main():
                 time.sleep(.2)
                 checks['hidden_readable']=any(v.get('value')=='确认后标题' for v in client.call('read',{'site':'questionnaire'},scope)['items'])
                 checks['hidden_keeps_host_alive']=process.poll() is None
+                AppHelper.callAfter(browser.show_primary);time.sleep(.2)
+                checks['background_open_does_not_show']=browser.host_container.isHidden() and not browser.window.isVisible()
         except Exception as exc:error.append(type(exc).__name__)
         finally:
             if broker:broker.close()

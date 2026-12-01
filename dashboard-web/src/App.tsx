@@ -14,7 +14,6 @@ import {
   type AssignmentTarget,
 } from "@/components/AssignmentsView";
 import type { CalendarEventItem } from "@/components/CalendarView";
-import { CampusWebView } from "@/components/CampusWebView";
 import { CloudDriveView } from "@/components/CloudDriveView";
 import { CourseMaterialsView } from "@/components/CourseMaterialsView";
 import { DeadlinesView } from "@/components/DeadlinesView";
@@ -147,6 +146,10 @@ function initialView(): ViewName {
     deadlines: "calendar",
     "canvas-agent": "ai-chat",
   };
+  if (requested === "campus-web") {
+    localStorage.setItem("sjtu.ai.browser-open", "true");
+    return "ai-chat";
+  }
   const value = aliases[requested] ?? (requested as ViewName);
   return views.includes(value) ? value : "overview";
 }
@@ -894,6 +897,11 @@ export default function App() {
       ? selectedLearnerCourseId
       : (learnerCourseIds[0] ?? null);
   const setView = (next: ViewName) => {
+    if (next === "campus-web") {
+      localStorage.setItem("sjtu.ai.browser-open", "true");
+      window.dispatchEvent(new Event("sjtu-open-ai-browser"));
+      next = "ai-chat";
+    }
     window.location.hash = `/${next}`;
     setViewState(next);
   };
@@ -1333,7 +1341,6 @@ export default function App() {
               )}
               {view === "videos" && <div ref={videoTarget} />}
               {view === "backup" && <CloudDriveView />}
-              {view === "campus-web" && <CampusWebView />}
               {view === "knowledge" && <KnowledgeCompilerView />}
               {view === "settings" && (
                 <SettingsView

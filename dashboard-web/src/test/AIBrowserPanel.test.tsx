@@ -47,6 +47,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 it("shows live identity and desktop policy without cloud binding confusion", async () => {
@@ -71,10 +72,40 @@ it("shows live identity and desktop policy without cloud binding confusion", asy
     }),
   );
 });
-it("detaches and can return the same browser panel", async () => {
-  render(<AIBrowserPanel onClose={() => {}} busy={true} />);
-  fireEvent.click(screen.getByLabelText("弹出浏览器"));
-  expect(screen.getByText("页面已弹出，AI 仍可使用此会话。")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "嵌回右侧" }));
-  expect(screen.queryByText("页面已弹出，AI 仍可使用此会话。")).toBeNull();
+it("keeps browser in the side panel and hides it when the workspace leaves", async () => {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+    x: 600,
+    y: 100,
+    width: 500,
+    height: 600,
+    top: 100,
+    left: 600,
+    bottom: 700,
+    right: 1100,
+    toJSON: () => ({}),
+  });
+  const view = render(<AIBrowserPanel onClose={() => {}} busy={true} />);
+  expect(screen.queryByLabelText("弹出浏览器")).toBeNull();
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith(
+      "campus_web_mount",
+      expect.objectContaining({ visible: true, detached: false }),
+    ),
+  );
+  view.rerender(
+    <AIBrowserPanel active={false} onClose={() => {}} busy={true} />,
+  );
+  await waitFor(() =>
+    expect(invoke).toHaveBeenLastCalledWith(
+      "campus_web_mount",
+      expect.objectContaining({ visible: false, detached: false }),
+    ),
+  );
+  view.unmount();
+  await waitFor(() =>
+    expect(invoke).toHaveBeenLastCalledWith(
+      "campus_web_mount",
+      expect.objectContaining({ visible: false, detached: false }),
+    ),
+  );
 });

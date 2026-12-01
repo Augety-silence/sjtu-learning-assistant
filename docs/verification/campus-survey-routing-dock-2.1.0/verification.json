@@ -1,0 +1,119 @@
+{
+  "date": "2026-12-01",
+  "version": "2.1.0",
+  "final_real_acceptance_passed": true,
+  "status": "installed_and_verified",
+  "primary_failures_fixed_in_source": [
+    "新建问卷附带docx被误分流",
+    "问卷新建混用DOM与结构化API",
+    "配置入口未退出配置页导致侧栏不显示",
+    "原生后台open强行置前独立窗口",
+    "网页新窗口另开浏览器"
+  ],
+  "tests": {
+    "targeted_python": 121,
+    "targeted_subtests": 21,
+    "frontend": 53,
+    "frontend_build": "passed",
+    "initial_native_frozen_package": "passed",
+    "latest_native_frozen_package": "passed",
+    "latest_targeted_python": 90,
+    "latest_frozen_checks": 73,
+    "latest_installed_sidebar_checks": 10
+  },
+  "initial_install": {
+    "completed_at": "2026-12-01 21:24:04",
+    "version": "2.1.0",
+    "changes": [
+      "问卷新建API路由",
+      "数字题与题目说明",
+      "普通请求加实际附件的私有验收入口"
+    ],
+    "configuration_preserved": true,
+    "protected_files": 70568,
+    "protected_files_changed": 0
+  },
+  "latest_source_not_installed": [],
+  "real_task": {
+    "id": "a2a16194-333a-4bd9-a554-b235f8c61bf6",
+    "session_id": "f54b0445-4727-4430-9b25-d71cabd64753",
+    "prompt": "创建公开问卷",
+    "attachment_id": 9,
+    "last_observed_status": "completed",
+    "last_observed_model_calls": 6,
+    "completed": true,
+    "saved": true,
+    "published": false,
+    "reason": "安装应用AI使用普通输入及实际DOCX附件，经API保存并由服务器回读核验。",
+    "questionnaire_id": 160358,
+    "verification_checks": {
+      "new_survey": true,
+      "public_draft": true,
+      "all_ten_questions": true,
+      "matches_model_design": true,
+      "scenario_order": true,
+      "all_choices": true,
+      "extra_space_option": true,
+      "numeric_prices": true,
+      "one_decimal_first_price": true,
+      "no_dom_route": true,
+      "layout_valid": true
+    },
+    "revision": "6cc6b99c65c4f8b32dab6044",
+    "access": "public",
+    "question_count": 10
+  },
+  "baseline_failures": {
+    "original": 3,
+    "confirmed_on_original_loop": true,
+    "native_init_cleanup_fixed_in_source": true,
+    "remaining_unrelated": 2,
+    "details": [
+      "日历恢复测试把真实恢复回合数误要求不超过原始max_steps",
+      "提前补充恢复测试同样使用原始回合数断言"
+    ]
+  },
+  "skill_audit": {
+    "builtin_conflicting_guidance": "updated",
+    "user_imported_skills": "audited",
+    "conflicting_skill_removed": {
+      "removed": true,
+      "id": "s-7c907ddde550",
+      "name": "sjtu-survey",
+      "reason": "优先页面快照、点击和填表，与系统问卷API工作流冲突",
+      "other_skills_unchanged": true
+    },
+    "user_skills_deleted": true
+  },
+  "github_pushed": false,
+  "latest_install": {
+    "installed_version": "2.1.0",
+    "app": "/Applications/SJTU Learning Assistant.app",
+    "backup": "/Users/bytedance/Applications/SJTU App Backups/before-2.1.0-20261201-220037",
+    "frontend_files": 277,
+    "frontend_matches": true,
+    "configuration_preserved": true,
+    "protected_files": 70568,
+    "protected_files_changed": 0,
+    "running": true,
+    "campus_web_entry_in_package": true,
+    "app_shell_startup": "passed",
+    "state": "/Users/bytedance/Applications/SJTU App Backups/install-2.1.0-20261201-220036.json"
+  },
+  "sidebar_acceptance": {
+    "runtime": "installed_application",
+    "passed": true,
+    "checks": {
+      "browser_is_embedded": true,
+      "no_popup_button": true,
+      "configuration_hides_browser": true,
+      "browser_button_returns_to_conversation": true,
+      "close_hides_native_view": true,
+      "background_api_does_not_show_window": true,
+      "reopen_same_session": true,
+      "leaving_hides_native_view": true,
+      "return_restores_native_view": true,
+      "survey_unchanged": true
+    }
+  }
+}

@@ -1,9 +1,7 @@
 import {
   ArrowLeft,
   ArrowRight,
-  ExternalLink,
   Globe,
-  Maximize2,
   MoreHorizontal,
   RefreshCw,
   X,
@@ -57,9 +55,11 @@ let viewportRevision = 0;
 export function AIBrowserPanel({
   onClose,
   busy,
+  active = true,
 }: {
   onClose: () => void;
   busy: boolean;
+  active?: boolean;
 }) {
   const viewport = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLElement>(null);
@@ -69,7 +69,6 @@ export function AIBrowserPanel({
   );
   const [profile, setProfile] = useState("default");
   const [mode, setMode] = useState("full");
-  const [detached, setDetached] = useState(false);
   const [error, setError] = useState("");
   const [optionsOpen, setOptionsOpen] = useState(false);
   const optionsTrigger = useRef<HTMLButtonElement>(null);
@@ -104,12 +103,19 @@ export function AIBrowserPanel({
           width: bounds.width,
           height: bounds.height,
         },
-        visible: visible && !modal && bounds.width > 10 && bounds.height > 10,
-        detached,
+        visible:
+          visible &&
+          active &&
+          !document.hidden &&
+          !modal &&
+          Boolean(viewport.current?.isConnected) &&
+          bounds.width > 10 &&
+          bounds.height > 10,
+        detached: false,
         revision: viewportRevision,
       });
     },
-    [site, profile, detached],
+    [site, profile, active],
   );
   useEffect(() => {
     let active = true;
@@ -174,12 +180,14 @@ export function AIBrowserPanel({
     });
     mutations.observe(document.body, { childList: true, subtree: true });
     window.addEventListener("resize", schedule);
+    document.addEventListener("visibilitychange", schedule);
     schedule();
     return () => {
       alive = false;
       observer.disconnect();
       mutations.disconnect();
       window.removeEventListener("resize", schedule);
+      document.removeEventListener("visibilitychange", schedule);
       window.cancelAnimationFrame(frame);
       void mount(false).catch(() => {});
     };
@@ -282,14 +290,6 @@ export function AIBrowserPanel({
             </span>
           </button>
           <div>
-            <button
-              type="button"
-              aria-label={detached ? "嵌回浏览器" : "弹出浏览器"}
-              title={detached ? "嵌回 AI 右侧" : "在独立窗口查看"}
-              onClick={() => setDetached(!detached)}
-            >
-              {detached ? <Maximize2 size={16} /> : <ExternalLink size={16} />}
-            </button>
             <button type="button" aria-label="隐藏浏览器栏" onClick={onClose}>
               <X size={16} />
             </button>
@@ -438,26 +438,16 @@ export function AIBrowserPanel({
           ref={viewport}
           aria-label="内嵌校内网页"
         >
-          {detached ? (
-            <div className="ai-browser-empty">
-              <p>页面已弹出，AI 仍可使用此会话。</p>
-              <button type="button" onClick={() => setDetached(false)}>
-                嵌回右侧
-              </button>
-            </div>
-          ) : snapshot?.supported === false ? (
+          {snapshot?.supported === false ? (
             <div className="ai-browser-empty">
               此实验目前支持 macOS 14 及以上。
             </div>
           ) : null}
         </div>
-        {(error || busy || state?.quality?.missing_create_control) && (
+        {(error || busy) && (
           <footer className="ai-browser-footer">
             <span role={error ? "alert" : undefined}>
-              {error ||
-                (state?.quality?.missing_create_control
-                  ? "创建控件识别需要检查"
-                  : "Agent 正在操作网页")}
+              {error || "Agent 正在执行任务"}
             </span>
           </footer>
         )}

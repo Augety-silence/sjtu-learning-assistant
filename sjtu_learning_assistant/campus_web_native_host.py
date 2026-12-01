@@ -66,7 +66,7 @@ class NativeCampusProcess:
                 if not value.get('visible',True) and value.get('site') != self.browser.site:return
             self.browser.handle(value)
     def finish(self):
-        if self.returncode is not None or self.closing:return
+        if self.returncode is not None or getattr(self,'closing',False):return
         self.closing=True
         if self.browser is not None:self.browser.shutdown()
         else:self.complete()

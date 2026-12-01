@@ -5,13 +5,14 @@ from copy import deepcopy
 import hashlib
 import html
 import json
+import math
 import re
 import secrets
 import threading
 
 from .campus_web import CampusWebError
 
-KINDS = {'short_text': 1, 'long_text': 1, 'single_choice': 3, 'multiple_choice': 2}
+KINDS = {'short_text': 1, 'long_text': 1, 'single_choice': 3, 'multiple_choice': 2, 'number': 5}
 IDENTITIES = {'name', 'mobile', 'code', 'email', 'organization'}
 BASE = 'https://wj.sjtu.edu.cn'
 
@@ -44,15 +45,32 @@ def validate_design(value):
         raise error('问卷需要 1 至 80 道题目。')
     result = []
     for item in questions:
-        if type(item) is not dict or set(item) - {'title', 'kind', 'choices', 'required', 'identity'}:
+        if type(item) is not dict or set(item) - {'title', 'kind', 'choices', 'required', 'identity', 'description', 'min', 'max', 'step', 'precision'}:
             raise error('题目字段无效。')
         kind = item.get('kind'); identity = item.get('identity')
         if kind not in KINDS:
-            raise error('当前问卷工具支持普通填空、多行填空、单选和多选。')
+            raise error('当前问卷工具支持普通填空、多行填空、单选、多选和数字题。')
         required = item.get('required', True)
         if type(required) is not bool:
             raise error('required 必须是布尔值。')
         question = {'title': text(item.get('title'), 500, '题目标题'), 'kind': kind, 'required': required}
+        if item.get('description'):
+            question['description'] = text(item['description'], 5000, '题目说明')
+        if kind == 'number':
+            for field in ('min', 'max', 'step'):
+                if field in item:
+                    numeric = item[field]
+                    if type(numeric) not in {int, float} or not math.isfinite(numeric) or field == 'step' and numeric <= 0:
+                        raise error('数字题 ' + field + ' 必须是有限数值，步长必须大于零。')
+                    question[field] = numeric
+            precision = item.get('precision', 0)
+            if type(precision) is not int or not 0 <= precision <= 6:
+                raise error('数字题 precision 必须是 0 至 6 的整数。')
+            question.update(step=item.get('step', 1), precision=precision)
+            if 'min' in question and 'max' in question and question['min'] > question['max']:
+                raise error('数字题最小值不能大于最大值。')
+        elif any(field in item for field in ('min', 'max', 'step', 'precision')):
+            raise error('数字限制仅用于 number 题型。')
         if identity:
             if identity not in IDENTITIES or kind != 'short_text' or access != 'login':
                 raise error('个人信息自动填充只用于需要登录的短填空题；公开问卷请使用普通填空。')
@@ -81,10 +99,17 @@ def ordered(questions):
 
 def question_summary(q):
     option = q.get('option') or {}
-    kind = {1: 'long_text' if option.get('multiline') else 'short_text', 3: 'single_choice', 2: 'multiple_choice'}.get(q.get('type'), 'unsupported')
+    kind = {1: 'long_text' if option.get('multiline') else 'short_text', 3: 'single_choice', 2: 'multiple_choice', 5: 'number'}.get(q.get('type'), 'unsupported')
     result = {'title': q.get('title', ''), 'kind': kind, 'required': bool(q.get('required')), 'question_id': q['id']}
     if q.get('type') in {2, 3}:
         result['choices'] = [i.get('title', '') for i in option.get('items', [])]
+    if q.get('description'):
+        description = re.sub(r'<br\s*/?>', '\n', q['description'], flags=re.I)
+        result['description'] = html.unescape(re.sub(r'<[^>]+>', '', description)).strip()
+    if q.get('type') == 5:
+        result.update(step=option.get('step', 1), precision=option.get('precision', 0))
+        if option.get('limit_min'): result['min'] = option.get('min')
+        if option.get('limit_max'): result['max'] = option.get('max')
     if option.get('auto_fill'):
         result['identity'] = option['auto_fill']
     return result
@@ -98,7 +123,7 @@ def revision(meta, questions):
 def make_plan(design, meta, existing):
     """保留题目ID与旧选项值，未表达的字段保留；已有答卷不允许结构修改。"""
     old = ordered(existing)
-    if any(q.get('type') not in {1, 2, 3} for q in old):
+    if any(q.get('type') not in {1, 2, 3, 5} for q in old):
         raise error('既有问卷包含本工具尚不支持的题型，不能整体重写。')
     by_title = {q.get('title'): q for q in old}
     if len(by_title) != len(old):
@@ -116,11 +141,16 @@ def make_plan(design, meta, existing):
             while qid in used: qid = secrets.randbelow(9_999_998) + 1
             used.add(qid); q = {'id': qid, 'new': True}
         q.update(type=code, row=position+1, col=1, width=24, title=item['title'], required=item['required'])
-        q.setdefault('description', ''); q.setdefault('hint', '请输入' if code == 1 else '请选择')
+        q['description'] = '<p>' + html.escape(item.get('description', '')).replace('\n', '<br/>') + '</p>' if item.get('description') else ''
+        q.setdefault('hint', '请输入' if code == 1 else '请选择')
         option = q.setdefault('option', {})
         if code == 1:
             option.update(multiline=item['kind'] == 'long_text', editable=True, type=0, auto_fill=item.get('identity', ''))
             option.setdefault('max_length', 0); option.setdefault('line_height', 4); option.setdefault('unique', False)
+        elif code == 5:
+            q['hint'] = '请输入数字'
+            option.update(limit_min='min' in item, min=item.get('min', 0), limit_max='max' in item, max=item.get('max', 100),
+                          step=item['step'], precision=item['precision'], is_percent=False)
         else:
             prior = {i.get('title'): i for i in option.get('items', [])}
             values = [int(i['value'][6:]) for i in option.get('items', []) if re.fullmatch(r'option[0-9]+', str(i.get('value')))]
@@ -223,6 +253,9 @@ class QuestionnaireService:
 def tool_schemas():
     question = {'type': 'object', 'additionalProperties': False, 'required': ['title', 'kind', 'required'], 'properties': {
         'title': {'type': 'string', 'maxLength': 500}, 'kind': {'type': 'string', 'enum': list(KINDS)},
+        'description': {'type': 'string', 'maxLength': 5000},
+        'min': {'type': 'number'}, 'max': {'type': 'number'}, 'step': {'type': 'number', 'exclusiveMinimum': 0},
+        'precision': {'type': 'integer', 'minimum': 0, 'maximum': 6},
         'required': {'type': 'boolean'}, 'choices': {'type': 'array', 'items': {'type': 'string'}, 'maxItems': 80},
         'identity': {'type': 'string', 'enum': sorted(IDENTITIES), 'description': '仅login问卷短填空可绑定校内身份自动填充；公开问卷省略。'}}}
     shared = {'profile': {'type': 'string', 'enum': ['default', 'secondary']}, 'questionnaire_id': {'type': 'integer', 'minimum': 1}, 'revision': {'type': 'string', 'pattern': '^[a-f0-9]{24}$'}}

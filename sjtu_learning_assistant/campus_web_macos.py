@@ -1,4 +1,4 @@
-"""独立的macOS校内网页窗口；WebKit页面没有本地业务桥接。"""
+"""应用侧栏中的macOS校内网页；WebKit页面没有本地业务桥接。"""
 from __future__ import annotations
 
 import json
@@ -109,6 +109,10 @@ class CampusWebDelegate(Foundation.NSObject, protocols=[objc.protocolNamed('WKNa
         kind = navigation_kind(url)
         if kind == 'external': self.owner.external(url); return None
         if kind not in {'campus', 'blank'}: self.owner.emit('blocked', view); return None
+        if self.owner.controlled:
+            # window.open与target=_blank仍在当前侧栏处理，不创建额外浏览器窗口。
+            if kind == 'campus': view.loadRequest_(action.request())
+            return None
         return self.owner.create_window(config=config, popup=True)
 
     def webView_didStartProvisionalNavigation_(self, view, navigation): self.owner.emit('opening', view)
@@ -157,7 +161,7 @@ class CampusBrowser:
         self.delegate = CampusWebDelegate.alloc().init(); self.delegate.owner = self
         self.views = {}; self.window = None; self.web = None; self.clearing = False; self.stopping = False
         self.phase = 'opening'
-        self.host_parent = None; self.host_container = None; self.placement = 'detached'; self.auth='unknown'; self.quality={}
+        self.host_parent = None; self.host_container = None; self.placement = 'hidden' if controlled else 'detached'; self.auth='unknown'; self.quality={}
         self.on_host_shutdown=None; self.probe_started=False
         self.automation_world = WebKit.WKContentWorld.worldWithName_('SJTU Campus Automation')
         self.automation_source = Path(__file__).with_name('campus_web_dom.js').read_text(encoding='utf-8')
@@ -203,7 +207,7 @@ class CampusBrowser:
         self.views[view]=(window,address,picker)
         if not popup: self.web=view;self.window=window;self.host_container=scroll
         window.center()
-        if show:window.makeKeyAndOrderFront_(None)
+        if show and not self.controlled:window.makeKeyAndOrderFront_(None)
         if not popup:self.restore_session()
         return view
 
@@ -214,6 +218,9 @@ class CampusBrowser:
         return alert.runModal() == AppKit.NSAlertFirstButtonReturn
 
     def external(self, url):
+        if self.controlled:
+            self.emit('blocked', self.web)
+            return
         if navigation_kind(url) not in {'campus','external'}: return
         origin='https://' + (urlsplit(url).hostname or '')
         if self.alert('将通过系统浏览器访问 '+origin+'。系统浏览器使用独立的登录态。',confirm=True):
@@ -350,18 +357,12 @@ class CampusBrowser:
         self.store.httpCookieStore().getAllCookies_(received)
 
     def mount(self, rect, visible, detached):
-        if self.host_parent is None:return
-        parent=self.host_parent
+        # 可见性只能由AI侧栏挂载请求决定。旧客户端detached参数也不能弹窗。
+        self.window.orderOut_(None)
         scroll=self.host_container
-        if detached:
-            if scroll.superview() != self.window.contentView():
-                scroll.removeFromSuperview();self.window.contentView().addSubview_(scroll)
-            scroll.setAutoresizingMask_(AppKit.NSViewWidthSizable | AppKit.NSViewHeightSizable)
-            size=self.window.contentView().bounds().size
-            scroll.setFrame_(Foundation.NSMakeRect(0,0,size.width,size.height-60));scroll.setHidden_(False)
-            self.placement='detached';self.window.makeKeyAndOrderFront_(None)
-        elif not visible:
-            scroll.setHidden_(True);self.window.orderOut_(None);self.placement='hidden'
+        parent=self.host_parent
+        if not visible or parent is None:
+            scroll.setHidden_(True);self.placement='hidden'
         else:
             if scroll.superview() != parent:
                 scroll.removeFromSuperview();parent.addSubview_(scroll)
@@ -369,7 +370,7 @@ class CampusBrowser:
             height=parent.bounds().size.height
             y=rect['y'] if parent.isFlipped() else height-rect['y']-rect['height']
             scroll.setFrame_(Foundation.NSMakeRect(rect['x'],y,rect['width'],rect['height']))
-            scroll.setHidden_(False);self.window.orderOut_(None);self.placement='embedded'
+            scroll.setHidden_(False);self.placement='embedded'
         self.emit(self.phase,self.web)
         if not self.probe_started:self.probe_started=True;AppHelper.callLater(1,self.probe_status)
 
@@ -394,13 +395,16 @@ class CampusBrowser:
         self.emit(self.phase, self.web)
 
     def show_primary(self):
+        if self.controlled:
+            # 后台打开、SSO恢复与API任务不抢占用户界面，也不重新显示已关闭的侧栏。
+            self.window.orderOut_(None)
+            self.emit(self.phase,self.web)
+            return
         if self.host_container:self.host_container.setHidden_(False)
-        if self.host_parent is not None and self.host_container is not None and self.host_container.superview() == self.host_parent:
-            self.host_container.setHidden_(False);self.placement="embedded";self.emit(self.phase,self.web);return
-        self.placement="detached"
+        self.placement='detached'
         self.window.makeKeyAndOrderFront_(None)
         AppKit.NSApp.activateIgnoringOtherApps_(True)
-        self.emit(self.phase, self.web)
+        self.emit(self.phase,self.web)
 
     def open_site(self, site):
         if self.clearing: return

@@ -80,3 +80,28 @@ def test_resume_is_fixed_and_owned(active,monkeypatch):
     prompt=b.calls[-1][1]['content']
     assert '不要创建第二份问卷' in prompt and 'propose_campus_survey_save' in prompt
     with pytest.raises(CampusWebError):d('test_ai_resume',{'session_id':'synthetic-session','questionnaire_id':160336,'content':'arbitrary'},'local-ai-acceptance')
+
+
+def test_attachment_acceptance_uses_only_natural_user_prompt(active,monkeypatch):
+    d,b=active
+    monkeypatch.setattr(d,'_attachment_target',lambda:None)
+    value=d('test_ai_start',{'scenario':'public_attachment_create'},'local-ai-acceptance')
+    assert value['title'] is None
+    args=b.calls[-1][1]
+    assert args['content']=='创建公开问卷' and args['attachment_ids']==[9]
+    assert 'campus_' not in args['content']
+
+
+@pytest.mark.parametrize('arguments',[{'action':'arbitrary'},{'action':'open','script':'secret'},{}])
+def test_browser_ui_acceptance_rejects_arbitrary_actions(active,arguments):
+    d,b=active
+    with pytest.raises(CampusWebError):d('test_ai_browser_ui',arguments,'local-ai-acceptance')
+    assert not b.calls
+
+def test_browser_ui_acceptance_uses_only_fixed_app_actions(active):
+    d,b=active
+    b._campus_ui_evaluate=lambda script:b.calls.append(('ui',script)) or {'panel':True}
+    assert d('test_ai_browser_ui',{'action':'open'},'local-ai-acceptance')['dispatched']
+    assert 'sjtu-open-ai-browser' in b.calls[-1][1]
+    assert d('test_ai_browser_ui',{'action':'status'},'local-ai-acceptance')['ui']['panel']
+    with pytest.raises(CampusWebError):d('test_ai_browser_ui',{'action':'open'},'model-scope')

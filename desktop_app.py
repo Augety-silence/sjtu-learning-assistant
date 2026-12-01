@@ -3057,6 +3057,7 @@ def run_desktop_app() -> int:
                 if instance is None:raise RuntimeError('主窗口尚未就绪')
                 return instance.webview
             bridge._campus_view_provider=campus_view_provider
+            bridge._campus_ui_evaluate=window.evaluate_js
         if windows_frontend:
             windows_frontend.attach(window)
         _install_recording_asr_quit_guard(window, service)

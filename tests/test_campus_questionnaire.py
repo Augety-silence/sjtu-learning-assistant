@@ -151,3 +151,22 @@ def test_release_of_already_published_verified_survey_is_idempotent(tmp_path):
             assert result['execution']['published']
         assert p.calls.count(('release',1))==1
     finally:b.vault.close()
+
+
+def test_numeric_precision_bounds_description_and_server_read(tmp_path):
+    p=Platform();b=CampusWebBroker(tmp_path,lambda:p,access_provider=lambda:'full')
+    d={'title':'价格调研','access':'public','questions':[{'title':'太便宜不敢买的价格','kind':'number','required':True,'min':0,'step':0.1,'precision':1,'description':'请输入金额（元）\n保留一位小数'}]}
+    try:
+        saved=dispatch(b,'survey_save',{'design':d})
+        assert saved['execution']['saved'] and saved['execution']['verified']
+        question=saved['execution']['questions'][0]
+        assert question['kind']=='number' and question['precision']==1 and question['step']==0.1
+        assert question['description']==d['questions'][0]['description']
+        assert p.questions[1][0]['type']==5 and p.questions[1][0]['option']['limit_min']
+        assert not p.questions[1][0]['option']['limit_max']
+    finally:b.vault.close()
+
+@pytest.mark.parametrize('fields',[{'min':10,'max':1},{'step':0},{'precision':-1},{'precision':True},{'max':float('inf')}])
+def test_bad_numeric_constraints_never_write(fields):
+    d={'title':'价格','access':'public','questions':[dict(title='金额',kind='number',required=True,**fields)]}
+    with pytest.raises(CampusWebError):validate_design(d)

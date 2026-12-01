@@ -1,0 +1,188 @@
+{
+  "task_id": "a2a16194-333a-4bd9-a554-b235f8c61bf6",
+  "session_id": "f54b0445-4727-4430-9b25-d71cabd64753",
+  "title": null,
+  "started": true,
+  "runtime": "installed_application",
+  "scenario": "public_attachment_create",
+  "prompt": "创建公开问卷",
+  "attachment_id": 9,
+  "version": "2.1.0",
+  "task_status": "completed",
+  "model_calls": 6,
+  "tools": [
+    {
+      "name": "campus_web_status",
+      "status": "ok"
+    },
+    {
+      "name": "campus_web_open",
+      "status": "ok"
+    },
+    {
+      "name": "search_ai_attachments",
+      "status": "ok"
+    },
+    {
+      "name": "read_ai_attachment_text",
+      "status": "ok"
+    },
+    {
+      "name": "campus_web_status",
+      "status": "ok"
+    },
+    {
+      "name": "propose_campus_survey_save",
+      "status": "ok"
+    },
+    {
+      "name": "campus_survey_read",
+      "status": "ok"
+    }
+  ],
+  "checks": {
+    "new_survey": true,
+    "public_draft": true,
+    "all_ten_questions": true,
+    "matches_model_design": true,
+    "scenario_order": true,
+    "all_choices": true,
+    "extra_space_option": true,
+    "numeric_prices": true,
+    "one_decimal_first_price": true,
+    "no_dom_route": true,
+    "layout_valid": true
+  },
+  "server": {
+    "questionnaire_id": 160358,
+    "title": "需求场景验证与定价研究问卷",
+    "revision": "6cc6b99c65c4f8b32dab6044",
+    "access": "public",
+    "published": false,
+    "answer_count": 0,
+    "questions": [
+      {
+        "title": "【一般场景】你在家或学校、工作场所，想吃猪脚饭了。你会选择以下哪种产品？",
+        "kind": "single_choice",
+        "required": true,
+        "question_id": 10822618,
+        "choices": [
+          "A. 网购预制卤猪肘",
+          "B. 普通外卖猪肘饭",
+          "C. 猪脚饭预制包",
+          "D. 自热猪脚饭"
+        ],
+        "description": "A. 网购预制卤猪肘（需要刷锅、切配、热米饭，耗时约 20-30 分钟）\nB. 普通外卖猪肘饭（下单到送达预计 30-40 分钟，期间你可以继续工作）\nC. 猪脚饭预制包（微波炉【不一定有】 10 分钟，洗碗与餐具 5 分钟）\nD. 自热猪脚饭（加水等待 12 分钟，即开即食）"
+      },
+      {
+        "title": "【时间压力场景】你正处于高强度的加班或学习中，闲暇时间非常有限，之后必须立即投入下一项任务。你不仅饿，而且极度追求效率。你会选择以下哪种产品？",
+        "kind": "single_choice",
+        "required": true,
+        "question_id": 10822619,
+        "choices": [
+          "A. 网购预制卤猪肘",
+          "B. 普通外卖猪肘饭",
+          "C. 猪脚饭预制包",
+          "D. 自热猪脚饭"
+        ],
+        "description": "A. 网购预制卤猪肘（需要刷锅、切配、热米饭，耗时约 20-30 分钟）\nB. 普通外卖猪肘饭（下单到送达预计 30-40 分钟，期间你可以继续工作）\nC. 猪脚饭预制包（微波炉【不一定有】 10 分钟，洗碗与餐具 5 分钟）\nD. 自热猪脚饭（加水等待 12 分钟，即开即食）"
+      },
+      {
+        "title": "【空间条件受限场景】你正在高铁站候车、在没有外卖配送覆盖的郊区露营，或者在深夜的公司茶水间，周围没有炉灶或餐具。你会选择以下哪种产品？",
+        "kind": "single_choice",
+        "required": true,
+        "question_id": 10822620,
+        "choices": [
+          "A. 网购预制卤猪肘",
+          "B. 普通外卖猪肘饭",
+          "C. 猪脚饭预制包",
+          "D. 自热猪脚饭",
+          "E. 不吃/吃饼干面包充饥"
+        ],
+        "description": "A. 网购预制卤猪肘（需要刷锅、切配、热米饭，耗时约 20-30 分钟）\nB. 普通外卖猪肘饭（下单到送达预计 30-40 分钟）\nC. 猪脚饭预制包（需微波炉10 分钟，洗碗与餐具 5 分钟）\nD. 自热猪脚饭（需加水等待 12 分钟，即开即食）\nE. 不吃/吃饼干面包充饥。"
+      },
+      {
+        "title": "【食品安全敏感场景】最近新闻报道了预制菜，虽然知道预制菜是合法合规的，但你还是有所顾虑，据你所知大部分猪脚饭都是预制的，但你还是想吃。你会选择以下哪种产品？",
+        "kind": "single_choice",
+        "required": true,
+        "question_id": 10822621,
+        "choices": [
+          "A. 网购预制卤猪肘",
+          "B. 普通外卖猪肘饭",
+          "C. 猪脚饭预制包",
+          "D. 自热猪脚饭"
+        ],
+        "description": "A. 网购预制卤猪肘\nB. 普通外卖猪肘饭（一般是预制的）\nC. 猪脚饭预制包（称用优质米和肉）\nD. 自热猪脚饭（标准生产，无菌封装，配料表透明）"
+      },
+      {
+        "title": "【囤货/防御性消费场景】连续降雨导致不想出门，你希望家里有一些食物储备。你会选择以下哪种产品？",
+        "kind": "single_choice",
+        "required": true,
+        "question_id": 10822622,
+        "choices": [
+          "A. 网购预制卤猪肘",
+          "B. 普通外卖猪肘饭",
+          "C. 猪脚饭预制包",
+          "D. 自热猪脚饭"
+        ],
+        "description": "A. 网购预制卤猪肘（需要刷锅、切配、热米饭，耗时约 20-30 分钟）\nB. 普通外卖猪肘饭（下单到送达预计 30-40 分钟，无法保存）\nC. 猪脚饭预制包（微波炉10 分钟，洗碗与餐具 5 分钟）\nD. 自热猪脚饭（加水等待 12 分钟，即开即食）"
+      },
+      {
+        "title": "【“伪下厨”心理奖励场景】虽然你很累，但你觉得吃外卖太颓废了。你希望这顿晚餐看起来像是一份“正经的饭”，最好能摆个盘，拍个照发朋友圈。你会选择以下哪种产品？",
+        "kind": "single_choice",
+        "required": true,
+        "question_id": 10822623,
+        "choices": [
+          "A. 网购预制卤猪肘",
+          "B. 普通外卖猪肘饭",
+          "C. 猪脚饭预制包",
+          "D. 自热猪脚饭"
+        ],
+        "description": "A. 网购预制卤猪肘（需要刷锅、切配、热米饭，耗时约 20-30 分钟）\nB. 普通外卖猪肘饭（下单到送达预计 30-40 分钟，期间你可以继续工作）\nC. 猪脚饭预制包（微波炉【不一定有】 10 分钟，洗碗与餐具 5 分钟）\nD. 自热猪脚饭（加水等待 12 分钟，即开即食）"
+      },
+      {
+        "title": "Q1. (太便宜以至于不敢买) 价格低到多少元时，您会觉得这个产品可能是劣质材料做的，从而不敢购买？",
+        "kind": "number",
+        "required": true,
+        "question_id": 10822624,
+        "description": "请输入数字，需精确到小数点后一位。",
+        "step": 0.1,
+        "precision": 1
+      },
+      {
+        "title": "Q2. (划算/性价比高) 价格在多少元时，您会觉得这个产品非常划算，一定会购买？",
+        "kind": "number",
+        "required": true,
+        "question_id": 10822625,
+        "description": "请输入数字。",
+        "step": 1,
+        "precision": 0
+      },
+      {
+        "title": "Q3. (有点贵但会买) 价格在多少元时，您会觉得虽然有点贵，但考虑到它的便利性，还是愿意购买？",
+        "kind": "number",
+        "required": true,
+        "question_id": 10822626,
+        "description": "请输入数字。",
+        "step": 1,
+        "precision": 0
+      },
+      {
+        "title": "Q4. (太贵绝对不买) 价格高到多少元时，无论它多方便，您都绝对不会购买？",
+        "kind": "number",
+        "required": true,
+        "question_id": 10822627,
+        "description": "请输入数字。",
+        "step": 1,
+        "precision": 0
+      }
+    ],
+    "edit_url": "https://wj.sjtu.edu.cn/questionnaire/edit/160358",
+    "fill_url": "https://wj.sjtu.edu.cn/q/zJuwrdoC",
+    "layout_valid": true,
+    "verified": true,
+    "status": "ready",
+    "source": "platform_api"
+  },
+  "passed": true
+}

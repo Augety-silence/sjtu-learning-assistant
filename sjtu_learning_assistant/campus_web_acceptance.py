@@ -13,6 +13,8 @@ class CampusAIAcceptance:
     def __call__(self, operation, arguments, scope):
         if not local_test_enabled(self.root) or scope!='local-ai-acceptance':
             raise CampusWebError('本机 AI 验收未启用。')
+        if operation=='test_ai_browser_ui':
+            return self._browser_ui(arguments)
         if operation=='test_ai_authorize':
             if arguments:raise CampusWebError('授权不接受参数。')
             with self.lock:
@@ -23,7 +25,7 @@ class CampusAIAcceptance:
                     self.authorization={'authorized':state in {'ready','migration_required'},'state':state}
                 return dict(self.authorization)
         if operation=='test_ai_start':
-            if arguments!={'scenario':'survey_release'}:raise CampusWebError('验收场景无效。')
+            if arguments not in ({'scenario':'survey_release'}, {'scenario':'public_attachment_create'}):raise CampusWebError('验收场景无效。')
             with self.lock:
                 for task in self.tasks:
                     if self.bridge._service.ai_task_status(task)['task']['status'] not in {'completed','failed','cancelled'}:
@@ -46,8 +48,14 @@ class CampusAIAcceptance:
                     '遇历史答卷丢失警告立即取消并停止；出现真实认证、缺少能力或预算阻塞时明确未完成项。'
                     '不要用已填写或applied代替保存和发布成功，最后给出新问卷ID、真实已完成步骤及填写链接。'
                 )
+                attachment_ids = []
+                if arguments['scenario'] == 'public_attachment_create':
+                    self._attachment_target()
+                    prompt = '创建公开问卷'
+                    attachment_ids = [9]
+                    title = None
                 session=self.bridge._ai_chat_new({'model':'deepseek-chat','thinking_depth':'standard','preset_id':'general'})
-                value=self.bridge._ai_chat_stream_start({'session_id':session['id'],'content':prompt,'model':'deepseek-chat','thinking_depth':'standard','preset_id':'general'})
+                value=self.bridge._ai_chat_stream_start({'session_id':session['id'],'content':prompt,'model':'deepseek-chat','thinking_depth':'standard','preset_id':'general', **({'attachment_ids': attachment_ids} if attachment_ids else {})})
                 task=value['task']['id'];self.tasks.add(task)
                 return {'task_id':task,'session_id':session['id'],'title':title,'started':True,'runtime':'installed_application'}
         if operation=='test_ai_resume':
@@ -113,3 +121,43 @@ class CampusAIAcceptance:
         if page.get('answer_count') or (page.get('title')!=match[1] and (page.get('published') or page.get('title') not in {'团日活动参与统计','问卷标题'})):
             raise CampusWebError('指定问卷不是未发放且无答卷的本轮验收草稿。')
         return match[1]
+
+
+    def _attachment_target(self):
+        """固定用户已经上传的测试文档；私有测试入口不接受任意正文或文件ID。"""
+        from sqlalchemy.orm import Session
+        from .models import AIManagedFile
+        with Session(self.bridge._service.engine) as session:
+            item = session.get(AIManagedFile, 9)
+            if item is None or item.name != '问卷(1).docx' or item.derivative is None or item.derivative.text_status != 'ready':
+                raise CampusWebError('本轮问卷测试附件未就绪。')
+
+
+    def _browser_ui(self, arguments):
+        """只允许固定的应用侧栏验收动作，调用方不能提供脚本、网址或网页内容。"""
+        actions={
+            'open': "location.hash='/ai-chat';window.dispatchEvent(new Event('sjtu-open-ai-browser'));true",
+            'config': "(()=>{const e=Array.from(document.querySelectorAll('.ui2-config-bars button')).find(e=>e.textContent.trim()==='技能配置');if(!e)throw Error('missing-config');e.click();return true})()",
+            'browser': "(()=>{const e=Array.from(document.querySelectorAll('.ui2-config-bars button')).find(e=>e.textContent.trim()==='浏览器');if(!e)throw Error('missing-browser');e.click();return true})()",
+            'close': "(()=>{const e=document.querySelector('button[aria-label=\"隐藏浏览器栏\"]');if(!e)throw Error('missing-close');e.click();return true})()",
+            'leave': "location.hash='/overview';true",
+            'return': "location.hash='/ai-chat';true",
+        }
+        if set(arguments)!={'action'} or arguments['action'] not in {*actions,'status'}:
+            raise CampusWebError('侧栏验收动作无效。')
+        evaluate=getattr(self.bridge,'_campus_ui_evaluate',None)
+        if evaluate is None:raise CampusWebError('应用主界面未就绪。')
+        action=arguments['action']
+        if action!='status':
+            evaluate(actions[action])
+            return {'action':action,'dispatched':True,'runtime':'installed_application'}
+        ui=evaluate("(()=>{const p=document.querySelector('.ai-browser-panel'),v=document.querySelector('.ai-browser-viewport'),r=v?.getBoundingClientRect(),c=document.querySelector('.ai-conversation');return {conversation:!!c&&!c.hidden,panel:!!p,config:!!document.querySelector('section.ui2-config-page[aria-label=\"技能配置\"]'),popup_button:!!document.querySelector('[aria-label=\"弹出浏览器\"]'),viewport:r?{x:r.x,y:r.y,width:r.width,height:r.height}:null}})()")
+        if type(ui) is not dict:raise CampusWebError('主界面未返回验收状态。')
+        native=[]
+        service=getattr(self.bridge,'_campus_browser',None)
+        if service is not None:
+            for process in service.processes.values():
+                b=getattr(process,'browser',None)
+                if b is not None:
+                    native.append({'placement':b.placement,'window_visible':bool(b.window.isVisible()),'surface_hidden':bool(b.host_container.isHidden()),'alive':process.poll() is None})
+        return {'ui':ui,'native':native,'runtime':'installed_application'}

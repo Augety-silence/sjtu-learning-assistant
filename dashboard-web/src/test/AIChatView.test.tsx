@@ -24,6 +24,16 @@ import {
 } from "@/lib/api";
 import { cleanup, fireEvent, render, screen, waitFor } from "@/test/render";
 
+vi.mock("@/components/AIBrowserPanel", () => ({
+  AIBrowserPanel: ({ onClose }: { onClose: () => void }) => (
+    <aside aria-label="Agent 浏览器">
+      <button type="button" onClick={onClose}>
+        隐藏浏览器栏
+      </button>
+    </aside>
+  ),
+}));
+
 const preset = {
   id: "general",
   name: "学习数据 Agent",
@@ -2030,4 +2040,33 @@ it("配置卡片的无载荷通知会重新读取本地设置，保持会话可�
   fireEvent(window, new Event("sjtu-settings-changed"));
   await waitFor(() => expect(getSettings).toHaveBeenCalledTimes(before + 1));
   expect(screen.getByRole("textbox", { name: "输入问题" })).toBeTruthy();
+});
+
+it("浏览器入口从配置页返回原对话并展开侧栏，关闭后保留草稿", async () => {
+  render(<AIChatView onBack={vi.fn()} />);
+  const input = await screen.findByRole("textbox", { name: "输入问题" });
+  fireEvent.change(input, { target: { value: "尚未发送的问卷要求" } });
+  fireEvent.click(screen.getByRole("button", { name: "技能配置" }));
+  expect(await screen.findByRole("region", { name: "技能配置" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "浏览器" }));
+  expect(
+    await screen.findByRole("complementary", { name: "Agent 浏览器" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "技能配置" })).toBeNull();
+  expect(
+    (screen.getByRole("textbox", { name: "输入问题" }) as HTMLTextAreaElement)
+      .value,
+  ).toBe("尚未发送的问卷要求");
+  fireEvent.click(screen.getByRole("button", { name: "隐藏浏览器栏" }));
+  expect(
+    screen.queryByRole("complementary", { name: "Agent 浏览器" }),
+  ).toBeNull();
+  fireEvent(window, new Event("sjtu-open-ai-browser"));
+  expect(
+    await screen.findByRole("complementary", { name: "Agent 浏览器" }),
+  ).toBeTruthy();
+  expect(
+    (screen.getByRole("textbox", { name: "输入问题" }) as HTMLTextAreaElement)
+      .value,
+  ).toBe("尚未发送的问卷要求");
 });
