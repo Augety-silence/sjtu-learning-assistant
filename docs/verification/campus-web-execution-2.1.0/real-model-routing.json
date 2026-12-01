@@ -1,0 +1,86 @@
+{
+  "real_model": "deepseek-chat",
+  "read_only": true,
+  "secret_output": false,
+  "status": "completed",
+  "tools": [
+    {
+      "name": "campus_web_status",
+      "phase": "prefetch",
+      "status": "ok"
+    },
+    {
+      "name": "campus_web_open",
+      "phase": "prefetch",
+      "status": "ok"
+    },
+    {
+      "name": "campus_web_status",
+      "phase": "model",
+      "status": "ok"
+    },
+    {
+      "name": "campus_web_read",
+      "phase": "model",
+      "status": "ok"
+    }
+  ],
+  "web_read_called": true,
+  "legacy_denial": false,
+  "elapsed_seconds": 26.2,
+  "live_web_state": {
+    "supported": true,
+    "profiles": [
+      {
+        "id": "default",
+        "label": "默认账户"
+      },
+      {
+        "id": "secondary",
+        "label": "备用账户"
+      }
+    ],
+    "sites": [
+      {
+        "id": "drive",
+        "label": "交大云盘",
+        "url": "https://pan.sjtu.edu.cn/"
+      },
+      {
+        "id": "canvas",
+        "label": "Canvas",
+        "url": "https://oc.sjtu.edu.cn/"
+      },
+      {
+        "id": "mail",
+        "label": "交大邮箱",
+        "url": "https://mail.sjtu.edu.cn/"
+      },
+      {
+        "id": "questionnaire",
+        "label": "交大问卷",
+        "url": "https://wj.sjtu.edu.cn/"
+      },
+      {
+        "id": "community",
+        "label": "水源社区",
+        "url": "https://shuiyuan.sjtu.edu.cn/"
+      }
+    ],
+    "states": [
+      {
+        "phase": "authenticating",
+        "site": "questionnaire",
+        "host": "jaccount.sjtu.edu.cn",
+        "profile": "default"
+      }
+    ],
+    "cloud_connection": {
+      "status": "connected",
+      "profile": "default",
+      "automatic": true
+    },
+    "platform_scope": "macOS 14及以上实验入口；Windows暂使用系统浏览器。"
+  },
+  "passed": true
+}

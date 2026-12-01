@@ -80,6 +80,28 @@ def run():
             checks['save_result_verified']='修改后的问卷标题 已保存' in read['text']
             exported=client.call('export',dict(site='questionnaire',export_ref=read['exports'][0]['export_ref']),scope)
             checks['local_statistics']=exported['total_rows']==3 and exported['statistics'][0]['numeric']['mean']==2
+            # 使用冻结包的真实AgentLoop与registry走到原生WebKit，网络模型仅用替身。
+            from dataclasses import replace
+            from sqlalchemy import create_engine
+            from .agent_runtime import AgentLoop,PresetLoader,ReadOnlyToolRegistry
+            engine=create_engine('sqlite://');requests=[]
+            class Model:
+                def chat_completion(self,messages,**kwargs):
+                    requests.append((messages,kwargs))
+                    if len(requests)==1:
+                        return {'content':'','tool_calls':[{'id':'native-chat-read','type':'function','function':{'name':'campus_web_read','arguments':json.dumps({'site':'questionnaire'})}}]}
+                    return {'content':'已回读演示问卷页面。','tool_calls':[]}
+            try:
+                _,presets=PresetLoader().load()
+                preset=replace(presets['general'],allowed_tools=('campus_web_status','campus_web_open','campus_web_read','propose_campus_web_action','campus_web_read_export'))
+                registry=ReadOnlyToolRegistry(engine,campus_web=client,config_scope=scope)
+                question='读取内置浏览器的问卷平台当前页面'
+                result=AgentLoop(Model(),registry,preset).run([{'role':'assistant','content':'旧版本无法读取内置浏览器。'},{'role':'user','content':question}],user_text=question,max_tokens=500,temperature=0)
+                names={d['function']['name'] for d in requests[0][1]['tools']}
+                checks['chat_tools_exposed']={'campus_web_read','propose_campus_web_action'}<=names
+                checks['chat_read_native']=any(m.get('name')=='campus_web_read' and '演示问卷' in m['content'] for m in requests[-1][0]) and result.status=='completed'
+                checks['chat_old_history_current_capability']='无须用户添加MCP' in requests[0][0][0]['content']
+            finally:engine.dispose()
         finally:broker.close();service.close()
         cloud_mode=True;writes=[]
         cloud_service=CampusWebService(root,launcher=launch,supported=True,cloud_token_handler=writes.append)

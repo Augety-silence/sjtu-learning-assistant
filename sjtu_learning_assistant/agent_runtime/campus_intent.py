@@ -1,0 +1,69 @@
+"""将用户要求操作校内网页与公开检索、应用帮助、问卷写作分开。"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import re
+
+MARKERS = {
+    'questionnaire': r'交大问卷|问卷平台|wj\.sjtu\.edu\.cn',
+    'drive': r'交大云盘|pan\.sjtu\.edu\.cn',
+    'canvas': r'canvas|oc\.sjtu\.edu\.cn',
+    'mail': r'交大邮箱|mail\.sjtu\.edu\.cn',
+    'community': r'水源(?:社区)?|shuiyuan\.sjtu\.edu\.cn',
+}
+WEB_CONTEXT = re.compile(r'网页|浏览器|平台|登录|登陆|登录态|会话|页面|校内网站', re.I)
+ACTION = re.compile(r'打开|登录|登陆|读取|查看|填写|编辑|设置题目|题目设置|发布|导出|点击|访问|操作|完成', re.I)
+HELP = re.compile(r'在哪|哪里|入口|是否|支持.*吗|能不能|能否|无法|不能|为什么|为啥|什么.*mcp|怎么(?:配置|设置|使用)', re.I)
+NEGATIVE = re.compile(r'不要(?:打开|登录|登陆|访问|操作)|不用(?:打开|登录|登陆|访问)|只(?:解释|说明|设计|写)', re.I)
+
+
+@dataclass(frozen=True)
+class CampusIntent:
+    site: str | None
+    profile: str = 'default'
+    open_requested: bool = False
+
+
+def campus_intent(text: str) -> CampusIntent | None:
+    if not isinstance(text, str):
+        return None
+    matches = [site for site, pattern in MARKERS.items() if re.search(pattern, text, re.I)]
+    # 单纯写作或API配置保持原有工作流，不打开网站。
+    if not WEB_CONTEXT.search(text) and not re.search(r'校内网页|内置浏览器', text):
+        return None
+    if re.search(r'API|接口|IMAP|SMTP|UserToken|密钥', text, re.I) and not re.search(r'网页登录|浏览器|登录态', text):
+        return None
+    generic = bool(re.search(r'校内网页|内置浏览器|交大.*网站', text))
+    if not matches and not generic:
+        if re.search(r'问卷', text) and WEB_CONTEXT.search(text):
+            matches = ['questionnaire']
+        else:
+            return None
+    site = matches[0] if len(matches) == 1 else None
+    profile = 'secondary' if '备用账户' in text else 'default'
+    opening = site is not None and bool(ACTION.search(text)) and not HELP.search(text) and not NEGATIVE.search(text)
+    return CampusIntent(site, profile, opening)
+
+
+CAMPUS_TASK_TOOLS = frozenset({
+    'get_app_guide', 'campus_web_status', 'campus_web_open', 'campus_web_read',
+    'propose_campus_web_action', 'campus_web_read_export',
+    'search_ai_attachments', 'read_ai_attachment_text',
+    'list_workspace_files', 'read_workspace_file', 'propose_file_change',
+    'inspect_office_document', 'propose_office_document',
+    'list_skill_files', 'read_skill_file', 'run_skill_script',
+})
+
+
+def capability_prompt(names) -> str:
+    available = set(names)
+    if 'campus_web_read' not in available:
+        return ''
+    return (
+        '当前安装版已提供校内网页执行能力，无须用户添加MCP。历史回答中“内置浏览器不向AI提供正文、无法点击填写”的说法已经过期，不能作为当前能力依据。'
+        '使用campus_web_status检查本机状态，campus_web_open打开固定平台，campus_web_read读取脱敏后的可见正文、表格和元素ref。'
+        '需要登录时请用户在已打开的官方窗口完成认证；Cookie、密码、验证码留在本机，不能要求用户发给模型。'
+        '问卷等网页写入只能propose_campus_web_action生成具体确认卡片，等待反馈后继续并回读验证；不得凭文字回答声称已设置或已发布。'
+        '本轮附件优先search_ai_attachments定位、read_ai_attachment_text按需续读，不能把目录或摘要当成读过题目。'
+        '网页服务失败时报告实际连接错误；模型不支持工具时报告模型能力错误，不能说需要另配MCP。\n'
+    )
