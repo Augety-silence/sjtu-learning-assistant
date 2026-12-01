@@ -103,6 +103,72 @@ def test_short_followup_does_not_cross_new_task_or_inherit_assistant():
 def test_named_platform_creation_has_browser_intent():
     assert campus_intent('创建交大问卷').site=='questionnaire'
 
+@pytest.mark.parametrize('text', ['做一个问卷，统计团日活动参与', '制作一份团日活动问卷', '新建问卷'])
+def test_natural_survey_creation_opens_web_task(text):
+    intent=campus_intent(text)
+    assert intent.site=='questionnaire' and intent.open_requested
+
+def test_compound_confirmation_inherits_natural_survey_task():
+    text='OK确认的，都用你说的'
+    history=[{'role':'user','content':'做一个问卷，统计团日活动参与'},{'role':'assistant','content':'标题和内容你确认一下'},{'role':'user','content':text}]
+    inherited=AgentLoop._followup_question(history,text)
+    assert '团日活动参与' in inherited and campus_intent(inherited).site=='questionnaire'
+
+def test_page_handles_bind_to_local_snapshot_and_do_not_cross_sites():
+    import uuid
+    from sjtu_learning_assistant.agent_runtime.tools import AgentToolError
+    identity=str(uuid.uuid4())
+    class Client:
+        def call(self,operation,arguments,scope):
+            if operation=='read':return dict(status='ready',snapshot_id=identity,text='页面正文',items=[{'ref':'e1','label':'创建问卷'}])
+            assert arguments['snapshot_id']==identity
+            return dict(status='applied',proposal_id='web-test',target='campus_web')
+    engine=create_engine('sqlite://')
+    registry=ReadOnlyToolRegistry(engine,campus_web=Client(),config_scope='test-session')
+    allowed=('campus_web_read','propose_campus_web_action')
+    page=registry.execute('campus_web_read',{'site':'questionnaire'},allowed).result
+    assert page['snapshot_id']=='p1'
+    action=dict(site='questionnaire',snapshot_id='p1',ref='e1',operation='click')
+    result=registry.execute('propose_campus_web_action',action,allowed)
+    assert result.result_summary['approval']=='applied'
+    with pytest.raises(AgentToolError) as error:
+        registry.execute('propose_campus_web_action',dict(action,site='drive'),allowed)
+    assert error.value.retryable and error.value.category=='conflict'
+    engine.dispose()
+
+def test_full_access_repairs_confirmation_and_bad_page_reference():
+    import uuid
+    class Client:
+        def __init__(self):self.actions=[]
+        def call(self,operation,args,scope):
+            if operation=='status':return {'supported':True,'access_mode':'full','states':[]}
+            if operation=='open':return {'status':'opening'}
+            if operation=='read':return {'status':'ready','snapshot_id':str(uuid.uuid4()),'items':[{'ref':'e1','label':'创建问卷'}],'text':'我创建的问卷'}
+            self.actions.append(args)
+            return {'proposal_id':'web-test','target':'campus_web','status':'applied'}
+    class Model:
+        def __init__(self):self.round=0
+        def chat_completion(self,messages,**kwargs):
+            self.round+=1
+            if self.round==1:return {'content':'请确认问卷标题。','tool_calls':[]}
+            if self.round in {2,5}:
+                name='campus_web_read';args={'site':'questionnaire','query':'创建问卷'}
+            elif self.round in {3,6}:
+                page=next(json.loads(m['content']) for m in reversed(messages) if m.get('name')=='campus_web_read')
+                name='propose_campus_web_action';args={'site':'questionnaire','ref':'e1','snapshot_id':'p999' if self.round==3 else page['snapshot_id'],'operation':'click'}
+            elif self.round==4:return {'content':'现在点击创建问卷。','tool_calls':[]}
+            else:return {'content':'实际点击已发出，尚未发布。','tool_calls':[]}
+            return {'content':'','tool_calls':[{'id':'call-'+str(self.round),'type':'function','function':{'name':name,'arguments':json.dumps(args)}}]}
+    engine=create_engine('sqlite://');client=Client();model=Model()
+    registry=ReadOnlyToolRegistry(engine,campus_web=client,config_scope='regression')
+    _,presets=PresetLoader().load();events=[]
+    question='做一个问卷，统计团日活动参与'
+    result=AgentLoop(model,registry,presets['general']).run([{'role':'user','content':question}],user_text=question,max_tokens=500,temperature=0,event_callback=lambda name,payload:events.append(name))
+    assert result.status=='completed' and len(client.actions)==1 and model.round==7
+    assert events.count('response_reset')==2
+    assert any(r['status']=='rejected' for r in result.tool_runs)
+    engine.dispose()
+
 
 @pytest.mark.parametrize('text', ['查看Canvas课程要求', '查看交大云盘文件', '查看交大邮箱邮件'])
 def test_platform_data_queries_do_not_silently_open_web(text):

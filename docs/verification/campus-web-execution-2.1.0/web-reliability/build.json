@@ -1,0 +1,16 @@
+{
+  "passed": true,
+  "frontend_tests": 670,
+  "backend_tests": 1645,
+  "frontend_worker_limit": 2,
+  "calendar_isolated_tests": 7,
+  "lint": true,
+  "frontend_build": true,
+  "python_licenses": true,
+  "js_licenses": true,
+  "secret_scan": true,
+  "macos_bundle": true,
+  "ffmpeg_bundle": true,
+  "office_bundle": true,
+  "plist": true
+}

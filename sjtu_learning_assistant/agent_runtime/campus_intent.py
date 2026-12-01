@@ -28,8 +28,11 @@ def campus_intent(text: str) -> CampusIntent | None:
     if not isinstance(text, str):
         return None
     matches = [site for site, pattern in MARKERS.items() if re.search(pattern, text, re.I)]
+    create_survey = bool(re.search(r'(?:做|制作|新建|创建|建)(?:一[个份张])?.{0,8}问卷', text)) and not re.search(r'只(?:设计|写)|设计一份|Word|docx|问卷文档', text, re.I)
+    if not matches and create_survey:
+        matches = ['questionnaire']
     # 单纯写作或API配置保持原有工作流，不打开网站。
-    if not WEB_CONTEXT.search(text) and not (matches == ['questionnaire'] and re.search(r'创建|填写|编辑|发布|导出', text)):
+    if not WEB_CONTEXT.search(text) and not create_survey and not (matches == ['questionnaire'] and re.search(r'创建|填写|编辑|发布|导出', text)):
         return None
     if re.search(r'API|接口|IMAP|SMTP|UserToken|密钥', text, re.I) and not re.search(r'网页登录|浏览器|登录态', text):
         return None
@@ -41,7 +44,7 @@ def campus_intent(text: str) -> CampusIntent | None:
             return None
     site = matches[0] if len(matches) == 1 else None
     profile = 'secondary' if '备用账户' in text else 'default'
-    opening = site is not None and bool(ACTION.search(text)) and not HELP.search(text) and not NEGATIVE.search(text)
+    opening = site is not None and bool(ACTION.search(text) or create_survey) and not HELP.search(text) and not NEGATIVE.search(text)
     return CampusIntent(site, profile, opening)
 
 
@@ -50,7 +53,10 @@ SHORT_FOLLOWUP = re.compile(r'^(?:确认|可以|好|好的|继续|继续执行|�
 
 def campus_followup(messages, user_text):
     short = user_text.strip().strip('！!。？? ')
-    if not SHORT_FOLLOWUP.fullmatch(short): return user_text
+    def followup(value):
+        compact = re.sub(r'[，,\s]', '', value)
+        return bool(SHORT_FOLLOWUP.fullmatch(value) or len(value)<=80 and re.fullmatch(r'(?:OK|好|好的|确认|可以|对的|继续)(?:确认的|确认|都用你说的|都可以|都按你说的|继续|好的|操作|全部完成)*',compact,re.I))
+    if not followup(short): return user_text
     history = list(messages)
     if history and history[-1].get('role') == 'user' and history[-1].get('content') == user_text:
         history.pop()
@@ -59,7 +65,7 @@ def campus_followup(messages, user_text):
         if message.get('role') != 'user' or not isinstance(content, str): continue
         if campus_intent(content) is not None:
             return content[:2000] + '\n本轮继续当前页面，不要打开新的窗口。追问：' + user_text
-        if not SHORT_FOLLOWUP.fullmatch(content.strip().strip('！!。？? ')): break
+        if not followup(content.strip().strip('！!。？? ')): break
     return user_text
 
 CAMPUS_TASK_TOOLS = frozenset({
@@ -82,6 +88,7 @@ def capability_prompt(names) -> str:
         '需要登录时请用户在已打开的官方窗口完成认证；Cookie、密码、验证码留在本机，不能要求用户发给模型。'
         '网页权限以campus_web_status返回的access_mode为准：full表示用户已授权网页完整操作，propose_campus_web_action直接执行，不要反复询问标题或是否继续；confirm模式才等待卡片。两种模式都必须真实调用、回读核对，不能凭文字声称已设置或发布。'
         '用户要求完成的网页任务应持续执行到目标完成或真实阻塞；附件已给出就读取，标题允许自行决定时合理命名并继续。遇到失效ref重新读取和重新定位一次，不能把搜索框猜成创建入口，不能用云盘waiting_login判断问卷断开。'
+        '页面引用是本轮短标识p1、p2，由本地绑定真实快照，不复制或编造UUID。找不到目标时campus_web_read的query填写控件名称，例如创建问卷，获取精简控件列表。操作失败后按recovery重新定位，不用一句“现在点击”结束会话；未完成就明确未完成。'
         '右侧浏览器与网页工具使用同一本机WebKit会话，status中的auth与quality反映当前页面；登录状态unknown不是已登录证明，网站过期时明确说明需官方认证。'
         '本轮附件优先search_ai_attachments定位、read_ai_attachment_text按需续读，不能把目录或摘要当成读过题目。'
         'cloud_connection只表示云盘UserToken自动绑定，waiting_login不能推断问卷、Canvas或其他平台网页未连接；execution_connection表示本机执行通道。'

@@ -209,7 +209,9 @@ class CampusBrowser:
             address.setStringValue_('https://'+host if host else '校内网页')
             window.setTitle_('校内网页 · '+PROFILES[self.profile]+' · '+(host or SITES[self.site][0]))
         if self.controlled and view == self.web:
-            print(json.dumps(dict(phase=phase,site=self.site,host=host,auth=self.auth,quality=self.quality,placement=self.placement,visibility='visible' if self.placement=='embedded' or self.window and self.window.isVisible() else 'hidden')),file=self.event_stream,flush=True)
+            parts=urlsplit(str(url.absoluteString())) if url else None
+            safe_url='https://'+host+parts.path if host and parts else ''
+            print(json.dumps(dict(phase=phase,site=self.site,host=host,url=safe_url,auth=self.auth,quality=self.quality,placement=self.placement,visibility='visible' if self.placement=='embedded' or self.window and self.window.isVisible() else 'hidden')),file=self.event_stream,flush=True)
 
     def poll_cloud_token(self):
         if self.stopping or self.clearing: self.cloud_cookie_polling=False;return

@@ -1918,7 +1918,7 @@ export function AIChatView({
               onClick={toggleBrowser}
             >
               <PanelRightOpen aria-hidden="true" />
-              浏览器
+              <span>浏览器</span>
             </Button>
             <Button
               ref={activityToggleRef}
@@ -1942,7 +1942,7 @@ export function AIChatView({
               ) : (
                 <PanelRightOpen aria-hidden="true" />
               )}
-              Activity
+              <span>Activity</span>
             </Button>
           </header>
 

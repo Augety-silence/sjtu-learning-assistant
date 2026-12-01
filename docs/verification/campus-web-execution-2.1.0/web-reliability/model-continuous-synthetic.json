@@ -1,0 +1,68 @@
+{
+  "model": "deepseek-chat",
+  "synthetic_only": true,
+  "real_model": true,
+  "raw_page_recorded": false,
+  "passed": true,
+  "status": "completed",
+  "access_mode": "full",
+  "draft_saved_and_readback": true,
+  "tools": [
+    {
+      "name": "campus_web_status",
+      "phase": "prefetch",
+      "status": "ok"
+    },
+    {
+      "name": "campus_web_status",
+      "phase": "model",
+      "status": "ok"
+    },
+    {
+      "name": "campus_web_read",
+      "phase": "model",
+      "status": "ok"
+    },
+    {
+      "name": "propose_campus_web_action",
+      "phase": "model",
+      "status": "ok"
+    },
+    {
+      "name": "campus_web_read",
+      "phase": "model",
+      "status": "ok"
+    },
+    {
+      "name": "propose_campus_web_action",
+      "phase": "model",
+      "status": "ok"
+    },
+    {
+      "name": "campus_web_read",
+      "phase": "model",
+      "status": "ok"
+    },
+    {
+      "name": "propose_campus_web_action",
+      "phase": "model",
+      "status": "ok"
+    },
+    {
+      "name": "campus_web_read",
+      "phase": "model",
+      "status": "ok"
+    },
+    {
+      "name": "propose_campus_web_action",
+      "phase": "model",
+      "status": "ok"
+    },
+    {
+      "name": "campus_web_read",
+      "phase": "model",
+      "status": "ok"
+    }
+  ],
+  "elapsed_seconds": 182.9
+}

@@ -666,6 +666,7 @@ class AgentLoop:
         successful_reads: dict[str, Any] = {}
         duplicate_rounds = 0
         output_repairs = 0
+        campus_repairs = 0
         continuation_messages: list[dict[str, Any]] = []
         base_step_limit = 24 if scope.kind == "campus_web" and self.max_steps == MAX_STEPS else self.max_steps
         step_limit = base_step_limit
@@ -839,6 +840,21 @@ class AgentLoop:
             metadata = completion.get("response_metadata")
             truncated = isinstance(metadata, dict) and metadata.get("finish_reason") == "length"
             segment = content if isinstance(content, str) else ""
+            if not tool_calls and scope.kind == 'campus_web' and not finalizing:
+                mode = next((r.get('result_summary',{}).get('access_mode') for r in reversed(runs) if r.get('tool_name')=='campus_web_status'), None)
+                actions = [r for r in runs if r.get('tool_name')=='propose_campus_web_action']
+                unfinished = bool(re.search(r'现在点击|接下来.{0,8}(?:点击|创建|填写)|确认后|请确认|是否继续|请问.{0,20}标题',segment))
+                rejected = bool(actions and (actions[-1].get('status')=='rejected' or actions[-1].get('result_summary',{}).get('status') in {'conflict','failed','expired'}))
+                if mode == 'full' and (unfinished or rejected):
+                    if campus_repairs < 2:
+                        campus_repairs += 1
+                        conversation.extend([{'role':'assistant','content':segment[:1200]}, {'role':'user','content':'网页完整访问已授权，任务尚未完成。不要追加确认，不要用计划文字结束。使用campus_web_read(query=目标控件名称)取得短页面引用和ref，然后真实调用propose_campus_web_action并回读。已有引用无效时重新定位；真实阻塞需说明具体错误与未完成范围。'}])
+                        if event_callback is not None:
+                            event_callback('response_reset',{})
+                            event_callback('status',{'state':'web_relocating','attempt':campus_repairs})
+                        continue
+                    error = actions[-1].get('result_summary',{}).get('error','') if actions else ''
+                    return finish('网页任务尚未完成。'+(error or segment or '模型未执行后续网页操作。'),None,'failed',step)
             if not tool_calls and event_callback is not None:
                 event_callback("answer_start", {})
                 if candidate_mode and segment:

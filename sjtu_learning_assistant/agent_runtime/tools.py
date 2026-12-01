@@ -258,6 +258,8 @@ class ReadOnlyToolRegistry:
             operations = {'campus_web_status':'status','campus_web_open':'open','campus_web_read':'read','propose_campus_web_action':'propose','campus_web_read_export':'export'}
             for definition in schemas():
                 function = definition['function']; name = function['name']
+                if name == 'propose_campus_web_action':
+                    function['parameters']['properties']['snapshot_id'].update(pattern='^p[1-9][0-9]*$', description='原样使用本轮读取返回的短页面引用，例如p1；不是UUID，不得编造。')
                 self._extension_definitions[name] = function
                 self._handlers[name] = lambda raw, op=operations[name]: self._campus_call(campus_web,op,raw)
         if system_config is not None:
@@ -351,7 +353,24 @@ class ReadOnlyToolRegistry:
     def _campus_call(self, client, operation, raw):
         from ..campus_web import CampusWebError
         try:
+            if operation == 'propose':
+                snapshots = getattr(self, '_campus_snapshot_refs', {})
+                binding = snapshots.get(raw.get('snapshot_id'))
+                if binding is None or binding[:2] != (raw.get('site'), raw.get('profile', 'default')):
+                    raise CampusWebError('页面引用无效，请重新读取并原样使用返回的短页面引用。', category='conflict', retryable=True)
+                raw = dict(raw, snapshot_id=binding[2])
             result = client.call(operation,raw,self.config_scope)
+            if operation == 'read' and result.get('snapshot_id'):
+                self._campus_snapshot_sequence = getattr(self, '_campus_snapshot_sequence', 0) + 1
+                handle = 'p' + str(self._campus_snapshot_sequence)
+                snapshots = getattr(self, '_campus_snapshot_refs', {})
+                snapshots[handle] = (raw.get('site'),raw.get('profile','default'),result['snapshot_id'])
+                self._campus_snapshot_refs = dict(list(snapshots.items())[-8:])
+                result = dict(result, snapshot_id=handle)
+                # 页面工具同时携带正文和控件，优先保留可执行引用，不让重复列表挤掉控件。
+                text = result.get('text','')
+                result['text'] = text[:6000]
+                result['text_truncated'] = len(text) > 6000
             return result, {'operation':operation,'site':raw.get('site')}
         except CampusWebError as exc:
             recovery = None
@@ -448,7 +467,9 @@ class ReadOnlyToolRegistry:
             if result.get("artifact"):
                 summary["artifact"] = result["artifact"]
         if name in {'propose_system_config','propose_campus_web_action'}:
-            summary.update(proposal_id=result['proposal_id'],target=result['target'],approval='pending_user')
+            summary.update(proposal_id=result['proposal_id'],target=result['target'],status=result.get('status','pending'),approval='pending_user' if result.get('status')=='pending' else result.get('status','pending'))
+        if name == 'campus_web_status':
+            summary['access_mode'] = result.get('access_mode','confirm')
         if name in {"read_course_file_text", "read_ai_attachment_text", "read_workspace_file"}:
             # 正文读取类工具：把“读到第几页 / 是否可读”放进安全摘要，便于逐轮核对。
             content_status = result.get("status")

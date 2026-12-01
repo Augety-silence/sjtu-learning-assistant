@@ -1,0 +1,57 @@
+{
+  "real_model": "deepseek-chat",
+  "real_installed_app": true,
+  "real_platform": true,
+  "no_save_or_publish": true,
+  "raw_page_recorded": false,
+  "before_path": "/questionnaire/list",
+  "create_control_identified": true,
+  "status": "completed",
+  "tools": [
+    {
+      "name": "campus_web_status",
+      "phase": "prefetch",
+      "status": "ok",
+      "action_status": "ok",
+      "approval": null,
+      "error_category": null
+    },
+    {
+      "name": "campus_web_status",
+      "phase": "model",
+      "status": "ok",
+      "action_status": "ok",
+      "approval": null,
+      "error_category": null
+    },
+    {
+      "name": "campus_web_read",
+      "phase": "model",
+      "status": "ok",
+      "action_status": "ok",
+      "approval": null,
+      "error_category": null
+    },
+    {
+      "name": "propose_campus_web_action",
+      "phase": "model",
+      "status": "ok",
+      "action_status": "applied",
+      "approval": "applied",
+      "error_category": null
+    },
+    {
+      "name": "campus_web_read",
+      "phase": "model",
+      "status": "ok",
+      "action_status": "ok",
+      "approval": null,
+      "error_category": null
+    }
+  ],
+  "after_page_is_editor": true,
+  "navigation_changed": true,
+  "elapsed_seconds": 94.8,
+  "access_mode": "full",
+  "passed": true
+}

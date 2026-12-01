@@ -337,12 +337,13 @@ class AIChatHistoryTests(unittest.TestCase):
             },
         )
         task_id = started["task"]["id"]
-        snapshot = started
-        for _ in range(100):
-            snapshot = self.service.ai_task_status(task_id)
-            if snapshot["task"]["status"] in {"completed", "failed", "cancelled"}:
-                break
-            time.sleep(0.01)
+        # 本测试验证持久化结果，等待真实工作线程结束，不假定后台任务一秒内完成。
+        with self.service._ai_task_lock:
+            worker = self.service._ai_task_threads.get(task_id)
+        if worker is not None:
+            worker.join(timeout=10)
+            self.assertFalse(worker.is_alive(), "后台任务未在验收期限内结束")
+        snapshot = self.service.ai_task_status(task_id)
         self.assertEqual("completed", snapshot["task"]["status"])
         self.assertEqual("calendar", snapshot["task"]["page_id"])
         # 从日程页带上下文进入对话：预算按学习对话，而不是日程页的单次调用。

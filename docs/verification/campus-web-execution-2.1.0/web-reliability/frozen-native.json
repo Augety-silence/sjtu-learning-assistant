@@ -1,0 +1,48 @@
+{
+  "--campus-web-automation-self-test": {
+    "passed": true,
+    "synthetic_only": true,
+    "checks": {
+      "read_native": true,
+      "create_delegated_control_has_ref": true,
+      "search_field_identified": true,
+      "secrets_excluded": true,
+      "pending_no_write": true,
+      "read_refresh_keeps_valid_snapshot": true,
+      "business_error_preserved": true,
+      "stale_snapshot_blocked": true,
+      "status_probe_keeps_snapshot": true,
+      "confirmed_fill": true,
+      "close_keeps_background_process": true,
+      "hidden_read_keeps_draft": true,
+      "cloud_wait_does_not_block_web": true,
+      "cancel_does_not_save": true,
+      "save_result_verified": true,
+      "hidden_confirm_keeps_window_hidden": true,
+      "reopen_same_process_and_draft": true,
+      "local_statistics": true,
+      "chat_tools_exposed": true,
+      "chat_read_native": true,
+      "chat_old_history_current_capability": true,
+      "cloud_cookie_to_local_configuration": true,
+      "cloud_token_not_in_status": true
+    }
+  },
+  "--campus-web-dock-self-test": {
+    "passed": true,
+    "checks": {
+      "mounted_in_host": true,
+      "native_bounds_match": true,
+      "full_access_direct_click": true,
+      "detached_same_webview": true,
+      "reattached_same_page": true,
+      "confirm_mode_pending": true,
+      "status_poll_does_not_expire_card": true,
+      "hidden_readable": true,
+      "hidden_keeps_host_alive": true,
+      "host_adapter_shutdown_completed": true
+    },
+    "synthetic_only": true,
+    "error_types": []
+  }
+}

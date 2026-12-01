@@ -2,11 +2,14 @@ import {
   ArrowLeft,
   ArrowRight,
   ExternalLink,
+  Globe,
   Maximize2,
+  MoreHorizontal,
   RefreshCw,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AIFloatingMenu } from "@/components/AIFloatingMenu";
 import { invoke } from "@/lib/api";
 import "./ai-browser.css";
 
@@ -15,6 +18,7 @@ type PageState = {
   site: string;
   phase: string;
   host: string;
+  url?: string;
   auth?: string;
   placement?: string;
   quality?: {
@@ -66,6 +70,8 @@ export function AIBrowserPanel({
   const [mode, setMode] = useState("full");
   const [detached, setDetached] = useState(false);
   const [error, setError] = useState("");
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const optionsTrigger = useRef<HTMLButtonElement>(null);
   const [width, setWidth] = useState(
     () => Number(localStorage.getItem("sjtu.ai.browser-width")) || 500,
   );
@@ -261,32 +267,6 @@ export function AIBrowserPanel({
           </div>
         </header>
         <div className="ai-browser-toolbar">
-          <select
-            aria-label="校内平台"
-            value={site}
-            onChange={(event) => {
-              setSite(event.target.value);
-              localStorage.setItem("sjtu.ai.browser-site", event.target.value);
-              void action("campus_web_open", {
-                site: event.target.value,
-                profile,
-              });
-            }}
-          >
-            {(snapshot?.sites || initialSites).map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.label}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="浏览器账户"
-            value={profile}
-            onChange={(event) => setProfile(event.target.value)}
-          >
-            <option value="default">默认账户</option>
-            <option value="secondary">备用账户</option>
-          </select>
           <button
             type="button"
             aria-label="网页后退"
@@ -326,6 +306,26 @@ export function AIBrowserPanel({
           >
             <RefreshCw size={15} />
           </button>
+          <div className="ai-browser-address">
+            <Globe size={13} aria-hidden="true" />
+            <input
+              aria-label="当前网页地址"
+              readOnly
+              value={state?.url || (state?.host ? `https://${state.host}` : "")}
+              placeholder="正在打开网页"
+              title={state?.url}
+              onFocus={(event) => event.target.select()}
+            />
+          </div>
+          <button
+            ref={optionsTrigger}
+            type="button"
+            aria-label="浏览器选项"
+            aria-expanded={optionsOpen}
+            onClick={() => setOptionsOpen(!optionsOpen)}
+          >
+            <MoreHorizontal size={17} />
+          </button>
         </div>
         <div
           className="ai-browser-status"
@@ -333,34 +333,98 @@ export function AIBrowserPanel({
           data-auth={state?.auth || "unknown"}
         >
           <span className="ai-browser-status-dot" />
-          {phaseLabels[state?.phase || ""] ||
-            authLabels[state?.auth || "unknown"]}
-          <span className="ai-browser-host">{state?.host}</span>
-        </div>
-        <fieldset className="ai-browser-permissions">
-          <legend>网页操作权限</legend>
-          <label>
-            <input
-              type="checkbox"
-              checked={mode === "full"}
-              onChange={() => chooseMode("full")}
-            />
-            完全访问
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              checked={mode === "confirm"}
-              onChange={() => chooseMode("confirm")}
-            />
-            先确认后执行
-          </label>
           <span>
-            {mode === "full"
-              ? "已授权 Agent 直接操作网页"
-              : "网页变更等待确认卡片"}
+            {phaseLabels[state?.phase || ""] ||
+              authLabels[state?.auth || "unknown"]}
           </span>
-        </fieldset>
+          <span className="ai-browser-site-name">
+            {
+              (snapshot?.sites || initialSites).find((s) => s.id === site)
+                ?.label
+            }
+          </span>
+          <button
+            type="button"
+            className="ai-browser-mode"
+            onClick={() => setOptionsOpen(true)}
+            aria-label="修改网页操作权限"
+          >
+            {mode === "full" ? "完全访问" : "先确认后执行"}
+          </button>
+        </div>
+        {optionsOpen && (
+          <AIFloatingMenu
+            anchorRef={optionsTrigger}
+            onClose={() => setOptionsOpen(false)}
+            width={280}
+          >
+            <section
+              className="ai-browser-options"
+              role="dialog"
+              aria-label="浏览器选项"
+            >
+              <label>
+                校内平台
+                <select
+                  aria-label="校内平台"
+                  value={site}
+                  onChange={(event) => {
+                    setSite(event.target.value);
+                    localStorage.setItem(
+                      "sjtu.ai.browser-site",
+                      event.target.value,
+                    );
+                    void action("campus_web_open", {
+                      site: event.target.value,
+                      profile,
+                    });
+                  }}
+                >
+                  {(snapshot?.sites || initialSites).map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                浏览器账户
+                <select
+                  aria-label="浏览器账户"
+                  value={profile}
+                  onChange={(event) => setProfile(event.target.value)}
+                >
+                  <option value="default">默认账户</option>
+                  <option value="secondary">备用账户</option>
+                </select>
+              </label>
+              <fieldset className="ai-browser-permissions">
+                <legend>网页操作权限</legend>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={mode === "full"}
+                    onChange={() => chooseMode("full")}
+                  />
+                  完全访问
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={mode === "confirm"}
+                    onChange={() => chooseMode("confirm")}
+                  />
+                  先确认后执行
+                </label>
+                <span>
+                  {mode === "full"
+                    ? "已授权 Agent 直接操作网页"
+                    : "网页变更等待确认卡片"}
+                </span>
+              </fieldset>
+            </section>
+          </AIFloatingMenu>
+        )}
         <div
           className="ai-browser-viewport"
           ref={viewport}

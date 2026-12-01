@@ -15,7 +15,7 @@ class Site:
     def rpc(self,site,profile,args):
         self.calls.append((site,profile,args))
         if self.stale: raise CampusWebError('页面已经变化，请重新读取。')
-        if args['operation']=='read':return {'status':'ready','text':'token=synthetic-secret-123','items':[]}
+        if args['operation']=='read':return {'status':'ready','snapshot_id':str(uuid.uuid4()),'text':'token=synthetic-secret-123','items':[]}
         if args['operation']=='inspect':return {'status':'ready','label':'问卷标题','before':'旧标题'}
         return {'status':'filled' if args['operation']=='fill' else 'dispatched'}
 
@@ -100,7 +100,10 @@ def test_web_confirmation_pauses_and_resumes_same_chat(bridge,tmp_path,monkeypat
         def chat_completion(self,messages,**kwargs):
             requests.append(json.loads(json.dumps(messages)))
             if len(requests)==1:
-                args={'site':'questionnaire','operation':'fill','ref':'e1','snapshot_id':str(uuid.uuid4()),'value':'新问卷标题'}
+                return {'content':'','tool_calls':[{'id':'read-1','type':'function','function':{'name':'campus_web_read','arguments':json.dumps({'site':'questionnaire'})}}]}
+            if len(requests)==2:
+                page=next(json.loads(m['content']) for m in reversed(messages) if m.get('name')=='campus_web_read')
+                args={'site':'questionnaire','operation':'fill','ref':'e1','snapshot_id':page['snapshot_id'],'value':'新问卷标题'}
                 return {'content':'','tool_calls':[{'id':'web-1','type':'function','function':{'name':'propose_campus_web_action','arguments':json.dumps(args)}}]}
             return {'content':'已收到本机实际操作结果，继续核对。','tool_calls':[]}
     engine=create_engine(f'sqlite:///{tmp_path / "chat.db"}');bootstrap_sqlite(engine)
@@ -118,14 +121,14 @@ def test_web_confirmation_pauses_and_resumes_same_chat(bridge,tmp_path,monkeypat
         tid=service.ai_chat_stream_start(sid,'将演示问卷标题改为新问卷标题','deepseek-chat','standard','general')['task']['id']
         result=wait(lambda v:any(e['kind']=='status' and e['payload'].get('state')=='waiting_confirmation' for e in v['events']))
         identity=next(e['payload']['proposal_id'] for e in result['events'] if e['kind']=='configuration_wait')
-        assert len(requests)==1 and site.calls[-1][2]['operation']=='inspect'
+        assert len(requests)==2 and site.calls[-1][2]['operation']=='inspect'
         assert service.ai_task_status(tid)['task']['status']=='running'
         if decision=='natural':service.ai_chat_steer(sid,tid,'确认','synthetic-confirm')
         else:assert service.ai_config_change(sid,identity,decision)['status']==status
         result=wait(lambda v:v['task']['status'] in {'completed','failed','cancelled'})
         assert result['task']['status']=='completed',result['task'].get('error')
         actual=next(json.loads(m['content']) for m in requests[-1] if m.get('name')=='propose_campus_web_action')
-        assert len(requests)==2 and actual['status']==status
+        assert len(requests)==3 and actual['status']==status
         assert service.ai_chat_sessions()['items'][0]['task_state']=='completed'
     finally:service.close();engine.dispose()
 

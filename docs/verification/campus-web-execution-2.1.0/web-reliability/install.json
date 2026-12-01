@@ -1,0 +1,14 @@
+{
+  "installed_version": "2.1.0",
+  "app": "/Applications/SJTU Learning Assistant.app",
+  "backup": "/Users/bytedance/Applications/SJTU App Backups/before-2.1.0-20261201-143904",
+  "frontend_files": 277,
+  "frontend_matches": true,
+  "configuration_preserved": true,
+  "protected_files": 70479,
+  "protected_files_changed": 0,
+  "running": true,
+  "campus_web_entry_in_package": true,
+  "app_shell_startup": "passed",
+  "state": "/Users/bytedance/Applications/SJTU App Backups/install-2.1.0-20261201-143903.json"
+}

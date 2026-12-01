@@ -28,6 +28,7 @@ beforeEach(() => {
             site: "drive",
             phase: "loaded",
             host: "pan.sjtu.edu.cn",
+            url: "https://pan.sjtu.edu.cn/files",
             auth: "signed_in",
             quality: { controls: 12, has_text: true },
           },
@@ -53,6 +54,11 @@ it("shows live identity and desktop policy without cloud binding confusion", asy
   await waitFor(() =>
     expect(screen.getByRole("status").textContent).toContain("已登录"),
   );
+  expect(
+    (screen.getByLabelText("当前网页地址") as HTMLInputElement).value,
+  ).toBe("https://pan.sjtu.edu.cn/files");
+  expect(screen.queryByLabelText("浏览器账户")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "浏览器选项" }));
   expect((screen.getByLabelText("完全访问") as HTMLInputElement).checked).toBe(
     true,
   );

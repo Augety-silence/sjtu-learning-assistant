@@ -120,6 +120,10 @@ class CampusWebService:
                             if self.states.get(profile, {}).get('phase') == 'clearing' and phase not in {'clearing', 'cleared', 'failed'}:
                                 continue
                             self.states[profile] = dict(phase=phase, site=site, host=host)
+                            url=value.get('url')
+                            if type(url) is str and len(url)<=2048 and navigation_kind(url)=='campus':
+                                parts=urlsplit(url)
+                                self.states[profile]['url']=parts._replace(query='',fragment='').geturl()
                             for key,allowed in (('auth',{'signed_in','needs_login','unknown'}),('placement',{'embedded','detached','hidden'})):
                                 if value.get(key) in allowed:self.states[profile][key]=value[key]
                             quality=value.get('quality')

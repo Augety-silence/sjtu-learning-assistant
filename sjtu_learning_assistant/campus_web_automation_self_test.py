@@ -72,12 +72,14 @@ def run():
             field=next(v for v in read['items'] if v['role']=='input')
             row=propose(read['snapshot_id'],field['ref'],'fill','修改后的问卷标题')
             checks['pending_no_write']=client.call('read',{'site':'questionnaire'},scope)['items'][0]['value']=='初始标题'
+            replacement=propose(read['snapshot_id'],field['ref'],'fill','暂时修改后的标题')
+            checks['read_refresh_keeps_valid_snapshot']=client.act(replacement['proposal_id'],scope,'apply')['status']=='applied'
             try:
                 propose(read['snapshot_id'],field['ref'],'fill','不应写入')
             except Exception as exc:
                 checks['business_error_preserved']=getattr(exc,'category',None)=='conflict' and '页面已经变化' in str(exc) and '未连接' not in str(exc)
             else: checks['business_error_preserved']=False
-            # 新快照使旧提议失效，不能误执行旧ref。
+            # 实际写入使此前快照失效；单纯再次读取不会让仍未变化的目标失效。
             checks['stale_snapshot_blocked']=client.act(row['proposal_id'],scope,'apply')['status']=='conflict'
             read=client.call('read',{'site':'questionnaire'},scope);field=next(v for v in read['items'] if v['role']=='input')
             row=propose(read['snapshot_id'],field['ref'],'fill','修改后的问卷标题')
