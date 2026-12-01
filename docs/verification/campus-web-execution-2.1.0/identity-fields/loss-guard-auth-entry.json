@@ -1,0 +1,18 @@
+{
+  "observations": [
+    {
+      "status": "needs_login",
+      "url": null,
+      "has_list": false
+    }
+  ],
+  "states": [
+    {
+      "site": "questionnaire",
+      "phase": "authenticating",
+      "auth": "needs_login",
+      "url": "https://jaccount.sjtu.edu.cn/jaccount/jalogin"
+    }
+  ],
+  "authenticated": false
+}

@@ -169,6 +169,7 @@ class CampusWebBroker:
         row=dict(proposal_id=identity,target='campus_web',title=SITES[site][0]+' · '+('填写' if operation=='fill' else '点击'),
             changes={'页面':SITES[site][0], '账户':profile, '目标':inspected['label'], '操作':operation, '内容':value if operation=='fill' else inspected['label']},
             before={'内容':inspected.get('before','')},status='pending',has_credential=False,error='',scope=scope,site=site,profile=profile,
+            loss_warning_cancel=bool(inspected.get('historical_answer_loss') and operation=='click' and inspected['label'] in {'否','取消','关闭','返回','不保存'}),
             command={'operation':operation,'snapshot_id':snapshot,'ref':ref,'value':value},created=time.monotonic())
         with self.lock:
             if len(self.rows)>=256: self.rows={k:v for k,v in self.rows.items() if v['status']=='pending' and time.monotonic()-v['created']<3600}
@@ -195,16 +196,19 @@ class CampusWebBroker:
             if result.get('status') != expected:
                 raise CampusWebError(result.get('instruction') or '操作没有执行，请重新读取页面并检查登录。', category='conflict')
             # 等待React编辑控件就绪，避免把地址已变化但界面尚未更新的引用交给模型。
-            if self.access_provider() == 'full':
+            if self.access_provider() == 'full' or row.get('loss_warning_cancel'):
                 try:
                     time.sleep(.15)
                     page = self.provider().rpc(row['site'],row['profile'],{'operation':'read','query':''})
                     deadline=time.monotonic()+2
-                    while page.get('status')=='loading' and time.monotonic()<deadline:
+                    while (page.get('status')=='loading' or row.get('loss_warning_cancel') and page.get('dialog')) and time.monotonic()<deadline:
                         time.sleep(.1)
                         page=self.provider().rpc(row['site'],row['profile'],{'operation':'read','query':''})
                     if page.get('status') in {'ready','loading'}: result['page'] = page
                 except CampusWebError: pass
+            if row.get('loss_warning_cancel'):
+                page=result.get('page') or {}
+                result['cancelled_loss_warning']=bool(page.get('status')=='ready' and not page.get('dialog') and not page.get('blocking_warning'))
             with self.lock: row.update(status='applied',execution=result)
         except CampusWebError as exc:
             with self.lock: row.update(status='conflict',error=str(exc))

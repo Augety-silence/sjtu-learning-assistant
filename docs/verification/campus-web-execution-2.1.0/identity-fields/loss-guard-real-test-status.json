@@ -1,0 +1,12 @@
+{
+  "questionnaire_id": 160261,
+  "real_model_test_started": false,
+  "passed": false,
+  "status": "blocked_authentication",
+  "installed_version": "2.1.0",
+  "full_write_flow_passed": false,
+  "reason": "安装重启后问卷进入官方jAccount认证页，最后一轮真实保存取消任务未启动。",
+  "server_description_restored": false,
+  "server_description_restore_verified": false,
+  "previous_real_attempts": 2
+}

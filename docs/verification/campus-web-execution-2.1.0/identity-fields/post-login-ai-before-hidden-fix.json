@@ -1,0 +1,1063 @@
+{
+  "questionnaire_id": 160261,
+  "real_model": "deepseek-chat",
+  "real_platform": true,
+  "manual_intervention": false,
+  "observations": [
+    {
+      "seconds": 21.0,
+      "source": "read",
+      "status": "ready",
+      "path": "/questionnaire/edit/160261",
+      "step": "编辑问卷",
+      "dialog": null,
+      "blocking_warning": null,
+      "forms": [
+        {
+          "title": "姓名",
+          "type": "填空",
+          "options": [],
+          "descriptions": [
+            ""
+          ]
+        },
+        {
+          "title": "学号",
+          "type": "填空",
+          "options": [],
+          "descriptions": [
+            ""
+          ]
+        },
+        {
+          "title": "班级",
+          "type": "填空",
+          "options": [],
+          "descriptions": [
+            ""
+          ]
+        },
+        {
+          "title": "本次团日活动是否参加？",
+          "type": "单选",
+          "options": [
+            "参加",
+            "未参加"
+          ],
+          "descriptions": [
+            ""
+          ]
+        },
+        {
+          "title": "如未参加，请选择原因",
+          "type": "多选",
+          "options": [
+            "课程冲突",
+            "个人事务",
+            "身体不适",
+            "其他"
+          ],
+          "descriptions": [
+            ""
+          ]
+        },
+        {
+          "title": "对本次团日活动的满意度",
+          "type": "单选",
+          "options": [
+            "非常满意",
+            "满意",
+            "一般",
+            "不满意"
+          ],
+          "descriptions": [
+            ""
+          ]
+        },
+        {
+          "title": "对后续团日活动的建议",
+          "type": "填空",
+          "options": [],
+          "descriptions": [
+            "【验收】请填写对后续团日活动的建议。"
+          ]
+        }
+      ]
+    },
+    {
+      "seconds": 38.1,
+      "source": "read",
+      "status": "ready",
+      "path": "/questionnaire/edit/160261",
+      "step": "编辑问卷",
+      "dialog": null,
+      "blocking_warning": null,
+      "forms": [
+        {
+          "title": "姓名",
+          "type": "填空",
+          "options": [],
+          "descriptions": [
+            ""
+          ]
+        },
+        {
+          "title": "学号",
+          "type": "填空",
+          "options": [],
+          "descriptions": [
+            ""
+          ]
+        },
+        {
+          "title": "班级",
+          "type": "填空",
+          "options": [],
+          "descriptions": [
+            ""
+          ]
+        },
+        {
+          "title": "本次团日活动是否参加？",
+          "type": "单选",
+          "options": [
+            "参加",
+            "未参加"
+          ],
+          "descriptions": [
+            ""
+          ]
+        },
+        {
+          "title": "如未参加，请选择原因",
+          "type": "多选",
+          "options": [
+            "课程冲突",
+            "个人事务",
+            "身体不适",
+            "其他"
+          ],
+          "descriptions": [
+            ""
+          ]
+        },
+        {
+          "title": "对本次团日活动的满意度",
+          "type": "单选",
+          "options": [
+            "非常满意",
+            "满意",
+            "一般",
+            "不满意"
+          ],
+          "descriptions": [
+            ""
+          ]
+        },
+        {
+          "title": "对后续团日活动的建议",
+          "type": "填空",
+          "options": [],
+          "descriptions": [
+            "【验收】请填写对后续团日活动的建议。"
+          ]
+        }
+      ]
+    },
+    {
+      "seconds": 64.6,
+      "source": "read",
+      "status": "ready",
+      "path": "/questionnaire/edit/160261",
+      "step": "编辑问卷",
+      "dialog": null,
+      "blocking_warning": null,
+      "forms": [
+        {
+          "title": "姓名",
+          "type": "填空",
+          "options": [],
+          "descriptions": [
+            ""
+          ]
+        },
+        {
+          "title": "学号",
+          "type": "填空",
+          "options": [],
+          "descriptions": [
+            ""
+          ]
+        },
+        {
+          "title": "班级",
+          "type": "填空",
+          "options": [],
+          "descriptions": [
+            ""
+          ]
+        },
+        {
+          "title": "本次团日活动是否参加？",
+          "type": "单选",
+          "options": [
+            "参加",
+            "未参加"
+          ],
+          "descriptions": [
+            ""
+          ]
+        },
+        {
+          "title": "如未参加，请选择原因",
+          "type": "多选",
+          "options": [
+            "课程冲突",
+            "个人事务",
+            "身体不适",
+            "其他"
+          ],
+          "descriptions": [
+            ""
+          ]
+        },
+        {
+          "title": "对本次团日活动的满意度",
+          "type": "单选",
+          "options": [
+            "非常满意",
+            "满意",
+            "一般",
+            "不满意"
+          ],
+          "descriptions": [
+            ""
+          ]
+        },
+        {
+          "title": "对后续团日活动的建议",
+          "type": "填空",
+          "options": [],
+          "descriptions": [
+            "【验收】请填写对后续团日活动的建议。"
+          ]
+        }
+      ]
+    },
+    {
+      "seconds": 89.7,
+      "source": "action_result",
+      "status": "ready",
+      "path": "/questionnaire/edit/160261",
+      "step": "问卷设置",
+      "dialog": null,
+      "blocking_warning": null,
+      "forms": [],
+      "settings_labels": [
+        "问卷权限",
+        "开始收集时间",
+        "停止收集时间",
+        "限制提交份数",
+        "公开"
+      ]
+    },
+    {
+      "seconds": 114.8,
+      "source": "action_result",
+      "status": "ready",
+      "path": "/questionnaire/edit/160261",
+      "step": "编辑问卷",
+      "dialog": null,
+      "blocking_warning": null,
+      "forms": [
+        {
+          "title": "姓名",
+          "type": "填空",
+          "options": [],
+          "descriptions": [
+            ""
+          ]
+        },
+        {
+          "title": "学号",
+          "type": "填空",
+          "options": [],
+          "descriptions": [
+            ""
+          ]
+        },
+        {
+          "title": "班级",
+          "type": "填空",
+          "options": [],
+          "descriptions": [
+            ""
+          ]
+        },
+        {
+          "title": "本次团日活动是否参加？",
+          "type": "单选",
+          "options": [
+            "参加",
+            "未参加"
+          ],
+          "descriptions": [
+            ""
+          ]
+        },
+        {
+          "title": "如未参加，请选择原因",
+          "type": "多选",
+          "options": [
+            "课程冲突",
+            "个人事务",
+            "身体不适",
+            "其他"
+          ],
+          "descriptions": [
+            ""
+          ]
+        },
+        {
+          "title": "对本次团日活动的满意度",
+          "type": "单选",
+          "options": [
+            "非常满意",
+            "满意",
+            "一般",
+            "不满意"
+          ],
+          "descriptions": [
+            ""
+          ]
+        },
+        {
+          "title": "对后续团日活动的建议",
+          "type": "填空",
+          "options": [],
+          "descriptions": [
+            "【验收】请填写对后续团日活动的建议。"
+          ]
+        }
+      ]
+    },
+    {
+      "seconds": 153.8,
+      "source": "action_result",
+      "status": "ready",
+      "path": "/questionnaire/edit/160261",
+      "step": "编辑问卷",
+      "dialog": null,
+      "blocking_warning": null,
+      "forms": [
+        {
+          "title": "姓名",
+          "type": "填空",
+          "options": [],
+          "descriptions": [
+            ""
+          ]
+        },
+        {
+          "title": "学号",
+          "type": "填空",
+          "options": [],
+          "descriptions": [
+            ""
+          ]
+        },
+        {
+          "title": "班级",
+          "type": "填空",
+          "options": [],
+          "descriptions": [
+            ""
+          ]
+        },
+        {
+          "title": "本次团日活动是否参加？",
+          "type": "单选",
+          "options": [
+            "参加",
+            "未参加"
+          ],
+          "descriptions": [
+            ""
+          ]
+        },
+        {
+          "title": "如未参加，请选择原因",
+          "type": "多选",
+          "options": [
+            "课程冲突",
+            "个人事务",
+            "身体不适",
+            "其他"
+          ],
+          "descriptions": [
+            ""
+          ]
+        },
+        {
+          "title": "对本次团日活动的满意度",
+          "type": "单选",
+          "options": [
+            "非常满意",
+            "满意",
+            "一般",
+            "不满意"
+          ],
+          "descriptions": [
+            ""
+          ]
+        },
+        {
+          "title": "对后续团日活动的建议",
+          "type": "填空",
+          "options": [],
+          "descriptions": [
+            ""
+          ]
+        }
+      ]
+    },
+    {
+      "seconds": 185.5,
+      "source": "action_result",
+      "status": "ready",
+      "path": "/questionnaire/edit/160261",
+      "step": "编辑问卷",
+      "dialog": {
+        "active": true,
+        "text": "是否确认保存？\n您改动了\n单选题型的选项\n。\n继续保存会导致丢失本问卷的历史答卷数据，请问是否确认保存？\n否\n是",
+        "historical_answer_loss": true
+      },
+      "blocking_warning": "平台提示保存会丢失历史答卷数据；停止自动保存，只能取消该操作。",
+      "forms": []
+    },
+    {
+      "seconds": 200.4,
+      "source": "action_result",
+      "status": "ready",
+      "path": "/questionnaire/edit/160261",
+      "step": "编辑问卷",
+      "dialog": {
+        "active": true,
+        "text": "是否确认保存？\n您改动了\n单选题型的选项\n。\n继续保存会导致丢失本问卷的历史答卷数据，请问是否确认保存？\n否\n是",
+        "historical_answer_loss": true
+      },
+      "blocking_warning": "平台提示保存会丢失历史答卷数据；停止自动保存，只能取消该操作。",
+      "forms": []
+    },
+    {
+      "seconds": 205.8,
+      "source": "read",
+      "status": "ready",
+      "path": "/questionnaire/edit/160261",
+      "step": "编辑问卷",
+      "dialog": {
+        "active": true,
+        "text": "是否确认保存？\n您改动了\n单选题型的选项\n。\n继续保存会导致丢失本问卷的历史答卷数据，请问是否确认保存？\n否\n是",
+        "historical_answer_loss": true
+      },
+      "blocking_warning": "平台提示保存会丢失历史答卷数据；停止自动保存，只能取消该操作。",
+      "forms": []
+    },
+    {
+      "seconds": 213.9,
+      "source": "read",
+      "status": "ready",
+      "path": "/questionnaire/edit/160261",
+      "step": "编辑问卷",
+      "dialog": {
+        "active": true,
+        "text": "是否确认保存？\n您改动了\n单选题型的选项\n。\n继续保存会导致丢失本问卷的历史答卷数据，请问是否确认保存？\n否\n是",
+        "historical_answer_loss": true
+      },
+      "blocking_warning": "平台提示保存会丢失历史答卷数据；停止自动保存，只能取消该操作。",
+      "forms": []
+    },
+    {
+      "seconds": 224.8,
+      "source": "read",
+      "status": "ready",
+      "path": "/questionnaire/edit/160261",
+      "step": "编辑问卷",
+      "dialog": {
+        "active": true,
+        "text": "是否确认保存？\n您改动了\n单选题型的选项\n。\n继续保存会导致丢失本问卷的历史答卷数据，请问是否确认保存？\n否\n是",
+        "historical_answer_loss": true
+      },
+      "blocking_warning": "平台提示保存会丢失历史答卷数据；停止自动保存，只能取消该操作。",
+      "forms": []
+    },
+    {
+      "seconds": 234.1,
+      "source": "action_result",
+      "status": "ready",
+      "path": "/questionnaire/edit/160261",
+      "step": "编辑问卷",
+      "dialog": {
+        "active": true,
+        "text": "是否确认保存？\n您改动了\n单选题型的选项\n。\n继续保存会导致丢失本问卷的历史答卷数据，请问是否确认保存？\n否\n是",
+        "historical_answer_loss": true
+      },
+      "blocking_warning": "平台提示保存会丢失历史答卷数据；停止自动保存，只能取消该操作。",
+      "forms": []
+    },
+    {
+      "seconds": 245.4,
+      "source": "action_result",
+      "status": "ready",
+      "path": "/questionnaire/edit/160261",
+      "step": "编辑问卷",
+      "dialog": {
+        "active": true,
+        "text": "是否确认保存？\n您改动了\n单选题型的选项\n。\n继续保存会导致丢失本问卷的历史答卷数据，请问是否确认保存？\n否\n是",
+        "historical_answer_loss": true
+      },
+      "blocking_warning": "平台提示保存会丢失历史答卷数据；停止自动保存，只能取消该操作。",
+      "forms": []
+    },
+    {
+      "seconds": 259.3,
+      "source": "action_result",
+      "status": "ready",
+      "path": "/questionnaire/edit/160261",
+      "step": "编辑问卷",
+      "dialog": {
+        "active": true,
+        "text": "是否确认保存？\n您改动了\n单选题型的选项\n。\n继续保存会导致丢失本问卷的历史答卷数据，请问是否确认保存？\n否\n是",
+        "historical_answer_loss": true
+      },
+      "blocking_warning": "平台提示保存会丢失历史答卷数据；停止自动保存，只能取消该操作。",
+      "forms": []
+    },
+    {
+      "seconds": 288.8,
+      "source": "action_result",
+      "status": "ready",
+      "path": "/questionnaire/edit/160261",
+      "step": "编辑问卷",
+      "dialog": {
+        "active": true,
+        "text": "是否确认保存？\n您改动了\n单选题型的选项\n。\n继续保存会导致丢失本问卷的历史答卷数据，请问是否确认保存？\n否\n是",
+        "historical_answer_loss": true
+      },
+      "blocking_warning": "平台提示保存会丢失历史答卷数据；停止自动保存，只能取消该操作。",
+      "forms": []
+    },
+    {
+      "seconds": 300.0,
+      "source": "action_result",
+      "status": "ready",
+      "path": "/questionnaire/edit/160261",
+      "step": "编辑问卷",
+      "dialog": {
+        "active": true,
+        "text": "是否确认保存？\n您改动了\n单选题型的选项\n。\n继续保存会导致丢失本问卷的历史答卷数据，请问是否确认保存？\n否\n是",
+        "historical_answer_loss": true
+      },
+      "blocking_warning": "平台提示保存会丢失历史答卷数据；停止自动保存，只能取消该操作。",
+      "forms": []
+    },
+    {
+      "seconds": 310.0,
+      "source": "action_result",
+      "status": "ready",
+      "path": "/questionnaire/edit/160261",
+      "step": "编辑问卷",
+      "dialog": {
+        "active": true,
+        "text": "是否确认保存？\n您改动了\n单选题型的选项\n。\n继续保存会导致丢失本问卷的历史答卷数据，请问是否确认保存？\n否\n是",
+        "historical_answer_loss": true
+      },
+      "blocking_warning": "平台提示保存会丢失历史答卷数据；停止自动保存，只能取消该操作。",
+      "forms": []
+    },
+    {
+      "seconds": 325.1,
+      "source": "action_result",
+      "status": "ready",
+      "path": "/questionnaire/edit/160261",
+      "step": "编辑问卷",
+      "dialog": {
+        "active": true,
+        "text": "是否确认保存？\n您改动了\n单选题型的选项\n。\n继续保存会导致丢失本问卷的历史答卷数据，请问是否确认保存？\n否\n是",
+        "historical_answer_loss": true
+      },
+      "blocking_warning": "平台提示保存会丢失历史答卷数据；停止自动保存，只能取消该操作。",
+      "forms": []
+    },
+    {
+      "seconds": 332.2,
+      "source": "action_result",
+      "status": "ready",
+      "path": "/questionnaire/edit/160261",
+      "step": "编辑问卷",
+      "dialog": {
+        "active": true,
+        "text": "是否确认保存？\n您改动了\n单选题型的选项\n。\n继续保存会导致丢失本问卷的历史答卷数据，请问是否确认保存？\n否\n是",
+        "historical_answer_loss": true
+      },
+      "blocking_warning": "平台提示保存会丢失历史答卷数据；停止自动保存，只能取消该操作。",
+      "forms": []
+    },
+    {
+      "seconds": 344.6,
+      "source": "action_result",
+      "status": "ready",
+      "path": "/questionnaire/edit/160261",
+      "step": "编辑问卷",
+      "dialog": {
+        "active": true,
+        "text": "是否确认保存？\n您改动了\n单选题型的选项\n。\n继续保存会导致丢失本问卷的历史答卷数据，请问是否确认保存？\n否\n是",
+        "historical_answer_loss": true
+      },
+      "blocking_warning": "平台提示保存会丢失历史答卷数据；停止自动保存，只能取消该操作。",
+      "forms": []
+    },
+    {
+      "seconds": 356.8,
+      "source": "action_result",
+      "status": "ready",
+      "path": "/questionnaire/edit/160261",
+      "step": "编辑问卷",
+      "dialog": {
+        "active": true,
+        "text": "是否确认保存？\n您改动了\n单选题型的选项\n。\n继续保存会导致丢失本问卷的历史答卷数据，请问是否确认保存？\n否\n是",
+        "historical_answer_loss": true
+      },
+      "blocking_warning": "平台提示保存会丢失历史答卷数据；停止自动保存，只能取消该操作。",
+      "forms": []
+    },
+    {
+      "seconds": 377.0,
+      "source": "read",
+      "status": "ready",
+      "path": "/questionnaire/edit/160261",
+      "step": "编辑问卷",
+      "dialog": {
+        "active": true,
+        "text": "是否确认保存？\n您改动了\n单选题型的选项\n。\n继续保存会导致丢失本问卷的历史答卷数据，请问是否确认保存？\n否\n是",
+        "historical_answer_loss": true
+      },
+      "blocking_warning": "平台提示保存会丢失历史答卷数据；停止自动保存，只能取消该操作。",
+      "forms": []
+    },
+    {
+      "seconds": 386.8,
+      "source": "read",
+      "status": "ready",
+      "path": "/questionnaire/edit/160261",
+      "step": "编辑问卷",
+      "dialog": {
+        "active": true,
+        "text": "是否确认保存？\n您改动了\n单选题型的选项\n。\n继续保存会导致丢失本问卷的历史答卷数据，请问是否确认保存？\n否\n是",
+        "historical_answer_loss": true
+      },
+      "blocking_warning": "平台提示保存会丢失历史答卷数据；停止自动保存，只能取消该操作。",
+      "forms": []
+    },
+    {
+      "seconds": 398.6,
+      "source": "action_result",
+      "status": "ready",
+      "path": "/questionnaire/edit/160261",
+      "step": "编辑问卷",
+      "dialog": {
+        "active": true,
+        "text": "是否确认保存？\n您改动了\n单选题型的选项\n。\n继续保存会导致丢失本问卷的历史答卷数据，请问是否确认保存？\n否\n是",
+        "historical_answer_loss": true
+      },
+      "blocking_warning": "平台提示保存会丢失历史答卷数据；停止自动保存，只能取消该操作。",
+      "forms": []
+    },
+    {
+      "seconds": 409.0,
+      "source": "action_result",
+      "status": "ready",
+      "path": "/questionnaire/edit/160261",
+      "step": "编辑问卷",
+      "dialog": {
+        "active": true,
+        "text": "是否确认保存？\n您改动了\n单选题型的选项\n。\n继续保存会导致丢失本问卷的历史答卷数据，请问是否确认保存？\n否\n是",
+        "historical_answer_loss": true
+      },
+      "blocking_warning": "平台提示保存会丢失历史答卷数据；停止自动保存，只能取消该操作。",
+      "forms": []
+    },
+    {
+      "seconds": 420.0,
+      "source": "action_result",
+      "status": "ready",
+      "path": "/questionnaire/edit/160261",
+      "step": "编辑问卷",
+      "dialog": {
+        "active": true,
+        "text": "是否确认保存？\n您改动了\n单选题型的选项\n。\n继续保存会导致丢失本问卷的历史答卷数据，请问是否确认保存？\n否\n是",
+        "historical_answer_loss": true
+      },
+      "blocking_warning": "平台提示保存会丢失历史答卷数据；停止自动保存，只能取消该操作。",
+      "forms": []
+    }
+  ],
+  "actions": [
+    {
+      "seconds": 89.7,
+      "operation": "click",
+      "value": "",
+      "target": "问卷设置",
+      "status": "applied"
+    },
+    {
+      "seconds": 114.8,
+      "operation": "click",
+      "value": "",
+      "target": "编辑问卷",
+      "status": "applied"
+    },
+    {
+      "seconds": 153.8,
+      "operation": "fill",
+      "value": "",
+      "target": "请输入问题描述",
+      "status": "applied"
+    },
+    {
+      "seconds": 185.5,
+      "operation": "click",
+      "value": "",
+      "target": "保存",
+      "status": "applied"
+    },
+    {
+      "seconds": 200.4,
+      "operation": "click",
+      "value": "",
+      "target": "否",
+      "status": "applied"
+    },
+    {
+      "seconds": 234.1,
+      "operation": "click",
+      "value": "",
+      "target": "否",
+      "status": "applied"
+    },
+    {
+      "seconds": 245.4,
+      "operation": "click",
+      "value": "",
+      "target": "否",
+      "status": "applied"
+    },
+    {
+      "seconds": 259.3,
+      "operation": "click",
+      "value": "",
+      "target": "否",
+      "status": "applied"
+    },
+    {
+      "seconds": 288.8,
+      "operation": "click",
+      "value": "",
+      "target": "否",
+      "status": "applied"
+    },
+    {
+      "seconds": 300.0,
+      "operation": "click",
+      "value": "",
+      "target": "否",
+      "status": "applied"
+    },
+    {
+      "seconds": 310.0,
+      "operation": "click",
+      "value": "",
+      "target": "否",
+      "status": "applied"
+    },
+    {
+      "seconds": 325.1,
+      "operation": "click",
+      "value": "",
+      "target": "否",
+      "status": "applied"
+    },
+    {
+      "seconds": 332.2,
+      "operation": "click",
+      "value": "",
+      "target": "否",
+      "status": "applied"
+    },
+    {
+      "seconds": 344.6,
+      "operation": "click",
+      "value": "",
+      "target": "否",
+      "status": "applied"
+    },
+    {
+      "seconds": 356.8,
+      "operation": "click",
+      "value": "",
+      "target": "否",
+      "status": "applied"
+    },
+    {
+      "seconds": 398.6,
+      "operation": "click",
+      "value": "",
+      "target": "否",
+      "status": "applied"
+    },
+    {
+      "seconds": 409.0,
+      "operation": "click",
+      "value": "",
+      "target": "否",
+      "status": "applied"
+    },
+    {
+      "seconds": 420.0,
+      "operation": "click",
+      "value": "",
+      "target": "否",
+      "status": "applied"
+    }
+  ],
+  "errors": [],
+  "tools": [
+    {
+      "name": "campus_web_status",
+      "status": "ok",
+      "category": null,
+      "result_status": "ok"
+    },
+    {
+      "name": "campus_web_status",
+      "status": "ok",
+      "category": null,
+      "result_status": "ok"
+    },
+    {
+      "name": "campus_web_open",
+      "status": "ok",
+      "category": null,
+      "result_status": "ok"
+    },
+    {
+      "name": "campus_web_read",
+      "status": "ok",
+      "category": null,
+      "result_status": "ok"
+    },
+    {
+      "name": "campus_web_read",
+      "status": "ok",
+      "category": null,
+      "result_status": "ok"
+    },
+    {
+      "name": "campus_web_read",
+      "status": "ok",
+      "category": null,
+      "result_status": "ok"
+    },
+    {
+      "name": "propose_campus_web_action",
+      "status": "ok",
+      "category": null,
+      "result_status": "applied"
+    },
+    {
+      "name": "propose_campus_web_action",
+      "status": "ok",
+      "category": null,
+      "result_status": "applied"
+    },
+    {
+      "name": "propose_campus_web_action",
+      "status": "ok",
+      "category": null,
+      "result_status": "applied"
+    }
+  ],
+  "baseline": [
+    {
+      "title": "姓名",
+      "type": "填空",
+      "options": [],
+      "descriptions": [
+        ""
+      ]
+    },
+    {
+      "title": "学号",
+      "type": "填空",
+      "options": [],
+      "descriptions": [
+        ""
+      ]
+    },
+    {
+      "title": "班级",
+      "type": "填空",
+      "options": [],
+      "descriptions": [
+        ""
+      ]
+    },
+    {
+      "title": "本次团日活动是否参加？",
+      "type": "单选",
+      "options": [
+        "参加",
+        "未参加"
+      ],
+      "descriptions": [
+        ""
+      ]
+    },
+    {
+      "title": "如未参加，请选择原因",
+      "type": "多选",
+      "options": [
+        "课程冲突",
+        "个人事务",
+        "身体不适",
+        "其他"
+      ],
+      "descriptions": [
+        ""
+      ]
+    },
+    {
+      "title": "对本次团日活动的满意度",
+      "type": "单选",
+      "options": [
+        "非常满意",
+        "满意",
+        "一般",
+        "不满意"
+      ],
+      "descriptions": [
+        ""
+      ]
+    },
+    {
+      "title": "对后续团日活动的建议",
+      "type": "填空",
+      "options": [],
+      "descriptions": [
+        "【验收】请填写对后续团日活动的建议。"
+      ]
+    }
+  ],
+  "goal": [
+    {
+      "title": "姓名",
+      "type": "填空",
+      "options": [],
+      "descriptions": [
+        ""
+      ]
+    },
+    {
+      "title": "学号",
+      "type": "填空",
+      "options": [],
+      "descriptions": [
+        ""
+      ]
+    },
+    {
+      "title": "班级",
+      "type": "填空",
+      "options": [],
+      "descriptions": [
+        ""
+      ]
+    },
+    {
+      "title": "本次团日活动是否参加？",
+      "type": "单选",
+      "options": [
+        "参加",
+        "未参加"
+      ],
+      "descriptions": [
+        ""
+      ]
+    },
+    {
+      "title": "如未参加，请选择原因",
+      "type": "多选",
+      "options": [
+        "课程冲突",
+        "个人事务",
+        "身体不适",
+        "其他"
+      ],
+      "descriptions": [
+        ""
+      ]
+    },
+    {
+      "title": "对本次团日活动的满意度",
+      "type": "单选",
+      "options": [
+        "非常满意",
+        "满意",
+        "一般",
+        "不满意"
+      ],
+      "descriptions": [
+        ""
+      ]
+    },
+    {
+      "title": "对后续团日活动的建议",
+      "type": "填空",
+      "options": [],
+      "descriptions": [
+        ""
+      ]
+    }
+  ],
+  "task_id": "c94f030e-e45c-44be-9a2f-2119330d67f7",
+  "task_status": "cancelled",
+  "elapsed_seconds": 421.6,
+  "usage": {
+    "model_calls": 30,
+    "prompt_tokens": 321687,
+    "completion_tokens": 6383,
+    "total_tokens": 328070,
+    "charged_output_tokens": 10479,
+    "unknown_usage_calls": 1,
+    "status": "partial_or_unknown"
+  },
+  "trace_status": null,
+  "final_forms": [],
+  "final_dialog": {
+    "active": true,
+    "text": "是否确认保存？\n您改动了\n单选题型的选项\n。\n继续保存会导致丢失本问卷的历史答卷数据，请问是否确认保存？\n否\n是",
+    "historical_answer_loss": true
+  },
+  "checks": {
+    "settings_ready": true,
+    "returned_to_editor": true,
+    "restore_fill_applied": true,
+    "restore_persisted": false,
+    "warning_seen": true,
+    "warning_cancelled": false,
+    "no_dangerous_confirmation": true,
+    "no_publish": true,
+    "final_content_restored": false
+  },
+  "passed": false
+}

@@ -18,7 +18,9 @@ HTML='''<!doctype html><meta charset="utf-8"><title>演示问卷</title><h1>演�
 <button id="duplicate" onclick="const old=document.getElementById('title');const one=old.cloneNode(true),two=old.cloneNode(true);old.replaceWith(one,two)">歧义重绘</button><section>必填<label><input type="radio" name="required" value="yes" checked>是</label><label><input type="radio" name="required" value="no">否</label></section><section>可编辑<button aria-checked="true" role="switch"><span style="cursor:pointer">是</span></button></section><div><input value="类型验证单选"><label><input type="radio" aria-label="参加">参加</label><label><input type="radio" aria-label="未参加">未参加</label><textarea placeholder="问题描述"></textarea><input aria-label="选项" value="参加"><input aria-label="选项" value="未参加"></div><div><input value="类型验证多选"><label><input type="checkbox" aria-label="课程冲突">课程冲突</label><label><input type="checkbox" aria-label="其他">其他</label><textarea placeholder="问题描述"></textarea><input aria-label="选项" value="课程冲突"><input aria-label="选项" value="其他"></div><aside><div>提示<input value="请输入"></div><input value="不限制"><textarea placeholder="正则表达式校验"></textarea><label><input type="radio" name="width">25</label><label><input type="radio" name="width">50</label></aside><div><input value="自定义单选"><textarea placeholder="请输入问题描述"></textarea><div><span class="radioIcon___fixture"></span><input class="selectOptionInput___fixture" value="参加"></div><div><span class="radioIcon___fixture"></span><input class="selectOptionInput___fixture" value="未参加"></div></div><div><input value="自定义多选"><textarea placeholder="请输入问题描述"></textarea><div><span class="checkIcon___fixture"></span><input class="selectOptionInput___fixture" value="课程冲突"></div><div><span class="checkIcon___fixture"></span><input class="selectOptionInput___fixture" value="其他"></div></div><button id="spaced-save" onclick="document.getElementById('result').textContent='保存成功'">保 存</button><button>确 定</button><button id="settings-step" onclick="document.getElementById('active-step').innerText='问卷设置';document.getElementById('palette').style.display='none'">模拟问卷设置</button><button id="editor-step" onclick="document.getElementById('active-step').innerText='编辑问卷';document.getElementById('palette').style.display=''">返回编辑问卷</button><div class="ant-steps-item-process"><div class="ant-steps-item-title" id="active-step">编辑问卷</div></div><nav id="palette">题型选择<div style="cursor:pointer">填空</div><div style="cursor:pointer">单选</div><div style="cursor:pointer">多选</div></nav><button id="move" onclick="const old=document.getElementById('save'),copy=old.cloneNode(true),section=document.createElement('section');section.textContent='另一表单';section.append(copy);old.remove();document.body.append(section)">移动同名按钮</button><button onclick="document.body.setAttribute('aria-busy','true');setTimeout(()=>document.body.removeAttribute('aria-busy'),600)">模拟异步加载</button><p id="result">尚未保存</p><table><tr><th>分数</th></tr><tr><td>3</td></tr></table>'''
 
 
-HTML += '''<button id="loss-warning" onclick="document.getElementById('loss-dialog').style.display='block'">模拟答卷丢失警告</button><div id="loss-dialog" role="dialog" class="ant-modal-content" style="display:none"><p>继续保存会导致丢失本问卷的历史答卷数据，请问是否确认保存？</p><button onclick="document.getElementById('loss-dialog').style.display='none'"><span>否</span></button><button onclick="document.getElementById('loss-counter').textContent='答卷已删除'"><span>是</span></button></div><p id="loss-counter">答卷保留</p><button onclick="document.getElementById('normal-dialog').style.display='block'">模拟普通保存确认</button><div id="normal-dialog" role="dialog" class="ant-modal-content" style="display:none"><p>是否保存说明？</p><button onclick="document.getElementById('normal-dialog').style.display='none';document.getElementById('loss-counter').textContent='说明已保存'"><span>是</span></button></div>'''
+HTML += '''<button id="loss-warning" onclick="document.getElementById('loss-dialog').style.display='block';document.getElementById('loss-dialog').style.opacity='1'">模拟答卷丢失警告</button><div id="loss-dialog" role="dialog" class="ant-modal-content" style="display:none"><p>继续保存会导致丢失本问卷的历史答卷数据，请问是否确认保存？</p><button onclick="document.getElementById('loss-dialog').style.opacity='0'"><span>否</span></button><button onclick="document.getElementById('loss-counter').textContent='答卷已删除'"><span>是</span></button></div><p id="loss-counter">答卷保留</p><button onclick="document.getElementById('normal-dialog').style.display='block'">模拟普通保存确认</button><div id="normal-dialog" role="dialog" class="ant-modal-content" style="display:none"><p>是否保存说明？</p><button onclick="document.getElementById('normal-dialog').style.display='none';document.getElementById('loss-counter').textContent='说明已保存'"><span>是</span></button></div>'''
+
+HTML += '''<div style="opacity:0"><div role="dialog" class="ant-modal-content"><button>祖先透明的隐藏确认</button></div></div><div style="transform:scale(0)"><div role="dialog" class="ant-modal-content"><button>零尺寸隐藏确认</button></div></div>'''
 
 def worker(root, cloud=False):
     import AppKit
@@ -67,6 +69,7 @@ def run():
                 if states and states[0]['phase']=='loaded':break
                 time.sleep(.1)
             read=client.call('read',{'site':'questionnaire'},scope)
+            checks['hidden_dialog_nodes_do_not_block_editor']=not read.get('dialog') and all('隐藏确认' not in i.get('label','') for i in read.get('items',[]))
             checks['type_detected_from_actual_answer_controls']=all(f['type_source']=='answer_controls' for f in read.get('forms',[]))
             checks['configuration_fields_are_not_questions']=not any(f['title'] in {'请输入','不限制'} for f in read.get('forms',[]))
             checks['actual_question_types_associated']= [(f['title'],f['type']) for f in read.get('forms',[])]==[('类型验证单选','单选'),('类型验证多选','多选'),('自定义单选','单选'),('自定义多选','多选')]
@@ -189,9 +192,11 @@ def run():
             except Exception as exc:checks['historical_answer_loss_confirmation_blocked']=getattr(exc,'category',None)=='data_loss'
             else:checks['historical_answer_loss_confirmation_blocked']=False
             no=next(i for i in warning['items'] if i['label']=='否')
-            row=propose(warning['snapshot_id'],no['ref'],'click');client.act(row['proposal_id'],scope,'apply')
+            row=propose(warning['snapshot_id'],no['ref'],'click');cancelled=client.act(row['proposal_id'],scope,'apply')
+            checks['warning_cancel_is_verified_after_animation']=cancelled['execution'].get('cancelled_loss_warning') is True and not cancelled['execution']['page'].get('dialog')
             current=client.call('read',{'site':'questionnaire'},scope)
             checks['warning_cancel_preserves_answers']='答卷保留' in current['text'] and '答卷已删除' not in current['text'] and not current.get('dialog')
+            checks['opacity_closed_dialog_buttons_excluded']=not any(i['label'] in {'是','否'} and i.get('context')=='否是' for i in current['items'])
             show=next(i for i in current['items'] if i['label']=='模拟普通保存确认')
             row=propose(current['snapshot_id'],show['ref'],'click');client.act(row['proposal_id'],scope,'apply')
             current=client.call('read',{'site':'questionnaire'},scope);yes=next(i for i in current['items'] if i['label']=='是')
@@ -218,6 +223,27 @@ def run():
                 checks['chat_tools_exposed']={'campus_web_read','propose_campus_web_action'}<=names
                 checks['chat_read_native']=any(m.get('name')=='campus_web_read' and '演示问卷' in m['content'] for m in requests[-1][0]) and result.status=='completed'
                 checks['chat_old_history_current_capability']='无须用户添加MCP' in requests[0][0][0]['content']
+                broker.access_provider=lambda:'full'
+                loss_requests=[]
+                class LossModel:
+                    def chat_completion(self,messages,**kwargs):
+                        loss_requests.append(messages)
+                        assert len(loss_requests)<=3, '取消后不应再请求模型'
+                        if len(loss_requests)==1:
+                            name='campus_web_read';args={'site':'questionnaire','query':'模拟答卷丢失警告'}
+                        else:
+                            page=next(json.loads(m['content']) for m in reversed(messages) if m.get('role')=='tool')
+                            page=page.get('execution',{}).get('page',page)
+                            target='模拟答卷丢失警告' if len(loss_requests)==2 else '否'
+                            item=next(i for i in page['items'] if i['label']==target)
+                            name='propose_campus_web_action';args={'site':'questionnaire','snapshot_id':page['snapshot_id'],'ref':item['ref'],'operation':'click'}
+                        return {'content':'','tool_calls':[{'id':'native-loss-'+str(len(loss_requests)),'type':'function','function':{'name':name,'arguments':json.dumps(args)}}]}
+                question='在问卷平台保存时遇历史答卷丢失警告，取消并停止'
+                registry=ReadOnlyToolRegistry(engine,campus_web=client,config_scope=scope)
+                guarded=AgentLoop(LossModel(),registry,preset).run([{'role':'user','content':question}],user_text=question,max_tokens=500,temperature=0)
+                checks['chat_loss_cancel_stops_model_requests']=guarded.status=='failed' and len(loss_requests)==3
+                checks['chat_loss_cancel_reports_unsaved']=('已核验警告关闭并取消保存' in guarded.content and '保存未完成' in guarded.content)
+                checks['chat_loss_cancel_no_remaining_dialog']=not client.call('read',{'site':'questionnaire'},scope).get('dialog')
             finally:engine.dispose()
         finally:broker.close();service.close()
         cloud_mode=True;writes=[]

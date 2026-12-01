@@ -20,7 +20,18 @@
   };
   const visible = e => {
     const style = getComputedStyle(e);
-    return style.display !== 'none' && style.visibility !== 'hidden' && e.getClientRects().length > 0 && !e.closest('[hidden],[aria-hidden="true"]');
+    if (style.display === 'none' || style.visibility === 'hidden' || !e.getClientRects().length || e.closest('[hidden],[aria-hidden="true"]')) return false;
+    // Ant 动画关闭后可能保留弹窗节点；弹窗及其祖先不可见时，不提供残留按钮。
+    const popup = e.closest('.ant-modal,[role=dialog],[role=alertdialog],.ant-modal-content');
+    if (popup) {
+      const box = popup.getBoundingClientRect();
+      if (box.width <= 0 || box.height <= 0) return false;
+      for (let parent=popup;parent;parent=parent.parentElement) {
+        const current=getComputedStyle(parent);
+        if (current.display==='none' || current.visibility==='hidden' || Number(current.opacity)===0) return false;
+      }
+    }
+    return true;
   };
   const activeDialog = () => {
     const contents = Array.from(document.querySelectorAll('.ant-modal-content')).filter(visible);
@@ -128,7 +139,7 @@
   const dialog = activeDialog();
   if (dialog && !dialog.contains(e)) return JSON.stringify({error:'当前有待处理的对话框，不能执行被遮挡的页面控件；请重新读取对话框。',category:'conflict'});
   if (losesAnswers(dialog) && !cancelLabel(label(e))) return JSON.stringify({error:'平台提示本次保存会丢失历史答卷数据；自动执行已停止，请取消该操作。',category:'data_loss'});
-  if (args.operation === 'inspect') return JSON.stringify({status:'ready',label:label(e),role:e.tagName.toLowerCase(),operations:operations(e),purpose:purpose(e),before:String(e.value ?? '').slice(0,500),href:e.href ? safeUrl(e.href) : ''});
+  if (args.operation === 'inspect') return JSON.stringify({status:'ready',historical_answer_loss:losesAnswers(dialog),label:label(e),role:e.tagName.toLowerCase(),operations:operations(e),purpose:purpose(e),before:String(e.value ?? '').slice(0,500),href:e.href ? safeUrl(e.href) : ''});
   if (args.operation === 'fill') {
     if (!e.matches('input:not([type=file]):not([type=checkbox]):not([type=radio]),textarea,select,[contenteditable=true]')) return JSON.stringify({error:'此元素不能填写。'});
     if (e.matches('[contenteditable=true]')) e.textContent = args.value;

@@ -1,0 +1,8 @@
+{
+  "sjtu_learning_assistant/agent_runtime/campus_loss_guard.py": "aea5ee109806a554929b4759bdffd7f5d015f39ee3ba1286e837229540a6c514",
+  "sjtu_learning_assistant/agent_runtime/loop.py": "d09f6e7fda722d36f08e63a4885a86a37bc2b5297c6b5f8d4ad8511d5549c661",
+  "sjtu_learning_assistant/campus_web_automation.py": "e7b99e46df66b3fe2e51cfeb06fd39e0cb9e51b8f3d7a4a4ac5bf350d5b72446",
+  "sjtu_learning_assistant/campus_web_dom.js": "6420ef55632132e742abe3a885dd8b37d638282e47821a0802afe790423c6b12",
+  "sjtu_learning_assistant/campus_web_automation_self_test.py": "eafa058608128585eed612cc2391855ad0a33b51131f8a2e2ddd71816b056203",
+  "tests/test_campus_loss_guard.py": "b994505a79be62a16df1d60fff24bdb7d5c47e9efc5a072d249599a78ccc1894"
+}

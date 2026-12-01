@@ -27,6 +27,7 @@ from .turn_scope import resolve_turn_scope, WEB_GUIDANCE
 from .turn_scope import TurnScope
 from sjtu_learning_assistant.app_guide import APP_OVERVIEW, is_app_guide_question
 from .campus_intent import campus_intent, capability_prompt, CAMPUS_TASK_TOOLS
+from .campus_loss_guard import CampusLossGuard
 
 MAX_STEPS = 6
 MAX_RECOVERY_ROUNDS = 3
@@ -667,6 +668,7 @@ class AgentLoop:
         duplicate_rounds = 0
         output_repairs = 0
         campus_repairs = 0
+        campus_loss = CampusLossGuard()
         campus_read_streak = 0
         campus_stall_repairs = 0
         continuation_messages: list[dict[str, Any]] = []
@@ -855,6 +857,8 @@ class AgentLoop:
             metadata = completion.get("response_metadata")
             truncated = isinstance(metadata, dict) and metadata.get("finish_reason") == "length"
             segment = content if isinstance(content, str) else ""
+            if not tool_calls and campus_loss.blocked:
+                return finish(campus_loss.outcome(), None, 'failed', step)
             if not tool_calls and scope.kind == 'campus_web':
                 mode = next((r.get('result_summary',{}).get('access_mode') for r in reversed(runs) if r.get('tool_name')=='campus_web_status'), None)
                 actions = [r for r in runs if r.get('tool_name')=='propose_campus_web_action']
@@ -946,8 +950,12 @@ class AgentLoop:
                 raw_arguments = function.get("arguments") if isinstance(function, dict) else None
                 tool_started = time.perf_counter()
                 request_key = ""
+                loss_cancel_attempt = False
                 try:
                     arguments = self._parse_arguments(raw_arguments)
+                    loss_cancel_attempt = campus_loss.blocked and name == "propose_campus_web_action" and campus_loss.permits(name, arguments)
+                    if not campus_loss.permits(name, arguments):
+                        raise AgentToolError("历史答卷丢失警告后，只能取消当前操作；本轮不再保存或执行其他写入。", category="data_loss", retryable=False)
                     if scope.kind != 'default' and name not in allowed_tools:
                         raise AgentToolError('本轮检索来源未授权此工具。', retryable=False)
                     if scope.web_only and name in failed_web_tools:
@@ -1081,10 +1089,16 @@ class AgentLoop:
                         configuration_status=tool_result.get('status'))
                     tool_content = json.dumps(tool_result, ensure_ascii=False, separators=(",", ":"))
                 conversation.append({"role": "tool", "tool_call_id": call_id, "name": str(name or "unknown")[:80], "content": tool_content})
+                campus_loss.observe(name, arguments if request_key else {}, tool_result)
+                if tool_result.get('category') == 'data_loss':
+                    campus_loss.blocked = True
+                    return finish(campus_loss.outcome(), None, 'failed', step)
+                if loss_cancel_attempt or (tool_result.get('execution') or {}).get('cancelled_loss_warning') is not None:
+                    return finish(campus_loss.outcome(tool_result), None, 'failed', step)
             if steering_control is not None and steering_control.has_pending():
                 step -= 1
                 continue
-            if (scope.kind == 'campus_web' and campus_read_streak >= 3
+            if (scope.kind == 'campus_web' and not campus_loss.blocked and campus_read_streak >= 3
                     and re.search(r'创建|编辑|填写|设置题目|题目设置', effective_question)):
                 if campus_stall_repairs >= 2:
                     return finish('网页任务未完成：模型连续读取页面，未执行后续编辑。已执行成果保留，未设置的题目没有完成。', None, 'failed', step)
