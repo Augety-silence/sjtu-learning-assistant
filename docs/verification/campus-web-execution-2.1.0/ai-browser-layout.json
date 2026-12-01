@@ -1,0 +1,42 @@
+{
+  "passed": true,
+  "layouts": [
+    {
+      "width": 1280,
+      "theme": "light",
+      "overflow": false,
+      "panelWidth": 500,
+      "chatWidth": 548,
+      "viewportFits": true,
+      "permissionsFit": true
+    },
+    {
+      "width": 1280,
+      "theme": "dark",
+      "overflow": false,
+      "panelWidth": 500,
+      "chatWidth": 548,
+      "viewportFits": true,
+      "permissionsFit": true
+    },
+    {
+      "width": 960,
+      "theme": "light",
+      "overflow": false,
+      "panelWidth": 446,
+      "chatWidth": 284,
+      "viewportFits": true,
+      "permissionsFit": true
+    },
+    {
+      "width": 960,
+      "theme": "dark",
+      "overflow": false,
+      "panelWidth": 446,
+      "chatWidth": 284,
+      "viewportFits": true,
+      "permissionsFit": true
+    }
+  ],
+  "synthetic_only": true
+}

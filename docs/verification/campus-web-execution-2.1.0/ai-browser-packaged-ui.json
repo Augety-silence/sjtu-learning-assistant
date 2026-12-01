@@ -1,0 +1,21 @@
+{
+  "passed": true,
+  "synthetic_only": true,
+  "installed_frontend": true,
+  "backend": "current-source-desktop-bridge",
+  "checks": {
+    "installed_frontend_ai_rendered": true,
+    "browser_entry_visible": true,
+    "browser_default_expanded": true,
+    "native_view_embedded": true,
+    "identity_and_quality_visible": true,
+    "full_selected": true,
+    "agent_click_same_visible_page": true,
+    "resizer_updates_saved_width": true,
+    "popout_same_view": true,
+    "reattach_same_page": true,
+    "navigate_hides_native_view": true,
+    "return_keeps_session": true,
+    "real_model_saved_synthetic_draft": true
+  }
+}

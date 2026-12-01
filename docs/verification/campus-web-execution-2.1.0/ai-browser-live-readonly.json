@@ -1,0 +1,41 @@
+{
+  "real_app": true,
+  "read_only": true,
+  "raw_page_recorded": false,
+  "access_mode": "full",
+  "execution_connected": true,
+  "initial_states": [
+    {
+      "phase": "loaded",
+      "site": "questionnaire",
+      "host": "wj.sjtu.edu.cn",
+      "auth": "unknown",
+      "placement": "detached",
+      "quality": {},
+      "visibility": "visible",
+      "profile": "default"
+    }
+  ],
+  "questionnaire": {
+    "status": "ready",
+    "has_snapshot": true,
+    "has_text": true,
+    "visible_controls": 1,
+    "create_control_identified": false,
+    "search_field_identified": false
+  },
+  "current_state": {
+    "phase": "loaded",
+    "site": "questionnaire",
+    "host": "wj.sjtu.edu.cn",
+    "auth": "unknown",
+    "placement": "detached",
+    "quality": {},
+    "visibility": "visible",
+    "profile": "default"
+  },
+  "web_content_or_login_readable": true,
+  "passed": true,
+  "live_ui_dom_inspection": "unavailable: installed native windows exposed no accessibility DOM nodes",
+  "questionnaire_authentication_verified": false
+}
