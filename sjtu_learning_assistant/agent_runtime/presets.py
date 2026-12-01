@@ -17,7 +17,7 @@ KNOWN_TOOLS = frozenset(
     {
         "get_app_guide",
         "get_system_config", "propose_system_config",
-        "campus_web_status", "campus_web_open", "campus_web_read", "propose_campus_web_action", "campus_web_read_export",
+        "campus_web_status", "campus_web_open", "campus_web_read", "propose_campus_web_action", "campus_web_read_export", "campus_survey_read", "propose_campus_survey_save", "propose_campus_survey_publish",
         "list_skill_files", "read_skill_file", "run_skill_script",
         "native_calendar_status",
         "native_calendar_calendars",

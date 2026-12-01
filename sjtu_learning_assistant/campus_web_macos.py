@@ -436,11 +436,43 @@ class CampusBrowser:
         allowed_host = urlsplit(SITES[self.site][1]).hostname
         if host != allowed_host or self.phase != 'loaded':
             reply({'status':'needs_login','instruction':'请在官方登录页手动完成认证，再读取指定平台。'});return
+        if arguments.get('operation') == 'survey_view':
+            qid=arguments.get('questionnaire_id');surface=arguments.get('surface')
+            if self.site!='questionnaire' or type(qid) is not int or not 0<qid<2**31 or surface not in {'edit','fill'}:
+                reply({'error':'问卷页面参数无效。','category':'invalid_params'});return
+            # 填写地址由元数据回读确定，不接受模型或本机客户端提交任意网址。
+            if surface=='edit':
+                target='https://wj.sjtu.edu.cn/questionnaire/edit/'+str(qid)
+                self.emit('opening',self.web)
+                self.web.loadRequest_(Foundation.NSURLRequest.requestWithURL_(Foundation.NSURL.URLWithString_(target)))
+                reply({'status':'dispatched'});return
+            source=Path(__file__).with_name('campus_questionnaire_transport.js').read_text(encoding='utf-8')
+            self.rpc_busy=True
+            def show_fill(result,error):
+                import re
+                try:
+                    data=json.loads(str(result))['data'];alias=data['alias']
+                    if data.get('id')!=qid or data.get('status')!=1 or not re.fullmatch(r'[A-Za-z0-9_-]+',alias):raise ValueError()
+                    self.emit('opening',self.web)
+                    self.web.loadRequest_(Foundation.NSURLRequest.requestWithURL_(Foundation.NSURL.URLWithString_('https://wj.sjtu.edu.cn/q/'+alias)))
+                except Exception:reply({'error':'问卷填写链接尚未可用。','category':'verification'});return
+                reply({'status':'dispatched'})
+            self.web.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler_(source,{'request':{'action':'metadata','questionnaire_id':qid}},None,self.automation_world,show_fill)
+            return
         if arguments.get('operation') == 'export':
             try: reply(self.exports.read(arguments.get('export_ref'),arguments.get('offset',0)))
             except Exception: reply({'error':'导出文件无法读取，请检查格式或重新导出。'})
             return
         self.rpc_busy = True
+        if arguments.get('operation') == 'survey_request':
+            source=Path(__file__).with_name('campus_questionnaire_transport.js').read_text(encoding='utf-8')
+            def completed(result,error):
+                if error is not None: reply({'error':'问卷原生传输未完成。','category':'execution'});return
+                try:output=json.loads(str(result))
+                except (TypeError,ValueError):output={'error':'问卷传输未返回结构化结果。','category':'protocol'}
+                reply(output)
+            self.web.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler_(source,{'request':arguments},None,self.automation_world,completed)
+            return
         source = self.automation_source.replace('CAMPUS_ARGS',json.dumps(arguments,ensure_ascii=True))
         def finished(result, error):
             if error is not None:

@@ -1,0 +1,235 @@
+"""问卷领域模型、保存计划和服务器回读校验；认证只由原生网页传输层处理。"""
+from __future__ import annotations
+
+from copy import deepcopy
+import hashlib
+import html
+import json
+import re
+import secrets
+import threading
+
+from .campus_web import CampusWebError
+
+KINDS = {'short_text': 1, 'long_text': 1, 'single_choice': 3, 'multiple_choice': 2}
+IDENTITIES = {'name', 'mobile', 'code', 'email', 'organization'}
+BASE = 'https://wj.sjtu.edu.cn'
+
+
+def error(message, category='invalid_params'):
+    return CampusWebError(message, category=category, retryable=category == 'conflict')
+
+
+def identifier(value):
+    if type(value) is not int or not 0 < value < 2**31:
+        raise error('问卷编号必须是正整数。')
+    return value
+
+
+def text(value, limit, name):
+    if type(value) is not str or not value.strip() or len(value) > limit or '\x00' in value:
+        raise error(name + '格式无效。')
+    return value.strip()
+
+
+def validate_design(value):
+    if type(value) is not dict or set(value) - {'title', 'access', 'questions', 'description'}:
+        raise error('问卷设计字段无效。')
+    title = text(value.get('title'), 200, '标题')
+    access = value.get('access')
+    if access not in {'public', 'login'}:
+        raise error('请明确填写权限：public 或 login。')
+    questions = value.get('questions')
+    if type(questions) is not list or not 1 <= len(questions) <= 80:
+        raise error('问卷需要 1 至 80 道题目。')
+    result = []
+    for item in questions:
+        if type(item) is not dict or set(item) - {'title', 'kind', 'choices', 'required', 'identity'}:
+            raise error('题目字段无效。')
+        kind = item.get('kind'); identity = item.get('identity')
+        if kind not in KINDS:
+            raise error('当前问卷工具支持普通填空、多行填空、单选和多选。')
+        required = item.get('required', True)
+        if type(required) is not bool:
+            raise error('required 必须是布尔值。')
+        question = {'title': text(item.get('title'), 500, '题目标题'), 'kind': kind, 'required': required}
+        if identity:
+            if identity not in IDENTITIES or kind != 'short_text' or access != 'login':
+                raise error('个人信息自动填充只用于需要登录的短填空题；公开问卷请使用普通填空。')
+            question['identity'] = identity
+        if kind in {'single_choice', 'multiple_choice'}:
+            options = item.get('choices')
+            if type(options) is not list or not 2 <= len(options) <= 80:
+                raise error('选择题需要 2 至 80 个选项。')
+            question['choices'] = [text(option, 500, '选项') for option in options]
+            if len(set(question['choices'])) != len(options):
+                raise error('选择题不能有重复选项。')
+        elif item.get('choices'):
+            raise error('填空题不能指定选项。')
+        result.append(question)
+    if len({q['title'] for q in result}) != len(result):
+        raise error('本工具要求题目标题唯一，避免更新时误认题目。')
+    description = value.get('description', '')
+    if type(description) is not str or len(description) > 5000:
+        raise error('问卷说明格式无效。')
+    return {'title': title, 'access': access, 'questions': result, 'description': description}
+
+
+def ordered(questions):
+    return sorted((q for q in questions if not q.get('deleted')), key=lambda q: (q.get('row', 0), q.get('col', 0)))
+
+
+def question_summary(q):
+    option = q.get('option') or {}
+    kind = {1: 'long_text' if option.get('multiline') else 'short_text', 3: 'single_choice', 2: 'multiple_choice'}.get(q.get('type'), 'unsupported')
+    result = {'title': q.get('title', ''), 'kind': kind, 'required': bool(q.get('required')), 'question_id': q['id']}
+    if q.get('type') in {2, 3}:
+        result['choices'] = [i.get('title', '') for i in option.get('items', [])]
+    if option.get('auto_fill'):
+        result['identity'] = option['auto_fill']
+    return result
+
+
+def revision(meta, questions):
+    fields = {k: meta.get(k) for k in ('id', 'name', 'description', 'permission', 'setting', 'status', 'submit_count')}
+    return hashlib.sha256(json.dumps([fields, ordered(questions)], ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()).hexdigest()[:24]
+
+
+def make_plan(design, meta, existing):
+    """保留题目ID与旧选项值，未表达的字段保留；已有答卷不允许结构修改。"""
+    old = ordered(existing)
+    if any(q.get('type') not in {1, 2, 3} for q in old):
+        raise error('既有问卷包含本工具尚不支持的题型，不能整体重写。')
+    by_title = {q.get('title'): q for q in old}
+    if len(by_title) != len(old):
+        raise error('既有问卷有重复题目标题，不能自动匹配更新。')
+    used = {q['id'] for q in existing}; output = []; retained = set()
+    for position, item in enumerate(design['questions']):
+        previous = by_title.get(item['title'])
+        code = KINDS[item['kind']]
+        if previous and previous['type'] != code:
+            raise error('同名题目题型不同，请先核对原问卷。')
+        if previous:
+            q = deepcopy(previous); retained.add(q['id']); q.pop('new', None)
+        else:
+            qid = secrets.randbelow(9_999_998) + 1
+            while qid in used: qid = secrets.randbelow(9_999_998) + 1
+            used.add(qid); q = {'id': qid, 'new': True}
+        q.update(type=code, row=position+1, col=1, width=24, title=item['title'], required=item['required'])
+        q.setdefault('description', ''); q.setdefault('hint', '请输入' if code == 1 else '请选择')
+        option = q.setdefault('option', {})
+        if code == 1:
+            option.update(multiline=item['kind'] == 'long_text', editable=True, type=0, auto_fill=item.get('identity', ''))
+            option.setdefault('max_length', 0); option.setdefault('line_height', 4); option.setdefault('unique', False)
+        else:
+            prior = {i.get('title'): i for i in option.get('items', [])}
+            values = [int(i['value'][6:]) for i in option.get('items', []) if re.fullmatch(r'option[0-9]+', str(i.get('value')))]
+            next_value = max(values, default=0) + 1; options = []
+            for title in item['choices']:
+                entry = deepcopy(prior.get(title))
+                if entry is None:
+                    entry = {'title': title, 'value': 'option' + str(next_value), 'count': 0}; next_value += 1
+                options.append(entry)
+            option.update(items=options, type=1, vertical=True, direction=0, add_other=False, other_allow_nil=False, default=None)
+            if code == 2: option.update(min=1 if item['required'] else 0, max=len(options))
+        output.append(q)
+    removed = [dict(q, deleted=True) for q in old if q['id'] not in retained]
+    if meta.get('submit_count', 0) or meta.get('status') == 1:
+        before = [question_summary(q) for q in old]; after = [question_summary(q) for q in output]
+        if before != after:
+            raise error('该问卷已有答卷，结构化保存拒绝修改题目或选项，以保护已收答案。', 'data_loss')
+    permission = deepcopy(meta.get('permission') or {})
+    permission.update(permission=0 if design['access'] == 'public' else 1, auto_record_info=design['access'] == 'login')
+    setting = deepcopy(meta.get('setting') or {})
+    setting.setdefault('show_submit_btn', True)
+    if design['access'] == 'public':
+        setting.update(only_allow_once=False, can_revoke=False, watermark_enable=False)
+    fields = {'id': meta['id'], 'name': design['title'], 'description': '<p>' + html.escape(design['description']).replace('\n', '<br/>') + '</p>',
+              'attachment_ids': meta.get('attachment_ids', []), 'permission': permission, 'setting': setting}
+    return fields, output + removed
+
+
+class QuestionnaireService:
+    def __init__(self, provider):
+        self.provider = provider; self.lock = threading.RLock()
+
+    def request(self, profile, action, qid=None, body=None):
+        command = {'operation': 'survey_request', 'action': action}
+        if qid is not None: command['questionnaire_id'] = identifier(qid)
+        if body is not None: command['body'] = body
+        result = self.provider().rpc('questionnaire', profile, command)
+        if result.get('status') != 'ok':
+            raise error('问卷接口未就绪，请先在应用问卷页面完成登录。', 'authentication')
+        return result['data']
+
+    def show(self,profile,qid,surface):
+        try:
+            self.provider().rpc('questionnaire',profile,{'operation':'survey_view','questionnaire_id':qid,'surface':surface})
+            return True
+        except CampusWebError:return False
+
+    def raw(self, profile, qid):
+        meta = self.request(profile, 'metadata', qid)
+        questions = self.request(profile, 'questions', qid)
+        if type(meta) is not dict or meta.get('id') != qid or type(questions) is not list:
+            raise error('问卷平台返回的数据格式不匹配。', 'protocol')
+        return meta, questions
+
+    def read(self, profile, qid):
+        meta, questions = self.raw(profile, identifier(qid))
+        alias = meta.get('alias'); fill = BASE + '/q/' + alias if type(alias) is str and re.fullmatch(r'[A-Za-z0-9_-]+', alias) else None
+        return {'questionnaire_id': qid, 'title': meta.get('name'), 'revision': revision(meta, questions),
+                'access': 'public' if (meta.get('permission') or {}).get('permission') == 0 else 'login' if (meta.get('permission') or {}).get('permission') == 1 else 'restricted',
+                'published': meta.get('status') == 1, 'answer_count': meta.get('submit_count', 0),
+                'questions': [question_summary(q) for q in ordered(questions)], 'edit_url': BASE + '/questionnaire/edit/' + str(qid),
+                'fill_url': fill, 'layout_valid': all(type(q.get('row')) is int and q['row']>=1 and type(q.get('col')) is int and q['col']>=1 and 1<=q.get('width',0)<=24 for q in ordered(questions)), 'verified': True, 'status': 'ready', 'source': 'platform_api'}
+
+    def execute(self, row):
+        with self.lock:
+            command = row['command']; profile = row['profile']; qid = command.get('questionnaire_id')
+            if command['operation'] == 'survey_publish':
+                before = self.read(profile, qid)
+                if before['revision'] != command['revision']:
+                    raise error('问卷在确认前已改变，请重新读取后发布。', 'conflict')
+                if not before['questions'] or not before['layout_valid']: raise error('问卷为空或布局无效，不能发布。')
+                if before['published']: return dict(before,status='verified',saved=True,browser_shown=self.show(profile,qid,'fill'))
+                self.request(profile, 'release', qid)
+                after = self.read(profile, qid)
+                if not after['published'] or not after['fill_url']:
+                    raise error('发布请求已发出，但服务器未确认收集状态和填写链接。', 'verification')
+                return dict(after, status='verified', saved=True, browser_shown=self.show(profile,qid,'fill'))
+            design = command['design']
+            if qid is None:
+                created = self.request(profile, 'create')
+                qid = identifier(created.get('id') if type(created) is dict else created)
+                # 写入前先记录新编号；任何后续失败都只能续用该编号，不能再建一份。
+                command['questionnaire_id'] = qid; row['changes']['问卷编号'] = str(qid)
+                meta, old = self.raw(profile, qid)
+            else:
+                meta, old = self.raw(profile, qid)
+                if revision(meta, old) != command.get('revision'):
+                    raise error('问卷在确认前已改变，请重新读取后保存。', 'conflict')
+            fields, questions = make_plan(design, meta, old)
+            self.request(profile, 'save_questions', qid, questions)
+            self.request(profile, 'save_metadata', qid, fields)
+            after = self.read(profile, qid)
+            expected = design['questions']
+            actual = [{k: v for k, v in q.items() if k != 'question_id'} for q in after['questions']]
+            if actual != expected or after['title'] != design['title'] or after['access'] != design['access'] or not after['layout_valid']:
+                raise error('保存请求已发出，服务器回读与设计不一致；请读取该编号继续核对。', 'verification')
+            return dict(after, status='verified', saved=True, browser_shown=self.show(profile,qid,'edit'))
+
+
+def tool_schemas():
+    question = {'type': 'object', 'additionalProperties': False, 'required': ['title', 'kind', 'required'], 'properties': {
+        'title': {'type': 'string', 'maxLength': 500}, 'kind': {'type': 'string', 'enum': list(KINDS)},
+        'required': {'type': 'boolean'}, 'choices': {'type': 'array', 'items': {'type': 'string'}, 'maxItems': 80},
+        'identity': {'type': 'string', 'enum': sorted(IDENTITIES), 'description': '仅login问卷短填空可绑定校内身份自动填充；公开问卷省略。'}}}
+    shared = {'profile': {'type': 'string', 'enum': ['default', 'secondary']}, 'questionnaire_id': {'type': 'integer', 'minimum': 1}, 'revision': {'type': 'string', 'pattern': '^[a-f0-9]{24}$'}}
+    definitions = {
+        'campus_survey_read': ('通过应用当前问卷登录会话读取指定问卷的服务器保存状态、题目、选项、必填、权限和revision。优先于反复读取编辑器控件。', {'profile': shared['profile'], 'questionnaire_id': shared['questionnaire_id']}, ['questionnaire_id']),
+        'propose_campus_survey_save': ('结构化保存整份问卷。新建省略编号；修改须先read取得编号和revision。full直接执行，confirm等待卡片。服务器回读verified且saved才代表保存成功，默认不发布。已有答卷拒绝结构修改，失败后沿用返回的编号，不重复新建。', {**shared, 'design': {'type': 'object', 'additionalProperties': False, 'required': ['title', 'access', 'questions'], 'properties': {
+            'title': {'type': 'string', 'maxLength': 200}, 'description': {'type': 'string', 'maxLength': 5000}, 'access': {'type': 'string', 'enum': ['public', 'login']},
+            'questions': {'type': 'array', 'items': question, 'minItems': 1, 'maxItems': 80}}}}, ['design']),
+        'propose_campus_survey_publish': ('发布用户已授权的指定问卷；使用read返回的最新编号和revision。full直接执行，confirm等待卡片。回读published=true及fill_url才能报告可发放。不会发送邀请或提交答卷。', shared, ['questionnaire_id', 'revision'])}
+    return [{'type': 'function', 'function': {'name': name, 'description': desc, 'parameters': {'type': 'object', 'additionalProperties': False, 'properties': props, 'required': required}}} for name, (desc, props, required) in definitions.items()]

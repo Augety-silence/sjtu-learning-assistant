@@ -861,7 +861,7 @@ class AgentLoop:
                 return finish(campus_loss.outcome(), None, 'failed', step)
             if not tool_calls and scope.kind == 'campus_web':
                 mode = next((r.get('result_summary',{}).get('access_mode') for r in reversed(runs) if r.get('tool_name')=='campus_web_status'), None)
-                actions = [r for r in runs if r.get('tool_name')=='propose_campus_web_action']
+                actions = [r for r in runs if r.get('tool_name') in {'propose_campus_web_action','propose_campus_survey_save','propose_campus_survey_publish'}]
                 unfinished = bool(re.search(r'现在点击|接下来.{0,8}(?:点击|创建|填写)|确认后|请确认|是否继续|请问.{0,20}标题|需要我继续|希望我继续|题目尚未|尚未添加|未完成|(?:建议|请你).{0,20}手动操作',segment))
                 rejected = bool(actions and (actions[-1].get('status')=='rejected' or actions[-1].get('result_summary',{}).get('status') in {'conflict','failed','expired','error'}))
                 if mode == 'full' and (unfinished or rejected):
@@ -1073,10 +1073,10 @@ class AgentLoop:
                     event_callback("tool", dict(runs[-1]))
                 if scope.kind == 'campus_web':
                     if name == 'campus_web_read': campus_read_streak += 1
-                    elif name == 'propose_campus_web_action' and tool_result.get('status') == 'applied':
+                    elif name in {'propose_campus_web_action','propose_campus_survey_save','propose_campus_survey_publish'} and tool_result.get('status') == 'applied':
                         campus_read_streak = 0
                         campus_stall_repairs = 0
-                if (configuration_wait is not None and name in {'propose_system_config','propose_campus_web_action'}
+                if (configuration_wait is not None and name in {'propose_system_config','propose_campus_web_action','propose_campus_survey_save','propose_campus_survey_publish'}
                         and tool_result.get('status') == 'pending' and tool_result.get('proposal_id')):
                     # Publish the proposal before suspending; no model request runs
                     # until the user's decision has been applied locally.

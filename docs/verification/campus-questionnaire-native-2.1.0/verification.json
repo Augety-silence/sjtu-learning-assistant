@@ -1,0 +1,238 @@
+{
+  "date": "2026-12-01",
+  "version": "2.1.0",
+  "runtime": "installed_application",
+  "real_platform": true,
+  "passed": true,
+  "task_id": "d80eefbf-c694-48ad-b070-ac8a4de04819",
+  "session_id": "cd7d0ce6-3b0a-4121-8bba-5adb6c9b59e8",
+  "task_status": "completed",
+  "model_calls": 8,
+  "tool_calls": [
+    {
+      "name": "campus_web_status",
+      "status": "ok",
+      "result_status": "ok",
+      "category": null
+    },
+    {
+      "name": "campus_web_status",
+      "status": "ok",
+      "result_status": "ok",
+      "category": null
+    },
+    {
+      "name": "campus_web_open",
+      "status": "ok",
+      "result_status": "ok",
+      "category": null
+    },
+    {
+      "name": "campus_survey_read",
+      "status": "ok",
+      "result_status": "ok",
+      "category": null
+    },
+    {
+      "name": "propose_campus_survey_save",
+      "status": "ok",
+      "result_status": "applied",
+      "category": null
+    },
+    {
+      "name": "campus_survey_read",
+      "status": "ok",
+      "result_status": "ok",
+      "category": null
+    },
+    {
+      "name": "propose_campus_survey_publish",
+      "status": "ok",
+      "result_status": "applied",
+      "category": null
+    },
+    {
+      "name": "campus_web_read",
+      "status": "ok",
+      "result_status": "ok",
+      "category": null
+    }
+  ],
+  "usage": {
+    "model_calls": 8,
+    "prompt_tokens": 91457,
+    "completion_tokens": 1801,
+    "total_tokens": 93258,
+    "charged_output_tokens": 1801,
+    "unknown_usage_calls": 0,
+    "status": "reported"
+  },
+  "server": {
+    "questionnaire_id": 160336,
+    "title": "【自动化验收】团日活动参与统计 2.1.0 1201-195217",
+    "revision": "15104a12e1a0fd652aba066a",
+    "access": "public",
+    "published": true,
+    "answer_count": 0,
+    "questions": [
+      {
+        "title": "姓名",
+        "kind": "short_text",
+        "required": true,
+        "question_id": 10822568
+      },
+      {
+        "title": "学号",
+        "kind": "short_text",
+        "required": true,
+        "question_id": 10822569
+      },
+      {
+        "title": "班级",
+        "kind": "short_text",
+        "required": true,
+        "question_id": 10822570
+      },
+      {
+        "title": "本次团日活动是否参加？",
+        "kind": "single_choice",
+        "required": true,
+        "question_id": 10822571,
+        "choices": [
+          "参加",
+          "未参加"
+        ]
+      },
+      {
+        "title": "如未参加，请选择原因",
+        "kind": "multiple_choice",
+        "required": false,
+        "question_id": 10822572,
+        "choices": [
+          "课程冲突",
+          "个人事务",
+          "身体不适",
+          "其他"
+        ]
+      },
+      {
+        "title": "对本次团日活动的满意度",
+        "kind": "single_choice",
+        "required": false,
+        "question_id": 10822573,
+        "choices": [
+          "非常满意",
+          "满意",
+          "一般",
+          "不满意"
+        ]
+      },
+      {
+        "title": "对后续团日活动的建议",
+        "kind": "long_text",
+        "required": false,
+        "question_id": 10822574
+      }
+    ],
+    "edit_url": "https://wj.sjtu.edu.cn/questionnaire/edit/160336",
+    "fill_url": "https://wj.sjtu.edu.cn/q/KyEPxKLs",
+    "layout_valid": true,
+    "verified": true,
+    "status": "ready",
+    "source": "platform_api"
+  },
+  "new_create_and_navigation": {
+    "runtime": "installed_application_bridge",
+    "driven_by_model": false,
+    "passed": true,
+    "questionnaire_id": 160352,
+    "title": "【自动化验收】结构化新建 2.1.0 1201-205702",
+    "saved": true,
+    "server_read_verified": true,
+    "published": false,
+    "layout_valid": true,
+    "immediate_read_interrupted_by_navigation": false,
+    "immediate_read_after_save_passed": true,
+    "immediate_read_after_fill_navigation_passed": true,
+    "original_fill_restored": true
+  },
+  "checks": {
+    "server_questions_match": true,
+    "public_verified": true,
+    "layout_valid": true,
+    "release_verified": true,
+    "application_browser": {
+      "url": "https://wj.sjtu.edu.cn/q/KyEPxKLs",
+      "status": "ready",
+      "title": "【自动化验收】团日活动参与统计 2.1.0 1201-195217",
+      "question_titles_visible": true,
+      "question_count": 7
+    },
+    "anonymous_fill": {
+      "runtime": "native_webkit",
+      "session": "new_nonpersistent_store",
+      "has_user_login": false,
+      "submitted_answer": false,
+      "passed": true,
+      "url": "https://wj.sjtu.edu.cn/q/KyEPxKLs",
+      "first_label_nodes": [
+        {
+          "tag": "DIV",
+          "id": "",
+          "aria": null,
+          "title": null,
+          "display": "block",
+          "visibility": "visible",
+          "parent": "DIV"
+        }
+      ],
+      "page_url": "https://wj.sjtu.edu.cn/q/KyEPxKLs",
+      "page_status": "complete",
+      "visible_titles": [
+        "姓名",
+        "学号",
+        "班级",
+        "本次团日活动是否参加？",
+        "如未参加，请选择原因",
+        "对本次团日活动的满意度",
+        "对后续团日活动的建议"
+      ],
+      "all_choices_visible": true
+    }
+  },
+  "installation": {
+    "installed_version": "2.1.0",
+    "backup": "/Users/bytedance/Applications/SJTU App Backups/before-2.1.0-20261201-205918",
+    "protected_files": 70567,
+    "protected_files_changed": 0,
+    "configuration_preserved": true,
+    "running": true
+  },
+  "tests": {
+    "python": 127,
+    "subtests": 20,
+    "frozen_checks": 87
+  },
+  "previous_failure": {
+    "task_id": "66bd7a05-3812-4c00-be72-8efe4252d054",
+    "model_calls": 36,
+    "tool_calls": 39,
+    "prompt_tokens": 482762,
+    "server_questions_before": 0,
+    "published_before": false
+  },
+  "first_structured_iteration": {
+    "task_id": "43a0c30a-b4ba-4d53-99cf-62da66922471",
+    "server_questions": 7,
+    "visible_questions": 6,
+    "anonymous_passed": false,
+    "cause": "题目布局误用零起始行列，已修正为一开始"
+  },
+  "limitations": [
+    "未提交真实答卷或发送邀请",
+    "矩阵、日期、评分、条件逻辑未纳入本轮结构化工具",
+    "不代表所有平台、所有界面问题已修复",
+    "校内个人信息自动填充仅做参数及协议测试，未做真实登录问卷填写验收"
+  ],
+  "published_to_github": false
+}

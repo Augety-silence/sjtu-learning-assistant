@@ -1,0 +1,153 @@
+from copy import deepcopy
+import pytest
+from sqlalchemy import create_engine
+from sjtu_learning_assistant.campus_questionnaire import validate_design,make_plan,QuestionnaireService
+from sjtu_learning_assistant.campus_web import CampusWebError
+from sjtu_learning_assistant.campus_web_automation import CampusWebBroker,schemas
+from sjtu_learning_assistant.agent_runtime.tools import ReadOnlyToolRegistry
+
+
+def design(access='public'):
+    return {'title':'测试问卷','access':access,'questions':[
+        {'title':'姓名','kind':'short_text','required':True},
+        {'title':'是否参加','kind':'single_choice','choices':['参加','未参加'],'required':True},
+        {'title':'原因','kind':'multiple_choice','choices':['课程冲突','其他'],'required':False},
+        {'title':'建议','kind':'long_text','required':False}]}
+
+class Platform:
+    def __init__(self):
+        self.meta={};self.questions={};self.calls=[];self.fail=None
+    def rpc(self,site,profile,command):
+        assert site=='questionnaire'
+        if command['operation']=='survey_view':return {'status':'dispatched'}
+        assert command['operation']=='survey_request'
+        action=command['action'];qid=command.get('questionnaire_id');self.calls.append((action,qid))
+        if self.fail==action:raise CampusWebError('synthetic failure')
+        if action=='create':
+            qid=len(self.meta)+1
+            self.meta[qid]={'id':qid,'name':'','description':'','permission':{'permission':0},'setting':{},'status':0,'submit_count':0,'alias':'synthetic'+str(qid)};self.questions[qid]=[];value=qid
+        elif action=='metadata':value=deepcopy(self.meta[qid])
+        elif action=='questions':value=deepcopy(self.questions[qid])
+        elif action=='save_metadata':self.meta[qid].update(deepcopy(command['body']));value=None
+        elif action=='save_questions':
+            self.questions[qid]=[{k:v for k,v in q.items() if k!='new'} for q in deepcopy(command['body']) if not q.get('deleted')];value=None
+        elif action=='release':self.meta[qid]['status']=1;value=None
+        else:raise AssertionError(action)
+        return {'status':'ok','data':value}
+
+
+def dispatch(b,op,args):return b.dispatch({'operation':op,'arguments':args,'scope':'synthetic-session'})
+
+@pytest.mark.parametrize('bad',[
+    {'access':'public','questions':[]},
+    dict(design(),questions=[{'title':'姓名','kind':'short_text','required':True,'identity':'name'}]),
+    dict(design(),questions=[{'title':'重复','kind':'single_choice','required':True,'choices':['是','是']}]),
+    dict(design(),raw={'permission':1}),
+])
+def test_design_rejects_invalid_or_public_identity(bad):
+    with pytest.raises(CampusWebError):validate_design(bad)
+
+
+def test_login_identity_and_public_plain_fill():
+    d=design('login');d['questions'][0]['identity']='name';d=validate_design(d)
+    fields,qs=make_plan(d,{'id':1},[])
+    assert fields['permission']['permission']==1 and qs[0]['option']['auto_fill']=='name'
+    fields,qs=make_plan(validate_design(design()),{'id':1},[])
+    assert fields['permission']['permission']==0 and qs[0]['option']['auto_fill']==''
+
+
+def test_save_then_publish_uses_independent_server_reads(tmp_path):
+    p=Platform();b=CampusWebBroker(tmp_path,lambda:p,access_provider=lambda:'full')
+    try:
+        saved=dispatch(b,'survey_save',{'design':design()})
+        e=saved['execution'];assert saved['status']=='applied' and e['saved'] and e['verified'] and not e['published']
+        assert [x['kind'] for x in e['questions']]==['short_text','single_choice','multiple_choice','long_text']
+        assert e['questions'][2]['choices']==['课程冲突','其他'] and e['questions'][3]['required'] is False
+        read=dispatch(b,'survey_read',{'questionnaire_id':1})
+        published=dispatch(b,'survey_publish',{'questionnaire_id':1,'revision':read['revision']})
+        assert published['execution']['published'] and published['execution']['fill_url'].endswith('/q/synthetic1')
+        assert p.calls.count(('metadata',1))>=5 and p.calls[-2:]==[('metadata',1),('questions',1)]
+        assert dispatch(b,'survey_save',{'design':design()})['proposal_id']==saved['proposal_id']
+        assert len(p.meta)==1
+    finally:b.vault.close()
+
+
+def test_confirmation_reject_and_changed_revision_never_write(tmp_path):
+    p=Platform();b=CampusWebBroker(tmp_path,lambda:p)
+    try:
+        pending=dispatch(b,'survey_save',{'design':design()});assert pending['status']=='pending' and p.calls==[]
+        rejected=b.proposal(pending['proposal_id'],'synthetic-session','reject');assert rejected['status']=='rejected' and not p.meta
+        pending=dispatch(b,'survey_save',{'design':design()});saved=b.proposal(pending['proposal_id'],'synthetic-session','apply')
+        before=saved['execution'];publish=dispatch(b,'survey_publish',{'questionnaire_id':1,'revision':before['revision']})
+        p.meta[1]['name']='外部修改'
+        assert b.proposal(publish['proposal_id'],'synthetic-session','apply')['status']=='conflict'
+        assert ('release',1) not in p.calls
+    finally:b.vault.close()
+
+
+def test_update_preserves_question_and_option_identity_and_protects_answers(tmp_path):
+    p=Platform();s=QuestionnaireService(lambda:p)
+    row={'profile':'default','changes':{},'command':{'operation':'survey_save','design':validate_design(design()),'questionnaire_id':None}}
+    initial=s.execute(row);ids=[q['id'] for q in p.questions[1]];values=[x['value'] for x in p.questions[1][1]['option']['items']]
+    d=design();d['questions'][1]['choices'].append('待定')
+    s.execute({'profile':'default','changes':{},'command':{'operation':'survey_save','design':validate_design(d),'questionnaire_id':1,'revision':initial['revision']}})
+    assert ids==[q['id'] for q in p.questions[1]] and values==[x['value'] for x in p.questions[1][1]['option']['items']][:2]
+    p.meta[1]['submit_count']=1;before=s.read('default',1);calls=len(p.calls)
+    with pytest.raises(CampusWebError,match='已有答卷'):s.execute({'profile':'default','changes':{},'command':{'operation':'survey_save','design':validate_design(design()),'questionnaire_id':1,'revision':before['revision']}})
+    assert all(action not in {'save_metadata','save_questions'} for action,qid in p.calls[calls:])
+
+
+def test_partial_failure_returns_id_and_does_not_create_duplicate(tmp_path):
+    p=Platform();p.fail='save_questions';b=CampusWebBroker(tmp_path,lambda:p,access_provider=lambda:'full')
+    try:
+        value=dispatch(b,'survey_save',{'design':design()})
+        assert value['status']=='conflict' and value['execution']['questionnaire_id']==1 and value['execution']['verified'] is False
+        with pytest.raises(CampusWebError,match='不能重复创建'):dispatch(b,'survey_save',{'design':design()})
+        assert len(p.meta)==1
+    finally:b.vault.close()
+
+
+def test_registry_exposes_structured_tools_and_records_approval(tmp_path):
+    p=Platform();b=CampusWebBroker(tmp_path,lambda:p);engine=create_engine('sqlite://')
+    class Client:
+        def call(self,op,args,scope):return b.dispatch({'operation':op,'arguments':args,'scope':scope})
+    try:
+        registry=ReadOnlyToolRegistry(engine,campus_web=Client(),config_scope='synthetic-session')
+        value=registry.execute('propose_campus_survey_save',{'design':design()},registry.names)
+        assert value.result['status']=='pending' and value.result_summary['approval']=='pending_user'
+        schema=next(s for s in schemas() if s['function']['name']=='propose_campus_survey_save')
+        assert 'script' not in schema['function']['parameters']['properties']
+    finally:b.vault.close();engine.dispose()
+
+
+def test_general_preset_and_campus_scope_include_structured_tools():
+    from sjtu_learning_assistant.agent_runtime.presets import PresetLoader
+    from sjtu_learning_assistant.agent_runtime.campus_intent import CAMPUS_TASK_TOOLS
+    names={'campus_survey_read','propose_campus_survey_save','propose_campus_survey_publish'}
+    preset=PresetLoader().get('general')
+    assert names<=set(preset.allowed_tools) and names<=CAMPUS_TASK_TOOLS
+
+
+def test_grid_contract_is_one_based_and_bad_layout_cannot_publish(tmp_path):
+    p=Platform();b=CampusWebBroker(tmp_path,lambda:p,access_provider=lambda:'full')
+    try:
+        saved=dispatch(b,'survey_save',{'design':design()})
+        assert [(q['row'],q['col']) for q in p.questions[1]]==[(1,1),(2,1),(3,1),(4,1)]
+        p.questions[1][0]['row']=0
+        bad=dispatch(b,'survey_read',{'questionnaire_id':1})
+        assert not bad['layout_valid']
+        outcome=dispatch(b,'survey_publish',{'questionnaire_id':1,'revision':bad['revision']})
+        assert outcome['status']=='conflict' and ('release',1) not in p.calls
+    finally:b.vault.close()
+
+
+def test_release_of_already_published_verified_survey_is_idempotent(tmp_path):
+    p=Platform();b=CampusWebBroker(tmp_path,lambda:p,access_provider=lambda:'full')
+    try:
+        dispatch(b,'survey_save',{'design':design()})
+        for _ in range(2):
+            before=dispatch(b,'survey_read',{'questionnaire_id':1})
+            result=dispatch(b,'survey_publish',{'questionnaire_id':1,'revision':before['revision']})
+            assert result['execution']['published']
+        assert p.calls.count(('release',1))==1
+    finally:b.vault.close()

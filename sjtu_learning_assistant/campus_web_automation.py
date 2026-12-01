@@ -18,7 +18,7 @@ from .campus_web import CampusWebError, SITES, validate_profile, validate_site
 from .sensitive_config import SensitiveConfigVault
 
 MAX_MESSAGE = 250_000
-TOOL_NAMES = ('campus_web_status', 'campus_web_open', 'campus_web_read', 'propose_campus_web_action', 'campus_web_read_export')
+TOOL_NAMES = ('campus_web_status', 'campus_web_open', 'campus_web_read', 'propose_campus_web_action', 'campus_web_read_export', 'campus_survey_read', 'propose_campus_survey_save', 'propose_campus_survey_publish')
 
 
 def safe_web(value):
@@ -46,7 +46,7 @@ def schemas():
     return [{'type':'function','function':{'name':name,'description':description,'parameters':{
         'type':'object','properties':properties,'additionalProperties':False,
         'required': [] if not properties else ['site','export_ref'] if name == 'campus_web_read_export' else ['site'] if name != 'propose_campus_web_action' else ['site','snapshot_id','ref','operation']}}}
-        for name,(description,properties) in definitions.items()]
+        for name,(description,properties) in definitions.items()] + __import__('sjtu_learning_assistant.campus_questionnaire', fromlist=['tool_schemas']).tool_schemas()
 
 
 def socket_path(root):
@@ -79,7 +79,7 @@ class CampusWebClient:
             parent=self.path.parent.stat()
             if parent.st_uid != os.getuid() or stat.S_IMODE(parent.st_mode)!=0o700: raise OSError('private directory required')
             with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as connection:
-                connection.settimeout(45);connection.connect(str(self.path))
+                connection.settimeout(90);connection.connect(str(self.path))
                 connection.sendall(request)
                 with connection.makefile('rb') as stream: response=_receive(stream)
         except OSError:
@@ -99,9 +99,12 @@ class CampusWebClient:
 
 class CampusWebBroker:
     """仅私有Unix socket，确认写入只从桌面卡片入口调用；无网络端口。"""
-    def __init__(self, root, service_provider, *, access_provider=lambda: "confirm"):
-        self.path=socket_path(root); self.provider=service_provider; self.server=None; self.access_provider=access_provider
-        self.vault=SensitiveConfigVault(); self.rows={}; self.lock=threading.RLock()
+    def __init__(self, root, service_provider, *, access_provider=lambda: "confirm", acceptance_provider=None):
+        self.root=Path(root);self.path=socket_path(root); self.provider=service_provider; self.server=None; self.access_provider=access_provider
+        from .campus_questionnaire import QuestionnaireService
+        self.surveys=QuestionnaireService(service_provider)
+        self.survey_creations={}
+        self.vault=SensitiveConfigVault(); self.rows={}; self.lock=threading.RLock();self.acceptance_provider=acceptance_provider
 
     def start(self):
         directory=self.path.parent
@@ -117,7 +120,7 @@ class CampusWebBroker:
         broker=self
         class Handler(socketserver.StreamRequestHandler):
             def handle(self):
-                self.request.settimeout(35)
+                self.request.settimeout(85)
                 try: result={'result':broker.dispatch(_receive(self.rfile))}
                 except CampusWebError as exc: result={'error':str(exc)[:240], 'category':exc.category, 'retryable':exc.retryable}
                 except (ValueError,KeyError): result={'error':'网页执行未完成，请重新读取页面或检查登录。'}
@@ -134,6 +137,12 @@ class CampusWebBroker:
         if set(request)!={'operation','arguments','scope'}: raise CampusWebError('网页请求字段无效。')
         op,args,scope=request['operation'],request['arguments'],request['scope']
         if type(op) is not str or type(args) is not dict or type(scope) is not str or len(scope)>80: raise CampusWebError('网页请求格式无效。')
+        if op.startswith('test_ai_'):
+            from .campus_web_session import local_test_enabled
+            if self.acceptance_provider is None or not local_test_enabled(self.root):raise CampusWebError('本机 AI 验收未启用。')
+            try:return self.acceptance_provider(op,args,scope)
+            except CampusWebError:raise
+            except Exception:raise CampusWebError('应用内 AI 验收未完成，请核对模型连接或本机授权。') from None
         service=self.provider()
         if op=='status':
             if args: raise CampusWebError('状态查询不接受参数。')
@@ -141,6 +150,8 @@ class CampusWebBroker:
         if op.startswith('proposal_'):
             if set(args)!={'proposal_id'} or not scope: raise CampusWebError('提议标识无效。')
             return self.proposal(args['proposal_id'],scope,op.removeprefix('proposal_'))
+        if op in {'survey_read','survey_save','survey_publish'}:
+            return self.survey_dispatch(op,args,scope)
         allowed={'site','profile'} if op=='open' else {'site','profile','query'} if op=='read' else {'site','profile','operation','snapshot_id','ref','value'} if op=='propose' else {'site','profile','export_ref','offset'} if op=='export' else set()
         if not allowed or set(args)-allowed or not scope: raise CampusWebError('网页操作未授权。')
         site=validate_site(args.get('site')); profile=validate_profile(args.get('profile','default'))
@@ -179,8 +190,45 @@ class CampusWebBroker:
             return self.proposal(identity,scope,'apply')
         return self.public(row)
 
+    def survey_dispatch(self, op, args, scope):
+        from .campus_questionnaire import identifier, validate_design
+        if not scope: raise CampusWebError('问卷操作未授权。')
+        allowed={'profile','questionnaire_id'} if op=='survey_read' else {'profile','questionnaire_id','revision','design'} if op=='survey_save' else {'profile','questionnaire_id','revision'}
+        if set(args)-allowed: raise CampusWebError('问卷参数字段无效。')
+        profile=validate_profile(args.get('profile','default'))
+        qid=identifier(args['questionnaire_id']) if 'questionnaire_id' in args else None
+        if op=='survey_read':
+            if qid is None: raise CampusWebError('缺少问卷编号。')
+            return self.vault.safe(scope,safe_web(self.surveys.read(profile,qid)))
+        revision=args.get('revision')
+        if qid is not None and (type(revision) is not str or not re.fullmatch(r'[a-f0-9]{24}',revision)):
+            raise CampusWebError('先读取问卷并使用返回的revision。',category='conflict',retryable=True)
+        if op=='survey_publish' and qid is None: raise CampusWebError('发布必须指定问卷编号。')
+        design=validate_design(args.get('design')) if op=='survey_save' else None
+        if design is not None and self.vault.safe(scope,design)!=design: raise CampusWebError('问卷内容不能包含凭据。')
+        command={'operation':op,'questionnaire_id':qid,'revision':revision}
+        changes={'操作':'保存问卷' if design else '发布问卷'}
+        if qid is not None: changes['问卷编号']=str(qid)
+        if design:
+            command['design']=design
+            changes.update(标题=design['title'],填写权限='公开' if design['access']=='public' else '需要登录',题目数=str(len(design['questions'])),题目预览='；'.join(q['title'] for q in design['questions']))
+        identity='web-'+uuid.uuid4().hex
+        row=dict(proposal_id=identity,target='campus_web',title='交大问卷 · '+changes['操作'],changes=changes,before={},status='pending',has_credential=False,error='',scope=scope,site='questionnaire',profile=profile,command=command,created=time.monotonic())
+        with self.lock:
+            if qid is None:
+                key=(scope,profile,design['title'])
+                prior=self.rows.get(self.survey_creations.get(key))
+                if prior:
+                    if prior['status']=='applied': return self.public(prior)
+                    prior_id=prior['command'].get('questionnaire_id')
+                    if prior_id: raise CampusWebError('该标题已创建问卷 '+str(prior_id)+'，请读取该编号续改，不能重复创建。',category='conflict',retryable=True)
+                    if prior['status'] in {'pending','applying'}: return self.public(prior)
+                self.survey_creations[key]=identity
+            self.rows[identity]=row
+        return self.proposal(identity,scope,'apply') if self.access_provider()=='full' else self.public(row)
+
     def public(self,row):
-        return self.vault.safe(row['scope'],safe_web({k:v for k,v in row.items() if k in {'proposal_id','target','title','changes','before','status','has_credential','error','execution'}}))
+        return self.vault.safe(row['scope'],safe_web({k:v for k,v in row.items() if k in {'proposal_id','target','title','changes','before','status','has_credential','error','execution','category'}}))
 
     def proposal(self, identity, scope, action):
         with self.lock:
@@ -191,6 +239,10 @@ class CampusWebBroker:
             if action=='reject': row['status']='rejected'; return self.public(row)
             row['status']='applying'
         try:
+            if row['command']['operation'] in {'survey_save','survey_publish'}:
+                result=self.surveys.execute(row)
+                with self.lock: row.update(status='applied',execution=result)
+                return self.public(row)
             result=self.provider().rpc(row['site'],row['profile'],row['command'])
             expected = 'filled' if row['command']['operation'] == 'fill' else 'dispatched'
             if result.get('status') != expected:
@@ -211,7 +263,9 @@ class CampusWebBroker:
                 result['cancelled_loss_warning']=bool(page.get('status')=='ready' and not page.get('dialog') and not page.get('blocking_warning'))
             with self.lock: row.update(status='applied',execution=result)
         except CampusWebError as exc:
-            with self.lock: row.update(status='conflict',error=str(exc))
+            with self.lock:
+                row.update(status='conflict',error=str(exc),category=exc.category)
+                if row['command'].get('questionnaire_id'): row['execution']={'questionnaire_id':row['command']['questionnaire_id'],'verified':False,'saved':False,'category':exc.category}
         return self.public(row)
 
     def close(self):

@@ -255,7 +255,7 @@ class ReadOnlyToolRegistry:
             self._handlers["read_course_file_text"] = self._read_course_file_text
         if campus_web is not None:
             from ..campus_web_automation import schemas
-            operations = {'campus_web_status':'status','campus_web_open':'open','campus_web_read':'read','propose_campus_web_action':'propose','campus_web_read_export':'export'}
+            operations = {'campus_web_status':'status','campus_web_open':'open','campus_web_read':'read','propose_campus_web_action':'propose','campus_web_read_export':'export','campus_survey_read':'survey_read','propose_campus_survey_save':'survey_save','propose_campus_survey_publish':'survey_publish'}
             for definition in schemas():
                 function = definition['function']; name = function['name']
                 if name == 'propose_campus_web_action':
@@ -383,7 +383,9 @@ class ReadOnlyToolRegistry:
             return result, {'operation':operation,'site':raw.get('site')}
         except CampusWebError as exc:
             recovery = None
-            if exc.category == 'conflict' and raw.get('site'):
+            if exc.category == 'conflict' and operation.startswith('survey_') and raw.get('questionnaire_id'):
+                recovery = {'tool':'campus_survey_read','arguments':{'questionnaire_id':raw['questionnaire_id'],'profile':raw.get('profile','default')}}
+            elif exc.category == 'conflict' and raw.get('site'):
                 recovery = {'tool':'campus_web_read', 'arguments':{key:raw[key] for key in ('site','profile') if key in raw}}
             raise AgentToolError(str(exc),category=exc.category,retryable=exc.retryable,recovery=recovery) from None
 
@@ -475,7 +477,7 @@ class ReadOnlyToolRegistry:
             summary["approval"] = "pending_user"
             if result.get("artifact"):
                 summary["artifact"] = result["artifact"]
-        if name in {'propose_system_config','propose_campus_web_action'}:
+        if name in {'propose_system_config','propose_campus_web_action','propose_campus_survey_save','propose_campus_survey_publish'}:
             summary.update(proposal_id=result['proposal_id'],target=result['target'],status=result.get('status','pending'),approval='pending_user' if result.get('status')=='pending' else result.get('status','pending'))
         if name == 'campus_web_status':
             summary['access_mode'] = result.get('access_mode','confirm')

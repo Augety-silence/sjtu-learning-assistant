@@ -1,0 +1,82 @@
+from types import SimpleNamespace
+import json
+import pytest
+from sjtu_learning_assistant.campus_web import CampusWebError
+from sjtu_learning_assistant.campus_web_acceptance import CampusAIAcceptance
+from sjtu_learning_assistant.campus_web_automation import CampusWebBroker,schemas
+
+class Bridge:
+    def __init__(self):
+        self.calls=[];self.state='running';self._service=self
+    def _ai_chat_new(self,args):self.calls.append(('new',args));return {'id':'synthetic-session'}
+    def _ai_chat_stream_start(self,args):self.calls.append(('start',args));return {'task':{'id':'synthetic-task'}}
+    def ai_task_status(self,tid,after_sequence=0):return {'task':{'id':tid,'status':self.state,'result':{'chat_result':{'trace':{'status':'completed'}}}},'next_sequence':501,'events':[{'kind':'tool','sequence':1,'payload':{'tool_name':'campus_web_read','status':'ok','result_summary':{'status':'ready','preview':'synthetic-private-content','token':'synthetic-private-token'}}}]}
+    def ai_task_cancel(self,tid):self.state='cancelled';return {'cancelled':True}
+    def _settings_keychain_authorize(self,args):self.calls.append(('authorize',args));return {'synthetic-private':'must-not-return'}
+
+@pytest.fixture
+def active(tmp_path):
+    (tmp_path/'campus-web-local-test.json').write_text(json.dumps({'session_cache':'local_test','web_access':'full'}))
+    b=Bridge();return CampusAIAcceptance(tmp_path,b),b
+
+def test_normal_mode_cannot_run_local_acceptance(tmp_path):
+    b=Bridge();driver=CampusAIAcceptance(tmp_path,b)
+    with pytest.raises(CampusWebError):driver('test_ai_start',{'scenario':'survey_release'},'local-ai-acceptance')
+    assert b.calls==[]
+
+def test_acceptance_starts_actual_bridge_with_fixed_test_scenario(active):
+    d,b=active
+    value=d('test_ai_start',{'scenario':'survey_release'},'local-ai-acceptance')
+    assert value['runtime']=='installed_application' and value['task_id']=='synthetic-task'
+    prompt=b.calls[-1][1]['content']
+    assert value['title'] in prompt and '这是公开测试问卷' in prompt and '历史答卷丢失' in prompt
+    assert b.calls[-1][1]['preset_id']=='general'
+    with pytest.raises(CampusWebError):d('test_ai_start',{'scenario':'survey_release'},'local-ai-acceptance')
+    assert len(b.calls)==2
+
+@pytest.mark.parametrize('args,scope',[({'scenario':'delete_files'},'local-ai-acceptance'),({'scenario':'survey_release','content':'arbitrary'},'local-ai-acceptance'),({'scenario':'survey_release'},'model-scope')])
+def test_arbitrary_request_is_rejected(active,args,scope):
+    d,b=active
+    with pytest.raises(CampusWebError):d('test_ai_start',args,scope)
+    assert b.calls==[]
+
+def test_status_is_owned_and_excludes_page_and_credentials(active):
+    d,b=active;d('test_ai_start',{'scenario':'survey_release'},'local-ai-acceptance')
+    with pytest.raises(CampusWebError):d('test_ai_status',{'task_id':'other-task'},'local-ai-acceptance')
+    state=d('test_ai_status',{'task_id':'synthetic-task'},'local-ai-acceptance')
+    assert state['tools'][0]['name']=='campus_web_read' and 'synthetic-private' not in json.dumps(state)
+    assert d('test_ai_cancel',{'task_id':'synthetic-task'},'local-ai-acceptance')['cancelled']
+
+def test_explicit_authorization_is_single_and_returns_only_state(active,monkeypatch):
+    d,b=active
+    monkeypatch.setattr('sjtu_learning_assistant.unified_keychain.unified_backend',lambda:SimpleNamespace(status=lambda:{'state':'ready'}))
+    for _ in range(2):assert d('test_ai_authorize',{},'local-ai-acceptance')=={'authorized':True,'state':'ready'}
+    assert b.calls==[('authorize',{})]
+
+def test_broker_checks_actual_support_root_and_never_exposes_model_tool(tmp_path):
+    calls=[];broker=CampusWebBroker(tmp_path,lambda:None,acceptance_provider=lambda *args:calls.append(args) or {'started':True})
+    request={'operation':'test_ai_start','arguments':{'scenario':'survey_release'},'scope':'local-ai-acceptance'}
+    with pytest.raises(CampusWebError):broker.dispatch(request)
+    (tmp_path/'campus-web-local-test.json').write_text(json.dumps({'session_cache':'local_test','web_access':'full'}))
+    assert broker.dispatch(request)=={'started':True}
+    assert not any('test_ai' in item['function']['name'] for item in schemas())
+    broker.vault.close()
+
+def test_status_cursor_is_forwarded(active):
+    d,b=active;d('test_ai_start',{'scenario':'survey_release'},'local-ai-acceptance')
+    calls=[]
+    original=b.ai_task_status
+    b.ai_task_status=lambda tid,after_sequence=0:calls.append(after_sequence) or original(tid,after_sequence)
+    state=d('test_ai_status',{'task_id':'synthetic-task','after_sequence':500},'local-ai-acceptance')
+    assert calls==[500] and state['next_sequence']==501
+    with pytest.raises(CampusWebError):d('test_ai_status',{'task_id':'synthetic-task','after_sequence':-1},'local-ai-acceptance')
+
+
+def test_resume_is_fixed_and_owned(active,monkeypatch):
+    d,b=active
+    monkeypatch.setattr(d,'_resume_target',lambda session,qid:'【自动化验收】团日活动参与统计 2.1.0 1201-195217')
+    value=d('test_ai_resume',{'session_id':'synthetic-session','questionnaire_id':160336},'local-ai-acceptance')
+    assert value['questionnaire_id']==160336 and value['task_id'] in d.tasks
+    prompt=b.calls[-1][1]['content']
+    assert '不要创建第二份问卷' in prompt and 'propose_campus_survey_save' in prompt
+    with pytest.raises(CampusWebError):d('test_ai_resume',{'session_id':'synthetic-session','questionnaire_id':160336,'content':'arbitrary'},'local-ai-acceptance')

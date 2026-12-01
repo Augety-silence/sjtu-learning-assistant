@@ -70,7 +70,7 @@ def campus_followup(messages, user_text):
 
 CAMPUS_TASK_TOOLS = frozenset({
     'get_app_guide', 'campus_web_status', 'campus_web_open', 'campus_web_read',
-    'propose_campus_web_action', 'campus_web_read_export',
+    'propose_campus_web_action', 'campus_web_read_export', 'campus_survey_read', 'propose_campus_survey_save', 'propose_campus_survey_publish',
     'search_ai_attachments', 'read_ai_attachment_text',
     'list_workspace_files', 'read_workspace_file', 'propose_file_change',
     'inspect_office_document', 'propose_office_document',
@@ -85,6 +85,7 @@ def capability_prompt(names) -> str:
     return (
         '当前安装版已提供校内网页执行能力，无须用户添加MCP。历史回答中“内置浏览器不向AI提供正文、无法点击填写”的说法已经过期，不能作为当前能力依据。'
         '使用campus_web_status检查本机状态，campus_web_open打开固定平台，campus_web_read读取脱敏后的可见正文、表格和元素ref。'
+        '交大问卷创建和整份题目编辑优先调用propose_campus_survey_save，先campus_survey_read取得既有问卷的revision；用结构化design一次保存全部题目，不再逐项猜测编辑器入口。服务器回读verified、saved才是成功，propose_campus_survey_publish返回published=true和fill_url才可声称发放。调用失败后沿用返回的问卷编号继续，不重复创建。普通页面能力仍可用于预览和其他平台。'
         '添加一个题目后先填写新字段并核对，再添加下一题，不要连续添加默认空题。input即使label为空也能fill，按value识别标题；已存在默认空题就填写或修改题型，不重复添加。同页不同未变化的字段可在一次响应里批量调用填写，执行返回的page是最新引用。'
         '问卷编辑页forms中type来自已添加题目的实际标签，title_ref与fields属于该题。题型选择面板的div只是添加入口。点击题型后必须回读forms核对新增题的type，错了先纠正，不能以applied代替题型正确。form_count为1且只见姓名表示其余题尚未创建，不要重复读取来期待出现未创建题。'
         '页面返回loading表示控件尚未就绪，重新读取ready页面再操作；不要使用过渡页面的引用。forms.type_source为answer_controls时，type由该题实际填空、单选、多选等回答控件判断。'

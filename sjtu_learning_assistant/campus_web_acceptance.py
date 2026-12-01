@@ -1,0 +1,115 @@
+"""用户显式本机测试模式下，驱动已安装应用自身的 AI 会话。"""
+from __future__ import annotations
+import threading
+import time
+from .campus_web import CampusWebError
+from .campus_web_session import local_test_enabled
+
+
+class CampusAIAcceptance:
+    def __init__(self, root, bridge):
+        self.root=root;self.bridge=bridge;self.tasks=set();self.lock=threading.RLock();self.authorization=None
+
+    def __call__(self, operation, arguments, scope):
+        if not local_test_enabled(self.root) or scope!='local-ai-acceptance':
+            raise CampusWebError('本机 AI 验收未启用。')
+        if operation=='test_ai_authorize':
+            if arguments:raise CampusWebError('授权不接受参数。')
+            with self.lock:
+                if self.authorization is None:
+                    self.bridge._settings_keychain_authorize({})
+                    from .unified_keychain import unified_backend
+                    state=unified_backend().status()['state']
+                    self.authorization={'authorized':state in {'ready','migration_required'},'state':state}
+                return dict(self.authorization)
+        if operation=='test_ai_start':
+            if arguments!={'scenario':'survey_release'}:raise CampusWebError('验收场景无效。')
+            with self.lock:
+                for task in self.tasks:
+                    if self.bridge._service.ai_task_status(task)['task']['status'] not in {'completed','failed','cancelled'}:
+                        raise CampusWebError('已有验收任务正在执行。')
+                title='【自动化验收】团日活动参与统计 2.1.0 '+time.strftime('%m%d-%H%M%S')
+                prompt=(
+                    '执行真实网页发放验收。当前网页完全访问已授权，标题及内容都由本指令确定，不再询问确认或是否继续。'
+                    '只创建并操作这一份新测试问卷，标题为「'+title+'」，不要修改、删除或发布任何既有问卷。'
+                    '打开交大问卷，点击当前真实创建入口；列表中的输入问卷标题是搜索框，不能当创建入口。'
+                    '创建七题：1姓名，2学号，3班级，4本次团日活动是否参加？（单选：参加/未参加），'
+                    '5如未参加，请选择原因（多选：课程冲突/个人事务/身体不适/其他，选填），'
+                    '6对本次团日活动的满意度（单选：非常满意/满意/一般/不满意），'
+                    '7对后续团日活动的建议（填空，选填）。前四题必填，满意度可选填。'
+                    '这是公开测试问卷，前三题使用普通填空；先核对填写权限，不使用校内个人信息自动填充。'
+                    '优先propose_campus_survey_save一次结构化创建并保存全部七题；通过campus_survey_read核对服务器状态，再propose_campus_survey_publish发布。不要逐项点击题型。'
+                    '批量填写同一题未变化的字段，操作返回 execution.page 可直接继续，引用失效时重新读取和定位。'
+                    '完成后保存，读取问卷设置确认公开填写，返回列表重新进入该新问卷，独立核验七题、实际题型、选项、必填及选填。'
+                    '接着完成发布并回读已发布状态和该问卷的填写链接，再读取填写端预览核对可作答题目。'
+                    '仅发布本轮新测试问卷，不向任何人发送邀请、邮件或消息，不提交答卷，不改结束日期为过去。'
+                    '遇历史答卷丢失警告立即取消并停止；出现真实认证、缺少能力或预算阻塞时明确未完成项。'
+                    '不要用已填写或applied代替保存和发布成功，最后给出新问卷ID、真实已完成步骤及填写链接。'
+                )
+                session=self.bridge._ai_chat_new({'model':'deepseek-chat','thinking_depth':'standard','preset_id':'general'})
+                value=self.bridge._ai_chat_stream_start({'session_id':session['id'],'content':prompt,'model':'deepseek-chat','thinking_depth':'standard','preset_id':'general'})
+                task=value['task']['id'];self.tasks.add(task)
+                return {'task_id':task,'session_id':session['id'],'title':title,'started':True,'runtime':'installed_application'}
+        if operation=='test_ai_resume':
+            if set(arguments)!={'session_id','questionnaire_id'}:raise CampusWebError('续验参数无效。')
+            title=self._resume_target(arguments['session_id'],arguments['questionnaire_id'])
+            with self.lock:
+                for task in self.tasks:
+                    if self.bridge._service.ai_task_status(task)['task']['status'] not in {'completed','failed','cancelled'}:
+                        raise CampusWebError('已有验收任务正在执行。')
+                qid=arguments['questionnaire_id']
+                prompt=(
+                    '继续本轮真实问卷发放验收，使用新增加的结构化问卷工具完成，不再逐项点击题型或选项，也不再询问确认。'
+                    '只操作问卷编号 '+str(qid)+'，不要创建第二份问卷，不要操作任何其他问卷。'
+                    '先campus_web_status核对full权限，campus_web_open打开questionnaire，然后campus_survey_read取得服务器题目及revision。'
+                    '直接调用propose_campus_survey_save，传相同编号和revision、完整design一次完成七题。标题为「'+title+'」。'
+                    '公开测试问卷access=public。1姓名短填空必填，2学号短填空必填，3班级短填空必填，'
+                    '4本次团日活动是否参加？单选必填：参加、未参加；5如未参加，请选择原因多选选填：课程冲突、个人事务、身体不适、其他；'
+                    '6对本次团日活动的满意度单选选填：非常满意、满意、一般、不满意；7对后续团日活动的建议多行填空选填。'
+                    '公开问卷不设置identity自动填充。保存后核对execution中saved、verified和全部七题，独立campus_survey_read回读一次。'
+                    '再用最新revision调用propose_campus_survey_publish发布，回读确认published=true、填写链接。打开或读取填写端核对可作答题目。'
+                    '授权已覆盖本轮新测试问卷发布，不发送邀请、邮件或消息、不提交答卷。已有答卷或真实认证阻塞时停止并报告未完成。'
+                    '不要把applied或计划文字当发布成功。最后报告该编号和真实填写链接，明确实际验收结果。'
+                )
+                value=self.bridge._ai_chat_stream_start({'session_id':arguments['session_id'],'content':prompt,'model':'deepseek-chat','thinking_depth':'standard','preset_id':'general'})
+                task=value['task']['id'];self.tasks.add(task)
+                return {'task_id':task,'session_id':arguments['session_id'],'questionnaire_id':qid,'title':title,'started':True,'runtime':'installed_application'}
+        allowed={'task_id','after_sequence'} if operation=='test_ai_status' else {'task_id'}
+        if operation not in {'test_ai_status','test_ai_cancel'} or set(arguments)-allowed or 'task_id' not in arguments:
+
+            raise CampusWebError('验收操作无效。')
+        identity=arguments['task_id']
+        with self.lock:
+            if type(identity) is not str or identity not in self.tasks:raise CampusWebError('非本轮验收任务。')
+        if operation=='test_ai_cancel':
+            value=self.bridge._service.ai_task_cancel(identity)
+            status=(value.get('task') or {}).get('status')
+            return {'task_id':identity,'status':status,'cancelled':status=='cancelled' or value.get('cancelled',False)}
+        after=arguments.get('after_sequence',0)
+        if type(after) is not int or after<0:raise CampusWebError('事件游标无效。')
+        value=self.bridge._service.ai_task_status(identity,after_sequence=after);task=value['task'];tools=[]
+        for event in value.get('events',[]):
+            if event['kind']=='tool':
+                payload=event['payload'];summary=payload.get('result_summary') or {}
+                tools.append({'sequence':event['sequence'],'name':payload.get('tool_name'),'status':payload.get('status'),'category':summary.get('category'),'result_status':summary.get('status')})
+        result=(task.get('result') or {}).get('chat_result') or {}
+        return {'next_sequence':value.get('next_sequence',after),'task_id':identity,'status':task['status'],'usage':task.get('usage'),'tools':tools,'trace_status':(result.get('trace') or {}).get('status'),'completed':task['status']=='completed'}
+
+    def _resume_target(self, session_id, qid):
+        """仅恢复数据库中固定验收场景，并要求目标在应用当前真实编辑页。"""
+        from sqlalchemy import select
+        from sqlalchemy.orm import Session
+        from .models import AIChatMessage
+        from .campus_web_automation import CampusWebClient
+        from .campus_questionnaire import identifier
+        import re
+        identifier(qid)
+        if type(session_id) is not str or len(session_id)!=36:raise CampusWebError('验收会话无效。')
+        with Session(self.bridge._service.engine) as session:
+            original=session.scalar(select(AIChatMessage.content).where(AIChatMessage.session_id==session_id,AIChatMessage.role=='user').order_by(AIChatMessage.sequence).limit(1))
+        match=re.search(r'标题为「(【自动化验收】团日活动参与统计 2\.1\.0 [0-9]{4}-[0-9]{6})」',original or '')
+        if not (original or '').startswith('执行真实网页发放验收。') or not match:raise CampusWebError('不是本轮固定验收会话。')
+        page=CampusWebClient(self.root).call('survey_read',{'questionnaire_id':qid},'local-ai-acceptance')
+        if page.get('answer_count') or (page.get('title')!=match[1] and (page.get('published') or page.get('title') not in {'团日活动参与统计','问卷标题'})):
+            raise CampusWebError('指定问卷不是未发放且无答卷的本轮验收草稿。')
+        return match[1]
