@@ -165,12 +165,17 @@ class CampusAIAcceptance:
             'address': "(()=>{const e=document.querySelector('.ai-browser-address input');if(!e||e.readOnly)throw Error('address-not-editable');e.focus();Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'wj.sjtu.edu.cn/questionnaire/list');e.dispatchEvent(new Event('input',{bubbles:true}));e.closest('form').requestSubmit();return true})()",
             'external_address': "(()=>{const e=document.querySelector('.ai-browser-address input');if(!e||e.readOnly)throw Error('address-not-editable');e.focus();Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'https://example.com/?acceptance=clipboard#browser');e.dispatchEvent(new Event('input',{bubbles:true}));e.closest('form').requestSubmit();return true})()",
             'paste_focus': "(()=>{const e=document.querySelector('.ai-composer-input');if(!e||!e.getClientRects().length)throw Error('missing-composer');e.focus();return true})()",
+            'paste_fixture_new': "(()=>{localStorage.setItem('ai-chat-new-session','true');location.hash='/overview';setTimeout(()=>{location.hash='/ai-chat'},150);return true})()",
+            'paste_fixture_check': "(()=>{const e=document.querySelector('.ai-composer-input');return !!e&&e.value==='做一个有问卷选择影响逻辑的测试，做一个问卷'&&!document.querySelector('.ai-attachment-chip')})()",
+            'paste_fixture_send': "(()=>{const e=document.querySelector('.ai-composer-input'),b=document.querySelector('button[aria-label=\"发送消息\"]');if(!e||e.value!=='做一个有问卷选择影响逻辑的测试，做一个问卷'||document.querySelector('.ai-attachment-chip')||!b||b.disabled)throw Error('paste-fixture-not-ready');b.click();return true})()",
         }
         if set(arguments)!={'action'} or arguments['action'] not in {*actions,'status'}:
             raise CampusWebError('侧栏验收动作无效。')
         evaluate=getattr(self.bridge,'_campus_ui_evaluate',None)
         if evaluate is None:raise CampusWebError('应用主界面未就绪。')
         action=arguments['action']
+        if action=='paste_fixture_check':
+            return {'verified':evaluate(actions[action]) is True,'runtime':'installed_application'}
         if action!='status':
             evaluate(actions[action])
             return {'action':action,'dispatched':True,'runtime':'installed_application'}

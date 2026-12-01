@@ -49,9 +49,11 @@ def test_status_is_owned_and_excludes_page_and_credentials(active):
 
 def test_explicit_authorization_is_single_and_returns_only_state(active,monkeypatch):
     d,b=active
-    monkeypatch.setattr('sjtu_learning_assistant.unified_keychain.unified_backend',lambda:SimpleNamespace(status=lambda:{'state':'ready'}))
+    calls=[]
+    monkeypatch.setattr('sjtu_learning_assistant.unified_keychain.unified_backend',lambda:SimpleNamespace(initialize=lambda **kwargs:calls.append(kwargs) or {'state':'ready'}))
     for _ in range(2):assert d('test_ai_authorize',{},'local-ai-acceptance')=={'authorized':True,'state':'ready'}
-    assert b.calls==[('authorize',{})]
+    assert calls==[{'retry':True,'interactive':True,'migrate_interactively':False}]
+    assert b.calls==[]
 
 def test_broker_checks_actual_support_root_and_never_exposes_model_tool(tmp_path):
     calls=[];broker=CampusWebBroker(tmp_path,lambda:None,acceptance_provider=lambda *args:calls.append(args) or {'started':True})
@@ -105,3 +107,18 @@ def test_browser_ui_acceptance_uses_only_fixed_app_actions(active):
     assert 'sjtu-open-ai-browser' in b.calls[-1][1]
     assert d('test_ai_browser_ui',{'action':'status'},'local-ai-acceptance')['ui']['panel']
     with pytest.raises(CampusWebError):d('test_ai_browser_ui',{'action':'open'},'model-scope')
+
+
+def test_plain_paste_acceptance_matches_exact_user_text_and_rejects_attachments(active):
+    d,b=active
+    scripts=[]
+    b._campus_ui_evaluate=lambda script:scripts.append(script) or True
+    assert d('test_ai_browser_ui',{'action':'paste_fixture_new'},'local-ai-acceptance')['dispatched']
+    assert 'ai-chat-new-session' in scripts[-1]
+    assert d('test_ai_browser_ui',{'action':'paste_fixture_check'},'local-ai-acceptance')['verified']
+    assert '做一个有问卷选择影响逻辑的测试，做一个问卷' in scripts[-1]
+    assert 'ai-attachment-chip' in scripts[-1]
+    assert d('test_ai_browser_ui',{'action':'paste_fixture_send'},'local-ai-acceptance')['dispatched']
+    assert 'b.disabled' in scripts[-1]
+    with pytest.raises(CampusWebError):
+        d('test_ai_browser_ui',{'action':'paste_fixture_send','content':'arbitrary'},'local-ai-acceptance')

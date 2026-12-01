@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sys
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -9,6 +10,7 @@ from urllib.parse import unquote, urlsplit
 _installed = False
 _monitor = None
 _handler = None
+LOGGER = logging.getLogger(__name__)
 
 
 def pasteboard_files(pasteboard, url_class, file_urls_key):
@@ -57,25 +59,16 @@ def install_macos_file_paste(authorize):
     try:
         import AppKit
         import WebKit
-        import objc
         from webview.platforms.cocoa import BrowserView
         host_class = BrowserView.WebKitHost
-        original = host_class.paste_
-
-        @objc.signature(b'v@:@')
-        def paste_(host, sender):
-            paths = pasteboard_files(AppKit.NSPasteboard.generalPasteboard(), AppKit.NSURL,
-                                    AppKit.NSPasteboardURLReadingFileURLsOnlyKey)
-            if not paths:
-                original(host, sender)
-                return
-            def completed(handled, error):
-                if error is not None or not handled:
-                    original(host, sender)
-            # 主界面WebKitHost才安装此方法；侧栏远程网页不持有本地文件能力。
-            host.evaluateJavaScript_completionHandler_(paste_script(paths, authorize(paths)), completed)
-
-        host_class.paste_ = paste_
+        def native_paste(host, sender):
+            try:
+                host.paste_(sender)
+            except Exception as exc:
+                LOGGER.warning('原生文本粘贴失败；exception_type=%s', type(exc).__name__)
+        # Keep WebKit's paste: implementation untouched. Replacing an inherited
+        # PyObjC selector can also replace its superclass IMP and recurse even
+        # when invoked through objc.super. Only intercept file keyboard events.
         def key_paste(event):
             flags=event.modifierFlags()
             if (not flags & (AppKit.NSEventModifierFlagCommand | AppKit.NSEventModifierFlagControl)
@@ -97,11 +90,16 @@ def install_macos_file_paste(authorize):
             if not paths:return event
             def completed(handled,error):
                 if error is not None or not handled:
-                    if responder == view:original(view,None)
-                    else:responder.paste_(view)
+                    native_paste(view,None)
             view.evaluateJavaScript_completionHandler_(paste_script(paths,authorize(paths)),completed)
             return None
-        _handler=key_paste
+        def safe_key_paste(event):
+            try:
+                return key_paste(event)
+            except Exception as exc:
+                LOGGER.warning('文件粘贴按键接管失败；exception_type=%s', type(exc).__name__)
+                return event
+        _handler=safe_key_paste
         _monitor=AppKit.NSEvent.addLocalMonitorForEventsMatchingMask_handler_(AppKit.NSEventMaskKeyDown,_handler)
         _installed = True
         return True

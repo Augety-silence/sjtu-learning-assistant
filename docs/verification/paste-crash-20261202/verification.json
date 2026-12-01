@@ -1,0 +1,34 @@
+{
+  "date": "2026-12-02",
+  "version": "2.1.0",
+  "root_cause": "WebKit paste: 原生选择器被替换后再次动态分发至同一 Python 回调，导致 RecursionError 经 PyObjC 转成原生异常并在主线程 SIGABRT。",
+  "fix": "不替换 WebKit 的 paste:；只在本机键盘事件监控中接管文件粘贴，并保护回调和原生回退。",
+  "tests": {
+    "python_related": 41,
+    "pc_clipboard_and_acceptance": 24,
+    "native_before": "RecursionError",
+    "native_after": "正常返回，无异常",
+    "frozen_package": "passed"
+  },
+  "live_test": {
+    "prompt": "做一个有问卷选择影响逻辑的测试，做一个问卷",
+    "session_id": "a35f6153-0c0f-419e-b54a-b3372ba2552a",
+    "task_id": "e0e3753b-5e10-4f42-84ff-7936a12416c4",
+    "native_command_v_verified": true,
+    "attached_files": 0,
+    "model_calls": 5,
+    "api_save_and_independent_read": true,
+    "questionnaire_id": 160371,
+    "question_count": 6,
+    "access": "public",
+    "published": false,
+    "answer_count": 0,
+    "condition_paths_checked": 5,
+    "new_app_crashes": 0
+  },
+  "limits": [
+    "5种显示路径由服务器回读的真实条件进行本地求值核验；未发布、未提交答卷，也未把此验证冒充填写端逐项点击测试。",
+    "本轮模型最终回答将 finish_on 编译出的后续题 not_equals 条件误称为服务器自动调整。实际这是提前结束的等价显示条件，问卷仍存在此逻辑，后续应加强模型对此表示的理解。",
+    "此修复定位普通文本粘贴造成的进程崩溃，不代表所有历史问题都已排除。"
+  ]
+}
