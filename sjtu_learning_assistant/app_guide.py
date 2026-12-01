@@ -6,7 +6,7 @@ import re
 
 from sjtu_learning_assistant import __version__
 
-GUIDE_REVISION = "2026-12-01-campus-web-execution"
+GUIDE_REVISION = "2026-12-01-questionnaire-identity-fields"
 APP_OVERVIEW = (
     "SJTU Learning Assistant 的工作台包含概览、日程、消息、作业中心、课程资料、课程视频、交大云盘、课程知识库和 AI 助手。"
     "总设置统一管理通用、外观、AI 偏好、模型用量、账户与连接、本地存储、诊断与反馈、软件更新。"
@@ -22,6 +22,7 @@ GUIDE_ITEMS = ({'id': 'campus-web',
   'keywords': ['校内网页', 'jAccount', '网页登录', '登录态', '问卷', '水源', '备用账户'],
   'steps': ['先使用默认账户登录交大云盘；本机从该站点的USER_TOKEN Cookie取得凭据，验证接口后自动保存云盘连接，无需复制令牌。备用网页登录账户不覆盖默认云盘配置。', '之后在相同账户内打开Canvas、邮箱、问卷或水源，复用有效jAccount会话。',
             '在官方页面手动完成登录；同一网页登录账户的窗口共用专用WebKit存储。',
+            '问卷先核对填写权限：要求校内用户登录时，姓名、手机号、学号或学工号使用左侧个人信息分组的姓名、手机、学工号控件，让平台按登录身份自动填充；公开问卷收集此类信息时使用普通填空题。邮箱、学院/单位等对应个人信息遵循同样规则。创建者已登录不代表问卷要求填写者登录，未明确时读取问卷设置，不擅自改变填写权限；添加后核对身份绑定设置，标题相同不代表已经自动填充。',
             '登录后可在综合助手中要求读取校内网页、填写问卷或点击导出；写操作先显示具体页面、账户和内容的确认卡片。', '确认前页面或目标变化会拒绝执行；点击已发出不代表已保存或发布，需要回读核对。', '系统浏览器入口使用独立会话；清除网页登录态需要确认。'],
   'limits': '2.1.0本地实验支持macOS 14及以上，Windows暂使用系统浏览器。关闭校内网页窗口只隐藏，主应用仍运行时页面、草稿和会话Cookie保留且AI仍能读取；再次打开同平台恢复原窗口。退出主应用会结束网页进程。cloud_connection只表示云盘令牌自动绑定，不能据此推断其他平台的网页连接。持久Cookie可跨重启保留，服务器过期、首次授权和二次验证仍由站点决定。网页加载不代表已登录，不替代Canvas API、IMAP/SMTP或云盘UserToken，Cookie和密码留在本机；AI右侧浏览器栏与网页工具使用同一个原生WebKit页面，支持拉伸与弹出后嵌回，实时显示身份及控件状态。网页完全访问模式允许直接执行填写和点击，先确认后执行模式才等待卡片；两种模式都必须回读验证。网页权限不改变本地文件及系统配置的确认规则。跨站共享的是本机浏览环境，各平台会话仍分别由服务器签发。',
   'modules': ['dashboard-web/src/components/CampusWebView.tsx', 'sjtu_learning_assistant/campus_web.py', 'sjtu_learning_assistant/campus_web_macos.py']},{'id': 'architecture',

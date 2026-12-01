@@ -1,0 +1,11 @@
+{
+  "questionnaire_id": 160261,
+  "manual_cleanup_only": true,
+  "ai_acceptance_passed": false,
+  "no_publish": true,
+  "loss_warning_visible_before_cleanup": true,
+  "persisted_before_cleanup": "【验收】请填写对后续团日活动的建议。",
+  "blocked_by_loss_warning": true,
+  "passed": false,
+  "error": "('ambiguous', '否')"
+}

@@ -1090,7 +1090,7 @@ class AgentLoop:
                     return finish('网页任务未完成：模型连续读取页面，未执行后续编辑。已执行成果保留，未设置的题目没有完成。', None, 'failed', step)
                 campus_stall_repairs += 1
                 campus_read_streak = 0
-                conversation.append({'role':'user','content':'当前页面已经成功读取，连续读取没有推进编辑。forms/form_count描述的是当前已存在题目；没有查到学号、班级或默认空题，表示这些题目尚未创建，不是读取失败。只使用最新页面真实ref，查询题型入口一次后立即真实点击正确题型，核对新增forms中的type，再填写新题标题与选项；不反复查找不存在的字段，不用计划结束。'} )
+                conversation.append({'role':'user','content':'当前页面已经成功读取，连续读取没有推进原任务。保留用户最初目标、已授权范围、原有填写权限和已完成步骤，按当前页面继续剩余步骤。forms/form_count只描述已有题目，不能据缺失字段擅自新增。原任务要求新增时才查询对应题型入口，遵守校内登录使用个人信息自动填充、公开问卷使用普通填空的约束，并核对新增题的实际配置。原任务只要求保存、核验或恢复时，不得新增或改题；定位对应字段、保存或导航控件并真实执行。只使用最新页面真实ref，遇到blocking_warning或data_loss停止自动保存，不重复读取或用计划结束。'} )
                 if event_callback is not None:
                     event_callback('status', {'state':'recovering','reason':'页面已经读取，正在按实际题型继续编辑','attempt':campus_stall_repairs})
             duplicate_rounds = duplicate_rounds + 1 if not executed_this_round else 0

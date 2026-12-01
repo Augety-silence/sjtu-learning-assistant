@@ -121,6 +121,31 @@ def test_repeated_reads_in_edit_task_stop_without_false_completion():
     finally:engine.dispose()
 
 
+def test_read_stall_recovery_preserves_existing_survey_and_identity_rules():
+    class Model:
+        def __init__(self): self.calls = 0
+        def chat_completion(self, messages, **kwargs):
+            self.calls += 1
+            if self.calls <= 3:
+                return {'content':'', 'tool_calls':[{'id':str(self.calls),'type':'function','function':{'name':'campus_web_read','arguments':'{"site":"questionnaire"}'}}]}
+            recovery = messages[-1]['content']
+            assert '原任务只要求保存、核验或恢复时，不得新增或改题' in recovery
+            assert '原有填写权限和已完成步骤' in recovery
+            assert '校内登录使用个人信息自动填充、公开问卷使用普通填空' in recovery
+            assert '这些题目尚未创建' not in recovery
+            assert 'blocking_warning或data_loss停止自动保存' in recovery
+            return {'content':'当前仅完成读取，保存核验尚未完成。','tool_calls':[]}
+    engine = create_engine('sqlite://')
+    try:
+        _, presets = PresetLoader().load()
+        registry = ReadOnlyToolRegistry(engine, campus_web=WebClient(), config_scope='regression')
+        question = '继续编辑问卷平台，只保存并核验现有题目，不增删题'
+        model = Model()
+        AgentLoop(model, registry, presets['general']).run([{'role':'user','content':question}], user_text=question,max_tokens=400,temperature=0)
+        assert model.calls == 4
+    finally: engine.dispose()
+
+
 @pytest.mark.parametrize('large_context',[False,True])
 def test_actual_chat_definitions_and_live_preflight_with_old_history(large_context):
     engine=create_engine('sqlite://');web=WebClient();requests=[]
@@ -146,6 +171,11 @@ def test_actual_chat_definitions_and_live_preflight_with_old_history(large_conte
         assert 'browse_knowledge_wiki' not in names and 'get_deadlines' not in names
         system=requests[0][0][0]['content']
         assert '无须用户添加MCP' in system and 'campus_web_status' in system and 'supported' in system
+        assert '问卷个人信息题型约束' in system
+        assert '要求校内用户登录的问卷' in system and '左侧“个人信息”分组' in system
+        assert '公开问卷需要收集此类信息时使用普通“填空”题' in system
+        assert '创建者当前已登录不代表填写者必须登录' in system
+        assert '回读题目与自动填充/身份绑定设置' in system
         assert len(system)<=13500
         assert [run['tool_name'] for run in result.tool_runs]==['campus_web_status','campus_web_open','search_ai_attachments','campus_web_read']
         assert all(run['status']=='ok' for run in result.tool_runs)

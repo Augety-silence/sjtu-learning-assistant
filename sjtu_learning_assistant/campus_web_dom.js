@@ -22,6 +22,12 @@
     const style = getComputedStyle(e);
     return style.display !== 'none' && style.visibility !== 'hidden' && e.getClientRects().length > 0 && !e.closest('[hidden],[aria-hidden="true"]');
   };
+  const activeDialog = () => {
+    const contents = Array.from(document.querySelectorAll('.ant-modal-content')).filter(visible);
+    return contents.at(-1) || Array.from(document.querySelectorAll('[role=dialog],[role=alertdialog]')).filter(visible).at(-1) || null;
+  };
+  const losesAnswers = dialog => !!dialog && /(?:丢失|清空|删除|清除).{0,30}(?:历史)?(?:答卷|数据)|(?:历史)?答卷数据.{0,20}(?:丢失|清空|删除|清除)/s.test(dialog.innerText || '');
+  const cancelLabel = text => /^(否|取消|关闭|返回|不保存)$/.test(text);
   const secret = e => e.matches('input[type=password],input[type=hidden]') || sensitive.test([e.name,e.id,e.type,e.autocomplete,label(e)].join(' '));
   const context = e => {
     for (let parent=e.parentElement,depth=0;parent && depth<3;parent=parent.parentElement,depth++) {
@@ -40,7 +46,8 @@
     const standard = Array.from(document.querySelectorAll(semantic));
     // React委托点击可能没有onclick属性。读取短文本指针控件，保留最具体的可见目标。
     const pointers = Array.from(document.querySelectorAll('div,span,label')).filter(e => visible(e) && !secret(e) && getComputedStyle(e).cursor === 'pointer' && label(e).length > 0 && label(e).length <= 80 && !e.querySelector(semantic));
-    const candidates = [...new Set([...standard,...pointers])].filter(e => visible(e) && !secret(e));
+    const dialog = activeDialog();
+    const candidates = [...new Set([...standard,...pointers])].filter(e => visible(e) && !secret(e) && (!dialog || dialog.contains(e)));
     const groups = new Map();
     for (const e of candidates) {const key = label(e); if (!groups.has(key)) groups.set(key,[]); groups.get(key).push(e);}
     return candidates.filter(e => !candidates.some(parent => parent !== e && parent.contains(e) && parent.hasAttribute('aria-checked')) && !candidates.some(child => child !== e && e.contains(child) && !e.hasAttribute('aria-checked') && (label(e)===label(child) || label(e).length>80)));
@@ -53,6 +60,7 @@
   }
   const read = () => {
     const refs = new Map(), byElement = new Map(), items = []; let index = 0;
+    const dialog = activeDialog();
     const all = controls(), query = normalizeLabel(String(args.query || '')).toLocaleLowerCase();
     const direct = query ? all.filter(e => (label(e)+' '+String(e.value ?? '')).toLocaleLowerCase().includes(query)) : [];
     const selected = query ? direct.length ? direct : all.filter(e => context(e).toLocaleLowerCase().includes(query)) : [...all.filter(e => operations(e).includes('fill')), ...all.filter(e => !operations(e).includes('fill'))];
@@ -65,7 +73,7 @@
       const checked=e.matches('input[type=checkbox],input[type=radio]') ? e.checked : e.hasAttribute('aria-checked') ? e.getAttribute('aria-checked')==='true' : null;
       items.push({ref,role,label:label(e),context:context(e),value,...(checked===null ? {} : {checked}),operations:operations(e),purpose:purpose(e),disabled:!!e.disabled,href:e.href ? safeUrl(e.href) : ''});
     }
-    const chunks = [], walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); let chars = 0, node;
+    const chunks = [], walker = document.createTreeWalker(dialog || document.body, NodeFilter.SHOW_TEXT); let chars = 0, node;
     while ((node=walker.nextNode()) && chars < 16000) {
       const e = node.parentElement;
       if (!e || !visible(e) || e.closest('script,style,noscript,input,textarea,[contenteditable=true]') || secret(e)) continue;
@@ -77,7 +85,7 @@
     const emptyLanding=location.hostname==='wj.sjtu.edu.cn' && location.pathname==='/' && !all.length;
     const activeSteps=Array.from(document.querySelectorAll('.ant-steps-item-process .ant-steps-item-title')).filter(visible).map(e => normalizeLabel(e.innerText || ''));
     const laterStep=activeSteps.some(t => /^(问卷设置|问卷发布|设置|发布)$/.test(t));
-    const loading=emptyLanding || editing && ((!laterStep && !all.some(e => label(e)==='填空' && context(e).startsWith('题型选择'))) || Array.from(document.querySelectorAll('[aria-busy=true],.ant-spin-spinning')).some(visible));
+    const loading=!dialog && (emptyLanding || editing && ((!laterStep && !all.some(e => label(e)==='填空' && context(e).startsWith('题型选择'))) || Array.from(document.querySelectorAll('[aria-busy=true],.ant-spin-spinning')).some(visible)));
     const snapshot = crypto.randomUUID();
     state.snapshots.set(snapshot,{refs,url:location.href,ready:!loading});
     while (state.snapshots.size > 8) state.snapshots.delete(state.snapshots.keys().next().value);
@@ -101,7 +109,7 @@
       }
     }
     if (loading) return {status:'loading',snapshot_id:snapshot,url:safeUrl(location.href),title:document.title.slice(0,200),text:'页面正在加载，请等待后重新读取；当前没有可执行的控件。',items:[],tables:[],query};
-    return {status:'ready',snapshot_id:snapshot,url:safeUrl(location.href),title:document.title.slice(0,200),text:chunks.join('\n').slice(0,6000),items,tables,...(editing ? {forms,form_count:forms.length} : {}),truncated:chars>=6000 || selected.length>items.length,query};
+    return {status:'ready',snapshot_id:snapshot,url:safeUrl(location.href),title:document.title.slice(0,200),text:chunks.join('\n').slice(0,6000),items,tables,...(editing ? {forms,form_count:forms.length,current_step:activeSteps[0] || ''} : {}),...(dialog ? {dialog:{active:true,text:chunks.join('\n').slice(0,2000),historical_answer_loss:losesAnswers(dialog)},...(losesAnswers(dialog) ? {blocking_warning:'平台提示保存会丢失历史答卷数据；停止自动保存，只能取消该操作。'} : {})} : {}),truncated:chars>=6000 || selected.length>items.length,query};
   };
   if (args.operation === 'read') return JSON.stringify(read());
   const snapshot = state.snapshots.get(args.snapshot_id);
@@ -117,6 +125,9 @@
       for (const [ref, target] of saved.refs) if (target.element === e) saved.refs.delete(ref);
   };
   if (!e || !e.isConnected || !visible(e) || secret(e) || e.disabled || row.signature !== signature(e)) return JSON.stringify({error:'页面已经变化：目标已经变化，请重新读取页面。',category:'conflict'});
+  const dialog = activeDialog();
+  if (dialog && !dialog.contains(e)) return JSON.stringify({error:'当前有待处理的对话框，不能执行被遮挡的页面控件；请重新读取对话框。',category:'conflict'});
+  if (losesAnswers(dialog) && !cancelLabel(label(e))) return JSON.stringify({error:'平台提示本次保存会丢失历史答卷数据；自动执行已停止，请取消该操作。',category:'data_loss'});
   if (args.operation === 'inspect') return JSON.stringify({status:'ready',label:label(e),role:e.tagName.toLowerCase(),operations:operations(e),purpose:purpose(e),before:String(e.value ?? '').slice(0,500),href:e.href ? safeUrl(e.href) : ''});
   if (args.operation === 'fill') {
     if (!e.matches('input:not([type=file]):not([type=checkbox]):not([type=radio]),textarea,select,[contenteditable=true]')) return JSON.stringify({error:'此元素不能填写。'});
