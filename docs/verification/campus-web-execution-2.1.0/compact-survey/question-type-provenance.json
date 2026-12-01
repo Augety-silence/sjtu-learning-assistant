@@ -1,0 +1,29 @@
+{
+  "questionnaire_id": 160261,
+  "palette_choices": [
+    {
+      "title": "本次团日活动是否参加？",
+      "palette": "单选",
+      "reused": true
+    },
+    {
+      "title": "如未参加，请选择原因",
+      "palette": "多选",
+      "default_title_verified": true,
+      "title_verified": true
+    },
+    {
+      "title": "对本次团日活动的满意度",
+      "palette": "单选",
+      "default_title_verified": true,
+      "title_verified": true
+    },
+    {
+      "title": "对后续团日活动的建议",
+      "palette": "填空",
+      "default_title_verified": true,
+      "title_verified": true
+    }
+  ],
+  "all_titles_and_options_prepared_by_native_channel": true
+}

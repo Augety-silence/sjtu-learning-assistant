@@ -72,6 +72,8 @@ def test_campus_partial_timeout_recovers_without_replaying_completed_action():
                 error.emitted_output=True
                 raise error
             assert '其中未完成的工具调用没有执行' in messages[-1]['content']
+            assert '原任务剩余步骤' in messages[-1]['content']
+            assert '填写已有默认空题' not in messages[-1]['content']
             return {'content':'已重新读取核对。','tool_calls':[]}
     engine=create_engine('sqlite://');model=Model();events=[]
     try:

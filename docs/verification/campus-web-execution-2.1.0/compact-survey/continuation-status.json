@@ -1,0 +1,19 @@
+{
+  "version": "2.1.0",
+  "questionnaire_id": 160261,
+  "survey_saved_and_reentered": true,
+  "seven_questions_verified": true,
+  "options_and_optional_fields_verified": true,
+  "published": false,
+  "other_questionnaires_created": false,
+  "real_ai_independent_end_to_end": false,
+  "real_ai_attempt_status": "failed",
+  "native_final_verification": true,
+  "post_fix_real_model_workflow_reverified": false,
+  "pytest": "57 passed in 14.40s",
+  "frozen_checks": 60,
+  "installed_configuration_preserved": true,
+  "protected_files_changed": 0,
+  "post_install_auth": "needs_login",
+  "post_install_host": "jaccount.sjtu.edu.cn"
+}

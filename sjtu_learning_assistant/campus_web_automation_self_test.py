@@ -15,7 +15,7 @@ HTML='''<!doctype html><meta charset="utf-8"><title>演示问卷</title><h1>演�
 <input type="hidden" name="token" value="synthetic-hidden-secret"><p style="display:none">hidden-secret-text</p>
 <button id="save" onclick="document.querySelector('#result').textContent=document.querySelector('#title').value+' 已保存'">保存草稿</button>
 <div id="create" style="cursor:pointer"><span>创建问卷</span></div><script>document.getElementById("create").addEventListener("click",function(){document.getElementById("result").textContent="创建入口已打开";});</script><input type="search" aria-label="输入问卷标题" placeholder="搜索问卷"><button id="rerender" onclick="const old=document.getElementById('title');old.replaceWith(old.cloneNode(true))">同语义重绘</button>
-<button id="duplicate" onclick="const old=document.getElementById('title');const one=old.cloneNode(true),two=old.cloneNode(true);old.replaceWith(one,two)">歧义重绘</button><section>必填<label><input type="radio" name="required" value="yes" checked>是</label><label><input type="radio" name="required" value="no">否</label></section><section>可编辑<button aria-checked="true" role="switch"><span style="cursor:pointer">是</span></button></section><div><input value="类型验证单选"><label><input type="radio" aria-label="参加">参加</label><label><input type="radio" aria-label="未参加">未参加</label><textarea placeholder="问题描述"></textarea><input aria-label="选项" value="参加"><input aria-label="选项" value="未参加"></div><div><input value="类型验证多选"><label><input type="checkbox" aria-label="课程冲突">课程冲突</label><label><input type="checkbox" aria-label="其他">其他</label><textarea placeholder="问题描述"></textarea><input aria-label="选项" value="课程冲突"><input aria-label="选项" value="其他"></div><aside><div>提示<input value="请输入"></div><input value="不限制"><textarea placeholder="正则表达式校验"></textarea><label><input type="radio" name="width">25</label><label><input type="radio" name="width">50</label></aside><nav>题型选择<div style="cursor:pointer">填空</div><div style="cursor:pointer">单选</div><div style="cursor:pointer">多选</div></nav><button id="move" onclick="const old=document.getElementById('save'),copy=old.cloneNode(true),section=document.createElement('section');section.textContent='另一表单';section.append(copy);old.remove();document.body.append(section)">移动同名按钮</button><button onclick="document.body.setAttribute('aria-busy','true');setTimeout(()=>document.body.removeAttribute('aria-busy'),600)">模拟异步加载</button><p id="result">尚未保存</p><table><tr><th>分数</th></tr><tr><td>3</td></tr></table>'''
+<button id="duplicate" onclick="const old=document.getElementById('title');const one=old.cloneNode(true),two=old.cloneNode(true);old.replaceWith(one,two)">歧义重绘</button><section>必填<label><input type="radio" name="required" value="yes" checked>是</label><label><input type="radio" name="required" value="no">否</label></section><section>可编辑<button aria-checked="true" role="switch"><span style="cursor:pointer">是</span></button></section><div><input value="类型验证单选"><label><input type="radio" aria-label="参加">参加</label><label><input type="radio" aria-label="未参加">未参加</label><textarea placeholder="问题描述"></textarea><input aria-label="选项" value="参加"><input aria-label="选项" value="未参加"></div><div><input value="类型验证多选"><label><input type="checkbox" aria-label="课程冲突">课程冲突</label><label><input type="checkbox" aria-label="其他">其他</label><textarea placeholder="问题描述"></textarea><input aria-label="选项" value="课程冲突"><input aria-label="选项" value="其他"></div><aside><div>提示<input value="请输入"></div><input value="不限制"><textarea placeholder="正则表达式校验"></textarea><label><input type="radio" name="width">25</label><label><input type="radio" name="width">50</label></aside><div><input value="自定义单选"><textarea placeholder="请输入问题描述"></textarea><div><span class="radioIcon___fixture"></span><input class="selectOptionInput___fixture" value="参加"></div><div><span class="radioIcon___fixture"></span><input class="selectOptionInput___fixture" value="未参加"></div></div><div><input value="自定义多选"><textarea placeholder="请输入问题描述"></textarea><div><span class="checkIcon___fixture"></span><input class="selectOptionInput___fixture" value="课程冲突"></div><div><span class="checkIcon___fixture"></span><input class="selectOptionInput___fixture" value="其他"></div></div><button id="spaced-save" onclick="document.getElementById('result').textContent='保存成功'">保 存</button><button>确 定</button><button id="settings-step" onclick="document.getElementById('active-step').innerText='问卷设置';document.getElementById('palette').style.display='none'">模拟问卷设置</button><button id="editor-step" onclick="document.getElementById('active-step').innerText='编辑问卷';document.getElementById('palette').style.display=''">返回编辑问卷</button><div class="ant-steps-item-process"><div class="ant-steps-item-title" id="active-step">编辑问卷</div></div><nav id="palette">题型选择<div style="cursor:pointer">填空</div><div style="cursor:pointer">单选</div><div style="cursor:pointer">多选</div></nav><button id="move" onclick="const old=document.getElementById('save'),copy=old.cloneNode(true),section=document.createElement('section');section.textContent='另一表单';section.append(copy);old.remove();document.body.append(section)">移动同名按钮</button><button onclick="document.body.setAttribute('aria-busy','true');setTimeout(()=>document.body.removeAttribute('aria-busy'),600)">模拟异步加载</button><p id="result">尚未保存</p><table><tr><th>分数</th></tr><tr><td>3</td></tr></table>'''
 
 def worker(root, cloud=False):
     import AppKit
@@ -66,8 +66,13 @@ def run():
             read=client.call('read',{'site':'questionnaire'},scope)
             checks['type_detected_from_actual_answer_controls']=all(f['type_source']=='answer_controls' for f in read.get('forms',[]))
             checks['configuration_fields_are_not_questions']=not any(f['title'] in {'请输入','不限制'} for f in read.get('forms',[]))
-            checks['actual_question_types_associated']= [(f['title'],f['type']) for f in read.get('forms',[])]==[('类型验证单选','单选'),('类型验证多选','多选')]
+            checks['actual_question_types_associated']= [(f['title'],f['type']) for f in read.get('forms',[])]==[('类型验证单选','单选'),('类型验证多选','多选'),('自定义单选','单选'),('自定义多选','多选')]
             checks['question_fields_belong_to_type']=all(f.get('title_ref') and f['fields'][0]['value']==f['title'] for f in read.get('forms',[]))
+            checks['custom_option_fields_belong_to_question']=[[o['label'] for o in f['options']] for f in read['forms'] if f['title'].startswith('自定义')]==[['参加','未参加'],['课程冲突','其他']]
+            spaced=client.call('read',{'site':'questionnaire','query':'保存'},scope)
+            checks['spaced_chinese_button_search']=any(i['label']=='保存' for i in spaced['items'])
+            spaced_confirm=client.call('read',{'site':'questionnaire','query':'确 定'},scope)
+            checks['spaced_query_finds_normalized_button']=any(i['label']=='确定' for i in spaced_confirm['items'])
             checks['read_native']=read.get('status')=='ready' and '演示问卷' in read['text']
             checks['create_delegated_control_has_ref']=any(v['label']=='创建问卷' and v['role']=='span' and 'click' in v['operations'] for v in read['items'])
             checks['search_field_identified']=any(v['purpose']=='search' for v in read['items'])
@@ -150,11 +155,21 @@ def run():
             busy=propose(read['snapshot_id'],loading['ref'],'click');client.act(busy['proposal_id'],scope,'apply')
             pending_page=client.call('read',{'site':'questionnaire'},scope)
             checks['async_editor_reports_loading']=pending_page['status']=='loading'
-            try:propose(pending_page['snapshot_id'],pending_page['items'][0]['ref'],'fill','不得写入')
+            checks['loading_exposes_no_actionable_refs']=pending_page['items']==[]
+            try:propose(pending_page['snapshot_id'],'e1','fill','不得写入')
             except Exception as exc:checks['loading_snapshot_cannot_execute']=getattr(exc,'category',None)=='conflict'
             else:checks['loading_snapshot_cannot_execute']=False
             time.sleep(.7)
             checks['async_editor_becomes_ready']=client.call('read',{'site':'questionnaire'},scope)['status']=='ready'
+            current=client.call('read',{'site':'questionnaire','query':'模拟问卷设置'},scope)
+            control=next(i for i in current['items'] if i['label']=='模拟问卷设置')
+            row=propose(current['snapshot_id'],control['ref'],'click');client.act(row['proposal_id'],scope,'apply')
+            settings=client.call('read',{'site':'questionnaire'},scope)
+            checks['settings_step_is_ready_without_type_palette']=settings['status']=='ready'
+            back=next(i for i in settings['items'] if i['label']=='返回编辑问卷')
+            row=propose(settings['snapshot_id'],back['ref'],'click')
+            checks['settings_can_return_to_editor']=client.act(row['proposal_id'],scope,'apply')['status']=='applied'
+            checks['returned_editor_is_ready']=client.call('read',{'site':'questionnaire'},scope)['status']=='ready'
             # 使用冻结包的真实AgentLoop与registry走到原生WebKit，网络模型仅用替身。
             from dataclasses import replace
             from sqlalchemy import create_engine

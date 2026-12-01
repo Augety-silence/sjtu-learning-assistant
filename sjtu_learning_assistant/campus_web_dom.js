@@ -2,6 +2,7 @@
 (function (args) {
   const state = globalThis.__sjtuCampusState ??= {snapshots: new Map()};
   const sensitive = /password|passwd|secret|token|credential|api.?key|authorization|one.time.code|\botp\b|密码|密钥|验证码|口令|一次性/i;
+  const normalizeLabel = text => /^[\p{Script=Han}]\s+[\p{Script=Han}]$/u.test(text.trim()) ? text.replace(/\s+/g,'') : text.trim();
   const label = e => {
     const explicit = e.getAttribute('aria-label') || e.labels?.[0]?.innerText || e.getAttribute('title');
     let text = (explicit || e.innerText || e.getAttribute('placeholder') || e.name || e.id || '').trim();
@@ -15,7 +16,7 @@
       const icon=e.querySelector('svg[data-icon]')?.getAttribute('data-icon');
       text=({delete:'删除',plus:'添加',edit:'编辑',close:'关闭',check:'确认'})[icon] || '';
     }
-    return text.slice(0,160);
+    return normalizeLabel(text).slice(0,160);
   };
   const visible = e => {
     const style = getComputedStyle(e);
@@ -52,7 +53,7 @@
   }
   const read = () => {
     const refs = new Map(), byElement = new Map(), items = []; let index = 0;
-    const all = controls(), query = String(args.query || '').trim().toLocaleLowerCase();
+    const all = controls(), query = normalizeLabel(String(args.query || '')).toLocaleLowerCase();
     const direct = query ? all.filter(e => (label(e)+' '+String(e.value ?? '')).toLocaleLowerCase().includes(query)) : [];
     const selected = query ? direct.length ? direct : all.filter(e => context(e).toLocaleLowerCase().includes(query)) : [...all.filter(e => operations(e).includes('fill')), ...all.filter(e => !operations(e).includes('fill'))];
     for (const e of selected) {
@@ -74,28 +75,33 @@
       Array.from(t.rows).slice(0,51).map(r => Array.from(r.cells).slice(0,20).map(c => secret(c) ? '[已隐藏]' : c.innerText.slice(0,400))));
     const editing=location.hostname==='wj.sjtu.edu.cn' && /\/questionnaire\/edit\/\d+$/.test(location.pathname);
     const emptyLanding=location.hostname==='wj.sjtu.edu.cn' && location.pathname==='/' && !all.length;
-    const loading=emptyLanding || editing && (!all.some(e => label(e)==='填空' && context(e).startsWith('题型选择')) || Array.from(document.querySelectorAll('[aria-busy=true],.ant-spin-spinning')).some(visible));
+    const activeSteps=Array.from(document.querySelectorAll('.ant-steps-item-process .ant-steps-item-title')).filter(visible).map(e => normalizeLabel(e.innerText || ''));
+    const laterStep=activeSteps.some(t => /^(问卷设置|问卷发布|设置|发布)$/.test(t));
+    const loading=emptyLanding || editing && ((!laterStep && !all.some(e => label(e)==='填空' && context(e).startsWith('题型选择'))) || Array.from(document.querySelectorAll('[aria-busy=true],.ant-spin-spinning')).some(visible));
     const snapshot = crypto.randomUUID();
     state.snapshots.set(snapshot,{refs,url:location.href,ready:!loading});
     while (state.snapshots.size > 8) state.snapshots.delete(state.snapshots.keys().next().value);
     // 题目编辑区的实际静态题型标签与标题字段关联，避免把左侧题型入口当成已添加题目。
     const forms=[], seen=new Set();
     if (editing) {
-      for (const title of all.filter(e => e.tagName==='INPUT' && !label(e) && e.value && !/占位|默认值|正则表达式|提示|高级设置|校验|不限制|宽度|长度/.test(context(e)))) {
+      for (const title of all.filter(e => e.tagName==='INPUT' && !e.closest('[class*=selectOptionInput]') && !label(e) && e.value && !/占位|默认值|正则表达式|提示|高级设置|校验|不限制|宽度|长度/.test(context(e)))) {
         for (let parent=title.parentElement,depth=0;parent && depth<12;parent=parent.parentElement,depth++) {
           const elements=Array.from(parent.querySelectorAll('input,textarea,select,[contenteditable=true]')).filter(e => visible(e) && !secret(e));
           const fields=elements.filter(e => operations(e).includes('fill'));
           const types=[...new Set(Array.from(parent.querySelectorAll('span')).filter(visible).map(e => (e.innerText || '').trim()).filter(t => /^(填空|单选|多选|数字|日期时间|打分|图文描述)$/.test(t)))];
-          const answers=elements.filter(e => e.matches('input[type=radio],input[type=checkbox]'));
-          const inferred=answers.some(e => e.type==='checkbox') ? '多选' : answers.length ? '单选' : fields.some(e => e.type==='number') ? '数字' : fields.some(e => /date|time/.test(e.type || '')) ? '日期时间' : fields.length>=3 ? '填空' : '';
+          const answers=Array.from(parent.querySelectorAll('input[type=radio],input[type=checkbox],[role=radio],[role=checkbox],[class*=radioIcon],[class*=checkIcon]')).filter(e => visible(e) && !secret(e));
+          const optionFields=fields.filter(e => e.closest('[class*=selectOptionInput]'));
+          const hasDescription=fields.some(e => e.tagName==='TEXTAREA' && /问题描述/.test(label(e)));
+          const inferred=answers.some(e => e.type==='checkbox' || e.getAttribute('role')==='checkbox' || String(e.className).includes('checkIcon')) ? '多选' : answers.length ? '单选' : fields.some(e => e.type==='number') ? '数字' : fields.some(e => /date|time/.test(e.type || '')) ? '日期时间' : fields.length>=3 && !optionFields.length ? '填空' : '';
           const type=types.length===1 ? types[0] : types.length===0 ? inferred : '';
-          if (elements.length<3 || elements.length>24 || !type || fields[0]!==title) continue;
-          if (!seen.has(parent)) {seen.add(parent);forms.push({title:String(title.value).slice(0,500),type,type_source:types.length===1 ? 'question_label' : 'answer_controls',title_ref:byElement.get(title) || '',fields:fields.map(e => ({ref:byElement.get(e) || '',label:label(e),value:String(e.value ?? e.textContent ?? '').slice(0,500)})),options:answers.map(e => ({label:label(e),ref:byElement.get(e) || ''}))});}
+          if (elements.length<3 || elements.length>24 || !hasDescription || !type || fields[0]!==title) continue;
+          if (!seen.has(parent)) {seen.add(parent);forms.push({title:String(title.value).slice(0,500),type,type_source:types.length===1 ? 'question_label' : 'answer_controls',title_ref:byElement.get(title) || '',fields:fields.map(e => ({ref:byElement.get(e) || '',label:label(e),value:String(e.value ?? e.textContent ?? '').slice(0,500)})),options:optionFields.length ? optionFields.map(e => ({label:String(e.value || '').slice(0,500),ref:byElement.get(e) || ''})) : answers.map(e => ({label:label(e),ref:byElement.get(e) || ''}))});}
           break;
         }
       }
     }
-    return {status:loading ? 'loading' : 'ready',snapshot_id:snapshot,url:safeUrl(location.href),title:document.title.slice(0,200),text:chunks.join('\n').slice(0,6000),items,tables,...(editing ? {forms,form_count:forms.length} : {}),truncated:chars>=6000 || selected.length>items.length,query};
+    if (loading) return {status:'loading',snapshot_id:snapshot,url:safeUrl(location.href),title:document.title.slice(0,200),text:'页面正在加载，请等待后重新读取；当前没有可执行的控件。',items:[],tables:[],query};
+    return {status:'ready',snapshot_id:snapshot,url:safeUrl(location.href),title:document.title.slice(0,200),text:chunks.join('\n').slice(0,6000),items,tables,...(editing ? {forms,form_count:forms.length} : {}),truncated:chars>=6000 || selected.length>items.length,query};
   };
   if (args.operation === 'read') return JSON.stringify(read());
   const snapshot = state.snapshots.get(args.snapshot_id);

@@ -1,0 +1,64 @@
+{
+  "questionnaire_id": 160261,
+  "no_publish": true,
+  "no_new_questionnaire": true,
+  "before_titles": {
+    "姓名": true,
+    "学号": true,
+    "班级": true,
+    "本次团日活动是否参加？": true,
+    "如未参加，请选择原因": true,
+    "对本次团日活动的满意度": true,
+    "对后续团日活动的建议": true
+  },
+  "reentered_saved_editor": true,
+  "persisted_titles": {
+    "姓名": true,
+    "学号": true,
+    "班级": true,
+    "本次团日活动是否参加？": true,
+    "如未参加，请选择原因": true,
+    "对本次团日活动的满意度": true,
+    "对后续团日活动的建议": true
+  },
+  "persisted_options": {
+    "参加": true,
+    "未参加": true,
+    "课程冲突": true,
+    "个人事务": true,
+    "身体不适": true,
+    "其他": true,
+    "非常满意": true,
+    "满意": true,
+    "一般": true,
+    "不满意": true
+  },
+  "question_order_and_count_verified": true,
+  "option_fields": {
+    "本次团日活动是否参加？": {
+      "参加": true,
+      "未参加": true
+    },
+    "如未参加，请选择原因": {
+      "课程冲突": true,
+      "个人事务": true,
+      "身体不适": true,
+      "其他": true
+    },
+    "对本次团日活动的满意度": {
+      "非常满意": true,
+      "满意": true,
+      "一般": true,
+      "不满意": true
+    }
+  },
+  "required_fields": {
+    "姓名": true,
+    "学号": true,
+    "班级": true,
+    "本次团日活动是否参加？": true
+  },
+  "reason_question_optional": true,
+  "last_question_optional": true,
+  "passed": true
+}

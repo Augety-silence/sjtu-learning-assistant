@@ -1,0 +1,20 @@
+{
+  "questionnaire_id": 160261,
+  "task_id": "4fcadb2f-cad3-45f9-abf7-85105c76858d",
+  "task_path": "DashboardService.ai_chat_stream_start",
+  "real_model": "deepseek-chat",
+  "prepared_by_local_native_channel": true,
+  "task_status": "failed",
+  "trace_status": "max_steps",
+  "elapsed_seconds": 485.7,
+  "usage": {
+    "model_calls": 21,
+    "prompt_tokens": 189231,
+    "completion_tokens": 2659,
+    "total_tokens": 191890,
+    "charged_output_tokens": 23139,
+    "unknown_usage_calls": 5,
+    "status": "partial_or_unknown"
+  },
+  "passed": false
+}

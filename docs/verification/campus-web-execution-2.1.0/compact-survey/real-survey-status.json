@@ -1,48 +1,19 @@
 {
   "version": "2.1.0",
-  "real_platform": "wj.sjtu.edu.cn",
   "questionnaire_id": 160261,
+  "survey_saved_and_reentered": true,
+  "seven_questions_verified": true,
+  "options_and_optional_fields_verified": true,
   "published": false,
-  "created_other_questionnaires": false,
-  "voice_motion": "whole-icon opacity only",
-  "actual_type_detection": "answer controls with configuration fields excluded",
-  "last_verified_saved_titles": [
-    "姓名"
-  ],
-  "seven_questions_verified": false,
-  "remaining": "jAccount重新认证后继续真实单选/多选新增及七题保存重进验收",
-  "source_native_checks": 38,
-  "pytest": "57 passed in 12.17s",
-  "source_tests_do_not_imply_real_survey_completion": true,
-  "prior_real_attempts": [
-    {
-      "task_id": "c1a6b4ac-8b81-439a-8ffe-dfa137f2197a",
-      "questionnaire_id": 160261,
-      "task_status": "failed",
-      "elapsed_seconds": 315.9,
-      "trace_status": null,
-      "passed": false,
-      "editor_is_target": true,
-      "titles_visible": {
-        "姓名": true,
-        "学号": false,
-        "班级": false,
-        "本次团日活动是否参加？": false,
-        "如未参加，请选择原因": false,
-        "对本次团日活动的满意度": false,
-        "对后续团日活动的建议": false
-      }
-    },
-    {
-      "task_id": "9d43f104-7cfc-4e1a-beed-e7db12a07117",
-      "questionnaire_id": 160261,
-      "task_status": "cancelled",
-      "elapsed_seconds": 303.1,
-      "passed": false,
-      "error_type": "AttributeError",
-      "error_category": "execution"
-    }
-  ],
-  "current_auth": "needs_login",
-  "current_host": "jaccount.sjtu.edu.cn"
+  "other_questionnaires_created": false,
+  "real_ai_independent_end_to_end": false,
+  "real_ai_attempt_status": "failed",
+  "native_final_verification": true,
+  "post_fix_real_model_workflow_reverified": false,
+  "pytest": "57 passed in 14.40s",
+  "frozen_checks": 60,
+  "installed_configuration_preserved": true,
+  "protected_files_changed": 0,
+  "post_install_auth": "needs_login",
+  "post_install_host": "jaccount.sjtu.edu.cn"
 }

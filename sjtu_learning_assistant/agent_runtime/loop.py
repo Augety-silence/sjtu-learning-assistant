@@ -827,7 +827,7 @@ class AgentLoop:
                         if event_callback is not None:
                             event_callback('response_reset', {})
                             event_callback('status', {'state':'recovering', 'reason':'模型响应中断，正在保留已有成果并继续', 'attempt':attempt+1})
-                        request_conversation = [*conversation, {'role':'user','content':'刚才模型响应中断，其中未完成的工具调用没有执行。此前已成功的网页操作保留。先读取当前页面，填写已有默认空题，不重复添加、不重复询问确认，继续完成原任务。'}]
+                        request_conversation = [*conversation, {'role':'user','content':'刚才模型响应中断，其中未完成的工具调用没有执行。此前已成功的网页操作保留。先读取当前页面并核对原任务剩余步骤，只完成用户尚未完成的目标。不重放成功操作、不重复添加条目，不再次请求已经给出的授权。'}]
                         attempt += 1
                         continue
                     retry_delay = self._retry_delay(exc, attempt, started, timeout_limit=timeout_limit)
