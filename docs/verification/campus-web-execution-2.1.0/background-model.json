@@ -1,0 +1,22 @@
+{
+  "model": "deepseek-chat",
+  "read_only": true,
+  "raw_content_recorded": false,
+  "status": "completed",
+  "tools": [
+    {
+      "name": "campus_web_status",
+      "phase": "prefetch",
+      "status": "ok"
+    },
+    {
+      "name": "campus_web_read",
+      "phase": "model",
+      "status": "ok"
+    }
+  ],
+  "web_read_called": true,
+  "legacy_denial": false,
+  "elapsed_seconds": 10.2,
+  "passed": true
+}

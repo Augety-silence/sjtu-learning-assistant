@@ -173,3 +173,10 @@ v2.0.4 的Linux发行检查和Windows全量测试通过；Mac完成1940项测试
 DOM枚举补充无href的点击链接及语义控件，返回可用操作与搜索用途。短追问从最近用户网页任务继承，不沿用助手旧答案或跨越无关任务。云盘自动令牌绑定状态与网页执行连通状态分别说明。新增隔离原生验收覆盖关窗、隐藏读取/确认、重开草稿和业务错误分类；验收结果待本机执行记录。保持2.1.0，不推送或发布。
 
 本机源码定向回归与隔离原生WebKit后台验收通过。关闭窗口后同一进程保留、隐藏读取和确认、重开草稿及业务错误原文保留已验证；正式冻结包及安装后验证另行执行。
+
+
+### 网页后台修复已替换安装
+
+完整生产构建通过，2.1.0本机可回退替换安装完成，账户配置保留、学习保护文件零变化。冻结包21项隔离原生WebKit检查全部通过，含关闭窗口保留进程、隐藏读取及确认、重新打开保留草稿、过期快照明确错误和不导出敏感会话信息。真实deepseek-chat对“请读取”短追问已调用网页读取工具并完成。另有54项定向回归通过，Canvas/云盘/邮箱已有数据查询路由保持。
+
+真实问卷页面只读验收状态：{'status': 'ready', 'has_text': True, 'has_snapshot': True, 'visible_elements': 1, 'create_control_has_ref': False, 'live_close_test': 'passed', 'text_chars': 68, 'create_text_visible': False, 'login_text_visible': False, 'loading_text_visible': False, 'login_page': True, 'stale_error_preserved': True}。云盘自动令牌绑定状态单独记录，不能作为问卷网页执行连接依据。未编辑或发布真实问卷。版本保持2.1.0，未推送或发布，正式2.0.3未修改。
