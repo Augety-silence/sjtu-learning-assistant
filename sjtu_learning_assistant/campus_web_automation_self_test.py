@@ -14,7 +14,7 @@ HTML='''<!doctype html><meta charset="utf-8"><title>演示问卷</title><h1>演�
 <label>问卷标题<input id="title" value="初始标题"></label><input type="password" value="synthetic-secret">
 <input type="hidden" name="token" value="synthetic-hidden-secret"><p style="display:none">hidden-secret-text</p>
 <button id="save" onclick="document.querySelector('#result').textContent=document.querySelector('#title').value+' 已保存'">保存草稿</button>
-<p id="result">尚未保存</p><table><tr><th>分数</th></tr><tr><td>3</td></tr></table>'''
+<a id="create" role="button" onclick="document.querySelector('#result').textContent='创建入口已打开'">创建问卷</a><input type="search" aria-label="输入问卷标题" placeholder="搜索问卷"><p id="result">尚未保存</p><table><tr><th>分数</th></tr><tr><td>3</td></tr></table>'''
 
 def worker(root, cloud=False):
     import AppKit
@@ -26,7 +26,11 @@ def worker(root, cloud=False):
     path=root/'演示导出.csv';path.write_text('分数,评价\n1,满意\n3,满意\n,一般\n',encoding='utf-8');browser.exports.completed(path)
     def commands():
         for line in (sys.stdin or os.fdopen(0,'r',encoding='utf-8',closefd=False)):
-            try: AppHelper.callAfter(browser.handle,json.loads(line))
+            try:
+                value=json.loads(line)
+                if value.get('command') == 'synthetic-close-primary':
+                    AppHelper.callAfter(browser.window.performClose_, None)
+                else: AppHelper.callAfter(browser.handle,value)
             except ValueError:pass
         AppHelper.callAfter(browser.shutdown)
     import threading
@@ -60,24 +64,44 @@ def run():
                 time.sleep(.1)
             read=client.call('read',{'site':'questionnaire'},scope)
             checks['read_native']=read.get('status')=='ready' and '演示问卷' in read['text']
+            checks['create_anchor_has_ref']=any(v['label']=='创建问卷' and v['role']=='a' and 'click' in v['operations'] for v in read['items'])
+            checks['search_field_identified']=any(v['purpose']=='search' for v in read['items'])
             checks['secrets_excluded']=not any(s in json.dumps(read) for s in ('synthetic-secret','synthetic-hidden-secret','hidden-secret-text'))
             def propose(snapshot,ref,operation,value=''):
                 return client.call('propose',dict(site='questionnaire',snapshot_id=snapshot,ref=ref,operation=operation,value=value),scope)
             field=next(v for v in read['items'] if v['role']=='input')
             row=propose(read['snapshot_id'],field['ref'],'fill','修改后的问卷标题')
             checks['pending_no_write']=client.call('read',{'site':'questionnaire'},scope)['items'][0]['value']=='初始标题'
+            try:
+                propose(read['snapshot_id'],field['ref'],'fill','不应写入')
+            except Exception as exc:
+                checks['business_error_preserved']=getattr(exc,'category',None)=='conflict' and '页面已经变化' in str(exc) and '未连接' not in str(exc)
+            else: checks['business_error_preserved']=False
             # 新快照使旧提议失效，不能误执行旧ref。
             checks['stale_snapshot_blocked']=client.act(row['proposal_id'],scope,'apply')['status']=='conflict'
             read=client.call('read',{'site':'questionnaire'},scope);field=next(v for v in read['items'] if v['role']=='input')
             row=propose(read['snapshot_id'],field['ref'],'fill','修改后的问卷标题')
             checks['confirmed_fill']=client.act(row['proposal_id'],scope,'apply').get('execution',{}).get('verified') is True
-            read=client.call('read',{'site':'questionnaire'},scope);button=next(v for v in read['items'] if v['role']=='button')
+            # 触发macOS关闭按钮；不把测试命令暴露给产品执行通道。
+            process=service.processes['default']
+            with service.lock: service._send('default','synthetic-close-primary','questionnaire')
+            end=time.monotonic()+5
+            while time.monotonic()<end and service.status()['states'][0].get('visibility')!='hidden':time.sleep(.05)
+            checks['close_keeps_background_process']=process.poll() is None and service.status()['states'][0].get('visibility')=='hidden'
+            read=client.call('read',{'site':'questionnaire'},scope)
+            checks['hidden_read_keeps_draft']=any(v['value']=='修改后的问卷标题' for v in read['items'])
+            checks['cloud_wait_does_not_block_web']=client.call('status')['execution_connection']['status']=='connected' and read['status']=='ready'
+            button=next(v for v in read['items'] if v['role']=='button')
             row=propose(read['snapshot_id'],button['ref'],'click')
             checks['cancel_does_not_save']=client.act(row['proposal_id'],scope,'reject')['status']=='rejected' and '尚未保存' in client.call('read',{'site':'questionnaire'},scope)['text']
             read=client.call('read',{'site':'questionnaire'},scope);button=next(v for v in read['items'] if v['role']=='button')
             row=propose(read['snapshot_id'],button['ref'],'click');client.act(row['proposal_id'],scope,'apply')
             read=client.call('read',{'site':'questionnaire'},scope)
             checks['save_result_verified']='修改后的问卷标题 已保存' in read['text']
+            checks['hidden_confirm_keeps_window_hidden']=service.status()['states'][0].get('visibility')=='hidden'
+            client.call('open',{'site':'questionnaire'},scope)
+            reopened=client.call('read',{'site':'questionnaire'},scope)
+            checks['reopen_same_process_and_draft']=service.processes['default'] is process and '修改后的问卷标题 已保存' in reopened['text'] and service.status()['states'][0].get('visibility')=='visible'
             exported=client.call('export',dict(site='questionnaire',export_ref=read['exports'][0]['export_ref']),scope)
             checks['local_statistics']=exported['total_rows']==3 and exported['statistics'][0]['numeric']['mean']==2
             # 使用冻结包的真实AgentLoop与registry走到原生WebKit，网络模型仅用替身。

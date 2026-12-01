@@ -354,7 +354,10 @@ class ReadOnlyToolRegistry:
             result = client.call(operation,raw,self.config_scope)
             return result, {'operation':operation,'site':raw.get('site')}
         except CampusWebError as exc:
-            raise AgentToolError(str(exc),category='execution',retryable=False) from None
+            recovery = None
+            if exc.category == 'conflict' and raw.get('site'):
+                recovery = {'tool':'campus_web_read', 'arguments':{key:raw[key] for key in ('site','profile') if key in raw}}
+            raise AgentToolError(str(exc),category=exc.category,retryable=exc.retryable,recovery=recovery) from None
 
     def _calendar_call(self, operation, raw):
         try:

@@ -128,3 +128,41 @@ def test_web_confirmation_pauses_and_resumes_same_chat(bridge,tmp_path,monkeypat
         assert len(requests)==2 and actual['status']==status
         assert service.ai_chat_sessions()['items'][0]['task_state']=='completed'
     finally:service.close();engine.dispose()
+
+
+def test_business_error_is_not_mislabeled_as_disconnection(bridge):
+    _, client, site = bridge
+    def fail(*args): raise CampusWebError('页面已经变化，请重新读取。', category='conflict', retryable=True)
+    site.rpc = fail
+    with pytest.raises(CampusWebError) as error: proposal(client)
+    assert '页面已经变化' in str(error.value) and '未连接' not in str(error.value)
+    assert error.value.category == 'conflict' and error.value.retryable is True
+    assert client.call('status')['execution_connection']['status'] == 'connected'
+    engine = create_engine('sqlite://')
+    try:
+        registry = ReadOnlyToolRegistry(engine, campus_web=client, config_scope='session-one')
+        with pytest.raises(AgentToolError) as failure:
+            registry.execute('campus_web_read', {'site':'questionnaire'}, TOOL_NAMES)
+        assert failure.value.category == 'conflict'
+        assert failure.value.recovery['tool'] == 'campus_web_read'
+    finally: engine.dispose()
+
+
+def test_inspect_needs_login_cannot_make_confirmation_card(bridge):
+    _, client, site = bridge
+    site.rpc = lambda *args: {'status':'needs_login','instruction':'请手动登录'}
+    with pytest.raises(CampusWebError, match='目标尚不可操作') as error: proposal(client)
+    assert error.value.category == 'conflict'
+
+
+def test_apply_needs_login_is_not_success(bridge):
+    _, client, site = bridge
+    row = proposal(client)
+    site.rpc = lambda *args: {'status':'needs_login','instruction':'请手动登录'}
+    result = client.act(row['proposal_id'], 'session-one', 'apply')
+    assert result['status'] == 'conflict' and '请手动登录' in result['error']
+
+
+def test_missing_socket_is_connection_error(tmp_path):
+    with pytest.raises(CampusWebError) as error: CampusWebClient(tmp_path).call('status')
+    assert error.value.category == 'connection' and '未连接' in str(error.value)

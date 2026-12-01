@@ -76,3 +76,24 @@ class CampusWebTests(unittest.TestCase):
         for operation,payload in (('open',{'site':'canvas','url':'file:///tmp'}),('clear',{'confirmed':True,'all_accounts':True}),('status',{'cookie':'private'})):
             with self.subTest(operation=operation),self.assertRaises(DashboardError):bridge._campus_web(operation,payload)
         self.assertTrue(bridge._campus_web('status',{})['supported'])
+
+
+def test_background_visibility_metadata_is_allowlisted():
+    process=Process(json.dumps({'phase':'loaded','site':'questionnaire','host':'wj.sjtu.edu.cn','visibility':'hidden','cookie':'private'})+'\n')
+    service=CampusWebService(Path('/tmp/synthetic'), supported=True)
+    service.processes['default']=process;service._read_events('default',process)
+    assert service.status()['states'][0]['visibility']=='hidden'
+    assert 'private' not in json.dumps(service.status())
+
+
+def test_native_rpc_preserves_conflict_category():
+    service=CampusWebService(Path('/tmp/synthetic'), supported=True)
+    process=Process();service.processes['default']=process
+    service.states['default']={'phase':'loaded','site':'questionnaire','host':'wj.sjtu.edu.cn','visibility':'hidden'}
+    def send(profile,command,site,payload):
+        _, ready, response=service.pending[payload['request_id']]
+        response['result']={'error':'页面已经变化','category':'conflict'};ready.set()
+    service._send=send
+    import pytest
+    with pytest.raises(CampusWebError) as error:service.rpc('questionnaire','default',{'operation':'inspect'})
+    assert error.value.category=='conflict' and error.value.retryable is True

@@ -73,18 +73,25 @@ class CampusWebClient:
     def __init__(self, root): self.path=socket_path(root) if os.name=='posix' else None
 
     def call(self, operation, arguments=None, scope=''):
-        if self.path is None: raise CampusWebError('当前系统尚不支持应用内网页执行。')
+        if self.path is None: raise CampusWebError('当前系统尚不支持应用内网页执行。', category='unsupported')
+        request = _json({'operation':operation,'arguments':arguments or {},'scope':scope})
         try:
             parent=self.path.parent.stat()
             if parent.st_uid != os.getuid() or stat.S_IMODE(parent.st_mode)!=0o700: raise OSError('private directory required')
             with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as connection:
                 connection.settimeout(45);connection.connect(str(self.path))
-                connection.sendall(_json({'operation':operation,'arguments':arguments or {},'scope':scope}))
+                connection.sendall(request)
                 with connection.makefile('rb') as stream: response=_receive(stream)
-            if 'error' in response: raise CampusWebError(response['error'])
-            return response['result']
-        except (OSError,ValueError,KeyError):
-            raise CampusWebError('本机网页执行未连接，请保持桌面应用运行并打开校内网页。') from None
+        except OSError:
+            raise CampusWebError('本机网页执行未连接，请保持桌面应用运行并打开校内网页。', category='connection') from None
+        except ValueError:
+            raise CampusWebError('本机网页返回的消息无效，请重新读取页面。', category='protocol') from None
+        # 服务的业务错误在传输异常捕获之外处理，不能覆盖为“未连接”。
+        if 'error' in response:
+            raise CampusWebError(response['error'], category=response.get('category', 'execution'), retryable=response.get('retryable', False))
+        if 'result' not in response:
+            raise CampusWebError('本机网页返回的消息缺少结果。', category='protocol')
+        return response['result']
 
     def get(self, identity, scope): return self.call('proposal_get',{'proposal_id':identity},scope)
     def act(self, identity, scope, action): return self.call('proposal_'+action,{'proposal_id':identity},scope)
@@ -112,7 +119,7 @@ class CampusWebBroker:
             def handle(self):
                 self.request.settimeout(35)
                 try: result={'result':broker.dispatch(_receive(self.rfile))}
-                except CampusWebError as exc: result={'error':str(exc)[:240]}
+                except CampusWebError as exc: result={'error':str(exc)[:240], 'category':exc.category, 'retryable':exc.retryable}
                 except (ValueError,KeyError): result={'error':'网页执行未完成，请重新读取页面或检查登录。'}
                 try: self.wfile.write(_json(result))
                 except OSError: pass
@@ -130,7 +137,7 @@ class CampusWebBroker:
         service=self.provider()
         if op=='status':
             if args: raise CampusWebError('状态查询不接受参数。')
-            return service.status()
+            return dict(service.status(), execution_connection={'status':'connected'}, cloud_connection_scope='仅表示云盘UserToken自动绑定；不表示其他平台网页执行或登录状态。')
         if op.startswith('proposal_'):
             if set(args)!={'proposal_id'} or not scope: raise CampusWebError('提议标识无效。')
             return self.proposal(args['proposal_id'],scope,op.removeprefix('proposal_'))
@@ -148,6 +155,10 @@ class CampusWebBroker:
         safe=self.vault.mask_text(scope,value)
         if safe!=value or '[masked_config_' in value: raise CampusWebError('敏感凭据请在官方登录页面手动输入。')
         inspected=service.rpc(site,profile,{'operation':'inspect','snapshot_id':snapshot,'ref':ref})
+        if inspected.get('status') != 'ready' or not isinstance(inspected.get('label'), str):
+            raise CampusWebError('目标尚不可操作，请重新读取页面并检查是否需要登录。', category='conflict', retryable=True)
+        if operation not in inspected.get('operations', ['fill','click']):
+            raise CampusWebError('目标不支持此操作，请重新读取并选择对应控件。', category='invalid_params')
         identity='web-'+uuid.uuid4().hex
         row=dict(proposal_id=identity,target='campus_web',title=SITES[site][0]+' · '+('填写' if operation=='fill' else '点击'),
             changes={'页面':SITES[site][0], '账户':profile, '目标':inspected['label'], '操作':operation, '内容':value if operation=='fill' else inspected['label']},
@@ -172,6 +183,9 @@ class CampusWebBroker:
             row['status']='applying'
         try:
             result=self.provider().rpc(row['site'],row['profile'],row['command'])
+            expected = 'filled' if row['command']['operation'] == 'fill' else 'dispatched'
+            if result.get('status') != expected:
+                raise CampusWebError(result.get('instruction') or '操作没有执行，请重新读取页面并检查登录。', category='conflict')
             with self.lock: row.update(status='applied',execution=result)
         except CampusWebError as exc:
             with self.lock: row.update(status='conflict',error=str(exc))

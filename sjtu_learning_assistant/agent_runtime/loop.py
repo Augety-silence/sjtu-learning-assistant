@@ -454,6 +454,10 @@ class AgentLoop:
 
     @staticmethod
     def _followup_question(messages: list[dict[str, Any]], user_text: str) -> str:
+        from .campus_intent import campus_followup
+        inherited = campus_followup(messages, user_text)
+        if inherited != user_text:
+            return inherited
         if user_text.strip().rstrip("！!。？?") not in {"再查查", "再查一下", "继续查", "重新查", "还是不对", "还是看不到正文"}:
             return user_text
         # 仅继承用户自己的上一问题，不继承助理未核验的结论。

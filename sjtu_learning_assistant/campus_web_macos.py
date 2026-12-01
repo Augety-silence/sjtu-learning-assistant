@@ -38,12 +38,25 @@ def _boolean(block, value): _native.sjtu_web_boolean(objc.pyobjc_id(block), valu
 def _object(block, value): _native.sjtu_web_object(objc.pyobjc_id(block), objc.pyobjc_id(value) if value is not None else None)
 def _done(block): _native.sjtu_web_done(objc.pyobjc_id(block))
 
-class CampusWebDelegate(Foundation.NSObject, protocols=[objc.protocolNamed('WKNavigationDelegate'), objc.protocolNamed('WKUIDelegate'), objc.protocolNamed('NSWindowDelegate'), objc.protocolNamed('WKDownloadDelegate')]):
+class CampusWebDelegate(Foundation.NSObject, protocols=[objc.protocolNamed('WKNavigationDelegate'), objc.protocolNamed('WKUIDelegate'), objc.protocolNamed('NSWindowDelegate'), objc.protocolNamed('WKDownloadDelegate'), objc.protocolNamed('NSApplicationDelegate')]):
     def back_(self, sender): self.owner.web.goBack()
     def forward_(self, sender): self.owner.web.goForward()
     def reload_(self, sender): self.owner.web.reload()
     def selectSite_(self, sender): self.owner.open_site(tuple(SITES)[sender.indexOfSelectedItem()])
-    def quit_(self, sender): self.owner.shutdown()
+    def quit_(self, sender):
+        if self.owner.controlled: self.owner.hide_primary()
+        else: self.owner.shutdown()
+    @objc.signature(b"B@:@")
+    def windowShouldClose_(self, window):
+        if self.owner.controlled and window == self.owner.window and not self.owner.stopping:
+            self.owner.hide_primary()
+            return False
+        return True
+    @objc.signature(b"B@:@B")
+    def applicationShouldHandleReopen_hasVisibleWindows_(self, app, visible):
+        if not self.owner.stopping:
+            self.owner.show_primary()
+        return True
     def external_(self, sender):
         view = next((v for v,item in self.owner.views.items() if item[0] == sender.window()), self.owner.web)
         url = view.URL()
@@ -190,7 +203,7 @@ class CampusBrowser:
             address.setStringValue_('https://'+host if host else '校内网页')
             window.setTitle_('校内网页 · '+PROFILES[self.profile]+' · '+(host or SITES[self.site][0]))
         if self.controlled and view == self.web:
-            print(json.dumps(dict(phase=phase,site=self.site,host=host)),file=self.event_stream,flush=True)
+            print(json.dumps(dict(phase=phase,site=self.site,host=host,visibility='visible' if self.window and self.window.isVisible() else 'hidden')),file=self.event_stream,flush=True)
 
     def poll_cloud_token(self):
         if self.stopping or self.clearing: self.cloud_cookie_polling=False;return
@@ -210,15 +223,25 @@ class CampusBrowser:
             AppHelper.callLater(3,self.poll_cloud_token)
         self.store.httpCookieStore().getAllCookies_(received)
 
+    def hide_primary(self):
+        # 关闭受主应用管理的窗口仅隐藏，保留WebKit页面、草稿与会话Cookie。
+        self.window.orderOut_(None)
+        self.emit(self.phase, self.web)
+
+    def show_primary(self):
+        self.window.makeKeyAndOrderFront_(None)
+        AppKit.NSApp.activateIgnoringOtherApps_(True)
+        self.emit(self.phase, self.web)
+
     def open_site(self, site):
         if self.clearing: return
         if self.site == site and self.web.URL() is not None and self.phase in {'opening','loaded','authenticating'}:
-            self.window.makeKeyAndOrderFront_(None);AppKit.NSApp.activateIgnoringOtherApps_(True);self.emit(self.phase,self.web);return
+            self.show_primary();return
         self.site=site
         for window,address,picker in self.views.values():
             if picker is not None: picker.selectItemAtIndex_(tuple(SITES).index(site))
         self.web.loadRequest_(Foundation.NSURLRequest.requestWithURL_(Foundation.NSURL.URLWithString_(SITES[site][1])))
-        self.window.makeKeyAndOrderFront_(None);AppKit.NSApp.activateIgnoringOtherApps_(True)
+        self.show_primary()
 
     def clear(self):
         if self.clearing: return
@@ -235,7 +258,7 @@ class CampusBrowser:
             self.rpc_busy = False
             print(json.dumps({'request_id':identity,'result':result},ensure_ascii=False),file=self.event_stream,flush=True)
         if self.rpc_busy or self.clearing or value.get('site') != self.site:
-            reply({'error':'网页正在处理其他操作，请重新读取。'});return
+            reply({'error':'网页正在处理其他操作，请重新读取。','category':'conflict'});return
         url = self.web.URL()
         host = urlsplit(str(url.absoluteString())).hostname if url else ''
         allowed_host = urlsplit(SITES[self.site][1]).hostname
@@ -275,9 +298,9 @@ class CampusBrowser:
 
 def run_browser(support_root, profile, site, *, controlled=False):
     app=AppKit.NSApplication.sharedApplication();app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyRegular)
-    browser=CampusBrowser(support_root,profile,site,controlled=controlled);browser.create_window()
+    browser=CampusBrowser(support_root,profile,site,controlled=controlled);browser.create_window();app.setDelegate_(browser.delegate)
     menu=AppKit.NSMenu.alloc().init();app_item=AppKit.NSMenuItem.alloc().init();menu.addItem_(app_item)
-    app_menu=AppKit.NSMenu.alloc().init();quit_item=AppKit.NSMenuItem.alloc().initWithTitle_action_keyEquivalent_('退出校内网页','quit:','q')
+    app_menu=AppKit.NSMenu.alloc().init();quit_item=AppKit.NSMenuItem.alloc().initWithTitle_action_keyEquivalent_('隐藏校内网页' if controlled else '退出校内网页','quit:','q')
     quit_item.setTarget_(browser.delegate);app_menu.addItem_(quit_item);app_item.setSubmenu_(app_menu)
     edit_item=AppKit.NSMenuItem.alloc().init();menu.addItem_(edit_item);edit_menu=AppKit.NSMenu.alloc().initWithTitle_('编辑')
     for title,action,key in (('撤销','undo:','z'),('剪切','cut:','x'),('复制','copy:','c'),('粘贴','paste:','v'),('全选','selectAll:','a')):

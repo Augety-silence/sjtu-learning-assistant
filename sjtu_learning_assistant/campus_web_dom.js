@@ -8,16 +8,18 @@
     return style.display !== 'none' && style.visibility !== 'hidden' && e.getClientRects().length > 0 && !e.closest('[hidden],[aria-hidden="true"]');
   };
   const secret = e => e.matches('input[type=password],input[type=hidden]') || sensitive.test([e.name,e.id,e.type,e.autocomplete,label(e)].join(' '));
+  const operations = e => e.matches('input:not([type=file]):not([type=checkbox]):not([type=radio]),textarea,select,[contenteditable=true]') ? ['fill','click'] : ['click'];
+  const purpose = e => e.matches('input[type=search]') || e.closest('[role=search]') || /搜索|search/i.test([e.name,e.id,label(e)].join(' ')) ? 'search' : 'control';
   const signature = e => JSON.stringify([e.tagName,label(e),e.value ?? '',e.getAttribute('href'),e.getAttribute('type'),e.form?.getAttribute('action'),e.disabled]);
   const safeUrl = raw => { const u = new URL(raw, location.href); return u.origin + u.pathname; };
   const read = () => {
     const refs = new Map(), items = []; let index = 0;
-    for (const e of document.querySelectorAll('a[href],button,input,textarea,select,[contenteditable=true],[role=button]')) {
+    for (const e of document.querySelectorAll('a,button,input,textarea,select,[contenteditable=true],[role=button],[role=link],[role=menuitem],[role=tab],[onclick],[tabindex]:not([tabindex="-1"])')) {
       if (!visible(e) || secret(e) || index >= 100) continue;
       const ref = 'e' + (++index), role = e.tagName.toLowerCase();
       const value = ['input','textarea','select'].includes(role) ? String(e.value ?? '').slice(0, 500) : '';
       refs.set(ref, {element:e, signature:signature(e)});
-      items.push({ref,role,label:label(e),value,disabled:!!e.disabled,href:e.href ? safeUrl(e.href) : ''});
+      items.push({ref,role,label:label(e),value,operations:operations(e),purpose:purpose(e),disabled:!!e.disabled,href:e.href ? safeUrl(e.href) : ''});
     }
     const chunks = [], walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); let chars = 0, node;
     while ((node=walker.nextNode()) && chars < 16000) {
@@ -34,7 +36,7 @@
   if (args.snapshot_id !== state.snapshot || location.href !== state.url) return JSON.stringify({error:'页面已经变化，请重新读取后生成操作提议。',category:'conflict'});
   const row = state.refs.get(args.ref), e = row?.element;
   if (!e || !e.isConnected || !visible(e) || secret(e) || e.disabled || row.signature !== signature(e)) return JSON.stringify({error:'目标已经变化，请重新读取页面。',category:'conflict'});
-  if (args.operation === 'inspect') return JSON.stringify({status:'ready',label:label(e),role:e.tagName.toLowerCase(),before:String(e.value ?? '').slice(0,500),href:e.href ? safeUrl(e.href) : ''});
+  if (args.operation === 'inspect') return JSON.stringify({status:'ready',label:label(e),role:e.tagName.toLowerCase(),operations:operations(e),purpose:purpose(e),before:String(e.value ?? '').slice(0,500),href:e.href ? safeUrl(e.href) : ''});
   if (args.operation === 'fill') {
     if (!e.matches('input:not([type=file]):not([type=checkbox]):not([type=radio]),textarea,select,[contenteditable=true]')) return JSON.stringify({error:'此元素不能填写。'});
     if (e.matches('[contenteditable=true]')) e.textContent = args.value;

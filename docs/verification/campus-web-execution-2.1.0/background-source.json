@@ -1,0 +1,27 @@
+{
+  "passed": true,
+  "synthetic_only": true,
+  "checks": {
+    "read_native": true,
+    "create_anchor_has_ref": true,
+    "search_field_identified": true,
+    "secrets_excluded": true,
+    "pending_no_write": true,
+    "business_error_preserved": true,
+    "stale_snapshot_blocked": true,
+    "confirmed_fill": true,
+    "close_keeps_background_process": true,
+    "hidden_read_keeps_draft": true,
+    "cloud_wait_does_not_block_web": true,
+    "cancel_does_not_save": true,
+    "save_result_verified": true,
+    "hidden_confirm_keeps_window_hidden": true,
+    "reopen_same_process_and_draft": true,
+    "local_statistics": true,
+    "chat_tools_exposed": true,
+    "chat_read_native": true,
+    "chat_old_history_current_capability": true,
+    "cloud_cookie_to_local_configuration": true,
+    "cloud_token_not_in_status": true
+  }
+}

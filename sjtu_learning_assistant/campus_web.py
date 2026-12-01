@@ -23,7 +23,11 @@ PROFILES = {'default': '默认账户', 'secondary': '备用账户'}
 PHASES = frozenset({'opening', 'loaded', 'needs_login', 'failed', 'blocked', 'clearing', 'cleared', 'closed', 'authenticating'})
 
 class CampusWebError(ValueError):
-    pass
+    def __init__(self, message, *, category='execution', retryable=False):
+        super().__init__(message)
+        self.category = category
+        self.retryable = retryable
+
 
 def validate_site(site: object) -> str:
     if type(site) is not str or site not in SITES:
@@ -116,6 +120,9 @@ class CampusWebService:
                             if self.states.get(profile, {}).get('phase') == 'clearing' and phase not in {'clearing', 'cleared', 'failed'}:
                                 continue
                             self.states[profile] = dict(phase=phase, site=site, host=host)
+                            visibility = value.get('visibility')
+                            if visibility in {'visible', 'hidden'}:
+                                self.states[profile]['visibility'] = visibility
                 except (ValueError, TypeError, AttributeError):
                     continue
         finally:
@@ -200,7 +207,7 @@ class CampusWebService:
                 if type(result) is not dict:
                     raise CampusWebError('网页操作没有有效结果。')
                 if result.get('error'):
-                    raise CampusWebError(result['error'])
+                    raise CampusWebError(result['error'], category=result.get('category', 'execution'), retryable=result.get('category') == 'conflict')
                 return result
             finally:
                 with self.lock: self.pending.pop(identity, None)

@@ -81,3 +81,24 @@ def test_unsupported_model_does_not_silently_drop_browser_tools():
             AgentLoop(Model(),registry,presets['general']).run([{'role':'user','content':'打开问卷平台'}],user_text='打开问卷平台',max_tokens=500,temperature=0)
         assert error.value.category=='unsupported_tools' and len(calls)==1
     finally:engine.dispose()
+
+
+@pytest.mark.parametrize('text', ['确认', '请读取', '都可以的，操作', '全部完成，对的', '创建问卷', '再试试'])
+def test_campus_short_followups_keep_user_task(text):
+    messages=[{'role':'user','content':'打开交大问卷平台，按已上传的Word设置题目，标题你安排'},
+              {'role':'assistant','content':'错误旧回答：未连接'}, {'role':'user','content':'再试试'},
+              {'role':'user','content':text}]
+    question=AgentLoop._followup_question(messages,text)
+    assert '标题你安排' in question and campus_intent(question).site=='questionnaire'
+    assert campus_intent(question).open_requested is False
+    assert '错误旧回答' not in question
+
+
+def test_short_followup_does_not_cross_new_task_or_inherit_assistant():
+    assert AgentLoop._followup_question([{'role':'assistant','content':'打开交大问卷平台'},{'role':'user','content':'确认'}], '确认')=='确认'
+    history=[{'role':'user','content':'打开交大问卷平台'}, {'role':'user','content':'帮我配置AI模型'}, {'role':'user','content':'确认'}]
+    assert AgentLoop._followup_question(history,'确认')=='确认'
+
+
+def test_named_platform_creation_has_browser_intent():
+    assert campus_intent('创建交大问卷').site=='questionnaire'
