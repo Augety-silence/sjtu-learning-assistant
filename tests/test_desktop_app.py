@@ -981,6 +981,8 @@ class DesktopStartupLifecycleTests(unittest.TestCase):
             read_bytes=lambda: index_payload,
         )
         with (
+            tempfile.TemporaryDirectory(prefix="sjtu-startup-test-") as support_directory,
+            patch("desktop_app.APP_SUPPORT_DIR", Path(support_directory)),
             patch("desktop_app.sys.platform", "darwin"),
             patch.dict("sys.modules", {"webview": webview}),
             patch("desktop_app.STATIC_INDEX", static_index),

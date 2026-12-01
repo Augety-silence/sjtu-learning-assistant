@@ -165,6 +165,8 @@ class DesktopLifecycleTests(unittest.TestCase):
             as_uri=lambda: "file:///index.html",
         )
         with (
+            tempfile.TemporaryDirectory(prefix="sjtu-lifecycle-test-") as support_directory,
+            patch("desktop_app.APP_SUPPORT_DIR", Path(support_directory)),
             patch.dict("sys.modules", {"webview": webview}),
             patch("desktop_app.STATIC_INDEX", static_index),
             # This unit verifies shutdown ordering, not native frontend startup.
