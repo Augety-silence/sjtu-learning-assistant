@@ -76,6 +76,30 @@ export function AIBrowserPanel({
     () => Number(localStorage.getItem("sjtu.ai.browser-width")) || 500,
   );
   const state = snapshot?.states.find((s) => s.profile === profile);
+  const currentUrl = state?.url || (state?.host ? `https://${state.host}` : "");
+  const [address, setAddress] = useState("");
+  const addressEditing = useRef(false);
+  const addressInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!addressEditing.current) setAddress(currentUrl);
+  }, [currentUrl]);
+  const navigateAddress = async () => {
+    setError("");
+    try {
+      const value = address.trim();
+      await invoke("campus_web_navigate", {
+        site,
+        profile,
+        action: "url",
+        url: value,
+      });
+      setAddress(/^https:\/\//i.test(value) ? value : `https://${value}`);
+      addressEditing.current = false;
+      addressInput.current?.blur();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "网址跳转失败。");
+    }
+  };
   const lastRect = useRef({ x: 0, y: 0, width: 320, height: 120 });
   const mountedSite = useRef(site);
   mountedSite.current = site;
@@ -322,17 +346,44 @@ export function AIBrowserPanel({
           >
             <ArrowRight size={15} />
           </button>
-          <div className="ai-browser-address">
+          <form
+            className="ai-browser-address"
+            aria-label="网页地址跳转"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void navigateAddress();
+            }}
+          >
             <Globe size={13} aria-hidden="true" />
             <input
               aria-label="当前网页地址"
-              readOnly
-              value={state?.url || (state?.host ? `https://${state.host}` : "")}
-              placeholder="正在打开网页"
+              ref={addressInput}
+              value={address}
+              inputMode="url"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              placeholder="输入交大网址，Enter 跳转"
               title={state?.url}
-              onFocus={(event) => event.target.select()}
+              onChange={(event) => setAddress(event.target.value)}
+              onFocus={(event) => {
+                addressEditing.current = true;
+                event.target.select();
+              }}
+              onBlur={() => {
+                if (addressEditing.current) setAddress(currentUrl);
+                addressEditing.current = false;
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  setAddress(currentUrl);
+                  addressEditing.current = false;
+                  event.currentTarget.blur();
+                }
+              }}
             />
-          </div>
+          </form>
           <button
             type="button"
             aria-label="刷新网页"

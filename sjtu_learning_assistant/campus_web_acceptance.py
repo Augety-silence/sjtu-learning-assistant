@@ -25,7 +25,7 @@ class CampusAIAcceptance:
                     self.authorization={'authorized':state in {'ready','migration_required'},'state':state}
                 return dict(self.authorization)
         if operation=='test_ai_start':
-            if arguments not in ({'scenario':'survey_release'}, {'scenario':'public_attachment_create'}):raise CampusWebError('验收场景无效。')
+            if arguments not in ({'scenario':'survey_release'}, {'scenario':'public_attachment_create'}, {'scenario':'survey_branching'}):raise CampusWebError('验收场景无效。')
             with self.lock:
                 for task in self.tasks:
                     if self.bridge._service.ai_task_status(task)['task']['status'] not in {'completed','failed','cancelled'}:
@@ -54,6 +54,14 @@ class CampusAIAcceptance:
                     prompt = '创建公开问卷'
                     attachment_ids = [9]
                     title = None
+                elif arguments['scenario'] == 'survey_branching':
+                    title='【自动化验收】问卷条件分支 '+time.strftime('%m%d-%H%M%S')
+                    prompt=('创建一份公开测试问卷，标题「'+title+'」，只保存草稿，不发布。'
+                            '第一题“是否参加活动”单选必填，选项“参加”“未参加”“退出问卷”。选择“退出问卷”后跳过全部后续题。'
+                            '第二题“未参加原因”多选，选项“课程冲突”“个人事务”“其他”，仅当第一题选择“未参加”时显示。'
+                            '第三题“满意度”单选，选项“满意”“一般”“不满意”，仅当第一题选择“参加”时显示。'
+                            '第四题“其他建议”多行填空选填，参加或未参加均可见。备注只写必要的纯文本提示，不重复写选项。'
+                            '这是本轮专用测试，按此设计直接完成并核对条件逻辑，不需要再询问标题或确认，不修改既有问卷。')
                 session=self.bridge._ai_chat_new({'model':'deepseek-chat','thinking_depth':'standard','preset_id':'general'})
                 value=self.bridge._ai_chat_stream_start({'session_id':session['id'],'content':prompt,'model':'deepseek-chat','thinking_depth':'standard','preset_id':'general', **({'attachment_ids': attachment_ids} if attachment_ids else {})})
                 task=value['task']['id'];self.tasks.add(task)
@@ -142,6 +150,7 @@ class CampusAIAcceptance:
             'close': "(()=>{const e=document.querySelector('button[aria-label=\"隐藏浏览器栏\"]');if(!e)throw Error('missing-close');e.click();return true})()",
             'leave': "location.hash='/overview';true",
             'return': "location.hash='/ai-chat';true",
+            'address': "(()=>{const e=document.querySelector('.ai-browser-address input');if(!e||e.readOnly)throw Error('address-not-editable');e.focus();Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'wj.sjtu.edu.cn/questionnaire/list');e.dispatchEvent(new Event('input',{bubbles:true}));e.closest('form').requestSubmit();return true})()",
         }
         if set(arguments)!={'action'} or arguments['action'] not in {*actions,'status'}:
             raise CampusWebError('侧栏验收动作无效。')
@@ -151,7 +160,7 @@ class CampusAIAcceptance:
         if action!='status':
             evaluate(actions[action])
             return {'action':action,'dispatched':True,'runtime':'installed_application'}
-        ui=evaluate("(()=>{const p=document.querySelector('.ai-browser-panel'),v=document.querySelector('.ai-browser-viewport'),r=v?.getBoundingClientRect(),c=document.querySelector('.ai-conversation');return {conversation:!!c&&!c.hidden,panel:!!p,config:!!document.querySelector('section.ui2-config-page[aria-label=\"技能配置\"]'),popup_button:!!document.querySelector('[aria-label=\"弹出浏览器\"]'),viewport:r?{x:r.x,y:r.y,width:r.width,height:r.height}:null}})()")
+        ui=evaluate("(()=>{const p=document.querySelector('.ai-browser-panel'),v=document.querySelector('.ai-browser-viewport'),r=v?.getBoundingClientRect(),c=document.querySelector('.ai-conversation'),a=document.querySelector('.ai-browser-address input');return {conversation:!!c&&!c.hidden,panel:!!p,config:!!document.querySelector('section.ui2-config-page[aria-label=\"技能配置\"]'),popup_button:!!document.querySelector('[aria-label=\"弹出浏览器\"]'),address_editable:!!a&&!a.readOnly,viewport:r?{x:r.x,y:r.y,width:r.width,height:r.height}:null}})()")
         if type(ui) is not dict:raise CampusWebError('主界面未返回验收状态。')
         native=[]
         service=getattr(self.bridge,'_campus_browser',None)
@@ -159,5 +168,24 @@ class CampusAIAcceptance:
             for process in service.processes.values():
                 b=getattr(process,'browser',None)
                 if b is not None:
-                    native.append({'placement':b.placement,'window_visible':bool(b.window.isVisible()),'surface_hidden':bool(b.host_container.isHidden()),'alive':process.poll() is None})
+                    from urllib.parse import urlsplit
+                    native.append({'placement':b.placement,'window_visible':bool(b.window.isVisible()),'surface_hidden':bool(b.host_container.isHidden()),'alive':process.poll() is None,
+                                   'horizontal_offset':float(b.host_container.contentView().bounds().origin.x),
+                                   'document_width':float(b.web.frame().size.width),
+                                   'url_path':urlsplit(str(b.web.URL().absoluteString()) if b.web.URL() else '').path,
+                                   **self._browser_metrics(b)})
         return {'ui':ui,'native':native,'runtime':'installed_application'}
+
+    def _browser_metrics(self, browser):
+        import json
+        from PyObjCTools import AppHelper
+        done=threading.Event();result={}
+        source="(()=>{const e=[...document.querySelectorAll('*')];return JSON.stringify({vertical_offset:e.reduce((n,x)=>n+x.scrollTop,0),vertical_range:Math.max(0,...e.map(x=>x.scrollHeight-x.clientHeight)),literal_markup_count:(document.body?.innerText.match(/<\\/?p>|<br\\s*\\/?>/gi)||[]).length})})()"
+        def finished(value,error):
+            if error is None:
+                try:result.update(json.loads(str(value)))
+                except (ValueError,TypeError):pass
+            done.set()
+        AppHelper.callAfter(browser.web.evaluateJavaScript_inFrame_inContentWorld_completionHandler_,source,None,browser.automation_world,finished)
+        done.wait(5)
+        return result

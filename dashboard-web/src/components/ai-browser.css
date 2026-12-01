@@ -52,7 +52,7 @@
   .ai-workspace .ai-composer-footer>.ai-composer-controls{max-width:none;flex:0 1 auto}
 }
 
-:root[data-ui-release="2"] .ai-workspace .ai-browser-panel .ai-browser-address input[readonly]{border:0;border-radius:0;background:transparent;padding:0;font-size:11px;line-height:18px}
+:root[data-ui-release="2"] .ai-workspace .ai-browser-panel .ai-browser-address input{border:0;border-radius:0;background:transparent;padding:0;font-size:11px;line-height:18px}
 .ai-workspace .ai-browser-panel .ai-browser-mode{font-size:11px}
 
 .ai-browser-heading{height:40px;min-height:40px;padding:0 10px;font-size:12px}

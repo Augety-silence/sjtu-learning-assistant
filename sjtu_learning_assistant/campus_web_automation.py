@@ -193,8 +193,9 @@ class CampusWebBroker:
     def survey_dispatch(self, op, args, scope):
         from .campus_questionnaire import identifier, validate_design
         if not scope: raise CampusWebError('问卷操作未授权。')
-        allowed={'profile','questionnaire_id'} if op=='survey_read' else {'profile','questionnaire_id','revision','design'} if op=='survey_save' else {'profile','questionnaire_id','revision'}
+        allowed={'profile','questionnaire_id'} if op=='survey_read' else {'profile','questionnaire_id','revision','design','summary'} if op=='survey_save' else {'profile','questionnaire_id','revision'}
         if set(args)-allowed: raise CampusWebError('问卷参数字段无效。')
+        if 'summary' in args and (type(args['summary']) is not str or len(args['summary'])>500):raise CampusWebError('问卷摘要必须是500字以内的文字。',category='invalid_params')
         profile=validate_profile(args.get('profile','default'))
         qid=identifier(args['questionnaire_id']) if 'questionnaire_id' in args else None
         if op=='survey_read':

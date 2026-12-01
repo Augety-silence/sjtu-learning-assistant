@@ -7,11 +7,11 @@ from sjtu_learning_assistant.agent_runtime.campus_intent import campus_intent
 from test_campus_questionnaire import Platform, design
 from sjtu_learning_assistant.campus_web_automation import CampusWebBroker
 
-@pytest.mark.parametrize('text', ['创建公开问卷', '根据问卷(1).docx创建公开问卷', '创建公开问卷\n问卷(1).docx', '做一个问卷统计团日活动参与'])
+@pytest.mark.parametrize('text', ['创建公开问卷', '根据问卷(1).docx创建公开问卷', '创建公开问卷\n问卷(1).docx', '做一个问卷统计团日活动参与', '创建一份公开问卷。第一题是否参加活动？仅保存草稿，不发布。', '请帮我创建问卷，包含是否参加题，不要打开浏览器。'])
 def test_create_with_attachment_is_api_workflow(text):
     assert campus_intent(text).workflow == 'survey_create'
 
-@pytest.mark.parametrize('text', ['只设计一份问卷', '生成Word问卷文档', '创建一个Word问卷文档', '读取问卷平台当前页面'])
+@pytest.mark.parametrize('text', ['只设计一份问卷', '生成Word问卷文档', '创建一个Word问卷文档', '读取问卷平台当前页面', '在哪里创建问卷？'])
 def test_writing_and_page_read_do_not_use_create_api(text):
     intent=campus_intent(text)
     assert intent is None or intent.workflow is None

@@ -1,0 +1,239 @@
+{
+  "runtime": "installed_application",
+  "passed": true,
+  "questionnaire_id": 160358,
+  "checks": {
+    "browser_is_embedded": true,
+    "no_popup_button": true,
+    "configuration_hides_browser": true,
+    "browser_button_returns_to_conversation": true,
+    "close_hides_native_view": true,
+    "background_api_does_not_show_window": true,
+    "reopen_same_session": true,
+    "leaving_hides_native_view": true,
+    "return_restores_native_view": true,
+    "survey_unchanged": true
+  },
+  "observations": {
+    "initial_sidebar": {
+      "ui": {
+        "conversation": true,
+        "panel": true,
+        "config": false,
+        "popup_button": false,
+        "address_editable": true,
+        "viewport": {
+          "x": 961,
+          "y": 101,
+          "width": 319,
+          "height": 691
+        }
+      },
+      "native": [
+        {
+          "placement": "embedded",
+          "window_visible": false,
+          "surface_hidden": false,
+          "alive": true,
+          "horizontal_offset": 0.0,
+          "document_width": 1024.0,
+          "url_path": "/questionnaire/edit/160364",
+          "vertical_offset": 0,
+          "vertical_range": 1014,
+          "literal_markup_count": 0
+        }
+      ],
+      "runtime": "installed_application"
+    },
+    "config_hides_browser": {
+      "ui": {
+        "conversation": false,
+        "panel": false,
+        "config": true,
+        "popup_button": false,
+        "address_editable": false,
+        "viewport": null
+      },
+      "native": [
+        {
+          "placement": "hidden",
+          "window_visible": false,
+          "surface_hidden": true,
+          "alive": true,
+          "horizontal_offset": 0.0,
+          "document_width": 1024.0,
+          "url_path": "/questionnaire/edit/160364",
+          "vertical_offset": 0,
+          "vertical_range": 1014,
+          "literal_markup_count": 0
+        }
+      ],
+      "runtime": "installed_application"
+    },
+    "browser_returns_to_conversation": {
+      "ui": {
+        "conversation": true,
+        "panel": true,
+        "config": false,
+        "popup_button": false,
+        "address_editable": true,
+        "viewport": {
+          "x": 961,
+          "y": 101,
+          "width": 319,
+          "height": 691
+        }
+      },
+      "native": [
+        {
+          "placement": "embedded",
+          "window_visible": false,
+          "surface_hidden": false,
+          "alive": true,
+          "horizontal_offset": 0.0,
+          "document_width": 1024.0,
+          "url_path": "/questionnaire/edit/160364",
+          "vertical_offset": 0,
+          "vertical_range": 1014,
+          "literal_markup_count": 0
+        }
+      ],
+      "runtime": "installed_application"
+    },
+    "closed_sidebar": {
+      "ui": {
+        "conversation": true,
+        "panel": false,
+        "config": false,
+        "popup_button": false,
+        "address_editable": false,
+        "viewport": null
+      },
+      "native": [
+        {
+          "placement": "hidden",
+          "window_visible": false,
+          "surface_hidden": true,
+          "alive": true,
+          "horizontal_offset": 0.0,
+          "document_width": 1024.0,
+          "url_path": "/questionnaire/edit/160364",
+          "vertical_offset": 0,
+          "vertical_range": 1014,
+          "literal_markup_count": 0
+        }
+      ],
+      "runtime": "installed_application"
+    },
+    "background_api_stays_hidden": {
+      "ui": {
+        "conversation": true,
+        "panel": false,
+        "config": false,
+        "popup_button": false,
+        "address_editable": false,
+        "viewport": null
+      },
+      "native": [
+        {
+          "placement": "hidden",
+          "window_visible": false,
+          "surface_hidden": true,
+          "alive": true,
+          "horizontal_offset": 0.0,
+          "document_width": 1024.0,
+          "url_path": "/questionnaire/edit/160364",
+          "vertical_offset": 0,
+          "vertical_range": 1014,
+          "literal_markup_count": 0
+        }
+      ],
+      "runtime": "installed_application"
+    },
+    "reopened_sidebar": {
+      "ui": {
+        "conversation": true,
+        "panel": true,
+        "config": false,
+        "popup_button": false,
+        "address_editable": true,
+        "viewport": {
+          "x": 961,
+          "y": 101,
+          "width": 319,
+          "height": 691
+        }
+      },
+      "native": [
+        {
+          "placement": "embedded",
+          "window_visible": false,
+          "surface_hidden": false,
+          "alive": true,
+          "horizontal_offset": 0.0,
+          "document_width": 1024.0,
+          "url_path": "/questionnaire/edit/160364",
+          "vertical_offset": 0,
+          "vertical_range": 1014,
+          "literal_markup_count": 0
+        }
+      ],
+      "runtime": "installed_application"
+    },
+    "leave_conversation": {
+      "ui": {
+        "conversation": false,
+        "panel": false,
+        "config": false,
+        "popup_button": false,
+        "address_editable": false,
+        "viewport": null
+      },
+      "native": [
+        {
+          "placement": "hidden",
+          "window_visible": false,
+          "surface_hidden": true,
+          "alive": true,
+          "horizontal_offset": 0.0,
+          "document_width": 1024.0,
+          "url_path": "/questionnaire/edit/160364",
+          "vertical_offset": 0,
+          "vertical_range": 1014,
+          "literal_markup_count": 0
+        }
+      ],
+      "runtime": "installed_application"
+    },
+    "return_conversation": {
+      "ui": {
+        "conversation": true,
+        "panel": true,
+        "config": false,
+        "popup_button": false,
+        "address_editable": true,
+        "viewport": {
+          "x": 961,
+          "y": 101,
+          "width": 319,
+          "height": 691
+        }
+      },
+      "native": [
+        {
+          "placement": "embedded",
+          "window_visible": false,
+          "surface_hidden": false,
+          "alive": true,
+          "horizontal_offset": 0.0,
+          "document_width": 1024.0,
+          "url_path": "/questionnaire/edit/160364",
+          "vertical_offset": 0,
+          "vertical_range": 1014,
+          "literal_markup_count": 0
+        }
+      ],
+      "runtime": "installed_application"
+    }
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "date": "2026-12-01",
+  "version": "2.1.0",
+  "local_deployment": "installed",
+  "browser_scroll_and_address_passed": true,
+  "generated_questionnaire_notes_corrected": true,
+  "branching_api_passed": true,
+  "full_ai_acceptance_passed": false,
+  "full_ai_blocker": "重新安装后的凭据授权调用超时；没有取得修复后的完整AI保存流程验收。",
+  "tests": {
+    "targeted_python": 102,
+    "frontend": 55,
+    "frontend_build": "passed",
+    "frozen_native_checks": 73,
+    "installed_sidebar": 10,
+    "scroll_address_notes": 9,
+    "branch_api": 7
+  },
+  "surveys": {
+    "corrected_draft": 160358,
+    "branching_test_draft": 160364,
+    "published": false,
+    "answers_submitted": false
+  },
+  "github_pushed": false,
+  "protected_files_changed": 0
+}

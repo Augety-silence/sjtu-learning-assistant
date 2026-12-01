@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import {
   cleanup,
+  act,
   fireEvent,
   render,
   screen,
@@ -49,6 +50,53 @@ afterEach(() => {
   vi.clearAllMocks();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+it("keeps typed address through status polling and submits the user's URL", async () => {
+  render(<AIBrowserPanel onClose={() => {}} busy={false} />);
+  const input = screen.getByLabelText("当前网页地址") as HTMLInputElement;
+  await waitFor(() =>
+    expect(input.value).toBe("https://pan.sjtu.edu.cn/files"),
+  );
+  expect(input.readOnly).toBe(false);
+  fireEvent.focus(input);
+  fireEvent.change(input, {
+    target: { value: "wj.sjtu.edu.cn/questionnaire/list" },
+  });
+  vi.useFakeTimers();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1500);
+  });
+  expect(input.value).toBe("wj.sjtu.edu.cn/questionnaire/list");
+  vi.useRealTimers();
+  fireEvent.submit(screen.getByRole("form", { name: "网页地址跳转" }));
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("campus_web_navigate", {
+      site: "drive",
+      profile: "default",
+      action: "url",
+      url: "wj.sjtu.edu.cn/questionnaire/list",
+    }),
+  );
+});
+it("Escape restores live address and invalid URL feedback keeps the draft", async () => {
+  render(<AIBrowserPanel onClose={() => {}} busy={false} />);
+  const input = screen.getByLabelText("当前网页地址") as HTMLInputElement;
+  await waitFor(() =>
+    expect(input.value).toBe("https://pan.sjtu.edu.cn/files"),
+  );
+  fireEvent.focus(input);
+  fireEvent.change(input, { target: { value: "wrong" } });
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(input.value).toBe("https://pan.sjtu.edu.cn/files");
+  invoke.mockRejectedValueOnce(new Error("请输入有效的交大网页地址。"));
+  fireEvent.focus(input);
+  fireEvent.change(input, { target: { value: "wrong" } });
+  fireEvent.submit(screen.getByRole("form", { name: "网页地址跳转" }));
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toContain("有效"),
+  );
+  expect(input.value).toBe("wrong");
 });
 it("shows live identity and desktop policy without cloud binding confusion", async () => {
   render(<AIBrowserPanel onClose={() => {}} busy={false} />);

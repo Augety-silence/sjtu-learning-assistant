@@ -1,0 +1,109 @@
+{
+  "runtime": "installed_application",
+  "execution": "api_replay_of_existing_model_design",
+  "passed": true,
+  "full_ai_acceptance": false,
+  "source_task_id": "c7cd57c5-ec14-48ef-8624-4b1474d82856",
+  "questionnaire_id": 160364,
+  "server": {
+    "questionnaire_id": 160364,
+    "title": "【自动化验收】问卷条件分支 1201-222346",
+    "revision": "70ee04c0eeb33e55bc1beae3",
+    "access": "public",
+    "published": false,
+    "answer_count": 0,
+    "questions": [
+      {
+        "title": "是否参加活动",
+        "kind": "single_choice",
+        "required": true,
+        "question_id": 10822654,
+        "choices": [
+          "参加",
+          "未参加",
+          "退出问卷"
+        ]
+      },
+      {
+        "title": "未参加原因",
+        "kind": "multiple_choice",
+        "required": true,
+        "question_id": 10822655,
+        "choices": [
+          "课程冲突",
+          "个人事务",
+          "其他"
+        ],
+        "show_when": [
+          [
+            {
+              "question": "是否参加活动",
+              "operator": "equals",
+              "choice": "未参加"
+            },
+            {
+              "question": "是否参加活动",
+              "operator": "not_equals",
+              "choice": "退出问卷"
+            }
+          ]
+        ]
+      },
+      {
+        "title": "满意度",
+        "kind": "single_choice",
+        "required": true,
+        "question_id": 10822656,
+        "choices": [
+          "满意",
+          "一般",
+          "不满意"
+        ],
+        "show_when": [
+          [
+            {
+              "question": "是否参加活动",
+              "operator": "equals",
+              "choice": "参加"
+            },
+            {
+              "question": "是否参加活动",
+              "operator": "not_equals",
+              "choice": "退出问卷"
+            }
+          ]
+        ]
+      },
+      {
+        "title": "其他建议",
+        "kind": "long_text",
+        "required": false,
+        "question_id": 10822657,
+        "show_when": [
+          [
+            {
+              "question": "是否参加活动",
+              "operator": "not_equals",
+              "choice": "退出问卷"
+            }
+          ]
+        ]
+      }
+    ],
+    "edit_url": "https://wj.sjtu.edu.cn/questionnaire/edit/160364",
+    "fill_url": "https://wj.sjtu.edu.cn/q/k3QYtioA",
+    "layout_valid": true,
+    "verified": true,
+    "status": "ready",
+    "source": "platform_api"
+  },
+  "checks": {
+    "four_questions": true,
+    "public_unpublished": true,
+    "attended_branch": true,
+    "absent_branch": true,
+    "finish_branch": true,
+    "valid_layout": true,
+    "no_old_survey_write": true
+  }
+}

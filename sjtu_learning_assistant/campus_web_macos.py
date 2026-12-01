@@ -15,7 +15,7 @@ import Foundation
 import WebKit
 import objc
 from PyObjCTools import AppHelper
-from sjtu_learning_assistant.campus_web import SITES, PROFILES, navigation_kind, store_identifier
+from sjtu_learning_assistant.campus_web import SITES, PROFILES, navigation_kind, store_identifier, address_target
 
 # 新系统提供的WebKit block可能缺少PyObjC签名；由专用Objective-C库
 # 调用固定类型的completion，避免Python解释block或依赖PyObjC私有符号。
@@ -44,8 +44,38 @@ class CampusScrollView(AppKit.NSScrollView):
         objc.super(CampusScrollView,self).resizeSubviewsWithOldSize_(old)
         document=self.documentView()
         if document is not None:
+            clip=self.contentView();offset=clip.bounds().origin.x
             size=self.contentSize()
             document.setFrame_(Foundation.NSMakeRect(0,0,max(1024,size.width),max(1,size.height)))
+            clip.scrollToPoint_(Foundation.NSMakePoint(min(offset,max(0,document.frame().size.width-size.width)),0))
+            self.reflectScrolledClipView_(clip)
+
+    @objc.python_method
+    def route_wheel(self, event):
+        # WebKit会先消费横向手势；在事件分发前将它交给外层桌面宽度裁剪。
+        if self.isHidden() or self.window() is None or event.window()!=self.window():return event
+        point=self.convertPoint_fromView_(event.locationInWindow(),None)
+        if not Foundation.NSPointInRect(point,self.bounds()):return event
+        dx=float(event.scrollingDeltaX());dy=float(event.scrollingDeltaY())
+        shifted=bool(event.modifierFlags() & AppKit.NSEventModifierFlagShift)
+        if not shifted and (not dx or abs(dx)<abs(dy)):return event
+        delta=dx if dx else dy
+        if not event.hasPreciseScrollingDeltas():delta*=24
+        clip=self.contentView();maximum=max(0,self.documentView().frame().size.width-self.contentSize().width)
+        x=max(0,min(maximum,clip.bounds().origin.x-delta))
+        clip.scrollToPoint_(Foundation.NSMakePoint(x,0));self.reflectScrolledClipView_(clip)
+        return None
+
+    @objc.python_method
+    def install_wheel_monitor(self):
+        self.wheel_handler=lambda event:self.route_wheel(event)
+        self.wheel_monitor=AppKit.NSEvent.addLocalMonitorForEventsMatchingMask_handler_(AppKit.NSEventMaskScrollWheel,self.wheel_handler)
+
+    @objc.python_method
+    def remove_wheel_monitor(self):
+        monitor=getattr(self,'wheel_monitor',None)
+        if monitor is not None:
+            AppKit.NSEvent.removeMonitor_(monitor);self.wheel_monitor=None;self.wheel_handler=None
 
 def campus_scroll_surface(view, frame):
     scroll=CampusScrollView.alloc().initWithFrame_(frame)
@@ -53,8 +83,10 @@ def campus_scroll_surface(view, frame):
     scroll.setHasHorizontalScroller_(True);scroll.setHasVerticalScroller_(False)
     scroll.setScrollerStyle_(AppKit.NSScrollerStyleOverlay)
     scroll.setAutohidesScrollers_(True)
+    scroll.setHorizontalScrollElasticity_(AppKit.NSScrollElasticityNone)
     view.setAutoresizingMask_(0);scroll.setDocumentView_(view)
     scroll.resizeSubviewsWithOldSize_(scroll.frame().size)
+    scroll.install_wheel_monitor()
     return scroll
 
 class CampusWebDelegate(Foundation.NSObject, protocols=[objc.protocolNamed('WKNavigationDelegate'), objc.protocolNamed('WKUIDelegate'), objc.protocolNamed('NSWindowDelegate'), objc.protocolNamed('WKDownloadDelegate'), objc.protocolNamed('NSApplicationDelegate')]):
@@ -159,7 +191,7 @@ class CampusBrowser:
         identifier = Foundation.NSUUID.alloc().initWithUUIDString_(store_identifier(support_root, profile))
         self.store = WebKit.WKWebsiteDataStore.nonPersistentDataStore() if self.session_cache.local_test else WebKit.WKWebsiteDataStore.dataStoreForIdentifier_(identifier)
         self.delegate = CampusWebDelegate.alloc().init(); self.delegate.owner = self
-        self.views = {}; self.window = None; self.web = None; self.clearing = False; self.stopping = False
+        self.views = {}; self.scroll_surfaces = {}; self.window = None; self.web = None; self.clearing = False; self.stopping = False
         self.phase = 'opening'
         self.host_parent = None; self.host_container = None; self.placement = 'hidden' if controlled else 'detached'; self.auth='unknown'; self.quality={}
         self.on_host_shutdown=None; self.probe_started=False
@@ -205,6 +237,7 @@ class CampusBrowser:
         toolbar.subviews()[-1].setAutoresizingMask_(AppKit.NSViewMinXMargin)
         address.setFrame_(Foundation.NSMakeRect(12 if popup else 288,20,846 if popup else 570,24))
         self.views[view]=(window,address,picker)
+        self.scroll_surfaces[view]=scroll
         if not popup: self.web=view;self.window=window;self.host_container=scroll
         window.center()
         if show and not self.controlled:window.makeKeyAndOrderFront_(None)
@@ -496,6 +529,10 @@ class CampusBrowser:
             if action=='back':self.web.goBack()
             elif action=='forward':self.web.goForward()
             elif action=='reload':self.web.reload()
+            elif action=='url':
+                target,site=address_target(value.get('url'),value.get('site',self.site))
+                self.site=site
+                self.web.loadRequest_(Foundation.NSURLRequest.requestWithURL_(Foundation.NSURL.URLWithString_(target)))
         elif value.get('command') == 'open' and value.get('site') in SITES: self.open_site(value['site'])
         elif value.get('command') == 'clear': self.clear()
         elif value.get('command') == 'automation': self.automation(value)
@@ -503,6 +540,8 @@ class CampusBrowser:
     def window_closed(self, window):
         for view,item in tuple(self.views.items()):
             if item[0] == window:
+                surface=self.scroll_surfaces.pop(view,None)
+                if surface is not None:surface.remove_wheel_monitor()
                 view.stopLoading();view.setNavigationDelegate_(None);view.setUIDelegate_(None);del self.views[view]
         if window == self.window or not self.views: self.shutdown()
 
@@ -511,7 +550,9 @@ class CampusBrowser:
         self.stopping=True
         def finished():
             for window,_,_ in tuple(self.views.values()): window.close()
-            if self.host_container:self.host_container.removeFromSuperview();self.host_container=None
+            if self.host_container:
+                self.host_container.remove_wheel_monitor()
+                self.host_container.removeFromSuperview();self.host_container=None
             if self.on_host_shutdown:self.on_host_shutdown()
             else:AppHelper.stopEventLoop()
         self.checkpoint_session(finished)

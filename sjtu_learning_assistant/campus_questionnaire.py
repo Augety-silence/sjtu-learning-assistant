@@ -11,6 +11,8 @@ import secrets
 import threading
 
 from .campus_web import CampusWebError
+from .campus_survey_text import plain_text, choice_details
+from .campus_survey_logic import validate_logic, compile_logic, read_logic
 
 KINDS = {'short_text': 1, 'long_text': 1, 'single_choice': 3, 'multiple_choice': 2, 'number': 5}
 IDENTITIES = {'name', 'mobile', 'code', 'email', 'organization'}
@@ -30,7 +32,9 @@ def identifier(value):
 def text(value, limit, name):
     if type(value) is not str or not value.strip() or len(value) > limit or '\x00' in value:
         raise error(name + '格式无效。')
-    return value.strip()
+    value = plain_text(value)
+    if not value or len(value) > limit: raise error(name + '格式无效。')
+    return value
 
 
 def validate_design(value):
@@ -43,9 +47,9 @@ def validate_design(value):
     questions = value.get('questions')
     if type(questions) is not list or not 1 <= len(questions) <= 80:
         raise error('问卷需要 1 至 80 道题目。')
-    result = []
+    result = []; previous = {}
     for item in questions:
-        if type(item) is not dict or set(item) - {'title', 'kind', 'choices', 'required', 'identity', 'description', 'min', 'max', 'step', 'precision'}:
+        if type(item) is not dict or set(item) - {'title', 'kind', 'choices', 'required', 'identity', 'description', 'min', 'max', 'step', 'precision', 'show_when', 'finish_on'}:
             raise error('题目字段无效。')
         kind = item.get('kind'); identity = item.get('identity')
         if kind not in KINDS:
@@ -80,17 +84,23 @@ def validate_design(value):
             if type(options) is not list or not 2 <= len(options) <= 80:
                 raise error('选择题需要 2 至 80 个选项。')
             question['choices'] = [text(option, 500, '选项') for option in options]
+            description, choices = choice_details(question.get('description', ''), question['choices'])
+            question['choices'] = [text(option, 500, '选项') for option in choices]
+            if description: question['description'] = description
+            else: question.pop('description', None)
             if len(set(question['choices'])) != len(options):
                 raise error('选择题不能有重复选项。')
         elif item.get('choices'):
             raise error('填空题不能指定选项。')
+        question.update(validate_logic(dict(item, **question, input_choices=item.get('choices', [])), previous))
         result.append(question)
+        previous[question['title']] = dict(question, input_choices=item.get('choices', []))
     if len({q['title'] for q in result}) != len(result):
         raise error('本工具要求题目标题唯一，避免更新时误认题目。')
     description = value.get('description', '')
     if type(description) is not str or len(description) > 5000:
         raise error('问卷说明格式无效。')
-    return {'title': title, 'access': access, 'questions': result, 'description': description}
+    return {'title': title, 'access': access, 'questions': result, 'description': plain_text(description)}
 
 
 def ordered(questions):
@@ -104,14 +114,27 @@ def question_summary(q):
     if q.get('type') in {2, 3}:
         result['choices'] = [i.get('title', '') for i in option.get('items', [])]
     if q.get('description'):
-        description = re.sub(r'<br\s*/?>', '\n', q['description'], flags=re.I)
-        result['description'] = html.unescape(re.sub(r'<[^>]+>', '', description)).strip()
+        result['description'] = plain_text(q['description'])
     if q.get('type') == 5:
         result.update(step=option.get('step', 1), precision=option.get('precision', 0))
         if option.get('limit_min'): result['min'] = option.get('min')
         if option.get('limit_max'): result['max'] = option.get('max')
     if option.get('auto_fill'):
         result['identity'] = option['auto_fill']
+    return result
+
+
+def question_summaries(questions, *, strict=False):
+    previous = {}; result = []
+    for question in ordered(questions):
+        value = question_summary(question)
+        try:
+            groups = read_logic(question, previous)
+            if groups: value['show_when'] = groups
+        except CampusWebError:
+            if strict: raise
+            value['logic_supported'] = False
+        result.append(value); previous[question['id']] = question
     return result
 
 
@@ -123,6 +146,7 @@ def revision(meta, questions):
 def make_plan(design, meta, existing):
     """保留题目ID与旧选项值，未表达的字段保留；已有答卷不允许结构修改。"""
     old = ordered(existing)
+    question_summaries(old, strict=True)
     if any(q.get('type') not in {1, 2, 3, 5} for q in old):
         raise error('既有问卷包含本工具尚不支持的题型，不能整体重写。')
     by_title = {q.get('title'): q for q in old}
@@ -141,7 +165,7 @@ def make_plan(design, meta, existing):
             while qid in used: qid = secrets.randbelow(9_999_998) + 1
             used.add(qid); q = {'id': qid, 'new': True}
         q.update(type=code, row=position+1, col=1, width=24, title=item['title'], required=item['required'])
-        q['description'] = '<p>' + html.escape(item.get('description', '')).replace('\n', '<br/>') + '</p>' if item.get('description') else ''
+        q['description'] = item.get('description', '')
         q.setdefault('hint', '请输入' if code == 1 else '请选择')
         option = q.setdefault('option', {})
         if code == 1:
@@ -153,19 +177,26 @@ def make_plan(design, meta, existing):
                           step=item['step'], precision=item['precision'], is_percent=False)
         else:
             prior = {i.get('title'): i for i in option.get('items', [])}
+            # 仅为旧备注中明确重复的选项说明保留原value，避免格式修复生成新选项。
+            _, annotated = choice_details(plain_text((previous or {}).get('description', '')), list(prior))
+            for original, annotated_title in zip(list(prior), annotated):
+                if annotated_title != original: prior.setdefault(annotated_title, prior[original])
             values = [int(i['value'][6:]) for i in option.get('items', []) if re.fullmatch(r'option[0-9]+', str(i.get('value')))]
             next_value = max(values, default=0) + 1; options = []
             for title in item['choices']:
                 entry = deepcopy(prior.get(title))
                 if entry is None:
                     entry = {'title': title, 'value': 'option' + str(next_value), 'count': 0}; next_value += 1
+                entry['title'] = title
                 options.append(entry)
             option.update(items=options, type=1, vertical=True, direction=0, add_other=False, other_allow_nil=False, default=None)
             if code == 2: option.update(min=1 if item['required'] else 0, max=len(options))
         output.append(q)
+    compile_logic(design, output)
+    question_summaries(output, strict=True)
     removed = [dict(q, deleted=True) for q in old if q['id'] not in retained]
     if meta.get('submit_count', 0) or meta.get('status') == 1:
-        before = [question_summary(q) for q in old]; after = [question_summary(q) for q in output]
+        before = question_summaries(old); after = question_summaries(output)
         if before != after:
             raise error('该问卷已有答卷，结构化保存拒绝修改题目或选项，以保护已收答案。', 'data_loss')
     permission = deepcopy(meta.get('permission') or {})
@@ -211,7 +242,7 @@ class QuestionnaireService:
         return {'questionnaire_id': qid, 'title': meta.get('name'), 'revision': revision(meta, questions),
                 'access': 'public' if (meta.get('permission') or {}).get('permission') == 0 else 'login' if (meta.get('permission') or {}).get('permission') == 1 else 'restricted',
                 'published': meta.get('status') == 1, 'answer_count': meta.get('submit_count', 0),
-                'questions': [question_summary(q) for q in ordered(questions)], 'edit_url': BASE + '/questionnaire/edit/' + str(qid),
+                'questions': question_summaries(questions), 'edit_url': BASE + '/questionnaire/edit/' + str(qid),
                 'fill_url': fill, 'layout_valid': all(type(q.get('row')) is int and q['row']>=1 and type(q.get('col')) is int and q['col']>=1 and 1<=q.get('width',0)<=24 for q in ordered(questions)), 'verified': True, 'status': 'ready', 'source': 'platform_api'}
 
     def execute(self, row):
@@ -243,7 +274,7 @@ class QuestionnaireService:
             self.request(profile, 'save_questions', qid, questions)
             self.request(profile, 'save_metadata', qid, fields)
             after = self.read(profile, qid)
-            expected = design['questions']
+            expected = [{k:v for k,v in q.items() if k!='question_id'} for q in question_summaries(questions)]
             actual = [{k: v for k, v in q.items() if k != 'question_id'} for q in after['questions']]
             if actual != expected or after['title'] != design['title'] or after['access'] != design['access'] or not after['layout_valid']:
                 raise error('保存请求已发出，服务器回读与设计不一致；请读取该编号继续核对。', 'verification')
@@ -253,15 +284,17 @@ class QuestionnaireService:
 def tool_schemas():
     question = {'type': 'object', 'additionalProperties': False, 'required': ['title', 'kind', 'required'], 'properties': {
         'title': {'type': 'string', 'maxLength': 500}, 'kind': {'type': 'string', 'enum': list(KINDS)},
-        'description': {'type': 'string', 'maxLength': 5000},
+        'description': {'type': 'string', 'maxLength': 5000, 'description': '纯文本备注，仅补充答题说明。不写HTML/Markdown标签，不重复列出选项；选项解释写在choices对应文字中。'},
         'min': {'type': 'number'}, 'max': {'type': 'number'}, 'step': {'type': 'number', 'exclusiveMinimum': 0},
         'precision': {'type': 'integer', 'minimum': 0, 'maximum': 6},
         'required': {'type': 'boolean'}, 'choices': {'type': 'array', 'items': {'type': 'string'}, 'maxItems': 80},
-        'identity': {'type': 'string', 'enum': sorted(IDENTITIES), 'description': '仅login问卷短填空可绑定校内身份自动填充；公开问卷省略。'}}}
+        'identity': {'type': 'string', 'enum': sorted(IDENTITIES), 'description': '仅login问卷短填空可绑定校内身份自动填充；公开问卷省略。'},
+        'show_when': {'type': 'array', 'maxItems': 16, 'description': '条件组之间为或，组内条件为且；只引用前面选择题的准确标题和选项。空数组取消显示条件。', 'items': {'type': 'array', 'minItems': 1, 'maxItems': 16, 'items': {'type': 'object', 'additionalProperties': False, 'required': ['question','operator','choice'], 'properties': {'question': {'type':'string'}, 'operator': {'type':'string','enum':['equals','includes','not_equals']}, 'choice': {'type':'string'}}}}},
+        'finish_on': {'type': 'array', 'minItems': 1, 'maxItems': 80, 'items': {'type':'string'}, 'description': '选择这些选项后跳过所有后续题，保留提交按钮；不会自动提交。只用于选择题。'}}}
     shared = {'profile': {'type': 'string', 'enum': ['default', 'secondary']}, 'questionnaire_id': {'type': 'integer', 'minimum': 1}, 'revision': {'type': 'string', 'pattern': '^[a-f0-9]{24}$'}}
     definitions = {
         'campus_survey_read': ('通过应用当前问卷登录会话读取指定问卷的服务器保存状态、题目、选项、必填、权限和revision。优先于反复读取编辑器控件。', {'profile': shared['profile'], 'questionnaire_id': shared['questionnaire_id']}, ['questionnaire_id']),
-        'propose_campus_survey_save': ('结构化保存整份问卷。新建省略编号；修改须先read取得编号和revision。full直接执行，confirm等待卡片。服务器回读verified且saved才代表保存成功，默认不发布。已有答卷拒绝结构修改，失败后沿用返回的编号，不重复新建。', {**shared, 'design': {'type': 'object', 'additionalProperties': False, 'required': ['title', 'access', 'questions'], 'properties': {
+        'propose_campus_survey_save': ('结构化保存整份问卷。新建省略编号；修改须先read取得编号和revision。full直接执行，confirm等待卡片。服务器回读verified且saved才代表保存成功，默认不发布。已有答卷拒绝结构修改，失败后沿用返回的编号，不重复新建。', {**shared, 'summary': {'type':'string','maxLength':500,'description':'可选任务摘要，不影响题目设计或执行权限。'}, 'design': {'type': 'object', 'additionalProperties': False, 'required': ['title', 'access', 'questions'], 'properties': {
             'title': {'type': 'string', 'maxLength': 200}, 'description': {'type': 'string', 'maxLength': 5000}, 'access': {'type': 'string', 'enum': ['public', 'login']},
             'questions': {'type': 'array', 'items': question, 'minItems': 1, 'maxItems': 80}}}}, ['design']),
         'propose_campus_survey_publish': ('发布用户已授权的指定问卷；使用read返回的最新编号和revision。full直接执行，confirm等待卡片。回读published=true及fill_url才能报告可发放。不会发送邀请或提交答卷。', shared, ['questionnaire_id', 'revision'])}

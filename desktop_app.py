@@ -710,7 +710,7 @@ class DesktopBridge:
         elif operation == 'mount':
             _only_keys(payload, {'site','profile','rect','visible','detached','revision'})
         elif operation == 'navigate':
-            _only_keys(payload, {'site','profile','action'})
+            _only_keys(payload, {'site','profile','action','url'})
         elif operation == 'access':
             _only_keys(payload, {'mode'})
             if payload:
@@ -723,7 +723,7 @@ class DesktopBridge:
             mode=self._service._effective_settings().campus_web_access_mode if hasattr(self,"_service") else "confirm"
             return dict(self._campus_browser.status(),access_mode=mode)
         if operation == 'mount':return self._campus_browser.mount(payload.get('site'),payload.get('profile','default'),payload.get('rect'),visible=payload.get('visible',True),detached=payload.get('detached',False),revision=payload.get('revision'))
-        if operation == 'navigate':return self._campus_browser.navigate(payload.get('site'),payload.get('profile','default'),payload.get('action'))
+        if operation == 'navigate':return self._campus_browser.navigate(payload.get('site'),payload.get('profile','default'),payload.get('action'),payload.get('url'))
         if operation == "open":
             return self._campus_browser.open(payload.get("site"), payload.get("profile", "default"))
         return self._campus_browser.clear(payload.get("profile", "default"), confirmed=payload.get("confirmed"))

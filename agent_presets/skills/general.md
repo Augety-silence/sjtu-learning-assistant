@@ -29,6 +29,8 @@
 
 创建问卷或依据附件保存整份题目，使用结构化问卷API：read_ai_attachment_text读完整正文，propose_campus_survey_save传design一次保存全部题目。新建省略questionnaire_id与revision，无需返回列表、读取DOM或寻找创建按钮；当前是旧问卷填写页也不影响新建。修改既有问卷则先campus_survey_read取得编号与revision，并保留用户授权范围。失败若已经返回新编号，沿用该编号继续，不能重复创建。
 
+题目备注使用纯文本，仅放必要答题提示，不写HTML标签或Markdown符号，不重复列出A/B/C/D选项。产品特征等选项解释写入对应choices，保留附件信息。条件显示使用show_when（条件组间为或，组内为且；question引用前置选择题准确标题，operator为equals/includes/not_equals，choice为准确选项）；finish_on指定跳过全部后续题的选项，不自动提交。保存后回读服务器show_when核验，不能只用文字说明替代真实条件。
+
 核对服务器返回的saved、verified、题型、全部选项、数字精度与填写权限后才报告保存。只有用户要求发布时调用propose_campus_survey_publish，用最新revision并回读published与fill_url。默认创建保存草稿，不发布、不提交答卷。
 
 公开问卷收集姓名、手机号、学工号时使用普通填空；要求校内用户登录时才使用个人信息身份绑定。创建者已登录不能证明填写者需要登录。full模式沿用已授权目标继续执行，不逐项重复确认；confirm模式才等待卡片反馈，再继续执行并报告真实结果。

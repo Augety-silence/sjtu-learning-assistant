@@ -53,6 +53,19 @@ def navigation_kind(url: str) -> str:
         return 'blocked'
     return 'campus' if host == 'sjtu.edu.cn' or host.endswith('.sjtu.edu.cn') else 'external'
 
+
+def address_target(value, site):
+    if type(value) is not str or not value.strip() or len(value) > 2048 or any(ord(c) < 32 or c.isspace() for c in value.strip()) or '\\' in value:
+        raise CampusWebError('请输入有效的交大网页地址。')
+    url = value.strip()
+    if '://' not in url:
+        url = 'https://' + url
+    if navigation_kind(url) != 'campus':
+        raise CampusWebError('请输入交大 HTTPS 网页地址。')
+    host = urlsplit(url).hostname
+    target = next((key for key, (_, start) in SITES.items() if urlsplit(start).hostname == host), site)
+    return url, target
+
 def store_identifier(support_root: Path, profile: str) -> str:
     validate_profile(profile)
     return str(uuid.uuid5(uuid.NAMESPACE_URL, support_root.resolve().as_uri() + '/campus-web/' + profile))
@@ -188,10 +201,17 @@ class CampusWebService:
             self._send(profile,'mount',site,{'rect':rect,'visible':visible,'detached':detached,**({'revision':revision} if revision is not None else {})})
         return {'status':'mounted' if visible else 'hidden'}
 
-    def navigate(self, site, profile, action):
+    def navigate(self, site, profile, action, url=None):
         site=validate_site(site);profile=validate_profile(profile)
-        if action not in {'back','forward','reload'}:raise CampusWebError('不支持的网页导航。')
-        with self.lock:self._send(profile,'navigate',site,{'action':action})
+        if action not in {'back','forward','reload','url'}:raise CampusWebError('不支持的网页导航。')
+        payload={'action':action}
+        if action == 'url':
+            url, site = address_target(url, site)
+            payload['url']=url
+        elif url is not None:raise CampusWebError('该导航操作不接受网址。')
+        with self.lock:
+            if self.closed or not self.supported:raise CampusWebError('当前系统不支持内嵌校内网页。')
+            self._send(profile,'navigate',site,payload)
         return {'status':'dispatched'}
 
     def clear(self, profile='default', *, confirmed=False):

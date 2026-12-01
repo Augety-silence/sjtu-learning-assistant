@@ -45,8 +45,10 @@ def campus_intent(text: str) -> CampusIntent | None:
             return None
     site = matches[0] if len(matches) == 1 else None
     profile = 'secondary' if '备用账户' in text else 'default'
-    opening = site is not None and bool(ACTION.search(text) or create_survey) and not HELP.search(text) and not NEGATIVE.search(text)
-    return CampusIntent(site, profile, opening, 'survey_create' if site == 'questionnaire' and create_survey and opening else None)
+    # 指令中的题目内容（如“是否参加”）不能覆盖开头明确的新建意图。
+    direct_create = create_survey and bool(re.match(r'^\s*(?:(?:请|帮我|给我|麻烦|帮忙|现在|先|再|我想|我要|想要)\s*)*(?:做|制作|新建|创建|建)', text))
+    opening = site is not None and bool(ACTION.search(text) or create_survey) and (direct_create or not HELP.search(text)) and not NEGATIVE.search(text)
+    return CampusIntent(site, profile, opening, 'survey_create' if site == 'questionnaire' and create_survey and (opening or direct_create) else None)
 
 
 # 短追问只继承最近用户的网页任务；遇到新的无关目标即停止。
@@ -125,7 +127,8 @@ def survey_workflow_prompt(text):
         '直接propose_campus_survey_save传完整design，新建必须省略questionnaire_id和revision，不能改当前旧问卷。'
         '结构包括title、access(public公开/login校内登录)、description、questions。支持短填空、多行填空、单选、多选、number数字题。'
         '保留附件全部场景、说明、选项与数字要求；不默默将数字题改成普通填空。'
-        '题目可带description。number可指定min/max/step/precision，小数一位用precision=1、step=0.1。'
+        '题目description只写纯文本答题备注，不写HTML标签、Markdown标记或重复选项。选项含解释时写入choices对应选项；保留关键场景信息。number可指定min/max/step/precision，小数一位用precision=1、step=0.1。'
+        '逻辑题用show_when条件组（组间或、组内且），条件字段question为前置选择题完整标题、operator为equals/includes/not_equals、choice为准确选项文字；finish_on指定选择后跳过所有后续题的选项，不自动提交。保存后回读show_when验证逻辑，不靠文字备注模拟逻辑。'
         '仅校内登录问卷个人信息短填空可绑定identity；公开问卷姓名、手机、学工号使用普通短填空。创建者登录不能推断填写权限。'
         'status的execution_connection表示执行通道，cloud_connection只表示云盘token，与问卷认证无关。'
         'full权限直接保存，已授权标题自行合理命名，不追加确认；confirm才等待真实卡片结果。'

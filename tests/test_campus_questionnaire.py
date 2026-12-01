@@ -170,3 +170,79 @@ def test_numeric_precision_bounds_description_and_server_read(tmp_path):
 def test_bad_numeric_constraints_never_write(fields):
     d={'title':'价格','access':'public','questions':[dict(title='金额',kind='number',required=True,**fields)]}
     with pytest.raises(CampusWebError):validate_design(d)
+
+
+def test_plain_remarks_move_matching_option_details_without_losing_scenario():
+    d=design();d['questions'][1].update(description='<p>按实际情况填写。<br/>参加（包含线上参与）<br/>未参加</p>')
+    normalized=validate_design(d)
+    q=normalized['questions'][1]
+    assert q['description']=='按实际情况填写。'
+    assert q['choices']==['参加（包含线上参与）','未参加']
+    fields,questions=make_plan(normalized,{'id':1},[])
+    assert questions[1]['description']=='按实际情况填写。'
+    assert '<p>' not in questions[1]['description']
+    assert '<p>' in fields['description']  # 问卷总说明仍使用平台富文本。
+    old=deepcopy(questions)
+    old[1]['description']='<p>按实际情况填写。<br/>参加（包含线上参与）<br/>未参加</p>'
+    old[1]['option']['items'][0]['title']='参加'
+    _,fixed=make_plan(normalized,{'id':1},old)
+    assert fixed[1]['option']['items'][0]['value']==old[1]['option']['items'][0]['value']
+
+
+def test_encoded_markup_and_numeric_comparisons_are_handled_as_text():
+    from sjtu_learning_assistant.campus_survey_text import plain_text
+    assert plain_text('&lt;p&gt;金额 ≤ 5，比例 < 10%<br/>无需 **加粗**&lt;/p&gt;')=='金额 ≤ 5，比例 < 10%\n无需 加粗'
+
+
+def branching_design():
+    d=design()
+    d['questions'][1]['choices'].append('退出')
+    d['questions'][1]['finish_on']=['退出']
+    d['questions'][2]['show_when']=[[{'question':'是否参加','operator':'equals','choice':'未参加'}]]
+    return d
+
+
+def test_conditional_questions_and_finish_options_survive_api_roundtrip(tmp_path):
+    p=Platform();b=CampusWebBroker(tmp_path,lambda:p,access_provider=lambda:'full')
+    try:
+        saved=dispatch(b,'survey_save',{'design':branching_design(),'summary':'创建包含条件分支的公开草稿'})
+        assert saved['status']=='applied' and saved['execution']['verified']
+        qs=p.questions[1];items=qs[1]['option']['items'];value={x['title']:x['value'] for x in items}
+        def visible(q, answer):
+            return not q.get('visible_logic') or any(all((answer==c['value']) if c['type']=='only_choose' else (answer!=c['value']) for c in group) for group in q['visible_logic'])
+        assert visible(qs[2],value['未参加']) and not visible(qs[2],value['参加'])
+        assert not visible(qs[2],value['退出']) and not visible(qs[3],value['退出'])
+        before=dispatch(b,'survey_read',{'questionnaire_id':1})
+        assert len(before['questions'][2]['show_when'][0])==2
+        rebuilt={'title':before['title'],'access':before['access'],'questions':[{k:v for k,v in q.items() if k!='question_id'} for q in before['questions']]}
+        dispatch(b,'survey_save',{'design':rebuilt,'questionnaire_id':1,'revision':before['revision']})
+        assert [q['id'] for q in p.questions[1]]==[q['question_id'] for q in before['questions']]
+        assert dispatch(b,'survey_read',{'questionnaire_id':1})['questions']==before['questions']
+    finally:b.vault.close()
+
+
+def test_or_groups_and_multiselect_includes_are_not_flattened():
+    d=design();d['questions'][3]['show_when']=[
+        [{'question':'是否参加','operator':'equals','choice':'参加'}],
+        [{'question':'原因','operator':'includes','choice':'其他'}]]
+    _,qs=make_plan(validate_design(d),{'id':1},[])
+    assert len(qs[3]['visible_logic'])==2
+    assert qs[3]['visible_logic'][1][0]['type']=='contains'
+
+
+@pytest.mark.parametrize('condition',[
+    {'question':'建议','operator':'equals','choice':'不存在'},
+    {'question':'是否参加','operator':'eval','choice':'参加'},
+    {'question':'是否参加','operator':'equals','choice':'不存在'},
+])
+def test_invalid_branches_are_rejected_before_saving(condition):
+    d=design();d['questions'][2]['show_when']=[[condition]]
+    with pytest.raises(CampusWebError):validate_design(d)
+
+
+def test_rewriting_existing_logic_cannot_remove_source_or_change_collected_answers():
+    d=validate_design(branching_design());meta={'id':1};_,qs=make_plan(d,meta,[])
+    changed=design();changed['questions'].pop(1)
+    with pytest.raises(CampusWebError):make_plan(validate_design(changed),meta,qs)
+    changed=branching_design();changed['questions'][2]['show_when']=[]
+    with pytest.raises(CampusWebError,match='已有答卷'):make_plan(validate_design(changed),dict(meta,submit_count=1),qs)

@@ -20,6 +20,16 @@ def test_mount_accepts_only_bounded_viewport_and_fixed_platform():
     with pytest.raises(CampusWebError):service.navigate('drive','default','javascript')
 
 
+def test_address_navigation_uses_same_profile_and_selects_matching_platform():
+    sent=[];service=CampusWebService(Path('/tmp/synthetic-address'),supported=True)
+    service._send=lambda *args:sent.append(args)
+    service.navigate('drive','secondary','url','wj.sjtu.edu.cn/questionnaire/list')
+    assert sent==[('secondary','navigate','questionnaire',{'action':'url','url':'https://wj.sjtu.edu.cn/questionnaire/list'})]
+    for url in ('javascript:alert(1)','file:///tmp/test','https://sjtu.edu.cn.evil.example/','https://account@wj.sjtu.edu.cn/','https://wj.sjtu.edu.cn/\npath'):
+        with pytest.raises(CampusWebError):service.navigate('drive','default','url',url)
+    assert len(sent)==1
+
+
 @pytest.mark.parametrize('fails', [False, True])
 def test_native_host_publishes_only_initialized_browser(monkeypatch, tmp_path, fails):
     import sys, threading
