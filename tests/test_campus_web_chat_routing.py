@@ -102,3 +102,8 @@ def test_short_followup_does_not_cross_new_task_or_inherit_assistant():
 
 def test_named_platform_creation_has_browser_intent():
     assert campus_intent('创建交大问卷').site=='questionnaire'
+
+
+@pytest.mark.parametrize('text', ['查看Canvas课程要求', '查看交大云盘文件', '查看交大邮箱邮件'])
+def test_platform_data_queries_do_not_silently_open_web(text):
+    assert campus_intent(text) is None

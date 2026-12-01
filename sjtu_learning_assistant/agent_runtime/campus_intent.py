@@ -29,7 +29,7 @@ def campus_intent(text: str) -> CampusIntent | None:
         return None
     matches = [site for site, pattern in MARKERS.items() if re.search(pattern, text, re.I)]
     # 单纯写作或API配置保持原有工作流，不打开网站。
-    if not WEB_CONTEXT.search(text) and not (matches and ACTION.search(text)):
+    if not WEB_CONTEXT.search(text) and not (matches == ['questionnaire'] and re.search(r'创建|填写|编辑|发布|导出', text)):
         return None
     if re.search(r'API|接口|IMAP|SMTP|UserToken|密钥', text, re.I) and not re.search(r'网页登录|浏览器|登录态', text):
         return None
