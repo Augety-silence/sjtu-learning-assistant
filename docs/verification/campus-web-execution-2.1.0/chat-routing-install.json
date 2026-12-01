@@ -27,8 +27,9 @@
   "questionnaire_page": {
     "status": "ready",
     "has_snapshot": true,
-    "visible_elements": 0,
-    "has_text": false
+    "has_text": true,
+    "visible_elements": 87
   },
-  "cloud_connection_status": "waiting_login"
+  "cloud_connection_status": "waiting_login",
+  "questionnaire_loaded_content": true
 }
