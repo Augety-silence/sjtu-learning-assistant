@@ -409,6 +409,7 @@ class NotificationCliTests(unittest.TestCase):
             archive_root=str(Path.home() / "Documents" / "SJTU Study"),
             auto_download_current_term=True,
             current_term_md_enabled=False,
+            canvas_skipped_course_ids=(),
             organize_by_category=True,
             ai_enabled=False,
             ai_key_saved=False,
@@ -432,6 +433,7 @@ class NotificationCliTests(unittest.TestCase):
             download=True,
             archive_root=Path.home() / "Documents" / "SJTU Study",
             current_term=None,
+            skipped_course_ids=(),
         )
         get_ai_api_key.assert_not_called()
 
@@ -442,6 +444,7 @@ class NotificationCliTests(unittest.TestCase):
             archive_root="/tmp/SJTU Archive",
             auto_download_current_term=False,
             current_term_md_enabled=False,
+            canvas_skipped_course_ids=(),
             organize_by_category=True,
             ai_enabled=False,
             ai_key_saved=False,
@@ -474,6 +477,7 @@ class NotificationCliTests(unittest.TestCase):
             download=False,
             archive_root=Path("/tmp/SJTU Archive"),
             current_term="2026-2027 Fall",
+            skipped_course_ids=(),
         )
         get_ai_api_key.assert_not_called()
 
@@ -519,6 +523,7 @@ class NotificationCliTests(unittest.TestCase):
             patch.object(sync_data_to_db, "fetch_course_folders", return_value=[]),
             patch.object(sync_data_to_db, "fetch_course_modules", return_value=[]),
             patch.object(sync_data_to_db, "persist_canvas_data", return_value=persisted),
+            patch.object(sync_data_to_db, "complete_canvas_sync", return_value=persisted),
             patch.object(
                 sync_data_to_db,
                 "NotificationService",

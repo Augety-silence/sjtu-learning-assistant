@@ -2,6 +2,24 @@
 from sqlalchemy import func, select
 from sjtu_learning_assistant.models import AIChatMessage, AIAgentTrace, AITask, AITaskEvent
 
+
+def active_session_task(session, session_id):
+    """恢复以数据库绑定为准，页面缓存丢失也不重新创建正在执行的任务。"""
+    binding = session.execute(
+        select(AITask, AITaskEvent.payload)
+        .join(AITaskEvent, AITask.id == AITaskEvent.task_id)
+        .where(AITaskEvent.kind == 'chat_binding',
+               AITaskEvent.payload['session_id'].as_string() == session_id,
+               AITask.status.in_(('queued', 'running')))
+        .order_by(AITask.created_at.desc()).limit(1)
+    ).first()
+    if binding is None:
+        return None
+    task, payload = binding
+    return {'id': task.id, 'status': task.status,
+            'user_message_id': str(payload.get('user_message_id', '')),
+            'cancel_requested': bool(task.cancel_requested)}
+
 def trace_state(status: str | None, runs: list | None) -> str:
     if not status: return 'unknown'
     if status == 'failed': return 'failed'

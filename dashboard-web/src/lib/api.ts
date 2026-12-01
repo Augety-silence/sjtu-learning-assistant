@@ -356,6 +356,7 @@ export function updateSettings(
     Pick<
       import("@/lib/types").SettingsStatus,
       | "auto_download_current_term"
+      | "canvas_skipped_course_ids"
       | "course_markdown_enabled"
       | "course_markdown_daily_calls"
       | "organize_by_category"
@@ -862,7 +863,8 @@ async function pollAiChatTask(
       }
       // 轮询已转交新页面实例时不能代为取消：新实例正在接管同一任务。
       if (options.pollSignal?.aborted) throw aiTaskDetachedError();
-      await requestAiTaskCancel(taskId).catch(() => undefined);
+      if (isTransientTaskPollError(error))
+        throw aiTaskResumeUnconfirmedError(error);
       throw error;
     }
     if (options.pollSignal?.aborted) throw aiTaskDetachedError();

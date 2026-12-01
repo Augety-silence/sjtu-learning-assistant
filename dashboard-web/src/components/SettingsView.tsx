@@ -32,6 +32,7 @@ import settingsFirstConfigIllustration from "@/assets/empty-states/settings-firs
 import { AIExternalMCP } from "@/components/AIExternalMCP";
 import { AppUpdateStatus } from "@/components/AppUpdateStatus";
 import { ASRSettingsPanel } from "@/components/ASRSettingsPanel";
+import { CanvasReadingSettings } from "@/components/CanvasReadingSettings";
 import { ExtensionConfigDialog } from "@/components/ExtensionConfigDialog";
 import {
   AIReplyPreferences,
@@ -224,6 +225,7 @@ export function SettingsView({
       Pick<
         SettingsStatus,
         | "auto_download_current_term"
+        | "canvas_skipped_course_ids"
         | "organize_by_category"
         | "mail_account"
         | "ai_enabled"
@@ -692,6 +694,11 @@ export function SettingsView({
             </Button>
           </article>
         </div>
+        <CanvasReadingSettings
+          skipped={status.canvas_skipped_course_ids ?? []}
+          busy={Boolean(busy)}
+          onChange={(ids) => void update({ canvas_skipped_course_ids: ids })}
+        />
       </section>
 
       <section

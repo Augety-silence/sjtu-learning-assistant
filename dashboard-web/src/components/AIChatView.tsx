@@ -57,6 +57,14 @@ import {
   steerAiChatTask,
 } from "@/lib/api";
 import { SETTINGS_CHANGED_EVENT } from "@/lib/chatDisplay";
+import {
+  CHAT_TASK_CHANGED_EVENT,
+  clearPersistedChatTask,
+  type PendingChatRequest,
+  persistChatTask,
+  readPersistedChatTask,
+  reconcileChatTask,
+} from "@/lib/chatTaskRecovery";
 import { motionDuration, motionEase } from "@/lib/motion";
 import { mayContainCredential } from "@/lib/sensitiveConfig";
 import type {
@@ -113,65 +121,15 @@ const defaultPreferences: AIChatPreferences = {
   ai_auto_open_activity: false,
   ai_code_line_numbers: false,
 };
-interface PendingChatRequest {
-  sessionId: string;
-  text: string;
-  optimisticId: string;
-  attachments: AIManagedAttachment[];
-  model: AIModel;
-  depth: AIThinkingDepth;
-  presetId: string;
-  skillIds?: string[];
-  steeringTaskId?: string;
-}
 interface FailedChatRequest {
   request: PendingChatRequest;
   message: string;
   retryable: boolean;
 }
-interface PersistedChatTask {
-  taskId: string;
-  request: PendingChatRequest;
-}
-const ACTIVE_CHAT_TASK_PREFIX = "ai-chat-running-task:";
 const RESUME_RETRY_NOTICE = "暂时无法确认后台任务状态，正在自动重新连接…";
 const PENDING_STEERING_PREFIX = "ai-chat-pending-steering:";
 const STEERING_RETRY_NOTICE =
   "补充指令暂未确认，已保留；重新连接后将按原标识重试。";
-function readPersistedChatTask(sessionId: string): PersistedChatTask | null {
-  const key = `${ACTIVE_CHAT_TASK_PREFIX}${sessionId}`;
-  const raw = window.localStorage.getItem(key);
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as Partial<PersistedChatTask>;
-    if (
-      typeof parsed.taskId !== "string" ||
-      !parsed.taskId ||
-      !parsed.request ||
-      parsed.request.sessionId !== sessionId
-    ) {
-      window.localStorage.removeItem(key);
-      return null;
-    }
-    return parsed as PersistedChatTask;
-  } catch {
-    window.localStorage.removeItem(key);
-    return null;
-  }
-}
-function persistChatTask(taskId: string, request: PendingChatRequest) {
-  window.localStorage.setItem(
-    `${ACTIVE_CHAT_TASK_PREFIX}${request.sessionId}`,
-    JSON.stringify({ taskId, request } satisfies PersistedChatTask),
-  );
-}
-function clearPersistedChatTask(sessionId: string, taskId: string | null) {
-  if (!taskId) return;
-  const current = readPersistedChatTask(sessionId);
-  if (current?.taskId === taskId) {
-    window.localStorage.removeItem(`${ACTIVE_CHAT_TASK_PREFIX}${sessionId}`);
-  }
-}
 function chatPreferences(settings: AIChatPreferences): AIChatPreferences {
   return {
     ai_chat_send_shortcut: settings.ai_chat_send_shortcut,
@@ -215,9 +173,10 @@ export function AIChatView({
   const [depth, setDepth] = useState<AIThinkingDepth>("standard");
   const sessionTasks = useChatSessionTasks();
   const activeTask = active ? sessionTasks.tasks.current.get(active.id) : null;
-  const busy = Boolean(activeTask);
-  const stopping = activeTask?.stopping ?? false;
-  const runningTaskId = activeTask?.taskId ?? null;
+  const busy = Boolean(activeTask || active?.active_task);
+  const stopping =
+    activeTask?.stopping ?? active?.active_task?.cancel_requested ?? false;
+  const runningTaskId = activeTask?.taskId ?? active?.active_task?.id ?? null;
   const runningStartedAt = activeTask?.startedAt ?? null;
   const liveStatus = activeTask?.liveStatus ?? null;
   // 自定义技能管理与 AI 工作区。
@@ -828,6 +787,7 @@ export function AIChatView({
   }
   const applySession = useCallback(
     (session: AIChatSession) => {
+      reconcileChatTask(session);
       if (
         activeSessionIdRef.current &&
         activeSessionIdRef.current !== session.id
@@ -885,6 +845,7 @@ export function AIChatView({
       try {
         const session = await getAiChatSession(sessionId);
         if (sequence !== sessionLoadSequenceRef.current) return;
+        sessionTasks.tasks.current.get(sessionId)?.pollController.abort();
         applySession(session);
         setHistoryOpen(false);
       } catch (reason) {
@@ -1179,8 +1140,12 @@ export function AIChatView({
         detail.paths.some((path) => typeof path !== "string")
       )
         return;
-      if ("source" in detail && detail.source === "paste" &&
-          (!("target" in detail) || detail.target !== "ai-attachments")) return;
+      if (
+        "source" in detail &&
+        detail.source === "paste" &&
+        (!("target" in detail) || detail.target !== "ai-attachments")
+      )
+        return;
       nativeDropSeenRef.current = true;
       if (nativeDropTimerRef.current !== null) {
         window.clearTimeout(nativeDropTimerRef.current);
@@ -1277,6 +1242,11 @@ export function AIChatView({
     );
     const task = sessionTasks.begin(request.sessionId, resumeTaskId);
     if (!task) return;
+    setActive((current) =>
+      current?.id === request.sessionId
+        ? { ...current, active_task: null }
+        : current,
+    );
     const { controller, pollController } = task;
     let trackedTaskId = resumeTaskId;
     let retryScheduled = false;
@@ -1538,7 +1508,7 @@ export function AIChatView({
     }
   }, [active?.id, loading, busy]);
   useEffect(() => {
-    if (loading || !active || busy) return;
+    if (loading || !active || sessionTasks.tasks.current.has(active.id)) return;
     const persisted = readPersistedChatTask(active.id);
     if (!persisted) return;
     const retry = resumeRetryRef.current.get(active.id);
@@ -1557,7 +1527,17 @@ export function AIChatView({
       sessionTasks.update(active.id, { stopping: true });
       sessionTasks.tasks.current.get(active.id)?.controller.abort();
     }
-  }, [active?.id, loading, busy, resumeRetryTick]);
+  }, [active?.id, active?.active_task?.id, loading, busy, resumeRetryTick]);
+  useEffect(() => {
+    const reconnect = (event: Event) => {
+      const sessionId = (event as CustomEvent<{ sessionId: string }>).detail
+        ?.sessionId;
+      if (sessionId === activeSessionIdRef.current)
+        setResumeRetryTick((value) => value + 1);
+    };
+    window.addEventListener(CHAT_TASK_CHANGED_EVENT, reconnect);
+    return () => window.removeEventListener(CHAT_TASK_CHANGED_EVENT, reconnect);
+  }, []);
   const submit = async (content: string) => {
     let text =
       content.trim() ||

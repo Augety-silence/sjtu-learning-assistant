@@ -2520,7 +2520,7 @@ class DashboardService:
                     settings = self._effective_settings()
                     return sync_canvas(self.engine, selected_courses=rows, download=download, notify=False,
                                        archive_root=Path(settings.archive_root), organize_by_category=settings.organize_by_category,
-                                       progress=progress, saved_token=saved_token())
+                                       progress=progress, saved_token=saved_token(), skipped_course_ids=settings.canvas_skipped_course_ids)
 
                 service = CourseHistoryService(self.engine, fetch_rows=fetch_rows, synchronize=synchronize,
                                                sync_lock=self._sync_lock, on_finished=self._notify_course_markdown_sync)
@@ -3387,8 +3387,10 @@ class DashboardService:
             for message in messages:
                 if message.trace_id and message.created_at is not None:
                     turn_times.setdefault(message.trace_id, []).append(message.created_at)
+            from .chat_task_state import active_session_task
             return {
                 "id": row.id,
+                "active_task": active_session_task(session, session_id),
                 "title": row.title,
                 "model": row.model,
                 "thinking_depth": row.thinking_depth,
@@ -3768,10 +3770,14 @@ class DashboardService:
             except MCPClientError as exc:raise DashboardError(str(exc)) from None
             preset=replace(preset,allowed_tools=(*preset.allowed_tools,*external_names))
         # 技能参考资料：作为增强上下文随每轮提供摘要，并允许按 ID 读取正文。
+        from .chat_attachment_scope import session_attachment_scope
+        allowed_references = set(session_attachment_scope(
+            self.engine, session_id, selected_attachment_ids, preset.reference_attachment_ids,
+        ))
         reference_ids = [
             attachment_id
             for attachment_id in preset.reference_attachment_ids
-            if attachment_id not in selected_attachment_ids
+            if attachment_id not in selected_attachment_ids and attachment_id in allowed_references
         ]
         reference_context: list[dict[str, Any]] = []
         for attachment_id in reference_ids:
@@ -3814,11 +3820,13 @@ class DashboardService:
         from .agent_runtime.campus_intent import campus_intent
         if task_id is not None and preset.id == 'general' and campus_intent(AgentLoop._followup_question(prompt,text)):
             self.ai_tasks.allow_campus_workflow(task_id)
-        scoped_attachment_ids = (
-            [*selected_attachment_ids, *[item["id"] for item in reference_context]]
-            if selected_attachment_ids
-            else None
+        scoped_attachment_ids = session_attachment_scope(
+            self.engine, session_id, selected_attachment_ids,
+            [item["id"] for item in reference_context],
         )
+        prompt.append({"role": "system", "content":
+            "附件访问限定为当前会话关联的资料。不得检索、推测或引用其他会话提交的附件；"
+            "当前会话没有相关附件时说明缺少资料，不得从其他会话补充。"})
 
         client: Any | None = None
         raw_client: Any | None = None
@@ -4993,6 +5001,7 @@ class DashboardService:
             "credential_storage_name": storage_name,
             "unified_keychain": unified_status(),
             "auto_download_current_term": settings.auto_download_current_term,
+            "canvas_skipped_course_ids": list(settings.canvas_skipped_course_ids),
             "course_markdown_enabled": settings.course_markdown_enabled,
             "current_term_md_enabled": settings.current_term_md_enabled,
             "course_markdown_daily_calls": settings.course_markdown_daily_calls,
@@ -5145,7 +5154,7 @@ class DashboardService:
             last_success = session.scalar(select(func.max(SyncState.last_success_at)))
             last_canvas_success = session.scalar(
                 select(func.max(SyncState.last_success_at)).where(
-                    SyncState.source == "canvas"
+                    SyncState.source == "canvas", SyncState.resource == "courses"
                 )
             )
             latest_run = session.scalars(

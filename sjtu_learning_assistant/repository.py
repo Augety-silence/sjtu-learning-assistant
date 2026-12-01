@@ -1216,6 +1216,7 @@ def persist_canvas_data(
     assignment_cursors: dict[str, str | None] | None = None,
     file_cursors: dict[str, str | None] | None = None,
     default_scope: bool = True,
+    checkpoint_only: bool = False,
 ) -> CanvasPersistResult:
     """Persist Canvas resources, ETag cursors, and unified items atomically."""
     now = datetime.now(timezone.utc)
@@ -1230,7 +1231,7 @@ def persist_canvas_data(
     course_source_ids = [row["source_id"] for row in course_rows]
 
     with Session(engine) as session, session.begin():
-        if not default_scope:
+        if not default_scope or checkpoint_only:
             _freeze_default_courses(session)
         courses_result = _upsert_courses(session, course_rows, now)
         course_ids = _course_id_map(session, course_source_ids)
@@ -1260,6 +1261,8 @@ def persist_canvas_data(
             ("modules", modules_result),
             ("module_items", module_items_result),
         ):
+            if checkpoint_only:
+                continue
             if not default_scope:
                 resource = "history:" + resource
             _upsert_sync_state(
@@ -1308,6 +1311,32 @@ def persist_canvas_data(
         modules=modules_result,
         module_items=module_items_result,
     )
+
+
+def complete_canvas_sync(engine, *, raw_courses, results, default_scope=True):
+    """课程检查点全部完成后才推进整轮状态；致命失败保留检查点及旧范围。"""
+    from dataclasses import fields
+    combined = CanvasPersistResult(**{
+        field.name: UpsertResult(
+            fetched=sum(getattr(result, field.name).fetched for result in results),
+            inserted=sum(getattr(result, field.name).inserted for result in results),
+            updated=sum(getattr(result, field.name).updated for result in results),
+            inserted_source_ids=tuple(identity for result in results
+                                      for identity in getattr(result, field.name).inserted_source_ids),
+        ) for field in fields(CanvasPersistResult)
+    })
+    now = datetime.now(timezone.utc)
+    with Session(engine) as session, session.begin():
+        for field in fields(CanvasPersistResult):
+            resource = field.name if default_scope else "history:" + field.name
+            _upsert_sync_state(
+                session, source="canvas", resource=resource, now=now,
+                cursor=json.dumps({"version": 1, "course_ids": [str(course["id"]) for course in raw_courses]})
+                if resource == "courses" else None,
+            )
+            _add_sync_run(session, source="canvas", resource=resource,
+                          result=getattr(combined, field.name), now=now)
+    return combined
 
 
 def _freeze_default_courses(session: Session) -> None:

@@ -212,7 +212,7 @@ def raise_for_canvas_auth(response: httpx.Response) -> None:
     status = response.status_code
     if status == 401:
         raise CanvasCheckError(
-            "Canvas Access Token 无效或已过期（HTTP 401）。", status_code=401
+            "Canvas API 拒绝了本次资源访问（HTTP 401），需复核凭据或资源权限。", status_code=401
         )
     if status == 429 or (
         status == 403 and "rate limit exceeded" in response.text.lower()

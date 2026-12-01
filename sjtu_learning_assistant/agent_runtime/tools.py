@@ -236,9 +236,8 @@ class ReadOnlyToolRegistry:
         self._document_cache: dict[str, DocumentText] = {}
         self.now_provider = now_provider or (lambda: datetime.now(timezone.utc))
         self.ai_file_service = ai_file_service
-        self.attachment_ids = (
-            frozenset(attachment_ids) if attachment_ids is not None else None
-        )
+        # 没有提供范围即没有附件权限，不能默认开放整个附件库。
+        self.attachment_ids = frozenset(attachment_ids or ())
         self._handlers = {
             "get_app_guide": self._app_guide,
             "list_courses": self._list_courses,

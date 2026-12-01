@@ -44,6 +44,8 @@ def test_original_input_is_saved_before_model_and_task_is_bound(service):
     history = service.ai_chat_session(session_id)['messages']
     assert [item['content'] for item in history] == ['原始问题']
     assert int(history[0]['id']) == control.initial_message_id
+    recovered = service.ai_chat_session(session_id)['active_task']
+    assert recovered == dict(id=task_id, status='queued', user_message_id=history[0]['id'], cancel_requested=False)
     binding = next(event for event in service.ai_tasks.get(task_id)['events'] if event['kind'] == 'chat_binding')
     assert binding['payload'] == dict(session_id=session_id, user_message_id=control.initial_message_id)
     with pytest.raises(DashboardError, match='已有任务'):

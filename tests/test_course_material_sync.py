@@ -87,6 +87,8 @@ class HistoricalMaterialSyncTests(unittest.TestCase):
             with self.subTest(status=status):
                 def handler(request):
                     if request.url.path == "/api/v1/courses":
+                        if request.url.params.get("per_page") == "1":
+                            return httpx.Response(status)
                         return httpx.Response(200, json=[course(1, 20), course(2, 10), course(3, 5)])
                     if request.url.path == "/api/v1/courses/2/files":
                         return httpx.Response(200, json=[{"id": 22, "filename": "done.pptx"}])

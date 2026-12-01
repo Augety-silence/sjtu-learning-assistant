@@ -95,6 +95,7 @@ class LocalSettingsTests(unittest.TestCase):
                 "mail_account",
                 "mail_block_external_resources",
                 "campus_web_access_mode",
+                "canvas_skipped_course_ids",
             },
             set(payload),
         )

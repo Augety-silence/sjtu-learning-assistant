@@ -16,13 +16,14 @@ from sjtu_learning_assistant.repository import (
     persist_canvas_data,
     persist_course_catalog,
 )
+from .canvas_resource_access import can_skip_canvas_resource
 
 
-def sync_historical_materials(engine, client, current_ids: set[str], *, progress=None):
+def sync_historical_materials(engine, client, current_ids: set[str], *, progress=None, skipped_course_ids=()):
     """保留当前待办范围，按课程保存进度；不可读资源不推进游标。"""
     catalog = fetch_all_courses(client)
     persist_course_catalog(engine, catalog)
-    rows = [row for row in catalog if str(row["id"]) not in current_ids]
+    rows = [row for row in catalog if str(row["id"]) not in current_ids and str(row["id"]) not in skipped_course_ids]
     issues = []
     file_count = 0
     for index, course in enumerate(rows):
@@ -40,7 +41,7 @@ def sync_historical_materials(engine, client, current_ids: set[str], *, progress
             )
             course_folders = fetch_course_folders(client, source)
         except CanvasCheckError as exc:
-            if exc.status_code not in (403, 404):
+            if not can_skip_canvas_resource(client, exc, source, "files"):
                 raise
             issues.append({"course_id": source, "resource": "files", "http": exc.status_code})
         else:
@@ -56,7 +57,7 @@ def sync_historical_materials(engine, client, current_ids: set[str], *, progress
                 if module.get("id") is not None:
                     course_items.extend(fetch_course_module_items(client, source, module["id"]))
         except CanvasCheckError as exc:
-            if exc.status_code not in (403, 404):
+            if not can_skip_canvas_resource(client, exc, source, "modules"):
                 raise
             issues.append({"course_id": source, "resource": "modules", "http": exc.status_code})
         else:
@@ -71,7 +72,7 @@ def sync_historical_materials(engine, client, current_ids: set[str], *, progress
             try:
                 result = fetcher(client, source, etag=saved.cursor if saved else None)
             except CanvasCheckError as exc:
-                if exc.status_code not in (403, 404):
+                if not can_skip_canvas_resource(client, exc, source, resource):
                     raise
                 issues.append({"course_id": source, "resource": resource, "http": exc.status_code})
             else:

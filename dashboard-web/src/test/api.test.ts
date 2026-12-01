@@ -544,6 +544,44 @@ describe("pywebview bridge client", () => {
     }
   });
 
+  it("preserves a running task when status polling temporarily loses the bridge", async () => {
+    vi.useFakeTimers();
+    try {
+      const bridge = vi.fn(async (action: string) =>
+        action === "ai_chat_stream_start"
+          ? {
+              ok: true,
+              data: {
+                task: { id: "task-live", status: "running" },
+                events: [],
+                next_sequence: 0,
+              },
+            }
+          : {
+              ok: false,
+              error: { code: "bridge_failed", message: "Bridge 暂时不可用" },
+            },
+      );
+      vi.stubGlobal("pywebview", { api: { invoke: bridge } });
+      const result = sendAiChatMessage(
+        "session-1",
+        "继续后台执行",
+        "auto",
+        "standard",
+        "general",
+      ).catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(1500);
+      await expect(result).resolves.toMatchObject({
+        category: "resume_unconfirmed",
+      });
+      expect(bridge.mock.calls.map(([action]) => action)).not.toContain(
+        "ai_task_cancel",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not cancel a task after polling ownership is transferred", async () => {
     vi.useFakeTimers();
     try {

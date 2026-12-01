@@ -269,6 +269,12 @@ export interface AIChatSessionSummary {
 }
 
 export interface AIChatSession extends AIChatSessionSummary {
+  active_task?: {
+    id: string;
+    status: "queued" | "running";
+    user_message_id: string;
+    cancel_requested: boolean;
+  } | null;
   messages: AIChatMessage[];
   traces: AIAgentTrace[];
 }
@@ -494,6 +500,7 @@ export interface SyncStatus {
 }
 
 export interface SettingsStatus {
+  canvas_skipped_course_ids?: string[];
   mail_block_external_resources?: boolean;
   ai_chat_font_size?: "small" | "standard" | "large";
   unified_keychain?: {

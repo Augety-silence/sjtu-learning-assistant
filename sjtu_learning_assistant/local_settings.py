@@ -71,6 +71,7 @@ ALLOWED_KEYS = ALLOWED_KEYS | CURRENT_TERM_MD_KEYS
 CHAT_DISPLAY_KEYS = frozenset({"ai_chat_font_size"})
 MAIL_RESOURCE_KEYS = frozenset({"mail_block_external_resources"})
 ALLOWED_KEYS = ALLOWED_KEYS | CHAT_DISPLAY_KEYS | MAIL_RESOURCE_KEYS | {"campus_web_access_mode"}
+ALLOWED_KEYS = ALLOWED_KEYS | {"canvas_skipped_course_ids"}
 SENSITIVE_KEY_PARTS = ("token", "password", "secret", "credential", "api_key")
 # ERROR_ACCESS_DENIED / SHARING_VIOLATION / LOCK_VIOLATION while a reader or
 # scanner holds settings.json open without FILE_SHARE_DELETE.
@@ -111,6 +112,7 @@ class LocalSettings:
     current_term_md_enabled: bool = False
     mail_block_external_resources: bool = True
     campus_web_access_mode: str = "full"
+    canvas_skipped_course_ids: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -218,6 +220,19 @@ def _validate_choice(value: object, allowed: frozenset[str], label: str) -> str:
     return value
 
 
+def validate_canvas_skipped_courses(value):
+    if type(value) not in (list, tuple) or len(value) > 200:
+        raise SettingsError("跳过课程必须是最多200项的课程标识列表。")
+    normalized = []
+    for identity in value:
+        if type(identity) not in (str, int) or not str(identity).isascii() or not str(identity).isdigit() or len(str(identity)) > 20 or int(identity) <= 0:
+            raise SettingsError("跳过课程包含无效的课程标识。")
+        source = str(int(identity))
+        if source not in normalized:
+            normalized.append(source)
+    return tuple(normalized)
+
+
 def _validate_mapping(payload: object, *, partial: bool) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise SettingsError("设置参数必须是对象。")
@@ -239,6 +254,8 @@ def _validate_mapping(payload: object, *, partial: bool) -> dict[str, Any]:
         raise SettingsError("没有可更新的设置。")
 
     result: dict[str, Any] = {}
+    if "canvas_skipped_course_ids" in payload:
+        result["canvas_skipped_course_ids"] = validate_canvas_skipped_courses(payload["canvas_skipped_course_ids"])
     if "campus_web_access_mode" in payload:
         result["campus_web_access_mode"] = _validate_choice(payload["campus_web_access_mode"], frozenset({"full", "confirm"}), "网页访问权限")
     if "ai_chat_font_size" in payload:
@@ -449,6 +466,8 @@ class SettingsStore:
             for key in RECORDING_ASR_KEYS | CURRENT_TERM_MD_KEYS | CHAT_DISPLAY_KEYS | MAIL_RESOURCE_KEYS:
                 payload.setdefault(key, getattr(LocalSettings(), key))
         try:
+            if isinstance(payload, dict):
+                payload = {"canvas_skipped_course_ids": [], **payload}
             values = _validate_mapping(payload, partial=False)
         except SettingsError:
             values = _salvage_settings(payload, initial_mail_account)

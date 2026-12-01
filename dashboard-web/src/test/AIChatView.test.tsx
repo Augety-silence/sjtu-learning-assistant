@@ -225,6 +225,102 @@ afterEach(() => {
 });
 
 describe("AIChatView", () => {
+  it("页面任务缓存丢失时从后台绑定恢复，且不重复发送用户消息", async () => {
+    window.localStorage.setItem("ai-chat-last-active", "session-recover");
+    vi.mocked(getAiChatSessions).mockResolvedValue({
+      items: [
+        {
+          id: "session-recover",
+          title: "后台问卷",
+          model: "auto",
+          thinking_depth: "standard",
+          preset_id: "general",
+        },
+      ],
+    });
+    vi.mocked(getAiChatSession).mockResolvedValue({
+      id: "session-recover",
+      title: "后台问卷",
+      model: "auto",
+      thinking_depth: "standard",
+      preset_id: "general",
+      active_task: {
+        id: "task-server",
+        status: "running",
+        user_message_id: "42",
+        cancel_requested: false,
+      },
+      messages: [{ id: "42", role: "user", content: "恢复后台问卷设置" }],
+      traces: [],
+    });
+    vi.mocked(resumeAiChatMessageTask).mockImplementationOnce(
+      () => new Promise(() => undefined),
+    );
+    render(<AIChatView onBack={vi.fn()} />);
+    await waitFor(() =>
+      expect(resumeAiChatMessageTask).toHaveBeenCalledWith(
+        "session-recover",
+        "task-server",
+        expect.anything(),
+      ),
+    );
+    expect(
+      await screen.findByRole("button", { name: "停止本次任务" }),
+    ).toBeTruthy();
+    expect(screen.getAllByText("恢复后台问卷设置")).toHaveLength(1);
+    expect(sendAiChatMessage).not.toHaveBeenCalled();
+  });
+
+  it("开始任务的响应在退出后才返回时，新页面自动接管", async () => {
+    let taskStarted: ((id: string) => void) | undefined;
+    vi.mocked(sendAiChatMessage).mockImplementationOnce(
+      (_session, _content, _model, _depth, _preset, _attachments, options) => {
+        taskStarted = options?.onTaskStart;
+        return new Promise(() => undefined);
+      },
+    );
+    const first = render(<AIChatView onBack={vi.fn()} />);
+    const input = await screen.findByRole("textbox", { name: "输入问题" });
+    fireEvent.change(input, { target: { value: "延迟开始的后台任务" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(taskStarted).toBeDefined());
+    first.unmount();
+    vi.mocked(getAiChatSessions).mockResolvedValue({
+      items: [
+        {
+          id: "session-1",
+          title: "后台任务",
+          model: "auto",
+          thinking_depth: "standard",
+          preset_id: "general",
+        },
+      ],
+    });
+    vi.mocked(getAiChatSession).mockResolvedValue({
+      id: "session-1",
+      title: "后台任务",
+      model: "auto",
+      thinking_depth: "standard",
+      preset_id: "general",
+      messages: [],
+      traces: [],
+    });
+    vi.mocked(resumeAiChatMessageTask).mockImplementationOnce(
+      () => new Promise(() => undefined),
+    );
+    render(<AIChatView onBack={vi.fn()} />);
+    await screen.findByRole("textbox", { name: "输入问题" });
+    taskStarted?.("late-task");
+    await waitFor(() =>
+      expect(resumeAiChatMessageTask).toHaveBeenCalledWith(
+        "session-1",
+        "late-task",
+        expect.anything(),
+      ),
+    );
+    expect(sendAiChatMessage).toHaveBeenCalledTimes(1);
+  });
+
   it("敏感消息在任务重试记录持久化之前已在本地脱敏", async () => {
     vi.mocked(sendAiChatMessage).mockImplementationOnce(
       (_session, _content, _model, _depth, _preset, _attachments, options) => {
@@ -1289,13 +1385,25 @@ describe("AIChatView", () => {
     render(<AIChatView onBack={vi.fn()} />);
     const input = await screen.findByRole("textbox", { name: "输入问题" });
     fireEvent.change(input, { target: { value: "请分析这个文件" } });
-    window.dispatchEvent(new CustomEvent("sjtu-native-file-drop", {
-      detail: { source: "paste", target: "another-uploader", paths: ["/tmp/其他文件.md"] },
-    }));
+    window.dispatchEvent(
+      new CustomEvent("sjtu-native-file-drop", {
+        detail: {
+          source: "paste",
+          target: "another-uploader",
+          paths: ["/tmp/其他文件.md"],
+        },
+      }),
+    );
     expect(ingestAiAttachment).not.toHaveBeenCalled();
-    window.dispatchEvent(new CustomEvent("sjtu-native-file-drop", {
-      detail: { source: "paste", target: "ai-attachments", paths: ["/tmp/粘贴文件.md"] },
-    }));
+    window.dispatchEvent(
+      new CustomEvent("sjtu-native-file-drop", {
+        detail: {
+          source: "paste",
+          target: "ai-attachments",
+          paths: ["/tmp/粘贴文件.md"],
+        },
+      }),
+    );
     expect(await screen.findByText("拖入笔记.md")).toBeTruthy();
     expect(ingestAiAttachment).toHaveBeenCalledWith("/tmp/粘贴文件.md");
     expect((input as HTMLTextAreaElement).value).toBe("请分析这个文件");

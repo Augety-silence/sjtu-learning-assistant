@@ -30,7 +30,7 @@ from sjtu_learning_assistant.desktop_database import (
     DesktopDatabaseError,
     initialize_desktop_database,
 )
-from sjtu_learning_assistant.local_settings import SettingsError, SettingsStore
+from sjtu_learning_assistant.local_settings import SettingsError, SettingsStore, validate_canvas_skipped_courses
 from sjtu_learning_assistant.mail_client import (
     DEFAULT_INITIAL_LIMIT,
     fetch_email_body_backfill,
@@ -41,6 +41,7 @@ from sjtu_learning_assistant.repository import (
     get_email_body_backfill_targets,
     get_sync_state,
     persist_canvas_data,
+    complete_canvas_sync,
     persist_email_body_backfill,
     persist_emails,
     record_sync_failure,
@@ -67,6 +68,7 @@ from sjtu_learning_assistant.mail_sync import (
     prompt_email,
 )
 from sjtu_learning_assistant.sync_diagnostics import diagnostic_run, diagnostic_stage, record_event
+from sjtu_learning_assistant.canvas_resource_access import can_skip_canvas_resource
 
 DEFAULT_EMAIL_BODY_BACKFILL_LIMIT = 50
 
@@ -158,7 +160,10 @@ def sync_canvas(
     course_ids: list[str] | None = None,
     progress=None,
     saved_token: str | None = None,
+    skipped_course_ids: Sequence[str] | None = None,
 ) -> dict:
+    skipped_ids = set(validate_canvas_skipped_courses(skipped_course_ids or ()))
+    skipped_courses = []
     token = saved_token
     if token is None:
         with diagnostic_stage("canvas", "credentials"):
@@ -192,14 +197,41 @@ def sync_canvas(
         unchanged_announcements = 0
         unchanged_assignments = 0
         unchanged_files = 0
+        checkpoints = []
+
+        def save_course(course):
+            source = str(course["id"])
+            def scoped(values):
+                return {source: values[source]} if source in values else {}
+            with diagnostic_stage("canvas", "course_checkpoint"):
+                checkpoints.append(persist_canvas_data(
+                    engine, raw_courses=[course],
+                    announcements_by_course=scoped(announcements_by_course),
+                    assignments_by_course=scoped(assignments_by_course),
+                    folders_by_course=scoped(folders_by_course),
+                    files_by_course=scoped(files_by_course),
+                    modules_by_course=scoped(modules_by_course),
+                    module_items_by_course=scoped(module_items_by_course),
+                    announcement_cursors=scoped(announcement_cursors),
+                    assignment_cursors=scoped(assignment_cursors),
+                    file_cursors=scoped(file_cursors),
+                    default_scope=not historical, checkpoint_only=True,
+                ))
 
         for index, course in enumerate(raw_courses):
             record_event("canvas", "course_resources", "started", selected=index, fetched=len(raw_courses))
             source_id = str(course["id"])
+            if source_id in skipped_ids:
+                skipped_courses.append(source_id)
+                record_event("canvas", "resource_access", "skipped", course_id=int(source_id), resource="course", authorization_scope="manual")
+                print(f"已按设置跳过课程 {source_id} 的资源读取，保留本地缓存。")
+                record_event("canvas", "course_resources", "skipped", selected=index + 1, fetched=len(raw_courses))
+                continue
             if progress:
                 progress(index, len(raw_courses), "同步课程资料")
             if course.get("access_restricted_by_date") is True:
                 issues.append({"course_id": source_id, "resource": "course", "http": 403})
+                save_course(course)
                 record_event("canvas", "course_resources", "skipped", selected=index + 1, fetched=len(raw_courses))
                 continue
             announcement_resource = f"course:{source_id}:announcements"
@@ -211,8 +243,7 @@ def sync_canvas(
             assignment_state = get_sync_state(engine, "canvas", assignment_resource)
             file_state = get_sync_state(engine, "canvas", file_resource)
 
-            # 单门课程的公告/作业栏目被隐藏或不可访问（403/404）时只跳过该资源，
-            # 不推进游标；401/429/网络错误仍中止整轮同步。
+            # 401 需复核目录权限；局部资源拒绝保留旧缓存，不推进游标。
             try:
                 with diagnostic_stage("canvas", "announcements"):
                     announcement_result = fetch_course_announcements_incremental(
@@ -221,7 +252,7 @@ def sync_canvas(
                         etag=announcement_state.cursor if announcement_state else None,
                     )
             except CanvasCheckError as exc:
-                if exc.status_code not in (403, 404):
+                if not can_skip_canvas_resource(client, exc, source_id, "announcements"):
                     raise
                 announcement_result = None
                 issues.append({"course_id": source_id, "resource": "announcements", "http": exc.status_code})
@@ -237,7 +268,7 @@ def sync_canvas(
                         etag=assignment_state.cursor if assignment_state else None,
                     )
             except CanvasCheckError as exc:
-                if exc.status_code not in (403, 404):
+                if not can_skip_canvas_resource(client, exc, source_id, "assignments"):
                     raise
                 assignment_result = None
                 issues.append({"course_id": source_id, "resource": "assignments", "http": exc.status_code})
@@ -245,7 +276,8 @@ def sync_canvas(
                     f"警告：课程 {source_id} 的作业暂不可读，已跳过：{exc}",
                     file=sys.stderr,
                 )
-            # 隐藏栏目（403/404）仅跳过资源；认证、限流或网络故障必须中止。
+            # 文件列表读取成功后，目录失败不能丢弃文件数据和游标。
+            folders = None
             try:
                 with diagnostic_stage("canvas", "files"):
                     file_result = fetch_course_files_incremental(
@@ -253,10 +285,8 @@ def sync_canvas(
                         source_id,
                         etag=file_state.cursor if file_state else None,
                     )
-                with diagnostic_stage("canvas", "folders"):
-                    folders = fetch_course_folders(client, source_id)
             except CanvasCheckError as exc:
-                if exc.status_code not in (403, 404):
+                if not can_skip_canvas_resource(client, exc, source_id, "files"):
                     raise
                 file_result = None
                 issues.append({"course_id": source_id, "resource": "files", "http": exc.status_code})
@@ -264,6 +294,13 @@ def sync_canvas(
                     f"警告：课程 {source_id} 的文件列表暂不可读，已跳过：{exc}",
                     file=sys.stderr,
                 )
+            try:
+                with diagnostic_stage("canvas", "folders"):
+                    folders = fetch_course_folders(client, source_id)
+            except CanvasCheckError as exc:
+                if not can_skip_canvas_resource(client, exc, source_id, "folders"):
+                    raise
+                issues.append({"course_id": source_id, "resource": "folders", "http": exc.status_code})
             try:
                 with diagnostic_stage("canvas", "modules"):
                     modules = fetch_course_modules(client, source_id)
@@ -277,7 +314,7 @@ def sync_canvas(
                                 fetch_course_module_items(client, source_id, module_id)
                             )
             except CanvasCheckError as exc:
-                if exc.status_code not in (403, 404):
+                if not can_skip_canvas_resource(client, exc, source_id, "modules"):
                     raise
                 modules = None
                 issues.append({"course_id": source_id, "resource": "modules", "http": exc.status_code})
@@ -292,6 +329,7 @@ def sync_canvas(
                 assignment_cursors[source_id] = assignment_result.etag
             if file_result is not None:
                 file_cursors[source_id] = file_result.etag
+            if folders is not None:
                 folders_by_course[source_id] = folders
             if modules is not None:
                 modules_by_course[source_id] = modules
@@ -314,27 +352,20 @@ def sync_canvas(
                 unchanged_files += 1
             else:
                 files_by_course[source_id] = file_result.records
+            save_course(course)
             record_event("canvas", "course_resources", "succeeded", selected=index + 1, fetched=len(raw_courses))
 
     if progress:
         progress(len(raw_courses), len(raw_courses), "保存课程资料")
     with diagnostic_stage("canvas", "persist"):
-        result = persist_canvas_data(
+        result = complete_canvas_sync(
             engine,
             raw_courses=raw_courses,
-            announcements_by_course=announcements_by_course,
-            assignments_by_course=assignments_by_course,
-            folders_by_course=folders_by_course,
-            files_by_course=files_by_course,
-            modules_by_course=modules_by_course,
-            module_items_by_course=module_items_by_course,
-            announcement_cursors=announcement_cursors,
-            assignment_cursors=assignment_cursors,
-            file_cursors=file_cursors,
+            results=checkpoints,
             default_scope=not historical,
         )
     print(
-        "Canvas 同步成功："
+        ("Canvas 部分同步完成：" if issues else "Canvas 同步成功：") +
         f"课程 {result.courses.fetched}（新增 {result.courses.inserted} / "
         f"更新 {result.courses.updated}），"
         f"公告 {result.announcements.fetched}（新增 "
@@ -359,7 +390,7 @@ def sync_canvas(
                 archive_root=archive_root,
                 current_term=current_term,
                 organize_by_category=organize_by_category,
-                active_course_source_ids={str(course["id"]) for course in raw_courses if not course.get("access_restricted_by_date")},
+                active_course_source_ids={str(course["id"]) for course in raw_courses if not course.get("access_restricted_by_date") and str(course["id"]) not in skipped_ids},
                 ai_client=ai_client,
                 ai_enabled=ai_enabled,
                 checkpoint=(lambda: progress(len(raw_courses), len(raw_courses), "下载课程资料")) if progress else None,
@@ -403,12 +434,20 @@ def sync_canvas(
             history_result = sync_historical_materials(
                 engine, history_client, {str(course["id"]) for course in raw_courses},
                 progress=progress,
+                skipped_course_ids=skipped_ids,
             )
         print(f"往期资料目录：{history_result['courses']} 门课程，更新 {history_result['files']} 个文件，受限资源 {len(history_result['issues'])} 项。")
 
     if progress:
         progress(len(raw_courses), len(raw_courses), "资料处理结束")
-    return {"courses": len(raw_courses), "issues": issues,
+    all_issues = [*issues, *history_result["issues"]]
+    record_event("canvas", "completion", "partial" if all_issues else "succeeded",
+                 fetched=len(raw_courses) - len(skipped_courses), selected=len(skipped_courses))
+    if skipped_courses:
+        print(f"Canvas 已按设置跳过 {len(skipped_courses)} 门课程；取消跳过后可重新同步。")
+    return {"courses": len(raw_courses) - len(skipped_courses), "issues": all_issues,
+            "skipped_courses": skipped_courses,
+            "status": "partial" if all_issues else "completed",
             "historical_materials": history_result,
             "downloaded": archive_result.downloaded if download else 0,
             "download_failed": archive_result.failed if download else 0}
@@ -522,7 +561,7 @@ def _main(argv: Sequence[str] | None = None) -> int:
 
         failed = False
         if not args.mail_only:
-            sync_options = {}
+            sync_options = {"skipped_course_ids": settings.canvas_skipped_course_ids}
             if args.term_id or args.course_id:
                 sync_options.update(term_id=args.term_id or "", course_ids=args.course_id)
             ai_client = None

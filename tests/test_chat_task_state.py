@@ -58,3 +58,26 @@ def test_latest_message_and_live_binding_control_session_badge():
         db.flush()
         assert session_task_states(db, ['synthetic']) == {'synthetic':'unknown'}
     engine.dispose()
+
+
+def test_recovery_binding_is_owned_by_session_and_requires_live_task():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from sjtu_learning_assistant.models import Base, AITask, AITaskEvent
+    from sjtu_learning_assistant.chat_task_state import active_session_task
+    engine = create_engine('sqlite:///:memory:')
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        task = AITask(id='recover', page_id='ai', capability_id='chat', status='running',
+                      input_token_budget=1000, output_token_budget=1000, max_model_calls=2)
+        db.add(task)
+        db.flush()
+        db.add(AITaskEvent(task_id='recover', sequence=1, kind='chat_binding',
+                           payload={'session_id':'owner', 'user_message_id':42}))
+        db.flush()
+        assert active_session_task(db, 'owner')['user_message_id'] == '42'
+        assert active_session_task(db, 'other') is None
+        task.status = 'completed'
+        db.flush()
+        assert active_session_task(db, 'owner') is None
+    engine.dispose()

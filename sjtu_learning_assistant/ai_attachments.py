@@ -628,7 +628,8 @@ class AIManagedFileService:
         ids = None
         if attachment_ids is not None:
             ids = list(dict.fromkeys(attachment_ids))
-            if len(ids) > 20 or any(type(value) is not int or value <= 0 for value in ids):
+            # 单轮提交仍限20个；内部会话检索范围可以包含多轮历史附件。
+            if len(ids) > 2000 or any(type(value) is not int or value <= 0 for value in ids):
                 raise AIFileError("附件标识列表无效。")
         needle = query.strip().casefold()
         with Session(self.engine) as session:

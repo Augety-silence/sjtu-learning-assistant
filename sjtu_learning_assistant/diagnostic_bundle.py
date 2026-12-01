@@ -483,8 +483,10 @@ class DiagnosticBundleService:
     @staticmethod
     def _stage_metadata(value: str) -> str:
         lines = []
-        numeric = {"duration_ms", "exit_code", "attempt", "selected", "incremental", "bootstrap_truncated", "fetched", "inserted", "updated", "mime_recovered", "image_bytes"}
+        numeric = {"duration_ms", "exit_code", "attempt", "selected", "incremental", "bootstrap_truncated", "fetched", "inserted", "updated", "mime_recovered", "image_bytes", "course_id", "status_code"}
         image_enums = {
+            "resource": {"course", "announcements", "assignments", "files", "folders", "modules", "module_items"},
+            "authorization_scope": {"global", "resource", "unconfirmed", "manual"},
             "resource_kind": {"inline", "remote"},
             "image_type": {"png", "jpeg", "gif", "webp"},
             "failure_code": {"unsupported_type", "size_limit", "size_or_file_type",
