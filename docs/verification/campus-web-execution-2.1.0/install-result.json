@@ -1,0 +1,21 @@
+{
+  "installed_version": "2.1.0",
+  "native_checks": {
+    "read_native": true,
+    "secrets_excluded": true,
+    "pending_no_write": true,
+    "stale_snapshot_blocked": true,
+    "confirmed_fill": true,
+    "cancel_does_not_save": true,
+    "save_result_verified": true,
+    "local_statistics": true,
+    "cloud_cookie_to_local_configuration": true,
+    "cloud_token_not_in_status": true
+  },
+  "frontend_files": 277,
+  "protected_files": 70449,
+  "protected_files_changed": 0,
+  "configuration_preserved": true,
+  "real_cloud_api_validated": false,
+  "shared_execution_service_running": true
+}
