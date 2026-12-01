@@ -21,6 +21,7 @@ type Snapshot = {
   sites: Site[];
   states: { profile: string; site: string; phase: string; host: string }[];
   platform_scope: string;
+  cloud_connection?: { status: string };
 };
 const icons = {
   canvas: BookOpen,
@@ -167,7 +168,9 @@ export function CampusWebView() {
                     }
                   >
                     <RefreshCw size={15} />
-                    在应用内打开
+                    {site.id === "drive" && profile === "default"
+                      ? "登录并连接云盘"
+                      : "在应用内打开"}
                   </V2Button>
                 )}
                 <V2Button
@@ -183,6 +186,21 @@ export function CampusWebView() {
           );
         })}
       </div>
+      {profile === "default" && snapshot?.cloud_connection?.status && (
+        <p className="campus-web-note" role="status">
+          {
+            (
+              {
+                waiting_login: "先登录交大云盘，登录后自动验证并保存连接。",
+                checking: "正在验证云盘连接…",
+                connected: "交大云盘已自动连接，无需复制 UserToken。",
+                failed:
+                  "云盘自动连接未完成，将稍后重试；也可在账户与连接中手动配置。",
+              } as Record<string, string>
+            )[snapshot.cloud_connection.status]
+          }
+        </p>
+      )}
       <p className="campus-web-note">
         页面加载成功不代表登录已完成，请以网页中的身份信息为准。Canvas
         API、邮箱收发和云盘同步继续使用账户与连接里的配置。

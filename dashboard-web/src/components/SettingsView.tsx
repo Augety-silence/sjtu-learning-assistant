@@ -50,6 +50,7 @@ import {
   deleteCredential,
   exportDebugBundle,
   getSettings,
+  invoke,
   openExternal,
   organizeArchive,
   pickArchiveRoot,
@@ -875,6 +876,11 @@ export function SettingsView({
             onSave={saveConfig}
             onDelete={() => void removeCredential()}
             onTestAI={() => void testAI()}
+            onCloudConnected={() =>
+              void getSettings()
+                .then(applyStatus)
+                .catch(() => setError("云盘凭据已保存，但状态暂时无法刷新。"))
+            }
           />
         )}
       </AnimatePresence>
@@ -901,6 +907,7 @@ function ConfigDialog({
   onSave,
   onDelete,
   onTestAI,
+  onCloudConnected,
 }: {
   kind: ConfigKind;
   saved: boolean;
@@ -920,12 +927,41 @@ function ConfigDialog({
   onSave: (event: FormEvent) => void;
   onDelete: () => void;
   onTestAI: () => void;
+  onCloudConnected?: () => void;
 }) {
   const dialogRef = useRef<HTMLElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const isPresent = useIsPresent();
   const reduceMotion = useReducedMotion();
   const meta = configMeta[kind];
+  const [webLogin, setWebLogin] = useState("");
+  const [webLoginActive, setWebLoginActive] = useState(false);
+  useEffect(() => {
+    if (kind !== "cloud" || !webLoginActive) return;
+    let alive = true;
+    const timer = window.setInterval(() => {
+      void invoke<{ cloud_connection?: { status: string } }>(
+        "campus_web_status",
+      )
+        .then((row) => {
+          if (!alive) return;
+          if (row.cloud_connection?.status === "connected") {
+            setWebLogin("已自动连接，无需复制 UserToken。");
+            setWebLoginActive(false);
+            onCloudConnected?.();
+          } else if (row.cloud_connection?.status === "failed") {
+            setWebLogin("自动验证未完成，将稍后重试；可继续使用手动配置。");
+          }
+        })
+        .catch(() => {
+          if (alive) setWebLogin("暂时无法读取自动连接状态。");
+        });
+    }, 1500);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [kind, webLoginActive, onCloudConnected]);
   const canSave =
     (kind === "mail" ? Boolean(mailAccount.trim()) : true) &&
     (kind === "ai" || kind === "mail" ? true : Boolean(secret.trim()));
@@ -1070,6 +1106,34 @@ function ConfigDialog({
                   </select>
                 </label>
               </>
+            )}
+            {kind === "cloud" && (
+              <div className="credential-note">
+                <Button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    void invoke("campus_web_open", {
+                      site: "drive",
+                      profile: "default",
+                    })
+                      .then(() => {
+                        setWebLogin("请在官方网页完成登录，登录后自动连接。");
+                        setWebLoginActive(true);
+                      })
+                      .catch((reason) =>
+                        setWebLogin(
+                          reason instanceof Error
+                            ? reason.message
+                            : "网页登录入口未打开。",
+                        ),
+                      );
+                  }}
+                >
+                  网页登录并自动连接
+                </Button>
+                {webLogin && <span role="status">{webLogin}</span>}
+              </div>
             )}
             <SecretInput
               key={kind}

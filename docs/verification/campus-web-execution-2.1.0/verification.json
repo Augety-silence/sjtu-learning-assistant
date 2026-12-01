@@ -9,8 +9,10 @@
     "confirmed_fill": true,
     "cancel_does_not_save": true,
     "save_result_verified": true,
-    "local_statistics": true
+    "local_statistics": true,
+    "cloud_cookie_to_local_configuration": true,
+    "cloud_token_not_in_status": true
   },
-  "backend_regression": "55 passed, 20 subtests passed",
-  "real_platform_publish_tested": false
+  "cloud_binding_tests": "58 passed, 20 subtests passed",
+  "real_cloud_api_validated": false
 }

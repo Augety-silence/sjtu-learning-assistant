@@ -13,9 +13,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 SITES = {
+    'drive': ('交大云盘', 'https://pan.sjtu.edu.cn/'),
     'canvas': ('Canvas', 'https://oc.sjtu.edu.cn/'),
     'mail': ('交大邮箱', 'https://mail.sjtu.edu.cn/'),
-    'drive': ('交大云盘', 'https://pan.sjtu.edu.cn/'),
     'questionnaire': ('交大问卷', 'https://wj.sjtu.edu.cn/'),
     'community': ('水源社区', 'https://shuiyuan.sjtu.edu.cn/'),
 }
@@ -61,13 +61,15 @@ def available() -> bool:
 
 class CampusWebService:
     """只向无本地业务桥接的网页进程传递固定站点ID，不导出Cookie。"""
-    def __init__(self, support_root: Path, *, launcher=subprocess.Popen, supported=None):
+    def __init__(self, support_root: Path, *, launcher=subprocess.Popen, supported=None, cloud_token_handler=None):
         self.root = support_root.resolve()
         self.launcher = launcher
         self.supported = available() if supported is None else supported
         self.lock = threading.RLock()
         self.processes = {}
         self.states = {}
+        from .campus_web_cloud_auth import CloudWebBinding
+        self.cloud_binding = CloudWebBinding(cloud_token_handler) if cloud_token_handler is not None else None
         self.closed = False
         self.pending = {}
         self.rpc_locks = {p: threading.Lock() for p in PROFILES}
@@ -82,6 +84,7 @@ class CampusWebService:
                 states.append(dict(state, profile=profile))
             return dict(supported=self.supported, profiles=[dict(id=k, label=v) for k,v in PROFILES.items()],
                         sites=[dict(id=k, label=v[0], url=v[1]) for k,v in SITES.items()], states=states,
+                        cloud_connection=self.cloud_binding.status() if self.cloud_binding else {'status':'not_enabled'},
                         platform_scope='macOS 14及以上实验入口；Windows暂使用系统浏览器。')
 
     def _read_events(self, profile, process):
@@ -91,6 +94,11 @@ class CampusWebService:
                     continue
                 try:
                     value = json.loads(line)
+                    if isinstance(value, dict) and value.get('type') == 'cloud_token':
+                        with self.lock:
+                            authorized = (profile == 'default' and self.cloud_binding is not None and not self.closed and self.processes.get(profile) is process and self.states.get(profile, {}).get('phase') != 'clearing')
+                        if authorized: self.cloud_binding.submit(profile, value.get('credential'))
+                        continue
                     if isinstance(value, dict) and value.get('request_id'):
                         with self.lock:
                             pending = self.pending.get(value['request_id'])
@@ -159,6 +167,7 @@ class CampusWebService:
                 return dict(status='clearing', profile=profile)
             site = self.states.get(profile, {}).get('site', 'canvas')
             self.states[profile] = dict(phase='clearing', site=site, host='')
+            if profile == 'default' and self.cloud_binding: self.cloud_binding.reset()
             self._send(profile, 'clear', site)
         return dict(status='clearing', profile=profile)
 
@@ -199,6 +208,7 @@ class CampusWebService:
     def close(self):
         with self.lock:
             self.closed = True
+            if self.cloud_binding: self.cloud_binding.close()
             processes = tuple(self.processes.values())
         for process in processes:
             try:
@@ -214,7 +224,7 @@ class CampusWebService:
 def main(argv=None):
     import argparse
     parser = argparse.ArgumentParser(description='校内网页共享会话实验')
-    parser.add_argument('--site', choices=tuple(SITES), default='canvas')
+    parser.add_argument('--site', choices=tuple(SITES), default='drive')
     parser.add_argument('--profile', choices=tuple(PROFILES), default='default')
     parser.add_argument('--controlled', action='store_true')
     args = parser.parse_args(argv)

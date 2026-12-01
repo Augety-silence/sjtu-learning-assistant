@@ -100,3 +100,35 @@ describe("校内网页实验入口", () => {
     );
   });
 });
+
+it("默认账户云盘提供登录自动连接入口，并显示实际本机状态", async () => {
+  vi.mocked(invoke).mockImplementation(
+    async (name) =>
+      (name === "campus_web_status"
+        ? {
+            ...snapshot(),
+            sites: [
+              {
+                id: "drive",
+                label: "交大云盘",
+                url: "https://pan.sjtu.edu.cn/",
+              },
+            ],
+            cloud_connection: { status: "connected" },
+          }
+        : { status: "opening" }) as never,
+  );
+  render(<CampusWebView />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "登录并连接云盘" }),
+  );
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("campus_web_open", {
+      site: "drive",
+      profile: "default",
+    }),
+  );
+  expect(
+    screen.getByText("交大云盘已自动连接，无需复制 UserToken。"),
+  ).toBeTruthy();
+});

@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import sys
 import threading
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -123,6 +125,9 @@ class CampusBrowser:
         from .campus_web_exports import CampusExports
         self.exports = CampusExports()
         self.download_paths = {}
+        self.cloud_cookie_polling = False
+        self.cloud_cookie_digest = None
+        self.cloud_cookie_last_emit = 0
         self.event_stream = (sys.stdout or os.fdopen(1,'w',encoding='utf-8',closefd=False)) if controlled else None
 
     def create_window(self, *, config=None, popup=False):
@@ -177,12 +182,33 @@ class CampusBrowser:
         if host and navigation_kind('https://'+host+'/') != 'campus': host=''
         if phase == 'loaded' and host == 'jaccount.sjtu.edu.cn': phase='authenticating'
         if view == self.web: self.phase = phase
+        if phase == 'loaded' and host == 'pan.sjtu.edu.cn' and self.profile == 'default' and self.controlled and not self.cloud_cookie_polling:
+            self.cloud_cookie_polling = True
+            AppHelper.callLater(1, self.poll_cloud_token)
         if view in self.views:
             window,address,picker=self.views[view]
             address.setStringValue_('https://'+host if host else '校内网页')
             window.setTitle_('校内网页 · '+PROFILES[self.profile]+' · '+(host or SITES[self.site][0]))
         if self.controlled and view == self.web:
             print(json.dumps(dict(phase=phase,site=self.site,host=host)),file=self.event_stream,flush=True)
+
+    def poll_cloud_token(self):
+        if self.stopping or self.clearing: self.cloud_cookie_polling=False;return
+        def received(cookies):
+            if self.stopping or self.clearing:return
+            for cookie in cookies:
+                if str(cookie.name()) != 'USER_TOKEN' or str(cookie.domain()).lstrip('.') != 'pan.sjtu.edu.cn' or str(cookie.path()) != '/':continue
+                from urllib.parse import unquote
+                token=unquote(str(cookie.value()))
+                if not token or len(token)>4096:continue
+                digest=hashlib.sha256(token.encode()).digest()
+                # 仅私有父子管道传递；不进入状态、工具结果、日志或网页脚本。
+                if digest != self.cloud_cookie_digest or time.monotonic()-self.cloud_cookie_last_emit > 60:
+                    self.cloud_cookie_digest=digest
+                    self.cloud_cookie_last_emit=time.monotonic()
+                    print(json.dumps({'type':'cloud_token','credential':token}),file=self.event_stream,flush=True)
+            AppHelper.callLater(3,self.poll_cloud_token)
+        self.store.httpCookieStore().getAllCookies_(received)
 
     def open_site(self, site):
         if self.clearing: return

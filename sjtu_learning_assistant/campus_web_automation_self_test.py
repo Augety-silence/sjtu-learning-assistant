@@ -16,13 +16,13 @@ HTML='''<!doctype html><meta charset="utf-8"><title>演示问卷</title><h1>演�
 <button id="save" onclick="document.querySelector('#result').textContent=document.querySelector('#title').value+' 已保存'">保存草稿</button>
 <p id="result">尚未保存</p><table><tr><th>分数</th></tr><tr><td>3</td></tr></table>'''
 
-def worker(root):
+def worker(root, cloud=False):
     import AppKit
     import Foundation
     from PyObjCTools import AppHelper
     from .campus_web_macos import CampusBrowser
     app=AppKit.NSApplication.sharedApplication();app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyProhibited)
-    browser=CampusBrowser(root,'default','questionnaire',controlled=True);browser.create_window();browser.window.orderOut_(None)
+    browser=CampusBrowser(root,'default','drive' if cloud else 'questionnaire',controlled=True);browser.create_window();browser.window.orderOut_(None)
     path=root/'演示导出.csv';path.write_text('分数,评价\n1,满意\n3,满意\n,一般\n',encoding='utf-8');browser.exports.completed(path)
     def commands():
         for line in (sys.stdin or os.fdopen(0,'r',encoding='utf-8',closefd=False)):
@@ -31,7 +31,11 @@ def worker(root):
         AppHelper.callAfter(browser.shutdown)
     import threading
     threading.Thread(target=commands,daemon=True).start()
-    AppHelper.callAfter(browser.web.loadHTMLString_baseURL_,HTML,Foundation.NSURL.URLWithString_('https://wj.sjtu.edu.cn/synthetic-test'))
+    if cloud:
+        import WebKit
+        cookie=Foundation.NSHTTPCookie.cookieWithProperties_({Foundation.NSHTTPCookieDomain:'pan.sjtu.edu.cn',Foundation.NSHTTPCookieName:'USER_TOKEN',Foundation.NSHTTPCookieValue:'synthetic-cloud-user-token',Foundation.NSHTTPCookiePath:'/',Foundation.NSHTTPCookieSecure:'TRUE'})
+        browser.store.httpCookieStore().setCookie_completionHandler_(cookie,lambda:None)
+    AppHelper.callAfter(browser.web.loadHTMLString_baseURL_,HTML,Foundation.NSURL.URLWithString_('https://pan.sjtu.edu.cn/synthetic-test' if cloud else 'https://wj.sjtu.edu.cn/synthetic-test'))
     AppHelper.runEventLoop()
     return 0
 
@@ -40,9 +44,10 @@ def run():
     checks={}
     with tempfile.TemporaryDirectory(prefix='sjtu-campus-automation-test-') as temporary:
         root=Path(temporary)
+        cloud_mode=False
         def launch(args,**kwargs):
             prefix=[sys.executable,'--campus-web-automation-self-test'] if getattr(sys,'frozen',False) else [sys.executable,'-m','sjtu_learning_assistant.campus_web_automation_self_test']
-            return subprocess.Popen(prefix+['--worker',str(root)],**kwargs)
+            return subprocess.Popen(prefix+['--worker',str(root)]+(['--cloud'] if cloud_mode else []),**kwargs)
         service=CampusWebService(root,launcher=launch,supported=True)
         broker=CampusWebBroker(root,lambda:service).start();client=CampusWebClient(root)
         scope='synthetic-test-session'
@@ -76,6 +81,16 @@ def run():
             exported=client.call('export',dict(site='questionnaire',export_ref=read['exports'][0]['export_ref']),scope)
             checks['local_statistics']=exported['total_rows']==3 and exported['statistics'][0]['numeric']['mean']==2
         finally:broker.close();service.close()
+        cloud_mode=True;writes=[]
+        cloud_service=CampusWebService(root,launcher=launch,supported=True,cloud_token_handler=writes.append)
+        cloud_service.cloud_binding.validator=lambda token:True
+        try:
+            cloud_service.open('drive')
+            end=time.monotonic()+12
+            while not writes and time.monotonic()<end:time.sleep(.05)
+            checks['cloud_cookie_to_local_configuration']=writes==['synthetic-cloud-user-token']
+            checks['cloud_token_not_in_status']='synthetic-cloud-user-token' not in json.dumps(cloud_service.status())
+        finally:cloud_service.close()
     result={'passed':bool(checks) and all(checks.values()),'synthetic_only':True,'checks':checks}
     print(json.dumps(result,ensure_ascii=False),flush=True)
     return 0 if result['passed'] else 1
@@ -87,7 +102,7 @@ def main(argv=None):
     if args[:1]==['--worker']:
         root=Path(args[1]).resolve()
         if not root.name.startswith('sjtu-campus-automation-test-'):return 2
-        return worker(root)
+        return worker(root,cloud="--cloud" in args)
     return run()
 
 if __name__=='__main__':os._exit(main())

@@ -43,8 +43,8 @@ class CampusExports:
             finally: book.close()
         raise CampusWebError('当前支持CSV和XLSX导出统计，其他格式请在本机打开。')
     def _summarize(self,rows,offset):
-        iterator=iter(rows); headers=[str(v or '')[:100] for v in next(iterator,())][:20]
-        counts=[Counter() for _ in headers]; numeric=[[] for _ in headers]; missing=[0 for _ in headers]; page=[]; total=0; truncated=False
+        iterator=iter(rows); all_headers=list(next(iterator,()));headers=[str(v or '')[:100] for v in all_headers[:20]]
+        counts=[Counter() for _ in headers]; numeric=[[] for _ in headers]; missing=[0 for _ in headers]; page=[]; total=0; truncated=len(all_headers)>20; categorical_truncated=[False for _ in headers]
         for index,row in enumerate(iterator):
             if index>=MAX_ROWS: truncated=True;break
             total+=1
@@ -52,14 +52,16 @@ class CampusExports:
             if offset<=index<offset+50: page.append([v[:400] for v in values])
             for i,v in enumerate(values):
                 if not v.strip(): missing[i]+=1;continue
-                if len(counts[i])<1000 or v in counts[i]: counts[i][v[:400]]+=1
+                key=v[:400]
+                if len(counts[i])<1000 or key in counts[i]: counts[i][key]+=1
+                else: categorical_truncated[i]=True
                 try: number=float(v)
                 except ValueError: continue
                 if math.isfinite(number): numeric[i].append(number)
         stats=[]
         for i,h in enumerate(headers):
             nums=numeric[i]
-            item={'column':h,'missing':missing[i],'top_values':counts[i].most_common(10)}
+            item={'column':h,'missing':missing[i],'top_values':[] if categorical_truncated[i] else counts[i].most_common(10),'categorical_truncated':categorical_truncated[i]}
             if nums: item['numeric']={'count':len(nums),'mean':sum(nums)/len(nums),'min':min(nums),'max':max(nums)}
             stats.append(item)
         return {'status':'ready','headers':headers,'rows':page,'statistics':stats,'total_rows':total,'offset':offset,'next_offset':offset+len(page) if offset+len(page)<total else None,'truncated':truncated,'scope':'最多50000行、20列的本机统计；超限时不是全量结果。'}

@@ -21,6 +21,8 @@ class Site:
 
 @pytest.fixture
 def bridge(tmp_path):
+    import os
+    if os.name != "posix": pytest.skip("Unix socket仅用于当前macOS实验")
     site=Site(); broker=CampusWebBroker(tmp_path,lambda:site).start();client=CampusWebClient(tmp_path)
     try:yield broker,client,site
     finally:broker.close()

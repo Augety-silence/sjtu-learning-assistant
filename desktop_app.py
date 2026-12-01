@@ -692,7 +692,7 @@ class DesktopBridge:
 
     def _campus_service(self):
         if self._campus_browser is None:
-            self._campus_browser = CampusWebService(APP_SUPPORT_DIR)
+            self._campus_browser = CampusWebService(APP_SUPPORT_DIR, cloud_token_handler=lambda token: self._service.save_credential("cloud", token))
         return self._campus_browser
 
     def _campus_web(self, operation: str, payload: Mapping[str, Any]):
