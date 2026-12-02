@@ -245,6 +245,40 @@ def run():
                 checks['chat_loss_cancel_reports_unsaved']=('已核验警告关闭并取消保存' in guarded.content and '保存未完成' in guarded.content)
                 checks['chat_loss_cancel_no_remaining_dialog']=not client.call('read',{'site':'questionnaire'},scope).get('dialog')
             finally:engine.dispose()
+            # 真实WebKit历史与任意域名导航，用本机隔离HTTP夹具；不访问账户。
+            from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+            import threading
+            class NavigationPage(BaseHTTPRequestHandler):
+                def do_GET(self):
+                    body=('<!doctype html><meta charset="utf-8"><h1>导航夹具 '+self.path.split('?')[0]+'</h1>'
+                          '<p id="position">历史位置 one</p><button onclick="history.pushState(null,\'\',\'?same=two\');document.getElementById(\'position\').textContent=\'历史位置 two\'">同页跳转</button>'
+                          '<script>addEventListener("popstate",()=>document.getElementById("position").textContent="历史位置 "+(location.search.includes("same=two")?"two":"one"))</script>').encode()
+                    self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8');self.end_headers();self.wfile.write(body)
+                def log_message(self,*args):pass
+            http=ThreadingHTTPServer(('127.0.0.1',0),NavigationPage)
+            threading.Thread(target=http.serve_forever,daemon=True).start()
+            try:
+                prefix='http://127.0.0.1:'+str(http.server_port)
+                first=client.call('open',{'site':'web','url':prefix+'/one?ticket=synthetic-ticket'},scope)
+                checks['native_url_completion_and_query_redaction']=first['status']=='ready' and first['site']=='web' and '/one' in first['execution']['page']['text'] and 'synthetic-ticket' not in json.dumps(first)
+                page=first['execution']['page'];item=next(i for i in page['items'] if i['label']=='同页跳转')
+                moved=client.call('propose',dict(site='web',snapshot_id=page['snapshot_id'],ref=item['ref'],operation='click'),scope)
+                checks['native_same_document_history_setup']=moved['status']=='applied' and '历史位置 two' in moved['execution']['page']['text']
+                same_back=client.call('navigate',dict(site='web',action='back'),scope)
+                checks['native_same_document_back_ack']=same_back['status']=='ready' and '历史位置 one' in same_back['execution']['page']['text']
+                same_forward=client.call('navigate',dict(site='web',action='forward'),scope)
+                checks['native_same_document_forward_ack']=same_forward['status']=='ready' and '历史位置 two' in same_forward['execution']['page']['text']
+                second=client.call('navigate',{'site':'web','action':'url','url':prefix+'/two'},scope)
+                checks['native_url_same_session_no_window']=second['status']=='ready' and service.processes['default'] is process and service.status()['states'][0].get('visibility')=='hidden'
+                back=client.call('navigate',{'site':'web','action':'back'},scope)
+                checks['native_back_fresh_page']=back['status']=='ready' and '/one' in back['execution']['page']['text']
+                forward=client.call('navigate',{'site':'web','action':'forward'},scope)
+                checks['native_forward_fresh_page']=forward['status']=='ready' and '/two' in forward['execution']['page']['text']
+                reload=client.call('navigate',{'site':'web','action':'reload'},scope)
+                checks['native_reload_fresh_page']=reload['status']=='ready' and '/two' in reload['execution']['page']['text']
+                none=client.call('navigate',{'site':'web','action':'forward'},scope)
+                checks['native_no_history_explicit']=none['status']=='no_history' and not none['navigation']['can_go_forward']
+            finally:http.shutdown();http.server_close()
         finally:broker.close();service.close()
         cloud_mode=True;writes=[]
         cloud_service=CampusWebService(root,launcher=launch,supported=True,cloud_token_handler=writes.append)

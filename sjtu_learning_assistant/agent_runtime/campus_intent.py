@@ -3,8 +3,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import re
+from ..campus_web import address_target, CampusWebError
 
 MARKERS = {
+    'teaching': r'教学信息服务网|个人课表查询|i\.sjtu\.edu\.cn',
     'questionnaire': r'交大问卷|问卷平台|wj\.sjtu\.edu\.cn',
     'drive': r'交大云盘|pan\.sjtu\.edu\.cn',
     'canvas': r'canvas|oc\.sjtu\.edu\.cn',
@@ -12,7 +14,7 @@ MARKERS = {
     'community': r'水源(?:社区)?|shuiyuan\.sjtu\.edu\.cn',
 }
 WEB_CONTEXT = re.compile(r'网页|浏览器|平台|登录|登陆|登录态|会话|页面|校内网站', re.I)
-ACTION = re.compile(r'创建|打开|登录|登陆|读取|查看|填写|编辑|设置题目|题目设置|发布|导出|点击|访问|操作|完成', re.I)
+ACTION = re.compile(r'创建|打开|登录|登陆|读取|查看|查询|填写|编辑|设置题目|题目设置|发布|导出|点击|访问|操作|完成|跳转|导航|后退|回退|返回上一页|前进|刷新', re.I)
 HELP = re.compile(r'在哪|哪里|入口|是否|支持.*吗|能不能|能否|无法|不能|为什么|为啥|什么.*mcp|怎么(?:配置|设置|使用)', re.I)
 NEGATIVE = re.compile(r'不要(?:打开|登录|登陆|访问|操作)|不用(?:打开|登录|登陆|访问)|只(?:解释|说明|设计|写)', re.I)
 
@@ -23,12 +25,20 @@ class CampusIntent:
     profile: str = 'default'
     open_requested: bool = False
     workflow: str | None = None
+    url: str | None = None
 
 
 def campus_intent(text: str) -> CampusIntent | None:
     if not isinstance(text, str):
         return None
     matches = [site for site, pattern in MARKERS.items() if re.search(pattern, text, re.I)]
+    explicit_url = re.search(r'https?://[^\s<>"\'，。！？）】]+|(?<![\w@])(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:/[^\s<>"\'，。！？）】]*)?', text, re.I)
+    target_url = None
+    if explicit_url and ACTION.search(text):
+        address = re.split(r'(?=并(?:查看|读取|查询|访问)|然后(?:查看|读取|查询|访问))',explicit_url[0],maxsplit=1)[0]
+        try:target_url,target_site=address_target(address,matches[0] if len(matches)==1 else 'web')
+        except CampusWebError:pass
+        else:matches=[target_site]
     create_survey = bool(re.search(r'(?:做|制作|新建|创建|建)(?:一[个份张])?.{0,8}问卷', text)) and not re.search(r'只(?:设计|写)|设计一份|(?:生成|导出|写成).{0,8}(?:Word|docx|问卷文档)|创建.{0,8}(?:Word|docx)问卷文档', text, re.I)
     edit_survey = (matches == ['questionnaire'] and bool(re.search(r'编辑|修改题目|保存.*(?:问卷|草稿)|(?:问卷|草稿).*保存', text))
                    and bool(re.search(r'(?:编号|问卷\s*#?|/questionnaire/edit/)\s*[1-9]\d{0,9}', text))
@@ -36,23 +46,25 @@ def campus_intent(text: str) -> CampusIntent | None:
     if not matches and create_survey:
         matches = ['questionnaire']
     # 单纯写作或API配置保持原有工作流，不打开网站。
-    if not WEB_CONTEXT.search(text) and not create_survey and not (matches == ['questionnaire'] and re.search(r'创建|填写|编辑|发布|导出', text)):
+    if not WEB_CONTEXT.search(text) and not target_url and 'teaching' not in matches and not create_survey and not (matches == ['questionnaire'] and re.search(r'创建|填写|编辑|发布|导出', text)):
         return None
     if re.search(r'API|接口|IMAP|SMTP|UserToken|密钥', text, re.I) and not re.search(r'网页登录|浏览器|登录态', text) and not (create_survey or edit_survey):
         return None
-    generic = bool(re.search(r'校内网页|内置浏览器|交大.*网站', text))
+    generic = bool(re.search(r'校内网页|内置浏览器|交大.*网站|(?:浏览器|网页).*(?:后退|回退|前进|刷新|跳转|返回上一页)', text))
     if not matches and not generic:
         if re.search(r'问卷', text) and WEB_CONTEXT.search(text):
             matches = ['questionnaire']
         else:
             return None
-    site = matches[0] if len(matches) == 1 else None
+    site = matches[0] if len(matches) == 1 else 'web' if not matches and generic else None
     profile = 'secondary' if '备用账户' in text else 'default'
     # 指令中的题目内容（如“是否参加”）不能覆盖开头明确的新建意图。
     direct_create = create_survey and bool(re.match(r'^\s*(?:(?:请|帮我|给我|麻烦|帮忙|现在|先|再|我想|我要|想要)\s*)*(?:做|制作|新建|创建|建)', text))
     opening = site is not None and bool(ACTION.search(text) or create_survey) and (direct_create or not HELP.search(text)) and not NEGATIVE.search(text)
     workflow = 'survey_create' if site == 'questionnaire' and create_survey and (opening or direct_create) else 'survey_edit' if edit_survey else None
-    return CampusIntent(site, profile, opening, workflow)
+    # 后退/刷新不能先open示例页，否则会破坏用户当前页面与历史。
+    if re.search(r'后退|回退|返回上一页|前进|刷新',text) and not target_url:opening=False
+    return CampusIntent(site, profile, opening, workflow, target_url if opening else None)
 
 
 # 短追问只继承最近用户的网页任务；遇到新的无关目标即停止。
@@ -76,7 +88,7 @@ def campus_followup(messages, user_text):
     return user_text
 
 CAMPUS_TASK_TOOLS = frozenset({
-    'get_app_guide', 'campus_web_status', 'campus_web_open', 'campus_web_read',
+    'get_app_guide', 'campus_web_status', 'campus_web_open', 'campus_web_navigate', 'campus_web_read',
     'propose_campus_web_action', 'campus_web_read_export', 'campus_survey_read', 'propose_campus_survey_save', 'propose_campus_survey_publish',
     'search_ai_attachments', 'read_ai_attachment_text',
     'list_workspace_files', 'read_workspace_file', 'propose_file_change',
@@ -91,7 +103,11 @@ def capability_prompt(names) -> str:
         return ''
     return (
         '当前安装版已提供校内网页执行能力，无须用户添加MCP。历史回答中“内置浏览器不向AI提供正文、无法点击填写”的说法已经过期，不能作为当前能力依据。'
-        '使用campus_web_status检查本机状态，campus_web_open打开固定平台，campus_web_read读取脱敏后的可见正文、表格和元素ref。'
+        '浏览器工具栏能力已接通：campus_web_open可带url打开任意HTTP/HTTPS网址；campus_web_navigate用action=url和url直接跳转，back后退、forward前进、reload刷新。地址栏和回退是原生浏览器能力，无须在网页DOM中寻找控件，不要求用户手动输入或返回。'
+        '找错页面应直接后退或导航到已知首页；没有历史记录就用url，不能反复读取同一错误页面。导航返回实际site和execution.page，后续调用沿用实际site及新引用；loading才回读等待。使用同一右侧浏览器，不打开额外窗口。'
+        '教学信息服务网为teaching（https://i.sjtu.edu.cn/）。查询“我的课程”必须进入“个人课表查询”并核对学年学期；“上课课程查询”是全校课程浏览，不能当作个人已选课程。已登录且任务明确时直接继续查询，不重复要求确认。'
+        '个人课程信息优先读取“列表”视图；按课程名称去重，分时段或分周上课不算多门课程。星期与节次必须核对所属表格列或列表字段，不能从扁平正文猜测。用户只查课程信息时用一张简洁表格列课程、学分和教师即可，不重复多张同结构表格，不额外重复姓名学号。'
+        '使用campus_web_status检查本机状态，campus_web_read读取脱敏后的可见正文、表格和元素ref。'
         '交大问卷创建和整份题目编辑优先调用propose_campus_survey_save，先campus_survey_read取得既有问卷的revision；用结构化design一次保存全部题目，不再逐项猜测编辑器入口。服务器回读verified、saved才是成功，propose_campus_survey_publish返回published=true和fill_url才可声称发放。调用失败后沿用返回的问卷编号继续，不重复创建。普通页面能力仍可用于预览和其他平台。'
         '添加一个题目后先填写新字段并核对，再添加下一题，不要连续添加默认空题。input即使label为空也能fill，按value识别标题；已存在默认空题就填写或修改题型，不重复添加。同页不同未变化的字段可在一次响应里批量调用填写，执行返回的page是最新引用。'
         '问卷编辑页forms中type来自已添加题目的实际标签，title_ref与fields属于该题。题型选择面板的div只是添加入口。点击题型后必须回读forms核对新增题的type，错了先纠正，不能以applied代替题型正确。form_count为1且只见姓名表示其余题尚未创建，不要重复读取来期待出现未创建题。'

@@ -189,7 +189,7 @@ class AgentLoop:
         if campus is not None:
             plans.append(('campus_web_status', {}))
             if campus.open_requested:
-                plans.append(('campus_web_open', {'site':campus.site, 'profile':campus.profile}))
+                plans.append(('campus_web_open', {'site':campus.site, 'profile':campus.profile, **({'url':campus.url} if campus.url else {})}))
         elif config_change and 'get_system_config' in self.preset.allowed_tools and 'get_system_config' in self.tools.names:
             plans.append(('get_system_config', {}))
         elif app_help:

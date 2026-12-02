@@ -25,7 +25,7 @@ class CampusAIAcceptance:
                     self.authorization={'authorized':state in {'ready','migration_required'},'state':state}
                 return dict(self.authorization)
         if operation=='test_ai_start':
-            if arguments not in ({'scenario':'survey_release'}, {'scenario':'public_attachment_create'}, {'scenario':'survey_branching'}, {'scenario':'survey_branching_recheck'}):raise CampusWebError('验收场景无效。')
+            if arguments not in ({'scenario':'survey_release'}, {'scenario':'public_attachment_create'}, {'scenario':'survey_branching'}, {'scenario':'survey_branching_recheck'}, {'scenario':'teaching_courses'}):raise CampusWebError('验收场景无效。')
             with self.lock:
                 for task in self.tasks:
                     if self.bridge._service.ai_task_status(task)['task']['status'] not in {'completed','failed','cancelled'}:
@@ -74,6 +74,9 @@ class CampusAIAcceptance:
                             '核对第一题“是否参加活动”的参加、未参加、退出问卷三条条件路径：'
                             '参加显示满意度和其他建议；未参加显示未参加原因和其他建议；退出问卷隐藏全部后续题。'
                             '备注使用纯文本，条件依赖用前置题目准确标题和选项。已经授权直接完成，不再询问是否继续。')
+                if arguments['scenario']=='teaching_courses':
+                    title=None
+                    prompt='登录教学信息服务网查询我的课程信息'
                 session=self.bridge._ai_chat_new({'model':'deepseek-chat','thinking_depth':'standard','preset_id':'general'})
                 value=self.bridge._ai_chat_stream_start({'session_id':session['id'],'content':prompt,'model':'deepseek-chat','thinking_depth':'standard','preset_id':'general', **({'attachment_ids': attachment_ids} if attachment_ids else {})})
                 task=value['task']['id'];self.tasks.add(task)

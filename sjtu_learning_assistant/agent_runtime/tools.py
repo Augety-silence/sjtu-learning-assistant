@@ -254,7 +254,7 @@ class ReadOnlyToolRegistry:
             self._handlers["read_course_file_text"] = self._read_course_file_text
         if campus_web is not None:
             from ..campus_web_automation import schemas
-            operations = {'campus_web_status':'status','campus_web_open':'open','campus_web_read':'read','propose_campus_web_action':'propose','campus_web_read_export':'export','campus_survey_read':'survey_read','propose_campus_survey_save':'survey_save','propose_campus_survey_publish':'survey_publish'}
+            operations = {'campus_web_status':'status','campus_web_open':'open','campus_web_navigate':'navigate','campus_web_read':'read','propose_campus_web_action':'propose','campus_web_read_export':'export','campus_survey_read':'survey_read','propose_campus_survey_save':'survey_save','propose_campus_survey_publish':'survey_publish'}
             for definition in schemas():
                 function = definition['function']; name = function['name']
                 if name == 'propose_campus_web_action':
@@ -367,7 +367,7 @@ class ReadOnlyToolRegistry:
                 self._campus_snapshot_sequence = getattr(self, '_campus_snapshot_sequence', 0) + 1
                 handle = 'p' + str(self._campus_snapshot_sequence)
                 snapshots = getattr(self, '_campus_snapshot_refs', {})
-                snapshots[handle] = (raw.get('site'),raw.get('profile','default'),page['snapshot_id'])
+                snapshots[handle] = (page.get('site',result.get('site',raw.get('site'))),page.get('profile',result.get('profile',raw.get('profile','default'))),page['snapshot_id'])
                 self._campus_snapshot_refs = dict(list(snapshots.items())[-8:])
                 page = dict(page, snapshot_id=handle)
                 page['items'] = [{k:v for k,v in item.items() if v != '' and not (k == 'disabled' and v is False)} for item in page.get('items',[])]
@@ -379,7 +379,7 @@ class ReadOnlyToolRegistry:
                 page['text_truncated'] = len(text) > 6000
                 if operation == 'read': result = page
                 else: result = dict(result, execution=dict(result['execution'],page=page))
-            return result, {'operation':operation,'site':raw.get('site')}
+            return result, {'operation':operation,'site':result.get('site',raw.get('site')),'action':raw.get('action'),'status':result.get('status')}
         except CampusWebError as exc:
             recovery = None
             if exc.category == 'conflict' and operation.startswith('survey_') and raw.get('questionnaire_id'):

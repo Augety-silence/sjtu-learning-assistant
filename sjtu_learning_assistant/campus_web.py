@@ -18,6 +18,7 @@ SITES = {
     'mail': ('交大邮箱', 'https://mail.sjtu.edu.cn/'),
     'questionnaire': ('交大问卷', 'https://wj.sjtu.edu.cn/questionnaire/list'),
     'community': ('水源社区', 'https://shuiyuan.sjtu.edu.cn/'),
+    'teaching': ('教学信息服务网', 'https://i.sjtu.edu.cn/'),
     'web': ('网页', 'https://example.com/'),
 }
 PROFILES = {'default': '默认账户', 'secondary': '备用账户'}
@@ -158,6 +159,9 @@ class CampusWebService:
                             visibility = value.get('visibility')
                             if visibility in {'visible', 'hidden'}:
                                 self.states[profile]['visibility'] = visibility
+                            navigation = value.get('navigation')
+                            if type(navigation) is dict:
+                                self.states[profile]['navigation'] = {k:v for k,v in navigation.items() if k in {'can_go_back','can_go_forward'} and type(v) is bool}
                 except (ValueError, TypeError, AttributeError):
                     continue
         finally:
@@ -211,7 +215,7 @@ class CampusWebService:
             self._send(profile,'mount',site,{'rect':rect,'visible':visible,'detached':detached,**({'revision':revision} if revision is not None else {})})
         return {'status':'mounted' if visible else 'hidden'}
 
-    def navigate(self, site, profile, action, url=None):
+    def navigate(self, site, profile, action, url=None, *, wait=False):
         site=validate_site(site);profile=validate_profile(profile)
         if action not in {'back','forward','reload','url'}:raise CampusWebError('不支持的网页导航。')
         payload={'action':action}
@@ -219,10 +223,34 @@ class CampusWebService:
             url, site = address_target(url, site)
             payload['url']=url
         elif url is not None:raise CampusWebError('该导航操作不接受网址。')
-        with self.lock:
-            if self.closed or not self.supported:raise CampusWebError('当前系统不支持内嵌校内网页。')
-            self._send(profile,'navigate',site,payload)
-        return {'status':'dispatched'}
+        # 模型导航串行等待原生加载回执；工具栏仍可异步响应。
+        with self.rpc_locks[profile]:
+            identity = uuid.uuid4().hex if wait else None
+            ready = threading.Event(); response = {}
+            try:
+                with self.lock:
+                    if self.closed or not self.supported:raise CampusWebError('当前系统不支持内嵌校内网页。')
+                    state = self.states.get(profile, {})
+                    if state.get('phase') == 'clearing':raise CampusWebError('正在清除网页登录数据，请稍后导航。')
+                    if action != 'url' and profile not in self.processes:
+                        return dict(status='no_history' if action != 'reload' else 'not_open', site=site, profile=profile, action=action)
+                    self.states[profile] = dict(state, phase='opening', site=site)
+                    if identity:
+                        # _send可能首次启动进程，因此先发再登记；读取线程受同一锁保护。
+                        self._send(profile,'navigate',site,dict(payload,request_id=identity))
+                        self.pending[identity] = (self.processes[profile],ready,response)
+                    else:self._send(profile,'navigate',site,payload)
+                if not wait:return dict(status='dispatched',site=site,profile=profile,action=action)
+                if not ready.wait(18):
+                    with self.lock: actual = self.states.get(profile, {}).get('site',site)
+                    return dict(status='loading',site=actual,profile=profile,action=action,instruction='导航尚未确认完成，读取当前页面等待就绪；不要操作旧引用。')
+                result = response.get('result')
+                if type(result) is not dict:raise CampusWebError('网页导航没有有效回执。')
+                if result.get('error'):raise CampusWebError(result['error'],category=result.get('category','execution'))
+                return dict(result,profile=profile,action=action)
+            finally:
+                if identity:
+                    with self.lock:self.pending.pop(identity,None)
 
     def clear(self, profile='default', *, confirmed=False):
         profile = validate_profile(profile)

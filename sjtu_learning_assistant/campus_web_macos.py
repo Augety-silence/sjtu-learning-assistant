@@ -279,7 +279,11 @@ class CampusBrowser:
         if self.controlled and view == self.web:
             parts=urlsplit(str(url.absoluteString())) if url else None
             safe_url=parts._replace(query='',fragment='').geturl() if host and parts else ''
-            print(json.dumps(dict(phase=phase,site=self.site,host=host,url=safe_url,display_url=actual_url if host else '',auth=self.auth,quality=self.quality,session=dict(self.session_cache.status(),sso_attempts=sum(self.sso_attempts.values())),placement=self.placement,visibility='visible' if self.placement=='embedded' or self.window and self.window.isVisible() else 'hidden')),file=self.event_stream,flush=True)
+            navigation={'can_go_back':bool(self.web.canGoBack()),'can_go_forward':bool(self.web.canGoForward())}
+            print(json.dumps(dict(phase=phase,site=self.site,host=host,url=safe_url,display_url=actual_url if host else '',auth=self.auth,quality=self.quality,session=dict(self.session_cache.status(),sso_attempts=sum(self.sso_attempts.values())),placement=self.placement,navigation=navigation,visibility='visible' if self.placement=='embedded' or self.window and self.window.isVisible() else 'hidden')),file=self.event_stream,flush=True)
+            if phase in {'loaded','authenticating','failed','blocked'} and getattr(self,'pending_navigation',None):
+                identity=self.pending_navigation;self.pending_navigation=None
+                print(json.dumps({'request_id':identity,'result':{'status':'ready' if phase=='loaded' else 'needs_login' if phase=='authenticating' else phase,'site':self.site,'url':safe_url,'navigation':navigation}},ensure_ascii=False),file=self.event_stream,flush=True)
 
     def restore_session(self):
         generation=self.session_generation
@@ -303,7 +307,9 @@ class CampusBrowser:
                     if self.stopping or self.clearing or generation!=self.session_generation:return
                     self.session_ready=True
                     site=self.session_pending_site;self.session_pending_site=None
-                    if site:self.open_site(site)
+                    navigation=getattr(self,'session_pending_navigation',None);self.session_pending_navigation=None
+                    if navigation:self.handle(navigation)
+                    elif site:self.open_site(site)
                     self.checkpoint_session()
                 if not missing:ready();return
                 def restored():
@@ -528,7 +534,22 @@ class CampusBrowser:
             self.mount(value['rect'],value['visible'],value['detached'])
             if value['visible'] and self.web.URL() is None:self.open_site(value['site'])
         elif value.get('command') == 'navigate':
+            if not self.session_ready:
+                self.session_pending_navigation=value
+                return
             action=value.get('action')
+            identity=value.get('request_id')
+            if getattr(self,'pending_navigation',None):
+                print(json.dumps({'request_id':self.pending_navigation,'result':{'status':'superseded','site':self.site}}),file=self.event_stream,flush=True)
+            self.pending_navigation=identity
+            if action in {'back','forward'} and not (self.web.canGoBack() if action=='back' else self.web.canGoForward()):
+                self.pending_navigation=None
+                self.emit('loaded' if self.web.URL() else 'closed',self.web)
+                if identity:print(json.dumps({'request_id':identity,'result':{'status':'no_history','site':self.site,'navigation':{'can_go_back':bool(self.web.canGoBack()),'can_go_forward':bool(self.web.canGoForward())},'instruction':'没有可用历史记录，可用url直接导航到已知网址。'}}),file=self.event_stream,flush=True)
+                return
+            self.emit('opening',self.web)
+            before_item=self.web.backForwardList().currentItem()
+            target_item=self.web.backForwardList().backItem() if action=='back' else self.web.backForwardList().forwardItem() if action=='forward' else None
             if action=='back':self.web.goBack()
             elif action=='forward':self.web.goForward()
             elif action=='reload':self.web.reload()
@@ -536,9 +557,22 @@ class CampusBrowser:
                 target,site=address_target(value.get('url'),value.get('site',self.site))
                 self.site=site
                 self.web.loadRequest_(Foundation.NSURLRequest.requestWithURL_(Foundation.NSURL.URLWithString_(target)))
+            if action in {'back','forward'}:
+                # pushState/片段或缓存恢复不一定触发didFinish，按原生历史条目核对完成。
+                self.poll_history_navigation(identity,before_item,target_item)
         elif value.get('command') == 'open' and value.get('site') in SITES: self.open_site(value['site'])
         elif value.get('command') == 'clear': self.clear()
         elif value.get('command') == 'automation': self.automation(value)
+
+    def poll_history_navigation(self, identity, before_item, target_item, attempts=0):
+        if self.stopping or self.clearing:return
+        if identity and getattr(self,'pending_navigation',None)!=identity:return
+        current_item=self.web.backForwardList().currentItem()
+        if not self.web.isLoading() and current_item!=before_item and current_item==target_item:
+            self.emit('loaded',self.web)
+            return
+        if attempts<150:
+            AppHelper.callLater(.1,self.poll_history_navigation,identity,before_item,target_item,attempts+1)
 
     def window_closed(self, window):
         for view,item in tuple(self.views.items()):

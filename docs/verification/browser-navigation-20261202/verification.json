@@ -1,0 +1,134 @@
+{
+  "version": "2.1.0",
+  "environment": "用户本机macOS",
+  "source_hashes": {
+    "sjtu_learning_assistant/campus_web.py": "cd597059e922767485b8c58a797011e7dbee4076ae19b4989b07a48cda6691fd",
+    "sjtu_learning_assistant/campus_web_macos.py": "97e343bd003bf305ec6957af2046dcdfb0e2bf8903ae28c626da06329c8cfe2b",
+    "sjtu_learning_assistant/campus_web_automation.py": "840657a56d9fc7328c180a12e331aa97827e1026aafe1701574864bf15c68e4c",
+    "sjtu_learning_assistant/agent_runtime/tools.py": "d8810d538faacc4d4de13cc35d14c7d72e0835783e97661cbf14a82235d6f2f3",
+    "sjtu_learning_assistant/agent_runtime/campus_intent.py": "1c24d30f01f8c446035dfdbe96fc9f86f194e7cada7f9a8cd3b86887c6f3c83e",
+    "sjtu_learning_assistant/agent_runtime/loop.py": "c2559159a8da54f95e5b1e48555e87f57cdef669c116be252ca5fc8523b48c45",
+    "sjtu_learning_assistant/agent_runtime/presets.py": "ca5a42a1b9a644f84fcde90b7c37d4c74c3f27d25a3638db32c6e831bb376cb4",
+    "agent_presets/manifest.json": "5271cf8a48c418ee7688ce1056d91ff5fb6824995b50ab83f2de9f6e3e6563f7",
+    "sjtu_learning_assistant/campus_web_acceptance.py": "8090d890b345dc6b45f75154db438198f2b24d0c617080c7e8bba5755ca801c4",
+    "sjtu_learning_assistant/campus_web_automation_self_test.py": "7ad2ee211ca0358c615abbc2b8067da469dbe6b6e2ab708a42bbc8b9ab6c9f3f",
+    "sjtu_learning_assistant/agent_runtime/output_guard.py": "17e4e29a8ce24a05f2aea14b175c1dbf7a89ceaeeff44d362658e8bb96dc1dd5",
+    "tests/test_browser_navigation.py": "9633abd99474befa7abed4673e80ec4dbeaa4c72bda10434a4b8c258f5ec4bdb"
+  },
+  "regression": {
+    "passed": 148,
+    "subtests": 19,
+    "baseline_calendar_step_failures": 2,
+    "baseline_failures_reproduced": true
+  },
+  "native": {
+    "cross_document_back": true,
+    "cross_document_forward": true,
+    "same_document_back": true,
+    "same_document_forward": true,
+    "reload": true,
+    "no_history": true,
+    "query_redacted": true,
+    "same_session": true,
+    "frozen_checks_passed": true
+  },
+  "application": {
+    "installed": true,
+    "normal_exit": true,
+    "protected_files": 71039,
+    "protected_files_changed": 0,
+    "frontend_files_matched": 277,
+    "standalone_browser_windows": false
+  },
+  "actual_ai": {
+    "task_id": "29ed6dd3-6883-4b5e-90ac-9c236110ce23",
+    "session_id": "091520d4-479a-45b3-be93-20b5a34ea93c",
+    "status": "completed",
+    "model": "deepseek-chat",
+    "model_calls": 11,
+    "tools": [
+      {
+        "name": "campus_web_status",
+        "status": "ok",
+        "action": null,
+        "site": null
+      },
+      {
+        "name": "campus_web_open",
+        "status": "ok",
+        "action": null,
+        "site": "teaching"
+      },
+      {
+        "name": "campus_web_status",
+        "status": "ok",
+        "action": null,
+        "site": null
+      },
+      {
+        "name": "campus_web_open",
+        "status": "ok",
+        "action": null,
+        "site": "teaching"
+      },
+      {
+        "name": "campus_web_read",
+        "status": "ok",
+        "action": null,
+        "site": "teaching"
+      },
+      {
+        "name": "campus_web_navigate",
+        "status": "ok",
+        "action": "url",
+        "site": "teaching"
+      },
+      {
+        "name": "campus_web_read",
+        "status": "ok",
+        "action": null,
+        "site": "teaching"
+      },
+      {
+        "name": "campus_web_navigate",
+        "status": "ok",
+        "action": "url",
+        "site": "teaching"
+      },
+      {
+        "name": "campus_web_read",
+        "status": "ok",
+        "action": null,
+        "site": "teaching"
+      },
+      {
+        "name": "propose_campus_web_action",
+        "status": "ok",
+        "action": null,
+        "site": "teaching"
+      },
+      {
+        "name": "propose_campus_web_action",
+        "status": "ok",
+        "action": null,
+        "site": "teaching"
+      },
+      {
+        "name": "propose_campus_web_action",
+        "status": "ok",
+        "action": null,
+        "site": "teaching"
+      }
+    ],
+    "term": "2026-2027 第1学期",
+    "course_count": 8,
+    "credits": 22.0,
+    "summary_verified": true
+  },
+  "limitations": [
+    "模型补充的星期安排未可靠核对，不能据此认为逐节课表准确",
+    "通用桌面其他应用窗口控制未接入",
+    "未覆盖Windows原生导航",
+    "旧下载DMG未替换"
+  ]
+}

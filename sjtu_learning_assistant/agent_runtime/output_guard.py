@@ -12,11 +12,18 @@ class ModelOutputLoopInterrupt(RuntimeError):
 def has_output_loop(text: str) -> bool:
     # 有界窗口，避免逐 token 扫描整篇长文；先排除可能合法重复的代码。
     text = re.sub(r"```[^\n]*\n[\s\S]*?(?:```|$)", "", text)[-6000:]
+    # 多张正常表格可复用同一表头；流中第四张表头的分隔线尚未收完时也不能误报。
+    rows = text.splitlines()
+    original_text = text
+    separator = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$")
+    headers = {re.sub(r"\s+", "", rows[i-1]) for i,row in enumerate(rows) if i and separator.fullmatch(row) and '|' in rows[i-1]}
+    text = '\n'.join(row for row in rows if not separator.fullmatch(row) and re.sub(r"\s+", "", row) not in headers)
     text = re.sub(r"\b[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4,12}){2,}\b", "<id>", text)
     lines = [re.sub(r"\s+", "", line) for line in re.split(r"[。！？\n]+", text)]
     if any(count >= 4 for line, count in Counter(lines).items() if len(line) >= 24):
         return True
-    paragraphs = [re.sub(r"\s+", "", part) for part in text.split("\n\n")]
+    paragraphs = [re.sub(r"\s+", "", part) for part in original_text.split("\n\n")
+                  if any(row.strip() and not separator.fullmatch(row) and re.sub(r"\s+", "", row) not in headers for row in part.splitlines())]
     if any(count >= 3 for part, count in Counter(paragraphs).items() if len(part) >= 60):
         return True
     compact = re.sub(r"\s+", "", text)
