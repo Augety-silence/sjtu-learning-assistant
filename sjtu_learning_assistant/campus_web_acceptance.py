@@ -13,6 +13,8 @@ class CampusAIAcceptance:
     def __call__(self, operation, arguments, scope):
         if not local_test_enabled(self.root) or scope!='local-ai-acceptance':
             raise CampusWebError('本机 AI 验收未启用。')
+        if operation=='test_ai_speech':
+            return self._speech(arguments)
         if operation=='test_ai_browser_ui':
             return self._browser_ui(arguments)
         if operation=='test_ai_authorize':
@@ -159,6 +161,10 @@ class CampusAIAcceptance:
     def _browser_ui(self, arguments):
         """只允许固定的应用侧栏验收动作，调用方不能提供脚本、网址或网页内容。"""
         actions={
+            'speech_config': "location.hash='/settings';setTimeout(()=>{const b=[...document.querySelectorAll('.v2-settings-workspace nav button')].find(e=>e.textContent.trim()==='账户与连接');b?.click();setTimeout(()=>{const c=[...document.querySelectorAll('.configuration-card')].find(e=>e.querySelector('h4')?.textContent==='语音识别');c?.querySelector('button')?.click()},80)},200);true",
+            'speech_select': "(()=>{const e=document.querySelector('#speech-provider');if(!e)throw Error('speech-settings-not-ready');Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(e,'sjtu');e.dispatchEvent(new Event('change',{bubbles:true}));return true})()",
+            'speech_save': "(()=>{const b=[...document.querySelectorAll('.asr-settings-panel button')].find(e=>e.textContent.trim()==='保存语音配置');if(!b||b.disabled)throw Error('speech-save-not-ready');b.click();return true})()",
+            'speech_login': "(()=>{const b=[...document.querySelectorAll('.asr-settings-panel button')].find(e=>e.textContent.trim()==='登录交大转录');if(!b||b.disabled)throw Error('speech-login-not-ready');b.click();return true})()",
             'school_config': "location.hash='/settings';setTimeout(()=>{const b=[...document.querySelectorAll('.v2-settings-workspace nav button')].find(e=>e.textContent.trim()==='账户与连接');if(b)b.click();setTimeout(()=>{const c=[...document.querySelectorAll('.configuration-card')].find(e=>e.querySelector('h4')?.textContent==='AI 模型');c?.querySelector('button')?.click();setTimeout(()=>document.querySelector('#school-source-choice')?.click(),50)},80)},200);true",
             'school_acquire': "(()=>{const s=document.querySelector('[aria-label=\"致远一号连接\"]'),b=s&&[...s.querySelectorAll('button')].find(e=>e.textContent.trim()==='使用致远一号配置');if(!b||b.disabled)throw Error('school-api-not-ready');b.click();return true})()",
             'school_login': "(()=>{const s=document.querySelector('[aria-label=\"致远一号连接\"]'),b=s&&[...s.querySelectorAll('button')].find(e=>['登录交我办','前往交我办'].includes(e.textContent.trim()));if(!b||b.disabled)throw Error('school-login-not-ready');b.click();return true})()",
@@ -230,3 +236,38 @@ class CampusAIAcceptance:
         AppHelper.callAfter(browser.web.evaluateJavaScript_inFrame_inContentWorld_completionHandler_,source,None,browser.automation_world,finished)
         done.wait(5)
         return result
+
+
+    def _speech(self, arguments):
+        """固定合成样本通过现有前端录音停止/上传/草稿回填链路；不采集麦克风。"""
+        if set(arguments) != {"action"} or arguments["action"] not in {"connection", "fixture", "status", "stop"}:
+            raise CampusWebError("语音验收动作无效。")
+        evaluate = getattr(self.bridge, "_campus_ui_evaluate", None)
+        if evaluate is None:
+            raise CampusWebError("应用主界面未就绪。")
+        action = arguments["action"]
+        if action == "connection":
+            return dict(self.bridge._speech_provider_status({}), runtime="installed_application")
+        if action == "status":
+            ui = evaluate("(()=>{const e=document.querySelector('.ai-composer-input'),v=document.querySelector('.ai-voice-button'),s=document.querySelector('#speech-provider');return {draft:e?.value||'',voice_state:v?.dataset.voiceState,has_attachments:!!document.querySelector('.ai-attachment-chip'),settings_source:s?.value,dialog:!!document.querySelector('.config-dialog'),has_key:!!document.querySelector('.asr-settings-panel input[type=password]'),controls:[...document.querySelectorAll('.asr-settings-panel button,.asr-settings-panel select')].filter(x=>x.getClientRects().length).map(x=>({label:x.getAttribute('aria-label')||x.textContent.trim(),height:x.getBoundingClientRect().height})),message_count:document.querySelectorAll('.ai-message').length}})()")
+            return {"ui": ui, "provider": self.bridge._service._effective_settings().asr_provider, "runtime": "installed_application"}
+        if action == "stop":
+            result = evaluate("(()=>{const b=document.querySelector('.ai-voice-button');if(b?.dataset.voiceState!=='recording')throw Error('fixture-not-recording');b.click();return true})()")
+            return {"dispatched": result is True, "runtime": "installed_application"}
+        if self.bridge._service._effective_settings().asr_provider != "sjtu":
+            raise CampusWebError("请先保存交大语音来源。")
+        if not evaluate("(()=>{const e=document.querySelector('.ai-composer-input'),b=document.querySelector('.ai-voice-button');return !!e&&!e.value&&!document.querySelector('.ai-attachment-chip')&&b?.dataset.voiceState==='idle'})()"):
+            raise CampusWebError("请在空白的新验收会话中测试语音。")
+        import tempfile, subprocess, base64, json
+        from pathlib import Path
+        from .media_features import _ffmpeg_executable
+        with tempfile.TemporaryDirectory(prefix="sjtu-speech-acceptance-") as name:
+            root = Path(name); source = root / "sample.aiff"; target = root / "sample.m4a"
+            subprocess.run(["/usr/bin/say", "-v", "Tingting", "-r", "180", "-o", str(source),
+                "这是交大语音接口测试。今天学习线性代数，矩阵乘法和特征值。下周二上午九点上课。"], check=True, capture_output=True, timeout=30)
+            subprocess.run([_ffmpeg_executable(), "-nostdin", "-y", "-i", str(source), "-ar", "16000", "-ac", "1", "-c:a", "aac", str(target)], check=True, capture_output=True, timeout=30)
+            encoded = json.dumps(base64.b64encode(target.read_bytes()).decode())
+        # 只替换合成录音源；AIVoiceInput的停止、上传和onText保持生产代码。
+        script = """(()=>{const b=document.querySelector('.ai-voice-button');const previous={platform:Object.getOwnPropertyDescriptor(navigator,'platform'),devices:Object.getOwnPropertyDescriptor(navigator,'mediaDevices'),recorder:window.MediaRecorder};Object.defineProperty(navigator,'platform',{value:'SyntheticAcceptance',configurable:true});Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async()=>({getTracks:()=>[{stop:()=>{}}]})},configurable:true});const bytes=Uint8Array.from(atob(ENCODED),c=>c.charCodeAt(0));window.MediaRecorder=class{static isTypeSupported(t){return t==='audio/mp4'}constructor(){this.mimeType='audio/mp4';this.state='inactive'}start(){this.state='recording';this.ondataavailable?.({data:new Blob([bytes],{type:this.mimeType})})}stop(){this.state='inactive';this.onstop?.()}};b.click();setTimeout(()=>{if(previous.platform)Object.defineProperty(navigator,'platform',previous.platform);else delete navigator.platform;if(previous.devices)Object.defineProperty(navigator,'mediaDevices',previous.devices);else delete navigator.mediaDevices;window.MediaRecorder=previous.recorder},10000);return true})()""".replace("ENCODED", encoded)
+        evaluate(script)
+        return {"dispatched": True, "sample": "system_synthesized", "microphone_captured": False, "runtime": "installed_application"}

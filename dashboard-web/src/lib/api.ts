@@ -366,6 +366,7 @@ export function updateSettings(
       | "ai_model"
       | "asr_endpoint"
       | "asr_model"
+      | "asr_provider"
       | "ai_chat_send_shortcut"
       | "ai_chat_font_size"
       | "ai_reply_language"
@@ -397,6 +398,20 @@ export function testAiConnection() {
   return invoke<{ ok: boolean; model: string; category: string }>(
     "settings_ai_test",
   );
+}
+
+export function getSpeechProviderStatus() {
+  return invoke<{ provider: "sjtu"; connected: boolean; message: string }>(
+    "speech_provider_status",
+  );
+}
+
+export async function openSpeechLogin() {
+  await invoke("campus_web_open", { site: "transcribe", profile: "default" });
+  localStorage.setItem("sjtu.ai.browser-site", "transcribe");
+  localStorage.setItem("sjtu.ai.browser-open", "true");
+  window.location.hash = "/ai-chat";
+  window.dispatchEvent(new Event("sjtu-open-ai-browser"));
 }
 
 export function transcribeSelectedAudio() {

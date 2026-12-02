@@ -81,6 +81,7 @@ class LocalSettingsTests(unittest.TestCase):
                 "ai_key_saved",
                 "asr_endpoint",
                 "asr_model",
+                "asr_provider",
                 "asr_key_saved",
                 "recording_asr_enabled",
                 "recording_asr_paused",

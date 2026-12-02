@@ -153,3 +153,18 @@
 .ai-voice-button[data-voice-state="recording"] .ai-voice-wave { animation:voice-wave-fade 1200ms ease-in-out infinite; }
 .ai-voice-button[data-voice-visible="false"] :is(.ai-voice-wave,.ai-spin),[hidden] .ai-voice-button :is(.ai-voice-wave,.ai-spin) { animation-play-state:paused; }
 @media (prefers-reduced-motion:reduce) { .ai-voice-button .ai-voice-wave { animation:none!important; } }
+
+/* 两途径配置固定外框，切换内容和出现滚动条时不重新居中。 */
+:root[data-ui-release="2"] :is(.config-dialog-layer,.extension-modal-layer)[data-stable-frame="true"]{
+ --source-dialog-top:clamp(12px,8dvh,72px);align-items:flex-start;padding-top:var(--source-dialog-top);
+}
+:root[data-ui-release="2"] [data-stable-frame="true"]>:is(.config-dialog,.extension-modal){
+ height:min(680px,calc(100dvh - var(--source-dialog-top) - 24px));
+ max-height:calc(100dvh - var(--source-dialog-top) - 24px);overflow:hidden;
+}
+:root[data-ui-release="2"] [data-stable-frame="true"] :is(.extension-modal-body,#ai-config-panel-chat){
+ flex:1;min-height:0;overflow:auto;scrollbar-gutter:stable;
+}
+
+:root[data-ui-release="2"] .ai-source-switch{width:100%}
+:root[data-ui-release="2"] .ai-source-switch .v2-tab[data-state="active"]{background:transparent;box-shadow:none}

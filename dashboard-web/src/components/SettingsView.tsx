@@ -690,7 +690,11 @@ export function SettingsView({
                     : "config-status"
                 }
               >
-                {status.asr_key_saved ? "已配置" : "未配置"}
+                {status.asr_provider === "sjtu"
+                  ? "交大转录"
+                  : status.asr_key_saved
+                    ? "已配置"
+                    : "未配置"}
               </span>
             </div>
             <Button
@@ -844,6 +848,7 @@ export function SettingsView({
         <ExtensionConfigDialog
           title="语音识别配置"
           className="speech-config-dialog"
+          stableFrame
           onClose={() => {
             if (!busy) setASREditing(false);
           }}
@@ -1009,6 +1014,7 @@ function ConfigDialog({
   return createPortal(
     <div
       className="config-dialog-layer"
+      data-stable-frame={kind === "ai" || undefined}
       style={{ background: "transparent" }}
       data-modal-layer
       data-motion-layer="modal"

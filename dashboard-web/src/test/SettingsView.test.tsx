@@ -162,10 +162,15 @@ describe("SettingsView", () => {
     expect(screen.queryByRole("button", { name: "保存语音配置" })).toBeNull();
     fireEvent.click(buttons[4]);
     expect(screen.getByRole("dialog", { name: "语音识别配置" })).toBeTruthy();
-    expect(screen.getByText("配置说明").closest("details")).toHaveProperty(
-      "open",
-      true,
-    );
+    expect(
+      screen
+        .getByRole("tab", { name: "自定义 API" })
+        .getAttribute("aria-selected"),
+    ).toBe("true");
+    expect(
+      screen.getByRole("dialog", { name: "语音识别配置" }).parentElement
+        ?.dataset.stableFrame,
+    ).toBe("true");
     expect(screen.getByText("AI 对话语音输入")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "关闭配置窗口" }));
     fireEvent.click(buttons[3]);

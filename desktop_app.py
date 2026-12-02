@@ -481,6 +481,7 @@ class DesktopBridge:
         self._drive_pending_downloads: dict[str, tuple[Any, tuple[str, ...], float]] = {}
         self._command_runner = command_runner or subprocess.run
         self._handlers: dict[str, Callable[[Mapping[str, Any]], Any]] = {
+            'speech_provider_status': lambda payload: self._speech_provider_status(payload),
             'school_model_status': lambda payload: self._school_model_api('status', payload),
             'school_model_check': lambda payload: self._school_model_api('check', payload),
             'school_model_import': lambda payload: self._school_model_api('import', payload),
@@ -815,6 +816,7 @@ class DesktopBridge:
                 "ai_model",
                 "asr_endpoint",
                 "asr_model",
+                "asr_provider",
                 "ai_chat_send_shortcut",
                 "ai_chat_font_size",
                 "ai_reply_language",
@@ -839,6 +841,20 @@ class DesktopBridge:
         _empty_payload(payload)
         return self._service.test_ai_connection()
 
+    def _school_transcription(self):
+        from sjtu_learning_assistant.sjtu_transcription import SchoolTranscription
+        campus = self._campus_service()
+        with campus.lock:
+            if not getattr(campus, '_transcription_service', None):
+                campus._transcription_service = SchoolTranscription(APP_SUPPORT_DIR, campus.transcription_cookie_snapshot)
+            binding = campus._transcription_service
+        self._service._sjtu_transcriber = binding
+        return binding
+
+    def _speech_provider_status(self, payload):
+        _empty_payload(payload)
+        return self._school_transcription().probe()
+
     def _speech_input(self, payload):
         _only_keys(payload, {'action', 'recording_id', 'content_base64', 'mime_type'})
         action = payload.get('action')
@@ -846,6 +862,8 @@ class DesktopBridge:
                     'finish': {'action', 'recording_id'}, 'upload': {'action', 'content_base64', 'mime_type'}}
         if action not in expected or set(payload) != expected[action]:
             raise DashboardError('语音输入参数不正确。')
+        if self._service._effective_settings().asr_provider == 'sjtu':
+            self._school_transcription()
         return self._service.speech_input(action, recording_id=payload.get('recording_id'),
             content_base64=payload.get('content_base64'), mime_type=payload.get('mime_type'))
 
@@ -857,6 +875,8 @@ class DesktopBridge:
         if not selected:
             return {"cancelled": True}
         # 路径只能来自原生文件选择器，前端不能传任意文件路径。
+        if self._service._effective_settings().asr_provider == 'sjtu':
+            self._school_transcription()
         return self._service.transcribe_selected_audio(Path(selected))
 
     def _course_markdown_recover(self, payload):

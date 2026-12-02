@@ -1,0 +1,163 @@
+{
+  "passed": true,
+  "runtime": "installed_application",
+  "reference": "这是交大语音接口测试。今天学习线性代数，矩阵乘法和特征值。下周二上午九点上课。",
+  "result": {
+    "ui": {
+      "draft": "这是交大语音接口测试，今天学习线性代数矩阵乘法和特征值，下周二上午9点上课。",
+      "voice_state": "idle",
+      "has_attachments": false,
+      "dialog": false,
+      "has_key": false,
+      "controls": [],
+      "message_count": 0
+    },
+    "provider": "sjtu",
+    "runtime": "installed_application"
+  },
+  "sample": "system_synthesized",
+  "hardware_microphone_tested": false,
+  "ai_optimization_called": false,
+  "automatically_sent": false,
+  "connection": {
+    "provider": "sjtu",
+    "connected": true,
+    "message": "交大转录已连接，无需语音密钥。",
+    "runtime": "installed_application"
+  },
+  "browser": {
+    "ui": {
+      "conversation": true,
+      "panel": true,
+      "config": false,
+      "popup_button": false,
+      "address_editable": true,
+      "external_address_preserved": false,
+      "fixture_attachment": false,
+      "composer_focused": true,
+      "viewport": {
+        "x": 571,
+        "y": 87,
+        "width": 709,
+        "height": 705
+      }
+    },
+    "native": [
+      {
+        "placement": "embedded",
+        "window_visible": false,
+        "surface_hidden": false,
+        "alive": true,
+        "horizontal_offset": 0.0,
+        "document_width": 1024.0,
+        "url_path": "/ai/ui/transcribe",
+        "vertical_offset": 0,
+        "vertical_range": 0,
+        "literal_markup_count": 0
+      }
+    ],
+    "runtime": "installed_application"
+  },
+  "final_source_tabs_application": {
+    "ui": {
+      "draft": "这是交大语音接口测试，今天学习线性代数矩阵乘法和特征值，下周二上午9点上课。",
+      "voice_state": "idle",
+      "has_attachments": false,
+      "dialog": false,
+      "has_key": false,
+      "controls": [],
+      "message_count": 0
+    },
+    "provider": "sjtu",
+    "runtime": "installed_application"
+  },
+  "final_restarted_connection": {
+    "provider": "sjtu",
+    "connected": true,
+    "message": "交大转录已连接，无需语音密钥。",
+    "runtime": "installed_application"
+  },
+  "native_keyboard_custom_before": {
+    "ui": {
+      "draft": "",
+      "has_attachments": false,
+      "dialog": false,
+      "has_key": false,
+      "controls": [
+        {
+          "label": "交大转录",
+          "height": 32
+        },
+        {
+          "label": "自定义 API",
+          "height": 32
+        },
+        {
+          "label": "登录交大转录",
+          "height": 36
+        },
+        {
+          "label": "检查连接",
+          "height": 36
+        },
+        {
+          "label": "保存语音配置",
+          "height": 36
+        },
+        {
+          "label": "选择音频并转写",
+          "height": 36
+        }
+      ],
+      "message_count": 0
+    },
+    "provider": "sjtu",
+    "runtime": "installed_application"
+  },
+  "native_keyboard_custom_after": {
+    "ui": {
+      "draft": "",
+      "has_attachments": false,
+      "dialog": false,
+      "has_key": true,
+      "controls": [
+        {
+          "label": "交大转录",
+          "height": 32
+        },
+        {
+          "label": "自定义 API",
+          "height": 32
+        },
+        {
+          "label": "显示密码",
+          "height": 36
+        },
+        {
+          "label": "保存语音配置",
+          "height": 36
+        },
+        {
+          "label": "选择音频并转写",
+          "height": 36
+        },
+        {
+          "label": "本学期无字幕录播全部学期无字幕录播",
+          "height": 36
+        },
+        {
+          "label": "扫描录播",
+          "height": 36
+        },
+        {
+          "label": "授权并开始",
+          "height": 36
+        }
+      ],
+      "message_count": 0
+    },
+    "provider": "sjtu",
+    "runtime": "installed_application"
+  },
+  "native_keyboard_switch_verified": true
+}

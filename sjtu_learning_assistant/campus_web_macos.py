@@ -530,16 +530,19 @@ class CampusBrowser:
         self.web.evaluateJavaScript_inFrame_inContentWorld_completionHandler_(source,None,self.automation_world,finished)
 
     def handle(self, value):
-        if value.get('command') == 'school_model_cookies':
+        if value.get('command') in {'school_model_cookies', 'transcription_cookies'}:
             if not self.session_ready:
                 AppHelper.callLater(.2, self.handle, value)
                 return
             if self.stopping or self.clearing:return
-            from .school_model_protocol import COOKIE_DOMAINS
+            if value['command'] == 'transcription_cookies':
+                from .sjtu_transcription import COOKIE_DOMAINS
+            else:
+                from .school_model_protocol import COOKIE_DOMAINS
             def received(cookies):
                 if self.stopping or self.clearing:return
                 rows = [r for r in self.cookie_rows(cookies) if r['domain'].lstrip('.') in COOKIE_DOMAINS]
-                print(json.dumps({'type': 'school_model_cookies', 'request_id': value.get('request_id'), 'cookies': rows}), file=self.event_stream, flush=True)
+                print(json.dumps({'type': value['command'], 'request_id': value.get('request_id'), 'cookies': rows}), file=self.event_stream, flush=True)
             self.store.httpCookieStore().getAllCookies_(received)
         elif value.get('command') == 'mount':
             self.mount(value['rect'],value['visible'],value['detached'])

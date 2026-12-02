@@ -13,7 +13,7 @@ from .asr_service import ASRError, get_asr_api_key, transcribe_audio
 MAX_DICTATION_BYTES = 8 * 1024 * 1024
 
 
-def transcribe_upload(content_base64, mime_type, settings):
+def transcribe_upload(content_base64, mime_type, settings, *, transcriber=None):
     suffixes = {'audio/webm': '.webm', 'audio/ogg': '.ogg', 'audio/mp4': '.m4a', 'audio/wav': '.wav'}
     mime = str(mime_type).split(';')[0].strip().lower()
     if mime not in suffixes or not isinstance(content_base64, str) or len(content_base64) > (MAX_DICTATION_BYTES * 4 // 3 + 8):
@@ -28,7 +28,7 @@ def transcribe_upload(content_base64, mime_type, settings):
         path = Path(temporary) / ('dictation' + suffixes[mime])
         path.write_bytes(data)
         path.chmod(0o600)
-        return transcribe_path(path, settings)
+        return (transcriber or transcribe_path)(path, settings)
 
 
 def transcribe_path(path, settings):
@@ -91,7 +91,7 @@ class NativeDictation:
             self._record = (recording_id, recorder, path)
             return {'recording_id': recording_id, 'max_seconds': 60}
 
-    def finish(self, recording_id, settings):
+    def finish(self, recording_id, settings, *, transcriber=None):
         with self._guard:
             if self._record is None or self._record[0] != recording_id:
                 raise ASRError('录音已结束或标识不匹配。')
@@ -100,7 +100,7 @@ class NativeDictation:
             self._record = None
             self._processing = True
         try:
-            return transcribe_path(path, settings)
+            return (transcriber or transcribe_path)(path, settings)
         finally:
             shutil.rmtree(path.parent, ignore_errors=True)
             with self._guard:

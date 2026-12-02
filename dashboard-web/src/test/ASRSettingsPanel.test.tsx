@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ASRSettingsPanel } from "@/components/ASRSettingsPanel";
 import {
+  getSpeechProviderStatus,
+  openSpeechLogin,
   getRecordingASRJobs,
   getRecordingASRStatus,
   openExternal,
@@ -17,6 +19,8 @@ vi.mock("@/lib/api", () => ({
     .fn()
     .mockResolvedValue({ enabled: false, paused: true }),
   getRecordingASRJobs: vi.fn().mockResolvedValue({ items: [] }),
+  getSpeechProviderStatus: vi.fn(),
+  openSpeechLogin: vi.fn(),
   openExternal: vi.fn(),
   saveCredential: vi.fn(),
   deleteCredential: vi.fn(),
@@ -53,6 +57,7 @@ describe("独立语音设置", () => {
       expect(saveCredential).toHaveBeenCalledWith("asr", "test-secret"),
     );
     expect(updateSettings).toHaveBeenCalledWith({
+      asr_provider: "siliconflow",
       asr_endpoint: status.asr_endpoint,
       asr_model: status.asr_model,
     });
@@ -111,4 +116,101 @@ describe("独立语音设置", () => {
         .hasAttribute("disabled"),
     ).toBe(true);
   });
+});
+
+describe("交大语音来源", () => {
+  it("未保存的来源不能发起转写；保存不覆盖原有密钥和接口", async () => {
+    vi.mocked(updateSettings).mockResolvedValue({
+      ...status,
+      asr_provider: "sjtu",
+    });
+    const changed = vi.fn();
+    render(<ASRSettingsPanel status={status} onChange={changed} />);
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "交大转录" }), {
+      button: 0,
+      ctrlKey: false,
+    });
+    expect(screen.queryByLabelText("语音识别 API Key")).toBeNull();
+    expect(screen.queryByLabelText("语音识别接口地址")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "选择音频并转写" }),
+    ).toHaveProperty("disabled", true);
+    fireEvent.click(screen.getByRole("button", { name: "保存语音配置" }));
+    await waitFor(() =>
+      expect(updateSettings).toHaveBeenCalledWith({ asr_provider: "sjtu" }),
+    );
+    expect(saveCredential).not.toHaveBeenCalled();
+    expect(changed).toHaveBeenCalledWith({ ...status, asr_provider: "sjtu" });
+  });
+  it("无语音密钥时允许交大文件转写，返回原文", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    vi.mocked(transcribeSelectedAudio).mockResolvedValue({
+      text: "原始语音文字",
+    });
+    render(
+      <ASRSettingsPanel
+        status={{ ...status, asr_provider: "sjtu", asr_key_saved: false }}
+        onChange={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "选择音频并转写" }));
+    expect(
+      await screen.findByLabelText("语音识别结果，可选择复制"),
+    ).toHaveProperty("value", "原始语音文字");
+    expect(transcribeSelectedAudio).toHaveBeenCalledOnce();
+  });
+  it("登录使用同一侧栏入口，并提供真实连接状态", async () => {
+    vi.mocked(openSpeechLogin).mockResolvedValue();
+    vi.mocked(getSpeechProviderStatus).mockResolvedValue({
+      provider: "sjtu",
+      connected: true,
+      message: "交大转录已连接",
+    });
+    render(
+      <ASRSettingsPanel
+        status={{ ...status, asr_provider: "sjtu" }}
+        onChange={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "登录交大转录" }));
+    await waitFor(() => expect(openSpeechLogin).toHaveBeenCalledOnce());
+    fireEvent.click(screen.getByRole("button", { name: "检查连接" }));
+    expect(await screen.findByRole("status")).toHaveProperty(
+      "textContent",
+      "交大转录已连接",
+    );
+  });
+});
+
+it("语音来源复用左右切换并保持已保存配置", () => {
+  render(
+    <ASRSettingsPanel
+      status={{ ...status, asr_provider: "sjtu" }}
+      onChange={vi.fn()}
+    />,
+  );
+  const list = screen.getByRole("tablist", { name: "语音输入来源" });
+  expect(list.classList.contains("ai-source-switch")).toBe(true);
+  expect(screen.queryByRole("combobox", { name: "语音输入来源" })).toBeNull();
+  expect(
+    screen.getByRole("tab", { name: "交大转录" }).getAttribute("aria-selected"),
+  ).toBe("true");
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "自定义 API" }), {
+    button: 0,
+    ctrlKey: false,
+  });
+  expect(screen.getByLabelText("语音识别接口地址")).toHaveProperty(
+    "value",
+    status.asr_endpoint,
+  );
+  expect(
+    screen
+      .getByRole("tab", { name: "自定义 API" })
+      .getAttribute("aria-selected"),
+  ).toBe("true");
+  expect(screen.getByRole("button", { name: "选择音频并转写" })).toHaveProperty(
+    "disabled",
+    true,
+  );
+  expect(updateSettings).not.toHaveBeenCalled();
 });

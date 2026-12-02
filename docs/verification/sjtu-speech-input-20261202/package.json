@@ -1,0 +1,9 @@
+{
+  "passed": true,
+  "signature": true,
+  "ffmpeg": true,
+  "office": true,
+  "plist": true,
+  "speech_module_bundled": true,
+  "package_timeout_recovered": true
+}

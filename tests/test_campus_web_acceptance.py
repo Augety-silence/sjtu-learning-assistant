@@ -141,3 +141,10 @@ def test_saved_school_verification_requires_explicit_initialization_and_hides_ke
     assert key not in json.dumps(result)
     b.ai_key_loader=lambda:'different-connection'
     assert not d('test_ai_browser_ui',{'action':'school_verify_saved'},'local-ai-acceptance')['connection']['active']
+
+
+@pytest.mark.parametrize('arguments,scope',[({'action':'upload','path':'/private/sample.m4a'},'local-ai-acceptance'),({'action':'fixture'},'model-scope'),({'action':'fixture','content':'arbitrary'},'local-ai-acceptance')])
+def test_speech_acceptance_rejects_arbitrary_inputs(active,arguments,scope):
+    d,b=active
+    with pytest.raises(CampusWebError):d('test_ai_speech',arguments,scope)
+    assert not b.calls

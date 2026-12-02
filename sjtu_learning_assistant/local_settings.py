@@ -71,7 +71,7 @@ ALLOWED_KEYS = ALLOWED_KEYS | CURRENT_TERM_MD_KEYS
 CHAT_DISPLAY_KEYS = frozenset({"ai_chat_font_size"})
 MAIL_RESOURCE_KEYS = frozenset({"mail_block_external_resources"})
 ALLOWED_KEYS = ALLOWED_KEYS | CHAT_DISPLAY_KEYS | MAIL_RESOURCE_KEYS | {"campus_web_access_mode"}
-ALLOWED_KEYS = ALLOWED_KEYS | {"canvas_skipped_course_ids"}
+ALLOWED_KEYS = ALLOWED_KEYS | {"canvas_skipped_course_ids", "asr_provider"}
 SENSITIVE_KEY_PARTS = ("token", "password", "secret", "credential", "api_key")
 # ERROR_ACCESS_DENIED / SHARING_VIOLATION / LOCK_VIOLATION while a reader or
 # scanner holds settings.json open without FILE_SHARE_DELETE.
@@ -106,6 +106,7 @@ class LocalSettings:
     asr_endpoint: str = "https://api.siliconflow.cn/v1/audio/transcriptions"
     asr_model: str = "XingChenAGI/XingChenASR-V3.2-Ultra"
     asr_key_saved: bool = False
+    asr_provider: str = "siliconflow"
     recording_asr_enabled: bool = False
     recording_asr_paused: bool = True
     recording_asr_scope: str = "current_term"
@@ -264,6 +265,8 @@ def _validate_mapping(payload: object, *, partial: bool) -> dict[str, Any]:
         )
     if "recording_asr_scope" in payload:
         result.update(recording_asr_scope=_validate_choice(payload.get("recording_asr_scope"), frozenset(("all_unfinished", "current_term")), "录播转写范围"))
+    if "asr_provider" in payload:
+        result["asr_provider"] = _validate_choice(payload["asr_provider"], frozenset({"siliconflow", "sjtu"}), "语音输入来源")
     if "asr_endpoint" in payload:
         result["asr_endpoint"] = validate_ai_base_url(payload["asr_endpoint"])
     if "asr_model" in payload:
@@ -467,7 +470,7 @@ class SettingsStore:
                 payload.setdefault(key, getattr(LocalSettings(), key))
         try:
             if isinstance(payload, dict):
-                payload = {"canvas_skipped_course_ids": [], **payload}
+                payload = {"canvas_skipped_course_ids": [], "asr_provider": "siliconflow", **payload}
             values = _validate_mapping(payload, partial=False)
         except SettingsError:
             values = _salvage_settings(payload, initial_mail_account)

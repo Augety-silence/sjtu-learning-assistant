@@ -1,0 +1,16 @@
+{
+  "installed": true,
+  "version": "2.1.0",
+  "frontend_files": 277,
+  "frontend_matches_build": true,
+  "binary_matches_build": true,
+  "signature_verified": true,
+  "protected_files": 71045,
+  "protected_files_changed": 0,
+  "existing_asr_recording_ai_settings_unchanged": true,
+  "asr_provider": "sjtu",
+  "ai_enabled": true,
+  "local_only": true,
+  "github_uploaded": false,
+  "hardware_microphone_tested": false
+}

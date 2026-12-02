@@ -20,6 +20,7 @@ SITES = {
     'community': ('水源社区', 'https://shuiyuan.sjtu.edu.cn/'),
     'teaching': ('教学信息服务网', 'https://i.sjtu.edu.cn/'),
     'portal': ('交我办', 'https://my.sjtu.edu.cn/'),
+    'transcribe': ('交大转录', 'https://translate.sjtu.edu.cn/ai/ui/transcribe'),
     'web': ('网页', 'https://example.com/'),
 }
 PROFILES = {'default': '默认账户', 'secondary': '备用账户'}
@@ -121,7 +122,7 @@ class CampusWebService:
                     continue
                 try:
                     value = json.loads(line)
-                    if isinstance(value, dict) and value.get('type') == 'school_model_cookies':
+                    if isinstance(value, dict) and value.get('type') in {'school_model_cookies', 'transcription_cookies'}:
                         # 只交给确定性的学校API服务，不进入通用RPC、网页状态或Agent。
                         with self.lock:
                             pending = self.private_cookie_requests.get(value.get('request_id'))
@@ -276,6 +277,7 @@ class CampusWebService:
             self.states[profile] = dict(phase='clearing', site=site, host='')
             if profile == 'default' and self.cloud_binding: self.cloud_binding.reset()
             if profile == 'default' and getattr(self, '_school_model_binding', None): self._school_model_binding.reset()
+            if profile == 'default' and getattr(self, '_transcription_service', None): self._transcription_service.reset()
             self._send(profile, 'clear', site)
         return dict(status='clearing', profile=profile)
 
@@ -301,6 +303,30 @@ class CampusWebService:
             return [r for r in rows if isinstance(r, dict) and r.get('domain', '').lstrip('.') in COOKIE_DOMAINS]
         finally:
             with self.lock: self.private_cookie_requests.pop(identity, None)
+
+    def transcription_cookie_snapshot(self):
+        from .sjtu_transcription import COOKIE_DOMAINS
+        from .asr_service import ASRError
+        identity = uuid.uuid4().hex
+        ready = threading.Event(); response = {}
+        try:
+            with self.lock:
+                if self.closed or not self.supported:
+                    raise ASRError('交大转录需要 macOS 14 或以上的应用内登录。')
+                if self.states.get('default', {}).get('phase') == 'clearing':
+                    raise ASRError('正在清除登录数据，请稍后重新登录。')
+                site = self.states.get('default', {}).get('site', 'transcribe')
+                self._send('default', 'transcription_cookies', site, {'request_id': identity})
+                self.private_cookie_requests[identity] = (self.processes['default'], ready, response)
+            if not ready.wait(15):
+                raise ASRError('交大转录登录读取超时，请在应用右侧重新登录。')
+            rows = response.get('cookies')
+            if not isinstance(rows, list):
+                raise ASRError('交大转录登录状态无效。')
+            return [r for r in rows if isinstance(r, dict) and r.get('domain', '').lstrip('.') in COOKIE_DOMAINS]
+        finally:
+            with self.lock:
+                self.private_cookie_requests.pop(identity, None)
 
     def rpc(self, site, profile, arguments):
         site = validate_site(site); profile = validate_profile(profile)
@@ -341,6 +367,7 @@ class CampusWebService:
             self.closed = True
             if self.cloud_binding: self.cloud_binding.close()
             if getattr(self, '_school_model_binding', None): self._school_model_binding.close()
+            if getattr(self, '_transcription_service', None): self._transcription_service.close()
             processes = tuple(self.processes.values())
         for process in processes:
             try:

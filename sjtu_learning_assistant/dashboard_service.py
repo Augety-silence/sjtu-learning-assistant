@@ -4913,21 +4913,30 @@ class DashboardService:
             if set(fields)&set(changes):self._bump_config_revision(target)
         return self.settings_status()
 
+    def _transcribe_input_path(self, path, settings):
+        if getattr(settings, 'asr_provider', 'siliconflow') == 'sjtu':
+            binding = getattr(self, '_sjtu_transcriber', None)
+            if binding is None:
+                raise ASRError('交大转录尚未连接，请在语音配置中登录。')
+            return binding.transcribe(path)
+        from .speech_input import transcribe_path
+        return transcribe_path(path, settings)
+
     def speech_input(self, action, recording_id=None, content_base64=None, mime_type=None):
         from .speech_input import NativeDictation, transcribe_upload
         try:
             if action == 'upload':
-                return transcribe_upload(content_base64, mime_type, self._effective_settings())
+                return transcribe_upload(content_base64, mime_type, self._effective_settings(), transcriber=self._transcribe_input_path)
             with self._client_lock:
                 recorder = getattr(self, '_dictation', None)
                 if recorder is None:
                     recorder = self._dictation = NativeDictation()
             if action == 'start':
-                if not self._effective_settings().asr_key_saved:
+                if getattr(self._effective_settings(), 'asr_provider', 'siliconflow') != 'sjtu' and not self._effective_settings().asr_key_saved:
                     raise ASRError('请在设置 → 账户与连接 → 语音识别中保存接口和密钥。')
                 return recorder.start()
             if action == 'finish':
-                return recorder.finish(recording_id, self._effective_settings())
+                return recorder.finish(recording_id, self._effective_settings(), transcriber=self._transcribe_input_path)
             if action == 'cancel':
                 return recorder.cancel(recording_id)
             raise ASRError('语音输入操作不正确。')
@@ -4937,6 +4946,8 @@ class DashboardService:
     def transcribe_selected_audio(self, path: Path) -> dict[str, Any]:
         settings = self._effective_settings()
         try:
+            if getattr(settings, 'asr_provider', 'siliconflow') == 'sjtu':
+                return self._transcribe_input_path(path, settings)
             key = get_asr_api_key()
             if not key:
                 raise ASRError("请先保存独立的语音识别密钥。")
@@ -5060,6 +5071,7 @@ class DashboardService:
             "ai_base_url": settings.ai_base_url,
             "ai_model": settings.ai_model,
             "ai_key_saved": ai_saved,
+            "asr_provider": settings.asr_provider,
             "asr_endpoint": settings.asr_endpoint,
             "asr_model": settings.asr_model,
             "asr_key_saved": asr_saved,

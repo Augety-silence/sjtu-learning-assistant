@@ -517,6 +517,7 @@ export interface SettingsStatus {
   asr_endpoint?: string;
   asr_model?: string;
   asr_key_saved?: boolean;
+  asr_provider?: "siliconflow" | "sjtu";
   recording_asr_enabled?: boolean;
   recording_asr_paused?: boolean;
   recording_asr_scope?: "all_unfinished" | "current_term";

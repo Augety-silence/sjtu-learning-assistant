@@ -1,0 +1,23 @@
+{
+  "backend": {
+    "passed": 130,
+    "subtests": 39
+  },
+  "frontend": {
+    "passed": 34
+  },
+  "production_build": true,
+  "native_ui_cases": 8,
+  "native_ui_passed": true,
+  "ai_optimization_connected": false,
+  "hardware_microphone_tested": false,
+  "source_switch": "left_right_tabs",
+  "frame": "fixed_top_and_height",
+  "source_tabs_native_cases": 8,
+  "source_tabs_native_samples": 192,
+  "source_tabs_native_passed": true,
+  "installed_application_passed": true,
+  "installed_keyboard_switch_passed": true,
+  "restarted_login_passed": true,
+  "local_installed_version": "2.1.0"
+}

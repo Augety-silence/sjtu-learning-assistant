@@ -10,19 +10,25 @@ export function ExtensionConfigDialog({
   actions,
   children,
   className = "",
+  stableFrame = false,
 }: {
   title: string;
   onClose: () => void;
   actions?: ReactNode;
   children: ReactNode;
   className?: string;
+  stableFrame?: boolean;
 }) {
   const titleId = useId();
   const dialog = useRef<HTMLElement>(null);
   const close = useRef<HTMLButtonElement>(null);
   useModalFocus(dialog, onClose, { initialFocusRef: close });
   return createPortal(
-    <div className="extension-modal-layer" data-modal-layer>
+    <div
+      className="extension-modal-layer"
+      data-modal-layer
+      data-stable-frame={stableFrame || undefined}
+    >
       <button
         className="extension-modal-backdrop"
         type="button"

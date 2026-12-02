@@ -74,3 +74,16 @@ def test_bridge_rejects_arbitrary_audio_paths_and_invalid_actions():
     for payload in ({'action':'upload','path':'/private/audio.wav'}, {'action':'start','recording_id':'x'}, {'action':'unknown'}, {'action':'cancel'}):
         assert not bridge.invoke('speech_input',payload)['ok']
     fake.speech_input.assert_not_called()
+
+
+def test_school_callback_for_native_and_upload():
+    callback = Mock(return_value={"text": "交大返回文字"})
+    settings = SimpleNamespace(asr_provider="sjtu", asr_key_saved=False)
+    recorder = Mock()
+    capture = NativeDictation(lambda path: recorder)
+    current = capture.start()
+    result = capture.finish(current['recording_id'], settings, transcriber=callback)
+    assert result['text'] == "交大返回文字"
+    assert transcribe_upload(base64.b64encode(b'synthetic').decode(), 'audio/mp4', settings, transcriber=callback)['text'] == "交大返回文字"
+    assert callback.call_count == 2
+    assert all(call.args[1] is settings for call in callback.call_args_list)
