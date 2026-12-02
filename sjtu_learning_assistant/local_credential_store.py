@@ -38,13 +38,15 @@ class LocalCredentialStore:
                 return False
             self.directory.mkdir(parents=True, mode=0o700, exist_ok=True)
         info = self.directory.lstat()
-        if not stat.S_ISDIR(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o700:
+        if not stat.S_ISDIR(info.st_mode) or (os.name == "posix" and stat.S_IMODE(info.st_mode) != 0o700):
             raise LocalCredentialError()
         if hasattr(os, 'getuid') and info.st_uid != os.getuid():
             raise LocalCredentialError()
         return True
 
     def _read(self, path, limit):
+        if path.is_symlink():
+            raise LocalCredentialError()
         fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
         try:
             info = os.fstat(fd)
@@ -62,6 +64,8 @@ class LocalCredentialStore:
     @contextmanager
     def _locked(self):
         self._directory(create=True)
+        if self.lock_path.is_symlink():
+            raise LocalCredentialError()
         fd = os.open(self.lock_path, os.O_RDWR | os.O_CREAT | getattr(os, 'O_NOFOLLOW', 0), 0o600)
         try:
             info = os.fstat(fd)
@@ -69,10 +73,9 @@ class LocalCredentialStore:
                 raise LocalCredentialError()
             if hasattr(os, 'getuid') and info.st_uid != os.getuid():
                 raise LocalCredentialError()
-            if os.name == 'posix':
-                import fcntl
-                fcntl.flock(fd, fcntl.LOCK_EX)
-            yield
+            from .local_file_lock import exclusive_file_lock
+            with exclusive_file_lock(fd):
+                yield
         finally:
             os.close(fd)
 

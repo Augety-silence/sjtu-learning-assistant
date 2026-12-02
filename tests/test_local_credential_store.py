@@ -73,3 +73,14 @@ def test_default_backend_uses_local_file_when_os_keychain_is_unavailable(tmp_pat
     assert unified.initialize()['state']=='ready' and unified.native.uses_local_store
     unified.set_password(MCP_SERVICE,'a','synthetic')
     assert UnifiedKeychain().get_password(MCP_SERVICE,'a')=='synthetic'
+
+
+def test_independent_process_writers_preserve_all_entries(tmp_path):
+    script = "from sjtu_learning_assistant.local_credential_store import LocalCredentialStore;import sys;LocalCredentialStore(sys.argv[1]).set_password('process',sys.argv[2],'synthetic-value')"
+    processes = [subprocess.Popen([sys.executable, '-c', script, str(tmp_path), str(i)],
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE) for i in range(8)]
+    for process in processes:
+        _, error = process.communicate(timeout=60)
+        assert process.returncode == 0, error.decode(errors='replace')
+    store = LocalCredentialStore(tmp_path)
+    assert all(store.get_password('process', str(i)) == 'synthetic-value' for i in range(8))

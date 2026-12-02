@@ -119,14 +119,13 @@ class UnifiedKeychain:
         if self.lock_path is None:
             yield
             return
-        import fcntl
+        from .local_file_lock import exclusive_file_lock
         self.lock_path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(self.lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        fd = os.open(self.lock_path, os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            yield
+            with exclusive_file_lock(fd):
+                yield
         finally:
-            fcntl.flock(fd, fcntl.LOCK_UN)
             os.close(fd)
 
     def _persist(self, additions=None, deletions=(), scanned=()):

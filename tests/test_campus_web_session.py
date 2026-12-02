@@ -16,8 +16,8 @@ def test_session_cookie_restarts_with_single_authorization_and_private_ciphertex
     first=CampusSessionCache(tmp_path,'default',key_provider=provider,clock=lambda:clock[0])
     assert first.save([row()]);assert first.save([row()]);assert len(calls)==1
     assert b'synthetic-session-only' not in first.path.read_bytes()
-    assert stat.S_IMODE(first.path.stat().st_mode)==0o600
-    assert stat.S_IMODE(first.path.parent.stat().st_mode)==0o700
+    if os.name == 'posix': assert stat.S_IMODE(first.path.stat().st_mode)==0o600
+    if os.name == 'posix': assert stat.S_IMODE(first.path.parent.stat().st_mode)==0o700
     second=CampusSessionCache(tmp_path,'default',key_provider=provider,clock=lambda:clock[0])
     restored=second.load();assert restored[0]['value']=='synthetic-session-only'
     assert restored[0]['http_only'] and restored[0]['secure'] and restored[0]['expires'] is None
@@ -80,7 +80,8 @@ def test_explicit_local_poc_uses_private_key_without_keychain(tmp_path):
     first=CampusSessionCache(tmp_path,'default');assert first.save([row()])
     second=CampusSessionCache(tmp_path,'default');assert second.load()[0]['value']=='synthetic-session-only'
     assert second.status()['key_storage']=='local_test_file'
-    key=first.path.with_suffix('.key');assert stat.S_IMODE(key.stat().st_mode)==0o600
+    key=first.path.with_suffix('.key')
+    if os.name == 'posix': assert stat.S_IMODE(key.stat().st_mode)==0o600
 
 
 def test_local_poc_does_not_expire_valid_session_on_client_timer(tmp_path):

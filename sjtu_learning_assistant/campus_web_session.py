@@ -51,16 +51,17 @@ def session_key(account):
 def local_test_key(root, identity):
     directory=Path(root)/'campus-web-sessions';directory.mkdir(mode=0o700,parents=True,exist_ok=True)
     info=directory.lstat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid!=os.getuid() or stat.S_IMODE(info.st_mode)!=0o700:raise ValueError('test cache directory')
+    if not stat.S_ISDIR(info.st_mode) or (os.name=='posix' and (info.st_uid!=os.getuid() or stat.S_IMODE(info.st_mode)!=0o700)):raise ValueError('test cache directory')
     path=directory/(identity+'.key')
     try:
-        fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+        fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os,'O_NOFOLLOW',0),0o600)
         with os.fdopen(fd,'wb') as stream:stream.write(Fernet.generate_key());stream.flush();os.fsync(stream.fileno())
     except FileExistsError:pass
-    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW)
+    if path.is_symlink():raise ValueError('test key symlink')
+    fd=os.open(path,os.O_RDONLY|getattr(os,'O_NOFOLLOW',0))
     try:
         info=os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or stat.S_IMODE(info.st_mode)!=0o600 or info.st_size!=44:raise ValueError('test key metadata')
+        if not stat.S_ISREG(info.st_mode) or (os.name=='posix' and (info.st_uid!=os.getuid() or stat.S_IMODE(info.st_mode)!=0o600)) or info.st_size!=44:raise ValueError('test key metadata')
         return os.read(fd,44)
     finally:os.close(fd)
 
@@ -104,14 +105,15 @@ class CampusSessionCache:
 
     def _directory_valid(self):
         info=self.path.parent.lstat()
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid!=os.getuid() or stat.S_IMODE(info.st_mode)!=0o700:raise ValueError('cache directory')
+        if not stat.S_ISDIR(info.st_mode) or (os.name=='posix' and (info.st_uid!=os.getuid() or stat.S_IMODE(info.st_mode)!=0o700)):raise ValueError('cache directory')
 
     def _read(self):
         self._directory_valid()
-        fd=os.open(self.path,os.O_RDONLY|os.O_NOFOLLOW)
+        if self.path.is_symlink():raise ValueError('cache symlink')
+        fd=os.open(self.path,os.O_RDONLY|getattr(os,'O_NOFOLLOW',0))
         try:
             info=os.fstat(fd)
-            if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or stat.S_IMODE(info.st_mode)!=0o600 or info.st_size>MAX_BYTES:raise ValueError('cache metadata')
+            if not stat.S_ISREG(info.st_mode) or (os.name=='posix' and (info.st_uid!=os.getuid() or stat.S_IMODE(info.st_mode)!=0o600)) or info.st_size>MAX_BYTES:raise ValueError('cache metadata')
             with os.fdopen(fd,'rb',closefd=False) as stream:return stream.read(MAX_BYTES+1)
         finally:os.close(fd)
 
@@ -136,10 +138,10 @@ class CampusSessionCache:
                 encrypted=self._cipher().encrypt(encoded)
                 directory=self.path.parent;directory.mkdir(mode=0o700,parents=True,exist_ok=True)
                 info=directory.lstat()
-                if not stat.S_ISDIR(info.st_mode) or info.st_uid!=os.getuid() or stat.S_IMODE(info.st_mode)!=0o700:raise ValueError('cache directory')
+                if not stat.S_ISDIR(info.st_mode) or (os.name=='posix' and (info.st_uid!=os.getuid() or stat.S_IMODE(info.st_mode)!=0o700)):raise ValueError('cache directory')
                 temp=directory/(uuid.uuid4().hex+'.tmp')
                 try:
-                    fd=os.open(temp,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+                    fd=os.open(temp,os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os,'O_NOFOLLOW',0),0o600)
                     with os.fdopen(fd,'wb') as stream:stream.write(encrypted);stream.flush();os.fsync(stream.fileno())
                     os.replace(temp,self.path)
                 finally:temp.unlink(missing_ok=True)

@@ -1,3 +1,4 @@
+import os
 """验证真实上传/查询契约、单次上传、账号隔离和旧配置兼容。"""
 from pathlib import Path
 from types import SimpleNamespace
@@ -41,7 +42,7 @@ def test_upload_contract_only_original_text(tmp_path):
     assert [r.method for r in calls].count("POST") == 1
     data = binding.path.read_text()
     assert "synthetic-test-session" not in data and "原始识别文字" not in data
-    assert binding.path.stat().st_mode & 0o077 == 0
+    if os.name == 'posix': assert binding.path.stat().st_mode & 0o077 == 0
 
 
 def test_pending_task_resumed_across_restart_without_upload(tmp_path):

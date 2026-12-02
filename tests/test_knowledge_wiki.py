@@ -64,7 +64,7 @@ class KnowledgeWikiTests(unittest.TestCase):
         original.write_bytes(b'unique source one')
         mirror=self.target/'Courses'/(old+'.md')
         body='---\nsource: '+json.dumps(old,ensure_ascii=False)+'\nsource_sha256: '+digest(original.read_bytes())+'\n---\n'+mirror.read_text()
-        mirror.write_text(body)
+        mirror.write_text(body, encoding="utf-8", newline="\n")
         self.state['items'][old].update(source_hash=digest(original.read_bytes()),mirror_hash=digest(body.encode()))
         self.marker.write_text(json.dumps(self.state))
         group=next(g for g in self.wiki.snapshot() if g['term']=='秋')

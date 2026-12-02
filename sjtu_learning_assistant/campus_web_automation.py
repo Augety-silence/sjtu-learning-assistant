@@ -53,6 +53,8 @@ def schemas():
 def socket_path(root):
     # macOS Unix socket路径有104字节限制；身份由实际支持目录决定。
     digest = hashlib.sha256(str(Path(root).resolve()).encode()).hexdigest()[:24]
+    if os.name != 'posix':
+        return Path(root) / 'campus-web-bridge' / 'bridge.sock'
     return Path('/tmp') / ('sjtu-campus-' + str(os.getuid()) + '-' + digest) / 'bridge.sock'
 
 
@@ -108,6 +110,8 @@ class CampusWebBroker:
         self.vault=SensitiveConfigVault(); self.rows={}; self.lock=threading.RLock();self.acceptance_provider=acceptance_provider
 
     def start(self):
+        if os.name != 'posix':
+            raise CampusWebError('当前系统尚不支持应用内网页执行。', category='unsupported')
         directory=self.path.parent
         directory.mkdir(mode=0o700,exist_ok=True)
         info=directory.lstat()

@@ -1,3 +1,4 @@
+import os
 import json
 import stat
 import uuid
@@ -168,7 +169,10 @@ def test_apply_needs_login_is_not_success(bridge):
 
 def test_missing_socket_is_connection_error(tmp_path):
     with pytest.raises(CampusWebError) as error: CampusWebClient(tmp_path).call('status')
-    assert error.value.category == 'connection' and '未连接' in str(error.value)
+    if os.name == 'posix':
+        assert error.value.category == 'connection' and '未连接' in str(error.value)
+    else:
+        assert error.value.category == 'unsupported'
 
 def test_full_web_access_executes_without_pending_confirmation(bridge):
     broker,client,site=bridge

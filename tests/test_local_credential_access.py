@@ -1,3 +1,4 @@
+import os
 """合成 Security 框架验证本应用范围、跨签名读取及 ACL 可回退。"""
 from copy import deepcopy
 from types import SimpleNamespace
@@ -193,7 +194,7 @@ def test_atomic_backup_update_preserves_private_mode(tmp_path):
     script.write_backup(backup, dict(version=1, items=[]), initial=True)
     script.write_backup(backup, dict(version=1, items=[dict(applied=True)]))
     assert json.loads(backup.read_text())['items'][0]['applied']
-    assert stat.S_IMODE(backup.stat().st_mode) == 0o600
+    if os.name == 'posix': assert stat.S_IMODE(backup.stat().st_mode) == 0o600
     assert list(tmp_path.iterdir()) == [backup]
 
 

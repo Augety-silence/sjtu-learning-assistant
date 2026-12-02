@@ -5,7 +5,8 @@ import json
 import logging
 import sys
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 _installed = False
 _monitor = None
@@ -25,7 +26,7 @@ def pasteboard_files(pasteboard, url_class, file_urls_key):
             parsed = urlsplit(str(url.filePathURL().absoluteString()))
             if parsed.scheme != 'file' or parsed.netloc not in {'', 'localhost'}:
                 continue
-            path = Path(unquote(parsed.path)).resolve()
+            path = Path(url2pathname(parsed.path)).resolve()
             if path.is_file() and str(path) not in paths:
                 paths.append(str(path))
         except (OSError, ValueError, RuntimeError, AttributeError):

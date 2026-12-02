@@ -23,7 +23,7 @@ def write_backup(path, data, *, initial=False):
             output.flush()
             os.fsync(output.fileno())
     if initial:
-        fd = os.open(path, os.O_WRONLY | os.O_NOFOLLOW | os.O_CREAT | os.O_EXCL, 0o600)
+        fd = os.open(path, os.O_WRONLY | getattr(os, 'O_NOFOLLOW', 0) | os.O_CREAT | os.O_EXCL, 0o600)
         write_fd(fd)
         return
     previous = path.lstat()
