@@ -36,6 +36,7 @@ jobs:
     outputs:
       tag: ${{ steps.identity.outputs.tag }}
       commit: ${{ steps.identity.outputs.commit }}
+      version: ${{ steps.identity.outputs.version }}
       use_local_macos: ${{ steps.identity.outputs.use_local_macos }}
       eligible: ${{ steps.draft.outputs.eligible }}
     steps:
@@ -57,6 +58,8 @@ jobs:
           COMMIT="$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")"
           test "$(git rev-parse "$GITHUB_SHA^{commit}")" = "$COMMIT" || { printf '%s\n' 'Dispatch --ref must resolve to the release tag commit.' >&2; exit 1; }
           git checkout --detach "$COMMIT"
+          VERSION="$(python -c 'from sjtu_learning_assistant import __version__; print(__version__)')"
+          printf 'version=%s\n' "$VERSION" >> "$GITHUB_OUTPUT"
           python scripts/verify_release_assets.py identity --tag "$RELEASE_TAG" --release-commit "$COMMIT"
           printf 'tag=%s\ncommit=%s\nuse_local_macos=%s\n' "$RELEASE_TAG" "$COMMIT" "$USE_LOCAL_MACOS" >> "$GITHUB_OUTPUT"
       - name: Initialize draft only; leave an existing published release untouched
@@ -287,13 +290,13 @@ jobs:
             --artifacts-dir dist --output-dir dist/release-evidence
       - name: Package verified native Mac app as ZIP
         run: |
-          .venv/bin/python scripts/package_macos_zip.py "dist/SJTU Learning Assistant.app" "dist/SJTU-Learning-Assistant-${{ needs.initialize.outputs.tag }}-macOS-arm64.zip"
+          .venv/bin/python scripts/package_macos_zip.py "dist/SJTU Learning Assistant.app" "dist/SJTU-Learning-Assistant-${{ needs.initialize.outputs.version }}-macOS-arm64.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: SJTU-macos-zip-${{ github.run_id }}
           path: |
-            dist/SJTU-Learning-Assistant-${{ needs.initialize.outputs.tag }}-macOS-arm64.zip
-            dist/SJTU-Learning-Assistant-${{ needs.initialize.outputs.tag }}-macOS-arm64.zip.sha256
+            dist/SJTU-Learning-Assistant-${{ needs.initialize.outputs.version }}-macOS-arm64.zip
+            dist/SJTU-Learning-Assistant-${{ needs.initialize.outputs.version }}-macOS-arm64.zip.sha256
           if-no-files-found: error
           retention-days: 30
       - name: Preserve native Mac proof internally in this Release run
@@ -359,6 +362,32 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.initialize.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.initialize.outputs.version }}
         run: |
-          sha256sum --check "SJTU-Learning-Assistant-$RELEASE_TAG-macOS-arm64.zip.sha256"
-          gh release upload "$RELEASE_TAG" "SJTU-Learning-Assistant-$RELEASE_TAG-macOS-arm64.zip" "SJTU-Learning-Assistant-$RELEASE_TAG-macOS-arm64.zip.sha256" --repo "$GITHUB_REPOSITORY"
+          sha256sum --check "SJTU-Learning-Assistant-$RELEASE_VERSION-macOS-arm64.zip.sha256"
+          gh release upload "$RELEASE_TAG" "SJTU-Learning-Assistant-$RELEASE_VERSION-macOS-arm64.zip" "SJTU-Learning-Assistant-$RELEASE_VERSION-macOS-arm64.zip.sha256" --repo "$GITHUB_REPOSITORY"
+
+
+  publish-source:
+    needs: [initialize, publish-release, publish-macos-zip]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.initialize.outputs.commit }}
+      - name: Upload source archive for the verified native packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.initialize.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.initialize.outputs.version }}
+          RELEASE_COMMIT: ${{ needs.initialize.outputs.commit }}
+        run: |
+          set -euo pipefail
+          SOURCE="SJTU-Learning-Assistant-$RELEASE_VERSION-source.zip"
+          git archive --format=zip --prefix="sjtu-learning-assistant-$RELEASE_VERSION/" --output="$SOURCE" "$RELEASE_COMMIT"
+          sha256sum "$SOURCE" > "$SOURCE.sha256"
+          sha256sum --check "$SOURCE.sha256"
+          gh release upload "$RELEASE_TAG" "$SOURCE" "$SOURCE.sha256" --repo "$GITHUB_REPOSITORY"
+          gh release edit "$RELEASE_TAG" --title "SJTU Learning Assistant $RELEASE_VERSION" --prerelease=false --latest --repo "$GITHUB_REPOSITORY"
