@@ -448,8 +448,10 @@ class DocumentCompiler:
                     raise DocumentTextError("课件编译已取消。")
         raise DocumentTextError("课件接口不可用；已完成页面保留。")
 
-    def compile(self, source: Path, path: Path, target: Path) -> Path:
+    def compile(self, source: Path, path: Path, target: Path, *, identity_relative: str | None = None) -> Path:
         self._progress('checking_source')
+        if identity_relative is not None and (not isinstance(identity_relative, str) or not identity_relative or Path(identity_relative).is_absolute() or ".." in Path(identity_relative).parts):
+            raise DocumentTextError("课件编译来源标识无效。")
         relative = path.relative_to(source).as_posix()
         if path.is_symlink() or not path.resolve().is_relative_to(source) or path.stat().st_size > MAX_SOURCE_BYTES:
             raise DocumentTextError("课件路径无效或超过 100 MiB。")
@@ -460,7 +462,7 @@ class DocumentCompiler:
             snapshot = Path(temporary) / path.name
             snapshot.write_bytes(data)
             try:
-                return self._compile_snapshot(source, path, snapshot, target, source_hash)
+                return self._compile_snapshot(source, path, snapshot, target, source_hash, identity_relative=identity_relative)
             except (DocumentTextError, KnowledgeCompilerError):
                 raise
             except Exception as exc:
@@ -468,8 +470,8 @@ class DocumentCompiler:
                 failure.category = getattr(exc, 'category', '')
                 raise failure from None
 
-    def _compile_snapshot(self, source: Path, original: Path, path: Path, target: Path, source_hash: str) -> Path:
-        relative = original.relative_to(source).as_posix()
+    def _compile_snapshot(self, source: Path, original: Path, path: Path, target: Path, source_hash: str, *, identity_relative: str | None = None) -> Path:
+        relative = identity_relative or original.relative_to(source).as_posix()
         source_id = digest(relative.encode())[:16]
         static = None
         static_reason = None

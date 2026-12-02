@@ -1,0 +1,98 @@
+{
+  "baseline_commit": "7395aac8b612bdf59799255a687f23b9ecbf6c8e",
+  "version": "2.1.0",
+  "backend_core": {
+    "passed": 193,
+    "subtests_passed": 63
+  },
+  "frontend": {
+    "passed": 51,
+    "files_passed": 2,
+    "production_build": true
+  },
+  "expanded_backend": {
+    "passed": 207,
+    "subtests_passed": 68,
+    "failed": 1,
+    "failure": "tests/test_dashboard_service.py::DashboardSettingsTests::test_settings_status_never_loads_or_reads_keychain",
+    "unexpected_existing_fields": [
+      "asr_provider",
+      "canvas_skipped_course_ids"
+    ],
+    "settings_status_matches_baseline": true
+  },
+  "macos_bundle": {
+    "build": true,
+    "signature": true,
+    "ffmpeg": true,
+    "office": true,
+    "frozen_config": {
+      "ok": true,
+      "encrypted_roundtrip": true,
+      "scope_isolation": true,
+      "masked_provider_body": true,
+      "active_speech_source": true,
+      "independent_classroom_asr": true,
+      "preference_capabilities": true,
+      "no_write_before_confirm": true,
+      "no_plaintext_on_disk": true,
+      "confirmed_injection": true,
+      "idempotent_apply": true,
+      "reply_language_confirmed_continuation": true,
+      "reply_language_gateway_budget": true,
+      "reply_language_no_fixed_chinese": true
+    }
+  },
+  "windows": {
+    "source_simulation": true,
+    "physical_device": false,
+    "packaged": false,
+    "backend": "application_local_sqlite",
+    "outlook_sync": false,
+    "system_reminders": false
+  },
+  "video": {
+    "candidate_fallback": true,
+    "bounded_address_refresh": true,
+    "subtitles_preserved": true,
+    "actual_school_recording_verified": false,
+    "live_probe_blocker": "现有应用凭据读取限制；未绕过，未获取新的令牌。"
+  },
+  "installed": {
+    "ok": true,
+    "protected_files": 71145,
+    "protected_files_changed": 0,
+    "settings_unchanged": true,
+    "frontend_files": 277,
+    "frontend_matches_source": true
+  },
+  "final_readonly": {
+    "ai_enabled": true,
+    "reply_language": "en",
+    "organize_by_category": false,
+    "application_status": {
+      "ai_enabled": true,
+      "running": true,
+      "inflight": 0,
+      "queued": 0
+    },
+    "downloaded_originals": 193,
+    "missing_originals": 0,
+    "canvas_path_mismatches": 0,
+    "migrated_knowledge_items": 87,
+    "migrated_catalog_documents": 87,
+    "missing_mirrors": 0,
+    "changed_mirrors": 0,
+    "reference_ids_stable": true,
+    "wiki_pages": 8,
+    "checked_relative_links": 33,
+    "missing_relative_links": 0,
+    "catalog_issue_count": 0,
+    "catalog_truncated": false,
+    "model_calls": 0,
+    "ok": true
+  },
+  "git_diff_check": true,
+  "pushed": false,
+  "release_tags_moved": false
+}

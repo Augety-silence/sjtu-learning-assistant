@@ -82,12 +82,15 @@ class NativeCalendarTests(unittest.TestCase):
         with self.assertRaises(NativeCalendarError): self.connected()
         self.assertFalse(self.service.call('status')['enabled'])
     def test_windows_status_is_explicit(self):
-        s=NativeCalendarService(self.service.path,platform='win32')
-        self.assertFalse(s.call('status')['supported'])
-        self.assertEqual('win32', s.call('status')['platform'])
-        self.assertEqual('local_ics', s.call('status')['fallback'])
-        self.assertFalse(s.call('status')['enabled'])
-        with self.assertRaisesRegex(NativeCalendarError,'Windows'): s.call('connect')
+        s=NativeCalendarService(Path(self.temp.name)/'windows.sqlite3',platform='win32')
+        status=s.call('status')
+        self.assertTrue(status['supported'])
+        self.assertEqual('win32', status['platform'])
+        self.assertEqual('local', status['storage'])
+        self.assertFalse(status['reminders_supported'])
+        self.assertFalse(status['system_calendar_sync'])
+        self.assertFalse(status['enabled'])
+        self.assertTrue(s.call('connect')['enabled'])
     def test_all_day_timezone_midnight_and_reminders(self):
         self.connected()
         row=self.service.call('save',{**self.create,'all_day':True,'start_at':'2026-11-28T00:00:00+08:00','end_at':'2026-11-29T00:00:00+08:00'})
@@ -117,3 +120,56 @@ class CalendarAgentContractTests(unittest.TestCase):
         with self.assertRaises(AgentToolError): registry.execute('native_calendar_delete',{'id':result['id']},('native_calendar_events',))
 
 if __name__ == '__main__': unittest.main()
+
+
+class WindowsCalendarTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
+        self.path=Path(self.temp.name)/'windows.sqlite3'
+        self.service=NativeCalendarService(self.path, platform='win32')
+        self.create=dict(request_id=str(uuid4()), calendar_id='sjtu-local-personal', title='学习讨论',
+            start_at='2026-12-02T10:00:00+08:00', end_at='2026-12-02T11:00:00+08:00', alarms=[])
+    def test_enable_gate_disconnect_and_persistence(self):
+        with self.assertRaises(NativeCalendarError): self.service.call('save', self.create)
+        self.service.call('connect')
+        row=self.service.call('save', self.create)
+        other=NativeCalendarService(self.path, platform='win32')
+        self.assertEqual(row, other.call('get', dict(id=row['id'])))
+        self.assertEqual(row, other.call('save', self.create))
+        self.service.call('disconnect')
+        with self.assertRaises(NativeCalendarError): other.call('events', dict(start_at=self.create['start_at'],end_at=self.create['end_at']))
+        self.service.call('connect')
+        self.assertEqual(1,len(other.call('events', dict(start_at=self.create['start_at'],end_at=self.create['end_at']))['items']))
+    def test_update_conflict_delete_and_idempotent_retry(self):
+        self.service.call('connect')
+        row=self.service.call('save', self.create)
+        edit=dict(id=row['id'],revision=row['revision'],request_id=str(uuid4()),title='更新讨论')
+        changed=self.service.call('save', edit)
+        self.assertEqual(changed,self.service.call('save',edit))
+        with self.assertRaisesRegex(NativeCalendarError,'其他位置修改'):
+            self.service.call('delete',dict(id=row['id'],revision=row['revision'],request_id=str(uuid4())))
+        remove=dict(id=row['id'],revision=changed['revision'],request_id=str(uuid4()))
+        self.assertTrue(self.service.call('delete',remove)['deleted'])
+        self.assertEqual(self.service.call('delete',remove),self.service.call('delete',remove))
+        with self.assertRaises(NativeCalendarError): self.service.call('get',dict(id=row['id']))
+    def test_no_system_reminder_claim_or_write(self):
+        self.service.call('connect')
+        with self.assertRaisesRegex(NativeCalendarError,'暂不支持系统提醒'):
+            self.service.call('save',{**self.create,'alarms':[-900]})
+        self.assertEqual([],self.service.call('events',dict(start_at=self.create['start_at'],end_at=self.create['end_at']))['items'])
+    def test_cross_process_generation_and_timezone_overlap(self):
+        self.service.call('connect')
+        other=NativeCalendarService(self.path,platform='win32')
+        before=other.call('status')['generation']
+        self.service.call('save',self.create)
+        self.assertGreater(other.call('status')['generation'],before)
+        rows=other.call('events',dict(start_at='2026-12-02T02:30:00Z',end_at='2026-12-02T04:00:00Z'))['items']
+        self.assertEqual(1,len(rows))
+        self.assertEqual([],other.call('events',dict(start_at='2026-12-02T03:00:00Z',end_at='2026-12-02T04:00:00Z'))['items'])
+    def test_event_write_recovers_when_request_ledger_commit_was_lost(self):
+        self.service.call('connect')
+        row=self.service.call('save',self.create)
+        with self.service._db() as db: db.execute('DELETE FROM requests')
+        other=NativeCalendarService(self.path,platform='win32')
+        self.assertEqual(row,other.call('save',self.create))
+        self.assertEqual(1,len(other.call('events',dict(start_at=self.create['start_at'],end_at=self.create['end_at']))['items']))

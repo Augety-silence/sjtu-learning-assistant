@@ -989,7 +989,7 @@ class SJTUVideoService:
             "action": "play_remote_video",
             "source_id": source_id,
             "media_kind": "video",
-            "content_type": "video/mp4",
+            "content_type": "application/vnd.apple.mpegurl" if urlsplit(urls[0]).path.casefold().endswith(".m3u8") else "video/mp4",
             "url": urls[0],
             "urls": urls,
         }

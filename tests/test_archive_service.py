@@ -26,6 +26,18 @@ from sjtu_learning_assistant.archive_service import (
 
 
 class ArchivePathAndTermTests(unittest.TestCase):
+    def test_canvas_mode_keeps_case_repeated_folders_and_skips_ai(self):
+        from unittest.mock import Mock
+        context=ArchiveFileContext(source_id='42',course_name='Course A',term_name='2026-2027 Fall',display_name='slides.pdf',expected_size=None,source_updated_at=None,local_path=None,download_status='pending',download_attempts=0,downloaded_size=None,downloaded_sha256=None,downloaded_source_updated_at=None,folder_names=(),canvas_folder_names=('Week 1','Deep','Deep'),category='courseware')
+        with tempfile.TemporaryDirectory() as directory:
+            ai=Mock()
+            service=ArchiveService(None,None,archive_root=Path(directory),organize_by_category=False,ai_client=ai,ai_enabled=True)
+            path=service._planned_paths([context])['42']
+            self.assertEqual(Path(directory)/'2026-2027 Fall'/'Course A'/'Week 1'/'Deep'/'Deep'/'slides.pdf',path)
+            values,summary=service._apply_ai_classification([context])
+            self.assertEqual([context],values); self.assertEqual(0,summary.classified)
+            ai.assert_not_called()
+
     def test_derives_current_term_from_date_without_hard_coding(self) -> None:
         self.assertEqual("2026-2027 Fall", derive_current_term(date(2026, 9, 21)))
         self.assertEqual("2025-2026 Spring", derive_current_term(date(2026, 2, 1)))

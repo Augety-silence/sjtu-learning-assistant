@@ -85,7 +85,7 @@ def material_placement(
     return category, archive_folder_names(category, chain), manual_override
 
 
-def build_material_tree(session: Any, course_ids: set[int] | None = None) -> dict[str, Any]:
+def build_material_tree(session: Any, course_ids: set[int] | None = None, *, organize_by_category: bool = True) -> dict[str, Any]:
     """Build semester → course → category → Canvas folders → files."""
     from sqlalchemy import select
 
@@ -126,7 +126,7 @@ def build_material_tree(session: Any, course_ids: set[int] | None = None) -> dic
         course_node["course_id"] = course.source_id
         term_nodes[term]["children"].append(course_node)
         course_nodes[course.id] = course_node
-        for category in CATEGORY_ORDER:
+        for category in CATEGORY_ORDER if organize_by_category else ():
             node = _new_node(
                 f"category:{course.source_id}:{category}",
                 "category",
@@ -155,9 +155,21 @@ def build_material_tree(session: Any, course_ids: set[int] | None = None) -> dic
         category, chain, manual_override = material_placement(
             file, folder_by_id, module_signals
         )
-        parent = category_nodes[(file.course_id, category)]
+        if not organize_by_category and not manual_override:
+            chain = safe_folder_chain(file.folder_id, folder_by_id)
+            parent = course_nodes[file.course_id]
+            folder_category = "other"
+        else:
+            key = (file.course_id, category)
+            if key not in category_nodes:
+                parent = _new_node(f"category:{course_by_id[file.course_id].source_id}:{category}", "category", CATEGORY_LABELS[category])
+                parent.update(category=category, course_id=course_by_id[file.course_id].source_id)
+                course_nodes[file.course_id]["children"].append(parent)
+                category_nodes[key] = parent
+            parent = category_nodes[key]
+            folder_category = category
         for folder in chain:
-            node_id = f"folder:{file.course_id}:{category}:{folder.id}"
+            node_id = f"folder:{file.course_id}:{folder_category}:{folder.id}"
             existing = next(
                 (node for node in parent["children"] if node["id"] == node_id), None
             )
@@ -165,7 +177,7 @@ def build_material_tree(session: Any, course_ids: set[int] | None = None) -> dic
                 existing = _new_node(node_id, "folder", folder.name)
                 existing["position"] = folder.position
                 existing["course_id"] = course_by_id[file.course_id].source_id
-                existing["category"] = category
+                existing["category"] = folder_category
                 parent["children"].append(existing)
             parent = existing
         cloud_ready = bool(

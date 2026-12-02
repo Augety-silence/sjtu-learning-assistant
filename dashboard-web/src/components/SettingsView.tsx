@@ -470,8 +470,8 @@ export function SettingsView({
       const result = await organizeArchive();
       showToast({
         id: "settings-organize",
-        kind: result.failed > 0 ? "info" : "success",
-        message: `AI 归档完成：新分类 ${result.classified}，复用 ${result.reused}，规则回退 ${result.fallback}；移动 ${result.moved}，无需移动 ${result.unchanged}，失败 ${result.failed}。`,
+        kind: result.failed > 0 || result.knowledge_issues?.length ? "info" : "success",
+        message: `整理完成：移动 ${result.moved}，无需移动 ${result.unchanged}，失败 ${result.failed}；知识稿路径更新 ${result.knowledge_migrated ?? 0}。${result.knowledge_issues?.length ? " 部分知识稿需核对：" + result.knowledge_issues.slice(0, 3).join("；") : ""}`,
       });
       onArchiveChanged?.();
     } catch (reason) {
@@ -750,7 +750,7 @@ export function SettingsView({
           />
           <ToggleRow
             label="按类别整理"
-            description="按作业、课件和其他资料整理文件。"
+            description="开启后按类别整理；关闭后保留 Canvas 文件夹层级和名称。"
             checked={status.organize_by_category}
             disabled={Boolean(busy)}
             onChange={(checked) =>
@@ -771,12 +771,12 @@ export function SettingsView({
         </div>
         <div className="settings-actions">
           <Button
-            disabled={Boolean(busy) || !status.organize_by_category}
+            disabled={Boolean(busy)}
             onClick={() => void organize()}
           >
-            {busy === "organize" ? "正在分类整理…" : "AI 归档分类/整理"}
+            {busy === "organize" ? "正在整理…" : status.organize_by_category ? "AI 归档分类/整理" : "按 Canvas 路径整理"}
           </Button>
-          <span>仅处理最近同步的 Canvas active 课程。</span>
+          <span>{status.organize_by_category ? "仅处理最近同步的 Canvas active 课程。" : "整理全部已下载课程，课程知识库同步更新；保留人工分类。"}</span>
         </div>
       </section>
 

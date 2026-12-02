@@ -1,4 +1,4 @@
-"""macOS EventKit 本机日历。桌面 API 与 stdio MCP 共用授权、版本和幂等记录。"""
+"""macOS EventKit 与 Windows 应用内个人日程。桌面 API 与 stdio MCP 共用授权、版本和幂等记录。"""
 from __future__ import annotations
 
 from contextlib import contextmanager
@@ -180,8 +180,13 @@ class NativeCalendarService:
             return bool(db.execute("SELECT enabled FROM config WHERE id=1").fetchone()[0])
 
     def _adapter(self):
+        if self.platform == "win32":
+            if self.adapter is None:
+                from .local_calendar import LocalCalendarAdapter
+                self.adapter = LocalCalendarAdapter(self.path.with_name(self.path.stem + "_events.sqlite3"))
+            return self.adapter
         if self.platform != "darwin":
-            raise NativeCalendarError("原生日历目前支持 macOS，Windows 接入待定。")
+            raise NativeCalendarError("个人日程目前支持 macOS 和 Windows。")
         if self.adapter is None:
             try:
                 self.adapter = EventKitAdapter()
@@ -192,7 +197,7 @@ class NativeCalendarService:
     def _require(self):
         adapter = self._adapter()
         if not self._enabled() or adapter.authorization() != "full_access":
-            raise NativeCalendarError("请先在日程页面连接 Mac 日历并授权完整访问。")
+            raise NativeCalendarError("请先在日程页面启用个人日程；Mac 需连接日历并授权完整访问。")
         return adapter
 
     def call(self, operation, raw=None):
@@ -211,10 +216,13 @@ class NativeCalendarService:
             _date(raw["occurrence_start"])
         with self.lock:
             if operation == "status":
-                if self.platform != "darwin":
+                if self.platform not in {"darwin", "win32"}:
                     return {"supported": False, "enabled": False, "authorization": "unsupported", "platform": self.platform, "fallback": "local_ics"}
                 adapter = self._adapter()
-                return {"supported": True, "enabled": self._enabled(), "authorization": adapter.authorization(), "generation": adapter.generation, "refresh_seconds": 5}
+                return {"supported": True, "enabled": self._enabled(), "authorization": adapter.authorization(), "generation": adapter.generation, "refresh_seconds": 5,
+                        "platform": self.platform, "storage": "local" if self.platform == "win32" else "eventkit",
+                        "reminders_supported": getattr(adapter, "reminders_supported", True),
+                        "system_calendar_sync": self.platform == "darwin"}
             if operation == "disconnect":
                 with self._db() as db:
                     db.execute("UPDATE config SET enabled=0 WHERE id=1")
@@ -331,10 +339,10 @@ CALENDAR_DATETIME = {"type": "string", "format": "date-time",
                      "description": "带时区的 ISO 8601 日期时间；上海例如 2026-11-28T20:30:00+08:00。不得省略偏移。"}
 
 CALENDAR_SCHEMAS = {
-    "native_calendar_status": ("读取 Mac 原生日历连接状态，不弹出授权请求。", {"type":"object","properties":{},"additionalProperties":False}),
-    "native_calendar_calendars": ("列出已授权的 Mac 日历及只读状态。", {"type":"object","properties":{},"additionalProperties":False}),
-    "native_calendar_events": ("实时读取 Mac 日历事件，与系统日历双向共享；查询范围最长一年。", {"type":"object","properties":{"start_at":dict(CALENDAR_DATETIME),"end_at":dict(CALENDAR_DATETIME),"calendar_ids":{"type":"array","items":{"type":"string"}}},"required":["start_at","end_at"],"additionalProperties":False}),
+    "native_calendar_status": ("读取个人日程连接状态与提醒能力，不弹出授权请求。Mac 使用系统日历，Windows 使用应用内本机日程。", {"type":"object","properties":{},"additionalProperties":False}),
+    "native_calendar_calendars": ("列出已启用的个人日历及只读状态。", {"type":"object","properties":{},"additionalProperties":False}),
+    "native_calendar_events": ("读取已启用的个人日程；Mac 与系统日历共享，Windows 为本机存储；查询范围最长一年。", {"type":"object","properties":{"start_at":dict(CALENDAR_DATETIME),"end_at":dict(CALENDAR_DATETIME),"calendar_ids":{"type":"array","items":{"type":"string"}}},"required":["start_at","end_at"],"additionalProperties":False}),
     "native_calendar_get": ("读取指定系统日程与最新 revision，修改前必须读取。重复日程需提供 occurrence_start 指定本次开始时间。", {"type":"object","properties":{"id":{"type":"string"},"occurrence_start":{"type":"string"}},"required":["id"],"additionalProperties":False}),
-    "native_calendar_save": ("按用户明确指示创建或更新已授权 Mac 日程。写后返回原生事件与 revision。更新需要 id 与最新 revision；request_id 使用 UUID，重试复用。重复日程需要 occurrence_start，默认仅本次，future 修改此后全部需用户明确指定。不会邀请参会人。", {"type":"object","properties":{**{k:{"type":"string"} for k in ("id","revision","request_id","calendar_id","title","start_at","end_at","timezone","location","notes","occurrence_start")},"start_at":dict(CALENDAR_DATETIME),"end_at":dict(CALENDAR_DATETIME),"calendar_id":{"type":"string","description":"原样复制 native_calendar_calendars 返回的可写日历 id，不可猜测、缩写或手工重拼。"},"all_day":{"type":"boolean"},"alarms":{"type":"array","description":"相对开始时间的秒数数组，必须为非正数。提前30分钟 [-1800]，提前15分钟 [-900]，开始时 [0]，无提醒 []。最多5项，最早提前7天。不得传提醒对象、字符串或正分钟数。","maxItems":5,"items":{"type":"number","minimum":-604800,"maximum":0}},"span":{"type":"string","enum":["this","future"]}},"required":["request_id"],"additionalProperties":False}),
+    "native_calendar_save": ("按用户明确指示创建或更新已启用的个人日程。写后返回事件与 revision。Windows 无系统提醒，需 alarms=[]；不能声称已接入 Outlook。更新需要 id 与最新 revision；request_id 使用 UUID，重试复用。重复日程需要 occurrence_start，默认仅本次，future 修改此后全部需用户明确指定。不会邀请参会人。", {"type":"object","properties":{**{k:{"type":"string"} for k in ("id","revision","request_id","calendar_id","title","start_at","end_at","timezone","location","notes","occurrence_start")},"start_at":dict(CALENDAR_DATETIME),"end_at":dict(CALENDAR_DATETIME),"calendar_id":{"type":"string","description":"原样复制 native_calendar_calendars 返回的可写日历 id，不可猜测、缩写或手工重拼。"},"all_day":{"type":"boolean"},"alarms":{"type":"array","description":"相对开始时间的秒数数组，必须为非正数。提前30分钟 [-1800]，提前15分钟 [-900]，开始时 [0]，无提醒 []。最多5项，最早提前7天。不得传提醒对象、字符串或正分钟数。","maxItems":5,"items":{"type":"number","minimum":-604800,"maximum":0}},"span":{"type":"string","enum":["this","future"]}},"required":["request_id"],"additionalProperties":False}),
     "native_calendar_delete": ("按用户明确指示删除系统日程；需要最新 revision 与唯一 UUID request_id。默认仅本次；future 需要用户指定。", {"type":"object","properties":{**{k:{"type":"string"} for k in ("id","revision","request_id","occurrence_start")},"span":{"type":"string","enum":["this","future"]}},"required":["id","revision","request_id"],"additionalProperties":False}),
 }

@@ -1,0 +1,26 @@
+{
+  "ai_enabled": true,
+  "reply_language": "en",
+  "organize_by_category": false,
+  "application_status": {
+    "ai_enabled": true,
+    "running": true,
+    "inflight": 0,
+    "queued": 0
+  },
+  "downloaded_originals": 193,
+  "missing_originals": 0,
+  "canvas_path_mismatches": 0,
+  "migrated_knowledge_items": 87,
+  "migrated_catalog_documents": 87,
+  "missing_mirrors": 0,
+  "changed_mirrors": 0,
+  "reference_ids_stable": true,
+  "wiki_pages": 8,
+  "checked_relative_links": 33,
+  "missing_relative_links": 0,
+  "catalog_issue_count": 0,
+  "catalog_truncated": false,
+  "model_calls": 0,
+  "ok": true
+}

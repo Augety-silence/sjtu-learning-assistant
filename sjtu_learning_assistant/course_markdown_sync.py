@@ -237,7 +237,13 @@ class CourseMarkdownSync:
                 issues.append("课程 Wiki 构建暂未完成；原 MD 保留且仍可阅读。")
 
         persist()
-        candidates = sorted(set(self.paths()), key=lambda path: str(path).casefold())
+        from .course_path_migration import sync_course_path_changes
+        # 归档进程中断后先恢复已登记路径，再加载同一个清单；不调用模型。
+        paths = self.paths()
+        sync_course_path_changes(source, [p for p in paths if p.is_relative_to(source)], locked=True)
+        state = json.loads(marker.read_text(encoding='utf-8'))
+        quota = state["quota"]
+        candidates = sorted(set(paths), key=lambda path: str(path).casefold())
         candidates = [path for path in candidates if path.suffix.casefold() in AUTO_COURSE_SUFFIXES]
         with self._guard:
             requests = self._manual_requests
@@ -294,16 +300,18 @@ class CourseMarkdownSync:
                 if not path.is_file() or path.stat().st_size > MAX_SOURCE_BYTES:
                     raise DocumentTextError("来源不存在或超过单文件 100 MiB 上限。")
                 relative = path.relative_to(source).as_posix()
-                if item_check := state["items"].get(relative):
-                    if item_check.get("local_only"):
-                        text_ready += int(bool(item_check.get("text_ready")))
-                        retained += 1
-                        continue
                 if path.is_relative_to(target):
                     raise DocumentTextError("自动输出不能再次作为来源。")
                 source_hash = digest(path.read_bytes())
                 fingerprint = compilation_fingerprint(source_hash)
-                item = state["items"].setdefault(relative, {})
+                from .course_path_migration import adopt_course_path
+                item = adopt_course_path(source, target, relative, source_hash, state, persist)
+                item.update(source_hash=source_hash, source_relative=relative)
+                if item.get("local_only"):
+                    text_ready += int(bool(item.get("text_ready")))
+                    retained += 1
+                    persist()
+                    continue
                 if (not self.deterministic_diagnostics and self.auto_recovery and item.get('status') in ('failed', 'pending')
                         and item.get('auto_recovery_version') != AUTO_RECOVERY_VERSION
                         and any(reason in str(item.get('error', '')) for reason in
@@ -395,6 +403,9 @@ class CourseMarkdownSync:
             except (DocumentTextError, KnowledgeCompilerError) as exc:
                 failed += 1
                 issues.append((relative + "：" if relative else "") + str(exc))
+                from .course_path_migration import CoursePathMigrationError
+                if isinstance(exc, CoursePathMigrationError):
+                    continue
                 if relative is not None:
                     state["items"].setdefault(relative, {}).update(status="failed", error=str(exc))
                     if state['items'][relative].get('last_recovery', {}).get('status') in ('queued', 'running'):
@@ -556,7 +567,8 @@ class CourseMarkdownSync:
             local = self.compiler_factory(scoped_call, self._cancel, **kwargs)
             from .ai_runtime import cancellation_scope
             with cancellation_scope(lambda: self._stop.is_set() or self._cancel.is_set() or not self.settings().ai_enabled):
-                return local.compile(source, path, target)
+                options = {"identity_relative": item["compilation_source"]} if item.get("compilation_source") else {}
+                return local.compile(source, path, target, **options)
 
         # 只有不同文件的编译进入线程池；清单、镜像发布和计数由协调线程串行提交。
         with ThreadPoolExecutor(max_workers=self.workers, thread_name_prefix='course-compile') as pool:
@@ -658,6 +670,9 @@ class CourseMarkdownSync:
     def _publish_compiled_note(note, mirror, target, item, publish):
         # 同一文件映射保留扩展名，避免 lecture.pdf / lecture.pptx 重名。
         body = note.read_text(encoding="utf-8")
+        if item.get("source_relative"):
+            import re
+            body = re.sub(r"^source: .*$", "source: " + json.dumps(item["source_relative"], ensure_ascii=False), body, count=1, flags=re.M)
         asset_prefix = Path(os.path.relpath(note.parent / "assets", mirror.parent)).as_posix()
         page_prefix = Path(os.path.relpath(note.parent / "pages", mirror.parent)).as_posix()
         study_prefix = Path(os.path.relpath(note.parent / 'study', mirror.parent)).as_posix()

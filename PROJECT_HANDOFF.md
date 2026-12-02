@@ -2,7 +2,7 @@
 
 飞书交接指南：https://bytedance.my.larkoffice.com/docx/KfuadLFRSoNoCEx3KZhmrIrky8c
 
-本地运行版2.1.0。最新已完成 AI 回复语言设置生效修复并重新安装：每轮读取保存偏好，当前 en，中文问题和同一会话续问均实测英文。最新证据见 docs/verification/reply-language-20261202/README.md；本轮提交在原交接基线之后，核对当前 Git log。
+本地运行版2.1.0。最新完成 Windows 应用内个人日程、录像候选地址恢复与 Canvas 原路径整理，并重新安装 Mac。193 原件内容不变，180 文件移动、87 知识稿及 1 门课程 Wiki 联动，AI 已恢复，回复语言 en 保留。Windows 尚未真机验收，具体录像播放仍待编号与授权链路验证。最新证据见 docs/verification/platform-calendar-video-canvas-20261202/README.md；已有语言实测见 docs/verification/reply-language-20261202/。
 
 核对日期：2026-12-02（Asia/Shanghai）。使用者：接续开发和本地验收的agent。转手完成条件：能定位正确仓库、知道当前功能与未完成事项、完成一次只读检查并按用户新目标继续迭代。
 
@@ -13,12 +13,12 @@
 | --- | --- |
 | Mac主仓库 | /Users/bytedance/Projects/sjtu-sso-2.1.0 |
 | 工作分支 | aime/1796044800-sso-210 |
-| 运行代码基线 | 999c0040bf1f121a3413b441929c54fe648251f9 |
+| 本轮修改前代码基线 | 7395aac8b612bdf59799255a687f23b9ecbf6c8e |
 | 已安装应用 | /Applications/SJTU Learning Assistant.app |
 | 已验证Python | /Users/bytedance/Projects/sjtu-ui-2.0.0/.venv/bin/python（3.12.15） |
 | Node / npm | v22.22.0 / 10.9.4 |
 | 本机数据位置 | /Users/bytedance/Library/Application Support/SJTU Learning Assistant |
-| 最近可回退应用 | /Users/bytedance/Applications/SJTU App Backups/before-2.1.0-20261202-131121/SJTU Learning Assistant.app |
+| 最近可回退应用 | /Users/bytedance/Applications/SJTU App Backups/before-2.1.0-20261202-151551/SJTU Learning Assistant.app |
 | 上轮完整源码交付 | /workspace/ws1/sjtu-learning-assistant-configuration-access-2.1.0 |
 
 Mac仓库是版本迭代的主工作树。沙箱源码目录是上一轮的完整交付副本，不应凭相似目录名选择更旧的2.0.x项目。新的agent如未继承沙箱附件，可继续使用Mac仓库；凭据和学习资料留在本机。
@@ -211,3 +211,8 @@ TASK_PROPOSAL="/tmp/sjtu-agent-proposal-$(date +%Y%m%d-%H%M%S).json"
 上轮已实测修复综合助手配置权限与放弃后重复确认；当前语音输入为交大转录，课堂录播仍保留独立配置。问卷默认保存草稿，发布与填写端逻辑需分别核验；模型只读当前会话附件。
 先完成一次只读接手检查，说明现状和待办，再按我接下来的新版本目标执行。每次改动必须区分源码测试、实际安装应用验收和服务器最终结果，不能把临时打包脚本或旧测试通过当作当前版本全部通过。
 ```
+
+
+## 2026-12-02 最新接续事项
+
+Windows 日程的本机后端与 UI/AI 共享已开发；Windows runner 构建和真机启用、旧事件迁移、AI 写后回读待完成。Windows 没有 Outlook 同步或系统提醒。播放器已传递全部候选并有限恢复，具体学校录像仍需编号及现有凭据主动授权后定位。Canvas 原路径与知识稿同步已经实际完成，无需重复整理。当前 AI 开启、语言 en、organize_by_category=false；保留这些真实偏好。扩大全量的一项既有字段集合断言失败见最新 checks.json，不修改断言掩盖。

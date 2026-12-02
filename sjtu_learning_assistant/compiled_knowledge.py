@@ -194,6 +194,11 @@ class CompiledKnowledge:
                         original = _safe(archive, relative)
                         if path.is_file() and original.is_file():
                             entry = self._entry(source, relative + ".md", item.get("status", "pending"))
+                            if item.get("compilation_source"):
+                                identity_path = item["compilation_source"] + ".md"
+                                _safe(automatic / "Courses", identity_path)
+                                entry["id"] = hashlib.sha256((source["id"] + "\0" + identity_path).encode()).hexdigest()[:32]
+                                entry["identity_path"] = identity_path
                             entry.update(error=item.get("error") if type(item.get("error")) is str else None,
                                          contract=item.get("contract"), original_path=relative)
                             entry.update(metadata.get(relative, {}))

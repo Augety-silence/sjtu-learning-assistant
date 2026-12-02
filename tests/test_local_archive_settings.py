@@ -302,6 +302,19 @@ class ArchiveOrganizerTests(unittest.TestCase):
     def target(self, context: ArchiveFileContext) -> Path:
         return self.service._planned_paths([context])[context.source_id]
 
+    def test_canvas_organization_preserves_edited_original_and_remote_checksums(self):
+        source=self.root/'2026-2027 Fall'/'NLP'/'其他'/'lecture.pdf'
+        source.parent.mkdir(parents=True); source.write_bytes(b'locally edited content and outputs')
+        context=self.context(source)
+        original_checksum=context.downloaded_sha256
+        self.service.organize_by_category=False
+        self.service._load_contexts=lambda **kwargs:[context]
+        result=self.service.organize_current_term(all_courses=True)
+        self.assertEqual(1,result.moved);self.assertEqual(0,result.failed)
+        self.assertEqual(b'locally edited content and outputs',Path(result.results[0].local_path).read_bytes())
+        self.assertEqual(original_checksum,context.downloaded_sha256)
+        self.assertIn('本地编辑',' '.join(result.knowledge_issues))
+
     def test_category_path_and_disabled_legacy_path(self) -> None:
         source = self.root / "legacy.pdf"
         context = self.context(source)
@@ -313,7 +326,7 @@ class ArchiveOrganizerTests(unittest.TestCase):
             SimpleNamespace(), self.client, archive_root=self.root, organize_by_category=False
         )
         self.assertEqual(
-            ("2026-2027 Fall", "NLP", "week 1", "lecture.pdf"),
+            ("2026-2027 Fall", "NLP", "Week 1", "lecture.pdf"),
             legacy._planned_paths([context])[context.source_id].relative_to(self.root).parts,
         )
 

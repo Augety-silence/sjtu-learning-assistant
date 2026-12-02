@@ -63,13 +63,13 @@ afterEach(() => {
   enabled = true;
 });
 describe("Mac 日历双向连接", () => {
-  it("Windows 仅显示本机日程与手动导出，不尝试 EventKit 或系统授权", async () => {
+  it("Windows 日程需用户启用，显示本机能力与手动导出", async () => {
     vi.mocked(invoke).mockResolvedValue({
-      supported: false,
+      supported: true,
       enabled: false,
-      authorization: "unsupported",
+      authorization: "full_access",
       platform: "win32",
-      fallback: "local_ics",
+      reminders_supported: false,
     });
     view();
     fireEvent.click(
@@ -82,7 +82,7 @@ describe("Mac 日历双向连接", () => {
     ).toBeTruthy();
     expect(
       screen
-        .getByRole("button", { name: "导出 0 项本机日程" })
+        .getByRole("button", { name: "导出 0 项已显示日程" })
         .hasAttribute("disabled"),
     ).toBe(true);
     expect(screen.queryByText("Mac 日历")).toBeNull();
@@ -290,5 +290,33 @@ describe("Mac 日历双向连接", () => {
     expect(writes).toHaveLength(2);
     expect(writes[1][1]?.request_id).toBe(first?.request_id);
     expect(writes[1][1]?.id).toBeUndefined();
+  });
+});
+
+
+describe("Windows AI 与页面共用个人日程", () => {
+  it("显式启用后保存到后端，不提供未实现的系统提醒", async () => {
+    enabled = false;
+    vi.stubGlobal("crypto", webcrypto);
+    vi.mocked(invoke).mockImplementation(async (action) => {
+      if (action === "native_calendar_status") return { supported: true, enabled, authorization: "full_access", platform: "win32", reminders_supported: false };
+      if (action === "native_calendar_connect") { enabled = true; return {}; }
+      if (action === "native_calendar_calendars") return { items: [{ id: "sjtu-local-personal", title: "个人日程", writable: true, source: "本机应用" }] };
+      if (action === "native_calendar_events") return { items: [], truncated: false };
+      if (action === "native_calendar_save") return { ...event, id: "windows-1", calendar_id: "sjtu-local-personal", alarms: [] };
+      return {};
+    });
+    view();
+    fireEvent.click(await screen.findByRole("button", { name: "配置 Windows 日程" }));
+    expect(invoke).not.toHaveBeenCalledWith("native_calendar_connect");
+    fireEvent.click(screen.getByRole("button", { name: "启用个人日程" }));
+    await screen.findByText("已启用");
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "添加日程" }));
+    fireEvent.change(screen.getByLabelText("标题"), { target: { value: "Windows 学习讨论" } });
+    expect(screen.queryByLabelText("原生提醒")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("native_calendar_save", expect.objectContaining({ title: "Windows 学习讨论", calendar_id: "sjtu-local-personal", alarms: [] })));
+    expect(localStorage.getItem("sjtu-v2-personal-events")).toBeNull();
   });
 });

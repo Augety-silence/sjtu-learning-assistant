@@ -1,0 +1,56 @@
+{
+  "rounds": [
+    {
+      "ok": false,
+      "archive": {
+        "moved": 179,
+        "unchanged": 13,
+        "failed": 1,
+        "knowledge_migrated": 87,
+        "knowledge_issues": [],
+        "classified": 0
+      },
+      "wiki": {
+        "updated": 1,
+        "issues": []
+      },
+      "original_contents_unchanged": true,
+      "protected_files": 22352,
+      "protected_files_changed": 0,
+      "model_calls": 0,
+      "knowledge_paths_relocated": 87
+    },
+    {
+      "ok": true,
+      "archive": {
+        "moved": 1,
+        "unchanged": 192,
+        "failed": 0,
+        "knowledge_migrated": 0,
+        "knowledge_issues": [
+          "已原样保留并整理一份本地编辑的原件；远端下载校验记录保持原值。"
+        ],
+        "classified": 0
+      },
+      "wiki": {
+        "updated": 0,
+        "issues": []
+      },
+      "original_contents_unchanged": true,
+      "protected_files": 22352,
+      "protected_files_changed": 0,
+      "model_calls": 0,
+      "knowledge_paths_relocated": 87
+    }
+  ],
+  "total_moved": 180,
+  "downloaded_originals": 193,
+  "knowledge_moved": 87,
+  "wiki_courses_updated": 1,
+  "explanation": "首轮一份本地编辑的 ipynb 与远端下载记录大小不同，保留未动；追加内容快照校验后原样移动成功。",
+  "final_preference": {
+    "organize_by_category": false,
+    "ai_reply_language": "en",
+    "ai_enabled": true
+  }
+}

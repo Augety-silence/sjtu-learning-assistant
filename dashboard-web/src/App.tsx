@@ -801,7 +801,7 @@ function VideosAdapter({
             playback.action === "play_remote_video" &&
             typeof playback.url === "string"
           ) {
-            return { url: playback.url };
+            return { url: playback.url, urls: playback.urls };
           }
           if (playback.action !== "play_course_media") {
             throw new Error("该视频当前不可播放。");

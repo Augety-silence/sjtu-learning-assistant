@@ -2482,7 +2482,7 @@ class DashboardService:
                 ids = scoped_database_ids(session, term_id, course_ids)
             except ValueError as exc:
                 raise DashboardError(str(exc)) from None
-            tree = build_material_tree(session, ids)
+            tree = build_material_tree(session, ids, organize_by_category=self._effective_settings().organize_by_category)
         from .current_term_markdown import ready_records
         ready = {item["source_id"] for item in ready_records(self.engine, Path(self._effective_settings().archive_root))}
         def update(node):
@@ -4983,17 +4983,28 @@ class DashboardService:
 
     def organize_archive(self) -> dict[str, Any]:
         settings = self._effective_settings()
-        if not settings.organize_by_category:
-            raise DashboardError("请先开启“按类别整理”。")
-        service = self._new_archive_service(use_ai=True)
+        service = self._new_archive_service(use_ai=settings.organize_by_category)
         try:
-            summary = service.organize_current_term()
+            summary = service.organize_current_term(all_courses=not settings.organize_by_category)
         finally:
             self._close_archive_service(service)
+        wiki = dict(updated=0, issues=[])
+        if getattr(summary, "knowledge_migrated", 0):
+            try:
+                from .knowledge_documents import target_lock
+                from .knowledge_wiki import CourseWiki
+                with target_lock(Path(settings.archive_root) / "Knowledge Markdown"):
+                    wiki = CourseWiki(self._compiled_knowledge_service(), None).refresh_existing_paths()
+            except Exception:
+                wiki["issues"].append("已编译 Wiki 路径更新未完成；原页面保留。")
+        self._notify_course_markdown_sync()
         return {
+            "wiki_paths_updated": wiki["updated"],
             "classified": summary.classified,
             "reused": summary.reused,
             "fallback": summary.fallback,
+            "knowledge_migrated": getattr(summary, "knowledge_migrated", 0),
+            "knowledge_issues": [*getattr(summary, "knowledge_issues", ()), *wiki["issues"]],
             "moved": summary.moved,
             "unchanged": summary.unchanged,
             "failed": summary.failed,

@@ -54,6 +54,43 @@ class KnowledgeWikiTests(unittest.TestCase):
                           "markdown": "选择运算与 WHERE 条件的联系。 " + " ".join(f"[source:{identity}]" for identity in ids),
                           "source_ids": ids}], "relations": []}, ensure_ascii=False)
 
+    def test_canvas_path_migration_keeps_document_ids_and_reuses_wiki_without_model_calls(self):
+        from sjtu_learning_assistant.course_path_migration import sync_course_path_changes
+        from sjtu_learning_assistant.knowledge_documents import digest
+        from urllib.parse import unquote
+        import re
+        old='秋/数据库/课件/二.pdf'
+        original=self.archive/old
+        original.write_bytes(b'unique source one')
+        mirror=self.target/'Courses'/(old+'.md')
+        body='---\nsource: '+json.dumps(old,ensure_ascii=False)+'\nsource_sha256: '+digest(original.read_bytes())+'\n---\n'+mirror.read_text()
+        mirror.write_text(body)
+        self.state['items'][old].update(source_hash=digest(original.read_bytes()),mirror_hash=digest(body.encode()))
+        self.marker.write_text(json.dumps(self.state))
+        group=next(g for g in self.wiki.snapshot() if g['term']=='秋')
+        self.wiki.refresh(only=group['id'])
+        old_ids={entry['id'] for entry in group['ready']}
+        old_pages=self.wiki._state()['courses'][group['id']]['pages']
+        old_bytes={p['relative_path']:(self.target/p['relative_path']).read_bytes() for p in old_pages}
+        new=self.archive/'秋/数据库/Week 1/Deep/二.pdf'
+        new.parent.mkdir(parents=True); original.rename(new)
+        result=sync_course_path_changes(self.archive,[new])
+        self.assertEqual(1,result['migrated'])
+        current=next(g for g in self.wiki.snapshot() if g['term']=='秋')
+        self.assertEqual(group['fingerprint'],current['fingerprint'])
+        self.assertEqual(old_ids,{entry['id'] for entry in current['ready']})
+        self.assertEqual(1,CourseWiki(self.knowledge,None).refresh_existing_paths()['updated'])
+        self.assertEqual(2,len(self.calls))
+        self.assertEqual(1,self.wiki.refresh(only=group['id'])['cached'])
+        self.assertEqual(2,len(self.calls))
+        pages=self.wiki._state()['courses'][group['id']]['pages']
+        for page in pages:
+            path=self.target/page['relative_path']
+            for link in re.findall(r'\]\(([^)]+)\)',path.read_text()):
+                self.assertTrue((path.parent/unquote(link)).is_file(),link)
+        self.assertTrue(all((self.target/p).read_bytes()==data for p,data in old_bytes.items()))
+        for identity in old_ids: self.assertTrue(self.knowledge.read(identity)['text'])
+
     def test_build_cross_document_concept_and_read_full_page_without_exact_query(self):
         before = {str(path): path.read_bytes() for path in (self.target / "Courses").rglob("*.md")}
         result = self.wiki.refresh(only=self.group["id"])

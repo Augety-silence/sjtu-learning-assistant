@@ -123,6 +123,13 @@ class MaterialTreeTests(unittest.TestCase):
             )
             session.commit()
             tree = build_material_tree(session)
+            canvas_tree = build_material_tree(session, organize_by_category=False)
+            canvas_course = canvas_tree['root']['children'][0]['children'][0]
+            week_node = next(n for n in canvas_course['children'] if n['kind'] == 'folder')
+            self.assertEqual('Week 1', week_node['name'])
+            deep = week_node['children'][0]
+            self.assertEqual('Deep',deep['name'])
+            self.assertEqual({'assignment','courseware','legacy-ai'}, {n['source_id'] for n in deep['children']})
 
         course_node = tree["root"]["children"][0]["children"][0]
         categories = {node["category"]: node for node in course_node["children"]}

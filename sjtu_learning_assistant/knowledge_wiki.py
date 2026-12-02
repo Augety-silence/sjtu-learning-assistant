@@ -183,8 +183,24 @@ class CourseWiki:
                     except (ValueError, RecursionError):
                         pass
             group["ready"].append({**entry, "text": body, "sha256": _hash(payload)})
+            canonical_payload = payload
+            canonical_entry = dict(entry)
+            if doc.get("identity_path"):
+                from .course_path_migration import relocated_markdown
+                old = self.source_root / "Courses" / doc["identity_path"]
+                new = self.source_root / "Courses" / doc["relative_path"]
+                canonical_payload = relocated_markdown(payload, new, old, self.source_root, doc["identity_path"][:-3])
+                canonical_entry.update(citation=doc["source_name"] + "/" + doc["identity_path"], title=Path(doc["identity_path"]).name)
+                header = re.match(r"^---\r?\n([\s\S]*?)\r?\n---\r?\n", canonical_payload)
+                canonical_body = canonical_payload[header.end():] if header else canonical_payload
+            else:
+                canonical_body = body
+            group.setdefault("_fingerprint_ready", []).append({**canonical_entry, "text": canonical_body, "sha256": _hash(canonical_payload)})
         for group in groups.values():
-            group["fingerprint"] = _hash(CONTRACT + json.dumps(group["ready"], ensure_ascii=False, sort_keys=True))
+            canonical = group.pop("_fingerprint_ready", [])
+            courses = sorted((row for row in canonical if row["citation"].startswith("自动课件 Markdown/")), key=lambda row: row["citation"])
+            other = [row for row in canonical if not row["citation"].startswith("自动课件 Markdown/")]
+            group["fingerprint"] = _hash(CONTRACT + json.dumps(courses + other, ensure_ascii=False, sort_keys=True))
         return sorted(groups.values(), key=lambda item: (item["term"], item["course"], item["id"]))
 
     def _persist(self, state: dict) -> None:
@@ -210,6 +226,8 @@ class CourseWiki:
             if previous.get("fingerprint") == fingerprint and previous.get("status") == "completed":
                 try:
                     self._verified_pages(previous)
+                    if self._refresh_source_links(previous, group):
+                        self._persist(state)
                     counts["cached"] += 1
                     continue
                 except CompiledKnowledgeError:
@@ -250,6 +268,62 @@ class CourseWiki:
                 counts["issues"].append(group["course"] + "：" + record["error"])
             self._persist(state)
         return counts
+
+    def refresh_existing_paths(self):
+        """归档整理后只更新仍有效的已编译 Wiki，完全不调用模型。"""
+        state = self._state()
+        updated, issues = 0, []
+        for group in self.snapshot():
+            record = state["courses"].get(group["id"], {})
+            if record.get("fingerprint") != group["fingerprint"] or record.get("status") != "completed":
+                continue
+            try:
+                self._verified_pages(record)
+                if self._refresh_source_links(record, group):
+                    self._persist(state)
+                    updated += 1
+            except CompiledKnowledgeError:
+                issues.append(group["course"] + "：Wiki 路径未迁移，保留人工修改或冲突页面。")
+        return dict(updated=updated, issues=issues)
+
+    def _refresh_source_links(self, record, group):
+        """只复制已验收页面并更新来源链接，旧版本与付费审校原件保留。"""
+        _, documents, _, _ = self.knowledge._catalog()
+        paths = {doc["id"]: doc["relative_path"] for doc in documents if doc["source_id"] == "automatic-courses"}
+        entries = {item["id"]: item for item in group["ready"]}
+        pages = record["pages"]
+        def render(payload, page_path):
+            def line(match):
+                identity = match[1]
+                if identity not in paths or identity not in entries:
+                    return match[0]
+                item = entries[identity]
+                label = re.sub(r"([\\\[\]])", r"\\\1", item["title"])
+                if match[2].startswith("["):
+                    original = _safe(self.source_root / "Courses", paths[identity])
+                    relative = quote(Path(os.path.relpath(original, (self.root / page_path).parent)).as_posix(), safe="/")
+                    return f"- [source:{identity}] [{label}]({relative})"
+                return f"- [source:{identity}] {item['title']} · {item['citation']}"
+            return re.sub(r"^- \[source:([a-f0-9]{32})\] (.+)$", line, payload, flags=re.M)
+        payloads = [_read_bytes(_safe(self.root, p["relative_path"]), 60_000).decode("utf-8") for p in pages]
+        if all(render(body, page["relative_path"]) == body for body, page in zip(payloads, pages)):
+            return False
+        common = os.path.commonpath([p["relative_path"] for p in pages])
+        base = record.setdefault("path_layout_root", common)
+        layout = _hash(json.dumps(paths, ensure_ascii=False, sort_keys=True))[:16]
+        prefix = base + "/paths-" + layout
+        moved = []
+        for body, page in zip(payloads, pages):
+            relative = prefix + "/" + Path(page["relative_path"]).relative_to(common).as_posix()
+            payload = render(body, relative)
+            target = _safe(self.root, relative)
+            if target.exists() and _read_bytes(target, 60_000).decode("utf-8") != payload:
+                raise CompiledKnowledgeError("Wiki 路径迁移版本冲突，保留旧页。")
+            if not target.exists():
+                _atomic_write(target, payload)
+            moved.append({**page, "relative_path": relative, "sha256": _hash(payload)})
+        record["pages"] = moved
+        return True
 
     def _publish(self, group: dict, draft: dict, review: dict) -> list[dict]:
         prefix = f"Wiki/{_safe_name(group['term'])}/{_safe_name(group['course'])}-{group['id'][:8]}/{group['fingerprint']}"

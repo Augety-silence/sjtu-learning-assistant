@@ -34,6 +34,7 @@ type Status = {
   generation?: number;
   platform?: string;
   fallback?: string;
+  reminders_supported?: boolean;
 };
 export type NativePersonalEvent = PersonalEvent & { native: NativeEvent };
 export function asPersonal(event: NativeEvent): NativePersonalEvent {
@@ -95,7 +96,7 @@ export function useNativeCalendar(month: Date) {
       );
     } catch (reason) {
       if (token === generation.current)
-        setError(reason instanceof Error ? reason.message : "Mac 日历读取失败");
+        setError(reason instanceof Error ? reason.message : "个人日程读取失败");
     } finally {
       if (token === generation.current) setLoading(false);
     }
@@ -176,7 +177,7 @@ export function useNativeCalendar(month: Date) {
       notes: event.description ?? "",
       alarms:
         options?.alarm === undefined
-          ? (existing?.alarms ?? [-900])
+          ? (existing?.alarms ?? (status?.reminders_supported === false ? [] : [-900]))
           : options.alarm === null
             ? []
             : [options.alarm],
@@ -220,7 +221,7 @@ export function useNativeCalendar(month: Date) {
       all_day: options?.allDay ?? event.allDay ?? false,
       alarms:
         options?.alarm === undefined
-          ? [-900]
+          ? (status?.reminders_supported === false ? [] : [-900])
           : options.alarm === null
             ? []
             : [options.alarm],
@@ -250,12 +251,14 @@ export function NativeCalendarConnection({
   count,
   migrating = false,
   onExport,
+  exportCount = count,
 }: {
   calendar: ReturnType<typeof useNativeCalendar>;
   onImport: () => void;
   count: number;
   migrating?: boolean;
   onExport?: () => void;
+  exportCount?: number;
 }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -275,7 +278,7 @@ export function NativeCalendarConnection({
             aria-expanded={open}
             onClick={() => setOpen(!open)}
           >
-            本机保存 <ChevronDown size={13} />
+            {calendar.ready ? "已启用" : "未启用"} <ChevronDown size={13} />
           </button>
         </header>
         {open && (
@@ -298,11 +301,17 @@ export function NativeCalendarConnection({
               <p>
                 系统日历双向同步尚未接入；导出文件不会自动更新，也不会自动创建系统提醒。
               </p>
+              <p>{calendar.ready ? "AI 与日程页面共用本机保存的个人日程。" : "启用后，AI 可按你的指示查询、创建、修改和删除个人日程。"}</p>
+              {calendar.ready ? <>
+                {count > 0 && <V2Button disabled={calendar.busy || migrating || !calendar.calendarId} onClick={onImport}>迁移 {count} 项本机日程</V2Button>}
+                <V2Button disabled={calendar.busy || migrating} onClick={() => void calendar.disconnect()}>停用个人日程</V2Button>
+              </> : <V2Button disabled={calendar.busy || migrating} onClick={() => void calendar.connect()}>启用个人日程</V2Button>}
+              {calendar.error && <p role="alert">{calendar.error}</p>}
               <V2Button
-                disabled={!count || !onExport || migrating}
+                disabled={!exportCount || !onExport || migrating}
                 onClick={onExport}
               >
-                导出 {count} 项本机日程
+                导出 {exportCount} 项已显示日程
               </V2Button>
               <p>导出文件保存在下载文件夹，同名文件会自动编号。</p>
             </div>

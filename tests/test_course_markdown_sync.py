@@ -68,6 +68,82 @@ class CourseMarkdownSyncTests(unittest.TestCase):
         self.worker.close()
         self.temp.cleanup()
 
+    def test_exact_archive_journal_disambiguates_identical_content_and_survives_restart(self):
+        from sjtu_learning_assistant.course_path_migration import record_course_moves, sync_course_path_changes
+        self.worker.run_once()
+        old=self.path.relative_to(self.source).as_posix()
+        other=self.path.parent/'Duplicate.pdf'
+        other.write_bytes(self.path.read_bytes()); self.paths.append(other)
+        self.worker.run_once(); calls=self.runner.call_count
+        new=self.path.parent/'Canvas'/self.path.name
+        next_other=self.path.parent/'Canvas'/'Duplicate.pdf'
+        new.parent.mkdir()
+        # 先持久化准确来源映射，再模拟归档进程在移动后退出。
+        record_course_moves(self.source,[(self.path,new),(other,next_other)])
+        self.path.rename(new);other.rename(next_other);self.paths[:]=[new,next_other]
+        result=sync_course_path_changes(self.source,self.paths)
+        self.assertEqual(2,result['migrated']);self.assertEqual([],result['issues'])
+        self.worker.run_once()
+        self.assertEqual(calls,self.runner.call_count)
+        state=json.loads((self.target/'99_System/Course-Sync.json').read_text())
+        self.assertEqual(old,state['items'][new.relative_to(self.source).as_posix()]['compilation_source'])
+
+    def test_canvas_path_migration_reuses_compiled_note_without_model_calls(self):
+        self.worker.run_once()
+        calls=self.runner.call_count
+        old_relative=self.path.relative_to(self.source).as_posix()
+        state_before=json.loads((self.target / '99_System/Course-Sync.json').read_text())
+        checkpoint_bytes={str(p.relative_to(self.target)):p.read_bytes() for p in (self.target/'90_Inbox/Documents').rglob('*') if p.is_file()}
+        new=self.path.parent/'Week 1'/'Deep'/'课件(1).pdf'
+        new.parent.mkdir(parents=True); self.path.rename(new); self.paths[:]=[new]
+        self.worker.run_once()
+        self.assertEqual(calls,self.runner.call_count)
+        state=json.loads((self.target/'99_System/Course-Sync.json').read_text())
+        relative=new.relative_to(self.source).as_posix()
+        self.assertNotIn(old_relative,state['items'])
+        self.assertEqual(old_relative,state['items'][relative]['compilation_source'])
+        self.assertEqual(state_before['items'][old_relative]['document'],state['items'][relative]['document'])
+        self.assertEqual(checkpoint_bytes,{str(p.relative_to(self.target)):p.read_bytes() for p in (self.target/'90_Inbox/Documents').rglob('*') if p.is_file()})
+        mirror=self.target/'Courses'/(relative+'.md')
+        self.assertIn('source: '+json.dumps(relative,ensure_ascii=False),mirror.read_text())
+        self.assertFalse(self.mirror.exists())
+        import re
+        for link in re.findall(r'\]\(([^)]+)\)',mirror.read_text()):
+            if link.startswith('../'): self.assertTrue((mirror.parent/unquote(link)).is_file(),link)
+    def test_path_migration_preserves_manual_note_and_prevents_recompilation(self):
+        self.worker.run_once(); calls=self.runner.call_count
+        self.mirror.write_text(self.mirror.read_text()+'\n人工笔记\n')
+        new=self.path.parent/'Week 1'/self.path.name
+        new.parent.mkdir(); self.path.rename(new); self.paths[:]=[new]
+        self.worker.run_once(); self.worker.run_once()
+        self.assertEqual(calls,self.runner.call_count)
+        self.assertIn('人工笔记',self.mirror.read_text())
+        state=json.loads((self.target/'99_System/Course-Sync.json').read_text())
+        self.assertNotIn(new.relative_to(self.source).as_posix(),state['items'])
+        self.assertIn('迁移暂停',' '.join(self.worker.status()['issues']))
+    def test_path_migration_also_runs_without_enabled_ai(self):
+        from sjtu_learning_assistant.course_path_migration import sync_course_path_changes
+        self.worker.run_once(); calls=self.runner.call_count
+        new=self.path.parent/'Canvas'/self.path.name
+        new.parent.mkdir(); self.path.rename(new)
+        self.settings=replace(self.settings,ai_enabled=False,course_markdown_enabled=False)
+        result=sync_course_path_changes(self.source,[new])
+        self.assertEqual(1,result['migrated']); self.assertEqual([],result['issues'])
+        self.assertEqual(calls,self.runner.call_count)
+        self.assertEqual(0,sync_course_path_changes(self.source,[new])['migrated'])
+    def test_pending_path_migration_keeps_paid_checkpoint_identity(self):
+        from sjtu_learning_assistant.knowledge_documents import digest
+        self.worker=CourseMarkdownSync(lambda:self.settings,lambda:self.paths,self.runner,slice_calls=1)
+        self.worker.run_once()
+        old_relative=self.path.relative_to(self.source).as_posix()
+        old_id=digest(old_relative.encode())[:16]
+        new=self.path.parent/'Week 1'/self.path.name
+        new.parent.mkdir(); self.path.rename(new); self.paths[:]=[new]
+        for _ in range(8): self.worker.run_once()
+        state=json.loads((self.target/'99_System/Course-Sync.json').read_text())
+        self.assertEqual('completed',state['items'][new.relative_to(self.source).as_posix()]['status'])
+        self.assertEqual([old_id],[p.name for p in (self.target/'90_Inbox/Documents').iterdir()])
+
     def test_existing_download_to_corresponding_md_and_new_download_incremental(self):
         original = self.path.read_bytes()
         self.worker.run_once()

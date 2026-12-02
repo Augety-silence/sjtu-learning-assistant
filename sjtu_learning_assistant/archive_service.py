@@ -133,6 +133,8 @@ class OrganizeSummary:
     classified: int = 0
     reused: int = 0
     fallback: int = 0
+    knowledge_migrated: int = 0
+    knowledge_issues: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -772,6 +774,8 @@ class ArchiveService:
     def _apply_ai_classification(
         self, contexts: list[ArchiveFileContext]
     ) -> tuple[list[ArchiveFileContext], ClassificationSummary]:
+        if not self.organize_by_category:
+            return contexts, ClassificationSummary()
         if not contexts:
             return contexts, ClassificationSummary()
         if self.ai_client is None:
@@ -1144,24 +1148,21 @@ class ArchiveService:
             # A user-selected category is an explicit physical archive target even
             # when automatic category organization is disabled in settings.
             use_category = self.organize_by_category or context.manual_override
+            folders = (
+                canonical_folder_chain(
+                    archive_folder_names(context.category, context.folder_names),
+                    course_name=context.course_name, course_code=context.course_code,
+                    category=context.category,
+                ) if use_category else tuple(
+                    sanitize_component(name, fallback="Unnamed Folder")
+                    for name in (context.canvas_folder_names or context.folder_names)
+                )
+            )
             components = [
                 sanitize_component(context.term_name, fallback="Unknown Term"),
                 sanitize_component(context.course_name, fallback="Unnamed Course"),
-                *(
-                    [sanitize_component(category_label(context.category), fallback="其他")]
-                    if use_category
-                    else []
-                ),
-                *canonical_folder_chain(
-                    (
-                        archive_folder_names(context.category, context.folder_names)
-                        if use_category
-                        else context.folder_names
-                    ),
-                    course_name=context.course_name,
-                    course_code=context.course_code,
-                    category=context.category if use_category else None,
-                ),
+                *([sanitize_component(category_label(context.category), fallback="其他")] if use_category else []),
+                *folders,
             ]
             filename = sanitize_component(
                 context.display_name,
@@ -1192,32 +1193,65 @@ class ArchiveService:
                 )
         return planned
 
-    def organize_current_term(self) -> OrganizeSummary:
+    def organize_current_term(self, *, all_courses: bool = False) -> OrganizeSummary:
         """将最近 active 课程的已下载文件安全、幂等地整理到当前规划路径。"""
-        if not self.organize_by_category:
-            raise ArchiveError("按类别整理已关闭，未移动任何文件。")
-        all_contexts, ai_summary = self._apply_ai_classification(
-            self._load_contexts(course_ids=self._active_course_ids())
-        )
+        loaded = self._load_contexts(course_ids=None if all_courses else self._active_course_ids())
+        all_contexts, ai_summary = self._apply_ai_classification(loaded)
         contexts = [
             item
             for item in all_contexts
             if item.download_status == "downloaded" and item.local_path
         ]
-        planned = self._planned_paths(all_contexts)
-        results: list[DownloadResult] = []
-        for context in contexts:
-            try:
-                results.append(self._organize_one(context, planned[context.source_id]))
-            except Exception as exc:
-                results.append(
-                    DownloadResult(
-                        source_id=context.source_id,
-                        status="failed",
-                        error=_safe_error(exc),
+        from contextlib import nullcontext
+        from .knowledge_documents import target_lock
+        from .course_path_migration import sync_course_path_changes, record_course_moves
+        knowledge_root = self.archive_root.expanduser().absolute() / "Knowledge Markdown"
+        migration = dict(migrated=0, issues=[])
+        with target_lock(knowledge_root) if knowledge_root.is_dir() else nullcontext():
+            planned = self._planned_paths(all_contexts)
+            results: list[DownloadResult] = []
+            source_root = self.archive_root.expanduser().resolve()
+            pairs = [(Path(c.local_path).absolute(), planned[c.source_id]) for c in contexts
+                     if Path(c.local_path).absolute().is_relative_to(source_root)]
+            record_course_moves(source_root, pairs)
+            for context in contexts:
+                try:
+                    working = context
+                    if not self.organize_by_category and context.local_path:
+                        original = Path(context.local_path)
+                        if original.exists():
+                            original = self._safe_source(original)
+                            try:
+                                self._verified_content(context, original)
+                            except ArchiveError as exc:
+                                if str(exc) not in {"已下载文件大小与数据库记录不一致。", "已下载文件 SHA-256 与数据库记录不一致。"}:
+                                    raise
+                                # 整理只移动目录；本地已编辑原件使用当前快照校验，远端下载校验字段不改。
+                                size, current_hash = self._file_digest(original)
+                                working = replace(context, expected_size=size, downloaded_size=size, downloaded_sha256=current_hash)
+                                migration["issues"].append("已原样保留并整理一份本地编辑的原件；远端下载校验记录保持原值。")
+                    result = self._organize_one(working, planned[context.source_id])
+                    results.append(result)
+                    if result.local_path and Path(result.local_path) != planned[context.source_id] and Path(context.local_path).absolute().is_relative_to(source_root):
+                        record_course_moves(source_root, [(Path(context.local_path).absolute(), Path(result.local_path))])
+                except Exception as exc:
+                    results.append(
+                        DownloadResult(
+                            source_id=context.source_id,
+                            status="failed",
+                            error=_safe_error(exc),
+                        )
                     )
-                )
+            if any(item.local_path for item in results):
+                try:
+                    updated = sync_course_path_changes(self.archive_root.expanduser().resolve(),
+                        [Path(item.local_path) for item in results if item.local_path], locked=True)
+                    migration["migrated"] = updated["migrated"]
+                    migration["issues"].extend(updated["issues"])
+                except Exception:
+                    migration["issues"].append("知识库路径迁移未完成；保留原稿，下一次同步继续核对。")
         return OrganizeSummary(
+            knowledge_migrated=migration["migrated"], knowledge_issues=tuple(migration["issues"]),
             moved=sum(item.status == "moved" for item in results),
             unchanged=sum(item.status == "unchanged" for item in results),
             failed=sum(item.status == "failed" for item in results),

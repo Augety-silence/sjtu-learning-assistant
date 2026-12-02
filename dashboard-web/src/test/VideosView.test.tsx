@@ -1278,3 +1278,57 @@ describe("VideosView 全屏与 PPT 同步分屏", () => {
     expect(image).not.toHaveBeenCalled();
   });
 });
+
+
+describe("录像地址恢复", () => {
+  it("只返回字幕状态时保留已有录像地址", async () => {
+    render(<VideosView videos={[videos[0]]} onPlay={async () => ({ subtitleStatus: "empty" })} />);
+    fireEvent.click(screen.getByRole("button", { name: "播放 第一讲" }));
+    const player = await findPlayer("第一讲");
+    expect(player.querySelector("source")?.getAttribute("src")).toBe(videos[0].playbackUrl);
+  });
+  it("首地址失败尝试备用地址，保留字幕和播放位置", async () => {
+    vi.stubGlobal("URL", { ...URL, createObjectURL: vi.fn(() => "blob:recovery-subtitles"), revokeObjectURL: vi.fn() });
+    const play = vi.fn(async () => ({ url: "https://example.test/first.mp4", urls: ["https://example.test/first.mp4", "https://example.test/backup.mp4"] }));
+    render(<VideosView videos={[videos[0]]} onPlay={play} onLoadSubtitles={async () => ({ subtitleVtt: "WEBVTT\n\n00:00:00.000 --> 00:01:00.000\n保留字幕\n" })} />);
+    fireEvent.click(screen.getByRole("button", { name: "播放 第一讲" }));
+    let player = await findPlayer("第一讲");
+    await screen.findAllByText("保留字幕");
+    player.currentTime = 42;
+    Object.defineProperty(player, "error", { configurable: true, value: { code: 2 } });
+    fireEvent.error(player);
+    await waitFor(() => expect(getPlayer("第一讲").querySelector("source")?.getAttribute("src")).toBe("https://example.test/backup.mp4"));
+    player = getPlayer("第一讲");
+    fireEvent.loadedMetadata(player);
+    expect(player.currentTime).toBe(42);
+    expect(screen.getAllByText("保留字幕").length).toBeGreaterThan(0);
+    expect(play).toHaveBeenCalledTimes(1);
+  });
+  it("所有地址失败只重新获取一次，显示错误而不循环请求", async () => {
+    const play = vi.fn(async () => ({ url: "https://example.test/first.mp4" }));
+    render(<VideosView videos={[videos[0]]} onPlay={play} />);
+    fireEvent.click(screen.getByRole("button", { name: "播放 第一讲" }));
+    const first = await findPlayer("第一讲");
+    Object.defineProperty(first, "error", { configurable: true, value: { code: 3 } });
+    fireEvent.error(first);
+    await waitFor(() => expect(play).toHaveBeenCalledTimes(2));
+    const second = await findPlayer("第一讲");
+    Object.defineProperty(second, "error", { configurable: true, value: { code: 3 } });
+    fireEvent.error(second);
+    await screen.findByText(/录像解码失败/);
+    expect(play).toHaveBeenCalledTimes(2);
+  });
+  it("切换录像后忽略旧地址刷新结果", async () => {
+    let finish: (value: { url: string }) => void = () => {};
+    const play = vi.fn().mockResolvedValueOnce({ url: "https://example.test/first.mp4" }).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })).mockResolvedValueOnce({ url: "https://example.test/new.mp4" });
+    render(<VideosView videos={[videos[0], videos[2]]} onPlay={play} />);
+    fireEvent.click(screen.getByRole("button", { name: "播放 第一讲" }));
+    const first = await findPlayer("第一讲");
+    fireEvent.error(first);
+    await waitFor(() => expect(play).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole("button", { name: "播放 第三讲" }));
+    await findPlayer("第三讲");
+    await act(async () => finish({ url: "https://example.test/stale.mp4" }));
+    expect(getPlayer("第三讲").querySelector("source")?.getAttribute("src")).toBe("https://example.test/new.mp4");
+  });
+});

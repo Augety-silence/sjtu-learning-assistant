@@ -120,7 +120,7 @@ export function V2Schedule({
     setEditing(null);
     setAllDay(saved?.allDay ?? false);
     setEndDate(saved?.endDate ?? "");
-    setAlarm(saved?.alarm ?? "-900");
+    setAlarm(nativeCalendar.status?.reminders_supported === false ? "none" : (saved?.alarm ?? "-900"));
     setDraft(
       saved?.draft ?? {
         title: "",
@@ -210,7 +210,7 @@ export function V2Schedule({
           : undefined;
       const options = {
         allDay,
-        alarm: alarm === "none" ? null : Number(alarm),
+        alarm: nativeCalendar.status?.reminders_supported === false || alarm === "none" ? null : Number(alarm),
       };
       if (native) result = await nativeCalendar.save(next, native, options);
       else if (nativeCalendar.ready && editing) {
@@ -369,11 +369,12 @@ export function V2Schedule({
             calendar={nativeCalendar}
             migrating={saving}
             count={personal.length}
+            exportCount={personal.length + nativeCalendar.events.length}
             onExport={() => {
               void (async () => {
                 setSaving(true);
                 try {
-                  await downloadPersonalCalendar(personal);
+                  await downloadPersonalCalendar([...personal, ...nativeCalendar.events]);
                   setFormError("");
                 } catch (reason) {
                   setFormError(
@@ -654,7 +655,7 @@ export function V2Schedule({
               />
             </label>
             {formError && <p role="alert">{formError}</p>}
-            {(nativeCalendar.ready || (editing && "native" in editing)) && (
+            {nativeCalendar.status?.reminders_supported !== false && (nativeCalendar.ready || (editing && "native" in editing)) && (
               <label>
                 原生提醒
                 <select

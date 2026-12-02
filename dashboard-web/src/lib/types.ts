@@ -738,6 +738,9 @@ export interface MaterialMoveResult {
 }
 
 export interface ArchiveActionResult {
+  knowledge_migrated?: number;
+  knowledge_issues?: string[];
+  wiki_paths_updated?: number;
   classified: number;
   reused: number;
   fallback: number;
