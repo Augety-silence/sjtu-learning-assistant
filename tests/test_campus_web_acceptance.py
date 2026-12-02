@@ -181,3 +181,17 @@ def test_speech_acceptance_rejects_arbitrary_inputs(active,arguments,scope):
     d,b=active
     with pytest.raises(CampusWebError):d('test_ai_speech',arguments,scope)
     assert not b.calls
+
+
+def test_language_acceptance_reuses_only_its_fixed_conversation(active):
+    driver, bridge = active
+    first = driver('test_ai_start', {'scenario': 'reply_language'}, 'local-ai-acceptance')
+    assert bridge.calls[-1][1]['content'] == '看一下我们现在的对话是否正常进行。'
+    assert 'attachment_ids' not in bridge.calls[-1][1]
+    bridge.state = 'completed'
+    second = driver('test_ai_start', {'scenario': 'reply_language'}, 'local-ai-acceptance')
+    assert second['session_id'] == first['session_id']
+    assert bridge.calls[-1][1]['content'] == '再用一句话说明我们现在的对话是否正常。'
+    assert sum(name == 'new' for name, args in bridge.calls) == 1
+    with pytest.raises(CampusWebError):
+        driver('test_ai_start', {'scenario': 'reply_language', 'session_id': 'other'}, 'local-ai-acceptance')

@@ -38,6 +38,38 @@ def main(argv=None):
             report['confirmed_injection']=changes.act(row['proposal_id'],'synthetic-session','apply')['status']=='applied' and calls[0][2]==synthetic_value
             changes.act(row['proposal_id'],'synthetic-session','apply')
             report['idempotent_apply']=len(calls)==1
+        from sqlalchemy import create_engine
+        from .agent_runtime import AgentLoop, PresetLoader, ReadOnlyToolRegistry
+        from .agent_runtime.reply_language import REPLY_LANGUAGE_PROMPTS
+        from .desktop_database import bootstrap_sqlite
+        from .local_settings import SettingsStore
+        from .ai_limits import SYSTEM_MESSAGE_CHAR_BUDGET
+        with tempfile.TemporaryDirectory(prefix='sjtu-language-test-') as temporary:
+            store=SettingsStore(Path(temporary)/'settings.json')
+            config=SystemConfigChanges(Path(temporary)/'proposals',vault,store.load,lambda target,changes,key:store.update(changes))
+            engine=create_engine('sqlite://')
+            try:
+                bootstrap_sqlite(engine)
+                requests=[]
+                class LanguageClient:
+                    def chat_completion(self,messages,**kwargs):
+                        requests.append(messages)
+                        if len(requests)==1:
+                            return {'content':'','tool_calls':[{'id':'language','type':'function','function':{'name':'propose_system_config','arguments':json.dumps({'target':'appearance','changes':{'ai_reply_language':'en'}})}}]}
+                        return {'content':'Changes have been saved.','tool_calls':[]}
+                registry=ReadOnlyToolRegistry(engine,system_config=config,config_scope='synthetic-language')
+                result=AgentLoop(LanguageClient(),registry,PresetLoader().get('general'),reply_language_provider=lambda:store.load().ai_reply_language).run(
+                    [{'role':'user','content':'将 AI 回复语言改为英文。'}],user_text='将 AI 回复语言改为英文。',max_tokens=500,temperature=0,
+                    configuration_wait=lambda row:config.act(row['proposal_id'],'synthetic-language','apply'))
+                report['reply_language_confirmed_continuation']=(result.status=='completed' and len(requests)==2
+                    and requests[0][0]['content'].startswith(REPLY_LANGUAGE_PROMPTS['auto'])
+                    and requests[1][0]['content'].startswith(REPLY_LANGUAGE_PROMPTS['en'])
+                    and store.load().ai_reply_language=='en')
+                report['reply_language_gateway_budget']=all(sum(m['role']=='system' for m in request)==1
+                    and len(request[0]['content'])<=SYSTEM_MESSAGE_CHAR_BUDGET for request in requests)
+                report['reply_language_no_fixed_chinese']=all('- 默认使用简体中文。' not in request[0]['content'] for request in requests)
+            finally:
+                engine.dispose()
         vault.close()
         report['ok']=all(report[key] for key in report if key!='ok')
     except Exception:

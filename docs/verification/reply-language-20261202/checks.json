@@ -1,0 +1,19 @@
+{
+  "python_tests_passed": 212,
+  "python_subtests_passed": 43,
+  "git_diff_check": true,
+  "frozen_config_self_test": true,
+  "installed_signature_verified": true,
+  "frontend_matches_source": true,
+  "frontend_files": 277,
+  "installed_version": "2.1.0",
+  "protected_files": 71048,
+  "protected_files_changed": 0,
+  "settings_unchanged": true,
+  "saved_reply_language": "en",
+  "same_session_english_replies": 2,
+  "live_default_english_passed": true,
+  "live_rejected_configuration_english_passed": true,
+  "applied_language_same_task_verified": "isolated_source_tests_and_frozen_self_test",
+  "pushed": false
+}

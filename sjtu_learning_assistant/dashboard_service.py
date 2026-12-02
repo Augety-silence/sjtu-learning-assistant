@@ -3876,7 +3876,8 @@ class DashboardService:
                 )
             if steering_control is not None:
                 steering_control.attach_registry(registry)
-            agent_result = AgentLoop(client, registry, preset).run(
+            agent_result = AgentLoop(client, registry, preset,
+                reply_language_provider=lambda: self._effective_settings().ai_reply_language).run(
                 prompt,
                 user_text=text,
                 max_tokens=int(options["max_tokens"]),

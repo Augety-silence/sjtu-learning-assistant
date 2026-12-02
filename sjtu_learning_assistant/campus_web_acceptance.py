@@ -8,7 +8,7 @@ from .campus_web_session import local_test_enabled
 
 class CampusAIAcceptance:
     def __init__(self, root, bridge):
-        self.root=root;self.bridge=bridge;self.tasks=set();self.lock=threading.RLock();self.authorization=None;self.config_sessions={}
+        self.root=root;self.bridge=bridge;self.tasks=set();self.lock=threading.RLock();self.authorization=None;self.config_sessions={};self.language_session=None
 
     def __call__(self, operation, arguments, scope):
         if not local_test_enabled(self.root) or scope!='local-ai-acceptance':
@@ -42,7 +42,7 @@ class CampusAIAcceptance:
                     self.authorization={'authorized':state in {'ready','migration_required'},'state':state}
                 return dict(self.authorization)
         if operation=='test_ai_start':
-            if arguments not in ({'scenario':'survey_release'}, {'scenario':'public_attachment_create'}, {'scenario':'survey_branching'}, {'scenario':'survey_branching_recheck'}, {'scenario':'teaching_courses'}, {'scenario':'speech_provider'}, {'scenario':'settings_query'}, {'scenario':'settings_proposal'}):raise CampusWebError('验收场景无效。')
+            if arguments not in ({'scenario':'survey_release'}, {'scenario':'public_attachment_create'}, {'scenario':'survey_branching'}, {'scenario':'survey_branching_recheck'}, {'scenario':'teaching_courses'}, {'scenario':'speech_provider'}, {'scenario':'settings_query'}, {'scenario':'settings_proposal'}, {'scenario':'reply_language'}):raise CampusWebError('验收场景无效。')
             with self.lock:
                 for task in self.tasks:
                     if self.bridge._service.ai_task_status(task)['task']['status'] not in {'completed','failed','cancelled'}:
@@ -103,7 +103,13 @@ class CampusAIAcceptance:
                 if arguments['scenario']=='settings_proposal':
                     title=None
                     prompt='帮我设置对话显示：将 AI 回复语言改为中文，将对话字号设为标准。请生成配置提议，等我确认后再保存。'
-                session=self.bridge._ai_chat_new({'model':'deepseek-chat','thinking_depth':'standard','preset_id':'general'})
+                if arguments['scenario']=='reply_language':
+                    title=None
+                    prompt='看一下我们现在的对话是否正常进行。' if self.language_session is None else '再用一句话说明我们现在的对话是否正常。'
+                session=({'id': self.language_session} if arguments['scenario']=='reply_language' and self.language_session else
+                    self.bridge._ai_chat_new({'model':'deepseek-chat','thinking_depth':'standard','preset_id':'general'}))
+                if arguments['scenario']=='reply_language':
+                    self.language_session=session['id']
                 value=self.bridge._ai_chat_stream_start({'session_id':session['id'],'content':prompt,'model':'deepseek-chat','thinking_depth':'standard','preset_id':'general', **({'attachment_ids': attachment_ids} if attachment_ids else {})})
                 task=value['task']['id'];self.tasks.add(task)
                 if arguments['scenario']=='settings_proposal':
@@ -152,7 +158,7 @@ class CampusAIAcceptance:
                 payload=event['payload'];summary=payload.get('result_summary') or {}
                 tools.append({'sequence':event['sequence'],'name':payload.get('tool_name'),'status':payload.get('status'),'category':summary.get('category'),'result_status':summary.get('status')})
         result=(task.get('result') or {}).get('chat_result') or {}
-        return {'next_sequence':value.get('next_sequence',after),'task_id':identity,'status':task['status'],'usage':task.get('usage'),'tools':tools,'trace_status':(result.get('trace') or {}).get('status'),'completed':task['status']=='completed'}
+        return {'next_sequence':value.get('next_sequence',after),'task_id':identity,'status':task['status'],'usage':task.get('usage'),'tools':tools,'trace_status':(result.get('trace') or {}).get('status'),'completed':task['status']=='completed', 'reply_language_requests': [event['payload'] for event in value.get('events', []) if event['kind']=='reply_language_request']}
 
     def _resume_target(self, session_id, qid):
         """仅恢复数据库中固定验收场景，并要求目标在应用当前真实编辑页。"""

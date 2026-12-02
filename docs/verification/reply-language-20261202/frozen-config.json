@@ -1,0 +1,16 @@
+{
+  "ok": true,
+  "encrypted_roundtrip": true,
+  "scope_isolation": true,
+  "masked_provider_body": true,
+  "active_speech_source": true,
+  "independent_classroom_asr": true,
+  "preference_capabilities": true,
+  "no_write_before_confirm": true,
+  "no_plaintext_on_disk": true,
+  "confirmed_injection": true,
+  "idempotent_apply": true,
+  "reply_language_confirmed_continuation": true,
+  "reply_language_gateway_budget": true,
+  "reply_language_no_fixed_chinese": true
+}

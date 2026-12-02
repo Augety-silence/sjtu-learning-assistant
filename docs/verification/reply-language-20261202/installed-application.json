@@ -1,0 +1,18 @@
+{
+  "build_ok": true,
+  "signing_identity": "-",
+  "install": {
+    "installed": "2.1.0",
+    "backup": "/Users/bytedance/Applications/SJTU App Backups/before-2.1.0-20261202-140511",
+    "protected_files": 71048,
+    "protected_files_changed": 0
+  },
+  "settings_unchanged": true,
+  "saved_reply_language": "en",
+  "ai_enabled_restored": true,
+  "frontend_files": 277,
+  "frontend_matches_source": true,
+  "version": "2.1.0",
+  "first_install_attempt": "aborted_when_a_new_user_task_started; original_AI_switch_restored; no_app_replacement",
+  "historic_ledger_rows_preserved": 1
+}

@@ -150,7 +150,7 @@ def survey_workflow_prompt(text):
         '直接propose_campus_survey_save传完整design，新建必须省略questionnaire_id和revision，不能改当前旧问卷。'
     )
     return (
-        '使用简体中文回复并保持附件原有中文题目。工具调用说明只写一句进度。\n'+operation_prompt+
+        '回复语言遵循本轮已保存的AI回复语言偏好；保持附件原有题目语言。工具调用说明只写一句进度。\n'+operation_prompt+
         '网页登录只提供认证会话，创建和保存通过固定同源API完成。不用导航回列表，不找网页按钮、ref或快照。'
         '附件已上传时read_ai_attachment_text读取完整正文，按next_offset续读必要内容；附件名docx不表示只生成Word。'
         '结构包括title、access(public公开/login校内登录)、description、questions。支持短填空、多行填空、单选、多选、number数字题。'

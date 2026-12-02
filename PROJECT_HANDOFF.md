@@ -2,7 +2,7 @@
 
 飞书交接指南：https://bytedance.my.larkoffice.com/docx/KfuadLFRSoNoCEx3KZhmrIrky8c
 
-本地运行版2.1.0；运行代码基线999c004。交接记录为文档修改，不要求重新安装。
+本地运行版2.1.0。最新已完成 AI 回复语言设置生效修复并重新安装：每轮读取保存偏好，当前 en，中文问题和同一会话续问均实测英文。最新证据见 docs/verification/reply-language-20261202/README.md；本轮提交在原交接基线之后，核对当前 Git log。
 
 核对日期：2026-12-02（Asia/Shanghai）。使用者：接续开发和本地验收的agent。转手完成条件：能定位正确仓库、知道当前功能与未完成事项、完成一次只读检查并按用户新目标继续迭代。
 
