@@ -75,9 +75,17 @@ export function useNativeFileDrop({
       const detail = (event as CustomEvent<unknown>).detail;
       const files = parseDetail(detail);
       if (!files) return;
-      if (typeof detail === "object" && detail !== null &&
-          "source" in detail && detail.source === "paste") {
-        if (enabledRef.current && "target" in detail && detail.target === pasteTarget)
+      if (
+        typeof detail === "object" &&
+        detail !== null &&
+        "source" in detail &&
+        detail.source === "paste"
+      ) {
+        if (
+          enabledRef.current &&
+          "target" in detail &&
+          detail.target === pasteTarget
+        )
           onFilesRef.current(files);
         return;
       }

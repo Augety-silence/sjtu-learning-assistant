@@ -815,6 +815,18 @@ class SJTUCloudPanProvider(CloudStorageProvider):
     def copy(self, source: RemotePath, destination: RemotePath, *, overwrite: bool = False, directory: bool = False) -> CloudItem:
         return self._copy_or_move(source, destination, move=False, overwrite=overwrite, directory=directory)
 
+    def create_share(self, entries, **options):
+        from .sharing import create_share
+        return create_share(self, entries, **options)
+
+    def list_shares(self, *, page=1, page_size=20):
+        from .sharing import list_shares
+        return list_shares(self, page=page, page_size=page_size)
+
+    def delete_share(self, identity):
+        from .sharing import delete_share
+        return delete_share(self, identity)
+
     @staticmethod
     def _read_source(source: bytes | BinaryIO) -> bytes:
         data = source if isinstance(source, bytes) else source.read()

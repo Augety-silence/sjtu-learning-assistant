@@ -39,7 +39,6 @@ import {
   SCHOOL_MODEL_URL,
   SchoolModelAPI,
 } from "@/components/SchoolModelAPI";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/Tabs";
 import {
   AIReplyPreferences,
   GeneralPreferences,
@@ -51,6 +50,7 @@ import { TokenUsageDashboard } from "@/components/TokenUsageDashboard";
 import { Button } from "@/components/ui/Button";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import { SecretInput } from "@/components/ui/SecretInput";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/Tabs";
 import {
   authorizeUnifiedKeychain,
   checkForUpdates,
@@ -470,7 +470,10 @@ export function SettingsView({
       const result = await organizeArchive();
       showToast({
         id: "settings-organize",
-        kind: result.failed > 0 || result.knowledge_issues?.length ? "info" : "success",
+        kind:
+          result.failed > 0 || result.knowledge_issues?.length
+            ? "info"
+            : "success",
         message: `整理完成：移动 ${result.moved}，无需移动 ${result.unchanged}，失败 ${result.failed}；知识稿路径更新 ${result.knowledge_migrated ?? 0}。${result.knowledge_issues?.length ? " 部分知识稿需核对：" + result.knowledge_issues.slice(0, 3).join("；") : ""}`,
       });
       onArchiveChanged?.();
@@ -614,7 +617,7 @@ export function SettingsView({
           <div className="settings-keychain-status" role="status">
             <KeyRound aria-hidden="true" />
             <div>
-              <strong>统一钥匙串</strong>
+              <strong>本机配置</strong>
               <p>{status.unified_keychain.message}</p>
             </div>
             <Button
@@ -623,10 +626,10 @@ export function SettingsView({
               onClick={() => void authorizeKeychain()}
             >
               {busy === "keychain"
-                ? "授权中…"
+                ? "连接中…"
                 : status.unified_keychain.state === "migration_required"
-                  ? "迁移并授权"
-                  : "重新授权"}
+                  ? "迁移旧配置"
+                  : "重试连接"}
             </Button>
           </div>
         )}
@@ -770,13 +773,18 @@ export function SettingsView({
           />
         </div>
         <div className="settings-actions">
-          <Button
-            disabled={Boolean(busy)}
-            onClick={() => void organize()}
-          >
-            {busy === "organize" ? "正在整理…" : status.organize_by_category ? "AI 归档分类/整理" : "按 Canvas 路径整理"}
+          <Button disabled={Boolean(busy)} onClick={() => void organize()}>
+            {busy === "organize"
+              ? "正在整理…"
+              : status.organize_by_category
+                ? "AI 归档分类/整理"
+                : "按 Canvas 路径整理"}
           </Button>
-          <span>{status.organize_by_category ? "仅处理最近同步的 Canvas active 课程。" : "整理全部已下载课程，课程知识库同步更新；保留人工分类。"}</span>
+          <span>
+            {status.organize_by_category
+              ? "仅处理最近同步的 Canvas active 课程。"
+              : "整理全部已下载课程，课程知识库同步更新；保留人工分类。"}
+          </span>
         </div>
       </section>
 

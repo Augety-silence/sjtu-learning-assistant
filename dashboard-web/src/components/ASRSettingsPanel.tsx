@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/Tabs";
 import { SecretInput } from "@/components/ui/SecretInput";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/Tabs";
 import {
   deleteCredential,
   getSpeechProviderStatus,
-  openSpeechLogin,
   openExternal,
+  openSpeechLogin,
   saveCredential,
   transcribeSelectedAudio,
   updateSettings,

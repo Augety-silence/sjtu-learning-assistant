@@ -214,17 +214,18 @@ class CampusWebService:
             self._send(profile, 'open', site)
         return dict(status='opening', site=site, profile=profile)
 
-    def mount(self, site, profile, rect, *, visible=True, detached=False, revision=None):
+    def mount(self, site, profile, rect, *, visible=True, detached=False, revision=None, lease_ms=None):
         site=validate_site(site);profile=validate_profile(profile)
         if type(rect) is not dict or set(rect)!={'x','y','width','height'} or any(type(v) not in (int,float) or not 0 <= v <= 6000 for v in rect.values()):
             raise CampusWebError('网页面板位置无效。')
         if type(visible) is not bool or type(detached) is not bool:raise CampusWebError('网页面板显示参数无效。')
         if revision is not None and (type(revision) is not int or not 0 <= revision <= 9007199254740991):raise CampusWebError('网页显示请求序号无效。')
+        if lease_ms is not None and (type(lease_ms) is not int or not 250 <= lease_ms <= 60000):raise CampusWebError('网页面板续租时间无效。')
         with self.lock:
             if self.closed or not self.supported:raise CampusWebError('当前系统不支持内嵌校内网页。')
             if not visible and profile not in self.processes:return {'status':'hidden'}
             if profile not in self.states:self.states[profile]={'phase':'opening','site':site,'host':''}
-            self._send(profile,'mount',site,{'rect':rect,'visible':visible,'detached':detached,**({'revision':revision} if revision is not None else {})})
+            self._send(profile,'mount',site,{'rect':rect,'visible':visible,'detached':detached,**({'revision':revision} if revision is not None else {}),**({'lease_ms':lease_ms} if lease_ms is not None else {})})
         return {'status':'mounted' if visible else 'hidden'}
 
     def navigate(self, site, profile, action, url=None, *, wait=False):

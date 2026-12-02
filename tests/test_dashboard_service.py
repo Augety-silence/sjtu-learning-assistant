@@ -280,6 +280,8 @@ class DashboardSettingsTests(unittest.TestCase):
                 "ai_base_url",
                 "ai_model",
                 "ai_key_saved",
+                "asr_provider",
+                "canvas_skipped_course_ids",
                 "asr_endpoint",
                 "asr_model",
                 "asr_key_saved",

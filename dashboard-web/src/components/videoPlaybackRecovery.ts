@@ -5,8 +5,19 @@ export function playbackCandidates(
   result: VideoPlaybackResult | string | void,
   fallback?: string | null,
 ): string[] {
-  const values = typeof result === "string" ? [result] : result ? [result.url, ...(result.urls ?? []), fallback] : [fallback];
-  return [...new Set(values.filter((url): url is string => typeof url === "string" && Boolean(url)))].slice(0, 6);
+  const values =
+    typeof result === "string"
+      ? [result]
+      : result
+        ? [result.url, ...(result.urls ?? []), fallback]
+        : [fallback];
+  return [
+    ...new Set(
+      values.filter(
+        (url): url is string => typeof url === "string" && Boolean(url),
+      ),
+    ),
+  ].slice(0, 6);
 }
 
 export type PlaybackRecovery = {
@@ -21,6 +32,7 @@ export type PlaybackRecovery = {
 
 export function playbackFailure(code: number): string {
   if (code === 3) return "录像解码失败：当前播放器无法解码该录像。";
-  if (code === 4) return "录像源无法播放：地址不可访问或当前播放器不支持此格式。";
+  if (code === 4)
+    return "录像源无法播放：地址不可访问或当前播放器不支持此格式。";
   return "录像网络加载失败：备用地址与地址刷新均未恢复播放。";
 }

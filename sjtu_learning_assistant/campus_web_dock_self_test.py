@@ -21,6 +21,7 @@ def main():
         try:
             with tempfile.TemporaryDirectory(prefix='sjtu-campus-dock-test-') as temporary:
                 root=Path(temporary)
+                (root/'campus-web-local-test.json').write_text(json.dumps(dict(session_cache='local_test',web_access='full')))
                 process=NativeCampusProcess(root,'default','questionnaire',lambda:parent)
                 deadline=time.monotonic()+10
                 while process.browser is None and process.poll() is None and time.monotonic()<deadline:time.sleep(.05)
@@ -50,7 +51,9 @@ def main():
                 checks['late_hide_request_ignored']=not browser.host_container.isHidden()
                 service.mount('drive','default',rect,visible=False,revision=21)
                 time.sleep(.2)
-                checks['other_platform_cleanup_keeps_current_visible']=not browser.host_container.isHidden() and browser.site=='questionnaire'
+                checks['current_layout_hide_survives_background_site_change']=browser.host_container.isHidden() and browser.site=='questionnaire'
+                service.mount('questionnaire','default',rect,revision=22)
+                time.sleep(.2)
                 mode=['full'];broker=CampusWebBroker(root,lambda:service,access_provider=lambda:mode[0]).start();client=CampusWebClient(root);scope='synthetic-dock'
                 page=client.call('read',{'site':'questionnaire'},scope)
                 create=next(e for e in page['items'] if e['label']=='创建问卷')
@@ -64,6 +67,16 @@ def main():
                 time.sleep(.2)
                 checks['reattached_visible']=not browser.host_container.isHidden()
                 checks['reattached_same_page']=browser.web is original and '创建入口已打开' in client.call('read',{'site':'questionnaire'},scope)['text']
+                service.mount('questionnaire','default',rect,lease_ms=350)
+                time.sleep(.6)
+                checks['orphaned_panel_hides_after_lease']=browser.host_container.isHidden() and browser.web is original and process.poll() is None
+                service.mount('questionnaire','default',rect,lease_ms=500)
+                time.sleep(.2)
+                service.mount('questionnaire','default',dict(rect,x=650),lease_ms=1000)
+                time.sleep(.5)
+                checks['old_lease_keeps_renewed_panel_visible']=not browser.host_container.isHidden() and round(browser.host_container.frame().origin.x)==650
+                service.mount('questionnaire','default',rect)
+                time.sleep(.2)
                 page=client.call('read',{'site':'questionnaire'},scope);field=next(v for v in page['items'] if v['role']=='input' and v['purpose']!='search')
                 mode[0]='confirm';result=client.call('propose',dict(site='questionnaire',snapshot_id=page['snapshot_id'],ref=field['ref'],operation='fill',value='确认后标题'),scope)
                 checks['confirm_mode_pending']=result['status']=='pending'

@@ -8,12 +8,19 @@ from sjtu_learning_assistant.native_asr_keychain import NativeASRKeychain, Nativ
 
 def security_mock():
     api = Mock()
-    for name in ("kSecClass", "kSecClassGenericPassword", "kSecAttrService", "kSecAttrAccount", "kSecValueData", "kSecReturnData", "kSecMatchLimit", "kSecMatchLimitOne"):
+    for name in ("kSecClass", "kSecClassGenericPassword", "kSecAttrService", "kSecAttrAccount", "kSecValueData", "kSecReturnData", "kSecMatchLimit", "kSecMatchLimitOne", "kSecReturnRef", "kSecAttrAccess", "kSecUseAuthenticationUI", "kSecUseAuthenticationUIFail", "kSecACLAuthorizationDecrypt"):
         setattr(api, name, name)
     api.SecItemUpdate.return_value = 0
     api.SecItemAdd.return_value = (0, None)
     api.SecItemCopyMatching.return_value = (0, b"synthetic")
     api.SecItemDelete.return_value = 0
+    api.SecKeychainItemCopyAccess.return_value = (0, "access")
+    api.SecAccessCopyACLList.return_value = (0, ["decrypt-acl", "partition-acl"])
+    api.SecACLCopyAuthorizations.side_effect = lambda acl: [api.kSecACLAuthorizationDecrypt] if acl == "decrypt-acl" else ["partition"]
+    api.SecACLCopyContents.return_value = (0, None, "description", 0)
+    api.SecACLSetContents.return_value = 0
+    api.SecKeychainItemSetAccess.return_value = 0
+    api.SecAccessCreate.return_value = (0, "access")
     return api
 
 

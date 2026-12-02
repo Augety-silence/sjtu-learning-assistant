@@ -77,7 +77,10 @@ export function AIBrowserPanel({
     () => Number(localStorage.getItem("sjtu.ai.browser-width")) || 500,
   );
   const state = snapshot?.states.find((s) => s.profile === profile);
-  const currentUrl = state?.display_url || state?.url || (state?.host ? `https://${state.host}` : "");
+  const currentUrl =
+    state?.display_url ||
+    state?.url ||
+    (state?.host ? `https://${state.host}` : "");
   const [address, setAddress] = useState("");
   const addressEditing = useRef(false);
   const addressInput = useRef<HTMLInputElement>(null);
@@ -122,6 +125,7 @@ export function AIBrowserPanel({
       await invoke("campus_web_mount", {
         site,
         profile,
+        lease_ms: 4000,
         rect: {
           x: Math.max(0, bounds.x),
           y: Math.max(0, bounds.y),
@@ -179,8 +183,10 @@ export function AIBrowserPanel({
     let alive = true;
     let frame = 0;
     const schedule = () => {
+      if (!alive) return;
       window.cancelAnimationFrame(frame);
       frame = window.requestAnimationFrame(() => {
+        if (!alive) return;
         void mount().catch((reason) => {
           if (alive)
             setError(
@@ -205,14 +211,19 @@ export function AIBrowserPanel({
     });
     mutations.observe(document.body, { childList: true, subtree: true });
     window.addEventListener("resize", schedule);
+    window.addEventListener("scroll", schedule, true);
     document.addEventListener("visibilitychange", schedule);
+    // ResizeObserver 不报告仅位置变化；续租也让原生网页在前端失联时自行隐藏。
+    const heartbeat = window.setInterval(schedule, 1000);
     schedule();
     return () => {
       alive = false;
       observer.disconnect();
       mutations.disconnect();
       window.removeEventListener("resize", schedule);
+      window.removeEventListener("scroll", schedule, true);
       document.removeEventListener("visibilitychange", schedule);
+      window.clearInterval(heartbeat);
       window.cancelAnimationFrame(frame);
       void mount(false).catch(() => {});
     };

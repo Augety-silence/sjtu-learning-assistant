@@ -1679,3 +1679,22 @@ export interface AIConfigChange {
   has_credential: boolean;
   error: string;
 }
+
+export interface DriveShare {
+  id: string;
+  name: string;
+  url: string;
+  expires_at: string;
+  created_at: string;
+  permanent: boolean;
+  disabled: boolean;
+  extraction_code: string;
+  verified?: boolean;
+  verification_pending?: boolean;
+}
+export interface DriveSharePage {
+  items: DriveShare[];
+  total: number;
+  page: number;
+  page_size: number;
+}

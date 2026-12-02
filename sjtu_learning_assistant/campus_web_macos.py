@@ -185,7 +185,11 @@ class CampusBrowser:
         self.session_ready=False;self.session_pending_site=None;self.session_generation=0
         self.sso_attempts={};self.sso_last_attempt={};self.sso_scan_pending=False;self.sso_revision=0
         identifier = Foundation.NSUUID.alloc().initWithUUIDString_(store_identifier(support_root, profile))
-        self.store = WebKit.WKWebsiteDataStore.nonPersistentDataStore() if self.session_cache.local_test else WebKit.WKWebsiteDataStore.dataStoreForIdentifier_(identifier)
+        from .database import APP_SUPPORT_DIR
+        # 真正的应用目录保留网页存储；隔离验收目录继续使用临时存储。
+        # 保留旧缓存密钥和标记，已有交大会话仍按原方式恢复。
+        isolate_storage=self.session_cache.local_test and Path(support_root).resolve()!=APP_SUPPORT_DIR.resolve()
+        self.store = WebKit.WKWebsiteDataStore.nonPersistentDataStore() if isolate_storage else WebKit.WKWebsiteDataStore.dataStoreForIdentifier_(identifier)
         self.delegate = CampusWebDelegate.alloc().init(); self.delegate.owner = self
         self.views = {}; self.scroll_surfaces = {}; self.window = None; self.web = None; self.clearing = False; self.stopping = False
         self.phase = 'opening'
@@ -194,6 +198,7 @@ class CampusBrowser:
         self.automation_world = WebKit.WKContentWorld.worldWithName_('SJTU Campus Automation')
         self.automation_source = Path(__file__).with_name('campus_web_dom.js').read_text(encoding='utf-8')
         self.rpc_busy = False
+        self.mount_lease_token = 0
         from .campus_web_exports import CampusExports
         self.exports = CampusExports()
         self.download_paths = {}
@@ -395,8 +400,10 @@ class CampusBrowser:
             AppHelper.callLater(3,self.poll_cloud_token)
         self.store.httpCookieStore().getAllCookies_(received)
 
-    def mount(self, rect, visible, detached):
+    def mount(self, rect, visible, detached, lease_ms=None):
         # 可见性只能由AI侧栏挂载请求决定。旧客户端detached参数也不能弹窗。
+        if self.stopping:return
+        self.mount_lease_token += 1
         self.window.orderOut_(None)
         scroll=self.host_container
         parent=self.host_parent
@@ -410,8 +417,15 @@ class CampusBrowser:
             y=rect['y'] if parent.isFlipped() else height-rect['y']-rect['height']
             scroll.setFrame_(Foundation.NSMakeRect(rect['x'],y,rect['width'],rect['height']))
             scroll.setHidden_(False);self.placement='embedded'
+            if lease_ms is not None:
+                AppHelper.callLater(lease_ms / 1000, self.expire_mount_lease, self.mount_lease_token)
         self.emit(self.phase,self.web)
         if not self.probe_started:self.probe_started=True;AppHelper.callLater(1,self.probe_status)
+
+    def expire_mount_lease(self, token):
+        # 只隐藏失联侧栏；保留同一 WebKit、页面、草稿与登录态供重新挂载。
+        if not self.stopping and token == self.mount_lease_token and self.placement == 'embedded':
+            self.hide_primary()
 
     def probe_status(self):
         if self.stopping:return
@@ -429,6 +443,7 @@ class CampusBrowser:
     def hide_primary(self):
         # 关闭受主应用管理的窗口仅隐藏，保留WebKit页面、草稿与会话Cookie。
         self.window.orderOut_(None)
+        self.mount_lease_token += 1
         if self.host_container:self.host_container.setHidden_(True)
         self.placement="hidden"
         self.emit(self.phase, self.web)
@@ -545,7 +560,7 @@ class CampusBrowser:
                 print(json.dumps({'type': value['command'], 'request_id': value.get('request_id'), 'cookies': rows}), file=self.event_stream, flush=True)
             self.store.httpCookieStore().getAllCookies_(received)
         elif value.get('command') == 'mount':
-            self.mount(value['rect'],value['visible'],value['detached'])
+            self.mount(value['rect'],value['visible'],value['detached'],value.get('lease_ms'))
             if value['visible'] and self.web.URL() is None:self.open_site(value['site'])
         elif value.get('command') == 'navigate':
             if not self.session_ready:

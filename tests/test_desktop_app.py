@@ -971,7 +971,7 @@ class DesktopStartupLifecycleTests(unittest.TestCase):
             OPEN_DIALOG=1,
             FOLDER_DIALOG=2,
             windows=[],
-            create_window=Mock(return_value=SimpleNamespace(events=SimpleNamespace(closing=ClosingEvent()))),
+            create_window=Mock(return_value=SimpleNamespace(uid="startup", evaluate_js=Mock(), events=SimpleNamespace(closing=ClosingEvent()))),
             start=Mock(),
         )
         index_payload = b"<html>packaged frontend</html>"

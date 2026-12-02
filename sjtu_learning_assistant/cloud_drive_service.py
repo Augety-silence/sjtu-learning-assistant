@@ -368,6 +368,27 @@ class CloudDriveService:
         self._cache_generation = 0
         self.transfers = TransferRegistry()
 
+    def create_share(self, entries, **options):
+        from .cloud_storage.sharing import share_options
+        try:
+            share_options(options.get('expiry_days', 7), options.get('extraction_code', ''),
+                          options.get('can_preview', True), options.get('can_download', True),
+                          options.get('can_save', False))
+            return self._provider().create_share(entries, **options)
+        except ValueError as error:
+            raise CloudDriveError(str(error)) from None
+
+    def list_shares(self, *, page=1, page_size=20):
+        return self._provider().list_shares(page=page, page_size=page_size)
+
+    def delete_share(self, identity):
+        from .cloud_storage.sharing import share_id
+        try:
+            normalized = share_id(identity)
+        except ValueError as error:
+            raise CloudDriveError(str(error)) from None
+        return self._provider().delete_share(normalized)
+
     # ------------------------------------------------------------------ helpers
     def _provider(self) -> Any:
         return self._provider_getter()

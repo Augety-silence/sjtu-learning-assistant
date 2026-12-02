@@ -685,6 +685,9 @@ class DesktopBridge:
             "drive_move": self._drive_move,
             "drive_copy": self._drive_copy,
             "drive_delete": self._drive_delete,
+            "drive_share_create": self._drive_share_create,
+            "drive_shares": self._drive_shares,
+            "drive_share_delete": self._drive_share_delete,
             "drive_upload_pick": self._drive_upload_pick,
             "drive_upload_pick_folder": self._drive_upload_pick_folder,
             "drive_upload_register": self._drive_upload_register,
@@ -712,7 +715,7 @@ class DesktopBridge:
         elif operation == "open":
             _only_keys(payload, {"site", "profile"})
         elif operation == 'mount':
-            _only_keys(payload, {'site','profile','rect','visible','detached','revision'})
+            _only_keys(payload, {'site','profile','rect','visible','detached','revision','lease_ms'})
         elif operation == 'navigate':
             _only_keys(payload, {'site','profile','action','url'})
         elif operation == 'access':
@@ -726,7 +729,7 @@ class DesktopBridge:
         if operation == "status":
             mode=self._service._effective_settings().campus_web_access_mode if hasattr(self,"_service") else "confirm"
             return dict(self._campus_browser.status(include_address=True),access_mode=mode)
-        if operation == 'mount':return self._campus_browser.mount(payload.get('site'),payload.get('profile','default'),payload.get('rect'),visible=payload.get('visible',True),detached=payload.get('detached',False),revision=payload.get('revision'))
+        if operation == 'mount':return self._campus_browser.mount(payload.get('site'),payload.get('profile','default'),payload.get('rect'),visible=payload.get('visible',True),detached=payload.get('detached',False),revision=payload.get('revision'),lease_ms=payload.get('lease_ms'))
         if operation == 'navigate':return self._campus_browser.navigate(payload.get('site'),payload.get('profile','default'),payload.get('action'),payload.get('url'))
         if operation == "open":
             return self._campus_browser.open(payload.get("site"), payload.get("profile", "default"))
@@ -1710,6 +1713,25 @@ class DesktopBridge:
     def _drive_delete(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         _only_keys(payload, {"items"})
         return self._drive().delete(_drive_entries(payload.get("items")))
+
+    def _drive_share_create(self, payload):
+        _only_keys(payload, {"items", "expiry_days", "extraction_code", "can_preview", "can_download", "can_save"})
+        entries = _drive_entries(payload.get("items"))
+        return self._drive().create_share(entries,
+            expiry_days=payload.get("expiry_days", 7), extraction_code=payload.get("extraction_code", ""),
+            can_preview=payload.get("can_preview", True), can_download=payload.get("can_download", True),
+            can_save=payload.get("can_save", False))
+
+    def _drive_shares(self, payload):
+        _only_keys(payload, {"page", "page_size"})
+        page, size = payload.get("page", 1), payload.get("page_size", 20)
+        if type(page) is not int or not 1 <= page <= 10000 or type(size) is not int or not 1 <= size <= 100:
+            raise DashboardError("分享列表分页参数不正确。")
+        return self._drive().list_shares(page=page, page_size=size)
+
+    def _drive_share_delete(self, payload):
+        _only_keys(payload, {"id"})
+        return self._drive().delete_share(payload.get("id"))
 
     def _drive_register_upload(self, value: object, relative: tuple[str, ...] = ()) -> dict[str, Any]:
         raw = _validated_local_attachment_path(value)
@@ -2922,8 +2944,14 @@ def _initialize_keychain(service, *, retry=False, migrate_interactively=False):
     from sjtu_learning_assistant.unified_keychain import enabled, unified_backend
     if not enabled():
         return
-    state = unified_backend().initialize(retry=retry, migrate_interactively=migrate_interactively, interactive=retry or migrate_interactively)
-    if state["state"] != "locked":
+    if migrate_interactively:
+        from sjtu_learning_assistant.credential_migration import migrate_credentials, migration_status
+        backend = unified_backend()
+        pending = migration_status(backend.native)
+        # 首次重试先禁止弹窗检查；只有已提示一次授权的迁移按钮才申请读取。
+        migrate_credentials(store=backend.native, allow_one_time_read=pending['state'] == 'authorization_required')
+    state = unified_backend().initialize(retry=retry, migrate_interactively=False, interactive=False)
+    if state["state"] == "ready":
         try:
             service._external_mcp().migrate_credentials()
         except Exception:
@@ -3199,6 +3227,9 @@ def run_desktop_app() -> int:
 
 def main() -> int:
     """Dispatch frozen helper modes without opening a desktop window."""
+    if tuple(sys.argv[1:2]) == ("--migrate-legacy-credentials",):
+        from sjtu_learning_assistant.credential_migration import main as migration_main
+        return migration_main(sys.argv[2:])
     if tuple(sys.argv[1:2]) == ("--campus-web-dock-self-test",):
         from sjtu_learning_assistant.campus_web_dock_self_test import main as dock_test
         return dock_test()
@@ -3208,6 +3239,9 @@ def main() -> int:
     if tuple(sys.argv[1:2]) == ("--mail-self-test",):
         from sjtu_learning_assistant.mail_send_self_test import main as mail_main
         return mail_main(sys.argv[2:])
+    if tuple(sys.argv[1:2]) == ("--local-credentials-status",):
+        from sjtu_learning_assistant.local_credential_self_test import main as local_credentials_test
+        return local_credentials_test(sys.argv[2:])
     if tuple(sys.argv[1:2]) == ("--config-self-test",):
         from sjtu_learning_assistant.config_self_test import main as config_test
         return config_test(sys.argv[2:])

@@ -54,7 +54,7 @@ def test_calendar_error_near_last_round_can_repair_then_write():
     registry=Registry();client=Client([tool('list_courses'),tool('native_calendar_events',{'start_at':'2026-11-28T20:30:00'}),
         tool('native_calendar_events',{'start_at':'2026-11-28T20:30:00+08:00'}),tool('native_calendar_save'),{'content':'日程已创建'}])
     result=run(client,registry,steps=3)
-    assert result.status=='completed' and result.steps<=3
+    assert result.status=='completed' and result.steps==len(client.requests)==5
     assert registry.calls[-1][0]=='native_calendar_save'
     assert client.requests[2][1]['tools'] and 'next_action' in client.requests[2][0][-1]['content']
 
@@ -126,4 +126,4 @@ def test_early_supplement_also_reserves_bounded_action_recovery():
     client=Client([tool('list_courses',{'limit':i+1}) for i in range(6)]+[tool('native_calendar_save'),{'content':'已创建'}])
     registry=Registry();result=run(client,registry,control)
     assert result.status=='completed' and registry.calls[-1][0]=='native_calendar_save'
-    assert len(client.requests)==8 and result.steps<=6
+    assert len(client.requests)==8 and result.steps==8

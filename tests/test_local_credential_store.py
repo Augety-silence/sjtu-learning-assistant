@@ -1,0 +1,75 @@
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import pytest
+from sjtu_learning_assistant.local_credential_store import LocalCredentialStore, LocalCredentialError
+from sjtu_learning_assistant.unified_keychain import UnifiedKeychain, SERVICE, ACCOUNT, empty_document, credential_id, MCP_SERVICE
+
+def test_fresh_process_reads_encrypted_values_without_keychain(tmp_path):
+    store=LocalCredentialStore(tmp_path)
+    store.set_password('service','account','synthetic-secret')
+    assert b'synthetic-secret' not in store.path.read_bytes()
+    script="from sjtu_learning_assistant.local_credential_store import LocalCredentialStore;import sys;assert LocalCredentialStore(sys.argv[1]).get_password('service','account')=='synthetic-secret';print('ok')"
+    result=subprocess.run([sys.executable,'-c',script,str(tmp_path)],capture_output=True,text=True,check=True)
+    assert result.stdout.strip()=='ok'
+    assert LocalCredentialStore(tmp_path).get_password('service','account')=='synthetic-secret'
+
+def test_concurrent_connections_merge_and_update(tmp_path):
+    def save(i):LocalCredentialStore(tmp_path).set_password('service',str(i),'synthetic-'+str(i))
+    with ThreadPoolExecutor(max_workers=8) as pool:list(pool.map(save,range(20)))
+    store=LocalCredentialStore(tmp_path)
+    assert all(store.get_password('service',str(i))=='synthetic-'+str(i) for i in range(20))
+    store.set_password('service','0','updated')
+    store.delete_password('service','1')
+    assert store.get_password('service','0')=='updated' and store.get_password('service','1') is None
+
+def test_corrupt_ciphertext_does_not_overwrite_credentials(tmp_path):
+    store=LocalCredentialStore(tmp_path);store.set_password(MCP_SERVICE,'a','original')
+    corrupt=b'corrupted';store.path.write_bytes(corrupt)
+    with pytest.raises(LocalCredentialError):store.set_password(MCP_SERVICE,'a','replacement')
+    assert store.path.read_bytes()==corrupt
+
+def test_missing_or_changed_key_preserves_encrypted_file(tmp_path):
+    store=LocalCredentialStore(tmp_path);store.set_password(MCP_SERVICE,'a','original');before=store.path.read_bytes()
+    store.key_path.unlink()
+    with pytest.raises(LocalCredentialError):store.get_password(MCP_SERVICE,'a')
+    with pytest.raises(LocalCredentialError):store.set_password(MCP_SERVICE,'a','new')
+    assert store.path.read_bytes()==before and not store.key_path.exists()
+
+@pytest.mark.skipif(os.name!='posix',reason='POSIX metadata')
+def test_symlink_and_open_permissions_are_rejected(tmp_path):
+    store=LocalCredentialStore(tmp_path);store.set_password(MCP_SERVICE,'a','original')
+    assert store.directory.stat().st_mode&0o777==0o700
+    assert store.key_path.stat().st_mode&0o777==0o600
+    assert store.path.stat().st_mode&0o777==0o600
+    store.key_path.chmod(0o644)
+    with pytest.raises(LocalCredentialError):store.get_password(MCP_SERVICE,'a')
+    store.key_path.chmod(0o600)
+    outside=tmp_path/'outside';store.key_path.rename(outside);store.key_path.symlink_to(outside)
+    with pytest.raises(LocalCredentialError):store.get_password(MCP_SERVICE,'a')
+    with pytest.raises(LocalCredentialError):store.set_password(MCP_SERVICE,'a','new')
+
+def test_unified_store_start_and_retry_do_not_scan_native_keychain(tmp_path):
+    local=LocalCredentialStore(tmp_path)
+    doc=empty_document();doc['entries'][credential_id(MCP_SERVICE,'a')]=dict(service=MCP_SERVICE,account='a',value='synthetic')
+    local.set_password(SERVICE,ACCOUNT,json.dumps(doc))
+    unified=UnifiedKeychain(local,lock_path=tmp_path/'unified.lock')
+    assert unified.initialize(retry=True,interactive=True,migrate_interactively=True)['state']=='ready'
+    assert unified.get_password(MCP_SERVICE,'a')=='synthetic'
+    unified.set_password(MCP_SERVICE,'a','updated')
+    fresh=UnifiedKeychain(LocalCredentialStore(tmp_path))
+    assert fresh.get_password(MCP_SERVICE,'a')=='updated'
+
+def test_default_backend_uses_local_file_when_os_keychain_is_unavailable(tmp_path,monkeypatch):
+    import sjtu_learning_assistant.database as database
+    import sjtu_learning_assistant.native_asr_keychain as native
+    monkeypatch.setattr(database,'APP_SUPPORT_DIR',tmp_path)
+    def blocked(*a,**kw):raise AssertionError('system keychain must not be opened')
+    monkeypatch.setattr(native.NativeASRKeychain,'__init__',blocked)
+    unified=UnifiedKeychain()
+    assert unified.initialize()['state']=='ready' and unified.native.uses_local_store
+    unified.set_password(MCP_SERVICE,'a','synthetic')
+    assert UnifiedKeychain().get_password(MCP_SERVICE,'a')=='synthetic'

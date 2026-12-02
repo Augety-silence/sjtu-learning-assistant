@@ -63,7 +63,7 @@ class NativeCampusProcess:
                 if type(revision) is int:
                     if revision < getattr(self,'last_mount_revision',-1):return
                     self.last_mount_revision=revision
-                if not value.get('visible',True) and value.get('site') != self.browser.site:return
+                # 侧栏可见性属于布局，后台跳转站点不能阻止当前布局的隐藏请求。
             self.browser.handle(value)
     def finish(self):
         if self.returncode is not None or getattr(self,'closing',False):return

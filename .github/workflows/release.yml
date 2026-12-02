@@ -279,6 +279,17 @@ jobs:
             --tag "$RELEASE_TAG" --release-commit "$RELEASE_COMMIT" \
             --bundle "dist/SJTU Learning Assistant.app" --stage dist/ffmpeg \
             --artifacts-dir dist --output-dir dist/release-evidence
+      - name: Package verified native Mac app as ZIP
+        run: |
+          .venv/bin/python scripts/package_macos_zip.py "dist/SJTU Learning Assistant.app" "dist/SJTU-Learning-Assistant-${{ needs.initialize.outputs.tag }}-macOS-arm64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SJTU-macos-zip-${{ github.run_id }}
+          path: |
+            dist/SJTU-Learning-Assistant-${{ needs.initialize.outputs.tag }}-macOS-arm64.zip
+            dist/SJTU-Learning-Assistant-${{ needs.initialize.outputs.tag }}-macOS-arm64.zip.sha256
+          if-no-files-found: error
+          retention-days: 30
       - name: Preserve native Mac proof internally in this Release run
         uses: actions/upload-artifact@v4
         with:
@@ -325,3 +336,23 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG" --release-commit "$RELEASE_COMMIT" \
             --release-run "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" --actor "$RELEASE_ACTOR" \
             --assets-dir dist/release-download
+
+  publish-macos-zip:
+    needs: [initialize, macos-release, publish-release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: SJTU-macos-zip-${{ github.run_id }}
+          path: macos-zip
+      - name: Verify ZIP checksum and upload to the verified release
+        working-directory: macos-zip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.initialize.outputs.tag }}
+        run: |
+          sha256sum --check "SJTU-Learning-Assistant-$RELEASE_TAG-macOS-arm64.zip.sha256"
+          gh release upload "$RELEASE_TAG" "SJTU-Learning-Assistant-$RELEASE_TAG-macOS-arm64.zip" "SJTU-Learning-Assistant-$RELEASE_TAG-macOS-arm64.zip.sha256" --repo "$GITHUB_REPOSITORY"

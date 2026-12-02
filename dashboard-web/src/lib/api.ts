@@ -1922,3 +1922,28 @@ export function getAiConfigChange(
     { session_id: sessionId, proposal_id: proposalId },
   );
 }
+
+export function createDriveShare(
+  items: import("@/lib/types").DriveEntryRef[],
+  options: {
+    expiry_days: number;
+    extraction_code: string;
+    can_preview: boolean;
+    can_download: boolean;
+    can_save: boolean;
+  },
+) {
+  return invoke<import("@/lib/types").DriveShare>("drive_share_create", {
+    items,
+    ...options,
+  });
+}
+export function listDriveShares(page = 1) {
+  return invoke<import("@/lib/types").DriveSharePage>("drive_shares", {
+    page,
+    page_size: 20,
+  });
+}
+export function deleteDriveShare(id: string) {
+  return invoke<{ id: string; revoked: boolean }>("drive_share_delete", { id });
+}

@@ -2,11 +2,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ASRSettingsPanel } from "@/components/ASRSettingsPanel";
 import {
-  getSpeechProviderStatus,
-  openSpeechLogin,
   getRecordingASRJobs,
   getRecordingASRStatus,
+  getSpeechProviderStatus,
   openExternal,
+  openSpeechLogin,
   saveCredential,
   transcribeSelectedAudio,
   updateSettings,

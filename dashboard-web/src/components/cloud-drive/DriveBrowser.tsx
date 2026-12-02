@@ -17,6 +17,7 @@ import {
   Pencil,
   RefreshCw,
   Search,
+  Share2,
   Trash2,
   Upload,
   X,
@@ -59,6 +60,7 @@ import { DriveDetails } from "./DriveDetails";
 import { DeleteDialog, NameDialog, TransferDialog } from "./DriveDialogs";
 import { DriveMenu, type DriveMenuItem, type MenuAnchor } from "./DriveMenu";
 import { DriveSelectionActions } from "./DriveSelectionActions";
+import { ShareDialog, SharesDialog } from "./DriveShare";
 import { DriveTable, type RowIntent } from "./DriveTable";
 import { driveTransfers, useDriveTransfers } from "./driveTransfers";
 import {
@@ -79,6 +81,8 @@ const DEFAULT_ORDER: Record<DriveSortField, DriveSortOrder> = {
   size: "desc",
 };
 type Dialog =
+  | { kind: "share"; items: DriveItem[] }
+  | { kind: "shares" }
   | {
       kind: "mkdir";
     }
@@ -458,6 +462,12 @@ export function DriveBrowser({ active }: { active: boolean }) {
             },
           ]
         : []),
+      {
+        key: "share",
+        label: "分享…",
+        icon: Share2,
+        onSelect: () => setDialog({ kind: "share", items: targets }),
+      },
       {
         key: "rename",
         label: "重命名",
@@ -850,6 +860,7 @@ export function DriveBrowser({ active }: { active: boolean }) {
             onMove={(items) => setDialog({ kind: "move", items })}
             onCopy={(items) => setDialog({ kind: "copy", items })}
             onDelete={askDelete}
+            onShare={(targets) => setDialog({ kind: "share", items: targets })}
             onClear={() => setSelected(new Set())}
           />
         ) : (
@@ -899,6 +910,14 @@ export function DriveBrowser({ active }: { active: boolean }) {
             </Button>
           </div>
         )}
+        <Button
+          variant="ghost"
+          disabled={Boolean(error)}
+          onClick={() => setDialog({ kind: "shares" })}
+        >
+          <Share2 aria-hidden="true" />
+          我的分享
+        </Button>
         <div className="drive-search">
           <Search aria-hidden="true" />
           <input
@@ -1108,6 +1127,16 @@ export function DriveBrowser({ active }: { active: boolean }) {
         />
       )}
 
+      {dialog?.kind === "share" && (
+        <ShareDialog
+          items={dialog.items}
+          onClose={() => setDialog(null)}
+          onManage={() => setDialog({ kind: "shares" })}
+        />
+      )}
+      {dialog?.kind === "shares" && (
+        <SharesDialog onClose={() => setDialog(null)} />
+      )}
       {dialog?.kind === "mkdir" && (
         <NameDialog
           mode="mkdir"

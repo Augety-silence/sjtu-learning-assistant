@@ -177,7 +177,8 @@ export function useNativeCalendar(month: Date) {
       notes: event.description ?? "",
       alarms:
         options?.alarm === undefined
-          ? (existing?.alarms ?? (status?.reminders_supported === false ? [] : [-900]))
+          ? (existing?.alarms ??
+            (status?.reminders_supported === false ? [] : [-900]))
           : options.alarm === null
             ? []
             : [options.alarm],
@@ -221,7 +222,9 @@ export function useNativeCalendar(month: Date) {
       all_day: options?.allDay ?? event.allDay ?? false,
       alarms:
         options?.alarm === undefined
-          ? (status?.reminders_supported === false ? [] : [-900])
+          ? status?.reminders_supported === false
+            ? []
+            : [-900]
           : options.alarm === null
             ? []
             : [options.alarm],
@@ -294,18 +297,34 @@ export function NativeCalendarConnection({
               aria-label="Windows 日程配置"
             >
               <strong>Windows 日程</strong>
-              <p>
-                日程保存在本机。可导出 ICS 后手动导入 Outlook，提醒在 Outlook
-                中设置。
-              </p>
-              <p>
-                系统日历双向同步尚未接入；导出文件不会自动更新，也不会自动创建系统提醒。
-              </p>
-              <p>{calendar.ready ? "AI 与日程页面共用本机保存的个人日程。" : "启用后，AI 可按你的指示查询、创建、修改和删除个人日程。"}</p>
-              {calendar.ready ? <>
-                {count > 0 && <V2Button disabled={calendar.busy || migrating || !calendar.calendarId} onClick={onImport}>迁移 {count} 项本机日程</V2Button>}
-                <V2Button disabled={calendar.busy || migrating} onClick={() => void calendar.disconnect()}>停用个人日程</V2Button>
-              </> : <V2Button disabled={calendar.busy || migrating} onClick={() => void calendar.connect()}>启用个人日程</V2Button>}
+              <p>本机日程可导出 ICS；云端同步请连接日历账户。</p>
+              {calendar.ready ? (
+                <>
+                  {count > 0 && (
+                    <V2Button
+                      disabled={
+                        calendar.busy || migrating || !calendar.calendarId
+                      }
+                      onClick={onImport}
+                    >
+                      迁移 {count} 项本机日程
+                    </V2Button>
+                  )}
+                  <V2Button
+                    disabled={calendar.busy || migrating}
+                    onClick={() => void calendar.disconnect()}
+                  >
+                    停用个人日程
+                  </V2Button>
+                </>
+              ) : (
+                <V2Button
+                  disabled={calendar.busy || migrating}
+                  onClick={() => void calendar.connect()}
+                >
+                  启用个人日程
+                </V2Button>
+              )}
               {calendar.error && <p role="alert">{calendar.error}</p>}
               <V2Button
                 disabled={!exportCount || !onExport || migrating}
@@ -412,7 +431,9 @@ export function NativeCalendarConnection({
           </div>
         </AIFloatingMenu>
       )}
-      {calendar.error && !open && <p role="alert">{calendar.error}</p>}
+      {calendar.error && !open && (
+        <p role="status">连接异常，请打开设置重试。</p>
+      )}
     </section>
   );
 }

@@ -157,7 +157,7 @@ class DesktopLifecycleTests(unittest.TestCase):
         webview = SimpleNamespace(
             windows=[],
             FOLDER_DIALOG=object(),
-            create_window=lambda *_args, **_kwargs: None,
+            create_window=Mock(return_value=SimpleNamespace(uid="lifecycle", evaluate_js=Mock())),
             start=lambda *_args, **_kwargs: events.append("window-exit"),
         )
         static_index = SimpleNamespace(
@@ -184,7 +184,7 @@ class DesktopLifecycleTests(unittest.TestCase):
         if __import__("desktop_app").sys.platform == "win32":
             loader.assert_called_once()
             self.assertIs(static_index, loader.call_args.args.__getitem__(0))
-            loader.return_value.attach.assert_called_once_with(None)
+            loader.return_value.attach.assert_called_once_with(webview.create_window.return_value)
         else:
             loader.assert_not_called()
         self.assertLess(events.index("stop"), events.index("close"))

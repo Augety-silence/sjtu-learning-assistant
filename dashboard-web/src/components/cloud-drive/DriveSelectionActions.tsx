@@ -7,6 +7,7 @@ import {
   Eye,
   FolderInput,
   Pencil,
+  Share2,
   Trash2,
   X,
 } from "lucide-react";
@@ -20,6 +21,7 @@ interface Props {
   onMove: (items: DriveItem[]) => void;
   onCopy: (items: DriveItem[]) => void;
   onDelete: (items: DriveItem[]) => void;
+  onShare: (items: DriveItem[]) => void;
   onClear: () => void;
 }
 
@@ -33,6 +35,7 @@ export function DriveSelectionActions({
   onMove,
   onCopy,
   onDelete,
+  onShare,
   onClear,
 }: Props) {
   return (
@@ -67,6 +70,16 @@ export function DriveSelectionActions({
             <span className="drive-selection-label">下载</span>
           </Button>
         )}
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-label="分享"
+          title="分享"
+          onClick={() => onShare(items)}
+        >
+          <Share2 aria-hidden="true" />
+          <span className="drive-selection-label">分享</span>
+        </Button>
         <Button
           size="sm"
           variant="ghost"

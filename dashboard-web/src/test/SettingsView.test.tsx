@@ -112,7 +112,7 @@ describe("SettingsView", () => {
     expect(updateSettings).not.toHaveBeenCalled();
   });
 
-  it("统一钥匙串显示迁移状态，点击一次授权且不在页面收集系统密码", async () => {
+  it("本机配置显示迁移状态，点击一次连接且不收集系统密码", async () => {
     vi.mocked(getSettings).mockResolvedValueOnce({
       ...status,
       unified_keychain: {
@@ -129,7 +129,7 @@ describe("SettingsView", () => {
       }),
     );
     render(<SettingsView />);
-    const button = await screen.findByRole("button", { name: "迁移并授权" });
+    const button = await screen.findByRole("button", { name: "迁移旧配置" });
     fireEvent.click(button);
     fireEvent.click(button);
     expect(authorizeUnifiedKeychain).toHaveBeenCalledTimes(1);
@@ -144,16 +144,16 @@ describe("SettingsView", () => {
       unified_keychain: {
         supported: true,
         state: "ready",
-        message: "本次会话复用授权。",
+        message: "本机配置可用。",
         pending: 0,
       },
     });
     const section = window.document.querySelector(
       ".settings-keychain-status",
     ) as HTMLElement;
-    expect(await within(section).findByText("本次会话复用授权。")).toBeTruthy();
+    expect(await within(section).findByText("本机配置可用。")).toBeTruthy();
     expect(
-      screen.getByRole("button", { name: "重新授权" }).hasAttribute("disabled"),
+      screen.getByRole("button", { name: "重试连接" }).hasAttribute("disabled"),
     ).toBe(false);
   });
   it("语音统一到账户与连接，仅在修改配置浮层中展示接口", async () => {

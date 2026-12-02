@@ -20,6 +20,30 @@ def test_mount_accepts_only_bounded_viewport_and_fixed_platform():
     with pytest.raises(CampusWebError):service.navigate('drive','default','javascript')
 
 
+def test_mount_passes_bounded_lease_and_rejects_invalid_values():
+    sent=[];service=CampusWebService(Path('/tmp/synthetic-browser-lease'),supported=True)
+    service._send=lambda *args:sent.append(args)
+    rect=dict(x=200,y=160,width=500,height=500)
+    service.mount('drive','default',rect,lease_ms=4000,revision=5)
+    assert sent[-1][3]['lease_ms']==4000 and sent[-1][3]['revision']==5
+    for lease in (True,100,60001,float('nan'),'4000'):
+        with pytest.raises(CampusWebError):service.mount('drive','default',rect,lease_ms=lease)
+
+
+def test_latest_layout_hide_applies_across_site_navigation_but_old_revision_does_not():
+    from types import SimpleNamespace
+    from sjtu_learning_assistant.campus_web_native_host import NativeCampusProcess
+    received=[]
+    process=NativeCampusProcess.__new__(NativeCampusProcess)
+    process.browser=SimpleNamespace(site='transcribe',handle=received.append)
+    process.returncode=None
+    process.handle(dict(command='mount',site='drive',visible=True,revision=10))
+    process.handle(dict(command='mount',site='drive',visible=False,revision=11))
+    assert received[-1]['visible'] is False
+    process.handle(dict(command='mount',site='drive',visible=True,revision=10))
+    assert len(received)==2
+
+
 def test_address_navigation_uses_same_profile_and_selects_matching_platform():
     sent=[];service=CampusWebService(Path('/tmp/synthetic-address'),supported=True)
     service._send=lambda *args:sent.append(args)

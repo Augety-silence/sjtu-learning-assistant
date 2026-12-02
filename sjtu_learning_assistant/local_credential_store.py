@@ -1,0 +1,187 @@
+"""本机加密配置文件；读取不调用系统钥匙串，也不弹出密码窗口。"""
+from __future__ import annotations
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import stat
+import tempfile
+import threading
+from cryptography.fernet import Fernet
+
+MAX_BYTES = 4_194_304
+
+
+class LocalCredentialError(RuntimeError):
+    def __init__(self):
+        super().__init__('本机加密配置暂不可用，原文件已保留，请检查配置备份。')
+
+
+class LocalCredentialStore:
+    uses_local_store = True
+    allow_interaction = False
+    backend_kind = 'encrypted_local_file'
+
+    def __init__(self, root=None):
+        if root is None:
+            from .database import APP_SUPPORT_DIR
+            root = APP_SUPPORT_DIR
+        self.directory = Path(root) / 'local-config'
+        self.key_path = self.directory / 'credentials-v1.key'
+        self.path = self.directory / 'credentials-v1.bin'
+        self.lock_path = self.directory / 'credentials-v1.lock'
+        self.lock = threading.RLock()
+
+    def _directory(self, create=False):
+        if not self.directory.exists():
+            if not create:
+                return False
+            self.directory.mkdir(parents=True, mode=0o700, exist_ok=True)
+        info = self.directory.lstat()
+        if not stat.S_ISDIR(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o700:
+            raise LocalCredentialError()
+        if hasattr(os, 'getuid') and info.st_uid != os.getuid():
+            raise LocalCredentialError()
+        return True
+
+    def _read(self, path, limit):
+        fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+                raise LocalCredentialError()
+            if os.name == 'posix' and stat.S_IMODE(info.st_mode) != 0o600:
+                raise LocalCredentialError()
+            if hasattr(os, 'getuid') and info.st_uid != os.getuid():
+                raise LocalCredentialError()
+            with os.fdopen(fd, 'rb', closefd=False) as stream:
+                return stream.read(limit + 1)
+        finally:
+            os.close(fd)
+
+    @contextmanager
+    def _locked(self):
+        self._directory(create=True)
+        fd = os.open(self.lock_path, os.O_RDWR | os.O_CREAT | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or (os.name == 'posix' and stat.S_IMODE(info.st_mode) != 0o600):
+                raise LocalCredentialError()
+            if hasattr(os, 'getuid') and info.st_uid != os.getuid():
+                raise LocalCredentialError()
+            if os.name == 'posix':
+                import fcntl
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            os.close(fd)
+
+    def _cipher(self, create=False):
+        if not self.key_path.exists():
+            if self.path.exists() or not create:
+                raise LocalCredentialError()
+            key = Fernet.generate_key()
+            fd = os.open(self.key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+            with os.fdopen(fd, 'wb') as stream:
+                stream.write(key)
+                stream.flush()
+                os.fsync(stream.fileno())
+        return Fernet(self._read(self.key_path, 44))
+
+    def _document(self):
+        if not self.path.exists():
+            return {'version': 1, 'entries': {}}
+        raw = self._cipher().decrypt(self._read(self.path, MAX_BYTES))
+        result = json.loads(raw)
+        if not isinstance(result, dict) or set(result) != {'version', 'entries'} or result['version'] != 1:
+            raise LocalCredentialError()
+        if not isinstance(result['entries'], dict) or len(result['entries']) > 1024:
+            raise LocalCredentialError()
+        for identity, row in result['entries'].items():
+            if not isinstance(row, dict) or set(row) != {'service', 'account', 'value'} or any(not isinstance(v, str) for v in row.values()):
+                raise LocalCredentialError()
+            if identity != self._id(row['service'], row['account']):
+                raise LocalCredentialError()
+        return result
+
+    @staticmethod
+    def _id(service, account):
+        import hashlib
+        return hashlib.sha256(json.dumps([service, account]).encode()).hexdigest()
+
+    def _write(self, document):
+        raw = json.dumps(document, ensure_ascii=False).encode()
+        if len(raw) > MAX_BYTES // 2:
+            raise LocalCredentialError()
+        encrypted = self._cipher(create=True).encrypt(raw)
+        fd, name = tempfile.mkstemp(prefix='.credentials-', dir=self.directory)
+        temporary = Path(name)
+        try:
+            with os.fdopen(fd, 'wb') as stream:
+                stream.write(encrypted)
+                stream.flush()
+                os.fsync(stream.fileno())
+            if self.path.is_symlink():
+                raise LocalCredentialError()
+            os.replace(temporary, self.path)
+            if os.name == 'posix':
+                directory_fd = os.open(self.directory, os.O_RDONLY)
+                try: os.fsync(directory_fd)
+                finally: os.close(directory_fd)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    def get_password(self, service, account):
+        try:
+            with self.lock:
+                if not self._directory():
+                    return None
+                row = self._document()['entries'].get(self._id(service, account))
+                return row['value'] if row else None
+        except Exception:
+            raise LocalCredentialError() from None
+
+    def set_password(self, service, account, value):
+        if any(not isinstance(v, str) for v in (service, account, value)):
+            raise LocalCredentialError()
+        try:
+            with self.lock, self._locked():
+                document = self._document()
+                document['entries'][self._id(service, account)] = dict(service=service, account=account, value=value)
+                self._write(document)
+        except Exception:
+            raise LocalCredentialError() from None
+
+    def compare_and_set_passwords(self, expected, replacements):
+        """在同一文件锁中校验并写入配置和迁移记录；冲突时不写文件。"""
+        if not isinstance(expected, dict) or not isinstance(replacements, dict):
+            raise LocalCredentialError()
+        for identity, value in (*expected.items(), *replacements.items()):
+            if (not isinstance(identity, tuple) or len(identity) != 2
+                    or any(not isinstance(part, str) for part in identity)
+                    or (value is not None and not isinstance(value, str))):
+                raise LocalCredentialError()
+        if any(value is None for value in replacements.values()):
+            raise LocalCredentialError()
+        try:
+            with self.lock, self._locked():
+                document = self._document()
+                for (service, account), value in expected.items():
+                    row = document['entries'].get(self._id(service, account))
+                    if (None if row is None else row['value']) != value:
+                        return False
+                for (service, account), value in replacements.items():
+                    document['entries'][self._id(service, account)] = dict(service=service, account=account, value=value)
+                self._write(document)
+                return True
+        except Exception:
+            raise LocalCredentialError() from None
+
+    def delete_password(self, service, account):
+        try:
+            with self.lock, self._locked():
+                document = self._document()
+                if document['entries'].pop(self._id(service, account), None) is not None:
+                    self._write(document)
+        except Exception:
+            raise LocalCredentialError() from None

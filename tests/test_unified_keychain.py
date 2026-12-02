@@ -201,14 +201,12 @@ with patch('sjtu_learning_assistant.native_asr_keychain.NativeASRKeychain',Nativ
     assert result['ok'] and result['native_reads_for_60_accesses'] == 1
 
 
-def test_local_web_prototype_defers_system_queries_until_explicit_authorization(tmp_path):
+def test_local_web_prototype_reuses_saved_credentials_without_application_permission_gate(tmp_path):
     (tmp_path/'campus-web-local-test.json').write_text(json.dumps({'session_cache':'local_test','web_access':'full'}))
     native=populated();store=UnifiedKeychain(native,lock_path=tmp_path/'unified-credentials.lock')
-    with pytest.raises(UnifiedKeychainError):store.get_password(LEGACY_SERVICES[0],'account-0')
-    assert native.gets==[] and native.scans==[]
-    assert store.initialize(retry=True,interactive=True)['state']=='ready'
-    assert store.get_password(LEGACY_SERVICES[0],'account-0') is not None
-    assert len([row for row in native.gets if row[0]==SERVICE and row[2] is True])==1
+    assert store.get_password(LEGACY_SERVICES[0],'account-0') == 'synthetic-0'
+    assert native.gets == [(SERVICE, ACCOUNT, False)]
+    assert store.status()['state'] == 'ready'
 
 
 def test_school_key_survives_restart_without_changing_legacy_connections(tmp_path):

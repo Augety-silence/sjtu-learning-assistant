@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import {
-  cleanup,
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -105,9 +105,11 @@ it("shows live identity and desktop policy without cloud binding confusion", asy
       "已登录",
     ),
   );
-  await waitFor(() => expect(
-    (screen.getByLabelText("当前网页地址") as HTMLInputElement).value,
-  ).toBe("https://pan.sjtu.edu.cn/files"));
+  await waitFor(() =>
+    expect(
+      (screen.getByLabelText("当前网页地址") as HTMLInputElement).value,
+    ).toBe("https://pan.sjtu.edu.cn/files"),
+  );
   expect(screen.queryByLabelText("浏览器账户")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "浏览器选项" }));
   expect((screen.getByLabelText("完全访问") as HTMLInputElement).checked).toBe(
@@ -163,10 +165,66 @@ it("accepts an HTTP address without rewriting its scheme", async () => {
   const input = screen.getByLabelText("当前网页地址") as HTMLInputElement;
   await waitFor(() => expect(input.value).toContain("pan.sjtu.edu.cn"));
   fireEvent.focus(input);
-  fireEvent.change(input, { target: { value: "http://localhost:8080/view?q=1#section" } });
+  fireEvent.change(input, {
+    target: { value: "http://localhost:8080/view?q=1#section" },
+  });
   fireEvent.submit(screen.getByRole("form", { name: "网页地址跳转" }));
-  await waitFor(() => expect(invoke).toHaveBeenCalledWith("campus_web_navigate", {
-    site: "drive", profile: "default", action: "url", url: "http://localhost:8080/view?q=1#section",
-  }));
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("campus_web_navigate", {
+      site: "drive",
+      profile: "default",
+      action: "url",
+      url: "http://localhost:8080/view?q=1#section",
+    }),
+  );
   expect(input.value).toBe("http://localhost:8080/view?q=1#section");
+});
+
+it("renews native bounds when the panel only moves and stops showing after unmount", async () => {
+  let x = 600;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    () => ({
+      x,
+      y: 100,
+      width: 500,
+      height: 600,
+      top: 100,
+      left: x,
+      bottom: 700,
+      right: x + 500,
+      toJSON: () => ({}),
+    }),
+  );
+  vi.useFakeTimers();
+  const view = render(<AIBrowserPanel onClose={() => {}} busy={false} />);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(50);
+  });
+  const mounts = () =>
+    invoke.mock.calls.filter(([name]) => name === "campus_web_mount");
+  expect(mounts().at(-1)?.[1]).toEqual(
+    expect.objectContaining({
+      visible: true,
+      rect: expect.objectContaining({ x: 600 }),
+      lease_ms: 4000,
+    }),
+  );
+  x = 840;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1100);
+  });
+  expect(mounts().at(-1)?.[1]).toEqual(
+    expect.objectContaining({
+      visible: true,
+      rect: expect.objectContaining({ x: 840 }),
+      lease_ms: 4000,
+    }),
+  );
+  view.unmount();
+  const callsAfterUnmount = mounts().length;
+  expect(mounts().at(-1)?.[1].visible).toBe(false);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5000);
+  });
+  expect(mounts()).toHaveLength(callsAfterUnmount);
 });

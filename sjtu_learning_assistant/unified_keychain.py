@@ -1,4 +1,4 @@
-"""macOS 应用凭据统一入口；系统密码只在系统授权窗口输入。"""
+"""macOS 应用凭据统一入口；本机保存的配置跨更新直接复用。"""
 from __future__ import annotations
 
 import hashlib
@@ -24,6 +24,8 @@ LEGACY_SERVICES = (
 MCP_SERVICE = "SJTU Learning Assistant - MCP Secrets"
 CAMPUS_SESSION_SERVICE = "SJTU Learning Assistant - Campus Web Session"
 SCHOOL_MODEL_SERVICE = "SJTU Learning Assistant - School Model API"
+GOOGLE_CALENDAR_SERVICE = "SJTU Learning Assistant - Google Calendar"
+OUTLOOK_CALENDAR_SERVICE = "SJTU Learning Assistant - Outlook Calendar"
 MAX_BYTES = 1_048_576
 
 
@@ -37,7 +39,7 @@ def local_web_test(root=None):
 
 class UnifiedKeychainError(KeyringError):
     """只包含固定提示和系统状态码，不携带原始异常或凭据。"""
-    def __init__(self, message="统一钥匙串暂不可用，请在设置中重新授权。", status=None):
+    def __init__(self, message="本机凭据暂不可用，请在设置中重试连接。", status=None):
         self.status = status
         super().__init__(message)
 
@@ -78,8 +80,8 @@ def decode_document(raw):
 class UnifiedKeychain:
     def __init__(self, native=None, lock_path=None):
         if native is None:
-            from .native_asr_keychain import NativeASRKeychain
-            native = NativeASRKeychain()
+            from .local_credential_store import LocalCredentialStore
+            native = LocalCredentialStore()
         self.native = native
         self.lock_path = lock_path
         self.lock = threading.RLock()
@@ -105,9 +107,6 @@ class UnifiedKeychain:
         if self.blocked:
             raise UnifiedKeychainError()
         if self.document is None:
-            if not interactive and self.lock_path is not None and local_web_test(self.lock_path.parent):
-                self.blocked=True
-                raise UnifiedKeychainError('本机网页原理测试暂缓凭据读取；需要时在设置中主动授权。')
             try:
                 self.document = self._read(interactive)
             except Exception as exc:
@@ -168,13 +167,13 @@ class UnifiedKeychain:
             if identity in document["deleted"] or service not in LEGACY_SERVICES:
                 return None
             if identity in self.legacy_blocked or service in self.legacy_blocked:
-                raise UnifiedKeychainError("旧凭据尚未迁移，请在设置中点击迁移并授权。")
+                raise UnifiedKeychainError("旧凭据尚未迁移，请在设置中重试连接；原条目保留。")
             try:
                 with self._interaction(False):
                     value = self.native.get_password(service, account)
             except Exception:
                 self.legacy_blocked.add(identity)
-                raise UnifiedKeychainError("旧凭据尚未迁移，请在设置中点击迁移并授权。") from None
+                raise UnifiedKeychainError("旧凭据尚未迁移，请在设置中重试连接；原条目保留。") from None
             if value is not None:
                 self._persist({identity: {"service": service, "account": account, "value": value}})
                 self.migrated += 1
@@ -184,7 +183,7 @@ class UnifiedKeychain:
             return value
 
     def set_password(self, service, account, value):
-        if service not in LEGACY_SERVICES + (MCP_SERVICE, CAMPUS_SESSION_SERVICE, SCHOOL_MODEL_SERVICE) or not isinstance(value, str):
+        if service not in LEGACY_SERVICES + (MCP_SERVICE, CAMPUS_SESSION_SERVICE, SCHOOL_MODEL_SERVICE, GOOGLE_CALENDAR_SERVICE, OUTLOOK_CALENDAR_SERVICE) or not isinstance(value, str):
             raise UnifiedKeychainError("不支持此应用凭据类型。")
         with self.lock:
             self._load()
@@ -217,6 +216,9 @@ class UnifiedKeychain:
                 self.legacy_blocked.clear()
             try:
                 document = self._load(interactive)
+                if getattr(self.native, "uses_local_store", False):
+                    self.legacy_blocked.clear()
+                    return self.status()
                 additions = {}
                 scanned = []
                 native = self.native.security
@@ -272,13 +274,29 @@ class UnifiedKeychain:
 
     def status(self):
         state = "locked" if self.blocked else "not_initialized" if self.document is None else "migration_required" if self.legacy_blocked else "ready"
+        migration = None
+        if state == "ready" and getattr(self.native, "uses_local_store", False):
+            from .credential_migration import migration_status
+            migration = migration_status(self.native)
+            if migration['state'] == 'invalid_local_state':
+                state = 'locked'
+            elif migration['state'] not in {'not_started', 'complete'}:
+                state = 'migration_required'
         messages = {
-            "locked": "授权已取消或钥匙串不可用；后台已停止重复请求，可在此重新授权。",
-            "not_initialized": "启动时统一读取凭据，系统密码只在 macOS 授权窗口输入。",
-            "migration_required": "部分旧凭据需首次迁移；系统可能逐项要求确认，旧条目会保留。",
-            "ready": "已启用统一钥匙串，本次会话复用授权；日历与文件权限由系统独立管理。",
+            "locked": "本机凭据暂不可用，原条目已保留；可重试连接，不重复弹出授权。",
+            "not_initialized": "启动时自动读取本机已保存配置，更新后沿用，无需重复授权。",
+            "migration_required": "部分旧凭据尚未迁移，原条目已保留；可重试本机连接。",
+            "ready": "本机配置已就绪，后续更新直接复用，不重复要求密码访问。",
         }
-        return {"supported": True, "state": state, "message": messages[state], "pending": len(self.legacy_blocked)}
+        message = messages[state]
+        if migration and migration['state'] == 'authorization_required':
+            message = "旧配置绑定原应用签名，需要一次 macOS 读取授权；迁移完成后更新直接复用本机配置。"
+        elif migration and migration['state'] == 'conflict':
+            message = "旧配置与现有本机配置存在冲突，原值均已保留；请先处理冲突再迁移。"
+        result = {"supported": True, "state": state, "message": message, "pending": len(self.legacy_blocked) or int(state == 'migration_required')}
+        if migration is not None:
+            result['migration'] = migration
+        return result
 
 
 _default = None
@@ -306,11 +324,9 @@ def unified_status():
     if not enabled():
         return {"supported": False, "state": "platform_store", "message": "使用当前平台的系统安全存储。", "pending": 0}
     if _default is None:
-        return {"supported": True, "state": "not_initialized", "message": "启动时统一读取凭据，系统密码只在 macOS 授权窗口输入。", "pending": 0}
+        return {"supported": True, "state": "not_initialized", "message": "启动时自动读取本机已保存配置，更新后沿用，无需重复授权。", "pending": 0}
     return _default.status()
 
 
 def cached_presence(service, account):
-    if enabled() and local_web_test() and (_default is None or _default.document is None or _default.blocked):
-        return False  # 测试模式不回退到security命令，避免后台授权和初始化等待。
     return _default.exists(service, account) if enabled() and _default is not None else None

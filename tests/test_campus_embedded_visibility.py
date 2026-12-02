@@ -32,7 +32,7 @@ class Parent:
 
 def browser():
     parent=Parent();surface=Surface(parent);window=Window()
-    return SimpleNamespace(controlled=True,host_parent=parent,host_container=surface,window=window,
+    return SimpleNamespace(stopping=False,mount_lease_token=0,controlled=True,host_parent=parent,host_container=surface,window=window,
         phase='loaded',web='same-webview',placement='hidden',probe_started=True,emit=lambda *_:None)
 
 def test_background_open_preserves_hidden_or_embedded_state_without_window():

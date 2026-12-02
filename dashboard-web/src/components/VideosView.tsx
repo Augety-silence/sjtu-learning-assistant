@@ -1,4 +1,3 @@
-import { playbackCandidates, playbackFailure, type PlaybackRecovery } from "./videoPlaybackRecovery";
 import { ContentReveal } from "@/components/ContentReveal";
 import { useToast } from "@/components/Toast";
 import { TranscriptDetailDrawer } from "@/components/TranscriptDetailDrawer";
@@ -22,6 +21,11 @@ import { createBoundedReadPool } from "@/lib/boundedReadPool";
 import type { TranscriptArtifact, TranscriptJob } from "@/lib/types";
 import { useVideoPresentation } from "@/lib/useVideoPresentation";
 import { parseVttCues } from "@/lib/videoSubtitles";
+import {
+  type PlaybackRecovery,
+  playbackCandidates,
+  playbackFailure,
+} from "./videoPlaybackRecovery";
 import "@/v2/sync-loading.css";
 import {
   Captions,
@@ -1999,8 +2003,20 @@ export function VideosView({
   const failMediaLoad = async (media: HTMLVideoElement, code = 2) => {
     const recovery = recoveryRef.current;
     const video = selectedVideoRef.current;
-    if (code === 1 || media !== videoRef.current || !video || !recovery || recovery.busy || recovery.request !== playRequest.current) return;
-    if (media.querySelector("source")?.getAttribute("src") !== recovery.urls[recovery.index]) return;
+    if (
+      code === 1 ||
+      media !== videoRef.current ||
+      !video ||
+      !recovery ||
+      recovery.busy ||
+      recovery.request !== playRequest.current
+    )
+      return;
+    if (
+      media.querySelector("source")?.getAttribute("src") !==
+      recovery.urls[recovery.index]
+    )
+      return;
     recovery.busy = true;
     recovery.position = Math.max(recovery.position, media.currentTime || 0);
     playerLoadedRef.current = false;
@@ -2026,7 +2042,11 @@ export function VideosView({
           controller?.signal ?? new AbortController().signal,
           "录像地址刷新超时，请重新播放。",
         );
-        if (recovery.request !== playRequest.current || selectedVideoRef.current?.id !== video.id) return;
+        if (
+          recovery.request !== playRequest.current ||
+          selectedVideoRef.current?.id !== video.id
+        )
+          return;
         recovery.urls = playbackCandidates(result);
         recovery.index = 0;
         if (recovery.urls.length) {
@@ -2040,7 +2060,9 @@ export function VideosView({
     recovery.busy = false;
     autoPlaySourceId.current = null;
     setPlaybackUrl(null);
-    setPlaybackError(`${playbackFailure(code)} 可重新播放或在学校录像页面核对。`);
+    setPlaybackError(
+      `${playbackFailure(code)} 可重新播放或在学校录像页面核对。`,
+    );
   };
   const play = async (video: CourseVideoItem, shouldAutoPlay = true) => {
     if (video.playable === false || playBusyRef.current === video.id) return;
@@ -2053,7 +2075,15 @@ export function VideosView({
     const controller = new AbortController();
     playbackWaitRef.current = controller;
     const request = ++playRequest.current;
-    recoveryRef.current = { request, urls: [], index: 0, refreshed: false, busy: false, position: 0, resume: shouldAutoPlay };
+    recoveryRef.current = {
+      request,
+      urls: [],
+      index: 0,
+      refreshed: false,
+      busy: false,
+      position: 0,
+      resume: shouldAutoPlay,
+    };
     revokeSubtitleBlob();
     setSelected(video);
     setPreservedAcrossSource(false);
@@ -2111,7 +2141,8 @@ export function VideosView({
         setSubtitleMessage(null);
       }
       const urls = playbackCandidates(result, nextUrl);
-      if (recoveryRef.current?.request === request) recoveryRef.current.urls = urls;
+      if (recoveryRef.current?.request === request)
+        recoveryRef.current.urls = urls;
       nextUrl = urls[0] ?? null;
       setPlaybackUrl(nextUrl);
       if (!nextUrl) setPlaybackError("该节录像未返回可播放地址。");
@@ -2560,7 +2591,8 @@ export function VideosView({
               );
             }}
             onPause={(event) => {
-              if (!event.currentTarget.error && recoveryRef.current) recoveryRef.current.resume = false;
+              if (!event.currentTarget.error && recoveryRef.current)
+                recoveryRef.current.resume = false;
               setPreservedAcrossSource(false);
             }}
             onEnded={() => setPreservedAcrossSource(false)}
@@ -2568,7 +2600,10 @@ export function VideosView({
               // Code 1 is MEDIA_ERR_ABORTED: switching videos / unmounting is not
               // a playback failure and must not tear down the new playback URL.
               if (event.currentTarget.error?.code === 1) return;
-              void failMediaLoad(event.currentTarget, event.currentTarget.error?.code ?? 2);
+              void failMediaLoad(
+                event.currentTarget,
+                event.currentTarget.error?.code ?? 2,
+              );
             }}
             onTimeUpdate={(event) => {
               setPlaybackTime(event.currentTarget.currentTime);
@@ -2604,9 +2639,16 @@ export function VideosView({
             onLoadedMetadata={(event) => {
               playerLoadedRef.current = true;
               const recovery = recoveryRef.current;
-              if (recovery?.request === playRequest.current && recovery.position > 0) {
+              if (
+                recovery?.request === playRequest.current &&
+                recovery.position > 0
+              ) {
                 const duration = event.currentTarget.duration;
-                try { event.currentTarget.currentTime = Number.isFinite(duration) ? Math.min(recovery.position, Math.max(0, duration - 0.05)) : recovery.position; } catch {}
+                try {
+                  event.currentTarget.currentTime = Number.isFinite(duration)
+                    ? Math.min(recovery.position, Math.max(0, duration - 0.05))
+                    : recovery.position;
+                } catch {}
                 recovery.position = 0;
               }
               if (!active) {
@@ -2633,7 +2675,8 @@ export function VideosView({
                 const mediaError = event.currentTarget
                   .parentElement as HTMLVideoElement | null;
                 if ((mediaError?.error?.code ?? 2) === 1) return;
-                if (mediaError) void failMediaLoad(mediaError, mediaError.error?.code ?? 2);
+                if (mediaError)
+                  void failMediaLoad(mediaError, mediaError.error?.code ?? 2);
               }}
             />
             {subtitleUrl && (

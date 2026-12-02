@@ -120,7 +120,11 @@ export function V2Schedule({
     setEditing(null);
     setAllDay(saved?.allDay ?? false);
     setEndDate(saved?.endDate ?? "");
-    setAlarm(nativeCalendar.status?.reminders_supported === false ? "none" : (saved?.alarm ?? "-900"));
+    setAlarm(
+      nativeCalendar.status?.reminders_supported === false
+        ? "none"
+        : (saved?.alarm ?? "-900"),
+    );
     setDraft(
       saved?.draft ?? {
         title: "",
@@ -210,7 +214,11 @@ export function V2Schedule({
           : undefined;
       const options = {
         allDay,
-        alarm: nativeCalendar.status?.reminders_supported === false || alarm === "none" ? null : Number(alarm),
+        alarm:
+          nativeCalendar.status?.reminders_supported === false ||
+          alarm === "none"
+            ? null
+            : Number(alarm),
       };
       if (native) result = await nativeCalendar.save(next, native, options);
       else if (nativeCalendar.ready && editing) {
@@ -365,6 +373,7 @@ export function V2Schedule({
               </button>
             ))}
           </div>
+
           <NativeCalendarConnection
             calendar={nativeCalendar}
             migrating={saving}
@@ -374,7 +383,10 @@ export function V2Schedule({
               void (async () => {
                 setSaving(true);
                 try {
-                  await downloadPersonalCalendar([...personal, ...nativeCalendar.events]);
+                  await downloadPersonalCalendar([
+                    ...personal,
+                    ...nativeCalendar.events,
+                  ]);
                   setFormError("");
                 } catch (reason) {
                   setFormError(
@@ -655,23 +667,24 @@ export function V2Schedule({
               />
             </label>
             {formError && <p role="alert">{formError}</p>}
-            {nativeCalendar.status?.reminders_supported !== false && (nativeCalendar.ready || (editing && "native" in editing)) && (
-              <label>
-                原生提醒
-                <select
-                  value={alarm}
-                  onChange={(e) => setAlarm(e.target.value)}
-                >
-                  <option value="none">无提醒</option>
-                  <option value="0">开始时</option>
-                  <option value="-300">提前 5 分钟</option>
-                  <option value="-900">提前 15 分钟</option>
-                  <option value="-1800">提前 30 分钟</option>
-                  <option value="-3600">提前 1 小时</option>
-                  <option value="-86400">提前 1 天</option>
-                </select>
-              </label>
-            )}
+            {nativeCalendar.status?.reminders_supported !== false &&
+              (nativeCalendar.ready || (editing && "native" in editing)) && (
+                <label>
+                  原生提醒
+                  <select
+                    value={alarm}
+                    onChange={(e) => setAlarm(e.target.value)}
+                  >
+                    <option value="none">无提醒</option>
+                    <option value="0">开始时</option>
+                    <option value="-300">提前 5 分钟</option>
+                    <option value="-900">提前 15 分钟</option>
+                    <option value="-1800">提前 30 分钟</option>
+                    <option value="-3600">提前 1 小时</option>
+                    <option value="-86400">提前 1 天</option>
+                  </select>
+                </label>
+              )}
             <footer>
               <small>
                 {nativeCalendar.ready

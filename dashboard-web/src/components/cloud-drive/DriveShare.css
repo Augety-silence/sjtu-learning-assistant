@@ -1,0 +1,16 @@
+.drive-share-body { display: grid; gap: 16px; min-width: 0; }
+.drive-share-target { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drive-share-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.drive-share-fields .drive-field { min-width: 0; }
+.drive-share-fields input, .drive-share-fields select, .drive-share-row input { width: 100%; min-width: 0; box-sizing: border-box; }
+.drive-share-permissions { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 12px; }
+.drive-share-permissions legend { margin-bottom: 8px; }
+.drive-share-permissions label { display: flex; align-items: center; gap: 6px; }
+.drive-share-list-header { display: flex; justify-content: flex-end; margin-bottom: 12px; }
+.drive-share-list { display: grid; gap: 16px; min-width: 0; }
+.drive-share-row { display: grid; gap: 8px; min-width: 0; }
+.drive-share-summary { display: grid; gap: 4px; min-width: 0; }
+.drive-share-summary strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drive-share-summary span { font-size: 12px; opacity: .75; }
+.drive-share-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 520px) { .drive-share-fields { grid-template-columns: minmax(0, 1fr); } }
