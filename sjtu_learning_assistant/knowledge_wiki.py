@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import posixpath
 import re
 from datetime import date
 from pathlib import Path, PurePosixPath
@@ -308,7 +309,7 @@ class CourseWiki:
         payloads = [_read_bytes(_safe(self.root, p["relative_path"]), 60_000).decode("utf-8") for p in pages]
         if all(render(body, page["relative_path"]) == body for body, page in zip(payloads, pages)):
             return False
-        common = os.path.commonpath([p["relative_path"] for p in pages])
+        common = posixpath.commonpath([p["relative_path"] for p in pages])
         base = record.setdefault("path_layout_root", common)
         layout = _hash(json.dumps(paths, ensure_ascii=False, sort_keys=True))[:16]
         prefix = base + "/paths-" + layout

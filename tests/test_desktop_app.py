@@ -983,6 +983,7 @@ class DesktopStartupLifecycleTests(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory(prefix="sjtu-startup-test-") as support_directory,
             patch("desktop_app.APP_SUPPORT_DIR", Path(support_directory)),
+            patch("sjtu_learning_assistant.campus_web_automation.CampusWebBroker"),
             patch("desktop_app.sys.platform", "darwin"),
             patch.dict("sys.modules", {"webview": webview}),
             patch("desktop_app.STATIC_INDEX", static_index),
