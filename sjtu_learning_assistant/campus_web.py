@@ -19,6 +19,7 @@ SITES = {
     'questionnaire': ('交大问卷', 'https://wj.sjtu.edu.cn/questionnaire/list'),
     'community': ('水源社区', 'https://shuiyuan.sjtu.edu.cn/'),
     'teaching': ('教学信息服务网', 'https://i.sjtu.edu.cn/'),
+    'portal': ('交我办', 'https://my.sjtu.edu.cn/'),
     'web': ('网页', 'https://example.com/'),
 }
 PROFILES = {'default': '默认账户', 'secondary': '备用账户'}
@@ -95,6 +96,7 @@ class CampusWebService:
         self.cloud_binding = CloudWebBinding(cloud_token_handler) if cloud_token_handler is not None else None
         self.closed = False
         self.pending = {}
+        self.private_cookie_requests = {}
         self.rpc_locks = {p: threading.Lock() for p in PROFILES}
 
     def status(self, *, include_address=False):
@@ -119,6 +121,15 @@ class CampusWebService:
                     continue
                 try:
                     value = json.loads(line)
+                    if isinstance(value, dict) and value.get('type') == 'school_model_cookies':
+                        # 只交给确定性的学校API服务，不进入通用RPC、网页状态或Agent。
+                        with self.lock:
+                            pending = self.private_cookie_requests.get(value.get('request_id'))
+                            if (pending and pending[0] is process and profile == 'default' and
+                                    not self.closed and self.states.get(profile, {}).get('phase') != 'clearing'):
+                                pending[2]['cookies'] = value.get('cookies', [])
+                                pending[1].set()
+                        continue
                     if isinstance(value, dict) and value.get('type') == 'cloud_token':
                         with self.lock:
                             authorized = (profile == 'default' and self.cloud_binding is not None and not self.closed and self.processes.get(profile) is process and self.states.get(profile, {}).get('phase') != 'clearing')
@@ -264,8 +275,32 @@ class CampusWebService:
             site = self.states.get(profile, {}).get('site', 'canvas')
             self.states[profile] = dict(phase='clearing', site=site, host='')
             if profile == 'default' and self.cloud_binding: self.cloud_binding.reset()
+            if profile == 'default' and getattr(self, '_school_model_binding', None): self._school_model_binding.reset()
             self._send(profile, 'clear', site)
         return dict(status='clearing', profile=profile)
+
+    def school_model_cookie_snapshot(self):
+        """仅本机学校模型服务使用的固定Cookie域快照。"""
+        from .school_model_protocol import COOKIE_DOMAINS, SchoolModelError
+        identity = uuid.uuid4().hex
+        ready = threading.Event(); response = {}
+        try:
+            with self.lock:
+                if self.closed or not self.supported:
+                    raise SchoolModelError('自动获取需要本机 macOS 14 或以上网页登录。')
+                if self.states.get('default', {}).get('phase') == 'clearing':
+                    raise SchoolModelError('正在清除登录数据，请稍后重新获取。', 'conflict')
+                site = self.states.get('default', {}).get('site', 'portal')
+                self._send('default', 'school_model_cookies', site, {'request_id': identity})
+                self.private_cookie_requests[identity] = (self.processes['default'], ready, response)
+            if not ready.wait(15):
+                raise SchoolModelError('本机登录状态读取超时，请重新打开右侧官方页面。')
+            rows = response.get('cookies')
+            if not isinstance(rows, list):
+                raise SchoolModelError('本机登录状态无效，请重新登录。', 'needs_login')
+            return [r for r in rows if isinstance(r, dict) and r.get('domain', '').lstrip('.') in COOKIE_DOMAINS]
+        finally:
+            with self.lock: self.private_cookie_requests.pop(identity, None)
 
     def rpc(self, site, profile, arguments):
         site = validate_site(site); profile = validate_profile(profile)
@@ -305,6 +340,7 @@ class CampusWebService:
         with self.lock:
             self.closed = True
             if self.cloud_binding: self.cloud_binding.close()
+            if getattr(self, '_school_model_binding', None): self._school_model_binding.close()
             processes = tuple(self.processes.values())
         for process in processes:
             try:

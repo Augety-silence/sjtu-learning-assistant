@@ -1,0 +1,60 @@
+{
+  "version": "2.1.0",
+  "date": "2026-12-02",
+  "status": "mac_installed_and_real_model_verified",
+  "source_document": "https://bytedance.my.larkoffice.com/docx/B5KGdFnWzoEKrDx1WSHmMItwy3e",
+  "source_document_revision": 3,
+  "requested_existing_business_preserved": true,
+  "checks": {
+    "initial_backend": {
+      "passed": 125,
+      "subtests_passed": 19,
+      "log": "backend-final.log"
+    },
+    "final_related_backend": {
+      "passed": 65,
+      "scope": "学校协议、统一安全存储、固定验收入口"
+    },
+    "final_ai_config_frontend": {
+      "passed": 23,
+      "log": "frontend-config-final.log"
+    },
+    "production_build": "passed",
+    "signature_ffmpeg_office_plist": "passed",
+    "frozen_native_automation_and_dock": "passed",
+    "expanded_settings_test": {
+      "baseline_same_failure": true,
+      "failure": "旧断言缺少canvas_skipped_course_ids"
+    },
+    "control_metrics": "../control-metrics-20261202/verification.json"
+  },
+  "local_device": {
+    "branch": "aime/1796044800-sso-210",
+    "baseline_head": "a5fcfa9019e64792718961e664256da388ba3340",
+    "source_applied_to_mac": true,
+    "built_on_mac": true,
+    "installed": true,
+    "github_uploaded": false,
+    "real_key_read": true,
+    "real_key_saved": true,
+    "real_school_model_call": true,
+    "restart_verified": true,
+    "saved_key_used_without_portal": true,
+    "final_control_install_recheck": true,
+    "real_model": "deepseek-reasoner"
+  },
+  "capabilities": {
+    "dual_configuration_paths": true,
+    "school_credentials_hidden_from_form": true,
+    "one_click_acquisition_from_completed_applications": true,
+    "private_native_cookie_snapshot": true,
+    "application_pagination": true,
+    "independent_school_key_storage": true,
+    "activation_after_text_probe": true,
+    "failure_restores_previous_configuration": true,
+    "existing_ai_enablement_preserved": true,
+    "tool_call_model_capability_verified": false,
+    "multimodal_model_capability_verified": false,
+    "new_application_auto_submission": false
+  }
+}

@@ -159,6 +159,10 @@ class CampusAIAcceptance:
     def _browser_ui(self, arguments):
         """只允许固定的应用侧栏验收动作，调用方不能提供脚本、网址或网页内容。"""
         actions={
+            'school_config': "location.hash='/settings';setTimeout(()=>{const b=[...document.querySelectorAll('.v2-settings-workspace nav button')].find(e=>e.textContent.trim()==='账户与连接');if(b)b.click();setTimeout(()=>{const c=[...document.querySelectorAll('.configuration-card')].find(e=>e.querySelector('h4')?.textContent==='AI 模型');c?.querySelector('button')?.click();setTimeout(()=>document.querySelector('#school-source-choice')?.click(),50)},80)},200);true",
+            'school_acquire': "(()=>{const s=document.querySelector('[aria-label=\"致远一号连接\"]'),b=s&&[...s.querySelectorAll('button')].find(e=>e.textContent.trim()==='使用致远一号配置');if(!b||b.disabled)throw Error('school-api-not-ready');b.click();return true})()",
+            'school_login': "(()=>{const s=document.querySelector('[aria-label=\"致远一号连接\"]'),b=s&&[...s.querySelectorAll('button')].find(e=>['登录交我办','前往交我办'].includes(e.textContent.trim()));if(!b||b.disabled)throw Error('school-login-not-ready');b.click();return true})()",
+            'school_custom': "(()=>{const b=document.querySelector('#custom-source-choice');if(!b||b.disabled)throw Error('custom-api-not-ready');b.click();return true})()",
             'open': "location.hash='/ai-chat';window.dispatchEvent(new Event('sjtu-open-ai-browser'));true",
             'config': "(()=>{const e=Array.from(document.querySelectorAll('.ui2-config-bars button')).find(e=>e.textContent.trim()==='技能配置');if(!e)throw Error('missing-config');e.click();return true})()",
             'browser': "(()=>{const e=Array.from(document.querySelectorAll('.ui2-config-bars button')).find(e=>e.textContent.trim()==='浏览器');if(!e)throw Error('missing-browser');e.click();return true})()",
@@ -172,11 +176,26 @@ class CampusAIAcceptance:
             'paste_fixture_check': "(()=>{const e=document.querySelector('.ai-composer-input');return !!e&&e.value==='做一个有问卷选择影响逻辑的测试，做一个问卷'&&!document.querySelector('.ai-attachment-chip')})()",
             'paste_fixture_send': "(()=>{const e=document.querySelector('.ai-composer-input'),b=document.querySelector('button[aria-label=\"发送消息\"]');if(!e||e.value!=='做一个有问卷选择影响逻辑的测试，做一个问卷'||document.querySelector('.ai-attachment-chip')||!b||b.disabled)throw Error('paste-fixture-not-ready');b.click();return true})()",
         }
-        if set(arguments)!={'action'} or arguments['action'] not in {*actions,'status'}:
+        if set(arguments)!={'action'} or arguments['action'] not in {*actions,'status','school_status','school_verify_saved'}:
             raise CampusWebError('侧栏验收动作无效。')
         evaluate=getattr(self.bridge,'_campus_ui_evaluate',None)
         if evaluate is None:raise CampusWebError('应用主界面未就绪。')
         action=arguments['action']
+        if action == 'school_verify_saved':
+            if not self.authorization or not self.authorization['authorized']:
+                raise CampusWebError('本轮持久化验收尚未初始化凭据。')
+            from .school_model_api import KEY_SERVICE, KEY_ACCOUNT, MODEL_BASE, load_keyring_module, probe_model
+            key = load_keyring_module().get_password(KEY_SERVICE, KEY_ACCOUNT)
+            if not key:raise CampusWebError('学校密钥尚未保存。')
+            config = self.bridge._service.school_model_configuration()
+            verified = probe_model(key, config['model'])
+            active = config['base_url'].rstrip('/') == MODEL_BASE and self.bridge._service.ai_key_loader() == key
+            return {'runtime':'installed_application','connection':dict(verified, phase='connected', stage='done',
+                saved=True, active=active, message='已保存密钥读取及模型调用通过。')}
+        if action == 'school_status':
+            result = self.bridge._school_model_api('status', {})
+            ui = evaluate("(()=>{const d=document.querySelector('.config-dialog'),s=d?.querySelector('[aria-label=\"致远一号连接\"]');return {settings:!!d,school_panel:!!s,source_switch:!!d?.querySelector('.ai-source-switch'),has_secret_input:!!d?.querySelector('input[type=password]'),status_visible:!!s?.querySelector('[role=status]'),independent_card:!!document.querySelector('section[aria-labelledby=\"school-model-title\"]')}})()")
+            return {'connection': result, 'ui': ui, 'runtime': 'installed_application'}
         if action=='paste_fixture_check':
             return {'verified':evaluate(actions[action]) is True,'runtime':'installed_application'}
         if action!='status':

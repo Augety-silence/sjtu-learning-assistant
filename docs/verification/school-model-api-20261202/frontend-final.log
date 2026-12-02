@@ -1,0 +1,26 @@
+
+> sjtu-learning-assistant-dashboard@2.1.0 test
+> vitest run --run src/components/SchoolModelAPI.test.tsx src/test/SettingsView.test.tsx src/test/CampusWebView.test.tsx
+
+
+ RUN  v3.2.7 /workspace/ws1/sjtu-learning-assistant-2.1.0-source/dashboard-web
+
+ ✓ src/test/CampusWebView.test.tsx (5 tests) 409ms
+ ✓ src/components/SchoolModelAPI.test.tsx (3 tests) 2270ms
+   ✓ 学校模型API > 一键获取通过检查再导入，不要求复制密钥  2188ms
+ ✓ src/test/SettingsView.test.tsx (18 tests) 5795ms
+   ✓ SettingsView > 统一钥匙串显示迁移状态，点击一次授权且不在页面收集系统密码  478ms
+   ✓ SettingsView > 语音统一到账户与连接，仅在修改配置浮层中展示接口  348ms
+   ✓ SettingsView > 保存语音配置使用独立密钥  318ms
+   ✓ SettingsView > 语音保存失败展示错误并保留输入，不错误调用识别或保存聊天密钥  370ms
+   ✓ SettingsView > saves a mail account and password without echoing existing secrets  319ms
+   ✓ SettingsView > 凭据 0 默认隐藏，可切换且取消后清空并重新隐藏  511ms
+   ✓ SettingsView > 凭据 1 默认隐藏，可切换且取消后清空并重新隐藏  504ms
+   ✓ SettingsView > 凭据 2 默认隐藏，可切换且取消后清空并重新隐藏  509ms
+   ✓ SettingsView > 凭据 3 默认隐藏，可切换且取消后清空并重新隐藏  504ms
+   ✓ SettingsView > 保存失败也重新隐藏密码，不改变凭据草稿  344ms
+
+ Test Files  3 passed (3)
+      Tests  26 passed (26)
+   Start at  09:34:35
+   Duration  7.81s (transform 504ms, setup 0ms, collect 1.53s, tests 8.47s, environment 1.40s, prepare 889ms)

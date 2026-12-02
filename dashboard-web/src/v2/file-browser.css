@@ -22,7 +22,7 @@
 .v2-knowledge-directory > nav { flex: 1; overflow: auto; min-height: 0; padding: 6px 8px 12px; overscroll-behavior: contain; }
 .v2-knowledge-directory .knowledge-folder-tree { margin: 0; padding: 0; list-style: none; }
 .v2-knowledge-directory .knowledge-folder-tree .knowledge-folder-tree { padding-left: 12px; }
-.v2-knowledge-directory .knowledge-folder-tree :is(button, summary) { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 34px; height: auto; padding: 6px; border-radius: 5px; font-size: 13px; line-height: 1.6; text-align: left; cursor: pointer; }
+.v2-knowledge-directory .knowledge-folder-tree :is(button, summary) { display: flex; align-items: center; gap: 6px; width: 100%; min-height: var(--control-height, 36px); height: auto; padding: 6px; border-radius: 5px; font-size: 13px; line-height: 1.6; text-align: left; cursor: pointer; }
 .v2-knowledge-directory .knowledge-folder-tree :is(button, summary):hover { background: var(--v2-soft); }
 .v2-knowledge-directory :is([aria-pressed=true], [aria-current=location]) { background: var(--v2-selected); font-weight: 600; }
 .v2-knowledge-directory .knowledge-folder-tree summary { list-style: none; }
@@ -111,7 +111,7 @@
 
 /* 目录导航固定占位，只有路径自身可横向滚动。 */
 .v2-file-browser-materials .v2-file-path { flex: none; height: 44px; flex-wrap: nowrap; padding: 6px 12px; gap: 8px; color: var(--v2-ink); }
-.v2-file-path .v2-file-path-up { flex: none; width: 30px; height: 30px; min-height: 30px; padding: 6px; }
+.v2-file-path .v2-file-path-up { flex: none; --ui-control-size: var(--control-height-compact, 32px); width: var(--ui-control-size); height: var(--ui-control-size); min-height: var(--ui-control-size); padding: 6px; }
 .v2-file-breadcrumb { display: flex; align-items: center; flex: 1; min-width: 0; gap: 6px; height: 30px; margin: 0; padding: 0; list-style: none; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain; }
 .v2-file-breadcrumb::-webkit-scrollbar { display: none; }
 .v2-file-breadcrumb li { display: flex; align-items: center; gap: 6px; flex: none; min-width: 0; max-width: 240px; }

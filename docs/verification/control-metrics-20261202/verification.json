@@ -1,0 +1,75 @@
+{
+  "version": "2.1.0",
+  "date": "2026-12-02",
+  "status": "mac_installed",
+  "metrics": {
+    "default": 36,
+    "compact": 32,
+    "inline": 28
+  },
+  "first_pass": {
+    "cases": 64,
+    "controls": 2431,
+    "defect_instances": 9,
+    "source_problems": 3
+  },
+  "final_pass": {
+    "cases": 64,
+    "controls": 2367,
+    "defects": 0,
+    "ok": true
+  },
+  "coverage": {
+    "routes": 10,
+    "configuration_dialogs": [
+      "canvas",
+      "mail",
+      "cloud",
+      "ai-custom",
+      "ai-school"
+    ],
+    "widths": [
+      1280,
+      640
+    ],
+    "themes": [
+      "light",
+      "dark"
+    ],
+    "shared_states": [
+      "default",
+      "disabled",
+      "loading",
+      "outline",
+      "compact",
+      "icon"
+    ],
+    "checks": [
+      "native_select_input_height",
+      "shared_button_height",
+      "icon_square",
+      "focus_size_stability",
+      "same_row_height",
+      "root_overflow",
+      "render_errors"
+    ]
+  },
+  "native": {
+    "runtime": "WKWebView",
+    "hidden_window": true,
+    "synthetic": true,
+    "production_writes": 0,
+    "reduced_motion_stub": true,
+    "radix_tabs_trigger": "mousedown then await mounted school panel",
+    "snapshot_scope": "合成自定义配置及共享状态；隐藏窗口的截图可能落后于DOM，不用作学校选项激活证明"
+  },
+  "intentional_content_sizing": [
+    "多行文本、列表内容、日历事件、复选框与媒体滑条保留各自布局"
+  ],
+  "installation": "install-verification.json",
+  "limitations": [
+    "未点击全部业务写操作或新发放问卷",
+    "未验收Windows真机",
+    "尺寸验收不等于全部历史故障修复"
+  ]
+}

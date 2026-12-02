@@ -1,0 +1,21 @@
+{
+  "version": "2.1.0",
+  "installed": true,
+  "installed_app_running": true,
+  "frontend_files_matched": 277,
+  "binary_matches": true,
+  "signature_verified": true,
+  "required_frozen_modules": [
+    "sjtu_learning_assistant.canvas_resource_access",
+    "sjtu_learning_assistant.chat_attachment_scope",
+    "sjtu_learning_assistant.school_model_protocol",
+    "sjtu_learning_assistant.school_model_api",
+    "sjtu_learning_assistant.unified_keychain"
+  ],
+  "ai_enabled_restored": true,
+  "protected_files": 71043,
+  "protected_files_changed": 0,
+  "installed_at": 1796178485.181935,
+  "backup_created": true,
+  "github_uploaded": false
+}

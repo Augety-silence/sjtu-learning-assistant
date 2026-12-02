@@ -23,6 +23,7 @@ LEGACY_SERVICES = (
 )
 MCP_SERVICE = "SJTU Learning Assistant - MCP Secrets"
 CAMPUS_SESSION_SERVICE = "SJTU Learning Assistant - Campus Web Session"
+SCHOOL_MODEL_SERVICE = "SJTU Learning Assistant - School Model API"
 MAX_BYTES = 1_048_576
 
 
@@ -183,7 +184,7 @@ class UnifiedKeychain:
             return value
 
     def set_password(self, service, account, value):
-        if service not in LEGACY_SERVICES + (MCP_SERVICE, CAMPUS_SESSION_SERVICE,) or not isinstance(value, str):
+        if service not in LEGACY_SERVICES + (MCP_SERVICE, CAMPUS_SESSION_SERVICE, SCHOOL_MODEL_SERVICE) or not isinstance(value, str):
             raise UnifiedKeychainError("不支持此应用凭据类型。")
         with self.lock:
             self._load()

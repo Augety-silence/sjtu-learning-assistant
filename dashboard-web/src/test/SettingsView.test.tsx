@@ -86,6 +86,32 @@ const status: SettingsStatus = {
 };
 
 describe("SettingsView", () => {
+  it("致远一号收进AI配置，切换方式不写入设置，自定义仍保留URL和Key", async () => {
+    render(<SettingsView />);
+    const buttons = await screen.findAllByRole("button", { name: "修改配置" });
+    expect(
+      screen.queryByRole("button", { name: "使用致远一号配置" }),
+    ).toBeNull();
+    fireEvent.click(buttons[3]);
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("Base URL")).toBeTruthy();
+    fireEvent.mouseDown(within(dialog).getByRole("tab", { name: "致远一号" }), {
+      button: 0,
+      ctrlKey: false,
+    });
+    await within(dialog).findByRole("button", { name: "使用致远一号配置" });
+    expect(within(dialog).queryByText("Base URL")).toBeNull();
+    expect(dialog.querySelector("input[type=password]")).toBeNull();
+    expect(updateSettings).not.toHaveBeenCalled();
+    fireEvent.mouseDown(
+      within(dialog).getByRole("tab", { name: "自定义 API" }),
+      { button: 0, ctrlKey: false },
+    );
+    expect(await within(dialog).findByText("Base URL")).toBeTruthy();
+    expect(within(dialog).getByText("API Key")).toBeTruthy();
+    expect(updateSettings).not.toHaveBeenCalled();
+  });
+
   it("统一钥匙串显示迁移状态，点击一次授权且不在页面收集系统密码", async () => {
     vi.mocked(getSettings).mockResolvedValueOnce({
       ...status,
@@ -210,6 +236,7 @@ describe("SettingsView", () => {
   afterEach(cleanup);
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
     vi.mocked(getSettings).mockResolvedValue(status);
     vi.mocked(openExternal).mockResolvedValue({ status: "opened" });
     vi.mocked(updateSettings).mockImplementation(async (changes) => ({

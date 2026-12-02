@@ -1,0 +1,132 @@
+/* 共用控件尺寸。列表、日历事件和媒体滑条继续按内容布局。 */
+:root[data-ui-release="2"] {
+  --control-height: 36px;
+  --control-height-compact: 32px;
+  --control-height-inline: 28px;
+  --control-line-height: 20px;
+}
+
+:root[data-ui-release="2"] :where(
+  select:not([multiple]):not([size]), select[size="1"],
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="hidden"])
+) {
+  box-sizing: border-box;
+  block-size: var(--ui-control-size, var(--control-height));
+  min-block-size: 0;
+  padding-block: 0;
+  line-height: var(--control-line-height);
+}
+
+:root[data-ui-release="2"] .v2-button {
+  box-sizing: border-box;
+  block-size: var(--ui-control-size, var(--control-height));
+  min-block-size: var(--ui-control-size, var(--control-height));
+  padding-block: 0;
+  line-height: var(--control-line-height);
+  flex-shrink: 0;
+}
+:root[data-ui-release="2"] .v2-button-size-sm,
+:root[data-ui-release="2"] .v2-button-size-icon {
+  --ui-control-size: var(--control-height-compact);
+}
+:root[data-ui-release="2"] .v2-button-size-icon {
+  inline-size: var(--ui-control-size);
+  padding: 0;
+}
+
+/* 同一工具组向输入、选择器和按钮传递同一尺寸。 */
+:root[data-ui-release="2"] :is(
+  .v2-material-preview footer, .v2-file-preview-footer,
+  .drive-pagination, .drive-page-size, .video-courseware-controls,
+  .ai-composer-toolbar, .ai-composer-footer, .ai-workspace-setting,
+  .ai-browser-toolbar, .ai-browser-options, .campus-web-toolbar,
+  .knowledge-automatic-toolbar, .extension-connection-info,
+  .drive-selection-tools, .drive-transfer-actions, .v2-month header
+) {
+  --ui-control-size: var(--control-height-compact);
+}
+
+:root[data-ui-release="2"] :is(.search-control, .v2-search, .drive-search, .v2-settings-search) {
+  box-sizing: border-box;
+  block-size: var(--ui-control-size, var(--control-height));
+  min-block-size: 0;
+  padding-block: 0;
+  align-items: center;
+}
+:root[data-ui-release="2"] :is(.search-control, .v2-search, .drive-search, .v2-settings-search)>input {
+  box-sizing: border-box;
+  block-size: 100%;
+  min-block-size: 0;
+}
+
+/* 内嵌搜索按钮与输入同高；清除键维持较小的内部热区。 */
+:root[data-ui-release="2"] .content-search-bar,
+:root[data-ui-release="2"] .mail-body-search {
+  --ui-control-size: var(--control-height-inline);
+}
+:root[data-ui-release="2"] :is(.content-search-bar, .mail-body-search) input,
+:root[data-ui-release="2"] :is(.content-search-bar, .mail-body-search)>button {
+  block-size: var(--ui-control-size);
+  min-block-size: var(--ui-control-size);
+  padding-block: 0;
+}
+
+:root[data-ui-release="2"] :is(
+  .config-dialog, .speech-config-dialog, .drive-dialog,
+  .v2-event-dialog, .course-scope-picker, .extension-modal
+) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]), select:not([multiple])) {
+  block-size: var(--ui-control-size, var(--control-height));
+  min-block-size: 0;
+  padding-block: 0;
+}
+:root[data-ui-release="2"] :is(.drive-dialog-footer, .config-dialog footer, .config-dialog .settings-actions, .course-sync-actions) button {
+  block-size: var(--ui-control-size, var(--control-height));
+  min-block-size: var(--ui-control-size, var(--control-height));
+  padding-block: 0;
+}
+
+:root[data-ui-release="2"] :is(
+  .v2-tabs>button, .assignment-filters>button, .ui2-tabbar button,
+  .ai-config-tabs button, .ai-preference-options button,
+  .knowledge-automatic-toolbar>button, .ai-workspace-setting button,
+  .extension-toolbar>button, .extension-import-actions>button,
+  .extension-search-test>button, .ai-file-change button,
+  .ai-browser-toolbar button, .campus-web-toolbar button,
+  .drive-transfer-actions button, .ai-compact-trigger, .ai-agent-trigger,
+  .ai-skill-select-trigger, .ai-attachment-button, .ai-browser-tab,
+  .v2-native-status
+) {
+  box-sizing: border-box;
+  block-size: var(--ui-control-size, var(--control-height-compact));
+  min-block-size: var(--ui-control-size, var(--control-height-compact));
+  padding-block: 0;
+  line-height: var(--control-line-height);
+}
+:root[data-ui-release="2"] .info-tooltip-trigger {
+  --ui-control-size: var(--control-height-inline);
+}
+:root[data-ui-release="2"] .ai-attachment-button {
+  inline-size: var(--control-height-compact);
+}
+:root[data-ui-release="2"] .v2-schedule-toolbar .v2-tabs>button {
+  --ui-control-size: var(--control-height);
+}
+:root[data-ui-release="2"] .ai-browser-toolbar button {
+  inline-size: var(--ui-control-size);
+}
+:root[data-ui-release="2"] .ai-browser-toolbar .ai-browser-address {
+  block-size: var(--ui-control-size);
+  min-block-size: 0;
+}
+:root[data-ui-release="2"] .ai-browser-toolbar .ai-browser-address input {
+  block-size: 100%;
+}
+
+/* 包含标题和说明的内容行允许增长；不把它们压成操作按钮。 */
+:root[data-ui-release="2"] :is(
+  .compiled-knowledge-item, .compiled-knowledge-folders button,
+  .v2-content-row, .drive-picker-list li>button, .v2-message-row,
+  .v2-assignment-row, .theme-option
+) {
+  block-size: auto;
+}

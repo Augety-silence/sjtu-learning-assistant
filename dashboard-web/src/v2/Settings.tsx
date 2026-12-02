@@ -55,7 +55,7 @@ const sections = [
     label: "账户与连接",
     icon: UserRound,
     keywords:
-      "模型 密钥 Canvas 邮箱 云盘 语音 麦克风 ASR 录音 字幕 本学期 转写 配置",
+      "模型 密钥 致远 一号 API 学校 jAccount 自动获取 Canvas 邮箱 云盘 语音 麦克风 ASR 录音 字幕 本学期 转写 配置",
   },
   {
     id: "mcp-settings-title",

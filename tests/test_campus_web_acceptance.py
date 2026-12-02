@@ -122,3 +122,22 @@ def test_plain_paste_acceptance_matches_exact_user_text_and_rejects_attachments(
     assert 'b.disabled' in scripts[-1]
     with pytest.raises(CampusWebError):
         d('test_ai_browser_ui',{'action':'paste_fixture_send','content':'arbitrary'},'local-ai-acceptance')
+
+
+def test_saved_school_verification_requires_explicit_initialization_and_hides_key(active, monkeypatch):
+    from sjtu_learning_assistant import school_model_api
+    d,b=active
+    b._campus_ui_evaluate=lambda script:True
+    with pytest.raises(CampusWebError):
+        d('test_ai_browser_ui',{'action':'school_verify_saved'},'local-ai-acceptance')
+    key='synthetic-school-private'
+    d.authorization={'authorized':True,'state':'ready'}
+    monkeypatch.setattr(school_model_api,'load_keyring_module',lambda:SimpleNamespace(get_password=lambda service,account:key))
+    monkeypatch.setattr(school_model_api,'probe_model',lambda secret,model:{'model':model,'models':[model],'text_verified':True})
+    b.school_model_configuration=lambda:{'model':'deepseek-chat','base_url':school_model_api.MODEL_BASE}
+    b.ai_key_loader=lambda:key
+    result=d('test_ai_browser_ui',{'action':'school_verify_saved'},'local-ai-acceptance')
+    assert result['connection']['active'] and result['connection']['saved'] and result['connection']['text_verified']
+    assert key not in json.dumps(result)
+    b.ai_key_loader=lambda:'different-connection'
+    assert not d('test_ai_browser_ui',{'action':'school_verify_saved'},'local-ai-acceptance')['connection']['active']

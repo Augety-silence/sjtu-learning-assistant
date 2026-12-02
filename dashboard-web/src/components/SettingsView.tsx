@@ -35,6 +35,12 @@ import { ASRSettingsPanel } from "@/components/ASRSettingsPanel";
 import { CanvasReadingSettings } from "@/components/CanvasReadingSettings";
 import { ExtensionConfigDialog } from "@/components/ExtensionConfigDialog";
 import {
+  AI_SOURCE_PREFERENCE,
+  SCHOOL_MODEL_URL,
+  SchoolModelAPI,
+} from "@/components/SchoolModelAPI";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/Tabs";
+import {
   AIReplyPreferences,
   GeneralPreferences,
 } from "@/components/SettingsPreferences";
@@ -144,6 +150,10 @@ export function SettingsView({
   );
   const handleASRBusy = useCallback(
     (active: boolean) => setBusy(active ? "asr-task" : ""),
+    [],
+  );
+  const handleSchoolBusy = useCallback(
+    (active: boolean) => setBusy(active ? "school-api" : ""),
     [],
   );
   const configTriggerRef = useRef<HTMLButtonElement>(null);
@@ -281,6 +291,7 @@ export function SettingsView({
         });
         partial = next;
         if (secret.trim()) next = await saveCredential("ai", secret);
+        localStorage.setItem(AI_SOURCE_PREFERENCE, "custom");
       } else if (secret.trim()) {
         next = await saveCredential(editing, secret);
       }
@@ -883,6 +894,9 @@ export function SettingsView({
             onSave={saveConfig}
             onDelete={() => void removeCredential()}
             onTestAI={() => void testAI()}
+            onSchoolConnected={applyStatus}
+            onSchoolBusy={handleSchoolBusy}
+            onSchoolModel={(model) => void update({ ai_model: model })}
             onCloudConnected={() =>
               void getSettings()
                 .then(applyStatus)
@@ -915,6 +929,9 @@ function ConfigDialog({
   onDelete,
   onTestAI,
   onCloudConnected,
+  onSchoolConnected,
+  onSchoolBusy,
+  onSchoolModel,
 }: {
   kind: ConfigKind;
   saved: boolean;
@@ -935,12 +952,21 @@ function ConfigDialog({
   onDelete: () => void;
   onTestAI: () => void;
   onCloudConnected?: () => void;
+  onSchoolConnected: (status: SettingsStatus) => void;
+  onSchoolBusy: (busy: boolean) => void;
+  onSchoolModel: (model: string) => void;
 }) {
   const dialogRef = useRef<HTMLElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const isPresent = useIsPresent();
   const reduceMotion = useReducedMotion();
   const meta = configMeta[kind];
+  const [aiSource, setAiSource] = useState(() =>
+    localStorage.getItem(AI_SOURCE_PREFERENCE) === "school"
+      ? "school"
+      : "custom",
+  );
+  const schoolMode = kind === "ai" && aiSource === "school";
   const [webLogin, setWebLogin] = useState("");
   const [webLoginActive, setWebLoginActive] = useState(false);
   useEffect(() => {
@@ -1061,13 +1087,79 @@ function ConfigDialog({
           </Button>
         </header>
         <div id="ai-config-panel-chat">
-          <form onSubmit={onSave}>
-            <div className="credential-note">
-              <ShieldCheck aria-hidden="true" />
-              <span>
-                敏感信息只保存在 {storageName}。已保存的内容不会回显。
-              </span>
-            </div>
+          {kind === "ai" && (
+            <Tabs
+              value={aiSource}
+              onValueChange={(value) => {
+                setAiSource(value);
+                onSecret("");
+              }}
+            >
+              <TabsList
+                className="ai-source-switch"
+                aria-label="AI 连接方式"
+                data-source={aiSource}
+              >
+                <span className="ai-source-indicator" aria-hidden="true" />
+                <TabsTrigger
+                  value="school"
+                  id="school-source-choice"
+                  aria-controls="ai-config-source-panel"
+                  disabled={busy}
+                >
+                  致远一号
+                </TabsTrigger>
+                <TabsTrigger
+                  value="custom"
+                  id="custom-source-choice"
+                  aria-controls="ai-config-source-panel"
+                  disabled={busy}
+                >
+                  自定义 API
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+          )}
+          <form
+            onSubmit={schoolMode ? (event) => event.preventDefault() : onSave}
+            id={kind === "ai" ? "ai-config-source-panel" : undefined}
+            role={kind === "ai" ? "tabpanel" : undefined}
+            aria-labelledby={
+              kind === "ai" ? `${aiSource}-source-choice` : undefined
+            }
+          >
+            {!schoolMode && (
+              <div className="credential-note">
+                <ShieldCheck aria-hidden="true" />
+                <span>
+                  敏感信息只保存在 {storageName}。已保存的内容不会回显。
+                </span>
+              </div>
+            )}
+            {schoolMode && (
+              <SchoolModelAPI
+                onChange={onSchoolConnected}
+                onBusyChange={onSchoolBusy}
+              />
+            )}
+            {schoolMode &&
+              saved &&
+              aiBaseUrl.replace(/\/$/, "") === SCHOOL_MODEL_URL && (
+                <label>
+                  <span>默认模型</span>
+                  <select
+                    value={aiModel}
+                    disabled={busy}
+                    onChange={(event) => onSchoolModel(event.target.value)}
+                  >
+                    {AI_MODELS.map((model) => (
+                      <option key={model} value={model}>
+                        {model}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
             {kind === "mail" && (
               <label>
                 <span>邮箱账号</span>
@@ -1086,7 +1178,7 @@ function ConfigDialog({
                 />
               </label>
             )}
-            {kind === "ai" && (
+            {kind === "ai" && !schoolMode && (
               <>
                 <label>
                   <span>Base URL</span>
@@ -1142,27 +1234,29 @@ function ConfigDialog({
                 {webLogin && <span role="status">{webLogin}</span>}
               </div>
             )}
-            <SecretInput
-              key={kind}
-              label={meta.secretLabel}
-              hint={`${meta.secretLabel}${
-                saved
-                  ? kind === "mail" || kind === "ai"
-                    ? "（留空则保持不变）"
-                    : "（已保存；如需更换请输入新的凭据）"
-                  : ""
-              }`}
-              value={secret}
-              onChange={onSecret}
-              placeholder={meta.placeholder}
-              autoComplete={
-                kind === "mail" && saved ? "current-password" : "new-password"
-              }
-              required={kind !== "mail" && kind !== "ai" && !saved}
-              active={!busy && isPresent}
-            />
+            {!schoolMode && (
+              <SecretInput
+                key={kind}
+                label={meta.secretLabel}
+                hint={`${meta.secretLabel}${
+                  saved
+                    ? kind === "mail" || kind === "ai"
+                      ? "（留空则保持不变）"
+                      : "（已保存；如需更换请输入新的凭据）"
+                    : ""
+                }`}
+                value={secret}
+                onChange={onSecret}
+                placeholder={meta.placeholder}
+                autoComplete={
+                  kind === "mail" && saved ? "current-password" : "new-password"
+                }
+                required={kind !== "mail" && kind !== "ai" && !saved}
+                active={!busy && isPresent}
+              />
+            )}
             <footer>
-              {saved && (
+              {saved && !schoolMode && (
                 <Button
                   type="button"
                   variant="ghost"
@@ -1173,7 +1267,7 @@ function ConfigDialog({
                   {busyAction === "delete" ? "删除中…" : "删除凭据"}
                 </Button>
               )}
-              {kind === "ai" && saved && (
+              {kind === "ai" && saved && !schoolMode && (
                 <Button
                   type="button"
                   variant="outline"
@@ -1190,11 +1284,13 @@ function ConfigDialog({
                 disabled={busy}
                 onClick={onClose}
               >
-                取消
+                {schoolMode ? "完成" : "取消"}
               </Button>
-              <Button type="submit" disabled={busy || !canSave}>
-                {busyAction === "save" ? "保存中…" : "保存配置"}
-              </Button>
+              {!schoolMode && (
+                <Button type="submit" disabled={busy || !canSave}>
+                  {busyAction === "save" ? "保存中…" : "保存配置"}
+                </Button>
+              )}
             </footer>
           </form>
         </div>

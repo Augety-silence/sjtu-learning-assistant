@@ -1,0 +1,69 @@
+..................................F................................ [ 98%]
+.                                                                        [100%]
+=================================== FAILURES ===================================
+__ DashboardSettingsTests.test_settings_status_never_loads_or_reads_keychain ___
+
+self = <test_dashboard_service.DashboardSettingsTests testMethod=test_settings_status_never_loads_or_reads_keychain>
+
+    def test_settings_status_never_loads_or_reads_keychain(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "archive"
+            root.mkdir()
+            settings = LocalSettings(archive_root=str(root))
+            store = SimpleNamespace(path=Path(directory) / "settings.json",
+                load=lambda: settings, resolve=lambda **_overrides: settings)
+            service = DashboardService(SimpleNamespace(), archive_root=root, settings_store=store)
+            with (
+                patch("sjtu_learning_assistant.canvas_sync.load_keyring_module") as canvas_keyring,
+                patch("sjtu_learning_assistant.mail_sync.load_keyring_module") as mail_keyring,
+            ):
+                status = service.settings_status()
+        canvas_keyring.assert_not_called()
+        mail_keyring.assert_not_called()
+        self.assertFalse(status.get("current_term_md_enabled"))
+        self.assertEqual(str(root), status["archive_root"])
+>       self.assertEqual(
+            {
+                "archive_root_ready",
+                "archive_root",
+                "credential_storage_name",
+                "unified_keychain",
+                "mail_account",
+                "canvas_token_saved",
+                "mail_password_saved",
+                "cloud_token_saved",
+                "credential_status_error",
+                "auto_download_current_term",
+                "course_markdown_enabled",
+                "current_term_md_enabled",
+                "course_markdown_daily_calls",
+                "organize_by_category",
+                "ai_enabled",
+                "ai_base_url",
+                "ai_model",
+                "ai_key_saved",
+                "asr_endpoint",
+                "asr_model",
+                "asr_key_saved",
+                "recording_asr_enabled",
+                "recording_asr_paused",
+                "recording_asr_scope",
+                "ai_chat_send_shortcut",
+                "ai_chat_font_size",
+                "mail_block_external_resources",
+                "ai_reply_language",
+                "ai_attachment_context_budget",
+                "ai_auto_open_activity",
+                "ai_code_line_numbers",
+                "theme_mode",
+            },
+            set(status),
+        )
+E       AssertionError: Items in the second set but not the first:
+E       'canvas_skipped_course_ids'
+
+tests/test_dashboard_service.py:263: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_dashboard_service.py::DashboardSettingsTests::test_settings_status_never_loads_or_reads_keychain - AssertionError: Items in the second set but not the first:
+'canvas_skipped_course_ids'
+1 failed, 67 passed, 5 subtests passed in 11.73s

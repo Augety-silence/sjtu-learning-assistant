@@ -1,0 +1,15 @@
+
+> sjtu-learning-assistant-dashboard@2.1.0 test
+> vitest run src/components/SchoolModelAPI.test.tsx src/test/SettingsView.test.tsx
+
+
+ RUN  v3.2.7 /Users/bytedance/Projects/sjtu-sso-2.1.0/dashboard-web
+
+ ✓ src/components/SchoolModelAPI.test.tsx (4 tests) 2117ms
+   ✓ 学校模型API > 一键获取通过检查再导入，不要求复制密钥  2085ms
+ ✓ src/test/SettingsView.test.tsx (19 tests) 2068ms
+
+ Test Files  2 passed (2)
+      Tests  23 passed (23)
+   Start at  10:26:35
+   Duration  3.43s (transform 266ms, setup 0ms, collect 690ms, tests 4.19s, environment 935ms, prepare 117ms)

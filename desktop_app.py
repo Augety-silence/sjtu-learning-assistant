@@ -481,6 +481,9 @@ class DesktopBridge:
         self._drive_pending_downloads: dict[str, tuple[Any, tuple[str, ...], float]] = {}
         self._command_runner = command_runner or subprocess.run
         self._handlers: dict[str, Callable[[Mapping[str, Any]], Any]] = {
+            'school_model_status': lambda payload: self._school_model_api('status', payload),
+            'school_model_check': lambda payload: self._school_model_api('check', payload),
+            'school_model_import': lambda payload: self._school_model_api('import', payload),
             "campus_web_status": lambda payload: self._campus_web("status", payload),
             "campus_web_open": lambda payload: self._campus_web("open", payload),
             "campus_web_clear": lambda payload: self._campus_web("clear", payload),
@@ -727,6 +730,33 @@ class DesktopBridge:
         if operation == "open":
             return self._campus_browser.open(payload.get("site"), payload.get("profile", "default"))
         return self._campus_browser.clear(payload.get("profile", "default"), confirmed=payload.get("confirmed"))
+
+    def _school_model_api(self, operation, payload):
+        from sjtu_learning_assistant.school_model_api import SchoolModelBinding, SchoolModelError
+        if operation in {'status', 'check'}:_empty_payload(payload)
+        else:
+            _only_keys(payload, {'account_revision', 'settings_revision', 'instance_id', 'connect_current'})
+            if (type(payload.get('account_revision')) is not str or len(payload['account_revision']) != 64 or
+                    type(payload.get('settings_revision')) is not int):
+                raise DashboardError('请先检查学校 API 状态。')
+            if type(payload.get('connect_current', False)) is not bool:
+                raise DashboardError('学校连接方式无效。')
+        campus = self._campus_service()
+        # 在首次打开设置时创建，不进入模型工具清单。
+        with campus.lock:
+            if not getattr(campus, '_school_model_binding', None):
+                campus._school_model_binding = SchoolModelBinding(campus.school_model_cookie_snapshot,
+                    self._service.school_model_configuration, self._service.apply_school_model_key,
+                    activate=lambda key, model, expected: self._service.apply_school_model_key(
+                        key, model, expected, switch_provider=True))
+            binding = campus._school_model_binding
+        try:
+            if operation == 'status':return binding.status()
+            return binding.start(operation, account_revision_value=payload.get('account_revision'),
+                settings_revision=payload.get('settings_revision'), instance_id=payload.get('instance_id'),
+                connect_current=payload.get('connect_current', False))
+        except SchoolModelError as error:
+            raise DashboardError(str(error)) from None
 
     @staticmethod
     def _without_payload(

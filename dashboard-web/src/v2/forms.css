@@ -46,6 +46,18 @@
 .ai-config-tabs{display:flex;gap:6px;padding:12px 20px 0;flex:none}
 .ai-config-tabs button{padding:6px 12px;border-radius:6px;font-size:14px}
 .ai-config-tabs [aria-selected=true]{background:var(--v2-selected)}
+.ai-source-switch{position:relative;display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;margin-bottom:18px;border-radius:9px;background:var(--v2-soft)}
+.ai-source-indicator{position:absolute;top:4px;bottom:4px;left:4px;width:calc((100% - 12px)/2);border-radius:6px;background:var(--v2-bg);box-shadow:0 1px 3px #0000000a;transition:transform 160ms ease-out;pointer-events:none}
+.ai-source-switch[data-source=custom] .ai-source-indicator{transform:translateX(calc(100% + 4px))}
+.ai-source-switch .v2-tab{position:relative;z-index:1;min-width:0;padding:8px 12px;text-align:center;justify-content:center;border:0;border-radius:6px}
+.ai-source-switch .v2-tab[data-state=active]{background:transparent}
+@media(prefers-reduced-motion:reduce){.ai-source-indicator{transition:none}}
+.school-model-connection{display:grid;gap:12px;min-width:0}
+.school-model-connection p{margin:0;color:var(--v2-muted);font-size:13px;overflow-wrap:anywhere}
+.school-model-connection>button{justify-self:start}
+.school-model-guide{color:var(--v2-muted);font-size:13px}
+.school-model-guide summary{cursor:pointer}
+.school-model-guide ol{padding-left:20px;margin:10px 0}
 .config-dialog .settings-row{display:grid;gap:6px;padding:0;border:0}
 .config-dialog .settings-list{gap:16px}
 .config-dialog .settings-actions{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}

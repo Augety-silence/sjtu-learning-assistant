@@ -5,7 +5,7 @@ import json
 import pytest
 
 from sjtu_learning_assistant.unified_keychain import (
-    ACCOUNT, SERVICE, LEGACY_SERVICES, MCP_SERVICE, UnifiedKeychain,
+    ACCOUNT, SERVICE, LEGACY_SERVICES, MCP_SERVICE, SCHOOL_MODEL_SERVICE, UnifiedKeychain,
     UnifiedKeychainError, credential_id, empty_document,
 )
 
@@ -209,3 +209,44 @@ def test_local_web_prototype_defers_system_queries_until_explicit_authorization(
     assert store.initialize(retry=True,interactive=True)['state']=='ready'
     assert store.get_password(LEGACY_SERVICES[0],'account-0') is not None
     assert len([row for row in native.gets if row[0]==SERVICE and row[2] is True])==1
+
+
+def test_school_key_survives_restart_without_changing_legacy_connections(tmp_path):
+    from sjtu_learning_assistant.school_model_api import KEY_ACCOUNT
+    native = populated()
+    original = dict(native.values)
+    store = UnifiedKeychain(native, tmp_path/'lock')
+    store.initialize()
+    store.set_password(SCHOOL_MODEL_SERVICE, KEY_ACCOUNT, 'synthetic-school')
+    fresh = UnifiedKeychain(native, tmp_path/'lock')
+    assert fresh.get_password(SCHOOL_MODEL_SERVICE, KEY_ACCOUNT) == 'synthetic-school'
+    for index, service in enumerate(LEGACY_SERVICES):
+        assert fresh.get_password(service, f'account-{index}') == f'synthetic-{index}'
+    assert SCHOOL_MODEL_SERVICE not in LEGACY_SERVICES
+    assert SCHOOL_MODEL_SERVICE not in {query['kSecAttrService'] for query in native.scans}
+    assert all(native.values[k] == v for k, v in original.items() if k != (SERVICE, ACCOUNT))
+
+
+def test_school_import_initializes_once_in_local_prototype_and_does_not_repeat(tmp_path, monkeypatch):
+    from sjtu_learning_assistant import school_model_api
+    (tmp_path/'campus-web-local-test.json').write_text(json.dumps({'session_cache':'local_test','web_access':'full'}))
+    native = populated()
+    store = UnifiedKeychain(native, tmp_path/'unified-credentials.lock')
+    monkeypatch.setattr(school_model_api, 'load_keyring_module', lambda: store)
+    school_model_api.save_school_key('synthetic-school')
+    school_model_api.save_school_key('synthetic-school-rotated')
+    assert store.get_password(SCHOOL_MODEL_SERVICE, school_model_api.KEY_ACCOUNT) == 'synthetic-school-rotated'
+    assert len([row for row in native.gets if row[0] == SERVICE and row[2] is True]) == 1
+
+
+def test_school_import_denial_preserves_existing_vault_and_hides_provider_error(tmp_path, monkeypatch):
+    from sjtu_learning_assistant import school_model_api
+    native = populated()
+    original = dict(native.values)
+    native.failure = RuntimeError('synthetic-private-provider-detail')
+    store = UnifiedKeychain(native, tmp_path/'lock')
+    monkeypatch.setattr(school_model_api, 'load_keyring_module', lambda: store)
+    with pytest.raises(school_model_api.SchoolModelError) as error:
+        school_model_api.save_school_key('synthetic-school')
+    assert 'synthetic' not in str(error.value)
+    assert native.values == original

@@ -1,0 +1,184 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/Button";
+import { getSettings, invoke } from "@/lib/api";
+import type { SettingsStatus } from "@/lib/types";
+
+export const SCHOOL_MODEL_URL = "https://models.sjtu.edu.cn/api/v1";
+export const AI_SOURCE_PREFERENCE = "sjtu.ai.connection-source";
+type SchoolStatus = {
+  phase: string;
+  message: string;
+  saved: boolean;
+  active: boolean;
+  text_verified: boolean;
+  account_revision?: string;
+  settings_revision?: number;
+  selected_instance?: string;
+};
+
+export function SchoolModelAPI({
+  onChange,
+  onBusyChange,
+}: {
+  onChange: (status: SettingsStatus) => void;
+  onBusyChange?: (busy: boolean) => void;
+}) {
+  const [status, setStatus] = useState<SchoolStatus | null>(null);
+  const [error, setError] = useState("");
+  const [sending, setSending] = useState(false);
+  const importing =
+    status?.phase === "checking" || status?.phase === "importing";
+  const autoImport = useRef(false);
+  const importSent = useRef(false);
+  const alive = useRef(true);
+
+  const accept = useCallback(
+    (row: SchoolStatus) => {
+      if (!row || !alive.current) return;
+      setStatus(row);
+      if (row.phase === "ready" && autoImport.current && !importSent.current) {
+        importSent.current = true;
+        void invoke<SchoolStatus>("school_model_import", {
+          account_revision: row.account_revision,
+          settings_revision: row.settings_revision,
+          instance_id: row.selected_instance,
+          connect_current: true,
+        })
+          .then(accept)
+          .catch((reason) => {
+            autoImport.current = false;
+            importSent.current = false;
+            if (alive.current)
+              setError(
+                reason instanceof Error
+                  ? reason.message
+                  : "连接未完成，请重试。",
+              );
+          });
+      }
+      if (row.phase === "connected" && importSent.current) {
+        importSent.current = false;
+        autoImport.current = false;
+        localStorage.setItem(AI_SOURCE_PREFERENCE, "school");
+        void getSettings()
+          .then((next) => {
+            if (alive.current) onChange(next);
+          })
+          .catch(() => {
+            if (alive.current) setError("连接已保存，配置状态暂时无法刷新。");
+          });
+      }
+    },
+    [onChange],
+  );
+
+  useEffect(() => {
+    alive.current = true;
+    void invoke<SchoolStatus>("school_model_status")
+      .then(accept)
+      .catch(() => {
+        if (alive.current) setError("暂时无法读取连接状态。");
+      });
+    return () => {
+      alive.current = false;
+    };
+  }, [accept]);
+  useEffect(() => {
+    onBusyChange?.(sending || importing);
+  }, [sending, importing, onBusyChange]);
+  useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
+  useEffect(() => {
+    if (!importing) return;
+    const timer = window.setInterval(() => {
+      void invoke<SchoolStatus>("school_model_status")
+        .then(accept)
+        .catch(() => {
+          if (alive.current) setError("正在后台连接，状态暂时无法刷新。");
+        });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [importing, accept]);
+
+  const acquire = async () => {
+    setSending(true);
+    setError("");
+    autoImport.current = true;
+    importSent.current = false;
+    try {
+      accept(await invoke<SchoolStatus>("school_model_check"));
+    } catch (reason) {
+      setError(
+        reason instanceof Error ? reason.message : "连接未完成，请重试。",
+      );
+    } finally {
+      setSending(false);
+    }
+  };
+  const login = async () => {
+    setSending(true);
+    setError("");
+    try {
+      await invoke("campus_web_open", { site: "portal", profile: "default" });
+      localStorage.setItem("sjtu.ai.browser-site", "portal");
+      localStorage.setItem("sjtu.ai.browser-open", "true");
+      window.location.hash = "/ai-chat";
+      window.dispatchEvent(new Event("sjtu-open-ai-browser"));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "交我办未打开。");
+    } finally {
+      setSending(false);
+    }
+  };
+  return (
+    <div className="school-model-connection" aria-label="致远一号连接">
+      <p>自动获取已批准申请中的 API Key，并配置学校模型接口。</p>
+      <Button
+        type="button"
+        disabled={sending || importing}
+        onClick={() => void acquire()}
+      >
+        {sending || importing ? "正在连接…" : "使用致远一号配置"}
+      </Button>
+      <p role="status">
+        {status?.message ||
+          (status?.saved
+            ? "密钥已保存，本次启动尚未验证。"
+            : "尚未连接致远一号。")}
+      </p>
+      {status?.phase === "needs_login" && (
+        <Button
+          type="button"
+          variant="outline"
+          disabled={sending}
+          onClick={() => void login()}
+        >
+          登录交我办
+        </Button>
+      )}
+      <details
+        className="school-model-guide"
+        open={
+          status?.phase === "not_applied" || status?.phase === "key_missing"
+            ? true
+            : undefined
+        }
+      >
+        <summary>还没申请？查看申请指引</summary>
+        <ol>
+          <li>登录交我办，搜索“致远一号”并完成 API 申请。</li>
+          <li>等待审批通过和密钥签发。</li>
+          <li>返回 AI 配置，点击“使用致远一号配置”。</li>
+        </ol>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={sending || importing}
+          onClick={() => void login()}
+        >
+          前往交我办
+        </Button>
+      </details>
+      {error && <p role="alert">{error}</p>}
+    </div>
+  );
+}

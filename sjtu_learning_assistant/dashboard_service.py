@@ -4297,6 +4297,39 @@ class DashboardService:
             raise DashboardError("AI 归档连接测试失败。") from exc
         return {"ok": True, "model": settings.ai_model, "category": category}
 
+    def school_model_configuration(self):
+        with self._client_lock:
+            settings = self._effective_settings()
+            return {'revision': self._config_revision('ai'), 'base_url': settings.ai_base_url,
+                    'model': settings.ai_model, 'key_saved': settings.ai_key_saved}
+
+    def apply_school_model_key(self, key, model, expected, *, switch_provider=False):
+        from .school_model_api import MODEL_BASE, SchoolModelError
+        with self._client_lock:
+            if self.school_model_configuration() != expected:
+                raise SchoolModelError('当前 AI 配置已改变；学校密钥已独立保存，请重新获取后接入。', 'conflict')
+            if expected['base_url'].rstrip('/') != MODEL_BASE and not switch_provider:
+                return False
+            previous_key = self.ai_key_loader()
+            previous = self._effective_settings()
+            try:
+                self.ai_key_saver(key)
+                changes = {'ai_key_saved': True, 'ai_model': model}
+                if switch_provider:changes['ai_base_url'] = MODEL_BASE
+                self.settings_store.update(changes)
+            except Exception:
+                try:
+                    if previous_key is not None:self.ai_key_saver(previous_key)
+                    else:delete_ai_api_key()
+                    self.settings_store.update({'ai_key_saved': previous.ai_key_saved, 'ai_model': previous.ai_model,
+                                                'ai_base_url': previous.ai_base_url})
+                except Exception:
+                    raise SchoolModelError('学校密钥已独立保存，当前 AI 配置恢复失败，请在设置中重新配置。') from None
+                raise SchoolModelError('学校密钥已独立保存，当前 AI 配置未更新，请重试。') from None
+            self._bump_config_revision('ai')
+            self._discard_ai_client()
+            return True
+
     def archive_list(
         self,
         limit: int = 100,
@@ -4803,9 +4836,12 @@ class DashboardService:
             elif kind == "cloud":
                 save_user_token(value)
             elif kind == "ai":
-                self.ai_key_saver(value)
-                self.settings_store.update({"ai_key_saved": True})
-                self._discard_ai_client()
+                with self._client_lock:
+                    self.ai_key_saver(value)
+                    self.settings_store.update({"ai_key_saved": True})
+                    self._discard_ai_client()
+                    self._bump_config_revision(kind)
+                return self.settings_status()
             elif kind == "asr":
                 self._notify_recording_asr_settings()
                 save_asr_api_key(value)
@@ -4832,9 +4868,12 @@ class DashboardService:
             elif kind == "cloud":
                 delete_user_token()
             elif kind == "ai":
-                delete_ai_api_key()
-                self.settings_store.update({"ai_key_saved": False, "ai_enabled": False})
-                self._discard_ai_client()
+                with self._client_lock:
+                    delete_ai_api_key()
+                    self.settings_store.update({"ai_key_saved": False, "ai_enabled": False})
+                    self._discard_ai_client()
+                    self._bump_config_revision(kind)
+                return self.settings_status()
             elif kind == "asr":
                 self._notify_recording_asr_settings()
                 delete_asr_api_key()
@@ -4847,6 +4886,12 @@ class DashboardService:
         return self.settings_status()
 
     def update_settings(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        if {"ai_enabled", "ai_base_url", "ai_model", "ai_key_saved"} & set(payload):
+            with self._client_lock:
+                return self._update_settings(payload)
+        return self._update_settings(payload)
+
+    def _update_settings(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         if set(payload) & set(("recording_asr_enabled", "recording_asr_paused", "recording_asr_scope")):
             raise DashboardError("请使用录播转写的明确授权、暂停或继续操作。")
         changes = validate_settings_payload(dict(payload), partial=True)
