@@ -16,3 +16,17 @@
 785619a8f098a47f925f6a67dc34ecefb0f92b89:docs/verification/canvas-native-2.0.2/before.json:generic-api-key:278
 785619a8f098a47f925f6a67dc34ecefb0f92b89:docs/verification/canvas-native-2.0.2/before.json:generic-api-key:314
 785619a8f098a47f925f6a67dc34ecefb0f92b89:docs/verification/canvas-native-2.0.2/before.json:generic-api-key:315
+
+# 已核验的源码SHA256元数据与 synthetic-secret-123 测试夹具；只排除精确历史匹配。
+dd921501039fba7de8a05315ce80532a069c8adc:docs/verification/school-model-api-20261202/changed-files.json:generic-api-key:9
+dd921501039fba7de8a05315ce80532a069c8adc:docs/verification/school-model-api-20261202/changed-files.json:generic-api-key:10
+dd921501039fba7de8a05315ce80532a069c8adc:docs/verification/school-model-api-20261202/changed-files.json:generic-api-key:34
+dd921501039fba7de8a05315ce80532a069c8adc:docs/verification/school-model-api-20261202/changed-files.json:generic-api-key:39
+dd921501039fba7de8a05315ce80532a069c8adc:docs/verification/school-model-api-20261202/changed-files.json:generic-api-key:41
+dd921501039fba7de8a05315ce80532a069c8adc:docs/verification/school-model-api-20261202/changed-files.json:generic-api-key:43
+dd921501039fba7de8a05315ce80532a069c8adc:docs/verification/school-model-api-20261202/changed-files.json:generic-api-key:44
+a04e859b3aef622fca6fb55b6e3d00ccde61e1e4:docs/verification/campus-web-execution-2.1.0/session-cache/source-sha256.json:generic-api-key:10
+a04e859b3aef622fca6fb55b6e3d00ccde61e1e4:docs/verification/campus-web-execution-2.1.0/session-cache/source-sha256.json:generic-api-key:12
+002ff644fe03a0af8ed0ce3671e0113567fa1c1f:tests/test_campus_web_automation.py:generic-api-key:18
+a0e0bb19034f4e71d06399f0c12fc88280f66495:tests/test_campus_web_automation.py:generic-api-key:18
+a0e0bb19034f4e71d06399f0c12fc88280f66495:tests/test_campus_web_automation.py:generic-api-key:64
