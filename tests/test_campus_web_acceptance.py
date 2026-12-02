@@ -34,6 +34,15 @@ def test_acceptance_starts_actual_bridge_with_fixed_test_scenario(active):
     with pytest.raises(CampusWebError):d('test_ai_start',{'scenario':'survey_release'},'local-ai-acceptance')
     assert len(b.calls)==2
 
+
+def test_speech_provider_acceptance_uses_natural_question_without_attachments(active):
+    driver, bridge = active
+    result = driver('test_ai_start', {'scenario': 'speech_provider'}, 'local-ai-acceptance')
+    request = bridge.calls[-1][1]
+    assert result['title'] is None
+    assert request['content'] == '你看一下，现在我们的语音转写服务用的是交大自己的，还是硅基流动的。'
+    assert 'attachment_ids' not in request
+
 @pytest.mark.parametrize('args,scope',[({'scenario':'delete_files'},'local-ai-acceptance'),({'scenario':'survey_release','content':'arbitrary'},'local-ai-acceptance'),({'scenario':'survey_release'},'model-scope')])
 def test_arbitrary_request_is_rejected(active,args,scope):
     d,b=active

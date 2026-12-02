@@ -26,6 +26,10 @@ def main(argv=None):
                 return {'content':'隔离测试'}
         MaskedAIClient(Client(),vault,'synthetic-session').chat_completion([{'role':'user','content':'API Key: '+synthetic_value}])
         with tempfile.TemporaryDirectory(prefix='sjtu-config-test-') as temporary:
+            school=SystemConfigChanges(temporary,vault,lambda:LocalSettings(asr_provider='sjtu'),lambda *args:None)
+            speech=next(item for item in school.guide()['items'] if item['target']=='asr')
+            report['active_speech_source']=speech['active_service']['provider']=='sjtu' and speech['active_service']['endpoint'].startswith('https://translate.sjtu.edu.cn/') and 'asr_endpoint' not in speech['values']
+            report['independent_classroom_asr']=speech['classroom_recording_service']['endpoint']==LocalSettings().asr_endpoint
             changes=SystemConfigChanges(temporary,vault,LocalSettings,lambda *args:calls.append(args))
             row=changes.propose('synthetic-session',dict(target='ai',changes={},credential_ref=ref))
             report['no_write_before_confirm']=not calls

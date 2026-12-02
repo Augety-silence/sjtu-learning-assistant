@@ -1,0 +1,1 @@
+{"ok": true, "encrypted_roundtrip": true, "scope_isolation": true, "masked_provider_body": true, "active_speech_source": true, "independent_classroom_asr": true, "no_write_before_confirm": true, "no_plaintext_on_disk": true, "confirmed_injection": true, "idempotent_apply": true}

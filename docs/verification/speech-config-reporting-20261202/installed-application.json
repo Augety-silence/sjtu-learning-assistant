@@ -1,0 +1,105 @@
+{
+  "installed": true,
+  "protected_files": 71045,
+  "protected_files_changed": 0,
+  "frontend_reused_unchanged": true,
+  "signature_verified": true,
+  "asr_provider": "sjtu",
+  "ai_enabled": true,
+  "frozen_config": {
+    "ok": true,
+    "encrypted_roundtrip": true,
+    "scope_isolation": true,
+    "masked_provider_body": true,
+    "active_speech_source": true,
+    "independent_classroom_asr": true,
+    "no_write_before_confirm": true,
+    "no_plaintext_on_disk": true,
+    "confirmed_injection": true,
+    "idempotent_apply": true
+  },
+  "ai_acceptance": {
+    "configuration": {
+      "configuration": {
+        "target": "asr",
+        "title": "语音识别",
+        "values": {
+          "asr_provider": "sjtu"
+        },
+        "editable_fields": [
+          "asr_provider",
+          "asr_endpoint",
+          "asr_model"
+        ],
+        "credential_supported": true,
+        "active_service": {
+          "provider": "sjtu",
+          "provider_name": "交大转录",
+          "endpoint": "https://translate.sjtu.edu.cn/ai/file/audioVideo/upload",
+          "model": "由交大转录服务管理",
+          "uses_api_key": false,
+          "usage": "AI 对话语音输入与手动音频转写"
+        },
+        "classroom_recording_service": {
+          "endpoint": "https://api.siliconflow.cn/v1/audio/transcriptions",
+          "model": "XingChenAGI/XingChenASR-V3.2-Ultra",
+          "provider_name": "硅基流动",
+          "usage": "课堂录播批量转写，独立于语音输入来源"
+        },
+        "instruction": "回答当前语音输入服务时使用 active_service；classroom_recording_service 是独立保留的课堂转写配置，不可据此断言语音输入仍使用硅基流动。保存来源不会自动切换备用服务。"
+      },
+      "runtime": "installed_application"
+    },
+    "connection": {
+      "provider": "sjtu",
+      "connected": true,
+      "message": "交大转录已连接，无需语音密钥。",
+      "runtime": "installed_application"
+    },
+    "task": {
+      "task_id": "2b54e613-f23d-42dd-99ad-345deaabda14",
+      "session_id": "a6f617e8-2654-4075-9fb3-e011b0315e29",
+      "title": null,
+      "started": true,
+      "runtime": "installed_application"
+    },
+    "result": {
+      "next_sequence": 48,
+      "task_id": "2b54e613-f23d-42dd-99ad-345deaabda14",
+      "status": "completed",
+      "usage": {
+        "model_calls": 2,
+        "prompt_tokens": 29692,
+        "completion_tokens": 294,
+        "total_tokens": 29986,
+        "charged_output_tokens": 294,
+        "unknown_usage_calls": 0,
+        "status": "reported"
+      },
+      "tools": [
+        {
+          "sequence": 4,
+          "name": "browse_knowledge_wiki",
+          "status": "rejected",
+          "category": null,
+          "result_status": "error"
+        },
+        {
+          "sequence": 14,
+          "name": "get_system_config",
+          "status": "ok",
+          "category": null,
+          "result_status": "ok"
+        }
+      ],
+      "trace_status": "completed",
+      "completed": true
+    },
+    "answer": "根据系统配置，语音转写服务的来源情况如下：\n\n**当前语音输入服务（AI 对话语音输入）：用的是交大自己的服务**\n- 服务商：**交大转录**（`asr_provider: sjtu`）\n- 接口地址：`https://translate.sjtu.edu.cn/ai/file/audioVideo/upload`\n- 模型：由交大转录服务管理\n- 用途：AI 对话语音输入与手动音频转写\n\n**课堂录播批量转写：用的是硅基流动（独立配置）**\n- 服务商：**硅基流动**\n- 接口地址：`https://api.siliconflow.cn/v1/audio/transcriptions`\n- 模型：`XingChenAGI/XingChenASR-V3.2-Ultra`\n- 用途：课堂录播批量转写\n\n**结论：** 你现在日常对话的语音输入走的是**交大自己的转录服务**；而**课堂录播的批量转写**是独立保留的配置，用的是**硅基流动**。这两者是分开的，课堂录播的硅基流动配置不能代表语音输入也在用硅基流动。",
+    "configuration_matches_saved_source": true,
+    "queried_system_config": true
+  },
+  "initial_ai_failure": "安装后首次验收无法读取 AI API key，恢复应用凭据后重测成功。",
+  "hardware_microphone_tested": false,
+  "github_uploaded": false
+}

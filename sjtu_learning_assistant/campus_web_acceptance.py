@@ -27,7 +27,7 @@ class CampusAIAcceptance:
                     self.authorization={'authorized':state in {'ready','migration_required'},'state':state}
                 return dict(self.authorization)
         if operation=='test_ai_start':
-            if arguments not in ({'scenario':'survey_release'}, {'scenario':'public_attachment_create'}, {'scenario':'survey_branching'}, {'scenario':'survey_branching_recheck'}, {'scenario':'teaching_courses'}):raise CampusWebError('验收场景无效。')
+            if arguments not in ({'scenario':'survey_release'}, {'scenario':'public_attachment_create'}, {'scenario':'survey_branching'}, {'scenario':'survey_branching_recheck'}, {'scenario':'teaching_courses'}, {'scenario':'speech_provider'}):raise CampusWebError('验收场景无效。')
             with self.lock:
                 for task in self.tasks:
                     if self.bridge._service.ai_task_status(task)['task']['status'] not in {'completed','failed','cancelled'}:
@@ -79,6 +79,9 @@ class CampusAIAcceptance:
                 if arguments['scenario']=='teaching_courses':
                     title=None
                     prompt='登录教学信息服务网查询我的课程信息'
+                if arguments['scenario']=='speech_provider':
+                    title=None
+                    prompt='你看一下，现在我们的语音转写服务用的是交大自己的，还是硅基流动的。'
                 session=self.bridge._ai_chat_new({'model':'deepseek-chat','thinking_depth':'standard','preset_id':'general'})
                 value=self.bridge._ai_chat_stream_start({'session_id':session['id'],'content':prompt,'model':'deepseek-chat','thinking_depth':'standard','preset_id':'general', **({'attachment_ids': attachment_ids} if attachment_ids else {})})
                 task=value['task']['id'];self.tasks.add(task)
@@ -240,12 +243,15 @@ class CampusAIAcceptance:
 
     def _speech(self, arguments):
         """固定合成样本通过现有前端录音停止/上传/草稿回填链路；不采集麦克风。"""
-        if set(arguments) != {"action"} or arguments["action"] not in {"connection", "fixture", "status", "stop"}:
+        if set(arguments) != {"action"} or arguments["action"] not in {"connection", "fixture", "status", "stop", "configuration"}:
             raise CampusWebError("语音验收动作无效。")
         evaluate = getattr(self.bridge, "_campus_ui_evaluate", None)
         if evaluate is None:
             raise CampusWebError("应用主界面未就绪。")
         action = arguments["action"]
+        if action == "configuration":
+            guide = self.bridge._service._system_config_changes().guide()
+            return {"configuration": next(item for item in guide["items"] if item["target"] == "asr"), "runtime": "installed_application"}
         if action == "connection":
             return dict(self.bridge._speech_provider_status({}), runtime="installed_application")
         if action == "status":
