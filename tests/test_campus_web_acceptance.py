@@ -43,6 +43,30 @@ def test_speech_provider_acceptance_uses_natural_question_without_attachments(ac
     assert request['content'] == '你看一下，现在我们的语音转写服务用的是交大自己的，还是硅基流动的。'
     assert 'attachment_ids' not in request
 
+
+@pytest.mark.parametrize('scenario', ['settings_query', 'settings_proposal'])
+def test_settings_acceptance_has_fixed_configuration_questions(active, scenario):
+    driver, bridge = active
+    result = driver('test_ai_start', {'scenario': scenario}, 'local-ai-acceptance')
+    request = bridge.calls[-1][1]
+    assert 'attachment_ids' not in request and result['title'] is None
+    assert '配置' in request['content']
+    assert ('synthetic-task' in driver.config_sessions) is (scenario == 'settings_proposal')
+
+
+def test_configuration_acceptance_rejects_only_owned_expected_proposal(active):
+    driver, bridge = active
+    driver('test_ai_start', {'scenario': 'settings_proposal'}, 'local-ai-acceptance')
+    bridge.ai_task_status=lambda *args: {'events': [{'kind': 'configuration_wait', 'payload': {'proposal_id': 'p'}}]}
+    calls=[]
+    def change(session, proposal, action):
+        calls.append(action)
+        return {'target': 'appearance', 'has_credential': False, 'changes': {'ai_reply_language': 'zh'}, 'status': 'rejected' if action=='reject' else 'pending'}
+    bridge.ai_config_change=change
+    assert driver('test_ai_config_reject', {'task_id': 'synthetic-task'}, 'local-ai-acceptance')['settings_written'] is False
+    assert calls == ['get', 'reject']
+    with pytest.raises(CampusWebError):driver('test_ai_config_reject', {'task_id': 'other'}, 'local-ai-acceptance')
+
 @pytest.mark.parametrize('args,scope',[({'scenario':'delete_files'},'local-ai-acceptance'),({'scenario':'survey_release','content':'arbitrary'},'local-ai-acceptance'),({'scenario':'survey_release'},'model-scope')])
 def test_arbitrary_request_is_rejected(active,args,scope):
     d,b=active

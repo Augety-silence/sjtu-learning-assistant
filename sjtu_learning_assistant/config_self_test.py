@@ -30,6 +30,7 @@ def main(argv=None):
             speech=next(item for item in school.guide()['items'] if item['target']=='asr')
             report['active_speech_source']=speech['active_service']['provider']=='sjtu' and speech['active_service']['endpoint'].startswith('https://translate.sjtu.edu.cn/') and 'asr_endpoint' not in speech['values']
             report['independent_classroom_asr']=speech['classroom_recording_service']['endpoint']==LocalSettings().asr_endpoint
+            report['preference_capabilities']=all(target in {item['target'] for item in school.guide()['items']} for target in ('appearance','sync','browser'))
             changes=SystemConfigChanges(temporary,vault,LocalSettings,lambda *args:calls.append(args))
             row=changes.propose('synthetic-session',dict(target='ai',changes={},credential_ref=ref))
             report['no_write_before_confirm']=not calls

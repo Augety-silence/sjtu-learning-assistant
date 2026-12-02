@@ -3558,7 +3558,7 @@ class DashboardService:
                 self._config_confirmation_waits.pop(task_id, None)
 
     def ai_mask_config_input(self, session_id, content=None, target=None, credential=None, api_url=None, model=None):
-        from .system_config_changes import TARGETS
+        from .system_config_changes import TARGETS, CREDENTIAL_TARGETS
         from .sensitive_config import SensitiveConfigError
         if type(session_id) is not str or len(session_id)>36:
             raise DashboardError('对话标识无效。')
@@ -3569,7 +3569,7 @@ class DashboardService:
             if any(value is not None for value in (target,credential,api_url,model)) or type(content) is not str or len(content)>4000:
                 raise DashboardError('配置输入字段不正确。')
             return {'text':self._mask_chat_input(session_id,content)}
-        if type(target) is not str or target not in TARGETS or target=='appearance' or type(credential) is not str or not credential.strip():
+        if type(target) is not str or target not in CREDENTIAL_TARGETS or type(credential) is not str or not credential.strip():
             raise DashboardError('请选择配置类型并输入密钥或密码。')
         changes = {}
         if api_url:

@@ -177,20 +177,22 @@ class AgentLoop:
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         campus = campus_intent(text) if 'campus_web_status' in self.preset.allowed_tools and 'campus_web_status' in self.tools.names else None
         app_help = is_app_guide_question(text) and campus is None
-        if campus is None and not app_help and resolve_turn_scope([], text).web_only:
-            return [], []
         plans: list[tuple[str, dict[str, Any]]] = []
-        from ..sensitive_config import is_system_config_change
+        from ..sensitive_config import is_system_config_change, is_system_config_query
         config_change = 'propose_system_config' in self.preset.allowed_tools and is_system_config_change(text)
+        config_query = 'get_system_config' in self.preset.allowed_tools and is_system_config_query(text)
+        config_requested = config_change or config_query
+        if campus is None and not app_help and not config_requested and resolve_turn_scope([], text).web_only:
+            return [], []
         external_only = any(word in text.casefold() for word in ('联网','网络搜索','互联网','网上','web search','online search','duckduckgo','bing')) and not any(word in text for word in ('本地','课件','资料库','作业'))
         progress_query = any(word in text for word in ("索引", "编译进度", "转换进度", "精炼进度", "总结进度"))
-        if config_change:
+        if config_requested:
             campus = None
         if campus is not None:
             plans.append(('campus_web_status', {}))
             if campus.open_requested:
                 plans.append(('campus_web_open', {'site':campus.site, 'profile':campus.profile, **({'url':campus.url} if campus.url else {})}))
-        elif config_change and 'get_system_config' in self.preset.allowed_tools and 'get_system_config' in self.tools.names:
+        elif config_requested and 'get_system_config' in self.preset.allowed_tools and 'get_system_config' in self.tools.names:
             plans.append(('get_system_config', {}))
         elif app_help:
             plans.append(("get_app_guide", {"query": text[:500]}))
@@ -198,14 +200,14 @@ class AgentLoop:
             plans.append(("get_knowledge_status", {}))
         elif not external_only and "browse_knowledge_wiki" in self.preset.allowed_tools and "browse_knowledge_wiki" in self.tools.names:
             plans.append(("browse_knowledge_wiki", {"limit": 8}))
-        if not (app_help or config_change) and attachment_ids and "search_ai_attachments" in self.preset.allowed_tools:
+        if not (app_help or config_requested) and attachment_ids and "search_ai_attachments" in self.preset.allowed_tools:
             plans.append(("search_ai_attachments", {"query": "", "limit": min(len(attachment_ids), 20)}))
         lowered = text.casefold()
-        if not (app_help or config_change or campus) and any(word in lowered for word in ("课程文件", "课件", "资料", "讲义", "文件")):
+        if not (app_help or config_requested or campus) and any(word in lowered for word in ("课程文件", "课件", "资料", "讲义", "文件")):
             plans.append(("get_material_tree", {"limit": 200}))
-        if not (app_help or config_change or campus) and any(word in lowered for word in ("截止日期", "截止", "ddl", "作业", "due")):
+        if not (app_help or config_requested or campus) and any(word in lowered for word in ("截止日期", "截止", "ddl", "作业", "due")):
             plans.append(("get_deadlines", {"hours": 24 * 90, "limit": 30}))
-        if not (app_help or config_change or campus) and any(word in lowered for word in ("消息", "邮件", "邮箱", "公告", "通知", "作业", "email", "message", "announcement", "assignment")):
+        if not (app_help or config_requested or campus) and any(word in lowered for word in ("消息", "邮件", "邮箱", "公告", "通知", "作业", "email", "message", "announcement", "assignment")):
             # 不支持模型工具调用时也按用户指定的来源和关键词读全库。
             # 引号内的原文优先，常见学习主题仅取用户实际写出的词。
             kinds = [kind for kind, markers in (
@@ -225,7 +227,7 @@ class AgentLoop:
                 match = re.search(r"\b(?:exam|deadline)\b", text, re.I)
                 query = match.group(0) if match else ""
             plans.append(("search_messages", {"query": query[:160], "kind": kind, "limit": 20}))
-        if not (app_help or config_change or campus) and "课程" in lowered:
+        if not (app_help or config_requested or campus) and "课程" in lowered:
             plans.append(("list_courses", {"limit": 50}))
         messages: list[dict[str, Any]] = []
         runs: list[dict[str, Any]] = []
@@ -572,9 +574,9 @@ class AgentLoop:
         started = self.clock()
         question = self._followup_question(messages, user_text)
         def turn_scope(history, text):
-            from ..sensitive_config import is_system_config_change
-            if 'propose_system_config' in self.preset.allowed_tools and is_system_config_change(text):
-                return TurnScope('local', text)
+            from ..sensitive_config import is_system_config_change, is_system_config_query
+            if ('get_system_config' in self.preset.allowed_tools and is_system_config_query(text)) or ('propose_system_config' in self.preset.allowed_tools and is_system_config_change(text)):
+                return TurnScope('configuration', text)
             if 'campus_web_status' in self.preset.allowed_tools and (intent := campus_intent(text)) is not None:
                 return TurnScope('campus_survey' if intent.workflow else 'campus_web', text)
             if is_app_guide_question(text):
@@ -590,7 +592,9 @@ class AgentLoop:
             if value.kind == 'campus_web':
                 return tuple(n for n in baseline_allowed if n in CAMPUS_TASK_TOOLS)
             if value.kind == "app_guide":
-                return tuple(n for n in baseline_allowed if n == "get_app_guide")
+                return tuple(n for n in baseline_allowed if n in {'get_app_guide', 'get_system_config', 'propose_system_config'})
+            if value.kind == 'configuration':
+                return tuple(n for n in baseline_allowed if n in {'get_system_config', 'propose_system_config', 'get_app_guide', 'list_courses', 'get_knowledge_status', 'search_ai_attachments', 'read_ai_attachment_text'})
             if value.web_only:
                 return tuple(n for n in baseline_allowed if n in getattr(self.tools, 'web_tool_names', ()))
             if value.kind == 'local':
@@ -653,7 +657,7 @@ class AgentLoop:
         # 被跳过时也要保留 tools，否则模型拿不到缺失的数据，只能凭空作答。
         prefetch_incomplete = any(run.get("status") != "ok" for run in runs)
         needs_knowledge = bool({"get_app_guide", "search_compiled_knowledge", "browse_knowledge_wiki"} & set(allowed_tools) & getattr(self.tools, "names", frozenset()))
-        needs_configuration = 'propose_system_config' in allowed_tools and 'propose_system_config' in self.tools.names
+        needs_configuration = bool({'get_system_config', 'propose_system_config'} & set(allowed_tools) & getattr(self.tools, 'names', frozenset()))
         definitions = (
             self.tools.definitions(allowed_tools)
             if scope.kind == "campus_survey" or needs_knowledge or needs_configuration or ("campus_web_read" in allowed_tools and "campus_web_read" in self.tools.names) or attachment_ids or not prefetch_messages or prefetch_incomplete
@@ -678,6 +682,8 @@ class AgentLoop:
         duplicate_rounds = 0
         output_repairs = 0
         campus_repairs = 0
+        configuration_outcomes = []
+        configuration_repairs = 0
         campus_loss = CampusLossGuard()
         campus_read_streak = 0
         campus_stall_repairs = 0
@@ -723,7 +729,7 @@ class AgentLoop:
             new_scope = turn_scope(user_history, changes[-1]['content'])
             if new_scope.kind != scope.kind or new_scope.query != scope.query:
                 web_sources.clear()
-            if scoped_tools(new_scope) != allowed_tools:
+            if scoped_tools(new_scope) != allowed_tools or finalizing:
                 allowed_tools = scoped_tools(new_scope)
                 definitions = self.tools.definitions(allowed_tools)
                 tool_definitions = deepcopy(definitions)
@@ -888,6 +894,29 @@ class AgentLoop:
                         continue
                     error = actions[-1].get('result_summary',{}).get('error','') if actions else ''
                     return finish('网页任务尚未完成。'+(error or segment or '模型未执行后续网页操作。'),None,'failed',step)
+            if not tool_calls and configuration_outcomes:
+                resolved = configuration_outcomes[-1]
+                state = resolved.get('status')
+                stale_confirmation = re.search(r'待.{0,6}确认|确认后.{0,12}(?:才|再|将|会).{0,8}(?:保存|执行)|请.{0,12}确认.{0,6}(?:配置|卡片|保存)', segment)
+                acknowledged = re.search(r'已放弃|已取消|未保存', segment) if state == 'rejected' else re.search(r'已保存|保存成功', segment)
+                if state in {'applied', 'rejected'} and stale_confirmation and not acknowledged:
+                    outcomes = '\n'.join(
+                        ('已放弃「' + str(item.get('title') or '系统配置') + '」提议，该项修改未保存。') if item.get('status') == 'rejected'
+                        else ('「' + str(item.get('title') or '系统配置') + '」修改已保存。') if item.get('status') == 'applied'
+                        else ('「' + str(item.get('title') or '系统配置') + '」状态为 ' + str(item.get('status')) + '。')
+                        for item in configuration_outcomes)
+                    if configuration_repairs == 0 and step < step_limit:
+                        configuration_repairs += 1
+                        definitions = []
+                        finalizing = True
+                        conversation.extend([{'role': 'assistant', 'content': segment[:1200]},
+                            {'role': 'user', 'content': '本机已完成本次配置决定，实际结果：' + outcomes + '只说明实际结果并结束本轮配置任务，不再列为待确认，不再请求确认同一提议，不生成新提议。'}])
+                        if event_callback is not None:
+                            event_callback('response_reset', {})
+                            event_callback('status', {'state': 'recovering', 'reason': '根据本机配置决定校正最终结果'})
+                        continue
+                    segment = outcomes
+                    truncated = False
             if not tool_calls and event_callback is not None:
                 event_callback("answer_start", {})
                 if candidate_mode and segment:
@@ -1097,6 +1126,8 @@ class AgentLoop:
                     # until the user's decision has been applied locally.
                     wait_started = self.clock()
                     tool_result = configuration_wait(tool_result)
+                    if name == 'propose_system_config' and tool_result.get('status') != 'pending':
+                        configuration_outcomes.append(tool_result)
                     started += max(0, self.clock() - wait_started)
                     runs[-1]['result_summary'].update(
                         status=tool_result.get('status', 'pending'),

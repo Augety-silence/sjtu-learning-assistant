@@ -19,15 +19,33 @@ BEARER = re.compile(r"(?i)(Bearer\s+)([A-Za-z0-9._~+/=-]{8,})")
 URL_AUTH = re.compile(r"(https?://)([^\s/@]+(?::[^\s/@]*)?)(@)", re.I)
 CONFIG_INTENT = re.compile(r"配置|密钥|API|设置.*(?:模型|接口|网址)|(?:api[_ -]?key|password|token)\s*[:=]", re.I)
 CONFIG_CHANGE = re.compile(r'\[masked_config_|(?:配置|设置|修改|更换|换成|改成|改为).{0,24}(?:模型|接口|密钥|key|token|密码|API)|(?:模型|接口|密钥|key|token|密码|API).{0,24}(?:配置|设置|修改|更换|换成|改成|改为)', re.I)
+SETTING_TARGET = re.compile(r"模型|接口|API|ASR|语音(?:输入|识别|来源|服务)|转写(?:来源|服务)|转录(?:来源|服务)|主题|外观|字号|字体|回复语言|发送快捷键|代码行号|附件上下文|活动面板|自动下载|分类归档|归档分类|跳过.{0,8}课程|课程.{0,8}跳过|(?:浏览器|网页).{0,8}(?:权限|访问)|系统(?:配置|设置)", re.I)
+SETTING_ACTION = re.compile(r"配置|设置|修改|更换|换成|改成|改为|切换|切到|调整|开启|启用|关闭|禁用|关掉", re.I)
+SETTING_STATE = re.compile(r"当前|现在|目前|生效|已保存|正在使用|用的是|使用的是|哪家|哪个来源|什么模型|配置(?:详情|内容|状态)|设置(?:详情|内容|状态)", re.I)
+
+
+def is_system_config_query(text: str) -> bool:
+    """本机实际配置查询区别于用法指南和外部产品研究。"""
+    if re.search(r"在线(?:搜索|检索)|联网(?:搜索|检索)|网上|官网文档", text, re.I):
+        return False
+    if re.search(r"问卷|题目|题型", text) and not re.search(r"(?:浏览器|网页).{0,8}(?:权限|访问)", text):
+        return False
+    return "get_system_config" in text or bool(SETTING_TARGET.search(text) and SETTING_STATE.search(text))
 
 
 def is_system_config_change(text: str) -> bool:
     """带凭据引用的配置请求优先，纯入口和用法问句仍读取应用指南。"""
     if REF_IN_TEXT.search(text):
         return True
+    if re.search(r"在线(?:搜索|检索)|联网(?:搜索|检索)|网上|官网文档", text, re.I):
+        return False
     if re.search(r"在哪|哪里|哪儿|入口|路径|使用方法|教程|(?:如何|怎么|怎样).{0,12}(?:配置|设置)", text):
         return False
-    return bool(CONFIG_CHANGE.search(text))
+    if re.search(r"问卷|题目|题型", text) and not re.search(r"(?:浏览器|网页).{0,8}(?:权限|访问)", text):
+        return False
+    if re.search(r"(?:语音|转写|转录).{0,8}(?:结果|文字|正文)", text) and not re.search(r"来源|服务|接口|模型|配置", text):
+        return False
+    return bool(CONFIG_CHANGE.search(text) or (SETTING_TARGET.search(text) and SETTING_ACTION.search(text)))
 
 
 class SensitiveConfigError(ValueError):

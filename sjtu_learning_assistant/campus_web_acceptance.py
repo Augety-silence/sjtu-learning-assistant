@@ -8,7 +8,7 @@ from .campus_web_session import local_test_enabled
 
 class CampusAIAcceptance:
     def __init__(self, root, bridge):
-        self.root=root;self.bridge=bridge;self.tasks=set();self.lock=threading.RLock();self.authorization=None
+        self.root=root;self.bridge=bridge;self.tasks=set();self.lock=threading.RLock();self.authorization=None;self.config_sessions={}
 
     def __call__(self, operation, arguments, scope):
         if not local_test_enabled(self.root) or scope!='local-ai-acceptance':
@@ -17,6 +17,21 @@ class CampusAIAcceptance:
             return self._speech(arguments)
         if operation=='test_ai_browser_ui':
             return self._browser_ui(arguments)
+        if operation=='test_ai_config_reject':
+            if set(arguments) != {'task_id'} or arguments['task_id'] not in self.config_sessions:
+                raise CampusWebError('不是本轮配置验收任务。')
+            task = self.bridge._service.ai_task_status(arguments['task_id'])
+            waits = [event['payload']['proposal_id'] for event in task.get('events', []) if event['kind'] == 'configuration_wait']
+            if not waits:
+                raise CampusWebError('配置验收尚未等待确认。')
+            session_id = self.config_sessions[arguments['task_id']]
+            proposal = self.bridge._service.ai_config_change(session_id, waits[-1], 'get')
+            expected = {'ai_reply_language': 'zh', 'ai_chat_font_size': 'standard'}
+            if (proposal['target'] != 'appearance' or proposal['has_credential'] or not proposal['changes']
+                or any(key not in expected or value != expected[key] for key, value in proposal['changes'].items())):
+                raise CampusWebError('配置提议超出固定验收范围。')
+            result = self.bridge._service.ai_config_change(session_id, waits[-1], 'reject')
+            return {'status': result['status'], 'settings_written': False, 'runtime': 'installed_application'}
         if operation=='test_ai_authorize':
             if arguments:raise CampusWebError('授权不接受参数。')
             with self.lock:
@@ -27,7 +42,7 @@ class CampusAIAcceptance:
                     self.authorization={'authorized':state in {'ready','migration_required'},'state':state}
                 return dict(self.authorization)
         if operation=='test_ai_start':
-            if arguments not in ({'scenario':'survey_release'}, {'scenario':'public_attachment_create'}, {'scenario':'survey_branching'}, {'scenario':'survey_branching_recheck'}, {'scenario':'teaching_courses'}, {'scenario':'speech_provider'}):raise CampusWebError('验收场景无效。')
+            if arguments not in ({'scenario':'survey_release'}, {'scenario':'public_attachment_create'}, {'scenario':'survey_branching'}, {'scenario':'survey_branching_recheck'}, {'scenario':'teaching_courses'}, {'scenario':'speech_provider'}, {'scenario':'settings_query'}, {'scenario':'settings_proposal'}):raise CampusWebError('验收场景无效。')
             with self.lock:
                 for task in self.tasks:
                     if self.bridge._service.ai_task_status(task)['task']['status'] not in {'completed','failed','cancelled'}:
@@ -82,9 +97,17 @@ class CampusAIAcceptance:
                 if arguments['scenario']=='speech_provider':
                     title=None
                     prompt='你看一下，现在我们的语音转写服务用的是交大自己的，还是硅基流动的。'
+                if arguments['scenario']=='settings_query':
+                    title=None
+                    prompt='语音输入怎么配置？请查一下当前语音来源、主题、字号、自动下载和网页访问权限。'
+                if arguments['scenario']=='settings_proposal':
+                    title=None
+                    prompt='帮我设置对话显示：将 AI 回复语言改为中文，将对话字号设为标准。请生成配置提议，等我确认后再保存。'
                 session=self.bridge._ai_chat_new({'model':'deepseek-chat','thinking_depth':'standard','preset_id':'general'})
                 value=self.bridge._ai_chat_stream_start({'session_id':session['id'],'content':prompt,'model':'deepseek-chat','thinking_depth':'standard','preset_id':'general', **({'attachment_ids': attachment_ids} if attachment_ids else {})})
                 task=value['task']['id'];self.tasks.add(task)
+                if arguments['scenario']=='settings_proposal':
+                    self.config_sessions[task]=session['id']
                 return {'task_id':task,'session_id':session['id'],'title':title,'started':True,'runtime':'installed_application'}
         if operation=='test_ai_resume':
             if set(arguments)!={'session_id','questionnaire_id'}:raise CampusWebError('续验参数无效。')

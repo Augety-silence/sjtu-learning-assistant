@@ -1663,8 +1663,8 @@ export interface AIConfigChange {
   proposal_id: string;
   target: string;
   title: string;
-  changes: Record<string, string | boolean>;
-  before: Record<string, string | boolean>;
+  changes: Record<string, string | boolean | string[]>;
+  before: Record<string, string | boolean | string[]>;
   status:
     | "pending"
     | "applied"

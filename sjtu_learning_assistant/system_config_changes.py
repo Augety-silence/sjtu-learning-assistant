@@ -14,17 +14,31 @@ from .sensitive_config import REF, SensitiveConfigError
 TARGETS = {
     "ai": ("AI 模型", ("ai_base_url", "ai_model")),
     "asr": ("语音识别", ("asr_provider", "asr_endpoint", "asr_model")),
-    "canvas": ("Canvas", ()),
+    "canvas": ("Canvas", ("canvas_skipped_course_ids",)),
     "mail": ("交大邮箱", ("mail_account",)),
     "cloud": ("交大云盘", ()),
-    "appearance": ("外观与对话", ("theme_mode", "ai_chat_font_size", "ai_reply_language", "ai_chat_send_shortcut", "mail_block_external_resources")),
+    "appearance": ("外观与对话", ("theme_mode", "ai_chat_font_size", "ai_reply_language", "ai_chat_send_shortcut", "ai_attachment_context_budget", "ai_auto_open_activity", "ai_code_line_numbers", "mail_block_external_resources")),
+    "sync": ("自动下载与归档", ("auto_download_current_term", "organize_by_category")),
+    "browser": ("浏览器访问权限", ("campus_web_access_mode",)),
+}
+CREDENTIAL_TARGETS = frozenset({"ai", "asr", "canvas", "mail", "cloud"})
+FIELD_SCHEMAS = {
+    "asr_provider": {"type": "string", "enum": ["sjtu", "siliconflow"]},
+    "theme_mode": {"type": "string", "enum": ["light", "dark", "system", "aime"]},
+    "ai_chat_font_size": {"type": "string", "enum": ["small", "standard", "large"]},
+    "ai_reply_language": {"type": "string", "enum": ["auto", "zh", "en"]},
+    "ai_chat_send_shortcut": {"type": "string", "enum": ["enter", "cmd_enter"]},
+    "ai_attachment_context_budget": {"type": "string", "enum": ["economy", "balanced", "deep"]},
+    "campus_web_access_mode": {"type": "string", "enum": ["full", "confirm"]},
+    "canvas_skipped_course_ids": {"type": "array", "items": {"type": "string", "pattern": "^[0-9]{1,20}$"}, "maxItems": 200},
+    **{key: {"type": "boolean"} for key in ("ai_auto_open_activity", "ai_code_line_numbers", "mail_block_external_resources", "auto_download_current_term", "organize_by_category")},
 }
 
 
 def tool_schemas():
     return {
         "get_system_config": ("读取当前生效的系统设置及可修改字段；语音来源以 active_service 为准，课堂录播配置独立，保留的自定义端点不代表当前语音输入来源。不返回任何密钥。", {"type":"object", "properties":{}, "additionalProperties":False}),
-        "propose_system_config": ("准备系统配置修改，用户确认后才保存。credential_ref 必须原样引用本轮用户消息中的 [masked_config_...]，禁止明文密码、Key、token。先读取 get_system_config。不会自动启用付费任务。", {"type":"object", "properties":{"target":{"type":"string", "enum":list(TARGETS)}, "changes":{"type":"object", "properties":{key:{} for _, keys in TARGETS.values() for key in keys}, "additionalProperties":False}, "credential_ref":{"type":"string", "pattern":r"^\[masked_config_[a-f0-9]{32}\]$"}}, "required":["target","changes"], "additionalProperties":False}),
+        "propose_system_config": ("准备系统配置修改，用户确认后才保存。支持AI与语音来源、主题/字号/语言/快捷键、附件上下文、自动下载/归档、Canvas跳过课程、网页full/confirm权限。credential_ref只用于账户连接，必须原样引用本轮用户消息中的[masked_config_...]，禁止明文凭据。先读取get_system_config的editable_fields。不自动开启录播付费上传。", {"type":"object", "properties":{"target":{"type":"string", "enum":list(TARGETS)}, "changes":{"type":"object", "properties":{key:FIELD_SCHEMAS.get(key, {"type": "string"}) for _, keys in TARGETS.values() for key in keys}, "additionalProperties":False}, "credential_ref":{"type":"string", "pattern":r"^\[masked_config_[a-f0-9]{32}\]$"}}, "required":["target","changes"], "additionalProperties":False}),
     }
 
 
@@ -36,11 +50,11 @@ class SystemConfigChanges:
         self.read_revision = read_revision or (lambda target:0)
 
     def guide(self):
-        values = self.read_settings().to_dict()
+        values = self._values()
         items = []
         for target, (title, keys) in TARGETS.items():
             item = dict(target=target, title=title, values={key: values[key] for key in keys},
-                        editable_fields=list(keys), credential_supported=target != "appearance")
+                        editable_fields=list(keys), credential_supported=target in CREDENTIAL_TARGETS)
             if target == "asr":
                 custom = dict(endpoint=values["asr_endpoint"], model=values["asr_model"],
                               provider_name="硅基流动" if urlsplit(values["asr_endpoint"]).hostname == "api.siliconflow.cn" else "自定义 API")
@@ -57,6 +71,10 @@ class SystemConfigChanges:
                 item["instruction"] = "回答当前语音输入服务时使用 active_service；classroom_recording_service 是独立保留的课堂转写配置，不可据此断言语音输入仍使用硅基流动。保存来源不会自动切换备用服务。"
             items.append(item)
         return {"items": items, "requires_confirmation": True}
+
+    def _values(self):
+        # 设置包含元组形式的课程列表；与JSON提议统一，防止保存时误报冲突。
+        return json.loads(json.dumps(self.read_settings().to_dict()))
 
     def _path(self, identity):
         if type(identity) is not str or len(identity)!=32 or any(c not in "0123456789abcdef" for c in identity):
@@ -84,7 +102,7 @@ class SystemConfigChanges:
         if row.get('proposal_id')!=identity or row.get('status') not in ('pending','applied','rejected','conflict','expired','applying','failed'):
             raise SensitiveConfigError('配置提议无法校验，请重新生成。')
         ref=row.get('credential_ref')
-        if ref is not None and (not isinstance(ref,str) or not REF.fullmatch(ref) or target=='appearance'):
+        if ref is not None and (not isinstance(ref,str) or not REF.fullmatch(ref) or target not in CREDENTIAL_TARGETS):
             raise SensitiveConfigError('配置提议无法校验，请重新生成。')
         validate_settings_payload(row['changes'],partial=True) if row['changes'] else None
         return row
@@ -107,13 +125,13 @@ class SystemConfigChanges:
         target, changes, ref = raw.get("target"), raw.get("changes"), raw.get("credential_ref")
         if type(target) is not str or target not in TARGETS or type(changes) is not dict or set(changes)-set(TARGETS[target][1]):
             raise SensitiveConfigError("配置目标或设置字段不受支持。")
-        if ref is not None and (target=="appearance" or type(ref) is not str or not REF.fullmatch(ref)):
+        if ref is not None and (target not in CREDENTIAL_TARGETS or type(ref) is not str or not REF.fullmatch(ref)):
             raise SensitiveConfigError("只接受本地生成的密钥引用，请重新提供文本配置。")
         clean = validate_settings_payload(changes, partial=True) if changes else {}
         if not clean and not ref:
             raise SensitiveConfigError("配置提议没有需要修改的内容。")
         with self.lock:
-            current = self.read_settings().to_dict()
+            current = self._values()
             if target == "mail" and ref and not clean.get("mail_account", current["mail_account"]):
                 raise SensitiveConfigError("保存邮箱密码前请指定邮箱账号。")
             if ref:
@@ -143,7 +161,7 @@ class SystemConfigChanges:
             elif action == "apply":
                 if row["status"] != "pending":
                     return self.dto(row)
-                current = self.read_settings().to_dict()
+                current = self._values()
                 if self.read_revision(row['target']) != row.get('revision',0) or any(current[key] != value for key,value in row["before"].items()):
                     row.update(status="conflict",error="设置已在其他地方修改，请让 AI 重新生成提议。")
                 else:

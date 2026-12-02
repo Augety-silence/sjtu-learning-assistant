@@ -1,0 +1,24 @@
+{
+  "mac_targeted_python_tests": 87,
+  "mac_python_subtests": 21,
+  "frontend_tests": 17,
+  "frontend_production_build": true,
+  "core_regression_passed_before_one_fix": 131,
+  "core_regression_fixed_case_passed": true,
+  "final_targeted_python_tests": 54,
+  "unchanged_baseline_failures": [
+    "test_calendar_error_near_last_round_can_repair_then_write",
+    "test_early_supplement_also_reserves_bounded_action_recovery"
+  ],
+  "frozen_config_self_test": true,
+  "final_confirmation_continuation_tests": 41,
+  "final_confirmation_subtests": 21,
+  "final_tests_passed_on_mac_and_sandbox": true,
+  "installed_signature_verified": true,
+  "real_query_completed": true,
+  "real_proposal_completed": true,
+  "rejected_proposal_acknowledged": true,
+  "user_settings_unchanged": true,
+  "protected_files": 71046,
+  "protected_files_changed": 0
+}

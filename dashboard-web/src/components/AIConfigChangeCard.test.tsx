@@ -84,6 +84,54 @@ it("只从成功配置工具中提取去重后的提议 ID", () => {
 
 afterEach(cleanup);
 
+it.each([
+  {
+    target: "asr",
+    key: "asr_provider",
+    before: "siliconflow",
+    after: "sjtu",
+    label: "语音输入来源",
+    text: "交大转录",
+  },
+  {
+    target: "browser",
+    key: "campus_web_access_mode",
+    before: "confirm",
+    after: "full",
+    label: "浏览器访问权限",
+    text: "完全访问",
+  },
+  {
+    target: "canvas",
+    key: "canvas_skipped_course_ids",
+    before: [],
+    after: ["123", "456"],
+    label: "跳过同步的课程",
+    text: "123、456",
+  },
+])(
+  "配置提议正确显示 $label，确认前不保存",
+  async ({ target, key, before, after, label, text }) => {
+    vi.mocked(getAiConfigChange).mockResolvedValue({
+      ...pending,
+      target,
+      changes: { [key]: after },
+      before: { [key]: before },
+      has_credential: false,
+    });
+    render(
+      <AIConfigChangeCard
+        sessionId="session"
+        proposalId={pending.proposal_id}
+      />,
+    );
+    await screen.findByText(label);
+    expect(screen.getByText(text)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "确认保存" })).toBeTruthy();
+    expect(getAiConfigChange).toHaveBeenCalledTimes(1);
+  },
+);
+
 it("自然对话确认后自动刷新卡片，不需要再次点击", async () => {
   render(
     <AIConfigChangeCard sessionId="session" proposalId={pending.proposal_id} />,

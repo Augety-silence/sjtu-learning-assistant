@@ -48,6 +48,14 @@ const fields: Record<string, string> = {
   ai_model: "模型",
   asr_endpoint: "语音 API 网址",
   asr_model: "语音模型",
+  asr_provider: "语音输入来源",
+  campus_web_access_mode: "浏览器访问权限",
+  auto_download_current_term: "本学期自动下载",
+  organize_by_category: "按资料类型归档",
+  canvas_skipped_course_ids: "跳过同步的课程",
+  ai_attachment_context_budget: "附件上下文用量",
+  ai_auto_open_activity: "自动展开执行过程",
+  ai_code_line_numbers: "显示代码行号",
   mail_account: "邮箱账号",
   theme_mode: "主题",
   ai_chat_font_size: "对话字号",
@@ -55,6 +63,19 @@ const fields: Record<string, string> = {
   ai_chat_send_shortcut: "发送快捷键",
   mail_block_external_resources: "阻止外部邮件资源",
 };
+function displayValue(
+  key: string,
+  value: AIConfigChange["changes"][string] | undefined,
+): string {
+  if (value === undefined) return "未设置";
+  if (typeof value === "boolean") return value ? "开启" : "关闭";
+  if (Array.isArray(value)) return value.length ? value.join("、") : "无";
+  if (key === "asr_provider")
+    return value === "sjtu" ? "交大转录" : "自定义 API";
+  if (key === "campus_web_access_mode")
+    return value === "full" ? "完全访问" : "先确认后执行";
+  return value;
+}
 export function AIConfigChangeCard({
   sessionId,
   proposalId,
@@ -161,18 +182,12 @@ export function AIConfigChangeCard({
                   {(value.target !== "campus_web" || key in value.before) && (
                     <>
                       <span className="ai-config-before">
-                        {String(value.before[key] ?? "未设置")}
+                        {displayValue(key, value.before[key])}
                       </span>
                       <span aria-hidden="true"> → </span>
                     </>
                   )}
-                  <span>
-                    {typeof after === "boolean"
-                      ? after
-                        ? "开启"
-                        : "关闭"
-                      : after}
-                  </span>
+                  <span>{displayValue(key, after)}</span>
                 </dd>
               </div>
             ))}
