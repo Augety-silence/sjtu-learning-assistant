@@ -57,11 +57,22 @@ class TimetableProvider(ABC):
 
 
 class SJTUEducationAPIProvider(TimetableProvider):
-    """Disabled by design until an approved jAccount application is configured."""
+    """已配置时使用统一授权；未配置时保持本地导入可用。"""
 
     provider = "sjtu_education_api"
 
+    def __init__(self, jaccount=None):
+        self.jaccount = jaccount
+
     def status(self) -> dict[str, Any]:
+        if self.jaccount is not None:
+            state = self.jaccount.status()
+            if state["configured"]:
+                connected = state["authorized"] and "lessons" in state["granted_scopes"]
+                return {"state": "ready" if connected else "awaiting_configuration",
+                        "provider": self.provider, "lastSyncedAt": state["last_synced_at"],
+                        "message": "统一登录已连接" if connected else "请在账户与连接中完成统一登录",
+                        "supportsOAuth": True, "hasLocalData": False}
         return {
             "state": "awaiting_configuration",
             "provider": self.provider,
@@ -132,6 +143,9 @@ def _datetime(value: object, date: object = None) -> datetime:
 
 
 def _lesson_rows(payload: object) -> list[Mapping[str, Any]]:
+    if isinstance(payload, Mapping) and "entities" in payload:
+        from .jaccount_content import adapt_official_lessons
+        payload = adapt_official_lessons(dict(payload))
     value = payload.get("data", payload) if isinstance(payload, Mapping) else payload
     value = (
         value.get("lessons", value.get("items"))
@@ -378,14 +392,15 @@ def normalize_course_name(value: str) -> str:
 
 
 class TimetableService:
-    def __init__(self, engine: Engine, sample_path: Path | None = None) -> None:
+    def __init__(self, engine: Engine, sample_path: Path | None = None, *, jaccount=None) -> None:
         self.engine = engine
         self.sample_path = sample_path
+        self.jaccount = jaccount
         self._previews: dict[str, tuple[Any, ...]] = {}
         self._lock = threading.Lock()
 
     def status(self) -> dict[str, Any]:
-        result = SJTUEducationAPIProvider().status()
+        result = SJTUEducationAPIProvider(self.jaccount).status()
         with Session(self.engine) as session:
             result["hasLocalData"] = bool(
                 session.scalar(select(func.count(TimetableSession.id)))
@@ -395,6 +410,15 @@ class TimetableService:
                 latest = latest.replace(tzinfo=timezone.utc)
             result["lastSyncedAt"] = latest.isoformat() if latest else None
         return result
+
+    def sync_official(self, payload: object) -> dict[str, Any]:
+        from .jaccount_content import adapt_official_lessons
+        adapted = adapt_official_lessons(payload)
+        courses, sessions, warnings = parse_sjtu_lessons(adapted)
+        with self._lock:
+            return self._commit_snapshot("jaccount-lessons-json",
+                hashlib.sha256(json.dumps(adapted, sort_keys=True).encode()).hexdigest(),
+                courses, sessions, warnings, source="jaccount")
 
     def _preview_bytes(self, data: bytes, suffix: str) -> dict[str, Any]:
         if not data or len(data) > MAX_IMPORT_BYTES:
@@ -530,12 +554,13 @@ class TimetableService:
         courses: list[ParsedCourse],
         sessions: list[ParsedSession],
         warnings: list[str],
+        *, source: str = "local",
     ) -> dict[str, Any]:
         imported_courses = imported_sessions = updated_sessions = 0
         deleted_courses = deleted_sessions = 0
         with Session(self.engine) as db, db.begin():
             run = TimetableImportRun(
-                provider="local",
+                provider=source,
                 source_format=format_name,
                 source_digest=digest,
                 status="committed",
@@ -547,7 +572,7 @@ class TimetableService:
             existing_courses = {
                 item.source_id: item
                 for item in db.scalars(
-                    select(TimetableCourse).where(TimetableCourse.source == "local")
+                    select(TimetableCourse).where(TimetableCourse.source == source)
                 )
             }
             incoming_sessions: dict[str, set[str]] = {}
@@ -561,7 +586,7 @@ class TimetableService:
                 if record is None:
                     canonical = self._canonical(db, item.code, item.name)
                     record = TimetableCourse(
-                        source="local",
+                        source=source,
                         source_id=item.source_id,
                         canonical_course_id=canonical.id
                         if canonical.mapping_status == "mapped"
@@ -726,6 +751,15 @@ class TimetableService:
                 )
                 .order_by(TimetableSession.start_at)
             ).all()
+            def signature(pair):
+                item, course = pair
+                def utc(value):
+                    return (value.replace(tzinfo=SHANGHAI) if value.tzinfo is None else value).astimezone(timezone.utc)
+                return (course.course_code or normalize_course_name(course.course_name),
+                        utc(item.start_at), utc(item.finish_at), item.classroom)
+            # 同一课堂优先显示官方同步，保留旧导入作为可恢复的本机数据。
+            official = {signature(pair) for pair in rows if pair[1].source == "jaccount"}
+            rows = [pair for pair in rows if pair[1].source != "local" or signature(pair) not in official]
             events = [
                 {
                     "id": f"timetable:{item.id}",

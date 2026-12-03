@@ -34,6 +34,7 @@ import { AppUpdateStatus } from "@/components/AppUpdateStatus";
 import { ASRSettingsPanel } from "@/components/ASRSettingsPanel";
 import { CanvasReadingSettings } from "@/components/CanvasReadingSettings";
 import { ExtensionConfigDialog } from "@/components/ExtensionConfigDialog";
+import { JAccountConnections } from "@/components/JAccountConnections";
 import {
   AI_SOURCE_PREFERENCE,
   SCHOOL_MODEL_URL,
@@ -642,6 +643,7 @@ export function SettingsView({
           </div>
         )}
         <div className="configuration-grid">
+          <JAccountConnections />
           {(Object.keys(configMeta) as ConfigKind[]).map((kind) => {
             const meta = configMeta[kind];
             const Icon = meta.icon;

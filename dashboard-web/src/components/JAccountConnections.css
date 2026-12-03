@@ -1,0 +1,15 @@
+.jaccount-dialog { width: min(720px, calc(100vw - 32px)); }
+.jaccount-panel { display: grid; gap: 16px; min-width: 0; overflow-wrap: anywhere; }
+.jaccount-panel p { margin: 0; }
+.jaccount-panel form, .jaccount-panel fieldset, .jaccount-panel label { display: grid; gap: 8px; min-width: 0; }
+.jaccount-panel fieldset { border: 0; margin: 0; padding: 0; gap: 14px; }
+.jaccount-panel input { width: 100%; min-width: 0; box-sizing: border-box; padding: 10px 12px; border: 1px solid var(--v2-line); border-radius: 8px; background: var(--v2-bg); color: var(--v2-ink); }
+.jaccount-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.jaccount-panel table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 13px; }
+.jaccount-panel th, .jaccount-panel td { text-align: left; vertical-align: top; padding: 8px; border-bottom: 1px solid var(--v2-line); }
+.jaccount-panel [role=alert] { color: var(--status-danger); }
+.jaccount-panel td p { margin-top: 4px; font-size: 12px; }
+.jaccount-panel details { display: grid; gap: 10px; }
+.jaccount-panel summary { cursor: pointer; }
+.jaccount-mail-list { max-height: 260px; overflow: auto; margin: 0; padding-left: 20px; }
+.jaccount-callback { display: grid; gap: 8px; }

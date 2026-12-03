@@ -71,6 +71,8 @@ from sjtu_learning_assistant.transcript_service import ARTIFACT_FILES
 from sjtu_learning_assistant.video_service import parse_remote_source_id, SJTUVideoError
 from sjtu_learning_assistant.update_service import UpdateServiceError
 from sjtu_learning_assistant.timetable import TimetableError, TimetableService
+from sjtu_learning_assistant.jaccount import JAccountError, JAccountService
+from sjtu_learning_assistant.jaccount_content import JAccountContent
 from sjtu_learning_assistant.dashboard_service import (
     DashboardError,
     DashboardService,
@@ -456,6 +458,7 @@ class DesktopBridge:
         backup_manager: BackupManager | None = None,
         diagnostic_bundle: DiagnosticBundleService | None = None,
         timetable_service: TimetableService | None = None,
+        jaccount_service: JAccountService | None = None,
         sync_scheduler: DesktopScheduler | None = None,
     ) -> None:
         self._service = service
@@ -468,6 +471,8 @@ class DesktopBridge:
         self._diagnostic_bundle = diagnostic_bundle
         self._sync_scheduler = sync_scheduler
         self._timetable = timetable_service
+        self._jaccount = jaccount_service
+        self._jaccount_content = None
         self._picked_files: set[str] = set()
         self._multi_file_picker = multi_file_picker
         self._folder_picker = folder_picker
@@ -626,6 +631,15 @@ class DesktopBridge:
             "calendar": self._calendar,
             "calendar_events": self._calendar,
             "timetable_status": self._timetable_status,
+            "jaccount_status": self._jaccount_status,
+            "jaccount_configure": self._jaccount_configure,
+            "jaccount_validate_client": self._jaccount_validate_client,
+            "jaccount_disconnect": self._jaccount_disconnect,
+            "jaccount_authorize": self._jaccount_authorize,
+            "jaccount_complete": self._jaccount_complete,
+            "jaccount_sync": self._jaccount_sync,
+            "jaccount_ablation": self._jaccount_ablation,
+            "jaccount_mail_metadata": self._jaccount_mail_metadata,
             "timetable_schedule": self._timetable_schedule,
             "timetable_preview_local_file": self._timetable_preview,
             "timetable_commit_preview": self._timetable_commit,
@@ -2012,6 +2026,60 @@ class DesktopBridge:
             raise DashboardError("课表服务不可用。")
         return self._timetable
 
+    def _jaccount_service(self):
+        if self._jaccount is None:
+            self._jaccount = JAccountService()
+        if self._timetable is not None:
+            self._timetable.jaccount = self._jaccount
+        return self._jaccount
+
+    def _jaccount_contents(self):
+        if self._jaccount_content is None:
+            self._jaccount_content = JAccountContent(self._jaccount_service(),
+                self._require_timetable(), self._service.engine)
+        return self._jaccount_content
+
+    def _jaccount_status(self, payload):
+        _empty_payload(payload)
+        return self._jaccount_service().status()
+
+    def _jaccount_configure(self, payload):
+        _only_keys(payload, {"client_id", "client_secret", "redirect_uri", "scopes"})
+        return self._jaccount_service().configure(**payload)
+
+    def _jaccount_validate_client(self, payload):
+        _empty_payload(payload)
+        return self._jaccount_service().validate_client()
+
+    def _jaccount_disconnect(self, payload):
+        _empty_payload(payload)
+        return self._jaccount_service().disconnect()
+
+    def _jaccount_authorize(self, payload):
+        _empty_payload(payload)
+        import webbrowser
+        result = self._jaccount_service().begin_authorization()
+        if not webbrowser.open(result["url"]):
+            self._jaccount_service().close_callback()
+            raise JAccountError("browser_unavailable", "无法打开登录浏览器，请检查默认浏览器设置。")
+        return {"state": "authorizing", "automatic_callback": result["automatic_callback"]}
+
+    def _jaccount_complete(self, payload):
+        _only_keys(payload, {"callback_url"})
+        return self._jaccount_service().complete_authorization(payload.get("callback_url"))
+
+    def _jaccount_sync(self, payload):
+        _empty_payload(payload)
+        return self._jaccount_contents().sync()
+
+    def _jaccount_ablation(self, payload):
+        _empty_payload(payload)
+        return self._jaccount_contents().ablation()
+
+    def _jaccount_mail_metadata(self, payload):
+        _empty_payload(payload)
+        return self._jaccount_contents().mail_metadata()
+
     def _timetable_status(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         _empty_payload(payload)
         return self._require_timetable().status()
@@ -2415,6 +2483,7 @@ class DesktopBridge:
             CanvasError,
             CloudStorageError,
             TimetableError,
+            JAccountError,
             NativeCalendarError,
             CalendarExportError,
         ) as exc:
@@ -2423,7 +2492,7 @@ class DesktopBridge:
             code = (
                 cloud_error_code(exc)
                 if action.startswith("drive_") and isinstance(exc, CloudStorageError)
-                else "operation_failed"
+                else exc.code if isinstance(exc, JAccountError) else "operation_failed"
             )
             return {
                 "ok": False,
@@ -3087,6 +3156,7 @@ def run_desktop_app() -> int:
             status_provider=getattr(service, "sync_status", lambda: {}),
         )
         scheduler = DesktopScheduler(service.trigger_sync)
+        jaccount = JAccountService()
         bridge = DesktopBridge(
             service,
             learning_service,
@@ -3098,8 +3168,9 @@ def run_desktop_app() -> int:
             backup_manager=backup_manager,
             diagnostic_bundle=diagnostic_bundle,
             sync_scheduler=scheduler,
+            jaccount_service=jaccount,
             timetable_service=TimetableService(
-                engine, PROJECT_ROOT / "resources" / "samples" / "sjtu_lessons_anonymous.json"
+                engine, PROJECT_ROOT / "resources" / "samples" / "sjtu_lessons_anonymous.json", jaccount=jaccount
             ),
         )
         if sys.platform == 'darwin':
@@ -3214,6 +3285,9 @@ def run_desktop_app() -> int:
             _close_quietly("校内网页执行", campus_broker.close)
         if bridge is not None and bridge._campus_browser is not None:
             _close_quietly("校内网页", bridge._campus_browser.close)
+        if bridge is not None and bridge._jaccount is not None:
+            _close_quietly("统一登录回调", bridge._jaccount.close_callback)
+            _close_quietly("统一登录连接", bridge._jaccount.client.close)
         if scheduler is not None:
             _close_quietly("计划调度器", scheduler.stop)
         if backup_manager is not None:

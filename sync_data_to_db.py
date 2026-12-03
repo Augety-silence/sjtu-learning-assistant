@@ -560,6 +560,17 @@ def _main(argv: Sequence[str] | None = None) -> int:
             )
 
         failed = False
+        if not args.mail_only and not args.term_id and not args.course_id:
+            from sjtu_learning_assistant.jaccount_content import sync_jaccount_if_connected
+            from sjtu_learning_assistant.jaccount import JAccountError
+            from sjtu_learning_assistant.timetable import TimetableError
+            try:
+                unified_result = sync_jaccount_if_connected(engine)
+                if unified_result.get("state") == "synced":
+                    print("统一交大内容已同步。")
+            except (JAccountError, TimetableError) as exc:
+                # 统一登录不影响独立通道；后台绝不发起人工登录。
+                print(f"统一交大内容暂未同步：{exc}", file=sys.stderr)
         if not args.mail_only:
             sync_options = {"skipped_course_ids": settings.canvas_skipped_course_ids}
             if args.term_id or args.course_id:

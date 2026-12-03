@@ -1160,6 +1160,7 @@ export type TimetableConnectionState =
   | "empty"
   | "awaiting_configuration"
   | "connected"
+  | "ready"
   | "local"
   | "offline";
 
