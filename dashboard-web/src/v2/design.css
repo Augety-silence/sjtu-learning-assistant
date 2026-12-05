@@ -1,12 +1,11 @@
-:root{--v2-sidebar-font-size:13px}
+@import "../ui/styles/tokens-design.css";
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 :root[data-ui-release="2"] {
- height:100%;color-scheme:light; --v2-bg:#fff; --v2-sidebar:#f7f7f7; --v2-soft:#f3f3f3; --v2-selected:#eaeaea; --v2-line:#e2e2e2; --v2-ink:#171717; --v2-muted:#242424; --v2-accent:#171717; --v2-sidebar-width:248px;
- --text-primary:var(--v2-ink);--text-secondary:var(--v2-muted);--text-tertiary:#292929;--text-inverse:#fff;--border-subtle:var(--v2-line);--border-strong:#c8c8c8;--surface-page:var(--v2-bg);--surface-subtle:var(--v2-soft);--surface-hover:#ededed;--surface-selected:var(--v2-selected);--surface-elevated:var(--v2-bg);--surface-overlay:var(--v2-bg);--action-primary:var(--v2-accent);--focus-ring:#171717;--ink:var(--v2-ink);--canvas:var(--v2-bg);--app-line:var(--v2-line);--app-muted:var(--v2-muted);--app-blue:var(--v2-accent);--status-danger:#b83b34;--status-warning:#a85c20;--status-success:#2c7550;--aura-navigation:var(--v2-sidebar);--aura-canvas:var(--v2-bg);--aura-control:var(--v2-soft);--aura-reading:var(--v2-bg);--aura-border:var(--v2-line);--aura-border-highlight:transparent;--aura-border-lowlight:var(--v2-line);--aura-control-hover:var(--surface-hover);--glass-base-surface:var(--v2-bg);--glass-card-surface:var(--v2-bg);--glass-user-surface:#f1f3f6;--shadow-popover:0 12px 36px -10px #15203630;
+ height:100%;color-scheme:light;
 }
-:root[data-ui-release="2"][data-theme="dark"] {color-scheme:dark;--v2-bg:#191919;--v2-sidebar:#151515;--v2-soft:#252525;--v2-selected:#363636;--v2-line:#3d3d3d;--v2-ink:#f1f1f1;--v2-muted:#e6e6e6;--v2-accent:#f1f1f1;--text-tertiary:#a4afbf;--surface-hover:#29323e;--action-primary:#f1f1f1;--glass-user-surface:#28313e}
+:root[data-ui-release="2"][data-theme="dark"] {color-scheme:dark}
 :root[data-ui-release="2"] * {box-sizing:border-box}
 :root[data-ui-release="2"] :is(html,body,#root){height:100%;margin:0}
 :root[data-ui-release="2"] body {font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI","Microsoft YaHei",sans-serif;color:var(--v2-ink);background:var(--v2-bg);font-size:15px;line-height:1.6;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
@@ -71,7 +70,7 @@
 .v2-tabs{display:flex;gap:4px;padding:3px;background:var(--v2-soft);border-radius:8px;width:max-content;max-width:100%}.v2-tabs>button{display:inline-flex;align-items:center;justify-content:center;white-space:nowrap;padding:5px 10px;border-radius:6px;font-size:14px;color:var(--v2-muted)}.v2-tabs>button[aria-selected=true]{background:var(--v2-bg);color:var(--v2-ink);box-shadow:0 1px 3px #17233314}
 .v2-mobile-menu,.v2-nav-scrim{display:none}
 @keyframes v2-spin{to{transform:rotate(360deg)}}.v2-spin{animation:v2-spin 1s linear infinite}
-@media(max-width:1199px){:root[data-ui-release="2"]{--v2-sidebar-width:224px}.v2-overview-grid{grid-template-columns:1fr 1fr}.v2-overview-rail{grid-column:1/-1;grid-template-columns:1fr 1fr}.v2-content{padding:20px}.v2-summary>button{padding:14px 16px}}
+@media(max-width:1199px){.v2-overview-grid{grid-template-columns:1fr 1fr}.v2-overview-rail{grid-column:1/-1;grid-template-columns:1fr 1fr}.v2-content{padding:20px}.v2-summary>button{padding:14px 16px}}
 @media(max-width:699px){.v2-sidebar{position:fixed;inset:0 auto 0 0;z-index:160;display:none;width:248px}.v2-sidebar.open{display:flex}.v2-mobile-menu{display:inline-flex}.v2-nav-scrim{display:block;position:fixed;inset:0;z-index:150;background:#14203344}.v2-app-header{padding:0 14px;height:62px;min-height:62px}.v2-app-header>div{gap:7px}.v2-app-header>div:first-child>span,.v2-app-header>div:first-child>i{display:none}.v2-content{padding:18px 14px}.v2-overview-grid{grid-template-columns:1fr}.v2-overview-rail{grid-column:auto;grid-template-columns:1fr}.v2-summary>button{padding:12px 10px}.v2-summary strong{font-size:24px}.v2-summary small{font-size:11px}.v2-page-heading{margin-bottom:18px}.v2-page-heading h1{font-size:23px}}
 @media(prefers-reduced-motion:reduce){:root[data-ui-release="2"] *{animation:none!important;transition:none!important}}
 
@@ -80,7 +79,6 @@
 /* 页面进入焦点与键盘操作焦点分开：标题用于读屏定位。 */
 .v2-page-heading h1:focus{outline:none}
 :root[data-ui-release="2"] :is(input,textarea)::placeholder{color:var(--v2-muted);opacity:1}
-:root[data-ui-release="2"][data-theme-mode="aime"]{--v2-accent:#15816c;--action-primary:#15816c;--v2-sidebar:#f6f8f7;--v2-soft:#eff5f2;--v2-selected:#dcece5;--v2-line:#dce5df;--focus-ring:#15816c;--status-info:#15816c}
 
 /* 退出场景立即撤下，进入场景保留淡入；原生窗口失焦也不会显示旧页面。 */
 .workspace-transition{background:var(--v2-bg)}

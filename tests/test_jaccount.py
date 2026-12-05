@@ -83,11 +83,11 @@ class JAccountTests(JAccountFixture):
 
     def test_client_credentials_are_not_user_authorization(self):
         status = self.service.validate_client()
-        self.assertTrue(status["client_validated"])
+        self.assertFalse(status["client_validated"])
         self.assertFalse(status["authorized"])
         with self.assertRaises(JAccountError):
             self.service.read("profile")
-        self.assertEqual(1, len(self.requests))
+        self.assertEqual(0, len(self.requests))
 
     def test_wrong_state_wrong_redirect_and_replay_are_rejected(self):
         callback = self.authorize()

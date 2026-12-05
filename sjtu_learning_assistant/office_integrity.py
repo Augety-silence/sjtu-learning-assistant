@@ -67,10 +67,10 @@ def _rels_owner(name):
 
 
 def validate_office(payload: bytes, format: str) -> dict:
-    if format not in {'docx', 'pptx'}:
-        raise OfficeDocumentError('只支持 DOCX 和 PPTX。')
+    if format not in {'docx', 'pptx', 'xlsx'}:
+        raise OfficeDocumentError('只支持 DOCX、PPTX 和 XLSX。')
     parts = _entries(payload)
-    body = 'word/document.xml' if format == 'docx' else 'ppt/presentation.xml'
+    body = {'docx':'word/document.xml','pptx':'ppt/presentation.xml','xlsx':'xl/workbook.xml'}[format]
     required = {'[Content_Types].xml', '_rels/.rels', body}
     if not required.issubset(parts):
         raise OfficeDocumentError('Office 文件缺少主体或包定义。')
@@ -92,7 +92,7 @@ def validate_office(payload: bytes, format: str) -> dict:
         elif node.tag == f'{{{CONTENT_NS}}}Default':
             defaults[node.get('Extension', '')] = ct
     expected = 'application/vnd.openxmlformats-officedocument.' + (
-        'wordprocessingml.document.main+xml' if format == 'docx' else 'presentationml.presentation.main+xml')
+        {'docx':'wordprocessingml.document.main+xml','pptx':'presentationml.presentation.main+xml','xlsx':'spreadsheetml.sheet.main+xml'}[format])
     if overrides.get(body) != expected:
         raise OfficeDocumentError('Office 主体类型与文件扩展名不符。')
     for name in parts:
@@ -128,7 +128,13 @@ def validate_office(payload: bytes, format: str) -> dict:
             for key, value in node.attrib.items():
                 if key in {f'{{{OFFICE_REL_NS}}}{attr}' for attr in ('id', 'embed', 'link')} and value not in relationships.get(name, {}):
                     raise OfficeDocumentError('Office XML 引用缺失的关系。')
-    if format == 'docx':
+    if format == 'xlsx':
+        if roots[body].tag != '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}workbook':
+            raise OfficeDocumentError('Excel 主体结构无效。')
+        from .spreadsheet_documents import read_spreadsheet
+        extra = read_spreadsheet(payload)
+        text, unit_count = extra.pop('text'), extra.pop('unit_count')
+    elif format == 'docx':
         root = roots[body]
         if root.tag != f'{{{WORD_NS}}}document' or root.find(f'{{{WORD_NS}}}body') is None:
             raise OfficeDocumentError('Word 主体结构无效。')
@@ -154,7 +160,7 @@ def validate_office(payload: bytes, format: str) -> dict:
         text = '\n'.join(texts)
     return {'format': format, 'size': len(payload), 'sha256': hashlib.sha256(payload).hexdigest(),
             'unit_count': unit_count, 'part_count': len(parts), 'validation': 'package_and_readback',
-            'text': text, 'xml_parts': sorted(roots)}
+            'text': text, 'xml_parts': sorted(roots), **(extra if format == 'xlsx' else {})}
 
 
 def inspect_office(payload: bytes, format: str, part=None) -> dict:

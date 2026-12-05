@@ -23,6 +23,10 @@ class LocalCredentialStore:
     backend_kind = 'encrypted_local_file'
 
     def __init__(self, root=None):
+        shared_root = os.environ.get('SJTU_VERSION_ROOT')
+        active_root = os.environ.get('SJTU_APP_SUPPORT_DIR')
+        if shared_root and (root is None or (active_root and Path(root).absolute() == Path(active_root).absolute())):
+            root = Path(shared_root)
         if root is None:
             from .database import APP_SUPPORT_DIR
             root = APP_SUPPORT_DIR
@@ -186,5 +190,21 @@ class LocalCredentialStore:
                 document = self._document()
                 if document['entries'].pop(self._id(service, account), None) is not None:
                     self._write(document)
+        except Exception:
+            raise LocalCredentialError() from None
+
+    def delete_service_passwords(self, services):
+        """在同一文件锁中删除指定服务的条目，保留其他配置。"""
+        if not isinstance(services, (tuple, list)) or not services or any(not isinstance(v, str) or not v for v in services):
+            raise LocalCredentialError()
+        try:
+            with self.lock, self._locked():
+                document = self._document()
+                removed = [key for key, row in document['entries'].items() if row.get('service') in services]
+                for key in removed:
+                    del document['entries'][key]
+                if removed:
+                    self._write(document)
+                return len(removed)
         except Exception:
             raise LocalCredentialError() from None

@@ -1,6 +1,7 @@
 import { OfficePreview } from "@/components/OfficePreview";
 import { PdfSearchPreview } from "@/components/PdfSearchPreview";
 import { RichPreviewContent } from "@/components/RichPreviewContent";
+import { SpreadsheetPreview } from "@/components/SpreadsheetPreview";
 import type { NativePreview } from "@/lib/nativePreview";
 
 /** 普通窗口与自由悬浮窗口共用同一内容入口。 */
@@ -14,6 +15,8 @@ export function NativePreviewBody({
   onReady?: () => void;
 }) {
   switch (preview.renderer) {
+    case "spreadsheet":
+      return <SpreadsheetPreview content={preview.content} onReady={onReady} />;
     case "office":
       return (
         <OfficePreview

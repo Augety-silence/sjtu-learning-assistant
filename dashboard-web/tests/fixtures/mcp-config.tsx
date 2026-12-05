@@ -1,0 +1,11 @@
+import { createRoot } from "react-dom/client";
+import { AIChatView } from "@/components/AIChatView";
+import { ToastProvider } from "@/components/Toast";
+import "@/productionStyles";
+import { composerDrafts } from "@/lib/aiDrafts";
+const errors: string[]=[];
+Object.assign(window,{__mcpErrors:errors,__composerDrafts:composerDrafts});
+window.addEventListener("error",e=>errors.push(e.message));
+window.addEventListener("unhandledrejection",e=>errors.push(String(e.reason)));
+document.documentElement.dataset.uiRelease="2";
+createRoot(document.getElementById("root")!).render(<ToastProvider><AIChatView onBack={()=>undefined}/></ToastProvider>);

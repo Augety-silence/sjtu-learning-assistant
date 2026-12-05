@@ -35,9 +35,11 @@ CHECKSUM_URL = ASSET_URL + ".sha256"
 
 
 def release_payload(*, version="v1.3.0", digest=None):
+    name = ASSET_NAME.replace("1.3.0", version.removeprefix("v"))
+    url = ASSET_URL.replace("v1.3.0", version).replace(ASSET_NAME, name)
     asset = {
-        "name": ASSET_NAME,
-        "browser_download_url": ASSET_URL,
+        "name": name,
+        "browser_download_url": url,
         "size": 1234,
         "content_type": "application/octet-stream",
     }
@@ -56,8 +58,8 @@ def release_payload(*, version="v1.3.0", digest=None):
         "assets": [
             asset,
             {
-                "name": ASSET_NAME + ".sha256",
-                "browser_download_url": CHECKSUM_URL,
+                "name": name + ".sha256",
+                "browser_download_url": url + ".sha256",
                 "size": 100,
                 "content_type": "text/plain",
             },
@@ -106,6 +108,81 @@ def multi_platform_release_payload(artifact_names):
 
 
 class UpdateServiceTests(unittest.TestCase):
+    def test_historical_stable_build_tag_selects_mac_zip_and_never_downgrades(self):
+        tag = 'v2.1.0-build-20261203'
+        names = ['SJTU-Learning-Assistant-2.1.0-macOS-arm64.dmg',
+                 'SJTU-Learning-Assistant-2.1.0-macOS-arm64.zip']
+        payload = dict(tag_name=tag, html_url=f'https://github.com/Augety-silence/sjtu-learning-assistant/releases/tag/{tag}',
+                       prerelease=False, draft=False, assets=[dict(name=name, size=42,
+                       digest='sha256:' + 'a' * 64,
+                       browser_download_url=f'https://github.com/Augety-silence/sjtu-learning-assistant/releases/download/{tag}/{name}')
+                       for name in names])
+        transport = httpx.MockTransport(lambda request: httpx.Response(200, json=payload))
+        for current in ('1.0.0', '2.0.3'):
+            result = UpdateService(current, transport=transport).check(system='Darwin', machine='arm64')
+            self.assertTrue(result.update_available)
+            self.assertEqual('2.1.0', result.latest_version)
+            self.assertEqual(names[1], result.download_plan.asset_name)
+            self.assertIn(tag, result.download_plan.download_url)
+        for current in ('2.1.0', '2.1.1', '2.1.2'):
+            result = UpdateService(current, transport=transport).check(system='Darwin', machine='arm64')
+            self.assertFalse(result.update_available)
+            self.assertIsNone(result.download_plan)
+        payload['prerelease'] = True
+        self.assertFalse(UpdateService('2.0.3', transport=transport).check().update_available)
+
+    def test_mac_duplicate_zips_are_rejected_and_explicit_dmg_is_supported(self):
+        names = ['SJTU-Learning-Assistant-1.7.3-macOS-arm64.zip',
+                 'SJTU-Learning-Assistant-1.7.3-macOS-arm64-Backup.zip',
+                 'SJTU-Learning-Assistant-1.7.3-macOS-arm64.dmg']
+        payload, _ = multi_platform_release_payload(names)
+        service = UpdateService('1.7.2', transport=httpx.MockTransport(lambda request: httpx.Response(200, json=payload)))
+        with self.assertRaises(InvalidUpdateMetadataError):
+            service.check(system='Darwin', machine='arm64', fetch_checksum=False)
+        result = service.check(system='Darwin', machine='arm64', asset_name=names[2], fetch_checksum=False)
+        self.assertEqual(names[2], result.download_plan.asset_name)
+
+    def test_rejects_release_assets_and_page_pointing_to_an_old_version(self):
+        cases = []
+        old_url = release_payload()
+        old_url['assets'][0]['browser_download_url'] = ASSET_URL.replace('v1.3.0', 'v1.2.1')
+        cases.append(old_url)
+        old_name = release_payload()
+        old_name['assets'][0]['name'] = ASSET_NAME.replace('1.3.0', '1.2.1')
+        old_name['assets'][0]['browser_download_url'] = ASSET_URL.replace(ASSET_NAME, old_name['assets'][0]['name'])
+        cases.append(old_name)
+        old_sidecar = release_payload()
+        old_sidecar['assets'][1]['browser_download_url'] = CHECKSUM_URL.replace('v1.3.0', 'v1.2.1')
+        cases.append(old_sidecar)
+        old_page = release_payload()
+        old_page['html_url'] = old_page['html_url'].replace('v1.3.0', 'v1.2.1')
+        cases.append(old_page)
+        for payload in cases:
+            with self.subTest(payload=payload), self.assertRaises(InvalidUpdateMetadataError):
+                parse_release_metadata(payload)
+
+    def test_historical_build_tag_web_fallback_is_stable(self):
+        from sjtu_learning_assistant.update_service import DEFAULT_RELEASE_API_URL, DEFAULT_RELEASE_WEB_URL
+        page = DEFAULT_RELEASE_WEB_URL.replace('latest', 'tag/v2.1.0-build-20261203')
+        def handler(request):
+            if str(request.url) == DEFAULT_RELEASE_API_URL:
+                return httpx.Response(403)
+            if str(request.url) == DEFAULT_RELEASE_WEB_URL:
+                return httpx.Response(302, headers={'Location': page})
+            return httpx.Response(200, text=f'<meta property="og:url" content="{page}"><a href="{DEFAULT_RELEASE_WEB_URL}">Latest</a>')
+        result = UpdateService('2.0.3', transport=httpx.MockTransport(handler)).check()
+        self.assertTrue(result.update_available)
+        self.assertEqual('2.1.0', result.latest_version)
+        self.assertIsNone(result.download_plan)
+
+    def test_true_release_candidates_do_not_reach_stable_users(self):
+        for tag in ('v2.1.2-rc.1', 'v2.1.2-beta.1', 'v2.1.2-build-other'):
+            payload = release_payload(version=tag)
+            payload['prerelease'] = False
+            result = UpdateService('2.1.1', transport=httpx.MockTransport(lambda request: httpx.Response(200, json=payload))).check()
+            self.assertFalse(result.update_available)
+            self.assertIsNone(result.download_plan)
+
     def test_api_rate_limit_uses_official_latest_page_without_guessing_assets(self):
         from sjtu_learning_assistant.update_service import DEFAULT_RELEASE_API_URL, DEFAULT_RELEASE_WEB_URL
         page = "https://github.com/Augety-silence/sjtu-learning-assistant/releases/tag/v1.8.9"

@@ -165,3 +165,27 @@
 :root[data-ui-release="2"] .extension-modal-header {padding:12px;flex-wrap:wrap}
 :root[data-ui-release="2"] .extension-modal-body .extension-file-layout {grid-template-columns:140px minmax(0,1fr)}
 }
+
+/* MCP 添加入口保持紧凑；预设只在 Agent 技能中加载。 */
+:root[data-ui-release="2"] .mcp-add-dialog {width:min(540px,100%)}
+:root[data-ui-release="2"] .mcp-add-dialog .extension-modal-body {padding:20px;scrollbar-gutter:auto}
+:root[data-ui-release="2"] .mcp-add-dialog .extension-error {margin:0 0 12px}
+:root[data-ui-release="2"] .mcp-assistant-entry {display:flex;align-items:center;gap:12px;width:100%;min-height:84px;padding:16px;text-align:left;color:var(--v2-ink);background:var(--v2-soft);border:1px solid var(--v2-line);border-radius:10px;cursor:pointer}
+:root[data-ui-release="2"] .mcp-assistant-entry:hover:not(:disabled) {border-color:var(--v2-ink)}
+:root[data-ui-release="2"] .mcp-add-dialog .mcp-assistant-entry>svg:first-child {flex:none;width:22px;height:22px}
+:root[data-ui-release="2"] .mcp-add-dialog .mcp-assistant-entry>svg:last-child {flex:none;width:18px;height:18px}
+:root[data-ui-release="2"] .mcp-assistant-entry>svg:last-child {margin-left:auto}
+:root[data-ui-release="2"] .mcp-assistant-entry>span {display:grid;gap:5px;min-width:0}
+:root[data-ui-release="2"] .mcp-assistant-entry strong {font-size:14px;font-weight:600;line-height:1.5}
+:root[data-ui-release="2"] .mcp-assistant-entry small {font-size:12px;color:var(--v2-muted);line-height:1.5}
+:root[data-ui-release="2"] .mcp-manual-import {margin-top:18px;min-width:0}
+:root[data-ui-release="2"] .mcp-manual-import>summary {display:flex;align-items:center;gap:6px;width:fit-content;padding:4px 0;list-style:none;font-size:12px;color:var(--v2-muted);cursor:pointer}
+:root[data-ui-release="2"] .mcp-manual-import>summary::-webkit-details-marker {display:none}
+:root[data-ui-release="2"] .mcp-manual-import[open]>summary>svg {transform:rotate(90deg)}
+:root[data-ui-release="2"] .mcp-add-dialog .mcp-manual-import .extension-import {margin-top:12px;border:1px solid var(--v2-line);border-radius:8px}
+:root[data-ui-release="2"] .mcp-add-dialog .extension-import textarea {height:180px;max-height:35dvh;min-height:100px;line-height:1.6;resize:vertical;box-sizing:border-box}
+:root[data-ui-release="2"] .mcp-add-dialog .extension-import-actions {border-top:1px solid var(--v2-line)}
+@media(max-width:700px) {
+:root[data-ui-release="2"] .mcp-add-dialog .extension-modal-body {padding:16px}
+:root[data-ui-release="2"] .mcp-add-dialog .extension-import>header {flex-wrap:wrap;padding:10px 12px}
+}

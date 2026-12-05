@@ -1,0 +1,89 @@
+import json
+from pathlib import Path
+import sqlite3
+
+import pytest
+
+from sjtu_learning_assistant.version_profiles import prepare_profile, VersionProfileError
+
+
+def seed(root):
+    (root / 'data').mkdir()
+    with sqlite3.connect(root / 'data/app.db') as db:
+        db.executescript("CREATE TABLE desktop_schema_version(id INTEGER, version TEXT); INSERT INTO desktop_schema_version VALUES(1,'0016'); CREATE TABLE notes(value TEXT); INSERT INTO notes VALUES('old-data');")
+    (root / 'settings.json').write_text(json.dumps(dict(ai_reply_language='en', future_setting=True)))
+
+
+def prepare(root, version, revisions=('0016',)):
+    return prepare_profile(root, version, supported_revisions=set(revisions),
+                           settings_projector=lambda data: dict(ai_reply_language=data.get('ai_reply_language', 'auto')))
+
+
+def test_round_trip_preserves_each_line_and_original_database(tmp_path):
+    seed(tmp_path)
+    original = (tmp_path / 'data/app.db').read_bytes()
+    one = prepare(tmp_path, '1.0.0')['profile']
+    with sqlite3.connect(one / 'data/app.db') as db:
+        db.execute("INSERT INTO notes VALUES('first-version-change')")
+    two = prepare(tmp_path, '2.0.0', ('0016', '0022'))['profile']
+    with sqlite3.connect(two / 'data/app.db') as db:
+        assert db.execute('SELECT COUNT(*) FROM notes').fetchone()[0] == 2
+        db.execute("INSERT INTO notes VALUES('new-version-only')")
+        db.execute("CREATE TABLE alembic_version(version_num TEXT)")
+        db.execute("INSERT INTO alembic_version VALUES('0022')")
+    assert not prepare(tmp_path, '1.0.0')['created']
+    with sqlite3.connect(one / 'data/app.db') as db:
+        assert db.execute('SELECT COUNT(*) FROM notes').fetchone()[0] == 2
+    assert not prepare(tmp_path, '2.0.1', ('0016', '0022'))['created']
+    with sqlite3.connect(two / 'data/app.db') as db:
+        assert db.execute('SELECT COUNT(*) FROM notes').fetchone()[0] == 3
+    assert (tmp_path / 'data/app.db').read_bytes() == original
+    assert 'future_setting' not in json.loads((one / 'settings.json').read_text())
+
+
+def test_new_old_line_does_not_open_a_newer_database(tmp_path):
+    seed(tmp_path)
+    two = prepare(tmp_path, '2.0.0')['profile']
+    with sqlite3.connect(two / 'data/app.db') as db:
+        db.execute("CREATE TABLE alembic_version(version_num TEXT)")
+        db.execute("INSERT INTO alembic_version VALUES('0022')")
+    one = prepare(tmp_path, '1.1.0')
+    assert one['database_seed'] == 'compatible_snapshot'
+    with sqlite3.connect(one['profile'] / 'data/app.db') as db:
+        assert db.execute("SELECT COUNT(*) FROM sqlite_master WHERE name='alembic_version'").fetchone()[0] == 0
+
+
+def test_symlink_profile_is_not_followed(tmp_path):
+    (tmp_path / 'version-profiles').mkdir()
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    (tmp_path / 'version-profiles/1.0').symlink_to(outside, target_is_directory=True)
+    with pytest.raises(VersionProfileError):
+        prepare(tmp_path, '1.0.0')
+    assert not any(outside.iterdir())
+
+
+@pytest.mark.parametrize('version', ['../1.0', '1.0', '1.0.0/other', '2.0.0-rc.1'])
+def test_invalid_version_is_rejected(tmp_path, version):
+    with pytest.raises(VersionProfileError):
+        prepare(tmp_path, version)
+
+
+def test_corrupt_source_is_preserved_and_never_promoted(tmp_path):
+    (tmp_path / 'data').mkdir()
+    (tmp_path / 'data/app.db').write_bytes(b'corrupt')
+    with pytest.raises(VersionProfileError):
+        prepare(tmp_path, '2.0.0')
+    assert (tmp_path / 'data/app.db').read_bytes() == b'corrupt'
+    assert not (tmp_path / 'version-profiles/2.0').exists()
+
+
+def test_sqlite_backup_includes_committed_wal(tmp_path):
+    seed(tmp_path)
+    with sqlite3.connect(tmp_path / 'data/app.db') as db:
+        db.execute('PRAGMA journal_mode=WAL')
+        db.execute("INSERT INTO notes VALUES('committed-wal')")
+        db.commit()
+        result = prepare(tmp_path, '2.0.0')
+        with sqlite3.connect(result['profile'] / 'data/app.db') as copied:
+            assert copied.execute('SELECT COUNT(*) FROM notes').fetchone()[0] == 2

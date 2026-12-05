@@ -2,6 +2,7 @@
 import json
 from contextlib import contextmanager
 from dataclasses import replace
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -102,7 +103,7 @@ def test_language_survives_scoped_prompts_and_full_system_budget(tmp_path, langu
     preset = PresetLoader().get("general")
     preset = replace(preset, allowed_tools=(*preset.allowed_tools, "mcp_search"))
     registry = SimpleNamespace(names=frozenset(preset.allowed_tools), web_tool_names=("mcp_search",),
-        definitions=lambda allowed: [])
+        definitions=lambda allowed: [], now_provider=lambda: datetime(2026, 12, 6, tzinfo=timezone.utc))
     prompt_path = tmp_path / "AGENT.md"
     prompt_path.write_text("- 默认使用简体中文。\n" + "长上下文" * 5000)
     client = RecordingClient()

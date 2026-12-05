@@ -9,6 +9,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { CampusBrowserScreen } from "@/components/CampusBrowserScreen";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import { invoke, openExternal } from "@/lib/api";
 import { V2Button, V2Dialog } from "@/v2/primitives";
@@ -48,6 +49,7 @@ export function CampusWebView() {
       ? "secondary"
       : "default",
   );
+  const [browserSite, setBrowserSite] = useState<Site | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<
@@ -161,11 +163,7 @@ export function CampusWebView() {
                 {snapshot.supported && (
                   <V2Button
                     disabled={busy || state?.phase === "clearing"}
-                    onClick={() =>
-                      void act(() =>
-                        invoke("campus_web_open", { site: site.id, profile }),
-                      )
-                    }
+                    onClick={() => setBrowserSite(site)}
                   >
                     <RefreshCw size={15} />
                     {site.id === "drive" && profile === "default"
@@ -194,17 +192,24 @@ export function CampusWebView() {
                 waiting_login: "先登录交大云盘，登录后自动验证并保存连接。",
                 checking: "正在验证云盘连接…",
                 connected: "交大云盘已自动连接，无需复制 UserToken。",
-                failed:
-                  "云盘自动连接未完成，将稍后重试；也可在账户与连接中手动配置。",
+                failed: "云盘连接未完成，请在统一交大登录中检查连接。",
               } as Record<string, string>
             )[snapshot.cloud_connection.status]
           }
         </p>
       )}
       <p className="campus-web-note">
-        页面加载成功不代表登录已完成，请以网页中的身份信息为准。Canvas
-        API、邮箱收发和云盘同步继续使用账户与连接里的配置。
+        页面加载成功不代表登录已完成，请以网页中的身份信息为准。Canvas API
+        保留独立配置；校园邮箱读取与云盘同步使用统一交大登录。
       </p>
+      {browserSite && (
+        <CampusBrowserScreen
+          site={browserSite.id}
+          profile={profile}
+          title={browserSite.label}
+          onClose={() => setBrowserSite(null)}
+        />
+      )}
       {confirm && (
         <V2Dialog
           title={confirm.kind === "clear" ? "清除网页登录态" : "打开系统浏览器"}

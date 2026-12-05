@@ -176,7 +176,7 @@ class DesktopLearningServiceTests(unittest.TestCase):
                 return_value=canvas,
             ),
             patch(
-                "sjtu_learning_assistant.desktop_learning_service.SJTUCloudPanProvider",
+                "sjtu_learning_assistant.desktop_learning_service.CampusCloudPanProvider",
                 return_value=pan,
             ),
         ):
@@ -220,7 +220,7 @@ class DesktopLearningServiceTests(unittest.TestCase):
         )
         with (
             patch(
-                "sjtu_learning_assistant.desktop_learning_service.SJTUCloudPanProvider",
+                "sjtu_learning_assistant.desktop_learning_service.CampusCloudPanProvider",
                 return_value=pan,
             ),
             patch(

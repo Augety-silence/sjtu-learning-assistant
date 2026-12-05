@@ -157,6 +157,12 @@ def is_newer_version(candidate: str, current: str) -> bool:
     return compare_versions(candidate, current) > 0
 
 
+def _release_version(tag: str) -> SemanticVersion:
+    # 兼容曾正式发行的日期构建标签；rc/beta 等仍遵循 SemVer 预发布规则。
+    legacy = re.fullmatch(r"(v?\d+\.\d+\.\d+)-build-\d{8}", tag)
+    return SemanticVersion.parse(legacy.group(1) if legacy else tag)
+
+
 def validate_update_url(url: object, *, purpose: str = "asset") -> str:
     """验证 URL 的 scheme、认证信息、端口、主机及固定仓库路径。"""
 
@@ -202,7 +208,7 @@ def validate_update_url(url: object, *, purpose: str = "asset") -> str:
         if tail != "latest":
             if not tail.startswith("tag/") or len(tail) > 104:
                 raise UnsafeUpdateURLError("Latest 页面没有有效版本标签。")
-            SemanticVersion.parse(tail[4:])
+            _release_version(tail[4:])
     elif purpose == "release-page":
         if host != "github.com" or not decoded_path.startswith(
             "/Augety-silence/sjtu-learning-assistant/releases/"
@@ -354,11 +360,13 @@ def parse_release_metadata(payload: object) -> ReleaseMetadata:
     if payload.get("draft") is True:
         raise InvalidUpdateMetadataError("不能使用草稿 Release。")
     tag = _bounded_string(payload.get("tag_name"), "tag_name", limit=100)
-    version = str(SemanticVersion.parse(tag))
+    version = str(_release_version(tag))
     page_url = validate_update_url(
         _bounded_string(payload.get("html_url"), "html_url", limit=4096),
         purpose="release-page",
     )
+    if unquote(urlsplit(page_url).path) != f"/Augety-silence/sjtu-learning-assistant/releases/tag/{tag}":
+        raise InvalidUpdateMetadataError("Release 页面与版本标签不一致。")
     raw_assets = payload.get("assets")
     if type(raw_assets) is not list or len(raw_assets) > 200:
         raise InvalidUpdateMetadataError("Release assets 格式无效。")
@@ -372,6 +380,15 @@ def parse_release_metadata(payload: object) -> ReleaseMetadata:
         url = validate_update_url(
             _bounded_string(raw.get("browser_download_url"), "asset url", limit=4096)
         )
+        parsed_url = urlsplit(url)
+        if parsed_url.hostname == "github.com" and unquote(parsed_url.path) != (
+            f"/Augety-silence/sjtu-learning-assistant/releases/download/{tag}/{name}"
+        ):
+            raise InvalidUpdateMetadataError("Release 资产地址与版本标签或文件名不一致。")
+        if name.startswith("SJTU-Learning-Assistant-") and not name.startswith(
+            f"SJTU-Learning-Assistant-{version}-"
+        ):
+            raise InvalidUpdateMetadataError("Release 资产文件名与应用版本不一致。")
         size = raw.get("size", 0)
         if type(size) is not int or not 0 <= size <= 20 * 1024 * 1024 * 1024:
             raise InvalidUpdateMetadataError("Release asset size 格式无效。")
@@ -465,8 +482,14 @@ def select_release_asset(
                 if any(token in asset.name.casefold() for token in os_tokens)
                 and not any(token in asset.name.casefold() for token in known_arch_tokens)
             ]
-            matches = os_matches if len(os_matches) == 1 else []
+            matches = os_matches
         normalized_system = (system or sys.platform).casefold()
+        if len(matches) > 1 and normalized_system in {"darwin", "macos", "mac"}:
+            zip_matches = [asset for asset in matches if asset.name.casefold().endswith(".zip")]
+            dmg_matches = [asset for asset in matches if asset.name.casefold().endswith(".dmg")]
+            # 应用内安装器支持 ZIP；只有 DMG 时保留手动下载路径。
+            if len(zip_matches) == 1 and len(dmg_matches) <= 1 and len(matches) == len(zip_matches) + len(dmg_matches):
+                matches = zip_matches
         if asset_name is None and len(matches) > 1 and normalized_system in {"windows", "win32", "win"}:
             setup_matches = [asset for asset in matches if asset.name.casefold().endswith("-setup.exe")]
             portable_matches = [asset for asset in matches if asset.name.casefold().endswith("-portable.zip")]
@@ -711,7 +734,7 @@ class UpdateService:
         if not path.startswith(prefix):
             raise InvalidUpdateMetadataError("GitHub Latest 页面未返回版本标签。")
         tag = path[len(prefix):]
-        version = SemanticVersion.parse(tag)
+        version = _release_version(tag)
         parser = _OfficialReleasePage()
         parser.feed(response.text)
         canonical = urljoin(page_url, parser.canonical or "")

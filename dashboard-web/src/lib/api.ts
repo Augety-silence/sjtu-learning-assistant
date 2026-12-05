@@ -488,6 +488,12 @@ export function previewAiFileChange(changeId: string) {
   );
 }
 
+export function exportAiFileChange(changeId: string) {
+  return invoke<{ status: string; name?: string }>("ai_file_change_export", {
+    change_id: changeId,
+  });
+}
+
 export function openAiFileChange(changeId: string, reveal = false) {
   return invoke<{ status: string }>(
     reveal ? "ai_file_change_reveal" : "ai_file_change_open",

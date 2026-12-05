@@ -22,6 +22,7 @@ from sjtu_learning_assistant.cloud_storage import (
     SJTUCloudPanProvider,
     load_user_token,
 )
+from sjtu_learning_assistant.campus_cloud import CampusCloudPanProvider
 from sjtu_learning_assistant.canvas_sync import CanvasCheckError, get_saved_token
 from sjtu_learning_assistant.credential_store import credential_storage_name
 from sjtu_learning_assistant.models import Assignment, Course
@@ -174,7 +175,7 @@ class DesktopLearningService:
         with self._client_lock:
             if self._pan is None:
                 # The provider reads its UserToken lazily through its existing Keychain helper.
-                self._pan = SJTUCloudPanProvider()
+                self._pan = CampusCloudPanProvider()
             if self._owns_pan:
                 try:
                     token = load_user_token()

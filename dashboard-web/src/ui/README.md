@@ -1,0 +1,85 @@
+# SJTU UI 组件库
+
+按需求文档的「已有前端 → Storybook → 共用主题与组件 → 产品演示」路线整理。当前作为学习助手的应用内组件库，应用版本保持 **2.1.0**。
+
+## 使用
+
+新页面从统一入口导入；旧组件路径已转导出同一实现，无需同时修改业务页面。
+
+```tsx
+import { Button, Field, Input, Dialog, Panel } from "@/ui";
+
+<Field label="名称" hint="请输入显示名称" error={error} required>
+  {(control) => <Input {...control} required value={name} onChange={e => setName(e.target.value)} />}
+</Field>
+<Button loading={saving} loadingLabel="保存中…">保存</Button>
+<Dialog open={open} onOpenChange={setOpen} title="设置">内容</Dialog>
+```
+
+应用已加载 productionStyles，无需重复加载主题或覆盖用户主题偏好。新建独立预览入口时导入 `@/ui/styles`，设置 `document.documentElement.dataset.uiRelease = "2"`，调用 `applyThemeMode(mode)` 并在卸载时执行返回的清理函数。
+
+## 组件契约
+
+| 分类 | 组件 | 主要接口 |
+| --- | --- | --- |
+| 操作 | Button | variant、size、loading、disabled、原生按钮属性 |
+| 输入 | Input、Field | 原生属性/ref、invalid；label、hint、error、render prop |
+| 导航 | Tabs / List / Trigger / Content、FilterChip | Radix 受控/非受控标签；pressed、count |
+| 信息 | MetaTag、StatusBadge、InfoTooltip | tone；提示的 label 和 children |
+| 数据 | Table / Header / Body / Row / Head / Cell | 原生表格语义、溢出滚动与长文本 |
+| 内容 | LoadingState、EmptyState、ErrorState、Section、Panel | 状态文案、异步重试、操作区域 |
+| 弹层 | Dialog | open/onOpenChange、title、description、footer、initialFocusRef |
+| 辅助 | LoadingSpinner、SelectionIndicator、SecretInput | 动效与减少动态效果；模拟输入显示/隐藏 |
+
+Field 的 required 展示必填标记；原生 required 由具体控件传入。Dialog 是受控组件，不保存业务草稿。关闭时卸载内容，父组件可按业务需要保存草稿。
+
+## 主题规范
+
+`styles/tokens-design.css`、`tokens-features.css`、`tokens-monochrome.css`、`tokens-control-metrics.css` 从现有样式中提取 root 变量，保留条件、值与载入顺序。现有应用和 Storybook 使用同一个 `productionStyles.ts`。新增表单、面板和弹窗使用语义变量；现有组件的样式类保留兼容。
+
+- 颜色：`--surface-page`、`--surface-subtle`、`--text-primary`、`--border-subtle`、`--action-primary`、`--status-*`。
+- 字体：`--ui-font-sans`；字号标题 25px、正文 14px、说明 12px。
+- 间距：`--ui-space-1/2/3/4/6` 对应 4/8/12/16/24px。
+- 尺寸：标准控件 36px、紧凑控件 32px、行内控件 28px。
+- 圆角：控件 7px、面板 10px、弹窗 12px；阴影 `--shadow-popover`。
+
+当前面向单个 Web 产品，使用 CSS 变量。Reka 面向 Vue；Style Dictionary 与 Figma Code Connect 留给后续跨产品或设计稿映射需求。
+
+## 预览与验证
+
+在 `dashboard-web` 执行：
+
+```sh
+npm install --ignore-scripts
+npm run storybook
+npm run check-storybook
+npm test -- src/test/ProductPreview.test.tsx src/test/ComponentLibrary.test.tsx --maxWorkers=1 --minWorkers=1
+npm run build
+npm run build-storybook
+```
+
+组件预览地址：`http://127.0.0.1:6006`。默认展示「实际产品 / 完整页面 / 01 概览与完整导航」。
+
+## 实际产品与业务组件
+
+完整页面直接使用生产 `App.tsx`、原有路由、V2Shell 侧栏和 `productionStyles.ts`，并覆盖概览、日程、消息、作业中心、课程资料、课程视频、交大云盘、课程知识库、AI 工作区、设置和校内网页 11 个主页面。可在完整应用内切换导航；独立页面故事便于比较布局。
+
+业务组件目录展示真实消息双栏、云盘浏览、课程资料树、知识库阅读、AI 回复与工具执行卡、Activity 轨迹面板和文件修改差异。基础控件与这些页面继续共用组件实例和主题变量。原先独立模拟的日程页面已移除。
+
+产品预览数据使用项目自编视觉夹具整理，包含同一课程的消息、作业、PDF 课件、合成视频、字幕和知识库条目。`product/PreviewBridge.ts` 替换预览 iframe 的服务 Bridge；Storage、会话、个人日程、文件夹、已读状态和文件修改状态只保存在内存中，切换故事或刷新后重置。预览不读取已有本机配置。未知操作返回明确错误。
+
+可操作：主导航、消息筛选和已读、文件树与 PDF 预览、视频选择与播放和字幕/课件、云盘新建文件夹/重命名/删除/模拟分享、知识库目录/搜索/分页/阅读、个人日程编辑、新建 AI 会话/演示回复、外观和 AI 偏好设置、AI 修改差异与确认。
+
+需要真实桌面环境的登录、发信、上传下载、外部网页、模型请求及系统文件操作仍在桌面应用运行；预览只展示相应入口。请勿将预览数据结果当成校园接口联调结果。
+
+主题工具栏与应用共用浅色、深色、系统及 Aime 主题，尺寸工具可检查窄屏。完整 App 禁用自动 Docs，避免同一 iframe 同时挂载多份应用。基础组件文档保留。
+
+Storybook 使用独立 Vite 配置，构建在 `storybook-static`；PDF 的字体/CMap/wasm 资源通过静态目录挂载到该输出，不改写应用 `dist`。遥测关闭，仅本地预览。
+
+验证命令：`npm run check-storybook`、`npm test -- src/test/ProductPreview.test.tsx src/test/ComponentLibrary.test.tsx --maxWorkers=1 --minWorkers=1`、`npm run build`、`npm run build-storybook`。当前覆盖 11 个真实页面的首屏业务内容与接口、导航、已读、云盘创建弹窗、AI 发送、文件修改卡和预览隔离。
+
+## 后续页面扩展
+
+先用已有组件实现新页面，再为新增交互补默认、disabled、loading、error 与窄屏示例。跨两个产品复用时再拆 npm workspace 包，并将完整应用样式进一步缩减成独立组件主题。
+
+参考项目：Storybook、Radix Primitives；使用现有组件实现与公开框架接口，没有照搬其他产品代码。

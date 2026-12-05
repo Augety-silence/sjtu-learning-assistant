@@ -19,12 +19,15 @@ class Window:
     def orderOut_(self,_):self.visible=False
     def makeKeyAndOrderFront_(self,_):self.front_count+=1;self.visible=True
 class Surface:
-    def __init__(self,parent):self.parent=parent;self.hidden=True;self.frame=None
+    def __init__(self,parent):self.parent=parent;self.hidden=True;self.rect=None
     def setHidden_(self,value):self.hidden=value
     def superview(self):return self.parent
     def removeFromSuperview(self):self.parent=None
     def setAutoresizingMask_(self,_):pass
-    def setFrame_(self,value):self.frame=value
+    def setFrame_(self,value):self.rect=value
+    def frame(self):return SimpleNamespace(size=SimpleNamespace(width=self.rect[2],height=self.rect[3]))
+    def setHasHorizontalScroller_(self,value):self.horizontal=value
+    def resizeSubviewsWithOldSize_(self,_):pass
 class Parent:
     def bounds(self):return SimpleNamespace(size=SimpleNamespace(height=800))
     def isFlipped(self):return False
@@ -47,7 +50,7 @@ def test_old_detach_request_and_close_stay_in_host_without_new_window():
     b=browser();rect={'x':600,'y':100,'width':400,'height':500}
     mount(b,rect,True,True)
     assert b.placement=='embedded' and b.host_container.parent is b.host_parent
-    assert b.host_container.frame==(600,200,400,500) and not b.host_container.hidden
+    assert b.host_container.rect==(600,200,400,500) and not b.host_container.hidden
     mount(b,rect,False,True)
     assert b.placement=='hidden' and b.host_container.hidden and b.window.front_count==0
     method('CampusBrowser','show_primary')(b)

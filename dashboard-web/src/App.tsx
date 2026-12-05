@@ -14,6 +14,7 @@ import {
   type AssignmentTarget,
 } from "@/components/AssignmentsView";
 import type { CalendarEventItem } from "@/components/CalendarView";
+import { CampusWebView } from "@/components/CampusWebView";
 import { CloudDriveView } from "@/components/CloudDriveView";
 import { CourseMaterialsView } from "@/components/CourseMaterialsView";
 import { DeadlinesView } from "@/components/DeadlinesView";
@@ -146,10 +147,6 @@ function initialView(): ViewName {
     deadlines: "calendar",
     "canvas-agent": "ai-chat",
   };
-  if (requested === "campus-web") {
-    localStorage.setItem("sjtu.ai.browser-open", "true");
-    return "ai-chat";
-  }
   const value = aliases[requested] ?? (requested as ViewName);
   return views.includes(value) ? value : "overview";
 }
@@ -897,11 +894,6 @@ export default function App() {
       ? selectedLearnerCourseId
       : (learnerCourseIds[0] ?? null);
   const setView = (next: ViewName) => {
-    if (next === "campus-web") {
-      localStorage.setItem("sjtu.ai.browser-open", "true");
-      window.dispatchEvent(new Event("sjtu-open-ai-browser"));
-      next = "ai-chat";
-    }
     window.location.hash = `/${next}`;
     setViewState(next);
   };
@@ -949,6 +941,14 @@ export default function App() {
     setDrawerOpen(false);
     setView("ai-chat");
   };
+  useEffect(() => {
+    const open = () => {
+      setDrawerOpen(false);
+      setView("ai-chat");
+    };
+    window.addEventListener("sjtu-open-mcp-assistant", open);
+    return () => window.removeEventListener("sjtu-open-mcp-assistant", open);
+  }, []);
   const headerActions: ReactNode = (
     <>
       {view === "calendar" && (
@@ -1038,6 +1038,16 @@ export default function App() {
     };
     window.addEventListener("sjtu-open-message", openMessage);
     return () => window.removeEventListener("sjtu-open-message", openMessage);
+  }, []);
+  useEffect(() => {
+    const configured = () => {
+      window.location.hash = "/overview";
+      setViewState("overview");
+      setDataVersion((value) => value + 1);
+    };
+    window.addEventListener("sjtu-campus-configured", configured);
+    return () =>
+      window.removeEventListener("sjtu-campus-configured", configured);
   }, []);
   useEffect(() => {
     const onHash = () => setViewState(initialView());
@@ -1342,6 +1352,7 @@ export default function App() {
               {view === "videos" && <div ref={videoTarget} />}
               {view === "backup" && <CloudDriveView />}
               {view === "knowledge" && <KnowledgeCompilerView />}
+              {view === "campus-web" && <CampusWebView />}
               {view === "settings" && (
                 <SettingsView
                   onArchiveChanged={() => {

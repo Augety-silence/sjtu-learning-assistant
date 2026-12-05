@@ -1,0 +1,39 @@
+.spreadsheet-preview { --sheet-ink: #24282D; --sheet-muted: #626B76; --sheet-line: #DCE1E7; display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; padding: 16px 20px; gap: 12px; background: #FFFFFF; color: var(--sheet-ink); container-type: inline-size; font-family: Arial, "Microsoft YaHei", "Songti SC", SimSun, sans-serif; }
+.sheet-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-width: 0; }
+.sheet-toolbar nav { display: flex; gap: 16px; overflow-x: auto; min-width: 0; }
+.sheet-toolbar nav button { min-height: 32px; padding: 4px 0; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--sheet-muted); white-space: nowrap; font-size: 13px; }
+.sheet-toolbar nav button[aria-pressed=true] { border-bottom-color: var(--sheet-ink); color: var(--sheet-ink); font-weight: 600; }
+.sheet-toolbar p { flex: 0 0 auto; margin: 0; color: var(--sheet-muted); font-size: 12px; }
+.sheet-formula-bar { display: flex; align-items: center; gap: 12px; min-height: 36px; padding: 4px 10px; border-block: 1px solid var(--sheet-line); color: var(--sheet-muted); font-size: 12px; }
+.sheet-address { width: 58px; flex: 0 0 auto; border-right: 1px solid var(--sheet-line); }
+.sheet-formula-bar svg { flex: 0 0 auto; }
+.sheet-formula-bar output { min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--sheet-ink); }
+.sheet-formula-bar small { flex: 0 0 auto; font-variant-numeric: tabular-nums; }
+.sheet-body { min-height: 0; flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; overflow: auto; align-items: start; }
+.sheet-body[data-has-charts=true] { grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); }
+.sheet-scroll { min-height: 0; max-height: 100%; overflow: auto; outline-offset: -2px; }
+.sheet-table { border-collapse: separate; border-spacing: 0; width: max-content; table-layout: fixed; font-size: 13px; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.sheet-table th, .sheet-table td { height: 28px; padding: 0; border: 0; }
+.sheet-table thead th { position: sticky; top: 0; height: 28px; background: #F5F7F9; color: var(--sheet-muted); font-size: 11px; font-weight: 400; text-align: center; z-index: 3; border-bottom: 1px solid var(--sheet-line); }
+.sheet-table .sheet-corner { left: 0; z-index: 5; }
+.sheet-table .sheet-row-number { position: sticky; left: 0; width: 36px; background: #F5F7F9; color: var(--sheet-muted); text-align: center; font-size: 11px; font-weight: 400; z-index: 3; }
+.sheet-table td { vertical-align: middle; }
+.sheet-table .sheet-cell { display: block; width: 100%; min-width: 0; height: 28px; min-height: 0; padding: 4px 10px; margin: 0; background: transparent; border: 0; border-radius: 0; box-shadow: none; color: inherit; font: inherit; text-align: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sheet-table td[data-selected=true] { outline: 2px solid #426789; outline-offset: -2px; }
+.sheet-table .sheet-cell:focus-visible { outline: 2px solid #426789; outline-offset: -2px; }
+.sheet-table .sheet-cell:hover { box-shadow: inset 0 0 0 1px #AAB2BC; }
+.sheet-table td[data-kind=formula] .sheet-cell { font-weight: inherit; }
+.sheet-charts { min-width: 0; }
+.sheet-chart { margin: 4px 0 24px; }
+.sheet-chart figcaption { margin-bottom: 12px; font-weight: 600; font-size: 13px; }
+.sheet-chart svg { width: 100%; height: auto; display: block; overflow: visible; }
+.sheet-chart svg text { fill: #48515C; font-family: Arial, "Microsoft YaHei", sans-serif; font-size: 11px; }
+.sheet-chart-legend { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; font-size: 11px; color: var(--sheet-muted); }
+.sheet-chart-legend span { display: flex; align-items: center; gap: 5px; }
+.sheet-chart-legend i { width: 8px; height: 8px; display: inline-block; }
+.sheet-chart small { display: block; color: var(--sheet-muted); font-size: 11px; margin-top: 8px; }
+.sheet-footer { display: flex; gap: 8px 16px; flex-wrap: wrap; justify-content: space-between; margin-top: auto; padding-top: 8px; border-top: 1px solid var(--sheet-line); color: var(--sheet-muted); font-size: 11px; }
+.sheet-footer small { font-size: inherit; }
+.sheet-empty { color: var(--sheet-muted); }
+@container (max-width: 740px) { .sheet-body[data-has-charts=true] { grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; } .sheet-body[data-has-charts=true] .sheet-scroll { max-height: 360px; } .sheet-charts { max-width: 440px; } .sheet-toolbar { flex-wrap: wrap; gap: 4px; } .sheet-toolbar nav { max-width: 100%; } }
+@media (max-width: 640px) { .spreadsheet-preview { padding: 12px; } .sheet-formula-bar { gap: 8px; } .sheet-formula-bar small { display: none; } }

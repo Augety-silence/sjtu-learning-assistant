@@ -304,33 +304,57 @@ export function AIChatView({
     [],
   );
   useEffect(() => {
-    const pendingPrompt = window.localStorage.getItem("ai-chat-pending-prompt");
-    const pendingContext = window.localStorage.getItem(
-      "ai-chat-pending-context",
-    );
-    if (pendingContext) {
-      window.localStorage.setItem("ai-chat-active-context", pendingContext);
-      window.localStorage.removeItem("ai-chat-pending-context");
-      try {
-        const parsed = JSON.parse(pendingContext) as {
-          title?: unknown;
-        };
-        if (typeof parsed.title === "string") setContextTitle(parsed.title);
-      } catch {
+    const consume = () => {
+      const pendingPrompt = window.localStorage.getItem(
+        "ai-chat-pending-prompt",
+      );
+      const pendingContext = window.localStorage.getItem(
+        "ai-chat-pending-context",
+      );
+      if (pendingContext) {
+        window.localStorage.setItem("ai-chat-active-context", pendingContext);
+        window.localStorage.removeItem("ai-chat-pending-context");
+        try {
+          const parsed = JSON.parse(pendingContext) as {
+            title?: unknown;
+          };
+          if (typeof parsed.title === "string") setContextTitle(parsed.title);
+        } catch {
+          window.localStorage.removeItem("ai-chat-active-context");
+        }
+      } else {
         window.localStorage.removeItem("ai-chat-active-context");
       }
-    } else {
-      window.localStorage.removeItem("ai-chat-active-context");
-    }
-    const autoSubmit =
-      window.localStorage.getItem("ai-chat-auto-submit") === "true";
-    window.localStorage.removeItem("ai-chat-auto-submit");
-    if (pendingPrompt) {
-      window.localStorage.removeItem("ai-chat-pending-prompt");
-      setDraft(pendingPrompt);
-      if (autoSubmit) sidebarAutoSubmitRef.current = pendingPrompt;
-      else pendingComposerFocusRef.current = true;
-    }
+      const autoSubmit =
+        window.localStorage.getItem("ai-chat-auto-submit") === "true";
+      window.localStorage.removeItem("ai-chat-auto-submit");
+      if (pendingPrompt) {
+        window.localStorage.removeItem("ai-chat-pending-prompt");
+        const replaceDraft =
+          window.localStorage.getItem("ai-chat-pending-replace-draft") ===
+          "true";
+        window.localStorage.removeItem("ai-chat-pending-replace-draft");
+        setDraft((current) =>
+          replaceDraft
+            ? pendingPrompt
+            : [current, pendingPrompt].filter(Boolean).join("\n\n"),
+        );
+        if (autoSubmit) sidebarAutoSubmitRef.current = pendingPrompt;
+        else pendingComposerFocusRef.current = true;
+      }
+    };
+    consume();
+    const openMCP = (event: Event) => {
+      setConfigPage(null);
+      setHistoryOpen(false);
+      const session = (event as CustomEvent<{ session?: AIChatSession }>).detail
+        ?.session;
+      if (session) applySession(session);
+      window.localStorage.removeItem("ai-chat-pending-session");
+      consume();
+    };
+    window.addEventListener("sjtu-open-mcp-assistant", openMCP);
+    return () => window.removeEventListener("sjtu-open-mcp-assistant", openMCP);
   }, []);
   useEffect(() => {
     const receive = (rawEvent: Event) => {

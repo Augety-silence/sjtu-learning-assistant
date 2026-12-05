@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .jaccount import JAccountError
+from .jaccount_academics import normalize_examinations, normalize_gpa
 from .models import Email, TimetableCourse, TimetableSession
 from .timetable import TimetableError, parse_sjtu_lessons, SHANGHAI
 
@@ -95,7 +96,8 @@ class JAccountContent:
             raise JAccountError("authorization_required", "还未完成首次统一登录。")
         results, payloads = {}, {}
         for capability, scopes in (("profile", {"basic", "essential", "profile", "privacy"}),
-                                   ("lessons", {"lessons"}), ("mail", {"read_mails"})):
+                                   ("lessons", {"lessons", "classes"}), ("mail", {"read_mails"}),
+                                   ("examinations", {"exams", "scores"}), ("gpa", {"scores"})):
             if not scopes.intersection(status["granted_scopes"]):
                 results[capability] = {"state": "scope_missing", "count": 0}
                 continue
@@ -104,13 +106,17 @@ class JAccountContent:
                 complete = capability != "mail"
                 if capability == "lessons":
                     adapt_official_lessons(payload)
+                if capability == "examinations":
+                    payload = dict(payload, entities=normalize_examinations(payload, status['granted_scopes']))
+                if capability == "gpa":
+                    payload = dict(payload, entities=normalize_gpa(payload))
                 if capability == "profile" and not any(row.get("account") for row in payload["entities"]):
                     raise JAccountError("invalid_response", "身份接口没有返回用户账号。")
                 payloads[capability] = payload
                 results[capability] = {"state": "verified" if complete else "metadata_only",
                                        "count": len(payload["entities"]), "content_complete": complete}
             except (JAccountError, TimetableError) as exc:
-                results[capability] = {"state": "failed", "count": 0,
+                results[capability] = {"state": "unavailable" if getattr(exc, 'code', '') == 'api_unavailable' else "failed", "count": 0,
                     "code": getattr(exc, "code", "incomplete_content"), "message": str(exc)}
         return results, payloads
 
@@ -134,6 +140,13 @@ class JAccountContent:
                 updates["mail_metadata"] = [
                     {k: row[k] for k in ("id", "name", "sender", "from", "status") if k in row}
                     for row in payloads["mail"]["entities"][:100]]
+            if 'examinations' in payloads or 'gpa' in payloads:
+                academics = dict(self.oauth._read().get('academic_metadata', {}))
+                stamp = updates['last_synced_at']
+                for key in ('examinations', 'gpa'):
+                    if key in payloads:
+                        academics[key] = dict(items=payloads[key]['entities'], fetchedAt=stamp)
+                updates['academic_metadata'] = academics
             self.oauth.record_result(**updates)
             return {"state": "synced", "capabilities": capabilities,
                     "legacy_channels": LEGACY_CHANNELS, "status": self.oauth.status()}
@@ -144,6 +157,26 @@ class JAccountContent:
         # 凭据不会通过此接口返回；metadata 缓存也不与完整邮箱混合。
         d = self.oauth._read()
         return {"items": d.get("mail_metadata", []), "has_full_body": False}
+
+    def academic_records(self):
+        d = self.oauth._read()
+        if not self.oauth.status()['authorized']:
+            raise JAccountError('authorization_required', '请先完成交大官方接口授权。')
+        scopes = self.oauth.status()['granted_scopes']
+        academics = d.get('academic_metadata', {})
+        exams = []
+        if {'exams', 'scores'}.intersection(scopes):
+            for saved in academics.get('examinations', {}).get('items', []):
+                row = {k:v for k,v in saved.items() if k in {'name', 'courseCode', 'term'}}
+                if 'exams' in scopes:
+                    row.update({k:v for k,v in saved.items() if k in {'startAt', 'finishAt', 'classroom', 'timeAvailable'}})
+                if 'scores' in scopes:
+                    row['score'] = saved.get('score')
+                exams.append(row)
+        return dict(source='sjtu_official_api', examinations=exams,
+                    gpa=academics.get('gpa', {}).get('items', []) if 'scores' in scopes else [],
+                    fetchedAt={k:v.get('fetchedAt') for k,v in academics.items()},
+                    capabilities=d.get('capabilities', {}))
 
     def ablation(self):
         """旧本地快照 vs 实时 OAuth；OAuth 组不读取任何旧服务凭据。"""

@@ -1,0 +1,3 @@
+/* 从现有主题提取；保留原载入顺序。 */
+
+:root[data-ui-release="2"] {--motion-control:140ms;--motion-fast:140ms;--color-ink:var(--v2-ink);--color-primary:var(--v2-accent);--color-caption:var(--v2-muted);--color-component:var(--v2-line);--color-control-fill:var(--v2-soft);--glass-clear-surface:var(--v2-bg);--glass-floating-surface:var(--v2-bg);--surface-base:var(--v2-bg);--surface-control:var(--v2-soft);--border-default:var(--v2-line);--border-component:var(--v2-line);--text-caption:var(--v2-muted);--status-info:var(--v2-accent)}

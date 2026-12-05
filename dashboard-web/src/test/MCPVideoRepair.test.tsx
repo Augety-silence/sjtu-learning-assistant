@@ -60,37 +60,34 @@ it("原始VTT每段起止定位保持一致，拒绝反向区间", () => {
   }
   expect(captionAt(cues, 78.2)).toBe("");
 });
-it("Bing配置来自本机启动入口，不硬编码设备路径", async () => {
-  invoke.mockImplementation(async (action) =>
-    action === "ai_mcp_template"
-      ? {
-          config:
-            '{"mcpServers":{"Bing":{"command":"device-binary","args":["--web-search-mcp"]}}}',
-        }
-      : { items: [] },
-  );
+it("手动导入按用户JSON保存，不展示服务模板", async () => {
+  invoke.mockResolvedValue({ items: [] });
   render(<AIExternalMCP />);
   fireEvent.click(screen.getByRole("button", { name: "添加 / 导入" }));
+  const details = document.querySelector(
+    ".mcp-manual-import",
+  ) as HTMLDetailsElement;
+  details.open = true;
+  fireEvent(details, new Event("toggle"));
+  await waitFor(() => expect(details.open).toBe(true));
+  const config =
+    '{"mcpServers":{"custom":{"command":"device-binary","args":[]}}}';
+  fireEvent.change(screen.getByLabelText("MCP JSON 配置"), {
+    target: { value: config },
+  });
   await waitFor(() =>
     expect(
-      (
-        screen.getByRole("button", {
-          name: "Bing 搜索模板",
-        }) as HTMLButtonElement
-      ).disabled,
+      (screen.getByRole("button", { name: "导入配置" }) as HTMLButtonElement)
+        .disabled,
     ).toBe(false),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Bing 搜索模板" }));
+  fireEvent.click(screen.getByRole("button", { name: "导入配置" }));
   await waitFor(() =>
-    expect(invoke).toHaveBeenCalledWith("ai_mcp_template", {
-      provider: "bing",
-    }),
+    expect(invoke).toHaveBeenCalledWith("ai_mcp_import", { config }),
   );
-  await waitFor(() =>
-    expect(
-      (screen.getByLabelText("MCP JSON 配置") as HTMLTextAreaElement).value,
-    ).toContain("device-binary"),
-  );
+  expect(
+    invoke.mock.calls.some(([action]) => action === "ai_mcp_template"),
+  ).toBe(false);
 });
 it("MCP搜索业务失败显示失败状态与原始原因", async () => {
   invoke.mockImplementation(async (action) =>

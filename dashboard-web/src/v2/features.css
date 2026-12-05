@@ -1,5 +1,5 @@
+@import "../ui/styles/tokens-features.css";
 /* 2.0 业务界面：列表、编辑、预览与原生操作共享这一套布局。 */
-:root[data-ui-release="2"] {--motion-control:140ms;--motion-fast:140ms;--color-ink:var(--v2-ink);--color-primary:var(--v2-accent);--color-caption:var(--v2-muted);--color-component:var(--v2-line);--color-control-fill:var(--v2-soft);--glass-clear-surface:var(--v2-bg);--glass-floating-surface:var(--v2-bg);--surface-base:var(--v2-bg);--surface-control:var(--v2-soft);--border-default:var(--v2-line);--border-component:var(--v2-line);--text-caption:var(--v2-muted);--status-info:var(--v2-accent)}
 :root[data-ui-release="2"] .section-stack{display:flex;flex-direction:column;gap:20px;min-width:0}
 :root[data-ui-release="2"] .section-header{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px}
 :root[data-ui-release="2"] .heading-with-info{display:flex;align-items:center;gap:8px}

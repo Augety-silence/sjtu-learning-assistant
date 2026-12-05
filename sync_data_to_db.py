@@ -460,8 +460,14 @@ def sync_mail(
     *,
     body_backfill_limit: int = DEFAULT_EMAIL_BODY_BACKFILL_LIMIT,
 ) -> None:
-    with diagnostic_stage("email", "credentials"):
-        password, _ = get_password(email_address, use_keychain=True, interactive=False)
+    from sjtu_learning_assistant.campus_sso import CampusSSOService
+    from sjtu_learning_assistant.campus_mail import fetch_campus_mail, match_existing_mail
+    campus_sso = CampusSSOService()
+    campus_mode = campus_sso.has_login()
+    password = None
+    if not campus_mode:
+        with diagnostic_stage("email", "credentials"):
+            password, _ = get_password(email_address, use_keychain=True, interactive=False)
     state = get_sync_state(engine, "email", "inbox")
     counts = {"fetched": 0, "inserted": 0, "updated": 0}
     batch_count = 0
@@ -469,12 +475,21 @@ def sync_mail(
         nonlocal batch_count
         batch_count += 1
         with diagnostic_stage("email", "persist"):
-            persisted = persist_emails(engine, batch.messages, cursor=batch.cursor)
+            records = match_existing_mail(engine, batch.messages) if campus_mode else batch.messages
+            persisted = persist_emails(engine, records, cursor=batch.cursor)
         for name in counts:
             counts[name] += getattr(persisted, name)
         print(f"邮箱归档：本轮已保存 {counts['fetched']} 封。", flush=True)
-    result = fetch_incremental_mail(email_address, password, state.cursor if state else None,
-                                    initial_limit=initial_limit, on_batch=save_batch)
+    try:
+        if campus_mode:
+            result = fetch_campus_mail(email_address, state.cursor if state else None,
+                initial_limit=initial_limit, on_batch=save_batch, sso=campus_sso)
+            campus_sso.record_synced()
+        else:
+            result = fetch_incremental_mail(email_address, password, state.cursor if state else None,
+                initial_limit=initial_limit, on_batch=save_batch)
+    finally:
+        campus_sso.close()
     # 兼容第三方/测试同步器没有调用批次回调的情况。
     if batch_count == 0:
         save_batch(result)
@@ -482,7 +497,7 @@ def sync_mail(
     print(f"邮箱同步成功：获取 {counts['fetched']}，新增 {counts['inserted']}，更新 {counts['updated']}；最高 UID {result.highest_uid}。")
 
     try:
-        targets = get_email_body_backfill_targets(
+        targets = () if campus_mode else get_email_body_backfill_targets(
             engine, email_address, limit=body_backfill_limit
         )
         if targets:

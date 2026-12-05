@@ -1,5 +1,6 @@
 import {
   BookOpen,
+  Cable,
   CalendarClock,
   ChartNoAxesCombined,
   ClipboardList,
@@ -17,6 +18,9 @@ import {
 } from "lucide-react";
 
 const builtinIcons: Record<string, LucideIcon> = {
+  "course-knowledge": GraduationCap,
+  "study-planning": CalendarClock,
+  "mcp-configurator": Cable,
   "course-navigator": GraduationCap,
   "material-manager": FolderTree,
   "deadline-coach": CalendarClock,
@@ -27,6 +31,7 @@ const builtinIcons: Record<string, LucideIcon> = {
   "file-assistant": FilePenLine,
 };
 export function skillIcon(id: string, name: string): LucideIcon {
+  id = id.replace(/^builtin-/, "");
   if (builtinIcons[id]) return builtinIcons[id];
   const rules: [RegExp, LucideIcon][] = [
     [/代码|开发|编程|code|develop|program/i, CodeXml],

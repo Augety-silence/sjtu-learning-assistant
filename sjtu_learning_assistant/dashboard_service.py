@@ -125,6 +125,7 @@ from sjtu_learning_assistant.cloud_storage import (
     save_user_token,
     user_token_saved,
 )
+from sjtu_learning_assistant.campus_cloud import CampusCloudPanProvider
 from sjtu_learning_assistant.local_settings import (
     LocalSettings,
     SettingsError,
@@ -415,7 +416,7 @@ class DashboardService:
         transcript_service: Any | None = None,
         recording_asr_service: Any | None = None,
         update_service: Any | None = None,
-        cloud_provider_factory: Callable[[], CloudStorageProvider] = SJTUCloudPanProvider,
+        cloud_provider_factory: Callable[[], CloudStorageProvider] = CampusCloudPanProvider,
         local_projects_path: Path | None = None,
         agent_skills_path: Path | None = None,
         ai_workspace_config_path: Path | None = None,
@@ -3100,7 +3101,9 @@ class DashboardService:
 
     def _external_mcp(self):
         from .external_mcp import ExternalMCP
-        return ExternalMCP(self.agent_skills_path.parent / 'external-mcp.json')
+        manager = ExternalMCP(self.agent_skills_path.parent / 'external-mcp.json')
+        manager.ensure_defaults()
+        return manager
 
     def ai_skill_import(self, path):
         from .skill_packages import SkillPackageError
@@ -3119,6 +3122,9 @@ class DashboardService:
         manager=self._external_mcp()
         try:
             if action=='template':
+                if payload.get('provider') == 'tavily':
+                    from .mcp_config_assistant import TAVILY
+                    return {'config': json.dumps(TAVILY, ensure_ascii=False, indent=2)}
                 if payload.get('provider')!='bing':raise MCPClientError('不支持此搜索模板。')
                 if getattr(sys,'frozen',False):command,args=sys.executable,['--web-search-mcp']
                 else:command,args=sys.executable,['-m','sjtu_learning_assistant.web_search_mcp']
@@ -3132,7 +3138,7 @@ class DashboardService:
                 identity=payload['id']
                 row=manager.load().get(identity)
                 if not row:raise MCPClientError('服务不存在。')
-                tool=next((t for t in row.get('tools',[]) if t['name']=='search'),None)
+                tool=next((t for t in row.get('tools',[]) if t['name'] in ('search','tavily_search','tavily-search')),None)
                 if not tool:raise MCPClientError('此服务没有 search 工具。')
                 query=payload.get('query','Model Context Protocol')
                 if type(query) is not str or not query.strip() or len(query)>200:raise MCPClientError('搜索词无效。')
@@ -3212,6 +3218,24 @@ class DashboardService:
         except AIWorkspaceError:
             return None
 
+    def _ensure_office_workspace(self) -> AIWorkspace:
+        workspace = self._ai_workspace()
+        if workspace is not None:
+            return workspace
+        if self._ai_workspace_root():
+            raise AIWorkspaceError('工作区不可用，请重新选择；未更改已有配置。')
+        default = Path.home() / 'Documents' / 'SJTU Learning Assistant' / 'AI Outputs'
+        # 默认目录不能通过符号链接引向其他本机位置。
+        for parent in (default, *default.parents):
+            if parent.is_symlink():
+                raise AIWorkspaceError('默认输出目录包含符号链接，请选择 AI 工作区。')
+        default.mkdir(parents=True, exist_ok=True)
+        self.ai_workspace_set(str(default))
+        workspace = self._ai_workspace()
+        if workspace is None:
+            raise AIWorkspaceError('默认输出目录不可用，请选择 AI 工作区。')
+        return workspace
+
     def ai_workspace_status(self) -> dict[str, Any]:
         root = self._ai_workspace_root()
         workspace = self._ai_workspace()
@@ -3275,6 +3299,27 @@ class DashboardService:
             return office_preview(data, target.path.name)
         except (AIWorkspaceError, MediaFeatureError) as exc:
             raise DashboardError(str(exc)) from None
+
+    def ai_file_change_export(self, change_id: object, destination: str) -> dict[str, Any]:
+        from .office_workspace import office_change_payload
+        from .office_integrity import validate_office, OfficeDocumentError
+        from .ai_workspace import _atomic_write
+        try:
+            target, data, artifact = office_change_payload(self._change_store(), change_id, current_root=self._ai_workspace_root())
+            path = Path(destination)
+            if not path.is_absolute() or path.suffix.casefold() != target.path.suffix.casefold():
+                raise AIWorkspaceError('另存为须使用相同 Office 扩展名。')
+            parent = validate_workspace_root(str(path.parent), protected=self._ai_protected_roots())
+            if path.name.startswith('.') or path.is_symlink() or (path.exists() and not path.is_file()):
+                raise AIWorkspaceError('导出目标不是可写的普通文件。')
+            # 保存对话框由用户选择目标并处理覆盖确认；模型不提供目的路径。
+            _atomic_write(parent/path.name, data)
+            checked = validate_office(path.read_bytes(), artifact['format'])
+            if checked['sha256'] != artifact['sha256']:
+                raise AIWorkspaceError('导出文件回读不一致。')
+            return {'status':'exported', 'artifact_id':artifact['artifact_id'], 'name':path.name, 'sha256':checked['sha256']}
+        except (OSError, AIWorkspaceError, OfficeDocumentError) as exc:
+            raise DashboardError(str(exc) if not isinstance(exc, OSError) else '导出文件失败。') from None
 
     def ai_file_change_open(self, change_id: object, *, reveal: bool = False) -> dict[str, Any]:
         from sjtu_learning_assistant.office_workspace import office_change_payload
@@ -3485,6 +3530,10 @@ class DashboardService:
         from .campus_web_automation import CampusWebClient
         from .database import APP_SUPPORT_DIR
         return CampusWebClient(APP_SUPPORT_DIR)
+
+    def _official_campus_query(self, raw):
+        from .official_campus_queries import query_official_campus
+        return query_official_campus(raw, root=self.ai_config_changes_dir.parent)
 
     def _proposal_service(self, identity):
         return self._campus_web_client() if identity.startswith('web-') else self._system_config_changes()
@@ -3810,12 +3859,14 @@ class DashboardService:
                         "read_workspace_file 读取（路径均为工作区内相对路径）；需要新建或修改文件时调用 "
                         "propose_file_change 生成修改提议——它不会立即写入，用户确认后才生效。"
                         "回答中要说明有待确认的修改，不得声称已经修改文件；不能删除、移动或重命名文件。"
-                        "用户要求 Word 或 PPT 时，用 propose_office_document 生成真正的 DOCX/PPTX，"
+                        "用户要求 Word、PPT 或 Excel 时，用 propose_office_document 生成真正的 DOCX/PPTX/XLSX，"
                         "document 使用结构化标题、正文、表格、本地图片；XML编辑前用 inspect_office_document 读取部件。"
                         "这些是本地文件生成能力，不代表所选聊天模型具有图片/音频理解能力。"
                     ),
                 }
             )
+        if preset.id == 'general' and workspace is None:
+            prompt.append({'role':'system','content':'本机 Office 生成工具可用。首次生成会建立 Documents/SJTU Learning Assistant/AI Outputs 作为输出工作区；已有工作区不可用时返回错误。Word、PPT、Excel 按工具结构生成真实二进制包并在卡片中预览、确认保存和打开，不需要用户手动安装 Office 或编写代码。'})
         prompt.append({"role": "user", "content": user_content})
         from .agent_runtime.campus_intent import campus_intent
         if task_id is not None and preset.id == 'general' and campus_intent(AgentLoop._followup_question(prompt,text)):
@@ -3863,6 +3914,7 @@ class DashboardService:
                     attachment_ids=scoped_attachment_ids,
                     course_file_resolver=self._resolve_local_file,
                     workspace=workspace,
+                    office_workspace_factory=self._ensure_office_workspace if preset.id=='general' else None,
                     compiled_knowledge=self._compiled_knowledge_service(),
                     mail_account=settings.mail_account,
                     native_calendar=native_calendar_service() if preset.id=='general' else None,
@@ -3871,7 +3923,9 @@ class DashboardService:
                     selected_skills=selected_skills if preset.id=='general' else [dict(s,allow_scripts=False) for s in selected_skills],
                     system_config=self._system_config_changes() if preset.id=='general' else None,
                     config_scope=session_id,
+                    config_vault=vault,
                     campus_web=self._campus_web_client() if preset.id=="general" else None,
+                    official_queries=self._official_campus_query if preset.id=="general" else None,
                     sanitizer=lambda value: vault.safe(session_id,value),
                 )
             if steering_control is not None:

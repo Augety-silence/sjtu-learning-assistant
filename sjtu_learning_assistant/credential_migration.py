@@ -44,6 +44,10 @@ def _receipt(raw):
         if (type(value) is not dict or value.get('version') != 1
                 or value.get('state') not in {'complete', 'authorization_required', 'source_unavailable', 'conflict', 'invalid_source'}):
             raise ValueError()
+        if (type(value.get('pending_entry_count', 0)) is not int
+                or not 0 <= value.get('pending_entry_count', 0) <= 100_000
+                or type(value.get('unified_source_checked', False)) is not bool):
+            raise ValueError()
         return value
     except Exception:
         raise MigrationError('invalid_local_state') from None
@@ -64,7 +68,13 @@ def migration_status(store=None):
                 raise MigrationError('invalid_local_state')
             document = _validated(raw)
             return dict(state='complete', completed=True, stored_entry_count=len(document['entries']))
-        return dict(state=receipt['state'], completed=False, system_status=receipt.get('system_status'))
+        raw = store.get_password(*DOCUMENT_KEY)
+        if receipt.get('unified_source_checked') and raw is None:
+            raise MigrationError('invalid_local_state')
+        document = _validated(raw)
+        return dict(state=receipt['state'], completed=False, system_status=receipt.get('system_status'),
+                    pending_entry_count=receipt.get('pending_entry_count', 0),
+                    stored_entry_count=len(document['entries']))
     except Exception:
         return dict(state='invalid_local_state', completed=False)
 
@@ -77,6 +87,8 @@ class NativeCredentialReader:
             security = Security
         self.security = security
         self.interactive_query_used = False
+        self.failures = []
+        self.unified_source_checked = False
 
     @contextmanager
     def _interaction(self, allowed):
@@ -101,44 +113,77 @@ class NativeCredentialReader:
             query[native.kSecUseAuthenticationUI] = native.kSecUseAuthenticationUIFail
         with self._interaction(interactive):
             status, result = native.SecItemCopyMatching(query, None)
-        if interactive and status != -25300:
-            self.interactive_query_used = True
         if status == -25300:
             return None
         if status:
             raise MigrationError('authorization_required' if status in AUTHORIZATION_STATUSES else 'source_unavailable', status)
         return result
 
+    def _read_query(self, query, allow_once):
+        # 可直接读取的条目不消耗授权机会；仅真正受阻的请求申请一次授权。
+        try:
+            return self._query(dict(query))
+        except MigrationError as error:
+            if (error.state != 'authorization_required' or not allow_once
+                    or self.interactive_query_used):
+                raise
+            self.interactive_query_used = True
+            return self._query(dict(query), interactive=True)
+
     def _read(self, service, account, allow_once):
         native = self.security
         query = {native.kSecClass: native.kSecClassGenericPassword,
                  native.kSecAttrService: service, native.kSecAttrAccount: account,
                  native.kSecReturnData: True, native.kSecMatchLimit: native.kSecMatchLimitOne}
-        result = self._query(query, allow_once and not self.interactive_query_used)
-        return None if result is None else bytes(result).decode('utf-8')
+        result = self._read_query(query, allow_once)
+        try:
+            return None if result is None else bytes(result).decode('utf-8')
+        except (ValueError, TypeError):
+            raise MigrationError('invalid_source') from None
 
-    def read_source(self, *, allow_one_time_read=False):
-        raw = self._read(SERVICE, ACCOUNT, allow_one_time_read)
-        document = _validated(raw)
+    def read_source(self, *, allow_one_time_read=False, existing_document=None, resume_unified=False):
+        self.failures = []
+        existing_document = existing_document or empty_document()
+        if resume_unified:
+            document = empty_document()
+            document['legacy_scanned'] = list(existing_document['legacy_scanned'])
+        else:
+            raw = self._read(SERVICE, ACCOUNT, allow_one_time_read)
+            document = _validated(raw)
+        self.unified_source_checked = True
         # 统一条目是已迁移配置的来源；仅补齐尚未扫描的旧服务。
-        services = APPLICATION_SERVICES if raw is None else tuple(s for s in LEGACY_SERVICES if s not in document['legacy_scanned'])
+        services = tuple(s for s in APPLICATION_SERVICES if s not in document['legacy_scanned'])
         native = self.security
         for service in services:
-            rows = self._query({native.kSecClass: native.kSecClassGenericPassword,
-                               native.kSecAttrService: service, native.kSecReturnAttributes: True,
-                               native.kSecMatchLimit: native.kSecMatchLimitAll})
+            failed = False
+            try:
+                rows = self._read_query({native.kSecClass: native.kSecClassGenericPassword,
+                                        native.kSecAttrService: service, native.kSecReturnAttributes: True,
+                                        native.kSecMatchLimit: native.kSecMatchLimitAll}, allow_one_time_read)
+            except MigrationError as error:
+                self.failures.append(error)
+                continue
             for row in rows or []:
                 account = row.get(native.kSecAttrAccount)
-                if type(account) is not str:
+                if not isinstance(account, str):
                     raise MigrationError('invalid_source')
+                # Security.framework 的 NSString 由 PyObjC 返回为 str 子类。
+                # 在原生边界转成普通字符串，保持后续标识和持久化格式一致。
+                account = str(account)
                 identity = credential_id(service, account)
-                if identity in document['entries'] or identity in document['deleted']:
+                if (identity in document['entries'] or identity in document['deleted']
+                        or identity in existing_document['entries'] or identity in existing_document['deleted']):
                     continue
-                value = self._read(service, account, allow_one_time_read)
-                if value is None:
-                    raise MigrationError('source_unavailable')
+                try:
+                    value = self._read(service, account, allow_one_time_read)
+                    if value is None:
+                        raise MigrationError('source_unavailable')
+                except MigrationError as error:
+                    failed = True
+                    self.failures.append(error)
+                    continue
                 document['entries'][identity] = dict(service=service, account=account, value=value)
-            if service in LEGACY_SERVICES and service not in document['legacy_scanned']:
+            if not failed and service in LEGACY_SERVICES and service not in document['legacy_scanned']:
                 document['legacy_scanned'].append(service)
         _validated(json.dumps(document))
         return document
@@ -189,6 +234,8 @@ def migrate_credentials(*, store=None, reader_factory=None, check_only=False, al
         raw_receipt = store.get_password(*MIGRATION_KEY)
         target = _validated(raw_local)
         receipt = _receipt(raw_receipt)
+        if receipt and receipt.get('unified_source_checked') and raw_local is None:
+            raise MigrationError('invalid_local_state')
         if receipt and receipt['state'] == 'complete':
             if raw_local is None:
                 raise MigrationError('invalid_local_state')
@@ -198,15 +245,26 @@ def migrate_credentials(*, store=None, reader_factory=None, check_only=False, al
             return report
         can_record_failure = True
         reader = (reader_factory or NativeCredentialReader)()
-        source = reader.read_source(allow_one_time_read=allow_one_time_read)
+        source = reader.read_source(allow_one_time_read=allow_one_time_read, existing_document=target,
+                                    resume_unified=bool(receipt and receipt.get('unified_source_checked')))
         source = _validated(json.dumps(source))
         merged, suppressed = _merge(source, target)
+        failures = getattr(reader, 'failures', [])
+        pending_error = next((error for error in failures if error.state == 'authorization_required'),
+                             failures[0] if failures else None)
+        state = pending_error.state if pending_error else 'complete'
+        status = pending_error.status if pending_error else None
         report.update(system_keychain_accessed=True, source_entry_count=len(source['entries']),
-                      stored_entry_count=len(merged['entries']), preserved_local_deletions=suppressed)
+                      stored_entry_count=len(merged['entries']), preserved_local_deletions=suppressed,
+                      pending_entry_count=len(failures))
         if check_only:
-            report.update(ok=True, state='ready_to_migrate')
+            report.update(ok=not failures, state=state if failures else 'ready_to_migrate')
+            if type(status) is int:
+                report['system_status'] = status
             return report
-        complete = json.dumps(dict(version=1, state='complete', source_entry_count=len(source['entries'])))
+        complete = json.dumps(dict(version=1, state=state, source_entry_count=len(source['entries']),
+                                   pending_entry_count=len(failures), system_status=status,
+                                   unified_source_checked=getattr(reader, 'unified_source_checked', False)))
         expected = {DOCUMENT_KEY: raw_local, MIGRATION_KEY: raw_receipt}
         updates = {DOCUMENT_KEY: json.dumps(merged, ensure_ascii=False), MIGRATION_KEY: complete}
         if not _commit(store, expected, updates):
@@ -214,7 +272,12 @@ def migrate_credentials(*, store=None, reader_factory=None, check_only=False, al
         actual = _validated(store.get_password(*DOCUMENT_KEY))
         if actual != merged:
             raise MigrationError('verification_failed')
-        report.update(ok=True, state='complete', verified_original_values=True, already_migrated=False)
+        report.update(ok=not failures, state=state, verified_original_values=True, already_migrated=False,
+                      partial_migration=bool(failures))
+        if failures:
+            report['error'] = '可读取的旧配置已保存；其余原凭据保留，可重试迁移或重新配置对应连接。'
+            if type(status) is int:
+                report['system_status'] = status
     except Exception as error:
         state = error.state if isinstance(error, MigrationError) else 'source_unavailable'
         report.update(state=state, error='旧配置迁移未完成；原凭据和现有本机配置均已保留。')

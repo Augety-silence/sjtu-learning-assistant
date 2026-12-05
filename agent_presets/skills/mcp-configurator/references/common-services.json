@@ -1,0 +1,250 @@
+{
+  "feishu": {
+    "description": "飞书官方 MCP，应用身份；用户文档按授权选择 USER_ACCESS_TOKEN 和 token-mode。",
+    "source": "https://github.com/larksuite/lark-openapi-mcp/blob/main/docs/usage/configuration/configuration-zh.md",
+    "required": [
+      "APP_ID",
+      "APP_SECRET"
+    ],
+    "config": {
+      "mcpServers": {
+        "feishu": {
+          "command": "npx",
+          "args": [
+            "-y",
+            "@larksuiteoapi/lark-mcp",
+            "mcp"
+          ],
+          "env": {
+            "APP_ID": "",
+            "APP_SECRET": "",
+            "LARK_DOMAIN": "https://open.feishu.cn"
+          }
+        }
+      }
+    }
+  },
+  "lark": {
+    "description": "Lark 国际版，使用对应环境的应用凭据。",
+    "source": "https://github.com/larksuite/lark-openapi-mcp/blob/main/docs/usage/configuration/configuration-zh.md",
+    "required": [
+      "APP_ID",
+      "APP_SECRET"
+    ],
+    "config": {
+      "mcpServers": {
+        "lark": {
+          "command": "npx",
+          "args": [
+            "-y",
+            "@larksuiteoapi/lark-mcp",
+            "mcp"
+          ],
+          "env": {
+            "APP_ID": "",
+            "APP_SECRET": "",
+            "LARK_DOMAIN": "https://open.larksuite.com"
+          }
+        }
+      }
+    }
+  },
+  "tencent-docs": {
+    "description": "腾讯文档空间 MCP token 放入 Authorization；保持控制台提供的 token 格式，按返回的鉴权说明核对。",
+    "source": "https://docs.qq.com/open/document/mcp/tool-introduce/",
+    "required": [
+      "headers.Authorization"
+    ],
+    "config": {
+      "mcpServers": {
+        "tencent-docs": {
+          "type": "streamable-http",
+          "url": "https://docs.qq.com/openapi/mcp",
+          "headers": {
+            "Authorization": ""
+          }
+        }
+      }
+    }
+  },
+  "tavily": {
+    "description": "Tavily 本地 stdio。",
+    "source": "https://github.com/tavily-ai/tavily-mcp",
+    "required": [
+      "TAVILY_API_KEY"
+    ],
+    "config": {
+      "mcpServers": {
+        "tavily": {
+          "command": "npx",
+          "args": [
+            "-y",
+            "tavily-mcp"
+          ],
+          "env": {
+            "TAVILY_API_KEY": ""
+          }
+        }
+      }
+    }
+  },
+  "tavily-http": {
+    "description": "Tavily 远程鉴权采用 Bearer token；需要时在本机会话引用前加 Bearer 前缀。",
+    "source": "https://tavily.com/agent-setup/SKILL.md",
+    "required": [
+      "headers.Authorization"
+    ],
+    "config": {
+      "mcpServers": {
+        "tavily-http": {
+          "type": "streamable-http",
+          "url": "https://mcp.tavily.com/mcp/",
+          "headers": {
+            "Authorization": ""
+          }
+        }
+      }
+    }
+  },
+  "github": {
+    "description": "GitHub 官方远程 MCP，Bearer PAT 或该服务要求的用户授权。",
+    "source": "https://github.com/github/github-mcp-server",
+    "required": [
+      "headers.Authorization"
+    ],
+    "config": {
+      "mcpServers": {
+        "github": {
+          "type": "streamable-http",
+          "url": "https://api.githubcopilot.com/mcp/",
+          "headers": {
+            "Authorization": ""
+          }
+        }
+      }
+    }
+  },
+  "filesystem": {
+    "description": "本机文件系统；只授予用户指定的目录，需替换示例路径。",
+    "source": "https://github.com/modelcontextprotocol/servers/tree/main/src/filesystem",
+    "required": [
+      "authorized_folder"
+    ],
+    "config": {
+      "mcpServers": {
+        "filesystem": {
+          "command": "npx",
+          "args": [
+            "-y",
+            "@modelcontextprotocol/server-filesystem",
+            "/replace/with/authorized/folder"
+          ]
+        }
+      }
+    }
+  },
+  "memory": {
+    "description": "官方参考记忆服务；读写工具按当前权限使用。",
+    "source": "https://github.com/modelcontextprotocol/servers/tree/main/src/memory",
+    "required": [],
+    "config": {
+      "mcpServers": {
+        "memory": {
+          "command": "npx",
+          "args": [
+            "-y",
+            "@modelcontextprotocol/server-memory"
+          ]
+        }
+      }
+    }
+  },
+  "fetch": {
+    "description": "官方参考 Fetch 服务；先核对本机 uvx 是否安装。",
+    "source": "https://github.com/modelcontextprotocol/servers/tree/main/src/fetch",
+    "required": [],
+    "config": {
+      "mcpServers": {
+        "fetch": {
+          "command": "uvx",
+          "args": [
+            "mcp-server-fetch"
+          ]
+        }
+      }
+    }
+  },
+  "python": {
+    "description": "自建 Python stdio 服务；使用当前平台真实解释器和脚本路径。",
+    "source": "https://modelcontextprotocol.io/docs/develop/build-server",
+    "required": [
+      "server_script"
+    ],
+    "config": {
+      "mcpServers": {
+        "python": {
+          "command": "python3",
+          "args": [
+            "/replace/with/server.py"
+          ]
+        }
+      }
+    }
+  },
+  "http": {
+    "description": "通用 HTTP 模版，地址与鉴权方案以用户提供的服务文档为准。",
+    "source": "https://modelcontextprotocol.io/specification/2025-06-18/basic/transports",
+    "required": [
+      "service_url"
+    ],
+    "config": {
+      "mcpServers": {
+        "http": {
+          "type": "streamable-http",
+          "url": "https://mcp.example.com/mcp",
+          "headers": {
+            "Authorization": ""
+          }
+        }
+      }
+    }
+  },
+  "sse": {
+    "description": "旧式 SSE 服务；确认上游确实提供 SSE，而非把 HTTP 地址随意改后缀。",
+    "source": "https://modelcontextprotocol.io/specification/2025-06-18/basic/transports",
+    "required": [
+      "service_url"
+    ],
+    "config": {
+      "mcpServers": {
+        "sse": {
+          "type": "sse",
+          "url": "https://mcp.example.com/sse",
+          "headers": {
+            "Authorization": ""
+          }
+        }
+      }
+    }
+  },
+  "tencent-docs-skill": {
+    "description": "官方腾讯文档技能ZIP；个人版token由本机TENCENT_DOCS_TOKEN保存，导入时适配本应用五个MCP服务。",
+    "source": "https://docs.qq.com/open/document/mcp/skill/",
+    "download_url": "https://cdn.addon.tencentsuite.com/static/tencent-docs.zip",
+    "credential_guide": "https://docs.qq.com/scenario/open-claw.html?nlc=1",
+    "required": [
+      "TENCENT_DOCS_TOKEN"
+    ],
+    "config": {
+      "mcpServers": {
+        "tencent-docs": {
+          "type": "streamable-http",
+          "url": "https://docs.qq.com/openapi/mcp",
+          "headers": {
+            "Authorization": ""
+          }
+        }
+      }
+    }
+  }
+}

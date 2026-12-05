@@ -92,7 +92,7 @@ describe("SettingsView", () => {
     expect(
       screen.queryByRole("button", { name: "使用致远一号配置" }),
     ).toBeNull();
-    fireEvent.click(buttons[3]);
+    fireEvent.click(buttons[1]);
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText("Base URL")).toBeTruthy();
     fireEvent.mouseDown(within(dialog).getByRole("tab", { name: "致远一号" }), {
@@ -160,7 +160,7 @@ describe("SettingsView", () => {
     render(<SettingsView />);
     const buttons = await screen.findAllByRole("button", { name: "修改配置" });
     expect(screen.queryByRole("button", { name: "保存语音配置" })).toBeNull();
-    fireEvent.click(buttons[4]);
+    fireEvent.click(buttons[2]);
     expect(screen.getByRole("dialog", { name: "语音识别配置" })).toBeTruthy();
     expect(
       screen
@@ -173,7 +173,7 @@ describe("SettingsView", () => {
     ).toBe("true");
     expect(screen.getByText("AI 对话语音输入")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "关闭配置窗口" }));
-    fireEvent.click(buttons[3]);
+    fireEvent.click(buttons[1]);
     expect(screen.queryByRole("tab", { name: "语音识别" })).toBeNull();
     expect(
       within(screen.getByRole("dialog")).getByRole("button", {
@@ -188,7 +188,7 @@ describe("SettingsView", () => {
     });
     render(<SettingsView />);
     const buttons = await screen.findAllByRole("button", { name: "修改配置" });
-    fireEvent.click(buttons[4]);
+    fireEvent.click(buttons[2]);
     fireEvent.change(screen.getByLabelText("语音识别 API Key"), {
       target: { value: "synthetic-key" },
     });
@@ -205,7 +205,7 @@ describe("SettingsView", () => {
     );
     render(<SettingsView />);
     const buttons = await screen.findAllByRole("button", { name: "修改配置" });
-    fireEvent.click(buttons[4]);
+    fireEvent.click(buttons[2]);
     fireEvent.change(screen.getByLabelText("语音识别 API Key"), {
       target: { value: "synthetic-key" },
     });
@@ -293,8 +293,9 @@ describe("SettingsView", () => {
     render(<SettingsView />);
     expect(await screen.findByText(status.archive_root)).toBeTruthy();
     expect(screen.getByText("Canvas")).toBeTruthy();
-    expect(screen.getByText("交大邮箱")).toBeTruthy();
-    expect(screen.getByText("交大云盘")).toBeTruthy();
+    expect(screen.queryByText("交大邮箱")).toBeNull();
+    expect(screen.queryByText("交大云盘")).toBeNull();
+    expect(screen.getByText("统一交大登录")).toBeTruthy();
     expect(screen.getByText("AI 模型")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "打开连接配置指南" }));
     expect(openExternal).toHaveBeenCalledWith(
@@ -364,34 +365,9 @@ describe("SettingsView", () => {
     await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
 
-  it("saves a mail account and password without echoing existing secrets", async () => {
-    render(<SettingsView />);
-    const buttons = await screen.findAllByRole("button", { name: "修改配置" });
-    fireEvent.click(buttons[1]);
-    fireEvent.change(screen.getByLabelText("邮箱账号"), {
-      target: { value: "student@sjtu.edu.cn" },
-    });
-    fireEvent.change(screen.getByLabelText("邮箱密码"), {
-      target: { value: "private-password" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
-    await waitFor(() =>
-      expect(updateSettings).toHaveBeenCalledWith({
-        mail_account: "student@sjtu.edu.cn",
-      }),
-    );
-    expect(saveCredential).toHaveBeenCalledWith(
-      "mail",
-      "private-password",
-      "student@sjtu.edu.cn",
-    );
-  });
-
   it.each([
     [0, "Canvas Access Token"],
-    [1, "邮箱密码"],
-    [2, "UserToken"],
-    [3, "API Key"],
+    [1, "API Key"],
   ])("凭据 %s 默认隐藏，可切换且取消后清空并重新隐藏", async (index, label) => {
     render(<SettingsView />);
     const buttons = await screen.findAllByRole("button", { name: "修改配置" });

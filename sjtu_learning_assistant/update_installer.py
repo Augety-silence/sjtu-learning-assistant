@@ -5,6 +5,7 @@ import ctypes
 import json
 import os
 import plistlib
+import posixpath
 import re
 import shutil
 import stat
@@ -74,6 +75,60 @@ def extract_windows_package(package: Path, output: Path) -> Path:
     return candidates[0].parent
 
 
+def extract_macos_package(package: Path, output: Path) -> Path:
+    """检查 ZIP 路径与 bundle 内部链接后，使用 ditto 保留 Mac 应用权限。"""
+    with zipfile.ZipFile(package) as archive:
+        infos = archive.infolist()
+        if len(infos) > 50_000 or sum(i.file_size for i in infos) > 4 * 1024 ** 3:
+            raise UpdateServiceError('Mac 安装包超出解压预算。')
+        seen, roots, links = set(), set(), set()
+        for info in infos:
+            name = getattr(info, 'orig_filename', info.filename).rstrip('/')
+            parts = name.split('/')
+            kind = stat.S_IFMT(info.external_attr >> 16)
+            if (not name or '\\' in name or ':' in name or len(name) > 1024
+                    or any(p in {'', '.', '..'} for p in parts)
+                    or any(ord(c) < 32 for c in name) or info.flag_bits & 1
+                    or kind not in {0, stat.S_IFREG, stat.S_IFDIR, stat.S_IFLNK}):
+                raise UpdateServiceError('Mac 安装包含不安全文件路径。')
+            folded = name.casefold()
+            if folded in seen:
+                raise UpdateServiceError('Mac 安装包含重复路径。')
+            seen.add(folded)
+            if parts[0] != '__MACOSX':
+                if not parts[0].endswith('.app'):
+                    raise UpdateServiceError('Mac 安装包仅允许应用及资源元数据。')
+                roots.add(parts[0])
+            if info.file_size > 1024 ** 3 or (info.file_size > 1024 ** 2 and info.file_size > max(info.compress_size, 1) * 500):
+                raise UpdateServiceError('Mac 安装包压缩比例异常。')
+            if kind == stat.S_IFLNK:
+                if info.file_size > 4096 or parts[0] == '__MACOSX':
+                    raise UpdateServiceError('Mac 安装包含不安全链接。')
+                try:
+                    target = archive.read(info).decode('utf-8')
+                except (ValueError, UnicodeError):
+                    raise UpdateServiceError('Mac 安装包含无效链接。') from None
+                resolved = posixpath.normpath(posixpath.join(posixpath.dirname(name), target))
+                if (not target or target.startswith('/') or '\\' in target or ':' in target
+                        or any(ord(c) < 32 for c in target)
+                        or not resolved.startswith(parts[0] + '/') or len(parts) == 1):
+                    raise UpdateServiceError('Mac 安装包含越界链接。')
+                links.add(folded)
+        if len(roots) != 1:
+            raise UpdateServiceError('Mac 安装包缺少唯一应用。')
+        # 防止解压时先创建链接，再通过该链接写入另一个位置。
+        for name in seen:
+            parents = PurePosixPath(name).parents
+            if any(str(parent) in links for parent in parents):
+                raise UpdateServiceError('Mac 安装包试图通过链接写入文件。')
+    output.mkdir(mode=0o700)
+    _run(['/usr/bin/ditto', '-x', '-k', str(package), str(output)])
+    app = output / next(iter(roots))
+    if not app.is_dir() or app.is_symlink():
+        raise UpdateServiceError('Mac 安装包缺少有效应用目录。')
+    return app
+
+
 def prepare_package(package: Path, target: Path, version: str, job: Path) -> Path:
     SemanticVersion.parse(version)
     if not target.is_dir() or target.is_symlink():
@@ -85,7 +140,13 @@ def prepare_package(package: Path, target: Path, version: str, job: Path) -> Pat
     except OSError as exc:
         raise UpdateServiceError('当前安装目录不可写，请从发布页安装到有权限的位置。') from exc
     try:
-        if sys.platform == 'darwin':
+        if sys.platform == 'darwin' and package.suffix.casefold() == '.zip':
+            app = extract_macos_package(package, job / 'extracted')
+            validate_macos_bundle(app, target, version)
+            shutil.copytree(app, staged, symlinks=True, dirs_exist_ok=True)
+            validate_macos_bundle(staged, target, version)
+            executable = staged / 'Contents/MacOS/SJTU Learning Assistant'
+        elif sys.platform == 'darwin':
             mount = job / 'mount'
             mount.mkdir()
             attached = False

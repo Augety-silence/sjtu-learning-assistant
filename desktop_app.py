@@ -72,6 +72,8 @@ from sjtu_learning_assistant.video_service import parse_remote_source_id, SJTUVi
 from sjtu_learning_assistant.update_service import UpdateServiceError
 from sjtu_learning_assistant.timetable import TimetableError, TimetableService
 from sjtu_learning_assistant.jaccount import JAccountError, JAccountService
+from sjtu_learning_assistant.campus_sso import CampusSSOError, CampusSSOService
+from sjtu_learning_assistant.mail_sync import MailCheckError
 from sjtu_learning_assistant.jaccount_content import JAccountContent
 from sjtu_learning_assistant.dashboard_service import (
     DashboardError,
@@ -473,6 +475,7 @@ class DesktopBridge:
         self._timetable = timetable_service
         self._jaccount = jaccount_service
         self._jaccount_content = None
+        self._campus_sso = None
         self._picked_files: set[str] = set()
         self._multi_file_picker = multi_file_picker
         self._folder_picker = folder_picker
@@ -607,6 +610,7 @@ class DesktopBridge:
             "ai_config_change_reject": lambda payload:self._ai_config_change(payload,'reject'),
             "ai_file_change_apply": self._ai_file_change_apply,
             "ai_file_change_reject": self._ai_file_change_reject,
+            "ai_file_change_export": self._ai_file_change_export,
             "ai_file_change_preview": lambda payload: service.ai_file_change_preview(self._ai_change_id(payload)),
             "ai_file_change_open": lambda payload: service.ai_file_change_open(self._ai_change_id(payload)),
             "ai_file_change_reveal": lambda payload: service.ai_file_change_open(self._ai_change_id(payload), reveal=True),
@@ -632,14 +636,21 @@ class DesktopBridge:
             "calendar_events": self._calendar,
             "timetable_status": self._timetable_status,
             "jaccount_status": self._jaccount_status,
+            "jaccount_diagnose": self._jaccount_diagnose,
             "jaccount_configure": self._jaccount_configure,
             "jaccount_validate_client": self._jaccount_validate_client,
             "jaccount_disconnect": self._jaccount_disconnect,
             "jaccount_authorize": self._jaccount_authorize,
             "jaccount_complete": self._jaccount_complete,
+            "jaccount_cancel": self._jaccount_cancel,
+            "jaccount_academics": self._jaccount_academics,
             "jaccount_sync": self._jaccount_sync,
             "jaccount_ablation": self._jaccount_ablation,
             "jaccount_mail_metadata": self._jaccount_mail_metadata,
+            "campus_sso_status": self._campus_sso_status,
+            "campus_sso_login": self._campus_sso_login,
+            "campus_sso_connect": self._campus_sso_connect,
+            "campus_sso_disconnect": self._campus_sso_disconnect,
             "timetable_schedule": self._timetable_schedule,
             "timetable_preview_local_file": self._timetable_preview,
             "timetable_commit_preview": self._timetable_commit,
@@ -720,7 +731,7 @@ class DesktopBridge:
             if sys.platform=='darwin' and getattr(self,'_campus_view_provider',None):
                 from sjtu_learning_assistant.campus_web_native_host import native_launcher
                 options['launcher']=native_launcher(self._campus_view_provider)
-            self._campus_browser = CampusWebService(APP_SUPPORT_DIR, **options, cloud_token_handler=lambda token: self._service.save_credential("cloud", token))
+            self._campus_browser = CampusWebService(APP_SUPPORT_DIR, **options)
         return self._campus_browser
 
     def _campus_web(self, operation: str, payload: Mapping[str, Any]):
@@ -729,7 +740,7 @@ class DesktopBridge:
         elif operation == "open":
             _only_keys(payload, {"site", "profile"})
         elif operation == 'mount':
-            _only_keys(payload, {'site','profile','rect','visible','detached','revision','lease_ms'})
+            _only_keys(payload, {'site','profile','rect','visible','detached','revision','lease_ms','viewport','fit_content'})
         elif operation == 'navigate':
             _only_keys(payload, {'site','profile','action','url'})
         elif operation == 'access':
@@ -743,7 +754,7 @@ class DesktopBridge:
         if operation == "status":
             mode=self._service._effective_settings().campus_web_access_mode if hasattr(self,"_service") else "confirm"
             return dict(self._campus_browser.status(include_address=True),access_mode=mode)
-        if operation == 'mount':return self._campus_browser.mount(payload.get('site'),payload.get('profile','default'),payload.get('rect'),visible=payload.get('visible',True),detached=payload.get('detached',False),revision=payload.get('revision'),lease_ms=payload.get('lease_ms'))
+        if operation == 'mount':return self._campus_browser.mount(payload.get('site'),payload.get('profile','default'),payload.get('rect'),visible=payload.get('visible',True),detached=payload.get('detached',False),revision=payload.get('revision'),lease_ms=payload.get('lease_ms'),viewport=payload.get('viewport'),fit_content=payload.get('fit_content',False))
         if operation == 'navigate':return self._campus_browser.navigate(payload.get('site'),payload.get('profile','default'),payload.get('action'),payload.get('url'))
         if operation == "open":
             return self._campus_browser.open(payload.get("site"), payload.get("profile", "default"))
@@ -1289,6 +1300,18 @@ class DesktopBridge:
 
     def _ai_file_change_apply(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         return self._service.ai_file_change_apply(self._ai_change_id(payload))
+
+    def _ai_file_change_export(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        ident = self._ai_change_id(payload)
+        change = self._service.ai_file_change_get(ident)
+        if not change.get('artifact') or change.get('status') not in ('pending', 'applied'):
+            raise DashboardError('此记录没有可导出的 Office 文件。')
+        if self._save_file_picker is None:
+            raise DashboardError('当前环境不支持另存为。')
+        destination = self._save_file_picker(safe_local_filename(change['artifact']['name']))
+        if not destination:
+            return dict(status='cancelled')
+        return self._service.ai_file_change_export(ident, destination)
 
     def _ai_file_change_reject(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         return self._service.ai_file_change_reject(self._ai_change_id(payload))
@@ -2033,6 +2056,44 @@ class DesktopBridge:
             self._timetable.jaccount = self._jaccount
         return self._jaccount
 
+    def _campus_sso_service(self):
+        if self._campus_sso is None:
+            self._campus_sso = CampusSSOService(APP_SUPPORT_DIR)
+        return self._campus_sso
+
+    def _campus_sso_status(self, payload):
+        _empty_payload(payload)
+        service = self._campus_sso_service()
+        service.has_login()
+        return service.status()
+
+    def _campus_sso_login(self, payload):
+        _empty_payload(payload)
+        campus = self._campus_service()
+        campus.prepare_login('default')
+        self._campus_sso_service().enable_login()
+        # 从官方邮箱入口生成 jasjtumail 登录参数，不重用旧 returl/se。
+        return campus.navigate('mail', 'default', 'url', 'https://mail.sjtu.edu.cn/')
+
+    def _campus_sso_disconnect(self, payload):
+        _empty_payload(payload)
+        return self._campus_sso_service().disconnect()
+
+    def _campus_sso_connect(self, payload):
+        _empty_payload(payload)
+        service = self._campus_sso_service()
+        if not service.has_login():
+            raise CampusSSOError("请先在应用内完成一次校园登录。", "needs_login")
+        from sjtu_learning_assistant.campus_cloud import CampusCloudPanProvider
+        with CampusCloudPanProvider(campus_sso=service) as cloud:
+            cloud.get_space_credentials()
+        account = service.mail_account()
+        # 身份由邮箱令牌确认；不会让设置中的旧账号影响当前授权。
+        self._service.update_settings({"mail_account": account})
+        service.retire_legacy_configuration()
+        # 附件读取交给原有后台同步进程及其互斥机制，不阻塞配置窗口。
+        return {"status": service.status(), "sync": self._service.trigger_sync(), "mail_count": 0}
+
     def _jaccount_contents(self):
         if self._jaccount_content is None:
             self._jaccount_content = JAccountContent(self._jaccount_service(),
@@ -2051,6 +2112,10 @@ class DesktopBridge:
         _empty_payload(payload)
         return self._jaccount_service().validate_client()
 
+    def _jaccount_diagnose(self, payload):
+        _empty_payload(payload)
+        return self._jaccount_service().diagnose()
+
     def _jaccount_disconnect(self, payload):
         _empty_payload(payload)
         return self._jaccount_service().disconnect()
@@ -2058,11 +2123,26 @@ class DesktopBridge:
     def _jaccount_authorize(self, payload):
         _empty_payload(payload)
         import webbrowser
+        self._jaccount_service().check_authorization_entry()
+        campus = self._campus_service()
+        if campus.supported:
+            campus.prepare_login('default')
+            result = self._jaccount_service().begin_authorization(embedded=True)
+            campus.navigate('mail', 'default', 'url', result['url'])
+            return {"state": "authorizing", "automatic_callback": True, "presentation": "embedded"}
         result = self._jaccount_service().begin_authorization()
         if not webbrowser.open(result["url"]):
             self._jaccount_service().close_callback()
             raise JAccountError("browser_unavailable", "无法打开登录浏览器，请检查默认浏览器设置。")
-        return {"state": "authorizing", "automatic_callback": result["automatic_callback"]}
+        return {"state": "authorizing", "automatic_callback": result["automatic_callback"], "presentation": "external"}
+
+    def _jaccount_cancel(self, payload):
+        _empty_payload(payload)
+        return self._jaccount_service().cancel_authorization()
+
+    def _jaccount_academics(self, payload):
+        _empty_payload(payload)
+        return self._jaccount_contents().academic_records()
 
     def _jaccount_complete(self, payload):
         _only_keys(payload, {"callback_url"})
@@ -2484,6 +2564,8 @@ class DesktopBridge:
             CloudStorageError,
             TimetableError,
             JAccountError,
+            CampusSSOError,
+            MailCheckError,
             NativeCalendarError,
             CalendarExportError,
         ) as exc:
@@ -2492,7 +2574,7 @@ class DesktopBridge:
             code = (
                 cloud_error_code(exc)
                 if action.startswith("drive_") and isinstance(exc, CloudStorageError)
-                else exc.code if isinstance(exc, JAccountError) else "operation_failed"
+                else exc.code if isinstance(exc, (JAccountError, CampusSSOError)) else "operation_failed"
             )
             return {
                 "ok": False,
@@ -3013,13 +3095,13 @@ def _initialize_keychain(service, *, retry=False, migrate_interactively=False):
     from sjtu_learning_assistant.unified_keychain import enabled, unified_backend
     if not enabled():
         return
-    if migrate_interactively:
-        from sjtu_learning_assistant.credential_migration import migrate_credentials, migration_status
-        backend = unified_backend()
-        pending = migration_status(backend.native)
-        # 首次重试先禁止弹窗检查；只有已提示一次授权的迁移按钮才申请读取。
-        migrate_credentials(store=backend.native, allow_one_time_read=pending['state'] == 'authorization_required')
-    state = unified_backend().initialize(retry=retry, migrate_interactively=False, interactive=False)
+    from sjtu_learning_assistant.credential_migration import migrate_credentials, migration_status
+    backend = unified_backend()
+    pending = migration_status(backend.native)
+    # 老版本首次启动自动尝试无交互迁移；受阻后只在用户点迁移按钮时重试。
+    if migrate_interactively or pending['state'] == 'not_started':
+        migrate_credentials(store=backend.native, allow_one_time_read=migrate_interactively)
+    state = backend.initialize(retry=retry, migrate_interactively=False, interactive=False)
     if state["state"] == "ready":
         try:
             service._external_mcp().migrate_credentials()
@@ -3288,6 +3370,8 @@ def run_desktop_app() -> int:
         if bridge is not None and bridge._jaccount is not None:
             _close_quietly("统一登录回调", bridge._jaccount.close_callback)
             _close_quietly("统一登录连接", bridge._jaccount.client.close)
+        if bridge is not None and getattr(bridge, "_campus_sso", None) is not None:
+            _close_quietly("校园内容连接", bridge._campus_sso.close)
         if scheduler is not None:
             _close_quietly("计划调度器", scheduler.stop)
         if backup_manager is not None:
@@ -3316,6 +3400,13 @@ def main() -> int:
     if tuple(sys.argv[1:2]) == ("--local-credentials-status",):
         from sjtu_learning_assistant.local_credential_self_test import main as local_credentials_test
         return local_credentials_test(sys.argv[2:])
+    if tuple(sys.argv[1:2]) == ("--mcp-config-self-test",):
+        from sjtu_learning_assistant.mcp_config_self_test import main as mcp_config_test
+        return mcp_config_test(sys.argv[2:])
+    if tuple(sys.argv[1:2]) == ("--mcp-config-fixture",):
+        from sjtu_learning_assistant.mcp_config_self_test import fixture_server
+        fixture_server()
+        return 0
     if tuple(sys.argv[1:2]) == ("--config-self-test",):
         from sjtu_learning_assistant.config_self_test import main as config_test
         return config_test(sys.argv[2:])

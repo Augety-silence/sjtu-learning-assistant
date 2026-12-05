@@ -1,0 +1,2 @@
+from sjtu_learning_assistant.version_bridge import runtime_entry
+runtime_entry()

@@ -1,16 +1,19 @@
 import {
   Check,
   ChevronRight,
+  Download,
   Eye,
   FilePen,
   FolderOpen,
   LoaderCircle,
   Presentation,
+  Table2,
   X,
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useId, useState } from "react";
 import {
   applyAiFileChange,
+  exportAiFileChange,
   getAiFileChange,
   openAiFileChange,
   previewAiFileChange,
@@ -91,6 +94,8 @@ export function AIFileChangeCard({ changeId }: { changeId: string }) {
   >(null);
   const [preview, setPreview] = useState<MaterialPreview | null>(null);
   const [open, setOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportNote, setExportNote] = useState("");
   const [reload, setReload] = useState(0);
   const diffId = useId();
 
@@ -169,6 +174,8 @@ export function AIFileChangeCard({ changeId }: { changeId: string }) {
         <span className="ai-file-change-icon">
           {change.artifact?.format === "pptx" ? (
             <Presentation aria-hidden="true" />
+          ) : change.artifact?.format === "xlsx" ? (
+            <Table2 aria-hidden="true" />
           ) : (
             <FilePen aria-hidden="true" />
           )}
@@ -184,7 +191,9 @@ export function AIFileChangeCard({ changeId }: { changeId: string }) {
                 {Math.ceil(change.artifact.size / 1024)} KB
                 {change.artifact.format === "pptx"
                   ? ` · ${change.artifact.unit_count} 页`
-                  : ""}{" "}
+                  : change.artifact.format === "xlsx"
+                    ? ` · ${change.artifact.unit_count} 张表`
+                    : ""}{" "}
                 · 已校验
               </span>
             ) : (
@@ -208,7 +217,33 @@ export function AIFileChangeCard({ changeId }: { changeId: string }) {
           {change.error || error}
         </p>
       )}
+      {exportNote && <p role="status">{exportNote}</p>}
       <footer className="ai-file-change-footer">
+        {change.artifact && ["pending", "applied"].includes(change.status) && (
+          <button
+            type="button"
+            disabled={exporting || busy !== null}
+            onClick={async () => {
+              setExporting(true);
+              setExportNote("");
+              try {
+                const result = await exportAiFileChange(change.change_id);
+                if (result.status === "exported")
+                  setExportNote(`已另存为 ${result.name}`);
+              } catch (error) {
+                setExportNote(
+                  error instanceof Error ? error.message : "另存为失败",
+                );
+              } finally {
+                setExporting(false);
+              }
+            }}
+          >
+            <Download aria-hidden="true" />
+            {exporting ? "正在另存为…" : "另存为"}
+          </button>
+        )}
+
         {change.artifact && ["pending", "applied"].includes(change.status) && (
           <button
             type="button"

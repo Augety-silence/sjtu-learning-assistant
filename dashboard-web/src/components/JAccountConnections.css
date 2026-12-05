@@ -1,4 +1,5 @@
-.jaccount-dialog { width: min(720px, calc(100vw - 32px)); }
+:root[data-ui-release="2"] .extension-modal.jaccount-dialog { width: min(720px, calc(100vw - 48px)); }
+:root[data-ui-release="2"] .jaccount-dialog .extension-modal-body { padding: 16px 20px; }
 .jaccount-panel { display: grid; gap: 16px; min-width: 0; overflow-wrap: anywhere; }
 .jaccount-panel p { margin: 0; }
 .jaccount-panel form, .jaccount-panel fieldset, .jaccount-panel label { display: grid; gap: 8px; min-width: 0; }
@@ -13,3 +14,5 @@
 .jaccount-panel summary { cursor: pointer; }
 .jaccount-mail-list { max-height: 260px; overflow: auto; margin: 0; padding-left: 20px; }
 .jaccount-callback { display: grid; gap: 8px; }
+.campus-connections { display: grid; gap: 12px; min-width: 0; }
+.campus-login-viewport { height: min(460px, calc(100dvh - 310px)); min-height: 240px; overflow: hidden; border: 1px solid var(--v2-line); border-radius: 8px; }

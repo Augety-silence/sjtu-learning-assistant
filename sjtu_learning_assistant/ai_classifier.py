@@ -32,6 +32,7 @@ from sjtu_learning_assistant.ai_limits import (
     MAX_OUTPUT_TOKENS_PER_CALL,
     MAX_TOOL_ARGUMENT_CHARS,
     MAX_CHAT_TOOL_DEFINITIONS,
+    MAX_CHAT_TOOL_DEFINITION_CHARS,
     STREAM_IDLE_TIMEOUT_SECONDS,
 )
 from sjtu_learning_assistant.material_classifier import CATEGORY_ORDER
@@ -754,13 +755,17 @@ class OpenAIClassificationClient:
             )
         request_messages.extend(clean_messages)
         if tools is not None:
-            if type(tools) is not list or len(tools) > MAX_CHAT_TOOL_DEFINITIONS:
-                raise AIClassificationError("AI 工具定义无效。")
+            if type(tools) is not list:
+                raise AIClassificationError("AI 工具定义须为列表。")
+            if len(tools) > MAX_CHAT_TOOL_DEFINITIONS:
+                raise AIClassificationError(f"AI 工具数量超过单次请求上限（{len(tools)}/{MAX_CHAT_TOOL_DEFINITIONS}）。")
             try:
                 encoded_tools = json.dumps(tools, ensure_ascii=False)
             except (TypeError, ValueError):
                 raise AIClassificationError("AI 工具定义无效。") from None
-            if len(encoded_tools) > 32_000 or any(
+            if len(encoded_tools) > MAX_CHAT_TOOL_DEFINITION_CHARS:
+                raise AIClassificationError(f"AI 工具定义超过单次请求字符预算（{len(encoded_tools)}/{MAX_CHAT_TOOL_DEFINITION_CHARS}）。")
+            if any(
                 type(item) is not dict
                 or item.get("type") != "function"
                 or type(item.get("function")) is not dict
@@ -898,13 +903,17 @@ class OpenAIClassificationClient:
             request_messages.append({"role": "system", "content": CHAT_SYSTEM_PROMPT})
         request_messages.extend(clean_messages)
         if tools is not None:
-            if type(tools) is not list or len(tools) > MAX_CHAT_TOOL_DEFINITIONS:
-                raise AIClassificationError("AI 工具定义无效。")
+            if type(tools) is not list:
+                raise AIClassificationError("AI 工具定义须为列表。")
+            if len(tools) > MAX_CHAT_TOOL_DEFINITIONS:
+                raise AIClassificationError(f"AI 工具数量超过单次请求上限（{len(tools)}/{MAX_CHAT_TOOL_DEFINITIONS}）。")
             try:
                 encoded_tools = json.dumps(tools, ensure_ascii=False)
             except (TypeError, ValueError):
                 raise AIClassificationError("AI 工具定义无效。") from None
-            if len(encoded_tools) > 32_000 or any(
+            if len(encoded_tools) > MAX_CHAT_TOOL_DEFINITION_CHARS:
+                raise AIClassificationError(f"AI 工具定义超过单次请求字符预算（{len(encoded_tools)}/{MAX_CHAT_TOOL_DEFINITION_CHARS}）。")
+            if any(
                 type(item) is not dict
                 or item.get("type") != "function"
                 or type(item.get("function")) is not dict

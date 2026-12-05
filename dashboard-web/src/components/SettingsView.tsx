@@ -2,11 +2,9 @@ import {
   AudioLines,
   BookOpen,
   Bot,
-  Cloud,
   Database,
   ExternalLink,
   KeyRound,
-  Mail,
   PackageOpen,
   Pencil,
   ShieldCheck,
@@ -85,7 +83,7 @@ const CONFIGURATION_GUIDE_URL =
   "https://my.feishu.cn/wiki/S1RywYx2gilgEtkOne0cTsqpnzd";
 const OFFICIAL_RELEASE_URL =
   "https://github.com/Augety-silence/sjtu-learning-assistant/releases/latest";
-type ConfigKind = "canvas" | "mail" | "cloud" | "ai";
+type ConfigKind = "canvas" | "ai";
 
 const themeOptions = [
   {
@@ -109,18 +107,6 @@ const configMeta = {
     placeholder: "粘贴 Canvas Access Token",
     icon: Database,
   },
-  mail: {
-    title: "交大邮箱",
-    secretLabel: "邮箱密码",
-    placeholder: "输入邮箱密码",
-    icon: Mail,
-  },
-  cloud: {
-    title: "交大云盘",
-    secretLabel: "UserToken",
-    placeholder: "粘贴交大云盘 UserToken",
-    icon: Cloud,
-  },
   ai: {
     title: "AI 模型",
     secretLabel: "API Key",
@@ -141,7 +127,6 @@ export function SettingsView({
   const [busy, setBusy] = useState("");
   const [editing, setEditing] = useState<ConfigKind | null>(null);
   const [asrEditing, setASREditing] = useState(false);
-  const [mailAccount, setMailAccount] = useState("");
   const [aiBaseUrl, setAiBaseUrl] = useState("");
   const [aiModel, setAiModel] = useState("");
   const [secret, setSecret] = useState("");
@@ -165,7 +150,6 @@ export function SettingsView({
       setStatus(next);
       applyChatDisplay(next);
       applyMailResourcePolicy(next);
-      setMailAccount(next.mail_account);
       setAiBaseUrl(next.ai_base_url);
       setAiModel(next.ai_model);
       onThemeModeChange?.(next.theme_mode);
@@ -279,13 +263,7 @@ export function SettingsView({
     let partial: SettingsStatus | null = null;
     try {
       let next = status as SettingsStatus;
-      if (editing === "mail") {
-        next = await updateSettings({ mail_account: mailAccount.trim() });
-        partial = next;
-        if (secret.trim()) {
-          next = await saveCredential("mail", secret, mailAccount.trim());
-        }
-      } else if (editing === "ai") {
+      if (editing === "ai") {
         next = await updateSettings({
           ai_base_url: aiBaseUrl.trim(),
           ai_model: aiModel,
@@ -326,14 +304,7 @@ export function SettingsView({
       return;
     startBusy(`delete-${editing}`);
     try {
-      applyStatus(
-        await deleteCredential(
-          editing,
-          editing === "mail"
-            ? (status?.mail_account ?? mailAccount).trim()
-            : "",
-        ),
-      );
+      applyStatus(await deleteCredential(editing));
       setSecret("");
       // 关闭弹窗以把焦点还给“修改配置”触发按钮；否则删除后焦点会落到 <body>。
       setEditing(null);
@@ -514,8 +485,6 @@ export function SettingsView({
 
   const savedByKind: Record<ConfigKind, boolean> = {
     canvas: status.canvas_token_saved,
-    mail: status.mail_password_saved,
-    cloud: status.cloud_token_saved,
     ai: status.ai_key_saved,
   };
   const isFirstConfig = !Object.values(savedByKind).some(Boolean);
@@ -887,19 +856,16 @@ export function SettingsView({
                     ? "test"
                     : null
             }
-            mailAccount={mailAccount}
             aiBaseUrl={aiBaseUrl}
             aiModel={aiModel}
             secret={secret}
             storageName={status.credential_storage_name}
             triggerRef={configTriggerRef}
-            onMailAccount={setMailAccount}
             onAiBaseUrl={setAiBaseUrl}
             onAiModel={setAiModel}
             onSecret={setSecret}
             onClose={() => {
               if (busy) return;
-              setMailAccount(status.mail_account);
               setAiBaseUrl(status.ai_base_url);
               setAiModel(status.ai_model);
               // 关闭即清掉内存中未提交的明文凭据，避免残留在组件 state。
@@ -912,11 +878,6 @@ export function SettingsView({
             onSchoolConnected={applyStatus}
             onSchoolBusy={handleSchoolBusy}
             onSchoolModel={(model) => void update({ ai_model: model })}
-            onCloudConnected={() =>
-              void getSettings()
-                .then(applyStatus)
-                .catch(() => setError("云盘凭据已保存，但状态暂时无法刷新。"))
-            }
           />
         )}
       </AnimatePresence>
@@ -929,13 +890,11 @@ function ConfigDialog({
   saved,
   busy,
   busyAction,
-  mailAccount,
   aiBaseUrl,
   aiModel,
   secret,
   storageName,
   triggerRef,
-  onMailAccount,
   onAiBaseUrl,
   onAiModel,
   onSecret,
@@ -943,7 +902,6 @@ function ConfigDialog({
   onSave,
   onDelete,
   onTestAI,
-  onCloudConnected,
   onSchoolConnected,
   onSchoolBusy,
   onSchoolModel,
@@ -952,13 +910,11 @@ function ConfigDialog({
   saved: boolean;
   busy: boolean;
   busyAction: "save" | "delete" | "test" | null;
-  mailAccount: string;
   aiBaseUrl: string;
   aiModel: string;
   secret: string;
   storageName: string;
   triggerRef: RefObject<HTMLButtonElement | null>;
-  onMailAccount: (value: string) => void;
   onAiBaseUrl: (value: string) => void;
   onAiModel: (value: string) => void;
   onSecret: (value: string) => void;
@@ -966,7 +922,6 @@ function ConfigDialog({
   onSave: (event: FormEvent) => void;
   onDelete: () => void;
   onTestAI: () => void;
-  onCloudConnected?: () => void;
   onSchoolConnected: (status: SettingsStatus) => void;
   onSchoolBusy: (busy: boolean) => void;
   onSchoolModel: (model: string) => void;
@@ -982,37 +937,7 @@ function ConfigDialog({
       : "custom",
   );
   const schoolMode = kind === "ai" && aiSource === "school";
-  const [webLogin, setWebLogin] = useState("");
-  const [webLoginActive, setWebLoginActive] = useState(false);
-  useEffect(() => {
-    if (kind !== "cloud" || !webLoginActive) return;
-    let alive = true;
-    const timer = window.setInterval(() => {
-      void invoke<{ cloud_connection?: { status: string } }>(
-        "campus_web_status",
-      )
-        .then((row) => {
-          if (!alive) return;
-          if (row.cloud_connection?.status === "connected") {
-            setWebLogin("已自动连接，无需复制 UserToken。");
-            setWebLoginActive(false);
-            onCloudConnected?.();
-          } else if (row.cloud_connection?.status === "failed") {
-            setWebLogin("自动验证未完成，将稍后重试；可继续使用手动配置。");
-          }
-        })
-        .catch(() => {
-          if (alive) setWebLogin("暂时无法读取自动连接状态。");
-        });
-    }, 1500);
-    return () => {
-      alive = false;
-      window.clearInterval(timer);
-    };
-  }, [kind, webLoginActive, onCloudConnected]);
-  const canSave =
-    (kind === "mail" ? Boolean(mailAccount.trim()) : true) &&
-    (kind === "ai" || kind === "mail" ? true : Boolean(secret.trim()));
+  const canSave = kind === "ai" || Boolean(secret.trim());
 
   useModalFocus(dialogRef, onClose, {
     initialFocusRef: closeButtonRef,
@@ -1176,24 +1101,6 @@ function ConfigDialog({
                   </select>
                 </label>
               )}
-            {kind === "mail" && (
-              <label>
-                <span>邮箱账号</span>
-                <input
-                  aria-label="邮箱账号"
-                  type="text"
-                  value={mailAccount}
-                  onChange={(event) => onMailAccount(event.target.value)}
-                  placeholder="name@sjtu.edu.cn"
-                  inputMode="email"
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  autoComplete="username"
-                  required
-                />
-              </label>
-            )}
             {kind === "ai" && !schoolMode && (
               <>
                 <label>
@@ -1222,41 +1129,13 @@ function ConfigDialog({
                 </label>
               </>
             )}
-            {kind === "cloud" && (
-              <div className="credential-note">
-                <Button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => {
-                    void invoke("campus_web_open", {
-                      site: "drive",
-                      profile: "default",
-                    })
-                      .then(() => {
-                        setWebLogin("请在官方网页完成登录，登录后自动连接。");
-                        setWebLoginActive(true);
-                      })
-                      .catch((reason) =>
-                        setWebLogin(
-                          reason instanceof Error
-                            ? reason.message
-                            : "网页登录入口未打开。",
-                        ),
-                      );
-                  }}
-                >
-                  网页登录并自动连接
-                </Button>
-                {webLogin && <span role="status">{webLogin}</span>}
-              </div>
-            )}
             {!schoolMode && (
               <SecretInput
                 key={kind}
                 label={meta.secretLabel}
                 hint={`${meta.secretLabel}${
                   saved
-                    ? kind === "mail" || kind === "ai"
+                    ? kind === "ai"
                       ? "（留空则保持不变）"
                       : "（已保存；如需更换请输入新的凭据）"
                     : ""
@@ -1264,10 +1143,8 @@ function ConfigDialog({
                 value={secret}
                 onChange={onSecret}
                 placeholder={meta.placeholder}
-                autoComplete={
-                  kind === "mail" && saved ? "current-password" : "new-password"
-                }
-                required={kind !== "mail" && kind !== "ai" && !saved}
+                autoComplete="new-password"
+                required={kind !== "ai" && !saved}
                 active={!busy && isPresent}
               />
             )}

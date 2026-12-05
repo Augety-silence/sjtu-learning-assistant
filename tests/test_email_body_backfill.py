@@ -207,6 +207,7 @@ class SyncMailBackfillIsolationTests(unittest.TestCase):
         persisted = Mock(fetched=0, inserted=0, updated=0)
         engine = object()
         with (
+            patch("sjtu_learning_assistant.campus_sso.CampusSSOService") as campus_sso,
             patch("sync_data_to_db.get_password", return_value=("secret", "test")),
             patch("sync_data_to_db.get_sync_state", return_value=None),
             patch("sync_data_to_db.fetch_incremental_mail", return_value=incremental),
@@ -220,6 +221,7 @@ class SyncMailBackfillIsolationTests(unittest.TestCase):
                 side_effect=MailCheckError("sensitive server detail"),
             ),
         ):
+            campus_sso.return_value.has_login.return_value = False
             sync_mail(engine, "student@example.com", 100)
 
         persist.assert_called_once_with(engine, incremental.messages, cursor="next-cursor")

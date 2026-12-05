@@ -8,9 +8,16 @@
       "description": "连接本地资料、已启用技能与 MCP 服务，按实际需求调用工具。",
       "skill": "skills/general.md",
       "allowed_tools": [
+        "campus_api_query",
+        "jaccount_api_status",
+        "jaccount_api_read",
         "get_app_guide",
         "get_system_config",
         "propose_system_config",
+        "get_mcp_config",
+        "save_mcp_config",
+        "verify_mcp_service",
+        "read_mcp_setup_doc",
         "get_knowledge_status",
         "list_courses",
         "search_course_files",
@@ -47,7 +54,11 @@
         "campus_web_read_export",
         "campus_survey_read",
         "propose_campus_survey_save",
-        "propose_campus_survey_publish"
+        "propose_campus_survey_publish",
+        "download_mcp_package",
+        "read_mcp_package_file",
+        "install_mcp_package",
+        "campus_web_download"
       ]
     },
     {

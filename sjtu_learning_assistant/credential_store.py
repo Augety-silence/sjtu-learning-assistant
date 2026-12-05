@@ -50,6 +50,9 @@ def credential_storage_name() -> str:
     if sys.platform == "win32":
         return "Windows 凭据管理器"
     if sys.platform == "darwin":
+        from sjtu_learning_assistant.unified_keychain import enabled
+        if enabled():
+            return "本机加密配置文件"
         return "macOS Keychain"
     return "系统安全存储"
 
@@ -96,11 +99,12 @@ def normalize_mail_account(value: object) -> str:
 
 def keychain_item_exists(service: str, account: str) -> bool:
     if sys.platform == "darwin":
-        from sjtu_learning_assistant.unified_keychain import enabled, cached_presence
+        from sjtu_learning_assistant.unified_keychain import enabled, unified_backend
         if enabled():
-            known = cached_presence(service, account)
-            if known is not None:
-                return known
+            # 本机文件可读才算已配置，旧钥匙串元数据不能代替可用凭据。
+            backend = unified_backend()
+            backend._load()
+            return backend.exists(service, account) is True
     if sys.platform != "darwin":
         try:
             return _keyring().get_password(service, account) is not None

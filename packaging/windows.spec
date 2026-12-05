@@ -41,6 +41,9 @@ datas = [
     *collect_data_files("pptx"),
     *copy_metadata("python-docx"),
     *copy_metadata("python-pptx"),
+    *copy_metadata("openpyxl"),
+    *copy_metadata("et-xmlfile"),
+    (str(ROOT / "licenses" / "Openpyxl.txt"), "licenses"),
     *copy_metadata("lxml"),
     *copy_metadata("XlsxWriter"),
 ]
@@ -104,7 +107,7 @@ analysis = Analysis(
     hiddenimports=hiddenimports,
     hookspath=[str(ROOT / "packaging" / "common-hooks"), str(ROOT / "packaging" / "windows-hooks")],
     hooksconfig={},
-    runtime_hooks=[str(ROOT / "packaging" / "runtime_hooks" / "ffmpeg.py")],
+    runtime_hooks=[str(ROOT / "packaging" / "runtime_hooks" / "ffmpeg.py"), str(ROOT / "packaging" / "runtime_hooks" / "version_bridge.py")],
     excludes=excludes,
     noarchive=False,
     optimize=1,

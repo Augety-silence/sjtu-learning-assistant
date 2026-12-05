@@ -16,6 +16,10 @@ from .office_integrity import MAX_OFFICE_BYTES, OfficeDocumentError, edit_office
 _apply_lock = threading.RLock()
 
 
+class OfficeInputError(AIWorkspaceError):
+    """生成规格校验失败，允许模型根据固定错误提示纠正参数。"""
+
+
 def _current(target):
     try:
         info = target.path.lstat()
@@ -28,8 +32,8 @@ def _current(target):
 
 def _format(target):
     format = target.path.suffix.casefold().lstrip('.')
-    if format not in {'docx', 'pptx'}:
-        raise AIWorkspaceError('Office 产物路径必须以 .docx 或 .pptx 结尾。')
+    if format not in {'docx', 'pptx', 'xlsx'}:
+        raise AIWorkspaceError('Office 产物路径必须以 .docx、.pptx 或 .xlsx 结尾。')
     return format
 
 
@@ -46,6 +50,8 @@ def _image_loader(workspace):
 
 
 def propose_office(workspace, relative, *, mode, document=None, xml_edits=None, summary=None):
+    if mode is None and isinstance(document,dict) and xml_edits is None:
+        mode='create'
     target = workspace._resolve(relative, allow_missing=True)
     format = _format(target)
     old = _current(target)
@@ -67,9 +73,9 @@ def propose_office(workspace, relative, *, mode, document=None, xml_edits=None, 
             if data == old:
                 raise AIWorkspaceError('Office 修改前后内容相同。')
         else:
-            raise AIWorkspaceError('Office mode 必须是 create 或 edit_xml。')
+            raise OfficeInputError('Office mode 必须是 create 或 edit_xml；新建文件用 mode="create" 并提供 document，修改XML用 mode="edit_xml" 并提供 xml_edits。')
     except OfficeDocumentError as exc:
-        raise AIWorkspaceError(str(exc)) from None
+        raise OfficeInputError(str(exc)) from None
     ident = uuid.uuid4().hex
     lines = list(difflib.unified_diff(previous_text.splitlines(), checked['text'].splitlines(),
                                      fromfile='原正文', tofile='新正文', lineterm=''))

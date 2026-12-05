@@ -143,7 +143,10 @@ class AutomaticUpdater:
         try:
             self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
             job = Path(tempfile.mkdtemp(prefix='job-', dir=self.root))
-            package = job / ('release.dmg' if sys.platform == 'darwin' else 'release.zip')
+            suffix = Path(plan.asset_name).suffix.casefold() if sys.platform == 'darwin' else '.zip'
+            if suffix not in {'.zip', '.dmg'}:
+                raise UpdateServiceError('当前安装包格式不支持自动安装。')
+            package = job / ('release' + suffix)
             last_write = 0.0
             def progress(received):
                 nonlocal last_write

@@ -15,11 +15,17 @@ from uuid import uuid4
 from .external_mcp import LOCK, command_path, write_json
 
 BUILTINS = (
-    ('course-navigator','课程导航'), ('material-manager','资料整理'),
-    ('deadline-coach','截止规划'), ('message-analyst','消息分析'),
-    ('review-planner','复习规划'), ('course-summarizer','课程总结'),
-    ('learning-diagnostics','学习诊断'), ('file-assistant','文件编辑'),
+    ('course-knowledge','课程与资料'), ('study-planning','学习与待办'),
+    ('file-assistant','文件编辑'),
+    ('sjtu-questionnaire','交大问卷'), ('mcp-configurator','MCP-connect'),
 )
+LEGACY_BUILTINS = {
+    'course-navigator':'course-knowledge','material-manager':'course-knowledge',
+    'course-summarizer':'course-knowledge','deadline-coach':'study-planning',
+    'review-planner':'study-planning','learning-diagnostics':'study-planning',
+    'message-analyst':'study-planning',
+}
+BUILTIN_SCRIPTS = {'mcp-configurator':frozenset({'scripts/make_config.py','scripts/check_config.py'})}
 
 
 def portable_zip_path(path: PurePosixPath) -> bool:
@@ -68,18 +74,35 @@ class SkillPackages:
         data=self.load()
         result=[]
         for identity,label in BUILTINS:
-            path=self.resource_root/'agent_presets/skills'/(identity+'.md')
+            folder=self.resource_root/'agent_presets/skills'/identity
+            packaged=folder/'SKILL.md'
+            path=packaged if packaged.is_file() else self.resource_root/'agent_presets/skills'/(identity+'.md')
             if not path.is_file():continue
             instructions=path.read_text(encoding='utf-8')
-            result.append(dict(id='builtin-'+identity,name=label,description=instructions.splitlines()[0].lstrip('# ')[:160],
-                               source='builtin',enabled=data.get('builtin_states',{}).get(identity,True),
-                               files=['SKILL.md'],entry='SKILL.md',allow_scripts=False,instructions=instructions))
+            description=instructions.splitlines()[0].lstrip('# ')[:160]
+            if instructions.startswith('---\n'):
+                import yaml
+                metadata=yaml.safe_load(instructions.split('---',2)[1])
+                if isinstance(metadata,dict) and isinstance(metadata.get('description'),str):
+                    description=metadata['description'][:240]
+            states=data.get('builtin_states',{})
+            inherited=[old for old,new in LEGACY_BUILTINS.items() if new==identity]
+            enabled=states.get(identity,any(states.get(old,True) for old in inherited) if inherited else True)
+            files=sorted(str(p.relative_to(folder)) for p in folder.rglob('*') if p.is_file()
+                         and not p.is_symlink() and not any(part.startswith('.') or part=='__pycache__' for part in p.relative_to(folder).parts)) if path==packaged else ['SKILL.md']
+            result.append(dict(id='builtin-'+identity,name=label,description=description,
+                               source='builtin',enabled=enabled,
+                               files=files,entry='SKILL.md',allow_scripts=bool(BUILTIN_SCRIPTS.get(identity)),instructions=instructions))
         for item in data.get('skills',[]):
-            result.append(dict(item,source='user',enabled=item.get('enabled',True),allow_scripts=item.get('allow_scripts',False),
+            instructions=(item.get('integration_notes','')+'\n\n'+item.get('instructions','')).strip()
+            result.append(dict(item,instructions=instructions,source='user',enabled=item.get('enabled',True),allow_scripts=item.get('allow_scripts',False),
                                files=item.get('files') or ['SKILL.md'],entry=item.get('entry') or 'SKILL.md'))
         return result
 
     def get(self, identity, *, enabled=False):
+        if isinstance(identity,str) and identity.startswith('builtin-'):
+            old=identity.removeprefix('builtin-')
+            identity='builtin-'+LEGACY_BUILTINS.get(old,old)
         item=next((i for i in self.list() if i['id']==identity),None)
         if item is None or enabled and not item['enabled']:
             raise SkillPackageError('技能不存在或已关闭。')
@@ -92,7 +115,7 @@ class SkillPackages:
             if item['source']=='builtin':
                 if delete or allow_scripts is not None:raise SkillPackageError('内置技能不能删除或执行外部脚本。')
                 if type(enabled) is not bool:raise SkillPackageError('技能状态无效。')
-                data.setdefault('builtin_states',{})[identity.removeprefix('builtin-')]=enabled
+                data.setdefault('builtin_states',{})[item['id'].removeprefix('builtin-')]=enabled
             else:
                 row=next(i for i in data['skills'] if i['id']==identity)
                 if delete:
@@ -190,20 +213,61 @@ class SkillPackages:
         if identities is None:return []
         if type(identities) is not list or len(identities)>8 or any(type(i) is not str for i in identities):
             raise SkillPackageError('最多选择8个已启用技能。')
-        return [self.get(i,enabled=True) for i in dict.fromkeys(identities)]
+        selected={}
+        for i in dict.fromkeys(identities):
+            item=self.get(i,enabled=True);selected[item['id']]=item
+        return list(selected.values())
+
+    def set_environment(self, identity, environment):
+        """导入技能的环境变量仅保存在本机加密库，不修改系统Shell配置。"""
+        import re
+        from .external_mcp import ExternalMCP, MCPClientError
+        row=self.get(identity,enabled=True)
+        if row['source']=='builtin' or not isinstance(environment,dict) or any(
+            not isinstance(k,str) or not re.fullmatch(r'[A-Z_][A-Z0-9_]{0,127}',k)
+            or not isinstance(v,str) for k,v in environment.items()):
+            raise SkillPackageError('技能环境变量格式无效。')
+        try:
+            manager=ExternalMCP(self.path.parent/'skill-env.json')
+            previous=manager._request_config(row.get('environment_config',{})).get('env',{})
+            config=manager._protect_config('skill:'+identity,{'env':{**previous,**environment}})
+        except MCPClientError as exc:raise SkillPackageError(str(exc)) from None
+        with LOCK:
+            data=self.load()
+            item=next(i for i in data['skills'] if i['id']==identity)
+            item['environment_config']=config
+            write_json(self.path,data)
+        return {'saved':True,'environment_names':list(config.get('env',{})),'values_stay_local':True}
+
+    def local_environment(self, identity):
+        from .external_mcp import ExternalMCP, MCPClientError
+        row=self.get(identity,enabled=True)
+        try:return ExternalMCP(self.path.parent/'skill-env.json')._request_config(row.get('environment_config',{})).get('env',{})
+        except MCPClientError as exc:raise SkillPackageError(str(exc)) from None
 
     def read(self, identity, path, offset=0, *, require_enabled=True):
         row=self.get(identity,enabled=require_enabled)
         if type(path) is not str or path not in row['files'] or type(offset) is not int or not 0<=offset<=200000:
             raise SkillPackageError('技能文件或读取位置无效。')
-        if row['source']=='builtin' or not row.get('sha256') and row['files']==['SKILL.md']:text=row['instructions']
+        if row['source']=='builtin' and path==row['entry'] or not row.get('sha256') and row['source']!='builtin' and row['files']==['SKILL.md']:text=row['instructions']
         else:
-            source=self._package_file(identity,path)
+            source=self._builtin_file(row,path) if row['source']=='builtin' else self._package_file(identity,path)
             if source.stat().st_size>1024*1024:
                 raise SkillPackageError('技能文件不能读取。')
             try:text=source.read_text(encoding='utf-8')
             except UnicodeError:raise SkillPackageError('此文件为二进制资源，不能作为文本读取。') from None
         return {'text':text[offset:offset+8000],'next_offset':offset+8000 if len(text)>offset+8000 else None}
+
+    def _builtin_file(self,row,path):
+        base=self.resource_root/'agent_presets/skills'/row['id'].removeprefix('builtin-')
+        candidate=base
+        if base.is_symlink():raise SkillPackageError('内置技能目录无效。')
+        for part in PurePosixPath(path).parts:
+            candidate=candidate/part
+            if candidate.is_symlink():raise SkillPackageError('技能文件不能是符号链接。')
+        if not candidate.is_file() or not candidate.resolve().is_relative_to(base.resolve()):
+            raise SkillPackageError('内置技能文件不可读取。')
+        return candidate
 
     def _package_file(self, identity, path):
         base=self.packages/identity
@@ -225,13 +289,18 @@ class SkillPackages:
             raise SkillPackageError('只能运行此技能 scripts 文件夹中已登记的脚本。')
         if type(args) is not list or len(args)>24 or any(type(a) is not str or len(a)>2000 or '\0' in a for a in args):
             raise SkillPackageError('脚本参数无效。')
-        script=self._package_file(identity,path)
+        if row['source']=='builtin':
+            if path not in BUILTIN_SCRIPTS.get(row['id'].removeprefix('builtin-'),()):
+                raise SkillPackageError('只允许运行内置配置检查与模板生成脚本。')
+            script=self._builtin_file(row,path)
+        else:script=self._package_file(identity,path)
         interpreter=script_interpreter(script.suffix.lower())
         run_id=uuid4().hex
         output=self.path.parent/'skill-output'/run_id;output.mkdir(parents=True)
+        private_env=self.local_environment(identity) if row['source']=='user' else {}
         with tempfile.TemporaryFile() as stdout,tempfile.TemporaryFile() as stderr:
             process=subprocess.Popen([interpreter,str(script),*args],cwd=output,stdout=stdout,stderr=stderr,
-                                     start_new_session=os.name!='nt',env=dict(os.environ,SJTU_SKILL_ROOT=str(script.parent.parent),SJTU_SKILL_OUTPUT=str(output)))
+                                     start_new_session=os.name!='nt',env=dict(os.environ,**private_env,SJTU_SKILL_ROOT=str(script.parent.parent),SJTU_SKILL_OUTPUT=str(output)))
             try:process.wait(timeout=45)
             except subprocess.TimeoutExpired:
                 if os.name=='nt':subprocess.run(['taskkill','/PID',str(process.pid),'/T','/F'],capture_output=True)
@@ -239,5 +308,8 @@ class SkillPackages:
                 process.wait();raise SkillPackageError('脚本执行超过45秒，已停止。') from None
             stdout.seek(0);stderr.seek(0)
             files=[str(p.relative_to(output)) for p in output.rglob('*') if p.is_file() and not p.is_symlink()][:100]
-            return dict(run_id=run_id,exit_code=process.returncode,text=stdout.read(16000).decode('utf-8',errors='replace'),
-                        error=stderr.read(4000).decode('utf-8',errors='replace') if process.returncode else '',files=files)
+            text=stdout.read(16000).decode('utf-8',errors='replace')
+            error=stderr.read(4000).decode('utf-8',errors='replace') if process.returncode else ''
+            for secret in private_env.values():
+                if secret:text=text.replace(secret,'[本机凭据]');error=error.replace(secret,'[本机凭据]')
+            return dict(run_id=run_id,exit_code=process.returncode,text=text,error=error,files=files)

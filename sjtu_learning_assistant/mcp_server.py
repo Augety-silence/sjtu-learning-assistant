@@ -361,6 +361,9 @@ def create_stdio_registry(engine, *, settings_store=None) -> ReadOnlyToolRegistr
         mail_account=settings.mail_account,
         workspace=workspace,
         native_calendar=native_calendar_service(),
+        official_queries=lambda raw: __import__(
+            'sjtu_learning_assistant.official_campus_queries', fromlist=['query_official_campus']
+        ).query_official_campus(raw, root=config_root),
     )
 
 

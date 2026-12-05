@@ -46,7 +46,10 @@ class CampusScrollView(AppKit.NSScrollView):
         if document is not None:
             clip=self.contentView();offset=clip.bounds().origin.x
             size=self.contentSize()
-            document.setFrame_(Foundation.NSMakeRect(0,0,max(1024,size.width),max(1,size.height)))
+            fitting=getattr(self,'fit_content',False)
+            width=max(1,size.width) if fitting else max(1024,size.width)
+            document.setFrame_(Foundation.NSMakeRect(0,0,width,max(1,size.height)))
+            document.setPageZoom_(min(1,max(.25,min(size.width/1060,size.height/700))) if fitting else 1)
             clip.scrollToPoint_(Foundation.NSMakePoint(min(offset,max(0,document.frame().size.width-size.width)),0))
             self.reflectScrolledClipView_(clip)
 
@@ -122,6 +125,10 @@ class CampusWebDelegate(Foundation.NSObject, protocols=[objc.protocolNamed('WKNa
         url = str(action.request().URL().absoluteString())
         kind = navigation_kind(url)
         top = action.targetFrame() is None or action.targetFrame().isMainFrame()
+        accept = getattr(self.owner, 'accept_oauth_callback', None)
+        if top and accept and accept(url):
+            _policy(decide, WebKit.WKNavigationActionPolicyCancel)
+            return
         blob_download = (url.startswith('blob:' + SITES[self.owner.site][1]) and action.shouldPerformDownload())
         if blob_download:
             _policy(decide, WebKit.WKNavigationActionPolicyDownload)
@@ -156,17 +163,27 @@ class CampusWebDelegate(Foundation.NSObject, protocols=[objc.protocolNamed('WKNa
         _policy(decide, WebKit.WKNavigationResponsePolicyAllow if response.canShowMIMEType() else WebKit.WKNavigationResponsePolicyDownload)
     def webView_navigationAction_didBecomeDownload_(self, view, action, download): download.setDelegate_(self)
     def webView_navigationResponse_didBecomeDownload_(self, view, response, download): download.setDelegate_(self)
+    def download_willPerformHTTPRedirection_newRequest_decisionHandler_(self, download, response, request, decide):
+        allowed=download not in self.owner.downloads.items or self.owner.downloads.redirect_allowed(request)
+        _policy(decide,WebKit.WKDownloadRedirectPolicyAllow if allowed else WebKit.WKDownloadRedirectPolicyCancel)
     def download_decideDestinationUsingResponse_suggestedFilename_completionHandler_(self, download, response, filename, complete):
+        if download in self.owner.downloads.items:
+            try:target=self.owner.downloads.destination(download,response)
+            except Exception:target=None
+            _object(complete,target)
+            return
         panel = AppKit.NSSavePanel.savePanel()
         panel.setNameFieldStringValue_(Path(str(filename)).name[:120] or '下载文件')
         url = panel.URL() if panel.runModal() == AppKit.NSModalResponseOK else None
         if url is not None: self.owner.download_paths[download] = str(url.path())
         _object(complete, url)
     def downloadDidFinish_(self, download):
+        if self.owner.downloads.finished(download):return
         path = self.owner.download_paths.pop(download, None)
         if path: self.owner.exports.completed(path)
 
-    def download_didFailWithError_resumeData_(self, download, error, resume): self.owner.emit('failed', self.owner.web)
+    def download_didFailWithError_resumeData_(self, download, error, resume):
+        if not self.owner.downloads.failed(download):self.owner.emit('failed', self.owner.web)
 
     def webView_runJavaScriptAlertPanelWithMessage_initiatedByFrame_completionHandler_(self, view, message, frame, complete):
         self.owner.alert(str(message)); _done(complete)
@@ -178,7 +195,43 @@ class CampusWebDelegate(Foundation.NSObject, protocols=[objc.protocolNamed('WKNa
         _object(complete, panel.URLs() if panel.runModal() == AppKit.NSModalResponseOK else None)
 
 class CampusBrowser:
+    def accept_oauth_callback(self, url):
+        """在原生导航前消费本轮回调，授权码不进入远端页面或网页状态。"""
+        from .jaccount import JAccountService, JAccountError
+        if getattr(self, 'profile', 'default') != 'default':
+            return False
+        service = None
+        try:
+            service = JAccountService(self.support_root)
+            matched = service.browser_callback_matches(url)
+        except Exception:
+            # 原生 delegate 不允许 Python 异常逃出到 Objective-C 窗口层。
+            matched = False
+        if not matched:
+            if service is not None:
+                service.client.close()
+            return False
+        if getattr(self, 'oauth_callback_busy', False):
+            service.client.close()
+            return True
+        self.oauth_callback_busy = True
+        def exchange():
+            try:
+                service.complete_authorization(url)
+            except JAccountError as error:
+                service.record_result(authorization_error=str(error))
+            finally:
+                service.client.close()
+                self.oauth_callback_busy = False
+        threading.Thread(target=exchange, name='sjtu-jaccount-exchange', daemon=True).start()
+        return True
+
     def __init__(self, support_root, profile, site, *, controlled=False, session_cache=None):
+        self.support_root = Path(support_root)
+        from .campus_sso import CampusSSOService
+        campus_sso = CampusSSOService(self.support_root)
+        try: self.campus_login_generation = campus_sso.generation()
+        finally: campus_sso.close()
         self.profile = profile; self.site = site; self.controlled = controlled
         from .campus_web_session import CampusSessionCache
         self.session_cache=session_cache or CampusSessionCache(support_root,profile)
@@ -202,6 +255,8 @@ class CampusBrowser:
         from .campus_web_exports import CampusExports
         self.exports = CampusExports()
         self.download_paths = {}
+        from .campus_web_downloads import BrowserDownloads
+        self.downloads = BrowserDownloads(self)
         self.cloud_cookie_polling = False
         self.cloud_cookie_digest = None
         self.cloud_cookie_last_emit = 0
@@ -351,6 +406,13 @@ class CampusBrowser:
             rows=self.cookie_rows(cookies)
             def save():
                 self.session_cache.save(rows,generation=generation)
+                if self.profile == 'default' and generation == self.session_cache.generation and not self.clearing:
+                    try:
+                        from .campus_sso import CampusSSOService
+                        service = CampusSSOService(self.support_root)
+                        try: service.capture(rows, generation=self.campus_login_generation)
+                        finally: service.close()
+                    except Exception: pass
                 def saved():
                     if completion:completion()
                     elif not self.stopping and not self.clearing:AppHelper.callLater(3,self.checkpoint_session)
@@ -400,7 +462,7 @@ class CampusBrowser:
             AppHelper.callLater(3,self.poll_cloud_token)
         self.store.httpCookieStore().getAllCookies_(received)
 
-    def mount(self, rect, visible, detached, lease_ms=None):
+    def mount(self, rect, visible, detached, lease_ms=None, viewport=None, fit_content=False):
         # 可见性只能由AI侧栏挂载请求决定。旧客户端detached参数也不能弹窗。
         if self.stopping:return
         self.mount_lease_token += 1
@@ -414,8 +476,15 @@ class CampusBrowser:
                 scroll.removeFromSuperview();parent.addSubview_(scroll)
             scroll.setAutoresizingMask_(0)
             height=parent.bounds().size.height
-            y=rect['y'] if parent.isFlipped() else height-rect['y']-rect['height']
-            scroll.setFrame_(Foundation.NSMakeRect(rect['x'],y,rect['width'],rect['height']))
+            scale_x=parent.bounds().size.width/viewport['width'] if viewport else 1
+            scale_y=height/viewport['height'] if viewport else 1
+            x=rect['x']*scale_x;top=rect['y']*scale_y
+            width=rect['width']*scale_x;view_height=rect['height']*scale_y
+            y=top if parent.isFlipped() else height-top-view_height
+            scroll.fit_content=fit_content
+            scroll.setHasHorizontalScroller_(not fit_content)
+            scroll.setFrame_(Foundation.NSMakeRect(x,y,width,view_height))
+            scroll.resizeSubviewsWithOldSize_(scroll.frame().size)
             scroll.setHidden_(False);self.placement='embedded'
             if lease_ms is not None:
                 AppHelper.callLater(lease_ms / 1000, self.expire_mount_lease, self.mount_lease_token)
@@ -545,7 +614,11 @@ class CampusBrowser:
         self.web.evaluateJavaScript_inFrame_inContentWorld_completionHandler_(source,None,self.automation_world,finished)
 
     def handle(self, value):
-        if value.get('command') in {'school_model_cookies', 'transcription_cookies'}:
+        if value.get('command') == 'download':
+            if not self.session_ready:
+                AppHelper.callLater(.2,self.handle,value);return
+            self.downloads.begin(value)
+        elif value.get('command') in {'school_model_cookies', 'transcription_cookies'}:
             if not self.session_ready:
                 AppHelper.callLater(.2, self.handle, value)
                 return
@@ -560,7 +633,7 @@ class CampusBrowser:
                 print(json.dumps({'type': value['command'], 'request_id': value.get('request_id'), 'cookies': rows}), file=self.event_stream, flush=True)
             self.store.httpCookieStore().getAllCookies_(received)
         elif value.get('command') == 'mount':
-            self.mount(value['rect'],value['visible'],value['detached'],value.get('lease_ms'))
+            self.mount(value['rect'],value['visible'],value['detached'],value.get('lease_ms'),value.get('viewport'),value.get('fit_content',False))
             if value['visible'] and self.web.URL() is None:self.open_site(value['site'])
         elif value.get('command') == 'navigate':
             if not self.session_ready:

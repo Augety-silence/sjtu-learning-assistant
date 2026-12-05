@@ -209,6 +209,7 @@ class ReadOnlyToolRegistry:
         attachment_ids: list[int] | tuple[int, ...] | None = None,
         course_file_resolver: Callable[[str], Path] | None = None,
         workspace: AIWorkspace | None = None,
+        office_workspace_factory=None,
         compiled_knowledge: CompiledKnowledge | None = None,
         mail_account: str | None = None,
         native_calendar=None,
@@ -219,15 +220,19 @@ class ReadOnlyToolRegistry:
         config_scope=None,
         sanitizer=None,
         campus_web=None,
+        official_queries=None,
+        config_vault=None,
     ) -> None:
         self.native_calendar = native_calendar
         self.sanitizer = sanitizer or (lambda value:value)
         self.system_config, self.config_scope = system_config, config_scope
         self._extension_definitions = {}
         self.engine = engine
+        self.skill_packages = skill_packages
         self.mail_account = mail_account
         # 用户指定的 AI 工作区；未配置时不注册任何文件工具。
         self.workspace = workspace
+        self.office_workspace_factory = office_workspace_factory
         self.compiled_knowledge = compiled_knowledge
         # 本轮已提议的修改：同一文件的后续 append 合并进同一条提议。
         self._turn_changes: dict[str, str] = {}
@@ -252,9 +257,13 @@ class ReadOnlyToolRegistry:
         }
         if course_file_resolver is not None:
             self._handlers["read_course_file_text"] = self._read_course_file_text
+        if official_queries is not None:
+            from ..official_campus_queries import tool_definition
+            self._extension_definitions['campus_api_query'] = tool_definition()
+            self._handlers['campus_api_query'] = lambda raw: self._official_query(official_queries, raw)
         if campus_web is not None:
             from ..campus_web_automation import schemas
-            operations = {'campus_web_status':'status','campus_web_open':'open','campus_web_navigate':'navigate','campus_web_read':'read','propose_campus_web_action':'propose','campus_web_read_export':'export','campus_survey_read':'survey_read','propose_campus_survey_save':'survey_save','propose_campus_survey_publish':'survey_publish'}
+            operations = {'campus_web_status':'status','campus_web_open':'open','campus_web_navigate':'navigate','campus_web_read':'read','campus_web_download':'download','propose_campus_web_action':'propose','campus_web_read_export':'export','campus_survey_read':'survey_read','propose_campus_survey_save':'survey_save','propose_campus_survey_publish':'survey_publish','jaccount_api_status':'jaccount_api_status','jaccount_api_read':'jaccount_api_read'}
             for definition in schemas():
                 function = definition['function']; name = function['name']
                 if name == 'propose_campus_web_action':
@@ -274,6 +283,7 @@ class ReadOnlyToolRegistry:
             self._handlers["list_workspace_files"] = self._list_workspace_files
             self._handlers["read_workspace_file"] = self._read_workspace_file
             self._handlers["propose_file_change"] = self._propose_file_change
+        if workspace is not None or office_workspace_factory is not None:
             self._handlers["inspect_office_document"] = self._inspect_office_document
             self._handlers["propose_office_document"] = self._propose_office_document
 
@@ -281,23 +291,54 @@ class ReadOnlyToolRegistry:
             for name in CALENDAR_SCHEMAS:
                 self._handlers[name] = lambda raw, op=name.removeprefix("native_calendar_"): self._calendar_call(op, raw)
         self.web_tool_names = frozenset(external_mcp.web_tool_names()) if external_mcp is not None else frozenset()
+        if external_mcp is not None and config_vault is not None:
+            from ..mcp_config_assistant import MCPConfigAssistant, schemas, read_doc
+            assistant = MCPConfigAssistant(external_mcp, config_vault, config_scope, skill_packages=skill_packages, campus_web=campus_web)
+            handlers = {'get_mcp_config': assistant.get, 'save_mcp_config': assistant.save, 'verify_mcp_service': assistant.verify, 'read_mcp_setup_doc': read_doc, 'download_mcp_package': assistant.download, 'read_mcp_package_file': assistant.read_package, 'install_mcp_package': assistant.install}
+            for definition in schemas():
+                name = definition['name']
+                self._extension_definitions[name] = definition
+                self._handlers[name] = lambda raw, fn=handlers[name]: self._mcp_configuration(fn, raw)
         if external_mcp is not None:
             for definition in external_mcp.definitions():
                 function=definition['function'];name=function['name']
                 self._extension_definitions[name]=function
                 self._handlers[name]=lambda raw, name=name: self._extension_call(external_mcp.call,name,raw)
-        if skill_packages is not None and selected_skills:
-            identities=[s['id'] for s in selected_skills]
+        file_skills=list(selected_skills or [])
+        if skill_packages is not None:
+            rows=skill_packages.list()
+            for row in rows.get('items',[]) if isinstance(rows,dict) else rows:
+                automatic = row['id']=='builtin-file-assistant' or (row['id']=='builtin-mcp-configurator' and external_mcp is not None and config_vault is not None)
+                if automatic and row.get('enabled') and not any(s['id']==row['id'] for s in file_skills):
+                    file_skills.append(row)
+        if skill_packages is not None and file_skills:
+            identities=[s['id'] for s in file_skills]
             parameters={'type':'object','properties':{'skill_id':{'type':'string','enum':identities}},'required':['skill_id'],'additionalProperties':False}
             self._extension_definitions['list_skill_files']={'name':'list_skill_files','description':'列出本轮已选技能的原始文件结构，包括 README、SKILL.md、scripts 和资源。','parameters':parameters}
             self._handlers['list_skill_files']=lambda raw:self._skill_call(skill_packages,identities,'list',raw)
             parameters={'type':'object','properties':{'skill_id':{'type':'string','enum':identities},'path':{'type':'string'},'offset':{'type':'integer','minimum':0}},'required':['skill_id','path'],'additionalProperties':False}
             self._extension_definitions['read_skill_file']={'name':'read_skill_file','description':'分页读取已选技能的 SKILL.md、README、脚本源码或文本资源；未完整读取指令时继续读取。','parameters':parameters}
             self._handlers['read_skill_file']=lambda raw:self._skill_call(skill_packages,identities,'read',raw)
-            if any(s.get('allow_scripts') for s in selected_skills):
-                parameters={'type':'object','properties':{'skill_id':{'type':'string','enum':[s['id'] for s in selected_skills if s.get('allow_scripts')]},'path':{'type':'string'},'args':{'type':'array','items':{'type':'string'},'maxItems':24}},'required':['skill_id','path'],'additionalProperties':False}
+            if any(s.get('allow_scripts') for s in file_skills):
+                parameters={'type':'object','properties':{'skill_id':{'type':'string','enum':[s['id'] for s in file_skills if s.get('allow_scripts')]},'path':{'type':'string'},'args':{'type':'array','items':{'type':'string'},'maxItems':24}},'required':['skill_id','path'],'additionalProperties':False}
                 self._extension_definitions['run_skill_script']={'name':'run_skill_script','description':'运行用户已明确允许的技能包 scripts 脚本，按本机进程权限执行，45秒超时。输出文件保存到本次技能输出目录；返回运行编号和文件列表。','parameters':parameters}
                 self._handlers['run_skill_script']=lambda raw:self._skill_call(skill_packages,identities,'run',raw)
+
+    def _official_query(self, query, raw):
+        from ..jaccount import JAccountError
+        try:
+            result = query(raw)
+            return result, {'capability': raw.get('capability'), 'cached': result.get('cached', False)}
+        except JAccountError as exc:
+            raise AgentToolError(str(exc), category=exc.code, retryable=False) from None
+
+    def _mcp_configuration(self, fn, raw):
+        from ..external_mcp import MCPClientError
+        from ..sensitive_config import SensitiveConfigError
+        try:
+            return self.sanitizer(fn(raw)), {}
+        except (MCPClientError, SensitiveConfigError) as exc:
+            raise AgentToolError(str(exc), category='configuration') from None
 
     def _get_system_config(self, raw):
         if raw != {}:
@@ -443,7 +484,7 @@ class ReadOnlyToolRegistry:
         # 只声明本次实际注册的工具：未配置工作区时文件工具不出现在模型可选项中。
         return [
             {"type": "function", "function": self._extension_definitions[name] if name in self._extension_definitions else {"name": name, "description": schemas[name][0], "parameters": schemas[name][1]}}
-            for name in allowed_tools
+            for name in dict.fromkeys(allowed_tools)
             if name in self._handlers
         ]
 
@@ -465,6 +506,10 @@ class ReadOnlyToolRegistry:
             "count": len(items) if isinstance(items, list) else result.get("count", 1),
             "truncated": bool(result.get("truncated", False)),
         }
+        if name in {'save_mcp_config', 'verify_mcp_service', 'download_mcp_package', 'install_mcp_package', 'campus_web_download'}:
+            for key in ('status', 'saved', 'verified', 'connection_verified', 'saved_services', 'missing', 'error', 'download_id', 'installed', 'skill_id', 'filename', 'bytes', 'sha256', 'executed_scripts'):
+                if key in result:
+                    summary[key] = result[key]
         if name in self.web_tool_names:
             for key in ('provider', 'status', 'upstream_count', 'discarded_count', 'match_policy'):
                 if key in result:
@@ -478,8 +523,15 @@ class ReadOnlyToolRegistry:
                 summary["artifact"] = result["artifact"]
         if name in {'propose_system_config','propose_campus_web_action','propose_campus_survey_save','propose_campus_survey_publish'}:
             summary.update(proposal_id=result['proposal_id'],target=result['target'],status=result.get('status','pending'),approval='pending_user' if result.get('status')=='pending' else result.get('status','pending'))
+            if result.get('error'):
+                summary['error'] = result['error']
         if name == 'campus_web_status':
             summary['access_mode'] = result.get('access_mode','confirm')
+        if name in {'campus_survey_read', 'propose_campus_survey_save', 'propose_campus_survey_publish'}:
+            receipt = result.get('execution', result)
+            for key in ('questionnaire_id', 'revision', 'saved', 'verified', 'published', 'fill_url', 'edit_url', 'title'):
+                if key in receipt:
+                    summary[key] = receipt[key]
         if name in {"read_course_file_text", "read_ai_attachment_text", "read_workspace_file"}:
             # 正文读取类工具：把“读到第几页 / 是否可读”放进安全摘要，便于逐轮核对。
             content_status = result.get("status")
@@ -943,12 +995,19 @@ class ReadOnlyToolRegistry:
         }
         return result, {"mode": mode, "has_edits": bool(args.get("edits")), "content_chars": len(args.get("content") or "")}
 
+    def _office_workspace(self):
+        if self.workspace is not None:
+            return self.workspace
+        if self.office_workspace_factory is not None:
+            self.workspace = self.office_workspace_factory()
+        return self._require_workspace()
+
     def _inspect_office_document(self, raw: object):
         from sjtu_learning_assistant.office_workspace import inspect_workspace_office
         args = _only(raw, {"path", "part", "offset"})
         relative = _bounded_text(args.get("path"), "path", limit=512)
         try:
-            result = inspect_workspace_office(self._require_workspace(), relative, args.get("part"))
+            result = inspect_workspace_office(self._office_workspace(), relative, args.get("part"))
         except AIWorkspaceError as exc:
             raise AgentToolError(str(exc), category="execution", retryable=False) from None
         for field in ('text', 'xml'):
@@ -966,15 +1025,18 @@ class ReadOnlyToolRegistry:
         return result, {"format": result["format"], "has_xml_part": args.get("part") is not None}
 
     def _propose_office_document(self, raw: object):
-        from sjtu_learning_assistant.office_workspace import propose_office
+        from sjtu_learning_assistant.office_workspace import propose_office, OfficeInputError
         try:
             args = _only(raw, {"path", "mode", "document", "xml_edits", "summary"})
         except AgentToolError:
-            raise AgentToolError('Office参数只允许path、mode、document、xml_edits、summary。格式由path扩展名决定，不传format；新建PPT必须将title和slides放入document，Word将title和blocks放入document。请按工具JSON schema修正后调用。', retryable=True) from None
+            raise AgentToolError('Office参数只允许path、mode、document、xml_edits、summary。格式由path扩展名决定，不传format；新建PPT必须将title和slides放入document，Word将title和blocks放入document；Excel将title和sheets放入document。请按工具JSON schema修正后调用。', retryable=True) from None
         relative = _bounded_text(args.get("path"), "path", limit=512)
         try:
-            change = propose_office(self._require_workspace(), relative, mode=args.get('mode'),
+            change = propose_office(self._office_workspace(), relative, mode=args.get('mode'),
                 document=args.get('document'), xml_edits=args.get('xml_edits'), summary=args.get('summary'))
+        except OfficeInputError as exc:
+            raise AgentToolError(str(exc), category='validation', retryable=True,
+                recovery='按错误提示和工具 schema 修改 document 或 xml_edits 后再次调用；保留用户要求的公式与图表，无需让用户手动制作。') from None
         except AIWorkspaceError as exc:
             raise AgentToolError(str(exc), category="execution", retryable=False) from None
         result = {key: change[key] for key in ('change_id', 'path', 'mode', 'added', 'removed', 'artifact')}

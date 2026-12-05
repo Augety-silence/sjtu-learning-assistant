@@ -22,6 +22,17 @@ from sjtu_learning_assistant.diagnostic_bundle import (
 
 
 class DiagnosticBundleTests(unittest.TestCase):
+    def test_migration_diagnostics_export_only_states_and_counts(self):
+        migration = dict(state='authorization_required', stored_entry_count=2, pending_entry_count=1,
+                         value='private-secret', account='private-account', system_status=-25293)
+        service = DiagnosticBundleService(self.engine, config_status_provider=lambda: {'unified_keychain': {'migration': migration}})
+        self.assertEqual(dict(state='authorization_required', stored_entry_count=2, pending_entry_count=1),
+                         service._app_info()['credential_migration'])
+        self.assertNotIn('private-', json.dumps(service._app_info()))
+        migration.update(state='private-secret', stored_entry_count='private-count', pending_entry_count=-1)
+        self.assertEqual(dict(state='unknown', stored_entry_count=0, pending_entry_count=0),
+                         service._app_info()['credential_migration'])
+
     def test_image_stage_export_keeps_only_fixed_failure_metadata(self) -> None:
         rows = [
             {"source": "mail_image", "stage": "inline_cache", "event": "succeeded",

@@ -26,11 +26,54 @@ afterEach(() => {
 });
 
 describe("统一交大连接", () => {
+  it("在连接弹窗显示官方拒绝步骤，失败后可以再次验证", async () => {
+    vi.mocked(invoke).mockImplementation(async (action) =>
+      action === "jaccount_diagnose"
+        ? {
+            state: "client_rejected",
+            message:
+              "请求头和表单均返回 invalid_client；当前应用凭据校验未通过。",
+            checked_at: "2026-12-03T12:00:00Z",
+            steps: [
+              {
+                name: "凭据校验（表单）",
+                state: "rejected",
+                http_status: 401,
+                error: "invalid_client",
+                message: "官方拒绝",
+              },
+            ],
+          }
+        : status,
+    );
+    render(<JAccountConnections />);
+    fireEvent.click(screen.getByRole("button", { name: "管理连接" }));
+    fireEvent.click(screen.getByText("开放接口配置与课表授权"));
+    await screen.findByLabelText("jAccount Client ID");
+    fireEvent.click(screen.getByRole("button", { name: "验证授权服务" }));
+    expect(
+      await screen.findByText(
+        "请求头和表单均返回 invalid_client；当前应用凭据校验未通过。",
+      ),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByText("查看验证步骤"));
+    expect(screen.getByText("HTTP 401 · invalid_client")).toBeTruthy();
+    expect(invoke).toHaveBeenCalledWith("jaccount_diagnose");
+    await waitFor(() =>
+      expect(
+        screen
+          .getByRole("button", { name: "验证授权服务" })
+          .hasAttribute("disabled"),
+      ).toBe(false),
+    );
+    expect(JSON.stringify(localStorage)).not.toContain("client_secret");
+  });
   it("设置只显示入口，凭据仅在弹窗中填写；没有注册地址不能登录", async () => {
     render(<JAccountConnections />);
     expect(screen.queryByLabelText("jAccount Client Secret")).toBeNull();
     expect(invoke).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "管理连接" }));
+    fireEvent.click(screen.getByText("开放接口配置与课表授权"));
     await screen.findByText(
       "已保存密钥。还需补充申请中注册的回调地址才能登录。",
     );
@@ -45,6 +88,7 @@ describe("统一交大连接", () => {
   it("保存后清空密钥，不把授权码和密钥写入浏览器存储", async () => {
     render(<JAccountConnections />);
     fireEvent.click(screen.getByRole("button", { name: "管理连接" }));
+    fireEvent.click(screen.getByText("开放接口配置与课表授权"));
     await screen.findByText(
       "已保存密钥。还需补充申请中注册的回调地址才能登录。",
     );
@@ -82,6 +126,7 @@ describe("统一交大连接", () => {
     });
     render(<JAccountConnections />);
     fireEvent.click(screen.getByRole("button", { name: "管理连接" }));
+    fireEvent.click(screen.getByText("开放接口配置与课表授权"));
     await screen.findByText("邮件列表已接入；正文与附件沿用现有邮箱连接。");
     expect(screen.getByText("保留现有连接")).toBeTruthy();
     vi.mocked(invoke).mockRejectedValueOnce(

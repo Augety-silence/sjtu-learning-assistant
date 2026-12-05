@@ -1,0 +1,14 @@
+:root[data-ui-release="2"] {
+  --ui-font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
+  --ui-font-size-caption: 12px;
+  --ui-font-size-body: 14px;
+  --ui-font-size-title: 25px;
+  --ui-space-1: 4px;
+  --ui-space-2: 8px;
+  --ui-space-3: 12px;
+  --ui-space-4: 16px;
+  --ui-space-6: 24px;
+  --ui-radius-control: 7px;
+  --ui-radius-panel: 10px;
+  --ui-radius-dialog: 12px;
+}

@@ -43,7 +43,7 @@ def test_natural_create_rejects_dom_and_saves_new_survey(tmp_path):
     engine=create_engine('sqlite://')
     try:
         registry=ReadOnlyToolRegistry(engine,campus_web=Client(),config_scope='natural-create')
-        result=AgentLoop(Model(),registry,PresetLoader().get('general')).run([{'role':'user','content':'创建公开问卷'}],user_text='创建公开问卷',max_tokens=800,temperature=0)
+        result=AgentLoop(Model(),registry,PresetLoader().get('general')).run([{'role':'user','content':'创建公开问卷，仅保存草稿'}],user_text='创建公开问卷，仅保存草稿',max_tokens=800,temperature=0)
         assert result.status=='completed' and len(p.meta)==1 and p.meta[1]['status']==0
         assert 'read' not in calls and ('release',1) not in p.calls
         assert result.tool_runs[2]['result_summary']['category']=='workflow_route'

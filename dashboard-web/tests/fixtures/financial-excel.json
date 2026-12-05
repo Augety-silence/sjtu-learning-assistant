@@ -1,0 +1,684 @@
+{
+  "learning": {
+    "unit_count": 1,
+    "cell_count": 8,
+    "formula_count": 1,
+    "kind": "spreadsheet",
+    "format": "xlsx",
+    "sheets": [
+      {
+        "name": "学习时数",
+        "rows": [
+          [
+            "科目",
+            "时数"
+          ],
+          [
+            "建模",
+            "3"
+          ],
+          [
+            "优化",
+            "5"
+          ],
+          [
+            "合计",
+            "=SUM(B2:B3)"
+          ]
+        ],
+        "cells": [
+          [
+            {
+              "display": "科目",
+              "kind": "text",
+              "style": {
+                "color": "#24282D",
+                "background": "#F1F3F5",
+                "bold": true,
+                "italic": false,
+                "indent": 0,
+                "align": "left",
+                "rule": ""
+              }
+            },
+            {
+              "display": "时数",
+              "kind": "text",
+              "style": {
+                "color": "#24282D",
+                "background": "#F1F3F5",
+                "bold": true,
+                "italic": false,
+                "indent": 0,
+                "align": "left",
+                "rule": ""
+              }
+            }
+          ],
+          [
+            {
+              "display": "建模",
+              "kind": "text",
+              "style": {
+                "color": "#24282D",
+                "background": "#FFFFFF",
+                "bold": false,
+                "italic": false,
+                "indent": 0,
+                "align": "left",
+                "rule": ""
+              }
+            },
+            {
+              "display": "3",
+              "kind": "number",
+              "style": {
+                "color": "#0000FF",
+                "background": "#FFFFFF",
+                "bold": false,
+                "italic": false,
+                "indent": 0,
+                "align": "right",
+                "rule": ""
+              }
+            }
+          ],
+          [
+            {
+              "display": "优化",
+              "kind": "text",
+              "style": {
+                "color": "#24282D",
+                "background": "#FFFFFF",
+                "bold": false,
+                "italic": false,
+                "indent": 0,
+                "align": "left",
+                "rule": ""
+              }
+            },
+            {
+              "display": "5",
+              "kind": "number",
+              "style": {
+                "color": "#0000FF",
+                "background": "#FFFFFF",
+                "bold": false,
+                "italic": false,
+                "indent": 0,
+                "align": "right",
+                "rule": ""
+              }
+            }
+          ],
+          [
+            {
+              "display": "合计",
+              "kind": "text",
+              "style": {
+                "color": "#24282D",
+                "background": "#FFFFFF",
+                "bold": true,
+                "italic": false,
+                "indent": 0,
+                "align": "left",
+                "rule": "double"
+              }
+            },
+            {
+              "display": "8",
+              "kind": "formula",
+              "style": {
+                "color": "#000000",
+                "background": "#FFFFFF",
+                "bold": true,
+                "italic": false,
+                "indent": 0,
+                "align": "right",
+                "rule": "double"
+              },
+              "formula": "=SUM(B2:B3)",
+              "calculated": true
+            }
+          ]
+        ],
+        "row_count": 4,
+        "column_count": 2,
+        "truncated": false,
+        "column_widths": [
+          24.0,
+          13.0
+        ],
+        "frozen_rows": 1,
+        "frozen_columns": 1,
+        "charts": [
+          {
+            "type": "bar",
+            "title": "学习时数",
+            "labels": [
+              "建模",
+              "优化"
+            ],
+            "series": [
+              {
+                "name": "时数",
+                "values": [
+                  3,
+                  5
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "note": "基础公式提供本机预览计算，完整计算结果以 Excel 打开后为准。",
+    "name": "learning.xlsx"
+  },
+  "financial": {
+    "unit_count": 2,
+    "cell_count": 30,
+    "formula_count": 3,
+    "kind": "spreadsheet",
+    "format": "xlsx",
+    "sheets": [
+      {
+        "name": "假设",
+        "rows": [
+          [
+            "",
+            "假设",
+            "数值"
+          ],
+          [
+            "",
+            "增长率",
+            "0.15"
+          ]
+        ],
+        "cells": [
+          [
+            {
+              "display": "",
+              "kind": "text",
+              "style": {
+                "color": "#24282D",
+                "background": "#FFFFFF",
+                "bold": true,
+                "italic": false,
+                "indent": 0,
+                "align": "left",
+                "rule": ""
+              }
+            },
+            {
+              "display": "假设",
+              "kind": "text",
+              "style": {
+                "color": "#24282D",
+                "background": "#F1F3F5",
+                "bold": true,
+                "italic": false,
+                "indent": 0,
+                "align": "left",
+                "rule": ""
+              }
+            },
+            {
+              "display": "数值",
+              "kind": "text",
+              "style": {
+                "color": "#24282D",
+                "background": "#F1F3F5",
+                "bold": true,
+                "italic": false,
+                "indent": 0,
+                "align": "left",
+                "rule": ""
+              }
+            }
+          ],
+          [
+            {
+              "display": "",
+              "kind": "text",
+              "style": {
+                "color": "#24282D",
+                "background": "#FFFFFF",
+                "bold": false,
+                "italic": false,
+                "indent": 0,
+                "align": "left",
+                "rule": ""
+              }
+            },
+            {
+              "display": "增长率",
+              "kind": "text",
+              "style": {
+                "color": "#24282D",
+                "background": "#FFFFFF",
+                "bold": false,
+                "italic": false,
+                "indent": 0,
+                "align": "left",
+                "rule": ""
+              }
+            },
+            {
+              "display": "15.0%",
+              "kind": "number",
+              "style": {
+                "color": "#0000FF",
+                "background": "#FFF2CC",
+                "bold": false,
+                "italic": false,
+                "indent": 0,
+                "align": "right",
+                "rule": ""
+              }
+            }
+          ]
+        ],
+        "row_count": 2,
+        "column_count": 3,
+        "truncated": false,
+        "column_widths": [
+          3.0,
+          12.0,
+          13.0
+        ],
+        "frozen_rows": 1,
+        "frozen_columns": 2,
+        "charts": []
+      },
+      {
+        "name": "模型",
+        "rows": [
+          [
+            "",
+            "科目",
+            "2024",
+            "2025"
+          ],
+          [
+            "",
+            "收入",
+            "100",
+            "120"
+          ],
+          [
+            "",
+            "费用",
+            "-30",
+            "0"
+          ],
+          [
+            "",
+            "合计",
+            "=SUM(C2:C3)",
+            "=SUM(D2:D3)"
+          ],
+          [
+            "",
+            "回报倍数",
+            "1.5",
+            ""
+          ],
+          [
+            "",
+            "辅助说明",
+            "='假设'!C2",
+            ""
+          ]
+        ],
+        "cells": [
+          [
+            {
+              "display": "",
+              "kind": "text",
+              "style": {
+                "color": "#24282D",
+                "background": "#FFFFFF",
+                "bold": true,
+                "italic": false,
+                "indent": 0,
+                "align": "left",
+                "rule": ""
+              }
+            },
+            {
+              "display": "科目",
+              "kind": "text",
+              "style": {
+                "color": "#24282D",
+                "background": "#F1F3F5",
+                "bold": true,
+                "italic": false,
+                "indent": 0,
+                "align": "left",
+                "rule": ""
+              }
+            },
+            {
+              "display": "2024",
+              "kind": "number",
+              "style": {
+                "color": "#24282D",
+                "background": "#F1F3F5",
+                "bold": true,
+                "italic": false,
+                "indent": 0,
+                "align": "right",
+                "rule": ""
+              }
+            },
+            {
+              "display": "2025",
+              "kind": "number",
+              "style": {
+                "color": "#24282D",
+                "background": "#F1F3F5",
+                "bold": true,
+                "italic": false,
+                "indent": 0,
+                "align": "right",
+                "rule": ""
+              }
+            }
+          ],
+          [
+            {
+              "display": "",
+              "kind": "text",
+              "style": {
+                "color": "#24282D",
+                "background": "#FFFFFF",
+                "bold": false,
+                "italic": false,
+                "indent": 0,
+                "align": "left",
+                "rule": ""
+              }
+            },
+            {
+              "display": "收入",
+              "kind": "text",
+              "style": {
+                "color": "#24282D",
+                "background": "#FFFFFF",
+                "bold": false,
+                "italic": false,
+                "indent": 0,
+                "align": "left",
+                "rule": ""
+              }
+            },
+            {
+              "display": "100",
+              "kind": "number",
+              "style": {
+                "color": "#000000",
+                "background": "#FFFFFF",
+                "bold": false,
+                "italic": false,
+                "indent": 0,
+                "align": "right",
+                "rule": ""
+              }
+            },
+            {
+              "display": "120",
+              "kind": "number",
+              "style": {
+                "color": "#0000FF",
+                "background": "#FFFFFF",
+                "bold": false,
+                "italic": false,
+                "indent": 0,
+                "align": "right",
+                "rule": ""
+              }
+            }
+          ],
+          [
+            {
+              "display": "",
+              "kind": "text",
+              "style": {
+                "color": "#24282D",
+                "background": "#FFFFFF",
+                "bold": false,
+                "italic": false,
+                "indent": 0,
+                "align": "left",
+                "rule": ""
+              }
+            },
+            {
+              "display": "费用",
+              "kind": "text",
+              "style": {
+                "color": "#24282D",
+                "background": "#FFFFFF",
+                "bold": false,
+                "italic": false,
+                "indent": 0,
+                "align": "left",
+                "rule": ""
+              }
+            },
+            {
+              "display": "(30)",
+              "kind": "number",
+              "style": {
+                "color": "#0000FF",
+                "background": "#FFFFFF",
+                "bold": false,
+                "italic": false,
+                "indent": 0,
+                "align": "right",
+                "rule": ""
+              }
+            },
+            {
+              "display": "-",
+              "kind": "number",
+              "style": {
+                "color": "#0000FF",
+                "background": "#FFFFFF",
+                "bold": false,
+                "italic": false,
+                "indent": 0,
+                "align": "right",
+                "rule": ""
+              }
+            }
+          ],
+          [
+            {
+              "display": "",
+              "kind": "text",
+              "style": {
+                "color": "#24282D",
+                "background": "#FFFFFF",
+                "bold": true,
+                "italic": false,
+                "indent": 0,
+                "align": "left",
+                "rule": ""
+              }
+            },
+            {
+              "display": "合计",
+              "kind": "text",
+              "style": {
+                "color": "#24282D",
+                "background": "#FFFFFF",
+                "bold": true,
+                "italic": false,
+                "indent": 0,
+                "align": "left",
+                "rule": "double"
+              }
+            },
+            {
+              "display": "70",
+              "kind": "formula",
+              "style": {
+                "color": "#000000",
+                "background": "#FFFFFF",
+                "bold": true,
+                "italic": false,
+                "indent": 0,
+                "align": "right",
+                "rule": "double"
+              },
+              "formula": "=SUM(C2:C3)",
+              "calculated": true
+            },
+            {
+              "display": "120",
+              "kind": "formula",
+              "style": {
+                "color": "#000000",
+                "background": "#FFFFFF",
+                "bold": true,
+                "italic": false,
+                "indent": 0,
+                "align": "right",
+                "rule": "double"
+              },
+              "formula": "=SUM(D2:D3)",
+              "calculated": true
+            }
+          ],
+          [
+            {
+              "display": "",
+              "kind": "text",
+              "style": {
+                "color": "#24282D",
+                "background": "#FFFFFF",
+                "bold": false,
+                "italic": false,
+                "indent": 0,
+                "align": "left",
+                "rule": ""
+              }
+            },
+            {
+              "display": "回报倍数",
+              "kind": "text",
+              "style": {
+                "color": "#24282D",
+                "background": "#FFFFFF",
+                "bold": false,
+                "italic": false,
+                "indent": 0,
+                "align": "left",
+                "rule": ""
+              }
+            },
+            {
+              "display": "1.5x",
+              "kind": "number",
+              "style": {
+                "color": "#0000FF",
+                "background": "#FFFFFF",
+                "bold": false,
+                "italic": false,
+                "indent": 0,
+                "align": "right",
+                "rule": ""
+              }
+            },
+            {
+              "display": "",
+              "kind": "text",
+              "style": {
+                "color": "#24282D",
+                "background": "#FFFFFF",
+                "bold": false,
+                "italic": false,
+                "indent": 0,
+                "align": "left",
+                "rule": ""
+              }
+            }
+          ],
+          [
+            {
+              "display": "",
+              "kind": "text",
+              "style": {
+                "color": "#6B7280",
+                "background": "#FFFFFF",
+                "bold": false,
+                "italic": true,
+                "indent": 0,
+                "align": "left",
+                "rule": ""
+              }
+            },
+            {
+              "display": "辅助说明",
+              "kind": "text",
+              "style": {
+                "color": "#6B7280",
+                "background": "#FFFFFF",
+                "bold": false,
+                "italic": true,
+                "indent": 0,
+                "align": "left",
+                "rule": ""
+              }
+            },
+            {
+              "display": "0.15",
+              "kind": "formula",
+              "style": {
+                "color": "#008000",
+                "background": "#FFFFFF",
+                "bold": false,
+                "italic": false,
+                "indent": 0,
+                "align": "right",
+                "rule": ""
+              },
+              "formula": "='假设'!C2",
+              "calculated": true
+            },
+            {
+              "display": "",
+              "kind": "text",
+              "style": {
+                "color": "#6B7280",
+                "background": "#FFFFFF",
+                "bold": false,
+                "italic": true,
+                "indent": 0,
+                "align": "left",
+                "rule": ""
+              }
+            }
+          ]
+        ],
+        "row_count": 6,
+        "column_count": 4,
+        "truncated": false,
+        "column_widths": [
+          3.0,
+          12.0,
+          13.0,
+          13.0
+        ],
+        "frozen_rows": 1,
+        "frozen_columns": 2,
+        "charts": []
+      }
+    ],
+    "note": "基础公式提供本机预览计算，完整计算结果以 Excel 打开后为准。",
+    "name": "financial.xlsx"
+  }
+}

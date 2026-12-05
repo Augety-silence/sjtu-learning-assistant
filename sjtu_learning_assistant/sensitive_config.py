@@ -1,4 +1,4 @@
-"""本地文本脱敏与短期加密保管。模型和磁盘只接触不可恢复的引用。"""
+"""本地文本脱敏与短期加密保管。模型与会话历史只接触引用，真实值供本机配置执行恢复。"""
 from __future__ import annotations
 
 import json
@@ -9,11 +9,12 @@ import uuid
 from urllib.parse import unquote
 
 from cryptography.fernet import Fernet
+from .mcp_config_fields import credential_args, PLACEHOLDERS
 
 REF = re.compile(r"^\[masked_config_[a-f0-9]{32}\]$")
 REF_IN_TEXT = re.compile(r"\[masked_config_[a-f0-9]{32}\]")
-SECRET_FIELD = re.compile(r"^(?:(?:[a-z0-9_]+_)?api[_ -]?key|key|token|password|passwd|secret|credential|authorization|access[_ -]?token|client[_ -]?secret|密钥|密码|口令)$", re.I)
-LABEL = re.compile(r'''(?P<label>(?<![A-Za-z0-9_])["']?(?:api[_ -]?key|key|token|password|passwd|secret|credential|authorization|access[_ -]?token|client[_ -]?secret|密钥|密码|口令)["']?\s*(?:[:：=]|是|为|改成|改为|换成|换为|\s)\s*)(?P<value>"[^"\r\n]+"|'[^'\r\n]+'|(?:(?:Bearer|Basic)\s+)?[^\s,，。；;}&<>]+)''', re.I)
+SECRET_FIELD = re.compile(r"^(?:(?:[a-z0-9_-]+[_-])?api[_ -]?key|key|(?:[a-z0-9_-]+[_-])?token|password|passwd|(?:[a-z0-9_-]+[_-])?secret(?:[_-]?key)?|appSecret|clientSecret|userAccessToken|accessToken|secretKey|credential|authorization|access[_ -]?token|client[_ -]?secret|密钥|密码|口令)$", re.I)
+LABEL = re.compile(r'''(?P<label>(?<![A-Za-z0-9_])["']?(?:(?:[a-z0-9_]+_)?api[_ -]?key|(?:[a-z0-9_]+_)?token|(?:[a-z0-9_]+_)?secret|key|password|passwd|credential|authorization|密钥|密码|口令)["']?\s*(?:[:：=]|是|为|改成|改为|换成|换为|\s)\s*)(?P<value>"[^"\r\n]+"|'[^'\r\n]+'|(?:(?:Bearer|Basic)\s+)?[^\s,，。；;}&<>]+)''', re.I)
 TOKEN = re.compile(r"(?<![\w])(?:sk-[A-Za-z0-9_-]{8,}|tvly-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|AIza[A-Za-z0-9_-]{30,}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)(?![\w])")
 BEARER = re.compile(r"(?i)(Bearer\s+)([A-Za-z0-9._~+/=-]{8,})")
 URL_AUTH = re.compile(r"(https?://)([^\s/@]+(?::[^\s/@]*)?)(@)", re.I)
@@ -25,6 +26,9 @@ SETTING_STATE = re.compile(r"当前|现在|目前|生效|已保存|正在使用|
 
 
 def is_system_config_query(text: str) -> bool:
+    from .mcp_config_assistant import config_intent
+    if config_intent(text):
+        return False
     """本机实际配置查询区别于用法指南和外部产品研究。"""
     if re.search(r"在线(?:搜索|检索)|联网(?:搜索|检索)|网上|官网文档", text, re.I):
         return False
@@ -35,6 +39,9 @@ def is_system_config_query(text: str) -> bool:
 
 def is_system_config_change(text: str) -> bool:
     """带凭据引用的配置请求优先，纯入口和用法问句仍读取应用指南。"""
+    from .mcp_config_assistant import config_intent
+    if config_intent(text):
+        return False
     if REF_IN_TEXT.search(text):
         return True
     if re.search(r"在线(?:搜索|检索)|联网(?:搜索|检索)|网上|官网文档", text, re.I):
@@ -105,7 +112,7 @@ class SensitiveConfigVault:
             raw = value[1:-1] if quote else value
             prefix = "Bearer " if raw.lower().startswith("bearer ") else ""
             raw = raw[len(prefix):]
-            if REF.fullmatch(raw):
+            if not raw or REF.fullmatch(raw) or raw in ("你的密钥", "your-api-key", "your-api-key-here", "<your-api-key>"):
                 return match[0]
             return match["label"] + quote + prefix + self.seal(storage_scope, raw) + quote
         text = LABEL.sub(labelled, text)
@@ -123,9 +130,34 @@ class SensitiveConfigVault:
                 else:
                     if isinstance(parsed, (dict, list)):
                         return json.dumps(self.safe(scope, parsed, trusted=trusted), ensure_ascii=False, separators=(",", ":"))
+            # 会话正文中的 MCP JSON 也按结构解析，避免 args 内无标签凭据漏出。
+            if 'mcpServers' in value:
+                decoder = json.JSONDecoder()
+                for match in list(re.finditer(r'\{', value))[:64]:
+                    try:
+                        parsed, length = decoder.raw_decode(value[match.start():])
+                    except ValueError:
+                        continue
+                    if isinstance(parsed, dict) and isinstance(parsed.get('mcpServers'), dict):
+                        safe_config = json.dumps(self.safe(scope, parsed, trusted=trusted), ensure_ascii=False)
+                        return (self.mask_text(scope, value[:match.start()], trusted=trusted) + safe_config
+                                + self.mask_text(scope, value[match.start()+length:], trusted=trusted))
             return self.mask_text(scope, value, trusted=trusted)
         if isinstance(value, dict):
-            return {key: self.seal(scope if trusted else "untrusted:"+scope, item) if SECRET_FIELD.fullmatch(str(key)) and isinstance(item, str) and item else self.safe(scope, item, trusted=trusted) for key, item in value.items()}
+            prepared = dict(value)
+            headers=prepared.get('headers')
+            if (isinstance(headers,dict) and all(isinstance(item,str) for item in headers.values())
+                    and headers.get('type') not in ('object','array','string','number','integer','boolean','null')):
+                prepared['headers']={key:self.seal(scope if trusted else 'untrusted:'+scope,item)
+                                     if isinstance(item,str) and item and item not in PLACEHOLDERS
+                                     else item for key,item in headers.items()}
+            if isinstance(prepared.get('args'), list):
+                args = list(prepared['args'])
+                for index, prefix, secret in credential_args(args):
+                    if secret and secret not in PLACEHOLDERS:
+                        args[index] = prefix + self.seal(scope if trusted else 'untrusted:'+scope, secret)
+                prepared['args'] = args
+            return {key: self.seal(scope if trusted else "untrusted:"+scope, item) if SECRET_FIELD.fullmatch(str(key)) and isinstance(item, str) and item and item not in PLACEHOLDERS else self.safe(scope, item, trusted=trusted) for key, item in prepared.items()}
         if isinstance(value, (tuple, list)):
             return [self.safe(scope, item, trusted=trusted) for item in value]
         return value

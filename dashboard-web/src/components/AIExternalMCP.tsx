@@ -1,10 +1,12 @@
 import {
   Cable,
   Check,
+  ChevronRight,
   FileJson,
   Plus,
   RefreshCw,
   Search,
+  Sparkles,
   Trash2,
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -12,26 +14,9 @@ import { ExtensionSwitch } from "@/components/AIExtensionSkills";
 import { ExtensionConfigDialog } from "@/components/ExtensionConfigDialog";
 import { KnowledgeMCPConnection } from "@/components/KnowledgeMCPConnection";
 import { invoke } from "@/lib/api";
+import { openMCPAssistant } from "@/lib/mcpAssistant";
 import type { ExternalMCPService } from "@/lib/types";
 import { usePageDraft } from "@/lib/usePageDraft";
-
-const DDG = JSON.stringify(
-  {
-    mcpServers: {
-      DuckDuckGo: {
-        command: "uvx",
-        args: [
-          "--from",
-          "duckduckgo-mcp-server[browser]==0.7.0",
-          "duckduckgo-mcp-server",
-        ],
-        env: { DDG_SEARCH_BACKEND: "auto", DDG_REF_URL_THRESHOLD: "0" },
-      },
-    },
-  },
-  null,
-  2,
-);
 
 export function AIExternalMCP() {
   const [services, setServices] = useState<ExternalMCPService[]>([]);
@@ -39,7 +24,8 @@ export function AIExternalMCP() {
     "AIExternalMCP.tsx:editing",
     false,
   );
-  const [config, setConfig] = usePageDraft("AIExternalMCP.tsx:config", DDG);
+  const [config, setConfig] = usePageDraft("AIExternalMCP.tsx:config", "");
+  const [manual, setManual] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -90,6 +76,7 @@ export function AIExternalMCP() {
       {editing && (
         <ExtensionConfigDialog
           title="添加 MCP 服务"
+          className="mcp-add-dialog"
           onClose={() => setEditing(false)}
         >
           {error && (
@@ -97,76 +84,83 @@ export function AIExternalMCP() {
               {error}
             </p>
           )}
-          <section className="extension-import" aria-label="导入 MCP 服务">
-            <header>
-              <strong>标准 MCP JSON</strong>
-              <label className="extension-file-pick">
-                <FileJson size={15} />
-                读取 JSON 文件
-                <input
-                  type="file"
-                  accept=".json,application/json"
-                  onChange={async (e) => {
-                    const picked = e.target.files?.[0];
-                    if (picked) {
+          <button
+            type="button"
+            className="mcp-assistant-entry"
+            aria-label="AI 辅助配置"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              setError("");
+              try {
+                await openMCPAssistant(config);
+                setEditing(false);
+              } catch {
+                setError("本机配置尚未暂存，请重试。");
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            <Sparkles size={22} />
+            <span>
+              <strong>AI 辅助配置</strong>
+              <small>描述服务，AI 完成接入</small>
+            </span>
+            <ChevronRight size={18} />
+          </button>
+          <details
+            className="mcp-manual-import"
+            open={manual}
+            onToggle={(event) => setManual(event.currentTarget.open)}
+          >
+            <summary>
+              <ChevronRight size={14} />
+              手动导入 JSON
+            </summary>
+            <section className="extension-import" aria-label="导入 MCP 服务">
+              <header>
+                <strong>标准 MCP JSON</strong>
+                <label className="extension-file-pick">
+                  <FileJson size={15} />
+                  读取文件
+                  <input
+                    type="file"
+                    accept=".json,application/json"
+                    onChange={async (event) => {
+                      const picked = event.target.files?.[0];
+                      if (!picked) return;
                       if (picked.size > 64000) {
                         setError("配置文件不能超过64KB。");
                         return;
                       }
                       setConfig(await picked.text());
-                    }
+                    }}
+                  />
+                </label>
+              </header>
+              <textarea
+                aria-label="MCP JSON 配置"
+                spellCheck={false}
+                value={config}
+                placeholder="粘贴包含 mcpServers 的 JSON 配置"
+                onChange={(event) => setConfig(event.target.value)}
+              />
+              <div className="extension-import-actions">
+                <button
+                  type="button"
+                  disabled={busy || !config.trim()}
+                  className="extension-primary"
+                  onClick={async () => {
+                    if (await perform("ai_mcp_import", { config }))
+                      setEditing(false);
                   }}
-                />
-              </label>
-            </header>
-            <textarea
-              aria-label="MCP JSON 配置"
-              spellCheck={false}
-              value={config}
-              onChange={(e) => setConfig(e.target.value)}
-            />
-            <div className="extension-import-actions">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={async () => {
-                  setBusy(true);
-                  setError("");
-                  try {
-                    const data = await invoke<{ config: string }>(
-                      "ai_mcp_template",
-                      { provider: "bing" },
-                    );
-                    setConfig(data.config);
-                  } catch (reason) {
-                    setError(
-                      reason instanceof Error
-                        ? reason.message
-                        : "无法读取搜索配置。",
-                    );
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              >
-                Bing 搜索模板
-              </button>
-              <button type="button" onClick={() => setConfig(DDG)}>
-                DuckDuckGo 模板
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                className="extension-primary"
-                onClick={async () => {
-                  if (await perform("ai_mcp_import", { config }))
-                    setEditing(false);
-                }}
-              >
-                {busy ? "导入中…" : "导入配置"}
-              </button>
-            </div>
-          </section>
+                >
+                  {busy ? "导入中…" : "导入配置"}
+                </button>
+              </div>
+            </section>
+          </details>
         </ExtensionConfigDialog>
       )}
       {!services.length && !editing && (
@@ -177,7 +171,7 @@ export function AIExternalMCP() {
             支持本地 stdio、Streamable HTTP 和 SSE，以及标准 mcpServers 配置。
           </p>
           <button type="button" onClick={() => setEditing(true)}>
-            添加 DuckDuckGo
+            添加服务
           </button>
         </div>
       )}

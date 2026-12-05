@@ -5,6 +5,7 @@ from contextlib import contextmanager
 import json
 import math
 import os
+import re
 from pathlib import Path
 import secrets
 import threading
@@ -13,7 +14,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
 
-from .local_credential_store import LocalCredentialStore
+from .campus_secret_store import CampusSecretStore
 from .local_file_lock import exclusive_file_lock
 
 SERVICE = "SJTU Learning Assistant - jAccount OAuth"
@@ -23,10 +24,17 @@ TOKEN_URL = "https://jaccount.sjtu.edu.cn/oauth2/token"
 API_ORIGIN = "https://api.sjtu.edu.cn"
 READ_ENDPOINTS = {
     "profile": ("/v1/me/profile", {"basic", "essential", "profile", "privacy"}),
-    "lessons": ("/v1/me/lessons", {"lessons"}),
+    # classes 的授权含课程及课表；公开 Education 文档只列出这个读取路径。
+    # 仅有 classes 时也尝试文档路径，服务端拒绝则明确显示权限不兼容。
+    "lessons": ("/v1/me/lessons", {"lessons", "classes"}),
+    "classes": ("/v1/me/lessons", {"classes"}),
+    "examinations": ("/v1/me/examinations", {"exams", "scores"}),
+    "gpa": ("/v1/gpa", {"scores"}),
     "mail": ("/v1/mails/", {"read_mails"}),
 }
-SUPPORTED_SCOPES = {"basic", "essential", "profile", "privacy", "lessons", "read_mails"}
+SUPPORTED_SCOPES = {"basic", "essential", "profile", "privacy", "lessons", "classes", "exams", "scores", "read_mails"}
+EDUCATION_SCOPES = "basic classes exams scores"
+DOCUMENTATION_PENDING = frozenset({"examinations", "gpa"})
 
 
 class JAccountError(RuntimeError):
@@ -64,7 +72,7 @@ class JAccountService:
             from .database import APP_SUPPORT_DIR
             root = APP_SUPPORT_DIR
         self.root = Path(root)
-        self.store = store or LocalCredentialStore(self.root)
+        self.store = store if store is not None else CampusSecretStore(self.root)
         self.client = client or httpx.Client(timeout=15, follow_redirects=False)
         self.clock = clock
         self._lock = threading.RLock()
@@ -116,7 +124,7 @@ class JAccountService:
             raise JAccountError("invalid_configuration", "授权范围格式无效。")
         selected = sorted(set(scopes.split()))
         if not selected or not set(selected) <= SUPPORTED_SCOPES or len(scopes) > 512:
-            raise JAccountError("invalid_configuration", "当前支持身份、课表与邮件列表权限，请按获批范围选择。")
+            raise JAccountError("invalid_configuration", "当前支持身份、课程课表、考试、成绩与邮件列表权限，请按获批范围选择。")
         with self._transaction():
             previous = self._read()
             secret = _text(client_secret, "Client Secret") if client_secret else previous.get("client_secret")
@@ -141,7 +149,7 @@ class JAccountService:
         authorized = bool(token.get("access_token") and not d.get("reauthorize")
                           and (token.get("expires_at", 0) > self.clock() or token.get("refresh_token")))
         state = ("not_configured" if not configured else "callback_required" if not d.get("redirect_uri")
-                 else "connected" if authorized else "authorizing" if d.get("pending")
+                 else "authorizing" if d.get("pending") else "connected" if authorized
                  else "authorization_required")
         return {"state": state, "configured": configured, "authorized": authorized,
                 "client_id": d.get("client_id", ""), "redirect_uri": d.get("redirect_uri", ""),
@@ -150,7 +158,9 @@ class JAccountService:
                 "client_validated": bool(d.get("client_validated")),
                 "profile": d.get("profile", {}), "capabilities": d.get("capabilities", {}),
                 "last_synced_at": d.get("last_synced_at"), "last_ablation": d.get("last_ablation"),
-                "authorization_error": self._authorization_error,
+                "last_diagnosis": d.get("last_diagnosis"),
+                "authorization_error": self._authorization_error or d.get("authorization_error"),
+                "grant_type": "authorization_code", "documentation_pending": sorted(DOCUMENTATION_PENDING),
                 "storage": "local_file", "manual_login_count": d.get("manual_login_count", 0)}
 
     def _token_request(self, d, fields, fallback_scopes):
@@ -191,17 +201,19 @@ class JAccountService:
             raise JAccountError("invalid_response", "jAccount 返回的授权数据不完整。") from None
 
     def validate_client(self):
-        """只验证客户端授权；绝不当作用户登录或个人数据授权。"""
+        """检查授权码配置，不要求用户另行获批 client_credentials。"""
         with self._transaction():
             d = self._read()
             if not d.get("client_secret"):
                 raise JAccountError("not_configured", "请先保存应用凭据。")
-            self._token_request(d, {"grant_type": "client_credentials", "scope": "basic"}, ["basic"])
-            d["client_validated"] = True
+            if not d.get("redirect_uri"):
+                raise JAccountError("callback_required", "请补充申请中注册的回调地址。")
+            redirect_parts(d["redirect_uri"])
+            d["configuration_checked"] = True
             self._write(d)
         return self.status()
 
-    def begin_authorization(self):
+    def begin_authorization(self, *, embedded=False):
         self.close_callback()
         self._authorization_error = None
         with self._transaction():
@@ -212,15 +224,71 @@ class JAccountService:
             if not uri:
                 raise JAccountError("callback_required", "还需要申请中注册的回调地址，才能完成首次统一登录。")
             parts = redirect_parts(uri)
-            if parts.scheme == "http":
+            if parts.scheme == "http" and not embedded:
                 self._start_callback(parts)
             state = secrets.token_urlsafe(32)
             d["pending"] = {"state": state, "created_at": self.clock(), "redirect_uri": uri}
+            d.pop("authorization_error", None)
             d["manual_login_count"] = d.get("manual_login_count", 0) + 1
             self._write(d)
             url = AUTHORIZE_URL + "?" + urlencode({"response_type": "code", "client_id": d["client_id"],
                 "redirect_uri": uri, "scope": " ".join(d["requested_scopes"]), "state": state})
-        return {"url": url, "automatic_callback": parts.scheme == "http"}
+        return {"url": url, "automatic_callback": embedded or parts.scheme == "http"}
+
+    def diagnose(self):
+        from .jaccount_diagnostics import diagnose
+        original = self._read()
+        report = diagnose(self, document=original)
+        with self._transaction():
+            current = self._read()
+            fields = ("client_id", "client_secret", "redirect_uri", "requested_scopes")
+            if any(current.get(key) != original.get(key) for key in fields):
+                raise JAccountError("configuration_changed", "诊断期间配置已修改，请重新验证。")
+            current["last_diagnosis"] = report
+            self._write(current)
+        return report
+
+    def check_authorization_entry(self):
+        """打开窗口前检查服务端拒绝，避免原始错误页造成永久等待。"""
+        from .jaccount_diagnostics import authorization_probe
+        d = self._read()
+        if not d.get("client_id") or not d.get("client_secret"):
+            raise JAccountError("not_configured", "请先保存应用凭据。")
+        if not d.get("redirect_uri"):
+            raise JAccountError("callback_required", "请先填写完整回调地址。")
+        redirect_parts(d["redirect_uri"])
+        result = authorization_probe(self, d)
+        if result["state"] in {"rejected", "network_error"}:
+            message = result["message"]
+            self.cancel_authorization()
+            self.record_result(authorization_error=message)
+            raise JAccountError(result.get("error", "network"), message)
+        return result
+
+    def browser_callback_matches(self, url):
+        """仅匹配本轮注册地址；不把回调码交给网页正文或模型。"""
+        try:
+            parsed = urlsplit(url)
+            d = self._read()
+            pending = d.get("pending", {})
+            if not pending or not 0 <= self.clock() - pending["created_at"] < 600:
+                return False
+            expected = urlsplit(pending["redirect_uri"])
+            return (parsed.scheme, parsed.netloc, parsed.path, parsed.fragment) == (
+                expected.scheme, expected.netloc, expected.path, "")
+        except (TypeError, ValueError, KeyError):
+            return False
+
+    def cancel_authorization(self):
+        with self._transaction():
+            d = self._read()
+            d.pop("pending", None)
+            d.pop("authorization_error", None)
+            if d:
+                self._write(d)
+        self.close_callback()
+        self._authorization_error = None
+        return self.status()
 
     def complete_authorization(self, callback_url):
         callback_url = _text(callback_url, "授权回调", 8192)
@@ -253,7 +321,10 @@ class JAccountService:
             self._write(d)  # 授权码只使用一次；网络失败时由用户重新发起。
             token = self._token_request(d, {"grant_type": "authorization_code", "code": code,
                 "redirect_uri": pending["redirect_uri"]}, d["requested_scopes"])
-            d.update(user_token=token, reauthorize=False, capabilities={}, profile={})
+            d.update(user_token=token, reauthorize=False, capabilities={}, profile={}, client_validated=True)
+            d.pop("academic_metadata", None)
+            d.pop("basic_queries", None)
+            d.pop("authorization_error", None)
             self._write(d)
         return self.status()
 
@@ -284,7 +355,7 @@ class JAccountService:
             self._write(d)
             return renewed["access_token"]
 
-    def read(self, capability, *, page_token=None):
+    def read(self, capability, *, page_token=None, term=None):
         if capability not in READ_ENDPOINTS:
             raise JAccountError("unsupported", "此内容没有可用的统一读取接口。")
         path, scopes = READ_ENDPOINTS[capability]
@@ -294,10 +365,18 @@ class JAccountService:
         if not scopes.intersection(status["granted_scopes"]):
             raise JAccountError("scope_denied", "此次登录未授予所需权限，请核对获批范围。")
         params = {"limit": 100}
+        if term is not None:
+            if (capability not in {"lessons", "classes", "examinations"} or not isinstance(term, str)
+                    or not re.fullmatch(r"\d{4}-\d{4}-[1-3]", term)
+                    or int(term[5:9]) != int(term[:4]) + 1):
+                raise JAccountError("invalid_configuration", "学期须为相邻学年及学期号，例如 2026-2027-1。")
+            path += "/" + term
         if page_token is not None:
             params["pageToken"] = _text(page_token, "分页标识", 4096)
         access = self._access_token()
         for attempt in range(2):
+            if not scopes.intersection(self.status()["granted_scopes"]):
+                raise JAccountError("scope_denied", "续期后的授权不再包含此内容权限，请重新授权。")
             try:
                 response = self.client.get(API_ORIGIN + path, params=params,
                     headers={"Authorization": "Bearer " + access}, follow_redirects=False)
@@ -313,6 +392,8 @@ class JAccountService:
                 raise JAccountError("authorization_required", "交大服务拒绝此用户令牌，请重新登录。")
             if response.status_code == 403 or errno == 10010:
                 raise JAccountError("scope_denied", "交大服务未开放此权限，请核对申请的授权范围。")
+            if capability in DOCUMENTATION_PENDING and (response.status_code in {404, 405, 501} or errno == 10008):
+                raise JAccountError("api_unavailable", "此官方接口或当前学期数据暂不可用；公开文档仍标注尚未实现。")
             if response.status_code >= 300 or errno != 0:
                 raise JAccountError("api_rejected", "交大服务未能返回此内容。")
             rows = body.get("entities")
@@ -320,10 +401,10 @@ class JAccountService:
                 raise JAccountError("invalid_response", "交大服务返回的内容结构不完整。")
             return body
 
-    def read_all(self, capability):
+    def read_all(self, capability, *, term=None):
         rows, seen, page = [], set(), None
         for _ in range(100):
-            body = self.read(capability, page_token=page)
+            body = self.read(capability, page_token=page, term=term)
             rows.extend(body["entities"])
             page = body.get("nextToken")
             if not page:
@@ -343,7 +424,7 @@ class JAccountService:
         with self._transaction():
             d = self._read()
             if d:
-                for key in ("user_token", "pending", "profile", "capabilities", "mail_metadata", "last_ablation", "last_synced_at"):
+                for key in ("user_token", "pending", "profile", "capabilities", "mail_metadata", "academic_metadata", "authorization_error", "last_ablation", "last_synced_at", "basic_queries"):
                     d.pop(key, None)
                 self._write(d)
         self.close_callback()

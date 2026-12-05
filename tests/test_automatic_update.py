@@ -5,6 +5,8 @@ import tempfile
 import threading
 import unittest
 import zipfile
+import stat
+import plistlib
 from pathlib import Path
 from unittest.mock import patch
 import httpx
@@ -16,6 +18,95 @@ from sjtu_learning_assistant import update_installer
 URL = 'https://github.com/Augety-silence/sjtu-learning-assistant/releases/download/v2.0.1/app.dmg'
 
 class AutomaticUpdateTests(unittest.TestCase):
+    def test_macos_wrong_package_version_is_rejected_before_signature_or_startup(self):
+        old, new = self.root / 'installed.app', self.root / 'downloaded.app'
+        for bundle, version in ((old, '2.1.1'), (new, '2.1.0')):
+            contents = bundle / 'Contents'
+            (contents / 'MacOS').mkdir(parents=True)
+            (contents / 'MacOS/SJTU Learning Assistant').write_bytes(b'synthetic')
+            (contents / 'Info.plist').write_bytes(plistlib.dumps(dict(CFBundleExecutable='SJTU Learning Assistant',
+                CFBundleIdentifier='edu.sjtu.synthetic', CFBundleShortVersionString=version, CFBundleVersion=version)))
+        with patch.object(update_installer, '_run') as run, self.assertRaises(UpdateServiceError):
+            update_installer.validate_macos_bundle(new, old, '2.1.2')
+        run.assert_not_called()
+        self.assertTrue(old.is_dir())
+
+    def test_macos_zip_keeps_bundle_links_and_uses_ditto(self):
+        archive = self.root / 'package.zip'
+        prefix = 'SJTU Learning Assistant.app/Contents/Frameworks/Test.framework/'
+        with zipfile.ZipFile(archive, 'w') as z:
+            z.writestr('SJTU Learning Assistant.app/Contents/Info.plist', b'fixture')
+            z.writestr(prefix + 'Versions/A/Test', b'fixture')
+            link = zipfile.ZipInfo(prefix + 'Versions/Current')
+            link.create_system = 3
+            link.external_attr = (stat.S_IFLNK | 0o777) << 16
+            z.writestr(link, b'A')
+            z.writestr('__MACOSX/SJTU Learning Assistant.app/._Contents', b'metadata')
+        def ditto(argv):
+            self.assertEqual(['/usr/bin/ditto', '-x', '-k'], argv[:3])
+            (Path(argv[-1]) / 'SJTU Learning Assistant.app').mkdir()
+        with patch.object(update_installer, '_run', side_effect=ditto):
+            result = update_installer.extract_macos_package(archive, self.root / 'extracted')
+        self.assertEqual(self.root / 'extracted/SJTU Learning Assistant.app', result)
+
+    def test_macos_zip_rejects_unsafe_paths_and_escaping_links_before_extraction(self):
+        for name, link, value, extra in [
+            ('../outside', False, b'bad', None),
+            ('/absolute', False, b'bad', None),
+            ('first.app/Contents/link', True, b'../../outside', None),
+            ('first.app/Contents/link', True, b'/tmp/outside', None),
+            ('first.app/Contents/link', True, b'target', 'first.app/Contents/link/injected'),
+            ('first.app/Contents/one', False, b'bad', 'second.app/Contents/two'),
+        ]:
+            with self.subTest(name=name, value=value):
+                archive = self.root / 'unsafe.zip'
+                with zipfile.ZipFile(archive, 'w') as z:
+                    info = zipfile.ZipInfo(name)
+                    if link:
+                        info.create_system = 3
+                        info.external_attr = (stat.S_IFLNK | 0o777) << 16
+                    z.writestr(info, value)
+                    if extra:
+                        z.writestr(extra, b'bad')
+                with patch.object(update_installer, '_run') as runner, self.assertRaises(UpdateServiceError):
+                    update_installer.extract_macos_package(archive, self.root / 'never-extracted')
+                runner.assert_not_called()
+                self.assertFalse((self.root / 'never-extracted').exists())
+
+    def test_mac_zip_updater_passes_zip_to_installer(self):
+        plan = DownloadPlan('2.1.2', 'app.zip', URL.replace('app.dmg', 'app.zip'),
+                            len(self.payload), self.plan.sha256, None, URL)
+        prepared = []
+        updater = AutomaticUpdater(self.service(lambda _: httpx.Response(200, content=self.payload)),
+                                   self.root / 'update', self.root / 'installed.app', lambda _: None)
+        with patch('sjtu_learning_assistant.automatic_update.sys.platform', 'darwin'), \
+             patch.object(update_installer, 'prepare_package', side_effect=lambda package, *args: prepared.append(package) or self.root/'staged.app'):
+            updater._run(plan)
+        self.assertEqual('waiting', updater.status()['phase'])
+        self.assertEqual('.zip', prepared[0].suffix)
+
+    def test_prepare_mac_zip_still_checks_identity_and_startup(self):
+        target = self.root / 'old.app'
+        target.mkdir()
+        job = self.root / 'job'
+        job.mkdir()
+        package = job / 'release.zip'
+        app = self.root / 'new.app'
+        executable = app / 'Contents/MacOS/SJTU Learning Assistant'
+        executable.parent.mkdir(parents=True)
+        executable.write_bytes(b'synthetic')
+        def startup(argv, **kwargs):
+            Path(argv[-1]).write_text('{"result":"passed","data_isolated":true,"network_blocked":true}')
+        with patch.object(update_installer.sys, 'platform', 'darwin'), \
+             patch.object(update_installer, 'extract_macos_package', return_value=app), \
+             patch.object(update_installer, 'validate_macos_bundle') as validate, \
+             patch.object(update_installer, '_run', side_effect=startup) as run:
+            staged = update_installer.prepare_package(package, target, '2.1.2', job)
+        self.assertEqual(2, validate.call_count)
+        self.assertIn('--startup-self-test', run.call_args.args[0])
+        self.assertTrue((staged / 'Contents/MacOS/SJTU Learning Assistant').is_file())
+        self.assertTrue(target.is_dir())
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)

@@ -1,0 +1,102 @@
+import { MotionConfig } from "motion/react";
+import { type ReactNode, useLayoutEffect, useState } from "react";
+import { ToastProvider } from "@/components/Toast";
+import { applyThemeMode } from "@/lib/theme";
+import type { ThemeMode, ViewName } from "@/lib/types";
+import { MemoryStorage } from "./MemoryStorage";
+import { createPreviewBridge, type PreviewScenario } from "./PreviewBridge";
+
+let activeRestore: (() => void) | undefined;
+/** Bridge、Storage 和导航只作用于本故事所在 iframe。卸载后恢复宿主环境。 */
+export function installPreviewEnvironment(
+  view: ViewName,
+  theme: ThemeMode,
+  scenario: PreviewScenario,
+) {
+  activeRestore?.();
+  const bridge = createPreviewBridge(theme, scenario);
+  const keys = ["localStorage", "sessionStorage", "pywebview", "open"] as const;
+  const previous = keys.map((key) =>
+    Object.getOwnPropertyDescriptor(window, key),
+  );
+  const root = document.documentElement;
+  const rootState = {
+    theme: root.dataset.theme,
+    themeMode: root.dataset.themeMode,
+    chatFontSize: root.dataset.chatFontSize,
+    colorScheme: root.style.colorScheme,
+  };
+  const previousUrl = window.location.href,
+    previousTitle = document.title;
+  const local = new MemoryStorage();
+  Object.defineProperties(window, {
+    localStorage: { configurable: true, value: local },
+    sessionStorage: { configurable: true, value: new MemoryStorage() },
+    pywebview: {
+      configurable: true,
+      value: { api: { invoke: bridge.invoke } },
+    },
+    open: { configurable: true, value: () => null },
+  });
+  window.history.replaceState(null, "", `#/` + view);
+  document.documentElement.dataset.productPreview = "true";
+  const cleanupTheme = applyThemeMode(theme);
+  const blockNavigation = (event: MouseEvent) => {
+    const target =
+      event.target instanceof Element ? event.target.closest("a[href]") : null;
+    if (target && !target.getAttribute("href")?.startsWith("#"))
+      event.preventDefault();
+  };
+  document.addEventListener("click", blockNavigation, true);
+  let restored = false;
+  const restore = () => {
+    if (restored) return;
+    restored = true;
+    document.removeEventListener("click", blockNavigation, true);
+    keys.forEach((key, i) => {
+      const descriptor = previous[i];
+      if (descriptor) Object.defineProperty(window, key, descriptor);
+      else Reflect.deleteProperty(window, key);
+    });
+    window.history.replaceState(null, "", previousUrl);
+    cleanupTheme();
+    for (const key of ["theme", "themeMode", "chatFontSize"] as const) {
+      if (rootState[key] === undefined) delete root.dataset[key];
+      else root.dataset[key] = rootState[key];
+    }
+    root.style.colorScheme = rootState.colorScheme;
+    document.title = previousTitle;
+    delete document.documentElement.dataset.productPreview;
+    if (activeRestore === restore) activeRestore = undefined;
+  };
+  activeRestore = restore;
+  return { bridge, restore };
+}
+
+export function PreviewEnvironment({
+  view = "overview",
+  theme = "light",
+  scenario = "ready",
+  children,
+}: {
+  view?: ViewName;
+  theme?: ThemeMode;
+  scenario?: PreviewScenario;
+  children: ReactNode;
+}) {
+  const [ready, setReady] = useState(false);
+  useLayoutEffect(() => {
+    const runtime = installPreviewEnvironment(view, theme, scenario);
+    setReady(true);
+    return () => {
+      // 子页面的清理完成后恢复；下一故事若先安装，install 会提前恢复此环境。
+      queueMicrotask(runtime.restore);
+    };
+  }, [view, theme, scenario]);
+  if (!ready) return null;
+  return (
+    <MotionConfig reducedMotion="always">
+      <ToastProvider>{children}</ToastProvider>
+    </MotionConfig>
+  );
+}

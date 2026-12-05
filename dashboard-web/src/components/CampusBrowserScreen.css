@@ -1,0 +1,5 @@
+:root[data-ui-release="2"] .campus-browser-screen { position: fixed; inset: 0; z-index: 900; display: flex; flex-direction: column; gap: 12px; padding: 12px; background: var(--v2-bg); color: var(--v2-ink); box-sizing: border-box; }
+.campus-browser-screen header { display: flex; align-items: center; gap: 12px; flex: none; min-width: 0; }
+.campus-browser-screen header strong { flex: none; }
+.campus-browser-screen header [role=status] { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
+:root[data-ui-release="2"] .campus-browser-screen .campus-login-viewport { flex: 1; height: auto; min-height: 0; min-width: 0; border: 1px solid var(--v2-line); border-radius: 8px; overflow: hidden; }

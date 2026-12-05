@@ -68,12 +68,12 @@ datas += copy_metadata("PyYAML")
 datas += copy_metadata("cryptography")
 for package in ("docx", "pptx"):
     datas += collect_data_files(package)
-for distribution in ("python-docx", "python-pptx", "lxml", "XlsxWriter"):
+for distribution in ("python-docx", "python-pptx", "lxml", "XlsxWriter", "openpyxl", "et-xmlfile"):
     datas += copy_metadata(distribution)
 datas.append((str(ROOT / "licenses" / "FFmpeg.txt"), "licenses"))
 for notice in ("PDFjs.txt", "DOCX-Preview.txt", "JSZip.txt", "PPTX-Preview.txt"):
     datas.append((str(ROOT / "licenses" / notice), "licenses"))
-for notice in ("Python-DOCX.txt", "Python-PPTX.txt", "LXML.txt", "XlsxWriter.txt"):
+for notice in ("Python-DOCX.txt", "Python-PPTX.txt", "LXML.txt", "XlsxWriter.txt", "Openpyxl.txt"):
     datas.append((str(ROOT / "licenses" / notice), "licenses"))
 
 hiddenimports = [
@@ -130,7 +130,7 @@ analysis = Analysis(
     hiddenimports=hiddenimports,
     hookspath=[str(ROOT / "packaging" / "common-hooks"), str(ROOT / "packaging" / "hooks")],
     hooksconfig={},
-    runtime_hooks=[str(ROOT / "packaging" / "runtime_hooks" / "ffmpeg.py")],
+    runtime_hooks=[str(ROOT / "packaging" / "runtime_hooks" / "ffmpeg.py"), str(ROOT / "packaging" / "runtime_hooks" / "version_bridge.py")],
     excludes=excludes,
     noarchive=False,
     optimize=1,

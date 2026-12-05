@@ -109,6 +109,7 @@ export function AIBrowserPanel({
   mountedSite.current = site;
   const mount = useCallback(
     async (visible = true) => {
+      if (document.querySelector(".campus-login-viewport")) return;
       if (!viewport.current && visible) return;
       const bounds =
         viewport.current?.getBoundingClientRect() || lastRect.current;

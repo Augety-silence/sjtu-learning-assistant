@@ -183,7 +183,7 @@ export interface AIFileChange {
   artifact?: {
     artifact_id: string;
     name: string;
-    format: "docx" | "pptx";
+    format: "docx" | "pptx" | "xlsx";
     size: number;
     sha256: string;
     unit_count: number;
@@ -459,7 +459,48 @@ export interface MaterialNode {
   cloud_ready?: boolean;
 }
 
+export interface SpreadsheetCellPreview {
+  display: string;
+  kind: "text" | "number" | "formula";
+  formula?: string;
+  calculated?: boolean;
+  style: {
+    color: string;
+    background: string;
+    bold: boolean;
+    italic: boolean;
+    indent: number;
+    align: "left" | "center" | "right";
+    rule: "" | "thin" | "double";
+  };
+}
+export interface SpreadsheetChartPreview {
+  type: "bar" | "line" | "pie";
+  title: string;
+  labels: string[];
+  series: { name: string; values: number[] }[];
+}
+export interface SpreadsheetSheetPreview {
+  name: string;
+  rows: string[][];
+  cells?: SpreadsheetCellPreview[][];
+  row_count: number;
+  column_count: number;
+  truncated: boolean;
+  column_widths?: number[];
+  frozen_rows?: number;
+  frozen_columns?: number;
+  charts?: SpreadsheetChartPreview[];
+}
+
 export type MaterialPreview =
+  | {
+      kind: "spreadsheet";
+      name: string;
+      format: "xlsx";
+      sheets: SpreadsheetSheetPreview[];
+      note?: string;
+    }
   | {
       kind: "office";
       name: string;

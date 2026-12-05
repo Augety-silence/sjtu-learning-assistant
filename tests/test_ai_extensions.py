@@ -11,6 +11,8 @@ from sjtu_learning_assistant.external_mcp import ExternalMCP, MCPClientError
 from sjtu_learning_assistant.agent_runtime.presets import PresetLoader
 from sjtu_learning_assistant.agent_runtime.tools import ReadOnlyToolRegistry, AgentToolError
 from sqlalchemy import create_engine
+from sjtu_learning_assistant.local_credential_store import LocalCredentialStore
+from sjtu_learning_assistant.unified_keychain import UnifiedKeychain
 
 
 class SkillPackageTests(unittest.TestCase):
@@ -71,6 +73,9 @@ class ExternalMCPTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
         self.root=Path(self.temp.name);self.store=ExternalMCP(self.root/'mcp.json')
+        backend=UnifiedKeychain(native=LocalCredentialStore(self.root/'profile'))
+        protector=patch('sjtu_learning_assistant.unified_keychain.unified_backend',return_value=backend)
+        protector.start();self.addCleanup(protector.stop)
         script=self.root/'server.py'
         script.write_text('from mcp.server.fastmcp import FastMCP\nfrom mcp.types import ToolAnnotations\nm=FastMCP("fixture")\n@m.tool(annotations=ToolAnnotations(readOnlyHint=True))\ndef search(query:str,max_results:int=3)->str:return "fixture:"+query\nm.run()\n')
         self.store.import_config({'mcpServers':{'fixture':{'command':sys.executable,'args':[str(script)]}}})
@@ -83,10 +88,10 @@ class ExternalMCPTests(unittest.TestCase):
         self.assertEqual([],self.store.definitions())
         with self.assertRaises(MCPClientError):self.store.call(tool['model_name'],{'query':'hello'})
     def test_import_preserves_standard_env_without_returning_secret(self):
-        # 此测试覆盖非 macOS 的标准配置兼容；Mac 转存使用隔离合成后端专项验证。
-        with patch('sjtu_learning_assistant.unified_keychain.enabled', return_value=False):
-            self.store.import_config({'mcpServers':{'secret-service':{'command':'program','args':[],'env':{'TOKEN':'fixture-only'}}}})
-        self.assertEqual('fixture-only',self.store.load()['secret-service']['config']['env']['TOKEN'])
+        self.store.import_config({'mcpServers':{'secret-service':{'command':'program','args':[],'env':{'TOKEN':'fixture-only'}}}})
+        protected=self.store.load()['secret-service']['config']
+        self.assertEqual('fixture-only',self.store._request_config(protected)['env']['TOKEN'])
+        self.assertNotIn('fixture-only',json.dumps(protected))
         self.assertNotIn('fixture-only',json.dumps(self.store.list()))
     def test_bad_json_and_remote_http_rejected(self):
         with self.assertRaises(MCPClientError):self.store.import_config('{')

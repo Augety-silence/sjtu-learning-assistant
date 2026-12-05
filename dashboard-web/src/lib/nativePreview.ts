@@ -8,6 +8,11 @@ type PreviewOf<K extends MaterialPreview["kind"]> = Extract<
 
 /** 按桌面服务已解析的内容分发；文件名只细分已提取的文本。 */
 export type NativePreview =
+  | {
+      renderer: "spreadsheet";
+      label: "Excel";
+      content: PreviewOf<"spreadsheet">;
+    }
   | { renderer: "office"; label: "Word" | "PPT"; content: PreviewOf<"office"> }
   | { renderer: "pdf"; label: "PDF"; content: PreviewOf<"pdf"> }
   | { renderer: "image"; label: "图片"; content: PreviewOf<"image"> }
@@ -19,6 +24,8 @@ export type NativePreview =
 
 export function resolveNativePreview(content: MaterialPreview): NativePreview {
   switch (content.kind) {
+    case "spreadsheet":
+      return { renderer: "spreadsheet", label: "Excel", content };
     case "office":
       return {
         renderer: "office",
@@ -46,6 +53,7 @@ export function resolveNativePreview(content: MaterialPreview): NativePreview {
 export function nativePreviewIdentity(preview: NativePreview): string | null {
   const content = preview.content;
   switch (content.kind) {
+    case "spreadsheet":
     case "text":
       return null;
     case "office":

@@ -42,9 +42,26 @@ class FakeKeyring:
 
 
 class CredentialMetadataTests(unittest.TestCase):
+    def test_local_backend_presence_uses_available_values_without_native_lookup(self):
+        from sjtu_learning_assistant.local_credential_store import LocalCredentialStore
+        from sjtu_learning_assistant.unified_keychain import UnifiedKeychain
+        with tempfile.TemporaryDirectory() as directory:
+            backend = UnifiedKeychain(LocalCredentialStore(Path(directory)))
+            backend.set_password(credential_store.CANVAS_SERVICE, 'available', 'synthetic-value')
+            with (
+                patch.object(credential_store.sys, 'platform', 'darwin'),
+                patch('sjtu_learning_assistant.unified_keychain.unified_backend', return_value=backend),
+                patch.object(credential_store.subprocess, 'run') as native,
+            ):
+                self.assertTrue(credential_store.keychain_item_exists(credential_store.CANVAS_SERVICE, 'available'))
+                self.assertFalse(credential_store.keychain_item_exists(credential_store.CANVAS_SERVICE, 'blocked-legacy'))
+                self.assertEqual('本机加密配置文件', credential_store.credential_storage_name())
+                native.assert_not_called()
+
+    @patch("sjtu_learning_assistant.unified_keychain.enabled", return_value=False)
     @patch.object(credential_store.sys, "platform", "darwin")
     @patch.object(credential_store.subprocess, "run")
-    def test_macos_presence_check_never_requests_secret(self, runner):
+    def test_macos_presence_check_never_requests_secret(self, runner, _enabled):
         runner.return_value = SimpleNamespace(returncode=0)
 
         self.assertTrue(
@@ -65,9 +82,10 @@ class CredentialMetadataTests(unittest.TestCase):
         )
         self.assertNotIn("-w", command)
 
+    @patch("sjtu_learning_assistant.unified_keychain.enabled", return_value=False)
     @patch.object(credential_store.sys, "platform", "darwin")
     @patch.object(credential_store.subprocess, "run")
-    def test_macos_presence_check_handles_missing_and_errors(self, runner):
+    def test_macos_presence_check_handles_missing_and_errors(self, runner, _enabled):
         runner.return_value = SimpleNamespace(returncode=44)
         self.assertFalse(credential_store.keychain_item_exists("service", "account"))
 

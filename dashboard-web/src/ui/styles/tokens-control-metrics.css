@@ -1,0 +1,8 @@
+/* 从现有主题提取；保留原载入顺序。 */
+
+:root[data-ui-release="2"] {
+  --control-height: 36px;
+  --control-height-compact: 32px;
+  --control-height-inline: 28px;
+  --control-line-height: 20px;
+}

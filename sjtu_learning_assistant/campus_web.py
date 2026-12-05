@@ -72,6 +72,10 @@ def address_target(value, site):
     target = next((key for key, (_, start) in SITES.items() if key != 'web' and urlsplit(start).hostname == host), 'web')
     if host == 'jaccount.sjtu.edu.cn':
         target = site
+    if target == 'questionnaire' and (host == 'jaccount.sjtu.edu.cn'
+            or any(segment in {'login', 'signin', 'sign-in'} for segment in urlsplit(url).path.lower().split('/'))):
+        # 工具发起登录必须从业务入口创建认证上下文；平台自动重定向不经过此函数。
+        url = SITES['questionnaire'][1]
     return url, target
 
 def store_identifier(support_root: Path, profile: str) -> str:
@@ -214,18 +218,44 @@ class CampusWebService:
             self._send(profile, 'open', site)
         return dict(status='opening', site=site, profile=profile)
 
-    def mount(self, site, profile, rect, *, visible=True, detached=False, revision=None, lease_ms=None):
+    def download(self, site, profile, url, download_id):
+        site=validate_site(site);profile=validate_profile(profile)
+        from .mcp_setup_docs import public_doc_url
+        from .mcp_packages import SetupPackages
+        from .external_mcp import MCPClientError
+        try:
+            url=public_doc_url(url);row=SetupPackages(self.root).record(download_id)
+            if row['source_url']!=url:raise MCPClientError('下载地址与记录不一致。')
+        except MCPClientError as error:raise CampusWebError(str(error),category='download') from None
+        identity=uuid.uuid4().hex;ready=threading.Event();response={}
+        with self.rpc_locks[profile]:
+            try:
+                with self.lock:
+                    if self.closed or not self.supported:raise CampusWebError('当前系统不支持内置浏览器下载。',category='unsupported')
+                    self._send(profile,'download',site,dict(url=url,download_id=download_id,request_id=identity))
+                    self.pending[identity]=(self.processes[profile],ready,response)
+                if not ready.wait(65):raise CampusWebError('浏览器下载尚未确认，请查看下载状态。',category='download')
+                result=response.get('result',{})
+                if result.get('error'):raise CampusWebError(result['error'],category='download')
+                return result
+            finally:
+                with self.lock:self.pending.pop(identity,None)
+
+    def mount(self, site, profile, rect, *, visible=True, detached=False, revision=None, lease_ms=None, viewport=None, fit_content=False):
         site=validate_site(site);profile=validate_profile(profile)
         if type(rect) is not dict or set(rect)!={'x','y','width','height'} or any(type(v) not in (int,float) or not 0 <= v <= 6000 for v in rect.values()):
             raise CampusWebError('网页面板位置无效。')
         if type(visible) is not bool or type(detached) is not bool:raise CampusWebError('网页面板显示参数无效。')
+        if type(fit_content) is not bool:raise CampusWebError('网页面板缩放参数无效。')
+        if viewport is not None and (type(viewport) is not dict or set(viewport)!={'width','height'} or any(type(v) not in (int,float) or not 1 <= v <= 6000 for v in viewport.values())):
+            raise CampusWebError('网页窗口尺寸无效。')
         if revision is not None and (type(revision) is not int or not 0 <= revision <= 9007199254740991):raise CampusWebError('网页显示请求序号无效。')
         if lease_ms is not None and (type(lease_ms) is not int or not 250 <= lease_ms <= 60000):raise CampusWebError('网页面板续租时间无效。')
         with self.lock:
             if self.closed or not self.supported:raise CampusWebError('当前系统不支持内嵌校内网页。')
             if not visible and profile not in self.processes:return {'status':'hidden'}
             if profile not in self.states:self.states[profile]={'phase':'opening','site':site,'host':''}
-            self._send(profile,'mount',site,{'rect':rect,'visible':visible,'detached':detached,**({'revision':revision} if revision is not None else {}),**({'lease_ms':lease_ms} if lease_ms is not None else {})})
+            self._send(profile,'mount',site,{'rect':rect,'visible':visible,'detached':detached,**({'revision':revision} if revision is not None else {}),**({'lease_ms':lease_ms} if lease_ms is not None else {}),**({'viewport':viewport} if viewport is not None else {}),**({'fit_content':True} if fit_content else {})})
         return {'status':'mounted' if visible else 'hidden'}
 
     def navigate(self, site, profile, action, url=None, *, wait=False):
@@ -265,6 +295,23 @@ class CampusWebService:
                 if identity:
                     with self.lock:self.pending.pop(identity,None)
 
+    def prepare_login(self, profile='default'):
+        """清除结束后再开始新登录，避免请求落到正在退出的原生实例。"""
+        profile = validate_profile(profile)
+        with self.lock:
+            process = self.processes.get(profile)
+            clearing = self.states.get(profile, {}).get('phase') in {'clearing', 'cleared'}
+        if clearing and process is not None:
+            try:
+                if process.poll() is None:
+                    process.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                raise CampusWebError('网页登录数据仍在清除，请稍后重新打开登录页面。', category='conflict', retryable=True) from None
+            with self.lock:
+                if self.processes.get(profile) is process and process.poll() is not None:
+                    self.processes.pop(profile, None)
+                    self.states[profile] = dict(phase='cleared', site=self.states.get(profile, {}).get('site', 'mail'), host='')
+
     def clear(self, profile='default', *, confirmed=False):
         profile = validate_profile(profile)
         if confirmed is not True:
@@ -274,6 +321,23 @@ class CampusWebService:
                 raise CampusWebError('网页共享登录态实验需要macOS 14或以上。')
             if self.states.get(profile, {}).get('phase') == 'clearing':
                 return dict(status='clearing', profile=profile)
+            if profile == 'default':
+                from .campus_sso import CampusSSOService, CampusSSOError
+                sso = CampusSSOService(self.root)
+                try:
+                    sso.disconnect()
+                except CampusSSOError:
+                    raise CampusWebError('校园会话清除未完成，原配置已保留。', category='local_store') from None
+                finally:
+                    sso.close()
+                from .jaccount import JAccountService, JAccountError
+                oauth = JAccountService(self.root)
+                try:
+                    oauth.disconnect()
+                except JAccountError:
+                    raise CampusWebError('官方接口授权清除未完成，原配置已保留。', category='local_store') from None
+                finally:
+                    oauth.client.close()
             site = self.states.get(profile, {}).get('site', 'canvas')
             self.states[profile] = dict(phase='clearing', site=site, host='')
             if profile == 'default' and self.cloud_binding: self.cloud_binding.reset()

@@ -278,6 +278,15 @@ class DiagnosticBundleService:
             except Exception:
                 config_status_available = False
         dialect = getattr(getattr(self.engine, "dialect", None), "name", "unknown")
+        unified = config.get('unified_keychain')
+        migration = unified.get('migration') if isinstance(unified, Mapping) else None
+        migration = migration if isinstance(migration, Mapping) else {}
+        migration_state = migration.get('state')
+        allowed_states = {'not_started', 'complete', 'authorization_required', 'source_unavailable',
+                          'conflict', 'invalid_source', 'invalid_local_state'}
+        def count(name):
+            value = migration.get(name, 0)
+            return value if type(value) is int and 0 <= value <= 100_000 else 0
         return {
             "app_version": __version__,
             "generated_at": self.now_provider().astimezone(timezone.utc).isoformat(),
@@ -293,6 +302,11 @@ class DiagnosticBundleService:
                 "reachable": self._database_reachable(),
             },
             "config_status_available": config_status_available,
+            "credential_migration": {
+                "state": migration_state if isinstance(migration_state, str) and migration_state in allowed_states else "unknown",
+                "stored_entry_count": count('stored_entry_count'),
+                "pending_entry_count": count('pending_entry_count'),
+            },
             "runtime_environment": {
                 "profile_override_set": bool(os.environ.get("SJTU_APP_SUPPORT_DIR")),
                 "database_override_set": bool(os.environ.get("SJTU_DATABASE_URL")),

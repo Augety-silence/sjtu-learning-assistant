@@ -21,3 +21,6 @@ MAX_OUTPUT_TOKENS_PER_CALL = 8192
 MAX_TOOL_ARGUMENT_CHARS = 32_000
 # 扩展后的综合助理同时包含学习、文件工作区和原生日历工具。
 MAX_CHAT_TOOL_DEFINITIONS = 64
+
+# 与流式/非流式校验及Agent出站装配共用，按ensure_ascii=False JSON字符计。
+MAX_CHAT_TOOL_DEFINITION_CHARS = 32_000

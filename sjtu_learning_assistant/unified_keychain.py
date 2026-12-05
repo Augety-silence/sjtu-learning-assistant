@@ -292,9 +292,13 @@ class UnifiedKeychain:
             message = "旧配置绑定原应用签名，需要一次 macOS 读取授权；迁移完成后更新直接复用本机配置。"
         elif migration and migration['state'] == 'conflict':
             message = "旧配置与现有本机配置存在冲突，原值均已保留；请先处理冲突再迁移。"
+        if migration and migration.get('stored_entry_count') and state == 'migration_required':
+            message = "可读取的配置已保存并可用。" + message
         result = {"supported": True, "state": state, "message": message, "pending": len(self.legacy_blocked) or int(state == 'migration_required')}
         if migration is not None:
             result['migration'] = migration
+            if state == 'migration_required':
+                result['pending'] = migration.get('pending_entry_count', 0) or 1
         return result
 
 

@@ -5,6 +5,7 @@ import { VideosView } from "@/components/VideosView";
 import {
   applyAiFileChange,
   authorizeUnifiedKeychain,
+  exportAiFileChange,
   getAiFileChange,
   openAiFileChange,
   previewAiFileChange,
@@ -43,6 +44,7 @@ vi.mock("@/components/FilePreviewDialog", () => ({
 vi.mock("@/lib/api", () => ({
   getAiFileChange: vi.fn(),
   applyAiFileChange: vi.fn(),
+  exportAiFileChange: vi.fn(),
   rejectAiFileChange: vi.fn(),
   previewAiFileChange: vi.fn(),
   openAiFileChange: vi.fn(),
@@ -135,4 +137,21 @@ it("录像凭据失败后就地授权成功再重试，取消不会重复加载"
   } as never);
   fireEvent.click(screen.getByRole("button", { name: "迁移凭据并重新加载" }));
   await waitFor(() => expect(retry).toHaveBeenCalledTimes(1));
+});
+
+it("已生成的 XLSX 可另存为，无需先覆盖工作区文件", async () => {
+  vi.mocked(getAiFileChange).mockResolvedValue({
+    ...pending,
+    path: "统计.xlsx",
+    artifact: { ...pending.artifact, name: "统计.xlsx", format: "xlsx" },
+  });
+  vi.mocked(exportAiFileChange).mockResolvedValue({
+    status: "exported",
+    name: "统计.xlsx",
+  });
+  render(<AIFileChangeCard changeId={pending.change_id} />);
+  fireEvent.click(await screen.findByRole("button", { name: "另存为" }));
+  await screen.findByText("已另存为 统计.xlsx");
+  expect(exportAiFileChange).toHaveBeenCalledWith(pending.change_id);
+  expect(applyAiFileChange).not.toHaveBeenCalled();
 });

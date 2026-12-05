@@ -27,6 +27,13 @@ function snapshot() {
 }
 beforeEach(() => {
   supported = true;
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
   localStorage.clear();
   vi.resetAllMocks();
   vi.mocked(invoke).mockImplementation(
@@ -37,7 +44,10 @@ beforeEach(() => {
   );
   vi.mocked(openExternal).mockResolvedValue({ status: "opened" });
 });
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 describe("校内网页实验入口", () => {
   it("只发送固定站点与账户，不把网址传给原生桥接", async () => {
     render(<CampusWebView />);
@@ -48,7 +58,9 @@ describe("校内网页实验入口", () => {
         profile: "default",
       }),
     );
-    expect(screen.getByRole("status").textContent).toContain("页面已加载");
+    expect(document.querySelector(".campus-web-state")?.textContent).toContain(
+      "页面已加载",
+    );
     expect(screen.queryByText("已登录")).toBeNull();
   });
   it("取消清除保留登录数据，确认只清除选中账户", async () => {

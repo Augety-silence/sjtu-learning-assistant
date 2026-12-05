@@ -99,7 +99,7 @@ function Fixture() {
           {preview.name}
         </header>
         <FilePreviewContent
-          key={preview.kind === "text" ? preview.text : preview.data_url}
+          key={"data_url" in preview ? preview.data_url : preview.name}
           preview={preview}
         />
       </main>

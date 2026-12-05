@@ -1,10 +1,6 @@
+@import "../ui/styles/tokens-control-metrics.css";
+
 /* 共用控件尺寸。列表、日历事件和媒体滑条继续按内容布局。 */
-:root[data-ui-release="2"] {
-  --control-height: 36px;
-  --control-height-compact: 32px;
-  --control-height-inline: 28px;
-  --control-line-height: 20px;
-}
 
 :root[data-ui-release="2"] :where(
   select:not([multiple]):not([size]), select[size="1"],

@@ -30,6 +30,16 @@ def _safe_svg(data: bytes) -> bytes:
 
 def office_preview(payload: bytes, filename: str) -> dict:
     format = Path(filename).suffix.casefold().lstrip('.')
+    if format == 'xlsx':
+        from .office_integrity import validate_office, OfficeDocumentError
+        from .spreadsheet_documents import read_spreadsheet
+        try:
+            validate_office(payload, 'xlsx')
+            result = read_spreadsheet(payload, preview=True)
+        except OfficeDocumentError as exc:
+            raise MediaFeatureError(str(exc)) from None
+        result.pop('text', None)
+        return {**result, 'name': filename}
     if format not in {'docx','pptx'}:
         raise MediaFeatureError('该 Office 格式不支持页面预览。')
     archive, infos, _ = _open_archive(payload, LIMITS)

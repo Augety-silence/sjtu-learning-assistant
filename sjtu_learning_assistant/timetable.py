@@ -68,7 +68,7 @@ class SJTUEducationAPIProvider(TimetableProvider):
         if self.jaccount is not None:
             state = self.jaccount.status()
             if state["configured"]:
-                connected = state["authorized"] and "lessons" in state["granted_scopes"]
+                connected = state["authorized"] and bool({"lessons", "classes"}.intersection(state["granted_scopes"]))
                 return {"state": "ready" if connected else "awaiting_configuration",
                         "provider": self.provider, "lastSyncedAt": state["last_synced_at"],
                         "message": "统一登录已连接" if connected else "请在账户与连接中完成统一登录",

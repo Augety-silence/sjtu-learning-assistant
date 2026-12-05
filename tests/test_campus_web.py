@@ -12,6 +12,18 @@ class Process:
     def wait(self, timeout): self.returncode=0
 
 class CampusWebTests(unittest.TestCase):
+    def test_login_mount_geometry_is_forwarded_and_validated(self):
+        service,process=self.service()
+        rect=dict(x=12,y=64,width=900,height=700)
+        viewport=dict(width=960,height=820)
+        service.mount('mail','default',rect,viewport=viewport,fit_content=True)
+        message=json.loads(process.stdin.getvalue())
+        self.assertEqual(viewport,message['viewport'])
+        self.assertIs(True,message['fit_content'])
+        for bad in (dict(width=0,height=820),dict(width=float('nan'),height=820),dict(width=960,height=820,extra=1)):
+            with self.subTest(viewport=bad),self.assertRaises(CampusWebError):
+                service.mount('mail','default',rect,viewport=bad)
+        with self.assertRaises(CampusWebError):service.mount('mail','default',rect,fit_content='true')
     def service(self):
         process=Process()
         service=CampusWebService(Path('/tmp/synthetic-campus-test'),launcher=lambda *a,**k:process,supported=True)

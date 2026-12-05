@@ -29,6 +29,8 @@ from .turn_scope import TurnScope
 from sjtu_learning_assistant.app_guide import APP_OVERVIEW, is_app_guide_question
 from .campus_intent import campus_intent, capability_prompt, CAMPUS_TASK_TOOLS, SURVEY_CREATE_TOOLS, survey_workflow_prompt, survey_publish_requested
 from .campus_loss_guard import CampusLossGuard
+from .tool_budget import ToolCatalog, DISCOVER
+from .official_intent import official_query_plan, OFFICIAL_QUERY_GUIDANCE
 
 MAX_STEPS = 6
 MAX_RECOVERY_ROUNDS = 3
@@ -159,6 +161,8 @@ class AgentLoop:
         capability = capability_prompt(set(preset.allowed_tools) & getattr(tools, "names", frozenset()))
         self.core_prompt = (capability + base_prompt[:12_000] + "\n\n" + preset.skill_prompt[:20_000]).strip()
         self.system_prompt = self.core_prompt
+        if 'campus_api_query' in preset.allowed_tools and 'campus_api_query' in tools.names:
+            self.system_prompt += '\n' + OFFICIAL_QUERY_GUIDANCE
         if "get_app_guide" in preset.allowed_tools and "get_app_guide" in tools.names:
             self.system_prompt += "\n本应用功能概览：" + APP_OVERVIEW
             self.system_prompt += "\n应用操作问题先 get_app_guide，依据 entry 和 steps 回答准确路径。不要用课程资料猜软件功能，也不要把指南能力当作已完成操作或已连接状态。未知入口明确说明；公开研究仍按用户要求联网。"
@@ -183,6 +187,9 @@ class AgentLoop:
         *,
         char_budget: int = PREFETCH_CHAR_BUDGET,
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        from ..mcp_config_assistant import config_intent
+        if config_intent(text) and 'get_mcp_config' in self.tools.names:
+            return [], []
         campus = campus_intent(text) if 'campus_web_status' in self.preset.allowed_tools and 'campus_web_status' in self.tools.names else None
         app_help = is_app_guide_question(text) and campus is None
         plans: list[tuple[str, dict[str, Any]]] = []
@@ -190,13 +197,18 @@ class AgentLoop:
         config_change = 'propose_system_config' in self.preset.allowed_tools and is_system_config_change(text)
         config_query = 'get_system_config' in self.preset.allowed_tools and is_system_config_query(text)
         config_requested = config_change or config_query
+        official = (official_query_plan(text, self.tools.now_provider().astimezone(LOCAL_TIMEZONE))
+                    if 'campus_api_query' in self.preset.allowed_tools and 'campus_api_query' in self.tools.names else None)
         if campus is None and not app_help and not config_requested and resolve_turn_scope([], text).web_only:
             return [], []
         external_only = any(word in text.casefold() for word in ('联网','网络搜索','互联网','网上','web search','online search','duckduckgo','bing')) and not any(word in text for word in ('本地','课件','资料库','作业'))
         progress_query = any(word in text for word in ("索引", "编译进度", "转换进度", "精炼进度", "总结进度"))
         if config_requested:
             campus = None
-        if campus is not None:
+        if official is not None and not config_requested:
+            campus, app_help = None, False
+            plans.append(('campus_api_query', official))
+        elif campus is not None:
             plans.append(('campus_web_status', {}))
             if campus.open_requested:
                 plans.append(('campus_web_open', {'site':campus.site, 'profile':campus.profile, **({'url':campus.url} if campus.url else {})}))
@@ -208,14 +220,14 @@ class AgentLoop:
             plans.append(("get_knowledge_status", {}))
         elif not external_only and "browse_knowledge_wiki" in self.preset.allowed_tools and "browse_knowledge_wiki" in self.tools.names:
             plans.append(("browse_knowledge_wiki", {"limit": 8}))
-        if not (app_help or config_requested) and attachment_ids and "search_ai_attachments" in self.preset.allowed_tools:
+        if not (app_help or config_requested or official) and attachment_ids and "search_ai_attachments" in self.preset.allowed_tools:
             plans.append(("search_ai_attachments", {"query": "", "limit": min(len(attachment_ids), 20)}))
         lowered = text.casefold()
-        if not (app_help or config_requested or campus) and any(word in lowered for word in ("课程文件", "课件", "资料", "讲义", "文件")):
+        if not (app_help or config_requested or campus or official) and any(word in lowered for word in ("课程文件", "课件", "资料", "讲义", "文件")):
             plans.append(("get_material_tree", {"limit": 200}))
-        if not (app_help or config_requested or campus) and any(word in lowered for word in ("截止日期", "截止", "ddl", "作业", "due")):
+        if not (app_help or config_requested or campus or official) and any(word in lowered for word in ("截止日期", "截止", "ddl", "作业", "due")):
             plans.append(("get_deadlines", {"hours": 24 * 90, "limit": 30}))
-        if not (app_help or config_requested or campus) and any(word in lowered for word in ("消息", "邮件", "邮箱", "公告", "通知", "作业", "email", "message", "announcement", "assignment")):
+        if not (app_help or config_requested or campus or official) and any(word in lowered for word in ("消息", "邮件", "邮箱", "公告", "通知", "作业", "email", "message", "announcement", "assignment")):
             # 不支持模型工具调用时也按用户指定的来源和关键词读全库。
             # 引号内的原文优先，常见学习主题仅取用户实际写出的词。
             kinds = [kind for kind, markers in (
@@ -235,7 +247,7 @@ class AgentLoop:
                 match = re.search(r"\b(?:exam|deadline)\b", text, re.I)
                 query = match.group(0) if match else ""
             plans.append(("search_messages", {"query": query[:160], "kind": kind, "limit": 20}))
-        if not (app_help or config_requested or campus) and "课程" in lowered:
+        if not (app_help or config_requested or campus or official) and "课程" in lowered:
             plans.append(("list_courses", {"limit": 50}))
         messages: list[dict[str, Any]] = []
         runs: list[dict[str, Any]] = []
@@ -586,11 +598,33 @@ class AgentLoop:
         configuration_wait: Callable | None = None,
     ) -> AgentResult:
         started = self.clock()
+        office_repaired = False
+        from .campus_intent import builtin_survey_skill
+        survey_skill = builtin_survey_skill(getattr(self.tools, 'skill_packages', None))
+        def survey_policy(text):
+            return survey_publish_requested(text, default_create=bool(survey_skill))
+        def survey_instruction(text):
+            return survey_workflow_prompt(text, skill_prompt=survey_skill, default_create=bool(survey_skill))
         question = self._followup_question(messages, user_text)
+        from ..mcp_config_assistant import config_intent, TOOLS as MCP_CONFIG_TOOLS, skill_prompt as mcp_skill_prompt
+        def office_request(text):
+            import re
+            return (bool(re.search(r'word|docx|pptx?|powerpoint|excel|xlsx', text, re.I))
+                    and bool(re.search(r'生成|制作|创建|输出|导出|保存为|编辑|修改|微调|generate|create|export', text, re.I))
+                    and not bool(re.search(r'不要生成|不用生成|不生成|只(?:解释|介绍)|(?:如何|怎么|是否|能否).{0,10}(?:生成|制作|创建)', text)))
         def turn_scope(history, text):
+            if office_request(text) and 'propose_office_document' in self.preset.allowed_tools and 'propose_office_document' in self.tools.names:
+                return TurnScope('office', text)
+            mcp_context = any(config_intent(str(m.get('content', ''))) for m in history[-8:] if m.get('role') == 'user')
+            mcp_followup = mcp_context and bool(__import__('re').search(r'保存|密钥|连接|启用|配置|下载|解压|安装|登录|授权|token|ZIP|masked_config_', text))
+            if 'get_mcp_config' in self.preset.allowed_tools and 'get_mcp_config' in self.tools.names and (config_intent(text) or mcp_followup):
+                return TurnScope('mcp_configuration', text)
             from ..sensitive_config import is_system_config_change, is_system_config_query
             if ('get_system_config' in self.preset.allowed_tools and is_system_config_query(text)) or ('propose_system_config' in self.preset.allowed_tools and is_system_config_change(text)):
                 return TurnScope('configuration', text)
+            if ('campus_api_query' in self.preset.allowed_tools and 'campus_api_query' in self.tools.names
+                    and official_query_plan(text, self.tools.now_provider().astimezone(LOCAL_TIMEZONE)) is not None):
+                return TurnScope('campus_api', text)
             if 'campus_web_status' in self.preset.allowed_tools and (intent := campus_intent(text)) is not None:
                 return TurnScope('campus_survey' if intent.workflow else 'campus_web', text)
             if is_app_guide_question(text):
@@ -600,8 +634,12 @@ class AgentLoop:
         user_history = [m for m in messages if m.get('role') == 'user' and isinstance(m.get('content'), str)]
         baseline_allowed = self.preset.allowed_tools
         def scoped_tools(value):
+            if value.kind == 'mcp_configuration':
+                return tuple(n for n in baseline_allowed if n in MCP_CONFIG_TOOLS | {'list_skill_files','read_skill_file','run_skill_script','campus_web_open','campus_web_navigate','campus_web_read','campus_web_status','campus_web_download'})
+            if value.kind == 'campus_api':
+                return tuple(n for n in baseline_allowed if n == 'campus_api_query')
             if value.kind == 'campus_survey':
-                names = SURVEY_CREATE_TOOLS | ({'propose_campus_survey_publish'} if survey_publish_requested(value.query) else set())
+                names = SURVEY_CREATE_TOOLS | ({'propose_campus_survey_publish'} if survey_policy(value.query) else set())
                 return tuple(n for n in baseline_allowed if n in names)
             if value.kind == 'campus_web':
                 return tuple(n for n in baseline_allowed if n in CAMPUS_TASK_TOOLS)
@@ -622,7 +660,14 @@ class AgentLoop:
         time_hint = self._time_hint()
         selected_system = self.core_prompt[:SYSTEM_MESSAGE_CHAR_BUDGET - 4000] if scope.kind in {'campus_web', 'campus_survey'} else self.system_prompt
         if scope.kind == 'campus_survey':
-            selected_system = survey_workflow_prompt(scope.query)
+            selected_system = survey_instruction(scope.query)
+        if scope.kind == 'mcp_configuration':
+            selected_system = mcp_skill_prompt(getattr(self.tools, 'skill_packages', None)) or '使用 get_mcp_config、save_mcp_config、verify_mcp_service 完成本机 MCP 配置；只按真实回执报告。'
+        if scope.kind == 'office':
+            from ..office_documents import office_workflow_prompt
+            selected_system += '\n' + office_workflow_prompt()
+        if scope.kind == 'campus_api':
+            selected_system += '\n' + OFFICIAL_QUERY_GUIDANCE
         selected_system = reply_language_header(self.reply_language) + without_reply_language_header(selected_system)
         base_system = f"{selected_system}\n\n{time_hint}" if time_hint else selected_system
         if scope.web_only:
@@ -649,7 +694,7 @@ class AgentLoop:
         if scope.kind in {'campus_web', 'campus_survey'}:
             # 附件摘要可通过正文工具继续读取；实时网页状态不能被课程索引或长摘要挤掉。
             prefetch_room = max(3500, prefetch_room)
-        prefetch_messages, runs = ([], []) if scope.web_only else self._prefetch(
+        prefetch_messages, runs = ([], []) if scope.web_only or scope.kind in {'mcp_configuration', 'office'} else self._prefetch(
             effective_question, attachment_ids, char_budget=max(0, prefetch_room)
         )
         system_parts = [
@@ -675,7 +720,7 @@ class AgentLoop:
         needs_configuration = bool({'get_system_config', 'propose_system_config'} & set(allowed_tools) & getattr(self.tools, 'names', frozenset()))
         definitions = (
             self.tools.definitions(allowed_tools)
-            if scope.kind == "campus_survey" or needs_knowledge or needs_configuration or ("campus_web_read" in allowed_tools and "campus_web_read" in self.tools.names) or attachment_ids or not prefetch_messages or prefetch_incomplete
+            if scope.kind in {"campus_survey", "mcp_configuration"} or needs_knowledge or needs_configuration or ("campus_web_read" in allowed_tools and "campus_web_read" in self.tools.names) or attachment_ids or not prefetch_messages or prefetch_incomplete
             else []
         )
         # 自定义预设全选时新增 Wiki 会超过兼容客户端的 16 工具上限。
@@ -685,6 +730,8 @@ class AgentLoop:
             definitions = [item for item in definitions if item["function"]["name"] != "list_compiled_knowledge"]
         if len(definitions) > 16:
             definitions = [item for item in definitions if item["function"]["name"] != "get_material_tree"]
+        catalog = ToolCatalog(definitions, scope.query or effective_question)
+        definitions = catalog.definitions
         if event_callback is not None:
             for run in runs:
                 event_callback("tool", dict(run))
@@ -733,7 +780,7 @@ class AgentLoop:
             return AgentResult(content, reasoning, status, steps, tuple(runs))
 
         def apply_steering():
-            nonlocal definitions, finalizing, scope, allowed_tools, tool_definitions
+            nonlocal definitions, finalizing, scope, allowed_tools, tool_definitions, catalog
             if steering_control is None:
                 return
             changes = steering_control.take_pending()
@@ -746,12 +793,13 @@ class AgentLoop:
                 web_sources.clear()
             if scoped_tools(new_scope) != allowed_tools or finalizing:
                 allowed_tools = scoped_tools(new_scope)
-                definitions = self.tools.definitions(allowed_tools)
+                catalog = ToolCatalog(self.tools.definitions(allowed_tools), new_scope.query)
+                definitions = catalog.definitions
                 tool_definitions = deepcopy(definitions)
                 finalizing = False
             scope = new_scope
             if scope.kind == 'campus_survey':
-                conversation[0]['content'] = survey_workflow_prompt(scope.query) + '\n' + conversation[0]['content']
+                conversation[0]['content'] = survey_instruction(scope.query) + '\n' + conversation[0]['content']
             if scope.web_only:
                 # 工具记录仍在任务账本中；切换为公开查询后不再传递私人上下文。
                 conversation[:] = [{'role': 'system', 'content': WEB_GUIDANCE + '\n' + base_system},
@@ -816,6 +864,7 @@ class AgentLoop:
                 if event_callback is not None:
                     event_callback("status", {"state": "model_call", "step": step, "attempt": attempt})
                 try:
+                    definitions = catalog.fit_current(definitions, scope.query or effective_question)
                     candidate_mode = bool(definitions)
                     completion, definitions = self._call_model(
                         request_conversation, definitions, max_tokens, temperature, event_callback, steering_control,
@@ -897,18 +946,28 @@ class AgentLoop:
                 actions = [r for r in runs if r.get('tool_name') in {'propose_campus_web_action','propose_campus_survey_save','propose_campus_survey_publish'}]
                 unfinished = bool(re.search(r'现在点击|接下来.{0,8}(?:点击|创建|填写)|确认后|请确认|是否继续|请问.{0,20}标题|需要我继续|希望我继续|题目尚未|尚未添加|未完成|(?:建议|请你).{0,20}手动操作',segment))
                 rejected = bool(actions and (actions[-1].get('status')=='rejected' or actions[-1].get('result_summary',{}).get('status') in {'conflict','failed','expired','error'}))
-                survey_saved = any(r.get('tool_name') == 'propose_campus_survey_save' and r.get('result_summary', {}).get('status') in {'applied', 'verified'} for r in runs)
-                if mode == 'full' and (unfinished or rejected or scope.kind == 'campus_survey' and not survey_saved):
+                survey_saved = any(r.get('tool_name') == 'propose_campus_survey_save' and r.get('result_summary', {}).get('status') in {'applied', 'verified'} and r['result_summary'].get('saved') and r['result_summary'].get('verified') for r in runs)
+                publish_receipt = next((r['result_summary'] for r in reversed(runs) if r.get('tool_name') == 'propose_campus_survey_publish' and r.get('result_summary', {}).get('status') in {'applied', 'verified'} and r['result_summary'].get('published') and r['result_summary'].get('verified') and r['result_summary'].get('fill_url')), None)
+                survey_incomplete = scope.kind == 'campus_survey' and (not survey_saved or survey_policy(scope.query) and publish_receipt is None)
+                if mode == 'full' and (unfinished or rejected or survey_incomplete):
                     if campus_repairs < 2 and not finalizing:
                         campus_repairs += 1
-                        repair_prompt = (survey_workflow_prompt(scope.query) + '尚未取得真实保存结果，请立即调用结构化保存工具；若有错误只报告该错误。' if scope.kind == 'campus_survey' else '网页完整访问已授权，任务尚未完成。不要追加确认，不要用计划文字结束。使用campus_web_read(query=目标控件名称)取得短页面引用和ref，然后真实调用propose_campus_web_action并回读。已有引用无效时重新定位；真实阻塞需说明具体错误与未完成范围。')
+                        repair_prompt = (survey_instruction(scope.query) + ('保存已完成，请使用同一问卷编号独立读取最新revision，然后发布并取得填写链接；不得重复新建。' if survey_saved else '尚未取得真实保存结果，请立即调用结构化保存工具；若有错误只报告该错误。') if scope.kind == 'campus_survey' else '网页完整访问已授权，任务尚未完成。不要追加确认，不要用计划文字结束。使用campus_web_read(query=目标控件名称)取得短页面引用和ref，然后真实调用propose_campus_web_action并回读。已有引用无效时重新定位；真实阻塞需说明具体错误与未完成范围。')
                         conversation.extend([{'role':'assistant','content':segment[:1200]}, {'role':'user','content':repair_prompt}])
                         if event_callback is not None:
                             event_callback('response_reset',{})
                             event_callback('status',{'state':'recovering','reason':'网页控件已变化，正在重新定位并继续执行','attempt':campus_repairs})
                         continue
                     error = actions[-1].get('result_summary',{}).get('error','') if actions else ''
+                    if scope.kind == 'campus_survey':
+                        message = ('问卷已保存，但发布未完成，尚未取得有效填写链接。' if survey_saved else '问卷创建或保存尚未完成。')
+                        return finish(message + error, None, 'failed', step)
                     return finish('网页任务尚未完成。'+(error or segment or '模型未执行后续网页操作。'),None,'failed',step)
+                if publish_receipt and survey_policy(scope.query) and publish_receipt['fill_url'] not in segment:
+                    labels = ('Preview: ', 'Edit: ') if self.reply_language == 'en' else ('填写预览：', '编辑问卷：')
+                    segment += '\n\n' + labels[0] + publish_receipt['fill_url']
+                    if publish_receipt.get('edit_url'):
+                        segment += '\n' + labels[1] + publish_receipt['edit_url']
             if not tool_calls and configuration_outcomes:
                 resolved = configuration_outcomes[-1]
                 state = resolved.get('status')
@@ -963,6 +1022,14 @@ class AgentLoop:
                 combined = "\n\n".join(reasoning_parts)[:12_000] or None
                 return finish(visible, combined, "max_steps", step)
             if not tool_calls:
+                if (office_request(effective_question) and 'propose_office_document' in allowed_tools
+                    and 'propose_office_document' in self.tools.names
+                    and not any(run.get('tool_name') == 'propose_office_document' for run in runs)):
+                    if not office_repaired and step < self.max_steps:
+                        office_repaired = True
+                        conversation.extend([{'role':'assistant','content':segment}, {'role':'system','content':'用户要求实际生成 Office 文件。propose_office_document 已可用，必须调用它生成真实 .docx/.pptx/.xlsx，文件格式由 path 决定，内容放 document。只有主题自主形成初版；不要只给文本、代码或声称没有生成能力。按工具回执报告预览与待确认状态。'}])
+                        continue
+                    return finish('本轮未生成 Office 文件，未取得文件生成工具的成功回执。', None, 'max_steps', step)
                 if steering_control is not None and not steering_control.seal_if_idle():
                     step -= 1
                     continue
@@ -1010,8 +1077,8 @@ class AgentLoop:
                     loss_cancel_attempt = campus_loss.blocked and name == "propose_campus_web_action" and campus_loss.permits(name, arguments)
                     if not campus_loss.permits(name, arguments):
                         raise AgentToolError("历史答卷丢失警告后，只能取消当前操作；本轮不再保存或执行其他写入。", category="data_loss", retryable=False)
-                    if scope.kind != 'default' and name not in allowed_tools:
-                        reason = (survey_workflow_prompt(scope.query) if scope.kind == 'campus_survey' else '本轮检索来源未授权此工具。')
+                    if scope.kind != 'default' and name not in allowed_tools and not (catalog.dynamic and name == DISCOVER):
+                        reason = (survey_instruction(scope.query) if scope.kind == 'campus_survey' else '本轮检索来源未授权此工具。')
                         raise AgentToolError(reason, category='workflow_route', retryable=False)
                     if scope.web_only and name in failed_web_tools:
                         raise AgentToolError('此搜索工具本轮已失败或未取得有效匹配，不更换关键词重复请求；使用已启用的其他来源。', category='duplicate_failure', retryable=False)
@@ -1038,7 +1105,13 @@ class AgentLoop:
                         reused = True
                     else:
                         reused = False
-                        execution = self.tools.execute(name, arguments, allowed_tools)
+                        if catalog.dynamic and name == DISCOVER:
+                            execution = catalog.discover(arguments)
+                            definitions = catalog.definitions
+                            tool_definitions = deepcopy(definitions)
+                            recovery('tool_loading', step)
+                        else:
+                            execution = self.tools.execute(name, arguments, allowed_tools)
                         executed_this_round += 1
                         if name in {"list_courses", "list_course_files", "search_course_files", "get_material_tree",
                                     "get_knowledge_status", "browse_knowledge_wiki", "list_compiled_knowledge",
@@ -1144,6 +1217,9 @@ class AgentLoop:
                         status=tool_result.get('status', 'pending'),
                         approval=tool_result.get('status', 'pending'),
                         configuration_status=tool_result.get('status'))
+                    if name in {'propose_campus_survey_save', 'propose_campus_survey_publish'}:
+                        receipt = tool_result.get('execution', {})
+                        runs[-1]['result_summary'].update({key: receipt[key] for key in ('questionnaire_id', 'revision', 'saved', 'verified', 'published', 'fill_url', 'edit_url', 'title') if key in receipt})
                     tool_content = json.dumps(tool_result, ensure_ascii=False, separators=(",", ":"))
                 conversation.append({"role": "tool", "tool_call_id": call_id, "name": str(name or "unknown")[:80], "content": tool_content})
                 campus_loss.observe(name, arguments if request_key else {}, tool_result)
@@ -1161,7 +1237,7 @@ class AgentLoop:
                     return finish('网页任务未完成：模型连续读取页面，未执行后续编辑。已执行成果保留，未设置的题目没有完成。', None, 'failed', step)
                 campus_stall_repairs += 1
                 campus_read_streak = 0
-                stall_prompt = (survey_workflow_prompt(scope.query) if scope.kind == 'campus_survey' else '当前页面已经成功读取，连续读取没有推进原任务。保留用户最初目标、已授权范围、原有填写权限和已完成步骤，按当前页面继续剩余步骤。forms/form_count只描述已有题目，不能据缺失字段擅自新增。原任务要求新增时才查询对应题型入口，遵守校内登录使用个人信息自动填充、公开问卷使用普通填空的约束，并核对新增题的实际配置。原任务只要求保存、核验或恢复时，不得新增或改题；定位对应字段、保存或导航控件并真实执行。只使用最新页面真实ref，遇到blocking_warning或data_loss停止自动保存，不重复读取或用计划结束。')
+                stall_prompt = (survey_instruction(scope.query) if scope.kind == 'campus_survey' else '当前页面已经成功读取，连续读取没有推进原任务。保留用户最初目标、已授权范围、原有填写权限和已完成步骤，按当前页面继续剩余步骤。forms/form_count只描述已有题目，不能据缺失字段擅自新增。原任务要求新增时才查询对应题型入口，遵守校内登录使用个人信息自动填充、公开问卷使用普通填空的约束，并核对新增题的实际配置。原任务只要求保存、核验或恢复时，不得新增或改题；定位对应字段、保存或导航控件并真实执行。只使用最新页面真实ref，遇到blocking_warning或data_loss停止自动保存，不重复读取或用计划结束。')
                 conversation.append({'role':'user','content':stall_prompt})
                 if event_callback is not None:
                     event_callback('status', {'state':'recovering','reason':'页面已经读取，正在按实际题型继续编辑','attempt':campus_stall_repairs})
