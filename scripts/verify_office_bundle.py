@@ -1,4 +1,4 @@
-"""原生冻结包门禁：隔离生成真实 DOCX/PPTX，不调用模型或生产数据。"""
+"""原生冻结包门禁：隔离生成真实 DOCX/XLSX/PPTX 及金融规范表格，不调用模型或生产数据。"""
 from __future__ import annotations
 
 import argparse
@@ -20,7 +20,11 @@ def verify(bundle: Path) -> bool:
             return False
         report = json.loads(output.read_text())
         formats = {row.get("format") for row in report.get("scenarios", []) if row.get("ok") is True}
-        return report.get("ok") is True and report.get("isolated_workspace") is True and report.get("production_writes") == 0 and formats == {"docx", "pptx"}
+        financial = any(row.get("format") == "xlsx" and row.get("financial") is True
+                        and row.get("ok") is True for row in report.get("scenarios", []))
+        return (report.get("ok") is True and report.get("isolated_workspace") is True
+                and report.get("production_writes") == 0
+                and formats == {"docx", "pptx", "xlsx"} and financial)
 
 
 def main():

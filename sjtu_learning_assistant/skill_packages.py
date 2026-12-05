@@ -88,7 +88,7 @@ class SkillPackages:
             states=data.get('builtin_states',{})
             inherited=[old for old,new in LEGACY_BUILTINS.items() if new==identity]
             enabled=states.get(identity,any(states.get(old,True) for old in inherited) if inherited else True)
-            files=sorted(str(p.relative_to(folder)) for p in folder.rglob('*') if p.is_file()
+            files=sorted(p.relative_to(folder).as_posix() for p in folder.rglob('*') if p.is_file()
                          and not p.is_symlink() and not any(part.startswith('.') or part=='__pycache__' for part in p.relative_to(folder).parts)) if path==packaged else ['SKILL.md']
             result.append(dict(id='builtin-'+identity,name=label,description=description,
                                source='builtin',enabled=enabled,
@@ -307,7 +307,7 @@ class SkillPackages:
                 else:os.killpg(process.pid,signal.SIGKILL)
                 process.wait();raise SkillPackageError('脚本执行超过45秒，已停止。') from None
             stdout.seek(0);stderr.seek(0)
-            files=[str(p.relative_to(output)) for p in output.rglob('*') if p.is_file() and not p.is_symlink()][:100]
+            files=[p.relative_to(output).as_posix() for p in output.rglob('*') if p.is_file() and not p.is_symlink()][:100]
             text=stdout.read(16000).decode('utf-8',errors='replace')
             error=stderr.read(4000).decode('utf-8',errors='replace') if process.returncode else ''
             for secret in private_env.values():

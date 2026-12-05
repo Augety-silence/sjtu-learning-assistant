@@ -26,7 +26,12 @@ TOKEN='fixture-local-' + 'token-no-production-key'
 def archive(files):
     buf=io.BytesIO()
     with zipfile.ZipFile(buf,'w') as z:
-        for name,body in files.items():z.writestr(name,body)
+        for name,body in files.items():
+            # Preserve the intended ZIP member bytes on Windows too; ZipInfo's
+            # constructor otherwise rewrites backslashes into valid separators.
+            info=zipfile.ZipInfo(name)
+            info.filename=info.orig_filename=name
+            z.writestr(info,body)
     return buf.getvalue()
 
 

@@ -50,6 +50,7 @@ class CredentialMetadataTests(unittest.TestCase):
             backend.set_password(credential_store.CANVAS_SERVICE, 'available', 'synthetic-value')
             with (
                 patch.object(credential_store.sys, 'platform', 'darwin'),
+                patch('sjtu_learning_assistant.unified_keychain.enabled', return_value=True),
                 patch('sjtu_learning_assistant.unified_keychain.unified_backend', return_value=backend),
                 patch.object(credential_store.subprocess, 'run') as native,
             ):

@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+from contextlib import closing
 import tempfile
 import uuid
 
@@ -52,7 +53,7 @@ def database_revision(path):
         return None
     if path.is_symlink() or path.parent.is_symlink():
         raise VersionProfileError()
-    with sqlite3.connect(path.as_uri() + '?mode=ro', uri=True) as db:
+    with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as db:
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if 'alembic_version' in tables:
             row = db.execute('SELECT version_num FROM alembic_version').fetchone()
@@ -67,7 +68,7 @@ def copy_database(source, target):
     if source.is_symlink() or source.parent.is_symlink():
         raise VersionProfileError()
     target.parent.mkdir(mode=0o700, exist_ok=True)
-    with sqlite3.connect(source.as_uri() + '?mode=ro', uri=True) as origin, sqlite3.connect(target) as destination:
+    with closing(sqlite3.connect(source.as_uri() + '?mode=ro', uri=True)) as origin, closing(sqlite3.connect(target)) as destination:
         origin.backup(destination)
         if destination.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
             raise VersionProfileError()

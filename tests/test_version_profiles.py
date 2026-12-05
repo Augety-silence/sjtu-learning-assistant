@@ -87,3 +87,29 @@ def test_sqlite_backup_includes_committed_wal(tmp_path):
         result = prepare(tmp_path, '2.0.0')
         with sqlite3.connect(result['profile'] / 'data/app.db') as copied:
             assert copied.execute('SELECT COUNT(*) FROM notes').fetchone()[0] == 2
+
+
+def test_backup_and_revision_connections_are_closed(tmp_path, monkeypatch):
+    from sjtu_learning_assistant import version_profiles
+    source = tmp_path / 'source.db'
+    target = tmp_path / 'copied.db'
+    with sqlite3.connect(source) as db:
+        db.execute('CREATE TABLE desktop_schema_version(id INTEGER, version TEXT)')
+        db.execute("INSERT INTO desktop_schema_version VALUES(1, '0016')")
+    db.close()
+    real_connect = sqlite3.connect
+    opened = []
+    def track_connection(*args, **kwargs):
+        connection = real_connect(*args, **kwargs)
+        opened.append(connection)
+        return connection
+    monkeypatch.setattr(version_profiles.sqlite3, 'connect', track_connection)
+    version_profiles.copy_database(source, target)
+    assert version_profiles.database_revision(target) == '0016'
+    assert len(opened) == 3
+    for connection in opened:
+        with pytest.raises(sqlite3.ProgrammingError, match='closed'):
+            connection.execute('SELECT 1')
+    moved = tmp_path / 'moved.db'
+    target.rename(moved)
+    assert moved.is_file()
