@@ -222,7 +222,7 @@ jobs:
         run: .venv/Scripts/python.exe scripts/check_packaged_mcp.py --bundle "dist/SJTU Learning Assistant"
       - name: Verify frozen Office generation and financial spreadsheet styles
         shell: pwsh
-        run: '& "dist/SJTU Learning Assistant/SJTU Learning Assistant.exe" --office-self-test --output dist/office-native-check/result.json'
+        run: '& "dist/SJTU Learning Assistant/SJTU Learning Assistant.exe" --office-self-test --output "$env:GITHUB_WORKSPACE/dist/office-native-check/result.json"'
       # The identical full suite already ran on this same immutable commit in
       # windows-preflight; do not duplicate a ~10 minute run after packaging.
       - name: Execute native evidence gates and produce all checksum sidecars
@@ -286,7 +286,7 @@ jobs:
           scripts/build_macos_app.sh
           .venv/bin/python -m pytest -vv -o faulthandler_timeout=120 tests
           .venv/bin/python scripts/check_packaged_mcp.py --bundle "dist/SJTU Learning Assistant.app"
-          "dist/SJTU Learning Assistant.app/Contents/MacOS/SJTU Learning Assistant" --office-self-test --output dist/office-native-check/result.json
+          "dist/SJTU Learning Assistant.app/Contents/MacOS/SJTU Learning Assistant" --office-self-test --output "$GITHUB_WORKSPACE/dist/office-native-check/result.json"
           scripts/build_macos_dmg.sh
           .venv/bin/python scripts/prepare_release_evidence.py --platform macos \
             --tag "$RELEASE_TAG" --release-commit "$RELEASE_COMMIT" \
