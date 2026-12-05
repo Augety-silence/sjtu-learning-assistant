@@ -17,6 +17,7 @@ def main():
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--html', type=Path)
     parser.add_argument('--live-model', action='store_true')
+    parser.add_argument('--model', help='真实模型验收使用的模型；默认读取已保存配置')
     args = parser.parse_args(sys.argv[2:])
     if not args.output.is_absolute() or args.output.exists():
         parser.error('output 必须为尚不存在的绝对路径')
@@ -75,7 +76,8 @@ def main():
             key = get_ai_api_key(keyring_module=backend)
             if not key:
                 raise RuntimeError('真实模型验收缺少本机已保存密钥')
-            client = OpenAIClassificationClient(api_key=key, base_url=settings.ai_base_url, model='deepseek-chat', timeout=55)
+            model = args.model or settings.ai_model
+            client = OpenAIClassificationClient(api_key=key, base_url=settings.ai_base_url, model=model, timeout=55)
             engine = create_engine('sqlite://')
             allowed = ('inspect_office_document', 'propose_office_document')
             preset = replace(PresetLoader().get('general'), allowed_tools=allowed)
@@ -97,7 +99,7 @@ def main():
                     argument_shapes.clear()
                     result = AgentLoop(client, registry, preset, max_steps=4, timeout_seconds=240 if '金融样式验证' in request else 150).run(
                         [{'role':'user','content':request}], user_text=request, max_tokens=2000, temperature=.2)
-                    diagnostics = dict(format=format, live_model=True, model='deepseek-chat',
+                    diagnostics = dict(format=format, live_model=True, model=model,
                         status=result.status, steps=result.steps, tool_calls=len(result.tool_runs), ok=False,
                         argument_shapes=list(argument_shapes),
                         tools=[dict(name=r.get('tool_name'), status=r.get('status'),
@@ -147,7 +149,7 @@ def main():
             _native(args.html, ids, store, root, report)
         report['ok'] = True
     except Exception as exc:
-        report.update(error_type=type(exc).__name__)
+        report.update(error_type=type(exc).__name__, error_category=getattr(exc, 'category', None), status_code=getattr(exc, 'status_code', None))
         chain = []
         current = exc
         while current is not None and len(chain)<4:

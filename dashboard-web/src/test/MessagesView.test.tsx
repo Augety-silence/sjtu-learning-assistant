@@ -221,7 +221,9 @@ describe("消息中心", () => {
     render(<MessagesView />);
     await screen.findByRole("heading", { name: "旧考试通知" });
     expect(getMessageReference).toHaveBeenCalledWith("email", "email:101");
-    expect(getMessageDetail).toHaveBeenLastCalledWith("email", "old-101");
+    await waitFor(() =>
+      expect(getMessageDetail).toHaveBeenLastCalledWith("email", "old-101"),
+    );
   });
   it("空结果保留搜索和分类入口", async () => {
     vi.mocked(getMessages).mockResolvedValue({
