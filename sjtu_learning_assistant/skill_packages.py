@@ -153,9 +153,10 @@ class SkillPackages:
                 entries=[];seen=set();total=0
                 for info in archive.infolist():
                     path=PurePosixPath(info.filename)
+                    original_name=info.orig_filename
                     if info.is_dir():continue
                     if '__MACOSX' in path.parts or path.name=='.DS_Store':continue
-                    if path.is_absolute() or '\\' in info.filename or any(p in ('..','.') for p in path.parts) or ':' in info.filename or '\0' in info.filename or stat.S_ISLNK(info.external_attr>>16):
+                    if path.is_absolute() or '\\' in original_name or any(p in ('..','.') for p in path.parts) or ':' in info.filename or '\0' in original_name or stat.S_ISLNK(info.external_attr>>16):
                         raise SkillPackageError('ZIP 包含不安全路径或符号链接。')
                     if not portable_zip_path(path):
                         raise SkillPackageError('ZIP 文件名不兼容 Windows，请移除保留名称、尾随点/空格和特殊字符。')

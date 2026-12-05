@@ -215,3 +215,24 @@ def test_configuration_scope_exposes_download_and_official_auth_help(setup):
         help=assistant.verify({'id':'feishu'})['credential_guide']
         assert help['official_tutorial'].startswith('https://github.com/larksuite/') and help['steps']
     finally:engine.dispose()
+
+
+@pytest.mark.parametrize('original', ['folder' + chr(92) + 'escape', 'folder' + chr(0) + 'escape'])
+def test_zip_original_name_is_checked_before_normalization(tmp_path, original):
+    from types import SimpleNamespace
+    item = zipfile.ZipInfo('folder/escape')
+    item.orig_filename = original
+    archive_with_normalized_names = SimpleNamespace(infolist=lambda: [item])
+    with pytest.raises(MCPClientError, match='不安全'):
+        SetupPackages(tmp_path)._entries(archive_with_normalized_names)
+
+
+def test_skill_zip_original_member_name_is_rejected(tmp_path):
+    from sjtu_learning_assistant.skill_packages import SkillPackageError
+    source = tmp_path / 'server.zip'
+    source.write_bytes(archive({'custom/SKILL.md': '---\nname: fixture\n---\n说明',
+                               'custom' + chr(92) + 'bad.md': 'fixture'}))
+    skills = SkillPackages(tmp_path / 'skills.json', ROOT)
+    with pytest.raises(SkillPackageError, match='不安全'):
+        skills.import_zip(source)
+    assert not skills.packages.exists()

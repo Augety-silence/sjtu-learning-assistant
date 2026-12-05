@@ -106,9 +106,10 @@ class SetupPackages:
         total = 0
         for item in archive.infolist():
             path = PurePosixPath(item.filename)
+            original_name = item.orig_filename
             if '__MACOSX' in path.parts or path.name == '.DS_Store':
                 continue
-            if (path.is_absolute() or '\\' in item.filename or '\0' in item.filename
+            if (path.is_absolute() or '\\' in original_name or '\0' in original_name
                     or '..' in path.parts or not portable_zip_path(path)
                     or stat.S_ISLNK(item.external_attr >> 16) or item.flag_bits & 1):
                 raise MCPClientError('ZIP 包含不安全或不可移植的路径。')
