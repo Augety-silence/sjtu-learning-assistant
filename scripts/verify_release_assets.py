@@ -380,7 +380,7 @@ def native_artifact_name(platform_name, run_id, attempt):
     return f"SJTU-release-evidence-{platform_name}-{run_id}-{attempt}"
 
 
-def authenticate_native_run(repo, commit, run_id, attempt, actor):
+def authenticate_native_run(repo, commit, run_id, attempt, actor, *, allow_publish_recovery=False):
     """Authenticate the origin of proof outside the untrusted proof JSON."""
     require(all(isinstance(value, str) and re.fullmatch(r"[1-9][0-9]*", value)
                 for value in (run_id, attempt)), "Explicit Release run/attempt required")
@@ -392,8 +392,11 @@ def authenticate_native_run(repo, commit, run_id, attempt, actor):
     require(run.get("repository", {}).get("full_name") == repo
             and run.get("head_repository", {}).get("full_name") == repo
             and run.get("actor", {}).get("login") == actor, "Release repository/actor provenance mismatch")
+    publish_recovery = (allow_publish_recovery and run.get("status") == "completed"
+                        and run.get("conclusion") == "failure")
     require(run.get("status") == "in_progress" or
-            (run.get("status") == "completed" and run.get("conclusion") == "success"), "Release run is not eligible")
+            (run.get("status") == "completed" and run.get("conclusion") == "success") or
+            publish_recovery, "Release run is not eligible")
     jobs = json.loads(gh(repo, "api", f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"))
     require(type(jobs.get("total_count")) is int and jobs["total_count"] <= 100
             and len(jobs.get("jobs", [])) == jobs["total_count"], "Incomplete Release job provenance")
@@ -402,6 +405,12 @@ def authenticate_native_run(repo, commit, run_id, attempt, actor):
         require(len(matches) == 1 and matches[0].get("status") == "completed"
                 and matches[0].get("conclusion") == "success" and matches[0].get("run_attempt") == int(attempt),
                 "Required native/check job did not succeed in this attempt: " + name)
+    if publish_recovery:
+        failed = [job for job in jobs["jobs"] if job.get("conclusion") == "failure"]
+        require(len(failed) == 1 and failed[0].get("name") == "publish-release"
+                and failed[0].get("status") == "completed"
+                and failed[0].get("run_attempt") == int(attempt),
+                "Recovery only accepts a failed publisher after every native/check job passed")
     listing = json.loads(gh(repo, "api", f"repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100"))
     require(type(listing.get("total_count")) is int and listing["total_count"] <= 100
             and len(listing.get("artifacts", [])) == listing["total_count"], "Incomplete Actions artifact provenance")
@@ -466,9 +475,19 @@ def merge_native_evidence(repo, version, directory, artifacts):
                     shutil.copyfile(path, target)
 
 
-def publish(repo, tag, commit, directory, actor, run_id, attempt):
+def stable_asset_identity(metadata):
+    """Compare uploaded bytes and replacement identity, never mutable download counters."""
+    fields = ("id", "name", "size", "digest", "state", "created_at", "updated_at",
+              "browser_download_url", "url", "content_type")
+    return (metadata.get("id"), json.dumps([
+        {field: item.get(field) for field in fields}
+        for item in sorted(metadata.get("assets", []), key=lambda value: value.get("name", ""))
+    ], sort_keys=True))
+
+
+def publish(repo, tag, commit, directory, actor, run_id, attempt, *, recover_publish=False):
     version, _ = proof.validate_identity(tag, commit)
-    provenance, artifacts = authenticate_native_run(repo, commit, run_id, attempt, actor)
+    provenance, artifacts = authenticate_native_run(repo, commit, run_id, attempt, actor, allow_publish_recovery=recover_publish)
     names = public_names(version)
     metadata = assert_draft(repo, tag, commit)
     remote = metadata.get("assets", [])
@@ -483,8 +502,8 @@ def publish(repo, tag, commit, directory, actor, run_id, attempt):
     verify_directory(directory, tag, commit, metadata, provenance)
     latest = assert_draft(repo, tag, commit)
     # Detect replacements/uploads or reruns during the validation window.
-    require(latest["id"] == metadata["id"] and latest["assets"] == metadata["assets"], "Release assets changed during validation")
-    require(authenticate_native_run(repo, commit, run_id, attempt, actor) == (provenance, artifacts),
+    require(stable_asset_identity(latest) == stable_asset_identity(metadata), "Release assets changed during validation")
+    require(authenticate_native_run(repo, commit, run_id, attempt, actor, allow_publish_recovery=recover_publish) == (provenance, artifacts),
             "Native run/artifacts changed during validation")
     flags = ("--prerelease", "--latest=false") if "-" in tag else ("--prerelease=false", "--latest")
     notes = (latest.get("body") or "") + f"\n\n### Verified native build\nSource commit: `{commit}`\n" \
@@ -511,6 +530,7 @@ def main(argv=None):
     parser.add_argument("--provenance", type=Path, help="Authenticated context for offline verification only")
     parser.add_argument("--release-run")
     parser.add_argument("--run-attempt")
+    parser.add_argument("--recover-publish", action="store_true", help="Explicitly retry only a failed publisher using the same successful native/check attempt")
     parser.add_argument("--actor")
     parser.add_argument("--github-output", type=Path)
     args = parser.parse_args(argv)
@@ -531,7 +551,7 @@ def main(argv=None):
             elif args.action == "upload":
                 upload(args.repo, args.tag, args.release_commit, args.assets_dir)
             else:
-                publish(args.repo, args.tag, args.release_commit, args.assets_dir, args.actor, args.release_run, args.run_attempt)
+                publish(args.repo, args.tag, args.release_commit, args.assets_dir, args.actor, args.release_run, args.run_attempt, recover_publish=args.recover_publish)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, struct.error, ffmpeg.VerificationError, tarfile.TarError, zipfile.BadZipFile, subprocess.SubprocessError) as exc:
         print(f"Release verification failed: {exc}", file=sys.stderr)
         return 1

@@ -780,6 +780,27 @@ class DraftLifecycleTests(unittest.TestCase):
             assets.publish("owner/repo", "v1.8.21", "a" * 40, Path(directory), "native-owner", "123", "1")
         self.assertTrue(all("edit" not in call for call in order))
 
+    def test_download_counters_and_asset_order_do_not_block_verified_promotion(self):
+        metadata = self.publisher_fixture()
+        changed = copy.deepcopy(metadata)
+        for item in changed["assets"]:
+            item["download_count"] = 123
+        changed["assets"].reverse()
+        order = []
+        with tempfile.TemporaryDirectory() as directory, patch.object(prepare, "validate_identity", return_value=("1.8.21", {})), patch.object(assets, "authenticate_native_run", return_value=({}, {})), patch.object(assets, "assert_draft", side_effect=[metadata, changed]), patch.object(assets, "gh", side_effect=self.fake_download(directory, order)), patch.object(assets, "merge_native_evidence"), patch.object(assets, "verify_directory"):
+            assets.publish("owner/repo", "v1.8.21", "a" * 40, Path(directory), "native-owner", "123", "1")
+        self.assertIn("--draft=false", order[-1])
+
+    def test_mutated_size_or_digest_still_blocks_promotion(self):
+        for field, value in (("size", 999), ("digest", "sha256:" + "b" * 64)):
+            metadata = self.publisher_fixture()
+            changed = copy.deepcopy(metadata)
+            changed["assets"][0][field] = value
+            order = []
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as directory, patch.object(prepare, "validate_identity", return_value=("1.8.21", {})), patch.object(assets, "authenticate_native_run", return_value=({}, {})), patch.object(assets, "assert_draft", side_effect=[metadata, changed]), patch.object(assets, "gh", side_effect=self.fake_download(directory, order)), patch.object(assets, "merge_native_evidence"), patch.object(assets, "verify_directory"), self.assertRaisesRegex(ValueError, "changed during"):
+                assets.publish("owner/repo", "v1.8.21", "a" * 40, Path(directory), "native-owner", "123", "1")
+            self.assertTrue(all("edit" not in call for call in order))
+
     def test_native_artifact_changed_during_validation_does_not_promote(self):
         order = []
         with tempfile.TemporaryDirectory() as directory, patch.object(prepare, "validate_identity", return_value=("1.8.21", {})), patch.object(assets, "authenticate_native_run", side_effect=[({}, {}), ({}, {"macos": "replaced"})]), patch.object(assets, "assert_draft", return_value=self.publisher_fixture()), patch.object(assets, "gh", side_effect=self.fake_download(directory, order)), patch.object(assets, "merge_native_evidence"), patch.object(assets, "verify_directory"), self.assertRaisesRegex(ValueError, "changed during"):
@@ -812,6 +833,22 @@ class NativeArtifactTransportTests(unittest.TestCase):
         self.assertEqual("native-owner", provenance["actor"])
         self.assertEqual("a" * 40, provenance["source_commit"])
         self.assertEqual({"macos", "windows"}, set(artifacts))
+
+    def test_explicit_publisher_only_recovery_preserves_native_gates(self):
+        responses = self.responses()
+        responses[0].update(status="completed", conclusion="failure")
+        responses[1]["jobs"][-1].update(status="completed", conclusion="failure")
+        with self.assertRaisesRegex(ValueError, "not eligible"):
+            self.authenticate(responses)
+        with patch.object(assets, "gh", side_effect=[json.dumps(item) for item in responses]):
+            provenance, artifacts = assets.authenticate_native_run("owner/repo", "a" * 40, "123", "1", "native-owner", allow_publish_recovery=True)
+        self.assertEqual("1", provenance["run_attempt"])
+        self.assertEqual({"macos", "windows"}, set(artifacts))
+        for field, value in (("conclusion", "failure"), ("run_attempt", 2), ("status", "in_progress")):
+            bad = copy.deepcopy(responses)
+            bad[1]["jobs"][0][field] = value
+            with self.subTest(field=field), patch.object(assets, "gh", side_effect=[json.dumps(item) for item in bad]), self.assertRaises(ValueError):
+                assets.authenticate_native_run("owner/repo", "a" * 40, "123", "1", "native-owner", allow_publish_recovery=True)
 
     def test_run_source_actor_workflow_and_attempt_mismatch_reject(self):
         for key, value in (("id", 124), ("run_attempt", 2), ("head_sha", "b" * 40), ("path", ".github/workflows/ci.yml"),
