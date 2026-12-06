@@ -911,6 +911,7 @@ export function DriveBrowser({ active }: { active: boolean }) {
           </div>
         )}
         <Button
+          className="drive-toolbar-shares"
           variant="ghost"
           disabled={Boolean(error)}
           onClick={() => setDialog({ kind: "shares" })}
@@ -947,6 +948,7 @@ export function DriveBrowser({ active }: { active: boolean }) {
           )}
         </div>
         <Button
+          className="drive-toolbar-details"
           type="button"
           variant="ghost"
           size="icon"
