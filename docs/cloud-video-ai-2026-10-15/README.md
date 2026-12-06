@@ -6,7 +6,7 @@
 - 源码基线：d167f82a7e4117a4c024bf28d60f911e66c8f46c
 - 工作分支：cloud/video-ai-2026-10-15（从上述基线建立，包含本编排文档）
 - 最终目标：main。云端禁止合并、启用自动合并或发布版本。
-- 当前功能仍未完成真实模型与原生 App 验收。历史结果见 [开发快照](../VIDEO_AI_DEVELOPMENT_PROGRESS_2026-10-15.md)。
+- 当前功能仍未完成真实模型与原生 App 验收。历史结果见 [开发快照](../archive/reports/VIDEO_AI_DEVELOPMENT_PROGRESS_2026-10-15.md)。
 
 ## 云端执行顺序
 

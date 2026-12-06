@@ -17,4 +17,4 @@ FIRST VIEWPORT: 1280×820 窗口内，左侧为独立圆角半透明导航舱，
 
 FORM: 采用用户固定的 Still Today Aura 方法并翻译为 macOS 安全的 CSS/WebView 视觉系统；这是既有产品世界的系统扩展，不移植 Windows DWM，也不引入 Tauri。seed key: user-pinned-aura-20261009。
 
-FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance
+FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, docs/development/DESIGN.md, and every shipping raster carrying its provenance

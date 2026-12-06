@@ -20,7 +20,7 @@
 
 | 修改前 | 修改后 |
 | --- | --- |
-| ![概览修改前](./overview-before-1280x800.png) | ![概览修改后](./overview-after-1280x800.png) |
+| ![概览修改前](overview-before-1280x800.png) | ![概览修改后](overview-after-1280x800.png) |
 
 修改后背景场景贯穿导航和工作区；三张数字卡共享材质且取消 hover 抬升；“临期事项”和“最新消息”各自只有一个阅读面，列表行使用分隔线而非独立卡片。
 
@@ -28,14 +28,14 @@
 
 | 修改前 | 修改后 |
 | --- | --- |
-| ![AI 修改前](./ai-before-1280x800.png) | ![AI 修改后](./ai-after-1280x800.png) |
+| ![AI 修改前](ai-before-1280x800.png) | ![AI 修改后](ai-after-1280x800.png) |
 
 修改后恢复“Agent 与会话标题在左、Activity 在右”；Activity 使用专用 `.ai-activity-toggle`，宽度为内容宽度。用户消息的 body 与内部段落均为透明，仅 `.ai-markdown` 保留单一浅蓝表面。AI 页面使用与普通工作台一致的独立环境背景，不再给 conversation/thread/messages 重复铺白色渐变。
 
 最小窗口与深色主题记录：
 
-- ![AI 960×640](./ai-minimum-960x640.png)
-- ![AI 深色 1280×800](./ai-dark-1280x800.png)
+- ![AI 960×640](ai-minimum-960x640.png)
+- ![AI 深色 1280×800](ai-dark-1280x800.png)
 
 ## 页面覆盖
 

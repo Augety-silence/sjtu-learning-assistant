@@ -1,0 +1,25 @@
+# 开发指南
+
+使用 Python 3.12、Node 22.22.0 与 npm 10.9.4。主程序为 Python/pywebview，前端为 React 19、TypeScript 和 Vite。
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-dev.txt
+npm --prefix dashboard-web ci --no-audit --no-fund
+python -m pytest -q tests
+npm --prefix dashboard-web run test
+npm --prefix dashboard-web run lint
+npm --prefix dashboard-web run build
+python scripts/check_docs.py
+python scripts/check_licenses.py
+node scripts/check_licenses.mjs
+python scripts/scan_secrets.py
+git diff --check
+```
+
+Windows 另安装 `requirements-windows.txt`，虚拟环境解释器位于 `.venv/Scripts/python.exe`。前端依赖固定在官方 npm registry；不批量替换锁文件中的依赖版本。
+
+模块定位见[架构索引](architecture.md)，正式发行见[发行检查](releasing.md)，参与约定见[贡献指南](../../CONTRIBUTING.md)。视觉和页面功能规范见 [DESIGN](DESIGN.md) 与 [PRODUCT](PRODUCT.md)。
+
+当前开发接续见 [PROJECT_HANDOFF](../../PROJECT_HANDOFF.md)。旧实验、日期日志和过时的开发授权在[历史档案](../archive/README.md)；它们不覆盖当前用户要求。

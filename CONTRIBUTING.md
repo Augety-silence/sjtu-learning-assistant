@@ -11,8 +11,10 @@
 
 ## 本地开发
 
+工具链与目录定位见[开发指南](docs/development/README.md)，发行见[发行检查](docs/development/releasing.md)。
+
 ```bash
-python3 -m venv .venv
+python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements-dev.txt
 cd dashboard-web
@@ -21,7 +23,8 @@ npm run test
 npm run lint
 npm run build
 cd ..
-python -m unittest discover -s tests -v
+python -m pytest -q tests
+python scripts/check_docs.py
 python scripts/check_licenses.py
 python scripts/scan_secrets.py
 ```

@@ -82,3 +82,17 @@ Thumbs.db
 /dashboard-web/*-preview-dist/
 
 /dashboard-web/bugfix-native-dist/
+
+# 本机历史构建、调试与未审阅证据，不纳入正式源码
+/AGENTS.md
+/local-backups/
+/local-build-*/
+/local-dist-*/
+/web-reliability-evidence/
+/inspect_component_library.py
+/inspect_tool_metadata.py
+/tests/*.before-confirm-check
+/docs/verification/
+/docs/ai-tool-budget-2.1.0.md
+/docs/jaccount-official-api-2.1.0.md
+/docs/official-campus-queries-2.1.0.md

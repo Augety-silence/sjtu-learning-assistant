@@ -112,6 +112,7 @@ jobs:
       - run: npm --prefix dashboard-web run test
       - run: npm --prefix dashboard-web run lint
       - run: npm --prefix dashboard-web run build
+      - run: python scripts/check_docs.py
       - run: python scripts/check_licenses.py
       - run: node scripts/check_licenses.mjs
       - run: python scripts/scan_secrets.py
