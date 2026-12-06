@@ -27,3 +27,5 @@ Windows 另安装 `requirements-windows.txt`，虚拟环境解释器位于 `.ven
 当前开发接续见 [PROJECT_HANDOFF](../../PROJECT_HANDOFF.md)。旧实验、日期日志和过时的开发授权在[历史档案](../archive/README.md)；它们不覆盖当前用户要求。
 
 当前已确认的审查缺陷、回归测试入口与验收边界见[消融审查修复记录](ablation-regressions.md)。
+
+macOS 隔离 HOME 使用真实路径 /private/tmp，/tmp 符号链接会触发归档安全校验。本批源码提交 3489aa38f34ec5bd5f08ffb25afae34d4db19e06，回归、Agent 责任和定时只读审计安排见 ablation-regressions.md 与根目录 PROJECT_HANDOFF.md。本工作分支 push 不自动触发 CI，须按完整 SHA 记录实际状态。

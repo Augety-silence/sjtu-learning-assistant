@@ -1,26 +1,55 @@
 # 当前开发与发行交接
 
-当前目标为 **2.1.4**：用户已明确要求更正上次误编号、上传最新源码、重新发布双端包并整理仓库文档。固定标签 `v2.1.4`，失败重试不递增版本；旧标签和用户数据保留。
+当前任务是继续修复与审计已有代码，为 2.1.5 准备，源码版本保持 2.1.4。本轮不新增功能、不签发安装包、不移动发行标签、不替换已安装应用；历史计划仅提供背景。
 
-沿用现有工作分支 `aime/1796044800-sso-210`。本次改动起点为 `249b053d17f4e53dcdfb06f734723928ce08b231`；最终提交以 `git rev-parse v2.1.4` 为准。工作目录、机器路径与本机安装回执不作为公开发行身份。
+## 固定仓库与提交
 
-当前源码继续准备 **2.1.5**。用户已授权修复消融审查的 13 项缺陷并同步 GitHub，修复起点为 `c68cdf806106268326ef36811ae58cb473166529`（含云盘工具栏修复）。源码版本仍保持 **2.1.4**，已有发行标签不移动，本轮不生成新安装包。测试与后续验证见[审查修复记录](docs/development/ablation-regressions.md)；维护源码 HEAD 与旧发行标签需分别核对。
+- 唯一本机主仓库：/Users/bytedance/Projects/sjtu-sso-2.1.0，目录名保持不变。
+- origin：https://github.com/Augety-silence/sjtu-learning-assistant.git
+- 沿用分支：aime/1796044800-sso-210。
+- 历史基线：a551636a916a5d2d8d216cb3649c9cb3c3e6c9d2；开始与收尾未发现并发新增提交。
+- 最新源码提交：3489aa38f34ec5bd5f08ffb25afae34d4db19e06，五个源码文件和五个测试文件。随后维护提交不改变测试对应源码；最新维护提交以 git rev-parse HEAD 与远端分支回读核对。
+- 本批代码已提交，收尾文档由主 Agent 单独提交并正常推送。仅主 Agent 操作共享索引、分支、提交和推送；禁止覆盖其他 Agent 变更。
+
+## 本批结果与覆盖
+
+credentials_audit 唯一负责凭据容量、快照和报告 UTF-8 及三个测试文件，深入 11 个模块约 2100 行；mcp_audit 唯一负责工具发现的权限/关闭状态与新增测试，覆盖六个模块记录区段；主 Agent 负责 AI 重复/晚到取消和测试并完成整合。子 Agent 均已结束编辑。具体范围、触发条件和复现证据在 docs/development/ablation-regressions.md。
+
+新增 15 项回归，基线 11 项失败。修复后本机后端 2734 passed、931 subtests passed、1 skipped；前端 104 文件、758 用例通过。许可证和秘密模式检查通过，文档和 diff 在维护提交前复核。隔离 HOME 用 macOS 真实路径 /private/tmp，避免 /tmp 符号链接触发归档安全校验。测试不等同 Windows 实机、登录和安装更新验收。
+
+## GitHub 与 CI
+
+基线 CI 已全部成功，包括 Windows 测试和双端未签名构建： https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/47674128255 。本工作分支 push 不自动触发 CI，本批未派发包含双端打包的工作流。新提交按完整 SHA 查询，没有新运行记为未运行，不能借用基线成功。
+
+正常 git push origin aime/1796044800-sso-210 同步；推送前核对远端，有并发提交正常合并保留双方工作。不强推、不 reset、不更换主仓库。收尾回读工作区、远端 SHA 和 GitHub 提交确认上传。
+
+## 七个独立定时审计
+
+用户调整为下载 GitHub 代码只读审计。每天北京时间 02:00–08:00 各一个独立启用任务，下载上述分支到隔离云端目录，记录完整 SHA，至少启动两个审计 Agent，读取接续资料、检查 CI 并输出中文飞书报告。不接入本机主仓库，不自动修改或推送代码、不配置其他任务。
+
+| 时间 | 范围 | 任务 ID |
+| --- | --- | --- |
+| 02:00 | 凭据与版本兼容 | 2ec79d4c-9ac4-419a-af78-cd2e2a702e23 |
+| 03:00 | MCP 连接与权限 | 4713d202-c27b-4cae-b50a-9a91ba2490e2 |
+| 04:00 | 校园 API 与授权 | fb2d43d7-43ec-4186-85c6-c35216252002 |
+| 05:00 | AI 恢复、取消与超时 | 965727c2-d1d9-48ec-aaac-44055ac9981e |
+| 06:00 | Office 生成与预览 | 81fd099d-38f3-4957-9a20-95335b09926b |
+| 07:00 | 数据与文件一致性 | b06d406a-de72-40f8-8836-2ce8f6051450 |
+| 08:00 | 前端、跨平台与打包 | 22925e62-e686-4fe9-b530-5432c49c9497 |
+
+管理页： https://aime.bytedance.net/chat/scheduled-tasks?spaceId=b158bbcb-2b08-446e-9ff2-55acdeccb436 。模板 ID 为 db3b6204-26f2-4f8b-b6eb-f9e4e3436c99。GPT-6.1 Sol Max 要求已写入参数，但页面没有独立模型项，未验证强制绑定。接续时不重复创建任务。
+
+## 下一批与未确认项
+
+MCP timeout 契约待核实，未列为缺陷。继续覆盖校园 API/回调、Office、数据库/缓存/文件一致性、前端原生交互与冻结包分支；先核对既有修复和实际 SHA，有新证据才修改。定时范围仅为只读审计，本机修复沿用原授权和固定目录。
+
+保留复杂金融表、Windows 大音频、校园真实授权和安装更新的实机验收边界；2.0/2.1 版本线保留各自数据而不实时合并，见 docs/user-guide/version-migration.md。秘密模式扫描跳过八个非 UTF-8 文件，未证明全部二进制无秘密。
 
 ## 开始接续
 
-1. 检查当前分支、未提交变更和最新日志；不 reset 或覆盖其他人的文件。
-2. 阅读[文档中心](docs/README.md)、[路线](STUDENT_PRODUCT_ROADMAP.md)及对应功能的源码和测试。
-3. 读取[2.1.4 发行说明](docs/releases/v2.1.4.md)，核对 Release 工作流和实际下载附件。
-4. 修改后按场景测试；后端改动须重打包，前端改动须重建，不把源码状态等同于已安装应用。
+1. 核对 git rev-parse --show-toplevel、git remote get-url origin、git branch --show-current、git rev-parse HEAD、git status --short 及远端，保留新增工作。
+2. 阅读 AGENT.md、STUDENT_PRODUCT_ROADMAP.md、本交接、docs/development/README.md 和 docs/development/ablation-regressions.md。
+3. 每个文件唯一修改负责人；子 Agent 不操作共享 Git 索引。实验使用隔离目录和合成数据。
+4. 先针对测试，再按共享核心逻辑全量，维护现有文档，正常提交同步并核对 SHA 和 CI。
 
-## 本次范围
-
-发行编号和文档整理沿用上一轮功能代码；不借此更换用户 AI 模型、密钥、偏好或业务会话。根目录保留必要的项目、法律与接续入口，设计文档移至 `docs/development/`，旧交接和日志移至 `docs/archive/`。临时构建与诊断留在本机，源码上传只包含已跟踪、审阅过的文件。
-
-## 已知限制
-
-复杂金融表的旧冻结包完整模型自检未全部通过；同一源码标准模式复测通过。必须区分模型实测、确定性自检、原生构建和真实业务服务器验收。Windows runner 通过不能替代用户另一台设备的全部登录、权限及更新验证。
-
-旧版 2.1 配置可能不同于最近 2.0 版本线的设置；切换保留各版本线数据而不实时合并，见[迁移说明](docs/user-guide/version-migration.md)。
-
-[开发与测试](docs/development/README.md) · [发行与安装](docs/development/releasing.md) · [旧交接全文](docs/archive/development/PROJECT_HANDOFF-before-2.1.4.md)
+历史发行背景见 docs/releases/v2.1.4.md；发行起点 249b053d17f4e53dcdfb06f734723928ce08b231，原 13 项消融修复起点 c68cdf806106268326ef36811ae58cb473166529，均不代替当前源码 HEAD。旧交接保留在 docs/archive/development/PROJECT_HANDOFF-before-2.1.4.md。
