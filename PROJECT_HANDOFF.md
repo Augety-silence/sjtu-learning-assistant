@@ -21,7 +21,9 @@ credentials_audit 唯一负责凭据容量、快照和报告 UTF-8 及三个测�
 
 基线 CI 已全部成功，包括 Windows 测试和双端未签名构建： https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/47674128255 。本工作分支 push 不自动触发 CI，本批未派发包含双端打包的工作流。新提交按完整 SHA 查询，没有新运行记为未运行，不能借用基线成功。
 
-正常 git push origin aime/1796044800-sso-210 同步；推送前核对远端，有并发提交正常合并保留双方工作。不强推、不 reset、不更换主仓库。收尾回读工作区、远端 SHA 和 GitHub 提交确认上传。
+GitHub 同步已成功：本机、远端与 GitHub 提交 API 均回读 d250d651c83a5d6d0245f7bd972a9e5980c7e6bd，工作区干净。该提交仅增加维护文档，源码仍对应 3489aa38f34ec5bd5f08ffb25afae34d4db19e06 的测试。本次 CI 查询覆盖这两个完整 SHA，均无运行记录。随后同步状态文档提交仍不改源码，最新 HEAD 以 Git 回读核对。
+
+正常 git push origin aime/1796044800-sso-210 同步，推送前核对远端，有并发提交正常合并保留双方工作。不强推、不 reset、不更换主仓库。
 
 ## 七个独立定时审计
 
