@@ -16,6 +16,11 @@ on:
 permissions:
   contents: read
 
+# 与正式 Release 一致，避免 Windows 默认 cp1252 误读中文配置。
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: utf-8
+
 jobs:
   python-tests:
     runs-on: ubuntu-latest
