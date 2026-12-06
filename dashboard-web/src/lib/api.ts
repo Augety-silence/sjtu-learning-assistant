@@ -12,6 +12,7 @@ import type {
   MessageMarkReadPayload,
 } from "@/lib/types";
 import { AI_CONFIG_RESOLVED_EVENT } from "./aiConfigEvents";
+import { createBoundedReadPool } from "./boundedReadPool";
 
 export interface BridgeError {
   code: string;
@@ -677,13 +678,50 @@ function aiTaskResumeUnconfirmedError(error: unknown) {
   return Object.assign(base, { category: "resume_unconfirmed" });
 }
 
-async function requestAiTaskCancel(taskId: string) {
+const aiTaskReads = createBoundedReadPool(15_000);
+async function boundedAiTaskRequest(
+  action: "ai_task_status" | "ai_task_cancel",
+  args: { task_id: string; after_sequence?: number },
+  options: { pollSignal?: AbortSignal; signal?: AbortSignal } = {},
+) {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  const signals = [options.pollSignal, options.signal].filter(
+    (signal): signal is AbortSignal => Boolean(signal),
+  );
+  for (const signal of signals) {
+    signal.addEventListener("abort", abort, { once: true });
+    if (signal.aborted) abort();
+  }
+  try {
+    return await aiTaskReads<import("@/lib/types").AITaskSnapshot>(
+      action + ":" + args.task_id,
+      () => invoke(action, args),
+      controller.signal,
+      "AI 任务状态请求未响应，后台任务状态待确认，请稍后恢复。",
+      action === "ai_task_status" ? String(args.after_sequence ?? 0) : action,
+    );
+  } catch (error) {
+    if (options.pollSignal?.aborted) throw aiTaskDetachedError();
+    if (options.signal?.aborted)
+      throw Object.assign(new Error("已请求停止轮询等待。"), {
+        category: "stop_requested",
+      });
+    if (error instanceof BridgeInvocationError) throw error;
+    throw aiTaskResumeUnconfirmedError(error);
+  } finally {
+    for (const signal of signals) signal.removeEventListener("abort", abort);
+  }
+}
+
+async function requestAiTaskCancel(taskId: string, pollSignal?: AbortSignal) {
   let transientFailures = 0;
   for (;;) {
     try {
-      return await invoke<import("@/lib/types").AITaskSnapshot>(
+      return await boundedAiTaskRequest(
         "ai_task_cancel",
         { task_id: taskId },
+        { pollSignal },
       );
     } catch (error) {
       if (
@@ -841,8 +879,9 @@ async function pollAiChatTask(
     // 取消请求必须由后端确认；RPC 失败时保留真实错误，不能误报“已取消”。
     if (options.signal?.aborted && !cancelRequested) {
       try {
-        snapshot = await requestAiTaskCancel(taskId);
+        snapshot = await requestAiTaskCancel(taskId, options.pollSignal);
       } catch (error) {
+        if (options.pollSignal?.aborted) throw aiTaskDetachedError();
         throw aiTaskCancelUnconfirmedError(error);
       }
       cancelRequested = Boolean(snapshot.task.cancel_requested);
@@ -867,12 +906,18 @@ async function pollAiChatTask(
     await waitForTaskPoll();
     if (options.pollSignal?.aborted) throw aiTaskDetachedError();
     try {
-      snapshot = await invoke<import("@/lib/types").AITaskSnapshot>(
+      snapshot = await boundedAiTaskRequest(
         "ai_task_status",
         { task_id: taskId, after_sequence: sequence },
+        {
+          pollSignal: options.pollSignal,
+          signal: cancelRequested ? undefined : options.signal,
+        },
       );
       transientPollFailures = 0;
     } catch (error) {
+      if (options.pollSignal?.aborted) throw aiTaskDetachedError();
+      if (options.signal?.aborted && !cancelRequested) continue;
       if (
         isTransientTaskPollError(error) &&
         transientPollFailures < MAX_TRANSIENT_TASK_POLL_FAILURES
@@ -901,8 +946,9 @@ async function pollAiChatTask(
   // 不能被改写成“停止请求失败”。
   let cancelled: import("@/lib/types").AITaskSnapshot;
   try {
-    cancelled = await requestAiTaskCancel(taskId);
+    cancelled = await requestAiTaskCancel(taskId, options.pollSignal);
   } catch (error) {
+    if (options.pollSignal?.aborted) throw aiTaskDetachedError();
     throw aiTaskCancelUnconfirmedError(
       new Error(
         `AI 任务等待超时，停止请求失败：${error instanceof Error ? error.message : "未知错误"}`,
@@ -960,19 +1006,41 @@ export async function resumeAiChatMessageTask(
   taskId: string,
   options: { signal?: AbortSignal; pollSignal?: AbortSignal } = {},
 ) {
+  const cancel = async () => {
+    try {
+      const value = await requestAiTaskCancel(taskId, options.pollSignal);
+      if (
+        !value.task.cancel_requested &&
+        !["completed", "failed", "cancelled"].includes(value.task.status)
+      )
+        throw aiTaskCancelUnconfirmedError(undefined);
+      return value;
+    } catch (error) {
+      if (options.pollSignal?.aborted) throw aiTaskDetachedError();
+      throw aiTaskCancelUnconfirmedError(error);
+    }
+  };
   let snapshot: import("@/lib/types").AITaskSnapshot;
   let transientFailures = 0;
   for (;;) {
-    // 页面卸载或轮询已转交时停止重试首读，交给新实例接管。
     if (options.pollSignal?.aborted) throw aiTaskDetachedError();
+    if (options.signal?.aborted) {
+      snapshot = await cancel();
+      break;
+    }
     try {
-      snapshot = await invoke<import("@/lib/types").AITaskSnapshot>(
+      snapshot = await boundedAiTaskRequest(
         "ai_task_status",
         { task_id: taskId, after_sequence: 0 },
+        options,
       );
       break;
     } catch (error) {
       if (options.pollSignal?.aborted) throw aiTaskDetachedError();
+      if (options.signal?.aborted) {
+        snapshot = await cancel();
+        break;
+      }
       if (isTransientTaskPollError(error)) {
         if (transientFailures < MAX_TRANSIENT_TASK_POLL_FAILURES) {
           transientFailures += 1;

@@ -1027,7 +1027,7 @@ class AgentLoop:
                     and not any(run.get('tool_name') == 'propose_office_document' for run in runs)):
                     if not office_repaired and step < self.max_steps:
                         office_repaired = True
-                        conversation.extend([{'role':'assistant','content':segment}, {'role':'system','content':'用户要求实际生成 Office 文件。propose_office_document 已可用，必须调用它生成真实 .docx/.pptx/.xlsx，文件格式由 path 决定，内容放 document。只有主题自主形成初版；不要只给文本、代码或声称没有生成能力。按工具回执报告预览与待确认状态。'}])
+                        conversation.extend([{'role':'assistant','content':segment}, {'role':'user','content':'用户要求实际生成 Office 文件。propose_office_document 已可用，必须调用它生成真实 .docx/.pptx/.xlsx，文件格式由 path 决定，内容放 document。只有主题自主形成初版；不要只给文本、代码或声称没有生成能力。按工具回执报告预览与待确认状态。'}])
                         continue
                     return finish('本轮未生成 Office 文件，未取得文件生成工具的成功回执。', None, 'max_steps', step)
                 if steering_control is not None and not steering_control.seal_if_idle():

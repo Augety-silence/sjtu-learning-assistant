@@ -11,6 +11,7 @@ from sjtu_learning_assistant.ai_workspace import AIWorkspace, AIFileChangeStore,
 from sjtu_learning_assistant.office_workspace import propose_office, office_change_payload, inspect_workspace_office
 from sjtu_learning_assistant.agent_runtime.tools import ReadOnlyToolRegistry, AgentToolError
 from sjtu_learning_assistant.agent_runtime.presets import PresetLoader
+from sjtu_learning_assistant.agent_runtime.loop import AgentLoop
 from sjtu_learning_assistant.mcp_server import MCPServer
 from tests.test_office_documents import word_spec
 
@@ -32,6 +33,57 @@ def test_office_creation_is_pending_previewable_and_only_writes_on_confirmation(
     assert applied['status'] == 'applied'
     assert (workspace.root/'notes/复习.docx').read_bytes() == data
     assert store.apply(change['change_id'], current_root=str(workspace.root)) == applied
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_office_repair_retains_single_leading_system_and_generates_real_preview(workspace, streaming):
+    from copy import deepcopy
+    from sjtu_learning_assistant.ai_classifier import OpenAIClassificationClient
+    import httpx
+    requests = []
+
+    def reply(request):
+        body = json.loads(request.content)
+        requests.append(deepcopy(body))
+        roles = [i for i, value in enumerate(body['messages']) if value['role'] == 'system']
+        assert roles == [0]
+        if len(requests) == 1:
+            message = {'role':'assistant', 'content':'这里是复习计划文本。'}
+        elif len(requests) == 2:
+            assert body['messages'][-1]['role'] == 'user'
+            message = {'role':'assistant', 'content':'正在生成文件。', 'tool_calls':[
+                {'id':'office-create', 'type':'function', 'function':{'name':'propose_office_document',
+                 'arguments':json.dumps({'path':'review.docx', 'mode':'create', 'document':word_spec()})}}]}
+        else:
+            message = {'role':'assistant', 'content':'已生成预览，等待确认保存。'}
+        if body.get('stream'):
+            delta = {key:value for key,value in message.items() if key != 'role'}
+            if 'tool_calls' in delta:
+                delta['tool_calls'] = [dict(item, index=i) for i,item in enumerate(delta['tool_calls'])]
+            payload = {'choices':[{'delta':delta, 'finish_reason':'stop'}]}
+            return httpx.Response(200, text='data: '+json.dumps(payload)+'\n\ndata: [DONE]\n\n',
+                                  headers={'Content-Type':'text/event-stream'})
+        return httpx.Response(200, json={'choices':[{'message':message, 'finish_reason':'stop'}]})
+
+    engine = create_engine('sqlite://')
+    client = OpenAIClassificationClient(api_key='synthetic-key', model='deepseek-chat',
+        base_url='https://models.example.org/v1', transport=httpx.MockTransport(reply), limiter=lambda:None)
+    client.supports_streaming = streaming
+    try:
+        registry = ReadOnlyToolRegistry(engine, workspace=workspace)
+        result = AgentLoop(client, registry, PresetLoader().get('general')).run(
+            [{'role':'system', 'content':'按用户要求调用生成工具。'},
+             {'role':'user', 'content':'生成一份 Word 复习计划。'}],
+            user_text='生成一份 Word 复习计划。', max_tokens=800, temperature=0)
+        assert len(requests) == 3 and result.status == 'completed'
+        assert any(item['tool_name'] == 'propose_office_document' and item['status'] == 'ok'
+                   for item in result.tool_runs)
+        changes = list(workspace.changes_dir.glob('*.json'))
+        assert len(changes) == 1 and json.loads(changes[0].read_text())['status'] == 'pending'
+        assert not (workspace.root / 'review.docx').exists()
+    finally:
+        client.close()
+        engine.dispose()
 
 
 def test_conflict_rejection_and_workspace_switch_never_overwrite(workspace):

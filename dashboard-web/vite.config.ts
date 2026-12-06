@@ -1,7 +1,8 @@
 import { cpSync, mkdirSync } from "node:fs";
+import { resolve } from "node:path";
 import { fileURLToPath, URL } from "node:url";
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { defineConfig, type ResolvedConfig } from "vite";
 
 export default defineConfig(({ mode }) => {
   const nativeMode = mode === "preview-native" || mode === "bugfix-native";
@@ -11,18 +12,28 @@ export default defineConfig(({ mode }) => {
       : mode === "preview-native"
         ? "preview-native-dist"
         : "dist";
+  let resolved: ResolvedConfig;
   return {
     base: "./",
     plugins: [
       react(),
       {
         name: "pdf-local-assets",
-        closeBundle() {
-          mkdirSync(`${outputPath}/pdf-assets`, { recursive: true });
+        configResolved(config) {
+          resolved = config;
+        },
+        // Only successful writes need assets; dev/test teardown must not create them.
+        writeBundle() {
+          const assets = resolve(
+            resolved.root,
+            resolved.build.outDir,
+            "pdf-assets",
+          );
+          mkdirSync(assets, { recursive: true });
           for (const directory of ["cmaps", "standard_fonts", "wasm"]) {
             cpSync(
-              `node_modules/pdfjs-dist/${directory}`,
-              `${outputPath}/pdf-assets/${directory}`,
+              resolve(resolved.root, "node_modules/pdfjs-dist", directory),
+              resolve(assets, directory),
               { recursive: true },
             );
           }

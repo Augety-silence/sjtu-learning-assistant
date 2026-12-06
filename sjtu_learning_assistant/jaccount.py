@@ -76,6 +76,7 @@ class JAccountService:
         self.client = client or httpx.Client(timeout=15, follow_redirects=False)
         self.clock = clock
         self._lock = threading.RLock()
+        self._transaction_active = False
         self._callback_server = None
         self._authorization_error = None
 
@@ -83,6 +84,10 @@ class JAccountService:
     def _transaction(self):
         # 外层锁覆盖读取、刷新和写回，避免多进程同时轮换 refresh_token。
         with self._lock:
+            # RLock serializes other threads; nested calls reuse the outer file lock.
+            if self._transaction_active:
+                yield
+                return
             directory = self.root / "local-config"
             directory.mkdir(parents=True, mode=0o700, exist_ok=True)
             path = directory / "jaccount-oauth.lock"
@@ -93,7 +98,11 @@ class JAccountService:
                 if os.fstat(fd).st_size == 0:
                     os.write(fd, b"0")
                 with exclusive_file_lock(fd):
-                    yield
+                    self._transaction_active = True
+                    try:
+                        yield
+                    finally:
+                        self._transaction_active = False
             finally:
                 os.close(fd)
 

@@ -1,16 +1,11 @@
+import "@/productionStyles";
 import { AIChatSettingsPanel } from "@/components/AIChatSettingsPanel";
-import "../../src/v2/settings-controls.css";
-import "../../src/selection-indicator.css";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { FloatingDocumentPreview } from "@/components/FloatingDocumentPreview";
 import { FilePreviewContent } from "@/components/FilePreviewDialog";
 import { VideoTranscript } from "@/components/VideoTranscript";
 import { PdfSearchPreview } from "@/components/PdfSearchPreview";
-import "../../src/index.css";
-import "../../src/v2/design.css";
-import "../../src/v2/features.css";
-import "../../src/v2/video.css";
 document.documentElement.dataset.uiRelease = "2";
 window.addEventListener("error", (event) => { document.body.dataset.fixtureError = event.message; });
 const paragraph = "建模与优化包含对偶理论、单纯形与列生成。";

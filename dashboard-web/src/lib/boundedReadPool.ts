@@ -3,9 +3,10 @@ export type BoundedReadRequest = <T>(
   read: () => Promise<T>,
   signal: AbortSignal,
   timeoutMessage: string,
+  identity?: string,
 ) => Promise<T>;
 
-type Entry = { startedAt: number; promise: Promise<unknown> };
+type Entry = { startedAt: number; identity: string; promise: Promise<unknown> };
 type KeyReads = { current?: Entry; pending: Set<Entry> };
 
 /** Shares in-flight reads without canceling bridge work. Each waiter owns its timeout and abort. */
@@ -19,6 +20,7 @@ export function createBoundedReadPool(waitMs = 30_000): BoundedReadRequest {
     read: () => Promise<T>,
     signal: AbortSignal,
     timeoutMessage: string,
+    identity = key,
   ): Promise<T> => {
     if (signal.aborted) return Promise.reject(new Error("读取已取消。"));
     let state = reads.get(key);
@@ -27,13 +29,27 @@ export function createBoundedReadPool(waitMs = 30_000): BoundedReadRequest {
       reads.set(key, state);
     }
     let entry = state.current;
-    if (!entry || Date.now() - entry.startedAt >= waitMs) {
+    if (
+      !entry ||
+      entry.identity !== identity ||
+      Date.now() - entry.startedAt >= waitMs
+    )
+      entry = [...state.pending].find(
+        (pending) =>
+          pending.identity === identity &&
+          Date.now() - pending.startedAt < waitMs,
+      );
+    if (!entry) {
       // An uncancelable old read may still finish. Never stack a third read for this key.
       if (state.pending.size >= 2)
         return Promise.reject(
           new Error("同一资源的两次读取均未响应，请重新打开应用后重试。"),
         );
-      entry = { startedAt: Date.now(), promise: Promise.resolve().then(read) };
+      entry = {
+        startedAt: Date.now(),
+        identity,
+        promise: Promise.resolve().then(read),
+      };
       state.current = entry;
       state.pending.add(entry);
       const trackedState = state;

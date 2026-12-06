@@ -77,6 +77,8 @@ jobs:
       - run: npm run test
       - run: npm run lint
       - run: npm run build
+      - name: 验证独立预览构建的 PDF 资源
+        run: node ../scripts/build_mcp_config_fixture.mjs
 
   licenses:
     runs-on: ubuntu-latest
@@ -99,6 +101,7 @@ jobs:
       - name: 安装许可证检查依赖
         run: npm --prefix dashboard-web ci --no-audit --no-fund
       - run: python scripts/check_licenses.py
+      - run: node --test scripts/check_licenses.test.mjs
       - run: node scripts/check_licenses.mjs
 
   secret-scan:

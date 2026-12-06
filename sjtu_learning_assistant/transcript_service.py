@@ -935,6 +935,8 @@ class TranscriptService:
 
     def _check_cancel(self, batch: dict[str, Any], job: Mapping[str, Any]) -> None:
         with self._lock:
+            if self._stop.is_set():
+                raise TranscriptPipelineCancelled()
             self._merge_cancel(batch, self._read_json(self._batch_path(str(batch["id"]))))
             if batch.get("cancel_requested") or job.get("cancel_requested"):
                 raise TranscriptPipelineCancelled()
@@ -3437,6 +3439,7 @@ class TranscriptService:
             raise TranscriptError("字幕分块目录不安全。")
         os.chmod(chunks_dir, 0o700)
         def on_chunk(index: int, value: dict[str, Any]) -> None:
+            self._check_cancel(batch, job)
             payload = _json_bytes(value)
             name = f"{index:04d}.json"
             self._atomic_write(chunks_dir / name, payload)
@@ -3452,6 +3455,7 @@ class TranscriptService:
             self._check_cancel(batch, job)
             self._yield_for_foreground(job)
         def on_cleaned(markdown: str) -> None:
+            self._check_cancel(batch, job)
             payload = markdown.encode("utf-8")
             self._atomic_write(video_dir / "cleaned.md", payload)
             manifest.setdefault("artifacts", dict())
@@ -3476,6 +3480,7 @@ class TranscriptService:
             elif deterministic_only:
                 run_options["deterministic_only"] = True
             result = self.pipeline.run(raw, context.client, **run_options)
+            self._check_cancel(batch, job)
             if source_cues is not None and result.cues != [cue.as_dict() for cue in source_cues]:
                 raise TranscriptError("校正讲义的 Cue 对齐验证失败。")
             manifest["ai_execution_mode"] = "deterministic" if deterministic_only else "ai"

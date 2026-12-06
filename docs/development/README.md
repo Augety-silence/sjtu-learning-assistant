@@ -14,6 +14,8 @@ npm --prefix dashboard-web run build
 python scripts/check_docs.py
 python scripts/check_licenses.py
 node scripts/check_licenses.mjs
+node --test scripts/check_licenses.test.mjs
+node scripts/build_mcp_config_fixture.mjs
 python scripts/scan_secrets.py
 git diff --check
 ```
@@ -23,3 +25,5 @@ Windows 另安装 `requirements-windows.txt`，虚拟环境解释器位于 `.ven
 模块定位见[架构索引](architecture.md)，正式发行见[发行检查](releasing.md)，参与约定见[贡献指南](../../CONTRIBUTING.md)。视觉和页面功能规范见 [DESIGN](DESIGN.md) 与 [PRODUCT](PRODUCT.md)。
 
 当前开发接续见 [PROJECT_HANDOFF](../../PROJECT_HANDOFF.md)。旧实验、日期日志和过时的开发授权在[历史档案](../archive/README.md)；它们不覆盖当前用户要求。
+
+当前已确认的审查缺陷、回归测试入口与验收边界见[消融审查修复记录](ablation-regressions.md)。

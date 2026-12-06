@@ -1,10 +1,9 @@
+import "@/productionStyles";
 // 仅渲染合成对话，不连接桥接接口、真实课程或模型服务。
 import ReactDOM from "react-dom/client";
 import { Profiler, useEffect, useState } from "react";
 import { AIChatMessageBubble } from "@/components/AIChatMessageBubble";
 import type { AIAgentTrace } from "@/lib/types";
-import "@/index.css";
-import "@/ai-chat-aura.css";
 
 const compact = new URLSearchParams(location.search).has("compact");
 const live = new URLSearchParams(location.search).has("live");

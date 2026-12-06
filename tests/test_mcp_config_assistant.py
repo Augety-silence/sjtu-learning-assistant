@@ -93,6 +93,34 @@ def test_header_auth_uses_raw_value_at_local_transport_only(setup):
         manager.import_config({'mcpServers':{'unsafe':{'url':'https://example.com/?apiKey=secret'}}})
 
 
+@pytest.mark.parametrize('transport', ['stdio', 'http', 'streamableHttp', 'sse'])
+def test_equivalent_save_preserves_connection_tools_permission_and_secret(setup, transport):
+    manager, vault, assistant, _ = setup
+    ref = vault.seal('session', SYNTHETIC)
+    spec = ({'command':'synthetic', 'env':{'API_KEY':ref}} if transport == 'stdio' else
+            {'transport':transport, 'url':'https://example.org/mcp', 'headers':{'Authorization':'Bearer '+ref}})
+    config = {'mcpServers':{'sample':spec}}
+    assistant.save({'config':config})
+    tool = {'name':'synthetic_read', 'inputSchema':{'type':'object'}, 'annotations':{'readOnlyHint':True}}
+    with patch.object(manager, 'request', return_value=[tool]):
+        manager.connect('sample')
+    manager.update('sample', permission='all')
+    before = manager.load()['sample']
+    canonical = manager.normalize_config(config)['sample']
+    with patch.object(manager, 'import_config', wraps=manager.import_config) as save:
+        assistant.save({'config':config})
+        assistant.save({'config':{'mcpServers':{'sample':canonical}}})
+        save.assert_not_called()
+    assert manager.load()['sample'] == before
+    local = manager._request_config(before['config'])
+    assert SYNTHETIC in json.dumps(local)
+    assert SYNTHETIC not in json.dumps(assistant.get({}))
+    changed = dict(canonical, timeout=45)
+    assistant.save({'config':{'mcpServers':{'sample':changed}}})
+    after = manager.load()['sample']
+    assert not after['enabled'] and not after['tools'] and after['permission'] == 'read_only'
+
+
 def test_connection_and_real_search_receipts_distinguish_errors(setup):
     manager,vault,assistant,_=setup
     ref=vault.seal('session',SYNTHETIC)

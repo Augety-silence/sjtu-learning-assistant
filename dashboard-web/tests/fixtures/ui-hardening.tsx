@@ -1,3 +1,4 @@
+import "@/productionStyles";
 import { useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { AIChatSettingsPanel } from "@/components/AIChatSettingsPanel";
@@ -6,7 +7,6 @@ import { RetainedView } from "@/components/RetainedView";
 import { ToastProvider } from "@/components/Toast";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import { VideosView } from "@/components/VideosView";
-import "@/index.css";
 
 const lesson = { id: "canvas-fixture", title: "缓存验收", courseName: "合成课程", source: "canvas" as const, playable: true };
 function Fixture() {

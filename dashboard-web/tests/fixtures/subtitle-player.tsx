@@ -1,7 +1,7 @@
+import "@/productionStyles";
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { syncCaptionTrack, VideoCaptions } from "@/components/VideoCaptions";
-import "../../src/index.css";
 
 function Player() {
   const ref = useRef<HTMLVideoElement>(null);

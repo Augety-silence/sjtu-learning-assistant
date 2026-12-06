@@ -23,6 +23,27 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("bounded read pool", () => {
+  it("shares only identical queries while bounding different cursors for the same resource", async () => {
+    const pool = createBoundedReadPool();
+    const pending = deferred<string>();
+    const controller = new AbortController();
+    const old = outcome(
+      pool("task", () => pending.promise, controller.signal, "旧读取超时", "3"),
+    );
+    const fresh = deferred<string>();
+    const read = vi.fn(() => fresh.promise);
+    const next = pool("task", read, signal(), "新读取超时", "0");
+    const joined = pool("task", read, signal(), "合并超时", "0");
+    expect(
+      await outcome(pool("task", read, signal(), "第三游标超时", "5")),
+    ).toContain("重新打开应用");
+    fresh.resolve("完整重放");
+    expect(await Promise.all([next, joined])).toEqual(["完整重放", "完整重放"]);
+    expect(read).toHaveBeenCalledOnce();
+    controller.abort();
+    expect(await old).toBe("读取已取消。");
+    pending.resolve("旧游标结果");
+  });
   it("merges fresh same-key reads and allows different keys independently", async () => {
     const pool = createBoundedReadPool();
     const shared = deferred<string>();

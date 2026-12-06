@@ -1,11 +1,7 @@
+import "@/productionStyles";
 import { createRoot } from "react-dom/client";
 import { AIFileChangeCard } from "@/components/AIFileChangeCard";
 import { AITaskState } from "@/components/AITaskState";
-import "../../src/index.css";
-import "../../src/v2/design.css";
-import "../../src/v2/features.css";
-import "../../src/v2/file-changes.css";
-import "../../src/ui-2.css";
 document.documentElement.dataset.uiRelease = "2";
 const params = new URLSearchParams(location.search);
 if (params.get("dark") === "1") document.documentElement.classList.add("dark");

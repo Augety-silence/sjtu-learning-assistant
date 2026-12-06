@@ -216,10 +216,20 @@ def _duration_seconds(path: Path) -> float:
 def _convert_to_wav(source: Path, destination: Path) -> None:
     """把压缩音频转成 16 kHz 单声道 PCM WAV，便于按帧切分；不联网、不重试。"""
     try:
-        result = subprocess.run(
-            ["/usr/bin/afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", str(source), str(destination)],
-            capture_output=True, text=True, timeout=600,
-        )
+        if sys.platform == "darwin":
+            command = ["/usr/bin/afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", str(source), str(destination)]
+        else:
+            from .media_features import MediaFeatureError, _ffmpeg_executable
+            try:
+                executable = _ffmpeg_executable()
+            except MediaFeatureError:
+                raise ASRError("应用内音频转换器不可用，请重新安装完整版本。") from None
+            if not executable:
+                raise ASRError("未找到 FFmpeg 音频转换器，请安装完整应用。")
+            command = [executable, "-nostdin", "-hide_banner", "-loglevel", "error",
+                       "-i", str(source), "-vn", "-ac", "1", "-ar", "16000",
+                       "-c:a", "pcm_s16le", "-f", "wav", "-y", str(destination)]
+        result = subprocess.run(command, capture_output=True, text=True, timeout=600)
     except (OSError, subprocess.SubprocessError):
         raise ASRError("无法调用系统音频转换；请改用 WAV 或安装可用解码器。") from None
     if result.returncode != 0 or not destination.is_file() or destination.stat().st_size == 0:

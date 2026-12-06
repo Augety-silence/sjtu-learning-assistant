@@ -6,9 +6,10 @@ import {
   RefreshCw,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AIFloatingMenu } from "@/components/AIFloatingMenu";
 import { invoke } from "@/lib/api";
+import { useCampusBrowserBridge } from "@/lib/useCampusBrowserBridge";
 import "./ai-browser.css";
 
 type PageState = {
@@ -51,7 +52,6 @@ const phaseLabels: Record<string, string> = {
   closed: "会话已关闭",
   authenticating: "正在官方页面认证",
 };
-let viewportRevision = 0;
 
 export function AIBrowserPanel({
   onClose,
@@ -104,73 +104,22 @@ export function AIBrowserPanel({
       setError(reason instanceof Error ? reason.message : "网址跳转失败。");
     }
   };
-  const lastRect = useRef({ x: 0, y: 0, width: 320, height: 120 });
-  const mountedSite = useRef(site);
-  mountedSite.current = site;
-  const mount = useCallback(
-    async (visible = true) => {
-      if (document.querySelector(".campus-login-viewport")) return;
-      if (!viewport.current && visible) return;
-      const bounds =
-        viewport.current?.getBoundingClientRect() || lastRect.current;
-      lastRect.current = {
-        x: Math.max(0, bounds.x),
-        y: Math.max(0, bounds.y),
-        width: bounds.width,
-        height: bounds.height,
-      };
-      const modal = Boolean(
-        document.querySelector('[role="dialog"],[aria-modal="true"]'),
-      );
-      viewportRevision = Math.max(Date.now(), viewportRevision + 1);
-      await invoke("campus_web_mount", {
-        site,
-        profile,
-        lease_ms: 4000,
-        rect: {
-          x: Math.max(0, bounds.x),
-          y: Math.max(0, bounds.y),
-          width: bounds.width,
-          height: bounds.height,
-        },
-        visible:
-          visible &&
-          active &&
-          !document.hidden &&
-          !modal &&
-          Boolean(viewport.current?.isConnected) &&
-          bounds.width > 10 &&
-          bounds.height > 10,
-        detached: false,
-        revision: viewportRevision,
-      });
+  useCampusBrowserBridge<Snapshot>({
+    viewport,
+    active,
+    site,
+    profile,
+    onError: setError,
+    onStatus: (value) => {
+      setSnapshot(value);
+      if (value.access_mode) setMode(value.access_mode);
+      const current = value.states.find((s) => s.profile === profile);
+      if (current?.site && current.site !== site) {
+        setSite(current.site);
+        localStorage.setItem("sjtu.ai.browser-site", current.site);
+      }
     },
-    [site, profile, active],
-  );
-  useEffect(() => {
-    let active = true;
-    const read = () =>
-      void invoke<Snapshot>("campus_web_status")
-        .then((value) => {
-          if (!active) return;
-          setSnapshot(value);
-          if (value.access_mode) setMode(value.access_mode);
-          const current = value.states.find((s) => s.profile === profile);
-          if (current?.site && current.site !== mountedSite.current) {
-            setSite(current.site);
-            localStorage.setItem("sjtu.ai.browser-site", current.site);
-          }
-        })
-        .catch(() => {
-          if (active) setError("网页服务暂不可用，请稍后重试。");
-        });
-    read();
-    const timer = window.setInterval(read, 1500);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-    };
-  }, [profile]);
+  });
   useEffect(() => {
     const parent = panel.current?.parentElement;
     const clamped = Math.max(
@@ -180,71 +129,20 @@ export function AIBrowserPanel({
     parent?.style.setProperty("--ai-browser-width", `${clamped}px`);
     localStorage.setItem("sjtu.ai.browser-width", String(width));
   }, [width]);
-  useEffect(() => {
-    let alive = true;
-    let frame = 0;
-    const schedule = () => {
-      if (!alive) return;
-      window.cancelAnimationFrame(frame);
-      frame = window.requestAnimationFrame(() => {
-        if (!alive) return;
-        void mount().catch((reason) => {
-          if (alive)
-            setError(
-              reason instanceof Error ? reason.message : "网页面板打开失败。",
-            );
-        });
-      });
-    };
-    const observer = new ResizeObserver(schedule);
-    if (viewport.current) observer.observe(viewport.current);
-    let hadModal = Boolean(
-      document.querySelector('[role="dialog"],[aria-modal="true"]'),
-    );
-    const mutations = new MutationObserver(() => {
-      const current = Boolean(
-        document.querySelector('[role="dialog"],[aria-modal="true"]'),
-      );
-      if (current !== hadModal) {
-        hadModal = current;
-        schedule();
-      }
-    });
-    mutations.observe(document.body, { childList: true, subtree: true });
-    window.addEventListener("resize", schedule);
-    window.addEventListener("scroll", schedule, true);
-    document.addEventListener("visibilitychange", schedule);
-    // ResizeObserver 不报告仅位置变化；续租也让原生网页在前端失联时自行隐藏。
-    const heartbeat = window.setInterval(schedule, 1000);
-    schedule();
-    return () => {
-      alive = false;
-      observer.disconnect();
-      mutations.disconnect();
-      window.removeEventListener("resize", schedule);
-      window.removeEventListener("scroll", schedule, true);
-      document.removeEventListener("visibilitychange", schedule);
-      window.clearInterval(heartbeat);
-      window.cancelAnimationFrame(frame);
-      void mount(false).catch(() => {});
-    };
-  }, [mount]);
   const action = async (operation: string, args: Record<string, unknown>) => {
     setError("");
     try {
       await invoke(operation, args);
+      return true;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "操作失败，请重试。");
+      return false;
     }
   };
   const chooseMode = (next: string) =>
-    void action("campus_web_access", { mode: next }).then(
-      () =>
-        void invoke<Snapshot>("campus_web_status").then((s) => {
-          setSnapshot(s);
-          setMode(s.access_mode || mode);
-        }),
-    );
+    void action("campus_web_access", { mode: next }).then((saved) => {
+      if (saved) setMode(next);
+    });
   return (
     <>
       <div

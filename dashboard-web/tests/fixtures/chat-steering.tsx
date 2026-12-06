@@ -1,24 +1,10 @@
+import "@/productionStyles";
 import { MotionConfig } from "motion/react";
 import { useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { createRoot } from "react-dom/client";
 import { AIChatView } from "@/components/AIChatView";
 import { ToastProvider } from "@/components/Toast";
-import "@/v2/design.css";
-import "@/v2/Schedule.css";
-import "@/v2/features.css";
-import "@/v2/video.css";
-import "@/index.css";
-import "@/aura-pages.css";
-import "@/ai-chat-aura.css";
-import "@/app-brand.css";
-import "@/sidebar-assistant.css";
-import "@/performance.css";
-import "@/workspace-motion.css";
-import "@/page-motion.css";
-import "@/nav-indicator.css";
-import "@/selection-indicator.css";
-import "@/ui-2.css";
 
 const visual = new URLSearchParams(location.search).has("visual");
 if (visual) {

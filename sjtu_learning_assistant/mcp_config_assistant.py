@@ -197,8 +197,16 @@ class MCPConfigAssistant:
             secret_positions={index for index,_,_ in credential_args(args)}
             if isinstance(args,list) and any(REF_IN_TEXT.search(v) for i,v in enumerate(args) if isinstance(v,str) and i not in secret_positions):
                 raise MCPClientError('命令参数引用只能用于密钥或令牌参数。')
-        changes = {name: spec for name, spec in resolved['mcpServers'].items()
-                   if name not in current or spec != {k:v for k,v in self.manager._request_config(current[name]['config']).items() if not k.startswith('_')}}
+        normalized = self.manager.normalize_config(resolved)
+        changes = {}
+        for name, spec in normalized.items():
+            previous = None
+            if name in current:
+                actual = {k: v for k, v in self.manager._request_config(current[name]['config']).items()
+                          if not k.startswith('_')}
+                previous = self.manager.normalize_config({'mcpServers': {name: actual}})[name]
+            if spec != previous:
+                changes[name] = spec
         if changes:
             self.manager.import_config({'mcpServers': changes})
         receipt = self.get({})

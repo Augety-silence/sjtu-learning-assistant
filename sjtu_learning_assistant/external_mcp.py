@@ -199,7 +199,8 @@ class ExternalMCP:
                     env_keys=list(config.get('env', {})), url=config.get('url', ''),
                     tools=row.get('tools', []), error=row.get('error', ''))
 
-    def import_config(self, raw):
+    @staticmethod
+    def normalize_config(raw):
         if type(raw) is str:
             if len(raw) > 64000:
                 raise MCPClientError('MCP 配置不能超过 64KB。')
@@ -241,7 +242,12 @@ class ExternalMCP:
                 mapping = row.get(field, {})
                 if type(mapping) is not dict or len(mapping)>32 or any(type(k) is not str or type(v) is not str or '\0' in k+v or len(k+v)>8192 for k,v in mapping.items()):
                     raise MCPClientError(f'{field} 必须为字符串键值对象。')
+                row[field] = mapping
             clean[name] = row
+        return clean
+
+    def import_config(self, raw):
+        clean = self.normalize_config(raw)
         with LOCK:
             data = self.load()
             if len(set(data)|set(clean))>MAX_SERVICES:

@@ -1000,6 +1000,8 @@ class DashboardService:
 
     def _transcript_service(self) -> TranscriptService:
         with self._client_lock:
+            if getattr(self, "_closed", False):
+                raise DashboardError("应用正在关闭。")
             if self._transcript_service_instance is None:
                 self._transcript_service_instance = TranscriptService(
                     self.local_projects_path.parent / "transcripts" / "v1",

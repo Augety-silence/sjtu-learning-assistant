@@ -1,9 +1,9 @@
+import "@/productionStyles";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { AppShell } from "@/components/AppShell";
 import { ToastProvider } from "@/components/Toast";
 import type { ViewName } from "@/lib/types";
-import "@/index.css";
 
 function Fixture() {
   const [view, setView] = useState<ViewName>("knowledge");
