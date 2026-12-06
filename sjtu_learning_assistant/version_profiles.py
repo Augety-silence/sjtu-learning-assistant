@@ -37,7 +37,7 @@ def read_json(path):
 def write_json(path, value):
     fd, name = tempfile.mkstemp(prefix='.version-', dir=path.parent)
     try:
-        with os.fdopen(fd, 'w') as stream:
+        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
             json.dump(value, stream, ensure_ascii=False, indent=2)
             stream.flush()
             os.fsync(stream.fileno())

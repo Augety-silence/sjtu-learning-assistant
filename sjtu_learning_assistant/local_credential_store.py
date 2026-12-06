@@ -99,7 +99,9 @@ class LocalCredentialStore:
         if not self.path.exists():
             return {'version': 1, 'entries': {}}
         raw = self._cipher().decrypt(self._read(self.path, MAX_BYTES))
-        result = json.loads(raw)
+        return self._validate_document(json.loads(raw))
+
+    def _validate_document(self, result):
         if not isinstance(result, dict) or set(result) != {'version', 'entries'} or result['version'] != 1:
             raise LocalCredentialError()
         if not isinstance(result['entries'], dict) or len(result['entries']) > 1024:
@@ -117,6 +119,8 @@ class LocalCredentialStore:
         return hashlib.sha256(json.dumps([service, account]).encode()).hexdigest()
 
     def _write(self, document):
+        # 写入与回读遵循相同约束，拒绝超限时保留原加密文件。
+        self._validate_document(document)
         raw = json.dumps(document, ensure_ascii=False).encode()
         if len(raw) > MAX_BYTES // 2:
             raise LocalCredentialError()

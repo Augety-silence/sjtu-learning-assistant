@@ -321,7 +321,7 @@ def main(argv=None):
         report = migrate_credentials(check_only=args.check, allow_one_time_read=args.allow_one_time_keychain_read)
     if args.output:
         fd = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), 0o600)
-        with os.fdopen(fd, 'w') as stream:
+        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
             json.dump(report, stream, ensure_ascii=False)
     if sys.stdout is not None:
         print(json.dumps(report, ensure_ascii=False))

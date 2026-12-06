@@ -397,6 +397,9 @@ class AITaskLedger:
                 row = session.get(AITask, task_id)
                 if row is None:
                     raise AITaskError("AI 任务不存在。")
+                # 重试保留首次取消事件，晚到请求保留已提交的终态结果。
+                if row.status in TERMINAL_STATUSES or row.cancel_requested:
+                    return
                 row.cancel_requested = True
                 if row.status == "queued":
                     row.status = "cancelled"

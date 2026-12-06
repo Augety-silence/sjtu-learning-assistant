@@ -307,7 +307,14 @@ class ExternalMCP:
             latest=self.load()
             if latest.get(identity,{}).get('config') != config:
                 raise MCPClientError('连接期间配置发生变化，请重新连接。')
-            latest[identity].update(tools=normalized, enabled=True, error='')
+            row = latest[identity]
+            if row.get('enabled', False) != data[identity].get('enabled', False):
+                raise MCPClientError('连接期间服务状态发生变化，请重新连接。')
+            # 保留最新工具勾选，包含工具发现期间的用户修改。
+            selection = {tool['name']: tool.get('enabled', True) for tool in row.get('tools', [])}
+            for tool in normalized:
+                tool['enabled'] = selection.get(tool['name'], True)
+            row.update(tools=normalized, enabled=True, error='')
             write_json(self.path,latest)
         return self.list()
 

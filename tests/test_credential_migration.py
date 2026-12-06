@@ -469,3 +469,21 @@ def test_real_pyobjc_nsstring_account_can_migrate_on_macos(tmp_path):
     report = migrate_credentials(store=store, reader_factory=lambda: NativeCredentialReader(native))
     assert report['ok'] and migration_status(store)['completed']
     assert load(store)['entries'][credential_id(LEGACY_SERVICES[0], str(account))]['account'] == str(account)
+
+
+def test_cli_report_preserves_chinese_error_with_non_utf8_default_locale(tmp_path, monkeypatch):
+    import os
+    import sys
+    from sjtu_learning_assistant import credential_migration
+    real_fdopen = os.fdopen
+    def non_utf8_default(fd, mode='r', *args, **kwargs):
+        if 'b' not in mode and 'encoding' not in kwargs:
+            kwargs['encoding'] = 'cp1252'
+        return real_fdopen(fd, mode, *args, **kwargs)
+    monkeypatch.setattr(os, 'fdopen', non_utf8_default)
+    report = dict(ok=False, state='source_unavailable', error='合成迁移失败；原配置保留。')
+    monkeypatch.setattr(credential_migration, 'migrate_credentials', lambda **kwargs: report.copy())
+    monkeypatch.setattr(sys, 'stdout', None)
+    output = tmp_path / 'migration-report.json'
+    assert credential_migration.main(('--output', str(output))) == 1
+    assert json.loads(output.read_text(encoding='utf-8')) == report

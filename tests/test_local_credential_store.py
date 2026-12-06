@@ -84,3 +84,32 @@ def test_independent_process_writers_preserve_all_entries(tmp_path):
         assert process.returncode == 0, error.decode(errors='replace')
     store = LocalCredentialStore(tmp_path)
     assert all(store.get_password('process', str(i)) == 'synthetic-value' for i in range(8))
+
+
+@pytest.mark.parametrize('operation', ('set', 'compare_and_set'))
+def test_entry_limit_rejects_new_credentials_without_losing_existing_values(tmp_path, operation):
+    store = LocalCredentialStore(tmp_path)
+    # 使用现有加密格式准备支持容量上限的合成数据。
+    entries = {}
+    for index in range(1024):
+        account = str(index)
+        entries[store._id('synthetic-service', account)] = dict(
+            service='synthetic-service', account=account, value='synthetic-value')
+    with store.lock, store._locked():
+        store._write(dict(version=1, entries=entries))
+    before = store.path.read_bytes()
+    with pytest.raises(LocalCredentialError):
+        if operation == 'set':
+            store.set_password('synthetic-service', 'overflow', 'synthetic-new-value')
+        else:
+            store.compare_and_set_passwords(
+                {('synthetic-service', '0'): 'synthetic-value'},
+                {('synthetic-service', '0'): 'synthetic-updated-value',
+                 ('synthetic-service', 'overflow'): 'synthetic-new-value'})
+    assert store.path.read_bytes() == before
+    fresh = LocalCredentialStore(tmp_path)
+    assert fresh.get_password('synthetic-service', '0') == 'synthetic-value'
+    assert fresh.get_password('synthetic-service', '1023') == 'synthetic-value'
+    assert fresh.get_password('synthetic-service', 'overflow') is None
+    store.set_password('synthetic-service', '0', 'synthetic-updated-value')
+    assert fresh.get_password('synthetic-service', '0') == 'synthetic-updated-value'

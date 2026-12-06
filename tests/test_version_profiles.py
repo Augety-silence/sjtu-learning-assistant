@@ -113,3 +113,25 @@ def test_backup_and_revision_connections_are_closed(tmp_path, monkeypatch):
     moved = tmp_path / 'moved.db'
     target.rename(moved)
     assert moved.is_file()
+
+
+def test_version_settings_snapshot_is_utf8_with_non_utf8_default_locale(tmp_path, monkeypatch):
+    from sjtu_learning_assistant import version_profiles
+    import os
+    real_fdopen = os.fdopen
+    def non_utf8_default(fd, mode='r', *args, **kwargs):
+        if 'b' not in mode and 'encoding' not in kwargs:
+            kwargs['encoding'] = 'cp1252'
+        return real_fdopen(fd, mode, *args, **kwargs)
+    monkeypatch.setattr(version_profiles.os, 'fdopen', non_utf8_default)
+    value = '合成配置 — 中文与 emoji 📚'
+    source = tmp_path / 'settings.json'
+    source.write_text(json.dumps({'archive_root': value}, ensure_ascii=False), encoding='utf-8')
+    original = source.read_bytes()
+    result = version_profiles.prepare_profile(
+        tmp_path, '2.1.4', supported_revisions=set(), settings_projector=dict)
+    snapshot = result['profile'] / 'settings.json'
+    assert json.loads(snapshot.read_text(encoding='utf-8'))['archive_root'] == value
+    assert source.read_bytes() == original
+    assert not version_profiles.prepare_profile(
+        tmp_path, '2.1.4', supported_revisions=set(), settings_projector=dict)['created']

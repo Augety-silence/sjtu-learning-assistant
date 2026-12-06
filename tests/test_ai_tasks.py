@@ -509,3 +509,45 @@ def test_unfinished_trace_does_not_become_green_completed_task():
     assert value['task']['status']=='failed'
     assert value['task']['result']['chat_result']==result['chat_result']
     assert value['events'][-1]['kind']=='failed'
+
+
+def test_repeated_running_cancel_preserves_one_request_event():
+    store = ledger()
+    task_id = store.create(None)["task"]["id"]
+    store.start(task_id)
+    first = store.cancel(task_id)
+    assert first["task"]["status"] == "running"
+    assert first["task"]["cancel_requested"] is True
+    for _ in range(3):
+        assert store.cancel(task_id) == first
+    store.finish_cancelled(task_id)
+    finished = store.get(task_id)
+    assert finished["task"]["status"] == "cancelled"
+    assert [event["kind"] for event in finished["events"]] == [
+        "queued", "running", "cancel_requested", "cancelled",
+    ]
+
+
+@pytest.mark.parametrize("terminal", ["completed", "failed", "cancelled"])
+def test_late_cancel_preserves_terminal_task_and_event_cursor(terminal):
+    store = ledger()
+    task_id = store.create(None)["task"]["id"]
+    store.start(task_id)
+    if terminal == "completed":
+        store.complete(task_id, {"answer": "finished"})
+    elif terminal == "failed":
+        store.fail(task_id, "controlled failure")
+    else:
+        store.finish_cancelled(task_id)
+    first = store.get(task_id)
+    for _ in range(3):
+        assert store.cancel(task_id) == first
+
+
+def test_repeated_queued_cancel_preserves_finish_time_and_cursor():
+    store = ledger()
+    task_id = store.create(None)["task"]["id"]
+    first = store.cancel(task_id)
+    assert first["task"]["status"] == "cancelled"
+    assert first["task"]["finished_at"] is not None
+    assert store.cancel(task_id) == first
