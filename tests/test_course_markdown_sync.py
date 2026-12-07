@@ -88,6 +88,99 @@ class CourseMarkdownSyncTests(unittest.TestCase):
         state=json.loads((self.target/'99_System/Course-Sync.json').read_text())
         self.assertEqual(old,state['items'][new.relative_to(self.source).as_posix()]['compilation_source'])
 
+    def test_multiple_moves_before_sync_reuse_existing_paid_checkpoint(self):
+        from sjtu_learning_assistant.course_path_migration import record_course_moves, sync_course_path_changes
+        self.worker.run_once()
+        calls = self.runner.call_count
+        old = self.path.relative_to(self.source).as_posix()
+        original_state = json.loads((self.target / '99_System/Course-Sync.json').read_text(encoding='utf-8'))
+        middle = self.path.parent / 'Canvas' / self.path.name
+        final = self.path.parent / 'Final' / self.path.name
+        middle.parent.mkdir()
+        final.parent.mkdir()
+        record_course_moves(self.source, list(((self.path, middle),)))
+        self.path.rename(middle)
+        record_course_moves(self.source, list(((middle, final),)))
+        middle.rename(final)
+        self.paths.clear()
+        self.paths.append(final)
+        result = sync_course_path_changes(self.source, self.paths)
+        self.assertEqual(dict(migrated=1, issues=list()), result)
+        self.worker.run_once()
+        self.assertEqual(calls, self.runner.call_count)
+        state = json.loads((self.target / '99_System/Course-Sync.json').read_text(encoding='utf-8'))
+        current = state.get('items').get(final.relative_to(self.source).as_posix())
+        self.assertEqual(old, current.get('compilation_source'))
+        self.assertEqual(original_state.get('items').get(old).get('document'), current.get('document'))
+        self.assertNotIn(old, state.get('items'))
+        self.assertFalse(self.mirror.exists())
+
+    def test_move_after_completed_sync_uses_nearest_registered_path(self):
+        from sjtu_learning_assistant.course_path_migration import record_course_moves, sync_course_path_changes
+        self.worker.run_once()
+        calls = self.runner.call_count
+        middle = self.path.parent / 'Canvas' / self.path.name
+        final = self.path.parent / 'Final' / self.path.name
+        middle.parent.mkdir()
+        final.parent.mkdir()
+        record_course_moves(self.source, list(((self.path, middle),)))
+        self.path.rename(middle)
+        self.assertEqual(1, sync_course_path_changes(self.source, list((middle,))).get('migrated'))
+        record_course_moves(self.source, list(((middle, final),)))
+        middle.rename(final)
+        self.paths.clear()
+        self.paths.append(final)
+        self.assertEqual(1, sync_course_path_changes(self.source, list((final,))).get('migrated'))
+        self.worker.run_once()
+        self.assertEqual(calls, self.runner.call_count)
+        self.assertTrue((self.target / 'Courses' / (final.relative_to(self.source).as_posix() + '.md')).is_file())
+
+    def test_multiple_moves_preserve_manual_note_and_skip_paid_recompilation(self):
+        from sjtu_learning_assistant.course_path_migration import record_course_moves, sync_course_path_changes
+        self.worker.run_once()
+        calls = self.runner.call_count
+        manual = self.mirror.read_text(encoding='utf-8') + '\n人工笔记\n'
+        self.mirror.write_text(manual, encoding='utf-8')
+        middle = self.path.parent / 'Canvas' / self.path.name
+        final = self.path.parent / 'Final' / self.path.name
+        middle.parent.mkdir()
+        final.parent.mkdir()
+        record_course_moves(self.source, ((self.path, middle),))
+        self.path.rename(middle)
+        record_course_moves(self.source, ((middle, final),))
+        middle.rename(final)
+        self.paths.clear()
+        self.paths.append(final)
+        result = sync_course_path_changes(self.source, self.paths)
+        self.assertEqual(0, result.get('migrated'))
+        self.assertIn('迁移暂停', ' '.join(result.get('issues')))
+        self.worker.run_once()
+        self.assertEqual(calls, self.runner.call_count)
+        self.assertEqual(manual, self.mirror.read_text(encoding='utf-8'))
+        self.assertTrue(final.is_file())
+
+    def test_corrupt_move_chain_keeps_registered_note_and_reports_issue(self):
+        from sjtu_learning_assistant.course_path_migration import sync_course_path_changes
+        self.worker.run_once()
+        old_note = self.mirror.read_bytes()
+        marker = self.target / '99_System/Course-Sync.json'
+        old_state = marker.read_bytes()
+        final = self.path.parent / 'Final' / self.path.name
+        final.parent.mkdir()
+        self.path.rename(final)
+        relative = final.relative_to(self.source).as_posix()
+        missing = '2026/课程 #1/Missing.pdf'
+        journal = self.target / '99_System/Course-Path-Moves.json'
+        for previous in (relative, 123):
+            with self.subTest(previous=previous):
+                moves = dict(((relative, missing), (missing, previous)))
+                journal.write_text(json.dumps(dict(version=1, moves=moves)), encoding='utf-8')
+                result = sync_course_path_changes(self.source, (final,))
+                self.assertEqual(0, result.get('migrated'))
+                self.assertIn('记录损坏', ' '.join(result.get('issues')))
+                self.assertEqual(old_state, marker.read_bytes())
+                self.assertEqual(old_note, self.mirror.read_bytes())
+
     def test_canvas_path_migration_reuses_compiled_note_without_model_calls(self):
         self.worker.run_once()
         calls=self.runner.call_count

@@ -80,3 +80,20 @@ def test_nested_cancellation_scope_restores_outer_checker():
             assert current_cancellation_check()() is False
         assert current_cancellation_check() is outer
     assert current_cancellation_check()() is False
+
+
+def test_heartbeat_start_failure_releases_request_reservation(tmp_path):
+    import pytest
+    from unittest.mock import patch
+    runtime = SharedAIRuntime(tmp_path / 'runtime.sqlite3', 'synthetic', max_inflight=1)
+    with patch('sjtu_learning_assistant.ai_runtime.threading.Thread.start', side_effect=RuntimeError('synthetic thread unavailable')):
+        with pytest.raises(RuntimeError, match='thread unavailable'):
+            with runtime.request(BODY, {}):
+                pytest.fail('request must not run without its renewal thread')
+    with closing(sqlite3.connect(runtime.path)) as db:
+        row = db.execute('SELECT ended,outcome FROM requests').fetchone()
+        assert row[0] is not None
+        assert row[1] == 'RuntimeError'
+    # 下一条受控请求无需等待失效租约的360秒恢复窗口。
+    with runtime.request(BODY, {}):
+        pass

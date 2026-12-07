@@ -224,6 +224,8 @@ class ExternalMCP:
             if set(config) - {'command','args','env','url','type','transport','headers','timeout'}:
                 raise MCPClientError('服务包含不支持的配置字段。')
             transport = config.get('type', config.get('transport', 'streamable-http' if 'url' in config else 'stdio'))
+            if type(transport) is not str:
+                raise MCPClientError('支持 stdio、Streamable HTTP 和 SSE 服务。')
             transport = {'http':'streamable-http','streamableHttp':'streamable-http'}.get(transport, transport)
             if transport not in ('stdio','streamable-http','sse'):
                 raise MCPClientError('支持 stdio、Streamable HTTP 和 SSE 服务。')
@@ -239,10 +241,16 @@ class ExternalMCP:
                 row['args'] = args
             else:
                 address = row.get('url')
-                parsed = urlparse(address) if type(address) is str else None
-                if not parsed or not parsed.hostname or parsed.username or parsed.password or not (
-                    parsed.scheme == 'https' or parsed.scheme == 'http' and parsed.hostname in ('localhost','127.0.0.1','::1')
-                ):
+                try:
+                    parsed = urlparse(address) if type(address) is str else None
+                    valid = bool(parsed and parsed.hostname and not parsed.username and not parsed.password and (
+                        parsed.scheme == 'https' or parsed.scheme == 'http' and parsed.hostname in ('localhost','127.0.0.1','::1')
+                    ))
+                    if parsed is not None:
+                        parsed.port  # 解析器在访问端口时才验证范围和类型。
+                except ValueError:
+                    valid = False
+                if not valid:
                     raise MCPClientError('远端地址需使用 HTTPS；本机服务可以使用 HTTP。')
             if transport != 'stdio' and any(re.search(r'key|token|secret|password|authorization', key, re.I) for key in parse_qs(urlparse(row['url']).query)):
                 raise MCPClientError('鉴权凭据请放在 headers，不能嵌入网址查询串。')
@@ -354,7 +362,7 @@ class ExternalMCP:
                     row['permission']=permission
                 if tools is not None:
                     known={t['name'] for t in row.get('tools',[])}
-                    if type(tools) is not list or any(t not in known for t in tools):raise MCPClientError('工具选择无效。')
+                    if type(tools) is not list or any(type(t) is not str or t not in known for t in tools):raise MCPClientError('工具选择无效。')
                     for t in row['tools']:t['enabled']=t['name'] in tools
             write_json(self.path,data)
         return self.list()

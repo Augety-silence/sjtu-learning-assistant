@@ -497,6 +497,9 @@ def import_postgres_data(
 
     try:
         with source_engine.connect() as source, sqlite_engine.begin() as target:
+            # sqlite3 默认在首次写入时才真正开始事务；先锁定写入，确保
+            # 空库/已导入判定与后续复制共享事务，避免并发导入同时通过判定。
+            target.exec_driver_sql("BEGIN IMMEDIATE")
             counts = _business_row_counts(target)
             nonempty = {name: count for name, count in counts.items() if count}
             if nonempty:

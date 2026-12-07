@@ -4,6 +4,7 @@ import gc
 import os
 import sqlite3
 import tempfile
+import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -496,6 +497,38 @@ class SQLiteImportTests(unittest.TestCase):
             import_postgres_data(self.target, source_engine=self.source)
         with Session(self.target) as session:
             self.assertEqual(["existing"], list(session.scalars(select(Course.source_id))))
+
+    def test_concurrent_import_serializes_empty_check_with_business_writes(self) -> None:
+        first_copy = threading.Event()
+        second_copy = threading.Event()
+        release = threading.Event()
+        def held_copy(source, target, table_name):
+            if table_name == next(iter(BUSINESS_TABLES)):
+                first_copy.set()
+                if not release.wait(5):
+                    raise RuntimeError("等待测试释放超时")
+            return _copy_table(source, target, table_name)
+        def observed_copy(source, target, table_name):
+            second_copy.set()
+            if not release.wait(5):
+                raise RuntimeError("等待测试释放超时")
+            return _copy_table(source, target, table_name)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(import_postgres_data, self.target, source_engine=self.source, copy_table=held_copy)
+            self.assertTrue(first_copy.wait(5))
+            second = pool.submit(import_postgres_data, self.target, source_engine=self.source, copy_table=observed_copy)
+            try:
+                self.assertFalse(second_copy.wait(0.2), "首个导入提交前，另一导入已通过空库判定")
+            finally:
+                release.set()
+            summary = first.result(timeout=5)
+            self.assertGreater(summary.total_rows, 0)
+            with self.assertRaises(NonEmptyDatabaseError):
+                second.result(timeout=5)
+        self.assertFalse(second_copy.is_set())
+        with self.target.connect() as connection:
+            self.assertEqual(1, connection.scalar(select(func.count()).select_from(Course)))
+            self.assertEqual(COURSE, connection.execute(select(Course.raw_data)).scalar_one())
 
     def test_import_failure_rolls_back_all_business_rows(self) -> None:
         def fail_after_first(source, target, table_name):

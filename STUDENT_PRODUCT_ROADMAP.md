@@ -39,3 +39,8 @@
 
 
 本轮续审起点efd06c4，三个子Agent已完成凭据/MCP/Office/前端与主Agent校园链路13类修复，新增25后端及8前端行为回归。后端全量2823 passed、931 subtests passed、1 skipped；前端105文件/770项、lint、TypeScript及生产构建通过；源码ebd770bc7adace742168d2fdcb435d02ebf19635已同步，新CI47857465388七项全部成功，完整记录见docs/development/ablation-regressions.md与PROJECT_HANDOFF.md。既有能力与接口保持，版本仍2.1.4。本轮没有安装或发行。
+
+
+## 2026-12-08 已有实现续审
+
+三个Agent实际并行，数据一致性/MCP/后台任务五批修复已落地，新增19行为用例/5子测试，本机后端2842 passed/936子测试/1 skipped。产品展示沿用现有Storybook、@/ui和生产App；只完善已有功能演示，不新增校园业务能力。完整责任和证据见ablation-regressions.md最新段，提交与CI按实际SHA记录。

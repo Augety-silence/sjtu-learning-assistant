@@ -46,6 +46,27 @@ class VideoCheckpointTests(unittest.TestCase):
             if os.name != "nt":
                 self.assertTrue(all(p.stat().st_mode & 0o077 == 0 for p in Path(tmp).rglob("*.image")))
 
+    def test_corrupt_binary_checksum_does_not_block_slides_pdf_recovery(self):
+        helper = test_video_service.VideoServiceTests()
+        calls = list()
+        def handler(request):
+            if request.url.path.endswith("/v1/course/ai/ppt"):
+                return httpx.Response(200, json=dict(data=dict(docList=list((
+                    dict(imageUrl="https://live.sjtu.edu.cn/1.jpg", imageSeekTime=1000),
+                )))), request=request)
+            calls.append(request.url.path)
+            return httpx.Response(200, content=helper._jpeg("red"), headers={"content-type": "image/jpeg"}, request=request)
+        with tempfile.TemporaryDirectory() as tmp:
+            service = helper.token_service(handler, slide_cache_root=Path(tmp), image_retries=0)
+            first = service.slides_pdf("sjtu-video:12:789")
+            checksum = next(Path(tmp).rglob("slides.pdf.sha256"))
+            checksum.write_bytes(bytes(255 for _ in range(64)))
+            recovered = service.slides_pdf("sjtu-video:12:789")
+            self.assertEqual(first.get("data"), recovered.get("data"))
+            self.assertEqual(("/1.jpg",), tuple(calls))
+            self.assertEqual(first.get("data"), service.slides_pdf("sjtu-video:12:789").get("data"))
+            self.assertEqual(64, checksum.stat().st_size)
+
     def test_revision_and_source_isolation_checksum_and_symlink_fail_closed(self):
         records = [{"index": 0, "url": "https://live.sjtu.edu.cn/1.jpg", "order_time": 1}]
         with tempfile.TemporaryDirectory() as tmp:

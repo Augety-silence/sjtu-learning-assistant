@@ -120,8 +120,10 @@ class SharedAIRuntime:
                 except Exception:
                     pass
         heartbeat = threading.Thread(target=renew, name="ai-request-lease", daemon=True)
-        heartbeat.start()
+        heartbeat_started = False
         try:
+            heartbeat.start()
+            heartbeat_started = True
             yield
         except Exception as exc:
             status = getattr(getattr(exc, "response", None), "status_code", None)
@@ -130,7 +132,8 @@ class SharedAIRuntime:
             raise
         finally:
             stopped.set()
-            heartbeat.join(timeout=1)
+            if heartbeat_started:
+                heartbeat.join(timeout=1)
             try:
                 self.finish(identity, usage, outcome, started, rate_limited=limited)
             except Exception:

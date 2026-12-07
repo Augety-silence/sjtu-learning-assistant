@@ -24,6 +24,31 @@ class WebSearchTests(unittest.TestCase):
         self.assertEqual('Bing RSS',data['provider']);self.assertEqual('ready',data['status'])
         self.assertEqual(1,data['count']);self.assertEqual('官网',data['items'][0]['snippet'])
 
+    def test_exact_phrase_search_scans_past_unrelated_early_results(self):
+        rss = '<rss><channel>' + ''.join(
+            '<item><title>' + title + '</title><link>https://example.com/' + str(index) + '</link></item>'
+            for index, title in enumerate(['无关甲', '无关乙', '目标姓名的主页', '目标姓名的论文', '目标姓名的其他页'])
+        ) + '</channel></rss>'
+        data = search_web('目标姓名 上海', 2, exact_phrase='目标姓名', transport=self.request(rss))
+        self.assertEqual('ready', data['status'])
+        self.assertEqual(['目标姓名的主页', '目标姓名的论文'], [item['title'] for item in data['items']])
+        self.assertEqual((2, 4, 2), (data['count'], data['upstream_count'], data['discarded_count']))
+
+    def test_malformed_result_url_does_not_discard_later_valid_results(self):
+        rss = '<rss><channel><item><title>坏链接</title><link>https://[broken/</link></item><item><title>有效网页</title><link>https://example.com/valid</link></item></channel></rss>'
+        data = search_web('valid', transport=self.request(rss))
+        self.assertEqual(['https://example.com/valid'], [item['url'] for item in data['items']])
+
+    def test_rss_rejects_entity_expansion_and_deep_xml_including_utf16(self):
+        from sjtu_learning_assistant.media_features import DEFAULT_LIMITS
+        dtd = '<!DOCTYPE rss [<!ENTITY fabricated "伪造命中">]><rss><channel><item><title>&fabricated;</title><link>https://example.com/</link></item></channel></rss>'
+        deep = '<rss><channel>' + '<nested>' * DEFAULT_LIMITS.max_xml_depth + '</nested>' * DEFAULT_LIMITS.max_xml_depth + '</channel></rss>'
+        for payload in (dtd.encode(), ('<?xml version="1.0" encoding="UTF-16"?>' + dtd).encode('utf-16'), deep.encode()):
+            with self.subTest(prefix=payload[:20]):
+                transport = httpx.MockTransport(lambda request, payload=payload: httpx.Response(200, content=payload))
+                with self.assertRaises((ValueError, RuntimeError)):
+                    search_web('valid', transport=transport)
+
     def test_empty_is_distinct_from_service_failure(self):
         self.assertEqual('empty',search_web('测试',transport=self.request('<rss><channel/></rss>'))['status'])
         for body,status in (('<html>blocked</html>',200),('<rss',200),('denied',403)):

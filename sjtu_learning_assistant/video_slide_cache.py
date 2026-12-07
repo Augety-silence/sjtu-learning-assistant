@@ -39,7 +39,10 @@ class VideoSlideCache:
             raise SJTUVideoError("课件缓存校验文件不安全。")
         if len(value) > limit or not checksum.is_file() or checksum.stat().st_size != 64:
             return None
-        return value if hashlib.sha256(value).hexdigest() == checksum.read_text() else None
+        # 校验值只有固定的 ASCII 摘要；损坏字节应当视为未命中，允许重新生成。
+        with checksum.open("rb") as stream:
+            expected = stream.read(65)
+        return value if hashlib.sha256(value).hexdigest().encode("ascii") == expected else None
 
     def write(self, name: str, data: bytes) -> None:
         for filename, value in ((name, data), (name + ".sha256", hashlib.sha256(data).hexdigest().encode())):

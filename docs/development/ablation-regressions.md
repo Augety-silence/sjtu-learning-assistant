@@ -222,3 +222,25 @@ frontend_audit完整审阅SchoolModelAPI、OfficePreview、TokenUsageDashboard�
 
 
 同步及云端复核：最新源码ebd770bc7adace742168d2fdcb435d02ebf19635已正常push；本机、origin工作分支及GitHub提交API相同。云端按此完整SHA回读本批14源码/测试文件，Git blob逐个与本机git ls-tree相同。新CI https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/47857465388 ，head_sha相同，最终completed/success，七项全部成功；更新时间2026-12-07T16:10:25Z（北京时间12-08 00:10:25）。Linux 2820 passed/4 skipped/931子测试，Windows 2791 passed/33 skipped/929子测试，macOS构建内隔离pytest 2823 passed/1 skipped/931子测试，前端105文件/770项。双端冻结包WKWebView/EdgeChromium桥接及MCP发现/调用/UTF-8/只读注解通过，不请求真实校园网页。平台跳过数不同，如实区分。主Agent最终维护提交只改文档，不变更本次测试对应源码。CI监控中一度本机查询90秒超时、公开API403；本机基本Git复核与公开页面仍成功，随后有界单API恢复并取得上述最终结果，没有据查询失败判定CI失败或成功。
+
+
+## 2026-12-08 续审第一批：数据一致性、MCP 与后台任务
+
+固定主仓库与分支保持；起点 e39d685902bf6d1bab0382acb03edcf3c3700cf7 与远端一致、工作区干净，保留历史基线后全部提交。实际启动 data_audit、runtime_audit、showcase 三个 Agent；每个 Agent 先核对仓库、origin、分支、HEAD 和状态。主 Agent 独占索引、提交和推送。
+
+| 负责人 / 缺陷位置 | 触发与影响 | 实际修复与回归 |
+| --- | --- | --- |
+| data_audit / video_slide_cache.py | 摘要含非法 UTF-8，slides_pdf 抛错而不再生成 | 有界二进制读取，损坏缓存按未命中重生成真实 PDF |
+| data_audit / course_path_migration.py | 同步前连续 A→B→C，最终文件失去原知识稿和付费检查点登记 | 沿现有日志找最近登记路径；覆盖中间已同步、人工稿和坏日志循环 |
+| data_audit / desktop_database.py | 两个真实 SQLite 导入同时通过空库判定 | BEGIN IMMEDIATE 覆盖空库、marker 判定及复制；后导入返回既有 NonEmptyDatabaseError |
+| runtime_audit / web_search_mcp.py | 截断先于完整短语过滤，遗漏后续有效结果 | 先过滤再限数量；受控 RSS 实际命中回归 |
+| 同上 | 单项畸形 IPv6 URL 中断检索 | 跳过坏 URL，保留其余有效条目 |
+| 同上 | UTF-8/UTF-16 内部实体及超深 RSS 直接解析 | 复用现有编码感知 XML 安全解析器、节点深度及 2MB 上限 |
+| runtime_audit / external_mcp.py | transport 类型、坏 IPv6/端口及工具元素绕过统一错误处理 | 使用现有 MCPClientError；失败保留服务与权限原字节 |
+| runtime_audit / ai_runtime.py | 心跳线程启动失败遗留 360 秒在途预约 | 启动纳入 try/finally；只等待实际启动线程，预约进入失败终态 |
+
+数据 Agent 完整审阅五模块原1196行及真实生成/同步/归档调用区段，六文件唯一修改；三批新增6用例、2子测试，基线2 failed/1 passed及1 failed，关联7文件102 passed/84子测试。运行 Agent 完整审阅六模块原1337行及dashboard任务恢复/搜索入口和XML解析区段，六文件唯一修改；两批新增13用例、3子测试，基线5 failed/6 passed及7 failed/30 passed，关联12文件187 passed/3子测试。未证实的 stream buffer、chat task state、database及compilation_cache保持原状；不能据此宣称全部代码深入审阅。
+
+本机统一后端：2842 passed、936 subtests passed、1 skipped，129.63秒。首轮包装解释器缺PYTHONPATH导致149个收集错误，未算通过；固定cwd/PYTHONPATH到主仓库后实际复跑成功。Python3.12.15/pytest9.1.1仅借现有依赖，隔离/private/tmp HOME、null keyring及受控数据。既有fork弃用和合成ZIP重复成员警告保留；真实校园登录、用户Keychain、Windows及PostgreSQL实机、安装更新均未验收，没有替换已安装应用。
+
+旧CI 47674128255和最新历史源码CI47857465388均重新查到completed/success，后者对应ebd770b；不能用于证明本批新SHA。产品展示Agent继续复用已有Storybook、生产App与@/ui；本批Git同步和后续展示验证以接续回执为准。

@@ -122,6 +122,23 @@ def record_course_moves(source, pairs):
     _atomic_write(journal, payload)
 
 
+def _registered_previous_path(moves, relative, items):
+    """连续移动未同步时追溯已有登记；已同步时优先使用最近的登记路径。"""
+    previous = moves.get(relative)
+    seen = set((relative,))
+    while previous is not None:
+        if not isinstance(previous, str) or previous in seen:
+            raise CoursePathMigrationError('课件路径迁移记录损坏。')
+        if previous in items:
+            return previous
+        seen.add(previous)
+        next_previous = moves.get(previous)
+        if next_previous is None:
+            return previous
+        previous = next_previous
+    return None
+
+
 def sync_course_path_changes(source, paths, *, locked=False):
     """只迁移已有知识稿；不提取新正文、不调用模型，关闭自动编译时也可执行。"""
     from contextlib import nullcontext
@@ -159,7 +176,7 @@ def sync_course_path_changes(source, paths, *, locked=False):
                 existed = relative in state['items']
                 if existed and not state['items'][relative].get('previous_path'):
                     continue
-                item = adopt_course_path(source, target, relative, state['items'][relative].get('source_hash', '') if existed else digest(path.read_bytes()), state, persist, previous_relative=moves.get(relative))
+                item = adopt_course_path(source, target, relative, state['items'][relative].get('source_hash', '') if existed else digest(path.read_bytes()), state, persist, previous_relative=_registered_previous_path(moves, relative, state.get('items')))
                 if not existed and item.get('previous_path'):
                     migrated += 1
                 elif not existed and not item:

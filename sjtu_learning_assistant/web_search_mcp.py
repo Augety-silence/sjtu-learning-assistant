@@ -5,6 +5,7 @@ import re
 import xml.etree.ElementTree as ET
 from urllib.parse import urlparse
 import httpx
+from .media_features import DEFAULT_LIMITS, MediaFeatureError, _xml_root
 
 
 def search_web(query: str, max_results: int = 5, *, exact_phrase: str | None = None, transport=None) -> dict:
@@ -25,23 +26,30 @@ def search_web(query: str, max_results: int = 5, *, exact_phrase: str | None = N
             response=client.get('https://www.bing.com/search',params={'q':effective_query,'format':'rss'})
             response.raise_for_status()
             if len(response.content)>2*1024*1024:raise ValueError('检索响应过大。')
-            document=ET.fromstring(response.content)
+            try:
+                document=_xml_root(response.content, DEFAULT_LIMITS)
+            except MediaFeatureError:
+                raise ValueError("检索RSS包含不安全或无效的XML。") from None
         if document.tag!='rss':raise ValueError('检索服务未返回RSS结果，可能暂时受限。')
-        items=[];seen=set()
+        items=[];seen=set();upstream_count=0
+        def normalize(value):
+            return re.sub(r'\s+','',value).casefold()
         for item in document.findall('./channel/item'):
             url=(item.findtext('link') or '').strip()
-            address=urlparse(url)
-            if address.scheme not in ('http','https') or not address.hostname or address.username or address.password or url in seen:continue
+            try:
+                address=urlparse(url)
+                if address.scheme not in ('http','https') or not address.hostname or address.username or address.password or url in seen:continue
+                address.port  # 拒绝坏端口或IPv6；单条坏链接不影响后续结果。
+            except ValueError:
+                continue
             title=(item.findtext('title') or '').strip()
             if not title:continue
             seen.add(url)
-            items.append({'title':html.unescape(title)[:400],'url':url,'snippet':html.unescape(re.sub(r'<[^>]*>','',item.findtext('description') or ''))[:1800]})
+            upstream_count+=1
+            candidate={'title':html.unescape(title)[:400],'url':url,'snippet':html.unescape(re.sub(r'<[^>]*>','',item.findtext('description') or ''))[:1800]}
+            if phrases and not all(normalize(phrase) in normalize(candidate['title']+' '+candidate['snippet']) for phrase in phrases):continue
+            items.append(candidate)
             if len(items)>=max_results:break
-        upstream_count=len(items)
-        if phrases:
-            def normalize(value):
-                return re.sub(r'\s+','',value).casefold()
-            items=[item for item in items if all(normalize(phrase) in normalize(item['title']+' '+item['snippet']) for phrase in phrases)]
         status='ready' if items else 'no_relevant_matches' if upstream_count else 'empty'
         return {'provider':'Bing RSS','query':query,'effective_query':effective_query,'status':status,
                 'count':len(items),'upstream_count':upstream_count,'discarded_count':upstream_count-len(items),

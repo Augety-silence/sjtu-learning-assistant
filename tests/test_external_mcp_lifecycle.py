@@ -206,3 +206,27 @@ def test_long_timeout_preserves_legacy_configuration_and_request_behavior(tmp_pa
     with patch.object(manager, '_request', side_effect=result), patch('asyncio.wait_for', wraps=wait_for) as bounded:
         assert manager.request(config, 'list') == 'ready'
     assert bounded.call_args.kwargs['timeout'] == timeout
+
+
+@pytest.mark.parametrize('transport', [[], {}, 1, None])
+def test_invalid_transport_returns_safe_error_without_changing_saved_services(manager, transport):
+    before = manager.path.read_bytes()
+    with pytest.raises(MCPClientError, match='支持'):
+        manager.import_config({'mcpServers': {'broken': {'command': 'synthetic', 'type': transport}}})
+    assert manager.path.read_bytes() == before
+
+
+@pytest.mark.parametrize('url', ['https://[broken/', 'https://example.com:invalid/mcp'])
+def test_invalid_remote_url_returns_safe_error_without_changing_saved_services(manager, url):
+    before = manager.path.read_bytes()
+    with pytest.raises(MCPClientError, match='地址'):
+        manager.import_config({'mcpServers': {'broken': {'url': url}}})
+    assert manager.path.read_bytes() == before
+
+
+@pytest.mark.parametrize('selection', [[{}], [[]], [1]])
+def test_invalid_tool_selection_returns_safe_error_without_changing_permissions(manager, selection):
+    before = manager.path.read_bytes()
+    with pytest.raises(MCPClientError, match='工具选择'):
+        manager.update('sample', permission='all', tools=selection)
+    assert manager.path.read_bytes() == before
