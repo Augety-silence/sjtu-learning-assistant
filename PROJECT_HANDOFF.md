@@ -3,18 +3,20 @@
 当前任务是继续修复与审计已有代码，为2.1.5准备，源码版本保持2.1.4。本轮完成本机源码修复、验证及GitHub同步，不自动替换已安装应用、签发正式Release或移动标签；历史计划及上一轮安装授权仅提供背景。
 ## 当前本轮接续（优先于下方历史记录）
 
+最新源码及已同步GitHub提交：ebd770bc7adace742168d2fdcb435d02ebf19635。对应新CI为47857465388，最终completed/success，七项全部成功；北京时间2026-12-08 00:10:25最终回读。
+
 起点 efd06c4e566b6a7317fb7fd67b7466da970ca728，本机、远端工作分支一致且工作区干净。唯一主仓库 /Users/bytedance/Projects/sjtu-sso-2.1.0、origin https://github.com/Augety-silence/sjtu-learning-assistant.git、分支 aime/1796044800-sso-210均保持。本轮授权仅修复/优化已有代码、验证、维护文档、提交同步；不自动安装、发行、移动标签，源码保持2.1.4。
 
 实际启动credentials_audit、mcp_office_audit、frontend_audit三个子Agent。分别唯一修改portable_profile及测试；office_integrity/mcp_packages/mcp_config_assistant及测试；SchoolModelAPI及测试。主Agent负责三个校园源码、新校园响应测试、整合及维护文档/共享Git。全部子Agent已停止编辑，没有覆盖他人工作。
 
-本轮13类修复、25后端+8前端新增行为回归，位置/触发/影响/复现/修法/覆盖详见docs/development/ablation-regressions.md最新闭环段。后端全量2823 passed、931 subtests passed、1 skipped；前端补修后全量105文件/770项，lint、TypeScript和生产构建通过；许可证、秘密模式、文档及diff检查通过。提交/远端/新CI按后续实际回读追加。旧CI 47674128255和47773002133已重新查到七项全部成功。
+本轮13类修复、25后端+8前端新增行为回归，位置/触发/影响/复现/修法/覆盖详见docs/development/ablation-regressions.md最新闭环段。后端全量2823 passed、931 subtests passed、1 skipped；前端补修后全量105文件/770项，lint、TypeScript和生产构建通过；许可证、秘密模式、文档及diff检查通过。源码ebd770b已同步，本轮新CI七项全部成功；最新维护HEAD依收尾Git回读。旧CI 47674128255和47773002133已重新查到七项全部成功。
 
-云端起点7源码的blob与本机一致；无鉴权整树API403限流不算成功。已读Aime定时任务页面：07点仍是模板而无报告，06点是已修历史批次；没有更改定时任务。没有声明全部1512个跟踪文件已逐行审查。
+云端起点7源码的blob与本机一致；同步后按ebd770b完整SHA回读本批14源码/测试，blob逐个与本机git ls-tree相同；无鉴权整树API403限流不算成功。已读Aime定时任务页面：07点仍是模板而无报告，06点是已修历史批次；没有更改定时任务。没有声明全部1512个跟踪文件已逐行审查。
 
-本批明确负责14个源码/测试文件和4个既有维护文档；未提交变更及最新SHA在收尾实际回读更新。不得把下方上一轮安装授权延伸成本轮安装动作。尚未证实的真实校园授权、Windows实机/默认编码、复杂Office全场景、升级安装和07点报告缺口保持原验收边界；下一批从本段新覆盖继续。
+本批明确负责14个源码/测试文件和4个既有维护文档；源码/测试均已提交上传，源码与四份维护文档由主Agent完成最终提交及同步，最新维护HEAD以git rev-parse HEAD及远端回读为准；维护不改测试对应源码。不得把下方上一轮安装授权延伸成本轮安装动作。尚未证实的真实校园授权、Windows实机/默认编码、复杂Office全场景、升级安装和07点报告缺口保持原验收边界；下一批从本段新覆盖继续。
 
 
-## 固定仓库与提交
+## 上一轮固定仓库与提交（历史记录）
 
 - 唯一本机主仓库：/Users/bytedance/Projects/sjtu-sso-2.1.0，目录名保持不变。
 - origin：https://github.com/Augety-silence/sjtu-learning-assistant.git
@@ -69,7 +71,7 @@ MCP timeout 契约待核实，未列为缺陷。继续覆盖校园 API/回调、
 历史发行背景见 docs/releases/v2.1.4.md；发行起点 249b053d17f4e53dcdfb06f734723928ce08b231，原 13 项消融修复起点 c68cdf806106268326ef36811ae58cb473166529，均不代替当前源码 HEAD。旧交接保留在 docs/archive/development/PROJECT_HANDOFF-before-2.1.4.md。
 
 
-## 当前追加修复与接续
+## 上一轮追加修复与接续（历史记录）
 
 21项本机修复、22条逐项处置和三个Agent责任见 docs/development/ablation-regressions.md 最新闭环段。起点及开始远端为 b09373077524de30484faae67643e5e220bce825，当前提交收尾后按本机和远端SHA回读记录。
 
@@ -87,7 +89,7 @@ MCP timeout 契约待核实，未列为缺陷。继续覆盖校园 API/回调、
 GitHub推送与新SHA CI按后续实际回读记录。本批未签发正式Release、未移动标签；原生启动及受控测试不等同真实校园授权、Windows实机或所有Office复杂场景验收。
 
 
-## 本轮GitHub同步与CI最终接续
+## 上一轮GitHub同步与CI最终接续（历史记录）
 
 本机实装源码提交5b001f54f9a5669e5bc520ab04f9d8d555028eaa，实装维护提交f0dd088defaed92e026b890ad0f0b00d17616d51已正常推送，推送后本机与origin完整SHA一致，工作区当时干净。
 
@@ -97,3 +99,13 @@ GitHub推送与新SHA CI按后续实际回读记录。本批未签发正式Relea
 
 
 本批首个提交20b1cfbab090618e379e76a9a46632613c21373b后，整合补修school_model_import请求挂起而poll已connected仍永久Busy，以及旧finally影响新pending；补修基线2 failed/10 passed，修后组件12项/关联38项、前端全量105文件/770项、lint/TypeScript/生产构建通过。后端未再修改，仍2823 passed/931子测试/1跳过。全部Agent再次停止编辑；后续补提交、同步、新CI回读由主Agent记录。
+
+
+## 本轮最终同步与CI
+
+最新源码提交ebd770bc7adace742168d2fdcb435d02ebf19635（首个修复20b1cfb及前端整合补修），本机、origin工作分支与GitHub提交API已一致回读，推送后工作区干净。后端2823 passed/931子测试/1跳过，前端105文件/770项、lint/TypeScript/生产构建通过；源文件与本机测试对应，无未提交源码。
+
+新CI https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/47857465388 ，已确认head_sha=ebd770bc7adace742168d2fdcb435d02ebf19635，最终completed/success，七个job全部成功，回读更新时间2026-12-07T16:10:25Z（北京时间12-08 00:10:25）。Linux 2820 passed/4 skipped/931子测试，Windows 2791 passed/33 skipped/929子测试，macOS构建内隔离pytest 2823 passed/1 skipped/931子测试，前端105文件/770项。双端冻结包WKWebView/EdgeChromium桥接及MCP发现/调用/UTF-8/只读注解通过，无真实网页请求。维护文档由主Agent最终提交同步，所有Agent已停止编辑和监控。源码版本2.1.4，未替换应用或移动发行标签。
+
+
+收尾检查：固定仓库及分支保持，推送前远端ebd770b与本机相同，无并发提交；云端最终14个源码/测试blob与本机一致。最新维护提交仅修改现有文档，源码/测试与CI完整SHA ebd770bc7adace742168d2fdcb435d02ebf19635相同。正常push后核对本机、origin及GitHub API，未提交变更以最终git status为准。下一批先核对最新HEAD、此处覆盖和已有回归；未证实的真实校园授权、用户Windows实机、复杂Office/升级安装以及07点缺报告继续保留，不当已确认缺陷。

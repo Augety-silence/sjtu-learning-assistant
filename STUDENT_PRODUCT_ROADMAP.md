@@ -38,4 +38,4 @@
 本机追加迭代已从源码提交 5b001f54f9a5669e5bc520ab04f9d8d555028eaa 构建并实装至 /Applications/SJTU Learning Assistant.app；原生界面/桥接、冻结MCP/Office/FFmpeg及ZIP回读通过，旧包备份且既有配置保留。源码版本仍2.1.4，安装回执及同步/CI接续见PROJECT_HANDOFF。
 
 
-本轮续审起点efd06c4，三个子Agent已完成凭据/MCP/Office/前端与主Agent校园链路13类修复，新增25后端及8前端行为回归。后端全量2823 passed、931 subtests passed、1 skipped；前端105文件/770项、lint、TypeScript及生产构建通过；同步/新CI依实际回读更新，完整记录见docs/development/ablation-regressions.md与PROJECT_HANDOFF.md。既有能力与接口保持，版本仍2.1.4。本轮没有安装或发行。
+本轮续审起点efd06c4，三个子Agent已完成凭据/MCP/Office/前端与主Agent校园链路13类修复，新增25后端及8前端行为回归。后端全量2823 passed、931 subtests passed、1 skipped；前端105文件/770项、lint、TypeScript及生产构建通过；源码ebd770bc7adace742168d2fdcb435d02ebf19635已同步，新CI47857465388七项全部成功，完整记录见docs/development/ablation-regressions.md与PROJECT_HANDOFF.md。既有能力与接口保持，版本仍2.1.4。本轮没有安装或发行。

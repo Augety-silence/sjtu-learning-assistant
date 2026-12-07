@@ -157,7 +157,7 @@ frontend_build_repair唯一修改两组件、四fixture、两个组件测试、Z
 GitHub推送与新SHA CI按后续实际回读记录。本批未签发正式Release、未移动标签；原生启动及受控测试不等同真实校园授权、Windows实机或所有Office复杂场景验收。
 
 
-## 本轮GitHub同步与CI最终接续
+## 上一轮GitHub同步与CI最终接续（历史记录）
 
 本机实装源码提交5b001f54f9a5669e5bc520ab04f9d8d555028eaa，实装维护提交f0dd088defaed92e026b890ad0f0b00d17616d51已正常推送，推送后本机与origin完整SHA一致，工作区当时干净。
 
@@ -219,3 +219,6 @@ frontend_audit完整审阅SchoolModelAPI、OfficePreview、TokenUsageDashboard�
 
 
 本批首个源码/维护提交20b1cfbab090618e379e76a9a46632613c21373b；其后补修仅改前端原两文件及现有维护记录。后端源码与2823/931结果保持对应，最终前端770项及构建覆盖补修。GitHub同步与新CI以最终回读记录为准。
+
+
+同步及云端复核：最新源码ebd770bc7adace742168d2fdcb435d02ebf19635已正常push；本机、origin工作分支及GitHub提交API相同。云端按此完整SHA回读本批14源码/测试文件，Git blob逐个与本机git ls-tree相同。新CI https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/47857465388 ，head_sha相同，最终completed/success，七项全部成功；更新时间2026-12-07T16:10:25Z（北京时间12-08 00:10:25）。Linux 2820 passed/4 skipped/931子测试，Windows 2791 passed/33 skipped/929子测试，macOS构建内隔离pytest 2823 passed/1 skipped/931子测试，前端105文件/770项。双端冻结包WKWebView/EdgeChromium桥接及MCP发现/调用/UTF-8/只读注解通过，不请求真实校园网页。平台跳过数不同，如实区分。主Agent最终维护提交只改文档，不变更本次测试对应源码。CI监控中一度本机查询90秒超时、公开API403；本机基本Git复核与公开页面仍成功，随后有界单API恢复并取得上述最终结果，没有据查询失败判定CI失败或成功。
