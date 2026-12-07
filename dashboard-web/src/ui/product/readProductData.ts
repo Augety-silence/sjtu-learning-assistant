@@ -23,9 +23,12 @@ export function createProductReader(data: ProductData) {
     overview,
     daysFromNow,
   } = data;
-  function messageDetail(kind: string | undefined) {
-    const item =
-      messages.find((candidate) => candidate.kind === kind) ?? messages[0];
+  function messageDetail(kind: string | undefined, sourceId: unknown) {
+    const item = messages.find(
+      (candidate) =>
+        candidate.kind === kind && candidate.source_id === sourceId,
+    );
+    if (!item) throw new Error("演示消息不存在");
     return {
       title: item.title,
       source_label: item.source_label,
@@ -85,7 +88,7 @@ export function createProductReader(data: ProductData) {
           },
         };
       case "message_detail":
-        return messageDetail(String(payload.kind ?? ""));
+        return messageDetail(String(payload.kind ?? ""), payload.source_id);
       case "message_resource":
         return {
           data_url: "data:text/plain;charset=utf-8,Local%20visual%20fixture",

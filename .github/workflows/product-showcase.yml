@@ -1,0 +1,54 @@
+name: Product showcase
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - aime/1796044800-sso-210
+    paths:
+      - 'dashboard-web/**'
+      - '.github/workflows/product-showcase.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: product-showcase-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dashboard-web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.0'
+          cache: npm
+          cache-dependency-path: dashboard-web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run test
+      - run: npm run lint
+      - run: npm run check-storybook
+      - run: npm run build-storybook
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: dashboard-web/storybook-static
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: 发布已有组件库与产品展示
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,5 +1,6 @@
 import type { BridgeResponse } from "@/lib/api";
 import type { ThemeMode } from "@/lib/types";
+import { version } from "../../../package.json";
 import { createAIPreview } from "./aiPreview";
 import { createCalendarPreview } from "./calendarPreview";
 import { slideDataUrl } from "./documentPreview";
@@ -55,8 +56,8 @@ export function createPreviewBridge(
         if (action === "update_status")
           return succeed({
             phase: "idle",
-            message: "预览版本 2.1.0",
-            version: "2.1.0",
+            message: "预览版本 " + version,
+            version,
           });
         if (action === "settings_update") {
           const allowed = [

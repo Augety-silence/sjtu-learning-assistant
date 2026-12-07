@@ -1,6 +1,6 @@
 # SJTU UI 组件库
 
-按需求文档的「已有前端 → Storybook → 共用主题与组件 → 产品演示」路线整理。当前作为学习助手的应用内组件库，应用版本保持 **2.1.0**。
+按需求文档的「已有前端 → Storybook → 共用主题与组件 → 产品演示」路线整理。当前作为学习助手的应用内组件库，应用版本保持 **2.1.4**。
 
 ## 使用
 
@@ -83,3 +83,24 @@ Storybook 使用独立 Vite 配置，构建在 `storybook-static`；PDF 的字�
 先用已有组件实现新页面，再为新增交互补默认、disabled、loading、error 与窄屏示例。跨两个产品复用时再拆 npm workspace 包，并将完整应用样式进一步缩减成独立组件主题。
 
 参考项目：Storybook、Radix Primitives；使用现有组件实现与公开框架接口，没有照搬其他产品代码。
+
+
+## 产品展示与实现映射（2026-12-08）
+
+入口为 Storybook 的「产品展示 / 产品与组件」，展示页只挂载一份生产 App，切换课程资料、视频、日程、AI 工作区和消息场景。51条Story入口共用现有组件和生产主题。五类组件目录可搜索，每组提供预览及代码；源码直接读取本项目组件。
+
+| Dela 已观察结构 | 本项目对应实现 |
+| --- | --- |
+| 主页交互区域与旁侧说明 | ProductShowcase、ProductPreview、生产 App |
+| 五类目录、搜索、预览/代码 | ProductShowcase、@/ui、原始组件源码 |
+| 按钮、表单、弹窗与反馈状态 | 本项目受控组件与既有状态API |
+| Agent发送/停止及事件回读 | PreviewBridge、aiPreview内存任务及生产对话UI |
+| 实际产品主题共享 | productionStyles、现有Storybook主题 |
+
+参考实读：https://dela.changyo.me/ 与 https://dela.changyo.me/components 。本地浏览器实测Button计数0→1及预览/代码切换；公开Dela src/ui/README确认基础组件、Agent层和tokens职责。REA6.4.0实际分析发布chunk 0cz1d0mv5g_q7.js（112594字节），Evidence ev_9839ce07c2f4643d9e4e097188c979f2ed1ca4a726e04252646405fda77ee473。单chunk静态结果只有6个graph节点，动态模块关系未完整恢复；没有服务器源码、全部源映射或全部运行态证据，不能声称全站代码1:1还原。
+
+修复演示版本为package实际版本、消息source_id回读、AI在途/停止/恢复及content_delta游标。新增8行为回归，关联28项及全量107文件778项通过；Storybook类型、lint368文件、生产构建和Storybook构建通过。宿主目录滚动不修改App路由hash；退出恢复宿主存储、桥接和主题。
+
+公开展示运行合成数据与内存状态；真实授权、系统日历、Keychain、文件操作和模型请求沿用桌面环境。演示结果不作为真实校园联调结果。
+
+GitHub Pages发布本仓库Storybook静态输出，前端测试、lint、类型及构建通过后部署；应用CI同步补充Storybook门禁。部署URL与浏览器截图按实际回执更新根README和交接。

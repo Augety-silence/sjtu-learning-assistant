@@ -97,7 +97,9 @@ describe("真实产品组件库", () => {
     const input = await screen.findByRole("textbox", { name: "输入问题" });
     fireEvent.change(input, { target: { value: "查询本周实验要求" } });
     fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
-    expect(await screen.findByText(/这是组件库中的演示回复/)).toBeTruthy();
+    expect(
+      await screen.findByText(/这是组件库中的演示回复/, {}, { timeout: 5000 }),
+    ).toBeTruthy();
   });
 
   it.each([

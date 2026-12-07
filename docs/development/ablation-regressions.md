@@ -244,3 +244,12 @@ frontend_audit完整审阅SchoolModelAPI、OfficePreview、TokenUsageDashboard�
 本机统一后端：2842 passed、936 subtests passed、1 skipped，129.63秒。首轮包装解释器缺PYTHONPATH导致149个收集错误，未算通过；固定cwd/PYTHONPATH到主仓库后实际复跑成功。Python3.12.15/pytest9.1.1仅借现有依赖，隔离/private/tmp HOME、null keyring及受控数据。既有fork弃用和合成ZIP重复成员警告保留；真实校园登录、用户Keychain、Windows及PostgreSQL实机、安装更新均未验收，没有替换已安装应用。
 
 旧CI 47674128255和最新历史源码CI47857465388均重新查到completed/success，后者对应ebd770b；不能用于证明本批新SHA。产品展示Agent继续复用已有Storybook、生产App与@/ui；本批Git同步和后续展示验证以接续回执为准。
+
+
+## 2026-12-08 续审第二批：现有产品展示
+
+showcase唯一修改12前端源码、测试和Storybook配置文件，复用@/ui、ProductPreview、生产App和productionStyles，增加薄展示Story。确认版本过时、消息source_id忽略、AI立即终态无法停止/恢复及事件游标缺失；首批4回归全失败，修后关联21项通过。第二轮补五类目录搜索、原始源码预览/代码、真实App场景与宿主滚动；新增4 UI回归，关联共28项通过，目录滚动避免破坏生产hash。
+
+主Agent全量前端107文件778项通过，60.92秒；Agent的Storybook类型、lint368文件、生产build9.88秒和Storybook build22.33秒通过。新增8项测试验证桥接状态及生产UI发送/停止/目录动作。storybook-static为忽略的构建产物，不提交依赖、日志和个人配置。
+
+后端第一批ed2b4729db121fa1e2977da7fbde297371d29324已正常推送，本机与远端相同。两Agent交叉只读核对原配置、事务/回滚、迁移和缓存，未形成新增回归；独立关联68项/75子测试通过。公开部署、截图、新CI及精确SHA在后续记录；参考与源码职责映射见dashboard-web/src/ui/README.md，REA静态覆盖有限，不声称全站及所有桌面服务1:1验收。

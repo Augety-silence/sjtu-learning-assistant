@@ -31,7 +31,7 @@ const preview: Preview = {
   decorators: [(Story, context) => <PreviewTheme mode={context.globals.theme as UIThemeMode}><Story /></PreviewTheme>],
   parameters: {
     layout: "padded",
-    options: { storySort: { order: ["实际产品", "业务组件", "基础规范", "组件", "组合模式"] } },
+    options: { storySort: { order: ["产品展示", "实际产品", "业务组件", "基础规范", "组件", "组合模式"] } },
     controls: { expanded: true },
     a11y: { test: "error" },
   },

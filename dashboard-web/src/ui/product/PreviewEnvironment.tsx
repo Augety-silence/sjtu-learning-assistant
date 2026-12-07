@@ -44,7 +44,11 @@ export function installPreviewEnvironment(
   const blockNavigation = (event: MouseEvent) => {
     const target =
       event.target instanceof Element ? event.target.closest("a[href]") : null;
-    if (target && !target.getAttribute("href")?.startsWith("#"))
+    if (
+      target &&
+      !target.hasAttribute("data-showcase-link") &&
+      !target.getAttribute("href")?.startsWith("#")
+    )
       event.preventDefault();
   };
   document.addEventListener("click", blockNavigation, true);

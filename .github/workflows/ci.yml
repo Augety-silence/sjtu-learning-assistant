@@ -77,6 +77,8 @@ jobs:
       - run: npm run test
       - run: npm run lint
       - run: npm run build
+      - run: npm run check-storybook
+      - run: npm run build-storybook
       - name: 验证独立预览构建的 PDF 资源
         run: node ../scripts/build_mcp_config_fixture.mjs
 

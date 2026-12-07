@@ -114,3 +114,8 @@ GitHub推送与新SHA CI按后续实际回读记录。本批未签发正式Relea
 
 
 收尾检查：固定仓库及分支保持，推送前远端ebd770b与本机相同，无并发提交；云端最终14个源码/测试blob与本机一致。最新维护提交仅修改现有文档，源码/测试与CI完整SHA ebd770bc7adace742168d2fdcb435d02ebf19635相同。正常push后核对本机、origin及GitHub API，未提交变更以最终git status为准。下一批先核对最新HEAD、此处覆盖和已有回归；未证实的真实校园授权、用户Windows实机、复杂Office/升级安装以及07点缺报告继续保留，不当已确认缺陷。
+
+
+## 2026-12-08 展示与整合接续
+
+后端ed2b4729db121fa1e2977da7fbde297371d29324已正常推送，本机与origin一致。showcase已停止编辑，完成12前端文件和8新增回归；全量107文件778项、Storybook类型、lint和双构建通过。主Agent接续README实截图片、Storybook的Pages发布、新CI最终状态和云端blob核对。此段只记录已回读结果。固定主仓库/分支保持，无安装、递增版本或Release。
