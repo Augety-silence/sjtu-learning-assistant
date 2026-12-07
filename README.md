@@ -8,7 +8,7 @@
 
 ## 产品展示与组件库
 
-[打开交互展示](https://augety.top/sjtu-learning-assistant/?path=/story/%E4%BA%A7%E5%93%81%E5%B1%95%E7%A4%BA-%E4%BA%A7%E5%93%81%E4%B8%8E%E7%BB%84%E4%BB%B6--showcase) · [组件实现与契约](dashboard-web/src/ui/README.md)
+[打开交互展示](https://augety.top/sjtu-learning-assistant/iframe.html?id=%E4%BA%A7%E5%93%81%E5%B1%95%E7%A4%BA-%E4%BA%A7%E5%93%81%E4%B8%8E%E7%BB%84%E4%BB%B6--showcase&viewMode=story) · [组件实现与契约](dashboard-web/src/ui/README.md)
 
 展示直接使用桌面应用的生产页面、导航、组件和主题。可以操作课程资料、视频、日程、消息、云盘及 AI 演示，查看五类组件的预览与真实源码。全部 51 条 Story 共用已有实现，展示数据保存在内存中。
 

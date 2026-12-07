@@ -271,3 +271,5 @@ showcase唯一修改12前端源码、测试和Storybook配置文件，复用@/ui
 runtime_audit只读对照CI：ed31b319/run47870144270在备份2000场景120秒诊断后Windows native crash，d050f2f/run47868545135同场景76.257秒通过，安装65包/runner/Python/pytest一致，相关源码与配置无diff。faulthandler_timeout只做诊断，不能称普通超时终止，也不能把独立句柄修复归因为native crash。原run尚未完成时单job重跑被GitHub403拒绝；同SHA与最终SHA验证继续记录。
 
 最后补测：真实流关闭异常且调用方同时读取失败，旧ed31实现在隔离进程复现两个目录fd泄漏（1 failed）；修后原异常保留在异常链中，目录/文件fd全关闭且文件字节保持。新增1项，备份关联37 passed/2子测试；最终本机后端全量2848 passed/936 subtests passed/1 skipped（116.29秒），前端仍107文件780项。仅补tests/test_backup_controlled_file.py，生产源码与5efb72b一致。
+
+最终GitHub验收：完整回归提交4ed94cd2e75898fd68bc86b90c75e3ee24d84207，CI run47875419278 attempt2 completed/success，七项全通过。Linux2845/4跳过/936子测试；Windows2816/33跳过/934子测试；macOS2848/1跳过/936子测试。六个受控文件回归与2000文件恢复在三端全通过，两端原生浏览器桥接和包内MCP/UTF-8/只读标注及artifact通过。Mac首轮为官方runner容量不足、未启动源码检查，同SHA单job重跑成功；未改超时或平台分支掩盖失败。ed31首次native crash同SHA重跑通过，未确认稳定根因，不归功于独立句柄修复。本机最终2848/936子测试、前端780；源码与公开部署5ef一致，最后维护提交只补文档和README直达链接。受控验证不外推真实业务和全部实机功能。

@@ -137,3 +137,19 @@ CI待收尾：ed31b319的run 47870144270，Windows pytest在2000文件备份场�
 d050f2f的run47868545135已七项全部success。ed31b319的run47870144270原Windows失败保留；为允许同SHA重跑取消了已被最新源码替代的queued macOS工作，然后重跑Windows单job。该run的macOS cancelled不算成功，同SHAWindows和最新源码CI以最终回执为准。
 
 关闭异常追加1个真实fd回归，旧实现复现两个目录句柄泄漏；最终本机2848 passed/936 subtests passed/1 skipped（116.29秒）。前端仍107文件780项，生产源码不变；待提交仅测试和维护文档。新CI须对应含完整回归的提交，所有子Agent源码/测试编辑已停止。
+
+## 2026-12-08 本轮最终验收与交接
+
+源码/完整回归提交：4ed94cd2e75898fd68bc86b90c75e3ee24d84207。固定主仓库、origin和aime/1796044800-sso-210保持。本轮五个修复/测试提交已推送，新增25个后端行为用例、5个子测试及10个前端用例；三个Agent实际分责并多轮修复，均已停止编辑和CI监控。相对5efb72b，4ed仅补关闭异常回归和维护文档，生产源码/前端/脚本/依赖/CI完全相同。
+
+本机最终：后端2848 passed、936 subtests passed、1 skipped（116.29秒）；前端107文件、780用例通过；lint、Storybook类型、生产与Storybook构建、文档链接/版本、diff和秘密模式检查通过。秘密模式检查跳过8个非UTF-8文件，未声明全部二进制无秘密。最终测试提交1522个GitHub cloud blob与本机提交完全匹配。
+
+最终CI：https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/47875419278 ，head_sha=4ed94cd2e75898fd68bc86b90c75e3ee24d84207，attempt 2，completed/success，七个job全部success。Linux 2845 passed/4 skipped/936子测试（156.17秒）；Windows 2816 passed/33 skipped/934子测试（706.58秒）；macOS构建前2848 passed/1 skipped/936子测试（216.60秒）。三端6个受控文件回归和2000文件恢复场景均实际通过。Windows最终2000场景约93.294秒，未延长诊断时间、缩规模或跳过测试。
+
+Mac首轮未获得runner，排队15分钟后取消，官方check明确说明hosted runner获取失败与macOS arm64容量限制；该轮整体failure不算源码验证成功。其余六项成功后仅重跑同SHA Mac单job，实际获得macos-15 runner，构建/原生前端/桥接/MCP发现与调用/UTF-8/只读标注/artifact全部通过。Windows相同包内gate与产物上传也通过。两端gate使用受控数据且无真实网页请求，不代表全部真实校园、模型、Office复杂场景或用户安装更新验收。
+
+生产源码5efb72b的run47873769885也七项全部success。ed31b319原Windows native access violation在同SHA重跑未复现（2810通过/33跳过/934子测试；2000场景约73.719秒）；该单job成功与原run后续过时打包取消分别记录。根因未确认，不能归功于随后句柄修复；原失败证据保留，已确认句柄和计时器缺陷均有独立基线失败、源码修复与行为回归闭环。
+
+公开展示部署run47873763952对应5efb72b，completed/success；与最终回归提交的生产代码相同。普通入口、消息详情、PDF实际Canvas/CMap、AI发送/停止/输入恢复、组件搜索、真实源码Tab、Dialog Escape与焦点恢复已通过本机Chrome复核。README两张真实截图已在GitHub加载，默认链接改为直接产品展示页。Dela展示组织参考与静态分析边界保留在组件契约记录，未声称全站源码/服务端或所有交互1:1恢复。
+
+本轮没有安装或替换已安装应用、移动发行标签、清理用户数据或读取真实密钥，源码版本仍2.1.4。最后维护提交仅README与现有四份维护文档，源码/测试及CI对应上述4ed完整SHA；最终维护HEAD与远端以收尾Git回读为准。下一轮先阅读最新交接并五项核对，保留其他人的新增工作，不重复修已闭环场景。
