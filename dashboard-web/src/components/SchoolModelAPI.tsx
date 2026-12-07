@@ -36,6 +36,7 @@ export function SchoolModelAPI({
     status?.phase === "importing";
   const autoImport = useRef(false);
   const importSent = useRef(false);
+  const importOperation = useRef<object | null>(null);
   const alive = useRef(true);
   const statusKey = useId();
   const statusRevision = useRef(0);
@@ -49,6 +50,8 @@ export function SchoolModelAPI({
       importSent.current = true;
       setImportPending(true);
       const revision = statusRevision.current;
+      const operation = {};
+      importOperation.current = operation;
       void invoke<SchoolStatus>("school_model_import", {
         account_revision: row.account_revision,
         settings_revision: row.settings_revision,
@@ -56,25 +59,38 @@ export function SchoolModelAPI({
         connect_current: true,
       })
         .then((next) => {
-          if (revision !== statusRevision.current) return;
+          if (
+            revision !== statusRevision.current ||
+            importOperation.current !== operation
+          )
+            return;
           statusRevision.current += 1;
           accept(next);
         })
-        .finally(() => {
-          if (alive.current) setImportPending(false);
-        })
         .catch((reason) => {
-          if (!alive.current || revision !== statusRevision.current) return;
+          if (
+            !alive.current ||
+            revision !== statusRevision.current ||
+            importOperation.current !== operation
+          )
+            return;
           autoImport.current = false;
           importSent.current = false;
-          if (alive.current)
-            setError(
-              reason instanceof Error ? reason.message : "连接未完成，请重试。",
-            );
+          setError(
+            reason instanceof Error ? reason.message : "连接未完成，请重试。",
+          );
+        })
+        .finally(() => {
+          if (alive.current && importOperation.current === operation) {
+            importOperation.current = null;
+            setImportPending(false);
+          }
         });
     }
     if (row.phase === "connected" && importSent.current) {
       statusRevision.current += 1;
+      importOperation.current = null;
+      setImportPending(false);
       importSent.current = false;
       autoImport.current = false;
       localStorage.setItem(AI_SOURCE_PREFERENCE, "school");

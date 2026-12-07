@@ -169,7 +169,7 @@ GitHub推送与新SHA CI按后续实际回读记录。本批未签发正式Relea
 
 本轮起点为 efd06c4e566b6a7317fb7fd67b7466da970ca728；固定主仓库 /Users/bytedance/Projects/sjtu-sso-2.1.0，origin 为 https://github.com/Augety-silence/sjtu-learning-assistant.git，分支 aime/1796044800-sso-210。开始时本机与远端相同、工作区干净，保留历史基线之后的全部提交。源码保持 2.1.4；本轮没有安装、签发 Release、递增版本或移动标签。
 
-实际启动三个子 Agent 并行审计，确认问题随即修改本机源码。共修复13类缺陷，新增25项后端及6项前端行为回归；没有用问题清单替代源码交付。
+实际启动三个子 Agent 并行审计，确认问题随即修改本机源码。共修复13类缺陷，新增25项后端及8项前端行为回归；没有用问题清单替代源码交付。
 
 | 责任与位置 | 触发条件与影响 | 本机修复与行为验证 |
 | --- | --- | --- |
@@ -184,7 +184,7 @@ GitHub推送与新SHA CI按后续实际回读记录。本批未签发正式Relea
 | frontend_audit：SchoolModelAPI.tsx | 初始旧idle晚到覆盖新checking，停止轮询与自动导入 | 操作修订阻止旧状态写回，受控Promise时序回归 |
 | 同上 | 每秒轮询慢桥接，10秒内堆积11次读取 | 复用boundedReadPool，同资源底层最多2条；单轮询等待、超时恢复和卸载晚到回归 |
 | 同上 | 父onChange变化触发重复初始化，旧回调被调用 | 最新回调ref保持读取生命周期稳定，重渲染与正确回调行为回归 |
-| 同上 | ready之后import响应尚未完成，按钮解锁造成重复提交 | importPending覆盖实际导入生命周期，慢导入及Busy状态回归 |
+| 同上 | ready之后import响应尚未完成，按钮解锁造成重复提交 | importPending覆盖实际导入生命周期；独立轮询确认终态即解除Busy，旧请求不能清新pending；慢导入、挂起请求恢复及Busy回归 |
 | 同上 | poll已确认connected，旧importing响应仍覆盖终态；反向旧poll也可覆盖新导入结果 | 导入响应与状态读取互相按操作修订失效，双向晚到行为回归 |
 
 ### 审计覆盖和文件责任
@@ -193,7 +193,7 @@ credentials_audit完整审阅7模块1456行：portable_profile、version_profile
 
 mcp_office_audit完整审阅9模块2445行：office_integrity、office_preview、office_documents、office_workspace、external_mcp、mcp_config_assistant、mcp_config_self_test、mcp_packages、ai_tasks；另核对media_features的XML安全解析区段。唯一修改上述3源码及test_office_documents、test_mcp_packages、test_mcp_config_assistant，新增10项均复现基线失败；关联12文件174 passed、6 subtests passed。
 
-frontend_audit完整审阅SchoolModelAPI、OfficePreview、TokenUsageDashboard、useLocalPreviewSource、usePageDraft、useVideoPresentation、useChatSessionTasks、useChatMeasure和boundedReadPool；核对NativePreviewBody的Office key分发、JAccountConnections 80–155、CourseMarkdownSyncPanel 1–220、driveTransfers轮询/取消/释放区段。唯一修改SchoolModelAPI.tsx及同目录测试。新增6回归，首批基线4 failed/原4 passed，终态晚到另复现1 failed；修后组件10项、关联36项、Biome与TypeScript通过。
+frontend_audit完整审阅SchoolModelAPI、OfficePreview、TokenUsageDashboard、useLocalPreviewSource、usePageDraft、useVideoPresentation、useChatSessionTasks、useChatMeasure和boundedReadPool；核对NativePreviewBody的Office key分发、JAccountConnections 80–155、CourseMarkdownSyncPanel 1–220、driveTransfers轮询/取消/释放区段。唯一修改SchoolModelAPI.tsx及同目录测试。前端累计新增8回归，首批基线4 failed/原4 passed，终态晚到另复现1 failed；初版组件10项及关联36项通过。整合时新增importPending在原导入Promise挂起、poll已connected时仍锁住Busy，两项新增回归在20b1cfb上2 failed/10 passed；补修在轮询终态解除Busy，以单个瞬时导入身份保护then/catch/finally，旧请求不能清新pending。最终组件12项、关联38项、Biome与TypeScript通过。
 
 主Agent负责三个校园源码及新test_campus_auth_response_errors.py、维护文档、整合与共享Git操作。核对校园SSO、jAccount read/续期/回调及官方缓存调用链，并读取database、desktop_database、compilation_cache、video_slide_cache相关区段；后四者未形成新证据，不修改。新增12项基线全部失败；修后校园关联7文件93 passed、9 subtests passed。
 
@@ -203,7 +203,7 @@ frontend_audit完整审阅SchoolModelAPI、OfficePreview、TokenUsageDashboard�
 
 固定主仓库后端全量：2823 passed、931 subtests passed、1 skipped，123.80秒。保留既有fork弃用与合成ZIP重复成员两项警告。
 
-前端全量105测试文件、768用例通过，30.91秒；全仓前端Biome（364文件）、TypeScript及生产构建通过（Vite 6.88秒），保留既有Office/PDF大chunk提示。Python许可证、npm186个生产依赖、SPDX回归3项、秘密模式扫描及git diff检查通过；秘密扫描仍跳过8个非UTF-8文件，不声称二进制全部无秘密。文档17份、本地链接144项、版本2.1.4检查通过。
+前端补修后全量105测试文件、770用例通过，31.42秒；全仓前端Biome（364文件）、TypeScript及生产构建通过（Vite 6.69秒），保留既有Office/PDF大chunk提示。Python许可证、npm186个生产依赖、SPDX回归3项、秘密模式扫描及git diff检查通过；秘密扫描仍跳过8个非UTF-8文件，不声称二进制全部无秘密。文档17份、本地链接144项、版本2.1.4检查通过。
 
 测试使用Python3.12.15、Node22.22.0/npm10.9.4、隔离/private/tmp HOME、null keyring及受控传输；只借既有解释器依赖，cwd/PYTHONPATH固定主仓库。不读取真实密钥、不清空用户数据、不替换已安装应用。Windows代码页为模拟，不声称Windows实机、真实Keychain/校园授权或所有复杂Office场景已经验收。
 
@@ -216,3 +216,6 @@ frontend_audit完整审阅SchoolModelAPI、OfficePreview、TokenUsageDashboard�
 云端只读下载起点精确SHA的7关键源码文件（凭据导出、Office完整性、MCP包、三个校园模块、SchoolModelAPI），逐个Git blob摘要与本机git ls-tree相同，没有克隆/替换主仓库或在镜像修改。云端无鉴权GitHub整树API返回403 rate limit exceeded，因此未把整树云端复核记为成功；GitHub身份和后续同步由本机正常Git及已授权GitHub连接核对。
 
 本批提交、同步及新CI状态在后续回读段记录。剩余仅未证实的真实平台/授权/更新安装边界及07点报告缺口；这些不是待修的已确认代码缺陷。下一批继续审阅数据库迁移/并发导入、未深审前端生命周期和校园回调，先核对最新HEAD与本段覆盖，避免重复。
+
+
+本批首个源码/维护提交20b1cfbab090618e379e76a9a46632613c21373b；其后补修仅改前端原两文件及现有维护记录。后端源码与2823/931结果保持对应，最终前端770项及构建覆盖补修。GitHub同步与新CI以最终回读记录为准。

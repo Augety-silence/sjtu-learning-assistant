@@ -7,7 +7,7 @@
 
 实际启动credentials_audit、mcp_office_audit、frontend_audit三个子Agent。分别唯一修改portable_profile及测试；office_integrity/mcp_packages/mcp_config_assistant及测试；SchoolModelAPI及测试。主Agent负责三个校园源码、新校园响应测试、整合及维护文档/共享Git。全部子Agent已停止编辑，没有覆盖他人工作。
 
-本轮13类修复、25后端+6前端新增行为回归，位置/触发/影响/复现/修法/覆盖详见docs/development/ablation-regressions.md最新闭环段。后端全量2823 passed、931 subtests passed、1 skipped；前端全量105文件/768项，lint、TypeScript和生产构建通过；许可证、秘密模式、文档及diff检查通过。提交/远端/新CI按后续实际回读追加。旧CI 47674128255和47773002133已重新查到七项全部成功。
+本轮13类修复、25后端+8前端新增行为回归，位置/触发/影响/复现/修法/覆盖详见docs/development/ablation-regressions.md最新闭环段。后端全量2823 passed、931 subtests passed、1 skipped；前端补修后全量105文件/770项，lint、TypeScript和生产构建通过；许可证、秘密模式、文档及diff检查通过。提交/远端/新CI按后续实际回读追加。旧CI 47674128255和47773002133已重新查到七项全部成功。
 
 云端起点7源码的blob与本机一致；无鉴权整树API403限流不算成功。已读Aime定时任务页面：07点仍是模板而无报告，06点是已修历史批次；没有更改定时任务。没有声明全部1512个跟踪文件已逐行审查。
 
@@ -94,3 +94,6 @@ GitHub推送与新SHA CI按后续实际回读记录。本批未签发正式Relea
 本批CI：https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/47773002133 。实际head_sha=f0dd088defaed92e026b890ad0f0b00d17616d51，源码与实装仍对应5b001f；后续本段维护不改变源码或测试对应关系。状态：最终 completed/success；七个任务全部通过：Python单元测试、Windows Python测试、前端、许可证、秘密扫描、macOS未签名构建和Windows安装包构建；未移动发行标签或签发正式Release。
 
 当前维护段收尾后单独提交并同步；最新维护HEAD以git rev-parse HEAD和origin分支回读核对。本轮无额外源码待提交，21项修复/22条处置完整记录已落地。余下为04点异常代理原环境复核、14条真实平台/授权假设及07点未交付报告；不自动新增功能，不重建定时任务，不宣称所有场景实机验收。
+
+
+本批首个提交20b1cfbab090618e379e76a9a46632613c21373b后，整合补修school_model_import请求挂起而poll已connected仍永久Busy，以及旧finally影响新pending；补修基线2 failed/10 passed，修后组件12项/关联38项、前端全量105文件/770项、lint/TypeScript/生产构建通过。后端未再修改，仍2823 passed/931子测试/1跳过。全部Agent再次停止编辑；后续补提交、同步、新CI回读由主Agent记录。

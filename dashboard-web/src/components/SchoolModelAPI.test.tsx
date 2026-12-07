@@ -392,3 +392,116 @@ describe("学校模型导入响应晚到", () => {
     ).toBe(false);
   });
 });
+
+describe("学校模型独立轮询完成导入", () => {
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+  beforeEach(() => {
+    vi.resetAllMocks();
+    localStorage.clear();
+  });
+
+  it("导入桥接不返回但轮询已连接时结束Busy并停止轮询", async () => {
+    vi.useFakeTimers();
+    let imports = 0;
+    let finishImport!: (value: unknown) => void;
+    const busy = vi.fn();
+    vi.mocked(getSettings).mockResolvedValue({ ai_key_saved: true } as never);
+    vi.mocked(invoke).mockImplementation((action) => {
+      if (action === "school_model_check")
+        return Promise.resolve(ready) as never;
+      if (action === "school_model_import") {
+        imports += 1;
+        return new Promise((resolve) => {
+          finishImport = resolve;
+        }) as never;
+      }
+      return Promise.resolve(
+        imports ? { ...ready, phase: "connected", message: "已连接" } : row,
+      ) as never;
+    });
+    render(<SchoolModelAPI onChange={vi.fn()} onBusyChange={busy} />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: "使用致远一号配置" }));
+    await act(async () => {});
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(screen.getByText("已连接")).toBeTruthy();
+    expect(
+      screen
+        .getByRole("button", { name: "使用致远一号配置" })
+        .hasAttribute("disabled"),
+    ).toBe(false);
+    expect(busy).toHaveBeenLastCalledWith(false);
+    const reads = vi
+      .mocked(invoke)
+      .mock.calls.filter(([action]) => action === "school_model_status").length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(
+      vi
+        .mocked(invoke)
+        .mock.calls.filter(([action]) => action === "school_model_status"),
+    ).toHaveLength(reads);
+    await act(async () => {
+      finishImport({ ...ready, phase: "importing" });
+    });
+  });
+
+  it("上一轮导入晚到finally不解除新一轮在途导入", async () => {
+    vi.useFakeTimers();
+    const finishes: Array<(value: unknown) => void> = [];
+    const busy = vi.fn();
+    let imports = 0;
+    vi.mocked(getSettings).mockResolvedValue({ ai_key_saved: true } as never);
+    vi.mocked(invoke).mockImplementation((action) => {
+      if (action === "school_model_check")
+        return Promise.resolve(ready) as never;
+      if (action === "school_model_import") {
+        imports += 1;
+        return new Promise((resolve) => {
+          finishes.push(resolve);
+        }) as never;
+      }
+      return Promise.resolve(
+        imports === 1 ? { ...ready, phase: "connected" } : row,
+      ) as never;
+    });
+    render(<SchoolModelAPI onChange={vi.fn()} onBusyChange={busy} />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: "使用致远一号配置" }));
+    await act(async () => {});
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(
+      screen
+        .getByRole("button", { name: "使用致远一号配置" })
+        .hasAttribute("disabled"),
+    ).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "使用致远一号配置" }));
+    await act(async () => {});
+    expect(imports).toBe(2);
+    await act(async () => {
+      finishes[0]({ ...ready, phase: "importing" });
+    });
+    expect(
+      screen
+        .getByRole("button", { name: "正在连接…" })
+        .hasAttribute("disabled"),
+    ).toBe(true);
+    expect(busy).toHaveBeenLastCalledWith(true);
+    await act(async () => {
+      finishes[1]({ ...ready, phase: "connected" });
+    });
+    expect(
+      screen
+        .getByRole("button", { name: "使用致远一号配置" })
+        .hasAttribute("disabled"),
+    ).toBe(false);
+  });
+});
