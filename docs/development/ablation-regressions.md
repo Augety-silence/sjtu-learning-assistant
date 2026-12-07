@@ -155,3 +155,12 @@ frontend_build_repair唯一修改两组件、四fixture、两个组件测试、Z
 安装前检查当前版本线与当前进程的AI请求/任务均0；旧根与当前版本线历史running记录保留，其中当前版本线记录最后更新11月21日，早于原应用12月6日启动且无新事件，不作真实在途任务。安装辅助阻止原安装器的SIGTERM/SIGKILL回退，本次仅正常退出。
 
 GitHub推送与新SHA CI按后续实际回读记录。本批未签发正式Release、未移动标签；原生启动及受控测试不等同真实校园授权、Windows实机或所有Office复杂场景验收。
+
+
+## 本轮GitHub同步与CI最终接续
+
+本机实装源码提交5b001f54f9a5669e5bc520ab04f9d8d555028eaa，实装维护提交f0dd088defaed92e026b890ad0f0b00d17616d51已正常推送，推送后本机与origin完整SHA一致，工作区当时干净。
+
+本批CI：https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/47773002133 。实际head_sha=f0dd088defaed92e026b890ad0f0b00d17616d51，源码与实装仍对应5b001f；后续本段维护不改变源码或测试对应关系。状态：最终 completed/success；七个任务全部通过：Python单元测试、Windows Python测试、前端、许可证、秘密扫描、macOS未签名构建和Windows安装包构建；未移动发行标签或签发正式Release。
+
+当前维护段收尾后单独提交并同步；最新维护HEAD以git rev-parse HEAD和origin分支回读核对。本轮无额外源码待提交，21项修复/22条处置完整记录已落地。余下为04点异常代理原环境复核、14条真实平台/授权假设及07点未交付报告；不自动新增功能，不重建定时任务，不宣称所有场景实机验收。
