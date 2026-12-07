@@ -258,3 +258,14 @@ showcase唯一修改12前端源码、测试和Storybook配置文件，复用@/ui
 第三轮发布复核：PreviewEnvironment退出固定history.replaceState(null)且delete原productPreview标记，破坏宿主状态。showcase唯一修改PreviewEnvironment和PreviewBridgeLifecycle测试，保存/还原原状态与标记；基线1 failed/4 passed，关联29项及全量107文件779项通过，55.27秒。后端保持ed2b472对应2842/936/1结果，无新后端修改。
 
 展示部署47868541947对源码d050f2f已completed/success，公开HTTPS页面可访问。主Agent用本地浏览器实测组件计数0→1、搜索Dialog仅保留浮层、代码Tab显示本项目Button实现、弹窗Escape关闭及焦点恢复；两张合成数据实际截图写入docs/images并由README引用。d050f2f的21源码/测试/workflow云端Git blob与本机逐个相同。补修后新SHA、最终CI和部署回读在后续记录，不借旧结果证明新代码。
+
+## 2026-12-08 第四轮：异常句柄与退出计时
+
+|责任/位置|触发与影响|基线、修法及验证|
+|---|---|---|
+|data_audit：backup_service.py/open_controlled_file与_open_by_verified_path；tests/test_backup_controlled_file.py|文件已open后fstat失败，或fdopen失败，未交接的fd留存；流close失败也可能妨碍目录fd释放|强制fallback的3项注入回归在旧实现全失败；成功后才交接所有权、初始化失败关闭、目录清理置finally。补默认平台路径共5项；备份关联36 passed/2子测试，原2000文件三阶段完整通过（调用5.87秒）。|
+|showcase：AIExecutionCard.tsx；AIExecutionCard.test.tsx与ProductShowcase.test.tsx|后台页暂停动画帧，退出节点可能长期保留，计时hook仍运行|新增退出存在状态回归基线1 failed/7 passed，running与useIsPresent联合控制两处hook；正常取消和视觉不变。关联5文件88项通过，全量107文件780项通过。|
+
+整合本机全量：后端2847 passed/936 subtests passed/1 skipped（117.26秒）；前端780项（24.19秒）；lint、Storybook类型、生产/Storybook构建、文档与diff通过。截图使用同一真实生产App展示，组件搜索清空后前台截图；没有新增校园产品能力或平行组件系统。
+
+runtime_audit只读对照CI：ed31b319/run47870144270在备份2000场景120秒诊断后Windows native crash，d050f2f/run47868545135同场景76.257秒通过，安装65包/runner/Python/pytest一致，相关源码与配置无diff。faulthandler_timeout只做诊断，不能称普通超时终止，也不能把独立句柄修复归因为native crash。原run尚未完成时单job重跑被GitHub403拒绝；同SHA与最终SHA验证继续记录。

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { PresenceContext } from "motion/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AIChatMessageBubble } from "@/components/AIChatMessageBubble";
 import {
@@ -43,6 +44,39 @@ const trace: AIAgentTrace = {
 afterEach(() => cleanup());
 
 describe("per-turn execution details", () => {
+  it("退出节点即使被动画保留也停止计时，再次进入恢复计时", () => {
+    vi.useFakeTimers();
+    const startedAt = Date.now() - 5000;
+    const content = (present: boolean) => (
+      <PresenceContext.Provider
+        value={{
+          id: "retained-execution",
+          isPresent: present,
+          register: () => () => undefined,
+        }}
+      >
+        <InlineAgentExecution
+          running
+          startedAt={startedAt}
+          onOpenActivity={vi.fn()}
+        />
+      </PresenceContext.Provider>
+    );
+    try {
+      const mounted = render(content(true));
+      expect(screen.getByText("正在执行 · 已用 5 秒")).toBeTruthy();
+      expect(vi.getTimerCount()).toBe(1);
+      mounted.rerender(content(false));
+      expect(vi.getTimerCount()).toBe(0);
+      vi.advanceTimersByTime(3000);
+      mounted.rerender(content(true));
+      expect(vi.getTimerCount()).toBe(1);
+      expect(screen.getByText("正在执行 · 已用 8 秒")).toBeTruthy();
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
+  });
   it("formats durations and summaries like the reference turn header", () => {
     expect(formatDuration(400)).toBe("不到 1 秒");
     expect(formatDuration(12_400)).toBe("12 秒");

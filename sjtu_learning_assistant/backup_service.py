@@ -118,10 +118,14 @@ def _open_by_verified_path(lexical_root: Path, parts: tuple[str, ...]) -> tuple[
     if _is_link_like(before) or not stat.S_ISREG(before.st_mode):
         raise BackupError("本地备份文件缺失或不安全。")
     file_fd = os.open(target, os.O_RDONLY | _O_BINARY)
-    opened = os.fstat(file_fd)
-    if not _same_file_state(opened, before):
+    try:
+        opened = os.fstat(file_fd)
+        if not _same_file_state(opened, before):
+            raise BackupError("本地备份文件缺失或不安全。")
+    except BaseException:
+        # 只有验证完成后才把描述符交给调用方；元数据读取失败也必须释放。
         os.close(file_fd)
-        raise BackupError("本地备份文件缺失或不安全。")
+        raise
     return file_fd, target
 
 
@@ -340,6 +344,7 @@ def open_controlled_file(root: Path, raw_path: str | None) -> Iterator[tuple[Bin
     directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | nofollow
     descriptors: list[int] = []
     stream: BinaryIO | None = None
+    file_fd: int | None = None
     try:
         root_mode = lexical_root.lstat().st_mode
         if stat.S_ISLNK(root_mode) or not stat.S_ISDIR(root_mode):
@@ -355,9 +360,9 @@ def open_controlled_file(root: Path, raw_path: str | None) -> Iterator[tuple[Bin
             file_fd, _target = _open_by_verified_path(lexical_root, parts)
         info = os.fstat(file_fd)
         if not stat.S_ISREG(info.st_mode):
-            os.close(file_fd)
             raise BackupError("本地备份文件缺失或不安全。")
         stream = os.fdopen(file_fd, "rb")
+        file_fd = None  # 流构造成功后才转移描述符所有权。
         yield stream, int(info.st_size)
     except BackupError:
         raise
@@ -369,13 +374,17 @@ def open_controlled_file(root: Path, raw_path: str | None) -> Iterator[tuple[Bin
             raise
         raise BackupError("本地备份文件缺失或不安全。") from None
     finally:
-        if stream is not None:
-            stream.close()
-        for descriptor in reversed(descriptors):
-            try:
-                os.close(descriptor)
-            except OSError:
-                pass
+        try:
+            if stream is not None:
+                stream.close()
+            elif file_fd is not None:
+                os.close(file_fd)
+        finally:
+            for descriptor in reversed(descriptors):
+                try:
+                    os.close(descriptor)
+                except OSError:
+                    pass
 
 
 def _is_ready(root: Path, raw_path: str | None) -> bool:

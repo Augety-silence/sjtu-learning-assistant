@@ -119,3 +119,13 @@ GitHub推送与新SHA CI按后续实际回读记录。本批未签发正式Relea
 ## 2026-12-08 展示与整合接续
 
 后端ed2b4729db121fa1e2977da7fbde297371d29324已正常推送，本机与origin一致。showcase已停止编辑，完成12前端文件和8新增回归；全量107文件778项、Storybook类型、lint和双构建通过。主Agent接续README实截图片、Storybook的Pages发布、新CI最终状态和云端blob核对。此段只记录已回读结果。固定主仓库/分支保持，无安装、递增版本或Release。
+
+## 2026-12-08 第四轮资源生命周期补修
+
+接续时固定主仓库、origin与aime/1796044800-sso-210保持，本机/远端一致（本轮起点详见Git核对记录）。三个实际子Agent继续分责：data_audit唯一修改backup_service及新回归；showcase唯一修改AIExecutionCard及专属/展示测试；runtime_audit只读核对Windows CI与依赖。共享Git与维护文档由主Agent负责，未覆盖协作工作。
+
+确认并补修：受控备份文件在fstat验证或fdopen初始化失败时漏描述符，现仅成功构造后交接所有权，初始化失败释放，流关闭失败仍清理目录fd；后台标签页动画暂停时退出中的AI执行节点持续计时，现按useIsPresent停止计时。分别新增5个后端和1个前端行为用例，基线均复现失败。
+
+最新本机后端2847 passed/936 subtests passed/1 skipped（117.26秒），前端107文件/780用例通过（24.19秒），lint、Storybook类型、生产与Storybook构建、文档链接/版本及diff检查通过。构建保留既有大chunk提示；后端有fork及合成ZIP重复条目警告。没有读取真实密钥或改变用户资料、安装包、登录会话和版本2.1.4。组件截图搜索恢复为空、预览模式正常。
+
+CI待收尾：ed31b319的run 47870144270，Windows pytest在2000文件备份场景120秒诊断后native access violation；Python/前端/许可证/秘密扫描已成功，macOS当时queued，Windows构建skipped。前一源码d050f2f的run 47868545135 Windows pytest成功，该场景约76.257秒，65个安装包及runner/Python/pytest与失败run一致；两SHA的备份源码、测试及CI/requirements无差异。异常句柄泄漏修复有独立复现，但尚无证据解释native crash，不延超时/缩测试或跳过。GitHub在旧run仍运行时拒绝重跑单job（403），最终源码和同SHA重跑按后续回执记录，不能将待运行记为成功。

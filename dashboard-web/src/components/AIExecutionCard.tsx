@@ -4,6 +4,7 @@ import {
   ChevronRight,
   CircleSlash2,
 } from "lucide-react";
+import { useIsPresent } from "motion/react";
 import { useEffect, useId, useRef, useState } from "react";
 import { ExecutionNote } from "@/components/AIExecutionNote";
 import { ToolRunGroup } from "@/components/AIExecutionToolGroup";
@@ -166,12 +167,15 @@ export function InlineAgentExecution({
   agentName?: string;
   onOpenActivity: () => void;
 }) {
-  const waitedMs = useElapsed(liveStatus?.received_at ?? null, running);
+  // 后台页暂停动画帧时，AnimatePresence 可能保留退出节点；计时按实际存在状态停止。
+  const present = useIsPresent();
+  const ticking = running && present;
+  const waitedMs = useElapsed(liveStatus?.received_at ?? null, ticking);
   const [userOpen, setUserOpen] = useState<boolean | null>(null);
   const detailId = useId();
   const listRef = useRef<HTMLOListElement>(null);
   const started = parseStartedAt(startedAt);
-  const elapsed = useElapsed(started, running);
+  const elapsed = useElapsed(started, ticking);
   const runs = trace?.tool_runs ?? toolRuns ?? [];
   const runCount = runs.length;
   const pendingLength = trace?.pending_text?.length ?? 0;

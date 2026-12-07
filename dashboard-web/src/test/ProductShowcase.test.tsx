@@ -122,5 +122,13 @@ describe("产品展示的真实交互", () => {
     );
     await screen.findByRole("button", { name: "发送消息" });
     expect(screen.queryByText(/这是组件库中的演示回复/)).toBeNull();
+    await waitFor(() =>
+      expect(
+        document.querySelector(
+          ".ai-inline-execution .ai-turn-trace.is-running",
+        ),
+      ).toBeNull(),
+    );
+    expect(screen.queryByText("请求已发送，正在等待 Agent 返回")).toBeNull();
   });
 });
