@@ -269,3 +269,5 @@ showcase唯一修改12前端源码、测试和Storybook配置文件，复用@/ui
 整合本机全量：后端2847 passed/936 subtests passed/1 skipped（117.26秒）；前端780项（24.19秒）；lint、Storybook类型、生产/Storybook构建、文档与diff通过。截图使用同一真实生产App展示，组件搜索清空后前台截图；没有新增校园产品能力或平行组件系统。
 
 runtime_audit只读对照CI：ed31b319/run47870144270在备份2000场景120秒诊断后Windows native crash，d050f2f/run47868545135同场景76.257秒通过，安装65包/runner/Python/pytest一致，相关源码与配置无diff。faulthandler_timeout只做诊断，不能称普通超时终止，也不能把独立句柄修复归因为native crash。原run尚未完成时单job重跑被GitHub403拒绝；同SHA与最终SHA验证继续记录。
+
+最后补测：真实流关闭异常且调用方同时读取失败，旧ed31实现在隔离进程复现两个目录fd泄漏（1 failed）；修后原异常保留在异常链中，目录/文件fd全关闭且文件字节保持。新增1项，备份关联37 passed/2子测试；最终本机后端全量2848 passed/936 subtests passed/1 skipped（116.29秒），前端仍107文件780项。仅补tests/test_backup_controlled_file.py，生产源码与5efb72b一致。

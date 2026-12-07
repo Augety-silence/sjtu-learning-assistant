@@ -129,3 +129,11 @@ GitHub推送与新SHA CI按后续实际回读记录。本批未签发正式Relea
 最新本机后端2847 passed/936 subtests passed/1 skipped（117.26秒），前端107文件/780用例通过（24.19秒），lint、Storybook类型、生产与Storybook构建、文档链接/版本及diff检查通过。构建保留既有大chunk提示；后端有fork及合成ZIP重复条目警告。没有读取真实密钥或改变用户资料、安装包、登录会话和版本2.1.4。组件截图搜索恢复为空、预览模式正常。
 
 CI待收尾：ed31b319的run 47870144270，Windows pytest在2000文件备份场景120秒诊断后native access violation；Python/前端/许可证/秘密扫描已成功，macOS当时queued，Windows构建skipped。前一源码d050f2f的run 47868545135 Windows pytest成功，该场景约76.257秒，65个安装包及runner/Python/pytest与失败run一致；两SHA的备份源码、测试及CI/requirements无差异。异常句柄泄漏修复有独立复现，但尚无证据解释native crash，不延超时/缩测试或跳过。GitHub在旧run仍运行时拒绝重跑单job（403），最终源码和同SHA重跑按后续回执记录，不能将待运行记为成功。
+
+### 第四轮同步回执与最后补测
+
+生产源码5efb72b5dbca2489bb9e1b74d2f32b9c1a84a98e已正常推送，本机、origin及GitHub API回读一致，1522个cloud blob与本机提交匹配。Pages run47873763952已completed/success；公开普通入口正常渲染且无可见No Preview，README两张图片加载成功（概览1600×754，组件2940×1386）。真实界面来自生产App，服务数据仍为内存演示，真实登录/校园写入/下载/模型调用在桌面端执行。
+
+d050f2f的run47868545135已七项全部success。ed31b319的run47870144270原Windows失败保留；为允许同SHA重跑取消了已被最新源码替代的queued macOS工作，然后重跑Windows单job。该run的macOS cancelled不算成功，同SHAWindows和最新源码CI以最终回执为准。
+
+关闭异常追加1个真实fd回归，旧实现复现两个目录句柄泄漏；最终本机2848 passed/936 subtests passed/1 skipped（116.29秒）。前端仍107文件780项，生产源码不变；待提交仅测试和维护文档。新CI须对应含完整回归的提交，所有子Agent源码/测试编辑已停止。

@@ -43,3 +43,5 @@ macOS 隔离 HOME 使用真实路径 /private/tmp，/tmp 符号链接会触发�
 2026-12-08三Agent继续分批审计与现有产品展示：后端19新增行为测试/5子测试，2842 passed/936子测试/1 skipped；前端新增9项，107文件779项通过。Storybook已有组件和生产App直接用于公开交互展示，README含真实截图；类型/lint/生产及Storybook构建通过。宿主释放补修、来源证据与精确SHA CI/Pages关系见ablation-regressions.md、PROJECT_HANDOFF.md及dashboard-web/src/ui/README.md。
 
 2026-12-08第四轮资源补修：异常备份句柄所有权及后台退出AI计时已修，新增5后端/1前端行为回归；本机2847项/936子测试与前端107文件780项通过，双构建/类型/lint通过。Windows native crash尚未归因，CI以交接中的精确SHA与实际回执为准。
+
+关闭异常回归补齐后最终本机后端2848项/936子测试/1跳过；生产源码5efb72b不变，完整新增6后端/1前端用例。最新提交/Pages/CI的实际对应关系见PROJECT_HANDOFF。
