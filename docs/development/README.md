@@ -32,3 +32,6 @@ macOS 隔离 HOME 使用真实路径 /private/tmp，/tmp 符号链接会触发�
 
 
 本机追加迭代已修复21项已有实现缺陷，22条处置/Agent责任/实装与同步接续见上述修复记录和PROJECT_HANDOFF。统一结果：后端 2798 passed、931 subtests passed、1 skipped；前端 105个文件、762项通过；lint、TypeScript和生产构建通过。源码保持2.1.4，按精确提交区分本次构建，正式发行独立处理。
+
+
+本机追加迭代已从源码提交 5b001f54f9a5669e5bc520ab04f9d8d555028eaa 构建并实装至 /Applications/SJTU Learning Assistant.app；原生界面/桥接、冻结MCP/Office/FFmpeg及ZIP回读通过，旧包备份且既有配置保留。源码版本仍2.1.4，安装回执及同步/CI接续见PROJECT_HANDOFF。

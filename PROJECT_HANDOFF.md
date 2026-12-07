@@ -62,3 +62,14 @@ MCP timeout 契约待核实，未列为缺陷。继续覆盖校园 API/回调、
 21项本机修复、22条逐项处置和三个Agent责任见 docs/development/ablation-regressions.md 最新闭环段。起点及开始远端为 b09373077524de30484faae67643e5e220bce825，当前提交收尾后按本机和远端SHA回读记录。
 
 后端 2798 passed、931 subtests passed、1 skipped；前端 105个文件、762项通过；lint、TypeScript和生产构建通过。三个Agent已停止编辑；主Agent完成整合后提交本批责任源码/测试/维护文档。安装回执与GitHub同步状态随后追加，不把正在执行记为完成。用户数据/密钥/登录保留。
+
+
+### 本机实装完成与同步接续
+
+源码完整提交 5b001f54f9a5669e5bc520ab04f9d8d555028eaa，统一后端2798项/931子测试/1跳过，前端105文件/762项通过；macOS构建再次执行隔离pytest及前端门禁。实际签名为ad-hoc，包/FFmpeg/Office/plist、冻结MCP发现调用/UTF-8/只读注解、真实WKWebView完整AppShell与桥接启动、ZIP解包树摘要均通过。
+
+安装至 /Applications/SJTU Learning Assistant.app；旧应用正常退出1个，原包备份 /Applications/.SJTU Learning Assistant.app.backup-dd60338ce16b46d0ab4bd0a4785d3dd6；新应用启动确认、额外实例0，版本仍2.1.4。安装后实际树摘要与候选验证记录一致；ZIP SHA256 ce4c352f35e8ce5e0b782962db252d5f050c248e8ca47cdcf17d5d25a1bcf3a9。安装回执保留仓库外 /private/tmp/sjtu-iteration-20261207-install/mainline-installation.json，不纳入Git。已有版本配置保留，未替换用户配置。
+
+安装前检查当前版本线与当前进程的AI请求/任务均0；旧根与当前版本线历史running记录保留，其中当前版本线记录最后更新11月21日，早于原应用12月6日启动且无新事件，不作真实在途任务。安装辅助阻止原安装器的SIGTERM/SIGKILL回退，本次仅正常退出。
+
+GitHub推送与新SHA CI按后续实际回读记录。本批未签发正式Release、未移动标签；原生启动及受控测试不等同真实校园授权、Windows实机或所有Office复杂场景验收。

@@ -33,3 +33,6 @@
 ## 本机追加迭代
 
 六份定时报告的22条记录已逐项复核，21项修复已有实现，校园HTTP裸IPv6本机未复现并补合法代理兼容测试。三Agent并行完成凭据/版本、MCP/AI/Office/浏览器和前端/打包责任，覆盖及回归见 docs/development/ablation-regressions.md。后端 2798 passed、931 subtests passed、1 skipped；前端 105个文件、762项通过；lint、TypeScript和生产构建通过。本机安装与上传按实际回执更新，版本仍2.1.4。
+
+
+本机追加迭代已从源码提交 5b001f54f9a5669e5bc520ab04f9d8d555028eaa 构建并实装至 /Applications/SJTU Learning Assistant.app；原生界面/桥接、冻结MCP/Office/FFmpeg及ZIP回读通过，旧包备份且既有配置保留。源码版本仍2.1.4，安装回执及同步/CI接续见PROJECT_HANDOFF。
