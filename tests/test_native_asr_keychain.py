@@ -21,6 +21,8 @@ def security_mock():
     api.SecACLSetContents.return_value = 0
     api.SecKeychainItemSetAccess.return_value = 0
     api.SecAccessCreate.return_value = (0, "access")
+    api.SecTrustedApplicationCreateFromPath.return_value = (0, b"current-application")
+    api.SecTrustedApplicationCopyData.side_effect = lambda app, unused: (0, app)
     return api
 
 
@@ -90,6 +92,7 @@ def test_trust_is_only_for_asr_decrypt_acl_not_other_credentials():
     api.SecAccessCopyACLList.return_value = (0, ["decrypt-acl", "partition-acl"])
     api.SecACLCopyAuthorizations.side_effect = lambda acl: ["decrypt"] if acl == "decrypt-acl" else ["partition"]
     api.SecACLCopyContents.return_value = (0, ["existing-python"], "description", 1)
+    api.SecTrustedApplicationCopyData.side_effect = None
     api.SecTrustedApplicationCopyData.return_value = (0, b"existing-python")
     api.SecTrustedApplicationCreateFromPath.return_value = (0, "installed-app")
     api.SecACLSetContents.return_value = 0

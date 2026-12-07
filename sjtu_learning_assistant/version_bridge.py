@@ -9,7 +9,7 @@ import sys
 from keyring.backend import KeyringBackend
 import keyring
 
-from .local_credential_store import LocalCredentialStore
+from .local_credential_store import LocalCredentialStore, validated_local_root
 from .unified_keychain import UnifiedKeychain
 from .version_profiles import prepare_profile, version_line, write_json
 
@@ -39,7 +39,7 @@ def bootstrap(version, root=None, *, migrate_legacy=True):
         root = os.environ.get('SJTU_VERSION_ROOT') or os.environ.get('SJTU_APP_SUPPORT_DIR')
         if root is None:
             root = user_data_path('SJTU Learning Assistant', appauthor=False) if sys.platform == 'win32' else Path.home() / 'Library/Application Support/SJTU Learning Assistant'
-    root = Path(root).absolute()
+    root = validated_local_root(root)
     store = LocalCredentialStore(root)
     if migrate_legacy and sys.platform == 'darwin':
         from .credential_migration import migration_status, migrate_credentials

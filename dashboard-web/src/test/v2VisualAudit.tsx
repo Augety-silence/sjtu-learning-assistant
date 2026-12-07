@@ -1,3 +1,4 @@
+import "@/productionStyles";
 /**
  * Local-only visual fixture. This adapter never contacts the desktop bridge,
  * database, Canvas, or cloud services; all non-read actions are rejected.
@@ -37,16 +38,6 @@ import type {
   TimetableSchedule,
   TimetableStatus,
 } from "@/lib/types";
-import "@/v2/design.css";
-import "@/v2/Schedule.css";
-import "@/v2/features.css";
-import "@/v2/video.css";
-import "@/ui-2.css";
-
-import "@/v2/extensions.css";
-import "@/v2/monochrome.css";
-import "@/v2/file-changes.css";
-import "@/v2/settings-controls.css";
 
 declare global {
   interface Window {

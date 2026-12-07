@@ -135,3 +135,32 @@ def test_version_settings_snapshot_is_utf8_with_non_utf8_default_locale(tmp_path
     assert source.read_bytes() == original
     assert not version_profiles.prepare_profile(
         tmp_path, '2.1.4', supported_revisions=set(), settings_projector=dict)['created']
+
+
+def test_linked_ancestor_does_not_create_profiles_outside_root(tmp_path):
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    linked = tmp_path / 'linked-parent'
+    linked.symlink_to(outside, target_is_directory=True)
+    with pytest.raises(VersionProfileError):
+        prepare(linked / 'app-root', '2.1.4')
+    assert not (outside / 'app-root').exists()
+
+
+def test_bootstrap_rejects_linked_ancestor_before_modifying_keyring_or_environment(tmp_path, monkeypatch):
+    from sjtu_learning_assistant.version_bridge import bootstrap
+    from sjtu_learning_assistant.local_credential_store import LocalCredentialError
+    import keyring
+    import os
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    linked = tmp_path / 'linked-parent'
+    linked.symlink_to(outside, target_is_directory=True)
+    calls = []
+    monkeypatch.setattr(keyring, 'set_keyring', lambda *args: calls.append(args))
+    before = dict(os.environ)
+    with pytest.raises((LocalCredentialError, VersionProfileError)):
+        bootstrap('2.1.4', linked / 'app-root', migrate_legacy=False)
+    assert calls == []
+    assert dict(os.environ) == before
+    assert not (outside / 'app-root').exists()

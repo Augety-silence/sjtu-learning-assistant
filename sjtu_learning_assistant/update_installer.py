@@ -174,17 +174,17 @@ def prepare_package(package: Path, target: Path, version: str, job: Path) -> Pat
             executable = staged / 'SJTU Learning Assistant.exe'
         else:
             raise UpdateServiceError('此系统暂不支持自动安装。')
+        if sys.platform == 'win32':
+            # Windows 版本资源由发行门禁绑定；本机再次读取 PE 文件版本。
+            from sjtu_learning_assistant.update_windows_version import file_version
+            if file_version(executable) != version:
+                raise UpdateServiceError('Windows 新版应用版本与发布记录不一致。')
         report = job / 'startup.json'
         _run([str(executable), '--startup-self-test', str(report)], timeout=180)
         result = json.loads(report.read_text(encoding='utf-8'))
         if (result.get('result') != 'passed' or not result.get('data_isolated')
                 or not result.get('network_blocked')):
             raise UpdateServiceError('新版应用启动验证未通过，原版本保持可用。')
-        if sys.platform == 'win32':
-            # Windows 版本资源由发行门禁绑定；本机再次读取 PE 文件版本。
-            from sjtu_learning_assistant.update_windows_version import file_version
-            if file_version(executable) != version:
-                raise UpdateServiceError('Windows 新版应用版本与发布记录不一致。')
         return staged
     except Exception:
         shutil.rmtree(staged, ignore_errors=True)

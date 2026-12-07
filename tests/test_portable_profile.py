@@ -65,3 +65,43 @@ def test_tampered_transfer_is_rejected_before_local_changes(tmp_path):
     with pytest.raises(PortableProfileError):
         import_profile(tmp_path / 'target', output, 'synthetic-passphrase')
     assert not (tmp_path / 'target').exists()
+
+
+@pytest.mark.parametrize('failed_name', ('profile.json', 'settings.json'))
+def test_profile_write_failure_preserves_credentials_and_removes_partial_profiles(tmp_path, monkeypatch, failed_name):
+    from sjtu_learning_assistant import portable_profile
+    origin, target = tmp_path / 'source', tmp_path / 'target'
+    source(origin)
+    output = tmp_path / 'transfer'
+    export_profile(origin, output, 'synthetic-passphrase')
+    store = LocalCredentialStore(target)
+    store.set_password('existing-service', 'keep', 'existing-target-value')
+    before = store.path.read_bytes()
+    real_write = portable_profile.write_json
+    def failing_write(path, value):
+        if path.name == failed_name:
+            raise OSError('synthetic disk write failure')
+        real_write(path, value)
+    monkeypatch.setattr(portable_profile, 'write_json', failing_write)
+    with pytest.raises(PortableProfileError):
+        import_profile(target, output, 'synthetic-passphrase')
+    assert store.path.read_bytes() == before
+    assert store.get_password('synthetic-app-service', 'account') is None
+    assert store.get_password('existing-service', 'keep') == 'existing-target-value'
+    assert not (target / 'version-profiles/1.0').exists()
+
+
+def test_late_credential_conflict_removes_only_new_profiles(tmp_path, monkeypatch):
+    from sjtu_learning_assistant import portable_profile
+    origin, target = tmp_path / 'source', tmp_path / 'target'
+    source(origin)
+    output = tmp_path / 'transfer'
+    export_profile(origin, output, 'synthetic-passphrase')
+    existing = target / 'version-profiles/2.0'
+    existing.mkdir(parents=True)
+    (existing / 'profile.json').write_text('existing target profile')
+    monkeypatch.setattr(portable_profile, '_commit', lambda *args: False)
+    with pytest.raises(PortableProfileError):
+        import_profile(target, output, 'synthetic-passphrase')
+    assert not (target / 'version-profiles/1.0').exists()
+    assert (existing / 'profile.json').read_text() == 'existing target profile'

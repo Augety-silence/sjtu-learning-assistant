@@ -9,9 +9,9 @@ from pathlib import Path
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
-from .local_credential_store import LocalCredentialStore
+from .local_credential_store import LocalCredentialStore, validated_local_root
 from .credential_migration import DOCUMENT_KEY, MIGRATION_KEY, _validated, _merge, _commit
-from .version_profiles import read_json, write_json
+from .version_profiles import read_json, write_json, profile_write_lock
 
 MAX_BYTES = 8 * 1024 * 1024
 
@@ -28,10 +28,11 @@ def derive(password, salt):
 
 
 def export_profile(root, output, password):
-    root, output = Path(root).absolute(), Path(output).absolute()
+    root, output = validated_local_root(root, PortableProfileError), Path(output).absolute()
     store = LocalCredentialStore(root)
     try:
-        credentials = store._document()
+        with store.lock:
+            credentials = store._document() if store._directory() else {'version': 1, 'entries': {}}
         profiles = {}
         directory = root / 'version-profiles'
         if directory.is_symlink():
@@ -62,7 +63,7 @@ def export_profile(root, output, password):
 
 
 def import_profile(root, source, password):
-    root, source = Path(root).absolute(), Path(source).absolute()
+    root, source = validated_local_root(root, PortableProfileError), Path(source).absolute()
     try:
         if source.is_symlink() or source.stat().st_size > MAX_BYTES:
             raise PortableProfileError()
@@ -110,30 +111,42 @@ def import_profile(root, source, password):
                     continue
                 raise PortableProfileError()
             expected[identity], updates[identity] = current, value
-        directory = root / 'version-profiles'
-        if directory.is_symlink():
-            raise PortableProfileError()
-        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        for line in profiles:
-            path = directory / line
-            if path.is_symlink():
-                raise PortableProfileError()
-        if updates and not _commit(store, expected, updates):
-            raise PortableProfileError()
-        created = 0
-        for line, profile in profiles.items():
-            path = directory / line
-            if path.exists():
-                continue
-            path.mkdir(mode=0o700)
-            settings = dict(profile['settings'])
-            settings.pop('archive_root', None)
-            metadata = dict(profile['metadata'], database_seed='configuration_only', needs_projection=True)
-            write_json(path / 'profile.json', metadata)
-            # 缺少机器路径的部分设置将在首次启动按目标版本默认值补全。
-            write_json(path / 'settings.json', settings)
-            created += 1
-        return dict(ok=True, imported_profile_count=created, existing_profiles_preserved=True,
-                    encrypted=True, learning_files_included=False)
+        import shutil
+        import uuid
+        with profile_write_lock(root) as directory:
+            scratch = directory / ('.import-' + uuid.uuid4().hex)
+            scratch.mkdir(mode=0o700)
+            created = []
+            committed = False
+            try:
+                for line, profile in profiles.items():
+                    path = directory / line
+                    if path.is_symlink():
+                        raise PortableProfileError()
+                    if path.exists():
+                        continue
+                    staged = scratch / line
+                    staged.mkdir(mode=0o700)
+                    settings = dict(profile['settings'])
+                    settings.pop('archive_root', None)
+                    metadata = dict(profile['metadata'], database_seed='configuration_only', needs_projection=True)
+                    write_json(staged / 'profile.json', metadata)
+                    # 首次启动仍按目标版本补全机器路径和默认设置。
+                    write_json(staged / 'settings.json', settings)
+                # 所有配置文件成功写入后再发布目录；持锁期间启动无法观察半成品。
+                for staged in scratch.iterdir():
+                    path = directory / staged.name
+                    staged.rename(path)
+                    created.append(path)
+                if updates and not _commit(store, expected, updates):
+                    raise PortableProfileError()
+                committed = True
+                return dict(ok=True, imported_profile_count=len(created), existing_profiles_preserved=True,
+                            encrypted=True, learning_files_included=False)
+            finally:
+                if not committed:
+                    for path in created:
+                        shutil.rmtree(path, ignore_errors=True)
+                shutil.rmtree(scratch, ignore_errors=True)
     except Exception:
         raise PortableProfileError() from None

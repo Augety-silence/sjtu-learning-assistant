@@ -487,3 +487,35 @@ def test_cli_report_preserves_chinese_error_with_non_utf8_default_locale(tmp_pat
     output = tmp_path / 'migration-report.json'
     assert credential_migration.main(('--output', str(output))) == 1
     assert json.loads(output.read_text(encoding='utf-8')) == report
+
+
+def test_service_enumeration_failure_reports_unknown_accounts_and_survives_receipt_roundtrip(tmp_path):
+    service = LEGACY_SERVICES[0]
+    class EnumerationDenied(Native):
+        def SecItemCopyMatching(self, query, out):
+            if query.get('attributes') and query.get('service') == service:
+                self.queries.append((dict(query), self.allowed))
+                return -25293, None
+            return super().SecItemCopyMatching(query, out)
+    native = EnumerationDenied(legacy={service: {'one': 'one', 'two': 'two', 'three': 'three'}})
+    store = LocalCredentialStore(tmp_path)
+    report = migrate_credentials(store=store, reader_factory=lambda: NativeCredentialReader(native))
+    assert not report['ok'] and report['partial_migration']
+    assert report['pending_entry_count'] is None
+    assert report['known_pending_entry_count'] == 0
+    assert report['pending_service_count'] == 1
+    assert report['pending_entry_count_known'] is False
+    status = migration_status(store)
+    assert status['pending_entry_count'] is None
+    assert status['pending_service_count'] == 1
+    assert status['pending_entry_count_known'] is False
+    assert service not in load(store)['legacy_scanned']
+
+
+def test_legacy_migration_receipt_with_integer_pending_count_is_still_readable(tmp_path):
+    store = LocalCredentialStore(tmp_path)
+    save(store, document())
+    store.set_password(*MIGRATION_KEY, json.dumps(dict(version=1, state='authorization_required', pending_entry_count=3)))
+    status = migration_status(store)
+    assert status['state'] == 'authorization_required' and status['pending_entry_count'] == 3
+    assert status['pending_entry_count_known'] is False

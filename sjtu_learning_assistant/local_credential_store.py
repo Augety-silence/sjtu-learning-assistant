@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import stat
+import sys
 import tempfile
 import threading
 from cryptography.fernet import Fernet
@@ -15,6 +16,31 @@ MAX_BYTES = 4_194_304
 class LocalCredentialError(RuntimeError):
     def __init__(self):
         super().__init__('本机加密配置暂不可用，原文件已保留，请检查配置备份。')
+
+
+def validated_local_root(root, error_type=LocalCredentialError):
+    """拒绝自定义祖先链接，允许 macOS 固定系统别名后统一实际路径。"""
+    path = Path(os.path.abspath(root))
+    aliases = {Path('/tmp'): Path('/private/tmp'), Path('/var'): Path('/private/var'),
+               Path('/etc'): Path('/private/etc')} if sys.platform == 'darwin' else {}
+    try:
+        for component in (path, *path.parents):
+            if component.is_symlink():
+                if (component not in aliases or component.resolve() != aliases[component]
+                        or component.lstat().st_uid != 0):
+                    raise error_type()
+            if getattr(component, 'is_junction', lambda: False)():
+                raise error_type()
+            try:
+                info = component.lstat()
+            except FileNotFoundError:
+                continue
+            # Python 3.10/3.11 没有 Path.is_junction，仍检查 Windows 目录挂载点。
+            if getattr(info, 'st_reparse_tag', 0) == getattr(stat, 'IO_REPARSE_TAG_MOUNT_POINT', 0xA0000003):
+                raise error_type()
+        return path.resolve()
+    except Exception:
+        raise error_type() from None
 
 
 class LocalCredentialStore:
@@ -30,13 +56,14 @@ class LocalCredentialStore:
         if root is None:
             from .database import APP_SUPPORT_DIR
             root = APP_SUPPORT_DIR
-        self.directory = Path(root) / 'local-config'
+        self.directory = validated_local_root(root) / 'local-config'
         self.key_path = self.directory / 'credentials-v1.key'
         self.path = self.directory / 'credentials-v1.bin'
         self.lock_path = self.directory / 'credentials-v1.lock'
         self.lock = threading.RLock()
 
     def _directory(self, create=False):
+        validated_local_root(self.directory.parent)
         if not self.directory.exists():
             if not create:
                 return False

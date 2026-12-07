@@ -58,7 +58,7 @@ class Security:
         return 0, acl['apps'], acl['description'], acl['selector']
 
     def SecTrustedApplicationCopyData(self, application, unused):
-        return 0, application
+        return 0, getattr(application, 'value', application)
 
     def SecACLSetContents(self, acl, applications, description, selector):
         acl.update(apps=applications, description=description, selector=selector)
@@ -75,7 +75,7 @@ class Security:
         return 0, self.restricted()
 
     def SecTrustedApplicationCreateFromPath(self, path, unused):
-        return 0, SimpleNamespace(value=b'')
+        return 0, SimpleNamespace(value=b'current-app-signature')
 
     def SecTrustedApplicationSetData(self, application, data):
         application.value = data
@@ -92,7 +92,9 @@ def test_application_only_policy_changes_decrypt_acl_without_reading_secret():
     before_other = deepcopy(other)
     before_sign = deepcopy(owned['acl'][1])
     assert ensure_application_access(native, service, 'account')
-    assert owned['acl'][0]['apps'] is None and owned['acl'][0]['selector'] == 0
+    assert owned['acl'][0]['apps'][0] == b'old-app-signature'
+    assert owned['acl'][0]['apps'][1].value == b'current-app-signature'
+    assert owned['acl'][0]['selector'] == 1
     assert owned['acl'][1] == before_sign
     assert owned['secret'] == 'synthetic-owned'
     assert not ensure_application_access(native, 'Unrelated App', 'account')
@@ -100,20 +102,22 @@ def test_application_only_policy_changes_decrypt_acl_without_reading_secret():
     assert all(query['ui'] == 'fail' and 'value' not in query for query in native.queries)
 
 
-def test_signature_independent_policy_is_idempotent_across_backend_instances():
+def test_current_application_policy_is_idempotent_across_backend_instances():
     native = Security()
     service = application_services()[0]
     native.items[(service, 'account')] = dict(acl=native.restricted())
     assert ensure_application_access(native, service, 'account')
     assert ensure_application_access(native, service, 'account')
     assert native.access_writes == 1
-    assert native.items[(service, 'account')]['acl'][0]['apps'] is None
+    assert len(native.items[(service, 'account')]['acl'][0]['apps']) == 2
 
 
 def test_new_owned_item_starts_with_no_repeated_authorization_acl():
     native = Security()
     access = access_for_new_item(native, application_services()[0])
-    assert access[0]['apps'] is None and access[0]['selector'] == 0
+    assert access[0]['apps'][0] == b'old-app-signature'
+    assert access[0]['apps'][1].value == b'current-app-signature'
+    assert access[0]['selector'] == 1
     assert access[1] == native.restricted()[1]
     assert access_for_new_item(native, 'Unrelated App') is None
 
@@ -218,3 +222,12 @@ def test_initial_backup_never_overwrites_existing_evidence(tmp_path):
     with pytest.raises(FileExistsError):
         script.write_backup(backup, dict(items=[]), initial=True)
     assert backup.read_text() == 'previous evidence'
+
+def test_previously_unrestricted_decrypt_acl_is_limited_to_current_application():
+    native = Security()
+    item = dict(acl=native.restricted())
+    item['acl'][0].update(apps=None, selector=1)
+    assert configure_item_access(native, item)
+    assert [app.value for app in item['acl'][0]['apps']] == [b'current-app-signature']
+    assert item['acl'][0]['selector'] == 1
+    assert item['acl'][1] == native.restricted()[1]

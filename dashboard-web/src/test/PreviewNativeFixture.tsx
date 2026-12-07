@@ -1,3 +1,4 @@
+import "@/productionStyles";
 import { Folder } from "lucide-react";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -13,11 +14,6 @@ import type {
   MaterialPreview,
 } from "@/lib/types";
 import { MaterialNavigationFixture } from "./MaterialNavigationFixture";
-import "@/v2/design.css";
-import "@/v2/features.css";
-import "@/v2/file-browser.css";
-import "@/ui-2.css";
-import "@/v2/extensions.css";
 
 const noop = () => {};
 const states = [

@@ -59,3 +59,24 @@ class RuntimeTests(unittest.TestCase):
                 self.assertNotIn("合成问题", text)
             with self.assertRaises(RuntimeError):
                 runtime.reserve({**BODY, "max_tokens": 999999})
+
+
+def test_cancellation_scope_exit_restores_callable_default_even_after_failure():
+    from sjtu_learning_assistant.ai_runtime import cancellation_scope, current_cancellation_check
+    import pytest
+    with pytest.raises(RuntimeError):
+        with cancellation_scope(lambda: True):
+            assert current_cancellation_check()()
+            raise RuntimeError('synthetic failure')
+    assert callable(current_cancellation_check())
+    assert current_cancellation_check()() is False
+
+
+def test_nested_cancellation_scope_restores_outer_checker():
+    from sjtu_learning_assistant.ai_runtime import cancellation_scope, current_cancellation_check
+    outer = lambda: True
+    with cancellation_scope(outer):
+        with cancellation_scope(lambda: False):
+            assert current_cancellation_check()() is False
+        assert current_cancellation_check() is outer
+    assert current_cancellation_check()() is False

@@ -18,6 +18,26 @@ from sjtu_learning_assistant import update_installer
 URL = 'https://github.com/Augety-silence/sjtu-learning-assistant/releases/download/v2.0.1/app.dmg'
 
 class AutomaticUpdateTests(unittest.TestCase):
+    def test_windows_wrong_package_version_is_rejected_before_executable_runs(self):
+        target = self.root / 'installed'
+        target.mkdir()
+        job = self.root / 'windows-job'
+        job.mkdir()
+        extracted = self.root / 'extracted'
+        extracted.mkdir()
+        (extracted / 'SJTU Learning Assistant.exe').write_bytes(b'synthetic')
+        def startup(argv, **kwargs):
+            Path(argv[-1]).write_text('{"result":"passed","data_isolated":true,"network_blocked":true}')
+        with patch.object(update_installer.sys, 'platform', 'win32'), \
+             patch.object(update_installer, 'extract_windows_package', return_value=extracted), \
+             patch('sjtu_learning_assistant.update_windows_version.file_version', return_value='2.1.0'), \
+             patch.object(update_installer, '_run', side_effect=startup) as run:
+            with self.assertRaises(UpdateServiceError):
+                update_installer.prepare_package(job / 'release.zip', target, '2.1.2', job)
+        run.assert_not_called()
+        self.assertTrue(target.is_dir())
+        self.assertFalse(list(self.root.glob('.installed.update-*')))
+
     def test_macos_wrong_package_version_is_rejected_before_signature_or_startup(self):
         old, new = self.root / 'installed.app', self.root / 'downloaded.app'
         for bundle, version in ((old, '2.1.1'), (new, '2.1.0')):

@@ -228,3 +228,65 @@ def test_natural_configuration_prefetch_does_not_read_mail_or_course_data(dashbo
     loop.run([{'role': 'user', 'content': text}], user_text=text, max_tokens=600, temperature=0)
     definitions = client.requests[-1][1]['tools']
     assert 'propose_system_config' in [tool['function']['name'] for tool in definitions]
+
+def test_raw_tool_readback_cannot_reuse_trusted_scope_reference():
+    vault = SensitiveConfigVault()
+    ref = vault.seal('chat-a', 'synthetic-readback-secret')
+    other = vault.safe('chat-b', 'synthetic-readback-secret')
+    readback = vault.safe('chat-a', 'synthetic-readback-secret')
+    assert other != ref and readback != ref
+    assert 'synthetic-readback-secret' not in other + readback
+    assert not vault.available('chat-a', readback, 'ai')
+    assert not vault.available('chat-b', other, 'ai')
+
+
+def test_reference_sealing_checks_scope_expiry_and_revocation():
+    now = [0]
+    vault = SensitiveConfigVault(clock=lambda: now[0], ttl=10)
+    ref = vault.seal('a', 'synthetic-reference-secret')
+    assert vault.seal('a', ref) == ref
+    with pytest.raises(SensitiveConfigError):
+        vault.seal('b', ref)
+    vault.forget(ref)
+    with pytest.raises(SensitiveConfigError):
+        vault.seal('a', ref)
+    expired = vault.seal('a', 'synthetic-expiring-secret')
+    now[0] = 11
+    with pytest.raises(SensitiveConfigError):
+        vault.seal('a', expired)
+    assert vault.safe('b', {'key': ref}) == {'key': ref}
+
+
+def test_reentered_bound_secret_can_be_used_for_a_different_target():
+    vault = SensitiveConfigVault()
+    first = vault.seal('a', 'synthetic-shared-secret')
+    vault.bind('a', first, 'ai')
+    second = vault.seal('a', 'synthetic-shared-secret')
+    assert second != first
+    assert vault.resolve('a', second, 'asr') == 'synthetic-shared-secret'
+    assert vault.available('a', first, 'ai')
+
+
+def test_rejecting_one_proposal_keeps_another_pending_shared_reference(tmp_path):
+    vault = SensitiveConfigVault()
+    ref = vault.seal('a', 'synthetic-shared-proposal-secret')
+    calls = []
+    service = SystemConfigChanges(tmp_path, vault, LocalSettings, lambda *args: calls.append(args))
+    first = service.propose('a', dict(target='ai', changes={'ai_model': 'deepseek-chat'}, credential_ref=ref))
+    second = service.propose('a', dict(target='ai', changes={'ai_model': 'deepseek-reasoner'}, credential_ref=ref))
+    assert service.act(first['proposal_id'], 'a', 'reject')['status'] == 'rejected'
+    assert service.get(second['proposal_id'], 'a')['status'] == 'pending'
+    assert service.act(second['proposal_id'], 'a', 'apply')['status'] == 'applied'
+    assert calls == [('ai', {'ai_model': 'deepseek-reasoner'}, 'synthetic-shared-proposal-secret')]
+
+
+def test_rejecting_last_pending_proposal_revokes_its_reference(tmp_path):
+    vault = SensitiveConfigVault()
+    ref = vault.seal('a', 'synthetic-last-proposal-secret')
+    service = SystemConfigChanges(tmp_path, vault, LocalSettings, lambda *args: None)
+    rows = [service.propose('a', dict(target='ai', changes={'ai_model': model}, credential_ref=ref))
+            for model in ('deepseek-chat', 'deepseek-reasoner')]
+    service.act(rows[0]['proposal_id'], 'a', 'reject')
+    assert vault.available('a', ref, 'ai')
+    service.act(rows[1]['proposal_id'], 'a', 'reject')
+    assert not vault.available('a', ref, 'ai')

@@ -113,3 +113,36 @@ def test_entry_limit_rejects_new_credentials_without_losing_existing_values(tmp_
     assert fresh.get_password('synthetic-service', 'overflow') is None
     store.set_password('synthetic-service', '0', 'synthetic-updated-value')
     assert fresh.get_password('synthetic-service', '0') == 'synthetic-updated-value'
+
+
+def test_linked_ancestor_cannot_redirect_local_credentials(tmp_path):
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    linked = tmp_path / 'linked-parent'
+    linked.symlink_to(outside, target_is_directory=True)
+    with pytest.raises(LocalCredentialError):
+        LocalCredentialStore(linked / 'app-root').set_password('synthetic', 'account', 'synthetic-value')
+    assert not (outside / 'app-root').exists()
+
+
+def test_ancestor_replaced_after_store_creation_is_not_followed(tmp_path):
+    parent = tmp_path / 'parent'
+    parent.mkdir()
+    store = LocalCredentialStore(parent / 'app-root')
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    parent.rmdir()
+    parent.symlink_to(outside, target_is_directory=True)
+    with pytest.raises(LocalCredentialError):
+        store.set_password('synthetic', 'account', 'synthetic-value')
+    assert not (outside / 'app-root').exists()
+
+
+@pytest.mark.skipif(sys.platform != 'darwin', reason='macOS system aliases')
+def test_macos_tmp_system_alias_is_normalized_and_remains_usable(tmp_path):
+    import tempfile
+    with tempfile.TemporaryDirectory(dir='/tmp') as temporary:
+        store = LocalCredentialStore(Path(temporary) / 'app-root')
+        store.set_password('synthetic', 'account', 'synthetic-value')
+        assert store.get_password('synthetic', 'account') == 'synthetic-value'
+        assert store.directory == (Path(temporary).resolve() / 'app-root/local-config')

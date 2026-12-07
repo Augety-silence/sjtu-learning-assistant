@@ -42,3 +42,24 @@ def test_svg_no_scripts_external_resources_or_css_fetch():
     with zipfile.ZipFile(io.BytesIO(base64.b64decode(result['data_url'].split(',')[1]))) as archive:
         svg=archive.read('word/media/image.svg')
         assert b'evil' not in svg and b'https:' not in svg and b'<path' in svg
+
+
+@pytest.mark.parametrize('format,folder,body', [('docx', 'word', 'document.xml'), ('pptx', 'ppt', 'presentation.xml')])
+def test_preview_removes_content_type_overrides_only_for_removed_parts(format, folder, body):
+    from xml.etree import ElementTree as ET
+    namespace = 'http://schemas.openxmlformats.org/package/2006/content-types'
+    content = f'<Types xmlns="{namespace}"><Default Extension="bin" ContentType="application/octet-stream"/><Override PartName="/{folder}/{body}" ContentType="application/xml"/><Override PartName="/{folder}/embeddings/thing.bin" ContentType="application/octet-stream"/><Override PartName="/{folder}/media/image.png" ContentType="image/png"/></Types>'.encode()
+    files = {'[Content_Types].xml': content, f'{folder}/{body}': b'<document/>', f'{folder}/embeddings/thing.bin': b'synthetic', f'{folder}/media/image.png': b'preserve-image'}
+    source = io.BytesIO()
+    with zipfile.ZipFile(source, 'w') as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    result = office_preview(source.getvalue(), 'test.' + format)
+    with zipfile.ZipFile(io.BytesIO(base64.b64decode(result['data_url'].split(',')[1]))) as archive:
+        root = ET.fromstring(archive.read('[Content_Types].xml'))
+        overrides = [node.get('PartName').lstrip('/') for node in root if node.tag.endswith('Override')]
+        assert overrides == [f'{folder}/{body}', f'{folder}/media/image.png']
+        assert all(name in archive.namelist() for name in overrides)
+        assert next(iter(root)).get('Extension') == 'bin'
+    with zipfile.ZipFile(io.BytesIO(source.getvalue())) as archive:
+        assert archive.read('[Content_Types].xml') == content

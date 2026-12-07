@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MaterialsView } from "@/components/MaterialsView";
 import {
+  getMediaPreview,
   invoke,
   moveMaterial,
   previewMaterial,
@@ -19,6 +20,7 @@ import {
 } from "@/test/render";
 
 vi.mock("@/lib/api", () => ({
+  getMediaPreview: vi.fn(),
   invoke: vi.fn(),
   moveMaterial: vi.fn(),
   previewMaterial: vi.fn(),
@@ -215,6 +217,69 @@ async function previewRow(row: HTMLElement) {
   return await screen.findByRole("dialog");
 }
 describe("当前资料目录与文件预览", () => {
+  it("无 Markdown 的课程 XLSX 复用工作表预览并可切换单元格", async () => {
+    const base = structuredClone(tree);
+    Object.assign(findMaterial(base.root, "file-1")!, {
+      name: "成绩.xlsx",
+      can_preview: true,
+      markdown_ready: false,
+    });
+    vi.mocked(invoke).mockResolvedValue(base);
+    vi.mocked(getMediaPreview).mockResolvedValue({
+      kind: "xlsx",
+      name: "成绩.xlsx",
+      sheets: [{ name: "表一", rows: [["旧文本"]] }],
+    });
+    vi.mocked(previewMaterial).mockResolvedValue({
+      kind: "spreadsheet",
+      name: "成绩.xlsx",
+      format: "xlsx",
+      sheets: [
+        {
+          name: "表一",
+          rows: [
+            ["学生", "成绩"],
+            ["同学", "95"],
+          ],
+          row_count: 2,
+          column_count: 2,
+          truncated: false,
+        },
+        {
+          name: "表二",
+          rows: [["第二张表"]],
+          row_count: 1,
+          column_count: 1,
+          truncated: false,
+        },
+      ],
+    });
+    render(<MaterialsView />);
+    fireEvent.click(
+      await screen.findByRole("treeitem", { name: "自然语言处理" }),
+    );
+    fireEvent.click(
+      document.querySelector<HTMLElement>(
+        '[data-material-target-id="category:course-1:courseware"]',
+      )!,
+    );
+    fireEvent.click(
+      document.querySelector<HTMLElement>(
+        '[data-material-target-id="folder:1:courseware:10"]',
+      )!,
+    );
+    const row = await screen.findByRole("listitem", { name: "成绩.xlsx" });
+    await previewRow(row);
+    expect(await screen.findByRole("table", { name: "表一" })).toBeTruthy();
+    expect(previewMaterial).toHaveBeenCalledWith("file-1");
+    expect(getMediaPreview).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "表二" }));
+    expect(screen.getByRole("table", { name: "表二" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "A1 第二张表" }));
+    expect(screen.getByLabelText("单元格内容").textContent).toContain(
+      "第二张表",
+    );
+  });
   it("单击文件在浮层预览，关闭后仍保留目录", async () => {
     vi.mocked(previewMaterial).mockResolvedValue({
       kind: "text",

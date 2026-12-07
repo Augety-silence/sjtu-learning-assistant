@@ -1,6 +1,4 @@
-import { dateKey } from "@/v2/calendarData";
-import { ScheduleGrid } from "@/v2/ScheduleGrid";
-import "@/v2/Schedule.css";
+import "@/productionStyles";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { AITaskState } from "@/components/AITaskState";
@@ -9,12 +7,9 @@ import { ToastProvider } from "@/components/Toast";
 import { VideosView } from "@/components/VideosView";
 import { applyThemeMode } from "@/lib/theme";
 import type { ThemeMode } from "@/lib/types";
+import { dateKey } from "@/v2/calendarData";
+import { ScheduleGrid } from "@/v2/ScheduleGrid";
 import { V2Sync } from "@/v2/Shell";
-
-import "@/v2/design.css";
-import "@/v2/features.css";
-import "@/v2/video.css";
-import "@/ui-2.css";
 
 document.documentElement.dataset.uiRelease = "2";
 applyThemeMode("light");

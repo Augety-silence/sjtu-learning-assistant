@@ -149,6 +149,23 @@ class SystemConfigChanges:
             self._write(row)
             return self.dto(row)
 
+    def _release_rejected_reference(self, row):
+        ref = row["credential_ref"]
+        if not ref:
+            return
+        # 同一引用可支持多个提议；只在最后一个可执行提议放弃后撤销。
+        for path in self.root.iterdir():
+            if path.suffix != ".json" or path.stem == row["proposal_id"]:
+                continue
+            try:
+                other = self._read(path.stem, row["scope"])
+            except SensitiveConfigError:
+                continue
+            if (other.get("credential_ref") == ref and other["target"] == row["target"]
+                    and other["status"] in ("pending", "applying")):
+                return
+        self.vault.forget(ref)
+
     def act(self, identity, scope, action):
         with self.lock:
             row = self._read(identity, scope)
@@ -156,8 +173,6 @@ class SystemConfigChanges:
                 return self.dto(row)
             if action == "reject":
                 row["status"] = "rejected"
-                if row["credential_ref"]:
-                    self.vault.forget(row["credential_ref"])
             elif action == "apply":
                 if row["status"] != "pending":
                     return self.dto(row)
@@ -182,4 +197,6 @@ class SystemConfigChanges:
             else:
                 raise SensitiveConfigError("配置操作不受支持。")
             self._write(row)
+            if action == "reject":
+                self._release_rejected_reference(row)
             return self.dto(row)

@@ -430,10 +430,16 @@ class CampusWebService:
     def close(self):
         with self.lock:
             self.closed = True
-            if self.cloud_binding: self.cloud_binding.close()
-            if getattr(self, '_school_model_binding', None): self._school_model_binding.close()
-            if getattr(self, '_transcription_service', None): self._transcription_service.close()
+            bindings = (self.cloud_binding, getattr(self, '_school_model_binding', None),
+                        getattr(self, '_transcription_service', None))
             processes = tuple(self.processes.values())
+        for binding in bindings:
+            if binding is not None:
+                try:
+                    binding.close()
+                except Exception:
+                    import logging
+                    logging.getLogger(__name__).warning('校园网页关联服务关闭失败。')
         for process in processes:
             try:
                 process.stdin.close()

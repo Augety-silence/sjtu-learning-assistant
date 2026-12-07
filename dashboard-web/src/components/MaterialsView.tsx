@@ -78,21 +78,6 @@ function structuredPreviewText(preview: MediaPreviewResult) {
         )
         .join("\n\n") + suffix
     );
-  if (preview.kind === "xlsx")
-    return (
-      records(preview.sheets)
-        .map((sheet, index) => {
-          const rows = Array.isArray(sheet.rows) ? sheet.rows : [];
-          return `[${String(sheet.name ?? `Sheet ${index + 1}`)}]\n${rows
-            .map((row) =>
-              Array.isArray(row)
-                ? row.map((cell) => String(cell ?? "")).join("\t")
-                : "",
-            )
-            .join("\n")}`;
-        })
-        .join("\n\n") + suffix
-    );
   if (preview.kind === "ipynb")
     return (
       records(preview.cells)
@@ -420,7 +405,7 @@ export function MaterialsView({
       const extension = file.name.split(".").pop()?.toLocaleLowerCase() ?? "";
       const nextPreview =
         !file.markdown_ready &&
-        !["docx", "pptx"].includes(extension) &&
+        !["docx", "pptx", "xlsx"].includes(extension) &&
         structuredPreviewExtensions.has(extension)
           ? await getMediaPreview(file.source_id).then(
               (result): MaterialPreview => ({

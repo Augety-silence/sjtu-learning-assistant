@@ -54,7 +54,7 @@ npm --prefix dashboard-web ci --no-audit --no-fund
 npm --prefix dashboard-web run test
 npm --prefix dashboard-web run lint
 npm --prefix dashboard-web run build
-"$PYTHON_BIN" -m unittest discover -s tests -v
+"$PYTHON_BIN" -m pytest -vv -o faulthandler_timeout=120 tests
 "$PYTHON_BIN" scripts/check_licenses.py
 node scripts/check_licenses.mjs
 "$PYTHON_BIN" scripts/scan_secrets.py

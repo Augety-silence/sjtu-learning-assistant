@@ -116,3 +116,93 @@ def test_verification_does_not_probe_a_deselected_tool(manager):
         assert [call.args[1] for call in request.call_args_list] == ['list']
     finally:
         vault.close()
+
+
+@pytest.mark.parametrize('timeout', [True, None, '45', 0, -1, float('nan'), float('inf')])
+def test_import_rejects_invalid_timeouts_before_persisting(tmp_path, timeout):
+    manager = ExternalMCP(tmp_path / 'mcp.json')
+    with pytest.raises(MCPClientError, match='timeout'):
+        manager.import_config({'mcpServers': {'sample': {'command': 'synthetic', 'timeout': timeout}}})
+    assert not manager.path.exists()
+
+
+def test_request_obeys_custom_timeout_and_cancels_transport(tmp_path):
+    import asyncio
+    manager = ExternalMCP(tmp_path / 'mcp.json')
+    cancelled = threading.Event()
+    async def delayed(config, method, arguments=None):
+        try:
+            await asyncio.sleep(.1)
+            return 'too late'
+        finally:
+            cancelled.set()
+    with patch.object(manager, '_request', side_effect=delayed):
+        with pytest.raises(MCPClientError, match='TimeoutError'):
+            manager.request({'type': 'stdio', 'command': 'synthetic', 'timeout': .01}, 'list')
+    assert cancelled.is_set()
+
+
+def test_equivalent_manual_import_preserves_authorization_and_tool_choices(manager):
+    manager.update('sample', tools=['allowed'], permission='all')
+    before = manager.load()['sample']
+    manager.import_config({'mcpServers': {'sample': {'command': 'synthetic', 'transport': 'stdio', 'env': {}, 'headers': {}, 'args': []}}})
+    assert manager.load()['sample'] == before
+    assert len(manager.definitions()) == 1
+
+
+def test_equivalent_manual_import_preserves_encrypted_reference(manager):
+    from sjtu_learning_assistant.external_mcp import write_json
+    manager.update('sample', tools=['allowed'], permission='all')
+    data = manager.load()
+    data['sample']['config']['_credential_ref'] = 'synthetic-reference'
+    data['sample']['config']['env'] = {'TOKEN': ''}
+    write_json(manager.path, data)
+    before = manager.load()['sample']
+    actual = {**before['config'], 'env': {'TOKEN': 'synthetic-value'}}
+    with patch.object(manager, '_request_config', return_value=actual), patch.object(manager, '_protect_config', return_value=before['config']) as protect:
+        manager.import_config({'mcpServers': {'sample': {'command': 'synthetic', 'env': {'TOKEN': 'synthetic-value'}}}})
+    assert manager.load()['sample'] == before
+    protect.assert_not_called()
+
+
+@pytest.mark.parametrize('failure', ['credential', 'legacy_timeout'])
+def test_manual_import_can_recover_unreadable_or_invalid_previous_config(manager, failure):
+    from sjtu_learning_assistant.external_mcp import write_json
+    if failure == 'legacy_timeout':
+        data = manager.load()
+        data['sample']['config']['timeout'] = 'legacy-invalid'
+        write_json(manager.path, data)
+        manager.import_config({'mcpServers': {'sample': {'command': 'synthetic'}}})
+    else:
+        with patch.object(manager, '_request_config', side_effect=MCPClientError('synthetic missing credential')):
+            manager.import_config({'mcpServers': {'sample': {'command': 'synthetic'}}})
+    row = manager.load()['sample']
+    assert not row['enabled'] and row['tools'] == []
+    assert row['permission'] == 'read_only'
+    assert 'timeout' not in row['config']
+
+
+def test_request_default_timeout_is_preserved(tmp_path):
+    import asyncio
+    manager = ExternalMCP(tmp_path / 'mcp.json')
+    async def result(config, method, arguments=None):
+        return 'ready'
+    wait_for = asyncio.wait_for
+    with patch.object(manager, '_request', side_effect=result), patch('asyncio.wait_for', wraps=wait_for) as bounded:
+        assert manager.request({'type': 'stdio', 'command': 'synthetic'}, 'list') == 'ready'
+    assert bounded.call_args.kwargs['timeout'] == 45
+
+
+@pytest.mark.parametrize('timeout', [301, 3600, 3600.5])
+def test_long_timeout_preserves_legacy_configuration_and_request_behavior(tmp_path, timeout):
+    import asyncio
+    manager = ExternalMCP(tmp_path / 'mcp.json')
+    manager.import_config({'mcpServers': {'sample': {'command': 'synthetic', 'timeout': timeout}}})
+    config = manager.load()['sample']['config']
+    assert config['timeout'] == timeout
+    async def result(config, method, arguments=None):
+        return 'ready'
+    wait_for = asyncio.wait_for
+    with patch.object(manager, '_request', side_effect=result), patch('asyncio.wait_for', wraps=wait_for) as bounded:
+        assert manager.request(config, 'list') == 'ready'
+    assert bounded.call_args.kwargs['timeout'] == timeout

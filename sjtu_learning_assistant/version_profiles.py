@@ -6,11 +6,12 @@ import os
 from pathlib import Path
 import re
 import sqlite3
-from contextlib import closing
+from contextlib import closing, contextmanager
 import tempfile
 import uuid
 
 from .local_file_lock import exclusive_file_lock
+from .local_credential_store import validated_local_root
 
 
 class VersionProfileError(RuntimeError):
@@ -76,23 +77,32 @@ def copy_database(source, target):
         target.chmod(0o600)
 
 
-def prepare_profile(root, version, *, supported_revisions, settings_projector):
-    root = Path(root).absolute()
-    line = version_line(version)
-    if root.is_symlink():
-        raise VersionProfileError()
+@contextmanager
+def profile_write_lock(root):
+    """版本准备和配置导入共用文件锁，防止暴露未写完的配置。"""
+    root = validated_local_root(root, VersionProfileError)
     root.mkdir(parents=True, exist_ok=True)
     profiles = root / 'version-profiles'
     if profiles.is_symlink():
         raise VersionProfileError()
     profiles.mkdir(mode=0o700, exist_ok=True)
-    profile = profiles / line
     lock = profiles / 'profiles.lock'
     if lock.is_symlink():
         raise VersionProfileError()
     fd = os.open(lock, os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
     try:
         with exclusive_file_lock(fd):
+            yield profiles
+    finally:
+        os.close(fd)
+
+
+def prepare_profile(root, version, *, supported_revisions, settings_projector):
+    try:
+        root = validated_local_root(root, VersionProfileError)
+        line = version_line(version)
+        with profile_write_lock(root) as profiles:
+            profile = profiles / line
             if profile.exists():
                 if profile.is_symlink() or not (profile / 'profile.json').is_file():
                     raise VersionProfileError()
@@ -149,5 +159,3 @@ def prepare_profile(root, version, *, supported_revisions, settings_projector):
         raise
     except Exception:
         raise VersionProfileError() from None
-    finally:
-        os.close(fd)

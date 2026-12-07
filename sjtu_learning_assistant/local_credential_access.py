@@ -53,18 +53,35 @@ def snapshot_access(security, item):
     return rows
 
 
+def _current_application(security):
+    status, application = security.SecTrustedApplicationCreateFromPath(None, None)
+    _check(status)
+    return application
+
+
 def allow_local_access(security, access):
-    """原位只修改 decrypt ACL；其余授权和钥匙串加密保持。"""
+    """只把当前应用加入 decrypt ACL，保留选择器和其余授权。"""
     changed = False
     rows = _decrypt_acls(security, access)
     if not rows:
         raise LocalCredentialAccessError()
+    application = _current_application(security)
+    status, current_data = security.SecTrustedApplicationCopyData(application, None)
+    _check(status)
     for acl in rows:
         status, applications, description, selector = security.SecACLCopyContents(acl, None, None, None)
         _check(status)
-        if applications is not None or selector:
-            # None 表示本机应用均可解密该条目；selector=0 不再要求条目密码。
-            _check(security.SecACLSetContents(acl, None, description, 0))
+        trusted = list(applications or [])
+        already_trusted = False
+        for existing in trusted:
+            status, data = security.SecTrustedApplicationCopyData(existing, None)
+            _check(status)
+            if bytes(data) == bytes(current_data):
+                already_trusted = True
+                break
+        if not already_trusted:
+            trusted.append(application)
+            _check(security.SecACLSetContents(acl, trusted, description, selector))
             changed = True
     return changed
 
@@ -96,7 +113,7 @@ def ensure_application_access(security, service, account):
 def access_for_new_item(security, service):
     if not is_application_service(service):
         return None
-    status, access = security.SecAccessCreate(service, None, None)
+    status, access = security.SecAccessCreate(service, [_current_application(security)], None)
     _check(status)
     allow_local_access(security, access)
     return access

@@ -149,7 +149,7 @@ if __name__ == "__main__":
     unittest.main()
 
 class OfficeMarkdownPreviewTests(unittest.TestCase):
-    def test_spreadsheet_keeps_existing_markdown_preview(self):
+    def test_spreadsheet_missing_original_keeps_existing_markdown_preview(self):
         import tempfile
         from types import SimpleNamespace
         from unittest.mock import Mock
@@ -162,12 +162,13 @@ class OfficeMarkdownPreviewTests(unittest.TestCase):
                     service = DashboardService.__new__(DashboardService)
                     service._material_record = lambda _: SimpleNamespace(display_name='lecture.'+extension, filename='lecture.'+extension, content_type=None)
                     service._temporary_markdown_path = lambda _: markdown
-                    service._resolve_local_file = Mock(return_value=Path(directory) / ('lecture.'+extension))
+                    from sjtu_learning_assistant.dashboard_service import NotFoundError
+                    service._material_preview_payload = Mock(side_effect=NotFoundError('不可用'))
                     result = service.material_preview('fixture')
                     self.assertEqual(result['kind'], 'text')
                     self.assertEqual(result['text'], markdown.read_text(encoding='utf-8'))
                     self.assertTrue(result['name'].endswith(' · MD'))
-                    service._resolve_local_file.assert_not_called()
+                    service._material_preview_payload.assert_called_once_with('fixture')
 
     def test_word_and_ppt_prefer_original_even_when_markdown_exists(self):
         from types import SimpleNamespace

@@ -33,7 +33,7 @@ jobs:
       - name: 安装 Python 测试依赖
         run: python -m pip install -r requirements-dev.txt
       - name: 运行 Python 单元测试
-        run: python -m unittest discover -s tests -v
+        run: python -m pytest -vv -o faulthandler_timeout=120 tests
 
   windows-pytest:
     runs-on: windows-latest

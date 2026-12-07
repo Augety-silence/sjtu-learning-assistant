@@ -1,3 +1,4 @@
+import "@/productionStyles";
 import { useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { AIChatComposer } from "@/components/AIChatComposer";
@@ -16,16 +17,6 @@ import type { ViewName } from "@/lib/types";
 import { useMainSidebar } from "@/lib/useMainSidebar";
 import { V2Shell } from "@/v2/Shell";
 import videoUrl from "./assets/player-fixture.mp4";
-import "@/ui-2.css";
-import "@/v2/design.css";
-import "@/v2/features.css";
-import "@/v2/video.css";
-import "@/v2/extensions.css";
-import "@/v2/settings-controls.css";
-import "@/v2/workspace-refinement.css";
-import "@/v2/shared-motion.css";
-import "@/v2/monochrome.css";
-import "@/v2/control-focus.css";
 
 const settings = {
   theme_mode: "light",

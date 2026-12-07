@@ -106,6 +106,8 @@ def validate_office(payload: bytes, format: str) -> dict:
         if root.tag != f'{{{REL_NS}}}Relationships':
             raise OfficeDocumentError('Office 关系定义无效。')
         owner = _rels_owner(name)
+        if name != '_rels/.rels' and (posixpath.basename(posixpath.dirname(name)) != '_rels' or owner not in parts):
+            raise OfficeDocumentError('Office 关系定义缺少所属部件。')
         ids = {}
         for rel in root:
             ident, target = rel.get('Id'), rel.get('Target', '')

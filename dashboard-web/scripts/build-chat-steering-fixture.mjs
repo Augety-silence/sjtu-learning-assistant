@@ -1,8 +1,2 @@
-// 独立原生验收产物，不进入生产应用。
-import { build } from "vite";
-await build({
-  build: {
-    outDir: "chat-steering-preview-dist",
-    rollupOptions: { input: "tests/fixtures/chat-steering.html" },
-  },
-});
+// 保留既有入口；路径解析与构建参数统一由仓库脚本维护。
+import "../../scripts/build_chat_steering_fixture.mjs";

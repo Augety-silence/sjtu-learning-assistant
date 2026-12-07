@@ -92,3 +92,64 @@ def test_native_host_publishes_only_initialized_browser(monkeypatch, tmp_path, f
         assert process.browser is None and instances[0].closed and process.poll()==0
     else:
         assert process.browser.web=='ready' and process.poll() is None
+
+
+@pytest.mark.parametrize('method', ['terminate', 'kill'])
+def test_native_force_close_finishes_even_without_shutdown_callback(method):
+    import threading
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from sjtu_learning_assistant.campus_web_native_host import NativeCampusProcess, EventPipe
+    process = NativeCampusProcess.__new__(NativeCampusProcess)
+    process.browser = SimpleNamespace(shutdown=Mock())
+    process.closing = False
+    process.returncode = None
+    process.stdout = EventPipe()
+    process.done = threading.Event()
+    process.stdin = SimpleNamespace(close=lambda **kwargs: process.finish(**kwargs))
+    process.finish()
+    assert process.closing and process.poll() is None
+    getattr(process, method)()
+    assert process.done.is_set() and process.poll() == 0
+    assert list(process.stdout) == []
+
+
+@pytest.mark.parametrize('method', ['terminate', 'kill'])
+def test_native_force_close_requests_main_thread_cleanup_even_when_delivery_is_delayed(monkeypatch, method):
+    import sys, threading
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from sjtu_learning_assistant.campus_web_native_host import NativeCampusProcess, EventPipe, CommandPipe
+    queued = []
+    monkeypatch.setitem(sys.modules, 'Foundation', SimpleNamespace(NSThread=SimpleNamespace(isMainThread=lambda: False)))
+    monkeypatch.setitem(sys.modules, 'PyObjCTools', SimpleNamespace(AppHelper=SimpleNamespace(callAfter=lambda callback, **kwargs: queued.append((callback, kwargs)))))
+    process = NativeCampusProcess.__new__(NativeCampusProcess)
+    process.browser = SimpleNamespace(shutdown=Mock())
+    process.closing = False
+    process.returncode = None
+    process.stdout = EventPipe()
+    process.done = threading.Event()
+    process.stdin = CommandPipe(process)
+    getattr(process, method)()
+    assert process.done.is_set() and process.poll() == 0
+    assert len(queued) == 1
+    callback, kwargs = queued[0]
+    callback(**kwargs)
+    process.browser.shutdown.assert_called_once()
+    process.complete()
+    assert list(process.stdout) == []
+
+
+def test_native_shutdown_failure_still_closes_event_reader():
+    import threading
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from sjtu_learning_assistant.campus_web_native_host import NativeCampusProcess, EventPipe
+    process = NativeCampusProcess.__new__(NativeCampusProcess)
+    process.browser = SimpleNamespace(shutdown=Mock(side_effect=RuntimeError('synthetic failure')))
+    process.closing = False
+    process.returncode = None
+    process.stdout = EventPipe()
+    process.done = threading.Event()
+    process.finish()
+    assert process.done.is_set() and list(process.stdout) == []

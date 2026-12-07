@@ -78,7 +78,12 @@ class SensitiveConfigVault:
 
     def seal(self, scope, value):
         if REF.fullmatch(value):
-            return value
+            with self.lock:
+                self._prune()
+                row = self.entries.get(value)
+                if row is None or row["scope"] != scope or row.get("revoked"):
+                    raise SensitiveConfigError("密钥引用已过期或不属于当前会话，请重新输入配置。")
+                return value
         if not value or len(value.encode("utf-8")) > 8192:
             raise SensitiveConfigError("敏感配置值不能为空或过长，请在系统设置中输入。")
         with self.lock:
@@ -86,7 +91,7 @@ class SensitiveConfigVault:
             if self.cipher is None:
                 self.cipher = Fernet(Fernet.generate_key())
             for ref, row in self.entries.items():
-                if row["scope"] == scope and not row.get('revoked') and self._open(row) == value:
+                if row["scope"] == scope and not row.get('revoked') and row["target"] is None and self._open(row) == value:
                     return ref
             if len(self.entries) >= 256:
                 raise SensitiveConfigError("暂存配置已达上限，请先确认或放弃已有提议。")
@@ -99,13 +104,13 @@ class SensitiveConfigVault:
         with self.lock:
             self._prune()
             known = sorted(((self._open(row), ref) for ref, row in self.entries.items()), key=lambda item: -len(item[0]))
+        storage_scope = scope if trusted else "untrusted:" + scope
         parts = re.split(r'(\[masked_config_[a-f0-9]{32}\])',text)
         for index in range(0,len(parts),2):
             for value, ref in known:
                 if len(value)>=8 and value in parts[index]:
-                    parts[index]=parts[index].replace(value,self.seal(scope,value) if trusted else ref)
+                    parts[index]=parts[index].replace(value,self.seal(storage_scope,value))
         text=''.join(parts)
-        storage_scope = scope if trusted else "untrusted:" + scope
         def labelled(match):
             value = match["value"]
             quote = value[0] if value[0] in "\"'" and value[-1] == value[0] else ""
@@ -149,15 +154,15 @@ class SensitiveConfigVault:
             if (isinstance(headers,dict) and all(isinstance(item,str) for item in headers.values())
                     and headers.get('type') not in ('object','array','string','number','integer','boolean','null')):
                 prepared['headers']={key:self.seal(scope if trusted else 'untrusted:'+scope,item)
-                                     if isinstance(item,str) and item and item not in PLACEHOLDERS
+                                     if isinstance(item,str) and item and item not in PLACEHOLDERS and not REF.fullmatch(item)
                                      else item for key,item in headers.items()}
             if isinstance(prepared.get('args'), list):
                 args = list(prepared['args'])
                 for index, prefix, secret in credential_args(args):
-                    if secret and secret not in PLACEHOLDERS:
+                    if secret and secret not in PLACEHOLDERS and not REF.fullmatch(secret):
                         args[index] = prefix + self.seal(scope if trusted else 'untrusted:'+scope, secret)
                 prepared['args'] = args
-            return {key: self.seal(scope if trusted else "untrusted:"+scope, item) if SECRET_FIELD.fullmatch(str(key)) and isinstance(item, str) and item and item not in PLACEHOLDERS else self.safe(scope, item, trusted=trusted) for key, item in prepared.items()}
+            return {key: self.seal(scope if trusted else "untrusted:"+scope, item) if SECRET_FIELD.fullmatch(str(key)) and isinstance(item, str) and item and item not in PLACEHOLDERS and not REF.fullmatch(item) else self.safe(scope, item, trusted=trusted) for key, item in prepared.items()}
         if isinstance(value, (tuple, list)):
             return [self.safe(scope, item, trusted=trusted) for item in value]
         return value

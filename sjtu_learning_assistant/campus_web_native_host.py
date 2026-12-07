@@ -28,11 +28,11 @@ class CommandPipe:
         from PyObjCTools import AppHelper
         for line in self.buffer.splitlines():AppHelper.callAfter(self.process.handle,json.loads(line))
         self.buffer=''
-    def close(self):
+    def close(self, *, force=False):
         from PyObjCTools import AppHelper
         import Foundation
-        if Foundation.NSThread.isMainThread():self.process.finish()
-        else:AppHelper.callAfter(self.process.finish)
+        if Foundation.NSThread.isMainThread():self.process.finish(force=force)
+        else:AppHelper.callAfter(self.process.finish, force=force)
 
 class NativeCampusProcess:
     def __init__(self,root,profile,site,view_provider):
@@ -65,11 +65,19 @@ class NativeCampusProcess:
                     self.last_mount_revision=revision
                 # 侧栏可见性属于布局，后台跳转站点不能阻止当前布局的隐藏请求。
             self.browser.handle(value)
-    def finish(self):
-        if self.returncode is not None or getattr(self,'closing',False):return
+    def finish(self, *, force=False):
+        if self.returncode is not None and not force:return
+        if getattr(self,'closing',False):
+            if force:self.complete()
+            return
         self.closing=True
-        if self.browser is not None:self.browser.shutdown()
-        else:self.complete()
+        try:
+            if self.browser is not None:self.browser.shutdown()
+            else:self.complete()
+        except Exception:
+            self.complete()
+        finally:
+            if force:self.complete()
     def complete(self):
         if self.returncode is not None:return
         self.returncode=0
@@ -84,8 +92,10 @@ class NativeCampusProcess:
                 Foundation.NSRunLoop.currentRunLoop().runMode_beforeDate_(Foundation.NSDefaultRunLoopMode,Foundation.NSDate.dateWithTimeIntervalSinceNow_(.03))
         elif not self.done.wait(timeout):raise subprocess.TimeoutExpired('campus-native-host',timeout)
         return self.returncode
-    def terminate(self):self.stdin.close()
-    def kill(self):self.stdin.close()
+    def terminate(self):
+        try:self.stdin.close(force=True)
+        finally:self.complete()
+    def kill(self):self.terminate()
 
 def native_launcher(view_provider):
     def launch(args,**kwargs):

@@ -12,6 +12,7 @@ from sjtu_learning_assistant.media_features import DEFAULT_LIMITS, MediaFeatureE
 
 LIMITS = replace(DEFAULT_LIMITS, max_archive_entries=8192)
 REL_NS = 'http://schemas.openxmlformats.org/package/2006/relationships'
+CONTENT_NS = 'http://schemas.openxmlformats.org/package/2006/content-types'
 MACRO = re.compile(r'(?:^|/)(?:vbaproject\.bin|macros?|activex|customui)(?:/|$)', re.I)
 EMBED = re.compile(r'(?:^|/)(?:embeddings?|oleobjects?)(?:/|$)', re.I)
 
@@ -47,6 +48,7 @@ def office_preview(payload: bytes, filename: str) -> dict:
     output = io.BytesIO()
     try:
         names = {info.filename for info in infos}
+        removed_parts = {name for name in names if EMBED.search(name)}
         required = 'word/document.xml' if format == 'docx' else 'ppt/presentation.xml'
         if required not in names or '[Content_Types].xml' not in names:
             raise MediaFeatureError('Office 文件缺少文档主体。')
@@ -64,7 +66,15 @@ def office_preview(payload: bytes, filename: str) -> dict:
                     xml_bytes += len(data)
                     if xml_bytes > 64 * 1024**2: raise MediaFeatureError('Office XML 总大小超过预览限制。')
                     root = _xml_root(data, LIMITS)
-                    if name.endswith('.rels'):
+                    if name == '[Content_Types].xml':
+                        changed = False
+                        for node in list(root):
+                            if node.tag == f'{{{CONTENT_NS}}}Override' and node.get('PartName', '').lstrip('/') in removed_parts:
+                                root.remove(node); changed = True
+                        if changed:
+                            ET.register_namespace('', CONTENT_NS)
+                            data = ET.tostring(root, encoding='utf-8', xml_declaration=True)
+                    elif name.endswith('.rels'):
                         owner = posixpath.dirname(posixpath.dirname(name))
                         changed = False
                         for rel in list(root):

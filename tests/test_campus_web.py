@@ -111,3 +111,19 @@ def test_native_rpc_preserves_conflict_category():
     import pytest
     with pytest.raises(CampusWebError) as error:service.rpc('questionnaire','default',{'operation':'inspect'})
     assert error.value.category=='conflict' and error.value.retryable is True
+
+
+def test_close_releases_all_processes_even_if_bindings_fail():
+    from unittest.mock import Mock
+    service = CampusWebService(Path('/tmp/synthetic-cleanup'), supported=True)
+    service.cloud_binding = Mock()
+    service.cloud_binding.close.side_effect = RuntimeError('synthetic failure')
+    service._school_model_binding = Mock()
+    service._transcription_service = Mock()
+    processes = [Process(), Process()]
+    service.processes = dict(zip(('default', 'secondary'), processes))
+    service.close()
+    assert service.closed
+    assert all(process.stdin.closed and process.poll() == 0 for process in processes)
+    service._school_model_binding.close.assert_called_once()
+    service._transcription_service.close.assert_called_once()

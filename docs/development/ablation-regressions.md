@@ -90,3 +90,57 @@ Python 许可证、npm 186 个生产依赖、许可证回归 3 项、秘密模�
 本工作分支 push 不自动触发现有 CI；本批未手动派发包含双端打包的工作流。上传后按完整 SHA 查询，没有新运行则记录未运行；不能借用基线成功。源码版本保持 2.1.4，不签发安装包或移动标签。
 
 同步回读：源码与四份维护文档已上传，2026-12-07 01:48 北京时间本机、远端及 GitHub API 均为 d250d651c83a5d6d0245f7bd972a9e5980c7e6bd，工作区干净。已从 GitHub 下载该分支到隔离云端目录并确认相同 SHA；上述两个新 SHA 的 CI 查询均无运行记录。后续同步状态文档提交不改变源码。
+
+
+## 定时审计结果的本机修复闭环（2026-12-07）
+
+固定主仓库 /Users/bytedance/Projects/sjtu-sso-2.1.0；origin https://github.com/Augety-silence/sjtu-learning-assistant.git；分支 aime/1796044800-sso-210。起点 b09373077524de30484faae67643e5e220bce825。源码保持 2.1.4，用户追加授权本机实装；不移动发行标签或签发正式 Release。
+
+取回六份定时报告的22条原确认记录，逐项复核后21条落到源码。04点报告的裸 IPv6 NO_PROXY 在项目本机 httpx0.28.1/Python3.12.15未复现，保留合法代理行为，补兼容回归。07点实际产物为模板，仍无本次审计报告；14条平台/真实环境假设不自动升级成确认缺陷。GPT-6.1 Sol Max强制绑定未确认。本批不调整定时任务。
+
+| 记录 | 位置与触发/影响 | 本机处置及回归 |
+| --- | --- | --- |
+| 02-01 | local_credential_access：decrypt ACL变成任意应用读取 | 仅加入当前可信应用，保留原selector/可信应用/非decrypt授权，收紧旧全应用ACL；test_local_credential_access、test_native_asr_keychain |
+| 02-02 | update_installer：错误版本Windows EXE先执行后校验 | PE版本验证前置；HEAD原函数注入独立进程证实旧实现先执行一次；test_automatic_update |
+| 02-03 | local_credential_store/version_profiles/version_bridge：自定义祖先链接重定向写入 | 共用实际根边界校验，拒绝自定义symlink/junction，允许root拥有的macOS /tmp /var /etc别名；test_local_credential_store、test_version_profiles |
+| 02-04 | portable_profile：profile写失败时凭据已提交、残留半成品 | 复用版本目录文件锁，完整暂存后发布并提交凭据；失败清理本批目录，保留已有目录/凭据；test_portable_profile |
+| 02-05 | sensitive_config：跨scope、target、revoked引用不能回读 | seal校验作用域与生命周期，工具原文回读重新封入untrusted scope，已绑定值重输入生成新引用；test_sensitive_config |
+| 02-06 | system_config_changes：拒绝一个提议作废另一共享引用 | 成功保存拒绝状态后，只在最后一个可执行提议放弃时forget；test_sensitive_config |
+| 02-07 | credential_migration：枚举失败次数冒充账户数 | 总数未知时pending_entry_count=null，区分已知失败账户与失败服务；旧version1整数回执可读；test_credential_migration |
+| 03-01 | external_mcp：timeout被接受但仍固定45秒 | 复用有限正数校验并传wait_for；默认45秒，保留301/3600/3600.5兼容，不新增无依据上限；test_external_mcp_lifecycle |
+| 03-02 | external_mcp：等价手动导入清连接/权限/工具 | 复用规范化和本机解密配置作比较，等价保留整行及引用；真实变更重置、旧损坏配置可恢复；同上 |
+| 03-03 | AIExternalMCP：Tavily既有工具名无测试按钮 | search/tavily_search/tavily-search同一条件；AIExternalMCPSearch.test.tsx |
+| 04-01 | 校园HTTP：报告称裸::1导致默认初始化崩溃 | 本机合成环境下未复现；三服务默认构造成功，校园/IPv6 bypass与其他域合法代理路由均验证；test_campus_http_environment。未改代理策略；其他异常代理的云端根因仍待环境证据 |
+| 05-01 | ai_runtime：scope退出返回None，调用抛TypeError | 恢复可调用默认/外层检查器，覆盖异常退出与嵌套；test_ai_runtime |
+| 06-01 | office_preview：删嵌入对象仍留Content_Types Override | 清理实际被删除部件的Override，保留Default/普通部件/原件；test_office_preview |
+| 06-02 | office_integrity：孤儿.rels被当完整关系 | 检查_rels目录及所属部件，三种真实库生成包均拒绝孤儿关系；test_office_documents |
+| 06-03 | dashboard_service/MaterialsView：课程XLSX走文本而丢既有富预览 | 复用office_preview及SpreadsheetPreview；原件/云端/公式/双表/冻结行/有界读取/MD恢复；test_dashboard_spreadsheet_preview、test_material_tree、MaterialsView.test.tsx |
+| 06-04 | office_documents：PPT schema公布未实现page_break | PPT参数只公布已实现类型/字段，Word分页保留；真实PPT生成及jsonschema回归；test_office_documents |
+| 08-01 | campus_web：binding.close异常跳过浏览器释放 | 快照后逐个释放、独立处理错误，保证后续进程关闭；test_campus_web |
+| 08-02 | campus_web_native_host：closing阻断terminate/kill | 强制路径确保complete，保留主线程调度与晚到释放；test_campus_web_dock |
+| 08-03 | 四个fixture：样式入口与生产分叉 | PreviewNative/ScrollMotion/Refinement/v2VisualAudit复用productionStyles；联合Vite编译通过 |
+| 08-04 | package_macos_zip：-O跳过关键assert | 显式异常保留平台/路径/解包摘要校验；正常及优化模式正反路径10项；test_package_macos_zip |
+| 08-05 | build_macos_app/CI：unittest遗漏pytest用例 | 改用既有pytest入口；同一MCP测试unittest收集0而pytest收集及通过25 |
+| 08-06 | chat-steering两入口分叉，旧入口根目录构建失败 | 保留旧入口并import规范脚本；两个cwd实际构建及语法通过，规范脚本未改 |
+
+### Agent责任与证据
+
+credentials_repair唯一修改9源码：credential_migration、local_credential_access、local_credential_store、portable_profile、sensitive_config、system_config_changes、update_installer、version_bridge、version_profiles；8测试：test_automatic_update、test_credential_migration、test_local_credential_access、test_local_credential_store、test_native_asr_keychain、test_portable_profile、test_sensitive_config、test_version_profiles。新增17项回归，改正3个原ACL宽权限断言。责任8组162 passed/10子测试；跨模块17组332 passed/7子测试。
+
+backend_repair唯一修改7源码：external_mcp、ai_runtime、office_preview、office_integrity、office_documents、campus_web、campus_web_native_host；6测试：test_external_mcp_lifecycle、test_ai_runtime、test_office_preview、test_office_documents、test_campus_web、test_campus_web_dock。八类基线22 failed/43 passed，23组修复后322 passed/28子测试；去掉无契约依据的timeout上限后MCP四文件76 passed。
+
+frontend_build_repair唯一修改两组件、四fixture、两个组件测试、ZIP脚本/测试、macOS构建、CI和旧chat-steering入口共13文件。ZIP基线4个-O场景错误放行，Tavily UI基线2失败，XLSX组件基线1失败，旧入口UNRESOLVED_ENTRY。修复后Python35项、前端四文件22项、tsc/Biome/四fixture/两个构建入口/脚本语法通过。
+
+主Agent负责dashboard_service.py、test_material_tree.py及两个新测试test_dashboard_spreadsheet_preview.py、test_campus_http_environment.py；XLSX基线4失败/3通过，修复后八组103 passed/18子测试。主Agent还负责维护文档、整合、索引/提交/同步与本机安装。各Agent均核对固定仓库/分支/HEAD；没有子Agent操作共享Git索引或覆盖他人修改，已停止编辑。
+
+### 本机统一验证
+
+后端全量：2798 passed、931 subtests passed、1 skipped。
+
+前端全量：105个文件、762项通过；lint、TypeScript和生产构建通过。
+
+使用项目要求Python3.12.15、Node22.22.0/npm10.9.4，解释器只借既有依赖，PYTHONPATH固定主仓库。隔离HOME为/private/tmp/sjtu-iteration-full-home，null keyring、合成配置与受控传输，不访问真实密钥。首轮执行通道无返回且未产生日志，未记通过；恢复后实际复跑。
+
+真实校园授权、Windows实机、复杂Office全场景和真实Keychain ACL仍未作完整验收；额外Security内存只读核对未返回并取消等待，不计通过。受控Native/Windows回归不冒充实机。秘密模式扫描跳过非UTF-8二进制的边界继续保留。
+
+安装与上传由后续实际回执记录；构建成功不等于已安装，旧基线CI成功不能替代本批SHA。旧run47674128255已重新回读completed/success，起点b093730的workflow_runs为空。本分支push不自动触发CI，应对新SHA派发并记录实际状态。

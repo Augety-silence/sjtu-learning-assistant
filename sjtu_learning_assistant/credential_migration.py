@@ -44,9 +44,16 @@ def _receipt(raw):
         if (type(value) is not dict or value.get('version') != 1
                 or value.get('state') not in {'complete', 'authorization_required', 'source_unavailable', 'conflict', 'invalid_source'}):
             raise ValueError()
-        if (type(value.get('pending_entry_count', 0)) is not int
-                or not 0 <= value.get('pending_entry_count', 0) <= 100_000
+        pending = value.get('pending_entry_count', 0)
+        if ((pending is not None and (type(pending) is not int or not 0 <= pending <= 100_000))
                 or type(value.get('unified_source_checked', False)) is not bool):
+            raise ValueError()
+        for name in ('known_pending_entry_count', 'pending_service_count'):
+            if name in value and (type(value[name]) is not int or not 0 <= value[name] <= 100_000):
+                raise ValueError()
+        if ('pending_entry_count_known' in value
+                and (type(value['pending_entry_count_known']) is not bool
+                     or value['pending_entry_count_known'] != (pending is not None))):
             raise ValueError()
         return value
     except Exception:
@@ -74,6 +81,10 @@ def migration_status(store=None):
         document = _validated(raw)
         return dict(state=receipt['state'], completed=False, system_status=receipt.get('system_status'),
                     pending_entry_count=receipt.get('pending_entry_count', 0),
+                    # 旧版只记录失败请求数，不能据此确认实际待迁移账户数。
+                    pending_entry_count_known=receipt.get('pending_entry_count_known', False),
+                    known_pending_entry_count=receipt.get('known_pending_entry_count'),
+                    pending_service_count=receipt.get('pending_service_count'),
                     stored_entry_count=len(document['entries']))
     except Exception:
         return dict(state='invalid_local_state', completed=False)
@@ -143,6 +154,8 @@ class NativeCredentialReader:
 
     def read_source(self, *, allow_one_time_read=False, existing_document=None, resume_unified=False):
         self.failures = []
+        self.pending_entry_count = 0
+        self.pending_service_count = 0
         existing_document = existing_document or empty_document()
         if resume_unified:
             document = empty_document()
@@ -162,6 +175,7 @@ class NativeCredentialReader:
                                         native.kSecMatchLimit: native.kSecMatchLimitAll}, allow_one_time_read)
             except MigrationError as error:
                 self.failures.append(error)
+                self.pending_service_count += 1
                 continue
             for row in rows or []:
                 account = row.get(native.kSecAttrAccount)
@@ -181,6 +195,7 @@ class NativeCredentialReader:
                 except MigrationError as error:
                     failed = True
                     self.failures.append(error)
+                    self.pending_entry_count += 1
                     continue
                 document['entries'][identity] = dict(service=service, account=account, value=value)
             if not failed and service in LEGACY_SERVICES and service not in document['legacy_scanned']:
@@ -254,16 +269,21 @@ def migrate_credentials(*, store=None, reader_factory=None, check_only=False, al
                              failures[0] if failures else None)
         state = pending_error.state if pending_error else 'complete'
         status = pending_error.status if pending_error else None
+        known_pending = getattr(reader, 'pending_entry_count', len(failures))
+        pending_services = getattr(reader, 'pending_service_count', 0)
+        counts = dict(pending_entry_count=None if pending_services else known_pending,
+                      known_pending_entry_count=known_pending, pending_service_count=pending_services,
+                      pending_entry_count_known=not bool(pending_services))
         report.update(system_keychain_accessed=True, source_entry_count=len(source['entries']),
                       stored_entry_count=len(merged['entries']), preserved_local_deletions=suppressed,
-                      pending_entry_count=len(failures))
+                      **counts)
         if check_only:
             report.update(ok=not failures, state=state if failures else 'ready_to_migrate')
             if type(status) is int:
                 report['system_status'] = status
             return report
         complete = json.dumps(dict(version=1, state=state, source_entry_count=len(source['entries']),
-                                   pending_entry_count=len(failures), system_status=status,
+                                   **counts, system_status=status,
                                    unified_source_checked=getattr(reader, 'unified_source_checked', False)))
         expected = {DOCUMENT_KEY: raw_local, MIGRATION_KEY: raw_receipt}
         updates = {DOCUMENT_KEY: json.dumps(merged, ensure_ascii=False), MIGRATION_KEY: complete}

@@ -22,6 +22,13 @@ class MCPClientError(RuntimeError):
     pass
 
 
+def request_timeout(config):
+    timeout = config.get('timeout', 45)
+    if type(timeout) not in (int, float) or not 0 < timeout < float('inf'):
+        raise MCPClientError('timeout 必须为有限的正数秒数。')
+    return timeout
+
+
 def write_json(path: Path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix='.extension-', dir=path.parent)
@@ -220,6 +227,7 @@ class ExternalMCP:
             transport = {'http':'streamable-http','streamableHttp':'streamable-http'}.get(transport, transport)
             if transport not in ('stdio','streamable-http','sse'):
                 raise MCPClientError('支持 stdio、Streamable HTTP 和 SSE 服务。')
+            request_timeout(config)
             row = dict(config, type=transport)
             row.pop('transport', None)
             if transport == 'stdio':
@@ -253,7 +261,17 @@ class ExternalMCP:
             if len(set(data)|set(clean))>MAX_SERVICES:
                 raise MCPClientError(f'最多保存 {MAX_SERVICES} 个服务。')
             for name, config in clean.items():
-                # 更新配置需重新连接，不沿用上一版本工具的授权。
+                if name in data:
+                    try:
+                        actual = {key: value for key, value in self._request_config(data[name]['config']).items()
+                                  if not key.startswith('_')}
+                        previous = self.normalize_config({'mcpServers': {name: actual}})[name]
+                    except MCPClientError:
+                        # 旧凭据丢失或旧字段无效时，仍允许用完整新配置恢复服务。
+                        previous = None
+                    if config == previous:
+                        continue
+                # 真实配置变更需重新连接，不沿用上一版本工具的授权。
                 data[name] = {'config':self._protect_config(name, config),'enabled':False,'permission':'read_only','tools':[],'error':''}
             write_json(self.path, data)
         return self.list()
@@ -282,8 +300,9 @@ class ExternalMCP:
                     return response.model_dump(by_alias=True, exclude_none=True)
 
     def request(self, config, method, arguments=None):
+        timeout = request_timeout(config)
         async def bounded():
-            return await asyncio.wait_for(self._request(config,method,arguments), timeout=45)
+            return await asyncio.wait_for(self._request(config,method,arguments), timeout=timeout)
         try:
             return asyncio.run(bounded())
         except MCPClientError:

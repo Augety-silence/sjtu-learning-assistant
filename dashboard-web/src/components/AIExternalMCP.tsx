@@ -319,7 +319,9 @@ export function AIExternalMCP() {
                 </label>
               ))}
             </div>
-            {current.tools.some((t) => t.name === "search") && (
+            {current.tools.some((t) =>
+              ["search", "tavily_search", "tavily-search"].includes(t.name),
+            ) && (
               <form
                 className="extension-search-test"
                 onSubmit={async (e) => {

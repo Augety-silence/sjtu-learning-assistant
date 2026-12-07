@@ -29,3 +29,6 @@ Windows 另安装 `requirements-windows.txt`，虚拟环境解释器位于 `.ven
 当前已确认的审查缺陷、回归测试入口与验收边界见[消融审查修复记录](ablation-regressions.md)。
 
 macOS 隔离 HOME 使用真实路径 /private/tmp，/tmp 符号链接会触发归档安全校验。本批源码提交 3489aa38f34ec5bd5f08ffb25afae34d4db19e06，回归、Agent 责任和定时只读审计安排见 ablation-regressions.md 与根目录 PROJECT_HANDOFF.md。本工作分支 push 不自动触发 CI，须按完整 SHA 记录实际状态。
+
+
+本机追加迭代已修复21项已有实现缺陷，22条处置/Agent责任/实装与同步接续见上述修复记录和PROJECT_HANDOFF。统一结果：后端 2798 passed、931 subtests passed、1 skipped；前端 105个文件、762项通过；lint、TypeScript和生产构建通过。源码保持2.1.4，按精确提交区分本次构建，正式发行独立处理。

@@ -99,3 +99,33 @@ def test_schema_is_closed_and_refuses_unknown_document_fields():
     assert office_tool_schemas()['propose_office_document'][1]['additionalProperties'] is False
     with pytest.raises(OfficeDocumentError): generate_office('docx', {**word_spec(), 'command': 'rm'})
     with pytest.raises(OfficeDocumentError): generate_office('docx', {'title': '测试', 'blocks': [{'type': 'table', 'rows': [['a','b'], ['c']]}]})
+
+
+@pytest.mark.parametrize('format,spec,folder,body', [
+    ('docx', {'title': '合成', 'blocks': [{'type': 'paragraph', 'text': '内容'}]}, 'word', 'document.xml'),
+    ('pptx', {'title': '合成', 'slides': [{'title': '内容', 'blocks': [{'type': 'paragraph', 'text': '正文'}]}]}, 'ppt', 'presentation.xml'),
+    ('xlsx', {'title': '合成', 'sheets': [{'name': '内容', 'rows': [['标题'], ['数据']]}]}, 'xl', 'workbook.xml'),
+])
+def test_reject_orphan_relationship_part_even_when_target_exists(format, spec, folder, body):
+    data, _ = generate_office(format, spec)
+    output = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as source, zipfile.ZipFile(output, 'w') as target:
+        for item in source.infolist():
+            target.writestr(item.filename, source.read(item))
+        target.writestr(f'{folder}/_rels/missing.xml.rels', f'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="synthetic" Target="{body}"/></Relationships>')
+    with pytest.raises(OfficeDocumentError, match='所属部件'):
+        validate_office(output.getvalue(), format)
+
+
+def test_ppt_schema_accepts_only_implemented_blocks_and_fields():
+    import jsonschema
+    schema = office_tool_schemas()['propose_office_document'][1]
+    document = {'title': '合成', 'slides': [{'title': '内容', 'blocks': [{'type': 'paragraph', 'text': '正文'}]}]}
+    payload = {'path': 'test.pptx', 'document': document}
+    jsonschema.validate(payload, schema)
+    generate_office('pptx', document)
+    for block in ({'type': 'page_break'}, {'type': 'heading', 'text': '正文', 'level': 1}, {'type': 'bullets', 'items': ['正文'], 'ordered': True}):
+        document['slides'][0]['blocks'] = [block]
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.validate(payload, schema)
+    jsonschema.validate({'path': 'test.docx', 'document': {'title': '合成', 'blocks': [{'type': 'page_break'}]}}, schema)
