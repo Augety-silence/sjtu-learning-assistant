@@ -6,6 +6,18 @@
 
 [下载最新正式版](https://github.com/Augety-silence/sjtu-learning-assistant/releases/latest) · [2.1.4 发行说明](docs/releases/v2.1.4.md) · [文档中心](docs/README.md)
 
+## 产品展示与组件库
+
+[打开交互展示](https://augety.top/sjtu-learning-assistant/?path=/story/%E4%BA%A7%E5%93%81%E5%B1%95%E7%A4%BA-%E4%BA%A7%E5%93%81%E4%B8%8E%E7%BB%84%E4%BB%B6--showcase) · [组件实现与契约](dashboard-web/src/ui/README.md)
+
+展示直接使用桌面应用的生产页面、导航、组件和主题。可以操作课程资料、视频、日程、消息、云盘及 AI 演示，查看五类组件的预览与真实源码。全部 51 条 Story 共用已有实现，展示数据保存在内存中。
+
+![学习助手概览：真实生产页面，合成课程数据](docs/images/overview.png)
+
+![组件库：搜索、控件状态与真实源码切换](docs/images/components.png)
+
+截图来自已发布展示页。真实登录、系统权限、文件操作及模型请求在桌面应用执行；网页演示不作为校园服务实机验收。
+
 ## 开始使用
 
 1. 下载 Apple Silicon Mac 的 DMG，或 Windows 10/11 x64 的安装器；Windows 也可选择便携 ZIP。

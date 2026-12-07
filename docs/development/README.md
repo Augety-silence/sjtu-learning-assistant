@@ -38,3 +38,6 @@ macOS 隔离 HOME 使用真实路径 /private/tmp，/tmp 符号链接会触发�
 
 
 最新续审从efd06c4开始，三个子Agent及主Agent完成13类既有缺陷修复、25后端和8前端新增回归；责任/实际覆盖/验证/云端与GitHub身份见ablation-regressions.md最新闭环段。后端全量2823 passed、931 subtests passed、1 skipped；前端105文件/770项、lint、TypeScript和生产构建通过；许可证、秘密模式和文档检查通过，源码ebd770bc7adace742168d2fdcb435d02ebf19635已同步，新CI47857465388七项全部成功；平台跳过数/冻结包验证和最终维护提交见交接。本轮仅源码交付，安装和正式发行独立，源码仍2.1.4。
+
+
+2026-12-08三Agent继续分批审计与现有产品展示：后端19新增行为测试/5子测试，2842 passed/936子测试/1 skipped；前端新增9项，107文件779项通过。Storybook已有组件和生产App直接用于公开交互展示，README含真实截图；类型/lint/生产及Storybook构建通过。宿主释放补修、来源证据与精确SHA CI/Pages关系见ablation-regressions.md、PROJECT_HANDOFF.md及dashboard-web/src/ui/README.md。

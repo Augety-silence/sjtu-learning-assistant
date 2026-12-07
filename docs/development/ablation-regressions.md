@@ -253,3 +253,8 @@ showcase唯一修改12前端源码、测试和Storybook配置文件，复用@/ui
 主Agent全量前端107文件778项通过，60.92秒；Agent的Storybook类型、lint368文件、生产build9.88秒和Storybook build22.33秒通过。新增8项测试验证桥接状态及生产UI发送/停止/目录动作。storybook-static为忽略的构建产物，不提交依赖、日志和个人配置。
 
 后端第一批ed2b4729db121fa1e2977da7fbde297371d29324已正常推送，本机与远端相同。两Agent交叉只读核对原配置、事务/回滚、迁移和缓存，未形成新增回归；独立关联68项/75子测试通过。公开部署、截图、新CI及精确SHA在后续记录；参考与源码职责映射见dashboard-web/src/ui/README.md，REA静态覆盖有限，不声称全站及所有桌面服务1:1验收。
+
+
+第三轮发布复核：PreviewEnvironment退出固定history.replaceState(null)且delete原productPreview标记，破坏宿主状态。showcase唯一修改PreviewEnvironment和PreviewBridgeLifecycle测试，保存/还原原状态与标记；基线1 failed/4 passed，关联29项及全量107文件779项通过，55.27秒。后端保持ed2b472对应2842/936/1结果，无新后端修改。
+
+展示部署47868541947对源码d050f2f已completed/success，公开HTTPS页面可访问。主Agent用本地浏览器实测组件计数0→1、搜索Dialog仅保留浮层、代码Tab显示本项目Button实现、弹窗Escape关闭及焦点恢复；两张合成数据实际截图写入docs/images并由README引用。d050f2f的21源码/测试/workflow云端Git blob与本机逐个相同。补修后新SHA、最终CI和部署回读在后续记录，不借旧结果证明新代码。

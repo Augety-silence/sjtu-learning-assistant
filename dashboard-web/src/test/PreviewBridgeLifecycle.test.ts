@@ -2,10 +2,31 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AIChatSession, AITaskSnapshot, MessageDetail } from "@/lib/types";
 import { createPreviewBridge } from "@/ui/product/PreviewBridge";
+import { installPreviewEnvironment } from "@/ui/product/PreviewEnvironment";
 import { version } from "../../package.json";
 
 afterEach(() => vi.useRealTimers());
 describe("产品展示与生产接口一致性", () => {
+  it("释放预览后恢复宿主历史状态和原有预览标记", () => {
+    const previousState = window.history.state;
+    const previousMarker = document.documentElement.dataset.productPreview;
+    window.history.replaceState({ previewHostSentinel: "保留" }, "");
+    document.documentElement.dataset.productPreview = "host-value";
+    const runtime = installPreviewEnvironment("overview", "light", "ready");
+    try {
+      runtime.restore();
+      expect(window.history.state).toEqual({ previewHostSentinel: "保留" });
+      expect(document.documentElement.dataset.productPreview).toBe(
+        "host-value",
+      );
+    } finally {
+      runtime.restore();
+      window.history.replaceState(previousState, "");
+      if (previousMarker === undefined)
+        delete document.documentElement.dataset.productPreview;
+      else document.documentElement.dataset.productPreview = previousMarker;
+    }
+  });
   it("更新状态读取当前包版本", async () => {
     const response = await createPreviewBridge().invoke<{ version: string }>(
       "update_status",

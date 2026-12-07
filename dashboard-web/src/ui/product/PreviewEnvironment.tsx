@@ -24,10 +24,12 @@ export function installPreviewEnvironment(
     theme: root.dataset.theme,
     themeMode: root.dataset.themeMode,
     chatFontSize: root.dataset.chatFontSize,
+    productPreview: root.dataset.productPreview,
     colorScheme: root.style.colorScheme,
   };
   const previousUrl = window.location.href,
-    previousTitle = document.title;
+    previousTitle = document.title,
+    previousHistoryState = window.history.state;
   const local = new MemoryStorage();
   Object.defineProperties(window, {
     localStorage: { configurable: true, value: local },
@@ -62,15 +64,19 @@ export function installPreviewEnvironment(
       if (descriptor) Object.defineProperty(window, key, descriptor);
       else Reflect.deleteProperty(window, key);
     });
-    window.history.replaceState(null, "", previousUrl);
+    window.history.replaceState(previousHistoryState, "", previousUrl);
     cleanupTheme();
-    for (const key of ["theme", "themeMode", "chatFontSize"] as const) {
+    for (const key of [
+      "theme",
+      "themeMode",
+      "chatFontSize",
+      "productPreview",
+    ] as const) {
       if (rootState[key] === undefined) delete root.dataset[key];
       else root.dataset[key] = rootState[key];
     }
     root.style.colorScheme = rootState.colorScheme;
     document.title = previousTitle;
-    delete document.documentElement.dataset.productPreview;
     if (activeRestore === restore) activeRestore = undefined;
   };
   activeRestore = restore;

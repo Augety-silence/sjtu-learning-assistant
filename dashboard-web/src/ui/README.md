@@ -104,3 +104,8 @@ Storybook 使用独立 Vite 配置，构建在 `storybook-static`；PDF 的字�
 公开展示运行合成数据与内存状态；真实授权、系统日历、Keychain、文件操作和模型请求沿用桌面环境。演示结果不作为真实校园联调结果。
 
 GitHub Pages发布本仓库Storybook静态输出，前端测试、lint、类型及构建通过后部署；应用CI同步补充Storybook门禁。部署URL与浏览器截图按实际回执更新根README和交接。
+
+
+第三轮发布复核修复预览退出丢失宿主history.state及已有data-product-preview标记。新增1项实际状态恢复回归，基线1 failed/4 passed，修后关联29项、前端全量107文件779项通过（55.27秒）。
+
+REA追加完整发布资产10e3hixzufw28.js与05j7cwn_6n6rk.js共29195字节，Evidence ev_09383003452c1b8632e0510c7f4455fb87e3f10892a60654ee74680f9d016b10。普通静态字节观察可定位FeatureCard/FeaturesSection、DownloadButton和BackLink、减少动态效果分支、观察器disconnect及pointer/Escape监听释放。REA语义覆盖为unknown、1252项Unknown，未恢复Turbopack工厂和动态导入；2bes6f7l-e6b1.js只下载65708/103052字节，排除出成功证据。没有将静态推断表述成实际运行。
