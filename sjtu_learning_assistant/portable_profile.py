@@ -30,21 +30,20 @@ def derive(password, salt):
 def export_profile(root, output, password):
     root, output = validated_local_root(root, PortableProfileError), Path(output).absolute()
     store = LocalCredentialStore(root)
+    created_output = False
     try:
-        with store.lock:
-            credentials = store._document() if store._directory() else {'version': 1, 'entries': {}}
-        profiles = {}
-        directory = root / 'version-profiles'
-        if directory.is_symlink():
-            raise PortableProfileError()
-        if directory.exists():
+        # 导出与导入、版本准备共用同一锁，避免配置已发布但凭据未提交的混合快照。
+        with profile_write_lock(root) as directory:
+            with store.lock:
+                credentials = store._document() if store._directory() else dict(version=1, entries=dict())
+            profiles = dict()
             for profile in directory.iterdir():
                 if profile.is_dir() and not profile.name.startswith('.') and (profile / 'profile.json').exists():
                     if profile.is_symlink():
                         raise PortableProfileError()
                     metadata = read_json(profile / 'profile.json')
-                    settings = read_json(profile / 'settings.json') if (profile / 'settings.json').exists() else {}
-                    profiles[profile.name] = dict(metadata=metadata, settings=settings)
+                    settings = read_json(profile / 'settings.json') if (profile / 'settings.json').exists() else dict()
+                    profiles.update(((profile.name, dict(metadata=metadata, settings=settings)),))
         payload = json.dumps(dict(format=1, credentials=credentials, profiles=profiles), ensure_ascii=False).encode()
         if len(payload) > MAX_BYTES // 2:
             raise PortableProfileError()
@@ -53,12 +52,18 @@ def export_profile(root, output, password):
         envelope = dict(format=1, salt=base64.b64encode(salt).decode(), nonce=base64.b64encode(nonce).decode(),
                         encrypted=base64.b64encode(encrypted).decode())
         fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+        created_output = True
         with os.fdopen(fd, 'w') as stream:
             json.dump(envelope, stream)
             stream.flush()
             os.fsync(stream.fileno())
         return dict(ok=True, exported_profile_count=len(profiles), encrypted=True, learning_files_included=False)
     except Exception:
+        if created_output:
+            try:
+                output.unlink(missing_ok=True)
+            except OSError:
+                pass
         raise PortableProfileError() from None
 
 

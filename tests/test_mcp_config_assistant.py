@@ -196,3 +196,39 @@ def test_unknown_servers_do_not_gain_query_permissions(config):
 def test_empty_auth_prefix_in_skill_does_not_block_model_calls():
     vault=SensitiveConfigVault()
     assert vault.safe('session','headers.Authorization="Bearer "')=='headers.Authorization="Bearer "'
+
+
+@pytest.mark.parametrize('failure', ('credential', 'legacy_timeout'))
+def test_config_tool_recovers_service_from_complete_new_config(setup, failure):
+    from sjtu_learning_assistant.external_mcp import write_json
+    manager, vault, assistant, _ = setup
+    manager.import_config({'mcpServers': {
+        'sample': {'command': 'synthetic'},
+        'other': {'command': 'unchanged-synthetic'}
+    }})
+    tool = {'name': 'synthetic_read', 'inputSchema': {'type': 'object'},
+            'annotations': {'readOnlyHint': True}}
+    with patch.object(manager, 'request', return_value=[tool]):
+        manager.connect('sample')
+        manager.connect('other')
+    manager.update('sample', permission='all')
+    manager.update('other', permission='all')
+    data = manager.load()
+    other = data['other']
+    if failure == 'credential':
+        data['sample']['config']['_credential_ref'] = 'synthetic-missing-reference'
+        data['sample']['config']['env'] = {'API_KEY': ''}
+    else:
+        data['sample']['config']['timeout'] = 'legacy-invalid-timeout'
+    write_json(manager.path, data)
+    replacement = vault.seal('session', SYNTHETIC)
+    result = assistant.save({'config': {'mcpServers': {
+        'sample': {'command': 'synthetic', 'env': {'API_KEY': replacement}}
+    }}})
+    assert result['saved'] and result['saved_services'] == ['sample']
+    assert SYNTHETIC not in json.dumps(result)
+    repaired = manager.load()['sample']
+    assert not repaired['enabled'] and repaired['tools'] == []
+    assert repaired['permission'] == 'read_only'
+    assert manager._request_config(repaired['config'])['env']['API_KEY'] == SYNTHETIC
+    assert manager.load()['other'] == other

@@ -236,3 +236,24 @@ def test_skill_zip_original_member_name_is_rejected(tmp_path):
     with pytest.raises(SkillPackageError, match='不安全'):
         skills.import_zip(source)
     assert not skills.packages.exists()
+
+
+def test_download_manifest_preserves_chinese_filename_with_non_utf8_locale(tmp_path, monkeypatch):
+    real_text_encoding = io.text_encoding
+    monkeypatch.setattr(io, 'text_encoding',
+                        lambda encoding, stacklevel=2: 'cp1252' if encoding is None
+                        else real_text_encoding(encoding, stacklevel))
+    library = SetupPackages(tmp_path)
+    body = archive({'学习/README.md': '合成安装参考'})
+    row = library.create('https://public.example/%E5%AD%A6%E4%B9%A0.zip', 'session')
+    download_id = row['download_id']
+    assert row['filename'] == '学习.zip'
+    assert library.record(download_id, 'session')['filename'] == '学习.zip'
+    library.target(download_id).write_bytes(body)
+    result = library.complete(download_id)
+    assert result['filename'] == '学习.zip' and result['bytes'] == len(body)
+    assert library.downloaded(download_id, 'session').read_bytes() == body
+    assert library.read(download_id, '学习/README.md', 'session')['text'] == '合成安装参考'
+    extracted = library.extract(download_id, 'session')
+    assert (Path(extracted['extracted_directory']) / '学习/README.md').read_text(
+        encoding='utf-8') == '合成安装参考'

@@ -389,7 +389,13 @@ class JAccountService:
             try:
                 response = self.client.get(API_ORIGIN + path, params=params,
                     headers={"Authorization": "Bearer " + access}, follow_redirects=False)
-                body = response.json() if len(response.content) <= 10_485_760 else {}
+                try:
+                    body = response.json() if len(response.content) <= 10_485_760 else {}
+                except ValueError:
+                    # HTML 响应也按 HTTP 授权状态处理，保留续期与权限拒绝逻辑。
+                    if response.status_code not in {401, 403}:
+                        raise
+                    body = {}
             except (httpx.HTTPError, ValueError):
                 raise JAccountError("network", "交大内容服务暂不可用，请稍后重试。") from None
             errno = body.get("errno") if isinstance(body, dict) else None

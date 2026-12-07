@@ -209,7 +209,13 @@ class OfficialCampusQueries:
         try:
             response = self.client.get(API_ORIGIN + PATHS[capability], params=params,
                 headers={'Accept': 'application/json', **({'Authorization': 'Bearer ' + token} if token else {})})
-            body = response.json() if len(response.content) <= 2_097_152 else {}
+            try:
+                body = response.json() if len(response.content) <= 2_097_152 else {}
+            except ValueError:
+                # 授权拒绝不能误判为网络异常并回退到旧缓存。
+                if response.status_code not in {401, 403}:
+                    raise
+                body = {}
         except (httpx.HTTPError, ValueError):
             raise JAccountError('network', '交大官方查询暂不可用，请稍后重试。') from None
         errno = body.get('errno') if isinstance(body, dict) else None

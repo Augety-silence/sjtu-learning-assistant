@@ -23,15 +23,14 @@ class OfficeDocumentError(ValueError):
 
 
 def parse_xml(data: bytes):
-    if len(data) > MAX_XML_BYTES or b'<!DOCTYPE' in data.upper() or b'<!ENTITY' in data.upper():
+    if len(data) > MAX_XML_BYTES:
         raise OfficeDocumentError('Office XML 过大或包含不支持的声明。')
+    # 复用预览的编码感知 DTD/实体和节点/深度限制，避免校验与预览分叉。
+    from .media_features import DEFAULT_LIMITS, MediaFeatureError, _xml_root
     try:
-        root = ET.fromstring(data)
-    except (ET.ParseError, ValueError):
-        raise OfficeDocumentError('Office XML 无法解析。') from None
-    if sum(1 for _ in root.iter()) > 100_000:
-        raise OfficeDocumentError('Office XML 节点过多。')
-    return root
+        return _xml_root(data, DEFAULT_LIMITS)
+    except MediaFeatureError as exc:
+        raise OfficeDocumentError(str(exc)) from None
 
 
 def _entries(payload: bytes):
@@ -165,6 +164,25 @@ def validate_office(payload: bytes, format: str) -> dict:
             'text': text, 'xml_parts': sorted(roots), **(extra if format == 'xlsx' else {})}
 
 
+def _xml_text(data: bytes) -> str:
+    """保留原 XML 文本、注释与命名空间，统一编辑工具返回的 UTF-8 声明。"""
+    if data.startswith((b'\xff\xfe', b'\xfe\xff')):
+        encoding = 'utf-16'
+    elif data.startswith(b'<\x00'):
+        encoding = 'utf-16-le'
+    elif data.startswith(b'\x00<'):
+        encoding = 'utf-16-be'
+    else:
+        encoding = 'utf-8-sig'
+    try:
+        text = data.decode(encoding)
+    except UnicodeDecodeError:
+        raise OfficeDocumentError('Office XML 文本编码无法读取。') from None
+    return re.sub(r'(\A<\?xml\b[^?]*\bencoding\s*=\s*)(["\'])(.*?)\2',
+                  lambda match: match.group(1) + match.group(2) + 'UTF-8' + match.group(2),
+                  text, count=1)
+
+
 def inspect_office(payload: bytes, format: str, part=None) -> dict:
     result = validate_office(payload, format)
     text = result.pop('text')
@@ -176,7 +194,7 @@ def inspect_office(payload: bytes, format: str, part=None) -> dict:
         data = parts[part]
         if len(data) > 60_000:
             raise OfficeDocumentError('该 XML 部件超过 60 KB，请缩小文档后再编辑。')
-        result.update(part=part, xml=data.decode('utf-8'))
+        result.update(part=part, xml=_xml_text(data))
     return result
 
 

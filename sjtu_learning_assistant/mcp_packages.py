@@ -55,7 +55,7 @@ class SetupPackages:
         if manifest.is_symlink():
             raise MCPClientError('下载记录无效。')
         try:
-            row = json.loads(manifest.read_text())
+            row = json.loads(manifest.read_text(encoding='utf-8'))
             if row['download_id'] != identity or Path(row['filename']).name != row['filename']:
                 raise ValueError()
         except (OSError, ValueError, KeyError, TypeError):

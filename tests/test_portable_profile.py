@@ -105,3 +105,81 @@ def test_late_credential_conflict_removes_only_new_profiles(tmp_path, monkeypatc
         import_profile(target, output, 'synthetic-passphrase')
     assert not (target / 'version-profiles/1.0').exists()
     assert (existing / 'profile.json').read_text() == 'existing target profile'
+
+
+def test_export_waits_for_import_commit_and_keeps_a_consistent_snapshot(tmp_path, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from sjtu_learning_assistant import portable_profile
+
+    origin, target = tmp_path / 'source', tmp_path / 'target'
+    source(origin)
+    transfer = tmp_path / 'transfer'
+    backup = tmp_path / 'backup'
+    export_profile(origin, transfer, 'synthetic-passphrase')
+    LocalCredentialStore(target).set_password('existing-service', 'keep', 'existing-target-value')
+    staged = threading.Event()
+    release_commit = threading.Event()
+    snapshot_taken = threading.Event()
+    real_commit = portable_profile._commit
+    real_document = LocalCredentialStore._document
+
+    def delayed_commit(store, expected, updates):
+        staged.set()
+        assert release_commit.wait(5)
+        return real_commit(store, expected, updates)
+
+    def observed_document(store):
+        if store.directory.parent == target and staged.is_set() and not release_commit.is_set():
+            snapshot_taken.set()
+        return real_document(store)
+
+    monkeypatch.setattr(portable_profile, '_commit', delayed_commit)
+    monkeypatch.setattr(LocalCredentialStore, '_document', observed_document)
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        imported = workers.submit(import_profile, target, transfer, 'synthetic-passphrase')
+        assert staged.wait(5)
+        exported = workers.submit(export_profile, target, backup, 'synthetic-passphrase')
+        try:
+            snapshot_taken.wait(0.3)
+        finally:
+            release_commit.set()
+        assert imported.result(timeout=5).get('ok')
+        assert exported.result(timeout=5).get('ok')
+    restored = tmp_path / 'restored'
+    assert import_profile(restored, backup, 'synthetic-passphrase').get('ok')
+    assert LocalCredentialStore(restored).get_password('synthetic-app-service', 'account') == 'synthetic-sensitive-value'
+    assert LocalCredentialStore(restored).get_password('existing-service', 'keep') == 'existing-target-value'
+    assert (restored / 'version-profiles/1.0/profile.json').exists()
+
+
+def test_export_write_failure_removes_only_its_incomplete_output(tmp_path, monkeypatch):
+    from sjtu_learning_assistant import portable_profile
+
+    origin = tmp_path / 'source'
+    source(origin)
+    output = tmp_path / 'transfer'
+    before = LocalCredentialStore(origin).path.read_bytes()
+
+    def failed_fsync(fd):
+        raise OSError('synthetic output sync failure')
+
+    monkeypatch.setattr(portable_profile.os, 'fsync', failed_fsync)
+    with pytest.raises(PortableProfileError):
+        export_profile(origin, output, 'synthetic-passphrase')
+    assert not output.exists()
+    assert LocalCredentialStore(origin).path.read_bytes() == before
+    monkeypatch.undo()
+    assert export_profile(origin, output, 'synthetic-passphrase').get('ok')
+    assert import_profile(tmp_path / 'restored', output, 'synthetic-passphrase').get('ok')
+    assert LocalCredentialStore(tmp_path / 'restored').get_password('synthetic-app-service', 'account') == 'synthetic-sensitive-value'
+
+
+def test_export_existing_output_is_preserved(tmp_path):
+    origin = tmp_path / 'source'
+    source(origin)
+    output = tmp_path / 'transfer'
+    output.write_bytes(b'existing encrypted backup')
+    with pytest.raises(PortableProfileError):
+        export_profile(origin, output, 'synthetic-passphrase')
+    assert output.read_bytes() == b'existing encrypted backup'

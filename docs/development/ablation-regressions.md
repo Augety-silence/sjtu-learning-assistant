@@ -164,3 +164,55 @@ GitHub推送与新SHA CI按后续实际回读记录。本批未签发正式Relea
 本批CI：https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/47773002133 。实际head_sha=f0dd088defaed92e026b890ad0f0b00d17616d51，源码与实装仍对应5b001f；后续本段维护不改变源码或测试对应关系。状态：最终 completed/success；七个任务全部通过：Python单元测试、Windows Python测试、前端、许可证、秘密扫描、macOS未签名构建和Windows安装包构建；未移动发行标签或签发正式Release。
 
 当前维护段收尾后单独提交并同步；最新维护HEAD以git rev-parse HEAD和origin分支回读核对。本轮无额外源码待提交，21项修复/22条处置完整记录已落地。余下为04点异常代理原环境复核、14条真实平台/授权假设及07点未交付报告；不自动新增功能，不重建定时任务，不宣称所有场景实机验收。
+
+## 接续审计与修复闭环（2026-12-07，本轮）
+
+本轮起点为 efd06c4e566b6a7317fb7fd67b7466da970ca728；固定主仓库 /Users/bytedance/Projects/sjtu-sso-2.1.0，origin 为 https://github.com/Augety-silence/sjtu-learning-assistant.git，分支 aime/1796044800-sso-210。开始时本机与远端相同、工作区干净，保留历史基线之后的全部提交。源码保持 2.1.4；本轮没有安装、签发 Release、递增版本或移动标签。
+
+实际启动三个子 Agent 并行审计，确认问题随即修改本机源码。共修复13类缺陷，新增25项后端及6项前端行为回归；没有用问题清单替代源码交付。
+
+| 责任与位置 | 触发条件与影响 | 本机修复与行为验证 |
+| --- | --- | --- |
+| credentials_audit：portable_profile.py | 导入已发布配置但尚未提交凭据时，并发导出产生混合快照，恢复缺少新凭据 | 导出复用 profile_write_lock，在同一锁内快照配置和凭据；实际加密导出、恢复与并发控制回归 |
+| 同上 | 导出 fsync 失败留下半成品，阻止同路径重试 | 仅清理本次新建输出，保留既有文件；失败后同路径重试及既有输出保留回归 |
+| mcp_office_audit：office_integrity.py | UTF-16 DTD绕过ASCII扫描，内部实体被展开；超深XML校验与预览分叉 | 复用 media_features._xml_root 的编码感知DTD/实体及既有节点/深度限制；真实合成DOCX、BOM/LE/BE与深度回归 |
+| 同上 | 合法UTF-16部件能校验但inspect固定UTF-8解码失败，阻断编辑 | 按BOM/字节签名读取，统一返回UTF-8声明，保留注释、命名空间和其他部件；真实inspect→edit→库回读 |
+| mcp_office_audit：mcp_packages.py | Windows默认cp1252代码页读取UTF-8 manifest，中文文件名乱码、下载包定位失败 | 明确UTF-8；中文ZIP的record→target→complete→downloaded→read→extract完整回归 |
+| mcp_office_audit：mcp_config_assistant.py | 旧凭据丢失或旧timeout无效时，应用内配置工具在统一导入前失败，无法恢复既有服务 | 无法读取旧值时允许完整新配置进入现有校验与import_config；本会话引用恢复，其他服务原样保留 |
+| 主Agent：jaccount.py、official_campus_queries.py、campus_sso.py | 非JSON的401/403被误判为network/invalid_response，续期未执行；官方查询甚至返回旧缓存 | HTTP授权状态优先且保持既有有界续期，403不刷新；HTML拒绝、续期成功/再次拒绝、拒绝不返回旧缓存及云盘验证回归 |
+| 主Agent：campus_sso.py | SOAP Body/Fault/Detail/Error/Code异常类型触发AttributeError或TypeError | 校验既有响应结构并返回固定invalid_response，不重复请求；五种畸形响应及正常认证重试回归 |
+| frontend_audit：SchoolModelAPI.tsx | 初始旧idle晚到覆盖新checking，停止轮询与自动导入 | 操作修订阻止旧状态写回，受控Promise时序回归 |
+| 同上 | 每秒轮询慢桥接，10秒内堆积11次读取 | 复用boundedReadPool，同资源底层最多2条；单轮询等待、超时恢复和卸载晚到回归 |
+| 同上 | 父onChange变化触发重复初始化，旧回调被调用 | 最新回调ref保持读取生命周期稳定，重渲染与正确回调行为回归 |
+| 同上 | ready之后import响应尚未完成，按钮解锁造成重复提交 | importPending覆盖实际导入生命周期，慢导入及Busy状态回归 |
+| 同上 | poll已确认connected，旧importing响应仍覆盖终态；反向旧poll也可覆盖新导入结果 | 导入响应与状态读取互相按操作修订失效，双向晚到行为回归 |
+
+### 审计覆盖和文件责任
+
+credentials_audit完整审阅7模块1456行：portable_profile、version_profiles、version_bridge、local_credential_store、unified_keychain、sensitive_config、system_config_changes。唯一修改portable_profile.py和test_portable_profile.py，新增3项，基线2 failed/8 passed；关联8测试文件157 passed。
+
+mcp_office_audit完整审阅9模块2445行：office_integrity、office_preview、office_documents、office_workspace、external_mcp、mcp_config_assistant、mcp_config_self_test、mcp_packages、ai_tasks；另核对media_features的XML安全解析区段。唯一修改上述3源码及test_office_documents、test_mcp_packages、test_mcp_config_assistant，新增10项均复现基线失败；关联12文件174 passed、6 subtests passed。
+
+frontend_audit完整审阅SchoolModelAPI、OfficePreview、TokenUsageDashboard、useLocalPreviewSource、usePageDraft、useVideoPresentation、useChatSessionTasks、useChatMeasure和boundedReadPool；核对NativePreviewBody的Office key分发、JAccountConnections 80–155、CourseMarkdownSyncPanel 1–220、driveTransfers轮询/取消/释放区段。唯一修改SchoolModelAPI.tsx及同目录测试。新增6回归，首批基线4 failed/原4 passed，终态晚到另复现1 failed；修后组件10项、关联36项、Biome与TypeScript通过。
+
+主Agent负责三个校园源码及新test_campus_auth_response_errors.py、维护文档、整合与共享Git操作。核对校园SSO、jAccount read/续期/回调及官方缓存调用链，并读取database、desktop_database、compilation_cache、video_slide_cache相关区段；后四者未形成新证据，不修改。新增12项基线全部失败；修后校园关联7文件93 passed、9 subtests passed。
+
+每个文件只有一个修改负责人，子Agent没有checkout/reset/rebase/clean、暂存、提交或推送。三个子Agent均已停止编辑。没有把动态加载或搜索无引用当作删除依据，没有新增产品功能或平行系统。
+
+### 本机统一验证及边界
+
+固定主仓库后端全量：2823 passed、931 subtests passed、1 skipped，123.80秒。保留既有fork弃用与合成ZIP重复成员两项警告。
+
+前端全量105测试文件、768用例通过，30.91秒；全仓前端Biome（364文件）、TypeScript及生产构建通过（Vite 6.88秒），保留既有Office/PDF大chunk提示。Python许可证、npm186个生产依赖、SPDX回归3项、秘密模式扫描及git diff检查通过；秘密扫描仍跳过8个非UTF-8文件，不声称二进制全部无秘密。文档17份、本地链接144项、版本2.1.4检查通过。
+
+测试使用Python3.12.15、Node22.22.0/npm10.9.4、隔离/private/tmp HOME、null keyring及受控传输；只借既有解释器依赖，cwd/PYTHONPATH固定主仓库。不读取真实密钥、不清空用户数据、不替换已安装应用。Windows代码页为模拟，不声称Windows实机、真实Keychain/校园授权或所有复杂Office场景已经验收。
+
+### 云端、GitHub与接续
+
+重新查询旧CI 47674128255及最新源码对应CI 47773002133，均completed/success，后者head_sha=f0dd088defaed92e026b890ad0f0b00d17616d51、源码对应5b001f54f9a5669e5bc520ab04f9d8d555028eaa；七项任务全部成功。不能借用旧CI证明本轮新源码。
+
+通过本地浏览器读取Aime七个定时任务状态及06点/07点执行页；07点会话58c180d4-10b9-4469-b291-f2638ade9a60仍只有模板，没有实际审计报告，不把“任务完成”当审计证据。06点4557befa-bde7-418f-8879-d73f97475ecf属于已处置的历史批次。没有重建、修改或重跑这些定时任务。
+
+云端只读下载起点精确SHA的7关键源码文件（凭据导出、Office完整性、MCP包、三个校园模块、SchoolModelAPI），逐个Git blob摘要与本机git ls-tree相同，没有克隆/替换主仓库或在镜像修改。云端无鉴权GitHub整树API返回403 rate limit exceeded，因此未把整树云端复核记为成功；GitHub身份和后续同步由本机正常Git及已授权GitHub连接核对。
+
+本批提交、同步及新CI状态在后续回读段记录。剩余仅未证实的真实平台/授权/更新安装边界及07点报告缺口；这些不是待修的已确认代码缺陷。下一批继续审阅数据库迁移/并发导入、未深审前端生命周期和校园回调，先核对最新HEAD与本段覆盖，避免重复。

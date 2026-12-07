@@ -163,7 +163,11 @@ class MCPConfigAssistant:
         for identity, spec in resolved['mcpServers'].items():
             if not isinstance(spec, dict):
                 raise MCPClientError('服务配置必须为对象。')
-            previous = self.manager._request_config(current[identity]['config']) if identity in current else {}
+            try:
+                previous = self.manager._request_config(current[identity]['config']) if identity in current else {}
+            except MCPClientError:
+                # 完整新配置可恢复旧凭据丢失的服务；不复用无法回读的旧值。
+                previous = {}
             for field in ('env', 'headers'):
                 mapping = spec.get(field, {})
                 if not isinstance(mapping, dict):
@@ -202,9 +206,13 @@ class MCPConfigAssistant:
         for name, spec in normalized.items():
             previous = None
             if name in current:
-                actual = {k: v for k, v in self.manager._request_config(current[name]['config']).items()
-                          if not k.startswith('_')}
-                previous = self.manager.normalize_config({'mcpServers': {name: actual}})[name]
+                try:
+                    actual = {k: v for k, v in self.manager._request_config(current[name]['config']).items()
+                              if not k.startswith('_')}
+                    previous = self.manager.normalize_config({'mcpServers': {name: actual}})[name]
+                except MCPClientError:
+                    # 与手动导入保持相同恢复语义，实际写入仍使用统一校验。
+                    previous = None
             if spec != previous:
                 changes[name] = spec
         if changes:

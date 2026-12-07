@@ -129,3 +129,44 @@ def test_ppt_schema_accepts_only_implemented_blocks_and_fields():
         with pytest.raises(jsonschema.ValidationError):
             jsonschema.validate(payload, schema)
     jsonschema.validate({'path': 'test.docx', 'document': {'title': '合成', 'blocks': [{'type': 'page_break'}]}}, schema)
+
+
+@pytest.mark.parametrize('encoding', ('utf-16', 'utf-16-le', 'utf-16-be'))
+def test_validate_rejects_encoded_dtd_before_entity_expansion(encoding):
+    data, _ = generate_office('docx', word_spec())
+    xml = ('<?xml version="1.0" encoding="UTF-16"?>'
+           '<!DOCTYPE document [<!ENTITY synthetic "不能展开的合成内容">]>'
+           '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+           '<w:body><w:p><w:r><w:t>&synthetic;</w:t></w:r></w:p></w:body></w:document>')
+    with pytest.raises(OfficeDocumentError, match='DTD|声明|实体'):
+        validate_office(mutate(data, 'word/document.xml', xml.encode(encoding)), 'docx')
+
+
+def test_validate_rejects_xml_depth_already_unsupported_by_preview():
+    data, _ = generate_office('docx', word_spec())
+    xml = ('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+           '<w:body>' + '<w:customXml>' * 130 + '<w:p/>' + '</w:customXml>' * 130 +
+           '</w:body></w:document>')
+    with pytest.raises(OfficeDocumentError, match='深|过多'):
+        validate_office(mutate(data, 'word/document.xml', xml.encode()), 'docx')
+
+
+@pytest.mark.parametrize('encoding', ('utf-16', 'utf-16-le', 'utf-16-be'))
+def test_inspect_encoded_xml_can_be_edited_without_losing_unknown_content(encoding):
+    data, _ = generate_office('docx', word_spec())
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        original = archive.read('word/document.xml').decode('utf-8')
+    xml = original.replace('encoding=\'UTF-8\'', 'encoding=\'UTF-16\'')
+    xml = xml.replace('</w:body>', '<!--保留未知注释--></w:body>')
+    encoded = mutate(data, 'word/document.xml', xml.encode(encoding))
+    assert '线性规划' in validate_office(encoded, 'docx')['text']
+    inspected = inspect_office(encoded, 'docx', 'word/document.xml')
+    assert '<!--保留未知注释-->' in inspected['xml']
+    edited, result = edit_office_xml(encoded, 'docx', [
+        {'part': 'word/document.xml', 'xml': inspected['xml'].replace('线性规划', '整数规划')}
+    ])
+    assert '整数规划' in result['text']
+    with zipfile.ZipFile(io.BytesIO(encoded)) as before, zipfile.ZipFile(io.BytesIO(edited)) as after:
+        assert '<!--保留未知注释-->' in after.read('word/document.xml').decode('utf-8')
+        assert all(before.read(name) == after.read(name) for name in before.namelist()
+                   if name != 'word/document.xml')

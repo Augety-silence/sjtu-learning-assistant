@@ -220,12 +220,12 @@ class CampusSSOService:
 
     def _json(self, method, url, **kwargs):
         status, final, raw = self._request(method, url, **kwargs)
+        if status in {401, 403}:
+            raise CampusSSOError("校园登录已过期，请重新登录一次。", "needs_login")
         try:
             value = json.loads(raw)
         except (ValueError, UnicodeError):
             raise CampusSSOError("校园服务未返回有效数据。", "invalid_response") from None
-        if status in {401, 403}:
-            raise CampusSSOError("校园登录已过期，请重新登录一次。", "needs_login")
         if not 200 <= status < 300 or not isinstance(value, dict) or value.get("status", 0) not in {0, None}:
             raise CampusSSOError("校园服务拒绝了此请求。", "service_rejected")
         return value
@@ -321,8 +321,20 @@ class CampusSSOService:
                 if not isinstance(value, dict):
                     raise CampusSSOError("校园邮箱响应无效。", "invalid_response")
                 body = value.get("Body", {})
+                if not isinstance(body, dict):
+                    raise CampusSSOError("校园邮箱响应无效。", "invalid_response")
                 fault = body.get("Fault", {})
-                code = fault.get("Detail", {}).get("Error", {}).get("Code")
+                if not isinstance(fault, dict):
+                    raise CampusSSOError("校园邮箱响应无效。", "invalid_response")
+                detail = fault.get("Detail", {})
+                if not isinstance(detail, dict):
+                    raise CampusSSOError("校园邮箱响应无效。", "invalid_response")
+                error = detail.get("Error", {})
+                if not isinstance(error, dict):
+                    raise CampusSSOError("校园邮箱响应无效。", "invalid_response")
+                code = error.get("Code")
+                if code is not None and not isinstance(code, str):
+                    raise CampusSSOError("校园邮箱响应无效。", "invalid_response")
                 if code in {"service.AUTH_REQUIRED", "service.AUTH_EXPIRED"}:
                     if attempt == 0:
                         continue
