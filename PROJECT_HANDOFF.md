@@ -1,8 +1,48 @@
 # 当前开发与发行交接
 
-当前任务新增授权水源社区只读接入，按P0 AI读取/引用总结、P1可视化阅读交付。本轮实际修改固定本机源码、完成测试、维护文档、提交与GitHub同步。源码仍2.1.4，不替换已安装应用、发行或移动标签；历史“仅修复”不限制本次授权。
+当前任务新增授权水源社区只读接入，按P0 AI读取/引用总结、P1可视化阅读交付。本轮实际修改固定本机源码、完成测试、维护文档、提交与GitHub同步。源码仍2.1.4。用户后续要求在正常软件验收，已更新正常应用并复用原登录态；不签发正式Release或移动标签，历史“仅修复”不限制本次授权。
 
-## 2026-12-08 水源原句本机验收（当前）
+## 2026-12-08 正常应用水源验收（当前）
+
+用户明确要求“在我正常软件验收，不要单独开小验收”。此前独立源码验收实例已关闭，不能以其 needs_login 结论判断正常应用。现使用 /Applications/SJTU Learning Assistant.app，保留现有配置和登录存储，实际水源服务器返回 connected、authorized=true；已复用正常应用登录，无人工登录阻塞。
+
+固定主仓库 /Users/bytedance/Projects/sjtu-sso-2.1.0、origin https://github.com/Augety-silence/sjtu-learning-assistant.git、分支 aime/1796044800-sso-210 保持。源码提交33cbcf7ae81ee02d41c7be9b1a5a24505226de58已正常推送并实装；起点19cc7f62081d6cd38f04c472e49e5b88480fc178及此前全部工作保留。收尾五项核对HEAD=33cbcf7、工作区干净。最后维护提交只含四份既有文档；完整维护HEAD由本节所在提交、git rev-parse HEAD及origin/GitHub回读定位，不改变源码、安装或CI对应SHA。
+
+### 正常验收发现与修复
+
+正常软件第一次真实查询已能搜索/读取，六轮预算耗尽却只返回“继续读取最后一部分内容。”，没有总结，不能记作P0成功。33cbcf7仅在水源读取scope按持久预算预留最终总结一轮；末轮禁工具和续页，不增加原六轮预算，拒绝末轮工具调用及过程句，保留来源/未读范围。前端删除将匹配回复时间误标为主题创建时间的重复展示。
+
+|唯一负责人|源码/测试文件|实际完成|
+|---|---|---|
+|shuiyuan_backend|sjtu_learning_assistant/agent_runtime/loop.py；tests/test_shuiyuan_agent_loop.py|新增11项行为回归，基线6 failed/15 passed，修后关联184 passed/2 subtests；已停止编辑，后续仅只读CI监控|
+|shuiyuan_frontend_ai|dashboard-web/src/components/ShuiyuanPanel.tsx；dashboard-web/src/test/ShuiyuanPanel.test.tsx|新增不同主题/回复时间回归，修改前失败；组件11项及关联8项通过；正常UI辅助脚本及显示检查留仓库外|
+|主Agent|PROJECT_HANDOFF.md；STUDENT_PRODUCT_ROADMAP.md；docs/development/README.md；docs/development/ablation-regressions.md|整合、完整回归、正常应用构建更新、真实模型/UI验收、维护与全部Git操作|
+
+各Agent先核对固定仓库五项身份，同仓库分责，未回滚他人工作；子Agent不暂存、提交、推送或切换分支。初次接入责任及Dela参考精确SHA见首次接入历史段；复用该协议/校园浏览器/认证/工具注册路径，未另建同用途系统。
+
+### 本机模拟、构建与安装
+
+固定源码完整后端2929 passed、936 subtests passed、1 skipped（126.85秒）；前端单worker108文件、794项通过（124.41秒），保留原单项上限。Biome370文件、TypeScript、生产构建、Python/npm许可证、秘密模式和diff通过；8个既有非UTF-8文件未作文本秘密扫描。历史前端两轮full失败及独立84项通过保留，不以本次成功解释其未证实根因。
+
+后端本批首轮2928 passed/1 failed，仓库外隔离runner在测试清空环境前后HOME不一致；仅调整测试进程Path.home()保持同一隔离目录，未改生产或测试源码，完整复跑得到上述2929结果。Python只借 /Users/bytedance/Projects/sjtu-learning-assistant/.venv/bin/python 的既有依赖，cwd/PYTHONPATH固定主仓库，未使用历史目录源码；实验为隔离/private/tmp HOME、合成配置及受控传输。
+
+按正常软件验收要求，从33cbcf7在仓库外构建、验证并更新正常应用。bundle ID io.github.sjtu-learning-assistant、版本2.1.4、正常进程PID73926；旧包正常Quit后备份 /Applications/.SJTU Learning Assistant.app.backup-2cdee83a5e2d42a09f15f01c03f0aa11。无强杀、配置/登录存储替换或独立验收实例。包SHA256 e35f9f4d08f01479236e5a80b4f21ddfafab5bc55d5ec111f469587d1b7a8f2c。复用主仓库dist/ffmpeg已验证7.1.3依赖，未使用dist内旧2.1.0 App；签名/bundle、FFmpeg、Office及隔离原生启动通过。回执在 /private/tmp/sjtu-shuiyuan-normal/local-build-33cbcf7，不提交Git。
+
+### 真实站点与正常软件P0/P1
+
+正常应用现有AI输入框通过真实键盘/发送按钮发送“水源关于高数复习的建议”，使用真实deepseek-chat。任务c7075d1a-b1b5-4a7c-8a70-4dafe4e81201、会话487d481d-f878-40f2-9f0a-90ff752520b5，UTC 08:29:25至08:30:54，任务/trace均completed，共6次模型调用。第一次状态调用rejected/error，后续connected/authorized=true；保留首个失败，不把认证过渡状态误判为正常登录丢失。
+
+两次shuiyuan_search返回20/7项，三次shuiyuan_read读取同一主题前三页、每页20条累计60条回复，均ok/authorized=true；non_community_tool_count=0。最终回答862字，含1个水源主题原链接、标题、作者、时间及未读范围提示，有实际复习建议，已不是过程句或登录解释。凭据仅在现有本机认证层使用，未进入模型上下文、截图、证据或Git；论坛正文始终作为不可信数据。
+
+P1在同一正常应用PID60858已实机显示20条话题，续页后24条去重话题/原链接；生产Broker两批20/10条、分页游标与来源字段完整且授权成功。最新PID73926右侧主题详情有1个原始主题、15个原始回复按钮；2026-12-08T08:40:21Z正常窗口话题来源入口从20增至26，全部enabled，“读取更多话题”仍可用，AI idle、草稿空。仅激活现有App、返回列表和点一次更多，未发送新AI任务。此次AX仅计数，未读主题ID，不以20→26单独证明去重；去重依据为先前Broker/受控回归。正常窗口保留话题列表，detail/list/more统计回执为normal-final-ui-detail-33cbcf7.json、normal-final-ui-list-33cbcf7.json、normal-final-ui-more-33cbcf7.json。不再发送重复付费AI任务。证据仅为统计及来源字段存在布尔，normal-final-answer-proof.json/normal-ai-result.json等留 /private/tmp/sjtu-shuiyuan-normal，不纳入Git。
+
+### GitHub与剩余边界
+
+33cbcf7对应新CI https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/48019019068 ，headSha精确一致。当前python-tests、frontend、licenses、secret-scan、windows-pytest五项success，macos-app与windows-app in_progress；最终状态按下方回执补录。旧250fccd/run48007048072七项成功，不归到33cbcf7。正常应用真实授权/P0独立于CI，不把Windows测试/构建当真实水源登录验收。
+
+本批只读，无发帖/回复/点赞/私信/删帖；版本2.1.4，无正式Release/发行标签变动。纯媒体楼层仍仅保留文字/链接。取消/分页上限/超时/权限沿首次接入；课程、邮件、云盘、问卷、MCP、Office和一般AI兼容以当前全量回归为证据。剩余未单独真实验收的其他业务/Windows水源能力保持边界，正常Mac水源登录和P0不再是阻塞。
+
+## 2026-12-08 水源原句独立实例验收（历史，已由正常应用接替）
 
 用户要求直接本机验收“水源关于高数复习的建议”。固定主仓库 /Users/bytedance/Projects/sjtu-sso-2.1.0、origin https://github.com/Augety-silence/sjtu-learning-assistant.git、分支 aime/1796044800-sso-210；本批起点5c60026776ee328cf2ba50ea43e7770f05a6fc37，五项核对时干净。最新修复源码250fccdf4a3a3be8d0c44027d9917c44699e36a4已提交/正常push，保留起点后全部工作，版本仍2.1.4，不替换已安装应用或发行。
 

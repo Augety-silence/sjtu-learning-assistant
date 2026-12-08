@@ -1,6 +1,6 @@
 # 开发指南
 
-当前水源社区新增接入按P0 AI查询读取/引用总结、P1应用内阅读交付，具体责任、真实授权证据与精确SHA验证见[最新交接](../../PROJECT_HANDOFF.md)及[接入回归记录](ablation-regressions.md)。沿用固定本机主仓库和原工作分支；版本2.1.4，无安装替换或正式发行。
+当前水源社区新增接入按P0 AI查询读取/引用总结、P1应用内阅读交付，具体责任、真实授权证据与精确SHA验证见[最新交接](../../PROJECT_HANDOFF.md)及[接入回归记录](ablation-regressions.md)。沿用固定本机主仓库和原工作分支；版本2.1.4；按用户后续要求已更新正常应用并复用既有登录，无正式发行。
 
 
 使用 Python 3.12、Node 22.22.0 与 npm 10.9.4。主程序为 Python/pywebview，前端为 React 19、TypeScript 和 Vite。
@@ -56,3 +56,10 @@ macOS 隔离 HOME 使用真实路径 /private/tmp，/tmp 符号链接会触发�
 水源已同步源码3113f6bc56a48c04cb4fad63b467d0d4010d5669，[新CI47976509601](https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/47976509601)最终completed/success，七项全部成功；CI前端108文件/793项、macOS后端2899项/936子测试通过。最终维护提交仅现有四份维护文档，源码和本次CI仍对应3113f6b；维护HEAD按本机与GitHub回读定位。本机两轮前端full失败保留，独立84项通过及CI全量通过是分别取得的证据。真实应用WebKit生产RPC仍返回needs_login/authorized=false，需官方jAccount认证后独立验收；本机Chrome成功读取不替代它。
 
 原句本机验收：新源码250fccdf4a3a3be8d0c44027d9917c44699e36a4修复无检索动词的水源来源识别，17意图及2集成回归、关联85与全量2918后端/936子测试通过。实际原生生产UI+deepseek-chat原句任务只用水源状态/官方打开；WebKit官方jAccount已嵌入但仍needs_login，正文/P1分页须独立授权后验收。当前已装2.1.4包内没有新工具，不自动替换。新CI48007048072对应250fccd，最后维护回执及仓库外实验生命周期见PROJECT_HANDOFF。
+
+
+正常软件验收最新源码33cbcf7ae81ee02d41c7be9b1a5a24505226de58：水源scope在原六轮预算内保留最后一轮总结，防止仅返回续读过程句；ShuiyuanPanel删除回复时间误标。新增11后端/1前端行为回归，本机完整2929 passed/936子测试/1 skipped、前端108文件/794项、lint370/TypeScript/生产构建通过。隔离runner首轮HOME失败与修正完整复跑分别记录，未为此修改生产或测试源码。
+
+已在 /Applications/SJTU Learning Assistant.app 正常软件验收，保留配置/登录、版本2.1.4，实装33cbcf7。真实deepseek-chat原句已authorized=true并搜索/读取60条回复，862字总结保留主题链接/标题/作者/时间/未读范围；右侧社区主题详情可见，独立实例登录结论已由正常应用证据接替。新CI48019019068对应精确源码，最终Git/CI和P1回执见[当前交接](../../PROJECT_HANDOFF.md)，不借旧CI证明新源码。
+
+最新正常窗口P1回读：列表来源入口从20增至26，全部可用，“读取更多话题”仍可用；AX只验证界面计数，ID去重依据分别记录。正常窗口保留在列表，未再发起模型任务。

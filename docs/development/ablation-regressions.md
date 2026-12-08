@@ -1,6 +1,6 @@
 # 消融审查修复记录
 
-修复起点：`c68cdf806106268326ef36811ae58cb473166529`；沿用 `aime/1796044800-sso-210`。本轮为 2.1.5 准备源码，版本字段保持 2.1.4，既有发行标签和安装包不改变。
+历史消融批次修复起点：`c68cdf806106268326ef36811ae58cb473166529`；沿用 `aime/1796044800-sso-210`。本轮为 2.1.5 准备源码，版本字段保持 2.1.4，既有发行标签和安装包不改变。
 
 上一轮扫描 986 个代码文件、224976 行，深入审查 153 个文件和重点区段，最终确认 13 项缺陷。扫描范围不等同全部代码已经逐条证明正确；本轮只修复已确认的问题，不批量删除模块、历史证据或用户数据。
 
@@ -299,3 +299,18 @@ runtime_audit只读对照CI：ed31b319/run47870144270在备份2000场景120秒�
 用户原句“水源关于高数复习的建议”在未修源码中shuiyuan_intent/campus_intent均None，loop集成2 failed/2 passed；新增17意图回归9 failed/24 passed。去掉学科/检索动词门槛并保留导航/配置/直接写边界后关联85 passed；新增19项，本机完整2918 passed/936 subtests/1 skipped，124.36秒。三个文件唯一分责，原测试规模/超时/跳过不变；源码250fccdf4a3a3be8d0c44027d9917c44699e36a4已同步，新CI48007048072待最终回读。
 
 实机启动、凭据层/真实设置投影、原生嵌入浏览器、真实模型调用分别验收。临时runner的默认模型断言与pywebview包装反射预检失败已纠正，生产源码没有因此修改；背景页面被正常隐藏后激活现有hook，生产原生embedded状态与官方jaccount host派生布尔证实。用户原句通过实际UI/deepseek-chat完成，真实trace全部3调用仅水源状态与官网打开，non_community_tool_count=0；回复准确说明登录并已打开，不宣称读取到论坛正文。现阶段WebKit needs_login/authorized=false，人工官方认证后须继续search/read/引用与结构化阅读分页；不以Chrome或模型completed替代。完整边界和下一步见PROJECT_HANDOFF本机验收段。
+
+
+## 2026-12-08 正常应用真实查询与预算总结回归
+
+用户要求正常软件验收，独立实例已关闭。正常软件首次真实搜索/读取已成功，但六轮预算耗尽仅返回“继续读取最后一部分内容。”，未完成总结。源码33cbcf7ae81ee02d41c7be9b1a5a24505226de58在水源读取scope预留末轮总结、禁末轮工具/续页并拒绝过程句，不增加预算，保留来源/未读范围。shuiyuan_backend唯一修改agent_runtime/loop.py及test_shuiyuan_agent_loop.py，新增11行为回归，基线6 failed/15 passed，修后关联184 passed/2 subtests。shuiyuan_frontend_ai唯一修改ShuiyuanPanel.tsx和其专属test，删除回复时间误标，新增回归修改前失败，组件11/关联8项通过。主Agent独占四文档、整合/完整验证/正常应用更新与所有Git。
+
+本机最终2929 passed/936 subtests/1 skipped（126.85秒）、前端单worker108文件/794项（124.41秒），原规模与单项上限保持；lint370/TypeScript/生产构建/许可证/秘密模式/diff通过，8个既有非UTF-8文件未作文本秘密扫描。后端首轮2928 passed/1 failed为仓库外runner的隔离HOME在清空环境前后不一致；仅固定测试进程Path.home()到同一隔离目录，未改生产或测试源码，完整复跑成功。前端历史失败及独立84项通过保留，不据新成功解释旧不稳定根因。
+
+从精确33cbcf7构建并更新正常 /Applications/SJTU Learning Assistant.app，版本2.1.4、bundle ID io.github.sjtu-learning-assistant、PID73926；旧包正常Quit后备份，无强杀/配置/登录存储替换。签名/bundle、FFmpeg7.1.3、Office及隔离原生启动门禁通过；构建/安装回执仓库外，无正式Release/标签变动。
+
+正常应用真实deepseek-chat原句“水源关于高数复习的建议”，任务c7075d1a-b1b5-4a7c-8a70-4dafe4e81201，6模型调用，任务/trace completed。首个状态rejected/error保留，后续connected/authorized=true；两搜索20/7项、三读取各20条累计60回复，全为水源工具。最终862字、1主题原链接，标题/作者/时间/未读范围齐全，有复习建议且unfinished_progress=false。正常登录已复用，无人工登录阻塞；不将旧独立实例needs_login外推正常App。
+
+P1同一正常应用实机显示20条话题、续页后24条去重话题及原链接，Broker两批20/10和游标正常；最新PID73926社区阅读显示主题详情及原始主题/回复按钮。未读取凭据/截图官方登录区域或向社区写入；统计证据留 /private/tmp/sjtu-shuiyuan-normal，不提交帖子正文/作者值。新CI48019019068对应33cbcf7，最终状态/Git维护身份见PROJECT_HANDOFF；旧250fccd七项成功不归到本批。Windows水源/纯媒体/其他业务实机边界保持，正常Mac水源授权与P0已实际完成。
+
+最新P1正常窗口08:40:21Z：来源入口20→26全部enabled，读取更多可用；主题详情1个原始主题/15个原始回复入口可用，窗口保持列表。AX仅统计数量，未读取ID，不能据此单独证明去重；去重仍对应生产Broker和受控回归。全过程AI idle/草稿空，没有新AI任务、凭据读取或官方WebArea遍历。
