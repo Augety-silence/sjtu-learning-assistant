@@ -58,26 +58,38 @@ export function AIBrowserPanel({
   onClose,
   busy,
   active = true,
+  embedded = false,
+  readingView,
+  onReadingChange,
+  onCommunityChange,
 }: {
   onClose: () => void;
   busy: boolean;
   active?: boolean;
+  embedded?: boolean;
+  readingView?: boolean;
+  onReadingChange?: (reading: boolean) => void;
+  onCommunityChange?: (available: boolean) => void;
 }) {
   const viewport = useRef<HTMLDivElement>(null);
-  const panel = useRef<HTMLElement>(null);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [site, setSite] = useState(
     () => localStorage.getItem("sjtu.ai.browser-site") || "drive",
   );
-  const [communityReading, setCommunityReading] = useState(false);
+  const [localReading, setLocalReading] = useState(false);
+  const communityReading = readingView ?? localReading;
+  const setCommunityReading = (next: boolean) => {
+    setLocalReading(next);
+    onReadingChange?.(next);
+  };
   const [profile, setProfile] = useState("default");
   const [mode, setMode] = useState("full");
   const [error, setError] = useState("");
   const [optionsOpen, setOptionsOpen] = useState(false);
+  useEffect(() => {
+    if (!active || communityReading) setOptionsOpen(false);
+  }, [active, communityReading]);
   const optionsTrigger = useRef<HTMLButtonElement>(null);
-  const [width, setWidth] = useState(
-    () => Number(localStorage.getItem("sjtu.ai.browser-width")) || 500,
-  );
   const state = snapshot?.states.find((s) => s.profile === profile);
   const currentUrl =
     state?.display_url ||
@@ -125,14 +137,8 @@ export function AIBrowserPanel({
     },
   });
   useEffect(() => {
-    const parent = panel.current?.parentElement;
-    const clamped = Math.max(
-      320,
-      Math.min(width, Math.max(320, window.innerWidth - 570)),
-    );
-    parent?.style.setProperty("--ai-browser-width", `${clamped}px`);
-    localStorage.setItem("sjtu.ai.browser-width", String(width));
-  }, [width]);
+    onCommunityChange?.(site === "community");
+  }, [site, onCommunityChange]);
   const action = async (operation: string, args: Record<string, unknown>) => {
     setError("");
     try {
@@ -149,180 +155,145 @@ export function AIBrowserPanel({
     });
   return (
     <>
-      <div
-        className="ai-browser-resizer"
-        role="separator"
-        aria-label="调整浏览器栏宽度"
-        aria-orientation="vertical"
-        aria-valuemin={320}
-        aria-valuemax={1400}
-        aria-valuenow={width}
-        tabIndex={0}
-        onKeyDown={(event) => {
-          if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
-            event.preventDefault();
-            setWidth(
-              event.key === "Home"
-                ? 320
-                : event.key === "End"
-                  ? Math.max(320, window.innerWidth - 570)
-                  : Math.max(
-                      320,
-                      Math.min(
-                        window.innerWidth - 570,
-                        width + (event.key === "ArrowLeft" ? 24 : -24),
-                      ),
-                    ),
-            );
-          }
-        }}
-        onPointerDown={(event) => {
-          if (event.button !== 0) return;
-          event.preventDefault();
-          event.currentTarget.setPointerCapture(event.pointerId);
-        }}
-        onPointerMove={(event) => {
-          if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-            setWidth(
-              Math.max(
-                320,
-                Math.min(
-                  window.innerWidth - 570,
-                  window.innerWidth - event.clientX,
-                ),
-              ),
-            );
-          }
-        }}
-        onPointerUp={(event) => {
-          if (event.currentTarget.hasPointerCapture(event.pointerId))
-            event.currentTarget.releasePointerCapture(event.pointerId);
-        }}
-      />
-      <aside className="ai-browser-panel" ref={panel} aria-label="Agent 浏览器">
-        <header className="ai-browser-heading">
-          <button
-            type="button"
-            className="ai-browser-tab"
-            onClick={() => setOptionsOpen((v) => !v)}
-            aria-label="选择校内平台"
-          >
-            <Globe size={14} aria-hidden="true" />
-            <span>
-              {(snapshot?.sites || initialSites).find((s) => s.id === site)
-                ?.label || "校内网页"}
-            </span>
-            <span
-              className="ai-browser-status"
-              role="status"
-              data-auth={state?.auth || "unknown"}
-              aria-label={
-                phaseLabels[state?.phase || ""] ||
-                authLabels[state?.auth || "unknown"]
-              }
-              title={
-                phaseLabels[state?.phase || ""] ||
-                authLabels[state?.auth || "unknown"]
+      <section
+        className={
+          embedded ? "ai-browser-panel is-embedded" : "ai-browser-panel"
+        }
+        aria-label="Agent 浏览器"
+      >
+        {(!embedded || !communityReading) && (
+          <header className="ai-browser-heading">
+            <button
+              type="button"
+              className="ai-browser-tab"
+              onClick={() => setOptionsOpen((v) => !v)}
+              aria-label="选择校内平台"
+            >
+              <Globe size={14} aria-hidden="true" />
+              <span>
+                {(snapshot?.sites || initialSites).find((s) => s.id === site)
+                  ?.label || "校内网页"}
+              </span>
+              <span
+                className="ai-browser-status"
+                role="status"
+                data-auth={state?.auth || "unknown"}
+                aria-label={
+                  phaseLabels[state?.phase || ""] ||
+                  authLabels[state?.auth || "unknown"]
+                }
+                title={
+                  phaseLabels[state?.phase || ""] ||
+                  authLabels[state?.auth || "unknown"]
+                }
+              >
+                <span className="ai-browser-status-dot" />
+              </span>
+            </button>
+            {!embedded && (
+              <div>
+                <button
+                  type="button"
+                  aria-label="隐藏浏览器栏"
+                  onClick={onClose}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            )}
+          </header>
+        )}
+        {!communityReading && (
+          <div className="ai-browser-toolbar">
+            <button
+              type="button"
+              aria-label="网页后退"
+              onClick={() =>
+                void action("campus_web_navigate", {
+                  site,
+                  profile,
+                  action: "back",
+                })
               }
             >
-              <span className="ai-browser-status-dot" />
-            </span>
-          </button>
-          <div>
-            <button type="button" aria-label="隐藏浏览器栏" onClick={onClose}>
-              <X size={16} />
+              <ArrowLeft size={15} />
+            </button>
+            <button
+              type="button"
+              aria-label="网页前进"
+              onClick={() =>
+                void action("campus_web_navigate", {
+                  site,
+                  profile,
+                  action: "forward",
+                })
+              }
+            >
+              <ArrowRight size={15} />
+            </button>
+            <form
+              className="ai-browser-address"
+              aria-label="网页地址跳转"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void navigateAddress();
+              }}
+            >
+              <Globe size={13} aria-hidden="true" />
+              <input
+                aria-label="当前网页地址"
+                ref={addressInput}
+                value={address}
+                inputMode="url"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                placeholder="输入网址，Enter 跳转"
+                title={state?.url}
+                onChange={(event) => setAddress(event.target.value)}
+                onFocus={(event) => {
+                  addressEditing.current = true;
+                  event.target.select();
+                }}
+                onBlur={() => {
+                  if (addressEditing.current) setAddress(currentUrl);
+                  addressEditing.current = false;
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    setAddress(currentUrl);
+                    addressEditing.current = false;
+                    event.currentTarget.blur();
+                  }
+                }}
+              />
+            </form>
+            <button
+              type="button"
+              aria-label="刷新网页"
+              onClick={() =>
+                void action("campus_web_navigate", {
+                  site,
+                  profile,
+                  action: "reload",
+                })
+              }
+            >
+              <RefreshCw size={15} />
+            </button>
+            <button
+              ref={optionsTrigger}
+              type="button"
+              aria-label="浏览器选项"
+              aria-expanded={optionsOpen}
+              onClick={() => setOptionsOpen(!optionsOpen)}
+            >
+              <MoreHorizontal size={17} />
             </button>
           </div>
-        </header>
-        <div className="ai-browser-toolbar">
-          <button
-            type="button"
-            aria-label="网页后退"
-            onClick={() =>
-              void action("campus_web_navigate", {
-                site,
-                profile,
-                action: "back",
-              })
-            }
-          >
-            <ArrowLeft size={15} />
-          </button>
-          <button
-            type="button"
-            aria-label="网页前进"
-            onClick={() =>
-              void action("campus_web_navigate", {
-                site,
-                profile,
-                action: "forward",
-              })
-            }
-          >
-            <ArrowRight size={15} />
-          </button>
-          <form
-            className="ai-browser-address"
-            aria-label="网页地址跳转"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void navigateAddress();
-            }}
-          >
-            <Globe size={13} aria-hidden="true" />
-            <input
-              aria-label="当前网页地址"
-              ref={addressInput}
-              value={address}
-              inputMode="url"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              placeholder="输入网址，Enter 跳转"
-              title={state?.url}
-              onChange={(event) => setAddress(event.target.value)}
-              onFocus={(event) => {
-                addressEditing.current = true;
-                event.target.select();
-              }}
-              onBlur={() => {
-                if (addressEditing.current) setAddress(currentUrl);
-                addressEditing.current = false;
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Escape") {
-                  event.preventDefault();
-                  setAddress(currentUrl);
-                  addressEditing.current = false;
-                  event.currentTarget.blur();
-                }
-              }}
-            />
-          </form>
-          <button
-            type="button"
-            aria-label="刷新网页"
-            onClick={() =>
-              void action("campus_web_navigate", {
-                site,
-                profile,
-                action: "reload",
-              })
-            }
-          >
-            <RefreshCw size={15} />
-          </button>
-          <button
-            ref={optionsTrigger}
-            type="button"
-            aria-label="浏览器选项"
-            aria-expanded={optionsOpen}
-            onClick={() => setOptionsOpen(!optionsOpen)}
-          >
-            <MoreHorizontal size={17} />
-          </button>
-        </div>
-        {optionsOpen && (
+        )}
+        {optionsOpen && active && !communityReading && (
           <AIFloatingMenu
             anchorRef={optionsTrigger}
             onClose={() => setOptionsOpen(false)}
@@ -400,7 +371,7 @@ export function AIBrowserPanel({
             </section>
           </AIFloatingMenu>
         )}
-        {site === "community" && (
+        {!embedded && site === "community" && (
           <div className="ai-browser-community-tabs">
             <button
               type="button"
@@ -418,32 +389,38 @@ export function AIBrowserPanel({
             </button>
           </div>
         )}
-        {site === "community" && communityReading ? (
-          <ShuiyuanPanel
-            profile={profile}
-            active={active}
-            onOpenOfficial={(url) => {
-              setCommunityReading(false);
-              void action("campus_web_open", {
-                site: "community",
-                profile,
-                ...(url ? { url } : {}),
-              });
-            }}
-          />
-        ) : (
+        {site === "community" && (
           <div
-            className="ai-browser-viewport"
-            ref={viewport}
-            aria-label="内嵌校内网页"
+            className="ai-browser-reader"
+            hidden={!communityReading}
+            inert={!communityReading ? true : undefined}
           >
-            {snapshot?.supported === false ? (
-              <div className="ai-browser-empty">
-                此实验目前支持 macOS 14 及以上。
-              </div>
-            ) : null}
+            <ShuiyuanPanel
+              profile={profile}
+              active={active && communityReading}
+              onOpenOfficial={(url) => {
+                setCommunityReading(false);
+                void action("campus_web_open", {
+                  site: "community",
+                  profile,
+                  ...(url ? { url } : {}),
+                });
+              }}
+            />
           </div>
         )}
+        <div
+          className="ai-browser-viewport"
+          ref={viewport}
+          hidden={communityReading && site === "community"}
+          aria-label="内嵌校内网页"
+        >
+          {snapshot?.supported === false ? (
+            <div className="ai-browser-empty">
+              当前设备暂不支持内嵌校园网页。
+            </div>
+          ) : null}
+        </div>
         {(error || busy) && (
           <footer className="ai-browser-footer">
             <span role={error ? "alert" : undefined}>
@@ -451,7 +428,7 @@ export function AIBrowserPanel({
             </span>
           </footer>
         )}
-      </aside>
+      </section>
     </>
   );
 }

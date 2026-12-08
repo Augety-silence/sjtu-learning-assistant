@@ -81,9 +81,7 @@ describe("page entry lifecycle", () => {
     await waitFor(() =>
       expect(thread?.getAttribute("data-content-reveal")).toBe("ready"),
     );
-    fireEvent.click(
-      screen.getByRole("button", { name: "切换 Activity 检索轨迹" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "切换辅助侧栏" }));
     expect(container.querySelector(".ai-workspace")).toBe(shell);
     expect(container.querySelector(".ai-chat-thread")).toBe(thread);
     expect(shell?.getAttribute("data-page-reveal")).toBe("ready");
@@ -94,7 +92,7 @@ describe("page entry lifecycle", () => {
   it("detaches workspace keyboard handling when the departing assistant loses presence", async () => {
     const { rerender } = render(<AIChatView onBack={vi.fn()} />);
     const toggle = screen.getByRole("button", {
-      name: "切换 Activity 检索轨迹",
+      name: "切换辅助侧栏",
     });
     await screen.findByText("今天想一起完成什么？");
     fireEvent.click(toggle);

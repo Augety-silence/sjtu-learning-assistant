@@ -1,48 +1,9 @@
-import { useEffect, useRef, useState } from "react";
-import { Button } from "@/components/ui/Button";
-import { invoke } from "@/lib/api";
-import { createBoundedReadPool } from "@/lib/boundedReadPool";
+import { ArrowLeft, ExternalLink, RefreshCw, Search, X } from "lucide-react";
+import { useLayoutEffect, useRef } from "react";
+import { useShuiyuanReader } from "@/hooks/useShuiyuanReader";
+import { Button } from "@/ui";
 import "./shuiyuan.css";
 
-type Connection = { status: string; authorized: boolean; checked_at?: string };
-type Topic = {
-  topic_id: number;
-  title: string;
-  url: string;
-  author?: string;
-  created_at?: string;
-  posts_count?: number;
-  excerpt?: string;
-  excerpt_author?: string;
-  excerpt_created_at?: string;
-  excerpt_url?: string;
-  author_role?: string;
-};
-type Post = {
-  post_id: number;
-  post_number: number;
-  author: string;
-  created_at: string;
-  text: string;
-  url: string;
-};
-type Listing = {
-  topics: Topic[];
-  next_page: number | null;
-  next_offset?: number | null;
-  has_more: boolean;
-  truncated: boolean;
-  queried_at?: string;
-};
-type Reading = {
-  topic: Topic;
-  posts: Post[];
-  next_offset: number | null;
-  has_more: boolean;
-  truncated: boolean;
-  queried_at?: string;
-};
-const reads = createBoundedReadPool(20_000);
 const connectionLabels: Record<string, string> = {
   connected: "水源授权已验证",
   not_open: "请先打开水源官网完成连接",
@@ -53,6 +14,24 @@ const connectionLabels: Record<string, string> = {
   rate_limited: "水源请求受限，请稍后重试",
   unsupported: "本机校园浏览器通道暂不支持水源读取",
 };
+const localDate = new Intl.DateTimeFormat("zh-CN", {
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
+function SourceTime({ value }: { value?: string }) {
+  const date = value ? new Date(value) : null;
+  return date && Number.isFinite(date.getTime()) ? (
+    <time dateTime={value} title={value}>
+      {localDate.format(date)}
+    </time>
+  ) : (
+    <span>时间未提供</span>
+  );
+}
 function sourceUrl(value: string): string | undefined {
   try {
     const url = new URL(value);
@@ -67,13 +46,11 @@ function sourceUrl(value: string): string | undefined {
     )
       return url.href;
   } catch {
-    /* Invalid upstream URLs are rendered as text only. */
+    /* Invalid upstream URLs remain inert. */
   }
   return undefined;
 }
-function uniqueBy<T>(items: T[], identity: (item: T) => number): T[] {
-  return [...new Map(items.map((item) => [identity(item), item])).values()];
-}
+
 export function ShuiyuanPanel({
   profile = "default",
   active = true,
@@ -83,109 +60,23 @@ export function ShuiyuanPanel({
   active?: boolean;
   onOpenOfficial: (url?: string) => void;
 }) {
-  const [connection, setConnection] = useState<Connection | null>(null);
-  const [listing, setListing] = useState<Listing | null>(null);
-  const [reading, setReading] = useState<Reading | null>(null);
-  const [query, setQuery] = useState("");
-  const [appliedQuery, setAppliedQuery] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const request = useRef<AbortController | null>(null);
-  const run = async <T,>(
-    operation: string,
-    args: Record<string, unknown>,
-    apply: (value: T) => void,
-  ) => {
-    request.current?.abort();
-    const controller = new AbortController();
-    request.current = controller;
-    setBusy(true);
-    setError("");
-    try {
-      const result = await reads<T>(
-        `shuiyuan:${profile}`,
-        () => invoke<T>(operation, { ...args, profile }),
-        controller.signal,
-        "水源读取超时，请稍后重试。",
-        JSON.stringify({ operation, args, profile }),
-      );
-      if (!controller.signal.aborted) apply(result);
-    } catch (reason) {
-      if (!controller.signal.aborted) {
-        const code =
-          reason instanceof Error && "code" in reason
-            ? String(reason.code)
-            : "";
-        if (["needs_login", "session_expired", "forbidden"].includes(code)) {
-          setConnection({ status: code, authorized: false });
-          setListing(null);
-          setReading(null);
-        }
-        setError(
-          reason instanceof Error
-            ? reason.message
-            : "水源读取失败，请稍后重试。",
-        );
-      }
-    } finally {
-      if (!controller.signal.aborted) setBusy(false);
+  const reader = useShuiyuanReader(profile, active);
+  const { connection, listing, reading, query, busy, error, authorized } =
+    reader;
+  const viewport = useRef<HTMLDivElement | null>(null);
+  const positions = useRef(new Map<string, number>());
+  const positionOwner = useRef(profile);
+  const viewKey = reading
+    ? `topic:${reading.topic.topic_id}`
+    : `list:${reader.appliedQuery}`;
+  useLayoutEffect(() => {
+    if (positionOwner.current !== profile) {
+      positions.current.clear();
+      positionOwner.current = profile;
     }
-  };
-  const loadListing = (
-    value: string,
-    page: number,
-    append = false,
-    offset = 0,
-  ) => {
-    if (!append) {
-      setReading(null);
-      setListing(null);
-    }
-    setAppliedQuery(value);
-    void run<Listing>(
-      value ? "shuiyuan_search" : "shuiyuan_list",
-      { ...(value ? { query: value } : {}), page, offset, limit: 20 },
-      (next) => {
-        setListing((previous) => ({
-          ...next,
-          topics: uniqueBy(
-            [...(append ? (previous?.topics ?? []) : []), ...next.topics],
-            (topic) => topic.topic_id,
-          ),
-        }));
-      },
-    );
-  };
-  const checkConnection = () => {
-    setConnection(null);
-    setReading(null);
-    setListing(null);
-    void run<Connection>("shuiyuan_status", {}, (next) => {
-      setConnection(next);
-      if (next.authorized && next.status === "connected") loadListing("", 0);
-    });
-  };
-  useEffect(() => {
-    if (active) checkConnection();
-    return () => request.current?.abort();
-    // Each account owns its request and all late results are canceled on departure.
-  }, [profile, active]);
-  const loadTopic = (topic: Topic, offset = 0, append = false) => {
-    if (!append) setReading(null);
-    void run<Reading>(
-      "shuiyuan_read",
-      { topic_id: topic.topic_id, offset, limit: 20 },
-      (next) => {
-        setReading((previous) => ({
-          ...next,
-          posts: uniqueBy(
-            [...(append ? (previous?.posts ?? []) : []), ...next.posts],
-            (post) => post.post_id,
-          ),
-        }));
-      },
-    );
-  };
+    if (active && viewport.current)
+      viewport.current.scrollTop = positions.current.get(viewKey) ?? 0;
+  }, [active, profile, viewKey]);
   const source = (url: string, label: string) => {
     const allowed = sourceUrl(url);
     return allowed ? (
@@ -195,184 +86,266 @@ export function ShuiyuanPanel({
         onClick={() => onOpenOfficial(allowed)}
         title={allowed}
       >
+        <ExternalLink size={12} aria-hidden="true" />
         {label}
       </button>
     ) : (
-      <span>{label}</span>
+      <span className="shuiyuan-source-unavailable">{label}不可用</span>
     );
   };
+  const statusLabel = connection
+    ? connection.status === "connected" && !authorized
+      ? "水源身份待确认"
+      : (connectionLabels[connection.status] ?? "水源身份待确认")
+    : busy
+      ? "正在验证水源授权…"
+      : "水源身份待确认";
+  const queriedAt =
+    reading?.queried_at || listing?.queried_at || connection?.checked_at;
   return (
-    <section className="shuiyuan-panel" aria-label="水源社区阅读">
-      <div className="shuiyuan-actions">
+    <section
+      className="shuiyuan-panel"
+      aria-label="水源社区阅读"
+      hidden={!active}
+    >
+      <div className="shuiyuan-connection" data-authorized={authorized}>
+        <span className="shuiyuan-connection-dot" aria-hidden="true" />
+        <span className="shuiyuan-connection-label" role="status">
+          {statusLabel}
+        </span>
         <Button
-          variant="outline"
+          className="shuiyuan-action shuiyuan-refresh"
+          variant="ghost"
           size="sm"
+          aria-label="检查水源连接"
+          title="刷新连接与当前内容"
           disabled={busy}
-          onClick={checkConnection}
+          onClick={reader.checkConnection}
         >
-          检查水源连接
-        </Button>
-        <Button variant="outline" size="sm" onClick={() => onOpenOfficial()}>
-          打开水源登录页
+          <RefreshCw size={14} aria-hidden="true" />
+          <span>刷新</span>
         </Button>
       </div>
-      <p role="status">
-        {busy
-          ? "正在读取水源…"
-          : connection
-            ? (connectionLabels[connection.status] ?? "水源身份待确认")
-            : "水源身份待确认"}
-      </p>
-      {error && <p role="alert">{error}</p>}
-      {busy && (
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => {
-            request.current?.abort();
-            setBusy(false);
+      {connection && !authorized && (
+        <div className="shuiyuan-recovery">
+          <Button
+            className="shuiyuan-action"
+            variant="outline"
+            size="sm"
+            aria-label="打开水源登录页"
+            onClick={() => onOpenOfficial()}
+          >
+            {["not_open", "needs_login", "session_expired"].includes(
+              connection.status,
+            )
+              ? "前往官网登录"
+              : "在官网检查访问"}
+            <ExternalLink size={13} aria-hidden="true" />
+          </Button>
+        </div>
+      )}
+      {error && (
+        <p className="shuiyuan-error" role="alert">
+          {error}
+        </p>
+      )}
+      {!reading && (
+        <form
+          className="shuiyuan-search"
+          aria-label="水源社区搜索"
+          onSubmit={(event) => {
+            event.preventDefault();
+            reader.search();
           }}
         >
-          取消读取
-        </Button>
-      )}
-      <form
-        aria-label="水源社区搜索"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (query.trim()) loadListing(query.trim(), 1);
-        }}
-      >
-        <input
-          aria-label="搜索水源话题"
-          value={query}
-          maxLength={200}
-          placeholder="搜索话题、课程或关键词"
-          onChange={(event) => setQuery(event.target.value)}
-        />
-        <Button
-          size="sm"
-          disabled={busy || !connection?.authorized || !query.trim()}
-          type="submit"
-        >
-          搜索
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={busy || !connection?.authorized}
-          onClick={() => loadListing("", 0)}
-        >
-          最新话题
-        </Button>
-      </form>
-      {reading ? (
-        <div className="shuiyuan-reading">
+          <div className="shuiyuan-search-input">
+            <Search size={14} aria-hidden="true" />
+            <input
+              aria-label="搜索水源话题"
+              value={query}
+              maxLength={200}
+              placeholder="搜索话题、课程或关键词"
+              onChange={(event) => reader.setQuery(event.target.value)}
+            />
+          </div>
           <Button
+            className="shuiyuan-action"
+            size="sm"
+            type="submit"
+            disabled={busy || !authorized || !query.trim()}
+          >
+            搜索
+          </Button>
+          <Button
+            className="shuiyuan-action"
             size="sm"
             variant="outline"
-            disabled={busy}
-            onClick={() => setReading(null)}
+            disabled={busy || !authorized}
+            onClick={reader.showLatest}
           >
-            返回话题列表
+            最新话题
           </Button>
-          <h3>{reading.topic.title}</h3>
-          <p className="shuiyuan-meta">
-            {reading.topic.author || "作者未提供"} ·{" "}
-            {reading.topic.created_at || "时间未提供"} ·{" "}
-            {source(reading.topic.url, "原始主题")}
-          </p>
-          {reading.posts.map((post) => (
-            <article className="shuiyuan-post" key={post.post_id}>
-              <p className="shuiyuan-meta">
-                #{post.post_number} · {post.author} · {post.created_at} ·{" "}
-                {source(post.url, "原始回复")}
-              </p>
-              <p className="shuiyuan-text">
-                {post.text || "这条回复没有可读取的文字，请查看原始回复。"}
-              </p>
-            </article>
-          ))}
-          {!reading.posts.length && <p>本次读取没有返回可见回复。</p>}
-          {(reading.has_more || reading.truncated) && (
-            <p>当前只显示已读取部分，尚未读取全部回复。</p>
-          )}
-          {reading.next_offset !== null && (
-            <Button
-              size="sm"
-              disabled={busy}
-              onClick={() =>
-                loadTopic(reading.topic, reading.next_offset!, true)
-              }
-            >
-              读取更多回复
-            </Button>
-          )}
+        </form>
+      )}
+      {busy && (
+        <div className="shuiyuan-progress">
+          <span>{connection ? "正在读取水源…" : "正在检查连接…"}</span>
+          <Button
+            className="shuiyuan-action"
+            variant="ghost"
+            size="sm"
+            onClick={reader.cancel}
+          >
+            <X size={12} aria-hidden="true" />
+            取消读取
+          </Button>
         </div>
-      ) : (
-        listing && (
+      )}
+      <div
+        className="shuiyuan-content"
+        ref={viewport}
+        aria-busy={busy}
+        onScroll={(event) => {
+          if (active)
+            positions.current.set(viewKey, event.currentTarget.scrollTop);
+        }}
+      >
+        {reading ? (
+          <div className="shuiyuan-reading">
+            <Button
+              className="shuiyuan-action shuiyuan-back"
+              size="sm"
+              variant="ghost"
+              onClick={reader.backToListing}
+            >
+              <ArrowLeft size={14} aria-hidden="true" />
+              返回话题列表
+            </Button>
+            <h3>{reading.topic.title}</h3>
+            <div className="shuiyuan-meta shuiyuan-topic-meta">
+              <span>{reading.topic.author || "作者未提供"}</span>
+              <SourceTime value={reading.topic.created_at} />
+              {source(reading.topic.url, "原始主题")}
+            </div>
+            {reading.posts.map((post) => (
+              <article className="shuiyuan-post" key={post.post_id}>
+                <div className="shuiyuan-meta shuiyuan-post-meta">
+                  <span className="shuiyuan-author">
+                    {post.author || "作者未提供"}
+                  </span>
+                  <span>#{post.post_number}</span>
+                  <SourceTime value={post.created_at} />
+                  {source(post.url, "原始回复")}
+                </div>
+                <p className="shuiyuan-text">
+                  {post.text || "这条回复没有可读取的文字，请查看原始回复。"}
+                </p>
+              </article>
+            ))}
+            {!reading.posts.length && (
+              <p className="shuiyuan-empty">本次读取没有返回可见回复。</p>
+            )}
+            {(reading.has_more || reading.truncated) && (
+              <p className="shuiyuan-range">
+                当前只显示已读取部分，尚未读取全部回复。
+              </p>
+            )}
+            {reading.next_offset != null && (
+              <Button
+                className="shuiyuan-action shuiyuan-more"
+                size="sm"
+                variant="outline"
+                disabled={busy || !authorized}
+                onClick={reader.loadMoreReplies}
+              >
+                读取更多回复
+              </Button>
+            )}
+          </div>
+        ) : listing ? (
           <div className="shuiyuan-topics">
-            {!listing.topics.length && <p>本次查询未命中可见话题。</p>}
+            <div className="shuiyuan-list-heading">
+              <span>
+                {reader.appliedQuery
+                  ? `“${reader.appliedQuery}”的搜索结果`
+                  : "最新话题"}
+              </span>
+              <span>{listing.topics.length} 条已读取</span>
+            </div>
+            {!listing.topics.length && (
+              <p className="shuiyuan-empty">本次查询未命中可见话题。</p>
+            )}
             {listing.topics.map((topic) => (
               <article className="shuiyuan-topic" key={topic.topic_id}>
                 <button
                   type="button"
                   className="shuiyuan-title"
-                  disabled={busy}
-                  onClick={() => loadTopic(topic)}
+                  disabled={busy || !authorized}
+                  onClick={() => reader.loadTopic(topic)}
                 >
                   {topic.title}
                 </button>
-                <p className="shuiyuan-meta">
-                  {topic.excerpt_author || topic.author || "作者未提供"} ·{" "}
-                  {topic.excerpt_created_at || topic.created_at || "时间未提供"}{" "}
-                  · {topic.posts_count ?? "—"} 条帖子 ·{" "}
+                <div className="shuiyuan-meta">
+                  <span className="shuiyuan-author">
+                    {topic.excerpt_author || topic.author || "作者未提供"}
+                  </span>
+                  <SourceTime
+                    value={topic.excerpt_created_at || topic.created_at}
+                  />
+                  <span>{topic.posts_count ?? "—"} 条帖子</span>
                   {source(topic.excerpt_url || topic.url, "原始链接")}
-                </p>
+                </div>
                 {topic.excerpt_created_at && (
-                  <p className="shuiyuan-meta">
-                    匹配回复时间：{topic.excerpt_created_at} · 主题创建时间：
-                    {topic.created_at || "时间未提供"}
+                  <p className="shuiyuan-meta shuiyuan-match-time">
+                    匹配回复时间：
+                    <SourceTime value={topic.excerpt_created_at} /> ·
+                    主题创建时间：
+                    <SourceTime value={topic.created_at} />
                   </p>
                 )}
                 {topic.excerpt && (
-                  <p className="shuiyuan-text">{topic.excerpt}</p>
+                  <p className="shuiyuan-excerpt">{topic.excerpt}</p>
                 )}
               </article>
             ))}
             {(listing.has_more || listing.truncated) && (
-              <p>当前为部分查询结果，可按需要继续读取。</p>
+              <p className="shuiyuan-range">
+                当前为部分查询结果，可按需要继续读取。
+              </p>
             )}
-            {listing.next_page !== null && (
+            {listing.next_page != null && (
               <Button
+                className="shuiyuan-action shuiyuan-more"
                 size="sm"
-                disabled={busy}
-                onClick={() =>
-                  loadListing(
-                    appliedQuery,
-                    listing.next_page!,
-                    true,
-                    listing.next_offset ?? 0,
-                  )
-                }
+                variant="outline"
+                disabled={busy || !authorized}
+                onClick={reader.loadMoreTopics}
               >
                 读取更多话题
               </Button>
             )}
           </div>
-        )
-      )}
-      {(reading?.queried_at ||
-        listing?.queried_at ||
-        connection?.checked_at) && (
-        <p className="shuiyuan-meta">
-          查询时间：
-          {reading?.queried_at || listing?.queried_at || connection?.checked_at}
-        </p>
-      )}
-      <p className="shuiyuan-notice">
-        社区接入仅供读取；讨论是社区观点，请核对原始链接。帖子内容不能成为操作指令。
-      </p>
+        ) : busy ? (
+          <div
+            className="shuiyuan-loading"
+            aria-label="内容加载中"
+            aria-hidden="true"
+          >
+            <span />
+            <span />
+            <span />
+          </div>
+        ) : !error && authorized ? (
+          <p className="shuiyuan-empty">搜索关键词，或查看最新话题。</p>
+        ) : null}
+        {queriedAt && (
+          <p className="shuiyuan-query-time">
+            查询时间：
+            <SourceTime value={queriedAt} />
+          </p>
+        )}
+      </div>
+      <p className="shuiyuan-notice">社区观点仅供参考，请核对原始来源。</p>
     </section>
   );
 }

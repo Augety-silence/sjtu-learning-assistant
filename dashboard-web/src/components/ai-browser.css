@@ -72,3 +72,48 @@
 .ai-model-option-list,.ai-resource-agent-options{position:static;box-shadow:none;border:0;width:100%;max-height:240px;overflow:auto}
 .ai-model-option-list+ .ai-model-option-list{border-top:1px solid var(--v2-line);margin-top:8px;padding-top:8px}
 @container ai-conversation (max-width:340px){.ai-composer-actions .ai-compact-trigger{max-width:110px}}
+
+/* One auxiliary pane owns the frame, sizing and top-level navigation. */
+.ai-workspace .ai-workspace-body.has-side-panel {
+  grid-template-columns: var(--v2-sidebar-width) 0 minmax(280px, 1fr) 8px clamp(320px, var(--ai-activity-width, 500px), calc(100vw - var(--v2-sidebar-width) - 290px));
+}
+.ai-side-resizer { grid-column: 4; cursor: col-resize; touch-action: none; position: relative; z-index: 12; }
+.ai-side-resizer.is-hidden { visibility: hidden; pointer-events: none; }
+.ai-side-resizer:hover, .ai-side-resizer:focus-visible { background: var(--v2-selected); outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.ai-side-panel { grid-column: 5; min-width: 0; min-height: 0; height: 100%; display: flex; flex-direction: column; background: var(--v2-bg); border-left: 1px solid var(--v2-line); container-type: inline-size; }
+.ai-side-panel[hidden], .ai-side-content[hidden], .ai-browser-reader[hidden], .ai-browser-viewport[hidden] { display: none; }
+.ai-side-heading { display: flex; gap: 8px; align-items: center; min-height: 48px; padding: 0 12px; border-bottom: 1px solid var(--v2-line); background: var(--v2-sidebar); }
+.ai-side-tabs { display: flex; gap: 4px; align-items: center; min-width: 0; flex: 1; }
+.ai-side-tabs > button, .ai-side-close { appearance: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; border: 0; border-radius: 6px; padding: 5px 8px; background: transparent; color: var(--v2-muted); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
+.ai-side-tabs > button[aria-selected="true"] { color: var(--v2-ink); background: var(--v2-bg); font-weight: 600; box-shadow: 0 1px 3px rgb(0 0 0 / 7%); }
+.ai-side-tabs > button:hover, .ai-side-close:hover { color: var(--v2-ink); background: var(--v2-soft); }
+.ai-side-close { padding: 6px; min-width: 32px; flex: none; }
+.ai-side-heading button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.ai-side-content { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
+.ai-side-content > .ai-browser-panel, .ai-side-content > .ai-activity { width: 100%; height: 100%; min-height: 0; grid-column: auto; border: 0; position: static; inset: auto; box-shadow: none; }
+.ai-side-content > .ai-activity { background: var(--v2-bg); }
+.ai-side-content .ai-activity-scroll { padding: 16px 20px; }
+.ai-side-content .ai-activity-section-title { margin: 0 0 16px; justify-content: space-between; color: var(--v2-muted); font-size: 12px; }
+.ai-side-content .ai-activity-empty { padding: 24px 0; }
+.ai-side-content .ai-activity-empty strong { display: block; color: var(--v2-ink); margin: 12px 0 6px; font-size: 14px; }
+.ai-side-content .ai-activity-empty p { margin: 0; max-width: 32ch; }
+.ai-browser-reader { display: flex; flex: 1; min-height: 0; min-width: 0; }
+.ai-browser-reader > .shuiyuan-panel { flex: 1; }
+.ai-side-content .ai-browser-heading { min-height: 40px; height: 40px; padding: 0 12px; }
+.ai-side-content .ai-browser-toolbar { padding: 4px 12px 10px; gap: 4px; }
+.ai-side-content .ai-browser-address { min-height: 30px; padding: 4px 8px; }
+:root[data-ui-release="2"] .ai-workspace .ai-side-content .ai-browser-address input { font-size: 12px; line-height: 20px; }
+.ai-side-content .ai-browser-panel button:disabled { cursor: default; opacity: .5; }
+@container (max-width: 360px) {
+  .ai-side-heading { padding-inline: 8px; gap: 4px; }
+  .ai-side-tabs { gap: 2px; }
+  .ai-side-tabs > button { padding-inline: 6px; gap: 4px; }
+}
+@media (max-width: 850px) {
+  .ai-workspace .ai-workspace-body.has-side-panel { grid-template-columns: var(--v2-sidebar-width) 0 minmax(0, 1fr) 0 0; }
+  .ai-side-panel { position: absolute; inset: 0 0 0 auto; z-index: 90; width: min(420px, calc(100% - 32px)); border-left: 1px solid var(--v2-line); box-shadow: -8px 0 24px rgb(0 0 0 / 8%); }
+  .ai-side-resizer { display: none; }
+}
+@media (max-width: 699px) {
+  .ai-workspace .ai-workspace-body.has-side-panel { grid-template-columns: minmax(0, 1fr); }
+}

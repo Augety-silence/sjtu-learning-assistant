@@ -94,6 +94,31 @@ def topic_summary(item):
     return result
 
 
+def pagination(result, command):
+    """校验同页、下一页和回复流游标；到达读取上限仍保留未读标记。"""
+    more = result.get('has_more') is True
+    cursor = result.get('next_offset')
+    if 'page' in command:
+        page = result.get('next_page')
+        if page is None and cursor is None:
+            valid = not more or command['page'] == 100
+        else:
+            valid = (more and type(page) is int and type(cursor) is int and
+                     (page == command['page'] and command['offset'] < cursor <= min(100, command['offset'] + command['limit']) or
+                      page == command['page'] + 1 <= 100 and cursor == 0))
+        if not valid:
+            raise fail('水源话题分页无效。', 'invalid_response')
+        return {'has_more': more, 'next_page': page, 'next_offset': cursor}
+    if cursor is None:
+        valid = not more or command['offset'] + command['limit'] >= 10000
+    else:
+        valid = (more and type(cursor) is int and
+                 command['offset'] < cursor <= min(10000, command['offset'] + command['limit']))
+    if not valid:
+        raise fail('水源分页游标无效。', 'invalid_response')
+    return {'has_more': more, 'next_offset': cursor}
+
+
 class ShuiyuanService:
     def __init__(self, service_provider):
         self.provider = service_provider
@@ -144,16 +169,9 @@ class ShuiyuanService:
                     item = topic_summary(row)
                     if item and item['topic_id'] not in seen:
                         seen.add(item['topic_id']); topics.append(item)
-                more = result.get('has_more') is True
-                next_page, next_offset = result.get('next_page'), result.get('next_offset')
-                if next_page is not None and (type(next_page) is not int or not command['page'] <= next_page <= 100):
-                    raise fail('水源话题分页无效。', 'invalid_response')
-                if next_offset is not None and (type(next_offset) is not int or not 0 <= next_offset <= 100 or
-                        next_page == command['page'] and next_offset <= command['offset']):
-                    raise fail('水源话题分页无效。', 'invalid_response')
                 output.update(topics=topics[:command['limit']], page=command['page'], offset=command['offset'],
-                              has_more=more, next_page=next_page, next_offset=next_offset,
-                              truncated=result.get('truncated') is True or len(topics) > command['limit'] or more)
+                              **pagination(result, command),
+                              truncated=result.get('truncated') is True or len(topics) > command['limit'] or result.get('has_more') is True)
                 if action == 'search': output['query'] = command['query']
                 return output
             topic = topic_summary(result.get('topic'))
@@ -169,11 +187,8 @@ class ShuiyuanService:
                               'author': short(row.get('author'), 100), 'created_at': short(row.get('created_at'), 60),
                               'updated_at': short(row.get('updated_at'), 60), 'text': short(row.get('text'), 4000),
                               'url': BASE + '/t/' + str(command['topic_id']) + '/' + str(row['post_number'])})
-            cursor = result.get('next_offset')
-            if cursor is not None and (type(cursor) is not int or not command['offset'] < cursor <= 10000):
-                raise fail('水源分页游标无效。', 'invalid_response')
             output.update(topic=topic, posts=posts[:command['limit']], offset=command['offset'],
-                          next_offset=cursor, has_more=result.get('has_more') is True,
+                          **pagination(result, command),
                           truncated=result.get('truncated') is True or result.get('has_more') is True,
                           missing_posts=result.get('missing_posts') if type(result.get('missing_posts')) is int else 0)
             return output

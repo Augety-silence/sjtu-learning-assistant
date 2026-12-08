@@ -1,14 +1,192 @@
-.shuiyuan-panel { min-height: 0; overflow: auto; padding: 14px; color: var(--v2-ink); font-size: 13px; }
-.shuiyuan-actions, .shuiyuan-panel form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.shuiyuan-panel form { margin: 12px 0; }
-.shuiyuan-panel input { min-width: 120px; flex: 1; padding: 8px; border: 1px solid var(--v2-line); background: var(--v2-soft); color: inherit; border-radius: 8px; }
-.shuiyuan-topic, .shuiyuan-post { border-top: 1px solid var(--v2-line); padding: 12px 0; }
-.shuiyuan-title, .shuiyuan-source { appearance: none; border: 0; padding: 0; background: transparent; color: var(--v2-accent, #3370ff); text-align: left; cursor: pointer; }
-.shuiyuan-title { font-size: 14px; font-weight: 600; }
-.shuiyuan-source { text-decoration: underline; }
-.shuiyuan-meta, .shuiyuan-notice { color: var(--v2-muted); font-size: 12px; overflow-wrap: anywhere; }
-.shuiyuan-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
-.ai-browser-community-tabs { display: flex; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--v2-line); }
-.ai-browser-community-tabs button { padding: 5px 10px; background: var(--v2-soft); color: var(--v2-ink); border: 1px solid var(--v2-line); border-radius: 6px; cursor: pointer; }
-.ai-browser-community-tabs button[aria-pressed="true"] { color: var(--v2-accent, #3370ff); }
-.ai-browser-panel > .shuiyuan-panel { flex: 1; }
+.shuiyuan-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--v2-ink);
+  background: var(--v2-bg);
+  font: inherit;
+  font-size: 13px;
+}
+.shuiyuan-panel[hidden] { display: none; }
+.shuiyuan-panel .shuiyuan-connection {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 40px;
+  padding: 4px 14px;
+  border-bottom: 1px solid var(--v2-line);
+}
+.shuiyuan-connection-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--v2-muted);
+}
+.shuiyuan-connection[data-authorized="true"] .shuiyuan-connection-dot { background: var(--status-success); }
+.shuiyuan-connection-label { min-width: 0; flex: 1; font-size: 12px; line-height: 1.6; }
+.shuiyuan-panel .shuiyuan-action.v2-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 4px 9px;
+  border: 1px solid var(--v2-line);
+  border-radius: 6px;
+  background: var(--v2-bg);
+  color: var(--v2-ink);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.shuiyuan-panel .shuiyuan-action.v2-button-default { background: var(--v2-ink); color: var(--v2-bg); border-color: var(--v2-ink); }
+.shuiyuan-panel .shuiyuan-action.v2-button-ghost { background: transparent; border-color: transparent; }
+.shuiyuan-panel .shuiyuan-action.v2-button:hover:not(:disabled) { background: var(--v2-soft); color: var(--v2-ink); }
+.shuiyuan-panel .shuiyuan-action.v2-button-default:hover:not(:disabled) { background: var(--v2-muted); color: var(--v2-bg); }
+.shuiyuan-panel .shuiyuan-action.v2-button:disabled { opacity: .5; cursor: default; }
+.shuiyuan-panel .shuiyuan-recovery { padding: 10px 14px 0; }
+.shuiyuan-panel .shuiyuan-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 12px 14px;
+}
+.shuiyuan-search-input {
+  display: flex;
+  align-items: center;
+  flex: 1 1 150px;
+  min-width: 0;
+  gap: 7px;
+  padding: 5px 8px;
+  border: 1px solid var(--v2-line);
+  border-radius: 6px;
+  color: var(--v2-muted);
+  background: var(--v2-bg);
+}
+.shuiyuan-panel .shuiyuan-search-input input {
+  width: 100%;
+  min-width: 0;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  color: var(--v2-ink);
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+}
+.shuiyuan-search-input input::placeholder { color: var(--v2-muted); opacity: 1; }
+.shuiyuan-search-input svg { flex: none; }
+.shuiyuan-panel .shuiyuan-progress {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 14px 8px;
+  color: var(--v2-muted);
+  font-size: 12px;
+}
+.shuiyuan-panel .shuiyuan-content {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 14px 14px;
+  scrollbar-color: var(--v2-line) transparent;
+}
+.shuiyuan-panel .shuiyuan-list-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 0 9px;
+  color: var(--v2-muted);
+  font-size: 12px;
+}
+.shuiyuan-list-heading span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.shuiyuan-list-heading span:last-child { flex: none; font-size: 11px; }
+.shuiyuan-panel .shuiyuan-topic { padding: 12px 0; border-top: 1px solid var(--v2-line); }
+.shuiyuan-panel .shuiyuan-title {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--v2-ink);
+  text-align: left;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.shuiyuan-panel .shuiyuan-title:hover:not(:disabled) { color: var(--v2-accent); background: transparent; text-decoration: underline; text-underline-offset: 3px; }
+.shuiyuan-panel .shuiyuan-title:disabled { cursor: default; }
+.shuiyuan-panel .shuiyuan-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 8px;
+  margin: 5px 0 0;
+  color: var(--v2-muted);
+  font-size: 12px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.shuiyuan-meta time { font-variant-numeric: tabular-nums; }
+.shuiyuan-panel .shuiyuan-source {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 3px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--v2-accent);
+  font: inherit;
+  font-size: 12px;
+  line-height: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.shuiyuan-panel .shuiyuan-source:hover { color: var(--v2-accent); background: transparent; text-decoration: underline; text-underline-offset: 3px; }
+.shuiyuan-source svg { flex: none; }
+.shuiyuan-source-unavailable { color: var(--v2-muted); }
+.shuiyuan-panel .shuiyuan-match-time { display: block; margin-top: 3px; font-size: 11px; }
+.shuiyuan-panel .shuiyuan-excerpt { margin: 7px 0 0; color: var(--v2-muted); font-size: 13px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+.shuiyuan-panel .shuiyuan-back { margin: 6px 0 10px -8px; }
+.shuiyuan-reading h3 { margin: 0 0 8px; color: var(--v2-ink); font-size: 17px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.shuiyuan-panel .shuiyuan-topic-meta { margin-bottom: 14px; }
+.shuiyuan-panel .shuiyuan-post { border-top: 1px solid var(--v2-line); padding: 14px 0; }
+.shuiyuan-panel .shuiyuan-post-meta { margin: 0 0 8px; }
+.shuiyuan-post-meta .shuiyuan-author { color: var(--v2-ink); font-weight: 600; }
+.shuiyuan-panel .shuiyuan-text { margin: 0; max-width: 75ch; color: var(--v2-ink); font-size: 15px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
+.shuiyuan-panel .shuiyuan-empty { padding: 20px 0; margin: 0; color: var(--v2-muted); font-size: 13px; line-height: 1.7; }
+.shuiyuan-panel .shuiyuan-range, .shuiyuan-panel .shuiyuan-query-time { margin: 12px 0 0; color: var(--v2-muted); font-size: 12px; line-height: 1.65; }
+.shuiyuan-panel .shuiyuan-query-time { font-size: 11px; }
+.shuiyuan-panel .shuiyuan-more { margin-top: 10px; width: 100%; }
+.shuiyuan-panel .shuiyuan-error { margin: 0; padding: 8px 14px; color: var(--status-danger); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.shuiyuan-panel .shuiyuan-notice { margin: 0; padding: 8px 14px; border-top: 1px solid var(--v2-line); color: var(--v2-muted); font-size: 11px; line-height: 1.6; }
+.shuiyuan-loading { display: grid; gap: 12px; padding-top: 12px; }
+.shuiyuan-loading span { display: block; height: 12px; border-radius: 3px; background: var(--v2-soft); }
+.shuiyuan-loading span:nth-child(2) { width: 78%; }
+.shuiyuan-loading span:nth-child(3) { width: 55%; }
+.shuiyuan-panel :is(button, input):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
+.shuiyuan-panel input { caret-color: var(--v2-accent); }
+.shuiyuan-panel ::selection { background: var(--v2-selected); color: var(--v2-ink); }

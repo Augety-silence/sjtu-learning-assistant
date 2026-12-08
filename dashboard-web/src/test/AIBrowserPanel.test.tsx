@@ -263,7 +263,9 @@ it("offers community reading in the existing AI browser and hides the native vie
       expect.objectContaining({ visible: false }),
     ),
   );
-  expect(screen.queryByLabelText("内嵌校内网页")).toBeNull();
+  expect(screen.getByLabelText("内嵌校内网页").hasAttribute("hidden")).toBe(
+    true,
+  );
   fireEvent.click(screen.getByRole("button", { name: "打开水源登录页" }));
   await waitFor(() =>
     expect(invoke).toHaveBeenCalledWith("campus_web_open", {

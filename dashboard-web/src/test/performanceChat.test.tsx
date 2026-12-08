@@ -59,9 +59,7 @@ describe("chat render workload", () => {
     const input = screen.getByRole("textbox", { name: "输入问题" });
     for (const value of ["请", "请查", "请查课程"])
       fireEvent.change(input, { target: { value } });
-    fireEvent.click(
-      screen.getByRole("button", { name: "切换 Activity 检索轨迹" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "切换辅助侧栏" }));
     expect(markdownRender).not.toHaveBeenCalled();
     expect((input as HTMLTextAreaElement).value).toBe("请查课程");
     expect(screen.getAllByRole("table")).toHaveLength(60);

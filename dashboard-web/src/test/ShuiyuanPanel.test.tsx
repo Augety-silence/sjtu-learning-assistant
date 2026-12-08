@@ -74,9 +74,12 @@ it("checks site authorization before listing, searches and reads full posts with
     "shuiyuan_list",
     "shuiyuan_read",
   ]);
-  expect(screen.getByText(/synthetic-reply/).textContent).toContain(
-    post.created_at,
-  );
+  expect(
+    screen
+      .getByText(/synthetic-reply/)
+      .parentElement?.querySelector("time")
+      ?.getAttribute("datetime"),
+  ).toBe(post.created_at);
   fireEvent.click(screen.getByRole("button", { name: "原始回复" }));
   expect(open).toHaveBeenCalledWith(post.url);
   fireEvent.click(screen.getByRole("button", { name: "返回话题列表" }));
@@ -312,9 +315,12 @@ it("pairs the matched reply author with its own time and link in search results"
   const open = vi.fn();
   render(<ShuiyuanPanel onOpenOfficial={open} />);
   await screen.findByText("合成匹配回复");
-  expect(screen.getByText(/matched-user/).textContent).toContain(
-    "2026-12-08T02:00:00Z",
-  );
+  expect(
+    screen
+      .getByText(/matched-user/)
+      .parentElement?.querySelector("time")
+      ?.getAttribute("datetime"),
+  ).toBe("2026-12-08T02:00:00Z");
   fireEvent.click(screen.getByRole("button", { name: "原始链接" }));
   expect(open).toHaveBeenCalledWith("https://shuiyuan.sjtu.edu.cn/t/123/8");
 });
@@ -352,9 +358,206 @@ it("shows topic creation time once separately from the matched reply time", asyn
 
   const timeline = screen.getAllByText(/匹配回复时间：/);
   expect(timeline).toHaveLength(1);
-  expect(timeline[0].textContent).toBe(
-    `匹配回复时间：${replyTime} · 主题创建时间：${createdAt}`,
-  );
+  expect(
+    Array.from(timeline[0].querySelectorAll("time"), (time) =>
+      time.getAttribute("datetime"),
+    ),
+  ).toEqual([replyTime, createdAt]);
   expect(screen.getAllByText(/主题创建时间：/)).toHaveLength(1);
-  expect(screen.getByText(/matched-user/).textContent).toContain(replyTime);
+  expect(
+    screen
+      .getByText(/matched-user/)
+      .parentElement?.querySelector("time")
+      ?.getAttribute("datetime"),
+  ).toBe(replyTime);
+});
+
+it("preserves a searched topic while paused and rechecks authorization before resuming", async () => {
+  const resumed = deferred<{ status: string; authorized: boolean }>();
+  let statusCount = 0;
+  invoke.mockImplementation(async (name: string) => {
+    if (name === "shuiyuan_status") {
+      statusCount++;
+      return statusCount === 1
+        ? { status: "connected", authorized: true }
+        : resumed.promise;
+    }
+    if (name === "shuiyuan_read")
+      return {
+        topic,
+        posts: [post],
+        next_offset: null,
+        has_more: false,
+        truncated: false,
+      };
+    return {
+      topics: [topic],
+      next_page: null,
+      has_more: false,
+      truncated: false,
+    };
+  });
+  const view = render(
+    <ShuiyuanPanel profile="retained-reader" onOpenOfficial={() => {}} />,
+  );
+  await screen.findByRole("button", { name: topic.title });
+  fireEvent.change(screen.getByLabelText("搜索水源话题"), {
+    target: { value: "高数复习" },
+  });
+  fireEvent.submit(screen.getByRole("form", { name: "水源社区搜索" }));
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("shuiyuan_search", expect.anything()),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: topic.title }));
+  await screen.findByText(post.text);
+  const readCount = invoke.mock.calls.filter(
+    ([name]) => name === "shuiyuan_read",
+  ).length;
+  const listCount = invoke.mock.calls.filter(
+    ([name]) => name === "shuiyuan_list",
+  ).length;
+  view.rerender(
+    <ShuiyuanPanel
+      profile="retained-reader"
+      active={false}
+      onOpenOfficial={() => {}}
+    />,
+  );
+  view.rerender(
+    <ShuiyuanPanel
+      profile="retained-reader"
+      active
+      onOpenOfficial={() => {}}
+    />,
+  );
+  await waitFor(() => expect(statusCount).toBe(2));
+  expect(screen.getByText(post.text)).toBeTruthy();
+  expect(screen.queryByRole("form", { name: "水源社区搜索" })).toBeNull();
+  await act(async () => {
+    resumed.resolve({ status: "connected", authorized: true });
+  });
+  expect(screen.getByText(post.text)).toBeTruthy();
+  expect(
+    invoke.mock.calls.filter(([name]) => name === "shuiyuan_read"),
+  ).toHaveLength(readCount);
+  expect(
+    invoke.mock.calls.filter(([name]) => name === "shuiyuan_list"),
+  ).toHaveLength(listCount);
+  fireEvent.click(screen.getByRole("button", { name: "返回话题列表" }));
+  expect(
+    (screen.getByLabelText("搜索水源话题") as HTMLInputElement).value,
+  ).toBe("高数复习");
+});
+
+it("clears a previous account's query and cached content even when the new reader is inactive", async () => {
+  const view = render(
+    <ShuiyuanPanel profile="query-owner-first" onOpenOfficial={() => {}} />,
+  );
+  await screen.findByRole("button", { name: topic.title });
+  fireEvent.change(screen.getByLabelText("搜索水源话题"), {
+    target: { value: "first account draft" },
+  });
+  view.rerender(
+    <ShuiyuanPanel
+      profile="query-owner-second"
+      active={false}
+      onOpenOfficial={() => {}}
+    />,
+  );
+  view.rerender(
+    <ShuiyuanPanel
+      profile="query-owner-second"
+      active
+      onOpenOfficial={() => {}}
+    />,
+  );
+  await screen.findByRole("button", { name: topic.title });
+  expect(
+    (screen.getByLabelText("搜索水源话题") as HTMLInputElement).value,
+  ).toBe("");
+});
+
+it("keeps the connection toolbar compact and only offers login recovery when unauthorized", async () => {
+  const open = vi.fn();
+  const view = render(<ShuiyuanPanel onOpenOfficial={open} />);
+  await screen.findByRole("button", { name: topic.title });
+  expect(screen.queryByRole("button", { name: "打开水源登录页" })).toBeNull();
+  expect(screen.getByRole("button", { name: "检查水源连接" })).toBeTruthy();
+  invoke.mockResolvedValue({ status: "session_expired", authorized: false });
+  view.rerender(
+    <ShuiyuanPanel profile="expired-compact" onOpenOfficial={open} />,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "打开水源登录页" }),
+  );
+  expect(open).toHaveBeenCalledWith();
+});
+
+it("renders local readable source dates with original ISO values in semantic time elements", async () => {
+  render(<ShuiyuanPanel onOpenOfficial={() => {}} />);
+  await screen.findByRole("button", { name: topic.title });
+  const time = document.querySelector(`time[datetime="${topic.created_at}"]`);
+  expect(time).toBeTruthy();
+  expect(time?.getAttribute("title")).toBe(topic.created_at);
+  expect(time?.textContent).not.toContain("T00:00:00Z");
+  expect(time?.textContent).toMatch(/\d{4}.*\d{2}.*\d{2}/);
+});
+
+it("does not enable reads for a contradictory unverified connection result", async () => {
+  invoke.mockResolvedValue({ status: "needs_login", authorized: true });
+  render(
+    <ShuiyuanPanel profile="contradictory-status" onOpenOfficial={() => {}} />,
+  );
+  await screen.findByText("需要在水源官方页面登录");
+  expect(
+    (screen.getByRole("button", { name: "最新话题" }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
+  expect(invoke.mock.calls.map(([name]) => name)).toEqual(["shuiyuan_status"]);
+});
+
+it("preserves separate list and topic scroll positions across sidebar switches", async () => {
+  const view = render(
+    <ShuiyuanPanel profile="scroll-reader" onOpenOfficial={() => {}} />,
+  );
+  await screen.findByRole("button", { name: topic.title });
+  const content = document.querySelector(".shuiyuan-content") as HTMLDivElement;
+  content.scrollTop = 320;
+  fireEvent.scroll(content);
+  fireEvent.click(screen.getByRole("button", { name: topic.title }));
+  await screen.findByText(post.text);
+  expect(content.scrollTop).toBe(0);
+  content.scrollTop = 180;
+  fireEvent.scroll(content);
+  view.rerender(
+    <ShuiyuanPanel
+      profile="scroll-reader"
+      active={false}
+      onOpenOfficial={() => {}}
+    />,
+  );
+  view.rerender(
+    <ShuiyuanPanel profile="scroll-reader" active onOpenOfficial={() => {}} />,
+  );
+  await screen.findByText("水源授权已验证");
+  expect(content.scrollTop).toBe(180);
+  fireEvent.click(screen.getByRole("button", { name: "返回话题列表" }));
+  expect(content.scrollTop).toBe(320);
+});
+
+it("does not claim verified authorization when connected has no authorization", async () => {
+  invoke.mockResolvedValue({ status: "connected", authorized: false });
+  render(
+    <ShuiyuanPanel
+      profile="connected-without-authorization"
+      onOpenOfficial={() => {}}
+    />,
+  );
+  await screen.findByRole("button", { name: "打开水源登录页" });
+  expect(screen.queryByText("水源授权已验证")).toBeNull();
+  expect(
+    (screen.getByRole("button", { name: "最新话题" }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
+  expect(invoke.mock.calls.map(([name]) => name)).toEqual(["shuiyuan_status"]);
 });

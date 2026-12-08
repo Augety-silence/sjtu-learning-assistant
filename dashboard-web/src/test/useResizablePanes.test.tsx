@@ -104,3 +104,64 @@ describe("pane resize scheduling", () => {
     expect(window.localStorage.getItem("ai-activity-width")).toBe("300");
   });
 });
+
+it("自定义宽度上限约束默认值并跟随窗口缩小", () => {
+  function Auxiliary({ max }: { max: number }) {
+    const { rightWidth, resizeWithKeyboard } = useResizablePanes({
+      rightMin: 320,
+      rightMax: max,
+      rightDefault: 500,
+      rightStorageKey: "sjtu.ai.browser-width",
+    });
+    return (
+      <div
+        role="separator"
+        aria-label="auxiliary"
+        aria-valuenow={rightWidth}
+        aria-valuemax={max}
+        tabIndex={0}
+        onKeyDown={(e) => resizeWithKeyboard("right", e)}
+      />
+    );
+  }
+  const view = render(<Auxiliary max={430} />);
+  const pane = screen.getByRole("separator", { name: "auxiliary" });
+  expect(pane.getAttribute("aria-valuenow")).toBe("430");
+  view.rerender(<Auxiliary max={360} />);
+  expect(pane.getAttribute("aria-valuenow")).toBe("360");
+  fireEvent.keyDown(pane, { key: "ArrowLeft" });
+  expect(pane.getAttribute("aria-valuenow")).toBe("360");
+  expect(localStorage.getItem("sjtu.ai.browser-width")).toBe("360");
+});
+
+it("缩窗期间终止旧拖动和未绘制帧，不能重新写回超过新上限的宽度", () => {
+  function Auxiliary({ max }: { max: number }) {
+    const { rightWidth, beginResize } = useResizablePanes({
+      rightMin: 320,
+      rightMax: max,
+      rightDefault: 400,
+      rightStorageKey: "sjtu.ai.browser-width",
+    });
+    return (
+      <div
+        role="separator"
+        aria-label="responsive"
+        aria-valuenow={rightWidth}
+        tabIndex={0}
+        onPointerDown={(e) => beginResize("right", e)}
+      />
+    );
+  }
+  const view = render(<Auxiliary max={800} />);
+  const pane = screen.getByRole("separator", { name: "responsive" });
+  fireEvent.pointerDown(pane, { button: 0, clientX: 500 });
+  fireEvent.pointerMove(window, { clientX: 400 });
+  expect(frames.size).toBe(1);
+  view.rerender(<Auxiliary max={430} />);
+  expect(frames.size).toBe(0);
+  fireEvent.pointerMove(window, { clientX: 300 });
+  paint();
+  fireEvent.pointerUp(window);
+  expect(pane.getAttribute("aria-valuenow")).toBe("400");
+  expect(document.body.style.cursor).toBe("");
+});

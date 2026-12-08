@@ -129,3 +129,53 @@ for (const status of [401, 403, 404]) test('session/current HTTP' + status + '�
   assert.equal(value.retryable, false);
   dom.window.close();
 });
+
+
+test('列表、搜索与主题丢弃畸形来源记录，保留有效作者与摘录', async () => {
+  for (const action of ['list', 'search', 'read']) {
+    const dom = environment(() => ({
+      ...topic(1),
+      post_stream: { stream: [7], posts: [null, { id: 7, topic_id: 1, post_number: 1, username: 'student', cooked: '<p>有效正文</p>' }] },
+      topic_list: { topics: [topic(1)], more_topics_url: null },
+      topics: [topic(1)], users: [null, { id: 7, username: 'student' }, {}],
+      posts: [null, { topic_id: 1, username: 'student', post_number: 7, blurb: '<p>有效摘录</p>' }, {}],
+      grouped_search_result: { more_full_page_results: false }
+    }));
+    const value = await result({ action, topic_id: 1, query: '课程', page: action === 'list' ? 0 : 1, offset: 0, limit: 20 });
+    assert.equal(value.status, 'ok');
+    if (action === 'read') {
+      assert.equal(value.topic.author, 'student');
+      assert.equal(value.posts.length, 1);
+      assert.equal(value.posts[0].text, '有效正文');
+      dom.window.close();
+      continue;
+    }
+    assert.equal(value.topics.length, 1);
+    assert.equal(value.topics[0].author, 'student');
+    if (action === 'search') {
+      assert.equal(value.topics[0].excerpt, '有效摘录');
+      assert.equal(value.topics[0].excerpt_url, site + '/t/1/7');
+    }
+    dom.window.close();
+  }
+});
+
+test('列表与搜索在第100页保留同页续读，达到上限后不越界翻页', async () => {
+  for (const action of ['list', 'search']) {
+    const rows = Array.from({ length: 30 }, (_, i) => topic(i + 1));
+    const dom = environment(() => ({
+      topic_list: { topics: rows, more_topics_url: '/latest?page=101' },
+      topics: rows, posts: [], grouped_search_result: { more_full_page_results: true }
+    }));
+    const first = await result({ action, query: '课程', page: 100, offset: 0, limit: 20 });
+    assert.equal(first.next_page, 100);
+    assert.equal(first.next_offset, 20);
+    const second = await result({ action, query: '课程', page: first.next_page, offset: first.next_offset, limit: 20 });
+    assert.equal(first.topics.length + second.topics.length, 30);
+    assert.equal(second.next_page, null);
+    assert.equal(second.next_offset, null);
+    assert.equal(second.has_more, true);
+    assert.equal(second.truncated, true);
+    dom.window.close();
+  }
+});

@@ -1,4 +1,4 @@
-import { Activity, ArrowUp, PanelLeftOpen, PanelRightOpen } from "lucide-react";
+import { ArrowUp, PanelLeftOpen, PanelRightOpen } from "lucide-react";
 import {
   AnimatePresence,
   motion,
@@ -16,10 +16,8 @@ import {
 } from "react";
 import aiAgentLogo from "@/assets/ai-agent-logo.png";
 import aiChatNewIllustration from "@/assets/empty-states/ai-chat-new.webp";
-import { AIBrowserPanel } from "@/components/AIBrowserPanel";
 import { AIChatComposer } from "@/components/AIChatComposer";
 import { AIChatMessageBubble } from "@/components/AIChatMessageBubble";
-import { AIChatTracePanel } from "@/components/AIChatTracePanel";
 import {
   AIConfigChangeCard,
   configChangeIds,
@@ -30,6 +28,10 @@ import {
   type AIWorkspacePage,
 } from "@/components/AIWorkspaceNavigation";
 import { AIWorkspacePanel } from "@/components/AIWorkspacePanel";
+import {
+  type AISideTab,
+  AIWorkspaceSidePanel,
+} from "@/components/AIWorkspaceSidePanel";
 import { ContentReveal } from "@/components/ContentReveal";
 import { Button } from "@/components/ui/Button";
 import {
@@ -227,7 +229,25 @@ export function AIChatView({
   const [canRetry, setCanRetry] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [motionMessageIds, setMotionMessageIds] = useState<string[]>([]);
-  const [activityOpen, setActivityOpen] = useState(() => false);
+  const [sideOpen, setSideOpen] = useState(
+    () => localStorage.getItem("sjtu.ai.browser-open") === "true",
+  );
+  const [sideTab, setSideTab] = useState<AISideTab>(() => {
+    const saved = localStorage.getItem("sjtu.ai.side-tab");
+    if (saved === "activity" || saved === "browser" || saved === "community")
+      return saved;
+    return localStorage.getItem("sjtu.ai.browser-open") === "true"
+      ? "browser"
+      : "activity";
+  });
+  useEffect(() => {
+    localStorage.setItem("sjtu.ai.browser-open", String(sideOpen));
+    localStorage.setItem("sjtu.ai.side-tab", sideTab);
+  }, [sideOpen, sideTab]);
+  const browserOpen = sideOpen && sideTab !== "activity";
+  const [sideMaxWidth, setSideMaxWidth] = useState(() =>
+    Math.max(320, window.innerWidth - 570),
+  );
   const [resumeRetryTick, setResumeRetryTick] = useState(0);
   const pendingQueueRef = useRef<PendingChatRequest[]>([]);
   const steeringInFlightRef = useRef(new Set<string>());
@@ -598,22 +618,23 @@ export function AIChatView({
     style: paneStyle,
     beginResize,
     resizeWithKeyboard,
-  } = useResizablePanes();
+  } = useResizablePanes({
+    rightMin: 320,
+    rightMax: sideMaxWidth,
+    rightDefault: 500,
+    rightStorageKey: "sjtu.ai.browser-width",
+  });
   const mainSidebar = useMainSidebar();
-  const [browserOpen, setBrowserOpen] = useState(
-    () => localStorage.getItem("sjtu.ai.browser-open") === "true",
-  );
   const toggleBrowser = () => {
-    const next = configPage !== null || !browserOpen;
     setConfigPage(null);
-    setBrowserOpen(next);
-    localStorage.setItem("sjtu.ai.browser-open", String(next));
+    setSideTab("browser");
+    setSideOpen(configPage !== null || !browserOpen);
   };
   useEffect(() => {
     const open = () => {
       setConfigPage(null);
-      setBrowserOpen(true);
-      localStorage.setItem("sjtu.ai.browser-open", "true");
+      setSideTab("browser");
+      setSideOpen(true);
     };
     window.addEventListener("sjtu-open-ai-browser", open);
     return () => window.removeEventListener("sjtu-open-ai-browser", open);
@@ -999,6 +1020,7 @@ export function AIChatView({
   useEffect(() => {
     if (!isPresent) return;
     const handleWorkspaceResize = () => {
+      setSideMaxWidth(Math.max(320, window.innerWidth - 570));
       if (window.innerWidth >= 1050) setHistoryOpen(false);
     };
     const handleEscape = (event: KeyboardEvent) => {
@@ -1008,8 +1030,8 @@ export function AIChatView({
       if (event.isComposing || event.keyCode === 229) return;
       if (event.key === "Escape") {
         setHistoryOpen(false);
-        if (activityOpen) {
-          setActivityOpen(false);
+        if (sideOpen) {
+          setSideOpen(false);
           window.requestAnimationFrame(() =>
             focusIfPresent(activityToggleRef.current),
           );
@@ -1022,7 +1044,7 @@ export function AIChatView({
       window.removeEventListener("resize", handleWorkspaceResize);
       window.removeEventListener("keydown", handleEscape);
     };
-  }, [activityOpen, isPresent, focusIfPresent]);
+  }, [sideOpen, isPresent, focusIfPresent]);
   useEffect(() => {
     // 流式渐显时内容逐帧增高、messages 并不变化；运行中观察消息列表尺寸，
     // 仅当用户停留在底部时保持贴底（直接设置 scrollTop，避免平滑滚动抖动）。
@@ -1224,7 +1246,11 @@ export function AIChatView({
       );
     }
   }, []);
-  const openActivity = useCallback(() => setActivityOpen(true), []);
+  const openActivity = useCallback(() => {
+    setConfigPage(null);
+    setSideTab("activity");
+    setSideOpen(true);
+  }, []);
   const cancelCurrentTask = () => {
     const sessionId = activeSessionIdRef.current;
     const task = sessionId ? sessionTasks.tasks.current.get(sessionId) : null;
@@ -1689,7 +1715,8 @@ export function AIChatView({
     const input = textareaRef.current;
     const selectionStart = input?.selectionStart ?? null;
     const selectionEnd = input?.selectionEnd ?? null;
-    setActivityOpen((open) => !open);
+    setConfigPage(null);
+    setSideOpen((open) => !open);
     if (restoreComposerFocusRef.current) {
       window.requestAnimationFrame(() => {
         if (
@@ -1703,7 +1730,7 @@ export function AIChatView({
     }
   };
   const closeActivity = () => {
-    setActivityOpen(false);
+    setSideOpen(false);
     window.requestAnimationFrame(() =>
       focusIfPresent(activityToggleRef.current),
     );
@@ -1783,11 +1810,9 @@ export function AIChatView({
       <div
         style={{ ...paneStyle, ...mainSidebar.style }}
         className={
-          browserOpen && !configPage
-            ? "ai-workspace-body has-browser"
-            : activityOpen && !configPage
-              ? "ai-workspace-body"
-              : "ai-workspace-body activity-closed"
+          sideOpen && !configPage
+            ? "ai-workspace-body has-side-panel"
+            : "ai-workspace-body activity-closed"
         }
       >
         {
@@ -1923,37 +1948,21 @@ export function AIChatView({
               </span>
             </div>
             <Button
-              variant={browserOpen ? "outline" : "ghost"}
-              size="sm"
-              className="ai-activity-toggle"
-              aria-label="切换浏览器栏"
-              aria-expanded={browserOpen}
-              onClick={toggleBrowser}
-            >
-              <PanelRightOpen aria-hidden="true" />
-            </Button>
-            <Button
               ref={activityToggleRef}
-              variant={activityOpen ? "outline" : "ghost"}
+              variant={sideOpen ? "outline" : "ghost"}
               size="sm"
               className="ai-activity-toggle"
-              aria-expanded={activityOpen}
-              aria-controls="ai-activity-panel"
-              aria-label="切换 Activity 检索轨迹"
+              aria-expanded={sideOpen && !configPage}
+              aria-controls="ai-side-panel"
+              aria-label="切换辅助侧栏"
+              title="执行轨迹、浏览器与社区阅读"
               onPointerDown={() => {
                 restoreComposerFocusRef.current =
                   document.activeElement === textareaRef.current;
               }}
-              onClick={() => {
-                setBrowserOpen(false);
-                toggleActivity();
-              }}
+              onClick={toggleActivity}
             >
-              {activityOpen ? (
-                <Activity aria-hidden="true" />
-              ) : (
-                <PanelRightOpen aria-hidden="true" />
-              )}
+              <PanelRightOpen aria-hidden="true" />
             </Button>
           </header>
 
@@ -2157,35 +2166,15 @@ export function AIChatView({
           />
         </section>
 
-        <div
-          className={
-            activityOpen && !configPage && !browserOpen
-              ? "ai-pane-resizer ai-pane-resizer-right"
-              : "ai-pane-resizer ai-pane-resizer-right is-hidden"
-          }
-          role="separator"
-          aria-label="调整 Activity 栏宽度"
-          aria-orientation="vertical"
-          aria-valuemin={300}
-          aria-valuemax={340}
-          aria-valuenow={rightWidth}
-          tabIndex={activityOpen ? 0 : -1}
-          onPointerDown={(event) => beginResize("right", event)}
-          onKeyDown={(event) => resizeWithKeyboard("right", event)}
-        >
-          <span aria-hidden="true" />
-        </div>
-
-        {browserOpen && !configPage && (
-          <AIBrowserPanel
-            active={isPresent}
-            busy={visibleBusy}
-            onClose={toggleBrowser}
-          />
-        )}
-        <AIChatTracePanel
-          open={activityOpen && !configPage && !browserOpen}
+        <AIWorkspaceSidePanel
+          open={sideOpen && !configPage}
+          active={isPresent}
+          tab={sideTab}
+          onTabChange={setSideTab}
           onClose={closeActivity}
+          width={rightWidth}
+          onResize={(event) => beginResize("right", event)}
+          onResizeKey={(event) => resizeWithKeyboard("right", event)}
           preset={selectedPreset}
           traces={active?.traces ?? []}
           busy={visibleBusy}

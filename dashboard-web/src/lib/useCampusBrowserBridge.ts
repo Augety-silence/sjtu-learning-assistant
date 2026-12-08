@@ -157,6 +157,10 @@ export function useCampusBrowserBridge<T extends { supported: boolean }>({
     };
   }, [active, profile]);
   useEffect(() => {
+    if (!active) {
+      mount(false);
+      return;
+    }
     let alive = true;
     let frame = 0;
     const schedule = () => {

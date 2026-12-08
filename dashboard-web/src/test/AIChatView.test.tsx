@@ -799,7 +799,7 @@ describe("AIChatView", () => {
         },
       }),
     );
-    fireEvent.click(screen.getByRole("button", { name: /Activity/ }));
+    fireEvent.click(screen.getByRole("button", { name: "切换辅助侧栏" }));
     expect(await screen.findByText(/调用 1 次/)).toBeTruthy();
   });
 
@@ -1004,7 +1004,7 @@ describe("AIChatView", () => {
     expect(screen.queryByText(/进行中 · 调用 1 次/)).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "重试本次" }));
-    fireEvent.click(screen.getByRole("button", { name: /Activity/ }));
+    fireEvent.click(screen.getByRole("button", { name: "切换辅助侧栏" }));
     expect(await screen.findByText("等待 Agent 返回")).toBeTruthy();
     expect(screen.queryByText(/调用 1 次/)).toBeNull();
   });
@@ -1469,7 +1469,7 @@ describe("AIChatView", () => {
     await waitFor(() => expect(sendAiChatMessage).toHaveBeenCalledTimes(1));
     expect(
       screen
-        .getByRole("button", { name: "切换 Activity 检索轨迹" })
+        .getByRole("button", { name: "切换辅助侧栏" })
         .getAttribute("aria-expanded"),
     ).toBe("false");
   });
@@ -1480,7 +1480,7 @@ describe("AIChatView", () => {
     fireEvent.change(input, { target: { value: "保持这段输入" } });
     input.focus();
     const activityToggle = screen.getByRole("button", {
-      name: "切换 Activity 检索轨迹",
+      name: "切换辅助侧栏",
     });
     expect(activityToggle.getAttribute("aria-expanded")).toBe("false");
     fireEvent.pointerDown(activityToggle);
@@ -1490,7 +1490,7 @@ describe("AIChatView", () => {
     expect((input as HTMLTextAreaElement).value).toBe("保持这段输入");
     expect(container.querySelector(".ai-activity-backdrop")).toBeNull();
     expect(
-      screen.getByRole("complementary", { name: "Activity 检索轨迹" }),
+      screen.getByRole("complementary", { name: "执行轨迹" }),
     ).toBeTruthy();
     expect(input.hasAttribute("disabled")).toBe(false);
 
@@ -2194,4 +2194,76 @@ it("浏览器入口从配置页返回原对话并展开侧栏，关闭后保留�
     (screen.getByRole("textbox", { name: "输入问题" }) as HTMLTextAreaElement)
       .value,
   ).toBe("尚未发送的问卷要求");
+});
+
+it("统一辅助侧栏仅有一个入口，顶部切换浏览器和执行轨迹并保留草稿", async () => {
+  render(<AIChatView onBack={vi.fn()} />);
+  const input = await screen.findByRole("textbox", { name: "输入问题" });
+  fireEvent.change(input, { target: { value: "这段复习问题尚未发送" } });
+  const toggle = screen.getByRole("button", { name: "切换辅助侧栏" });
+  expect(screen.queryByRole("button", { name: "切换浏览器栏" })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "切换 Activity 检索轨迹" }),
+  ).toBeNull();
+  fireEvent.click(toggle);
+  fireEvent.click(screen.getByRole("tab", { name: "浏览器" }));
+  expect(
+    screen.getByRole("complementary", { name: "Agent 浏览器" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("complementary", { name: "执行轨迹" })).toBeNull();
+  fireEvent.click(screen.getByRole("tab", { name: "执行轨迹" }));
+  expect(screen.getByRole("complementary", { name: "执行轨迹" })).toBeTruthy();
+  expect(
+    screen.queryByRole("complementary", { name: "Agent 浏览器" }),
+  ).toBeNull();
+  expect((input as HTMLTextAreaElement).value).toBe("这段复习问题尚未发送");
+  expect(sendAiChatMessage).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "关闭辅助侧栏" }));
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByRole("tablist", { name: "辅助侧栏内容" })).toBeNull();
+});
+
+it("消息轨迹入口必须切换到执行标签而不是保留浏览器", async () => {
+  localStorage.setItem("ai-chat-last-active", "session-existing");
+  vi.mocked(getAiChatSessions).mockResolvedValueOnce({
+    items: [
+      {
+        id: "session-existing",
+        title: "合成回归",
+        model: "auto",
+        thinking_depth: "standard",
+        preset_id: "general",
+      },
+    ],
+  });
+  vi.mocked(getAiChatSession).mockResolvedValueOnce({
+    id: "session-existing",
+    title: "合成回归",
+    model: "auto",
+    thinking_depth: "standard",
+    preset_id: "general",
+    messages: [
+      {
+        id: "answer-1",
+        role: "assistant",
+        content: "合成轨迹入口",
+        trace_id: trace.id,
+        tool_runs: trace.tool_runs,
+      },
+    ],
+    traces: [trace],
+  });
+  render(<AIChatView onBack={vi.fn()} />);
+  await screen.findByText("合成轨迹入口");
+  fireEvent(window, new Event("sjtu-open-ai-browser"));
+  expect(
+    screen.getByRole("tab", { name: "浏览器" }).getAttribute("aria-selected"),
+  ).toBe("true");
+  const detail = screen.getByRole("region", { name: /本轮执行详情/ });
+  fireEvent.click(detail.querySelector("button")!);
+  fireEvent.click(screen.getByRole("button", { name: "在侧栏查看完整记录" }));
+  expect(
+    screen.getByRole("tab", { name: "执行轨迹" }).getAttribute("aria-selected"),
+  ).toBe("true");
+  expect(screen.getByRole("complementary", { name: "执行轨迹" })).toBeTruthy();
 });

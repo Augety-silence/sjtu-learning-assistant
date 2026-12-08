@@ -18,20 +18,39 @@ function storedWidth(key: string, fallback: number, min: number, max: number) {
   const value = Number(window.localStorage.getItem(key));
   return Number.isFinite(value) && value > 0
     ? clamp(Math.round(value), min, max)
-    : fallback;
+    : clamp(fallback, min, max);
 }
 
-export function useResizablePanes() {
+export function useResizablePanes({
+  rightMin = RIGHT_MIN,
+  rightMax = RIGHT_MAX,
+  rightDefault = 320,
+  rightStorageKey = "ai-activity-width",
+}: {
+  rightMin?: number;
+  rightMax?: number;
+  rightDefault?: number;
+  rightStorageKey?: string;
+} = {}) {
   const [leftWidth, setLeftWidth] = useState(() =>
     storedWidth("ai-sidebar-width", 240, LEFT_MIN, LEFT_MAX),
   );
   const [rightWidth, setRightWidth] = useState(() =>
-    storedWidth("ai-activity-width", 320, RIGHT_MIN, RIGHT_MAX),
+    storedWidth(rightStorageKey, rightDefault, rightMin, rightMax),
   );
   const widths = useRef({ left: leftWidth, right: rightWidth });
   const cleanupDrag = useRef<(() => void) | null>(null);
 
   useEffect(() => () => cleanupDrag.current?.(), []);
+  useEffect(() => {
+    cleanupDrag.current?.();
+    const next = clamp(widths.current.right, rightMin, rightMax);
+    if (next !== widths.current.right) {
+      widths.current.right = next;
+      setRightWidth(next);
+      window.localStorage.setItem(rightStorageKey, String(next));
+    }
+  }, [rightMin, rightMax, rightStorageKey]);
 
   const beginResize = useCallback(
     (pane: Pane, event: PointerEvent<HTMLDivElement>) => {
@@ -58,7 +77,7 @@ export function useResizablePanes() {
         pendingWidth =
           pane === "left"
             ? clamp(startWidth + delta, LEFT_MIN, LEFT_MAX)
-            : clamp(startWidth - delta, RIGHT_MIN, RIGHT_MAX);
+            : clamp(startWidth - delta, rightMin, rightMax);
         if (frame === null) frame = window.requestAnimationFrame(applyWidth);
       };
       const cleanup = () => {
@@ -77,7 +96,7 @@ export function useResizablePanes() {
         // The last pointer move may arrive before the scheduled paint.
         applyWidth();
         window.localStorage.setItem(
-          pane === "left" ? "ai-sidebar-width" : "ai-activity-width",
+          pane === "left" ? "ai-sidebar-width" : rightStorageKey,
           String(pendingWidth),
         );
       };
@@ -88,7 +107,7 @@ export function useResizablePanes() {
       window.addEventListener("pointercancel", stop, { once: true });
       window.addEventListener("blur", stop);
     },
-    [],
+    [rightMin, rightMax, rightStorageKey],
   );
 
   const resizeWithKeyboard = useCallback(
@@ -102,20 +121,20 @@ export function useResizablePanes() {
           ? clamp(widths.current.left + direction * amount, LEFT_MIN, LEFT_MAX)
           : clamp(
               widths.current.right - direction * amount,
-              RIGHT_MIN,
-              RIGHT_MAX,
+              rightMin,
+              rightMax,
             );
-      if (event.key === "Home") next = pane === "left" ? LEFT_MIN : RIGHT_MIN;
-      if (event.key === "End") next = pane === "left" ? LEFT_MAX : RIGHT_MAX;
+      if (event.key === "Home") next = pane === "left" ? LEFT_MIN : rightMin;
+      if (event.key === "End") next = pane === "left" ? LEFT_MAX : rightMax;
       widths.current[pane] = next;
       if (pane === "left") setLeftWidth(next);
       else setRightWidth(next);
       window.localStorage.setItem(
-        pane === "left" ? "ai-sidebar-width" : "ai-activity-width",
+        pane === "left" ? "ai-sidebar-width" : rightStorageKey,
         String(next),
       );
     },
-    [],
+    [rightMin, rightMax, rightStorageKey],
   );
 
   const style = {

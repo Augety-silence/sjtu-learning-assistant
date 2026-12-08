@@ -146,3 +146,42 @@ def test_search_excerpt_preserves_reply_author_time_and_floor_link():
     assert item['author_role'] == 'matched_post'
     assert item['excerpt_author'] == 'reply-author' and item['excerpt_created_at'] == '2026-12-08T00:00:00Z'
     assert item['created_at'] == '2026-01-01T00:00:00Z' and item['excerpt_url'].endswith('/3/7')
+
+
+@pytest.mark.parametrize('cursor', [
+    {'next_page': 0, 'next_offset': None, 'has_more': True},
+    {'next_page': None, 'next_offset': 1, 'has_more': True},
+    {'next_page': 2, 'next_offset': 0, 'has_more': True},
+    {'next_page': 1, 'next_offset': 5, 'has_more': True},
+    {'next_page': 1, 'next_offset': 0, 'has_more': False},
+    {'next_page': None, 'next_offset': None, 'has_more': True},
+])
+def test_topic_pagination_rejects_incoherent_native_cursors(cursor):
+    p = Platform()
+    p.result.update(cursor)
+    with pytest.raises(CampusWebError) as caught:
+        service(p).dispatch('list', {'page': 0, 'offset': 0, 'limit': 1})
+    assert caught.value.category == 'invalid_response'
+    assert len(p.calls) == 1
+
+
+@pytest.mark.parametrize('cursor,more', [(5, True), (3, False), (None, True)])
+def test_read_cursor_cannot_skip_unread_stream_positions(cursor, more):
+    p = Platform()
+    p.result = {'status': 'ok', 'authorized': True, 'topic': {'topic_id': 3, 'title': '课程'},
+                'posts': [], 'next_offset': cursor, 'has_more': more}
+    with pytest.raises(CampusWebError) as caught:
+        service(p).dispatch('read', {'topic_id': 3, 'offset': 2, 'limit': 2})
+    assert caught.value.category == 'invalid_response'
+
+
+def test_reading_limits_keep_upstream_more_without_out_of_bounds_cursor():
+    p = Platform()
+    p.result.update(has_more=True, next_page=None, next_offset=None)
+    page = service(p).dispatch('list', {'page': 100, 'offset': 0, 'limit': 1})
+    assert page['has_more'] and page['truncated']
+    assert page['next_page'] is None and page['next_offset'] is None
+    p.result = {'status': 'ok', 'authorized': True, 'topic': {'topic_id': 3, 'title': '课程'},
+                'posts': [], 'has_more': True, 'next_offset': None}
+    detail = service(p).dispatch('read', {'topic_id': 3, 'offset': 9999, 'limit': 2})
+    assert detail['has_more'] and detail['truncated'] and detail['next_offset'] is None

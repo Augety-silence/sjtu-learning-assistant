@@ -13,6 +13,7 @@ export function AIChatTracePanel({
   traces,
   busy,
   runningTaskId,
+  embedded = false,
 }: {
   open: boolean;
   onClose: () => void;
@@ -20,6 +21,7 @@ export function AIChatTracePanel({
   traces: AIAgentTrace[];
   busy: boolean;
   runningTaskId: string | null;
+  embedded?: boolean;
 }) {
   const shouldReduceMotion = useReducedMotion();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -65,27 +67,29 @@ export function AIChatTracePanel({
     <aside
       id="ai-activity-panel"
       className={open ? "ai-activity is-open" : "ai-activity"}
-      aria-label="Activity 检索轨迹"
+      aria-label={embedded ? "执行轨迹" : "Activity 检索轨迹"}
       aria-hidden={!open}
       inert={!open ? true : undefined}
     >
-      <header className="ai-activity-header">
-        <div>
-          <img src={aiAgentLogo} alt="" aria-hidden="true" />
-          <span>
-            <strong>Activity</strong>
-            <small>{preset?.name ?? "本地学习 Agent"}</small>
-          </span>
-        </div>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="关闭 Activity"
-          onClick={onClose}
-        >
-          <X aria-hidden="true" />
-        </Button>
-      </header>
+      {!embedded && (
+        <header className="ai-activity-header">
+          <div>
+            <img src={aiAgentLogo} alt="" aria-hidden="true" />
+            <span>
+              <strong>Activity</strong>
+              <small>{preset?.name ?? "本地学习 Agent"}</small>
+            </span>
+          </div>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="关闭 Activity"
+            onClick={onClose}
+          >
+            <X aria-hidden="true" />
+          </Button>
+        </header>
+      )}
 
       <div
         className="ai-activity-scroll"
@@ -99,7 +103,7 @@ export function AIChatTracePanel({
         }}
       >
         <div className="ai-activity-section-title">
-          <span>Agent 工作过程</span>
+          <span>{embedded ? "执行记录" : "Agent 工作过程"}</span>
           <small>
             {traces.length > 0 || busy
               ? `${traces.length + (pending ? 1 : 0)} 轮`

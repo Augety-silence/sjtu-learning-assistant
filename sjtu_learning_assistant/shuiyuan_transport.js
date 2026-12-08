@@ -39,9 +39,11 @@ const text = (value, limit = 1000) => {
   return result;
 };
 const short = (value, limit = 100) => typeof value === 'string' ? value.slice(0, limit) : '';
+const records = rows => Array.isArray(rows)
+  ? rows.filter(row => row && typeof row === 'object' && !Array.isArray(row)) : [];
 const unique = rows => {
   const seen = new Set();
-  return rows.filter(row => row && integer(row.id, 1, 2147483647) && !seen.has(row.id) && seen.add(row.id));
+  return records(rows).filter(row => integer(row.id, 1, 2147483647) && !seen.has(row.id) && seen.add(row.id));
 };
 const get = async path => {
   const response = await fetch(path, { method: 'GET', credentials: 'same-origin',
@@ -83,6 +85,12 @@ const continuation = (rows, more) => {
     next_page: inPage ? request.page : more && request.page < 100 ? request.page + 1 : null,
     next_offset: inPage ? end : more && request.page < 100 ? 0 : null };
 };
+// 列表与搜索共享页内切片、跨页游标和读取上限，来源投影各自保留。
+const topicPage = (rows, more, project) => {
+  const topics = rows.slice(request.offset, request.offset + request.limit).map(project);
+  return JSON.stringify({ status: 'ok', authorized: true, topics, ...continuation(rows, more),
+    truncated: textTruncated || more || rows.length > topics.length });
+};
 const topic = (row, author, excerpt = '', role = 'forum_list_item') => ({
   topic_id: row.id, title: text(row.title, 500), url: BASE + '/t/' + row.id,
   author: short(author), author_role: role, created_at: short(row.created_at, 60),
@@ -98,29 +106,26 @@ try {
     const data = await get('/latest.json?page=' + request.page);
     if (!data.topic_list || !Array.isArray(data.topic_list.topics)) return error('invalid_response');
     const rows = unique(data.topic_list.topics);
-    const users = new Map((Array.isArray(data.users) ? data.users : []).map(u => [u.id, u.username]));
-    const selected = rows.slice(request.offset, request.offset + request.limit);
-    const topics = selected.map(row => topic(row, users.get(row.posters?.[0]?.user_id)));
+    const users = new Map(records(data.users).filter(u => integer(u.id, 1, 2147483647)).map(u => [u.id, u.username]));
     const more = typeof data.topic_list.more_topics_url === 'string' && !!data.topic_list.more_topics_url;
-    return JSON.stringify({ status: 'ok', authorized: true, topics, ...continuation(rows, more),
-      truncated: textTruncated || more || rows.length > selected.length });
+    return topicPage(rows, more, row => topic(row, users.get(row.posters?.[0]?.user_id)));
   }
   if (request.action === 'search') {
     const data = await get('/search.json?q=' + encodeURIComponent(request.query) + '&page=' + request.page);
     if (!Array.isArray(data.topics) || !Array.isArray(data.posts) || !data.grouped_search_result) return error('invalid_response');
     const rows = unique(data.topics);
     const posts = new Map();
-    for (const post of data.posts) if (!posts.has(post.topic_id)) posts.set(post.topic_id, post);
-    const topics = rows.slice(request.offset, request.offset + request.limit).map(row => {
+    for (const post of records(data.posts)) {
+      if (integer(post.topic_id, 1, 2147483647) && !posts.has(post.topic_id)) posts.set(post.topic_id, post);
+    }
+    const more = data.grouped_search_result.more_full_page_results === true;
+    return topicPage(rows, more, row => {
       const post = posts.get(row.id);
       return { ...topic(row, post?.username, post?.blurb, 'matched_post'),
         excerpt_author: short(post?.username), excerpt_created_at: short(post?.created_at, 60),
         excerpt_post_number: integer(post?.post_number, 1, 2147483647) ? post.post_number : null,
         excerpt_url: integer(post?.post_number, 1, 2147483647) ? BASE + '/t/' + row.id + '/' + post.post_number : '' };
     });
-    const more = data.grouped_search_result.more_full_page_results === true;
-    return JSON.stringify({ status: 'ok', authorized: true, topics, ...continuation(rows, more),
-      truncated: textTruncated || more || rows.length > topics.length });
   }
   const data = await get('/t/' + request.topic_id + '.json');
   if (data.id !== request.topic_id || !Array.isArray(data.post_stream?.posts) ||
@@ -137,7 +142,7 @@ try {
     if (!Array.isArray(page.post_stream?.posts)) return error('invalid_response');
     for (const post of unique(page.post_stream.posts)) known.set(post.id, post);
   }
-  const first = data.post_stream.posts.find(p => p.post_number === 1);
+  const first = records(data.post_stream.posts).find(p => p.post_number === 1);
   const summary = topic(data, data.details?.created_by?.username || first?.username, '', 'topic_creator');
   const posts = ids.map(id => known.get(id)).filter(p => p && !p.deleted_at && p.hidden !== true && p.user_deleted !== true &&
       integer(p.post_number, 1, 2147483647) && (p.topic_id === undefined || p.topic_id === request.topic_id))

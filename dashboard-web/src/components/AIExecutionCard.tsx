@@ -276,9 +276,10 @@ export function InlineAgentExecution({
           )}
           {!running && (
             <div className="ai-turn-trace-footer">
-              {trace && trace.steps > 0 && <span>模型调用记录见 Activity</span>}
+              {trace && trace.steps > 0 && <span>模型调用记录见执行轨迹</span>}
               <button type="button" onClick={onOpenActivity}>
-                <Activity aria-hidden="true" />在 Activity 查看完整记录
+                <Activity aria-hidden="true" />
+                在侧栏查看完整记录
               </button>
             </div>
           )}
