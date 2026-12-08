@@ -314,3 +314,37 @@ runtime_audit只读对照CI：ed31b319/run47870144270在备份2000场景120秒�
 P1同一正常应用实机显示20条话题、续页后24条去重话题及原链接，Broker两批20/10和游标正常；最新PID73926社区阅读显示主题详情及原始主题/回复按钮。未读取凭据/截图官方登录区域或向社区写入；统计证据留 /private/tmp/sjtu-shuiyuan-normal，不提交帖子正文/作者值。新CI48019019068对应33cbcf7，最终状态/Git维护身份见PROJECT_HANDOFF；旧250fccd七项成功不归到本批。Windows水源/纯媒体/其他业务实机边界保持，正常Mac水源授权与P0已实际完成。
 
 最新P1正常窗口08:40:21Z：来源入口20→26全部enabled，读取更多可用；主题详情1个原始主题/15个原始回复入口可用，窗口保持列表。AX仅统计数量，未读取ID，不能据此单独证明去重；去重仍对应生产Broker和受控回归。全过程AI idle/草稿空，没有新AI任务、凭据读取或官方WebArea遍历。
+
+## 2026-12-08 水源独立重构、统一侧栏与生命周期回归
+
+源码5ed8700f67968c6e19ca6a4f7843b70ea37dcb75，起点b109dfb；用户授权独立重构与正常软件验收。主Agent唯一修改8个侧栏/宽度/浏览器文件及7个测试，前端Agent唯一修改社区组件/CSS/Hook及2测试，后端Agent唯一修改水源Python/JS及2测试；只读复核Agent发现3项由主Agent修。详细文件责任、有限Dela来源对照与Git身份见PROJECT_HANDOFF当前节。
+
+后端先补10项Python/2项Node行为回归，旧实现9 failed/24 passed、Node1 failed/11 passed；集中游标校验/统一envelope/畸形来源过滤后关联118 passed/22子测试、Node12/12 passed。保留page100/offset10000与单次limit、去重/截断、四个只读工具及共享请求取消/超时/限流。
+
+前端社区新增15项行为用例，其中首批5项旧实现失败；矛盾认证文案先失败再修。组件18+Hook8共26项通过。统一侧栏旧双入口回归失败；隐藏WebView旧心跳5秒3→8，修后停止；后台取消/恢复新授权epoch、profile隔离、滚动和意图保留实际回归。只读复核3项先复现后修：消息入口切tab、Portal越过隐藏面板、fallback/缩窗越界。消息fixture最初错误使用新建会话，改既有getAiChatSession后受控恢复主Agent单回调确认旧版本失败，finally恢复原字节；最后拖动边界回归先因pending RAF未取消失败，修后通过。关联91项、最后resize/侧栏9项成功；没有因fixture或回归修改测试超时/跳过。
+
+本机最终Python2939 passed/936 subtests/1 skipped（131.53秒），隔离HOME/null keyring/稳定Path.home；最终前端110文件/817项（100.33秒）、Biome374文件、TypeScript/生产构建（14.65秒）通过。前一次813项结果与旧本机full失败记录分别保留，不归作最终817项；秘密模式/许可证/diff通过，8个既有非UTF-8文件未文本扫描。既有课程/邮件/云盘/问卷/MCP/Office/AI全量契约保留。
+
+精确源码构建与正常应用安装独立于模拟测试：PyInstaller28.46秒，签名/bundle/FFmpeg/Office/ZIP通过；正常Quit/备份/原子更新后PID96302，版本2.1.4，无强杀或独立实例，配置/登录保留；主程序/index/transport及76前端资源与候选包一致。正常窗口真实读取、视觉和新CI48030053210以PROJECT_HANDOFF收尾回执记录；前轮真实deepseek-chat原句/60回复/862字仍只对应33cbcf7。本批不重复付费AI请求，不发送社区内容，不扩展Windows/媒体/全部其他业务实机验收。
+
+## 2026-12-08 实际截图：双层输入框、原文参数与分享图标
+
+源码2795f4b749f44102ad7f7346044ef0e273c432e8，本批16文件唯一分责：主Agent12、frontend3、backend仅test_shuiyuan1；只读review枚举9带框搜索/地址和11视觉位。详情见PROJECT_HANDOFF当前节。
+
+前端来源跳转旧1 failed/8 passed、修后9 passed；后端新增4项受控真实Bridge→Service导航/extra参数拒绝，关联77 passed/22子测试。修正open-with-url为navigate，保留无URL登录open及原参数白名单，不动认证层。实际旧WebKit CSS复现community/address/MCP内1px/7px；共享default从0,5,1降为0,2,1，保留同优先级preflight之后的普通padding，8类复合内零边框/零radius/transparent，外单框focus填色/边色。11图标改ArrowUpRight且CSS14px，非只改被global18px覆盖的size。
+
+本机最后2943 passed/936 subtests/1 skipped（281.19秒）；前端110文件818项（107.56秒）、Biome374、TS/生产构建（16.52秒）及Storybook类型通过。Mac CLI源CSS/生产built CSS独立通过，普通input/textarea/select及正文/档案单字段保持。首个built命令exit2是主Agent cwd错误，正确dashboard-web cwd重跑同CLI成功；旧focus证据的非raw JS反斜线问题已纠正，旧报告只能证明normal border/radius。无窗口focus()false，CSS聚焦等特异性模拟不记为物理焦点；正常App原生焦点回执已在下节独立记录。
+
+精确源码PyInstaller30.39秒、签名/bundle/FFmpeg/Office/ZIP通过；正常Quit更新PID8821、版本2.1.4、旧包备份、无强杀/独立实例、登录配置保留，76资源/主程序/index/transport与候选一致。最终正常来源加载/焦点/视觉及精确CI48036036793在交接收尾回读；旧5ed CI48030053210全七success仅对应首批。无真实社区写/付费AI新调用，不扩大Windows水源/全部其他业务实机结论。
+
+
+### 正常软件实际回执、视觉与Windows PDF回归
+
+正常App精确2795f4b/PID8821水源服务器connected/authorized=true：话题20+10=30、回复20+20=40个唯一ID，两种跨页重叠均0；38/40条正文存在，空正文未伪造。正常UI列表20→27、首主题15回复/16来源，切页签/原文返回/回列表后保留。实际点击原始主题从不匹配目标状态导航到官方host/topic/post（允许canonical slug），phase loaded、embedded/visible、参数弹窗0。499px/319px正常搜索真实原生focus同PID/同元素；不借无窗口focus模拟证明实机。五图fresh reviewer disposition=ship，无material fixes；documenter唯一维护DESIGN.md三段，front matter/PRODUCT未改，旧漂移保留。
+
+旧CI48036036793/head2795f4b completed/failure，Windows job147372935719为1 failed/2910 passed/33 skipped/934 subtests，App skipped；Mac App及新增生产CSS gate成功。唯一失败为PDF完整bytes的CreationDate/ModDate跨秒，没有native crash，失败后续断言未执行。backend唯一修改tests/test_video_slide_cache.py，控制PdfImagePlugin局部time：前4次00秒、后2次01秒稳定复现旧测试1 failed/2 deselected；修后1 passed/2 deselected及关联14 passed/5 subtests。保留完整bytes、页数/缓存不重render/下载次数/checksum断言，不patch全局时钟、不改生产或timeout/skip。
+
+测试提交b42f7b3b93835e61f9448c538a184eab6038e1d4只改变该测试，生产与已安装App2795f4b一致；最终新CI48039235293严格按该完整headSha验收，七job结果及最终维护HEAD见PROJECT_HANDOFF当前节。无需再次安装或重复已通过本机全量。真实只读回执/五图留仓库外，不发布内容或凭据；本批无新付费AI查询、社区写入、Release/标签移动，Windows水源/媒体理解/其他业务实机边界不扩大。
+
+
+用户最后要求先保证本机基线、暂停云端，CI监控单元已停止，无后续GitHub请求或任务取消/重跑；最终维护提交只留本机。暂停前run48039235293仅5jobs success（Linux2940/4skip/936subtests、Windows2911/33skip/934subtests、前端110/818及licenses/secret-scan），Mac queued、WindowsApp安装Inno Setup阶段，最终Mac CSS gate与双端打包未知，不能称全部成功。本机重新五项核对及正常PID8821/版本2.1.4确认；候选包2795f4b的三个主文件与76 assets重新SHA256比较0差异，b42和生产差异仅PDF测试。此前完整本机回归与实机结果继续作为基线，未重复计数或扩展验收，最终本机维护HEAD/未推送状态见PROJECT_HANDOFF。

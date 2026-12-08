@@ -1,8 +1,98 @@
 # 当前开发与发行交接
 
-当前任务新增授权水源社区只读接入，按P0 AI读取/引用总结、P1可视化阅读交付。本轮实际修改固定本机源码、完成测试、维护文档、提交与GitHub同步。源码仍2.1.4。用户后续要求在正常软件验收，已更新正常应用并复用原登录态；不签发正式Release或移动标签，历史“仅修复”不限制本次授权。
+当前任务为水源只读接入的独立重构、AI浏览器/执行轨迹统一辅助侧栏及社区阅读排版重构；用户要求正常软件验收，已从精确源码更新正常应用并保留配置/登录。当前按最新用户指示保证固定本机源码、正常软件、测试与维护提交基线，暂停云端收尾。源码仍2.1.4，不签发正式Release或移动标签，历史“仅修复”不限制本次授权。
 
-## 2026-12-08 正常应用水源验收（当前）
+
+
+## 2026-12-08 本机基线锁定（最新用户指示）
+
+用户最新要求“先不弄云端，保证本机基线进行”，覆盖此前继续云端收尾的安排。本轮停止CI监控和后续GitHub请求，不取消/重跑远端任务，不推送最终维护提交；继续固定本机仓库和正常应用基线。后续以本节和下节实际本机证据接续，不将未完成云端任务阻塞本机使用或视为成功。
+
+本机重新实际五项核对：顶层/路径为/Users/bytedance/Projects/sjtu-sso-2.1.0，origin仍https://github.com/Augety-silence/sjtu-learning-assistant.git，分支仍aime/1796044800-sso-210，维护提交前HEAD为b42f7b3b93835e61f9448c538a184eab6038e1d4，仅本批五份维护文档未提交。正常/Applications/SJTU Learning Assistant.app仍运行PID8821、版本2.1.4；主程序/index/生产水源transport与精确2795f4b候选包重新SHA256比较全部一致，76个前端assets重新比较76匹配、0差异。没有重新安装、改变登录/配置、启动独立验收窗口或重复付费AI。
+
+本机基线生产源码为2795f4b749f44102ad7f7346044ef0e273c432e8，测试修复为b42f7b3b93835e61f9448c538a184eab6038e1d4；两提交差异重新核对仅tests/test_video_slide_cache.py。完整本机测试、构建、实际正常软件读取/原文/焦点/生命周期已完成，详见下节，不将此前计数当作本次新测试。本次收尾仅提交五份现有维护文档；最终本机维护HEAD由包含本节的提交和git rev-parse HEAD定位，工作区在提交后回读。最近已完成的远端回读仍为b42f7b3（当时0/0），此后按用户要求暂停联网核对和推送，维护提交仅在本机；云端恢复另按后续用户要求执行。
+
+## 2026-12-08 截图反馈修复：复合输入、原文与全局图标（当前）
+
+用户实际截图补充：搜索框内又套一圈输入框、社区原始来源点击出现“请求包含不支持的参数”、全局同类分享图标需换小箭头。已在唯一固定主仓库完成源码 **2795f4b749f44102ad7f7346044ef0e273c432e8**，原origin/分支正常fetch/merge/push，无并发新增远端提交，无强推。保留此前5ed8700及其他工作，版本仍2.1.4。
+
+### 唯一责任与修复
+
+- 主 Agent 独占本批12个源码/测试/CI文件：AIBrowserPanel及其test、AssignmentsView、CampusWebView、MessageReader、SettingsView、ShuiyuanPanel、TranscriptDetailDrawer、DriveBrowser、DriveSelectionActions、ui-2.css、.github/workflows/ci.yml。原文有URL用既有campus_web_navigate(action=url)，无URL登录仍用campus_web_open；8组件内11个来源/外部打开/真实分享视觉位改ArrowUpRight，明确CSS14px，文本/ARIA/事件保持。复合输入生产CSS回归加入现有macos-app步骤，仍7jobs。
+- shuiyuan_frontend_ai 独占 v2/design.css、v2/control-focus.css、dashboard-web/scripts/check-input-cascade.py 三文件；没有新增配置、登录或依赖。默认输入selector从(0,5,1)降到(0,2,1)，仍覆盖同优先级且更早的生产preflight，保留普通字段8px/10px内边距；8类复合外壳承担单边框及填色/边色焦点，内层border/radius为0且透明，避免内外双圈。
+- shuiyuan_backend 本批仅独占 tests/test_shuiyuan.py，新增4项真实DesktopBridge到CampusWebService受控回归：原open多url先拒绝且不访问Browser/认证；主题、回复及slug原文走navigate并保留secondary。没有放宽desktop校验或修改认证核心。
+- sidepanel_source_review 只读枚举9个带框复合搜索实例及浏览器地址，确认社区/MCP同根因；正文/预览/档案单输入未统一去掉边框。确认ExternalLink8个、Share2三个视觉位及全局SVG18px覆盖size属性的根因；不重复此前3项已resolved侧栏审查。
+- 主 Agent 独占4份维护文档、最终验证/正常应用更新与全部共享Git。frontend仅操作仓库外受限AX helper进行正常应用验收；所有Agent知道共享代码库，未覆盖/回滚他人修改。
+
+### 分开的行为、构建、安装证据
+
+原文前端集成回归旧实现1 failed/8 passed，修后9 passed；后端4项及关联77 passed/22 subtests通过。旧源码真实无窗口WebKit发现社区/地址/MCP内border1px/radius7px，不是重复DOM；旧焦点报告受仓库外/回归runner的Python字符串反斜线处理影响，不能引用为聚焦证据，修为raw字符串后重新通过。无窗口DOM focus()实际false；焦点CSS采用等特异性selector模拟，不能冒充正常App原生焦点。
+
+本机最终Python **2943 passed、936 subtests passed、1 skipped，281.19秒**；前端 **110文件/818项**（107.56秒）、Biome374文件、TypeScript及生产构建（16.52秒）、Storybook类型通过。源CSS及实际生产dist/index引用CSS同一WebKit CLI均通过：8类内border/radius0、外1px、内背景透明，独立input/textarea1px、radius7px、padding8px10px，select保留旧radius5px/padding0；正文/档案单输入1px，箭头14×14。首次生产CLI因主Agent运行cwd为仓库根目录而exit2，仅改命令cwd/CI working-directory后通过；没有修改测试断言或重复全量。秘密模式、文档与diff检查通过，8个既有非UTF-8文件未文本秘密扫描。回执/合成HTML/截图均仓库外，无可见验收小窗口、nonPersistentStore、无凭据读取。
+
+精确2795f4b已构建并更新正常 **/Applications/SJTU Learning Assistant.app**，版本2.1.4、PID8821。PyInstaller30.39秒，签名/bundle/FFmpeg/Office/ZIP及解包回读通过；正常Quit前AX确认AI idle/草稿空/无附件。旧包备份，正常Quit关闭两个同正常安装路径的进程，强杀禁用且尝试0，其他应用实例0，配置/登录保留。主二进制/index/生产水源transport及76个前端资源与候选包全部SHA256一致。未升版本、正式Release、上传安装包或移动标签。
+
+### 正常软件实机与独立视觉复核
+
+精确2795f4b正常App（PID8821）实际服务器返回connected、authorized=true，生产Broker socket属于正常安装应用。话题两页20+10共30个唯一ID、跨页重叠0；回复20+20共40个唯一ID、重叠0。标题/作者/时间/原始来源字段存在，38/40条有正文，空正文没有伪造。这是实际已授权只读结果，不是缓存、jAccount状态或模拟传输。
+
+同一正常窗口列表20→27；切换执行轨迹/浏览器/社区阅读后27保留。首主题显示15条回复、16个来源入口，打开原文后返回及切页签仍16个；返回列表仍27。真实点击原始主题后，官网host及topic/post身份一致（允许官方canonical slug），浏览器phase=loaded、embedded且visible，原生参数错误弹窗0；before_target_match=false，证明本次实际导航，不只dispatched。没有读取官方WebArea/AXValue、回传原始URL或凭据。
+
+499px和319px侧栏内搜索真实原生焦点均确认同PID/同元素，区别于上述无窗口CSS模拟；没有改搜索词、发送按键、发起AI任务或论坛写操作。最终正常App前台保留约500px社区阅读，AI idle、草稿空且无附件。仓库外回执normal-broker-stats-8821.json、normal-original-source-navigation-8821.json、normal-list-lifecycle-summary-8821.json及normal-final-lifecycle-summary-8821.json保存于/private/tmp/sjtu-shuiyuan-refactor；真实内容截图不提交或发布。
+
+fresh独立impeccable_finish_reviewer检查5张有效截图后disposition=ship：入口/顶部页签/连续列表/14px箭头及499px、319px排版一致，无重叠或横向溢出，无material fixes，停止继续微调。impeccable_documenter唯一修改docs/development/DESIGN.md:281三段组件说明并释放责任；front matter和PRODUCT未改。既有颜色/Activity尺寸/焦点历史漂移与已知位置缺sidecar作为旧边界保留，不生成新规则或文件。此前helper的AX选择、受限URL读取与前台截图门禁错误纠正后完成，不归为产品缺陷。
+
+前轮33cbcf7付费deepseek-chat原句/60回复/862字仍只按原SHA保留，本批不重复付费AI查询；AI loop本批未修改，新源码以真实Broker与正常UI证据验收读取和来源能力。Windows水源实机、纯媒体理解及其他业务实机没有扩大验收；全量契约测试已覆盖既有兼容面。
+
+### Windows测试修复与暂停前云端状态
+
+2795f4b的CI https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/48036036793 最终completed/failure：Windows测试job147372935719为1 failed、2910 passed、33 skipped、934 subtests（585.33秒），Windows App skipped；Mac App成功且新生产CSS/原生桥接/MCP/UTF-8/artifact步骤通过。唯一失败test_video_slide_cache.py::VideoCheckpointTests::test_corrupt_binary_checksum_does_not_block_slides_pdf_recovery为PDF CreationDate/ModDate跨秒差异，失败时后续断言没有执行，不能称原完整测试通过；无native crash。该失败保留，不借前一个5ed8700/run48030053210七job成功代替本批。
+
+shuiyuan_backend获唯一文件责任后只修改tests/test_video_slide_cache.py：局部patch PdfImagePlugin.time，不patch全局time、不改生产语义/timeout/skip。受控6次PDF时钟读取（前4次00秒、后2次01秒）在旧测试稳定1 failed/2 deselected；固定本用例时间后1 passed/2 deselected，关联14 passed/5 subtests。完整PDF bytes比较保留，另核对单页、恢复缓存不重复render、只下载一次及64位checksum。测试修复提交b42f7b3b93835e61f9448c538a184eab6038e1d4已正常推送，和2795f4b唯一diff为该测试文件，生产及已安装正常App仍精确对应2795f4b，不重复安装。
+
+最终测试CI https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/48039235293 严格headSha=b42f7b3b93835e61f9448c538a184eab6038e1d4。暂停前最后已观察到5jobs success：Linux2940 passed/4 skipped/936 subtests（152.20秒）、Windows2911 passed/33 skipped/934 subtests（763.66秒）、前端110文件818项以及licenses、secret-scan。Mac queued（steps为空），Windows App in_progress（最后安装Inno Setup）；本次Mac最终结果及新CSS gate未知，不能声称七项全部完成或成功。后端Agent已终止监控单元并释放责任，停止后未发起云端请求，也未取消/重跑任务。该记录为暂停前历史状态，不继续追踪。
+
+本批最终仅本地提交五份既有维护文档（PROJECT_HANDOFF、STUDENT_PRODUCT_ROADMAP、开发README、ablation-regressions、DESIGN）；真实配置、依赖、日志、截图、临时回执及构建产物留仓库外。最后维护HEAD由包含本节的提交与本机完整SHA回读定位；不将维护SHA冒充安装源码或测试CI。固定路径/唯一origin/原分支保持不变，按最新用户指示暂停fetch/push与云端核对，当前维护提交不宣称已同步GitHub。
+
+## 2026-12-08 水源独立重构与统一辅助侧栏（首批5ed8700）
+
+用户新增要求“不抄别人的代码，要重构”，将 AI 右侧浏览器与执行轨迹合并，顶部切换，并重构不协调的社区阅读 UI；正常应用验收授权持续有效。固定主仓库 /Users/bytedance/Projects/sjtu-sso-2.1.0、origin https://github.com/Augety-silence/sjtu-learning-assistant.git、分支 aime/1796044800-sso-210 保持。起点 b109dfb8c352b956a308c042c6deb37b09acc7c8；源码提交 **5ed8700f67968c6e19ca6a4f7843b70ea37dcb75** 已正常提交、fetch/merge、push，保留前序工作。版本仍2.1.4。
+
+### 唯一修改责任与实际结果
+
+每个 Agent 开始前实际核对仓库顶层、origin、分支、HEAD 和工作区；所有人知道共享代码库，子 Agent 不操作分支、索引、提交或推送。
+
+|负责人|唯一责任文件|完成结果|
+|---|---|---|
+|主 Agent|AIChatView、AIWorkspaceSidePanel、AIBrowserPanel、AIChatTracePanel、AIExecutionCard、ai-browser.css、useCampusBrowserBridge、useResizablePanes；AIChatView、AIWorkspaceSidePanel、AIBrowserPanel、AIExecutionCard、PageMotion、performanceChat、useResizablePanes 测试|一个辅助侧栏入口，顶部执行轨迹/浏览器/社区阅读；首次访问后保留浏览器，隐藏时停止挂载心跳及原生可见状态；复用宽度/resize体系，修边界及旧拖动闭包|
+|shuiyuan_frontend_ai|ShuiyuanPanel.tsx、shuiyuan.css、useShuiyuanReader.ts、ShuiyuanPanel.test.tsx、useShuiyuanReader.test.tsx|提取有界读取Hook，隐藏取消/忽略晚到、恢复重验授权、profile隔离、列表/主题滚动保留；紧凑连接状态、连续列表、中文时间、来源角色、统一Button与样式作用域|
+|shuiyuan_backend|shuiyuan.py、shuiyuan_transport.js、test_shuiyuan.py、shuiyuan_transport.cjs|统一list/search分页输出与Python游标校验；拒绝半游标、跳页/跳读与矛盾has_more，过滤畸形来源记录；保留读取上限和四个只读工具|
+|sidepanel_source_review|只读复核，无修改文件|发现消息入口未切tab、隐藏Portal、缩窗/拖动宽度越界；主Agent补回归修复，最终三项resolved|
+
+主 Agent 另独占维护文档、跨模块验证、正常应用更新、Git 与 GitHub同步。源码共24文件；子 Agent 已停止编辑后进行完整验证与提交。
+
+### 独立实现与认证边界
+
+Dela 仅为前轮功能/协议参考，本轮未引入其源码或新依赖。参考提交 b3c162c08491ab72f368ee6c49e1077e842db90c（GPLv3）使用 Electron/RSA User API Key/read-write授权与postIds续读；本应用使用 Python Service、既有共享WebKit会话、只读RPC与stream offset。两份本仓源码与Dela api.ts的至少40字符精确行交集为0；这是有限文本核对，不能证明绝对没有任何派生关系。统一接入复用现有认证、浏览器、工具权限与组件，没有另建登录系统。
+
+保留官方真实接口/会话证据及四个只读工具；jAccount登录不等同水源授权。恢复可见时重新查询水源实际授权后恢复读取，分别处理未登录、过期、无权限、网络与空结果。页面及论坛文字均作为不可信来源数据；没有发帖、回复、点赞、私信或删帖。
+
+### 本机模拟/行为、构建与安装结果
+
+- Python：2939 passed、936 subtests passed、1 skipped，131.53秒；隔离HOME/null keyring/稳定Path.home，未使用真实配置。水源新增10项Python/2项Node行为回归，旧基线9 failed/24 passed及1 failed/11 passed，修后关联118 passed/22子测试、生产Node12/12通过。
+- 前端：最终110文件、817项全部通过（100.33秒），Biome374文件、TypeScript与生产构建通过（14.65秒）。组件/Hook26项、跨侧栏关联91项、最后宽度关联9项通过。完整验证保留既有课程、邮件、云盘、问卷、MCP、Office与AI契约。
+- 行为证据：旧双入口回归失败；隐藏浏览器旧实现5秒内心跳3→8，修后停止；前端新增15项先补行为用例，其中首批5项旧实现失败。复核修复先复现3项，消息fixture首次使用错误会话已纠正，受控暂时恢复主Agent单回调后真实复现并finally恢复原字节；补拖动边界回归先失败再修复。既有原生/Windows/前轮测试边界保留，不放宽原测试上限或跳过。
+- 许可证、秘密模式及diff检查通过；8个既有非UTF-8文件未作文本秘密扫描。测试、安装回执和真实内容截图留仓库外，不提交配置、凭据、帖子正文、依赖或构建产物。
+- 精确5ed8700构建：PyInstaller28.46秒，ad hoc签名、bundle、FFmpeg、Office、ZIP及解包回读通过。正常App更新前AX证实AI idle、草稿空且无附件。
+- 正常 /Applications/SJTU Learning Assistant.app 已正常Quit、备份旧包、原子更新并启动；版本2.1.4，PID96302，独立实例0，强杀禁用且尝试0，既有配置/登录保留。主二进制、index、生产水源transport与候选包SHA256相同，76个前端资源全部相同。未签发Release、上传安装包、递增版本或移动标签。
+
+### 实机、视觉与GitHub收尾
+
+首批安装现由当前2795f4b正常软件取代，实机、独立视觉复核与最终维护身份见本页当前截图反馈修复节；不可将旧33cbcf7正常AI结果归到新界面。前轮正常deepseek-chat真实原句与60回复/862字总结证据保留，对应33cbcf7；本批不重复付费AI查询。
+
+新CI https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/48030053210 精确headSha=5ed8700f67968c6e19ca6a4f7843b70ea37dcb75，最终completed/success，七job全部success。旧run48019019068现七项全部success，只对应33cbcf7。最后维护提交仅含现有维护文档；完整维护HEAD由包含本节的提交、git rev-parse HEAD及origin/GitHub回读定位，不改变安装或CI对应源码SHA。
+
+## 2026-12-08 正常应用水源验收（前轮33cbcf7）
 
 用户明确要求“在我正常软件验收，不要单独开小验收”。此前独立源码验收实例已关闭，不能以其 needs_login 结论判断正常应用。现使用 /Applications/SJTU Learning Assistant.app，保留现有配置和登录存储，实际水源服务器返回 connected、authorized=true；已复用正常应用登录，无人工登录阻塞。
 
