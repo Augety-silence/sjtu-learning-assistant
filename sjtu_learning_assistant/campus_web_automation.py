@@ -6,6 +6,8 @@ import json
 import os
 import re
 import socket
+import select
+import io
 import socketserver
 import stat
 import threading
@@ -18,7 +20,9 @@ from .campus_web import CampusWebError, SITES, address_target, validate_profile,
 from .sensitive_config import SensitiveConfigVault
 
 MAX_MESSAGE = 250_000
-TOOL_NAMES = ('campus_web_status', 'campus_web_open', 'campus_web_navigate', 'campus_web_read', 'campus_web_download', 'propose_campus_web_action', 'campus_web_read_export', 'campus_survey_read', 'propose_campus_survey_save', 'propose_campus_survey_publish', 'jaccount_api_status', 'jaccount_api_read')
+from .shuiyuan import TOOL_NAMES as SHUIYUAN_TOOLS
+
+TOOL_NAMES = ('campus_web_status', 'campus_web_open', 'campus_web_navigate', 'campus_web_read', 'campus_web_download', 'propose_campus_web_action', 'campus_web_read_export', 'campus_survey_read', 'propose_campus_survey_save', 'propose_campus_survey_publish', 'jaccount_api_status', 'jaccount_api_read') + SHUIYUAN_TOOLS
 
 
 def safe_web(value):
@@ -50,7 +54,7 @@ def schemas():
     return [{'type':'function','function':{'name':name,'description':description,'parameters':{
         'type':'object','properties':properties,'additionalProperties':False,
         'required': [] if not properties else ['capability'] if name == 'jaccount_api_read' else ['site','url'] if name == 'campus_web_download' else ['site','action'] if name == 'campus_web_navigate' else ['site','export_ref'] if name == 'campus_web_read_export' else ['site'] if name != 'propose_campus_web_action' else ['site','snapshot_id','ref','operation']}}}
-        for name,(description,properties) in definitions.items()] + __import__('sjtu_learning_assistant.campus_questionnaire', fromlist=['tool_schemas']).tool_schemas()
+        for name,(description,properties) in definitions.items()] + __import__('sjtu_learning_assistant.campus_questionnaire', fromlist=['tool_schemas']).tool_schemas() + __import__('sjtu_learning_assistant.shuiyuan', fromlist=['tool_schemas']).tool_schemas()
 
 
 def socket_path(root):
@@ -85,9 +89,27 @@ class CampusWebClient:
             parent=self.path.parent.stat()
             if parent.st_uid != os.getuid() or stat.S_IMODE(parent.st_mode)!=0o700: raise OSError('private directory required')
             with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as connection:
-                connection.settimeout(90);connection.connect(str(self.path))
-                connection.sendall(request)
-                with connection.makefile('rb') as stream: response=_receive(stream)
+                connection.settimeout(5 if operation in SHUIYUAN_TOOLS else 90)
+                connection.connect(str(self.path)); connection.sendall(request)
+                if operation in SHUIYUAN_TOOLS:
+                    from .ai_runtime import current_cancellation_check
+                    cancelled = current_cancellation_check()
+                    deadline = time.monotonic() + 50
+                    connection.settimeout(.2); chunks = bytearray()
+                    while True:
+                        if cancelled(): raise CampusWebError('水源读取已取消。', category='cancelled')
+                        if time.monotonic() >= deadline:
+                            raise CampusWebError('水源读取超时。', category='timeout', retryable=True)
+                        try: chunk = connection.recv(min(8192, MAX_MESSAGE + 1 - len(chunks)))
+                        except socket.timeout: continue
+                        if not chunk: raise CampusWebError('本机水源连接已关闭。', category='connection')
+                        chunks.extend(chunk)
+                        if len(chunks) > MAX_MESSAGE:
+                            raise CampusWebError('水源结果过大，请缩小读取范围。', category='invalid_response')
+                        if chunks.endswith(b'\n'): break
+                    response = _receive(io.BytesIO(chunks))
+                else:
+                    with connection.makefile('rb') as stream: response=_receive(stream)
         except OSError:
             raise CampusWebError('本机网页执行未连接，请保持桌面应用运行并打开校内网页。', category='connection') from None
         except ValueError:
@@ -109,6 +131,8 @@ class CampusWebBroker:
         self.root=Path(root);self.path=socket_path(root); self.provider=service_provider; self.server=None; self.access_provider=access_provider
         from .campus_questionnaire import QuestionnaireService
         self.surveys=QuestionnaireService(service_provider)
+        from .shuiyuan import ShuiyuanService
+        self.shuiyuan = ShuiyuanService(service_provider)
         self.survey_creations={}
         self.vault=SensitiveConfigVault(); self.rows={}; self.lock=threading.RLock();self.acceptance_provider=acceptance_provider
 
@@ -129,7 +153,11 @@ class CampusWebBroker:
         class Handler(socketserver.StreamRequestHandler):
             def handle(self):
                 self.request.settimeout(85)
-                try: result={'result':broker.dispatch(_receive(self.rfile))}
+                def disconnected():
+                    try:
+                        return bool(select.select([self.request], [], [], 0)[0]) and self.request.recv(1, socket.MSG_PEEK) == b''
+                    except OSError: return True
+                try: result={'result':broker.dispatch(_receive(self.rfile), cancel_check=disconnected)}
                 except CampusWebError as exc: result={'error':str(exc)[:240], 'category':exc.category, 'retryable':exc.retryable}
                 except (ValueError,KeyError): result={'error':'网页执行未完成，请重新读取页面或检查登录。'}
                 try: self.wfile.write(_json(result))
@@ -141,10 +169,13 @@ class CampusWebBroker:
         threading.Thread(target=self.server.serve_forever,daemon=True).start()
         return self
 
-    def dispatch(self, request):
+    def dispatch(self, request, *, cancel_check=None):
         if set(request)!={'operation','arguments','scope'}: raise CampusWebError('网页请求字段无效。')
         op,args,scope=request['operation'],request['arguments'],request['scope']
         if type(op) is not str or type(args) is not dict or type(scope) is not str or len(scope)>80: raise CampusWebError('网页请求格式无效。')
+        if op in SHUIYUAN_TOOLS:
+            if not scope: raise CampusWebError('水源读取请求未授权。')
+            return self.vault.safe(scope, safe_web(self.shuiyuan.dispatch(op.removeprefix('shuiyuan_'), args, cancel_check=cancel_check)))
         if op in {'jaccount_api_status', 'jaccount_api_read'}:
             from .jaccount import JAccountService, JAccountError
             from .jaccount_academics import read_official_api
@@ -189,6 +220,8 @@ class CampusWebBroker:
         allowed={'site','profile','url'} if op=='open' else {'site','profile','action','url'} if op=='navigate' else {'site','profile','query'} if op=='read' else {'site','profile','operation','snapshot_id','ref','value'} if op=='propose' else {'site','profile','export_ref','offset'} if op=='export' else set()
         if not allowed or set(args)-allowed or not scope: raise CampusWebError('网页操作未授权。')
         site=validate_site(args.get('site')); profile=validate_profile(args.get('profile','default'))
+        if site == 'community' and op == 'propose':
+            raise CampusWebError('本轮水源社区仅提供只读功能。', category='read_only')
         if op=='open' and 'url' not in args:return service.open(site,profile)
         if op=='navigate' or op=='open':
             action='url' if op=='open' else args.get('action')

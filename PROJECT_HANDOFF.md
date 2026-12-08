@@ -1,8 +1,22 @@
 # 当前开发与发行交接
 
-当前任务是继续修复与审计已有代码，为2.1.5准备，源码版本保持2.1.4。本轮完成本机源码修复、验证及GitHub同步，不自动替换已安装应用、签发正式Release或移动标签；历史计划及上一轮安装授权仅提供背景。
+当前任务新增授权水源社区只读接入，按P0 AI读取/引用总结、P1可视化阅读交付。本轮实际修改固定本机源码、完成测试、维护文档、提交与GitHub同步。源码仍2.1.4，不替换已安装应用、发行或移动标签；历史“仅修复”不限制本次授权。
 
-## 2026-12-08 当前接续
+## 2026-12-08 水源社区接入（当前）
+
+固定主仓库 /Users/bytedance/Projects/sjtu-sso-2.1.0，origin https://github.com/Augety-silence/sjtu-learning-assistant.git，分支 aime/1796044800-sso-210。起点完整SHA 685b8bed1f07b458e92e7644b7ea0923ce7f857e，本机/远端一致、工作区干净；已保留e39d685及以后其他人的全部工作。每个Agent先执行五项Git身份核对并读取交接，主Agent独占共享Git。
+
+实际启动shuiyuan_backend和shuiyuan_frontend_ai。后端唯一负责shuiyuan.py/transport/native_self_test、campus_web.py/automation/macos、desktop.spec和test_shuiyuan.py/transport.cjs；前端Agent唯一负责AI tools/presets/campus_intent、manifest/general技能、AIBrowserPanel/CampusBrowserScreen/CampusWebView/ShuiyuanPanel及样式、useCampusBrowserBridge和专属回归。主Agent唯一负责loop.py、desktop_app.py、test_shuiyuan_agent_loop.py和现有维护文档，整合跨模块验证及提交同步。子Agent不暂存、提交、切换、重置或推送，未覆盖他人修改。
+
+Dela参考精确SHA b3c162c08491ab72f368ee6c49e1077e842db90c：src/sjtu/shuiyuan/main/api.ts、agent的status/list/search/read-topic/read-posts与view的ShuiyuanView/TopicReader。该项目GPL-3.0；本项目MIT，依据功能/协议观察独立实现，没有复制GPL源码或迁入其RSA user-api-key授权、写操作、项目导出或私信功能。
+
+接入使用既有校园WebKit同源GET和本机认证存储，经CampusWebBroker/Client到生产transport；模型不读取Cookie、密码、密钥或验证码。新增status/list/search/read四工具、自然“水源/水苑”路由、严格只读范围和后台generic community action拒绝。列表与搜索有页内offset，次页同时使用next_page/next_offset；主题按去重post stream续读、消费隐藏/删除/缺失位置。18秒原生总AbortController、25秒RPC、5秒锁等待与有界socket取消，处理401/403/429、过期、错误、空结果、晚到和卸载。AI工具层按现有预算裁剪正文并保留来源与游标。前端复用AI右侧浏览器、既有平台入口和有界读取池，提供社区阅读/官网切换、话题/搜索/主题回复/来源/更多/取消；继续监听平台变化并释放原生挂载。
+
+真实站点证据来自AIME local Chrome已有水源授权，session/current.json返回current_user且200；latest.json每页30、search.json每页50与more_full_page_results，t/277768.json及t/277768/posts.json?post_ids[]=4124279均200。生产transport在该真实会话执行status/list/search/read与后续楼层均ok/authorized=true，只回传状态、计数和字段完整布尔，不记录真实凭据或论坛截图。首批主题含纯媒体/无文字楼层，不能声称媒体内容被AI理解。真实Chrome会话不能证明应用WebKit已授权；WebKit完整生产RPC受控smoke的认证为合成数据，真实WebKit授权需在应用同一官方入口独立确认。
+
+统一回归、构建、完整源码SHA、GitHub身份和新CI回执在下方收尾记录；此前各批结果只属于其当时源码。本轮版本、用户配置/资料/密钥与已安装应用均保持。维护HEAD按git rev-parse HEAD与远端回读定位。
+
+## 2026-12-08 当前接续（历史记录）
 
 起点e39d685，本机与远端一致且干净。三个Agent实际并行，后端五批修复已落地12源码/测试文件，新增19用例和5子测试。后端全量2842 passed/936子测试/1 skipped，129.63秒；缺陷证据、唯一文件责任与边界见ablation-regressions.md最新段。产品展示正在复用现有Storybook与生产App完成交互和组件目录；没有换仓库、版本或安装包。后续提交、前端验证及新CI以实际回执更新。
 
@@ -153,3 +167,18 @@ Mac首轮未获得runner，排队15分钟后取消，官方check明确说明host
 公开展示部署run47873763952对应5efb72b，completed/success；与最终回归提交的生产代码相同。普通入口、消息详情、PDF实际Canvas/CMap、AI发送/停止/输入恢复、组件搜索、真实源码Tab、Dialog Escape与焦点恢复已通过本机Chrome复核。README两张真实截图已在GitHub加载，默认链接改为直接产品展示页。Dela展示组织参考与静态分析边界保留在组件契约记录，未声称全站源码/服务端或所有交互1:1恢复。
 
 本轮没有安装或替换已安装应用、移动发行标签、清理用户数据或读取真实密钥，源码版本仍2.1.4。最后维护提交仅README与现有四份维护文档，源码/测试及CI对应上述4ed完整SHA；最终维护HEAD与远端以收尾Git回读为准。下一轮先阅读最新交接并五项核对，保留其他人的新增工作，不重复修已闭环场景。
+
+
+### 水源本批本机验证（同步前）
+后端最终全量2899 passed、936 subtests passed、1 skipped（192.33秒）；保留原fork弃用及合成ZIP重复条目警告。首轮2890通过/4失败，确认全局水源提示挤掉附件/历史/技能来源，改为仅水源scope注入后AI chat关联恢复；第二轮2897/936通过，最后加纯社区写意图只读边界2项后再全量2899/936通过。最后not_open专用提示追加后水源/loop专项28项通过，不改一般AI、权限或前端逻辑。Python使用既有3.12.15依赖，仅借解释器，cwd/PYTHONPATH固定主仓库；HOME隔离/private/tmp、null keyring，无真实数据清理。
+
+前端最后源码针对25项、AI工具关联99项/2子测试及not_open追加28项通过；lint370文件、Storybook TypeScript及生产build/tsc -b通过，Vite10.92秒。之前108文件791项全量对应平台切回补修之前，不能当最终793通过。最终全量第一轮108文件中6失败/787通过（全为既有单项5秒超时，131.22秒）；随后--maxWorkers=2、原单项5秒、全部793完整执行，5文件7失败/786通过（257.37秒），其中5超时，ArchiveManager分页及NativeCalendar Windows按钮2断言失败。命令180秒预算到期后该次Vitest仍运行并自然结束，无重复并发启动。第二轮5失败文件单worker独立复核44项全过（13.04秒），保留原测试、规模和单项超时；不能据此宣称本机最终全量稳定通过，根因待精确SHA CI独立验证。第一次独有文件和最终CI在接续回执中记录。
+
+生产JS Node10项通过，WebKit受控9项通过。补验证匿名请求：session/current.json无凭据GET返回404，latest.json返回403/error_type=not_logged_in；生产JS据此将会话401/403/404归未登录，而内容403/404仍为无权限/不存在。没有读错误body或改变原登录态。秘密模式曾因两个明确合成fixture字面量报疑似，改为测试时randomUUID合成哨兵并保持不泄露断言；未改scanner或排除范围，随后扫描通过，8个非UTF-8文件仍未作文本秘密扫描。Python/npm186依赖许可证、SPDX3项、文档17份/149本地链接与版本2.1.4及diff检查通过。
+
+前端取消抑制当前等待和晚到写回，底层只读Bridge请求继续受原生总超时控制；AI取消通过已有cancellation checker、socket断开、RPC和AbortController实际终止在途读取。Windows既有共享校园浏览器能力仍报告unsupported，不声称Windows水源实机授权验收。所有实验、日志和证据留仓库外，不提交配置、依赖或构建产物。
+
+
+实机追加回执：先从已安装应用进程lsof的实际open data/app.db确认runtime root为/Users/bytedance/Library/Application Support/SJTU Learning Assistant/version-profiles/2.1，不猜配置。仓库外只读probe使用生产CampusBrowser与该root同一persistent Store身份，认证cache恢复/SSO generation/checkpoint在实验实例禁用，其他配置指向隔离/private/tmp；Cookie始终由WebKit同源发送，未提取。实际persistent_store=true、前后hidden=true、退出释放true；导航进入jaccount.sjtu.edu.cn、phase=authenticating、生产RPC返回needs_login/authorized=false。这是具体官方登录阻塞，不能外推已安装App所有平台断开，也不能以Chrome已登录替代WebKit授权。只读实验结果在仓库外/private/tmp/sjtu-shuiyuan-live-probe/result.json，不提交。需要用户在应用AI右侧水源官网完成官方认证后独立回读水源授权；未执行真实发帖/回复/点赞/私信。
+
+第一前端full独有的App/ProductShowcase/performanceChat三文件独立40项通过（6.89秒），加第二轮5文件44项，两轮全部失败涉及8完整文件共84项同源、原5秒上限全过。未改变测试规模、超时或产品代码；本机最终全量失败证据仍保留，待精确SHA CI。生成合成哨兵后的Node10项与WebKit受控9项均已顺序复验通过。两个子Agent已停止编辑/所有测试，索引、提交与同步由主Agent接续。

@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { CampusBrowserScreen } from "@/components/CampusBrowserScreen";
+import { ShuiyuanPanel } from "@/components/ShuiyuanPanel";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import { invoke, openExternal } from "@/lib/api";
 import { V2Button, V2Dialog } from "@/v2/primitives";
@@ -50,6 +51,7 @@ export function CampusWebView() {
       : "default",
   );
   const [browserSite, setBrowserSite] = useState<Site | null>(null);
+  const [communityReading, setCommunityReading] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<
@@ -160,6 +162,14 @@ export function CampusWebView() {
                 {new URL(site.url).hostname}
               </span>
               <div className="campus-web-actions">
+                {site.id === "community" && snapshot.supported && (
+                  <V2Button
+                    disabled={busy}
+                    onClick={() => setCommunityReading((value) => !value)}
+                  >
+                    读取社区内容
+                  </V2Button>
+                )}
                 {snapshot.supported && (
                   <V2Button
                     disabled={busy || state?.phase === "clearing"}
@@ -184,6 +194,17 @@ export function CampusWebView() {
           );
         })}
       </div>
+      {communityReading && (
+        <ShuiyuanPanel
+          profile={profile}
+          onOpenOfficial={(url) => {
+            const site = snapshot?.sites.find(
+              (item) => item.id === "community",
+            );
+            if (site) setBrowserSite({ ...site, ...(url ? { url } : {}) });
+          }}
+        />
+      )}
       {profile === "default" && snapshot?.cloud_connection?.status && (
         <p className="campus-web-note" role="status">
           {
@@ -205,6 +226,7 @@ export function CampusWebView() {
       {browserSite && (
         <CampusBrowserScreen
           site={browserSite.id}
+          url={browserSite.id === "community" ? browserSite.url : undefined}
           profile={profile}
           title={browserSite.label}
           onClose={() => setBrowserSite(null)}

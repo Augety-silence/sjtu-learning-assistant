@@ -144,3 +144,47 @@ it("默认账户云盘提供登录自动连接入口，并显示实际本机状�
     screen.getByText("交大云盘已自动连接，无需复制 UserToken。"),
   ).toBeTruthy();
 });
+
+it("reads community from the existing campus entry and opens the original topic", async () => {
+  vi.mocked(invoke).mockImplementation(async (name) => {
+    if (name === "campus_web_status")
+      return {
+        ...snapshot(),
+        sites: [
+          {
+            id: "community",
+            label: "水源社区",
+            url: "https://shuiyuan.sjtu.edu.cn/",
+          },
+        ],
+      } as never;
+    if (name === "shuiyuan_status")
+      return { status: "connected", authorized: true } as never;
+    if (name === "shuiyuan_list")
+      return {
+        topics: [
+          {
+            topic_id: 123,
+            title: "合成校园话题",
+            url: "https://shuiyuan.sjtu.edu.cn/t/123",
+            author: "synthetic",
+            created_at: "2026-12-08T00:00:00Z",
+          },
+        ],
+        next_page: null,
+        has_more: false,
+      } as never;
+    return { status: "opening" } as never;
+  });
+  render(<CampusWebView />);
+  fireEvent.click(await screen.findByRole("button", { name: "读取社区内容" }));
+  await screen.findByText("合成校园话题");
+  fireEvent.click(screen.getByRole("button", { name: "原始链接" }));
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("campus_web_open", {
+      site: "community",
+      profile: "default",
+      url: "https://shuiyuan.sjtu.edu.cn/t/123",
+    }),
+  );
+});

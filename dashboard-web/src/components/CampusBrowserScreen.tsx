@@ -16,6 +16,7 @@ export type CampusStatus = {
 
 export function CampusBrowserScreen({
   site = "mail",
+  url,
   profile = "default",
   login = false,
   oauth = false,
@@ -26,6 +27,7 @@ export function CampusBrowserScreen({
   onExternalCallback,
 }: {
   site?: string;
+  url?: string;
   profile?: string;
   login?: boolean;
   oauth?: boolean;
@@ -62,7 +64,7 @@ export function CampusBrowserScreen({
         : login
           ? "campus_sso_login"
           : "campus_web_open",
-      login ? {} : { site, profile },
+      login ? {} : { site, profile, ...(url ? { url } : {}) },
     )
       .then((result) => {
         if (!active) return;
@@ -99,7 +101,7 @@ export function CampusBrowserScreen({
     return () => {
       active = false;
     };
-  }, [site, profile, login, oauth, openAttempt]);
+  }, [site, profile, url, login, oauth, openAttempt]);
   useEffect(() => {
     if (!started || !embedded || !viewport.current) return;
     const element = viewport.current;

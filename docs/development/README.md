@@ -1,5 +1,8 @@
 # 开发指南
 
+当前水源社区新增接入按P0 AI查询读取/引用总结、P1应用内阅读交付，具体责任、真实授权证据与精确SHA验证见[最新交接](../../PROJECT_HANDOFF.md)及[接入回归记录](ablation-regressions.md)。沿用固定本机主仓库和原工作分支；版本2.1.4，无安装替换或正式发行。
+
+
 使用 Python 3.12、Node 22.22.0 与 npm 10.9.4。主程序为 Python/pywebview，前端为 React 19、TypeScript 和 Vite。
 
 ```bash
@@ -47,3 +50,5 @@ macOS 隔离 HOME 使用真实路径 /private/tmp，/tmp 符号链接会触发�
 关闭异常回归补齐后最终本机后端2848项/936子测试/1跳过；生产源码5efb72b不变，完整新增6后端/1前端用例。最新提交/Pages/CI的实际对应关系见PROJECT_HANDOFF。
 
 本轮最终源码/完整回归4ed94cd，CI47875419278七项全部success；本机2848后端/936子测试、780前端，两端受控原生桥接及包内MCP/UTF-8验证通过。README含真实截图与直接产品展示入口，完整SHA/平台跳过/容量重跑/真实业务边界见PROJECT_HANDOFF最终验收段。
+
+水源针对回归：pytest tests/test_shuiyuan.py tests/test_shuiyuan_ai_tools.py tests/test_shuiyuan_agent_loop.py；Node执行node --test tests/shuiyuan_transport.cjs。macOS受控原生复核用已有Python依赖执行sjtu_learning_assistant/shuiyuan_native_self_test.py中的run，隔离合成会话不等于真实水源授权。前端运行ShuiyuanPanel/AIBrowserPanel/CampusWebView及校园生命周期回归，再完成全量、lint和生产/Storybook类型构建门禁。

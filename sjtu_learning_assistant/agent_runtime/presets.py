@@ -21,6 +21,7 @@ KNOWN_TOOLS = frozenset(
         "download_mcp_package", "read_mcp_package_file", "install_mcp_package", "campus_web_download",
         "jaccount_api_status", "jaccount_api_read",
         "campus_api_query",
+        "shuiyuan_status", "shuiyuan_list", "shuiyuan_search", "shuiyuan_read",
         "campus_web_status", "campus_web_open", "campus_web_navigate", "campus_web_read", "propose_campus_web_action", "campus_web_read_export", "campus_survey_read", "propose_campus_survey_save", "propose_campus_survey_publish",
         "list_skill_files", "read_skill_file", "run_skill_script",
         "native_calendar_status",

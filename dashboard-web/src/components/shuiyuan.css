@@ -1,0 +1,14 @@
+.shuiyuan-panel { min-height: 0; overflow: auto; padding: 14px; color: var(--v2-ink); font-size: 13px; }
+.shuiyuan-actions, .shuiyuan-panel form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.shuiyuan-panel form { margin: 12px 0; }
+.shuiyuan-panel input { min-width: 120px; flex: 1; padding: 8px; border: 1px solid var(--v2-line); background: var(--v2-soft); color: inherit; border-radius: 8px; }
+.shuiyuan-topic, .shuiyuan-post { border-top: 1px solid var(--v2-line); padding: 12px 0; }
+.shuiyuan-title, .shuiyuan-source { appearance: none; border: 0; padding: 0; background: transparent; color: var(--v2-accent, #3370ff); text-align: left; cursor: pointer; }
+.shuiyuan-title { font-size: 14px; font-weight: 600; }
+.shuiyuan-source { text-decoration: underline; }
+.shuiyuan-meta, .shuiyuan-notice { color: var(--v2-muted); font-size: 12px; overflow-wrap: anywhere; }
+.shuiyuan-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
+.ai-browser-community-tabs { display: flex; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--v2-line); }
+.ai-browser-community-tabs button { padding: 5px 10px; background: var(--v2-soft); color: var(--v2-ink); border: 1px solid var(--v2-line); border-radius: 6px; cursor: pointer; }
+.ai-browser-community-tabs button[aria-pressed="true"] { color: var(--v2-accent, #3370ff); }
+.ai-browser-panel > .shuiyuan-panel { flex: 1; }

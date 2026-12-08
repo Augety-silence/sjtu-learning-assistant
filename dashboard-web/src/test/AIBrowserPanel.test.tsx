@@ -228,3 +228,103 @@ it("renews native bounds when the panel only moves and stops showing after unmou
   });
   expect(mounts()).toHaveLength(callsAfterUnmount);
 });
+
+it("offers community reading in the existing AI browser and hides the native viewport", async () => {
+  localStorage.setItem("sjtu.ai.browser-site", "community");
+  invoke.mockImplementation(async (name: string) => {
+    if (name === "shuiyuan_status")
+      return { status: "needs_login", authorized: false };
+    return {
+      supported: true,
+      sites: [
+        {
+          id: "community",
+          label: "水源社区",
+          url: "https://shuiyuan.sjtu.edu.cn/",
+        },
+      ],
+      states: [
+        {
+          profile: "default",
+          site: "community",
+          phase: "loaded",
+          host: "shuiyuan.sjtu.edu.cn",
+          auth: "unknown",
+        },
+      ],
+    };
+  });
+  render(<AIBrowserPanel onClose={() => {}} busy={false} />);
+  fireEvent.click(await screen.findByRole("button", { name: "社区阅读" }));
+  expect(await screen.findByText("需要在水源官方页面登录")).toBeTruthy();
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith(
+      "campus_web_mount",
+      expect.objectContaining({ visible: false }),
+    ),
+  );
+  expect(screen.queryByLabelText("内嵌校内网页")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "打开水源登录页" }));
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("campus_web_open", {
+      site: "community",
+      profile: "default",
+    }),
+  );
+  expect(screen.getByLabelText("内嵌校内网页")).toBeTruthy();
+});
+
+it("switches from community reading when the AI opens another campus platform", async () => {
+  localStorage.setItem("sjtu.ai.browser-site", "community");
+  let currentSite = "community";
+  invoke.mockImplementation(async (name: string) => {
+    if (name === "shuiyuan_status")
+      return { status: "needs_login", authorized: false };
+    return {
+      supported: true,
+      sites: [
+        {
+          id: "community",
+          label: "水源社区",
+          url: "https://shuiyuan.sjtu.edu.cn/",
+        },
+        {
+          id: "questionnaire",
+          label: "交大问卷",
+          url: "https://wj.sjtu.edu.cn/",
+        },
+      ],
+      states: [
+        {
+          profile: "default",
+          site: currentSite,
+          phase: "loaded",
+          host:
+            currentSite === "community"
+              ? "shuiyuan.sjtu.edu.cn"
+              : "wj.sjtu.edu.cn",
+          auth: "unknown",
+        },
+      ],
+    };
+  });
+  vi.useFakeTimers();
+  render(<AIBrowserPanel onClose={() => {}} busy={false} />);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(50);
+  });
+  fireEvent.click(screen.getByRole("button", { name: "社区阅读" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(50);
+  });
+  expect(screen.getByText("需要在水源官方页面登录")).toBeTruthy();
+  currentSite = "questionnaire";
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1550);
+  });
+  expect(screen.queryByLabelText("水源社区阅读")).toBeNull();
+  expect(screen.getByLabelText("内嵌校内网页")).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "选择校内平台" }).textContent,
+  ).toContain("交大问卷");
+});

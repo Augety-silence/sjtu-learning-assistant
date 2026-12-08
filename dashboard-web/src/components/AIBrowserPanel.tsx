@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { AIFloatingMenu } from "@/components/AIFloatingMenu";
+import { ShuiyuanPanel } from "@/components/ShuiyuanPanel";
 import { invoke } from "@/lib/api";
 import { useCampusBrowserBridge } from "@/lib/useCampusBrowserBridge";
 import "./ai-browser.css";
@@ -68,6 +69,7 @@ export function AIBrowserPanel({
   const [site, setSite] = useState(
     () => localStorage.getItem("sjtu.ai.browser-site") || "drive",
   );
+  const [communityReading, setCommunityReading] = useState(false);
   const [profile, setProfile] = useState("default");
   const [mode, setMode] = useState("full");
   const [error, setError] = useState("");
@@ -107,6 +109,7 @@ export function AIBrowserPanel({
   useCampusBrowserBridge<Snapshot>({
     viewport,
     active,
+    nativeVisible: !communityReading,
     site,
     profile,
     onError: setError,
@@ -115,6 +118,7 @@ export function AIBrowserPanel({
       if (value.access_mode) setMode(value.access_mode);
       const current = value.states.find((s) => s.profile === profile);
       if (current?.site && current.site !== site) {
+        setCommunityReading(false);
         setSite(current.site);
         localStorage.setItem("sjtu.ai.browser-site", current.site);
       }
@@ -339,6 +343,7 @@ export function AIBrowserPanel({
                   aria-label="校内平台"
                   value={site}
                   onChange={(event) => {
+                    setCommunityReading(false);
                     setSite(event.target.value);
                     localStorage.setItem(
                       "sjtu.ai.browser-site",
@@ -395,17 +400,50 @@ export function AIBrowserPanel({
             </section>
           </AIFloatingMenu>
         )}
-        <div
-          className="ai-browser-viewport"
-          ref={viewport}
-          aria-label="内嵌校内网页"
-        >
-          {snapshot?.supported === false ? (
-            <div className="ai-browser-empty">
-              此实验目前支持 macOS 14 及以上。
-            </div>
-          ) : null}
-        </div>
+        {site === "community" && (
+          <div className="ai-browser-community-tabs">
+            <button
+              type="button"
+              aria-pressed={communityReading}
+              onClick={() => setCommunityReading(true)}
+            >
+              社区阅读
+            </button>
+            <button
+              type="button"
+              aria-pressed={!communityReading}
+              onClick={() => setCommunityReading(false)}
+            >
+              水源官网
+            </button>
+          </div>
+        )}
+        {site === "community" && communityReading ? (
+          <ShuiyuanPanel
+            profile={profile}
+            active={active}
+            onOpenOfficial={(url) => {
+              setCommunityReading(false);
+              void action("campus_web_open", {
+                site: "community",
+                profile,
+                ...(url ? { url } : {}),
+              });
+            }}
+          />
+        ) : (
+          <div
+            className="ai-browser-viewport"
+            ref={viewport}
+            aria-label="内嵌校内网页"
+          >
+            {snapshot?.supported === false ? (
+              <div className="ai-browser-empty">
+                此实验目前支持 macOS 14 及以上。
+              </div>
+            ) : null}
+          </div>
+        )}
         {(error || busy) && (
           <footer className="ai-browser-footer">
             <span role={error ? "alert" : undefined}>

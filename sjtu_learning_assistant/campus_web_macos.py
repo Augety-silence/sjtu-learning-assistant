@@ -566,6 +566,25 @@ class CampusBrowser:
             reply({'status':'needs_login','instruction':'请在官方登录页手动完成认证，再读取指定平台。'});return
         if self.site=='web' and arguments.get('operation') in {'survey_request','survey_view'}:
             reply({'error':'问卷API只在交大问卷平台执行。','category':'invalid_params'});return
+        if arguments.get('operation') == 'shuiyuan_request':
+            if self.site != 'community':
+                reply({'error': '水源API只在水源社区平台执行。', 'category': 'invalid_params'}); return
+            self.rpc_busy = True
+            generation = self.session_generation
+            source = Path(__file__).with_name('shuiyuan_transport.js').read_text(encoding='utf-8')
+            def shuiyuan_completed(result, error):
+                current_url = self.web.URL()
+                current_host = urlsplit(str(current_url.absoluteString())).hostname if current_url else ''
+                if self.stopping or self.clearing or self.session_generation != generation or self.site != 'community' or current_host != 'shuiyuan.sjtu.edu.cn':
+                    reply({'error': '水源会话或页面已变化，请重新读取。', 'category': 'cancelled'}); return
+                if error is not None:
+                    reply({'error': '水源原生传输未完成。', 'category': 'network_error'}); return
+                try: output = json.loads(str(result))
+                except (TypeError, ValueError): output = {'error': '水源传输结果无效。', 'category': 'invalid_response'}
+                reply(output)
+            self.web.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler_(
+                source, {'request': dict(arguments, request_id=identity)}, None, self.automation_world, shuiyuan_completed)
+            return
         if arguments.get('operation') == 'survey_view':
             qid=arguments.get('questionnaire_id');surface=arguments.get('surface')
             if self.site!='questionnaire' or type(qid) is not int or not 0<qid<2**31 or surface not in {'edit','fill'}:
@@ -614,6 +633,13 @@ class CampusBrowser:
         self.web.evaluateJavaScript_inFrame_inContentWorld_completionHandler_(source,None,self.automation_world,finished)
 
     def handle(self, value):
+        if value.get('command') == 'automation_cancel':
+            identity = value.get('request_id')
+            if type(identity) is str and len(identity) == 32 and all(c in '0123456789abcdef' for c in identity):
+                source = 'globalThis.__sjtuShuiyuanReads?.get(request_id)?.abort();'
+                self.web.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler_(
+                    source, {'request_id': identity}, None, self.automation_world, lambda *_: None)
+            return
         if value.get('command') == 'download':
             if not self.session_ready:
                 AppHelper.callLater(.2,self.handle,value);return

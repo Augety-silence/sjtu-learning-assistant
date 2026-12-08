@@ -273,3 +273,21 @@ runtime_audit只读对照CI：ed31b319/run47870144270在备份2000场景120秒�
 最后补测：真实流关闭异常且调用方同时读取失败，旧ed31实现在隔离进程复现两个目录fd泄漏（1 failed）；修后原异常保留在异常链中，目录/文件fd全关闭且文件字节保持。新增1项，备份关联37 passed/2子测试；最终本机后端全量2848 passed/936 subtests passed/1 skipped（116.29秒），前端仍107文件780项。仅补tests/test_backup_controlled_file.py，生产源码与5efb72b一致。
 
 最终GitHub验收：完整回归提交4ed94cd2e75898fd68bc86b90c75e3ee24d84207，CI run47875419278 attempt2 completed/success，七项全通过。Linux2845/4跳过/936子测试；Windows2816/33跳过/934子测试；macOS2848/1跳过/936子测试。六个受控文件回归与2000文件恢复在三端全通过，两端原生浏览器桥接和包内MCP/UTF-8/只读标注及artifact通过。Mac首轮为官方runner容量不足、未启动源码检查，同SHA单job重跑成功；未改超时或平台分支掩盖失败。ed31首次native crash同SHA重跑通过，未确认稳定根因，不归功于独立句柄修复。本机最终2848/936子测试、前端780；源码与公开部署5ef一致，最后维护提交只补文档和README直达链接。受控验证不外推真实业务和全部实机功能。
+
+
+## 2026-12-08 水源社区新增接入与集成回归
+起点685b8bed1f07b458e92e7644b7ea0923ce7f857e；新增任务授权覆盖旧仅修复记录。固定本机路径/origin/分支保持。实际两个子Agent分责直接修改主仓库，主Agent整合与共享Git；完整责任/真实证据见PROJECT_HANDOFF当前段。
+
+|责任|行为与实现|回归与证据|
+|---|---|---|
+|shuiyuan_backend|四只读接口、实际水源授权、页内与主题流分页、隐藏/删除/去重/上限；共享RPC锁/总超时/取消、通用水源写动作拒绝、冻结包资源|首批19项基线全失败；最终模块23项、校园关联93项/22子测试；Node生产JS10项、实际WebKit受控9项|
+|shuiyuan_frontend_ai|自然社区查询、工具授权/来源摘要/不可信正文；现有AI浏览器内社区阅读、官网与主题来源、搜索/回复续读；前端生命周期与认证晚到处理|首批AI5项失败，入口1失败/6通过；后补页内分页、过期会话、平台切换和结构化上下文预算|
+|主Agent|AI loop社区来源范围，desktop四RPC/认证错误code保留，维护与整合|自然水源/水苑回归基线2失败/1通过；错误分类五项基线全失败，最终集成10项及相关62项通过|
+
+生产transport真实local Chrome站点验证返回ok/authorized=true，包括latest/search、主题及offset20后续回复；页内limit3返回next_offset3。只记录统计与来源字段存在情况，不收集凭据或截图。WebKit合成fetch实际走生产CampusBrowser/NativeCampusProcess/EventPipe/Service.rpc与WKContentWorld，验证取消、pending清理、隐藏、shutdown；不能用此认定真实WebKit授权或全部社区内容已验收。AI模型流程使用受控模型，不记为真实付费模型调用。
+
+统一最终验证/同步/新CI按后续完整SHA收尾段记录。现有课程、邮件、云盘、问卷、MCP、Office与AI全量回归保留；不提交临时证据、依赖、用户配置或构建产物。
+
+本批最终Python2899项/936子测试/1跳过；新增51个后端行为用例（后端23、AI16、主Agent12），Node10及WebKit受控9检查。前端最终新增13项至793项；最终两次本机全量失败分别6超时和7失败（5超时/2断言），不是成功回执；第二轮失败5文件独立复核44项全过，完整记录及新SHA CI见PROJECT_HANDOFF。lint370、类型、生产构建与许可证/文档通过。秘密模式两处合成fixture改为运行时UUID后通过，未放宽scanner。匿名session404和topics403的真实分类依据已经补入生产JS并回归。
+
+实机只读persistent Store复核实际跳转jAccount，production needs_login/authorized=false，构成官方登录阻塞；未读cache/Cookie或写配置，源实例始终hidden并已释放。前端两轮失败涉及全部8文件独立84项通过，本机full仍不记成功。完整证据及Git/CI接续见PROJECT_HANDOFF。

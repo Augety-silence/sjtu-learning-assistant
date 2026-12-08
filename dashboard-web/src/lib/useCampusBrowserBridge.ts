@@ -42,6 +42,7 @@ function mountWriter(onError: (error: unknown) => void) {
 export function useCampusBrowserBridge<T extends { supported: boolean }>({
   viewport,
   active,
+  nativeVisible = true,
   site,
   profile,
   onStatus,
@@ -49,6 +50,7 @@ export function useCampusBrowserBridge<T extends { supported: boolean }>({
 }: {
   viewport: RefObject<HTMLDivElement | null>;
   active: boolean;
+  nativeVisible?: boolean;
   site: string;
   profile: string;
   onStatus: (value: T, requestedSite: string) => void;
@@ -99,6 +101,7 @@ export function useCampusBrowserBridge<T extends { supported: boolean }>({
         visible:
           visible &&
           active &&
+          nativeVisible &&
           !document.hidden &&
           !modal &&
           Boolean(viewport.current?.isConnected) &&
@@ -108,7 +111,7 @@ export function useCampusBrowserBridge<T extends { supported: boolean }>({
         revision: viewportRevision,
       });
     },
-    [viewport, site, profile, active],
+    [viewport, site, profile, active, nativeVisible],
   );
   useEffect(() => {
     if (!active) return;

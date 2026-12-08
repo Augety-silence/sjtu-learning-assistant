@@ -58,7 +58,11 @@
         "download_mcp_package",
         "read_mcp_package_file",
         "install_mcp_package",
-        "campus_web_download"
+        "campus_web_download",
+        "shuiyuan_status",
+        "shuiyuan_list",
+        "shuiyuan_search",
+        "shuiyuan_read"
       ]
     },
     {

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
 import os
 import platform
 import subprocess
@@ -393,37 +394,72 @@ class CampusWebService:
             with self.lock:
                 self.private_cookie_requests.pop(identity, None)
 
-    def rpc(self, site, profile, arguments):
+    @contextmanager
+    def _rpc_guard(self, profile, bounded=False, cancel_check=None):
+        lock = self.rpc_locks[profile]
+        if not bounded:
+            with lock: yield
+            return
+        deadline = time.monotonic() + 5
+        while True:
+            if cancel_check and cancel_check():
+                raise CampusWebError('水源读取已取消。', category='cancelled')
+            if time.monotonic() >= deadline:
+                raise CampusWebError('水源正在读取其他请求，请稍后重试。', category='conflict', retryable=True)
+            if lock.acquire(timeout=.1): break
+        try: yield
+        finally: lock.release()
+
+    def rpc(self, site, profile, arguments, *, cancel_check=None):
         site = validate_site(site); profile = validate_profile(profile)
-        with self.rpc_locks[profile]:
+        shuiyuan = site == 'community' and arguments.get('operation') == 'shuiyuan_request'
+        with self._rpc_guard(profile, shuiyuan, cancel_check):
             deadline = time.monotonic() + 15
             while time.monotonic() < deadline:
                 with self.lock:
                     state = self.states.get(profile, {})
                     loading = state.get('site') == site and state.get('phase') == 'opening'
+                if cancel_check and cancel_check():
+                    raise CampusWebError('水源读取已取消。', category='cancelled')
                 if not loading: break
                 time.sleep(.05)
             with self.lock:
                 process = self.processes.get(profile)
                 if self.closed or process is None or process.poll() is not None:
-                    raise CampusWebError('请先打开此校内网页，并在官方页面完成登录。')
+                    raise CampusWebError('请先打开此校内网页，并在官方页面完成登录。', category='unsupported' if not self.supported else 'not_open')
                 state = self.states.get(profile, {})
                 if state.get('site') != site or state.get('phase') not in {'loaded', 'authenticating'}:
-                    raise CampusWebError('页面尚未就绪，请先打开指定平台并等待加载。')
+                    raise CampusWebError('页面尚未就绪，请先打开指定平台并等待加载。', category='authentication' if state.get('phase') == 'needs_login' else 'not_ready')
                 identity = uuid.uuid4().hex
                 ready = threading.Event(); response = {}
                 self.pending[identity] = (process, ready, response)
             try:
                 with self.lock:
                     self._send(profile, 'automation', site, {'request_id':identity, 'arguments':arguments})
-                if not ready.wait(25):
+                if shuiyuan:
+                    deadline = time.monotonic() + 25
+                    while not ready.wait(.1):
+                        if cancel_check and cancel_check():
+                            raise CampusWebError('水源读取已取消。', category='cancelled')
+                        if self.closed:
+                            raise CampusWebError('水源读取已取消。', category='cancelled')
+                        if time.monotonic() >= deadline:
+                            raise CampusWebError('水源读取超时，请稍后重试。', category='timeout', retryable=True)
+                elif not ready.wait(25):
                     raise CampusWebError('网页操作未在时限内确认，请回读页面；写操作不要自动重发。')
                 result = response.get('result')
                 if type(result) is not dict:
                     raise CampusWebError('网页操作没有有效结果。')
                 if result.get('error'):
-                    raise CampusWebError(result['error'], category=result.get('category', 'execution'), retryable=result.get('category') == 'conflict')
+                    raise CampusWebError(result['error'], category=result.get('category', 'execution'), retryable=result.get('retryable') is True or result.get('category') == 'conflict')
                 return result
+            except CampusWebError as exc:
+                if shuiyuan and exc.category in {'cancelled', 'timeout'}:
+                    with self.lock:
+                        if self.processes.get(profile) is process and process.poll() is None:
+                            try: self._send(profile, 'automation_cancel', site, {'request_id': identity})
+                            except CampusWebError: pass
+                raise
             finally:
                 with self.lock: self.pending.pop(identity, None)
 

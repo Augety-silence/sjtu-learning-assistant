@@ -28,6 +28,7 @@ from .turn_scope import resolve_turn_scope, WEB_GUIDANCE
 from .turn_scope import TurnScope
 from sjtu_learning_assistant.app_guide import APP_OVERVIEW, is_app_guide_question
 from .campus_intent import campus_intent, capability_prompt, CAMPUS_TASK_TOOLS, SURVEY_CREATE_TOOLS, survey_workflow_prompt, survey_publish_requested
+from .campus_intent import shuiyuan_intent, SHUIYUAN_READ_TOOLS, shuiyuan_workflow_prompt
 from .campus_loss_guard import CampusLossGuard
 from .tool_budget import ToolCatalog, DISCOVER
 from .official_intent import official_query_plan, OFFICIAL_QUERY_GUIDANCE
@@ -89,6 +90,11 @@ def with_search_links(content, sources):
             break
     return content + '\n\n本轮检索链接：\n\n' + '\n'.join(links) if links else content
 
+
+def _community_write_request(text: str) -> bool:
+    # 社区写入请求仍限于只读接入范围。
+    return bool(re.search(r'水源|水苑|shuiyuan\.sjtu\.edu\.cn', text, re.I)
+                and re.search(r'发帖|点赞|私信|删帖|发表评论|发布回复', text))
 
 def _content_chars(content: Any) -> int:
     # 与 ai_classifier._clean_chat_messages 口径一致：多模态 list 只计文字部分，
@@ -190,7 +196,12 @@ class AgentLoop:
         from ..mcp_config_assistant import config_intent
         if config_intent(text) and 'get_mcp_config' in self.tools.names:
             return [], []
+        if _community_write_request(text) and shuiyuan_intent(text) is None:
+            return [], []
         campus = campus_intent(text) if 'campus_web_status' in self.preset.allowed_tools and 'campus_web_status' in self.tools.names else None
+        community = (shuiyuan_intent(text) if 'shuiyuan_status' in self.preset.allowed_tools and 'shuiyuan_status' in self.tools.names else None)
+        if community is not None:
+            campus = community
         app_help = is_app_guide_question(text) and campus is None
         plans: list[tuple[str, dict[str, Any]]] = []
         from ..sensitive_config import is_system_config_change, is_system_config_query
@@ -203,13 +214,18 @@ class AgentLoop:
             return [], []
         external_only = any(word in text.casefold() for word in ('联网','网络搜索','互联网','网上','web search','online search','duckduckgo','bing')) and not any(word in text for word in ('本地','课件','资料库','作业'))
         progress_query = any(word in text for word in ("索引", "编译进度", "转换进度", "精炼进度", "总结进度"))
+        if campus is not None and campus.site == 'community':
+            official = None
         if config_requested:
             campus = None
         if official is not None and not config_requested:
             campus, app_help = None, False
             plans.append(('campus_api_query', official))
         elif campus is not None:
-            plans.append(('campus_web_status', {}))
+            if campus.site == 'community' and not campus.open_requested:
+                plans.append(('shuiyuan_status', {'profile': campus.profile}))
+            else:
+                plans.append(('campus_web_status', {}))
             if campus.open_requested:
                 plans.append(('campus_web_open', {'site':campus.site, 'profile':campus.profile, **({'url':campus.url} if campus.url else {})}))
         elif config_requested and 'get_system_config' in self.preset.allowed_tools and 'get_system_config' in self.tools.names:
@@ -622,11 +638,13 @@ class AgentLoop:
             from ..sensitive_config import is_system_config_change, is_system_config_query
             if ('get_system_config' in self.preset.allowed_tools and is_system_config_query(text)) or ('propose_system_config' in self.preset.allowed_tools and is_system_config_change(text)):
                 return TurnScope('configuration', text)
+            if 'shuiyuan_status' in self.preset.allowed_tools and 'shuiyuan_status' in self.tools.names and (shuiyuan_intent(text) is not None or _community_write_request(text)):
+                return TurnScope('shuiyuan_read', text)
             if ('campus_api_query' in self.preset.allowed_tools and 'campus_api_query' in self.tools.names
                     and official_query_plan(text, self.tools.now_provider().astimezone(LOCAL_TIMEZONE)) is not None):
                 return TurnScope('campus_api', text)
             if 'campus_web_status' in self.preset.allowed_tools and (intent := campus_intent(text)) is not None:
-                return TurnScope('campus_survey' if intent.workflow else 'campus_web', text)
+                return TurnScope('shuiyuan_read' if intent.site == 'community' else 'campus_survey' if intent.workflow else 'campus_web', text)
             if is_app_guide_question(text):
                 return TurnScope("app_guide", text)
             return resolve_turn_scope(history, text)
@@ -636,6 +654,8 @@ class AgentLoop:
         def scoped_tools(value):
             if value.kind == 'mcp_configuration':
                 return tuple(n for n in baseline_allowed if n in MCP_CONFIG_TOOLS | {'list_skill_files','read_skill_file','run_skill_script','campus_web_open','campus_web_navigate','campus_web_read','campus_web_status','campus_web_download'})
+            if value.kind == 'shuiyuan_read':
+                return tuple(n for n in baseline_allowed if n in SHUIYUAN_READ_TOOLS)
             if value.kind == 'campus_api':
                 return tuple(n for n in baseline_allowed if n == 'campus_api_query')
             if value.kind == 'campus_survey':
@@ -659,6 +679,8 @@ class AgentLoop:
         effective_question = scope.query if scope.web_only else self._followup_question(messages, user_text)
         time_hint = self._time_hint()
         selected_system = self.core_prompt[:SYSTEM_MESSAGE_CHAR_BUDGET - 4000] if scope.kind in {'campus_web', 'campus_survey'} else self.system_prompt
+        if scope.kind == 'shuiyuan_read':
+            selected_system += '\n' + shuiyuan_workflow_prompt(scope.query)
         if scope.kind == 'campus_survey':
             selected_system = survey_instruction(scope.query)
         if scope.kind == 'mcp_configuration':
@@ -720,7 +742,7 @@ class AgentLoop:
         needs_configuration = bool({'get_system_config', 'propose_system_config'} & set(allowed_tools) & getattr(self.tools, 'names', frozenset()))
         definitions = (
             self.tools.definitions(allowed_tools)
-            if scope.kind in {"campus_survey", "mcp_configuration"} or needs_knowledge or needs_configuration or ("campus_web_read" in allowed_tools and "campus_web_read" in self.tools.names) or attachment_ids or not prefetch_messages or prefetch_incomplete
+            if scope.kind in {"campus_survey", "mcp_configuration", "shuiyuan_read"} or needs_knowledge or needs_configuration or ("campus_web_read" in allowed_tools and "campus_web_read" in self.tools.names) or attachment_ids or not prefetch_messages or prefetch_incomplete
             else []
         )
         # 自定义预设全选时新增 Wiki 会超过兼容客户端的 16 工具上限。
@@ -798,6 +820,8 @@ class AgentLoop:
                 tool_definitions = deepcopy(definitions)
                 finalizing = False
             scope = new_scope
+            if scope.kind == 'shuiyuan_read':
+                conversation[0]['content'] = shuiyuan_workflow_prompt(scope.query) + '\n' + conversation[0]['content']
             if scope.kind == 'campus_survey':
                 conversation[0]['content'] = survey_instruction(scope.query) + '\n' + conversation[0]['content']
             if scope.web_only:

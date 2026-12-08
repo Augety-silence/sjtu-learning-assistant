@@ -493,6 +493,7 @@ class DesktopBridge:
             'school_model_status': lambda payload: self._school_model_api('status', payload),
             'school_model_check': lambda payload: self._school_model_api('check', payload),
             'school_model_import': lambda payload: self._school_model_api('import', payload),
+            **{f"shuiyuan_{op}": (lambda payload, operation=op: self._shuiyuan(operation, payload)) for op in ("status", "list", "search", "read")},
             "campus_web_status": lambda payload: self._campus_web("status", payload),
             "campus_web_open": lambda payload: self._campus_web("open", payload),
             "campus_web_clear": lambda payload: self._campus_web("clear", payload),
@@ -759,6 +760,16 @@ class DesktopBridge:
         if operation == "open":
             return self._campus_browser.open(payload.get("site"), payload.get("profile", "default"))
         return self._campus_browser.clear(payload.get("profile", "default"), confirmed=payload.get("confirmed"))
+
+    def _shuiyuan(self, operation, payload):
+        from sjtu_learning_assistant.shuiyuan import ShuiyuanService
+        # 复用既有校园浏览器及本机认证。
+        # 先校验参数，再启动浏览器或访问本机认证层。
+        from sjtu_learning_assistant.shuiyuan import validate
+        validate(operation, dict(payload))
+        if not getattr(self, "_shuiyuan_reader", None):
+            self._shuiyuan_reader = ShuiyuanService(self._campus_service)
+        return self._shuiyuan_reader.dispatch(operation, dict(payload))
 
     def _school_model_api(self, operation, payload):
         from sjtu_learning_assistant.school_model_api import SchoolModelBinding, SchoolModelError
@@ -2574,6 +2585,7 @@ class DesktopBridge:
             code = (
                 cloud_error_code(exc)
                 if action.startswith("drive_") and isinstance(exc, CloudStorageError)
+                else exc.category if action.startswith("shuiyuan_") and isinstance(exc, CampusWebError)
                 else exc.code if isinstance(exc, (JAccountError, CampusSSOError)) else "operation_failed"
             )
             return {

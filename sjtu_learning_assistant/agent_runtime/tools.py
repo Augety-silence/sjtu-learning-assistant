@@ -197,6 +197,40 @@ def _bounded_payload(value: dict[str, Any]) -> dict[str, Any]:
     return {"truncated": True, "summary": _clip(encoded, TOOL_RESULT_CHAR_LIMIT - 50)}
 
 
+def _bounded_shuiyuan_payload(value: dict[str, Any]) -> dict[str, Any]:
+    """保留社区来源及分页身份，AI预算仅裁正文，界面仍可读完整响应。"""
+    budget = TOOL_RESULT_CHAR_LIMIT - 1000
+    encode = lambda item: len(json.dumps(item, ensure_ascii=False, separators=(",", ":")))
+    if encode(value) <= budget:
+        return value
+    key = 'posts' if isinstance(value.get('posts'), list) else 'topics'
+    entries = value.get(key)
+    if not isinstance(entries, list):
+        raise AgentToolError('水源返回信息超出单次读取上限，请缩小读取范围。', category='execution', retryable=False)
+    text_key = 'text' if key == 'posts' else 'excerpt'
+    def clipped(cap):
+        output = []
+        for entry in entries:
+            item = dict(entry)
+            text = item.get(text_key)
+            if isinstance(text, str) and len(text) > cap:
+                item[text_key] = text[:cap]
+                item['content_truncated'] = True
+            output.append(item)
+        return dict(value, **{key: output}, truncated=True, content_truncated=True)
+    if encode(clipped(0)) > budget:
+        # 来源本身过长时明确失败，不能删楼而保留跨楼游标或降成不可解析字符串。
+        raise AgentToolError('水源来源信息超出单次读取上限，请使用更小的limit重新读取。', category='execution', retryable=False)
+    lower, upper = 0, max((len(item.get(text_key, '')) for item in entries if isinstance(item.get(text_key), str)), default=0)
+    while lower < upper:
+        middle = (lower + upper + 1) // 2
+        if encode(clipped(middle)) <= budget:
+            lower = middle
+        else:
+            upper = middle - 1
+    return clipped(lower)
+
+
 class ReadOnlyToolRegistry:
     """只暴露固定查询；调用方无法提供列名、SQL、排序表达式或路径。"""
 
@@ -263,7 +297,7 @@ class ReadOnlyToolRegistry:
             self._handlers['campus_api_query'] = lambda raw: self._official_query(official_queries, raw)
         if campus_web is not None:
             from ..campus_web_automation import schemas
-            operations = {'campus_web_status':'status','campus_web_open':'open','campus_web_navigate':'navigate','campus_web_read':'read','campus_web_download':'download','propose_campus_web_action':'propose','campus_web_read_export':'export','campus_survey_read':'survey_read','propose_campus_survey_save':'survey_save','propose_campus_survey_publish':'survey_publish','jaccount_api_status':'jaccount_api_status','jaccount_api_read':'jaccount_api_read'}
+            operations = {'campus_web_status':'status','campus_web_open':'open','campus_web_navigate':'navigate','campus_web_read':'read','campus_web_download':'download','propose_campus_web_action':'propose','campus_web_read_export':'export','campus_survey_read':'survey_read','propose_campus_survey_save':'survey_save','propose_campus_survey_publish':'survey_publish','jaccount_api_status':'jaccount_api_status','jaccount_api_read':'jaccount_api_read','shuiyuan_status':'shuiyuan_status','shuiyuan_list':'shuiyuan_list','shuiyuan_search':'shuiyuan_search','shuiyuan_read':'shuiyuan_read'}
             for definition in schemas():
                 function = definition['function']; name = function['name']
                 if name == 'propose_campus_web_action':
@@ -420,10 +454,14 @@ class ReadOnlyToolRegistry:
                 page['text_truncated'] = len(text) > 6000
                 if operation == 'read': result = page
                 else: result = dict(result, execution=dict(result['execution'],page=page))
+            if operation.startswith('shuiyuan_'):
+                result = dict(result, untrusted_data=True)
             return result, {'operation':operation,'site':result.get('site',raw.get('site')),'action':raw.get('action'),'status':result.get('status')}
         except CampusWebError as exc:
             recovery = None
-            if exc.category == 'conflict' and operation.startswith('survey_') and raw.get('questionnaire_id'):
+            if operation.startswith('shuiyuan_') and exc.category in {'needs_login', 'session_expired', 'forbidden', 'unauthorized', 'auth_required'}:
+                recovery = {'tool':'shuiyuan_status','arguments':{'profile':raw.get('profile','default')}}
+            elif exc.category == 'conflict' and operation.startswith('survey_') and raw.get('questionnaire_id'):
                 recovery = {'tool':'campus_survey_read','arguments':{'questionnaire_id':raw['questionnaire_id'],'profile':raw.get('profile','default')}}
             elif exc.category == 'conflict' and raw.get('site'):
                 recovery = {'tool':'campus_web_read', 'arguments':{key:raw[key] for key in ('site','profile') if key in raw}}
@@ -498,7 +536,10 @@ class ReadOnlyToolRegistry:
         except SQLAlchemyError:
             # loop 只捕获 AgentToolError；数据库锁/损坏不应让整轮对话失败。
             raise AgentToolError("本地数据库暂时不可用，请稍后重试。", category="execution") from None
-        result = _bounded_payload(self.sanitizer(result))
+        result = self.sanitizer(result)
+        if name.startswith('shuiyuan_'):
+            result = _bounded_shuiyuan_payload(result)
+        result = _bounded_payload(result)
         arg_summary = self.sanitizer(arg_summary)
         items = result.get("items")
         summary = {
@@ -525,6 +566,14 @@ class ReadOnlyToolRegistry:
             summary.update(proposal_id=result['proposal_id'],target=result['target'],status=result.get('status','pending'),approval='pending_user' if result.get('status')=='pending' else result.get('status','pending'))
             if result.get('error'):
                 summary['error'] = result['error']
+        if name.startswith('shuiyuan_'):
+            summary['status'] = result.get('status', 'unknown')
+            entries = result.get('posts') if name == 'shuiyuan_read' else result.get('topics')
+            if isinstance(entries, list):
+                summary['count'] = len(entries)
+            for key in ('authorized', 'read_only', 'page', 'next_page', 'offset', 'next_offset', 'has_more', 'content_truncated', 'source', 'queried_at', 'checked_at'):
+                if key in result:
+                    summary[key] = result[key]
         if name == 'campus_web_status':
             summary['access_mode'] = result.get('access_mode','confirm')
         if name in {'campus_survey_read', 'propose_campus_survey_save', 'propose_campus_survey_publish'}:
