@@ -47,6 +47,10 @@ class VideoCheckpointTests(unittest.TestCase):
                 self.assertTrue(all(p.stat().st_mode & 0o077 == 0 for p in Path(tmp).rglob("*.image")))
 
     def test_corrupt_binary_checksum_does_not_block_slides_pdf_recovery(self):
+        import time
+        from types import SimpleNamespace
+        from PIL import PdfImagePlugin
+
         helper = test_video_service.VideoServiceTests()
         calls = list()
         def handler(request):
@@ -56,16 +60,30 @@ class VideoCheckpointTests(unittest.TestCase):
                 )))), request=request)
             calls.append(request.url.path)
             return httpx.Response(200, content=helper._jpeg("red"), headers={"content-type": "image/jpeg"}, request=request)
-        with tempfile.TemporaryDirectory() as tmp:
+
+        # Pillow 把渲染时钟写入 PDF 元数据；仅固定此 fixture 的时间，
+        # 完整字节比较仍验证内容，应用和全局计时器继续使用真实时钟。
+        fixed_pdf_time = time.gmtime(1735689600)
+        pdf_clock = SimpleNamespace(gmtime=lambda: fixed_pdf_time)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(PdfImagePlugin, "time", pdf_clock):
             service = helper.token_service(handler, slide_cache_root=Path(tmp), image_retries=0)
-            first = service.slides_pdf("sjtu-video:12:789")
-            checksum = next(Path(tmp).rglob("slides.pdf.sha256"))
-            checksum.write_bytes(bytes(255 for _ in range(64)))
-            recovered = service.slides_pdf("sjtu-video:12:789")
-            self.assertEqual(first.get("data"), recovered.get("data"))
-            self.assertEqual(("/1.jpg",), tuple(calls))
-            self.assertEqual(first.get("data"), service.slides_pdf("sjtu-video:12:789").get("data"))
-            self.assertEqual(64, checksum.stat().st_size)
+            with patch.object(service, "_render_slides_pdf", wraps=service._render_slides_pdf) as render:
+                first = service.slides_pdf("sjtu-video:12:789")
+                self.assertTrue(first["data"].startswith(b"%PDF-"))
+                self.assertEqual(1, first["page_count"])
+                checksum = next(Path(tmp).rglob("slides.pdf.sha256"))
+                checksum.write_bytes(bytes(255 for _ in range(64)))
+                recovered = service.slides_pdf("sjtu-video:12:789")
+                self.assertEqual(first["data"], recovered["data"])
+                self.assertEqual(1, recovered["page_count"])
+                self.assertEqual(("/1.jpg",), tuple(calls))
+                rendered = render.call_count
+                cached = service.slides_pdf("sjtu-video:12:789")
+                self.assertEqual(first["data"], cached["data"])
+                self.assertEqual(1, cached["page_count"])
+                self.assertEqual(rendered, render.call_count)
+                self.assertEqual(("/1.jpg",), tuple(calls))
+                self.assertEqual(64, checksum.stat().st_size)
 
     def test_revision_and_source_isolation_checksum_and_symlink_fail_closed(self):
         records = [{"index": 0, "url": "https://live.sjtu.edu.cn/1.jpg", "order_time": 1}]
