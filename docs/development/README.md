@@ -52,3 +52,5 @@ macOS 隔离 HOME 使用真实路径 /private/tmp，/tmp 符号链接会触发�
 本轮最终源码/完整回归4ed94cd，CI47875419278七项全部success；本机2848后端/936子测试、780前端，两端受控原生桥接及包内MCP/UTF-8验证通过。README含真实截图与直接产品展示入口，完整SHA/平台跳过/容量重跑/真实业务边界见PROJECT_HANDOFF最终验收段。
 
 水源针对回归：pytest tests/test_shuiyuan.py tests/test_shuiyuan_ai_tools.py tests/test_shuiyuan_agent_loop.py；Node执行node --test tests/shuiyuan_transport.cjs。macOS受控原生复核用已有Python依赖执行sjtu_learning_assistant/shuiyuan_native_self_test.py中的run，隔离合成会话不等于真实水源授权。前端运行ShuiyuanPanel/AIBrowserPanel/CampusWebView及校园生命周期回归，再完成全量、lint和生产/Storybook类型构建门禁。
+
+水源已同步源码3113f6bc56a48c04cb4fad63b467d0d4010d5669，[新CI47976509601](https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/47976509601)最终completed/success，七项全部成功；CI前端108文件/793项、macOS后端2899项/936子测试通过。最终维护提交仅现有四份维护文档，源码和本次CI仍对应3113f6b；维护HEAD按本机与GitHub回读定位。本机两轮前端full失败保留，独立84项通过及CI全量通过是分别取得的证据。真实应用WebKit生产RPC仍返回needs_login/authorized=false，需官方jAccount认证后独立验收；本机Chrome成功读取不替代它。

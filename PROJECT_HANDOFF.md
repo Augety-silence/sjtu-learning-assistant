@@ -182,3 +182,19 @@ Mac首轮未获得runner，排队15分钟后取消，官方check明确说明host
 实机追加回执：先从已安装应用进程lsof的实际open data/app.db确认runtime root为/Users/bytedance/Library/Application Support/SJTU Learning Assistant/version-profiles/2.1，不猜配置。仓库外只读probe使用生产CampusBrowser与该root同一persistent Store身份，认证cache恢复/SSO generation/checkpoint在实验实例禁用，其他配置指向隔离/private/tmp；Cookie始终由WebKit同源发送，未提取。实际persistent_store=true、前后hidden=true、退出释放true；导航进入jaccount.sjtu.edu.cn、phase=authenticating、生产RPC返回needs_login/authorized=false。这是具体官方登录阻塞，不能外推已安装App所有平台断开，也不能以Chrome已登录替代WebKit授权。只读实验结果在仓库外/private/tmp/sjtu-shuiyuan-live-probe/result.json，不提交。需要用户在应用AI右侧水源官网完成官方认证后独立回读水源授权；未执行真实发帖/回复/点赞/私信。
 
 第一前端full独有的App/ProductShowcase/performanceChat三文件独立40项通过（6.89秒），加第二轮5文件44项，两轮全部失败涉及8完整文件共84项同源、原5秒上限全过。未改变测试规模、超时或产品代码；本机最终全量失败证据仍保留，待精确SHA CI。生成合成哨兵后的Node10项与WebKit受控9项均已顺序复验通过。两个子Agent已停止编辑/所有测试，索引、提交与同步由主Agent接续。
+
+
+### 水源源码同步与新CI接续
+
+源码提交3113f6bc56a48c04cb4fad63b467d0d4010d5669（31文件），已正常push，固定本机、origin工作分支及GitHub提交API回读相同SHA，工作区当时干净。推送前重新fetch/merge保留远端，远端仍为685b8bed，没有并发提交，不强推。新CI https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/47976509601 ，head_sha=3113f6bc56a48c04cb4fad63b467d0d4010d5669；最终completed/success，python-tests、frontend、windows-pytest、licenses、secret-scan、macos-app、windows-app七项全部成功。不能借用旧run47875419278证明本轮代码。维护文档更新不改变这批源码或测试。
+
+推送后的精确production JS再次在local Chrome实际会话验证：search page1 offset0/3各3条，合计6条无重复，next_page=1、next_offset=3；摘录author/time/url角色齐全；同一执行中anonymous会话为authentication/authorized=false，实际已登录会话status=ok/authorized=true。只记录统计，不将真实主题正文、作者值或凭据写入Git。
+
+### 水源本批最终CI与交接回执（2026-12-08T11:42:27+08:00）
+精确源码3113f6bc56a48c04cb4fad63b467d0d4010d5669对应run47976509601，最终completed/success，七项全部成功。逐job日志取得：Linux2896 passed/4 skipped/936 subtests；Windows2867 passed/33 skipped/934 subtests；macOS2899 passed/1 skipped/936 subtests；前端job及macOS/Windows构建中均108文件/793项全部通过。前端job同时通过lint、生产构建/TypeScript、Storybook类型/构建及PDF资源检查；macOS和Windows构建、包内原生前端/桥接与MCP UTF-8调用门禁全部成功。这些是该源码的CI证据，不替代真实社区授权或本机两次前端full失败记录，后者根因未确认。
+
+最后维护批次仅PROJECT_HANDOFF.md、STUDENT_PRODUCT_ROADMAP.md、docs/development/README.md、docs/development/ablation-regressions.md四份既有文档，不改变3113源码/测试；维护提交为本节所在提交（主题docs: 完成水源社区接入验收与交接），完整维护HEAD以git rev-parse HEAD、origin工作分支和GitHub commit API回读三方一致定位。推送前重核origin并fetch/正常合并，保留并发工作，不强推；收尾应确认工作区干净且相较3113无源码差异。CI回执对应3113，不能将文档维护提交冒称另一轮完整构建。
+
+已交付P0四只读工具、综合助手检索/主题与回复读取/来源保留/总结调用链，以及P1现有AI右侧社区阅读与官方登录入口。真实local Chrome已授权GET读取和生产transport验证成功；复用实际应用persistent Store的WebKit生产RPC仅到jaccount官方页，needs_login/authorized=false，仍需在同一官方入口完成认证后独立读取验收。不能要求或提取密码、Cookie、密钥或验证码，不能把已有jAccount或Chrome授权等同WebKit水源授权。用户未反馈登录完成前不重复操作真实认证。纯媒体楼层只保留文字/链接；UI取消只取消等待及晚到写回；Windows共享校园浏览器沿用unsupported。未进行社区写操作、真实付费模型验收、安装替换、版本递增或发行；所有实验和证据留仓库外。两个子Agent均完成并停止编辑/测试。剩余事项仅上述真实WebKit官方登录验收与本机前端full不稳定的独立排查；下轮从固定仓库五项核对开始。
+
+最后维护复核：17份当前文档、149项本地链接及版本2.1.4校验通过，秘密模式扫描通过（8个既有非UTF-8文件仍未作为文本扫描），diff检查通过。提交范围严格为上述四份文档；提交/同步前没有其他未提交源码、未跟踪文件或他人暂存项。共享Git操作只由主Agent完成，local浏览器会话已归还。最终同步后以五项Git核对、远端ref与GitHub commit API确认维护HEAD一致及工作区干净。

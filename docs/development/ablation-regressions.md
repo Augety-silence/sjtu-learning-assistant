@@ -291,3 +291,5 @@ runtime_audit只读对照CI：ed31b319/run47870144270在备份2000场景120秒�
 本批最终Python2899项/936子测试/1跳过；新增51个后端行为用例（后端23、AI16、主Agent12），Node10及WebKit受控9检查。前端最终新增13项至793项；最终两次本机全量失败分别6超时和7失败（5超时/2断言），不是成功回执；第二轮失败5文件独立复核44项全过，完整记录及新SHA CI见PROJECT_HANDOFF。lint370、类型、生产构建与许可证/文档通过。秘密模式两处合成fixture改为运行时UUID后通过，未放宽scanner。匿名session404和topics403的真实分类依据已经补入生产JS并回归。
 
 实机只读persistent Store复核实际跳转jAccount，production needs_login/authorized=false，构成官方登录阻塞；未读cache/Cookie或写配置，源实例始终hidden并已释放。前端两轮失败涉及全部8文件独立84项通过，本机full仍不记成功。完整证据及Git/CI接续见PROJECT_HANDOFF。
+
+水源最终精确源码CI回执：3113f6bc56a48c04cb4fad63b467d0d4010d5669，run47976509601最终completed/success，七项全通过。Linux2896/4跳过/936子测试；Windows2867/33跳过/934子测试；macOS2899/1跳过/936子测试。前端job及macOS/Windows构建均108文件/793项全过，前端lint/类型/生产/Storybook/PDF以及两端包内原生前端/桥接/MCP UTF-8门禁成功。计数来自此run各job日志，没有套用旧基线。最后维护批次只更新四份现有文档，源码及CI对应3113；真实应用WebKit仍需官方jAccount登录后独立读取，不以CI、合成受控验证或Chrome已授权替代。本机两轮full失败和独立84项通过保留，不推断已解决其不稳定根因。
