@@ -203,9 +203,12 @@ def shuiyuan_intent(text: str) -> CampusIntent | None:
         return None
     if re.search(r'只(?:解释|说明|设计)|怎么(?:配置|设置)', text):
         return None
-    if re.search(r'打开|登录|登陆', text) and not re.search(r'读取|查|搜|总结|讨论|帖子|话题|回复|内容', text):
+    # 用户已指定社区来源，自然问题不必带学科词或检索动词。
+    # 操作词也可能是讨论主题；只保留纯导航和直接写请求的原有分流。
+    information_request = re.search(r'读取|查|搜|总结|讨论|帖子|话题|回复|内容|关于|有关|建议|看法|观点|/t/', text)
+    if re.search(r'打开|登录|登陆', text) and not information_request:
         return None
-    if not re.search(r'读取|查|搜|总结|讨论|帖子|话题|回复|内容|课程|选课|推荐|经验|/t/', text):
+    if re.search(r'发帖|点赞|私信|删帖|发表评论|发布回复', text) and not information_request:
         return None
     profile = 'secondary' if '备用账户' in text else 'default'
     return CampusIntent('community', profile, False, 'shuiyuan_read')

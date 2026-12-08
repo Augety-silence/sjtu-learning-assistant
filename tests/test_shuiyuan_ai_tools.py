@@ -98,3 +98,37 @@ def test_oversized_source_metadata_is_an_explicit_error_instead_of_losing_page_i
     from sjtu_learning_assistant.agent_runtime.tools import _bounded_shuiyuan_payload
     with pytest.raises(AgentToolError, match="更小的limit"):
         _bounded_shuiyuan_payload({"topics": [{"topic_id": 123, "title": "元数据" * 10000, "url": "https://shuiyuan.sjtu.edu.cn/t/123"}], "next_page": 1})
+
+
+@pytest.mark.parametrize("text,profile", [
+    ("水源关于高数复习的建议", "default"),
+    ("水苑关于线代期末备考的看法", "default"),
+    ("水源里大家怎样准备期末", "default"),
+    ("水源上的宿舍生活怎么样", "default"),
+    ("水源最近大家在聊什么", "default"),
+    ("水源关于实习准备的观点", "default"),
+    ("备用账户下水源关于高数复习的建议", "secondary"),
+    ("水源关于登录问题的建议", "default"),
+    ("水源关于发帖规则的建议", "default"),
+])
+def test_source_named_natural_questions_use_community_reads_without_keyword_gate(text, profile):
+    from sjtu_learning_assistant.agent_runtime.campus_intent import shuiyuan_intent
+    intent = shuiyuan_intent(text)
+    assert intent is not None
+    assert intent.site == "community" and intent.workflow == "shuiyuan_read"
+    assert intent.profile == profile and intent.open_requested is False
+
+
+@pytest.mark.parametrize("text", [
+    "打开水源",
+    "登录水源社区",
+    "请在内置浏览器打开水源",
+    "水源怎么登录",
+    "在水源发帖",
+    "给水苑私信",
+    "只解释水源登录流程",
+    "怎么配置水源接口",
+])
+def test_source_named_queries_preserve_navigation_configuration_and_write_boundaries(text):
+    from sjtu_learning_assistant.agent_runtime.campus_intent import shuiyuan_intent
+    assert shuiyuan_intent(text) is None
