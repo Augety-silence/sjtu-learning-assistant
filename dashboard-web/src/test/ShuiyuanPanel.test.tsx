@@ -318,3 +318,43 @@ it("pairs the matched reply author with its own time and link in search results"
   fireEvent.click(screen.getByRole("button", { name: "原始链接" }));
   expect(open).toHaveBeenCalledWith("https://shuiyuan.sjtu.edu.cn/t/123/8");
 });
+
+it("shows topic creation time once separately from the matched reply time", async () => {
+  const createdAt = "2025-09-01T08:30:00Z";
+  const replyTime = "2026-12-08T02:00:00Z";
+  invoke.mockImplementation(async (name: string) => {
+    if (name === "shuiyuan_status")
+      return { status: "connected", authorized: true };
+    return {
+      topics: [
+        name === "shuiyuan_search"
+          ? {
+              ...topic,
+              created_at: createdAt,
+              excerpt: "不同来源时间的匹配回复",
+              excerpt_author: "matched-user",
+              excerpt_created_at: replyTime,
+              excerpt_url: "https://shuiyuan.sjtu.edu.cn/t/123/8",
+            }
+          : topic,
+      ],
+      next_page: null,
+      has_more: false,
+    };
+  });
+  render(<ShuiyuanPanel onOpenOfficial={() => {}} />);
+  await screen.findByRole("button", { name: topic.title });
+  fireEvent.change(screen.getByLabelText("搜索水源话题"), {
+    target: { value: "高数复习" },
+  });
+  fireEvent.submit(screen.getByRole("form", { name: "水源社区搜索" }));
+  await screen.findByText("不同来源时间的匹配回复");
+
+  const timeline = screen.getAllByText(/匹配回复时间：/);
+  expect(timeline).toHaveLength(1);
+  expect(timeline[0].textContent).toBe(
+    `匹配回复时间：${replyTime} · 主题创建时间：${createdAt}`,
+  );
+  expect(screen.getAllByText(/主题创建时间：/)).toHaveLength(1);
+  expect(screen.getByText(/matched-user/).textContent).toContain(replyTime);
+});

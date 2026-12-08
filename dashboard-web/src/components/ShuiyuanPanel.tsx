@@ -332,14 +332,6 @@ export function ShuiyuanPanel({
                 {topic.excerpt_created_at && (
                   <p className="shuiyuan-meta">
                     匹配回复时间：{topic.excerpt_created_at} · 主题创建时间：
-                    {topic.excerpt_created_at ||
-                      topic.created_at ||
-                      "时间未提供"}
-                  </p>
-                )}
-                {topic.excerpt_created_at && (
-                  <p className="shuiyuan-meta">
-                    匹配回复时间：{topic.excerpt_created_at} · 主题创建时间：
                     {topic.created_at || "时间未提供"}
                   </p>
                 )}
