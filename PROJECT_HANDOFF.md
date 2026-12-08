@@ -2,7 +2,25 @@
 
 当前任务新增授权水源社区只读接入，按P0 AI读取/引用总结、P1可视化阅读交付。本轮实际修改固定本机源码、完成测试、维护文档、提交与GitHub同步。源码仍2.1.4，不替换已安装应用、发行或移动标签；历史“仅修复”不限制本次授权。
 
-## 2026-12-08 水源社区接入（当前）
+## 2026-12-08 水源原句本机验收（当前）
+
+用户要求直接本机验收“水源关于高数复习的建议”。固定主仓库 /Users/bytedance/Projects/sjtu-sso-2.1.0、origin https://github.com/Augety-silence/sjtu-learning-assistant.git、分支 aime/1796044800-sso-210；本批起点5c60026776ee328cf2ba50ea43e7770f05a6fc37，五项核对时干净。最新修复源码250fccdf4a3a3be8d0c44027d9917c44699e36a4已提交/正常push，保留起点后全部工作，版本仍2.1.4，不替换已安装应用或发行。
+
+实际已装 /Applications/SJTU Learning Assistant.app 的2.1.4包内manifest没有shuiyuan_status，与新源码有功能差异，不能仅凭版本号判断接入已安装。新源码另外漏识别没有检索动词的原句：shuiyuan_intent和campus_intent在本机均返回None。frontend_ai唯一修改campus_intent.py与test_shuiyuan_ai_tools.py，去掉学科/检索动词白名单，保留纯导航、配置与直接写意图边界；主Agent唯一修改test_shuiyuan_agent_loop.py，补原句与“水苑高数怎么复习”的工具/来源集成回归，独占Git与维护文档。backend Agent仅负责仓库外真实验收runner/临时启动壳，无主仓库修改。所有Agent先五项核对、同仓库分责，不覆盖或回滚他人工作。
+
+新增17意图回归和2项loop集成：基线分别9 failed/24 passed、2 failed/2 passed；修后关联85 passed。本机完整后端2918 passed、936 subtests passed、1 skipped、2项既有警告（124.36秒），原规模/超时/跳过保持。固定cwd/PYTHONPATH和隔离HOME，借现有依赖解释器及既有隔离runner，不使用历史源码。前端源码未改，当前生产dist index SHA256 ab54b10cb476ffc7286a519428d8e6af8117da71b115c81d37f79763d0b57a81用于实际原生UI；前端全量/lint/类型/生产构建的独立证据见本批精确源码CI，不能借首次接入旧run作回执。
+
+实机实例通过仓库外临时.app从固定源码启动真实React/pywebview与DesktopBridge/DashboardService/AgentLoop，没有替换已装包。模型和校园会话只经已有本机认证层在进程内读取，凭据不进入模型上下文、截图、日志或Git；DB/配置投影/Broker/用量实验均在/private/tmp/sjtu-shuiyuan-acceptance/profile，禁后台调度、同步和实验checkpoint回写真实认证缓存。采用实际runtime root/profile的生产CampusBrowser及正常restore，状态仍须水源服务器独立核验。
+
+实验启动预检两次失败均单独保留：全局默认deepseek-reasoner与用户会话deepseek-chat不同，初始错误的模型相等断言已删除；验收计数包装为plain function导致pywebview未暴露invoke，改为绑定方法并通过实际pywebview反射测试。两项均只改仓库外runner，不改生产源码、不将启动字样当通过。随后固定源/四工具/生产UI/真实invoke均实际验证。窗口背景document.hidden=true使既有生命周期隐藏浏览器，激活源码窗口并触发现有resize/visibilitychange后正常心跳挂载，原生状态native_embedded=true、official_login_host=true、document_hidden=false；没有改生产生命周期或强制绕过可见性规则。
+
+真实界面模型菜单“DeepSeek Flash”在源码映射deepseek-chat，已实际选中。通过原AIChatView输入框/发送按钮发送原句，生产任务completed，真实chat_model=deepseek-chat、原句保存匹配，全部3工具调用为shuiyuan_status两次和campus_web_open一次；从未过滤的真实trace派生non_community_tool_count=0，未走公开搜索。实际回复可见、提示登录、没有公开搜索解释或“需要我打开”反问。没有读取到社区正文，也没有主题引用，本次仅验收了原句路由和真实未登录处理。
+
+当前真实WebKit状态needs_login/authorized=false，已从校园下拉入口打开并在AI右侧实际嵌入官方jaccount页。已明确请求用户在“水源本机验收 · 源码”窗口右侧完成官方登录；登录后须重新核验水源授权，再重跑原句，验证shuiyuan_search/read、作者/时间/原链接和P1结构化阅读/分页。不能把已登录Chrome、模型任务completed或原生官网可见当真实正文验收成功。用户完成前不提取凭据、不循环重开登录、不发真实社区内容。实验只保存统计/来源字段布尔，证据在仓库外；验收实例有30分钟生命周期、受控关闭和两轮AI发送上限。
+
+新CI https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/48007048072 ，head_sha=250fccdf4a3a3be8d0c44027d9917c44699e36a4；2026-12-08T15:22:14+08:00回读status=in_progress，已成功6项（python-tests、licenses、frontend、windows-pytest、secret-scan、macos-app），剩余windows-app，不是最终全部成功回执。源码250fccd推送后工作区干净；最后维护提交只含四份现有文档，不改变这份已全量测试/真实原句验证的源码。
+
+## 2026-12-08 水源首次接入（历史代码批次）
 
 固定主仓库 /Users/bytedance/Projects/sjtu-sso-2.1.0，origin https://github.com/Augety-silence/sjtu-learning-assistant.git，分支 aime/1796044800-sso-210。起点完整SHA 685b8bed1f07b458e92e7644b7ea0923ce7f857e，本机/远端一致、工作区干净；已保留e39d685及以后其他人的全部工作。每个Agent先执行五项Git身份核对并读取交接，主Agent独占共享Git。
 
@@ -198,3 +216,7 @@ Mac首轮未获得runner，排队15分钟后取消，官方check明确说明host
 已交付P0四只读工具、综合助手检索/主题与回复读取/来源保留/总结调用链，以及P1现有AI右侧社区阅读与官方登录入口。真实local Chrome已授权GET读取和生产transport验证成功；复用实际应用persistent Store的WebKit生产RPC仅到jaccount官方页，needs_login/authorized=false，仍需在同一官方入口完成认证后独立读取验收。不能要求或提取密码、Cookie、密钥或验证码，不能把已有jAccount或Chrome授权等同WebKit水源授权。用户未反馈登录完成前不重复操作真实认证。纯媒体楼层只保留文字/链接；UI取消只取消等待及晚到写回；Windows共享校园浏览器沿用unsupported。未进行社区写操作、真实付费模型验收、安装替换、版本递增或发行；所有实验和证据留仓库外。两个子Agent均完成并停止编辑/测试。剩余事项仅上述真实WebKit官方登录验收与本机前端full不稳定的独立排查；下轮从固定仓库五项核对开始。
 
 最后维护复核：17份当前文档、149项本地链接及版本2.1.4校验通过，秘密模式扫描通过（8个既有非UTF-8文件仍未作为文本扫描），diff检查通过。提交范围严格为上述四份文档；提交/同步前没有其他未提交源码、未跟踪文件或他人暂存项。共享Git操作只由主Agent完成，local浏览器会话已归还。最终同步后以五项Git核对、远端ref与GitHub commit API确认维护HEAD一致及工作区干净。
+
+### 原句本机验收的人工作业接续（2026-12-08T15:22:14+08:00）
+本机真实原句一次任务已结束，chat_model=deepseek-chat；全部三工具调用仅水源状态/官网打开，未读取正文。本节收尾再次激活源码窗口，正常hook实际native_embedded=true、official_login_host=true、community_loaded=false、document_hidden=false，仍需官方登录。验收实例保持可用供用户在右侧认证，刚显式续期30分钟；并非已关闭验收通过，30分钟届满由runner受控关闭。此前桥接预检实例实际关闭时native_processes_closed/ai_workers_finished/engine_disposed均true。用户登录后接续本实例或从固定源码重开；先查result.json和官方状态，保留已有认证，不清真实数据/登录缓存，再做正文、引用和P1分页验收。两轮真实AI预算目前已用一轮，避免循环付费调用。
+最后维护批次仅PROJECT_HANDOFF.md、STUDENT_PRODUCT_ROADMAP.md、docs/development/README.md、docs/development/ablation-regressions.md。维护HEAD以本节所在提交、固定分支本机/远端/GitHub回读定位，提交主题docs: 记录水源原句本机验收与登录阻塞。源码/测试与CI对应250fccdf4a3a3be8d0c44027d9917c44699e36a4；本机完整后端已通过，当前CI剩余项待回读，正文验收待用户官方登录。两个子Agent均完成并停止编辑/测试，未留下未提交源码；共享Git由主Agent操作，最终同步后五项核对与GitHub API须一致。下一轮不借旧CI/Chrome会话替代当前WebKit授权，也不自动替换已安装应用。

@@ -293,3 +293,9 @@ runtime_audit只读对照CI：ed31b319/run47870144270在备份2000场景120秒�
 实机只读persistent Store复核实际跳转jAccount，production needs_login/authorized=false，构成官方登录阻塞；未读cache/Cookie或写配置，源实例始终hidden并已释放。前端两轮失败涉及全部8文件独立84项通过，本机full仍不记成功。完整证据及Git/CI接续见PROJECT_HANDOFF。
 
 水源最终精确源码CI回执：3113f6bc56a48c04cb4fad63b467d0d4010d5669，run47976509601最终completed/success，七项全通过。Linux2896/4跳过/936子测试；Windows2867/33跳过/934子测试；macOS2899/1跳过/936子测试。前端job及macOS/Windows构建均108文件/793项全过，前端lint/类型/生产/Storybook/PDF以及两端包内原生前端/桥接/MCP UTF-8门禁成功。计数来自此run各job日志，没有套用旧基线。最后维护批次只更新四份现有文档，源码及CI对应3113；真实应用WebKit仍需官方jAccount登录后独立读取，不以CI、合成受控验证或Chrome已授权替代。本机两轮full失败和独立84项通过保留，不推断已解决其不稳定根因。
+
+## 2026-12-08 水源自然复习问题与本机实机回归
+
+用户原句“水源关于高数复习的建议”在未修源码中shuiyuan_intent/campus_intent均None，loop集成2 failed/2 passed；新增17意图回归9 failed/24 passed。去掉学科/检索动词门槛并保留导航/配置/直接写边界后关联85 passed；新增19项，本机完整2918 passed/936 subtests/1 skipped，124.36秒。三个文件唯一分责，原测试规模/超时/跳过不变；源码250fccdf4a3a3be8d0c44027d9917c44699e36a4已同步，新CI48007048072待最终回读。
+
+实机启动、凭据层/真实设置投影、原生嵌入浏览器、真实模型调用分别验收。临时runner的默认模型断言与pywebview包装反射预检失败已纠正，生产源码没有因此修改；背景页面被正常隐藏后激活现有hook，生产原生embedded状态与官方jaccount host派生布尔证实。用户原句通过实际UI/deepseek-chat完成，真实trace全部3调用仅水源状态与官网打开，non_community_tool_count=0；回复准确说明登录并已打开，不宣称读取到论坛正文。现阶段WebKit needs_login/authorized=false，人工官方认证后须继续search/read/引用与结构化阅读分页；不以Chrome或模型completed替代。完整边界和下一步见PROJECT_HANDOFF本机验收段。
