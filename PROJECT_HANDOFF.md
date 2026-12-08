@@ -1,8 +1,51 @@
 # 当前开发与发行交接
 
-当前任务为水源只读接入的独立重构、AI浏览器/执行轨迹统一辅助侧栏及社区阅读排版重构；用户要求正常软件验收，已从精确源码更新正常应用并保留配置/登录。当前按最新用户指示保证固定本机源码、正常软件、测试与维护提交基线，暂停云端收尾。源码仍2.1.4，不签发正式Release或移动标签，历史“仅修复”不限制本次授权。
+当前任务为本机下一轮多Agent消融测试：基于655bfff完成受控失败复现、既有功能最小修复及本机完整验证，源码提交7acbc167867bcdffcaeb0172954ef70f3c65a17c。用户此前要求暂停云端，本轮继续仅本机提交；正常软件保持2795f4b已验收安装基线与登录配置。源码仍2.1.4，不签发正式Release或移动标签。
 
 
+
+## 2026-12-08 本机下一轮多Agent消融（当前）
+
+用户明确要求“本地多开agent进行下一次消融测试”。主Agent及三个实际启动的worker均先在本机执行五项Git检查并阅读指定五份交接文件；固定路径/顶层为/Users/bytedance/Projects/sjtu-sso-2.1.0，origin为https://github.com/Augety-silence/sjtu-learning-assistant.git，沿用aime/1796044800-sso-210。起点655bfffbf9c66b4c50c684e5579cdfdc2db0e2bc，初始工作区干净；保留此前全部工作。11个源码/测试文件已仅本机提交为 **7acbc167867bcdffcaeb0172954ef70f3c65a17c**，源码保持2.1.4。
+
+### 唯一责任与实际结果
+
+所有Agent知道共享同一代码库；没有覆盖/回滚他人工作，子Agent不操作分支/索引/暂存/提交/推送。目录搜索、源码读写、Git及验证全部在本机执行，没有仓库镜像或另建源码目录。主Agent独占共享Git和四份现有维护文档；其他人冻结后才统一全量与提交。
+
+|负责人|唯一修改文件|确认结果与针对验证|
+|---|---|---|
+|local_ablation_shuiyuan|shuiyuan.py、tests/test_shuiyuan.py|RPC返回后再次检查取消，先于授权标记/结果发布；author_role与错误category做字符串守卫，畸形数据降级。新增7项，基线7 failed/37 deselected，修后7 passed；水源关联102 passed，生产Node12/12。|
+|local_ablation_frontend|AIBrowserPanel.tsx、useCampusBrowserBridge.ts、对应AIBrowserPanel/campusBrowserLifecycle两测试|既有操作上下文与请求序号阻止旧账户及同账户旧导航覆盖地址/错误；既有挂载队列带owner，旧站点/隐藏后错误不注入当前面板，当前平台失败仍反馈。新增9项；首批基线4 failed/16 passed，序号前另2 failed/23 passed，最终五文件45 passed。RPC参数、权限、并发容量和timeout不变。|
+|local_ablation_runtime|agent_runtime/loop.py、tests/test_agent_interruption_repair.py、tests/test_tool_definition_budget.py|模型或首工具耗尽整轮时间后不再执行后续工具；已完成结果保留，剩余调用逐项配对并记录rejected/timeout/0ms/未执行。新增超时2项，基线2 failed→修后通过；另2项确认既有动态目录执行守卫有效，不计为新缺陷。关联七文件183 passed/8 subtests。|
+|主Agent|desktop_learning_service.py、tests/test_desktop_learning_service.py；PROJECT_HANDOFF、STUDENT_PRODUCT_ROADMAP、开发README与ablation-regressions|某个退役Canvas关闭异常后仍尝试其他自有客户端，保留首异常及既有Pan finally/借用对象所有权；新增2项基线2 failed/11 deselected（后续close调用0次），修后Desktop/assignment22 passed。整合、全量、维护及本机Git。|
+
+本批共新增22项行为回归（13 Python/9前端），其中2项是已有动态工具保护的正向验证；没有将所有新增用例说成缺陷。实际检查重点为水源Python/传输与分页取消、社区Hook/统一侧栏/校园浏览器桥接；runtime完整检查ai_tasks.py、external_mcp.py、tool_budget.py，局部检查loop预算/重试/执行/来源停止及tools外部结果。主Agent检查desktop客户端退出、office_workspace/office_preview全文与campus_web导航/下载/退出片段；Office及其他只读候选未确认新增缺陷，不改它们。该范围不代表全仓每行均已审查。
+
+### 受控消融证据
+
+消融仅在独立进程内AST/运行时patch或仓库外Vitest transform移除防护；不临时回退共享生产源码，不写源码镜像。使用隔离HOME、稳定Path.home、null keyring与合成传输/时钟，不读真实配置/凭据，不发送付费模型、校园写操作或论坛内容。
+
+- 水源三个防护分别移除，检出3 failed、2 failed、2 failed；对应RPC后取消、role类型与category类型，共享文件不变。
+- 前端同时移除上下文/序号/挂载owner保护，7 failed/18 passed；仅移除序号2 failed/23 passed。四个生产/测试文件前后SHA256一致。初版保护误吞主动切平台打开失败，先补保留反馈用例再修操作owner，最终通过。
+- AI工具超时守卫单独移除，2 failed/11 deselected；运行时不记录failed_web_tools来源，动态重装保护2 failed/10 deselected。正常动态2 passed/10 deselected，证明原执行保护有效，原先“目录重装可绕过执行限制”的候选已收回，不改目录/权限源码。
+- desktop关闭异常先在未改生产源码时2 failed，确认退役异常使其他自有客户端close未调用；修后独立只读复核通过。Pan自身异常覆盖Canvas异常为原有finally语义，未改变；借用对象不关闭。
+
+回执均仓库外：/private/tmp/sjtu-local-ablation-20261208/及/private/tmp/sjtu-local-ablation-655bfff-frontend/。后端full回执target-dd4f73ffde8740e3bb7c5adb7d2ff669/result.json；前端full回执frontend-bc5709bde9264158b319c51962a09066/result.json；前端消融ablation-summary-combined/serial及final-source-identities记录保持。runtime最初预先import消融模块出现anyio assertrewrite警告，仅记录为runner现象，未改timeout/skip或断言。
+
+### 本机完整验证与安装边界
+
+- 后端完整pytest：**2956 passed、936 subtests passed、1 skipped**，137.06秒（隔离runner138.83秒），保留既有两个警告。所有新共享核心修改已纳入本轮full。
+- 前端完整：**110文件、827项通过**（runner172.35秒）；Biome374文件通过；TypeScript+生产构建20.72秒、Storybook类型7.65秒。
+- 同仓库实际dist/index生产CSS的无窗口WebKit CLI通过（3.41秒），从dashboard-web正确cwd执行，8类复合内0框/外1px、普通字段与14px箭头保持。真实focus()为false，焦点用等特异性模拟，不冒称新源码原生键盘焦点已实机验收。
+- Python许可证、186个npm生产依赖许可证、三项许可证行为测试、秘密扫描、diff检查通过；8个既有非UTF-8文件未作文本秘密扫描。维护链接/版本在最后文档提交前再次检查。
+- 正常/Applications/SJTU Learning Assistant.app本轮后只读回读仍PID8821、版本2.1.4，保持2795f4b已安装验收基线。没有更新安装包、登录/配置或另开小验收；本轮新源码7acbc16尚未实装，旧正常授权/原文/焦点/P0付费AI证据不归到新源码。
+- 在途单个工具仍依赖其自身既有超时结束；新AI边界阻止预算耗尽后续工具，未新增强制打断副作用机制。Windows实机、新源码真实水源/全部其他业务实机均未扩大结论。
+
+### 本机提交与接续
+
+主Agent仅提交11个本批源码/测试文件及上述四份现有维护文档；没有真实配置、依赖、日志、临时消融文件、截图或构建产物。本批三个worker均冻结释放；水源worker额外只读复核主Agent关闭修复通过。最新维护HEAD由包含本节的提交和本机git rev-parse HEAD回读定位，不自引用猜测SHA，也不将维护SHA当作安装源码。
+
+按用户上一指示，本轮无GitHub/CI请求、fetch或push，远端历史记录仍按上节暂停前身份保留，本轮新代码未宣称同步云端或CI成功。本机工作区在维护提交后实际核对；后续从本机7acbc16源码与对应维护HEAD接续，正常安装仍独立保持2795f4b。
 
 ## 2026-12-08 本机基线锁定（最新用户指示）
 

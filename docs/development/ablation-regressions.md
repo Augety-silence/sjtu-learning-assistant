@@ -348,3 +348,24 @@ P1同一正常应用实机显示20条话题、续页后24条去重话题及原�
 
 
 用户最后要求先保证本机基线、暂停云端，CI监控单元已停止，无后续GitHub请求或任务取消/重跑；最终维护提交只留本机。暂停前run48039235293仅5jobs success（Linux2940/4skip/936subtests、Windows2911/33skip/934subtests、前端110/818及licenses/secret-scan），Mac queued、WindowsApp安装Inno Setup阶段，最终Mac CSS gate与双端打包未知，不能称全部成功。本机重新五项核对及正常PID8821/版本2.1.4确认；候选包2795f4b的三个主文件与76 assets重新SHA256比较0差异，b42和生产差异仅PDF测试。此前完整本机回归与实机结果继续作为基线，未重复计数或扩展验收，最终本机维护HEAD/未推送状态见PROJECT_HANDOFF。
+
+
+## 2026-12-08 本机下一轮多Agent消融闭环
+
+基线655bfffbf9c66b4c50c684e5579cdfdc2db0e2bc，固定仓库/origin/原分支不变；主Agent和三个worker实际五项Git检查、初始工作区干净。源码7acbc167867bcdffcaeb0172954ef70f3c65a17c仅本地提交11源码/测试文件，新增22回归（13 Python/9前端）。详细唯一文件责任、只读实际范围与维护HEAD见PROJECT_HANDOFF当前节；子Agent不操作共享Git。
+
+|确认边界|基线/修复与消融|责任|
+|---|---|---|
+|水源RPC完成同时取消仍发布结果/标记授权；畸形role/category抛TypeError|7基线failed→7passed；关联102passed/Node12；进程内分别去掉三守卫后3/2/2failed|local_ablation_shuiyuan仅shuiyuan.py、test_shuiyuan.py|
+|跨账户旧导航、同账户连续导航及旧挂载失败/隐藏超时污染当前面板|首4failed/16passed；连续导航序号前2failed/23passed；最终关联5文件45passed、新9项；综合移除守卫7failed/18passed、只去序号2failed/23passed，源码SHA不变|local_ablation_frontend仅AIBrowserPanel、useCampusBrowserBridge及两专属测试|
+|模型或首工具耗尽整轮时间后仍执行后续工具|2基线failed→修后通过；移除工具边界2failed/11deselected；剩余tool消息与rejected/timeout/0ms轨迹齐全，已完成结果保留，原预算不变|local_ablation_runtime仅loop.py、test_agent_interruption_repair.py|
+|动态目录可重新显示失败来源的候选|已有执行守卫实际阻止重试，2正常passed；不记录失败来源的运行时消融2failed/10deselected。该候选收回，不改目录/权限，不计新缺陷|runtime另唯一test_tool_definition_budget.py|
+|退役Canvas.close抛异常跳过其他自有客户端清理|2基线failed/11deselected、后续close0次；修后Desktop/assignment22passed；独立只读复核通过，保留借用对象所有权、首Canvas异常及原Pan finally|主Agent仅desktop_learning_service.py、test_desktop_learning_service.py|
+
+消融采用独立进程AST/patch及仓库外Vitest transform，仅改变测试进程中的行为，没有临时回退共享源码或复制仓库；隔离HOME、稳定Path.home/null keyring、假clock/transport。前端最初owner误吞当前平台打开失败已补保留反馈回归并修正；runtime预先import消融出现anyio assertrewrite警告作为runner现象保留，不改timeout/skip。
+
+本轮完整后端2956passed/936subtests/1skipped（137.06秒，runner138.83秒），前端110文件827项（runner172.35秒）、Biome374、TS+build20.72秒、Storybook类型7.65秒、同仓库dist CSS WebKit3.41秒均通过。无窗口focus()false/等特异性模拟仍与实机严格区分。Python/npm186生产依赖许可证、许可证3行为回归、秘密扫描/diff通过，8非UTF8文件未文本扫描；最终维护文档链接/版本另查。
+
+完整回执/private/tmp/sjtu-local-ablation-20261208/target-dd4f73ffde8740e3bb7c5adb7d2ff669/result.json及frontend-bc5709bde9264158b319c51962a09066/result.json；前端消融另在/private/tmp/sjtu-local-ablation-655bfff-frontend，所有日志/合成配置/截图不进Git。主Agent额外只读Office工作区/预览和campus_web导航/下载/退出片段，未确认新缺陷；不宣称全仓每行审查或全业务实机完成。
+
+正常App仍2.1.4/PID8821、实际安装2795f4b，本轮新源码7acbc16尚未实装，旧真实授权/来源点击/焦点/付费AI不套用于新源码。单个在途工具继续依赖原自身timeout，工具边界阻止后续执行；无正常App操作、真实写/付费请求/登录配置更改。按用户上轮要求无云端/CI/fetch/push，源码及四维护文档仅本机提交；最终工作区与维护HEAD由主Agent本机回读定位，版本和标签不变。

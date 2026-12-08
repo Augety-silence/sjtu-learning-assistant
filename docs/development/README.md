@@ -83,3 +83,12 @@ macOS 隔离 HOME 使用真实路径 /private/tmp，/tmp 符号链接会触发�
 
 
 最新接续以本机为准：用户要求暂停云端，CI监控已停止，后续不fetch/push，最终五维护文档仅本地提交。正常App仍PID8821/2.1.4，重新哈希确认主程序/index/transport及76 assets与2795f4b候选包一致，b42仅测试变化。暂停前CI5success、双端打包最终未知；本机完整测试/构建/真实授权与UI验收已完成，详见[本机基线交接](../../PROJECT_HANDOFF.md)。
+
+
+## 本机下一轮消融（2026-12-08）
+
+源码7acbc167867bcdffcaeb0172954ef70f3c65a17c仅本地提交，基于655bfff，三个worker与主Agent新增22项行为回归、修复水源取消/畸形数据、浏览器晚到、AI批次超时及异常客户端清理。既有动态目录执行守卫已验证有效，不计作修复；运行时AST/patch及Vitest transform移除防护能检出预期失败，未回退共享源码。详情见[当前交接](../../PROJECT_HANDOFF.md)和[消融回归](ablation-regressions.md)。
+
+本轮完整pytest2956项/936子测试/1跳过；前端110文件827项、Biome374、TS/生产构建、Storybook类型、实际built CSS WebKit通过。仍从dashboard-web正确cwd执行scripts/check-input-cascade.py --built；无窗口focus模拟不能代替真实键盘焦点。环境使用本机既有Python及Node22.22.0/npm10.9.4、隔离HOME与合成传输，测试/回执留/private/tmp。
+
+正常软件保持2795f4b的2.1.4/PID8821已验收安装基线，新源码尚未实装；用户暂停云端指示继续有效，本轮无CI/fetch/push。源代码与最终维护HEAD只在本机，版本2.1.4，未发行/移动标签或改变用户配置。
