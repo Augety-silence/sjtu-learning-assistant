@@ -13,11 +13,11 @@
   appearance: none;
   -webkit-appearance: none;
 }
-:root[data-ui-release="2"] :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),textarea,select):not([aria-invalid=true]):focus,
+:root[data-ui-release="2"] :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),textarea,select):not(:where(.shuiyuan-search-input input,.extension-search-test > label input,.ui2-task-search input,.search-control input,.v2-search input,.drive-search input,.v2-settings-search input,.ai-browser-address input)):not([aria-invalid=true]):focus,
 :root[data-ui-release="2"] .ai-composer-box:focus-within {
   border-color: var(--v2-line) !important;
 }
-:root[data-ui-release="2"] :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),textarea,select):focus-visible {
+:root[data-ui-release="2"] :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),textarea,select):not(:where(.shuiyuan-search-input input,.extension-search-test > label input,.ui2-task-search input,.search-control input,.v2-search input,.drive-search input,.v2-settings-search input,.ai-browser-address input)):focus-visible {
   background-color: var(--v2-soft);
 }
 :root[data-ui-release="2"] .ai-composer-input:focus-visible {

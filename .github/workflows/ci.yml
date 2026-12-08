@@ -138,6 +138,9 @@ jobs:
           test "$(npm --version)" = "10.9.4"
       - name: 构建并验证未签名 .app
         run: scripts/build_macos_app.sh
+      - name: 验证生产样式中的复合输入边框与焦点
+        working-directory: dashboard-web
+        run: ../.venv/bin/python scripts/check-input-cascade.py --built
       - name: 原生运行 2.0 安装包前端与桥接
         run: |
           python - <<'PY'

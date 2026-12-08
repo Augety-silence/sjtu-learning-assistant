@@ -1,4 +1,4 @@
-import { ExternalLink, RefreshCw, X } from "lucide-react";
+import { ArrowUpRight, RefreshCw, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ContentReveal } from "@/components/ContentReveal";
@@ -313,7 +313,7 @@ export function TranscriptDetailDrawer({
                     void runAction("reveal", () => onReveal(artifact), false)
                   }
                 >
-                  <ExternalLink aria-hidden="true" />
+                  <ArrowUpRight aria-hidden="true" />
                   {revealInFilesLabel()}
                 </Button>
               )}

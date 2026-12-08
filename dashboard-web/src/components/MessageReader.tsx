@@ -1,4 +1,4 @@
-import { ArrowLeft, Check, ExternalLink } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Check } from "lucide-react";
 import { useEffect, useState } from "react";
 import { MessageDetailContent } from "@/components/MessageDetailContent";
 import { ErrorState, LoadingState } from "@/components/States";
@@ -81,7 +81,7 @@ export function MessageReader({
                 );
               }}
             >
-              <ExternalLink size={14} aria-hidden="true" /> 在 Canvas 打开
+              <ArrowUpRight size={14} aria-hidden="true" /> 在 Canvas 打开
             </Button>
           )}
         </div>

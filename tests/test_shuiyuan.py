@@ -185,3 +185,34 @@ def test_reading_limits_keep_upstream_more_without_out_of_bounds_cursor():
                 'posts': [], 'has_more': True, 'next_offset': None}
     detail = service(p).dispatch('read', {'topic_id': 3, 'offset': 9999, 'limit': 2})
     assert detail['has_more'] and detail['truncated'] and detail['next_offset'] is None
+
+
+
+def test_community_original_url_is_rejected_by_desktop_open_before_browser_access():
+    from desktop_app import DesktopBridge
+    bridge = DesktopBridge.__new__(DesktopBridge)
+    bridge._campus_service = lambda: pytest.fail('不支持的参数必须先拒绝，不能读取认证或启动浏览器')
+    bridge._handlers = {'campus_web_open': lambda payload: bridge._campus_web('open', payload)}
+    result = bridge.invoke('campus_web_open', {
+        'site': 'community', 'profile': 'default', 'url': 'https://shuiyuan.sjtu.edu.cn/t/3/7'})
+    assert result['ok'] is False
+    assert result['error']['message'] == '请求包含不支持的参数。'
+
+
+@pytest.mark.parametrize('path', ['/t/3', '/t/3/7', '/t/synthetic-topic/3/7'])
+def test_community_original_links_use_desktop_navigation_and_keep_shared_profile(tmp_path, path):
+    from desktop_app import DesktopBridge
+    sent = []
+    web = CampusWebService(tmp_path, supported=True, launcher=lambda *args, **kwargs: pytest.fail('受控导航不能启动实际UI'))
+    web._send = lambda profile, command, site, payload: sent.append((profile, command, site, payload))
+    bridge = DesktopBridge.__new__(DesktopBridge)
+    bridge._campus_browser = web
+    bridge._campus_service = lambda: web
+    bridge._handlers = {'campus_web_navigate': lambda payload: bridge._campus_web('navigate', payload)}
+    url = 'https://shuiyuan.sjtu.edu.cn' + path
+    result = bridge.invoke('campus_web_navigate', {
+        'site': 'community', 'profile': 'secondary', 'action': 'url', 'url': url})
+    assert result['ok'] is True and result['data']['status'] == 'dispatched'
+    assert result['data']['site'] == 'community' and result['data']['profile'] == 'secondary'
+    assert sent == [('secondary', 'navigate', 'community', {'action': 'url', 'url': url})]
+    assert web.states['secondary']['phase'] == 'opening'

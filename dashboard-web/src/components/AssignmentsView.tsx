@@ -1,5 +1,5 @@
 import {
-  ExternalLink,
+  ArrowUpRight,
   FileText,
   Link2,
   Search,
@@ -868,7 +868,7 @@ export function AssignmentsView({
                       variant="outline"
                       onClick={() => void openExternal()}
                     >
-                      <ExternalLink aria-hidden="true" />
+                      <ArrowUpRight aria-hidden="true" />
                       打开外部工具
                     </Button>
                   </div>

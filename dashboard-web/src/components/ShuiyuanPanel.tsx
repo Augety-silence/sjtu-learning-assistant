@@ -1,4 +1,4 @@
-import { ArrowLeft, ExternalLink, RefreshCw, Search, X } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, RefreshCw, Search, X } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
 import { useShuiyuanReader } from "@/hooks/useShuiyuanReader";
 import { Button } from "@/ui";
@@ -86,7 +86,7 @@ export function ShuiyuanPanel({
         onClick={() => onOpenOfficial(allowed)}
         title={allowed}
       >
-        <ExternalLink size={12} aria-hidden="true" />
+        <ArrowUpRight size={12} aria-hidden="true" />
         {label}
       </button>
     ) : (
@@ -140,7 +140,7 @@ export function ShuiyuanPanel({
             )
               ? "前往官网登录"
               : "在官网检查访问"}
-            <ExternalLink size={13} aria-hidden="true" />
+            <ArrowUpRight size={13} aria-hidden="true" />
           </Button>
         </div>
       )}

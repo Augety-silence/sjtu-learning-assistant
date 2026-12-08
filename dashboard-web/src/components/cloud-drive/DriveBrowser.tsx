@@ -1,4 +1,5 @@
 import {
+  ArrowUpRight,
   ChevronLeft,
   ChevronRight,
   CloudOff,
@@ -17,7 +18,6 @@ import {
   Pencil,
   RefreshCw,
   Search,
-  Share2,
   Trash2,
   Upload,
   X,
@@ -465,7 +465,7 @@ export function DriveBrowser({ active }: { active: boolean }) {
       {
         key: "share",
         label: "分享…",
-        icon: Share2,
+        icon: ArrowUpRight,
         onSelect: () => setDialog({ kind: "share", items: targets }),
       },
       {
@@ -916,7 +916,7 @@ export function DriveBrowser({ active }: { active: boolean }) {
           disabled={Boolean(error)}
           onClick={() => setDialog({ kind: "shares" })}
         >
-          <Share2 aria-hidden="true" />
+          <ArrowUpRight aria-hidden="true" />
           我的分享
         </Button>
         <div className="drive-search">

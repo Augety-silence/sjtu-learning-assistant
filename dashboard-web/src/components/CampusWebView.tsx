@@ -1,6 +1,6 @@
 import {
+  ArrowUpRight,
   BookOpen,
-  ExternalLink,
   HardDrive,
   ListChecks,
   Mail,
@@ -187,7 +187,7 @@ export function CampusWebView() {
                   title="使用系统浏览器自己的登录态"
                   onClick={() => setConfirm({ kind: "external", site })}
                 >
-                  <ExternalLink size={16} />
+                  <ArrowUpRight size={16} />
                 </V2Button>
               </div>
             </section>

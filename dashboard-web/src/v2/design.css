@@ -14,7 +14,7 @@
 :root[data-ui-release="2"] button:disabled{cursor:default;opacity:.5}
 :root[data-ui-release="2"] :is(button,input,textarea,select,a):focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
 :root[data-ui-release="2"] :is(input,textarea,select){accent-color:var(--v2-accent);caret-color:var(--v2-accent)}
-:root[data-ui-release="2"] :is(input:not([type=checkbox]):not([type=radio]):not([type=range]),textarea,select){background:var(--v2-bg);border:1px solid var(--v2-line);border-radius:7px;padding:8px 10px;min-width:0}
+:root[data-ui-release="2"] :is(input:not(:where([type=checkbox],[type=radio],[type=range])),textarea,select){background:var(--v2-bg);border:1px solid var(--v2-line);border-radius:7px;padding:8px 10px;min-width:0}
 :root[data-ui-release="2"] input[type=checkbox]{width:16px;height:16px;margin:0;flex:none}
 :root[data-ui-release="2"] textarea{resize:vertical}
 :root[data-ui-release="2"] ::placeholder{color:var(--v2-muted);opacity:1}
@@ -84,3 +84,17 @@
 .workspace-transition{background:var(--v2-bg)}
 .workspace-scene[data-workspace-state=active]{z-index:1}
 .workspace-scene[data-workspace-state=exiting]{visibility:hidden;pointer-events:none;z-index:0}
+
+/* 复合检索控件由外壳承担边框和聚焦反馈，内层输入保持透明。 */
+:root[data-ui-release="2"] :is(.shuiyuan-search-input,.extension-search-test > label,.ui2-task-search,.search-control,.v2-search,.drive-search,.v2-settings-search,.ai-browser-address) input {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+:root[data-ui-release="2"] .ai-browser-address {
+  border: 1px solid var(--v2-line);
+}
+:root[data-ui-release="2"] :is(.shuiyuan-search-input,.extension-search-test > label,.ui2-task-search,.search-control,.v2-search,.drive-search,.v2-settings-search,.ai-browser-address):focus-within {
+  background: var(--v2-soft);
+  border-color: var(--v2-ink);
+}

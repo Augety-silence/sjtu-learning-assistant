@@ -1,9 +1,9 @@
 import {
+  ArrowUpRight,
   AudioLines,
   BookOpen,
   Bot,
   Database,
-  ExternalLink,
   KeyRound,
   PackageOpen,
   Pencil,
@@ -580,7 +580,7 @@ export function SettingsView({
           >
             <BookOpen aria-hidden="true" />
             <span>配置指南</span>
-            <ExternalLink aria-hidden="true" />
+            <ArrowUpRight aria-hidden="true" />
           </button>
         </div>
         {status.unified_keychain?.supported && (
@@ -814,7 +814,7 @@ export function SettingsView({
             </div>
             {(updateError || updateResult?.update_available) && (
               <Button variant="outline" onClick={() => void openReleasePage()}>
-                <ExternalLink aria-hidden="true" />
+                <ArrowUpRight aria-hidden="true" />
                 查看发布页
               </Button>
             )}

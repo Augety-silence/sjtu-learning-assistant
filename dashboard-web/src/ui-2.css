@@ -85,3 +85,6 @@
 :root[data-ui-release="2"] :is(.v2-sidebar,.ai-sidebar) .v2-sidebar-settings{font-size:var(--v2-sidebar-font-size)}
 
 .ai-global-settings-entry { display:flex; align-items:center; gap:8px; padding:14px 8px; font-size:12px; border-top:1px solid var(--v2-line)!important; }
+
+/* 外链、原始来源与分享入口共用紧凑箭头，保留各自操作语义。 */
+:root[data-ui-release="2"] svg.lucide-arrow-up-right { width: 14px; height: 14px; }

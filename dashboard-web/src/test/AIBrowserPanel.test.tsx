@@ -330,3 +330,64 @@ it("switches from community reading when the AI opens another campus platform", 
     screen.getByRole("button", { name: "选择校内平台" }).textContent,
   ).toContain("交大问卷");
 });
+
+it("navigates directly to a community source with the existing URL command", async () => {
+  const topic = {
+    topic_id: 123,
+    title: "合成原文导航",
+    url: "https://shuiyuan.sjtu.edu.cn/t/123/2",
+    author: "synthetic",
+    created_at: "2026-12-08T00:00:00Z",
+    posts_count: 2,
+  };
+  localStorage.setItem("sjtu.ai.browser-site", "community");
+  invoke.mockImplementation(
+    async (name: string, args: Record<string, unknown>) => {
+      if (name === "shuiyuan_status")
+        return { status: "connected", authorized: true };
+      if (name === "shuiyuan_list")
+        return { topics: [topic], has_more: false, truncated: false };
+      if (name === "campus_web_open" && "url" in args)
+        throw new Error("请求包含不支持的参数。");
+      return {
+        supported: true,
+        sites: [
+          {
+            id: "community",
+            label: "水源社区",
+            url: "https://shuiyuan.sjtu.edu.cn/",
+          },
+        ],
+        states: [
+          {
+            profile: "default",
+            site: "community",
+            phase: "loaded",
+            host: "shuiyuan.sjtu.edu.cn",
+            auth: "signed_in",
+          },
+        ],
+      };
+    },
+  );
+  render(<AIBrowserPanel onClose={() => {}} busy={false} />);
+  fireEvent.click(await screen.findByRole("button", { name: "社区阅读" }));
+  fireEvent.click(await screen.findByRole("button", { name: "原始链接" }));
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("campus_web_navigate", {
+      site: "community",
+      profile: "default",
+      action: "url",
+      url: topic.url,
+    }),
+  );
+  expect(
+    invoke.mock.calls.some(
+      ([name, args]) => name === "campus_web_open" && "url" in args,
+    ),
+  ).toBe(false);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByLabelText("内嵌校内网页").hasAttribute("hidden")).toBe(
+    false,
+  );
+});

@@ -2,12 +2,12 @@ import { Button } from "@/components/ui/Button";
 import type { DriveItem } from "@/lib/types";
 import "@/v2/drive-selection.css";
 import {
+  ArrowUpRight,
   Copy,
   Download,
   Eye,
   FolderInput,
   Pencil,
-  Share2,
   Trash2,
   X,
 } from "lucide-react";
@@ -77,7 +77,7 @@ export function DriveSelectionActions({
           title="分享"
           onClick={() => onShare(items)}
         >
-          <Share2 aria-hidden="true" />
+          <ArrowUpRight aria-hidden="true" />
           <span className="drive-selection-label">分享</span>
         </Button>
         <Button

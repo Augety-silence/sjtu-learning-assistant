@@ -400,10 +400,10 @@ export function AIBrowserPanel({
               active={active && communityReading}
               onOpenOfficial={(url) => {
                 setCommunityReading(false);
-                void action("campus_web_open", {
+                void action(url ? "campus_web_navigate" : "campus_web_open", {
                   site: "community",
                   profile,
-                  ...(url ? { url } : {}),
+                  ...(url ? { action: "url", url } : {}),
                 });
               }}
             />
