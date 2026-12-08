@@ -260,3 +260,9 @@ Mac首轮未获得runner，排队15分钟后取消，官方check明确说明host
 ### 原句本机验收的人工作业接续（2026-12-08T15:22:14+08:00）
 本机真实原句一次任务已结束，chat_model=deepseek-chat；全部三工具调用仅水源状态/官网打开，未读取正文。本节收尾再次激活源码窗口，正常hook实际native_embedded=true、official_login_host=true、community_loaded=false、document_hidden=false，仍需官方登录。验收实例保持可用供用户在右侧认证，刚显式续期30分钟；并非已关闭验收通过，30分钟届满由runner受控关闭。此前桥接预检实例实际关闭时native_processes_closed/ai_workers_finished/engine_disposed均true。用户登录后接续本实例或从固定源码重开；先查result.json和官方状态，保留已有认证，不清真实数据/登录缓存，再做正文、引用和P1分页验收。两轮真实AI预算目前已用一轮，避免循环付费调用。
 最后维护批次仅PROJECT_HANDOFF.md、STUDENT_PRODUCT_ROADMAP.md、docs/development/README.md、docs/development/ablation-regressions.md。维护HEAD以本节所在提交、固定分支本机/远端/GitHub回读定位，提交主题docs: 记录水源原句本机验收与登录阻塞。源码/测试与CI对应250fccdf4a3a3be8d0c44027d9917c44699e36a4；本机完整后端已通过，当前CI剩余项待回读，正文验收待用户官方登录。两个子Agent均完成并停止编辑/测试，未留下未提交源码；共享Git由主Agent操作，最终同步后五项核对与GitHub API须一致。下一轮不借旧CI/Chrome会话替代当前WebKit授权，也不自动替换已安装应用。
+
+### 正常应用交付同步回执
+
+维护提交33ea95a6266c07177da7b5c99413dbac2b2afdb3已正常push；本机HEAD、origin工作分支、GitHub commit API及GitHub ref API均回读同一完整SHA，工作区干净。相较实装/测试源码33cbcf7仅四份既有维护文档差异，正常App PID73926仍运行；没有并发新增提交、强推或提交配置/依赖/构建产物。文档17份/150本地链接/版本2.1.4、秘密模式（8个非UTF-8未作文本扫描）和diff检查通过。
+
+本次CI收尾文档为本节所在提交，完整最终维护HEAD仍以本机/远端/GitHub三方回读定位；源码、正常包与CI headSha仍为33cbcf7ae81ee02d41c7be9b1a5a24505226de58。CI当前五项success、两端包in_progress，未声称全部成功；真实正常软件P0与P1结果已经取得并保留窗口，待CI最终结果独立补回读。
