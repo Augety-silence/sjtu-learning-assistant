@@ -7,19 +7,20 @@ let viewportRevision = 0;
 
 // Keep uncancelable bridge work counted after the UI timeout. A hide can bypass
 // one stuck visible update; all later updates coalesce into the latest revision.
-function mountWriter(onError: (error: unknown) => void) {
+function mountWriter(onError: (error: unknown, owner: object) => void) {
   let running = false;
   let hiding = false;
-  let latest: Mount | undefined;
+  let latest: { payload: Mount; owner: object } | undefined;
   const flush = () => {
-    if (!latest || (latest.visible ? running || hiding : hiding)) return;
-    const payload = latest;
+    if (!latest || (latest.payload.visible ? running || hiding : hiding))
+      return;
+    const { payload, owner } = latest;
     latest = undefined;
     const hidden = !payload.visible;
     if (hidden) hiding = true;
     else running = true;
     const timer = setTimeout(
-      () => onError(new Error("网页面板未响应，请重新打开应用后重试。")),
+      () => onError(new Error("网页面板未响应，请重新打开应用后重试。"), owner),
       10_000,
     );
     const release = () => {
@@ -29,12 +30,12 @@ function mountWriter(onError: (error: unknown) => void) {
       flush();
     };
     void invoke("campus_web_mount", payload).then(release, (error) => {
-      onError(error);
+      onError(error, owner);
       release();
     });
   };
-  return (payload: Mount) => {
-    latest = payload;
+  return (payload: Mount, owner: object) => {
+    latest = { payload, owner };
     flush();
   };
 }
@@ -59,13 +60,27 @@ export function useCampusBrowserBridge<T extends { supported: boolean }>({
   const callbacks = useRef({ onStatus, onError });
   callbacks.current = { onStatus, onError };
   const live = useRef(true);
+  const mountContext = useRef({ active, nativeVisible, site, profile });
+  if (
+    mountContext.current.active !== active ||
+    mountContext.current.nativeVisible !== nativeVisible ||
+    mountContext.current.site !== site ||
+    mountContext.current.profile !== profile
+  )
+    mountContext.current = { active, nativeVisible, site, profile };
+  const owner = mountContext.current;
   const selectedSite = useRef(site);
   selectedSite.current = site;
   const reads = useRef(createBoundedReadPool(10_000));
   const writer = useRef<ReturnType<typeof mountWriter> | null>(null);
   if (!writer.current)
-    writer.current = mountWriter((error) => {
-      if (live.current)
+    writer.current = mountWriter((error, requestedOwner) => {
+      if (
+        live.current &&
+        mountContext.current.active &&
+        mountContext.current.nativeVisible &&
+        mountContext.current === requestedOwner
+      )
         callbacks.current.onError(
           error instanceof Error ? error.message : "网页面板打开失败。",
         );
@@ -93,25 +108,28 @@ export function useCampusBrowserBridge<T extends { supported: boolean }>({
         document.querySelector('[role="dialog"],[aria-modal="true"]'),
       );
       viewportRevision = Math.max(Date.now(), viewportRevision + 1);
-      writer.current!({
-        site,
-        profile,
-        lease_ms: 4000,
-        rect: lastRect.current,
-        visible:
-          visible &&
-          active &&
-          nativeVisible &&
-          !document.hidden &&
-          !modal &&
-          Boolean(viewport.current?.isConnected) &&
-          bounds.width > 10 &&
-          bounds.height > 10,
-        detached: false,
-        revision: viewportRevision,
-      });
+      writer.current!(
+        {
+          site,
+          profile,
+          lease_ms: 4000,
+          rect: lastRect.current,
+          visible:
+            visible &&
+            active &&
+            nativeVisible &&
+            !document.hidden &&
+            !modal &&
+            Boolean(viewport.current?.isConnected) &&
+            bounds.width > 10 &&
+            bounds.height > 10,
+          detached: false,
+          revision: viewportRevision,
+        },
+        owner,
+      );
     },
-    [viewport, site, profile, active, nativeVisible],
+    [viewport, site, profile, active, nativeVisible, owner],
   );
   useEffect(() => {
     if (!active) return;

@@ -200,3 +200,75 @@ it("模态窗口遮盖时隐藏原生网页，关闭后恢复", async () => {
   await advance(50);
   expect(calls("campus_web_mount").at(-1)?.[1].visible).toBe(true);
 });
+
+it("切换站点后旧原生挂载的失败不污染新站点", async () => {
+  let reject!: (reason: unknown) => void;
+  let firstMount = true;
+  invoke.mockImplementation((action: string) =>
+    action === "campus_web_mount" && firstMount
+      ? ((firstMount = false),
+        new Promise((_, fail) => {
+          reject = fail;
+        }))
+      : Promise.resolve({ supported: true }),
+  );
+  const view = render(<Panel />);
+  await advance(50);
+  view.rerender(<Panel site="community" />);
+  await advance(50);
+  await act(async () => {
+    reject(new Error("旧云盘挂载失败"));
+  });
+  expect(onError).not.toHaveBeenCalled();
+  expect(calls("campus_web_mount").at(-1)?.[1].site).toBe("community");
+});
+
+it("隐藏后旧原生挂载的超时不产生后台错误", async () => {
+  invoke.mockImplementation((action: string) =>
+    action === "campus_web_mount"
+      ? new Promise(() => {})
+      : Promise.resolve({ supported: true }),
+  );
+  const view = render(<Panel />);
+  await advance(50);
+  view.rerender(<Panel active={false} />);
+  await advance(10_100);
+  expect(onError).not.toHaveBeenCalled();
+});
+
+it("当前可见原生挂载的超时继续报告", async () => {
+  invoke.mockImplementation((action: string) =>
+    action === "campus_web_mount"
+      ? new Promise(() => {})
+      : Promise.resolve({ supported: true }),
+  );
+  render(<Panel />);
+  await advance(10_100);
+  expect(onError).toHaveBeenCalledWith(
+    "网页面板未响应，请重新打开应用后重试。",
+  );
+});
+
+it("切换站点再返回后仍忽略前一周期挂载失败", async () => {
+  let reject!: (reason: unknown) => void;
+  let firstMount = true;
+  invoke.mockImplementation((action: string) =>
+    action === "campus_web_mount" && firstMount
+      ? ((firstMount = false),
+        new Promise((_, fail) => {
+          reject = fail;
+        }))
+      : Promise.resolve({ supported: true }),
+  );
+  const view = render(<Panel />);
+  await advance(50);
+  view.rerender(<Panel site="community" />);
+  await advance(50);
+  view.rerender(<Panel site="drive" />);
+  await advance(50);
+  await act(async () => {
+    reject(new Error("第一周期挂载失败"));
+  });
+  expect(onError).not.toHaveBeenCalled();
+  expect(calls("campus_web_mount").at(-1)?.[1].site).toBe("drive");
+});

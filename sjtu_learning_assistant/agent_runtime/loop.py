@@ -35,7 +35,7 @@ from .official_intent import official_query_plan, OFFICIAL_QUERY_GUIDANCE
 
 MAX_STEPS = 6
 MAX_RECOVERY_ROUNDS = 3
-# 整轮 Agent 的时间预算（在每一步开始前检查）；单次流式请求另有读超时与总时长上限。
+# 整轮 Agent 的时间预算（在模型与工具执行边界检查）；单次流式请求另有读超时与总时长上限。
 DEFAULT_TIMEOUT_SECONDS = 300.0
 MAX_TIMEOUT_SECONDS = 600.0
 # 模型请求在“尚未输出任何内容”时失败，可安全地自动重试的次数与错误类别。
@@ -1170,6 +1170,26 @@ class AgentLoop:
                                              'name': function.get('name') or 'unknown',
                                              'content': '新补充已到达，此工具调用尚未执行，后续按最新要求决定。'})
                     break
+                if self.clock() - started > timeout_limit:
+                    # 单个工具也会耗尽整轮预算；剩余调用保留配对与未执行轨迹。
+                    for skipped_index, skipped in enumerate(tool_calls[index:], start=index):
+                        function = skipped.get("function") if isinstance(skipped, dict) else None
+                        name = function.get("name") if isinstance(function, dict) else None
+                        skipped_id = str((skipped.get("id") if isinstance(skipped, dict) else None) or f"call-{step}-{skipped_index}")[:128]
+                        tool_result = {"error": "本轮已达到时间上限，此工具调用尚未执行。",
+                                       "category": "timeout", "retryable": False, "executed": False}
+                        conversation.append({"role": "tool", "tool_call_id": skipped_id,
+                                             "name": name or "unknown", "content": json.dumps(tool_result, ensure_ascii=False)})
+                        rejected = {"tool_name": str(name or "unknown")[:80], "phase": "model", "status": "rejected",
+                                    "arguments_summary": {}, "result_summary": {"status": "error", **tool_result},
+                                    "duration_ms": 0}
+                        runs.append(rejected)
+                        if event_callback is not None:
+                            event_callback("tool", dict(rejected))
+                    partial = "".join(answer_parts).strip()
+                    message = "智能体执行超时，已完成的工具结果保留，后续工具没有执行。"
+                    return finish(partial + "\n\n" + message if partial else message,
+                                  "\n\n".join(reasoning_parts)[:12_000] or None, "timeout", step)
                 call_id = str((call.get("id") if isinstance(call, dict) else None) or f"call-{step}-{index}")[:128]
                 function = call.get("function") if isinstance(call, dict) else None
                 name = function.get("name") if isinstance(function, dict) else None

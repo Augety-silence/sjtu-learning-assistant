@@ -246,6 +246,50 @@ class DesktopLearningServiceTests(unittest.TestCase):
         canvas.close.assert_not_called()
         pan.close.assert_not_called()
 
+    def test_retired_canvas_close_failure_still_closes_other_owned_clients(self):
+        clients = [Mock(), Mock(), Mock()]
+        for client in clients:
+            client.courses.return_value = []
+        failure = OSError("synthetic retired close failure")
+        clients[0].close.side_effect = failure
+        pan = Mock()
+        pan.list_directory.return_value = SimpleNamespace(
+            path=(), page=1, page_size=20, total=0, has_more=False, items=()
+        )
+        with (
+            patch("sjtu_learning_assistant.desktop_learning_service.CanvasClient", side_effect=clients),
+            patch("sjtu_learning_assistant.desktop_learning_service.CampusCloudPanProvider", return_value=pan),
+        ):
+            service = DesktopLearningService(token_loader=Mock(side_effect=["test-one", "test-two", "test-three"]))
+            for _ in clients:
+                service.assignments_list("all")
+            service.pan_list("", 1, 20)
+            with self.assertRaises(OSError) as caught:
+                service.close()
+        self.assertIs(failure, caught.exception)
+        for client in clients:
+            client.close.assert_called_once_with()
+        pan.close.assert_called_once_with()
+        self.assertEqual([], service._retired_canvas)
+
+    def test_multiple_retired_close_failures_preserve_first_error_after_cleanup(self):
+        clients = [Mock(), Mock(), Mock()]
+        for client in clients:
+            client.courses.return_value = []
+        first_error = OSError("synthetic first close failure")
+        clients[0].close.side_effect = first_error
+        clients[1].close.side_effect = RuntimeError("synthetic second close failure")
+        with patch("sjtu_learning_assistant.desktop_learning_service.CanvasClient", side_effect=clients):
+            service = DesktopLearningService(token_loader=Mock(side_effect=["test-one", "test-two", "test-three"]))
+            for _ in clients:
+                service.assignments_list("all")
+            with self.assertRaises(OSError) as caught:
+                service.close()
+        self.assertIs(first_error, caught.exception)
+        for client in clients:
+            client.close.assert_called_once_with()
+        self.assertEqual([], service._retired_canvas)
+
     def test_missing_canvas_credential_is_safe(self):
         with patch(
             "sjtu_learning_assistant.desktop_learning_service.get_saved_token",

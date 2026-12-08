@@ -391,3 +391,192 @@ it("navigates directly to a community source with the existing URL command", asy
     false,
   );
 });
+
+function delayedNavigation() {
+  let resolve!: (value: unknown) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
+async function navigateThenSwitchAccount() {
+  const navigation = delayedNavigation();
+  invoke.mockImplementation(async (name: string) =>
+    name === "campus_web_navigate"
+      ? navigation.promise
+      : {
+          supported: true,
+          sites: [{ id: "drive", label: "交大云盘" }],
+          states: [
+            {
+              profile: "default",
+              site: "drive",
+              phase: "loaded",
+              url: "https://pan.sjtu.edu.cn/default",
+              auth: "signed_in",
+            },
+            {
+              profile: "secondary",
+              site: "drive",
+              phase: "loaded",
+              url: "https://pan.sjtu.edu.cn/secondary",
+              auth: "signed_in",
+            },
+          ],
+        },
+  );
+  render(<AIBrowserPanel onClose={() => {}} busy={false} />);
+  const input = screen.getByLabelText("当前网页地址") as HTMLInputElement;
+  await waitFor(() =>
+    expect(input.value).toBe("https://pan.sjtu.edu.cn/default"),
+  );
+  fireEvent.focus(input);
+  fireEvent.change(input, {
+    target: { value: "https://pan.sjtu.edu.cn/old-target" },
+  });
+  fireEvent.submit(screen.getByRole("form", { name: "网页地址跳转" }));
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith(
+      "campus_web_navigate",
+      expect.objectContaining({ profile: "default" }),
+    ),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "浏览器选项" }));
+  fireEvent.change(screen.getByLabelText("浏览器账户"), {
+    target: { value: "secondary" },
+  });
+  fireEvent.blur(input);
+  await waitFor(() =>
+    expect(input.value).toBe("https://pan.sjtu.edu.cn/secondary"),
+  );
+  return { navigation, input };
+}
+
+it("旧账户地址导航晚到成功不覆盖新账户当前地址", async () => {
+  const { navigation, input } = await navigateThenSwitchAccount();
+  await act(async () => {
+    navigation.resolve({});
+  });
+  expect(input.value).toBe("https://pan.sjtu.edu.cn/secondary");
+});
+
+it("旧账户地址导航晚到失败不显示在新账户", async () => {
+  const { navigation, input } = await navigateThenSwitchAccount();
+  await act(async () => {
+    navigation.reject(new Error("旧账户导航失败"));
+  });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(input.value).toBe("https://pan.sjtu.edu.cn/secondary");
+});
+
+it("主动切换平台的当前打开失败仍显示反馈", async () => {
+  invoke.mockImplementation(async (name: string) => {
+    if (name === "campus_web_open") throw new Error("当前水源打开失败");
+    return {
+      supported: true,
+      sites: [
+        { id: "drive", label: "交大云盘" },
+        { id: "community", label: "水源社区" },
+      ],
+      states: [
+        {
+          profile: "default",
+          site: "drive",
+          phase: "loaded",
+          auth: "signed_in",
+        },
+      ],
+    };
+  });
+  render(<AIBrowserPanel onClose={() => {}} busy={false} />);
+  await waitFor(() =>
+    expect(screen.getByRole("status").getAttribute("aria-label")).toBe(
+      "已登录",
+    ),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "浏览器选项" }));
+  fireEvent.change(screen.getByLabelText("校内平台"), {
+    target: { value: "community" },
+  });
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "当前水源打开失败",
+  );
+});
+
+async function navigateTwiceInSameAccount() {
+  const first = delayedNavigation();
+  invoke.mockImplementation(
+    async (name: string, args: Record<string, unknown>) =>
+      name === "campus_web_navigate"
+        ? args.url === "https://pan.sjtu.edu.cn/first-target"
+          ? first.promise
+          : {}
+        : {
+            supported: true,
+            sites: [{ id: "drive", label: "交大云盘" }],
+            states: [
+              {
+                profile: "default",
+                site: "drive",
+                phase: "loaded",
+                url: "https://pan.sjtu.edu.cn/current",
+                auth: "signed_in",
+              },
+            ],
+          },
+  );
+  render(<AIBrowserPanel onClose={() => {}} busy={false} />);
+  const input = screen.getByLabelText("当前网页地址") as HTMLInputElement;
+  await waitFor(() =>
+    expect(input.value).toBe("https://pan.sjtu.edu.cn/current"),
+  );
+  fireEvent.focus(input);
+  fireEvent.change(input, {
+    target: { value: "https://pan.sjtu.edu.cn/first-target" },
+  });
+  fireEvent.submit(screen.getByRole("form", { name: "网页地址跳转" }));
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith(
+      "campus_web_navigate",
+      expect.objectContaining({
+        url: "https://pan.sjtu.edu.cn/first-target",
+      }),
+    ),
+  );
+  fireEvent.change(input, {
+    target: { value: "https://pan.sjtu.edu.cn/second-target" },
+  });
+  fireEvent.submit(screen.getByRole("form", { name: "网页地址跳转" }));
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith(
+      "campus_web_navigate",
+      expect.objectContaining({
+        url: "https://pan.sjtu.edu.cn/second-target",
+      }),
+    ),
+  );
+  await waitFor(() =>
+    expect(input.value).toBe("https://pan.sjtu.edu.cn/second-target"),
+  );
+  return { first, input };
+}
+
+it("同账户连续导航的旧成功不覆盖后一次地址", async () => {
+  const { first, input } = await navigateTwiceInSameAccount();
+  await act(async () => {
+    first.resolve({});
+  });
+  expect(input.value).toBe("https://pan.sjtu.edu.cn/second-target");
+});
+
+it("同账户连续导航的旧失败不污染后一次成功", async () => {
+  const { first, input } = await navigateTwiceInSameAccount();
+  await act(async () => {
+    first.reject(new Error("前一次地址失败"));
+  });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(input.value).toBe("https://pan.sjtu.edu.cn/second-target");
+});

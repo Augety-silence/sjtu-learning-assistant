@@ -216,3 +216,58 @@ def test_community_original_links_use_desktop_navigation_and_keep_shared_profile
     assert result['data']['site'] == 'community' and result['data']['profile'] == 'secondary'
     assert sent == [('secondary', 'navigate', 'community', {'action': 'url', 'url': url})]
     assert web.states['secondary']['phase'] == 'opening'
+
+
+@pytest.mark.parametrize("action", ["status", "list", "read"])
+def test_cancellation_at_rpc_completion_does_not_publish_result_or_authorization(action):
+    platform = Platform()
+    platform.result = {
+        "status": "ok", "authorized": True, "topics": [],
+        "topic": {"topic_id": 3, "title": "合成课程"}, "posts": [],
+        "has_more": False,
+    }
+    cancelled = threading.Event()
+    original_rpc = platform.rpc
+    def complete_and_cancel(*args, **kwargs):
+        value = original_rpc(*args, **kwargs)
+        cancelled.set()
+        return value
+    platform.rpc = complete_and_cancel
+    subject = service(platform)
+    arguments = {"topic_id": 3} if action == "read" else {}
+    if action == "status":
+        result = subject.dispatch(action, arguments, cancel_check=cancelled.is_set)
+        assert result["status"] == "cancelled"
+        assert result["authorized"] is False
+    else:
+        with pytest.raises(CampusWebError) as caught:
+            subject.dispatch(action, arguments, cancel_check=cancelled.is_set)
+        assert caught.value.category == "cancelled"
+    assert len(platform.calls) == 1
+    assert not subject.authenticated
+
+
+@pytest.mark.parametrize("role", [[], {"claim": "topic_creator"}])
+def test_untrusted_non_string_author_role_preserves_valid_source_without_crashing(role):
+    platform = Platform()
+    platform.result["topics"] = [{
+        "topic_id": 3, "title": "合成课程", "author": "synthetic-author",
+        "author_role": role,
+    }]
+    result = service(platform).dispatch("list", {})
+    assert result["status"] == "ok"
+    assert result["topics"][0]["author_role"] == "unknown"
+    assert result["topics"][0]["author"] == "synthetic-author"
+    assert result["topics"][0]["url"] == "https://shuiyuan.sjtu.edu.cn/t/3"
+
+
+@pytest.mark.parametrize("category", [[], {"claim": "authentication"}])
+def test_untrusted_non_string_error_category_becomes_invalid_response(category):
+    platform = Platform()
+    platform.result = {
+        "error": "合成上游错误", "category": category, "retryable": True,
+    }
+    result = service(platform).dispatch("status", {})
+    assert result["status"] == "invalid_response"
+    assert result["authorized"] is False
+    assert result["retryable"] is True

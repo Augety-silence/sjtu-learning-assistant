@@ -404,12 +404,22 @@ class DesktopLearningService:
         return self._result(self._assignment_service().open_external(course_id, assignment_id))
 
     def close(self) -> None:
-        try:
-            for retired in self._retired_canvas:
-                retired.close()
+        with self._client_lock:
+            clients = list(self._retired_canvas)
             self._retired_canvas.clear()
             if self._canvas is not None and self._owns_canvas:
-                self._canvas.close()
+                clients.append(self._canvas)
+        first_error = None
+        try:
+            for client in clients:
+                try:
+                    client.close()
+                except Exception as exc:
+                    # 一个退役客户端异常不能跳过其他自有客户端的清理。
+                    if first_error is None:
+                        first_error = exc
         finally:
             if self._pan is not None and self._owns_pan:
                 self._pan.close()
+        if first_error is not None:
+            raise first_error

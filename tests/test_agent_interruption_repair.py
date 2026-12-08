@@ -127,3 +127,48 @@ def test_early_supplement_also_reserves_bounded_action_recovery():
     registry=Registry();result=run(client,registry,control)
     assert result.status=='completed' and registry.calls[-1][0]=='native_calendar_save'
     assert len(client.requests)==8 and result.steps==8
+
+@pytest.mark.parametrize("elapsed_during", ["model", "tool"])
+def test_timeout_between_tools_preserves_reads_and_skips_remaining_writes(elapsed_during):
+    registry = Registry()
+    now = [0.0]
+    events = []
+    original_execute = registry.execute
+
+    def execute(*args):
+        value = original_execute(*args)
+        if elapsed_during == "tool":
+            now[0] = 11.0
+        return value
+
+    registry.execute = execute
+    batch = tool("list_courses")
+    batch["tool_calls"] += tool("native_calendar_save")["tool_calls"]
+    extra = tool("native_calendar_save")["tool_calls"][0]
+    extra["id"] = "second-save"
+    batch["tool_calls"].append(extra)
+
+    def completion():
+        if elapsed_during == "model":
+            now[0] = 11.0
+        return batch
+
+    client = Client([completion])
+    result = AgentLoop(
+        client, registry, AgentPreset("general", "测试", "", tuple(registry.names), ""),
+        timeout_seconds=10, clock=lambda: now[0],
+    ).run(
+        [{"role": "user", "content": "测试"}], user_text="测试",
+        max_tokens=500, temperature=0,
+        event_callback=lambda kind, value: events.append((kind, value)),
+    )
+    assert result.status == "timeout"
+    assert [name for name, _ in registry.calls] == (
+        ["list_courses"] if elapsed_during == "tool" else []
+    )
+    assert len(client.requests) == 1
+    skipped = [item for item in result.tool_runs if item["status"] == "rejected"]
+    assert len(skipped) == (2 if elapsed_during == "tool" else 3)
+    assert all(item["result_summary"]["category"] == "timeout" for item in skipped)
+    assert all(item["duration_ms"] == 0 for item in skipped)
+    assert [value for kind, value in events if kind == "tool"] == list(result.tool_runs)

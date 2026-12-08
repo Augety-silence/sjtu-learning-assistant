@@ -5,6 +5,7 @@ import json
 import unittest
 
 import httpx
+import pytest
 from sqlalchemy import create_engine
 
 from sjtu_learning_assistant.ai_classifier import OpenAIClassificationClient, AIClassificationError
@@ -165,3 +166,64 @@ class HolidayTests(unittest.TestCase):
         self.assertEqual(2, len(result['holiday_periods']))
         self.assertFalse(result['holiday_periods'][0]['start_confirmed'])
         self.assertFalse(result['holiday_periods'][-1]['end_confirmed'])
+
+@pytest.mark.parametrize("failed_result", ["network", "empty"])
+def test_dynamic_rediscovery_cannot_execute_failed_web_source_again(failed_result):
+    names = tuple(f"web_{index:02d}_search" for index in range(80))
+    failed_name = names[0]
+
+    class Registry:
+        web_tool_names = names
+        now_provider = staticmethod(lambda: datetime(2026, 12, 8, tzinfo=timezone.utc))
+
+        def __init__(self):
+            self.names = frozenset(names)
+            self.calls = []
+
+        def definitions(self, allowed):
+            return [definition(name, "网页搜索", {
+                "type": "object", "properties": {"query": {"type": "string"}},
+                "additionalProperties": False,
+            }) for name in allowed]
+
+        def execute(self, name, arguments, allowed):
+            assert name in allowed
+            self.calls.append((name, arguments))
+            if failed_result == "network":
+                raise AgentToolError("合成网络失败", category="execution", retryable=False)
+            return ToolExecution(name, {"status": "empty", "items": []}, {}, {"status": "empty"})
+
+    replies = [
+        {"tool_calls": [{"id": "first", "function": {
+            "name": failed_name, "arguments": {"query": "first"},
+        }}]},
+        {"tool_calls": [{"id": "reload", "function": {
+            "name": DISCOVER, "arguments": {"names": [failed_name]},
+        }}]},
+        {"tool_calls": [{"id": "again", "function": {
+            "name": failed_name, "arguments": {"query": "changed"},
+        }}]},
+        {"content": "本轮未取得有效证据。"},
+    ]
+
+    class Client:
+        def __init__(self):
+            self.requests = []
+
+        def chat_completion(self, messages, **kwargs):
+            if len(self.requests) == 2:
+                # 目录仍可能显示该定义；执行层必须继续阻止同来源换词。
+                assert failed_name in [item["function"]["name"] for item in kwargs["tools"]]
+            self.requests.append(kwargs)
+            return replies[len(self.requests) - 1]
+
+    registry = Registry()
+    client = Client()
+    text = "联网查询合成关键词"
+    result = AgentLoop(
+        client, registry, AgentPreset("general", "测试", "", names, ""),
+    ).run([{"role": "user", "content": text}], user_text=text, max_tokens=300, temperature=0)
+    assert result.status == "completed"
+    assert registry.calls == [(failed_name, {"query": "first"})]
+    assert result.tool_runs[-1]["status"] == "rejected"
+    assert result.tool_runs[-1]["result_summary"]["category"] == "duplicate_failure"

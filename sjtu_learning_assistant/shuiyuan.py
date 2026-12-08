@@ -85,7 +85,7 @@ def topic_summary(item):
               'posts_count': item.get('posts_count') if type(item.get('posts_count')) is int else None,
               'excerpt': short(item.get('excerpt'), 1000)}
     role = item.get('author_role')
-    result['author_role'] = role if role in {'matched_post', 'topic_creator', 'forum_list_item'} else 'unknown'
+    result['author_role'] = role if type(role) is str and role in {'matched_post', 'topic_creator', 'forum_list_item'} else 'unknown'
     if role == 'matched_post':
         number = item.get('excerpt_post_number')
         result.update(excerpt_author=short(item.get('excerpt_author'), 100),
@@ -144,13 +144,15 @@ class ShuiyuanService:
                 web.open('community', profile)
             result = web.rpc('community', profile, {'operation': 'shuiyuan_request', **command},
                              **({'cancel_check': cancel_check} if cancel_check is not None else {}))
+            if cancel_check and cancel_check():
+                raise fail('水源读取已取消。', 'cancelled')
             if type(result) is not dict:
                 raise fail('水源接口未返回有效结果。', 'invalid_response')
             if result.get('status') == 'needs_login':
                 raise fail('请在应用右侧水源官方页面完成登录。', 'authentication')
             if result.get('error'):
                 category = result.get('category')
-                if category not in {'authentication', 'forbidden', 'network_error', 'timeout', 'cancelled',
+                if type(category) is not str or category not in {'authentication', 'forbidden', 'network_error', 'timeout', 'cancelled',
                                     'rate_limited', 'invalid_response', 'not_found', 'conflict'}:
                     category = 'invalid_response'
                 raise fail('水源读取未完成，请核对登录状态或稍后重试。', category,

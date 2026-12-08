@@ -95,28 +95,66 @@ export function AIBrowserPanel({
     state?.display_url ||
     state?.url ||
     (state?.host ? `https://${state.host}` : "");
+  const actionContext = useRef({ active, site, profile });
+  if (
+    actionContext.current.active !== active ||
+    actionContext.current.site !== site ||
+    actionContext.current.profile !== profile
+  )
+    actionContext.current = { active, site, profile };
+  const mounted = useRef(true);
+  const actionRevisions = useRef(new Map<string, number>());
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const action = async (
+    operation: string,
+    args: Record<string, unknown>,
+    apply?: () => void,
+    failureMessage = "操作失败，请重试。",
+  ) => {
+    const owner = actionContext.current;
+    const revision = (actionRevisions.current.get(operation) ?? 0) + 1;
+    actionRevisions.current.set(operation, revision);
+    const isCurrent = () =>
+      mounted.current &&
+      owner.active &&
+      actionContext.current === owner &&
+      actionRevisions.current.get(operation) === revision;
+    if (!isCurrent()) return false;
+    setError("");
+    try {
+      await invoke(operation, args);
+      if (!isCurrent()) return false;
+      apply?.();
+      return true;
+    } catch (reason) {
+      if (isCurrent())
+        setError(reason instanceof Error ? reason.message : failureMessage);
+      return false;
+    }
+  };
   const [address, setAddress] = useState("");
   const addressEditing = useRef(false);
   const addressInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (!addressEditing.current) setAddress(currentUrl);
   }, [currentUrl]);
-  const navigateAddress = async () => {
-    setError("");
-    try {
-      const value = address.trim();
-      await invoke("campus_web_navigate", {
-        site,
-        profile,
-        action: "url",
-        url: value,
-      });
-      setAddress(/^https?:\/\//i.test(value) ? value : `https://${value}`);
-      addressEditing.current = false;
-      addressInput.current?.blur();
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "网址跳转失败。");
-    }
+  const navigateAddress = () => {
+    const value = address.trim();
+    return action(
+      "campus_web_navigate",
+      { site, profile, action: "url", url: value },
+      () => {
+        setAddress(/^https?:\/\//i.test(value) ? value : `https://${value}`);
+        addressEditing.current = false;
+        addressInput.current?.blur();
+      },
+      "网址跳转失败。",
+    );
   };
   useCampusBrowserBridge<Snapshot>({
     viewport,
@@ -139,20 +177,8 @@ export function AIBrowserPanel({
   useEffect(() => {
     onCommunityChange?.(site === "community");
   }, [site, onCommunityChange]);
-  const action = async (operation: string, args: Record<string, unknown>) => {
-    setError("");
-    try {
-      await invoke(operation, args);
-      return true;
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "操作失败，请重试。");
-      return false;
-    }
-  };
   const chooseMode = (next: string) =>
-    void action("campus_web_access", { mode: next }).then((saved) => {
-      if (saved) setMode(next);
-    });
+    void action("campus_web_access", { mode: next }, () => setMode(next));
   return (
     <>
       <section
@@ -314,16 +340,12 @@ export function AIBrowserPanel({
                   aria-label="校内平台"
                   value={site}
                   onChange={(event) => {
+                    const next = event.target.value;
+                    actionContext.current = { active, site: next, profile };
                     setCommunityReading(false);
-                    setSite(event.target.value);
-                    localStorage.setItem(
-                      "sjtu.ai.browser-site",
-                      event.target.value,
-                    );
-                    void action("campus_web_open", {
-                      site: event.target.value,
-                      profile,
-                    });
+                    setSite(next);
+                    localStorage.setItem("sjtu.ai.browser-site", next);
+                    void action("campus_web_open", { site: next, profile });
                   }}
                 >
                   {(snapshot?.sites || initialSites).map((s) => (
