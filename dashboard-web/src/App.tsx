@@ -31,6 +31,7 @@ import { type CourseVideoItem, VideosView } from "@/components/VideosView";
 import { WorkspaceTransition } from "@/components/WorkspaceTransition";
 import { explainAIReadiness, getAICapabilities } from "@/lib/aiCapabilities";
 import { type AIComposerDraft, AIComposerDraftContext } from "@/lib/aiDrafts";
+import { aiWebsiteEvent, isAIWebsiteRequest } from "@/lib/aiWebsiteNavigation";
 import {
   cancelTranscriptJob,
   createVideoScreenshotPdf,
@@ -948,6 +949,15 @@ export default function App() {
     };
     window.addEventListener("sjtu-open-mcp-assistant", open);
     return () => window.removeEventListener("sjtu-open-mcp-assistant", open);
+  }, []);
+  useEffect(() => {
+    const open = (event: Event) => {
+      if (!isAIWebsiteRequest((event as CustomEvent).detail)) return;
+      setDrawerOpen(false);
+      setView("ai-chat");
+    };
+    window.addEventListener(aiWebsiteEvent, open);
+    return () => window.removeEventListener(aiWebsiteEvent, open);
   }, []);
   const headerActions: ReactNode = (
     <>

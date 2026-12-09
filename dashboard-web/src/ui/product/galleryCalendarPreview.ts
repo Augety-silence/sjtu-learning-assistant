@@ -1,6 +1,7 @@
 import type { NativeEvent } from "@/v2/nativeCalendar";
 import { createCalendarPreview } from "./calendarPreview";
 import type { ProductData } from "./fixtures";
+import { getLocalExcerpts } from "./localExcerptPreview";
 
 export const galleryCalendarMessage =
   "演示个人日程仅保存在当前 HTML 内存中，不写入系统日历";
@@ -22,11 +23,26 @@ function timestamp(value: unknown, field: string): number {
 }
 
 /** 生产日程组件的隔离数据桥；一个reader实例对应一次HTML演示。 */
-export function createGalleryCalendarPreview(data: ProductData) {
+export function createGalleryCalendarPreview(
+  data: ProductData,
+  startConnected = true,
+  linkedCourses: readonly string[] = getLocalExcerpts()?.courses.map(
+    (course) => course.name,
+  ) ||
+    ("items" in data.courseCapabilities.courses
+      ? data.courseCapabilities.courses.items.map(
+          (course) => course.course_name,
+        )
+      : [data.courseCapabilities.courses.course_name]
+    ).filter(
+      (name): name is string => typeof name === "string" && name.length > 0,
+    ),
+) {
   const original = createCalendarPreview(data);
   const calendarId = "preview-calendar";
   const calendarTitle = "演示个人日程";
-  let enabled = true;
+  let enabled = startConnected;
+  let linkedCount = 0;
   let revision = 1;
   let events = (
     original("native_calendar_events", {}) as { items: NativeEvent[] }
@@ -80,7 +96,11 @@ export function createGalleryCalendarPreview(data: ProductData) {
           authorization: "full_access",
           reminders_supported: true,
           preview: true,
-          preview_message: galleryCalendarMessage,
+          preview_message:
+            linkedCount > 0
+              ? `新增 ${linkedCount} 门课程安排。课程名称来自本机节选，日期时段为演示编排；不写入系统日历。`
+              : galleryCalendarMessage,
+          preview_course_count: linkedCount,
         };
       case "native_calendar_calendars":
         return {
@@ -172,6 +192,39 @@ export function createGalleryCalendarPreview(data: ProductData) {
           return { deleted: true, id: event.id, preview: true };
         });
       case "native_calendar_connect":
+        if (!startConnected && !linkedCount) {
+          const names = [...new Set(linkedCourses.filter(Boolean))].slice(
+            0,
+            64,
+          );
+          const linked = names.map(
+            (title, index): Snapshot => ({
+              id: `gallery-linked-course-${index}`,
+              calendar_id: calendarId,
+              calendar_title: "本机课程 · 演示时段",
+              title,
+              start_at: data.daysFromNow(
+                index % 4,
+                8 + Math.floor(index / 4) * 3,
+              ),
+              end_at: data.daysFromNow(
+                index % 4,
+                10 + Math.floor(index / 4) * 3,
+              ),
+              all_day: false,
+              timezone: "Asia/Shanghai",
+              location: "演示课程安排",
+              notes: "课程名称来自本机节选；日期、地点与时段为演示编排。",
+              revision: `gallery-revision-${revision++}`,
+              writable: false,
+              recurring: false,
+              alarms: [],
+              preview: true,
+            }),
+          );
+          events = [...events, ...linked];
+          linkedCount = linked.length;
+        }
         enabled = true;
         return { enabled, preview: true, message: galleryCalendarMessage };
       case "native_calendar_disconnect":

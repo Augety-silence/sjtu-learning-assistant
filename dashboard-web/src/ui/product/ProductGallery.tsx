@@ -39,7 +39,7 @@ document.documentElement.dataset.uiRelease = "2";
 declare global {
   interface Window {
     __SJTU_GALLERY_DOCUMENTS__?: Record<string, string>;
-    __SJTU_GALLERY_SCENE__?: { view?: string; scenario?: string };
+    __SJTU_GALLERY_SCENE__?: { id?: string; view?: string; scenario?: string };
     __SJTU_GALLERY__?: {
       scenes: GalleryScene[];
       select: (id: string) => void;
@@ -68,12 +68,6 @@ export function ProductGallery() {
   const [pauseReason, setPauseReason] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const [highlight, setHighlight] = useState<{
-    x: number;
-    y: number;
-    w: number;
-    h: number;
-  } | null>(null);
   const frame = useRef<HTMLIFrameElement>(null),
     stage = useRef<HTMLDivElement>(null);
   const controller = useRef<AbortController | null>(null),
@@ -85,7 +79,6 @@ export function ProductGallery() {
     controller.current?.abort();
     controller.current = null;
     setPlaying(false);
-    setHighlight(null);
     if (pointer.current) pointer.current.style.opacity = "0";
     setPulse(null);
     if (pulseTimer.current) clearTimeout(pulseTimer.current);
@@ -195,13 +188,9 @@ export function ProductGallery() {
             step,
             cancel.signal,
             async (target) => {
-              if (!target) {
-                setHighlight(null);
-                return;
-              }
+              if (!target) return;
               const host = frame.current;
               if (!host || !pointer.current) return;
-              setHighlight(null);
               await moveGalleryPointer(
                 pointer.current,
                 galleryTargetBox(target, host),
@@ -209,8 +198,6 @@ export function ProductGallery() {
                 Math.max(0.05, speed),
                 window.matchMedia("(prefers-reduced-motion: reduce)").matches,
               );
-              if (!cancel.signal.aborted && target.isConnected)
-                setHighlight(galleryTargetBox(target, host));
             },
             Math.max(0.05, speed),
             8000,
@@ -245,7 +232,6 @@ export function ProductGallery() {
         if (controller.current === cancel) {
           controller.current = null;
           setPlaying(false);
-          setHighlight(null);
           if (pointer.current) pointer.current.style.opacity = "0";
         }
       }
@@ -475,17 +461,6 @@ export function ProductGallery() {
                 >
                   <MousePointer2 size={25} fill="currentColor" />
                 </span>
-                {highlight && (
-                  <div
-                    className="gallery-pointer"
-                    style={{
-                      left: highlight.x,
-                      top: highlight.y,
-                      width: highlight.w,
-                      height: highlight.h,
-                    }}
-                  />
-                )}
               </div>
             </div>
           </div>

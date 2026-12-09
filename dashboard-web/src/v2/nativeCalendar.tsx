@@ -35,6 +35,8 @@ type Status = {
   platform?: string;
   fallback?: string;
   reminders_supported?: boolean;
+  preview_message?: string;
+  preview_course_count?: number;
 };
 export type NativePersonalEvent = PersonalEvent & { native: NativeEvent };
 export function asPersonal(event: NativeEvent): NativePersonalEvent {
@@ -430,6 +432,11 @@ export function NativeCalendarConnection({
             )}
           </div>
         </AIFloatingMenu>
+      )}
+      {Boolean(calendar.status?.preview_course_count) && (
+        <p role="status" aria-label="演示连接结果">
+          {calendar.status?.preview_message}
+        </p>
       )}
       {calendar.error && !open && (
         <p role="status">连接异常，请打开设置重试。</p>

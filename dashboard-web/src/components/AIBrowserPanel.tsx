@@ -9,6 +9,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { AIFloatingMenu } from "@/components/AIFloatingMenu";
 import { ShuiyuanPanel } from "@/components/ShuiyuanPanel";
+import type { AIWebsiteRequest } from "@/lib/aiWebsiteNavigation";
 import { invoke } from "@/lib/api";
 import { useCampusBrowserBridge } from "@/lib/useCampusBrowserBridge";
 import "./ai-browser.css";
@@ -55,6 +56,7 @@ const phaseLabels: Record<string, string> = {
 };
 
 export function AIBrowserPanel({
+  websiteRequest,
   onClose,
   busy,
   active = true,
@@ -63,6 +65,7 @@ export function AIBrowserPanel({
   onReadingChange,
   onCommunityChange,
 }: {
+  websiteRequest?: AIWebsiteRequest | null;
   onClose: () => void;
   busy: boolean;
   active?: boolean;
@@ -74,7 +77,10 @@ export function AIBrowserPanel({
   const viewport = useRef<HTMLDivElement>(null);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [site, setSite] = useState(
-    () => localStorage.getItem("sjtu.ai.browser-site") || "drive",
+    () =>
+      websiteRequest?.site ||
+      localStorage.getItem("sjtu.ai.browser-site") ||
+      "drive",
   );
   const [localReading, setLocalReading] = useState(false);
   const communityReading = readingView ?? localReading;
@@ -82,7 +88,10 @@ export function AIBrowserPanel({
     setLocalReading(next);
     onReadingChange?.(next);
   };
-  const [profile, setProfile] = useState("default");
+  const [profile, setProfile] = useState<string>(
+    websiteRequest?.profile || "default",
+  );
+  const requestedSite = useRef<string | null>(websiteRequest?.site || null);
   const [mode, setMode] = useState("full");
   const [error, setError] = useState("");
   const [optionsOpen, setOptionsOpen] = useState(false);
@@ -156,6 +165,22 @@ export function AIBrowserPanel({
       "网址跳转失败。",
     );
   };
+  useEffect(() => {
+    if (!websiteRequest) return;
+    const { site: next, profile: account } = websiteRequest;
+    requestedSite.current = next;
+    actionContext.current = { active, site: next, profile: account };
+    setSite(next);
+    setProfile(account);
+    setError("");
+    setOptionsOpen(false);
+    addressEditing.current = false;
+    localStorage.setItem("sjtu.ai.browser-site", next);
+    if (next !== "community") {
+      setCommunityReading(false);
+      void action("campus_web_open", { site: next, profile: account });
+    }
+  }, [websiteRequest]);
   useCampusBrowserBridge<Snapshot>({
     viewport,
     active,
@@ -167,6 +192,9 @@ export function AIBrowserPanel({
       setSnapshot(value);
       if (value.access_mode) setMode(value.access_mode);
       const current = value.states.find((s) => s.profile === profile);
+      if (requestedSite.current && current?.site !== requestedSite.current)
+        return;
+      requestedSite.current = null;
       if (current?.site && current.site !== site) {
         setCommunityReading(false);
         setSite(current.site);
@@ -341,6 +369,7 @@ export function AIBrowserPanel({
                   value={site}
                   onChange={(event) => {
                     const next = event.target.value;
+                    requestedSite.current = next;
                     actionContext.current = { active, site: next, profile };
                     setCommunityReading(false);
                     setSite(next);

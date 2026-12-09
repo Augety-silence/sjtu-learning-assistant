@@ -44,7 +44,11 @@ export function createPreviewBridge(
   const readers = [
     aiReader,
     createCommunityPreview(),
-    createGalleryCalendarPreview(data),
+    createGalleryCalendarPreview(
+      data,
+      typeof window === "undefined" ||
+        window.__SJTU_GALLERY_SCENE__?.id !== "product-calendar-connect",
+    ),
     createDrivePreview(),
     createKnowledgePreview(),
     createProductReader(data),

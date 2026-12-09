@@ -2,7 +2,9 @@ import { expect, it } from "vitest";
 import { academicGalleryScenes } from "@/ui/product/academicGalleryScenes";
 
 it("教学ICS场景复用生产App，有操作前入口、真实点击与操作后数量反馈", () => {
-  const scene = academicGalleryScenes[0];
+  const scene = academicGalleryScenes.find(
+    (entry) => entry.id === "product-timetable-import",
+  )!;
   expect(scene.path).toBe("tests/fixtures/product-page.html");
   expect(scene.view).toBe("calendar");
   expect(scene.steps.map((step) => step.kind)).toEqual([

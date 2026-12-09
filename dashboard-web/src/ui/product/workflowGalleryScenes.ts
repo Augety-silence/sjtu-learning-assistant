@@ -2,6 +2,10 @@ import {
   type GalleryLocalResource,
   getGalleryLocalResources,
 } from "./galleryLocalResources";
+import {
+  documentSearchSteps,
+  resourceSearchKeyword,
+} from "./galleryResourceScenes";
 import type { GalleryScene, GalleryStep } from "./productGalleryScenes";
 
 const page = "tests/fixtures/product-page.html";
@@ -99,6 +103,20 @@ export function createWorkflowGalleryScenes(
       observe("显示原文整理结果", "原文节选.md", ".v2-knowledge-file-scroll"),
       click("打开实际知识阅读器", "原文节选.md", ".v2-knowledge-file-row"),
       observe("核实原文来源与未调用模型的说明", "未调用模型"),
+      ...(() => {
+        const query = resourceSearchKeyword(original);
+        const text =
+          original.text ||
+          original.searchPages?.map((page) => page.text).join("\n") ||
+          "";
+        return query
+          ? documentSearchSteps(
+              query,
+              "text",
+              text.toLowerCase().split(query.toLowerCase()).length > 2,
+            )
+          : [];
+      })(),
     );
   return [
     {
@@ -144,12 +162,12 @@ export function createWorkflowGalleryScenes(
     },
     {
       id: "workflow-media-cancel",
-      name: "媒体整理取消与重试",
+      name: "媒体整理与新增学习材料",
       category: "完整产品",
       path: page,
       view: "videos",
       scenario: "ready",
-      description: "打开真实任务详情，取消、重试并阅读仿真字幕与讲义。",
+      description: "打开任务详情，生成字幕与讲义并回读可用学习材料。",
       steps: [
         ...openVideo,
         click("打开录像更多操作", undefined, ".video-more button"),
@@ -160,13 +178,6 @@ export function createWorkflowGalleryScenes(
           ".transcript-detail-drawer",
         ),
         click("展开任务动作", "更多操作", ".transcript-drawer-actions summary"),
-        click(
-          "取消本次内存整理",
-          "取消任务",
-          undefined,
-          ".transcript-detail-drawer",
-        ),
-        observe("确认取消反馈", "任务已取消"),
         click(
           "重新生成仿真材料",
           "重新生成课堂材料",
@@ -222,6 +233,7 @@ export function createWorkflowGalleryScenes(
           selector: ".pdf-rendered-page canvas",
           readiness: "pdf-painted",
         },
+        ...documentSearchSteps("文本"),
       ],
     },
   ];

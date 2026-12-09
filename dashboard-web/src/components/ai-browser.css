@@ -117,3 +117,12 @@
 @media (max-width: 699px) {
   .ai-workspace .ai-workspace-body.has-side-panel { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* 网页入口停靠统一侧栏；原生网页只渐显，社区正文可轻微滑入。 */
+.ai-side-panel[data-active="true"] { animation: ai-side-reveal 200ms cubic-bezier(.22,1,.36,1) both; }
+.ai-browser-reader:not([hidden]) { animation: ai-community-dock 220ms cubic-bezier(.22,1,.36,1) both; }
+@keyframes ai-side-reveal { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ai-community-dock { from { opacity: 0; transform: translateX(12px); } to { opacity: 1; transform: translateX(0); } }
+@media (prefers-reduced-motion: reduce) { .ai-side-panel[data-active="true"], .ai-browser-reader:not([hidden]) { animation: none; } }
+
+.ai-workspace[data-navigation-open="false"] .ai-sidebar-backdrop { pointer-events: none; }

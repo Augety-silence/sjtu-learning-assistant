@@ -1,3 +1,4 @@
+import "@/v2/website-navigation.css";
 import {
   ArrowLeft,
   BookOpenCheck,
@@ -16,6 +17,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import aiAgentLogo from "@/assets/ai-agent-logo.png";
 import { AIFloatingMenu } from "@/components/AIFloatingMenu";
+import { type AIWebsiteId, aiWebsites } from "@/lib/aiWebsiteNavigation";
 import type { AIAgentPreset, AIChatSessionSummary } from "@/lib/types";
 import { useIdleScrollbar } from "@/lib/useIdleScrollbar";
 import { V2Brand } from "@/v2/Shell";
@@ -39,6 +41,7 @@ export function AIWorkspaceNavigation({
   onDeleteSession,
   browserOpen = false,
   onBrowser,
+  onWebsite,
   page,
   onPage,
 }: {
@@ -56,6 +59,7 @@ export function AIWorkspaceNavigation({
   onDeleteSession: (id: string) => void;
   browserOpen?: boolean;
   onBrowser?: () => void;
+  onWebsite?: (site: AIWebsiteId) => void;
   page: AIWorkspacePage | null;
   onPage: (page: AIWorkspacePage) => void;
 }) {
@@ -184,7 +188,10 @@ export function AIWorkspaceNavigation({
             browserOpen ? "sidebar-nav-item is-active" : "sidebar-nav-item"
           }
           aria-expanded={browserOpen}
-          onClick={onBrowser}
+          onClick={() => {
+            onBrowser?.();
+            onClose();
+          }}
         >
           <Globe />
           <span>浏览器</span>
@@ -212,6 +219,33 @@ export function AIWorkspaceNavigation({
           </button>
         ))}
       </div>
+      {onWebsite && (
+        <details className="sidebar-websites ai-websites" open>
+          <summary>
+            <Globe size={16} aria-hidden="true" />
+            <span>网页</span>
+            <ChevronDown size={14} aria-hidden="true" />
+          </summary>
+          <nav aria-label="AI 网页快捷入口">
+            {aiWebsites.map((website) => (
+              <button
+                type="button"
+                className="sidebar-nav-item"
+                key={website.id}
+                aria-label={`在AI侧栏打开${website.label}`}
+                onClick={() => {
+                  setPicker(false);
+                  onWebsite(website.id);
+                  onClose();
+                }}
+              >
+                <Globe size={16} aria-hidden="true" />
+                <span>{website.label}</span>
+              </button>
+            ))}
+          </nav>
+        </details>
+      )}
       <button
         type="button"
         className="ui2-all-tasks sidebar-nav-item"

@@ -1,3 +1,4 @@
+import { documentSearchSteps } from "./galleryResourceScenes";
 import type { GalleryScene, GalleryStep } from "./productGalleryScenes";
 
 const click = (
@@ -49,8 +50,68 @@ const scene = (
   ...value,
 });
 
+export const aiCommunityReadingSteps: GalleryStep[] = [
+  click("点击左侧网页栏水源入口", "button[aria-label='在AI侧栏打开水源社区']"),
+  observe("水源贴入统一AI侧栏", "aside[aria-label='AI 辅助侧栏']", "社区阅读"),
+  observe("顶部社区阅读已选中", "#ai-side-tab-community[aria-selected='true']"),
+  input("在侧栏输入高数关键词", "input[aria-label='搜索水源话题']", "高数"),
+  click("在侧栏提交只读搜索", ".shuiyuan-panel button", "搜索"),
+  observe("呈现匹配主题", ".shuiyuan-title", "高数期末复习"),
+  click("打开搜索主题正文", ".shuiyuan-title"),
+  click("读取下一批回复", ".shuiyuan-panel button", "读取更多回复"),
+  observe("新增回复有可读结果", ".shuiyuan-panel", "独立完成"),
+  click("原文切至统一浏览器页签", ".shuiyuan-source", "原始主题"),
+  observe(
+    "原文由同一侧栏浏览器承载",
+    "#ai-side-tab-browser[aria-selected='true']",
+  ),
+  observe("核验原始主题地址", "input[aria-label='当前网页地址']", undefined),
+  click("返回社区阅读顶部页签", "#ai-side-tab-community"),
+  click("返回话题列表保留搜索", ".shuiyuan-panel button", "返回话题列表"),
+  {
+    kind: "observe",
+    selector: "input[aria-label='搜索水源话题']",
+    value: "高数",
+    label: "回读保留的搜索关键词",
+  },
+  click("快速切到执行轨迹", "#ai-side-tab-activity"),
+  click("重新切回社区阅读", "#ai-side-tab-community"),
+  observe("切回仍显示搜索主题", ".shuiyuan-title", "高数期末复习"),
+  input(
+    "输入没有匹配的话题",
+    "input[aria-label='搜索水源话题']",
+    "不存在的演示关键词",
+  ),
+  click("提交空结果搜索", ".shuiyuan-panel button", "搜索"),
+  {
+    kind: "observe",
+    selector: ".shuiyuan-title",
+    absent: true,
+    label: "空结果清理旧列表",
+  },
+  input("清空话题搜索", "input[aria-label='搜索水源话题']", ""),
+  click("恢复最新话题", ".shuiyuan-panel button", "最新话题"),
+  observe("最新话题重新可操作", ".shuiyuan-title"),
+  click("关闭统一辅助侧栏", "button[aria-label='关闭辅助侧栏']"),
+  {
+    kind: "observe",
+    selector: "aside[aria-label='AI 辅助侧栏']",
+    absent: true,
+    label: "关闭后没有可见旧阅读器",
+  },
+];
+
 /** 系统操作复用生产App与原演示播放器；所有修改均在当前HTML会话内存中。 */
 export const systemGalleryScenes: GalleryScene[] = [
+  scene({
+    id: "system-ai-community-sidebar",
+    name: "AI 网页栏与水源侧栏",
+    view: "ai-chat",
+    content: "如何比较文本分类基线",
+    description:
+      "从左侧网页入口渐显贴入AI侧栏，完成搜索、主题、回复、原文与顶部切换",
+    steps: aiCommunityReadingSteps,
+  }),
   scene({
     id: "system-ai-artworks",
     name: "AI 对话到 Word 作品",
@@ -73,12 +134,14 @@ export const systemGalleryScenes: GalleryScene[] = [
         "body",
         "AI 仿真作品 · 隔离演示工作区",
       ),
+      ...documentSearchSteps("作品"),
       click("关闭预览保留待确认作品", "button[aria-label='关闭文件预览']"),
       closedPreview(),
       click("确认到隔离演示工作区", card + " button", "确认写入"),
       observe("确认状态已回读", card, "已写入"),
       click("打开已确认作品", card + " button", "打开文件"),
       observe("再次打开仍显示生成正文", "body", "三个阶段"),
+      ...documentSearchSteps("作品"),
       click("关闭已确认作品", "button[aria-label='关闭文件预览']"),
       closedPreview(),
       click("导出实际Word文件字节", card + " button", "另存为"),
@@ -171,7 +234,7 @@ export const systemGalleryScenes: GalleryScene[] = [
     name: "AI 菜单与工作区切换",
     view: "ai-chat",
     content: "如何比较文本分类基线",
-    description: "切换助手、取消与重选隔离工作区，再通过全部任务搜索回到会话",
+    description: "切换助手、选择资料工作区，再通过任务搜索回到已有学习会话",
     steps: [
       openNavigation(),
       click("展开助手切换菜单", "button[aria-label^='当前 Agent：']"),
@@ -192,11 +255,8 @@ export const systemGalleryScenes: GalleryScene[] = [
         ".ui2-config-page[aria-label='工作区']",
         "/演示工作区/本机资料节选",
       ),
-      click("取消演示工作区授权", ".ui2-config-page button", "取消授权"),
-      observe("取消授权显示清除结果", ".ui2-config-page", "演示工作区已清除"),
-      click("重新选择演示工作区", ".ui2-config-page button", "选择文件夹"),
       observe(
-        "重选后恢复隔离路径",
+        "保留已选择的资料工作区",
         ".ui2-config-page[aria-label='工作区']",
         "/演示工作区/本机资料节选",
       ),

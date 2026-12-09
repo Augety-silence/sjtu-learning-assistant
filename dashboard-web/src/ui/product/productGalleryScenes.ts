@@ -1,10 +1,16 @@
 import type { ViewName } from "@/lib/types";
 import { getAcademicGalleryScenes } from "./academicGalleryScenes";
 import { getGalleryLocalResources } from "./galleryLocalResources";
-import { createResourceGalleryScenes } from "./galleryResourceScenes";
+import {
+  createResourceGalleryScenes,
+  documentSearchSteps,
+} from "./galleryResourceScenes";
 import { getLocalExcerpts, type LocalExcerpts } from "./localExcerptPreview";
 import type { PreviewScenario } from "./PreviewBridge";
-import { systemGalleryScenes } from "./systemGalleryScenes";
+import {
+  aiCommunityReadingSteps,
+  systemGalleryScenes,
+} from "./systemGalleryScenes";
 import { workflowGalleryScenes } from "./workflowGalleryScenes";
 export type GalleryStep = {
   kind: "observe" | "click" | "input" | "explore" | "explore-input";
@@ -171,7 +177,7 @@ const existingGalleryScenes: GalleryScene[] = [
     view: "materials",
     scenario: "ready",
     content: "全部资料",
-    description: "进入课程目录并预览PDF",
+    description: "预览PDF、搜索文本并定位下一处；一页内匹配跳转",
     steps: [
       {
         kind: "observe",
@@ -210,6 +216,7 @@ const existingGalleryScenes: GalleryScene[] = [
         selector: ".pdf-rendered-page canvas",
         readiness: "pdf-painted",
       },
+      ...documentSearchSteps("文本"),
     ],
   },
   {
@@ -311,6 +318,13 @@ const existingGalleryScenes: GalleryScene[] = [
         label: "检查搜索结果",
         text: "文本表示",
       },
+      {
+        kind: "click",
+        selector: ".v2-knowledge-file-row",
+        text: "第3讲 · 文本表示与分类.md",
+        label: "打开知识正文阅读器",
+      },
+      ...documentSearchSteps("词袋", "text"),
     ],
   },
   {
@@ -404,119 +418,22 @@ const existingGalleryScenes: GalleryScene[] = [
     name: "校园平台与水源社区",
     category: "完整产品",
     path: "tests/fixtures/product-page.html",
-    view: "campus-web",
+    view: "overview",
     scenario: "ready",
-    content: "交大邮箱",
-    description: "社区搜索、主题详情、回复续读",
+    content: "本周课程讨论安排",
+    description: "从工作台左侧网页栏打开水源，渐显进入AI统一侧栏并完成只读搜索",
     steps: [
       {
         kind: "observe",
-        text: "交大邮箱",
-        label: "打开实际生产页面",
+        text: "本周课程讨论安排",
+        label: "打开工作台实际内容",
       },
       {
         kind: "click",
-        text: "读取社区内容",
-        label: "展开社区阅读",
+        selector: ".sidebar-websites summary",
+        label: "展开左侧网页栏",
       },
-      {
-        kind: "input",
-        selector: "input[aria-label='搜索水源话题']",
-        value: "高数",
-        label: "输入高数关键词",
-      },
-      {
-        kind: "click",
-        text: "搜索",
-        scope: ".shuiyuan-panel",
-        label: "搜索合成社区内容",
-      },
-      {
-        kind: "click",
-        selector: ".shuiyuan-title",
-        label: "打开高数复习主题",
-      },
-      {
-        kind: "click",
-        text: "读取更多回复",
-        label: "读取其余回复",
-      },
-      {
-        kind: "observe",
-        text: "独立完成",
-        label: "检查完整回复和来源",
-      },
-      {
-        kind: "click",
-        selector: ".shuiyuan-source",
-        text: "原始主题",
-        label: "打开原文来源的仿真窗口",
-      },
-      {
-        kind: "observe",
-        selector: ".preview-campus-document",
-        text: "https://shuiyuan.sjtu.edu.cn/t/",
-        label: "检查原文来源地址与仿真标记",
-      },
-      {
-        kind: "click",
-        selector: "[role='dialog'] button",
-        text: "返回",
-        exact: true,
-        label: "关闭来源窗口继续阅读",
-      },
-      {
-        kind: "observe",
-        selector: ".preview-campus-document",
-        absent: true,
-        label: "来源窗口已关闭且不残留内容",
-      },
-      {
-        kind: "click",
-        text: "返回话题列表",
-        label: "返回搜索结果并保留关键词",
-      },
-      {
-        kind: "observe",
-        selector: "input[aria-label='搜索水源话题']",
-        value: "高数",
-        label: "回读保留的搜索关键词",
-      },
-      {
-        kind: "input",
-        selector: "input[aria-label='搜索水源话题']",
-        value: "不存在的演示关键词",
-        label: "搜索没有匹配的话题",
-      },
-      {
-        kind: "click",
-        text: "搜索",
-        scope: ".shuiyuan-panel",
-        label: "提交空结果查询",
-      },
-      {
-        kind: "observe",
-        selector: ".shuiyuan-title",
-        absent: true,
-        label: "确认旧话题结果已经清除",
-      },
-      {
-        kind: "input",
-        selector: "input[aria-label='搜索水源话题']",
-        value: "",
-        label: "清空搜索并恢复最新话题",
-      },
-      {
-        kind: "click",
-        text: "最新话题",
-        scope: ".shuiyuan-panel",
-        label: "重新读取可操作的话题列表",
-      },
-      {
-        kind: "observe",
-        selector: ".shuiyuan-title",
-        label: "重新呈现话题入口",
-      },
+      ...aiCommunityReadingSteps,
     ],
   },
   {
@@ -715,6 +632,7 @@ const existingGalleryScenes: GalleryScene[] = [
         label: "显示知识正文",
         text: "关系代数",
       },
+      ...documentSearchSteps("关系代数", "text"),
     ],
   },
   {
@@ -750,6 +668,7 @@ const existingGalleryScenes: GalleryScene[] = [
         label: "显示关系模型正文",
         text: "关系模型",
       },
+      ...documentSearchSteps("关系模型", "text"),
     ],
   },
   {
@@ -857,18 +776,7 @@ const existingGalleryScenes: GalleryScene[] = [
         label: "显示优化方法正文",
         text: "优化第一段",
       },
-      {
-        kind: "input",
-        label: "搜索文档正文",
-        selector: "input[aria-label='搜索文档']",
-        value: "优化",
-      },
-      {
-        kind: "observe",
-        label: "回读文档搜索关键词",
-        selector: "input[aria-label='搜索文档']",
-        value: "优化",
-      },
+      ...documentSearchSteps("优化", "text"),
     ],
   },
   {
@@ -1145,6 +1053,14 @@ const existingGalleryScenes: GalleryScene[] = [
         kind: "observe",
         label: "显示SUM公式",
         text: "SUM",
+      },
+      ...documentSearchSteps("SUM", "spreadsheet", true, "#financial"),
+      {
+        kind: "observe",
+        selector: "p.content-search-note",
+        scope: "#financial",
+        text: "模型 · D4 · 匹配公式",
+        label: "核验下一处公式单元格D4",
       },
     ],
   },
@@ -1529,44 +1445,14 @@ const calendarClosure: GalleryStep[] = [
   },
   {
     kind: "click",
-    text: "删除",
-    scope: "[role='dialog']",
-    exact: true,
-    label: "显示删除确认",
-  },
-  { kind: "click", text: "取消删除", exact: true, label: "取消删除恢复详情" },
-  {
-    kind: "observe",
-    text: "本机课件阅读与问题清单 · 已调整",
-    selector: "[role='dialog']",
-    label: "确认取消未删除",
-  },
-  {
-    kind: "click",
-    text: "删除",
-    scope: "[role='dialog']",
-    exact: true,
-    label: "再次请求删除",
-  },
-  {
-    kind: "click",
-    selector: "[role='dialog'] button",
-    text: "确认删除日程",
-    exact: true,
-    label: "确认删除日程",
-  },
-  {
-    kind: "observe",
-    selector: "[role='dialog']",
-    absent: true,
-    label: "确认删除窗口已关闭",
+    selector: "[role='dialog'] button[aria-label^='关闭']",
+    label: "关闭详情并保留新增日程",
   },
   {
     kind: "observe",
     selector: "button",
     text: "本机课件阅读与问题清单 · 已调整",
-    absent: true,
-    label: "确认日程从日历移除",
+    label: "新增学习安排留在日历中",
   },
 ];
 const assignmentClosure: GalleryStep[] = [
@@ -1660,7 +1546,7 @@ export const galleryScenes: GalleryScene[] = [
     scene.id === "product-calendar"
       ? {
           ...scene,
-          description: "创建、编辑、取消与删除完整日程",
+          description: "创建学习安排、调整内容并保留在日历中",
           steps: [...scene.steps, ...calendarClosure],
         }
       : scene.id === "product-assignments"

@@ -7,11 +7,13 @@ import {
 } from "react";
 import { AIBrowserPanel } from "@/components/AIBrowserPanel";
 import { AIChatTracePanel } from "@/components/AIChatTracePanel";
+import type { AIWebsiteRequest } from "@/lib/aiWebsiteNavigation";
 import type { AIAgentPreset, AIAgentTrace } from "@/lib/types";
 import "./ai-browser.css";
 
 export type AISideTab = "activity" | "browser" | "community";
 export function AIWorkspaceSidePanel({
+  websiteRequest,
   open,
   tab,
   onTabChange,
@@ -25,6 +27,7 @@ export function AIWorkspaceSidePanel({
   onResize,
   onResizeKey,
 }: {
+  websiteRequest?: AIWebsiteRequest | null;
   open: boolean;
   tab: AISideTab;
   onTabChange: (tab: AISideTab) => void;
@@ -39,7 +42,9 @@ export function AIWorkspaceSidePanel({
   onResizeKey: (event: KeyboardEvent<HTMLDivElement>) => void;
 }) {
   const [communityAvailable, setCommunityAvailable] = useState(
-    () => localStorage.getItem("sjtu.ai.browser-site") === "community",
+    () =>
+      websiteRequest?.site === "community" ||
+      localStorage.getItem("sjtu.ai.browser-site") === "community",
   );
   const visible = open && active;
   const [campusVisited, setCampusVisited] = useState(
@@ -49,8 +54,17 @@ export function AIWorkspaceSidePanel({
     if (visible && tab !== "activity") setCampusVisited(true);
   }, [visible, tab]);
   useEffect(() => {
-    if (!communityAvailable && tab === "community") onTabChange("browser");
-  }, [communityAvailable, tab, onTabChange]);
+    if (websiteRequest)
+      setCommunityAvailable(websiteRequest.site === "community");
+  }, [websiteRequest]);
+  useEffect(() => {
+    if (
+      websiteRequest?.site !== "community" &&
+      !communityAvailable &&
+      tab === "community"
+    )
+      onTabChange("browser");
+  }, [communityAvailable, tab, onTabChange, websiteRequest]);
   const tabs = [
     { id: "activity" as const, label: "执行轨迹", icon: Activity },
     { id: "browser" as const, label: "浏览器", icon: Globe },
@@ -75,6 +89,7 @@ export function AIWorkspaceSidePanel({
       <aside
         id="ai-side-panel"
         className="ai-side-panel"
+        data-active={visible}
         aria-label="AI 辅助侧栏"
         hidden={!open}
         inert={!visible ? true : undefined}
@@ -163,6 +178,7 @@ export function AIWorkspaceSidePanel({
         >
           {campusVisited && (
             <AIBrowserPanel
+              websiteRequest={websiteRequest}
               embedded
               active={visible && tab !== "activity"}
               busy={busy}

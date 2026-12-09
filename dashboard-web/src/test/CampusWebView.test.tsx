@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CampusWebView } from "@/components/CampusWebView";
+import { aiWebsiteEvent, takeAIWebsite } from "@/lib/aiWebsiteNavigation";
 import { invoke, openExternal } from "@/lib/api";
 import { cleanup, fireEvent, render, screen, waitFor } from "@/test/render";
 
@@ -35,6 +36,7 @@ beforeEach(() => {
     },
   );
   localStorage.clear();
+  sessionStorage.clear();
   vi.resetAllMocks();
   vi.mocked(invoke).mockImplementation(
     async (name) =>
@@ -49,20 +51,28 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 describe("校内网页实验入口", () => {
-  it("只发送固定站点与账户，不把网址传给原生桥接", async () => {
-    render(<CampusWebView />);
-    fireEvent.click(await screen.findByText("在应用内打开"));
-    await waitFor(() =>
-      expect(invoke).toHaveBeenCalledWith("campus_web_open", {
+  it("按固定站点和账户交接AI侧栏，校园页不重复打开独立网页", async () => {
+    const opened = vi.fn();
+    window.addEventListener(aiWebsiteEvent, opened);
+    try {
+      render(<CampusWebView />);
+      fireEvent.click(await screen.findByText("在应用内打开"));
+      expect(takeAIWebsite()).toEqual({ site: "canvas", profile: "default" });
+      expect(opened).toHaveBeenCalledTimes(1);
+      expect((opened.mock.calls[0][0] as CustomEvent).detail).toEqual({
         site: "canvas",
         profile: "default",
-      }),
-    );
-    expect(document.querySelector(".campus-web-state")?.textContent).toContain(
-      "页面已加载",
-    );
-    expect(screen.queryByText("已登录")).toBeNull();
+      });
+      expect(
+        vi
+          .mocked(invoke)
+          .mock.calls.some(([name]) => name === "campus_web_open"),
+      ).toBe(false);
+    } finally {
+      window.removeEventListener(aiWebsiteEvent, opened);
+    }
   });
+
   it("取消清除保留登录数据，确认只清除选中账户", async () => {
     render(<CampusWebView />);
     await screen.findByText("Canvas");
@@ -178,13 +188,9 @@ it("reads community from the existing campus entry and opens the original topic"
   });
   render(<CampusWebView />);
   fireEvent.click(await screen.findByRole("button", { name: "读取社区内容" }));
-  await screen.findByText("合成校园话题");
-  fireEvent.click(screen.getByRole("button", { name: "原始链接" }));
-  await waitFor(() =>
-    expect(invoke).toHaveBeenCalledWith("campus_web_open", {
-      site: "community",
-      profile: "default",
-      url: "https://shuiyuan.sjtu.edu.cn/t/123",
-    }),
-  );
+  expect(takeAIWebsite()).toEqual({ site: "community", profile: "default" });
+  expect(screen.queryByLabelText("水源社区阅读")).toBeNull();
+  expect(
+    vi.mocked(invoke).mock.calls.some(([name]) => name === "shuiyuan_list"),
+  ).toBe(false);
 });

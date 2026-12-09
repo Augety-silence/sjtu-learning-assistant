@@ -1,0 +1,9 @@
+.sidebar-websites { margin: 6px 10px; flex-shrink: 0; }
+.sidebar-websites summary { display: flex; align-items: center; gap: 9px; padding: 8px 10px; color: var(--v2-muted); cursor: pointer; font-size: 12px; list-style: none; }
+.sidebar-websites summary::-webkit-details-marker { display: none; }
+.sidebar-websites summary > svg:last-child { margin-left: auto; }
+.sidebar-websites nav { display: grid; gap: 2px; padding: 2px 0 4px 10px; }
+.sidebar-websites nav button { min-width: 0; padding-block: 7px; }
+.sidebar-websites summary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: 5px; }
+
+.ai-websites { max-height: 230px; overflow: auto; scrollbar-gutter: stable; }

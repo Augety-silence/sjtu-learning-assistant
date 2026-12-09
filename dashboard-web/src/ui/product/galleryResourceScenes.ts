@@ -66,6 +66,92 @@ export function resourceSearchKeyword(file: GalleryLocalResource): string {
   );
 }
 
+/** 原有入口与本机原文件使用同一组生产阅读控件，结束时保留可见搜索结果。 */
+export function documentSearchSteps(
+  keyword: string,
+  kind: "text" | "document" | "spreadsheet" = "document",
+  multiple = true,
+  scope?: string,
+): GalleryStep[] {
+  const selector =
+    kind === "text"
+      ? "input[aria-label='搜索文档']"
+      : "input[aria-label='搜索文档正文']";
+  const current =
+    kind === "spreadsheet"
+      ? ".sheet-cell[data-search-current='true']"
+      : "mark[data-search-current='true']";
+  const count = (text: string, label: string): GalleryStep => ({
+    kind: "observe",
+    selector: ".content-search-count",
+    text,
+    label,
+  });
+  const steps: GalleryStep[] = [
+    {
+      kind: "input",
+      selector,
+      value: keyword,
+      label: `输入正文关键词“${keyword}”`,
+    },
+    {
+      kind: "observe",
+      selector: "button[aria-label='下一个匹配']:enabled",
+      label: "等待正文扫描完成",
+    },
+    count("1 /", "读取第一处与匹配总数"),
+    { kind: "observe", selector: current, label: "查看首处正文高亮" },
+    {
+      kind: "click",
+      selector: "button[aria-label='下一个匹配']",
+      label: "移动鼠标并点击下一处匹配",
+    },
+    count(
+      multiple ? "2 /" : "1 /",
+      multiple ? "核验第二处正文定位结果" : "核验唯一匹配循环定位",
+    ),
+    { kind: "observe", selector: current, label: "显示跳转后的正文或单元格" },
+    {
+      kind: "click",
+      selector: "button[aria-label='上一个匹配']",
+      label: "返回上一处匹配",
+    },
+    count("1 /", "确认返回首处"),
+    {
+      kind: "input",
+      selector,
+      value: "此处没有匹配的演示查询",
+      label: "演示未命中关键词",
+    },
+    count(kind === "text" ? "无匹配" : "0 / 0", "显示明确的空结果反馈"),
+    {
+      kind: "observe",
+      selector: "button[aria-label='下一个匹配']:disabled",
+      label: "空结果禁止旧匹配跳转",
+    },
+    {
+      kind: "click",
+      selector: "button[aria-label='清除搜索']",
+      label: "清除关键词并恢复阅读",
+    },
+    { kind: "observe", selector, value: "", label: "回读已清空的正文搜索框" },
+    {
+      kind: "input",
+      selector,
+      value: keyword,
+      label: "重新搜索并保留可见结果",
+    },
+    count("1 /", "核验恢复首处结果"),
+    {
+      kind: "click",
+      selector: "button[aria-label='下一个匹配']",
+      label: "再次定位下一处便于手动继续",
+    },
+    count(multiple ? "2 /" : "1 /", "保留当前搜索位置与匹配数量"),
+  ];
+  return scope ? steps.map((step) => ({ ...step, scope })) : steps;
+}
+
 export function createResourceGalleryScenes(
   files = getGalleryLocalResources()?.resources || [],
 ): GalleryScene[] {

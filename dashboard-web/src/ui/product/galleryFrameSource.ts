@@ -7,7 +7,11 @@ function sourceDocument(scene: GalleryScene) {
   if (!doc) return undefined;
   const setup =
     "<script>window.__SJTU_GALLERY_SCENE__=" +
-    JSON.stringify({ view: scene.view, scenario: scene.scenario }) +
+    JSON.stringify({
+      id: scene.id,
+      view: scene.view,
+      scenario: scene.scenario,
+    }) +
     ";<" +
     "/script>";
   return doc.replace("<head>", "<head>" + setup);

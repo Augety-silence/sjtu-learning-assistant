@@ -40,6 +40,13 @@ import {
   draftSession,
 } from "@/lib/aiDrafts";
 import {
+  type AIWebsiteId,
+  type AIWebsiteRequest,
+  aiWebsiteEvent,
+  isAIWebsiteRequest,
+  takeAIWebsite,
+} from "@/lib/aiWebsiteNavigation";
+import {
   AI_CHAT_STREAM_EVENT,
   clearAiWorkspace,
   createAiChatSession,
@@ -229,10 +236,17 @@ export function AIChatView({
   const [canRetry, setCanRetry] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [motionMessageIds, setMotionMessageIds] = useState<string[]>([]);
+  const [websiteRequest, setWebsiteRequest] = useState<AIWebsiteRequest | null>(
+    takeAIWebsite,
+  );
   const [sideOpen, setSideOpen] = useState(
-    () => localStorage.getItem("sjtu.ai.browser-open") === "true",
+    () =>
+      Boolean(websiteRequest) ||
+      localStorage.getItem("sjtu.ai.browser-open") === "true",
   );
   const [sideTab, setSideTab] = useState<AISideTab>(() => {
+    if (websiteRequest)
+      return websiteRequest.site === "community" ? "community" : "browser";
     const saved = localStorage.getItem("sjtu.ai.side-tab");
     if (saved === "activity" || saved === "browser" || saved === "community")
       return saved;
@@ -625,7 +639,24 @@ export function AIChatView({
     rightStorageKey: "sjtu.ai.browser-width",
   });
   const mainSidebar = useMainSidebar();
+  const openWebsite = (request: AIWebsiteRequest) => {
+    takeAIWebsite();
+    setWebsiteRequest(request);
+    setConfigPage(null);
+    setHistoryOpen(false);
+    setSideTab(request.site === "community" ? "community" : "browser");
+    setSideOpen(true);
+  };
+  useEffect(() => {
+    const open = (event: Event) => {
+      const request: unknown = (event as CustomEvent).detail;
+      if (isAIWebsiteRequest(request)) openWebsite(request);
+    };
+    window.addEventListener(aiWebsiteEvent, open);
+    return () => window.removeEventListener(aiWebsiteEvent, open);
+  }, []);
   const toggleBrowser = () => {
+    setHistoryOpen(false);
     setConfigPage(null);
     setSideTab("browser");
     setSideOpen(configPage !== null || !browserOpen);
@@ -1802,6 +1833,7 @@ export function AIChatView({
       as="main"
       sequence="manual"
       className="ai-workspace"
+      data-navigation-open={historyOpen}
       onDragEnter={handleDragEnter}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
@@ -1837,6 +1869,9 @@ export function AIChatView({
             onDeleteSession={(id) => void removeSession(id)}
             browserOpen={browserOpen}
             onBrowser={toggleBrowser}
+            onWebsite={(site: AIWebsiteId) =>
+              openWebsite({ site, profile: "default" })
+            }
             page={configPage}
             onPage={setConfigPage}
           />
@@ -2167,6 +2202,7 @@ export function AIChatView({
         </section>
 
         <AIWorkspaceSidePanel
+          websiteRequest={websiteRequest}
           open={sideOpen && !configPage}
           active={isPresent}
           tab={sideTab}

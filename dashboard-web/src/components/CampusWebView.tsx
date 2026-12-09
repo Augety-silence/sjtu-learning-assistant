@@ -10,8 +10,12 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { CampusBrowserScreen } from "@/components/CampusBrowserScreen";
-import { ShuiyuanPanel } from "@/components/ShuiyuanPanel";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
+import {
+  type AIWebsiteId,
+  aiWebsites,
+  requestAIWebsite,
+} from "@/lib/aiWebsiteNavigation";
 import { invoke, openExternal } from "@/lib/api";
 import { V2Button, V2Dialog } from "@/v2/primitives";
 import "./campus-web.css";
@@ -45,13 +49,12 @@ const phases: Record<string, string> = {
 };
 export function CampusWebView() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
-  const [profile, setProfile] = useState(() =>
+  const [profile, setProfile] = useState<"default" | "secondary">(() =>
     localStorage.getItem("sjtu.campus-web.profile") === "secondary"
       ? "secondary"
       : "default",
   );
   const [browserSite, setBrowserSite] = useState<Site | null>(null);
-  const [communityReading, setCommunityReading] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<
@@ -106,6 +109,11 @@ export function CampusWebView() {
             value={profile}
             disabled={busy}
             onChange={(event) => {
+              if (
+                event.target.value !== "default" &&
+                event.target.value !== "secondary"
+              )
+                return;
               setProfile(event.target.value);
               localStorage.setItem(
                 "sjtu.campus-web.profile",
@@ -165,7 +173,7 @@ export function CampusWebView() {
                 {site.id === "community" && snapshot.supported && (
                   <V2Button
                     disabled={busy}
-                    onClick={() => setCommunityReading((value) => !value)}
+                    onClick={() => requestAIWebsite("community", profile)}
                   >
                     读取社区内容
                   </V2Button>
@@ -173,7 +181,15 @@ export function CampusWebView() {
                 {snapshot.supported && (
                   <V2Button
                     disabled={busy || state?.phase === "clearing"}
-                    onClick={() => setBrowserSite(site)}
+                    onClick={() => {
+                      if (site.id === "drive" && profile === "default")
+                        setBrowserSite(site);
+                      else if (
+                        aiWebsites.some((website) => website.id === site.id)
+                      )
+                        requestAIWebsite(site.id as AIWebsiteId, profile);
+                      else setBrowserSite(site);
+                    }}
                   >
                     <RefreshCw size={15} />
                     {site.id === "drive" && profile === "default"
@@ -194,17 +210,6 @@ export function CampusWebView() {
           );
         })}
       </div>
-      {communityReading && (
-        <ShuiyuanPanel
-          profile={profile}
-          onOpenOfficial={(url) => {
-            const site = snapshot?.sites.find(
-              (item) => item.id === "community",
-            );
-            if (site) setBrowserSite({ ...site, ...(url ? { url } : {}) });
-          }}
-        />
-      )}
       {profile === "default" && snapshot?.cloud_connection?.status && (
         <p className="campus-web-note" role="status">
           {

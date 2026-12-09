@@ -256,3 +256,66 @@ it("全部新增功能类别和原有入口都在实际目录可点击", () => {
       within(nav).getByText(scene.name, { exact: true }).closest("button"),
     ).toBeTruthy();
 });
+
+it("定位与点击波纹显示时不绘制粘在控件上的矩形框，暂停仍清理反馈", async () => {
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const { ProductGallery: LiveGallery } = await import(
+    "@/ui/product/ProductGallery"
+  );
+  const playback = await import("@/ui/product/productGalleryPlayback");
+  const motion = await import("@/ui/product/galleryPointerMotion");
+  const doc = child("<main>本周课程讨论安排<button>打开正文</button></main>");
+  Object.defineProperty(doc.body, "innerText", {
+    configurable: true,
+    get() {
+      return this.textContent || "";
+    },
+  });
+  vi.spyOn(
+    HTMLIFrameElement.prototype,
+    "contentDocument",
+    "get",
+  ).mockReturnValue(doc);
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({
+      matches: false,
+      addEventListener() {},
+      removeEventListener() {},
+    })),
+  );
+  const move = vi.spyOn(motion, "moveGalleryPointer").mockResolvedValue();
+  vi.spyOn(playback, "playGalleryStep").mockImplementation(
+    async (document, step, signal, position) => {
+      await position(document.querySelector("button"));
+      await new Promise<void>((resolve) => {
+        if (signal.aborted) resolve();
+        else signal.addEventListener("abort", () => resolve(), { once: true });
+      });
+      return { label: step.label, status: "passed", detail: "定位测试" };
+    },
+  );
+  render(<LiveGallery />);
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  expect(
+    (window.__SJTU_GALLERY__!.snapshot() as { ready: boolean }).ready,
+  ).toBe(true);
+  let task: Promise<unknown> | undefined;
+  await act(async () => {
+    task = window.__SJTU_GALLERY__!.run();
+    await vi.advanceTimersByTimeAsync(600);
+  });
+  expect(move).toHaveBeenCalled();
+  expect(document.querySelector(".gallery-moving-pointer")).toBeTruthy();
+  expect(document.querySelector(".gallery-pointer")).toBeNull();
+  act(() => doc.querySelector<HTMLButtonElement>("button")!.click());
+  expect(document.querySelector(".gallery-click-pulse")).toBeTruthy();
+  expect(document.querySelector(".gallery-pointer")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "暂停" }));
+  await task;
+  expect(document.querySelector(".gallery-click-pulse")).toBeNull();
+  expect(
+    (document.querySelector(".gallery-moving-pointer") as HTMLElement).style
+      .opacity,
+  ).toBe("0");
+});

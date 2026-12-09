@@ -122,6 +122,11 @@ for (const scene of systemGalleryScenes)
           bottom: 36,
           toJSON() {},
         } as DOMRect);
+        Object.defineProperty(
+          doc.defaultView!.Element.prototype,
+          "scrollIntoView",
+          { configurable: true, value: vi.fn() },
+        );
         fireEvent.load(frame);
       }
     });

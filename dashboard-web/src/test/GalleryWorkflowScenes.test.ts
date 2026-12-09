@@ -36,7 +36,7 @@ describe("工作流自动演示脚本", () => {
             expect(() => document.querySelector(selector)).not.toThrow();
     }
   });
-  it("媒体必须取消后重试；云盘演示不虚构安装入口", () => {
+  it("媒体展示新增学习材料；云盘演示不虚构安装入口", () => {
     const scenes = createWorkflowGalleryScenes();
     expect(
       scenes.some((scene) => scene.id === "workflow-archive-restore"),
@@ -44,9 +44,7 @@ describe("工作流自动演示脚本", () => {
     const media = scenes
       .find((scene) => scene.id === "workflow-media-cancel")!
       .steps.map((step) => step.text);
-    expect(media.indexOf("取消任务")).toBeLessThan(
-      media.indexOf("重新生成课堂材料"),
-    );
+    expect(media).not.toContain("取消任务");
     expect(media.indexOf("重新生成课堂材料")).toBeLessThan(
       media.indexOf("课堂材料已就绪"),
     );

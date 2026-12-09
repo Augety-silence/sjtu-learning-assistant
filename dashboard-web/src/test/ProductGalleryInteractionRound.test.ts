@@ -274,11 +274,11 @@ describe("来源跳转与再次提问", () => {
     );
   });
   it("实际社区阅读返回、空结果和清空恢复均不保留旧列表", async () => {
-    render(createElement(ProductPreview, { view: "campus-web" }));
-    await screen.findByText("交大邮箱");
     const scene = galleryScenes.find(
       (entry) => entry.id === "product-campus-web",
     )!;
+    render(createElement(ProductPreview, { view: scene.view }));
+    await screen.findByText("本周课程讨论安排");
     for (const step of scene.steps) {
       const result = await playGalleryStep(
         document,
