@@ -92,3 +92,25 @@ macOS 隔离 HOME 使用真实路径 /private/tmp，/tmp 符号链接会触发�
 本轮完整pytest2956项/936子测试/1跳过；前端110文件827项、Biome374、TS/生产构建、Storybook类型、实际built CSS WebKit通过。仍从dashboard-web正确cwd执行scripts/check-input-cascade.py --built；无窗口focus模拟不能代替真实键盘焦点。环境使用本机既有Python及Node22.22.0/npm10.9.4、隔离HOME与合成传输，测试/回执留/private/tmp。
 
 正常软件保持2795f4b的2.1.4/PID8821已验收安装基线，新源码尚未实装；用户暂停云端指示继续有效，本轮无CI/fetch/push。源代码与最终维护HEAD只在本机，版本2.1.4，未发行/移动标签或改变用户配置。
+
+## 2026-12-09 全页面交互与动效本机验收
+
+起点 `f388e4d94ac4abc0c645ca288c224b3002f4bb4f`；源码提交 `a5b41f358f1cabacd7ff6b9ec9f76ac74ece7331`。固定主仓库 `/Users/bytedance/Projects/sjtu-sso-2.1.0`、origin `https://github.com/Augety-silence/sjtu-learning-assistant.git`、分支 `aime/1796044800-sso-210` 保持。每个 Agent 实际五项 Git 核对，保留已有工作；共享索引、提交和文档由主 Agent 管理。维护 HEAD 为本节所在提交，完整身份由收尾 `git rev-parse HEAD` 回读定位。
+
+在固定仓库用现有Node依赖构建单HTML：
+
+```sh
+node scripts/build_product_gallery.mjs /private/tmp/sjtu-ui-gallery-local
+node --test scripts/build_product_gallery.test.mjs
+npm --prefix dashboard-web test -- src/test/ProductGallery.test.ts src/test/GalleryViewportFixture.test.ts src/test/ScrollMotionGallery.test.ts src/test/ProductPreview.test.tsx --maxWorkers=1
+```
+
+开发入口为 `/tests/fixtures/product-gallery.html`；目录包含38个生产/状态/旧专项入口。导出器拒绝仓库及整个子树作为输出目录，使用空envDir保留真实配置与生产dist。所有资源内嵌，Blob文档和Worker仅读取合成资源；未知操作或外部读取明确失败。测试按真实结果判定，PDF必须绘制、视频必须播放，不以文字存在或容器存在代替成功。
+
+最终冻结源码：前端 114 文件/868 项全部通过；lint 386 文件、TypeScript与生产构建、Storybook类型、exporter 6 项及diff检查通过。全量/静态检查源码指纹 `550c4085e087ef6ec08e7e19e88fe067a307afafd04115778e43b9812c93ac79`，日志位于 `/private/tmp/sjtu-ui-final-20261209/blob-final-summary.json`；构建使用隔离 HOME、空 envDir 与仓库外 outDir。111/854、112/862、112/863和113/865等中间结果分别保留，不归作最后新增代码结果。Python及其测试本批未改，未重跑后端；上一轮2956/936/1仅作为接续基线。
+
+真实本机 Chrome：源码入口38/38和两种窄窗76/76对应离线Blob承载改造前，生产App/组件此后未变；最终Blob版单HTML另有38/38及390×600、768×500共76/76全部通过，严格对应06cfb6f产物。临时Vite停止后端口connect_ex=61，PDF、视频、AI对话与水源社区四条关键流程全部步骤再次通过，外部资源请求为0。主栏受控PointerEvent拖到左右、宽度340边界、取消恢复与cursor/userSelect清理均实际通过。 各页检查真实控件、输入回读、选中/展开/正文、错误和视口；PDF要求非白Canvas，视频要求实际加载并推进时间。媒体、社区与AI内容均为明确标注的自编合成数据，AI回复不调用真实模型。
+
+唯一最终交互文件：`/Users/bytedance/Downloads/SJTU-页面交互与动效验收-20261209.html`，20454311字节，SHA256 `06cfb6fbdc260740ee59d3101870355c6bddde930bbee68e08194cef72fb590e`；与工作区交付文件逐字节一致。包含11完整产品页、3反馈状态及24旧专项入口；可逐页自动演示或直接点击、输入、暂停及重播。434内嵌资源逐字节审计，动态JS/CSS、视频、PDF字体/CMap与Worker资源均在HTML内。源码及170个内嵌文本资源秘密模式扫描通过，仓库8个非UTF-8文件和264个内嵌二进制资源未作文本秘密扫描。
+
+正常安装应用仍为2.1.4、此前2795f4b生产基线，本轮没有实装新源码或更改登录配置；旧正常软件水源授权/付费模型验收不套用于本批。此轮属于macOS Chrome合成交互及受控DOM事件验收，不扩展到Windows、真实触屏、全部原生WebView或复杂Office实机。Office夹具展示自编笔记的实际差异，未声称复杂DOCX/PPTX全量渲染。遵循用户暂停云端要求，无fetch、push、GitHub/CI请求或部署；本批提交仅留本机，没有对应新CI。临时Vite已停止，浏览器会话已归还；收尾工作区以本机Git核对为准。后续实装和云端同步按用户新任务接续，版本与发行标签保持。

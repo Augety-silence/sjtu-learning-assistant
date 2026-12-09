@@ -399,3 +399,28 @@ Mac首轮未获得runner，排队15分钟后取消，官方check明确说明host
 维护提交33ea95a6266c07177da7b5c99413dbac2b2afdb3已正常push；本机HEAD、origin工作分支、GitHub commit API及GitHub ref API均回读同一完整SHA，工作区干净。相较实装/测试源码33cbcf7仅四份既有维护文档差异，正常App PID73926仍运行；没有并发新增提交、强推或提交配置/依赖/构建产物。文档17份/150本地链接/版本2.1.4、秘密模式（8个非UTF-8未作文本扫描）和diff检查通过。
 
 本次CI收尾文档为本节所在提交，完整最终维护HEAD仍以本机/远端/GitHub三方回读定位；源码、正常包与CI headSha仍为33cbcf7ae81ee02d41c7be9b1a5a24505226de58。CI当前五项success、两端包in_progress，未声称全部成功；真实正常软件P0与P1结果已经取得并保留窗口，待CI最终结果独立补回读。
+
+## 2026-12-09 全页面交互与动效本机验收
+
+起点 `f388e4d94ac4abc0c645ca288c224b3002f4bb4f`；源码提交 `a5b41f358f1cabacd7ff6b9ec9f76ac74ece7331`。固定主仓库 `/Users/bytedance/Projects/sjtu-sso-2.1.0`、origin `https://github.com/Augety-silence/sjtu-learning-assistant.git`、分支 `aime/1796044800-sso-210` 保持。每个 Agent 实际五项 Git 核对，保留已有工作；共享索引、提交和文档由主 Agent 管理。维护 HEAD 为本节所在提交，完整身份由收尾 `git rev-parse HEAD` 回读定位。
+
+|唯一负责人|修改责任与实际结果|
+|---|---|
+|ui_notification_audit|Toast.tsx、Toast.test.tsx、features.css通知规则：默认普通4500ms、错误6500ms；最多4条、最长15000ms；鼠标累计5秒宽限、键盘聚焦保持至失焦；清理淘汰计时器及更新进度。另只读执行最终全量与静态检查。|
+|ui_overlay_audit|ExtensionConfigDialog.tsx、AIExternalMCPSearch.test.tsx、KnowledgeMCPService.test.tsx：默认稳定外框；受控WebKit原加载/导入展开上移约157/146px，修后0。其后只读定位主栏与辅助栏入口。|
+|ui_html_gallery|product目录全部本批变更、其余变更前端回归/旧仿真TSX、24旧HTML与2新入口、build_product_gallery.mjs及Node测试：复用生产App；补全合成Bridge和真实播放断言，修窄屏/URL/离线资源，管理Blob文档生命周期。其它生产功能未重写。|
+|主Agent|五份现有维护文档、跨模块逐页Chrome/几何/媒体/离线验证、文件同步与SHA检查、本地Git提交及收尾。所有Agent明确同库协作，不覆盖或回滚他人修改。|
+
+最终冻结源码：前端 114 文件/868 项全部通过；lint 386 文件、TypeScript与生产构建、Storybook类型、exporter 6 项及diff检查通过。全量/静态检查源码指纹 `550c4085e087ef6ec08e7e19e88fe067a307afafd04115778e43b9812c93ac79`，日志位于 `/private/tmp/sjtu-ui-final-20261209/blob-final-summary.json`；构建使用隔离 HOME、空 envDir 与仓库外 outDir。111/854、112/862、112/863和113/865等中间结果分别保留，不归作最后新增代码结果。Python及其测试本批未改，未重跑后端；上一轮2956/936/1仅作为接续基线。
+
+真实本机 Chrome：源码入口38/38和两种窄窗76/76对应离线Blob承载改造前，生产App/组件此后未变；最终Blob版单HTML另有38/38及390×600、768×500共76/76全部通过，严格对应06cfb6f产物。临时Vite停止后端口connect_ex=61，PDF、视频、AI对话与水源社区四条关键流程全部步骤再次通过，外部资源请求为0。主栏受控PointerEvent拖到左右、宽度340边界、取消恢复与cursor/userSelect清理均实际通过。 各页检查真实控件、输入回读、选中/展开/正文、错误和视口；PDF要求非白Canvas，视频要求实际加载并推进时间。媒体、社区与AI内容均为明确标注的自编合成数据，AI回复不调用真实模型。
+
+配置加载→完成、导入收起→展开的标题Y与外框高度变化均0；两种窄窗外框完整，768×500正文实际scrollTop=90。主栏左右停靠、192/340宽度、390抽屉248宽与标题焦点，AI辅助栏320/710宽度、390覆盖358宽、Tab切换及关闭回焦点已实际复核；不将最初旧文档/HMR样本的零矩形计作产品故障。加载中关闭后等待晚到结果，窗口保持关闭。
+
+唯一最终交互文件：`/Users/bytedance/Downloads/SJTU-页面交互与动效验收-20261209.html`，20454311字节，SHA256 `06cfb6fbdc260740ee59d3101870355c6bddde930bbee68e08194cef72fb590e`；与工作区交付文件逐字节一致。包含11完整产品页、3反馈状态及24旧专项入口；可逐页自动演示或直接点击、输入、暂停及重播。434内嵌资源逐字节审计，动态JS/CSS、视频、PDF字体/CMap与Worker资源均在HTML内。源码及170个内嵌文本资源秘密模式扫描通过，仓库8个非UTF-8文件和264个内嵌二进制资源未作文本秘密扫描。
+
+失败证据保留：首live29/38通过与9失败；后37/38的一处知识标题误用；7个旧夹具在两种窄窗14次溢出；单HTML路由about:srcdoc和Vite裸MP4名两类URL错误。分别补齐契约/选择器、生产样式标记/盒模型/实际视频容器、绝对URL的hash与裸资源重写后复验。旧字符串过滤的进程内消融实际复现MP4 Invalid URL；srcdoc带hash的宿主读取限制经同源Blob合成试验定位，离线页改同源Blob并释放切页/重播/卸载URL，嵌套页面同样处理。
+
+本机file://自动导航明确返回url_not_allowed；没有更换浏览器引擎或绕过入口。最终验收使用同一单HTML原样本机加载，并在停止服务后完成关键流程，不将其记作file://直接自动导航成功。最终文件仍按用户指定HTML格式交付，位于下载目录。
+
+正常安装应用仍为2.1.4、此前2795f4b生产基线，本轮没有实装新源码或更改登录配置；旧正常软件水源授权/付费模型验收不套用于本批。此轮属于macOS Chrome合成交互及受控DOM事件验收，不扩展到Windows、真实触屏、全部原生WebView或复杂Office实机。Office夹具展示自编笔记的实际差异，未声称复杂DOCX/PPTX全量渲染。遵循用户暂停云端要求，无fetch、push、GitHub/CI请求或部署；本批提交仅留本机，没有对应新CI。临时Vite已停止，浏览器会话已归还；收尾工作区以本机Git核对为准。后续实装和云端同步按用户新任务接续，版本与发行标签保持。
