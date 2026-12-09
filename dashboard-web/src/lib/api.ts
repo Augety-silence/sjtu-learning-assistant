@@ -69,6 +69,7 @@ export type PreparedMail = {
   attachments?: MailAttachment[];
 };
 export type MailDelivery = {
+  preview?: boolean;
   draft_id: string;
   status: "draft" | "sending" | "submitted" | "failed" | "unknown";
   message: string;

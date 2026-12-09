@@ -1,4 +1,5 @@
 import {
+  ArrowUpRight,
   BookOpen,
   FileText,
   GraduationCap,
@@ -7,6 +8,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { useState } from "react";
+import { getGalleryLocalResources } from "./galleryLocalResources";
 import { getLocalExcerpts } from "./localExcerptPreview";
 
 export function GalleryHeader({
@@ -17,6 +19,7 @@ export function GalleryHeader({
   onSelect: (id: string) => void;
 }) {
   const local = getLocalExcerpts();
+  const resources = getGalleryLocalResources();
   const [tab, setTab] = useState<
     "courses" | "assignments" | "files" | "announcements"
   >("courses");
@@ -72,6 +75,45 @@ export function GalleryHeader({
           <span className="gallery-simulated">AI 输出为仿真</span>
         </div>
       </header>
+      {resources && (
+        <section className="gallery-originals" aria-label="本机原文件">
+          <div className="gallery-local-heading">
+            <strong>本机原文件 · 可阅读、引用与下载</strong>
+            <small>
+              {resources.resources.length} 份 ·{" "}
+              {Math.round(
+                resources.resources.reduce((n, f) => n + f.bytes, 0) / 1024,
+              )}{" "}
+              KB · {new Date(resources.capturedAt).toLocaleString("zh-CN")}
+            </small>
+          </div>
+          <div className="gallery-original-grid">
+            {resources.resources.map((file) => (
+              <button
+                key={file.id}
+                onClick={() => onSelect(`resource-${file.id}`)}
+              >
+                <span className="gallery-original-format">
+                  {file.name.split(".").at(-1)?.toUpperCase()}
+                </span>
+                <strong>{file.name}</strong>
+                <span>
+                  {file.course} · {(file.bytes / 1024).toFixed(1)} KB
+                  {file.pageCount ? ` · ${file.pageCount}页` : ""}
+                </span>
+                <small title={file.sha256}>
+                  SHA256 {file.sha256.slice(0, 12)}… <ArrowUpRight size={14} />
+                </small>
+              </button>
+            ))}
+          </div>
+          {resources.errors.map((item) => (
+            <p role="alert" key={item.id}>
+              {item.name}：{item.message}
+            </p>
+          ))}
+        </section>
+      )}
       {local ? (
         <section className="gallery-local" aria-label="本机数据节选">
           <div className="gallery-local-heading">
@@ -100,7 +142,7 @@ export function GalleryHeader({
                   <strong>{value.toLocaleString()}</strong>
                   <span>{label}</span>
                 </div>
-                <span className="gallery-stat-arrow">↗</span>
+                <ArrowUpRight className="gallery-stat-arrow" size={14} />
               </button>
             ))}
           </div>
@@ -192,7 +234,7 @@ export function GalleryHeader({
               </div>
               <p>
                 {local.scope}
-                。历史截止时间原样保留；文件展示元数据，正文预览采用已标注夹具。以上统计来自本机缓存，未执行在线同步。
+                。历史截止时间原样保留；缓存节选仅展示已读取元数据；下方“本机原文件”提供实际正文与文件字节。以上统计来自本机缓存，未执行在线同步。
               </p>
             </div>
           )}

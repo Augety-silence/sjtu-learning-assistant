@@ -838,6 +838,8 @@ export interface AssignmentItem {
 }
 
 export interface SubmissionResult {
+  /** 隔离HTML仿真结果；正常Canvas响应没有此标记。 */
+  preview?: boolean;
   verified: boolean;
   status: string;
   message: string | null;

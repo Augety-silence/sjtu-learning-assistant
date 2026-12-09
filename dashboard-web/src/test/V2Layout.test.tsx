@@ -196,8 +196,9 @@ describe("2.0 全新页面与真实行为", () => {
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     expect(readPersonalEvents()).toHaveLength(1);
     expect(readPersonalEvents()[0].title).toBe("更新后的复习安排");
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByRole("button", { name: "删除" }));
+    expect(screen.getByRole("dialog", { name: "确认删除日程" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "确认删除日程" }));
     expect(readPersonalEvents()).toHaveLength(0);
   });
   it("创建弹窗取消后保留标题，并校验时间顺序", () => {

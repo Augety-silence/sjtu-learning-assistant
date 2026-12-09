@@ -321,7 +321,7 @@ it("有本机节选时才启用真实标题流程，空节选保持38入口", ()
     announcements: [{ title: "缓存公告", posted_at: null, course: "缓存课程" }],
   };
   const configured = withLocalGallerySteps(galleryScenes, excerpts);
-  expect(configured).toHaveLength(38);
+  expect(configured).toHaveLength(galleryScenes.length);
   expect(
     configured
       .find((entry) => entry.id === "product-messages")!

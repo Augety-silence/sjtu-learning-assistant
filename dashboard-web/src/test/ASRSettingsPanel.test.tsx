@@ -66,20 +66,20 @@ describe("独立语音设置", () => {
     ).toBe("");
   });
   it("确认后选择音频，结果可任意选择复制", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     vi.mocked(transcribeSelectedAudio).mockResolvedValue({
       text: "课堂测试内容",
     });
     render(<ASRSettingsPanel status={status} onChange={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "选择音频并转写" }));
+    fireEvent.click(screen.getByRole("button", { name: "确认选择音频" }));
     expect(
       await screen.findByLabelText("语音识别结果，可选择复制"),
     ).toHaveProperty("value", "课堂测试内容");
   });
   it("取消外发授权不调用识别接口", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(false);
     render(<ASRSettingsPanel status={status} onChange={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "选择音频并转写" }));
+    fireEvent.click(screen.getByRole("button", { name: "取消转写" }));
     await waitFor(() =>
       expect(
         screen
@@ -90,13 +90,13 @@ describe("独立语音设置", () => {
     expect(transcribeSelectedAudio).not.toHaveBeenCalled();
   });
   it("余额不足时保留明确错误和控制台入口，不自动重复转写", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     vi.mocked(transcribeSelectedAudio).mockRejectedValue(
       new Error("语音识别失败（HTTP 402）：账户欠费或可用余额不足。"),
     );
     vi.mocked(openExternal).mockResolvedValue({ status: "opened" });
     render(<ASRSettingsPanel status={status} onChange={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "选择音频并转写" }));
+    fireEvent.click(screen.getByRole("button", { name: "确认选择音频" }));
     expect(await screen.findByRole("alert")).toHaveProperty(
       "textContent",
       "语音识别失败（HTTP 402）：账户欠费或可用余额不足。",
@@ -143,7 +143,6 @@ describe("交大语音来源", () => {
     expect(changed).toHaveBeenCalledWith({ ...status, asr_provider: "sjtu" });
   });
   it("无语音密钥时允许交大文件转写，返回原文", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     vi.mocked(transcribeSelectedAudio).mockResolvedValue({
       text: "原始语音文字",
     });
@@ -154,6 +153,7 @@ describe("交大语音来源", () => {
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: "选择音频并转写" }));
+    fireEvent.click(screen.getByRole("button", { name: "确认选择音频" }));
     expect(
       await screen.findByLabelText("语音识别结果，可选择复制"),
     ).toHaveProperty("value", "原始语音文字");

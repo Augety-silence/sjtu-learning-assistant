@@ -108,12 +108,16 @@ describe("BackupView", () => {
     fireEvent.click(option);
     const start = screen.getByRole("button", { name: "归档至云端" });
     fireEvent.click(start);
-    expect(confirm).toHaveBeenCalledOnce();
+    expect(
+      screen.getByRole("dialog", { name: "确认归档并释放空间" }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "取消归档" }));
     expect(startCloudBackup).not.toHaveBeenCalled();
 
     fireEvent.click(start);
+    fireEvent.click(screen.getByRole("button", { name: "确认归档" }));
     await waitFor(() => expect(startCloudBackup).toHaveBeenCalledWith(true));
-    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(confirm).not.toHaveBeenCalled();
   });
 
   it("运行时约每秒轮询，并在 finished 后展示完整结果", async () => {

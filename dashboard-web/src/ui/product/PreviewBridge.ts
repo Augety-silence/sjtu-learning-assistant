@@ -2,12 +2,19 @@ import type { BridgeResponse } from "@/lib/api";
 import type { ThemeMode } from "@/lib/types";
 import { version } from "../../../package.json";
 import { createAIPreview } from "./aiPreview";
-import { createCalendarPreview } from "./calendarPreview";
 import { createCommunityPreview } from "./communityPreview";
 import { slideDataUrl } from "./documentPreview";
 import { createDrivePreview } from "./drivePreview";
 import { extraProductData } from "./extraProductData";
 import { createProductData } from "./fixtures";
+import { createGalleryAcademicPreview } from "./galleryAcademicPreview";
+import { createGalleryAISettingsPreview } from "./galleryAISettingsPreview";
+import { createGalleryAssignmentsPreview } from "./galleryAssignmentsPreview";
+import { createGalleryCalendarPreview } from "./galleryCalendarPreview";
+import { createGalleryMailPreview } from "./galleryMailPreview";
+import { createGalleryResourceReader } from "./galleryResourceReader";
+import { createGallerySettingsPreview } from "./gallerySettingsPreview";
+import { createGalleryWorkflowPreview } from "./galleryWorkflowPreview";
 import { createKnowledgePreview } from "./knowledgePreview";
 import { createProductReader } from "./readProductData";
 
@@ -17,15 +24,27 @@ export function createPreviewBridge(
   scenario: PreviewScenario = "ready",
 ) {
   const data = createProductData(theme);
+  const aiReader = createAIPreview(
+    data,
+    typeof window !== "undefined" && window.__SJTU_GALLERY_SCENE__
+      ? 3500
+      : 1500,
+  );
+  const resourceReader = createGalleryResourceReader(data),
+    workflowReader = createGalleryWorkflowPreview(data);
+  const stateReaders = [
+    createGallerySettingsPreview(data),
+    createGalleryAISettingsPreview(data),
+    createGalleryAcademicPreview(data),
+    createGalleryAssignmentsPreview(data),
+    resourceReader,
+    workflowReader,
+    createGalleryMailPreview(data),
+  ];
   const readers = [
-    createAIPreview(
-      data,
-      typeof window !== "undefined" && window.__SJTU_GALLERY_SCENE__
-        ? 3500
-        : 1500,
-    ),
+    aiReader,
     createCommunityPreview(),
-    createCalendarPreview(data),
+    createGalleryCalendarPreview(data),
     createDrivePreview(),
     createKnowledgePreview(),
     createProductReader(data),
@@ -166,6 +185,58 @@ export function createPreviewBridge(
           ].includes(action)
         )
           return fail("演示：数据暂时无法读取，请重试。", "preview_read_error");
+        if (
+          action === "compiled_knowledge_sources" ||
+          (action === "compiled_knowledge_search" && !payload.source_id)
+        ) {
+          const resource = await resourceReader(action, {
+            ...payload,
+            offset: 0,
+            limit: 100,
+          });
+          const compiled = await workflowReader(action, {
+            ...payload,
+            offset: 0,
+            limit: 100,
+          });
+          if (resource && compiled) {
+            const first = resource as {
+              items: { id: string }[];
+              folders?: unknown[];
+              issues?: unknown[];
+            };
+            const second = compiled as typeof first;
+            const items = Array.from(
+              new Map(
+                [...first.items, ...second.items].map((item) => [
+                  item.id,
+                  item,
+                ]),
+              ).values(),
+            );
+            if (action === "compiled_knowledge_sources")
+              return succeed({ ...first, items, count: items.length });
+            const offset = Math.max(0, Number(payload.offset || 0)),
+              limit = Math.max(1, Math.min(100, Number(payload.limit || 20)));
+            return succeed({
+              ...first,
+              items: items.slice(offset, offset + limit),
+              count: items.length,
+              next_offset:
+                offset + limit < items.length ? offset + limit : null,
+              folders: [...(first.folders || []), ...(second.folders || [])],
+              issues: [...(first.issues || []), ...(second.issues || [])],
+            });
+          }
+        }
+        for (const reader of stateReaders) {
+          const value = await reader(action, payload);
+          if (value !== undefined) return succeed(value);
+        }
+        if (action.startsWith("ai_file_change_")) {
+          const value = await aiReader(action, payload);
+          if (value !== undefined) return succeed(value);
+        }
         if (action === "update_status")
           return succeed({
             phase: "idle",
@@ -310,7 +381,7 @@ export function createPreviewBridge(
             text: "# 学习笔记\n\n词袋与 TF-IDF 模型对比。",
           });
         for (const reader of readers) {
-          let value = reader(action, payload);
+          let value = await reader(action, payload);
           if (value === undefined) continue;
           if (scenario === "empty" && action === "overview")
             value = {

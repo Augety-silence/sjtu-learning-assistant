@@ -263,7 +263,13 @@ export function MailComposer({
       >
         <header>
           <h2 id={title}>
-            {finished ? "邮件已提交" : prepared ? "确认发送" : "写邮件"}
+            {finished
+              ? result?.preview
+                ? "仿真邮件已提交"
+                : "邮件已提交"
+              : prepared
+                ? "确认发送"
+                : "写邮件"}
           </h2>
           <button
             type="button"

@@ -1,6 +1,10 @@
 import type { ViewName } from "@/lib/types";
+import { getAcademicGalleryScenes } from "./academicGalleryScenes";
+import { getGalleryLocalResources } from "./galleryLocalResources";
 import { getLocalExcerpts, type LocalExcerpts } from "./localExcerptPreview";
 import type { PreviewScenario } from "./PreviewBridge";
+import { systemGalleryScenes } from "./systemGalleryScenes";
+import { workflowGalleryScenes } from "./workflowGalleryScenes";
 export type GalleryStep = {
   kind: "observe" | "click" | "input" | "explore" | "explore-input";
   label: string;
@@ -1462,7 +1466,389 @@ export function withLocalGallerySteps(
       : scene;
   });
 }
-export const galleryScenes = withLocalGallerySteps(
+const legacyScenes = withLocalGallerySteps(
   existingGalleryScenes,
   getLocalExcerpts(),
 );
+
+const calendarClosure: GalleryStep[] = [
+  { kind: "click", text: "添加日程", label: "打开创建日程表单" },
+  {
+    kind: "input",
+    selector: ".v2-event-form label:first-child input",
+    value: "本机课件阅读与问题清单",
+    label: "输入日程标题",
+  },
+  {
+    kind: "input",
+    selector: ".v2-event-form input[aria-label='地点']",
+    value: "图书馆二楼",
+    label: "设置学习地点",
+  },
+  {
+    kind: "input",
+    selector: ".v2-event-form textarea",
+    value: "阅读本机课件，整理三条问题",
+    label: "填写学习备注",
+  },
+  {
+    kind: "click",
+    selector: ".v2-event-form button[type='submit']",
+    label: "保存到演示个人日程",
+  },
+  {
+    kind: "observe",
+    selector: "[role='dialog']",
+    text: "本机课件阅读与问题清单",
+    label: "检查已保存详情",
+  },
+  {
+    kind: "click",
+    text: "编辑",
+    scope: "[role='dialog']",
+    exact: true,
+    label: "编辑刚创建的日程",
+  },
+  {
+    kind: "input",
+    selector: ".v2-event-form label:first-child input",
+    value: "本机课件阅读与问题清单 · 已调整",
+    label: "调整日程标题",
+  },
+  {
+    kind: "click",
+    selector: ".v2-event-form button[type='submit']",
+    label: "保存调整并回读",
+  },
+  {
+    kind: "observe",
+    text: "本机课件阅读与问题清单 · 已调整",
+    selector: "[role='dialog']",
+    label: "核验修改结果",
+  },
+  {
+    kind: "click",
+    text: "删除",
+    scope: "[role='dialog']",
+    exact: true,
+    label: "显示删除确认",
+  },
+  { kind: "click", text: "取消删除", exact: true, label: "取消删除恢复详情" },
+  {
+    kind: "observe",
+    text: "本机课件阅读与问题清单 · 已调整",
+    selector: "[role='dialog']",
+    label: "确认取消未删除",
+  },
+  {
+    kind: "click",
+    text: "删除",
+    scope: "[role='dialog']",
+    exact: true,
+    label: "再次请求删除",
+  },
+  {
+    kind: "click",
+    selector: "[role='dialog'] button",
+    text: "确认删除日程",
+    exact: true,
+    label: "确认删除日程",
+  },
+  {
+    kind: "observe",
+    selector: "[role='dialog']",
+    absent: true,
+    label: "确认删除窗口已关闭",
+  },
+  {
+    kind: "observe",
+    selector: "button",
+    text: "本机课件阅读与问题清单 · 已调整",
+    absent: true,
+    label: "确认日程从日历移除",
+  },
+];
+const assignmentClosure: GalleryStep[] = [
+  {
+    kind: "input",
+    selector: "textarea[aria-label='文本内容']",
+    value: "比较词袋与TF-IDF基线，固定训练划分，记录宏平均F1和误分类来源。",
+    label: "填写实验报告内容",
+  },
+  {
+    kind: "click",
+    text: "准备提交文本",
+    exact: true,
+    label: "打开作业提交确认",
+  },
+  {
+    kind: "click",
+    scope: "[role='alertdialog']",
+    text: "取消",
+    exact: true,
+    label: "取消提交保留草稿",
+  },
+  {
+    kind: "observe",
+    selector: "textarea[aria-label='文本内容']",
+    value: "比较词袋与TF-IDF基线，固定训练划分，记录宏平均F1和误分类来源。",
+    label: "核验取消后草稿仍在",
+  },
+  { kind: "click", text: "准备提交文本", exact: true, label: "再次准备提交" },
+  {
+    kind: "click",
+    scope: "[role='alertdialog']",
+    text: "确认提交",
+    exact: true,
+    label: "确认仿真提交",
+  },
+  {
+    kind: "observe",
+    text: "演示提交已验证（隔离状态）",
+    label: "核验回执与提交记录",
+  },
+];
+const resources = getGalleryLocalResources();
+const resourceScenes: GalleryScene[] = (resources?.resources || []).map(
+  (file) => ({
+    id: `resource-${file.id}`,
+    name: `本机原文件 · ${file.name}`,
+    category: "本机真实资源",
+    path: "tests/fixtures/product-page.html",
+    view: "materials",
+    scenario: "ready",
+    content: file.name,
+    description: `来自${file.course}，实际${file.bytes.toLocaleString()}字节；可预览与下载原文件。`,
+    steps: [
+      { kind: "observe", text: "本机原始学习资料", label: "打开实际资源目录" },
+      {
+        kind: "click",
+        text: "本机原始学习资料",
+        exact: true,
+        label: "进入本机已读取文件列表",
+      },
+      {
+        kind: "click",
+        selector: ".v2-material-row button",
+        text: file.name,
+        label: "打开本机原文件预览",
+      },
+      ...(file.kind === "pdf"
+        ? [
+            {
+              kind: "observe" as const,
+              selector: ".pdf-rendered-page canvas",
+              readiness: "pdf-painted" as const,
+              label: "核验7页原PDF实际绘制",
+            },
+          ]
+        : [
+            {
+              kind: "observe" as const,
+              text:
+                file.kind === "spreadsheet"
+                  ? "科目"
+                  : file.kind === "image"
+                    ? file.name
+                    : file.kind === "office"
+                      ? file.name.endsWith(".pptx")
+                        ? "宏观经济学"
+                        : "建模与优化"
+                      : "数据库",
+              label: "核验实际文件内容",
+            },
+          ]),
+      {
+        kind: "click",
+        selector: "button[aria-label='关闭文件预览']",
+        label: "关闭原文件预览",
+      },
+      {
+        kind: "observe",
+        selector: "[aria-label='关闭文件预览']",
+        absent: true,
+        label: "确认预览关闭",
+      },
+    ],
+  }),
+);
+const mailSteps: GalleryStep[] = [
+  { kind: "observe", text: "本周课程讨论安排", label: "打开消息页" },
+  { kind: "click", text: "写邮件", exact: true, label: "创建演示邮件草稿" },
+  {
+    kind: "input",
+    selector: ".mail-compose-dialog label input",
+    value: "student@example.invalid",
+    label: "填写演示收件人",
+  },
+  {
+    kind: "input",
+    selector: ".mail-compose-dialog input[maxlength='200']",
+    value: "本机课件阅读问题清单",
+    label: "填写邮件主题",
+  },
+  {
+    kind: "input",
+    selector: ".mail-compose-dialog textarea",
+    value:
+      "已阅读本机学习文件，请讨论原问题与对偶问题的关系。此邮件只用于演示。",
+    label: "填写邮件正文",
+  },
+  { kind: "click", text: "确认邮件", exact: true, label: "查看发送前确认" },
+  {
+    kind: "observe",
+    text: "本机课件阅读问题清单",
+    selector: ".mail-compose-review",
+    label: "检查收件人与正文",
+  },
+  { kind: "click", text: "返回修改", exact: true, label: "返回草稿继续编辑" },
+  { kind: "click", text: "确认邮件", exact: true, label: "再次确认草稿" },
+  { kind: "click", text: "确认发送", exact: true, label: "执行隔离仿真发送" },
+  {
+    kind: "observe",
+    text: "未发送真实邮件",
+    selector: ".mail-compose-result",
+    label: "核验清楚的仿真回执",
+  },
+  {
+    kind: "click",
+    selector: ".mail-compose-dialog button[aria-label='关闭写邮件']",
+    label: "关闭邮件结果",
+  },
+];
+export const galleryScenes: GalleryScene[] = [
+  ...legacyScenes.map((scene) =>
+    scene.id === "product-calendar"
+      ? {
+          ...scene,
+          description: "创建、编辑、取消与删除完整日程",
+          steps: [...scene.steps, ...calendarClosure],
+        }
+      : scene.id === "product-assignments"
+        ? {
+            ...scene,
+            description: "填写报告、取消确认、仿真提交并回读结果",
+            steps: [...scene.steps, ...assignmentClosure],
+          }
+        : scene,
+  ),
+  {
+    id: "system-mail-send",
+    name: "邮件草稿与仿真发送",
+    category: "完整功能闭环",
+    path: "tests/fixtures/product-page.html",
+    view: "messages",
+    description: "草稿、确认、返回修改与明确仿真回执",
+    steps: mailSteps,
+  },
+  ...resourceScenes,
+  ...systemGalleryScenes,
+  ...workflowGalleryScenes,
+  ...getAcademicGalleryScenes(),
+];
+
+const assignmentExtra: GalleryScene[] = [
+  {
+    id: "system-assignment-url",
+    name: "作业 · 网址提交",
+    category: "完整功能闭环",
+    path: "tests/fixtures/product-page.html",
+    view: "assignments",
+    description: "有效网址、提交确认和隔离回执",
+    steps: [
+      {
+        kind: "click",
+        text: "实验报告：文本分类基线",
+        label: "进入可演示提交的作业",
+      },
+      {
+        kind: "input",
+        selector: "input[aria-label='作业网址']",
+        value: "https://example.invalid/course-report",
+        label: "填写报告网址",
+      },
+      {
+        kind: "click",
+        text: "准备提交网址",
+        exact: true,
+        label: "查看网址提交确认",
+      },
+      {
+        kind: "click",
+        scope: "[role='alertdialog']",
+        text: "确认提交",
+        exact: true,
+        label: "确认网址仿真提交",
+      },
+      {
+        kind: "observe",
+        text: "演示提交已验证（隔离状态）",
+        label: "核验网址提交回执",
+      },
+    ],
+  },
+];
+if (resources?.resources.length)
+  assignmentExtra.push({
+    id: "system-assignment-file",
+    name: "作业 · 本机文件提交",
+    category: "完整功能闭环",
+    path: "tests/fixtures/product-page.html",
+    view: "assignments",
+    description: "选择真实文件、取消、重新选择与隔离提交",
+    steps: [
+      {
+        kind: "click",
+        text: "实验报告：文本分类基线",
+        label: "进入可提交作业",
+      },
+      {
+        kind: "click",
+        text: "选择本地文件",
+        exact: true,
+        label: "打开实际资源选择窗口",
+      },
+      {
+        kind: "click",
+        text: "取消选择文件",
+        exact: true,
+        label: "取消本机文件选择",
+      },
+      {
+        kind: "click",
+        text: "选择本地文件",
+        exact: true,
+        label: "重新选择本机文件",
+      },
+      {
+        kind: "click",
+        scope: "[role='dialog']",
+        text: resources.resources[0].name,
+        label: "选中真实PDF附件",
+      },
+      {
+        kind: "observe",
+        text: resources.resources[0].name,
+        label: "核验已选择文件名与大小",
+      },
+      {
+        kind: "click",
+        text: "准备提交本地文件",
+        exact: true,
+        label: "显示本机文件提交确认",
+      },
+      {
+        kind: "click",
+        scope: "[role='alertdialog']",
+        text: "确认提交",
+        exact: true,
+        label: "确认隔离仿真提交",
+      },
+      {
+        kind: "observe",
+        text: "演示提交已验证（隔离状态）",
+        label: "核验实际文件名与提交回执",
+      },
+    ],
+  });
+galleryScenes.push(...assignmentExtra);

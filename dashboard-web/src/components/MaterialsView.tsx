@@ -367,16 +367,21 @@ export function MaterialsView({
       duration: 0,
     });
     try {
-      await invoke(`material_${action}`, { source_id: file.source_id });
+      const feedback = await invoke<{ preview?: boolean; message?: string }>(
+        `material_${action}`,
+        { source_id: file.source_id },
+      );
       showToast({
         id: toastId,
         kind: "success",
         message:
-          action === "download"
-            ? `“${file.name}”下载完成`
-            : action === "reveal"
-              ? `已在 ${fileManagerName()} 中显示“${file.name}”`
-              : `已打开“${file.name}”`,
+          feedback.preview && feedback.message
+            ? feedback.message
+            : action === "download"
+              ? `“${file.name}”下载完成`
+              : action === "reveal"
+                ? `已在 ${fileManagerName()} 中显示“${file.name}”`
+                : `已打开“${file.name}”`,
       });
       if (action === "download") await load();
     } catch (reason) {

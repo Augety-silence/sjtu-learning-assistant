@@ -74,6 +74,7 @@ export function V2Schedule({
   const [selected, setSelected] = useState(() => dateKey(new Date()));
   const [mode, setMode] = useState<ScheduleMode>("week");
   const [detail, setDetail] = useState<Event | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Event | null>(null);
   const [editing, setEditing] = useState<PersonalEvent | null>(null);
   const [create, setCreate] = useState(false);
   const [formError, setFormError] = useState("");
@@ -531,26 +532,10 @@ export function V2Schedule({
                 </V2Button>
                 <V2Button
                   disabled={saving}
-                  onClick={async () => {
-                    if (window.confirm("删除这个日程？重复日程仅删除本次。")) {
-                      setSaving(true);
-                      try {
-                        if ("native" in detail)
-                          await nativeCalendar.remove(
-                            (detail as NativePersonalEvent).native,
-                          );
-                        else save(personal.filter((e) => e.id !== detail.id));
-                        setDetail(null);
-                      } catch (reason) {
-                        setFormError(
-                          reason instanceof Error
-                            ? reason.message
-                            : "日程删除失败，请重试。",
-                        );
-                      } finally {
-                        setSaving(false);
-                      }
-                    }
+                  onClick={() => {
+                    setDeleteTarget(detail);
+                    setDetail(null);
+                    setFormError("");
                   }}
                 >
                   删除
@@ -567,6 +552,56 @@ export function V2Schedule({
               </V2Button>
             ) : null}
           </div>
+        </V2Dialog>
+      )}
+      {deleteTarget && (
+        <V2Dialog
+          title="确认删除日程"
+          onClose={() => {
+            if (!saving) {
+              setDetail(deleteTarget);
+              setDeleteTarget(null);
+            }
+          }}
+        >
+          <p>删除“{deleteTarget.title}”？重复日程仅删除本次。</p>
+          {formError && <p role="alert">{formError}</p>}
+          <footer>
+            <V2Button
+              disabled={saving}
+              onClick={() => {
+                setDetail(deleteTarget);
+                setDeleteTarget(null);
+              }}
+            >
+              取消删除
+            </V2Button>
+            <V2Button
+              disabled={saving}
+              onClick={async () => {
+                setSaving(true);
+                setFormError("");
+                try {
+                  if ("native" in deleteTarget)
+                    await nativeCalendar.remove(
+                      (deleteTarget as NativePersonalEvent).native,
+                    );
+                  else save(personal.filter((e) => e.id !== deleteTarget.id));
+                  setDeleteTarget(null);
+                } catch (reason) {
+                  setFormError(
+                    reason instanceof Error
+                      ? reason.message
+                      : "日程删除失败，请重试。",
+                  );
+                } finally {
+                  setSaving(false);
+                }
+              }}
+            >
+              {saving ? "正在删除…" : "确认删除日程"}
+            </V2Button>
+          </footer>
         </V2Dialog>
       )}
       {create && (
@@ -650,6 +685,7 @@ export function V2Schedule({
             <label>
               地点
               <input
+                aria-label="地点"
                 value={draft.location}
                 onChange={(e) =>
                   setDraft({ ...draft, location: e.target.value })

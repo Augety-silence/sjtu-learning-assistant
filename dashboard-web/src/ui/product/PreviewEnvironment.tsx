@@ -6,6 +6,11 @@ import type { ThemeMode, ViewName } from "@/lib/types";
 import { MemoryStorage } from "./MemoryStorage";
 import { createPreviewBridge, type PreviewScenario } from "./PreviewBridge";
 
+declare global {
+  interface Window {
+    __SJTU_GALLERY_AUDIT__?: { calls: string[]; unsupported: Set<string> };
+  }
+}
 let activeRestore: (() => void) | undefined;
 /** about:srcdoc 无法作为相对 URL 的基址；修改绝对 URL 的 hash 保留 query。 */
 export function previewRouteUrl(previousUrl: string, view: ViewName) {
@@ -21,7 +26,13 @@ export function installPreviewEnvironment(
 ) {
   activeRestore?.();
   const bridge = createPreviewBridge(theme, scenario);
-  const keys = ["localStorage", "sessionStorage", "pywebview", "open"] as const;
+  const keys = [
+    "localStorage",
+    "sessionStorage",
+    "pywebview",
+    "open",
+    "__SJTU_GALLERY_AUDIT__",
+  ] as const;
   const previous = keys.map((key) =>
     Object.getOwnPropertyDescriptor(window, key),
   );
@@ -38,6 +49,10 @@ export function installPreviewEnvironment(
     previousHistoryState = window.history.state;
   const local = new MemoryStorage();
   Object.defineProperties(window, {
+    __SJTU_GALLERY_AUDIT__: {
+      configurable: true,
+      value: { calls: bridge.calls, unsupported: bridge.unsupported },
+    },
     localStorage: { configurable: true, value: local },
     sessionStorage: { configurable: true, value: new MemoryStorage() },
     pywebview: {

@@ -1,5 +1,6 @@
-import { FolderSync, HardDrive } from "lucide-react";
+import { Archive, FolderSync, HardDrive } from "lucide-react";
 import { useState } from "react";
+import { ArchiveManager } from "@/components/archive/ArchiveManager";
 import { BackupView } from "@/components/BackupView";
 import { ContentReveal } from "@/components/ContentReveal";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/Tabs";
@@ -11,7 +12,7 @@ import {
 } from "./cloud-drive/driveTransfers";
 import { TransferTray } from "./cloud-drive/TransferTray";
 
-type DriveTab = "files" | "sync";
+type DriveTab = "files" | "sync" | "archive";
 /**
  * 交大云盘页面：主体是可浏览、上传、下载、整理的文件管理器；
  * 原“云盘备份”工作流降级为「本地同步」子页签。
@@ -32,11 +33,19 @@ export function CloudDriveView() {
               <FolderSync aria-hidden="true" className="drive-tab-icon" />
               本地同步
             </TabsTrigger>
+            <TabsTrigger value="archive">
+              <Archive aria-hidden="true" className="drive-tab-icon" />
+              云盘档案
+            </TabsTrigger>
           </TabsList>
           {tab === "sync" && <TransferTray placement="header" />}
           {
             <small>
-              {tab === "files" ? "交大云盘 · 个人空间" : "本地文件与云端同步"}
+              {tab === "files"
+                ? "交大云盘 · 个人空间"
+                : tab === "archive"
+                  ? "归档历史与恢复"
+                  : "本地文件与云端同步"}
             </small>
           }
         </header>
@@ -48,6 +57,9 @@ export function CloudDriveView() {
           className="drive-tab-panel"
         >
           <DriveBrowser active={tab === "files"} />
+        </TabsContent>
+        <TabsContent value="archive" className="drive-tab-panel">
+          <ArchiveManager />
         </TabsContent>
         <TabsContent value="sync" className="drive-tab-panel">
           <BackupView />

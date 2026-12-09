@@ -1,13 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync,writeFileSync,mkdtempSync,mkdirSync,readdirSync,statSync,rmSync } from "node:fs";
-import { dirname,join,relative } from "node:path";
+import { readFileSync,writeFileSync,mkdtempSync,mkdirSync,readdirSync,statSync,rmSync,lstatSync,realpathSync,symlinkSync } from "node:fs";
+import { dirname,join,relative,extname,isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { build } from "../dashboard-web/node_modules/vite/dist/node/index.js";
 import { JSDOM } from "../dashboard-web/node_modules/jsdom/lib/api.js";
 import { parse } from "../dashboard-web/node_modules/@babel/parser/lib/index.js";
+import ts from "../dashboard-web/node_modules/typescript/lib/typescript.js";
 const repo=dirname(dirname(fileURLToPath(import.meta.url)));
 const script=readFileSync(join(repo,"scripts/build_product_gallery.mjs"),"utf8");
 const runtimeSource=script.slice(script.indexOf("function runtime(resources,"),script.indexOf("\nconst excerptIndex="));
@@ -128,7 +130,8 @@ test("实际Vite四种动态import经语法位置改为blob并执行，正则引
   vm.runInNewContext(runtimeSource+"\nruntime(resources);",{window:{},document:{open(){},write(text){documentText=text;},close(){}},resources,URL:RuntimeURL,Response,DOMException,Blob,TextDecoder,Uint8Array,atob});
   const entryURL=documentText.match(/src="([^"]+)"/)[1];
   const modules=Object.fromEntries(await Promise.all(Array.from(blobs,async([url,blob])=>[url,await blob.text()])));
-  const childSource=`import vm from "node:vm";import assert from "node:assert/strict";let input="";for await(const chunk of process.stdin)input+=chunk;const {modules,entryURL}=JSON.parse(input);const imports=[];const context=vm.createContext({document:{createElement(){return {relList:{supports(){return true;}}};},querySelector(){return null;},getElementsByTagName(){return [];},head:{appendChild(){}}},window:{}});const cache=new Map();function get(url){assert.ok(modules[url],"真实blob地址必须存在："+url);if(!cache.has(url))cache.set(url,new vm.SourceTextModule(modules[url],{context,identifier:url,importModuleDynamically:async(specifier)=>{assert.ok(specifier.startsWith("blob:"),"必须执行改写后的blob import");imports.push(specifier);const module=get(specifier);if(module.status==="unlinked")await module.link(spec=>get(spec));if(module.status==="linked")await module.evaluate();return module;}}));return cache.get(url);}const entry=get(entryURL);await entry.link(spec=>get(spec));await entry.evaluate();const result=await context.galleryProbe();assert.deepEqual(Array.from(result),[1,2,3,4]);assert.equal(imports.length,4);process.stdout.write(JSON.stringify({executed:imports.length,result:Array.from(result)}));`;
+  const childSource=`import vm from "node:vm";
+import { createHash } from "node:crypto";import assert from "node:assert/strict";let input="";for await(const chunk of process.stdin)input+=chunk;const {modules,entryURL}=JSON.parse(input);const imports=[];const context=vm.createContext({document:{createElement(){return {relList:{supports(){return true;}}};},querySelector(){return null;},getElementsByTagName(){return [];},head:{appendChild(){}}},window:{}});const cache=new Map();function get(url){assert.ok(modules[url],"真实blob地址必须存在："+url);if(!cache.has(url))cache.set(url,new vm.SourceTextModule(modules[url],{context,identifier:url,importModuleDynamically:async(specifier)=>{assert.ok(specifier.startsWith("blob:"),"必须执行改写后的blob import");imports.push(specifier);const module=get(specifier);if(module.status==="unlinked")await module.link(spec=>get(spec));if(module.status==="linked")await module.evaluate();return module;}}));return cache.get(url);}const entry=get(entryURL);await entry.link(spec=>get(spec));await entry.evaluate();const result=await context.galleryProbe();assert.deepEqual(Array.from(result),[1,2,3,4]);assert.equal(imports.length,4);process.stdout.write(JSON.stringify({executed:imports.length,result:Array.from(result)}));`;
   const child=spawnSync(process.execPath,["--experimental-vm-modules","--input-type=module","-e",childSource],{input:JSON.stringify({modules,entryURL}),encoding:"utf8",timeout:10000});
   assert.equal(child.status,0,child.stderr);
   assert.deepEqual(JSON.parse(child.stdout),{executed:4,result:[1,2,3,4]});
@@ -160,7 +163,8 @@ test("实际Vite生成的裸视频资源名改为data URL，blob模块内new URL
   class RuntimeURL extends URL{static createObjectURL(blob){const key="blob:https://gallery.invalid/"+blobs.size;blobs.set(key,blob);return key;}}
   vm.runInNewContext(runtimeSource+"\nruntime(resources);",{window:{},document:{open(){},write(text){documentText=text;},close(){}},resources,URL:RuntimeURL,Response,DOMException,Blob,TextDecoder,Uint8Array,atob});
   const entryURL=documentText.match(/src="([^"]+)"/)[1];const code=await blobs.get(entryURL).text();
-  const childSource=`import vm from "node:vm";import assert from "node:assert/strict";let input="";for await(const chunk of process.stdin)input+=chunk;const {code,entryURL}=JSON.parse(input);const context=vm.createContext({URL,document:{createElement(){return {relList:{supports(){return true;}}};},querySelectorAll(){return [];}}});const module=new vm.SourceTextModule(code,{context,identifier:entryURL,initializeImportMeta(meta){meta.url=entryURL;}});await module.link(()=>{throw Error("不应有外部依赖");});await module.evaluate();assert.ok(context.assetProbe.startsWith("data:video/mp4;base64,"));assert.deepEqual(Array.from(Buffer.from(context.assetProbe.split(",")[1],"base64")),[1,2,3,4,5,6,7,8]);process.stdout.write(JSON.stringify({urlExecuted:true,dataURL:true}));`;
+  const childSource=`import vm from "node:vm";
+import { createHash } from "node:crypto";import assert from "node:assert/strict";let input="";for await(const chunk of process.stdin)input+=chunk;const {code,entryURL}=JSON.parse(input);const context=vm.createContext({URL,document:{createElement(){return {relList:{supports(){return true;}}};},querySelectorAll(){return [];}}});const module=new vm.SourceTextModule(code,{context,identifier:entryURL,initializeImportMeta(meta){meta.url=entryURL;}});await module.link(()=>{throw Error("不应有外部依赖");});await module.evaluate();assert.ok(context.assetProbe.startsWith("data:video/mp4;base64,"));assert.deepEqual(Array.from(Buffer.from(context.assetProbe.split(",")[1],"base64")),[1,2,3,4,5,6,7,8]);process.stdout.write(JSON.stringify({urlExecuted:true,dataURL:true}));`;
   const child=spawnSync(process.execPath,["--experimental-vm-modules","--input-type=module","-e",childSource],{input:JSON.stringify({code,entryURL}),encoding:"utf8",timeout:10000});
   assert.equal(child.status,0,child.stderr);assert.deepEqual(JSON.parse(child.stdout),{urlExecuted:true,dataURL:true});
  }finally{rmSync(temporary,{recursive:true,force:true});}
@@ -238,7 +242,8 @@ test("真实Gallery导出模块在根属性丢失时恢复CSS，子页按可见�
   const host={};
   vm.runInNewContext(runtimeSource+"\nruntime(resources);",{window:host,document:{open(){},write(html){main=html;},close(){}},resources,URL:RuntimeURL,Response,DOMException,Blob,TextDecoder,Uint8Array,atob});
   const modules=Object.fromEntries(await Promise.all(Array.from(blobs,async([url,blob])=>[url,await blob.text()])));
-  const childSource=`import vm from "node:vm";import assert from "node:assert/strict";import {JSDOM} from ${JSON.stringify(join(root,"node_modules/jsdom/lib/api.js"))};let input="";for await(const chunk of process.stdin)input+=chunk;const {modules,main,probe,legacy,documents}=JSON.parse(input);const doms=[];
+  const childSource=`import vm from "node:vm";
+import { createHash } from "node:crypto";import assert from "node:assert/strict";import {JSDOM} from ${JSON.stringify(join(root,"node_modules/jsdom/lib/api.js"))};let input="";for await(const chunk of process.stdin)input+=chunk;const {modules,main,probe,legacy,documents}=JSON.parse(input);const doms=[];
    async function start(html,offline){
     const dom=new JSDOM(html,{url:"file:///Users/bytedance/Downloads/gallery.html",runScripts:"outside-only"});doms.push(dom);
     const w=dom.window;delete w.document.documentElement.dataset.uiRelease;
@@ -403,4 +408,104 @@ test("本机节选由宿主传到离线子页，不需要文件权限或网络",
  assert.equal(host.__SJTU_LOCAL_EXCERPTS__,excerpts);
  const dom=new JSDOM(written,{url:"file:///private/tmp/explicit-gallery.html"});
  try { const guard=Array.from(dom.window.document.querySelectorAll("script")).find(node=>node.textContent.includes("function pageGuard")).textContent; const child={top:host}; vm.runInNewContext(guard,{window:child,URL,Blob,Uint8Array,atob}); assert.equal(child.__SJTU_LOCAL_EXCERPTS__,excerpts); }finally{dom.window.close();}
+});
+
+const loadLocalResources=vm.runInNewContext(script.slice(script.indexOf("function loadLocalResources(manifest){"),script.indexOf("\nfunction runtime(resources,"))+"\nloadLocalResources",{readFileSync,statSync,lstatSync,realpathSync,join,extname,isAbsolute,createHash,Buffer});
+
+test("本机资源从实际文件读取原字节、SHA、正文和预览数据，绝对根路径不进入HTML契约",()=>{
+ const temporary=mkdtempSync("/private/tmp/sjtu-gallery-local-");
+ try{
+  mkdirSync(join(temporary,"课程"));
+  const bytes=Buffer.from("# 课程笔记\n\n原问题与对偶问题\n");
+  writeFileSync(join(temporary,"课程/笔记.md"),bytes);
+  const result=loadLocalResources({capturedAt:"2026-12-09",source:"本机课程归档",roots:{course:temporary},resources:[{id:"local-note",root:"course",relativePath:"课程/笔记.md",course:"建模与优化"}]});
+  assert.equal(result.errors.length,0);
+  const resource=result.resources[0];
+  assert.equal(resource.bytes,bytes.length);
+  assert.equal(resource.sha256,createHash("sha256").update(bytes).digest("hex"));
+  assert.deepEqual(Buffer.from(resource.dataUrl.split(",")[1],"base64"),bytes);
+  assert.equal(resource.text,bytes.toString());
+  assert.equal(resource.relativePath,"课程/笔记.md");
+  assert.equal(JSON.stringify(result).includes(temporary),false);
+ }finally{rmSync(temporary,{recursive:true,force:true});}
+});
+
+test("资源失败在产物保留可显示原因，不把缺失PDF或不匹配摘录替换为合成预览",()=>{
+ const temporary=mkdtempSync("/private/tmp/sjtu-gallery-local-error-");
+ try{
+  writeFileSync(join(temporary,"课件.pdf"),"%PDF-1.7\nactual bytes");
+  writeFileSync(join(temporary,"损坏.pdf"),"not a PDF");
+  const resources=[
+   {id:"missing",root:"course",relativePath:"已移走.pdf"},
+   {id:"mismatch",root:"course",relativePath:"课件.pdf",text:"其他文件正文",textSourceSha256:"wrong"},
+   {id:"corrupt",root:"course",relativePath:"损坏.pdf"},
+  ];
+  const result=loadLocalResources({roots:{course:temporary},resources});
+  assert.equal(result.resources.length,0);
+  assert.equal(result.errors.length,3);
+  assert.match(result.errors[0].message,/不存在或已移走/);
+  assert.match(result.errors[1].message,/校验值不一致/);
+  assert.match(result.errors[2].message,/PDF文件头无效/);
+  assert.equal(JSON.stringify(result).includes(temporary),false);
+ }finally{rmSync(temporary,{recursive:true,force:true});}
+});
+
+test("本机资源限制授权目录、符号链接、文件体积和重复id",()=>{
+ const temporary=mkdtempSync("/private/tmp/sjtu-gallery-local-bound-");
+ try{
+  writeFileSync(join(temporary,"正文.txt"),"实际正文");
+  symlinkSync(join(temporary,"正文.txt"),join(temporary,"链接.txt"));
+  writeFileSync(join(temporary,"过大.txt"),Buffer.alloc(8*1024*1024+1));
+  const one=(relativePath)=>({roots:{course:temporary},resources:[{id:"local",root:"course",relativePath}]});
+  for(const path of ["../正文.txt","/正文.txt",".env.txt"])assert.throws(()=>loadLocalResources(one(path)),/授权目录/);
+  assert.match(loadLocalResources(one("链接.txt")).errors[0].message,/符号链接/);
+  assert.match(loadLocalResources(one("过大.txt")).errors[0].message,/超过8MB/);
+  assert.throws(()=>loadLocalResources({roots:{course:temporary},resources:[...one("正文.txt").resources,...one("正文.txt").resources]}),/id重复/);
+ }finally{rmSync(temporary,{recursive:true,force:true});}
+});
+
+test("本机资源在file宿主与嵌套iframe继承，实际图片data URL可读取且不访问网络",async()=>{
+ let written="",networkCalls=0;
+ const resources={"tests/fixtures/product-gallery.html":{mime:"text/html",data:Buffer.from("<html><head></head><body></body></html>").toString("base64")}};
+ const local={capturedAt:"2026-12-09",source:"本机课程",resources:[{id:"image",kind:"image",name:"schema.png",dataUrl:"data:image/png;base64,iVBORw0KGgo="}],errors:[]};
+ const host={fetch:async(input)=>{networkCalls++;return fetch(input);}};
+ vm.runInNewContext(runtimeSource+"\nruntime(resources,null,local);",{window:host,document:{open(){},write(html){written=html;},close(){}},resources,local,URL,Response,DOMException,Blob,TextDecoder,Uint8Array,atob});
+ const dom=new JSDOM(written,{url:"file:///private/tmp/sjtu-gallery/result.html"});
+ try{
+  const guard=Array.from(dom.window.document.querySelectorAll("script")).find(node=>node.textContent.includes("function pageGuard")).textContent;
+  const child={top:host};
+  vm.runInNewContext(guard,{window:child,URL,Blob,Uint8Array,atob});
+  assert.equal(child.__SJTU_LOCAL_RESOURCES__,local);
+  const response=await child.fetch(local.resources[0].dataUrl);
+  assert.deepEqual(Array.from(new Uint8Array(await response.arrayBuffer())),[137,80,78,71,13,10,26,10]);
+  assert.equal(networkCalls,1,"只有实际本机data URL经过原生fetch");
+  await assert.rejects(child.fetch("https://real.example/course"),/离线演示没有该资源/);
+  assert.equal(networkCalls,1);
+ }finally{dom.window.close();}
+});
+
+
+test("本机正文包含HTML结束标记时序列化仍保留单个宿主script",()=>{
+ const line=script.split("\n").find(line=>line.startsWith("const localResourcePayload="));
+ const localResources={resources:[{text:"</script><script>unsafe()</script>",name:"课程.md"}],errors:[]};
+ const escaped=vm.runInNewContext(line+"\nlocalResourcePayload",{localResources});
+ assert.equal(escaped.includes("<"),false);
+ const dom=new JSDOM('<script>window.local='+escaped+';<'+"/script>");
+ try{assert.equal(dom.window.document.querySelectorAll("script").length,1);assert.equal(JSON.parse(escaped).resources[0].text,localResources.resources[0].text);}finally{dom.window.close();}
+});
+
+test("导出目录计数来自实际场景模型，新增原文件与作业入口不漏项",()=>{
+ const start=script.indexOf("function galleryInventory(");
+ const end=script.indexOf("const excerptIndex=",start);
+ const inventory=vm.runInNewContext(script.slice(start,end)+"\ngalleryInventory",{root:join(repo,"dashboard-web"),join,readFileSync,ts,vm});
+ const empty=inventory(null,null);
+ assert.ok(empty.length>=38);
+ assert.equal(new Set(empty.map(scene=>scene.id)).size,empty.length);
+ assert.ok(empty.some(scene=>scene.id==="system-ai-artworks"));
+ const local={capturedAt:"2026-12-09",source:"合成测试",errors:[],resources:[{id:"local-a",name:"笔记.md",course:"合成课程",kind:"text",bytes:3},{id:"local-b",name:"说明.md",course:"合成课程",kind:"text",bytes:5}]};
+ const filled=inventory(null,local);
+ assert.equal(filled.length,empty.length+3);
+ assert.ok(filled.some(scene=>scene.id==="resource-local-a"));
+ assert.ok(filled.some(scene=>scene.id==="system-assignment-file"));
+ assert.ok(filled.every(scene=>scene.steps>0));
 });

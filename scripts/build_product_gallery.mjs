@@ -1,10 +1,12 @@
 /** 本机逐页仿真导出。仅构建既有固定仓库，不部署、不替换生产 dist。 */
 import {build} from "../dashboard-web/node_modules/vite/dist/node/index.js";
 import {parse} from "../dashboard-web/node_modules/@babel/parser/lib/index.js";
-import {readFileSync,writeFileSync,mkdirSync,readdirSync,statSync,mkdtempSync,rmSync} from "node:fs";
-import {dirname,resolve,relative,join} from "node:path";
+import {readFileSync,writeFileSync,mkdirSync,readdirSync,statSync,mkdtempSync,rmSync,lstatSync,realpathSync} from "node:fs";
+import {dirname,resolve,relative,join,extname,isAbsolute} from "node:path";
 import {fileURLToPath} from "node:url";
 import {createHash} from "node:crypto";
+import ts from "../dashboard-web/node_modules/typescript/lib/typescript.js";
+import vm from "node:vm";
 const repo=resolve(dirname(fileURLToPath(import.meta.url)),"..");
 const root=join(repo,"dashboard-web");
 process.chdir(root);
@@ -34,8 +36,75 @@ function moduleStrings(code){
  visit(ast);return values;
 }
 const resources=Object.fromEntries(walk(built).map(file=>{const name=relative(built,file).replaceAll("\\","/");const bytes=readFileSync(file);return [name,{mime:mime(name),data:bytes.toString("base64"),...(name.endsWith(".js")?{strings:moduleStrings(bytes.toString("utf8"))}:{})}];}));
-function runtime(resources,excerpts=null){
+function loadLocalResources(manifest){
+ if(!manifest||!manifest.roots||typeof manifest.roots!=="object"||Array.isArray(manifest.roots)||!Array.isArray(manifest.resources)||manifest.resources.length>16)throw new Error("本机资源清单无效或超过16件");
+ const extensions={
+  ".pdf":["pdf","application/pdf"],
+  ".docx":["office","application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
+  ".pptx":["office","application/vnd.openxmlformats-officedocument.presentationml.presentation"],
+  ".xlsx":["spreadsheet","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
+  ".png":["image","image/png"],".jpg":["image","image/jpeg"],".jpeg":["image","image/jpeg"],
+  ".md":["text","text/markdown;charset=utf-8"],".txt":["text","text/plain;charset=utf-8"],
+ };
+ const result={capturedAt:String(manifest.capturedAt||""),source:String(manifest.source||"本机实际文件"),resources:[],errors:[]};
+ let total=0;
+ const ids=new Set();
+ const short=(value,label,limit=240)=>{if(typeof value!=="string"||!value.trim()||value.length>limit)throw new Error("资源字段无效："+label);return value;};
+ for(const item of manifest.resources){
+  const id=short(item.id,"id",80);
+  if(ids.has(id))throw new Error("本机资源id重复："+id);
+  ids.add(id);
+  const path=short(item.relativePath,"relativePath",1000);
+  const parts=path.split(/[\\/]/);
+  if(isAbsolute(path)||parts.some(part=>!part||part===".."||part.startsWith(".")||part.startsWith("~$")||/^(?:id_rsa|id_ed25519|credentials|keychain)$/i.test(part)))throw new Error("本机资源路径必须位于授权目录内");
+  const extension=extname(path).toLowerCase();
+  if(!extensions[extension])throw new Error("不支持本机资源类型："+extension);
+  const rootPath=manifest.roots[item.root];
+  if(typeof rootPath!=="string"||!isAbsolute(rootPath))throw new Error("资源未指定授权根目录："+id);
+  const name=short(item.name||parts.at(-1),"name");
+  const course=short(item.course||"本机资料","course");
+  try{
+   const canonicalRoot=realpathSync(rootPath);
+   let file=canonicalRoot;
+   for(const part of parts){file=join(file,part);if(lstatSync(file).isSymbolicLink())throw new Error("资源路径含符号链接");}
+   const info=statSync(file);
+   if(!info.isFile())throw new Error("资源不是普通文件");
+   if(info.size>8*1024*1024)throw new Error("单件资源超过8MB");
+   if(total+info.size>24*1024*1024)throw new Error("资源总量超过24MB");
+   const bytes=readFileSync(file);
+   if(bytes.length!==info.size)throw new Error("资源读取时发生变化，请重试导出");
+   if(extension===".pdf"&&!bytes.subarray(0,5).equals(Buffer.from("%PDF-")))throw new Error("PDF文件头无效");
+   if([".docx",".pptx",".xlsx"].includes(extension)&&bytes.subarray(0,2).toString()!=="PK")throw new Error("Office文件头无效");
+   const sha256=createHash("sha256").update(bytes).digest("hex");
+   const [kind,mime]=extensions[extension];
+   const resource={id,name,course,relativePath:path,kind,mime,bytes:bytes.length,sha256,modifiedAt:info.mtime.toISOString(),dataUrl:"data:"+mime+";base64,"+bytes.toString("base64")};
+   const derived=item.text!==undefined||item.searchPages!==undefined||item.sheets!==undefined;
+   if(derived&&item.textSourceSha256!==sha256)throw new Error("正文或表格摘录与实际文件校验值不一致，请重新提取");
+   if(kind==="text")resource.text=bytes.toString("utf8").slice(0,200000);
+   else if(item.text!==undefined){if(typeof item.text!=="string"||item.text.length>24000)throw new Error("资源正文摘录超出边界");resource.text=item.text;}
+   if(item.pageCount!==undefined){if(!Number.isInteger(item.pageCount)||item.pageCount<1||item.pageCount>10000)throw new Error("资源页数无效");resource.pageCount=item.pageCount;}
+   if(item.searchPages!==undefined){
+    if(!Array.isArray(item.searchPages)||item.searchPages.length>64||item.searchPages.some(page=>!Number.isInteger(page.page)||page.page<1||typeof page.text!=="string"||page.text.length>24000))throw new Error("资源搜索页无效");
+    resource.searchPages=item.searchPages.map(page=>({page:page.page,text:page.text}));
+   }
+   if(item.sheets!==undefined){
+    if(kind!=="spreadsheet"||!Array.isArray(item.sheets)||item.sheets.length>6||item.sheets.some(sheet=>typeof sheet.name!=="string"||!Array.isArray(sheet.rows)||sheet.rows.length>60||sheet.rows.some(row=>!Array.isArray(row)||row.length>20||row.some(cell=>typeof cell!=="string"||cell.length>2000))))throw new Error("本机工作表摘录超出边界");
+    resource.sheets=item.sheets;
+   }
+   total+=bytes.length;
+   result.resources.push(resource);
+  }catch(error){
+   // 路径不写进产物错误；宿主在预览区域展示资源名称与可重试原因。
+   const message=error?.code==="ENOENT"?"本机文件不存在或已移走，请重新选择资源后导出":error?.code==="EACCES"?"本机文件无法读取，请确认文件可访问后重试":String(error.message||"本机资源读取失败");
+   result.errors.push({id,name,message});
+  }
+ }
+ return result;
+}
+
+function runtime(resources,excerpts=null,localResources=null){
  window.__SJTU_LOCAL_EXCERPTS__=excerpts;
+ window.__SJTU_LOCAL_RESOURCES__=localResources;
  const decoded=new Map(),urls=new Map(),working=new Set();
  function offlineFetch(assets,nativeFetch){
   return async(input,init)=>{
@@ -83,6 +152,7 @@ function runtime(resources,excerpts=null){
  function style(path){return decode(path).replace(/url\((["']?)([^)'"\s]+)\1\)/g,(full,_quote,value)=>{const target=normalize(path,value);return target&&resources[target]?"url("+binary(target)+")":full;});}
  function pageGuard(){
   window.__SJTU_LOCAL_EXCERPTS__=window.top.__SJTU_LOCAL_EXCERPTS__||null;
+  window.__SJTU_LOCAL_RESOURCES__=window.top.__SJTU_LOCAL_RESOURCES__||null;
   window.open=()=>null;
   window.fetch=(input,init)=>window.top.__SJTU_GALLERY_RESOURCE_FETCH__(input,init);
   const W=window.Worker;
@@ -183,6 +253,24 @@ function runtime(resources,excerpts=null){
  const main=documents["tests/fixtures/product-gallery.html"];
  document.open();document.write(main);document.close();
 }
+function galleryInventory(excerpts, localResources){
+ const directory=join(root,"src/ui/product");
+ const allowed=new Set(["productGalleryScenes.ts","systemGalleryScenes.ts","workflowGalleryScenes.ts","academicGalleryScenes.ts","galleryLocalResources.ts","localExcerptPreview.ts"]);
+ const previewWindow={__SJTU_LOCAL_EXCERPTS__:excerpts,__SJTU_LOCAL_RESOURCES__:localResources};
+ previewWindow.top=previewWindow;
+ const cache=new Map();
+ function load(name){
+  const filename=name.replace(/^\.\//,"")+".ts";
+  if(!allowed.has(filename))throw new Error("目录模型包含非展示模块："+name);
+  if(cache.has(filename))return cache.get(filename).exports;
+  const module={exports:{}};cache.set(filename,module);
+  const source=readFileSync(join(directory,filename),"utf8");
+  const code=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+  vm.runInNewContext(code,{module,exports:module.exports,require:load,window:previewWindow},{timeout:1000});
+  return module.exports;
+ }
+ return load("./productGalleryScenes").galleryScenes.map(scene=>({id:scene.id,steps:scene.steps.length}));
+}
 const excerptIndex=process.argv.indexOf("--local-excerpts");
 const excerpts=excerptIndex>=0?JSON.parse(readFileSync(resolve(process.argv[excerptIndex+1]),"utf8")):null;
 if(excerpts){
@@ -190,11 +278,16 @@ if(excerpts){
  if(Object.keys(excerpts).some(key=>!allowed.includes(key)))throw new Error("节选只允许课程与资料元数据");
  for(const key of ["courses","assignments","files","announcements"])if(!Array.isArray(excerpts[key])||excerpts[key].length>24)throw new Error("节选数组超出边界："+key);
 }
+const localResourcesIndex=process.argv.indexOf("--local-resources");
+if(localResourcesIndex>=0&&!process.argv[localResourcesIndex+1])throw new Error("--local-resources需要清单路径");
+const localResources=localResourcesIndex>=0?loadLocalResources(JSON.parse(readFileSync(resolve(process.argv[localResourcesIndex+1]),"utf8"))):null;
+const inventory=galleryInventory(excerpts,localResources);
+const localResourcePayload=JSON.stringify(localResources).replaceAll("<","\\u003c");
 const excerptPayload=JSON.stringify(excerpts).replaceAll("<","\\u003c");
 const payload=JSON.stringify(resources).replaceAll("<","\\u003c");
-const html='<!doctype html><html lang="zh-CN" data-ui-release="2"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>学习助手 · 38页实际交互演示</title></head><body><script>('+runtime.toString()+')('+payload+','+excerptPayload+');<'+"/script></body></html>";
+const html='<!doctype html><html lang="zh-CN" data-ui-release="2"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>学习助手 · 全功能交互演示</title></head><body><script>('+runtime.toString()+')('+payload+','+excerptPayload+','+localResourcePayload+');<'+"/script></body></html>";
 const target=join(output,"SJTU-页面交互与动效验收.html");
 writeFileSync(target,html);
-const receipt={html:target,bytes:Buffer.byteLength(html),sha256:createHash("sha256").update(html).digest("hex"),htmlEntries:pages.length,galleryEntries:38,resourceCount:Object.keys(resources).length,sourceRoot:repo,offline:true,localExcerptCounts:excerpts?Object.fromEntries(["courses","assignments","files","announcements"].map(key=>[key,excerpts[key].length])):null};
+const receipt={html:target,bytes:Buffer.byteLength(html),sha256:createHash("sha256").update(html).digest("hex"),htmlEntries:pages.length,galleryEntries:inventory.length,gallerySteps:inventory.reduce((sum,scene)=>sum+scene.steps,0),galleryIds:inventory.map(scene=>scene.id),resourceCount:Object.keys(resources).length,sourceRoot:repo,offline:true,localResourceCount:localResources?.resources.length||0,localResourceBytes:localResources?.resources.reduce((sum,item)=>sum+item.bytes,0)||0,localResourceErrors:localResources?.errors||[],localExcerptCounts:excerpts?Object.fromEntries(["courses","assignments","files","announcements"].map(key=>[key,excerpts[key].length])):null};
 writeFileSync(join(output,"export-receipt.json"),JSON.stringify(receipt,null,2));
 console.log(JSON.stringify(receipt));

@@ -1,5 +1,6 @@
 import { pdfDataUrl } from "./documentPreview";
 import type { ProductData } from "./fixtures";
+import { getGalleryLocalResources } from "./galleryLocalResources";
 import { localAssignmentItems } from "./localExcerptPreview";
 export function createProductReader(data: ProductData) {
   const {
@@ -24,6 +25,25 @@ export function createProductReader(data: ProductData) {
     overview,
     daysFromNow,
   } = data;
+  const resources = getGalleryLocalResources();
+  if (resources?.resources.length)
+    materialTree.root.children?.unshift({
+      id: "gallery-original-resources",
+      kind: "folder",
+      name: "本机原始学习资料",
+      children: resources.resources.map((file) => ({
+        id: `resource:${file.id}`,
+        kind: "file" as const,
+        name: file.name,
+        source_id: file.id,
+        size: file.bytes,
+        updated_at: file.modifiedAt,
+        download_status: "downloaded" as const,
+        can_preview: true,
+        can_open: true,
+        local_path: file.relativePath,
+      })),
+    });
   function messageDetail(kind: string | undefined, sourceId: unknown) {
     const item = messages.find(
       (candidate) =>

@@ -158,7 +158,11 @@ function VerificationDetails({ result }: { result: SubmissionResult }) {
         aria-hidden="true"
       />
       <div className="submission-success-content">
-        <strong>提交已由 Canvas 验证</strong>
+        <strong>
+          {result.preview
+            ? "演示提交已验证（隔离状态）"
+            : "提交已由 Canvas 验证"}
+        </strong>
         <span>提交 ID：{result.submission_id ?? "—"}</span>
         <span>状态：{getWorkflowMeta(result.workflow_state).label}</span>
         <span>时间：{formatDateTime(result.submitted_at)}</span>
@@ -453,7 +457,12 @@ export function AssignmentsView({
       setUrl("");
       setLocalFile(null);
       setShowPan(false);
-      showToast({ kind: "success", message: "Canvas 已验证提交成功。" });
+      showToast({
+        kind: "success",
+        message: next.preview
+          ? "仿真提交成功，仅保存在本次HTML中。"
+          : "Canvas 已验证提交成功。",
+      });
       void Promise.allSettled([
         getAssignmentDetail(
           Number(submittedAssignment.course_id),

@@ -353,7 +353,7 @@ export function ProductGallery() {
         onSelect={select}
       />
       <div className="gallery-layout">
-        <aside className="gallery-directory">
+        <aside className="gallery-directory" aria-label="演示目录">
           <GallerySearch
             scenes={galleryScenes}
             query={query}
@@ -361,7 +361,9 @@ export function ProductGallery() {
             selectedId={selected.id}
             onSelect={select}
           />
-          {["完整产品", "反馈状态", "专项仿真"].map((category) => (
+          {Array.from(
+            new Set(galleryScenes.map((scene) => scene.category)),
+          ).map((category) => (
             <section key={category}>
               <h2>{category}</h2>
               {filtered

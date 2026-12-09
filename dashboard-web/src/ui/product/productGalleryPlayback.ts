@@ -146,7 +146,24 @@ export function pageEvidence(doc: Document) {
   const content = documents(doc)[0];
   return {
     text: (content.body?.innerText || "").slice(0, 6000),
-    dialogs: content.querySelectorAll("[role='dialog']").length,
+    actions: [...(content.defaultView?.__SJTU_GALLERY_AUDIT__?.calls || [])],
+    unsupported: [
+      ...(content.defaultView?.__SJTU_GALLERY_AUDIT__?.unsupported || []),
+    ],
+    controls: Array.from(
+      content.querySelectorAll<HTMLButtonElement>("button,[role='button']"),
+    )
+      .filter(visible)
+      .map((button) => ({
+        label: (button.getAttribute("aria-label") || button.textContent || "")
+          .trim()
+          .slice(0, 100),
+        disabled:
+          button.disabled || button.getAttribute("aria-disabled") === "true",
+      }))
+      .slice(0, 160),
+    dialogs: content.querySelectorAll("[role='dialog'],[role='alertdialog']")
+      .length,
     alerts: content.querySelectorAll("[role='alert']").length,
     width: content.documentElement.scrollWidth,
     viewport: content.defaultView?.innerWidth || 0,
@@ -400,7 +417,45 @@ export async function playGalleryStep(
       }
       assertActive();
       input.dispatchEvent(new realm.Event("change", { bubbles: true }));
-    } else (target as HTMLElement).click();
+    } else {
+      // 部分页签在 mousedown 激活；派发完整按压序列保留实际组件事件契约。
+      const realm = target.ownerDocument.defaultView!;
+      const box = target.getBoundingClientRect();
+      const coordinates = {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        clientX: box.left + box.width / 2,
+        clientY: box.top + box.height / 2,
+      };
+      const Pointer = realm.PointerEvent || realm.MouseEvent;
+      target.dispatchEvent(
+        new Pointer("pointerdown", {
+          ...coordinates,
+          buttons: 1,
+          pointerId: 1,
+          pointerType: "mouse",
+          isPrimary: true,
+        }),
+      );
+      target.dispatchEvent(
+        new realm.MouseEvent("mousedown", { ...coordinates, buttons: 1 }),
+      );
+      assertActive();
+      target.dispatchEvent(
+        new Pointer("pointerup", {
+          ...coordinates,
+          buttons: 0,
+          pointerId: 1,
+          pointerType: "mouse",
+          isPrimary: true,
+        }),
+      );
+      target.dispatchEvent(
+        new realm.MouseEvent("mouseup", { ...coordinates, buttons: 0 }),
+      );
+      (target as HTMLElement).click();
+    }
     await delay(reducedMotion ? 0 : 500);
     const after = pageEvidence(doc);
     const targetAfter = targetEvidence(target);

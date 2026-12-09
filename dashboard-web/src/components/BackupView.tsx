@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/Button";
 import { getBackupStatus, startCloudBackup } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import type { BackupFailure, BackupResult, BackupStatus } from "@/lib/types";
+import { V2Dialog } from "@/v2/primitives";
 
 const POLL_INTERVAL_MS = 1000;
 
@@ -105,6 +106,7 @@ export function BackupView() {
   const [starting, setStarting] = useState(false);
   const [watching, setWatching] = useState(false);
   const [removeLocal, setRemoveLocal] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const requestSeq = useRef(0);
   const mounted = useRef(true);
 
@@ -153,18 +155,12 @@ export function BackupView() {
 
   const start = async () => {
     if (!backup?.available || backup.status === "running" || starting) return;
-    if (
-      removeLocal &&
-      !window.confirm(
-        "确认归档后删除已验证上传的本地副本？原始文件将从本机受控目录移除，需要时可从 SJTU Pan 恢复。",
-      )
-    )
-      return;
     setStarting(true);
     setOperationFailed(false);
     setOperationMessage("正在提交云端归档请求…");
     try {
       const result = await startCloudBackup(removeLocal);
+      if (!mounted.current) return;
       setWatching(true);
       setOperationMessage(
         result.status === "already_running"
@@ -175,13 +171,17 @@ export function BackupView() {
       );
       await load();
     } catch (reason) {
+      if (!mounted.current) return;
       setWatching(false);
       setOperationFailed(true);
       setOperationMessage(
         reason instanceof Error ? reason.message : "云端归档启动失败",
       );
     } finally {
-      setStarting(false);
+      if (mounted.current) {
+        setStarting(false);
+        setConfirmRemove(false);
+      }
     }
   };
 
@@ -201,6 +201,35 @@ export function BackupView() {
 
   return (
     <ContentReveal className="section-stack backup-page" afterLoad>
+      {confirmRemove && (
+        <V2Dialog
+          title="确认归档并释放空间"
+          onClose={() => {
+            if (!starting) setConfirmRemove(false);
+          }}
+        >
+          <p>
+            归档后，仅删除已完成上传并通过校验的本地受控副本；需要时可从 SJTU
+            Pan 恢复。
+          </p>
+          <div className="settings-actions">
+            <Button
+              variant="outline"
+              disabled={starting}
+              onClick={() => setConfirmRemove(false)}
+            >
+              取消归档
+            </Button>
+            <Button
+              disabled={starting}
+              loading={starting}
+              onClick={() => void start()}
+            >
+              确认归档
+            </Button>
+          </div>
+        </V2Dialog>
+      )}
       <div className="view-intro backup-intro">
         <div>
           <h2>云端归档</h2>
@@ -223,7 +252,10 @@ export function BackupView() {
             disabled={!backup.available || running || starting}
             loading={starting}
             loadingLabel="正在启动…"
-            onClick={() => void start()}
+            onClick={() => {
+              if (removeLocal) setConfirmRemove(true);
+              else void start();
+            }}
           >
             <CloudUpload aria-hidden="true" />
             {running ? "归档进行中" : "归档至云端"}

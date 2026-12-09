@@ -247,3 +247,12 @@ it("file同页重播会取消旧启动超时，卸载后释放全部轮询", asy
   view.unmount();
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it("全部新增功能类别和原有入口都在实际目录可点击", () => {
+  render(<ProductGallery />);
+  const nav = screen.getByRole("complementary", { name: "演示目录" });
+  for (const scene of galleryScenes)
+    expect(
+      within(nav).getByText(scene.name, { exact: true }).closest("button"),
+    ).toBeTruthy();
+});

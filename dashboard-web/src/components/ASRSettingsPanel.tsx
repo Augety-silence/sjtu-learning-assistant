@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { SecretInput } from "@/components/ui/SecretInput";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/Tabs";
@@ -12,6 +12,7 @@ import {
   updateSettings,
 } from "@/lib/api";
 import type { SettingsStatus } from "@/lib/types";
+import { V2Dialog } from "@/v2/primitives";
 
 import { RecordingASRPanel } from "./RecordingASRPanel";
 
@@ -38,6 +39,34 @@ export function ASRSettingsPanel({
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [text, setText] = useState("");
+  const [confirmAction, setConfirmAction] = useState<
+    "transcribe" | "delete" | null
+  >(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const apply = (next: SettingsStatus) => {
+    if (mounted.current) onChange(next);
+  };
+  const confirm = async () => {
+    const action = confirmAction;
+    if (!action || busy) return;
+    await run(action, async () => {
+      if (action === "delete") {
+        apply(await deleteCredential("asr"));
+        if (mounted.current) setSecret("");
+      } else {
+        setText("");
+        const result = await transcribeSelectedAudio();
+        if (mounted.current && !result.cancelled) setText(result.text ?? "");
+      }
+    });
+    if (mounted.current) setConfirmAction(null);
+  };
   useEffect(() => {
     if (discardDraft) {
       setSecret("");
@@ -65,13 +94,52 @@ export function ASRSettingsPanel({
     try {
       await task();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "语音识别操作失败");
+      if (mounted.current)
+        setError(reason instanceof Error ? reason.message : "语音识别操作失败");
     } finally {
-      setBusy("");
+      if (mounted.current) setBusy("");
     }
   };
   return (
     <section className="asr-settings-panel" aria-label="语音接口与转写">
+      {confirmAction && (
+        <V2Dialog
+          title={
+            confirmAction === "delete"
+              ? "确认删除语音密钥"
+              : "确认选择音频并转写"
+          }
+          onClose={() => {
+            if (!busy) setConfirmAction(null);
+          }}
+        >
+          <p>
+            {confirmAction === "delete"
+              ? "删除语音识别密钥后将无法使用自定义接口转写音频，交大聊天模型不受影响。"
+              : provider === "sjtu"
+                ? "所选音频将上传到交大转录进行识别。"
+                : "所选音频将发送到已保存的语音识别接口，可能产生费用。"}
+          </p>
+          <div className="settings-actions">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={Boolean(busy)}
+              onClick={() => setConfirmAction(null)}
+            >
+              {confirmAction === "delete" ? "保留语音密钥" : "取消转写"}
+            </Button>
+            <Button
+              type="button"
+              loading={Boolean(busy)}
+              disabled={Boolean(busy)}
+              onClick={() => void confirm()}
+            >
+              {confirmAction === "delete" ? "确认删除语音密钥" : "确认选择音频"}
+            </Button>
+          </div>
+        </V2Dialog>
+      )}
       <p>交大转录使用校内登录；自定义 API 支持硅基流动等语音服务。</p>
       <Tabs
         value={provider === "sjtu" ? "school" : "custom"}
@@ -126,9 +194,9 @@ export function ASRSettingsPanel({
                       asr_model: model.trim(),
                     },
               );
-              onChange(next);
+              apply(next);
               if (provider === "siliconflow" && secret.trim()) {
-                onChange(await saveCredential("asr", secret));
+                apply(await saveCredential("asr", secret));
                 setSecret("");
               }
             });
@@ -230,21 +298,7 @@ export function ASRSettingsPanel({
                       model.trim() !== status.asr_model))
                 }
                 loading={busy === "transcribe"}
-                onClick={() =>
-                  void run("transcribe", async () => {
-                    if (
-                      !window.confirm(
-                        provider === "sjtu"
-                          ? "所选音频将上传到交大转录进行识别。继续选择？"
-                          : "所选音频将发送到已保存的语音识别接口，可能产生费用。继续选择？",
-                      )
-                    )
-                      return;
-                    setText("");
-                    const result = await transcribeSelectedAudio();
-                    if (!result.cancelled) setText(result.text ?? "");
-                  })
-                }
+                onClick={() => setConfirmAction("transcribe")}
               >
                 选择音频并转写
               </Button>
@@ -252,17 +306,7 @@ export function ASRSettingsPanel({
                 <Button
                   type="button"
                   variant="ghost"
-                  onClick={() => {
-                    if (
-                      window.confirm(
-                        "删除语音识别密钥后将无法转写音频，交大聊天模型不受影响。继续？",
-                      )
-                    )
-                      void run("delete", async () => {
-                        onChange(await deleteCredential("asr"));
-                        setSecret("");
-                      });
-                  }}
+                  onClick={() => setConfirmAction("delete")}
                 >
                   删除语音密钥
                 </Button>
