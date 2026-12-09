@@ -393,3 +393,20 @@ P1同一正常应用实机显示20条话题、续页后24条去重话题及原�
 本机file://自动导航明确返回url_not_allowed；没有更换浏览器引擎或绕过入口。最终验收使用同一单HTML原样本机加载，并在停止服务后完成关键流程，不将其记作file://直接自动导航成功。最终文件仍按用户指定HTML格式交付，位于下载目录。
 
 正常安装应用仍为2.1.4、此前2795f4b生产基线，本轮没有实装新源码或更改登录配置；旧正常软件水源授权/付费模型验收不套用于本批。此轮属于macOS Chrome合成交互及受控DOM事件验收，不扩展到Windows、真实触屏、全部原生WebView或复杂Office实机。Office夹具展示自编笔记的实际差异，未声称复杂DOCX/PPTX全量渲染。遵循用户暂停云端要求，无fetch、push、GitHub/CI请求或部署；本批提交仅留本机，没有对应新CI。临时Vite已停止，浏览器会话已归还；收尾工作区以本机Git核对为准。后续实装和云端同步按用户新任务接续，版本与发行标签保持。
+
+
+## 2026-12-09 单 HTML 显示纠错与宿主验收
+
+用户截图“没有显示”已复现。旧 `06cfb6fb…` 文件包含完整 CSS，但宿主缺少 `data-ui-release="2"`，规则不命中，Gallery 为默认字体和 block 布局。此前 38/76 逐页记录主要检查子 iframe，未验证外层计算样式，不能证明整个交付文件显示正确；旧失败样本和旧测试结果保留。增加真实 Vite 模块执行与 scoped CSS 回归，避免单靠固定矩形 mock 或 iframe onLoad 验收。首次宿主修复 `30ff170c…` 的 38 页复验又发现 5 个旧独立组件页从未启用样式标记；仅在 exporter pageGuard 补全每个离线文档的初始化，保留可见内容和嵌套启动检查。
+
+本批源码提交 `f807b0d1c3084f59bce8356b604cb0106a2c868f`；接续维护基线 `1b6224a8d77049fcf71d87afc9c558535c0bc3ab`。固定主仓库 `/Users/bytedance/Projects/sjtu-sso-2.1.0`、origin `https://github.com/Augety-silence/sjtu-learning-assistant.git`、分支 `aime/1796044800-sso-210` 保持。两个 Agent 均重新执行五项 Git 核对；`ui_html_gallery` 唯一修改 `ProductGallery.tsx`、`ProductGallery.css`、`ProductGalleryHost.test.tsx`、两份 `build_product_gallery` 脚本；`ui_notification_audit` 只读复核。主 Agent 负责本机 Chrome、整合、五份维护文档和本地提交；共享索引和提交未交给子 Agent。
+
+已修复宿主/全部离线页面样式初始化、空白加载误判、切页取消后的晚到状态，以及宿主模块错误/缺根/超时和子页失败的可见反馈。错误保留来源和重播入口；成功页不被启动超时覆盖。未扩充校园业务功能或引入其他项目代码。
+
+本机前端完整 **115 文件/875 项**、lint **387 文件**、TypeScript/生产构建、Storybook 类型通过，对应前端 SHA `848fcdfae492682fdfd98c202ac4ffe14bbc3c809620555334343a3428be9f43`。完整复验后仅两 exporter 文件变化，逐文件核对前端保持一致；最后 exporter **10/10**、diff 和秘密扫描通过，组合源码指纹 `c2500d43a6e31886d91a869c7d6d7ba7d9ed0d23181fedc1f6ae5720a0bd554a`。回执位于 `/private/tmp/sjtu-ui-host-final-20261209/summary.json`、`exporter-final-summary.json`、`source-exporter-final.json`。构建在隔离 HOME/空 envDir/仓库外 outDir，Python源码未改，未重跑后端，旧868和2956/936/1不归本轮。
+
+最终 `49a58802…` 单 HTML 全新加载后，本机 Chrome **38/38**入口、**390×600 与768×500共76/76**子视口通过；每次同时验证宿主标记、grid、padding、系统字体、根横向边界与实际 iframe 可见面积。另实际缩放 Chrome 宿主至 `[[768, 623], [500, 623]]`，两种宿主视口均有可见内容且无根水平溢出。缺离线文档立即失败、空白文档超时失败、恢复原文档重播三项受控验证通过。停止临时服务后 PDF、视频、AI、水源社区四流程再次通过，外部资源请求为0。新真实回执 `/private/tmp/sjtu-ui-host-final-20261209/browser-final-summary.json`；不是旧产物的内存补丁结果。
+
+唯一更新交付文件 `/Users/bytedance/Downloads/SJTU-页面交互与动效验收-20261209.html`，**20,460,893字节**，SHA256 `49a588024e53c0867a780f5bc75c2c07e2dbb4a206bd9ae0f833107e9a9c05e5`，与工作区文件逐字节一致。434内嵌资源；170文本资源秘密模式检查无命中，264二进制及仓库8个既有非UTF-8文件未作文本扫描。所有AI与校园内容为已标记的项目自编合成数据，无真实模型或社区写操作。
+
+本机浏览器自动 file:// 导航仍是先前 `url_not_allowed` 边界，没有绕过；本次验证使用最终单 HTML 原样本机 HTTP 加载，停止服务后完成离线流程，不称作真实 file:// 自动导航验收。正常安装应用仍为2.1.4/此前2795f4b生产基线，本轮不替换应用、不改登录或真实配置。暂停云端要求保持：无fetch/push/GitHub/CI请求或部署，没有新CI；远端最新身份未重新联网核对。临时服务已停止、浏览器会话已归还；源码与维护均只在本机提交。维护 HEAD 为本节所在提交，精确身份由最终 `git rev-parse HEAD` 回读定位；工作区最终无未提交变更。
