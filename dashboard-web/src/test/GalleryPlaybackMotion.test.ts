@@ -1,0 +1,217 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { playGalleryStep } from "@/ui/product/productGalleryPlayback";
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  Object.defineProperty(document.body, "innerText", {
+    configurable: true,
+    get() {
+      return this.textContent || "";
+    },
+  });
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({
+    x: 0,
+    y: 0,
+    width: 240,
+    height: 36,
+    top: 0,
+    right: 240,
+    bottom: 36,
+    left: 0,
+    toJSON() {},
+  } as DOMRect);
+  Element.prototype.scrollIntoView = vi.fn();
+});
+afterEach(() => {
+  document.body.innerHTML = "";
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+describe("鼠标定位完成后才执行操作", () => {
+  it("异步定位未完成时不点击，抵达后才记录点击结果", async () => {
+    document.body.innerHTML = "<button>打开主题</button>";
+    const order: string[] = [];
+    document
+      .querySelector("button")!
+      .addEventListener("click", () => order.push("click"));
+    let arrive!: () => void;
+    const pending = playGalleryStep(
+      document,
+      { kind: "click", text: "打开主题", label: "打开" },
+      new AbortController().signal,
+      (element) => {
+        if (!element) return;
+        order.push("moving");
+        return new Promise<void>((resolve) => {
+          arrive = () => {
+            order.push("arrived");
+            resolve();
+          };
+        });
+      },
+      0.01,
+      1000,
+    );
+    await vi.advanceTimersByTimeAsync(30);
+    expect(order).toEqual(["moving"]);
+    arrive();
+    await vi.runAllTimersAsync();
+    expect((await pending).status).toBe("passed");
+    expect(order).toEqual(["moving", "arrived", "click"]);
+  });
+  it("取消立即结束未完成的定位，定位晚到不能再点击", async () => {
+    document.body.innerHTML = "<button>打开主题</button>";
+    const clicked = vi.fn();
+    document.querySelector("button")!.addEventListener("click", clicked);
+    let arrive!: () => void;
+    const controller = new AbortController();
+    const highlight = vi.fn((element: Element | null) =>
+      element
+        ? new Promise<void>((resolve) => {
+            arrive = resolve;
+          })
+        : undefined,
+    );
+    const pending = playGalleryStep(
+      document,
+      { kind: "click", text: "打开主题", label: "打开" },
+      controller.signal,
+      highlight,
+      0.01,
+      1000,
+    );
+    const assertion = expect(pending).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    controller.abort();
+    await assertion;
+    expect(highlight).toHaveBeenLastCalledWith(null);
+    arrive();
+    await vi.runAllTimersAsync();
+    expect(clicked).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it.each(["disabled", "hidden", "removed"] as const)(
+    "定位期间控件变为%s时停止操作并给出失败",
+    async (change) => {
+      document.body.innerHTML = "<button>打开主题</button>";
+      const button = document.querySelector("button")!;
+      const clicked = vi.fn();
+      button.addEventListener("click", clicked);
+      const pending = playGalleryStep(
+        document,
+        { kind: "click", text: "打开主题", label: "打开" },
+        new AbortController().signal,
+        (element) => {
+          if (!element) return;
+          return new Promise<void>((resolve) => {
+            setTimeout(() => {
+              if (change === "disabled") button.disabled = true;
+              else if (change === "hidden") button.style.display = "none";
+              else button.remove();
+              resolve();
+            }, 50);
+          });
+        },
+        0.01,
+        1000,
+      );
+      await vi.runAllTimersAsync();
+      expect((await pending).status).toBe("failed");
+      expect(clicked).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe("有界逐字输入与减少动效", () => {
+  it("输入过程可见，最后保持完整 Unicode 内容", async () => {
+    document.body.innerHTML = "<input>";
+    const input = document.querySelector("input")!;
+    const values: string[] = [];
+    input.addEventListener("input", () => values.push(input.value));
+    const pending = playGalleryStep(
+      document,
+      { kind: "input", selector: "input", value: "复习🙂", label: "输入" },
+      new AbortController().signal,
+      () => Promise.resolve(),
+      1,
+      1000,
+      { typeCharacters: true, reducedMotion: false },
+    );
+    await vi.runAllTimersAsync();
+    expect((await pending).status).toBe("passed");
+    expect(values).toEqual(["复", "复习", "复习🙂"]);
+    expect(input.value).toBe("复习🙂");
+  });
+  it("逐字输入中取消立即停止，不继续修改草稿", async () => {
+    document.body.innerHTML = "<textarea></textarea>";
+    const input = document.querySelector("textarea")!;
+    const controller = new AbortController();
+    const values: string[] = [];
+    input.addEventListener("input", () => {
+      values.push(input.value);
+      controller.abort();
+    });
+    const pending = playGalleryStep(
+      document,
+      { kind: "input", selector: "textarea", value: "继续复习", label: "输入" },
+      controller.signal,
+      () => Promise.resolve(),
+      1,
+      1000,
+      { typeCharacters: true, reducedMotion: false },
+    );
+    const assertion = expect(pending).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    await vi.runAllTimersAsync();
+    await assertion;
+    expect(values).toEqual(["继"]);
+    expect(input.value).toBe("继");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it("减少动效一次呈现输入，无逐字等待", async () => {
+    document.body.innerHTML = "<input>";
+    const input = document.querySelector("input")!;
+    const changed = vi.fn();
+    input.addEventListener("input", changed);
+    const pending = playGalleryStep(
+      document,
+      { kind: "input", selector: "input", value: "完整问题", label: "输入" },
+      new AbortController().signal,
+      () => {},
+      1,
+      1000,
+      { typeCharacters: true, reducedMotion: true },
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect((await pending).status).toBe("passed");
+    expect(input.value).toBe("完整问题");
+    expect(changed).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it("定位没有结束时显示超时错误并清理监听", async () => {
+    document.body.innerHTML = "<button>打开主题</button>";
+    const controller = new AbortController();
+    const remove = vi.spyOn(controller.signal, "removeEventListener");
+    const highlight = vi.fn((element: Element | null) =>
+      element ? new Promise<void>(() => {}) : undefined,
+    );
+    const pending = playGalleryStep(
+      document,
+      { kind: "click", text: "打开主题", label: "打开" },
+      controller.signal,
+      highlight,
+      1,
+      40,
+    );
+    const assertion = expect(pending).rejects.toThrow("鼠标定位超时");
+    await vi.advanceTimersByTimeAsync(50);
+    await assertion;
+    expect(remove).toHaveBeenCalledWith("abort", expect.any(Function));
+    expect(highlight).toHaveBeenLastCalledWith(null);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});

@@ -173,15 +173,51 @@ export function pageEvidence(doc: Document) {
     ),
   };
 }
+export type GalleryPlaybackOptions = {
+  typeCharacters?: boolean;
+  reducedMotion?: boolean;
+};
 export async function playGalleryStep(
   doc: Document,
   step: GalleryStep,
   signal: AbortSignal,
-  highlight: (element: Element | null) => void,
+  highlight: (element: Element | null) => void | Promise<void>,
   speed = 1,
   maxWaitMs = 8000,
+  options: GalleryPlaybackOptions = {},
 ): Promise<StepEvidence> {
   const before = pageEvidence(doc);
+  const reducedMotion =
+    options.reducedMotion ??
+    Boolean(
+      doc.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches,
+    );
+  const assertActive = () => {
+    if (signal.aborted) throw new DOMException("播放已停止", "AbortError");
+  };
+  const awaitPosition = (positioning: Promise<void>) =>
+    new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const finish = (error?: unknown) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        signal.removeEventListener("abort", cancel);
+        if (error === undefined) resolve();
+        else reject(error);
+      };
+      const cancel = () => finish(new DOMException("播放已停止", "AbortError"));
+      const timer = setTimeout(
+        () => finish(new Error("鼠标定位超时，请重置演示")),
+        maxWaitMs,
+      );
+      signal.addEventListener("abort", cancel, { once: true });
+      positioning.then(
+        () => finish(),
+        (error) => finish(error),
+      );
+      if (signal.aborted) cancel();
+    });
   const delay = (ms: number) =>
     new Promise<void>((resolve, reject) => {
       const finish = () => {
@@ -300,16 +336,23 @@ export async function playGalleryStep(
       detail:
         "当前页面没有该可操作控件：" + (current.text || current.selector || ""),
     };
+  assertActive();
   target.scrollIntoView({ block: "nearest", behavior: "instant" });
   try {
-    highlight(target);
-    await delay(300);
-    if (!target.isConnected)
-      return {
-        label: step.label,
-        status: "failed",
-        detail: "控件已移除，请重置或重新选择页面",
-      };
+    const positioning = highlight(target);
+    if (positioning) await awaitPosition(positioning);
+    else if (!reducedMotion) await delay(300);
+    assertActive();
+    const targetIssue = () =>
+      !target.isConnected
+        ? "控件已移除，请重置或重新选择页面"
+        : !visible(target) ||
+            target.matches(":disabled,[aria-disabled='true']") ||
+            (current.kind === "input" && target.hasAttribute("readonly"))
+          ? "控件当前不可操作，请重置或重新选择页面"
+          : null;
+    const issue = targetIssue();
+    if (issue) return { label: step.label, status: "failed", detail: issue };
     const operationBefore = pageEvidence(doc);
     const targetBefore = targetEvidence(target);
     if (current.kind === "input") {
@@ -321,24 +364,44 @@ export async function playGalleryStep(
           : realm.HTMLInputElement.prototype,
         "value",
       )?.set;
-      const previousValue = input.value;
-      setter?.call(input, current.value ?? "复习");
-      const tracker = (
-        input as HTMLInputElement & {
-          _valueTracker?: { setValue: (value: string) => void };
-        }
-      )._valueTracker;
-      tracker?.setValue(previousValue);
-      input.dispatchEvent(
-        new realm.InputEvent("input", {
-          bubbles: true,
-          inputType: "insertText",
-          data: current.value ?? "复习",
-        }),
-      );
+      const desired = current.value ?? "复习";
+      const characters = Array.from(desired);
+      const stride = Math.max(1, Math.ceil(characters.length / 32));
+      const values =
+        options.typeCharacters && !reducedMotion && characters.length
+          ? Array.from(
+              { length: Math.ceil(characters.length / stride) },
+              (_, index) => characters.slice(0, (index + 1) * stride).join(""),
+            )
+          : [desired];
+      if (options.typeCharacters) input.focus();
+      for (let index = 0; index < values.length; index++) {
+        if (index > 0) await delay(45);
+        assertActive();
+        const issue = targetIssue();
+        if (issue)
+          return { label: step.label, status: "failed", detail: issue };
+        const value = values[index];
+        const previousValue = input.value;
+        setter?.call(input, value);
+        const tracker = (
+          input as HTMLInputElement & {
+            _valueTracker?: { setValue: (value: string) => void };
+          }
+        )._valueTracker;
+        tracker?.setValue(previousValue);
+        input.dispatchEvent(
+          new realm.InputEvent("input", {
+            bubbles: true,
+            inputType: value ? "insertText" : "deleteContentBackward",
+            data: value || null,
+          }),
+        );
+      }
+      assertActive();
       input.dispatchEvent(new realm.Event("change", { bubbles: true }));
     } else (target as HTMLElement).click();
-    await delay(500);
+    await delay(reducedMotion ? 0 : 500);
     const after = pageEvidence(doc);
     const targetAfter = targetEvidence(target);
     const changed =

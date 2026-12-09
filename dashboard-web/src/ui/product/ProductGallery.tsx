@@ -15,7 +15,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { GalleryHeader } from "./GalleryHeader";
+import { GalleryResults } from "./GalleryResults";
+import { GallerySearch } from "./GallerySearch";
 import { galleryTargetBox, watchGalleryClicks } from "./galleryClickEffects";
+import { moveGalleryPointer } from "./galleryPointerMotion";
+import { filterGalleryScenes } from "./gallerySearchModel";
 import {
   pageEvidence,
   playGalleryStep,
@@ -51,6 +55,7 @@ export function ProductGallery() {
     label: string;
     key: number;
   } | null>(null);
+  const pointer = useRef<HTMLSpanElement>(null);
   const pulseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [width, setWidth] = useState(1280);
   const [scale, setScale] = useState(1);
@@ -77,6 +82,7 @@ export function ProductGallery() {
     controller.current = null;
     setPlaying(false);
     setHighlight(null);
+    if (pointer.current) pointer.current.style.opacity = "0";
     setPulse(null);
     if (pulseTimer.current) clearTimeout(pulseTimer.current);
   }, []);
@@ -85,6 +91,8 @@ export function ProductGallery() {
       const scene = galleryScenes.find((s) => s.id === id);
       if (!scene) return;
       pause();
+      if (pointer.current)
+        pointer.current.style.transform = "translate3d(28px,30px,0)";
       loaded.current = false;
       setReady(false);
       setResults([]);
@@ -176,15 +184,32 @@ export function ProductGallery() {
             doc,
             step,
             cancel.signal,
-            (target) => {
+            async (target) => {
               if (!target) {
                 setHighlight(null);
                 return;
               }
-              if (frame.current)
-                setHighlight(galleryTargetBox(target, frame.current));
+              const host = frame.current;
+              if (!host || !pointer.current) return;
+              setHighlight(null);
+              await moveGalleryPointer(
+                pointer.current,
+                galleryTargetBox(target, host),
+                cancel.signal,
+                Math.max(0.05, speed),
+                window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+              );
+              if (!cancel.signal.aborted && target.isConnected)
+                setHighlight(galleryTargetBox(target, host));
             },
             Math.max(0.05, speed),
+            8000,
+            {
+              typeCharacters: true,
+              reducedMotion: window.matchMedia(
+                "(prefers-reduced-motion: reduce)",
+              ).matches,
+            },
           );
           if (
             cancel.signal.aborted ||
@@ -211,6 +236,7 @@ export function ProductGallery() {
           controller.current = null;
           setPlaying(false);
           setHighlight(null);
+          if (pointer.current) pointer.current.style.opacity = "0";
         }
       }
       return records;
@@ -300,9 +326,7 @@ export function ProductGallery() {
       if (pulseTimer.current) clearTimeout(pulseTimer.current);
     };
   }, [ready, selected, replay]);
-  const filtered = galleryScenes.filter((s) =>
-    (s.name + " " + s.description + " " + s.path).includes(query),
-  );
+  const filtered = filterGalleryScenes(galleryScenes, query);
   return (
     <main className="gallery">
       <GalleryHeader
@@ -311,19 +335,13 @@ export function ProductGallery() {
       />
       <div className="gallery-layout">
         <aside className="gallery-directory">
-          <label htmlFor="gallery-search">查找页面</label>
-          <input
-            id="gallery-search"
-            type="search"
-            placeholder="消息、社区、字幕、MCP…"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
+          <GallerySearch
+            scenes={galleryScenes}
+            query={query}
+            onQueryChange={setQuery}
+            selectedId={selected.id}
+            onSelect={select}
           />
-          {!filtered.length && (
-            <p className="gallery-search-empty" role="status">
-              没有匹配页面，清空关键词后重试。
-            </p>
-          )}
           {["完整产品", "反馈状态", "专项仿真"].map((category) => (
             <section key={category}>
               <h2>{category}</h2>
@@ -411,6 +429,7 @@ export function ProductGallery() {
                     key={selected.id + replay}
                     ref={frame}
                     className="gallery-frame"
+                    data-ready={ready}
                     style={{ width, height: 900, border: 0, display: "block" }}
                     title={selected.name + " · 实际交互"}
                     src={inline ? undefined : src}
@@ -428,6 +447,13 @@ export function ProductGallery() {
                     <span>{pulse.label}</span>
                   </div>
                 )}
+                <span
+                  ref={pointer}
+                  className="gallery-moving-pointer"
+                  aria-hidden="true"
+                >
+                  <MousePointer2 size={25} fill="currentColor" />
+                </span>
                 {highlight && (
                   <div
                     className="gallery-pointer"
@@ -437,13 +463,7 @@ export function ProductGallery() {
                       width: highlight.w,
                       height: highlight.h,
                     }}
-                  >
-                    <MousePointer2
-                      className="gallery-cursor"
-                      size={25}
-                      fill="currentColor"
-                    />
-                  </div>
+                  />
                 )}
               </div>
             </div>
@@ -472,53 +492,7 @@ export function ProductGallery() {
                     : "正在打开页面…"}
             </span>
           </div>
-          <ol className="gallery-steps">
-            {selected.steps.map((step, index) => (
-              <li
-                key={step.label}
-                data-status={results[index]?.status || "pending"}
-              >
-                <span className="gallery-step-index">
-                  {results[index]?.status === "passed"
-                    ? "✓"
-                    : results[index]?.status === "failed"
-                      ? "!"
-                      : index + 1}
-                </span>
-                <div>
-                  <strong>{step.label}</strong>
-                  <p>
-                    {results[index]?.detail ||
-                      "点击自动演示，或在页面中直接操作"}
-                  </p>
-                  {results[index]?.before && (
-                    <div className="gallery-step-change">
-                      <span>操作前</span>
-                      <p>{results[index].before}</p>
-                    </div>
-                  )}
-                  {results[index]?.after && (
-                    <div className="gallery-step-change gallery-step-after">
-                      <span>操作后</span>
-                      <p>{results[index].after}</p>
-                    </div>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ol>
-          <footer className="gallery-source">
-            当前页面：<code>{selected.path}</code>
-            {selected.view && (
-              <span>
-                {" "}
-                · {selected.view} / {selected.scenario}
-              </span>
-            )}
-            <p>
-              本机课程与资料标题来自只读缓存节选；AI输出、媒体正文和操作结果为明确标注的仿真。演示操作在隔离环境内执行，支持系统“减少动态效果”。
-            </p>
-          </footer>
+          <GalleryResults scene={selected} results={results} />
         </section>
       </div>
     </main>

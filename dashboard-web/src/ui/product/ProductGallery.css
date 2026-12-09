@@ -17,3 +17,13 @@ body{background:#f5f3ee;color:#252d34}.gallery{max-width:1720px;padding:25px 32p
 .gallery-step-change{display:flex;gap:7px;align-items:baseline;margin-top:6px}.gallery-step-change>span{font-size:9px;color:#978c80;white-space:nowrap}.gallery-step-change p{margin:0;color:#7d776d;white-space:pre-wrap}.gallery-step-after p{color:#446a55}.gallery-step-after>span{color:#446a55}.gallery-viewport{margin:0 auto}
 
 .gallery-extent{position:relative;overflow:hidden;max-width:100%;margin:0 auto}.gallery-extent>.gallery-viewport{position:absolute;left:0;top:0;margin:0}
+
+/* 内容就绪后渐显；连续定位只动画 transform，手动和键盘操作即时响应。 */
+.gallery-frame{opacity:0;transition:opacity 200ms cubic-bezier(.22,1,.36,1)}
+.gallery-frame[data-ready=true]{opacity:1}
+.gallery-moving-pointer{position:absolute;left:0;top:0;opacity:0;pointer-events:none;z-index:99999;color:#9d2738;filter:drop-shadow(0 1px 1px #fff);transform:translate3d(28px,30px,0)}
+.gallery-pointer{animation:gallery-target-reveal 140ms ease-out both}
+.gallery-step-after{animation:gallery-target-reveal 180ms ease-out both}
+.gallery-click-pulse span{animation:gallery-target-reveal 120ms ease-out both}
+@keyframes gallery-target-reveal{from{opacity:0}to{opacity:1}}
+@media(prefers-reduced-motion:reduce){.gallery-frame{transition:none}.gallery-pointer,.gallery-step-after,.gallery-click-pulse span{animation:none}}

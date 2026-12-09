@@ -81,6 +81,8 @@ export function ContentSearch({
   const [query, setQuery] = useState("");
   const [count, setCount] = useState(0);
   const [active, setActive] = useState(0);
+  const latestInput = useRef("");
+  const searchPending = input.trim() !== query;
   const root = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
@@ -140,6 +142,7 @@ export function ContentSearch({
     }
   };
   useEffect(() => {
+    latestInput.current = "";
     setInput("");
     setQuery("");
     setActive(0);
@@ -188,7 +191,7 @@ export function ContentSearch({
     }
   }, [count, active, query]);
   const move = (delta: number) => {
-    if (!count) return;
+    if (!query || !count || latestInput.current.trim() !== query) return;
     pendingScroll.current = true;
     setActive((index) => (index + delta + count) % count);
     // A single match still needs to be revealable.
@@ -209,7 +212,10 @@ export function ContentSearch({
           aria-label={label}
           placeholder={label}
           value={input}
-          onChange={(event) => setInput(event.target.value)}
+          onChange={(event) => {
+            latestInput.current = event.target.value;
+            setInput(event.target.value);
+          }}
         />
         {input && (
           <button
@@ -218,6 +224,7 @@ export function ContentSearch({
             aria-label="清除搜索"
             title="清除搜索"
             onClick={() => {
+              latestInput.current = "";
               setInput("");
               setQuery("");
               field.current?.focus();
@@ -228,13 +235,19 @@ export function ContentSearch({
         )}
       </label>
       <span className="content-search-count" role="status" aria-live="polite">
-        {query ? (count ? `${active + 1} / ${count}` : "无匹配") : ""}
+        {searchPending
+          ? "正在搜索…"
+          : query
+            ? count
+              ? `${active + 1} / ${count}`
+              : "无匹配"
+            : ""}
       </span>
       <button
         type="button"
         aria-label="上一个匹配"
         title="上一个（Shift + Enter）"
-        disabled={!count}
+        disabled={searchPending || !query || !count}
         onClick={() => move(-1)}
       >
         <ChevronUp size={16} />
@@ -243,7 +256,7 @@ export function ContentSearch({
         type="button"
         aria-label="下一个匹配"
         title="下一个（Enter）"
-        disabled={!count}
+        disabled={searchPending || !query || !count}
         onClick={() => move(1)}
       >
         <ChevronDown size={16} />
@@ -280,6 +293,7 @@ export function ContentSearch({
           ) {
             event.preventDefault();
             event.stopPropagation();
+            latestInput.current = "";
             setInput("");
             setQuery("");
           }

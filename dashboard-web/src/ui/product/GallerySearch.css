@@ -1,0 +1,100 @@
+.gallery-search {
+  min-width: 0;
+  width: 100%;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #ded8cf;
+}
+.gallery-search > label {
+  display: block;
+  color: #77695f;
+  font-size: 12px;
+  margin-bottom: 8px;
+}
+.gallery-search-field {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 0 9px;
+  border: 1px solid #d5cec3;
+  border-radius: 7px;
+  background: #fffdf9;
+  color: #988d80;
+}
+.gallery-search-field > svg { flex-shrink: 0; }
+.gallery .gallery-search-field > input {
+  min-width: 0;
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  padding: 9px 0;
+  background: transparent;
+  box-shadow: none;
+  color: #302b28;
+  font-size: 12px;
+}
+.gallery .gallery-search-field > input:focus {
+  border: 0;
+  outline: none;
+  box-shadow: none;
+}
+.gallery-search-field:focus-within {
+  border-color: #a34251;
+  outline: 2px solid #9d273820;
+  outline-offset: 1px;
+}
+.gallery-search-nav {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+.gallery .gallery-search-nav > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  gap: 3px;
+  width: auto;
+  min-width: 0;
+  margin: 0;
+  padding: 7px 4px;
+  border: 1px solid #d8d0c5;
+  background: #fdfaf6;
+  font-size: 11px;
+  text-align: center;
+  white-space: nowrap;
+}
+.gallery-search-result {
+  min-height: 36px;
+  margin: 9px 0 4px;
+  color: #887768;
+  font-size: 11px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.gallery-search-result strong {
+  color: #72343d;
+  font-weight: 500;
+}
+.gallery-search-result mark {
+  padding: 0 1px;
+  color: #8d2434;
+  background: #f3dfe3;
+  border-radius: 2px;
+  animation: gallery-search-match-in 140ms ease-out;
+}
+.gallery-search-hint {
+  display: block;
+  color: #9b8d7f;
+  font-size: 9px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+@keyframes gallery-search-match-in {
+  from { background-color: #f7cbd2; }
+  to { background-color: #f3dfe3; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gallery-search-result mark { animation: none; }
+  .gallery .gallery-search-nav > button { transition: none; }
+}

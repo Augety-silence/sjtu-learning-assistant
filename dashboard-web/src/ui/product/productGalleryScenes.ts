@@ -1034,7 +1034,8 @@ const existingGalleryScenes: GalleryScene[] = [
     name: "文档与字幕内容搜索",
     category: "专项仿真",
     path: "tests/fixtures/content-search.html",
-    description: "复用仓库既有夹具及实际内容，点击控件观察窗口、状态与输出。",
+    description:
+      "正文内查找：输入关键词、核验36处匹配并定位下一处；本流程不作PDF跨页验收。",
     steps: [
       {
         kind: "observe",
@@ -1062,6 +1063,32 @@ const existingGalleryScenes: GalleryScene[] = [
         label: "回读文档搜索关键词",
         selector: "input[aria-label='搜索文档']",
         value: "优化",
+      },
+      {
+        kind: "observe",
+        label: "观察正文搜索的36处匹配",
+        selector: "[role='dialog'] .content-search-count",
+        text: "1 / 36",
+        exact: true,
+      },
+      {
+        kind: "click",
+        label: "跳到下一个文档匹配",
+        selector: "[role='dialog'] button[aria-label='下一个匹配']",
+      },
+      {
+        kind: "observe",
+        label: "确认匹配序号变为第二处",
+        selector: "[role='dialog'] .content-search-count",
+        text: "2 / 36",
+        exact: true,
+      },
+      {
+        kind: "observe",
+        label: "确认第二处正文实际高亮",
+        selector: "[role='dialog'] mark[data-search-current='true']",
+        text: "优化",
+        exact: true,
       },
     ],
   },
