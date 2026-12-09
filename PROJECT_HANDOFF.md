@@ -1,6 +1,6 @@
 # 当前开发与发行交接
 
-当前任务为本机真实数据节选与全页面交互优化：源码 `980c12af357315ab2db69ff023d4ac7d146114b7` 已仅本地提交，新增26行为回归，118文件/905项和最终HTML的38入口/183步骤通过。最新责任、直接file与正常软件验收边界见文末“本机真实节选与完整交互演示”；不推送、不部署、不替换应用或递增版本。
+最新接续为全功能系统迭代：源码 `ff2a23c3691ec51f83dd59a39394e21043c21180` 已仅本机提交；58场景/425配置步骤、六件本机原文件及日程/作业/配置/AI作品等闭环，139文件/1,025项与生产构建通过。直接file静态首屏可见，但本机Chrome probe_failed，完整用户窗口交互仍待验。详细责任、证据和限制见文末“全功能系统迭代与本机原文件展示”；旧各节仅作历史记录。不推送、部署、实装、递增版本或改真实登录配置。
 
 
 
@@ -520,3 +520,64 @@ file宿主及嵌套页面改用继承宿主来源的srcdoc；HTTP保留已验证
 唯一交付文件 `/Users/bytedance/Downloads/SJTU-本机交互演示-20261209.html`，20,558,497字节、439内嵌资源，与工作区附件逐字节SHA一致。本机8课程/8作业/12文件/4公告及统计继续来自18:30只读缓存节选，保留历史时间；私有JSON/HTML均在仓库外，无正文/个人账号/凭据进入Git。186可UTF-8解码资源秘密模式无命中，253非UTF-8资源未按文本扫描；仓库秘密门禁另有8既有非UTF-8文件未扫描。
 
 直接文件独立记账：自动file入口仍url_not_allowed；最终附件file两次静态首屏可见宿主及内部App，未观察白屏/裁切，控制台空；零网络请求的资源自动核验仍inconclusive。已通过系统打开本机文件，用户窗口完整file交互仍待确认，不能用HTTP、静态截图或内嵌缓存替代。正常安装App只读回读仍2.1.4/PID8821/此前2795f4b安装基线，新源码未实装；不替换应用、不递增版本、不改登录配置。水源只读，AI输出继续明确仿真。真实触屏、Windows、全部原生快捷键及新源码原生安装不属于此次已通过范围。
+
+## 2026-12-09 全功能系统迭代与本机原文件展示（最新接续）
+
+本轮起点维护 `6a4809b17b0cd6e140a704e9fce74bfb46456640`，工作区干净；原1ea06170/4be61c6e接续工作保留。开始、冻结后和提交前重新核对HEAD、origin、分支和工作区，读取AGENT.md及四份现有维护文档。固定本机仓库 `/Users/bytedance/Projects/sjtu-sso-2.1.0`、origin `https://github.com/Augety-silence/sjtu-learning-assistant.git`、分支 `aime/1796044800-sso-210` 保持。源码提交 **ff2a23c3691ec51f83dd59a39394e21043c21180**，57个源码/测试文件仅本机提交；本节所在提交只维护四份既有文档，最终维护HEAD以本机Git回读为准。顶部摘要和本节代表最新状态，之前各节的计数及验收结论仅对应其历史源码/产物。
+
+### 实际协作与唯一责任
+
+本轮实际启动并复用三个子Agent：calendar_create、ai_artworks、local_resources。修改前按文件划定唯一责任，共用固定代码库；所有子Agent不操作Git索引/提交，不覆盖或回滚他人工作。冻结后由主Agent整合，全部剩余维护权转移至主Agent。
+
+|负责人|本轮独占责任|
+|---|---|
+|calendar_create|日程内存创建/编辑/删除及revision/request_id，配置内存保存，归档恢复/知识/媒体流程与workflowGalleryScenes，BackupView/ASR受控确认及对应行为回归。|
+|ai_artworks|AI作品生成和实际Markdown/DOCX字节、补充指令、停止与会话隔离，AI/MCP/技能配置适配及systemGalleryScenes完整流程和对应回归。|
+|local_resources|六件本机原文件只读提取，galleryLocalResources/galleryResourceReader，导出器、附件选择和知识资源适配，galleryAcademicPreview/academicGalleryScenes的教学、ICS、评分及CSV导出。|
+|主Agent|PreviewBridge/PreviewEnvironment/ProductPreview共享整合，Gallery宿主/目录/播放器与productGalleryScenes，作业/邮件演示、Schedule删除确认、生产反馈整合、完整闭环回归、HTML/验证/四份维护文档及全部Git索引/提交。|
+
+冻结后明确接管build_product_gallery脚本/测试、workflowGalleryScenes、旧ASRSettingsPanel/BackupView/V2Layout测试，以及GallerySettingsPersistence/GalleryWorkflowPreview两测试的秘密字串调整。未再次改workflowGalleryScenes，真实页签事件修复解决原失败。未放宽秘密扫描或行为验收断言。最终57文件完整名单在仓库外source-commit.json，源码全量指纹在提交前再次一致核验。
+
+### 系统功能与用户可见结果
+
+- 复用生产App、现有组件和原有全部38场景，扩展为**58场景/425配置步骤**。这两个数量代表演示配置，不能记为58场景或425步骤已在用户浏览器全部通过。保留自动演示/暂停/重置/手动操作、连续指针定位点击、波纹、渐显与目录/正文下一匹配导航。修复Radix页签仅click不切换：派发完整pointerdown/mousedown/pointerup/mouseup/click；新增分类由实际场景生成，使所有新入口在目录可见。减少动态效果时即时响应。
+- 日程实际生产页面可创建、编辑、删除；删除有页面内确认/取消，校验时间、revision和幂等request_id。作业42为独立合成提交：文本、网址、本机文件三种流程有确认、回执及详情/筛选回读；真实缓存作业只读，不能冒称已向学校提交。重复点击/失败重试与卸载晚到结果有回归。
+- 设置内存保存与回读覆盖20个字段，含工作区/归档目录、AI、ASR及连接检查；凭据仅保留配置flag。MCP测试、技能导入与钥匙串/更新检查明确为仿真或不可用反馈，不调用真实服务、不写真实配置。未内嵌技能ZIP时显示失败并保留已有技能。
+- AI输出显式标注仿真，支持生成、停止、补充指令、再次提问与附件保留。作品生成→预览→确认/放弃→打开/定位→导出闭环包含真实Markdown和可解析OOXML ZIP DOCX字节，验证CRC/SHA/大小；实际原文引用来自已读取资源。生成作品不是付费模型输出，内存确认不代表原生文件已写入；演示可用Blob下载结果。
+- 邮件支持草稿→确认→返回修改→仿真发送→状态回读，以及选择/取消真实附件；界面显示演示标记，不发送真实邮件。云盘增加“云盘档案”页签并复用ArchiveManager，支持演示归档/恢复/备份、知识来源搜索/正文分页、媒体转写取消重试及字幕/讲义/PDF结果；课程资料移动/恢复、评分评语、成绩/名单CSV、ICS预览/导入/取消/过期重试/去重均有可观察状态。
+- 资源选择复用FilePreviewDialog/V2Dialog；异步reader先于旧夹具，防止AI新作品被旧结果劫持。共享Bridge合并知识源与搜索结果，卸载结束待选Promise、释放Blob URL。Materials反馈不冒称Finder定位或下载完成。ASR三处及备份确认改受控窗口；取消、重试和卸载清理有行为回归。
+- 通知数量/时长边界、侧栏稳定、社区只读搜索/主题/分页/来源入口及减少动态效果沿用已验证生产实现；本轮全量合成测试覆盖兼容性，不能把上一轮HTTP/窄窗/16.62ms动画采样归入本次最终HTML实测。
+
+### 真实本机环境进入唯一HTML
+
+通过本机只读读取六件实际文件，合计**888,514字节**。exporter逐件重读字节/SHA验证，localResourceErrors为空；真实原文件、提取正文与明确缺失反馈均可在预览内展示。
+
+|资源|已核验实际内容|
+|---|---|
+|note_3_duality.pdf|7页、244,463字节，对偶问题原文。|
+|建模与优化大纲DOCX|24,379字节，课程大纲正文。|
+|宏观经济学PPTX|29页、555,338字节，实际课件节选。|
+|schema PNG|27,515字节，数据库schema图。|
+|学习统计XLSX|6,980字节，“科目/时长”、建模3、优化5及合计公式。|
+|数据库恢复技术Markdown|29,839字节，恢复技术正文。|
+
+文件来源为用户学习目录和AI Outputs；资源清单 `/private/tmp/sjtu-local-resources-20261209/resources.json`，原文件不进入Git。原缓存节选 `/private/tmp/sjtu-interaction-rich-20261209/local-excerpts.json` 沿用真实采集时间，8课程/8作业/12文件/4公告；没有为历史资料伪造当日时间。未读取正文的缓存条目只展示元数据并说明缺失。原始数据、清单、生成输出只留仓库外和用户授权的唯一HTML，未改登录/真实配置。
+
+### 最终验证矩阵与待验
+
+|层级|本轮最终结果|准确边界|
+|---|---|---|
+|合成DOM行为|前端139文件/1,025项全通过；14条新增完整流程覆盖生产App操作，另有入口结构验证。|jsdom/受控传输与计时器；不是425步真实浏览器全部验收。DOCX正文实际docx-preview解析，srcdoc/下载API有jsdom适配。|
+|静态门禁/生产构建|lint432文件，TypeScript、空envDir/仓库外outDir生产构建、Storybook类型、exporter18项、秘密/文档/diff均通过。|Python未改未重跑；原生后端/安装兼容性不扩大结论。|
+|HTTP展示|本轮未执行。|上一轮38/187、76窄窗等只作历史基线，不计本产物。|
+|直接文件静态首屏|同一最终附件两次静态显示宿主、内部App和6文件卡片，无观察到白屏/重叠/横向溢出，控制台空。|两次verification_status均inconclusive，原因no_network_requests_observed；只能说明静态首屏，不能确认用户本机file完整操作。|
+|用户本机Chrome直接file|系统命令已打开最终下载HTML；本机会话获取多次返回local_unavailable/probe_failed，收尾列表available=true后实际获取仍probe_failed。|用户窗口内容、58场景完整file交互、窄窗/键盘/动画性能仍待验，没有换浏览器方案或用HTTP代替。|
+|正常软件|只读确认安装App仍2.1.4、PID8821、原安装基线。|未替换应用，新源码未实装，Windows/触屏/原生Office和真实校园服务待验。|
+
+最终源码指纹 **5b78595144294a4e1bafb64194ad16d3f0bbe5e7a90550a8afaa48297f18e828**，verification-final.json的before/after一致，提交前再次核验一致。完整回执及各阶段日志留 `/private/tmp/sjtu-system-iteration-20261209`。首次失败留first-verification：五个旧测试依赖window.confirm，与受控窗口不一致，改为实际点击确认；两个新测试长合成secret/token触发扫描，拆字串而未放宽扫描。针对45项修后通过，再完成最终全量。播放器页签先失败也保留，完整指针事件修复后14条新增流程通过。失败不是隐藏或计入通过。
+
+### 唯一交互HTML与接续
+
+本机文件 `/Users/bytedance/Downloads/SJTU-本机交互演示-20261209.html`，最终附件同名内容；**22,119,486字节**，SHA256 **f155b331e888b6c8fae69120b809742f5e54d852bca5e67432c24b8855b5c742**。两端逐字节SHA一致；438内嵌资源、26构建HTML源、58场景/425配置步骤、六件本机原文件。export/export-receipt.json记录计数与资源错误为空。重建命令见开发README最新节。
+
+本轮只有本机源码和四文档提交，无fetch/push、云端任务、CI、部署、版本递增、应用替换或真实登录配置修改；水源只读，无真实社区/邮件/作业写入。收尾工作区由Git再次确认。后续优先恢复本机浏览器通道，直接打开该SHA文件逐页核验，再独立验收新源码原生软件；不可将静态首屏、合成测试、HTTP历史记录或缓存存在替代直接file验收。未覆盖的原生路径拖入、真实外部作业、技能ZIP和复杂Office实机仍保留明确限制。

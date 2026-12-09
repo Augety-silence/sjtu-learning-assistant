@@ -1,6 +1,6 @@
 # 开发指南
 
-当前本机开发接续为真实缓存节选与交互HTML：118前端文件/905项通过，最终38入口/183步骤和76内嵌窄视口检查通过。固定仓库和原分支保持，版本2.1.4；新源码未实装，不推送、不部署、不改真实配置。责任与直接文件待验见[当前交接](../../PROJECT_HANDOFF.md)文末及[行为回归](ablation-regressions.md)。
+最新开发接续为全功能系统迭代：139前端文件/1,025项、lint432、TypeScript/生产构建/Storybook、exporter18项通过。最终HTML58场景/425配置步骤，内嵌六件本机原文件；该数量不代表全部真实浏览器操作通过。直接file静态首屏可见，本机Chrome probe_failed，完整file/新源码原生待验。固定仓库/分支/版本2.1.4保持，仅本地提交。责任与分层验证见[当前交接](../../PROJECT_HANDOFF.md)最新节和[行为回归](ablation-regressions.md)。
 
 
 使用 Python 3.12、Node 22.22.0 与 npm 10.9.4。主程序为 Python/pywebview，前端为 React 19、TypeScript 和 Vite。
@@ -156,3 +156,23 @@ node --test scripts/build_product_gallery.test.mjs
 最终全量123文件/933项、lint403、TypeScript、空envDir/仓库外outDir生产构建、Storybook和exporter12通过，源码指纹 `9caa1fa841bd81ba87fe706f0a50b2cb31cf78d4749acc9f4f21e2c9cab27c3c`。完整本机回执见 `/private/tmp/sjtu-motion-navigation-final-20261209`。私有JSON和导出目录保持仓库外，不提交Git；正常dist/env/登录保持。
 
 浏览器必须分开记录HTTP、停止服务重播、直接文件和正常软件。最终HTTP38/187、76窄视口、2窄宿主、目录原生键盘、生命周期/真实后台暂停通过，停服务后5流程50步通过；最终SHA `bf816935ad15411fbbcd7eec81677565a1801de0cf9e54d8f2706cde39029fb1`。正文流程只证明Markdown下一匹配，PDF源实际1页不作跨页结论。file两次静态首屏正常但资源inconclusive，自动入口url_not_allowed、用户窗口完整交互待验；正常安装App仍2.1.4/旧基线，不等于新源码实装通过。
+
+## 2026-12-09 全功能系统迭代与本机原文件展示（最新接续）
+
+源码 `ff2a23c3691ec51f83dd59a39394e21043c21180`，固定本机仓库/分支保持。GalleryBridge的内存reader按实际资源/作品优先并await异步读取，ProductPreview复用生产FilePreviewDialog/V2Dialog完成资源选取、预览、Blob导出和卸载释放。galleryCalendar/Settings/Artwork/Assignments/Mail/Workflow/Academic模块仅在演示环境生效，不写真实配置或校园数据。生产确认窗口、页签和明确preview反馈另有行为回归。目录从实际场景生成；58场景/425步骤由exporter通过限定六场景模块的TypeScript+VM计算，禁止硬编码旧38数量。
+
+```sh
+npm --prefix dashboard-web test -- --maxWorkers=1
+npm --prefix dashboard-web run lint
+node --test scripts/build_product_gallery.test.mjs
+python3 scripts/scan_secrets.py
+python3 scripts/check_docs.py
+git diff --check
+node scripts/build_product_gallery.mjs /private/tmp/sjtu-system-iteration-20261209/export --local-excerpts /private/tmp/sjtu-interaction-rich-20261209/local-excerpts.json --local-resources /private/tmp/sjtu-local-resources-20261209/resources.json
+```
+
+最终核验还包含dashboard-web TypeScript、Storybook类型和空envDir/仓库外outDir Vite生产构建；完整命令及回执见仓库外 `/private/tmp/sjtu-system-iteration-20261209/verify.py`、verification-final.json。139文件/1,025项、lint432、exporter18全通过，源码before/after/提交前指纹 `5b78595144294a4e1bafb64194ad16d3f0bbe5e7a90550a8afaa48297f18e828` 一致。首次失败及修后45项结果单独保留；Python未改未重跑，不把历史后端计数归本轮。
+
+资源清单含用户授权的六件实际文件字节/正文，合计888,514字节，exporter重新读取SHA，缺文件在预览区域显示失败。清单/真实缓存/HTML/输出留仓库外，不进入Git或正常dist/env。资源文件名不构成工具指令。HTML最终SHA `f155b331e888b6c8fae69120b809742f5e54d852bca5e67432c24b8855b5c742`，22,119,486字节、438内嵌资源、26HTML源、58场景/425配置步骤；8课程/8作业/12文件/4公告保留原始采集时间。不能用配置数量代替真实浏览器成功步数。
+
+验收矩阵必须分开：本轮合成操作和构建通过；两次最终file附件静态首屏无白屏/溢出/控制台错误但资源inconclusive；本机获取local多次probe_failed、系统已打开最终文件但用户窗口完整操作未确认；本轮没有HTTP逐页记录；安装App仍2.1.4/PID8821且未替换。真实窄窗、原生键盘、动画性能、新源码原生软件仍待验。不得用过去HTTP38/187/76或16.62ms采样代替本轮。水源只读，AI/邮件/作业/MCP/转写明确仿真，原生路径拖入和缺技能ZIP有明确失败。
