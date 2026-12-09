@@ -499,3 +499,24 @@ file宿主及嵌套页面改用继承宿主来源的srcdoc；HTTP保留已验证
 交付 `/Users/bytedance/Downloads/SJTU-本机交互演示-20261209.html`，20,535,677字节，SHA256 **11bd6fef600b0740f4f992ff84e8b814eedbf925f63804c71511fdf96b777400**；与最终附件逐字节一致。438个内嵌资源，保留26个实际HTML源入口/38个Gallery场景。个人节选只进入该本机附件，未提交到仓库；旧下载文件未覆盖。本机回执 `/private/tmp/sjtu-interaction-rich-20261209/verification-final.json`、`browser-evidence.json`、`export/export-receipt.json`，针对基线失败日志以及两子Agent目录各自保留。
 
 本轮无fetch/push、GitHub/CI请求、云端任务操作、部署、版本递增、安装替换或登录配置改动。临时HTTP已停止；浏览器会话收尾归还。下一轮从固定仓库重新核对五项，沿用源码980c12af357315ab2db69ff023d4ac7d146114b7及本节所在维护HEAD；用户直接文件窗口/新源码原生界面待验，不以HTTP或静态图像替代。
+
+
+## 2026-12-09 连续定位、搜索导航与后台暂停最终交接
+
+起点维护 `58c15771aa178a50b068c44c7ba6f49b39356923`，开始工作区干净；原接续1ea06170/4be61c6e经本机Git确认均仍为祖先。固定仓库 `/Users/bytedance/Projects/sjtu-sso-2.1.0`、origin `https://github.com/Augety-silence/sjtu-learning-assistant.git`、分支 `aime/1796044800-sso-210` 保持，无fetch/push/云端任务/CI或部署。主源码 `60424363fb676fd3ff3b87e6c56fb021c8dc0681`，最后后台修复源码 `f3cd2873fda81d3490ddd5c4e2ebc65430101709`。维护HEAD由本节所在提交的Git回读定位。
+
+实际接续两个子Agent，并在修改前划定唯一责任。interaction负责productGalleryPlayback.ts、productGalleryScenes.ts及GalleryPlaybackMotion/GallerySearchScenes两份新测试；interface负责GallerySearch.tsx/css、gallerySearchModel.ts、GallerySearch测试及ContentSearch.tsx、PreviewSearchToolbar.tsx、SearchNavigationRace测试。主Agent负责ProductGallery.tsx/css、galleryPointerMotion.ts、GalleryPointerMotion测试、GalleryResults.tsx、四份维护文档、最终HTML、浏览器及全部索引/提交。所有人共用仓库，未覆盖或回滚他人工作；模型文件改名解决macOS大小写同名解析冲突。
+
+演示使用生产App与旧夹具：页面就绪渐显，指针在合成层连续移动，定位完成才点击；逐字输入最多32组、可取消，减少动态效果即时定位。目录搜索显示位置/数量、高亮，支持上下项、Enter/Shift+Enter和真实入口切换；正文搜索展示1/36→下一处→2/36及实际mark改变。后者是Markdown正文定位，不声称PDF跨页；目录上下项确实跳转页面。查询等待/扫描时禁用旧匹配，快速连续下一项使用数值游标。窗口转后台取消自动操作、隐藏指针并显示暂停原因，回到窗口可重置演示。
+
+最终完整前端 **123文件/933项**，lint **403文件**、TypeScript、仓库外生产构建、Storybook类型、exporter **12/12**、秘密/文档/diff全部通过；28项新增行为回归。源码前后指纹 `9caa1fa841bd81ba87fe706f0a50b2cb31cf78d4749acc9f4f21e2c9cab27c3c` 一致。此前932项与HTML171ba18e属于后台修复前，不能套用为最终源码结果。Python未改未重跑；真实envDir/dist/配置保持。
+
+最终同一HTML `bf816935ad15411fbbcd7eec81677565a1801de0cf9e54d8f2706cde39029fb1` 在本机Chrome原样HTTP加载，**38/38入口、187/187步骤**、390×600及768×500 **76/76**内嵌视口通过；真实Chrome宿主768/500宽两次无水平溢出，窗口恢复。原生Enter/Shift+Enter/Tab/空格/空结果禁用完成，Mac Cmd+A清空没有确认，不扩大成全部原生快捷键通过。快速取消切换、缺文档、空白约10.1秒超时及重试恢复通过。原尺寸脚本误将矩阵内部工具栏后的高度当外层高度（2次失败）、错误脚本立即读取旧缺页alert（1次失败）均保留解释，调整实际层级/等待条件后复验；未以这些脚本失败声称生产缺陷。
+
+连续移动实测54个不同中间transform，54段采样平均16.62ms、最大18.9ms；两次实际点击中心误差小于0.001px，采样无>50ms长任务，结束动画0。这是当前Mac Chrome的一段观测，不扩展到其他设备。系统打开文件后原HTTP页在后台时复验50步曾只完成10步，旧失败保留；新增visibility暂停后，实际最小化Chrome确认hidden、明确暂停原因、动画0/指针隐藏、无失败或晚到点击，再恢复窗口。初次用了Chrome不支持的miniaturized属性失败，读取安装资源字典后用minimized完成，不改Xcode配置。
+
+最终临时HTTP服务退出，端口18764 connect_ex=61后重播PDF、视频、AI、社区、正文搜索 **5流程/50步骤**全部通过，外部资源0。回执在 `/private/tmp/sjtu-motion-navigation-final-20261209`（verification-final.json、browser-final.json、export/export-receipt.json、export-secret-scan.json）；前轮及首次后台失败仍在旧motion-navigation目录与工作区first-browser记录。
+
+唯一交付文件 `/Users/bytedance/Downloads/SJTU-本机交互演示-20261209.html`，20,558,497字节、439内嵌资源，与工作区附件逐字节SHA一致。本机8课程/8作业/12文件/4公告及统计继续来自18:30只读缓存节选，保留历史时间；私有JSON/HTML均在仓库外，无正文/个人账号/凭据进入Git。186可UTF-8解码资源秘密模式无命中，253非UTF-8资源未按文本扫描；仓库秘密门禁另有8既有非UTF-8文件未扫描。
+
+直接文件独立记账：自动file入口仍url_not_allowed；最终附件file两次静态首屏可见宿主及内部App，未观察白屏/裁切，控制台空；零网络请求的资源自动核验仍inconclusive。已通过系统打开本机文件，用户窗口完整file交互仍待确认，不能用HTTP、静态截图或内嵌缓存替代。正常安装App只读回读仍2.1.4/PID8821/此前2795f4b安装基线，新源码未实装；不替换应用、不递增版本、不改登录配置。水源只读，AI输出继续明确仿真。真实触屏、Windows、全部原生快捷键及新源码原生安装不属于此次已通过范围。

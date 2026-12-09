@@ -141,3 +141,18 @@ npm --prefix dashboard-web test -- src/test/ProductGalleryInteractionRound.test.
 完整前端118文件/905项、lint394、TypeScript/生产构建、Storybook类型、exporter12和秘密/文档/diff门禁通过。生产构建使用空envDir和仓库外outDir，保留真实配置/生产dist；Python未改未重跑。最终文件/源码指纹/失败基线见交接。
 
 最终HTTP38入口/183步骤、76内嵌窄视口通过；停止服务后四流程41步骤通过。附件file首屏两次静态可见，但自动资源核验inconclusive，本机file自动入口url_not_allowed；用户窗口/全直接文件交互与新源码原生安装仍待验，不能以HTTP或静态图像代替。
+
+
+## 连续鼠标与关键词导航（2026-12-09）
+
+主实现6042436，最终源码 `f3cd2873fda81d3490ddd5c4e2ebc65430101709`。GalleryResults拆出结果展示；galleryPointerMotion使用WAAPI transform连续定位，可取消并释放监听/动画，visibilitychange在后台暂停；不逐帧更新React。GallerySearch模型用gallerySearchModel.ts避免macOS大小写同名文件冲突。目录过滤和上下项共享匹配模型；正文导航沿用生产ContentSearch/PreviewSearchToolbar，等待匹配或扫描时显示反馈并禁用旧导航。
+
+```sh
+npm --prefix dashboard-web test -- src/test/GalleryPointerMotion.test.ts src/test/GalleryPlaybackMotion.test.ts src/test/GallerySearch.test.tsx src/test/GallerySearchScenes.test.ts src/test/SearchNavigationRace.test.tsx --maxWorkers=1
+node scripts/build_product_gallery.mjs /private/tmp/sjtu-motion-navigation-final-20261209/export --local-excerpts /private/tmp/sjtu-interaction-rich-20261209/local-excerpts.json
+node --test scripts/build_product_gallery.test.mjs
+```
+
+最终全量123文件/933项、lint403、TypeScript、空envDir/仓库外outDir生产构建、Storybook和exporter12通过，源码指纹 `9caa1fa841bd81ba87fe706f0a50b2cb31cf78d4749acc9f4f21e2c9cab27c3c`。完整本机回执见 `/private/tmp/sjtu-motion-navigation-final-20261209`。私有JSON和导出目录保持仓库外，不提交Git；正常dist/env/登录保持。
+
+浏览器必须分开记录HTTP、停止服务重播、直接文件和正常软件。最终HTTP38/187、76窄视口、2窄宿主、目录原生键盘、生命周期/真实后台暂停通过，停服务后5流程50步通过；最终SHA `bf816935ad15411fbbcd7eec81677565a1801de0cf9e54d8f2706cde39029fb1`。正文流程只证明Markdown下一匹配，PDF源实际1页不作跨页结论。file两次静态首屏正常但资源inconclusive，自动入口url_not_allowed、用户窗口完整交互待验；正常安装App仍2.1.4/旧基线，不等于新源码实装通过。
