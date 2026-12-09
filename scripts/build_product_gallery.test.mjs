@@ -354,3 +354,42 @@ test("全部真实HTML入口都由离线guard启用当前样式作用域，旧�
   }finally{dom.window.close();}
  }
 });
+
+test("file嵌套文档使用srcdoc继承宿主访问、保留hash，重开/卸载不分配opaque Blob",async()=>{
+ const resources={
+  "tests/fixtures/product-gallery.html":{mime:"text/html",data:Buffer.from('<html><head></head><body><iframe title="子页面" src="../../child.html#/overview"></iframe></body></html>').toString("base64")},
+  "child.html":{mime:"text/html",data:Buffer.from('<html><head></head><body><main>合成实际子页</main></body></html>').toString("base64")},
+  "pdf-assets/cmaps/test.bcmap":{mime:"application/octet-stream",data:Buffer.from([9,18,27]).toString("base64")},
+ };
+ let main="";const created=[],revoked=[];
+ class RuntimeURL extends URL{static createObjectURL(blob){created.push(blob);return "blob:null/"+created.length;}static revokeObjectURL(url){revoked.push(url);}}
+ const host={};
+ vm.runInNewContext(runtimeSource+"\nruntime(resources);",{window:host,document:{open(){},write(text){main=text;},close(){}},resources,URL:RuntimeURL,Response,DOMException,Blob,TextDecoder,Uint8Array,atob});
+ const instances=[];
+ try{
+  for(let i=0;i<2;i++){
+   const dom=new JSDOM(main,{url:"file:///Users/bytedance/Downloads/gallery.html",runScripts:"outside-only"});instances.push(dom);
+   const w=dom.window,d=w.document;
+   w.__SJTU_GALLERY_DOCUMENTS__=host.__SJTU_GALLERY_DOCUMENTS__;
+   w.__SJTU_GALLERY_RESOURCE_FETCH__=host.__SJTU_GALLERY_RESOURCE_FETCH__;
+   w.URL.createObjectURL=RuntimeURL.createObjectURL;w.URL.revokeObjectURL=RuntimeURL.revokeObjectURL;
+   const guard=Array.from(d.querySelectorAll("script")).find(node=>node.textContent.includes("function pageGuard"));
+   w.eval(guard.textContent);d.dispatchEvent(new w.Event("DOMContentLoaded"));
+   const frame=d.querySelector("iframe");
+   assert.equal(frame.hasAttribute("src"),false);
+   assert.ok(frame.srcdoc.includes("合成实际子页"));
+   assert.ok(frame.srcdoc.includes('location.hash="#/overview"'));
+   const child=new JSDOM(frame.srcdoc,{url:"about:srcdoc",runScripts:"outside-only"});instances.push(child);
+   const hash=Array.from(child.window.document.querySelectorAll("script")).find(node=>node.textContent.includes("location.hash="));
+   child.window.eval(hash.textContent);
+   assert.equal(child.window.location.hash,"#/overview");
+   const childGuard=Array.from(child.window.document.querySelectorAll("script")).find(node=>node.textContent.includes("function pageGuard"));
+   const childWindow={top:w,addEventListener(){}};
+   vm.runInNewContext(childGuard.textContent,{window:childWindow,document:child.window.document,URL:RuntimeURL,Blob,TextDecoder,Uint8Array,atob});
+   const response=await childWindow.fetch("https://sjtu-gallery.invalid/pdf-assets/cmaps/test.bcmap");
+   assert.deepEqual(Array.from(new Uint8Array(await response.arrayBuffer())),[9,18,27]);
+   w.dispatchEvent(new w.Event("unload"));
+  }
+  assert.equal(created.length,0);assert.equal(revoked.length,0);
+ }finally{for(const dom of instances)dom.window.close();}
+});

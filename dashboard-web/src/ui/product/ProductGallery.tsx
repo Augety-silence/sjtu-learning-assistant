@@ -37,16 +37,17 @@ function sourceDocument(scene: GalleryScene) {
     "/script>";
   return doc.replace("<head>", "<head>" + setup);
 }
-/** 每个离线页面实例独占 Blob URL，切页/重播先撤下旧 iframe，卸载释放资源。 */
+/** file 文档使用继承宿主来源的 srcdoc；HTTP 离线实例独占并释放 Blob URL。 */
 export function useGalleryFrameSource(scene: GalleryScene, replay: number) {
   const offline = Boolean(window.__SJTU_GALLERY_DOCUMENTS__);
+  const inline = offline && window.location.protocol === "file:";
   const key = scene.id + ":" + replay;
   const [loadedSource, setLoadedSource] = useState<{
     key: string;
     url: string;
   } | null>(null);
   useEffect(() => {
-    if (!offline) return;
+    if (!offline || inline) return;
     const html = sourceDocument(scene);
     if (!html) {
       setLoadedSource(null);
@@ -66,7 +67,8 @@ export function useGalleryFrameSource(scene: GalleryScene, replay: number) {
       window.removeEventListener("unload", release);
       release();
     };
-  }, [scene, replay, offline, key]);
+  }, [scene, replay, offline, inline, key]);
+  if (inline) return sourceDocument(scene) || null;
   if (offline) return loadedSource?.key === key ? loadedSource.url : null;
   return (
     "../../" +
@@ -313,9 +315,14 @@ export function ProductGallery() {
         ready: loaded.current,
         host: galleryHostEvidence(document),
         steps: evidence.current,
-        page: frame.current?.contentDocument
-          ? pageEvidence(frame.current.contentDocument)
-          : null,
+        page: (() => {
+          try {
+            const doc = frame.current?.contentDocument;
+            return doc ? pageEvidence(doc) : null;
+          } catch {
+            return { errors: ["无法访问当前页面来源，请重新打开"] };
+          }
+        })(),
       }),
     };
     return () => {
@@ -324,6 +331,9 @@ export function ProductGallery() {
     };
   }, [run, pause, select]);
   const src = useGalleryFrameSource(selected, replay);
+  const inline =
+    Boolean(window.__SJTU_GALLERY_DOCUMENTS__) &&
+    window.location.protocol === "file:";
   useEffect(() => {
     const cancel = new AbortController();
     loaded.current = false;
@@ -336,7 +346,11 @@ export function ProductGallery() {
     }
     let state: { ready: boolean; error?: string } = { ready: false };
     void waitForGalleryReady(() => {
-      state = galleryFrameEvidence(frame.current?.contentDocument || null);
+      try {
+        state = galleryFrameEvidence(frame.current?.contentDocument || null);
+      } catch {
+        state = { ready: false, error: "当前页面来源无法访问，请重新打开页面" };
+      }
       return state.ready || Boolean(state.error);
     }, cancel.signal)
       .then(() => {
@@ -352,7 +366,7 @@ export function ProductGallery() {
           setFailure(error instanceof Error ? error.message : String(error));
       });
     return () => cancel.abort();
-  }, [src, selected]);
+  }, [src, selected, replay]);
   const filtered = galleryScenes.filter((s) =>
     (s.name + " " + s.description + " " + s.path).includes(query),
   );
@@ -430,6 +444,25 @@ export function ProductGallery() {
             ref={stage}
             style={{ height: Math.min(760, Math.round(900 * scale)) }}
           >
+            {!ready && (
+              <div className="gallery-stage-feedback">
+                {failure ? (
+                  <div className="gallery-failure" role="alert">
+                    <strong>当前页面未能显示</strong>
+                    <span>{failure}</span>
+                    <code>{selected.path}</code>
+                    <button onClick={() => select(selected.id)}>
+                      重新打开当前页面
+                    </button>
+                  </div>
+                ) : (
+                  <div className="gallery-loading" role="status">
+                    <strong>正在打开页面…</strong>
+                    <span>{selected.name}</span>
+                  </div>
+                )}
+              </div>
+            )}
             <div
               className="gallery-viewport"
               style={{ width, height: 900, transform: "scale(" + scale + ")" }}
@@ -441,7 +474,8 @@ export function ProductGallery() {
                   className="gallery-frame"
                   style={{ width, height: 900, border: 0, display: "block" }}
                   title={selected.name + " · 实际交互"}
-                  src={src}
+                  src={inline ? undefined : src}
+                  srcDoc={inline ? src : undefined}
                   sandbox="allow-scripts allow-same-origin allow-forms"
                 />
               )}
@@ -458,14 +492,6 @@ export function ProductGallery() {
               )}
             </div>
           </div>
-          {failure && (
-            <div className="gallery-failure" role="alert">
-              <strong>当前页面未能显示</strong>
-              <span>{failure}</span>
-              <code>{selected.path}</code>
-              <span>可点击“重置并重播”重新打开，原始页面来源已保留。</span>
-            </div>
-          )}
           <div className="gallery-playback">
             <button
               className="gallery-primary"

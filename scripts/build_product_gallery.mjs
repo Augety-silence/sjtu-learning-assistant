@@ -98,11 +98,22 @@ function runtime(resources){
   const children=[];
   const initializeFrames=()=>{
    for(const frame of document.querySelectorAll("iframe[data-gallery-document]")){
-    const html=window.top.__SJTU_GALLERY_DOCUMENTS__[frame.dataset.galleryDocument];
+    let html=window.top.__SJTU_GALLERY_DOCUMENTS__[frame.dataset.galleryDocument];
     if(!html)throw new Error("离线子页面缺失："+frame.dataset.galleryDocument);
-    const url=URL.createObjectURL(new Blob([html],{type:"text/html;charset=utf-8"}));
-    children.push(url);
-    frame.src=url+(frame.dataset.galleryHash||"");
+    const hash=frame.dataset.galleryHash||"";
+    if(window.top.location?.protocol==="file:"){
+     // about:srcdoc 继承本地宿主来源；路由在模块启动前保留，不新建 opaque Blob 文档。
+     if(hash){
+      const setup="<script>location.hash="+JSON.stringify(hash)+";<"+"/script>";
+      html=html.replace(/<head(?:\s[^>]*)?>/,"$&"+setup);
+     }
+     frame.removeAttribute("src");
+     frame.srcdoc=html;
+    }else{
+     const url=URL.createObjectURL(new Blob([html],{type:"text/html;charset=utf-8"}));
+     children.push(url);
+     frame.src=url+hash;
+    }
    }
   };
   window.addEventListener?.("unload",()=>{for(const url of children)URL.revokeObjectURL(url);children.length=0;},{once:true});

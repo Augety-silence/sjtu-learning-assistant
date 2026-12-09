@@ -5,6 +5,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -12,6 +13,7 @@ import {
   galleryHostEvidence,
   ProductGallery,
 } from "@/ui/product/ProductGallery";
+import { galleryScenes } from "@/ui/product/productGalleryScenes";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -158,4 +160,87 @@ it("切页取消旧启动检测，晚到加载事件不改变新页面状态", a
   expect(screen.getByRole("alert").textContent).not.toContain(
     "product-page.html",
   );
+});
+
+function withFileOrigin() {
+  const browserWindow = window;
+  vi.stubGlobal(
+    "window",
+    new Proxy(browserWindow, {
+      get(target, key) {
+        if (key === "location") return { protocol: "file:" };
+        return Reflect.get(target, key, target);
+      },
+    }),
+  );
+}
+it("file离线承载直接使用srcdoc继承宿主来源，模块地址和场景不丢失", () => {
+  const create = vi.fn(() => "blob:null/opaque-child");
+  vi.stubGlobal(
+    "URL",
+    class extends URL {
+      static createObjectURL = create;
+      static revokeObjectURL = vi.fn();
+    },
+  );
+  const scene = galleryScenes[0];
+  window.__SJTU_GALLERY_DOCUMENTS__ = {
+    [scene.path]:
+      '<html><head><script type="module" src="blob:null/module"></script></head><body><main>合成内容</main></body></html>',
+  };
+  withFileOrigin();
+  render(<ProductGallery />);
+  const frame = screen.getByTitle("学习概览 · 实际交互") as HTMLIFrameElement;
+  expect(frame.hasAttribute("src")).toBe(false);
+  expect(frame.srcdoc).toContain("blob:null/module");
+  expect(frame.srcdoc).toContain('"view":"overview"');
+  expect(create).not.toHaveBeenCalled();
+});
+it("失败提示和重试直接在预览stage内，不需要越过900px空白查找", async () => {
+  render(<ProductGallery />);
+  await act(() => vi.advanceTimersByTimeAsync(10100));
+  const failure = screen.getByRole("alert");
+  expect(failure.closest(".gallery-stage")).not.toBeNull();
+  expect(
+    within(failure).getByRole("button", { name: "重新打开当前页面" }),
+  ).toBeTruthy();
+});
+it("跨来源读取在轮询后才抛错时仍被捕获，stage反馈不误报成功", async () => {
+  render(<ProductGallery />);
+  const frame = screen.getByTitle("学习概览 · 实际交互") as HTMLIFrameElement;
+  Object.defineProperty(frame, "contentDocument", {
+    configurable: true,
+    get() {
+      throw new DOMException("Blocked opaque origin", "SecurityError");
+    },
+  });
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  expect((screen.getByText("▶ 自动演示") as HTMLButtonElement).disabled).toBe(
+    true,
+  );
+  expect(screen.getByRole("alert").closest(".gallery-stage")).not.toBeNull();
+  expect(screen.getByRole("alert").textContent).toContain("来源");
+  expect(() => window.__SJTU_GALLERY__!.snapshot()).not.toThrow();
+});
+
+it("file同页重播会取消旧启动超时，卸载后释放全部轮询", async () => {
+  const scene = galleryScenes[0];
+  window.__SJTU_GALLERY_DOCUMENTS__ = {
+    [scene.path]:
+      "<html><head></head><body><main>合成内容</main></body></html>",
+  };
+  withFileOrigin();
+  const view = render(<ProductGallery />);
+  await act(() => vi.advanceTimersByTimeAsync(10100));
+  const failure = screen.getByRole("alert");
+  const original = screen.getByTitle("学习概览 · 实际交互");
+  fireEvent.click(
+    within(failure).getByRole("button", { name: "重新打开当前页面" }),
+  );
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByTitle("学习概览 · 实际交互")).not.toBe(original);
+  await act(() => vi.advanceTimersByTimeAsync(80));
+  expect(screen.queryByRole("alert")).toBeNull();
+  view.unmount();
+  expect(vi.getTimerCount()).toBe(0);
 });
