@@ -441,3 +441,22 @@ Mac首轮未获得runner，排队15分钟后取消，官方check明确说明host
 唯一更新交付文件 `/Users/bytedance/Downloads/SJTU-页面交互与动效验收-20261209.html`，**20,460,893字节**，SHA256 `49a588024e53c0867a780f5bc75c2c07e2dbb4a206bd9ae0f833107e9a9c05e5`，与工作区文件逐字节一致。434内嵌资源；170文本资源秘密模式检查无命中，264二进制及仓库8个既有非UTF-8文件未作文本扫描。所有AI与校园内容为已标记的项目自编合成数据，无真实模型或社区写操作。
 
 本机浏览器自动 file:// 导航仍是先前 `url_not_allowed` 边界，没有绕过；本次验证使用最终单 HTML 原样本机 HTTP 加载，停止服务后完成离线流程，不称作真实 file:// 自动导航验收。正常安装应用仍为2.1.4/此前2795f4b生产基线，本轮不替换应用、不改登录或真实配置。暂停云端要求保持：无fetch/push/GitHub/CI请求或部署，没有新CI；远端最新身份未重新联网核对。临时服务已停止、浏览器会话已归还；源码与维护均只在本机提交。维护 HEAD 为本节所在提交，精确身份由最终 `git rev-parse HEAD` 回读定位；工作区最终无未提交变更。
+
+
+## 2026-12-09 file 来源白屏修复与云端状态核对
+
+用户再次截图复现内部业务页白屏，实际打开 `/Users/bytedance/Downloads/deliverables_SJTU-页面交互与动效验收.html`，SHA与49a58802交付文件完全一致，不能归因于用户打开旧文件。旧文件外层样式已正确，问题链仍依赖父子同源：Blob子页访问top内嵌资源、父页读取contentDocument以及仿真祖先识别。前轮HTTP38/76通过不覆盖直接file打开，前轮“显示修复”只能代表已验证的HTTP路径，不能证明file可用。旧失败样本保留于仓库外。
+
+源码 `4be61c6e2b5c113ae2212d593c4435517002a5e2`，起点维护 `e67058f7eea5675da4220353ac74bf7ea5a0f6f8`。固定路径 `/Users/bytedance/Projects/sjtu-sso-2.1.0`、origin `https://github.com/Augety-silence/sjtu-learning-assistant.git`、分支 `aime/1796044800-sso-210` 保持。`ui_html_gallery`唯一负责ProductGallery.tsx/css、ProductGalleryHost.test.tsx和两份exporter；`ui_notification_audit`只读完整验证；主Agent独占浏览器、云端读取、文档、索引和提交。每个Agent重新执行五项Git核对，未覆盖其他工作。
+
+file宿主及嵌套页面改用继承宿主来源的srcdoc；HTTP保留已验证Blob生命周期。嵌套hash在模块前保留；file同页重播取消旧轮询，来源SecurityError与snapshot异常被捕获；加载、错误和重试按钮直接显示于预览区域。新增4前端行为回归，exporter覆盖本地嵌套srcdoc/hash及受控来源访问。没有引入Dela源码或新登录系统。
+
+新完整前端115文件/879项、lint387、TypeScript/生产构建、Storybook类型、exporter11/11、diff与秘密扫描全部通过，前后源码稳定SHA `6fb7bbd18fc4862d1ed2dd97bb9eedf725671334b7d613286152412b5f0a45fa`。回执 `/private/tmp/sjtu-ui-file-final-20261209/summary.json`、`source-final.json`。旧875不算本轮file行为结果；Python未改、未重跑。构建使用隔离HOME/空envDir/仓库外输出，没有替换正常App或触碰登录配置。
+
+新单HTML在本机Chrome HTTP原样加载后38入口、390×600和768×500共76子视口全部通过，服务停止后已加载页面状态与来源边界见 `/private/tmp/sjtu-ui-file-final-20261209/browser-final-evidence.json`。停止服务后已加载页面仍ready；后台hidden状态的空白文档复验采样未显示超时提示，未计通过，四流程重播因页面hidden未完成。超时行为仅保留合成回归通过，后台真实时序原因未继续确认。这些只证明HTTP回归及已加载资源，不证明真实file来源。直接file和about:srcdoc的自动检查受本机访问范围限制；一次机制对照也被about:srcdoc权限拒绝，没有绕过或换浏览器引擎。真实file直接验收仍待用户刷新原文件页确认，不能把HTML已更新、合成测试或HTTP通过记为用户验收成功。
+
+最终HTML20,463,199字节，SHA256 `c5d4edd10383800d88a73048e414ee32b11ed320f4ac8282b77636fdadbe3b85`，同时更新截图中的`deliverables_`文件与下载目录`SJTU-页面交互与动效验收-20261209.html`，与工作区文件一致。434内嵌资源，170文本资源秘密模式无命中；264二进制和8个既有非UTF8文件未作文本扫描。全部AI/校园内容均为明确标注的合成数据，无真实模型或社区写操作。
+
+用户本轮允许处理云端挂起任务，主Agent已在本机登录态下逐项打开七个指定定时审计的执行记录：2026-12-09 02:00:49、03:02:02、04:00:26、05:01:27、06:00:58、07:00:09、08:01:47均为“任务完成”；12月7日的“任务关闭”是历史记录。07点会话有最终报告并结束，页尾“正在等待下一步指令”不代表仍在执行。没有发现这七项当前挂起，没有删除、暂停、恢复或重复创建它们。平台CLI的trigger列表为空不代表这七个定时任务不存在，实际状态以上述执行记录为准。
+
+另核对旧GitHub run48039235293，SHA仍b42f7b3：已completed/failure，6jobs success，macos-app completed/cancelled且steps为空；Windows App已成功，旧“Mac queued/Windows in_progress”记录仅是暂停前历史状态。未重跑旧CI，不将该CI归到本轮源码；本轮无fetch/push、新CI、安装或部署。云端读取回执留仓库外，任务状态核对不等于报告全部结论已复核。正常软件仍2.1.4及此前2795f4b安装基线。临时服务已停止、会话收尾归还；源码与维护只在本机提交，维护HEAD由最终git回读定位，最终未提交变更为0。

@@ -119,3 +119,8 @@ npm --prefix dashboard-web test -- src/test/ProductGallery.test.ts src/test/Gall
 ### 2026-12-09 HTML 显示纠错
 
 源码 `f807b0d1c3084f59bce8356b604cb0106a2c868f` 修复交付宿主及旧独立组件页缺少样式标记、空白加载误判和可见错误反馈。旧06cfb6fb外层漏验已明确更正；最终49a58802单HTML在本机Chrome全新加载，38入口、76窄子视口、2窄宿主、3失败/恢复和停服务4流程全部通过。115文件/875项、lint387、TS/生产构建/Storybook通过；之后仅两exporter变化，前端指纹保持，最后exporter10/10通过。更新下载目录同名HTML，20,460,893字节，完整SHA与责任/证据见PROJECT_HANDOFF及ablation-regressions最新节。仍仅本地提交，暂停云端；版本2.1.4、正常App/真实登录保持，合成演示不代替真实校园授权验收。
+
+
+### 2026-12-09 本地文件来源修复
+
+源码 `4be61c6e2b5c113ae2212d593c4435517002a5e2` 修复用户实际49a58802文件的内部白屏：file主/嵌套页使用srcdoc继承来源，HTTP保留Blob；来源异常与加载/重试在预览区可见。新115文件/879项、lint387、TS/生产构建/Storybook和exporter11项通过，HTTP38入口/76窄视口回归通过；**真实file仍待用户刷新原文件确认**，不以HTTP或合成测试替代。截图中的下载文件已直接更新，最终SHA c5d4edd10383800d88a73048e414ee32b11ed320f4ac8282b77636fdadbe3b85。七个今日云端审计均已完成，无当前挂起；旧GitHub CI6成功/Mac取消，未重跑或推送。本批仅本机提交，正常App/版本/登录保持，责任及边界详见PROJECT_HANDOFF与ablation-regressions最新节。
