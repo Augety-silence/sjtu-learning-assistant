@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
-import { moveGalleryPointer } from "@/ui/product/galleryPointerMotion";
+import {
+  moveGalleryPointer,
+  watchGalleryVisibility,
+} from "@/ui/product/galleryPointerMotion";
 
 afterEach(() => vi.restoreAllMocks());
 function fixture() {
@@ -93,4 +96,33 @@ it("减少动效即时定位仍可完成，预先取消不显示指针", async (
     ),
   ).rejects.toMatchObject({ name: "AbortError" });
   expect(f.pointer.style.opacity).toBe("0");
+});
+
+it("窗口进入后台立即取消正在移动的操作，返回前台与卸载不重复暂停", async () => {
+  const f = fixture(),
+    controller = new AbortController();
+  let visibility: DocumentVisibilityState = "visible";
+  vi.spyOn(document, "visibilityState", "get").mockImplementation(
+    () => visibility,
+  );
+  const pause = vi.fn(() => controller.abort());
+  const stop = watchGalleryVisibility(document, pause);
+  const moving = moveGalleryPointer(
+    f.pointer,
+    { x: 100, y: 200, w: 40, h: 20 },
+    controller.signal,
+  );
+  const aborted = expect(moving).rejects.toMatchObject({ name: "AbortError" });
+  visibility = "hidden";
+  document.dispatchEvent(new Event("visibilitychange"));
+  await aborted;
+  expect(pause).toHaveBeenCalledTimes(1);
+  expect(f.cancel).toHaveBeenCalled();
+  visibility = "visible";
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(pause).toHaveBeenCalledTimes(1);
+  stop();
+  visibility = "hidden";
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(pause).toHaveBeenCalledTimes(1);
 });

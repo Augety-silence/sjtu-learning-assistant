@@ -55,3 +55,15 @@ export async function moveGalleryPointer(
     if (signal.aborted) abort();
   });
 }
+
+/** 后台窗口暂停自动操作，避免隐藏文档的动画/计时器被节流后误报失败。 */
+export function watchGalleryVisibility(
+  doc: Document,
+  pause: () => void,
+): () => void {
+  const changed = () => {
+    if (doc.visibilityState === "hidden") pause();
+  };
+  doc.addEventListener("visibilitychange", changed);
+  return () => doc.removeEventListener("visibilitychange", changed);
+}

@@ -18,7 +18,10 @@ import { GalleryHeader } from "./GalleryHeader";
 import { GalleryResults } from "./GalleryResults";
 import { GallerySearch } from "./GallerySearch";
 import { galleryTargetBox, watchGalleryClicks } from "./galleryClickEffects";
-import { moveGalleryPointer } from "./galleryPointerMotion";
+import {
+  moveGalleryPointer,
+  watchGalleryVisibility,
+} from "./galleryPointerMotion";
 import { filterGalleryScenes } from "./gallerySearchModel";
 import {
   pageEvidence,
@@ -62,6 +65,7 @@ export function ProductGallery() {
   const [replay, setReplay] = useState(0);
   const [results, setResults] = useState<StepEvidence[]>([]);
   const [playing, setPlaying] = useState(false);
+  const [pauseReason, setPauseReason] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [highlight, setHighlight] = useState<{
@@ -91,6 +95,7 @@ export function ProductGallery() {
       const scene = galleryScenes.find((s) => s.id === id);
       if (!scene) return;
       pause();
+      setPauseReason(null);
       if (pointer.current)
         pointer.current.style.transform = "translate3d(28px,30px,0)";
       loaded.current = false;
@@ -114,6 +119,11 @@ export function ProductGallery() {
   const run = useCallback(
     async (id?: string, speed = 1) => {
       pause();
+      setPauseReason(null);
+      if (document.visibilityState === "hidden") {
+        setPauseReason("窗口在后台，演示已暂停；回到窗口后可重置演示");
+        return [];
+      }
       const cancel = new AbortController();
       controller.current = cancel;
       const scene = id
@@ -269,6 +279,15 @@ export function ProductGallery() {
       delete window.__SJTU_GALLERY__;
     };
   }, [run, pause, select]);
+  useEffect(
+    () =>
+      watchGalleryVisibility(document, () => {
+        if (!controller.current) return;
+        pause();
+        setPauseReason("窗口在后台，演示已暂停；回到窗口后可重置演示");
+      }),
+    [pause],
+  );
   const src = useGalleryFrameSource(selected, replay);
   const inline =
     Boolean(window.__SJTU_GALLERY_DOCUMENTS__) &&
@@ -485,11 +504,13 @@ export function ProductGallery() {
             <span>
               {playing
                 ? "实际点击与输入中"
-                : failure
-                  ? "页面打开失败"
-                  : ready
-                    ? "可直接点击窗口体验"
-                    : "正在打开页面…"}
+                : pauseReason
+                  ? pauseReason
+                  : failure
+                    ? "页面打开失败"
+                    : ready
+                      ? "可直接点击窗口体验"
+                      : "正在打开页面…"}
             </span>
           </div>
           <GalleryResults scene={selected} results={results} />
