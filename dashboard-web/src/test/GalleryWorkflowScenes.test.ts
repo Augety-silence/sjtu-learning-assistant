@@ -36,19 +36,11 @@ describe("工作流自动演示脚本", () => {
             expect(() => document.querySelector(selector)).not.toThrow();
     }
   });
-  it("恢复必须先取消重开、建立计划、选对照再执行；媒体必须取消后重试", () => {
+  it("媒体必须取消后重试；云盘演示不虚构安装入口", () => {
     const scenes = createWorkflowGalleryScenes();
-    const restore = scenes.find(
-      (scene) => scene.id === "workflow-archive-restore",
-    )!.steps;
-    const target = restore.map((step) => step.text || step.selector || "");
-    expect(target.indexOf("button[aria-label='关闭恢复对话框']")).toBeLessThan(
-      target.indexOf("检查原路径"),
-    );
-    expect(target.indexOf("检查原路径")).toBeLessThan(
-      target.indexOf("执行对照"),
-    );
-    expect(target.indexOf("仅对照")).toBeLessThan(target.indexOf("执行对照"));
+    expect(
+      scenes.some((scene) => scene.id === "workflow-archive-restore"),
+    ).toBe(false);
     const media = scenes
       .find((scene) => scene.id === "workflow-media-cancel")!
       .steps.map((step) => step.text);

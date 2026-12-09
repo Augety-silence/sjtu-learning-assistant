@@ -163,3 +163,105 @@ it("格式化数值可选择并检查原公式，图表可访问且不拉伸数�
     screen.getByRole("button", { name: "B3 5" }),
   );
 });
+
+it("搜索正文后下一处跳到另一工作表，清空和无结果不留旧选择", () => {
+  const scroll = vi.fn();
+  Element.prototype.scrollIntoView = scroll;
+  const searchable = {
+    ...content,
+    sheets: content.sheets.map((sheet, i) => ({
+      ...sheet,
+      rows:
+        i === 0
+          ? [
+              ["优化", "3"],
+              ["其他", "5"],
+            ]
+          : [["优化", "8"]],
+    })),
+  };
+  const { container } = render(<SpreadsheetPreview content={searchable} />);
+  const input = screen.getByRole("searchbox", { name: "搜索文档正文" });
+  fireEvent.change(input, { target: { value: "优化" } });
+  expect(screen.getByText("1 / 2")).toBeTruthy();
+  const firstLocation = screen.getByRole("status", {
+    name: "搜索定位",
+  }).textContent;
+  fireEvent.click(screen.getByRole("button", { name: "下一个匹配" }));
+  expect(screen.getByText("2 / 2")).toBeTruthy();
+  expect(screen.getByRole("table", { name: "备注" })).toBeTruthy();
+  expect(screen.getByRole("status", { name: "搜索定位" }).textContent).not.toBe(
+    firstLocation,
+  );
+  expect(scroll.mock.contexts.at(-1)).toBe(
+    container.querySelector('.sheet-cell[data-search-current="true"]'),
+  );
+  expect(
+    screen.getByRole("status", { name: "搜索定位" }).textContent,
+  ).toContain("备注 · A1");
+  fireEvent.change(input, { target: { value: "不存在的关键词" } });
+  expect(screen.getByText("0 / 0")).toBeTruthy();
+  expect(container.querySelector('[data-search-current="true"]')).toBeNull();
+  expect(
+    (screen.getByRole("button", { name: "下一个匹配" }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "清除搜索" }));
+  expect((input as HTMLInputElement).value).toBe("");
+  expect(container.querySelector('td[data-selected="true"]')).toBeNull();
+});
+
+it("公式也可搜索，连续下一处与回绕仍定位当前单元格并保持原式", () => {
+  const scroll = vi.fn();
+  Element.prototype.scrollIntoView = scroll;
+  render(<SpreadsheetPreview content={content} />);
+  const field = screen.getByRole("searchbox", { name: "搜索文档正文" });
+  fireEvent.change(field, { target: { value: "3" } });
+  expect(screen.getByText("1 / 2")).toBeTruthy();
+  expect(
+    screen.getByRole("status", { name: "搜索定位" }).textContent,
+  ).toContain("进度 · B2");
+  const next = screen.getByRole("button", { name: "下一个匹配" });
+  fireEvent.click(next);
+  expect(screen.getByText("2 / 2")).toBeTruthy();
+  expect(
+    screen.getByRole("status", { name: "搜索定位" }).textContent,
+  ).toContain("进度 · B3");
+  expect(document.querySelector(".sheet-formula-bar output")?.textContent).toBe(
+    "=SUM(B2:B3)",
+  );
+  fireEvent.click(next);
+  fireEvent.click(next);
+  expect(screen.getByText("2 / 2")).toBeTruthy();
+  expect(scroll.mock.contexts.at(-1)).toBe(
+    document.querySelector('.sheet-cell[data-cell="2:1"]'),
+  );
+  fireEvent.keyDown(field, { key: "Enter", shiftKey: true });
+  expect(screen.getByText("1 / 2")).toBeTruthy();
+});
+
+it("切换文件或手动切工作表重置搜索，Esc清空后预览仍可操作", () => {
+  Element.prototype.scrollIntoView = vi.fn();
+  const view = render(<SpreadsheetPreview content={content} />);
+  const field = screen.getByRole("searchbox", { name: "搜索文档正文" });
+  fireEvent.change(field, { target: { value: "建模" } });
+  fireEvent.click(screen.getByRole("button", { name: "备注" }));
+  expect((field as HTMLInputElement).value).toBe("");
+  expect(screen.getByRole("table", { name: "备注" })).toBeTruthy();
+  fireEvent.change(field, { target: { value: "其它" } });
+  fireEvent.keyDown(field, { key: "Escape" });
+  expect((field as HTMLInputElement).value).toBe("");
+  expect(document.querySelector('[data-search-current="true"]')).toBeNull();
+  fireEvent.change(field, { target: { value: "建模" } });
+  view.rerender(
+    <SpreadsheetPreview content={{ ...content, name: "另一个文件.xlsx" }} />,
+  );
+  expect(
+    (
+      screen.getByRole("searchbox", {
+        name: "搜索文档正文",
+      }) as HTMLInputElement
+    ).value,
+  ).toBe("");
+  expect(document.querySelector('[data-search-current="true"]')).toBeNull();
+});

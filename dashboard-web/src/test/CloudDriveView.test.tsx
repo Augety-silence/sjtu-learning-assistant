@@ -149,6 +149,33 @@ afterEach(() => {
 });
 
 describe("CloudDriveView", () => {
+  it("云盘与已安装界面一致，仅保留两个页签且切换不丢文件夹与选择", async () => {
+    render();
+    await screen.findByText("报告.pdf");
+    const tabs = screen.getByRole("tablist", { name: "交大云盘视图" });
+    expect(
+      within(tabs)
+        .getAllByRole("tab")
+        .map((tab) => tab.textContent),
+    ).toEqual(["我的文件", "本地同步"]);
+    fireEvent.click(screen.getByRole("button", { name: "课程资料" }));
+    await screen.findByText("第一讲.pptx");
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "选择“第一讲.pptx”" }),
+    );
+    for (const name of ["本地同步", "我的文件"]) {
+      const tab = within(tabs).getByRole("tab", { name });
+      fireEvent.mouseDown(tab, { button: 0 });
+      fireEvent.click(tab);
+    }
+    const selected = await screen.findByRole("checkbox", {
+      name: "选择“第一讲.pptx”",
+    });
+    expect(
+      selected.matches(":checked") ||
+        selected.getAttribute("aria-checked") === "true",
+    ).toBe(true);
+  });
   it("新版勾选操作在原工具栏内切换，文件列表前不插入新行", async () => {
     setUIRelease("2");
     render();

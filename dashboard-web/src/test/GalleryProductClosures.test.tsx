@@ -82,7 +82,6 @@ const ids = [
   "system-assignment-file",
   "system-mail-send",
   "workflow-cloud-backup",
-  "workflow-archive-restore",
   "workflow-knowledge-sync",
   "product-timetable-import",
 ];

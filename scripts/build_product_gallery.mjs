@@ -255,7 +255,7 @@ function runtime(resources,excerpts=null,localResources=null){
 }
 function galleryInventory(excerpts, localResources){
  const directory=join(root,"src/ui/product");
- const allowed=new Set(["productGalleryScenes.ts","systemGalleryScenes.ts","workflowGalleryScenes.ts","academicGalleryScenes.ts","galleryLocalResources.ts","localExcerptPreview.ts"]);
+ const allowed=new Set(["productGalleryScenes.ts","systemGalleryScenes.ts","workflowGalleryScenes.ts","galleryResourceScenes.ts","academicGalleryScenes.ts","galleryLocalResources.ts","localExcerptPreview.ts"]);
  const previewWindow={__SJTU_LOCAL_EXCERPTS__:excerpts,__SJTU_LOCAL_RESOURCES__:localResources};
  previewWindow.top=previewWindow;
  const cache=new Map();

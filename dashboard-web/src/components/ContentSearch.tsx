@@ -82,6 +82,7 @@ export function ContentSearch({
   const [count, setCount] = useState(0);
   const [active, setActive] = useState(0);
   const latestInput = useRef("");
+  const previousResetKey = useRef(resetKey);
   const searchPending = input.trim() !== query;
   const root = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
@@ -142,6 +143,8 @@ export function ContentSearch({
     }
   };
   useEffect(() => {
+    if (previousResetKey.current === resetKey) return;
+    previousResetKey.current = resetKey;
     latestInput.current = "";
     setInput("");
     setQuery("");

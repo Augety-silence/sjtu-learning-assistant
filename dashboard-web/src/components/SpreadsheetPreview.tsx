@@ -1,7 +1,9 @@
 import { FunctionSquare } from "lucide-react";
 import type { CSSProperties, KeyboardEvent } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { PreviewSearchToolbar } from "@/components/PreviewSearchToolbar";
 import { SpreadsheetChart } from "@/components/SpreadsheetChart";
+import { findTextMatches } from "@/lib/contentSearch";
 import type { MaterialPreview } from "@/lib/types";
 import "./SpreadsheetPreview.css";
 
@@ -11,6 +13,40 @@ function columnName(index: number): string {
   for (let n = index + 1; n; n = Math.floor((n - 1) / 26))
     result = String.fromCharCode(65 + ((n - 1) % 26)) + result;
   return result;
+}
+
+function SearchCellText({
+  text,
+  query,
+  current,
+}: {
+  text: string;
+  query: string;
+  current: boolean;
+}) {
+  const matches = findTextMatches(text, query);
+  if (!matches.length) return <>{text}</>;
+  let offset = 0;
+  return (
+    <>
+      {matches.map((match, i) => {
+        const before = text.slice(offset, match.start);
+        offset = match.end;
+        return (
+          <span key={i}>
+            {before}
+            <mark
+              className="content-search-hit"
+              data-search-current={current ? "true" : undefined}
+            >
+              {text.slice(match.start, match.end)}
+            </mark>
+          </span>
+        );
+      })}
+      {text.slice(offset)}
+    </>
+  );
 }
 
 export function SpreadsheetPreview({
@@ -23,6 +59,61 @@ export function SpreadsheetPreview({
   const [index, setIndex] = useState(0);
   const [selection, select] = useState<[number, number] | null>(null);
   const table = useRef<HTMLTableElement>(null);
+  const [query, setQuery] = useState("");
+  const previousContent = useRef(content);
+  const [matchIndex, setMatchIndex] = useState(0);
+  const matches = useMemo(() => {
+    if (!query.trim()) return [];
+    const results: {
+      sheet: number;
+      row: number;
+      col: number;
+      formula: boolean;
+    }[] = [];
+    for (let si = 0; si < content.sheets.length; si++) {
+      const item = content.sheets[si];
+      for (let r = 0; r < item.rows.length; r++) {
+        for (let c = 0; c < item.column_count; c++) {
+          const cell = item.cells?.[r]?.[c];
+          const display = cell?.display ?? item.rows[r]?.[c] ?? "";
+          const formula =
+            cell?.formula ||
+            (item.rows[r]?.[c]?.startsWith("=") ? item.rows[r][c] : "");
+          const displayMatch = findTextMatches(display, query).length > 0;
+          if (displayMatch || findTextMatches(formula, query).length) {
+            results.push({ sheet: si, row: r, col: c, formula: !displayMatch });
+            if (results.length === 10000) return results;
+          }
+        }
+      }
+    }
+    return results;
+  }, [content, query]);
+  const selectedMatch =
+    matches[Math.min(matchIndex, Math.max(0, matches.length - 1))];
+  useEffect(() => {
+    if (previousContent.current === content) return;
+    previousContent.current = content;
+    setIndex(0);
+    select(null);
+    setQuery("");
+    setMatchIndex(0);
+  }, [content]);
+  useLayoutEffect(() => {
+    if (!selectedMatch) {
+      if (query) select(null);
+      return;
+    }
+    if (index !== selectedMatch.sheet) setIndex(selectedMatch.sheet);
+    select([selectedMatch.row, selectedMatch.col]);
+    if (index === selectedMatch.sheet) {
+      table.current
+        ?.querySelector<HTMLElement>(
+          `[data-cell="${selectedMatch.row}:${selectedMatch.col}"]`,
+        )
+        ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }, [index, selectedMatch, query]);
   const sheet =
     content.sheets[Math.min(index, Math.max(0, content.sheets.length - 1))];
   useEffect(() => {
@@ -71,6 +162,27 @@ export function SpreadsheetPreview({
       className="spreadsheet-preview"
       aria-label={`${content.name} Excel 预览`}
     >
+      <PreviewSearchToolbar
+        query={query}
+        onQuery={(value) => {
+          setQuery(value);
+          setMatchIndex(0);
+          select(null);
+        }}
+        count={matches.length}
+        active={Math.min(matchIndex, Math.max(0, matches.length - 1))}
+        onActive={setMatchIndex}
+      />
+      {query && (
+        <p role="status" aria-label="搜索定位" className="content-search-note">
+          {selectedMatch
+            ? `${content.sheets[selectedMatch.sheet].name} · ${columnName(selectedMatch.col)}${selectedMatch.row + 1}${selectedMatch.formula ? " · 匹配公式" : ""}`
+            : "没有匹配的单元格或公式"}
+          {content.sheets.some((item) => item.truncated)
+            ? " · 仅搜索已预览行"
+            : ""}
+        </p>
+      )}
       <header className="sheet-toolbar">
         <nav aria-label="工作表">
           {content.sheets.map((item, i) => (
@@ -81,6 +193,8 @@ export function SpreadsheetPreview({
               onClick={() => {
                 setIndex(i);
                 select(null);
+                setQuery("");
+                setMatchIndex(0);
               }}
             >
               {item.name}
@@ -98,7 +212,11 @@ export function SpreadsheetPreview({
         <span className="sheet-address">{address || "单元格"}</span>
         <FunctionSquare size={16} aria-hidden="true" />
         <output title={activeFormula || raw}>
-          {activeFormula || raw || "选择单元格查看内容或公式"}
+          <SearchCellText
+            text={activeFormula || raw || "选择单元格查看内容或公式"}
+            query={query}
+            current={true}
+          />
         </output>
         {activeFormula && active?.calculated && (
           <small>预览值 {active.display}</small>
@@ -201,12 +319,27 @@ export function SpreadsheetPreview({
                             className="sheet-cell"
                             type="button"
                             data-cell={`${r}:${c}`}
+                            data-search-current={
+                              selectedMatch?.sheet === index &&
+                              selectedMatch.row === r &&
+                              selectedMatch.col === c
+                                ? "true"
+                                : undefined
+                            }
                             onClick={() => select([r, c])}
                             onKeyDown={(event) => move(event, r, c)}
                             aria-label={`${columnName(c)}${r + 1} ${cell?.kind === "formula" ? "公式 " : ""}${display || "空"}`}
                             title={cell?.formula || display}
                           >
-                            {display}
+                            <SearchCellText
+                              text={display}
+                              query={query}
+                              current={
+                                selectedMatch?.sheet === index &&
+                                selectedMatch.row === r &&
+                                selectedMatch.col === c
+                              }
+                            />
                           </button>
                         </td>
                       );

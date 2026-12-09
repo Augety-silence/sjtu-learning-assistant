@@ -1,6 +1,7 @@
 import type { ViewName } from "@/lib/types";
 import { getAcademicGalleryScenes } from "./academicGalleryScenes";
 import { getGalleryLocalResources } from "./galleryLocalResources";
+import { createResourceGalleryScenes } from "./galleryResourceScenes";
 import { getLocalExcerpts, type LocalExcerpts } from "./localExcerptPreview";
 import type { PreviewScenario } from "./PreviewBridge";
 import { systemGalleryScenes } from "./systemGalleryScenes";
@@ -1609,69 +1610,7 @@ const assignmentClosure: GalleryStep[] = [
   },
 ];
 const resources = getGalleryLocalResources();
-const resourceScenes: GalleryScene[] = (resources?.resources || []).map(
-  (file) => ({
-    id: `resource-${file.id}`,
-    name: `本机原文件 · ${file.name}`,
-    category: "本机真实资源",
-    path: "tests/fixtures/product-page.html",
-    view: "materials",
-    scenario: "ready",
-    content: file.name,
-    description: `来自${file.course}，实际${file.bytes.toLocaleString()}字节；可预览与下载原文件。`,
-    steps: [
-      { kind: "observe", text: "本机原始学习资料", label: "打开实际资源目录" },
-      {
-        kind: "click",
-        text: "本机原始学习资料",
-        exact: true,
-        label: "进入本机已读取文件列表",
-      },
-      {
-        kind: "click",
-        selector: ".v2-material-row button",
-        text: file.name,
-        label: "打开本机原文件预览",
-      },
-      ...(file.kind === "pdf"
-        ? [
-            {
-              kind: "observe" as const,
-              selector: ".pdf-rendered-page canvas",
-              readiness: "pdf-painted" as const,
-              label: "核验7页原PDF实际绘制",
-            },
-          ]
-        : [
-            {
-              kind: "observe" as const,
-              text:
-                file.kind === "spreadsheet"
-                  ? "科目"
-                  : file.kind === "image"
-                    ? file.name
-                    : file.kind === "office"
-                      ? file.name.endsWith(".pptx")
-                        ? "宏观经济学"
-                        : "建模与优化"
-                      : "数据库",
-              label: "核验实际文件内容",
-            },
-          ]),
-      {
-        kind: "click",
-        selector: "button[aria-label='关闭文件预览']",
-        label: "关闭原文件预览",
-      },
-      {
-        kind: "observe",
-        selector: "[aria-label='关闭文件预览']",
-        absent: true,
-        label: "确认预览关闭",
-      },
-    ],
-  }),
-);
+const resourceScenes = createResourceGalleryScenes(resources?.resources || []);
 const mailSteps: GalleryStep[] = [
   { kind: "observe", text: "本周课程讨论安排", label: "打开消息页" },
   { kind: "click", text: "写邮件", exact: true, label: "创建演示邮件草稿" },
