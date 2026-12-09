@@ -1,6 +1,7 @@
 import "@/productionStyles";
 import { AIChatSettingsPanel } from "@/components/AIChatSettingsPanel";
 import { useState } from "react";
+import { pdfDataUrl } from "../../src/ui/product/documentPreview";
 import { createRoot } from "react-dom/client";
 import { FloatingDocumentPreview } from "@/components/FloatingDocumentPreview";
 import { FilePreviewContent } from "@/components/FilePreviewDialog";
@@ -31,7 +32,7 @@ function Fixture() {
     {open && <FloatingDocumentPreview title="搜索验收.md" onClose={() => setOpen(false)}>
       <FilePreviewContent preview={{ kind: "text", name: "搜索验收.md", text: `# 课程文档\n\n建模与**优化**\n\n${Array.from({ length: 35 }, () => paragraph).join("\n\n")}` }}/>
     </FloatingDocumentPreview>}
-    <div style={{ height: 350, marginTop: 18 }}><PdfSearchPreview title="PDF 搜索" sourceUrl="about:blank" pages={[{ page: 1, text: "课程导入" }, { page: 2, text: "对偶理论" }]}/></div>
+    <div style={{ height: 350, marginTop: 18 }}><PdfSearchPreview title="PDF 搜索" sourceUrl={pdfDataUrl} pages={[{ page: 1, text: "课程导入" }, { page: 2, text: "对偶理论" }]}/></div>
   </main>;
 }
 createRoot(document.getElementById("root")!).render(<Fixture/>);

@@ -73,3 +73,35 @@ it.each(["search", "tavily_search", "tavily-search"])(
     );
   },
 );
+
+it("添加 MCP 的手动 JSON 区域展开时保留固定外框且不执行导入", async () => {
+  invoke.mockResolvedValue({ items: [] });
+  render(<AIExternalMCP />);
+  await screen.findByRole("button", { name: "添加服务" });
+  fireEvent.click(screen.getByRole("button", { name: "添加 / 导入" }));
+  const dialog = screen.getByRole("dialog", { name: "添加 MCP 服务" });
+  const title = screen.getByRole("heading", { name: "添加 MCP 服务" });
+  const collapsedFrame = dialog.parentElement?.dataset.stableFrame;
+  const details = screen.getByText("手动导入 JSON").closest("details");
+  expect(details).not.toBeNull();
+  const manual = details as HTMLDetailsElement;
+  expect(manual.open).toBe(false);
+  // jsdom 不实现 summary 的原生展开行为，显式派发浏览器 toggle 事件。
+  manual.open = true;
+  fireEvent(manual, new Event("toggle"));
+  await waitFor(() => expect(manual.open).toBe(true));
+  fireEvent.change(screen.getByRole("textbox", { name: "MCP JSON 配置" }), {
+    target: { value: '{"mcpServers":{}}' },
+  });
+  expect(screen.getByRole("heading", { name: "添加 MCP 服务" })).toBe(title);
+  expect([
+    collapsedFrame,
+    screen.getByRole("dialog", { name: "添加 MCP 服务" }).parentElement?.dataset
+      .stableFrame,
+  ]).toEqual(["true", "true"]);
+  expect(invoke.mock.calls.some((call) => call[0] === "ai_mcp_import")).toBe(
+    false,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "关闭配置窗口" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});

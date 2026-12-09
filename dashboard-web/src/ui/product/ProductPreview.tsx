@@ -9,10 +9,12 @@ export function ProductPreview({
   view = "overview",
   theme = "light",
   scenario = "ready",
+  reducedMotion = "always",
 }: {
   view?: ViewName;
   theme?: ThemeMode;
   scenario?: PreviewScenario;
+  reducedMotion?: "always" | "user";
 }) {
   return (
     <div className="sjtu-product-preview">
@@ -21,6 +23,7 @@ export function ProductPreview({
         view={view}
         theme={theme}
         scenario={scenario}
+        reducedMotion={reducedMotion}
       >
         <App />
       </PreviewEnvironment>

@@ -7,6 +7,7 @@ import { ToastProvider } from "@/components/Toast";
 import { VideosView } from "@/components/VideosView";
 import { applyThemeMode } from "@/lib/theme";
 import type { ThemeMode } from "@/lib/types";
+import { isGalleryFixture } from "@/ui/product/galleryFixtureEnvironment";
 import { dateKey } from "@/v2/calendarData";
 import { ScheduleGrid } from "@/v2/ScheduleGrid";
 import { V2Sync } from "@/v2/Shell";
@@ -50,9 +51,24 @@ const group = {
     untracked_supported: 1,
   },
 };
-const fixtureBridge = {
+const galleryInvoke = isGalleryFixture
+  ? window.pywebview?.api?.invoke
+  : undefined;
+export const fixtureBridge = {
   api: {
     invoke: async <T,>(action: string, payload?: Record<string, unknown>) => {
+      if (
+        galleryInvoke &&
+        ![
+          "settings_status",
+          "settings_update",
+          "markdown_sync_progress",
+          "sync_automation_status",
+          "recording_asr_status",
+          "recording_asr_jobs",
+        ].includes(action)
+      )
+        return galleryInvoke<T>(action, payload);
       let data: unknown = {};
       if (action === "settings_status") data = settings;
       if (action === "settings_update") {
@@ -179,4 +195,5 @@ function Fixture() {
     </ToastProvider>
   );
 }
-createRoot(document.getElementById("root")!).render(<Fixture />);
+const root = document.getElementById("root");
+if (root) createRoot(root).render(<Fixture />);

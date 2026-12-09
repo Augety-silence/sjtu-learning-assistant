@@ -7,6 +7,12 @@ import { MemoryStorage } from "./MemoryStorage";
 import { createPreviewBridge, type PreviewScenario } from "./PreviewBridge";
 
 let activeRestore: (() => void) | undefined;
+/** about:srcdoc 无法作为相对 URL 的基址；修改绝对 URL 的 hash 保留 query。 */
+export function previewRouteUrl(previousUrl: string, view: ViewName) {
+  const route = new URL(previousUrl);
+  route.hash = "/" + view;
+  return route.href;
+}
 /** Bridge、Storage 和导航只作用于本故事所在 iframe。卸载后恢复宿主环境。 */
 export function installPreviewEnvironment(
   view: ViewName,
@@ -40,7 +46,7 @@ export function installPreviewEnvironment(
     },
     open: { configurable: true, value: () => null },
   });
-  window.history.replaceState(null, "", `#/` + view);
+  window.history.replaceState(null, "", previewRouteUrl(previousUrl, view));
   document.documentElement.dataset.productPreview = "true";
   const cleanupTheme = applyThemeMode(theme);
   const blockNavigation = (event: MouseEvent) => {
@@ -88,11 +94,13 @@ export function PreviewEnvironment({
   theme = "light",
   scenario = "ready",
   children,
+  reducedMotion = "always",
 }: {
   view?: ViewName;
   theme?: ThemeMode;
   scenario?: PreviewScenario;
   children: ReactNode;
+  reducedMotion?: "always" | "user";
 }) {
   const [ready, setReady] = useState(false);
   useLayoutEffect(() => {
@@ -105,7 +113,7 @@ export function PreviewEnvironment({
   }, [view, theme, scenario]);
   if (!ready) return null;
   return (
-    <MotionConfig reducedMotion="always">
+    <MotionConfig reducedMotion={reducedMotion}>
       <ToastProvider>{children}</ToastProvider>
     </MotionConfig>
   );

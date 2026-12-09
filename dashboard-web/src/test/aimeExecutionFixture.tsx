@@ -1,3 +1,4 @@
+import "@/productionStyles";
 import { MotionConfig } from "motion/react";
 import ReactDOM from "react-dom/client";
 import { AIChatTracePanel } from "@/components/AIChatTracePanel";
@@ -94,13 +95,24 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
   <MotionConfig reducedMotion="always">
     <div
       className="aime-preview-root"
-      style={{ maxWidth: 760, margin: "24px auto", padding: 16 }}
+      style={{
+        width: "100%",
+        maxWidth: 760,
+        minWidth: 0,
+        boxSizing: "border-box",
+        margin: "24px auto",
+        padding: 16,
+      }}
     >
       <style>
         {
           ".aime-preview-root .ai-activity { width: 100%; position: relative; min-height: 300px; }"
         }
       </style>
+      <p>
+        Aime
+        合成执行记录：切换外观、展开只读来源和失败信息；本页随窗口宽度排版。
+      </p>
       <div
         style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 20 }}
       >
@@ -145,7 +157,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
             loadMore={async () => undefined}
           />
         </section>
-        <main style={{ maxWidth: 760, width: "100%" }}>
+        <main style={{ maxWidth: 760, width: "100%", minWidth: 0 }}>
           <h1 style={{ fontSize: 22, marginBottom: 16 }}>课程资料核对</h1>
           <p style={{ marginBottom: 16 }}>
             这是一份合成记录，用于核验折叠、展开、失败提示和文件修改确认状态。

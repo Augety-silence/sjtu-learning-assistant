@@ -13,6 +13,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -37,6 +38,7 @@ export interface ToastInput {
 
 interface ToastItem extends ToastInput {
   id: string;
+  revision: number;
   durationMs: number;
 }
 
@@ -53,6 +55,9 @@ interface ToastApi {
 }
 
 const ToastContext = createContext<ToastApi | null>(null);
+const MAX_VISIBLE_TOASTS = 4;
+const MAX_TOAST_DURATION_MS = 15_000;
+const HOVER_READING_ALLOWANCE_MS = 5000;
 
 const toastIcons: Record<ToastKind, LucideIcon> = {
   success: CheckCircle2,
@@ -65,17 +70,41 @@ function ToastCard({
   dismiss,
   pause,
   resume,
+  onFocusChange,
 }: {
   toast: ToastItem;
   dismiss: () => void;
   pause: () => void;
   resume: () => void;
+  onFocusChange: (focused: boolean) => void;
 }) {
   const isPresent = useIsPresent();
   const [hovered, setHovered] = useState(false);
+  const [hoverExpired, setHoverExpired] = useState(false);
+  const hoverRemaining = useRef(HOVER_READING_ALLOWANCE_MS);
   const [focusWithin, setFocusWithin] = useState(false);
-  const paused = hovered || focusWithin;
+  const paused = focusWithin || (hovered && !hoverExpired);
   const Icon = toastIcons[toast.kind];
+
+  useEffect(() => {
+    if (!hovered) return;
+    if (hoverRemaining.current <= 0) {
+      setHoverExpired(true);
+      return;
+    }
+    const startedAt = Date.now();
+    const timer = window.setTimeout(() => {
+      hoverRemaining.current = 0;
+      setHoverExpired(true);
+    }, hoverRemaining.current);
+    return () => {
+      window.clearTimeout(timer);
+      hoverRemaining.current = Math.max(
+        0,
+        hoverRemaining.current - (Date.now() - startedAt),
+      );
+    };
+  }, [hovered]);
 
   useEffect(() => {
     if (paused) pause();
@@ -100,10 +129,14 @@ function ToastCard({
       style={{ "--toast-duration": `${toast.durationMs}ms` } as CSSProperties}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
-      onFocusCapture={() => setFocusWithin(true)}
+      onFocusCapture={() => {
+        setFocusWithin(true);
+        onFocusChange(true);
+      }}
       onBlurCapture={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) {
           setFocusWithin(false);
+          onFocusChange(false);
         }
       }}
     >
@@ -132,7 +165,11 @@ function ToastCard({
         </button>
       </div>
       {toast.durationMs > 0 && (
-        <span className="toast-progress" aria-hidden="true" />
+        <span
+          key={toast.revision}
+          className="toast-progress"
+          aria-hidden="true"
+        />
       )}
     </motion.div>
   );
@@ -141,6 +178,7 @@ function ToastCard({
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const sequence = useRef(0);
+  const focusedToast = useRef<string | null>(null);
   const timers = useRef(new Map<string, ToastTimer>());
 
   const dismissToast = useCallback((id: string) => {
@@ -149,6 +187,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       window.clearTimeout(runtime.timerId);
     }
     timers.current.delete(id);
+    if (focusedToast.current === id) focusedToast.current = null;
     setToasts((current) => current.filter((toast) => toast.id !== id));
   }, []);
 
@@ -195,7 +234,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   const showToast = useCallback(
     (input: ToastInput) => {
-      const id = input.id ?? `toast-${++sequence.current}`;
+      const revision = ++sequence.current;
+      const id = input.id ?? `toast-${revision}`;
       const previousRuntime = timers.current.get(id);
       if (
         previousRuntime?.timerId !== null &&
@@ -204,19 +244,47 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         window.clearTimeout(previousRuntime.timerId);
       }
       timers.current.delete(id);
-      const durationMs = input.duration ?? (input.kind === "error" ? 0 : 4500);
+      const durationMs =
+        input.duration !== undefined &&
+        Number.isFinite(input.duration) &&
+        input.duration > 0
+          ? Math.min(input.duration, MAX_TOAST_DURATION_MS)
+          : input.kind === "error"
+            ? 6500
+            : 4500;
       setToasts((current) => {
-        const next = { ...input, id, durationMs };
+        const next = { ...input, id, revision, durationMs };
         if (current.some((toast) => toast.id === id)) {
           return current.map((toast) => (toast.id === id ? next : toast));
         }
-        return [...current, next];
+        const combined = [...current, next];
+        const overflow = combined.length - MAX_VISIBLE_TOASTS;
+        if (overflow <= 0) return combined;
+        let removed = 0;
+        return combined.filter((toast) => {
+          if (toast.id !== focusedToast.current && removed < overflow) {
+            removed += 1;
+            return false;
+          }
+          return true;
+        });
       });
       if (durationMs > 0) startTimer(id, durationMs);
       return id;
     },
     [startTimer],
   );
+
+  // Layout cleanup runs before child effects can create new notifications.
+  useLayoutEffect(() => {
+    const visible = new Set(toasts.map((toast) => toast.id));
+    for (const [id, runtime] of timers.current) {
+      if (!visible.has(id)) {
+        if (runtime.timerId !== null) window.clearTimeout(runtime.timerId);
+        timers.current.delete(id);
+      }
+    }
+  }, [toasts]);
 
   useEffect(
     () => () => {
@@ -254,6 +322,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 dismiss={() => dismissToast(toast.id)}
                 pause={() => pauseToast(toast.id)}
                 resume={() => resumeToast(toast.id)}
+                onFocusChange={(focused) => {
+                  if (focused) focusedToast.current = toast.id;
+                  else if (focusedToast.current === toast.id)
+                    focusedToast.current = null;
+                }}
               />
             ))}
           </AnimatePresence>

@@ -1,3 +1,4 @@
+import "@/productionStyles";
 /** 原生知识目录合成夹具；不读取学习库、不调用API、不真的打开Finder。 */
 
 import { useState } from "react";
@@ -131,6 +132,9 @@ function Audit() {
       onSync={() => {}}
       onOpenAI={() => {}}
     >
+      <p>
+        合成知识目录：搜索数据库后点击知识条目，阅读正文和来源；布局随当前视口调整。
+      </p>
       <KnowledgeCompilerView />
     </AppShell>
   );

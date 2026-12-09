@@ -35,7 +35,13 @@ export function extraProductData(action: string): unknown {
   if (action === "sync_automation_status")
     return { enabled: true, interval_seconds: 900 };
   if (action === "knowledge_mcp_config")
-    return { command: "SJTU Learning Assistant", args: ["--mcp-stdio"] };
+    return {
+      command: "SJTU Learning Assistant",
+      args: ["--knowledge-mcp-stdio"],
+      read_only: true,
+      transport: "stdio",
+      tools: ["search_compiled_knowledge"],
+    };
   if (action === "course_markdown_status")
     return {
       enabled: true,

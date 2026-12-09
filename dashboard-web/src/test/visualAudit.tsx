@@ -1,3 +1,4 @@
+import "@/productionStyles";
 /**
  * Local-only visual fixture. This adapter never contacts the desktop bridge,
  * database, Canvas, or cloud services; all non-read actions are rejected.

@@ -81,3 +81,54 @@
 .v2-feature-toolbar .v2-search { flex: 0 1 300px; }
 :root[data-ui-release="2"] .finder-toolbar .search-control { flex: 0 1 300px; max-width: 100%; }
 @media(max-width:599px) { .assignment-toolbar .assignment-search { margin-left: 0; flex-basis: 260px; } }
+
+
+/* 操作通知只占用窗口内的有限空间，长消息保留全文滚动。 */
+:root[data-ui-release="2"] .toast-viewport {
+  max-height: calc(100dvh - 40px);
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+:root[data-ui-release="2"] .toast {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+}
+:root[data-ui-release="2"] .toast p {
+  min-width: 0;
+  flex: 1;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+:root[data-ui-release="2"] .toast-icon {
+  flex-shrink: 0;
+}
+:root[data-ui-release="2"] .toast-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+:root[data-ui-release="2"] .toast-controls button {
+  margin-left: 0;
+}
+:root[data-ui-release="2"] .toast-progress {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  background: currentColor;
+  opacity: 0.3;
+  transform-origin: left center;
+  pointer-events: none;
+  animation: toast-countdown var(--toast-duration, 4500ms) linear forwards;
+}
+:root[data-ui-release="2"] .toast[data-paused="true"] .toast-progress {
+  animation-play-state: paused;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-ui-release="2"] .toast-progress {
+    animation: none;
+  }
+}

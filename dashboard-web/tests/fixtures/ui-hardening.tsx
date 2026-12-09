@@ -4,17 +4,25 @@ import { createRoot } from "react-dom/client";
 import { AIChatSettingsPanel } from "@/components/AIChatSettingsPanel";
 import { MessageDetailDialog } from "@/components/MessageDetailDialog";
 import { RetainedView } from "@/components/RetainedView";
-import { ToastProvider } from "@/components/Toast";
+import { ToastProvider, useToast } from "@/components/Toast";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import { VideosView } from "@/components/VideosView";
 
 const lesson = { id: "canvas-fixture", title: "缓存验收", courseName: "合成课程", source: "canvas" as const, playable: true };
+function NotificationExamples(){
+ const {showToast}=useToast();
+ return <section aria-label="通知行为验收" style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:16}}>
+  <button onClick={()=>showToast({kind:"success",message:"演示资料已刷新"})}>普通通知</button>
+  <button onClick={()=>showToast({kind:"error",message:"演示连接暂时失败，请稍后重试"})}>故障通知</button>
+  <button onClick={()=>{for(let i=0;i<6;i++)showToast({kind:i%2?"error":"info",message:"第"+(i+1)+"条长通知："+("课程资料同步反馈，请核对当前状态。".repeat(18))});}}>连续长通知</button>
+ </section>;
+}
 function Fixture() {
   const [mail, setMail] = useState<string | null>(null);
   const [active, setActive] = useState(true);
   const target = useRef<HTMLDivElement>(null);
   const requests = useRef(0);
-  return <ToastProvider><main style={{ padding: 20 }}>
+  return <ToastProvider><main style={{ padding: 20 }}><NotificationExamples/>
     <button onClick={() => setMail("short")}>短邮件</button>
     <button onClick={() => setMail("long")}>长邮件</button>
     <button onClick={() => setActive(v => !v)}>切换页面</button>

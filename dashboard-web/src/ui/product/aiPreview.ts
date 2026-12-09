@@ -135,8 +135,9 @@ export function createAIPreview(data: ProductData) {
         content: prompt,
         created_at: now,
       };
-      const reply =
-        data.settings.ai_reply_language === "en"
+      const reply = /水[源苑]|高数|微积分/.test(prompt)
+        ? "以下为本项目自编合成帖子中的建议：\n\n1. 按知识点整理错题，区分概念、计算与题型问题。\n2. 复习极限、导数和积分的基本方法，保留适用条件。\n3. 用限时整卷检验时间分配，再独立重做错题。\n\n来源：[高数期末复习：从错题到整卷](https://shuiyuan.sjtu.edu.cn/t/101) · 演示同学甲 · 2026-12-08。演示仅展示引用格式，链接不代表真实已读取的社区帖子。当前读取 2 条合成回复，其余 2 条可在社区阅读中继续读取。 "
+        : data.settings.ai_reply_language === "en"
           ? "This preview uses the production chat interface with in-memory course data. Your next deadline is the text classification report; compare bag-of-words and TF-IDF with macro F1."
           : "这是组件库中的演示回复。我已查询合成课程资料：本周需完成文本分类实验报告，比较词袋与 TF-IDF 基线，并报告宏平均 F1 和误分类分析。\n\n来源：文本分析与大模型 / 第3讲 · 文本表示与分类.md";
       const trace = {

@@ -1,1 +1,24 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><title>2.0 视口验收</title><link rel="icon" href="data:,"></head><body style="margin:0;background:#e8ebf0"><iframe id="preview" title="学习助手2.0" style="border:0;display:block;height:820px;width:1440px" src="/v2-visual-audit.html#/overview"></iframe></body></html>
+<!doctype html>
+<html lang="zh-CN" data-ui-release="2">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>视口与桌面对照</title><link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}html,body{margin:0;min-width:0;width:100%;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;background:#e8ebf0;color:#26334a}
+.matrix-toolbar{padding:12px 16px;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.matrix-toolbar h1{font-size:16px;margin:0}.matrix-toolbar p{font-size:12px;margin:0;width:100%;overflow-wrap:anywhere}
+.matrix-toolbar button{font:inherit;font-size:12px;padding:6px 10px;border:1px solid #aeb8ca;border-radius:6px;background:#fff}
+.matrix-toolbar button[aria-pressed=true]{background:#d8e6fb}
+.matrix-preview-scroll{width:100%;max-width:100%;overflow:auto;height:calc(100dvh - 118px);min-height:280px}
+#preview{border:0;display:block;height:100%;min-height:280px;width:100%}
+.matrix-preview-scroll[data-mode=desktop] #preview{width:1440px;max-width:none}
+</style>
+<script type="module" src="/src/ui/product/galleryFixtureEnvironment.ts"></script></head>
+<body><header class="matrix-toolbar"><h1>视口与桌面对照</h1><button type="button" data-mode="responsive" aria-pressed="true">跟随当前视口</button><button type="button" data-mode="desktop" aria-pressed="false">桌面对照 · 1440</button><p>默认按当前窗口呈现实际应用。桌面对照保留1440像素宽度，可在下方容器横向滚动查看；点击应用导航可切换页面。</p></header>
+<div class="matrix-preview-scroll" data-mode="responsive" aria-label="应用视口预览，可滚动" tabindex="0"><iframe id="preview" title="学习助手实际界面" src="/v2-visual-audit.html#/overview"></iframe></div>
+<script type="module">
+const container=document.querySelector(".matrix-preview-scroll");
+for(const button of document.querySelectorAll(".matrix-toolbar button"))button.addEventListener("click",()=>{
+ container.dataset.mode=button.dataset.mode;
+ for(const sibling of document.querySelectorAll(".matrix-toolbar button"))sibling.setAttribute("aria-pressed",String(sibling===button));
+ container.scrollLeft=0;
+});
+</script></body></html>

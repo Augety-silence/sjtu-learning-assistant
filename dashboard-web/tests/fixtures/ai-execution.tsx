@@ -26,8 +26,9 @@ function Fixture() {
   }, []);
   const running = live && received < note.length;
   return (
-  <main className="ai-workspace" style={{ minHeight: "100vh", padding: 32 }}>
-    <section className="ai-conversation has-messages" style={{ width: compact ? 560 : 1000, maxWidth: "100%", margin: "0 auto", padding: 24 }}>
+  <main className="ai-workspace" style={{ minHeight: "100dvh", height: "auto", width: "100%", minWidth: 0, display: "block", overflow: "visible", padding: "clamp(12px, 3vw, 32px)" }}>
+    <p style={{maxWidth: 1000, margin: "0 auto 12px"}}>合成对话：展开执行记录可查看工具读取范围和来源；本页跟随当前视口排版。</p>
+    <section className="ai-conversation has-messages" style={{ width: compact ? 560 : 1000, maxWidth: "100%", boxSizing: "border-box", margin: "0 auto", padding: "clamp(8px, 2vw, 24px)" }}>
       <div className="ai-chat-messages">
         <Profiler id="fixture" onRender={(_id, _phase, duration) => {
           metrics.commits++; metrics.totalMs += duration; metrics.maxMs = Math.max(metrics.maxMs, duration);

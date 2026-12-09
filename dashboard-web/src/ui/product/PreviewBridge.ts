@@ -3,6 +3,7 @@ import type { ThemeMode } from "@/lib/types";
 import { version } from "../../../package.json";
 import { createAIPreview } from "./aiPreview";
 import { createCalendarPreview } from "./calendarPreview";
+import { createCommunityPreview } from "./communityPreview";
 import { slideDataUrl } from "./documentPreview";
 import { createDrivePreview } from "./drivePreview";
 import { extraProductData } from "./extraProductData";
@@ -18,6 +19,7 @@ export function createPreviewBridge(
   const data = createProductData(theme);
   const readers = [
     createAIPreview(data),
+    createCommunityPreview(),
     createCalendarPreview(data),
     createDrivePreview(),
     createKnowledgePreview(),
@@ -48,9 +50,13 @@ export function createPreviewBridge(
           await new Promise((resolve) => setTimeout(resolve, 1800));
         if (
           scenario === "error" &&
-          ["overview", "messages", "drive_list", "material_tree"].includes(
-            action,
-          )
+          [
+            "overview",
+            "messages",
+            "message_archive",
+            "drive_list",
+            "material_tree",
+          ].includes(action)
         )
           return fail("演示：数据暂时无法读取，请重试。", "preview_read_error");
         if (action === "update_status")
@@ -138,6 +144,11 @@ export function createPreviewBridge(
               { id: "secondary", label: "备用账户" },
             ],
             sites: [
+              {
+                id: "community",
+                label: "水源社区",
+                url: "https://shuiyuan.sjtu.edu.cn/",
+              },
               { id: "canvas", label: "Canvas", url: "https://oc.sjtu.edu.cn" },
               {
                 id: "mail",

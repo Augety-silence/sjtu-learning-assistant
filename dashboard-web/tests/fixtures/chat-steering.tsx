@@ -6,8 +6,9 @@ import { createRoot } from "react-dom/client";
 import { AIChatView } from "@/components/AIChatView";
 import { ToastProvider } from "@/components/Toast";
 
-const visual = new URLSearchParams(location.search).has("visual");
-if (visual) {
+import { isGalleryFixture } from "../../src/ui/product/galleryFixtureEnvironment";
+const visual = isGalleryFixture || new URLSearchParams(location.search).has("visual");
+if (visual && !isGalleryFixture) {
   const session = {id:"visual-session", title:"本周复习安排", model:"auto", thinking_depth:"standard", preset_id:"general", traces:[], messages:[{id:"visual-user",role:"user",content:"帮我梳理本周复习安排，并标注优先顺序。"},{id:"visual-answer",role:"assistant",content:"先处理即将截止的作业，再安排课程复习。\n\n### 建议安排\n\n1. 今天：整理机器学习作业的要求和现有进度。\n2. 明天：复习数据结构中尚未掌握的部分。\n3. 周末：整理笔记，补齐需要复看的课堂内容。\n\n执行前可以补充具体日期和可用时间。"}]};
   Object.assign(window, {pywebview:{api:{invoke:async(action:string) => {
     const data = action === "ai_presets" ? {default_preset_id:"general",items:[{id:"general",name:"综合学习助理",description:"协助学习与课程资料检索",allowed_tools:["list_courses"],is_default:true}]} : action === "ai_workspace_status" ? {configured:false,available:false,name:null,path:null,reason:null} : action === "ai_chat_sessions" ? {items:[session]} : action === "ai_chat_session" || action === "ai_chat_new" ? session : action === "settings_status" ? {ai_chat_send_shortcut:"enter",ai_reply_language:"zh",ai_attachment_context_budget:"balanced",ai_auto_open_activity:false,ai_code_line_numbers:false} : {};

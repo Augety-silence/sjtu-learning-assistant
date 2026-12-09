@@ -3,14 +3,14 @@ import { type ReactNode, useId, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useModalFocus } from "@/lib/useModalFocus";
 
-/** 扩展配置独立打开，列表保持原来的位置和密度。 */
+/** 扩展配置复用固定外框，异步正文及折叠区域变化时保持标题位置。 */
 export function ExtensionConfigDialog({
   title,
   onClose,
   actions,
   children,
   className = "",
-  stableFrame = false,
+  stableFrame = true,
 }: {
   title: string;
   onClose: () => void;
