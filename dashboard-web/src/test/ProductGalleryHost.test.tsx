@@ -1,0 +1,161 @@
+// @vitest-environment jsdom
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  galleryFrameEvidence,
+  galleryHostEvidence,
+  ProductGallery,
+} from "@/ui/product/ProductGallery";
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({
+    x: 0,
+    y: 0,
+    width: 600,
+    height: 400,
+    top: 0,
+    right: 600,
+    bottom: 400,
+    left: 0,
+    toJSON() {},
+  } as DOMRect);
+  delete window.__SJTU_GALLERY_DOCUMENTS__;
+  window.__SJTU_GALLERY_ERRORS__ = [];
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+function measure(doc: Document) {
+  vi.spyOn(
+    doc.defaultView!.Element.prototype,
+    "getBoundingClientRect",
+  ).mockReturnValue({
+    x: 0,
+    y: 0,
+    width: 600,
+    height: 400,
+    top: 0,
+    right: 600,
+    bottom: 400,
+    left: 0,
+    toJSON() {},
+  } as DOMRect);
+}
+function child(html: string, css = "body { display: block; }") {
+  // 独立 iframe realm 才具备真实 computed style。
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  const framed = frame.contentDocument!;
+  framed.documentElement.dataset.uiRelease = "2";
+  framed.head.innerHTML = "<style>" + css + "</style>";
+  framed.body.innerHTML = html;
+  measure(framed);
+  return framed;
+}
+it("根入口在解析器丢失HTML属性后仍启用实际宿主样式", async () => {
+  const previous = document.documentElement.dataset.uiRelease;
+  delete document.documentElement.dataset.uiRelease;
+  try {
+    vi.resetModules();
+    await import("@/ui/product/ProductGallery");
+    expect(document.documentElement.dataset.uiRelease).toBe("2");
+  } finally {
+    if (previous === undefined)
+      delete document.documentElement.dataset.uiRelease;
+    else document.documentElement.dataset.uiRelease = previous;
+  }
+});
+it("宿主证据同时采集布局、尺寸、样式标记与外层错误", () => {
+  document.documentElement.dataset.uiRelease = "2";
+  const style = document.createElement("style");
+  style.textContent = ".gallery-layout{display:grid}.gallery{padding:28px}";
+  document.head.append(style);
+  try {
+    render(<ProductGallery />);
+    window.__SJTU_GALLERY_ERRORS__!.push("宿主错误");
+    const host = galleryHostEvidence(document);
+    expect(host.release).toBe("2");
+    expect(host.layoutDisplay).toBe("grid");
+    expect(host.padding).toBe("28px");
+    expect(host.width).toBe(600);
+    expect(host.errors).toContain("宿主错误");
+  } finally {
+    style.remove();
+  }
+});
+it("只有真实可见子页且样式启用才算启动成功", () => {
+  const doc = child("<main>邮件正文</main>", "main{display:none}");
+  expect(galleryFrameEvidence(doc).ready).toBe(false);
+  doc.querySelector("style")!.textContent = "main{display:block}";
+  expect(galleryFrameEvidence(doc).ready).toBe(true);
+  delete doc.documentElement.dataset.uiRelease;
+  expect(galleryFrameEvidence(doc).ready).toBe(false);
+  doc.documentElement.dataset.uiRelease = "2";
+  doc.body.innerHTML = '<script>console.log("不是页面内容")</script>';
+  expect(galleryFrameEvidence(doc).ready).toBe(false);
+});
+it("嵌套子页仍空白时不能把父页标题当成全部启动成功", () => {
+  const doc = child(
+    '<h1>宽窗口夹具</h1><iframe title="实际应用" data-gallery-document="app.html"></iframe>',
+  );
+  expect(galleryFrameEvidence(doc).ready).toBe(false);
+  const nested = doc.querySelector("iframe")!.contentDocument!;
+  nested.documentElement.dataset.uiRelease = "2";
+  nested.head.innerHTML = "<style>main{display:block}</style>";
+  nested.body.innerHTML = "<main>本周课程讨论安排</main>";
+  measure(nested);
+  expect(galleryFrameEvidence(doc).ready).toBe(true);
+  nested.defaultView!.__SJTU_GALLERY_ERRORS__ = ["实际应用模块加载失败"];
+  expect(galleryFrameEvidence(doc).error).toContain("实际应用模块加载失败");
+});
+it("onLoad空白页不能启用自动演示，超时明确显示来源和重播", async () => {
+  render(<ProductGallery />);
+  fireEvent.load(screen.getByTitle("学习概览 · 实际交互"));
+  expect((screen.getByText("▶ 自动演示") as HTMLButtonElement).disabled).toBe(
+    true,
+  );
+  await act(() => vi.advanceTimersByTimeAsync(10100));
+  expect(screen.getByRole("alert").textContent).toContain("页面加载超时");
+  expect(screen.getByRole("alert").textContent).toContain(
+    "tests/fixtures/product-page.html",
+  );
+  expect(screen.getByText("↻ 重置并重播")).toBeTruthy();
+});
+it("缺失离线文档立即可见失败，不保持无期限加载", async () => {
+  window.__SJTU_GALLERY_DOCUMENTS__ = {};
+  render(<ProductGallery />);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(screen.getByRole("alert").textContent).toContain("离线页面缺失");
+  expect(document.querySelector(".gallery-frame")).toBeNull();
+});
+it("切页取消旧启动检测，晚到加载事件不改变新页面状态", async () => {
+  render(<ProductGallery />);
+  const previousFrame = screen.getByTitle("学习概览 · 实际交互");
+  fireEvent.click(screen.getByRole("button", { name: /界面边界与快捷操作/ }));
+  fireEvent.load(previousFrame);
+  expect((screen.getByText("▶ 自动演示") as HTMLButtonElement).disabled).toBe(
+    true,
+  );
+  await act(() => vi.advanceTimersByTimeAsync(10100));
+  expect(screen.getByRole("alert").textContent).toContain("ui-hardening.html");
+  expect(screen.getByRole("alert").textContent).not.toContain(
+    "product-page.html",
+  );
+});

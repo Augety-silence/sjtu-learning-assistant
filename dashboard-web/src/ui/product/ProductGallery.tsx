@@ -8,7 +8,11 @@ import {
   waitForGalleryReady,
 } from "./productGalleryPlayback";
 import { type GalleryScene, galleryScenes } from "./productGalleryScenes";
+import "./galleryDiagnostics";
 import "./ProductGallery.css";
+
+// document.write 的解析器可丢失 <html> 属性；入口必须启用当前 UI 的样式作用域。
+document.documentElement.dataset.uiRelease = "2";
 
 declare global {
   interface Window {
@@ -70,7 +74,69 @@ export function useGalleryFrameSource(scene: GalleryScene, replay: number) {
     (scene.view ? "?view=" + scene.view + "&scenario=" + scene.scenario : "")
   );
 }
-function ProductGallery() {
+export function galleryHostEvidence(doc: Document) {
+  const gallery = doc.querySelector(".gallery");
+  const layout = doc.querySelector(".gallery-layout");
+  return {
+    release: doc.documentElement.dataset.uiRelease,
+    layoutDisplay: layout
+      ? doc.defaultView?.getComputedStyle(layout).display
+      : "",
+    padding: gallery ? doc.defaultView?.getComputedStyle(gallery).padding : "",
+    width: gallery?.getBoundingClientRect().width || 0,
+    errors: [...(doc.defaultView?.__SJTU_GALLERY_ERRORS__ || [])],
+  };
+}
+/** 启动验收检查实际可见内容和样式，空白 onLoad 或未启动的嵌套页不会通过。 */
+export function galleryFrameEvidence(
+  doc: Document | null,
+  depth = 0,
+): { ready: boolean; error?: string } {
+  if (!doc?.defaultView || !doc.documentElement || !doc.body || depth > 3)
+    return { ready: false };
+  const errors = doc.defaultView.__SJTU_GALLERY_ERRORS__ || [];
+  if (errors.length)
+    return { ready: false, error: errors.join("；").slice(0, 500) };
+  if (doc.documentElement.dataset.uiRelease !== "2" || !doc.styleSheets.length)
+    return { ready: false };
+  const visible = (element: Element) => {
+    for (let node: Element | null = element; node; node = node.parentElement) {
+      const style = doc.defaultView!.getComputedStyle(node);
+      if (
+        style.display === "none" ||
+        style.visibility === "hidden" ||
+        node.hasAttribute("hidden") ||
+        node.hasAttribute("inert")
+      )
+        return false;
+    }
+    const box = element.getBoundingClientRect();
+    return box.width > 0 && box.height > 0;
+  };
+  const content = Array.from(doc.querySelectorAll("body *")).some(
+    (element) =>
+      !element.matches("script,style,link,meta,template") &&
+      (Array.from(element.childNodes).some(
+        (node) => node.nodeType === 3 && node.textContent?.trim(),
+      ) ||
+        element.matches("video,canvas,img")) &&
+      visible(element),
+  );
+  if (!content) return { ready: false };
+  for (const frame of doc.querySelectorAll<HTMLIFrameElement>(
+    "iframe[data-gallery-document],iframe[src]:not([srcdoc])",
+  )) {
+    if (!visible(frame)) continue;
+    try {
+      const child = galleryFrameEvidence(frame.contentDocument, depth + 1);
+      if (!child.ready) return child;
+    } catch {
+      return { ready: false, error: "无法读取仿真子页面，请重播当前页面" };
+    }
+  }
+  return { ready: true };
+}
+export function ProductGallery() {
   const [selected, setSelected] = useState(galleryScenes[0]);
   const [query, setQuery] = useState("");
   const [width, setWidth] = useState(1280);
@@ -79,6 +145,7 @@ function ProductGallery() {
   const [results, setResults] = useState<StepEvidence[]>([]);
   const [playing, setPlaying] = useState(false);
   const [ready, setReady] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
   const [highlight, setHighlight] = useState<{
     x: number;
     y: number;
@@ -244,6 +311,7 @@ function ProductGallery() {
       snapshot: () => ({
         id: current.current.id,
         ready: loaded.current,
+        host: galleryHostEvidence(document),
         steps: evidence.current,
         page: frame.current?.contentDocument
           ? pageEvidence(frame.current.contentDocument)
@@ -256,6 +324,35 @@ function ProductGallery() {
     };
   }, [run, pause, select]);
   const src = useGalleryFrameSource(selected, replay);
+  useEffect(() => {
+    const cancel = new AbortController();
+    loaded.current = false;
+    setReady(false);
+    setFailure(null);
+    if (!src) {
+      if (window.__SJTU_GALLERY_DOCUMENTS__ && !sourceDocument(selected))
+        setFailure("离线页面缺失，请重新导出或重播");
+      return () => cancel.abort();
+    }
+    let state: { ready: boolean; error?: string } = { ready: false };
+    void waitForGalleryReady(() => {
+      state = galleryFrameEvidence(frame.current?.contentDocument || null);
+      return state.ready || Boolean(state.error);
+    }, cancel.signal)
+      .then(() => {
+        if (cancel.signal.aborted) return;
+        if (state.error) setFailure(state.error);
+        else {
+          loaded.current = true;
+          setReady(true);
+        }
+      })
+      .catch((error: unknown) => {
+        if (!cancel.signal.aborted)
+          setFailure(error instanceof Error ? error.message : String(error));
+      });
+    return () => cancel.abort();
+  }, [src, selected]);
   const filtered = galleryScenes.filter((s) =>
     (s.name + " " + s.description + " " + s.path).includes(query),
   );
@@ -345,11 +442,6 @@ function ProductGallery() {
                   style={{ width, height: 900, border: 0, display: "block" }}
                   title={selected.name + " · 实际交互"}
                   src={src}
-                  onLoad={(event) => {
-                    if (event.currentTarget !== frame.current) return;
-                    loaded.current = true;
-                    setReady(true);
-                  }}
                   sandbox="allow-scripts allow-same-origin allow-forms"
                 />
               )}
@@ -366,6 +458,14 @@ function ProductGallery() {
               )}
             </div>
           </div>
+          {failure && (
+            <div className="gallery-failure" role="alert">
+              <strong>当前页面未能显示</strong>
+              <span>{failure}</span>
+              <code>{selected.path}</code>
+              <span>可点击“重置并重播”重新打开，原始页面来源已保留。</span>
+            </div>
+          )}
           <div className="gallery-playback">
             <button
               className="gallery-primary"
@@ -381,9 +481,11 @@ function ProductGallery() {
             <span>
               {playing
                 ? "实际点击与输入中"
-                : ready
-                  ? "可直接点击窗口体验"
-                  : "正在打开页面…"}
+                : failure
+                  ? "页面打开失败"
+                  : ready
+                    ? "可直接点击窗口体验"
+                    : "正在打开页面…"}
             </span>
           </div>
           <ol className="gallery-steps">

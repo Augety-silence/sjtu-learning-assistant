@@ -69,7 +69,7 @@ test("离线HTML具有合法base，PDF依赖从内嵌字节读取且阻止真实
  const dom=new JSDOM(written,{url:"file:///private/tmp/sjtu-gallery/result.html"});
  try{
   assert.equal(dom.window.document.baseURI,"https://sjtu-gallery.invalid/");
-  const guard=dom.window.document.querySelector("script").textContent;
+  const guard=Array.from(dom.window.document.querySelectorAll("script")).find(node=>node.textContent.includes("function pageGuard")).textContent;
   const child={top:host};
   vm.runInNewContext(guard,{window:child,URL,Blob,Uint8Array,atob});
   const url=new URL("pdf-assets/cmaps/UniGB-UCS2-H.bcmap",dom.window.document.baseURI).href;
@@ -96,7 +96,7 @@ test("Worker realm安装同一离线PDF资源读取，不依赖window或真实�
  const dom=new JSDOM(written,{url:"file:///private/tmp/sjtu-gallery/result.html"});
  try{
   const child={top:host,Worker:class {constructor(url){workerURL=url;}}};
-  vm.runInNewContext(dom.window.document.querySelector("script").textContent,{window:child,URL:RuntimeURL,Blob,TextDecoder,Uint8Array,atob});
+  vm.runInNewContext(Array.from(dom.window.document.querySelectorAll("script")).find(node=>node.textContent.includes("function pageGuard")).textContent,{window:child,URL:RuntimeURL,Blob,TextDecoder,Uint8Array,atob});
   const source='globalThis.readTestPDF=()=>fetch("https://sjtu-gallery.invalid/pdf-assets/wasm/test.wasm");';
   new child.Worker("data:text/javascript;base64,"+Buffer.from(source).toString("base64"),{type:"module"});
   const code=await blobs.get(workerURL).text();
@@ -188,7 +188,7 @@ test("嵌套iframe从内嵌HTML生成同源Blob，保留hash且父卸载释放�
    dom.window.Blob=Blob;
    dom.window.URL.createObjectURL=RuntimeURL.createObjectURL;
    dom.window.URL.revokeObjectURL=RuntimeURL.revokeObjectURL;
-   dom.window.eval(dom.window.document.querySelector("script").textContent);
+   dom.window.eval(Array.from(dom.window.document.querySelectorAll("script")).find(node=>node.textContent.includes("function pageGuard")).textContent);
    dom.window.document.dispatchEvent(new dom.window.Event("DOMContentLoaded"));
    assert.ok(frame.src.startsWith("blob:https://gallery.invalid/"));
    assert.ok(frame.src.endsWith("#/overview"));
@@ -203,4 +203,154 @@ test("嵌套iframe从内嵌HTML生成同源Blob，保留hash且父卸载释放�
    if(i===1)assert.notEqual(url,revoked[0],"重开不会复用已释放的URL");
   }
  }finally{for(const dom of instances)dom.window.close();}
+});
+
+test("真实Gallery导出模块在根属性丢失时恢复CSS，子页按可见内容与样式启动",async()=>{
+ const temporary=mkdtempSync("/private/tmp/sjtu-gallery-host-");
+ try{
+  const root=join(repo,"dashboard-web");
+  const envDir=join(temporary,"empty-env");mkdirSync(envDir);
+  const probe=join(temporary,"probe.html");
+  writeFileSync(probe,'<!doctype html><html><head></head><body><main class="probe-content">邮件正文与课程功能</main><script type="module" src="./probe.ts"></script></body></html>');
+  writeFileSync(join(temporary,"probe.ts"),'import {galleryFrameEvidence} from '+JSON.stringify(join(root,"src/ui/product/ProductGallery.tsx"))+';import "./probe.css";window.__frameProbe=galleryFrameEvidence;');
+  writeFileSync(join(temporary,"probe.css"),".probe-content{display:block;padding:12px}");
+  const legacy=join(temporary,"legacy.html");
+  writeFileSync(legacy,'<!doctype html><html><head></head><body><main class="probe-content">旧专项夹具的实际组件正文</main><script type="module" src="./legacy.ts"></script></body></html>');
+  writeFileSync(join(temporary,"legacy.ts"),'import "./probe.css";window.__legacyBoot=true;');
+  const fixtureDir=join(temporary,"tests/fixtures");mkdirSync(fixtureDir,{recursive:true});
+  const fixture=join(fixtureDir,"product-gallery.html");
+  writeFileSync(fixture,readFileSync(join(root,"tests/fixtures/product-gallery.html"),"utf8").replace("../../src/ui/product/ProductGallery.tsx","./gallery.ts"));
+  writeFileSync(join(fixtureDir,"gallery.ts"),"import "+JSON.stringify(join(root,"src/ui/product/ProductGallery.tsx"))+";");
+  const {default:postcss}=await import(join(root,"postcss.config.js"));
+  const outDir=join(temporary,"built");
+  await build({root:temporary,envDir,configFile:false,base:"./",logLevel:"silent",css:{postcss},esbuild:{jsx:"automatic"},build:{outDir,rollupOptions:{input:{gallery:fixture,probe,legacy}}}});
+  const resources=Object.fromEntries(walk(outDir).map(file=>{
+   const name=relative(outDir,file).replaceAll("\\","/");
+   const bytes=readFileSync(file);
+   return [name,{mime:name.endsWith(".css")?"text/css":name.endsWith(".html")?"text/html":"text/javascript",data:bytes.toString("base64"),...(name.endsWith(".js")?{strings:moduleStrings(bytes.toString("utf8"))}:{})}];
+  }));
+  const probePath=Object.keys(resources).find(path=>path.endsWith("probe.html"));
+  assert.ok(probePath,"实际Vite应产出子页入口");
+  const legacyPath=Object.keys(resources).find(path=>path.endsWith("legacy.html"));
+  assert.ok(legacyPath);
+  const blobs=new Map();let main="";
+  class RuntimeURL extends URL{static createObjectURL(blob){const key="blob:null/"+blobs.size;blobs.set(key,blob);return key;}}
+  const host={};
+  vm.runInNewContext(runtimeSource+"\nruntime(resources);",{window:host,document:{open(){},write(html){main=html;},close(){}},resources,URL:RuntimeURL,Response,DOMException,Blob,TextDecoder,Uint8Array,atob});
+  const modules=Object.fromEntries(await Promise.all(Array.from(blobs,async([url,blob])=>[url,await blob.text()])));
+  const childSource=`import vm from "node:vm";import assert from "node:assert/strict";import {JSDOM} from ${JSON.stringify(join(root,"node_modules/jsdom/lib/api.js"))};let input="";for await(const chunk of process.stdin)input+=chunk;const {modules,main,probe,legacy,documents}=JSON.parse(input);const doms=[];
+   async function start(html,offline){
+    const dom=new JSDOM(html,{url:"file:///Users/bytedance/Downloads/gallery.html",runScripts:"outside-only"});doms.push(dom);
+    const w=dom.window;delete w.document.documentElement.dataset.uiRelease;
+    w.ResizeObserver=class{observe(){}disconnect(){}};
+    if(offline)w.__SJTU_GALLERY_DOCUMENTS__=documents;
+    const entries=Array.from(w.document.querySelectorAll('script[type="module"][src]'),node=>node.src);
+    const cache=new Map(),context=dom.getInternalVMContext();
+    function get(url){assert.ok(modules[url],"必须从真实Blob模块读取："+url);if(!cache.has(url))cache.set(url,new vm.SourceTextModule(modules[url],{context,identifier:url,initializeImportMeta(meta){meta.url=url;}}));return cache.get(url);}
+    for(const entry of entries){const module=get(entry);if(module.status==="unlinked")await module.link(url=>get(url));if(module.status==="linked")await module.evaluate();}
+    await new Promise(resolve=>setTimeout(resolve,80));return dom;
+   }
+   try{
+    // root属性明确移除，必须实际执行生成模块才能恢复，避免仅断言HTML字符串。
+    const gallery=await start(main,true),w=gallery.window,d=w.document;
+    assert.equal(d.documentElement.dataset.uiRelease,"2");
+    assert.equal(w.getComputedStyle(d.querySelector(".gallery-layout")).display,"grid");
+    assert.equal(w.getComputedStyle(d.querySelector(".gallery")).padding,"28px");
+    assert.equal(w.getComputedStyle(d.querySelector(".gallery-toolbar h2")).fontSize,"19px");
+    assert.ok(d.querySelector(".gallery-header h1").textContent.includes("逐页体验"));
+    assert.ok(d.querySelector(".gallery-directory button"));
+    assert.ok(w.__SJTU_GALLERY__.snapshot().host.layoutDisplay==="grid");
+    const scene=await start(probe,false),sw=scene.window,sd=sw.document,node=sd.querySelector(".probe-content");
+    node.getBoundingClientRect=()=>({width:600,height:400});
+    assert.equal(sd.documentElement.dataset.uiRelease,"2");
+    assert.equal(sw.getComputedStyle(node).padding,"12px");
+    assert.equal(sw.__frameProbe(sd).ready,true);
+    node.style.display="none";assert.equal(sw.__frameProbe(sd).ready,false);
+    node.style.display="block";node.textContent="";assert.equal(sw.__frameProbe(sd).ready,false);
+    const old=await start(legacy,false),ow=old.window,od=ow.document,oldNode=od.querySelector(".probe-content");
+    oldNode.getBoundingClientRect=()=>({width:600,height:400});
+    assert.equal(ow.__legacyBoot,true);
+    assert.equal(od.documentElement.dataset.uiRelease,undefined,"旧组件入口不经过App样式标记");
+    assert.equal(sw.__frameProbe(od).ready,false);
+    ow.__SJTU_GALLERY_RESOURCE_FETCH__=()=>{throw Error("禁止网络");};
+    ow.__SJTU_GALLERY_DOCUMENTS__=documents;
+    const guard=Array.from(od.querySelectorAll("script")).find(node=>node.textContent.includes("function pageGuard"));
+    ow.eval(guard.textContent);
+    assert.equal(od.documentElement.dataset.uiRelease,"2","离线guard为旧夹具启用样式作用域");
+    assert.equal(ow.getComputedStyle(oldNode).padding,"12px","旧夹具真实scoped CSS必须生效");
+    assert.equal(sw.__frameProbe(od).ready,true,"不放宽可见性，按实际启动结果通过");
+    process.stdout.write(JSON.stringify({hostBootstrap:true,hostCSS:true,childVisible:true,childBlankRejected:true}));
+   }finally{for(const dom of doms)dom.window.close();}`;
+  const child=spawnSync(process.execPath,["--experimental-vm-modules","--input-type=module","-e",childSource],{input:JSON.stringify({modules,main,probe:host.__SJTU_GALLERY_DOCUMENTS__[probePath],legacy:host.__SJTU_GALLERY_DOCUMENTS__[legacyPath],documents:host.__SJTU_GALLERY_DOCUMENTS__}),encoding:"utf8",timeout:10000});
+  assert.equal(child.status,0,child.stderr);
+  assert.deepEqual(JSON.parse(child.stdout),{hostBootstrap:true,hostCSS:true,childVisible:true,childBlankRejected:true});
+ }finally{rmSync(temporary,{recursive:true,force:true});}
+});
+
+test("宿主模块未启动时保留状态，错误与缺失根容器均给出可见失败",()=>{
+ const resources={"tests/fixtures/product-gallery.html":{mime:"text/html",data:Buffer.from('<html><head></head><body><div id="root"></div></body></html>').toString("base64")}};
+ let main="";
+ vm.runInNewContext(runtimeSource+"\nruntime(resources);",{window:{},document:{open(){},write(html){main=html;},close(){}},resources,URL,Response,DOMException,Blob,TextDecoder,Uint8Array,atob});
+ const dom=new JSDOM(main,{url:"file:///Users/bytedance/Downloads/gallery.html",runScripts:"outside-only"});
+ try{
+  const d=dom.window.document,w=dom.window;
+  assert.ok(d.querySelector('[role="status"]').textContent.includes("正在打开"));
+  let timeout,cleared=false;
+  w.setTimeout=callback=>{timeout=callback;return 1;};w.clearTimeout=()=>{cleared=true;};
+  const bootstrap=Array.from(d.querySelectorAll("script")).find(node=>node.textContent.includes("function hostStartupGuard"));
+  delete d.documentElement.dataset.uiRelease;
+  w.eval(bootstrap.textContent);
+  assert.equal(d.documentElement.dataset.uiRelease,"2");
+  w.dispatchEvent(new w.ErrorEvent("error",{message:"模块加载失败"}));
+  assert.ok(d.querySelector('[role="alert"]').textContent.includes("模块加载失败"));
+  assert.ok(w.__SJTU_GALLERY_ERRORS__.includes("模块加载失败"));
+  d.getElementById("root").remove();
+  timeout();
+  assert.ok(d.querySelector('[role="alert"]').textContent.includes("页面启动超时"));
+  assert.ok(d.querySelector('[role="alert"]').textContent.includes("tests/fixtures/product-gallery.html"));
+  assert.equal(cleared,true);
+ }finally{dom.window.close();}
+});
+test("宿主成功启动后watchdog不覆盖真实界面，卸载释放监听与计时器",()=>{
+ const resources={"tests/fixtures/product-gallery.html":{mime:"text/html",data:Buffer.from('<html><head></head><body><div id="root"></div></body></html>').toString("base64")}};
+ let main="";
+ vm.runInNewContext(runtimeSource+"\nruntime(resources);",{window:{},document:{open(){},write(html){main=html;},close(){}},resources,URL,Response,DOMException,Blob,TextDecoder,Uint8Array,atob});
+ const dom=new JSDOM(main,{runScripts:"outside-only"});
+ try{
+  const w=dom.window,d=w.document;let timeout,cleared=0;
+  w.setTimeout=callback=>{timeout=callback;return 1;};w.clearTimeout=()=>{cleared++;};
+  const bootstrap=Array.from(d.querySelectorAll("script")).find(node=>node.textContent.includes("function hostStartupGuard"));
+  w.eval(bootstrap.textContent);
+  w.__SJTU_GALLERY__={};d.getElementById("root").textContent="实际课程页面";
+  timeout();
+  assert.equal(d.getElementById("root").textContent,"实际课程页面");
+  assert.equal(d.querySelector('[role="alert"]'),null);
+  w.dispatchEvent(new w.Event("unload"));
+  assert.ok(cleared>=1);
+ }finally{dom.window.close();}
+});
+
+test("全部真实HTML入口都由离线guard启用当前样式作用域，旧夹具无需App入口",()=>{
+ const source=script.slice(script.indexOf("const rootPages="),script.indexOf("\nconst envDir="));
+ const pages=vm.runInNewContext(source+"\npages;");
+ assert.equal(pages.length,26);
+ const resources=Object.fromEntries(pages.map(path=>[path,{mime:"text/html",data:Buffer.from(readFileSync(join(repo,"dashboard-web",path),"utf8").replace(/<head(?:\\s[^>]*)?>/,'$&<style>:root[data-ui-release="2"] .old-fixture-probe{padding:7px;display:grid}</style>').replace(/<body(?:\\s[^>]*)?>/,'$&<p class="old-fixture-probe">旧夹具样式检查</p>')).toString("base64")}]));
+ const host={};let main="";
+ vm.runInNewContext(runtimeSource+"\nruntime(resources);",{window:host,document:{open(){},write(html){main=html;},close(){}},resources,URL,Response,DOMException,Blob,TextDecoder,Uint8Array,atob});
+ for(const path of pages){
+  const dom=new JSDOM(host.__SJTU_GALLERY_DOCUMENTS__[path],{url:"file:///Users/bytedance/Downloads/gallery.html",runScripts:"outside-only"});
+  try{
+   const w=dom.window,d=w.document;
+   w.__SJTU_GALLERY_DOCUMENTS__=host.__SJTU_GALLERY_DOCUMENTS__;
+   w.__SJTU_GALLERY_RESOURCE_FETCH__=()=>{throw Error("禁止网络");};
+   w.URL.createObjectURL=()=> "blob:null/test";w.URL.revokeObjectURL=()=>{};
+   delete d.documentElement.dataset.uiRelease;
+   const guard=Array.from(d.querySelectorAll("script")).find(node=>node.textContent.includes("function pageGuard"));
+   assert.ok(guard,path+"必须包含离线启动guard");
+   w.eval(guard.textContent);
+   assert.equal(d.documentElement.dataset.uiRelease,"2",path);
+   assert.equal(w.getComputedStyle(d.querySelector(".old-fixture-probe")).padding,"7px",path);
+   assert.equal(w.getComputedStyle(d.querySelector(".old-fixture-probe")).display,"grid",path);
+  }finally{dom.window.close();}
+ }
 });

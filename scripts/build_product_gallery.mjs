@@ -107,9 +107,40 @@ function runtime(resources){
   };
   window.addEventListener?.("unload",()=>{for(const url of children)URL.revokeObjectURL(url);children.length=0;},{once:true});
   if(typeof document!=="undefined"){
+   // 旧专项仅挂载组件，不经过App入口；所有离线页面在模块执行前启用同一CSS作用域。
+   document.documentElement.dataset.uiRelease="2";
    if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",initializeFrames,{once:true});
    else initializeFrames();
   }
+ }
+ function hostStartupGuard(){
+  document.documentElement.dataset.uiRelease="2";
+  const fail=message=>{
+   if(window.__SJTU_GALLERY__)return;
+   let root=document.getElementById("root");
+   if(!root){root=document.createElement("div");root.id="root";document.body.append(root);}
+   const alert=document.createElement("p");
+   alert.setAttribute("role","alert");
+   alert.style.cssText="margin:24px;padding:16px;border:1px solid #d8b8ad;border-radius:6px;background:#fff5f1;color:#754839;font:14px system-ui;line-height:1.8;overflow-wrap:anywhere";
+   alert.textContent="学习助手演示页面未能启动："+message+"。来源：tests/fixtures/product-gallery.html。请重新打开本文件，或重新导出。";
+   root.replaceChildren(alert);
+  };
+  const error=event=>{
+   if(window.__SJTU_GALLERY__)return;
+   const message=event.message||"模块资源加载失败";
+   (window.__SJTU_GALLERY_ERRORS__??=[]).push(message);
+   fail(message);
+  };
+  const cleanup=()=>{
+   clearTimeout(timer);
+   window.removeEventListener("error",error,true);
+   window.removeEventListener("unhandledrejection",rejection);
+  };
+  const rejection=event=>error({message:String(event.reason)});
+  window.addEventListener("error",error,true);
+  window.addEventListener("unhandledrejection",rejection);
+  const timer=setTimeout(()=>{fail("页面启动超时");cleanup();},10000);
+  window.addEventListener("unload",cleanup,{once:true});
  }
  const documents={},building=new Set();
  function documentFor(path){
@@ -128,6 +159,10 @@ function runtime(resources){
   });
   const guard='<base href="https://sjtu-gallery.invalid/"><script>('+pageGuard.toString()+')();<'+"/script>";
   html=html.replace(/<head(?:\s[^>]*)?>/,"$&"+guard);
+  if(path==="tests/fixtures/product-gallery.html"){
+   html=html.replace("<head>","<head><script>("+hostStartupGuard.toString()+")();<"+"/script>");
+   html=html.replace('<div id="root"></div>','<div id="root"><p role="status" style="margin:24px;font:14px system-ui">正在打开学习助手逐页演示…</p></div>');
+  }
   documents[path]=html;building.delete(path);return html;
  }
  for(const path of Object.keys(resources))if(path.endsWith(".html"))documentFor(path);
@@ -136,7 +171,7 @@ function runtime(resources){
  document.open();document.write(main);document.close();
 }
 const payload=JSON.stringify(resources).replaceAll("<","\\u003c");
-const html='<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>学习助手 · 38页实际交互演示</title></head><body><script>('+runtime.toString()+')('+payload+');<'+"/script></body></html>";
+const html='<!doctype html><html lang="zh-CN" data-ui-release="2"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>学习助手 · 38页实际交互演示</title></head><body><script>('+runtime.toString()+')('+payload+');<'+"/script></body></html>";
 const target=join(output,"SJTU-页面交互与动效验收.html");
 writeFileSync(target,html);
 const receipt={html:target,bytes:Buffer.byteLength(html),sha256:createHash("sha256").update(html).digest("hex"),htmlEntries:pages.length,galleryEntries:38,resourceCount:Object.keys(resources).length,sourceRoot:repo,offline:true};
