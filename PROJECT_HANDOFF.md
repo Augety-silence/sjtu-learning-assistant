@@ -1,6 +1,6 @@
 # 当前开发与发行交接
 
-当前任务为本机下一轮多Agent消融测试：基于655bfff完成受控失败复现、既有功能最小修复及本机完整验证，源码提交7acbc167867bcdffcaeb0172954ef70f3c65a17c。用户此前要求暂停云端，本轮继续仅本机提交；正常软件保持2795f4b已验收安装基线与登录配置。源码仍2.1.4，不签发正式Release或移动标签。
+当前任务为本机真实数据节选与全页面交互优化：源码 `980c12af357315ab2db69ff023d4ac7d146114b7` 已仅本地提交，新增26行为回归，118文件/905项和最终HTML的38入口/183步骤通过。最新责任、直接file与正常软件验收边界见文末“本机真实节选与完整交互演示”；不推送、不部署、不替换应用或递增版本。
 
 
 
@@ -460,3 +460,42 @@ file宿主及嵌套页面改用继承宿主来源的srcdoc；HTTP保留已验证
 用户本轮允许处理云端挂起任务，主Agent已在本机登录态下逐项打开七个指定定时审计的执行记录：2026-12-09 02:00:49、03:02:02、04:00:26、05:01:27、06:00:58、07:00:09、08:01:47均为“任务完成”；12月7日的“任务关闭”是历史记录。07点会话有最终报告并结束，页尾“正在等待下一步指令”不代表仍在执行。没有发现这七项当前挂起，没有删除、暂停、恢复或重复创建它们。平台CLI的trigger列表为空不代表这七个定时任务不存在，实际状态以上述执行记录为准。
 
 另核对旧GitHub run48039235293，SHA仍b42f7b3：已completed/failure，6jobs success，macos-app completed/cancelled且steps为空；Windows App已成功，旧“Mac queued/Windows in_progress”记录仅是暂停前历史状态。未重跑旧CI，不将该CI归到本轮源码；本轮无fetch/push、新CI、安装或部署。云端读取回执留仓库外，任务状态核对不等于报告全部结论已复核。正常软件仍2.1.4及此前2795f4b安装基线。临时服务已停止、会话收尾归还；源码与维护只在本机提交，维护HEAD由最终git回读定位，最终未提交变更为0。
+
+
+## 2026-12-09 本机真实节选与完整交互演示（当前接续）
+
+本轮基于维护 `1ea06170e3bc32ae49f6d34248a6f857f4c7a92b` 和源码 `4be61c6e2b5c113ae2212d593c4435517002a5e2`，固定 `/Users/bytedance/Projects/sjtu-sso-2.1.0`、origin `https://github.com/Augety-silence/sjtu-learning-assistant.git` 和分支 `aime/1796044800-sso-210`。开始与提交前重新核对 HEAD/origin/分支/状态；初始工作区干净。已阅读指定五份接续文档。源码提交 **980c12af357315ab2db69ff023d4ac7d146114b7**，21个源码/测试文件仅本机提交；四份既有维护文档由本节所在维护提交接续，最终HEAD用本机Git回读定位。
+
+### 唯一负责人
+
+|实际负责人|唯一修改范围|
+|---|---|
+|interaction 子Agent|productGalleryPlayback.ts、productGalleryScenes.ts、aiPreview.ts、PreviewBridge.ts、ProductGalleryInteractionRound.test.ts；galleryFixtureEnvironment.ts仅检查，未修改。|
+|interface 子Agent|Toast.tsx、Toast.test.tsx、features.css通知规则。|
+|主Agent|ProductGallery.tsx/css、GalleryHeader.tsx、galleryClickEffects.ts、galleryFrameSource.ts、localExcerptPreview.ts、fixtures.ts、readProductData.ts、ProductGalleryHost/GalleryClickEffects/LocalExcerptPreview三测试、build_product_gallery脚本与Node测试；本机数据、浏览器、整合、四维护文档与全部Git索引/提交。|
+
+两个子Agent实际启动、各自核对固定Git身份，编辑前明确唯一范围；共享代码库中没有覆盖/回滚他人变更。仅主Agent操作Git索引与提交，子Agent全部冻结后整合全量。没有引用或复制Dela源码，没有新增同用途框架或依赖。
+
+### 实际完成
+
+- 新宿主采用交大绛红、暖色页面、环境统计卡、可展开的课程/作业/资料/公告节选，38个现有入口保持生产App/组件与原夹具。自动/手动操作有点击波纹、指针与动作标签；跨iframe坐标转换，减少动态效果关闭波纹动画。每个入口均展示有界“操作前/操作后”真实回读；暂停、重置、搜索空结果、失败与重试入口可操作。缩放后的布局尺寸单独承载，实际复现的1280px原始宽度横向滚动已消除。
+- 本机SQLite通过 `sqlite3 -readonly` 只读节选正在使用的2.1缓存：54课程、281活跃作业、1186活跃文件、1187邮件统计；附件内仅8课程/8作业/12文件/4公告标题及时间、状态、大小。原时间保留，历史截止时间不改成当日。个人数据JSON和构建输出留 `/private/tmp/sjtu-interaction-rich-20261209`，没有进入Git；没有导出邮件正文、联系方式、登录状态或凭据。
+- 真实元数据合入消息/作业列表、资料树；节选作业用隔离数值ID正确打开自己的详情，并保持不能提交；公告详情明确“未导出正文”，资料节选不冒充已下载正文。AI输出、媒体正文和原文跳转结果使用显式标记的仿真。此环境不调用真实模型、不向真实社区发内容、不读写真实配置。
+- AI可生成、停止、再次提问并看到完整仿真输出；社区支持搜索、主题/回复分页、原文仿真预览、关闭、返回、空结果和清空恢复；原文预览只在内存中更新并显示仿真标记，保留正常软件原有浏览器入口。
+- 修复空输入变“复习”、空值回读误判、禁用控件观察、暂停高亮残留、消失条件误判、异常等待监听未清理。通知快速双击/退场原重复执行3次已复现，修后每revision只执行一次；长正文可聚焦滚动、关闭区域增大、空白处不拦下层点击。既有最多4条、普通4500ms/错误6500ms、总时长与鼠标宽限边界保持。
+
+### 验证分层与失败保留
+
+1. **合成行为与静态门禁**：新增26前端行为回归；前端完整 **118文件/905项通过**，125.22秒；Biome **394文件**通过，TypeScript、生产构建、Storybook类型、exporter **12/12**、秘密扫描、文档链接和diff通过。前后源码指纹均 `86aec7b50df421186844ab678df14a84b3e1bbba169a98d9c0be49c5bfe20f6b`；构建用空envDir/仓库外outDir，未替换生产dist。Python源码/测试未改，未重跑后端，旧2956/936/1不归本轮。秘密扫描保留8个既有非UTF8文件未文本扫描的边界。
+2. **本机Chrome HTTP实际展示**：最终同一HTML **38/38入口、183/183步骤**通过，每页都有before/after；PDF要求实际Canvas绘制、视频要求播放时间推进。390×600与768×500两种内嵌视口共 **76/76**可见内容/来源/溢出检查通过，这是内嵌页面窄视口，不冒称整个用户浏览器窗口缩小。外层根无溢出、缩放stage无横向滚动。快速AI暂停→消息切换无旧结果回写；缺文档与10秒空白超时均在预览区域反馈并能恢复；实际Tab到页面按钮时focus-visible=true。完整原生键盘及全部WebView行为未扩张结论。
+3. **停止HTTP服务后的离线流程**：端口18764实际connect_ex=61；已加载HTTP来源下，390×600的资料/PDF、视频、AI、水源四流程 **41/41步骤**通过、错误0。它证明内嵌资源脱离服务后的操作，不能代替file来源交互验收。
+4. **直接文件**：本机自动file导航再次返回 `url_not_allowed`，系统已打开新下载文件，但用户窗口内容/全部交互尚未获得确认。对同一附件另做两次 `file://` 初始静态渲染，宿主和内部首屏均有实际内容、没有观察到白屏、控制台错误为空；资源核验均因 `no_network_requests_observed` 为 **inconclusive**，不记作完整直接文件交互验收。该静态环境与用户本机Chrome明确分开。
+5. **正常软件**：只读回读仍为 `/Applications/SJTU Learning Assistant.app`、2.1.4、PID8821及原2795f4b安装基线；新源码未实装，旧真实水源授权/付费AI/焦点结果不套用于本批。保留真实界面待验：新源码原生App/Windows与用户本机file窗口。
+
+保留失败：首轮交互6项基线失败、来源3项基线失败、before/after2项基线失败、资料路径返回1项基线失败；主Agent节选数值ID和只读提交能力分别先失败再修；通知重复重试先失败。宿主换图标后旧文字定位及exporter旧CSS常量/函数提取边界失败保留，修正测试语义与真实样式后通过。首轮HTTP **37/38**，本机资料阅读后找不到秋季入口，补生产面包屑返回后最终38/38；一次后台批量操作native host超时已保留，前台复核完成，不把超时视为通过。
+
+### 唯一交互HTML与边界
+
+交付 `/Users/bytedance/Downloads/SJTU-本机交互演示-20261209.html`，20,535,677字节，SHA256 **11bd6fef600b0740f4f992ff84e8b814eedbf925f63804c71511fdf96b777400**；与最终附件逐字节一致。438个内嵌资源，保留26个实际HTML源入口/38个Gallery场景。个人节选只进入该本机附件，未提交到仓库；旧下载文件未覆盖。本机回执 `/private/tmp/sjtu-interaction-rich-20261209/verification-final.json`、`browser-evidence.json`、`export/export-receipt.json`，针对基线失败日志以及两子Agent目录各自保留。
+
+本轮无fetch/push、GitHub/CI请求、云端任务操作、部署、版本递增、安装替换或登录配置改动。临时HTTP已停止；浏览器会话收尾归还。下一轮从固定仓库重新核对五项，沿用源码980c12af357315ab2db69ff023d4ac7d146114b7及本节所在维护HEAD；用户直接文件窗口/新源码原生界面待验，不以HTTP或静态图像替代。

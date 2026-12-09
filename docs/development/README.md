@@ -1,6 +1,6 @@
 # 开发指南
 
-当前水源社区新增接入按P0 AI查询读取/引用总结、P1应用内阅读交付，具体责任、真实授权证据与精确SHA验证见[最新交接](../../PROJECT_HANDOFF.md)及[接入回归记录](ablation-regressions.md)。沿用固定本机主仓库和原工作分支；版本2.1.4；按用户后续要求已更新正常应用并复用既有登录，无正式发行。
+当前本机开发接续为真实缓存节选与交互HTML：118前端文件/905项通过，最终38入口/183步骤和76内嵌窄视口检查通过。固定仓库和原分支保持，版本2.1.4；新源码未实装，不推送、不部署、不改真实配置。责任与直接文件待验见[当前交接](../../PROJECT_HANDOFF.md)文末及[行为回归](ablation-regressions.md)。
 
 
 使用 Python 3.12、Node 22.22.0 与 npm 10.9.4。主程序为 Python/pywebview，前端为 React 19、TypeScript 和 Vite。
@@ -124,3 +124,20 @@ npm --prefix dashboard-web test -- src/test/ProductGallery.test.ts src/test/Gall
 ### 2026-12-09 本地文件来源修复
 
 源码 `4be61c6e2b5c113ae2212d593c4435517002a5e2` 修复用户实际49a58802文件的内部白屏：file主/嵌套页使用srcdoc继承来源，HTTP保留Blob；来源异常与加载/重试在预览区可见。新115文件/879项、lint387、TS/生产构建/Storybook和exporter11项通过，HTTP38入口/76窄视口回归通过；**真实file仍待用户刷新原文件确认**，不以HTTP或合成测试替代。截图中的下载文件已直接更新，最终SHA c5d4edd10383800d88a73048e414ee32b11ed320f4ac8282b77636fdadbe3b85。七个今日云端审计均已完成，无当前挂起；旧GitHub CI6成功/Mac取消，未重跑或推送。本批仅本机提交，正常App/版本/登录保持，责任及边界详见PROJECT_HANDOFF与ablation-regressions最新节。
+
+
+## 本机真实节选交互HTML（2026-12-09）
+
+源码 `980c12af357315ab2db69ff023d4ac7d146114b7`。沿用生产App与现有夹具；私有元数据JSON留仓库外，导出时可显式传入，仅允许课程/作业/文件/公告节选。无该参数的普通预览继续使用自编合成数据。
+
+```sh
+node scripts/build_product_gallery.mjs /private/tmp/sjtu-interaction-rich-20261209/export --local-excerpts /private/tmp/sjtu-interaction-rich-20261209/local-excerpts.json
+node --test scripts/build_product_gallery.test.mjs
+npm --prefix dashboard-web test -- src/test/ProductGalleryInteractionRound.test.ts src/test/LocalExcerptPreview.test.tsx src/test/GalleryClickEffects.test.ts src/test/Toast.test.tsx src/test/ProductGalleryHost.test.tsx --maxWorkers=1
+```
+
+节选必须用已授权本机缓存的只读字段生成，不输出正文/账号/凭据，不将私有JSON/HTML/构建输出提交Git。字段契约见 `dashboard-web/src/ui/product/localExcerptPreview.ts`。节选作业使用隔离数值ID并禁止提交；缺正文/文件只展示已读取元数据。
+
+完整前端118文件/905项、lint394、TypeScript/生产构建、Storybook类型、exporter12和秘密/文档/diff门禁通过。生产构建使用空envDir和仓库外outDir，保留真实配置/生产dist；Python未改未重跑。最终文件/源码指纹/失败基线见交接。
+
+最终HTTP38入口/183步骤、76内嵌窄视口通过；停止服务后四流程41步骤通过。附件file首屏两次静态可见，但自动资源核验inconclusive，本机file自动入口url_not_allowed；用户窗口/全直接文件交互与新源码原生安装仍待验，不能以HTTP或静态图像代替。
