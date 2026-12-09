@@ -1,6 +1,6 @@
 # 开发指南
 
-最新源码 `4b17e76385b244484a5512c6c189980a02b8e51d` 已仅本机提交。自动演示保留新增日程、课程、资料工作区及AI作品；连接后一次显示8门本机课程名称，时段明确演示编排。原有文档入口补齐关键词与上下匹配，移除自动点击粘滞矩形，左侧网页进入AI统一侧栏。143文件/1,056项、lint438、TypeScript、生产构建、Storybook、exporter18及门禁通过。最终HTML与本机下载SHA一致；真实本机file完整交互、HTTP展示和新源码原生界面未确认，详见文末最新节。旧节保留历史边界。
+最新源码 `00950c4afc2e8ed9e7b62d8cadb9d7fdc1c9f5f1` 已仅本机提交。修复凌晨/深夜周视图首屏只有00–07点空白：默认定位白天或实际安排时段，显示全年日期范围及00:00–24:00时间轴，可主动定位；数据刷新保留手动滚动。双向连接一次显示8门本机课程名称，蓝色同步与绿色手动格子及数量分开；新增输入/保存/回读演示。144文件/1,062项及lint、TypeScript、生产构建、Storybook和导出器通过。唯一HTML已更新；直接file完整窗口和新源码原生软件仍待验，旧节保留历史边界。
 
 
 使用 Python 3.12、Node 22.22.0 与 npm 10.9.4。主程序为 Python/pywebview，前端为 React 19、TypeScript 和 Vite。
@@ -218,3 +218,21 @@ node scripts/build_product_gallery.mjs /private/tmp/sjtu-search-visible-20261209
 ```
 
 完整TypeScript、Storybook类型与空envDir生产构建命令保留于同目录verify.py。GalleryFrameSource携带场景id，仅新增日程连接场景初始断开；默认既有场景仍连接。网页交接使用aiWebsiteNavigation的白名单、排队和一次消费；生产及预览均复用原统一侧栏。新增回归文件为GalleryCalendarIncrement、GalleryLegacyDocumentSearch、GalleryAIWebsiteNavigation，宿主矩形及旧Office环境回归随同维护。
+
+## 2026-12-09 日程时间定位与同步/手动来源区分（最新接续）
+
+源码 **00950c4afc2e8ed9e7b62d8cadb9d7fdc1c9f5f1**，11文件仅本机提交；主Agent独占修改/HTML/文档/索引，两个实际只读子Agent审计时间网格和来源，责任与失败记录见PROJECT_HANDOFF最新节。保留原日历两项回归并追加跨年，新增ScheduleVisibility独立文件。
+
+截图首屏00–07点空白已先复现：凌晨/深夜改默认08点，当前周期优先实际安排前30分钟；异步首批连接定位一次，轮询与时针不夺走手动滚动，保存/编辑主动定位。完整年份日期范围、可见24小时时间轴/当前范围及定位按钮已补。日/周/月/全天用蓝色同步、绿色手动格子及数量区分，过去态留颜色；两个冲突事件窄窗仍并排。
+
+生产source/native/revision保持，可选origin只用于展示，演示保存/编辑/回读来源不丢；缺后端来源时历史系统事件回退同步，页面内已知新建/迁移及Windows事项按手动处理，不新增真实来源配置。当前周锚定8门本机课程名称，时段仍演示编排，连接去重；再人为输入10:15–10:45学习日程并保存回读，所有成果留在HTML内存。
+
+最终144文件/1,062项、lint439、TypeScript、生产构建、Storybook、exporter18及门禁通过，源码指纹 `116ef7c350a9afe0adbb2a90c26883ac6468bc22fecd8f8d43957ac22aa5d803` 一致。HTML59入口/712配置步骤/440资源，22,094,258字节、SHA `77ead827ad6e7616dfcd0a3503c7233e6d386c7b14ff90e525ab716606ff9773`，两端一致；6件本机原文件无资源错误。配置与DOM通过不等于用户窗口全部通过，真实file视口/颜色/窄窗/键盘/流畅性和新源码原生软件仍待验；HTTP本轮未重做，不引用旧失败为成功。2.1.4不递增，未推送/部署/替换安装或改真实配置登录。
+
+
+```sh
+npm --prefix dashboard-web test -- src/test/ScheduleVisibility.test.tsx src/test/ScheduleTimeline.test.tsx src/test/CalendarFollowup.test.tsx src/test/GalleryCalendarIncrement.test.tsx src/test/NativeCalendar.test.tsx src/test/GalleryProductClosures.test.tsx --maxWorkers=2
+node scripts/build_product_gallery.mjs /private/tmp/sjtu-calendar-visibility-20261209/export --local-excerpts /private/tmp/sjtu-interaction-rich-20261209/local-excerpts.json --local-resources /private/tmp/sjtu-local-resources-20261209/resources.json
+```
+
+ScheduleGrid的period/content/manual状态限制初始内容定位，不用每次events更新拉回；focusEvent独立响应显式保存结果，日月切换复用统一source属性。NativeCalendar保留原字段，origin不进入保存参数。完整检查命令和日志见仓库外verify.py，不将私有资源/HTML写入源码或正常dist/env。
