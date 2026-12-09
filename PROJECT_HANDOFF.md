@@ -1,6 +1,6 @@
 # 当前开发与发行交接
 
-最新接续为全功能系统迭代：源码 `ff2a23c3691ec51f83dd59a39394e21043c21180` 已仅本机提交；58场景/425配置步骤、六件本机原文件及日程/作业/配置/AI作品等闭环，139文件/1,025项与生产构建通过。直接file静态首屏可见，但本机Chrome probe_failed，完整用户窗口交互仍待验。详细责任、证据和限制见文末“全功能系统迭代与本机原文件展示”；旧各节仅作历史记录。不推送、部署、实装、递增版本或改真实登录配置。
+最新接续为文档关键词搜索/跳转补齐与云盘入口校准：源码 `1426c31d9eea4db3f051f21afe077135b81624d6` 已仅本机提交。云盘恢复安装已有两个页签；六件原文件有搜索/前后匹配/空结果/关闭流程，新增Excel搜索，修复初始化覆盖输入。140文件/1,037项及构建通过；最终HTML57场景/487配置步骤。完整本机file交互仍因probe_failed待验。详见文末最新节，旧各节按历史结果保留，不推送/部署/实装或改真实登录配置。
 
 
 
@@ -581,3 +581,32 @@ file宿主及嵌套页面改用继承宿主来源的srcdoc；HTTP保留已验证
 本机文件 `/Users/bytedance/Downloads/SJTU-本机交互演示-20261209.html`，最终附件同名内容；**22,119,486字节**，SHA256 **f155b331e888b6c8fae69120b809742f5e54d852bca5e67432c24b8855b5c742**。两端逐字节SHA一致；438内嵌资源、26构建HTML源、58场景/425配置步骤、六件本机原文件。export/export-receipt.json记录计数与资源错误为空。重建命令见开发README最新节。
 
 本轮只有本机源码和四文档提交，无fetch/push、云端任务、CI、部署、版本递增、应用替换或真实登录配置修改；水源只读，无真实社区/邮件/作业写入。收尾工作区由Git再次确认。后续优先恢复本机浏览器通道，直接打开该SHA文件逐页核验，再独立验收新源码原生软件；不可将静态首屏、合成测试、HTTP历史记录或缓存存在替代直接file验收。未覆盖的原生路径拖入、真实外部作业、技能ZIP和复杂Office实机仍保留明确限制。
+
+## 2026-12-09 文档搜索完整流程与云盘入口校准（最新接续）
+
+起点维护 `7d5f3bd0df6d569f48509ead538155fb1d9d4219`、源码ff2a23c，工作区干净。固定本机仓库 `/Users/bytedance/Projects/sjtu-sso-2.1.0`、origin `https://github.com/Augety-silence/sjtu-learning-assistant.git`、分支 `aime/1796044800-sso-210` 保持；开始/提交前回读HEAD、分支、origin、工作区，读指定五份接续文档。新源码 **1426c31d9eea4db3f051f21afe077135b81624d6**，12文件仅本机提交。此前“最新”各节均按历史记录保留，本节及顶部摘要代表当前状态。
+
+用户截图证明安装云盘仅“我的文件”“本地同步”。上一轮新增的“云盘档案”是源码新增入口，不能当作安装已有功能；本轮纠正为原有两个页签，移除依赖该页签的workflow-archive-restore完整产品场景，不把恢复计划迁入原本没有恢复入口的本地同步。ArchiveManager/RestoreDialog既有实现和独立测试保留，未删除已有功能模块；本地同步仍展示原有候选统计、归档请求/进度/结果、保留本地副本及释放空间确认/取消。
+
+实际启动document_navigation_audit、cloud_parity_audit两名只读子Agent；均不改源码/索引/提交。主Agent独占本轮全部12文件：CloudDriveView、ContentSearch、SpreadsheetPreview及两份CloudDrive/Spreadsheet测试；GalleryProductClosures、GalleryWorkflowScenes、GalleryDocumentNavigation测试；productGalleryScenes、workflowGalleryScenes、新galleryResourceScenes及build_product_gallery脚本。修改前明确责任，保留共享代码库他人工作，不覆盖/回滚。主Agent独占HTML、整合、浏览器尝试、四维护文档与全部本地Git。
+
+原六件文件演示只有打开/正文检查/关闭，确实遗漏关键词操作。新增galleryResourceScenes复用生产预览器和搜索栏，从已读原文选关键词：PDF Properties、DOCX课程、PPT宏观经济学、Markdown事务，Excel用3查数字与原公式。流程包含打开→等待正文→输入→首处高亮→下一处→上一个→空结果禁用→清除→再次搜索→关闭；仅单一匹配时回绕第一处，不伪造第二处；图片没有OCR、缺正文不捏造搜索能力。PDF配置观察实际目标页，Office观察内层命中，保持原版式；这是匹配定位，不声称Office内嵌外链可用。
+
+补入Excel生产搜索：复用PreviewSearchToolbar，对已预览工作表的单元格/公式按字面查找，每单元格一条结果，上下匹配切换工作表、选择单元格并scrollIntoView；公式栏保留原式并高亮。空结果清理旧选择、禁用导航，清除/手动切工作表/换文件/键盘Esc均正确重置。搜索限10,000个匹配单元格，已截断工作表明确提示仅搜索预览行。
+
+完整生产预览快速打开后立即输入又复现搜索被初始化清空：ContentSearch挂载resetKey效应和Excel初次content效应会覆盖输入。仅在真正换resetKey/content时重置，首次挂载沿用初始空状态；换文件仍清空。此前两条完整流程失败，修后实际Markdown/Excel自动步骤和全量通过。已验证连续点击、公式原式、跨工作表目标/滚动调用、空结果、Esc和关闭返回；合成几何/事件不能替代真实视口位置和动画性能。
+
+真实资源仍为六件/888,514字节，exporter逐件重读SHA且错误为空，8课程/8作业/12文件/4公告元数据沿用原采集时间。只读核验DOCX原XML课程30处，PPT29张中宏观经济学4处（第2张1、第3张2、第27张1），Markdown原文事务160处；PDF已读摘录Properties前两处为第1/2页，不据摘录伪称PDFJS全文计数。上述关键词进入演示，实际UI匹配总量按渲染结果等待，不硬编码全文count。所有私有资源、清单、HTML和回执在仓库外，原始字节不进入Git。
+
+|验证层级|本轮结果及边界|
+|---|---|
+|合成行为|新增13项检查，移除1条不存在入口的完整流程；最终140文件/1,037项通过，针对7文件65项通过。Markdown/Excel两条生产App资源流程实际操作；云盘仅两tab且往返保留文件夹/选择。|
+|门禁与构建|lint434文件、TypeScript、空envDir/仓库外outDir生产构建、Storybook类型、exporter18项、秘密/文档/diff全通过。Python未改未重跑。|
+|HTTP展示|本轮未做，旧HTTP/窄窗/动画采样不计本次最终产物。|
+|直接文件静态|同一最终HTML两次首屏宿主/内部App/6文件可见，无观察到白屏/重叠/横向溢出，控制台空；两次inconclusive/no_network_requests_observed，仅首屏。|
+|本机file完整交互|获取local返回local_unavailable/probe_failed。已用系统打开新Chrome文件，返回0，但用户窗口内文档搜索、PDF/PPT跨页、全部流程/窄窗/原生键盘/动效仍待验。没有第三方或云浏览器交互替代。|
+|正常软件|只读回读安装版本2.1.4；未替换应用、新源码未实装，不把源码新能力称为安装已有功能。|
+
+完整回执 `/private/tmp/sjtu-document-navigation-20261209/verification-final.json`、targeted.log、export/export-receipt.json。源码前后及提交前指纹 **97ac832d9ee77c4462286e34a04139a258b1efeabc9593abc4e00ac367f9e841** 一致。baseline.log保留原8失败；初次格式器从根目录命中嵌套配置，改正确工作目录而未改配置。后续旧h3选择器/重复文件名/复用mark身份的断言失败单独保留，改真实h2/h3标题、明确checkbox/位置和滚动，不放宽业务检查。初次搜索覆盖的DOM日志/失败及修后证据保留；中间helper换行return错误在针对检查发现并修正，不计为原产品缺陷。
+
+唯一更新HTML `/Users/bytedance/Downloads/SJTU-本机交互演示-20261209.html`，**22,056,873字节**、SHA256 **8b0fd8b74460508554e7abf0a985bab084109fc47bdd50a2413369bbbf20aa81**，下载与最终附件逐字节一致。26构建HTML源、439内嵌资源、**57场景/487配置步骤**；这些计数不是全部真实浏览器步骤通过。旧58/425产物已在仓库外留样。无fetch/push/云端任务/CI/部署、版本递增、安装替换或真实登录配置改动，水源只读，AI/作业/邮件/MCP保持仿真标记。维护HEAD以本节所在提交Git回读为准；后续优先恢复本机通道，直接打开该SHA核查各格式搜索跳转与窄窗/键盘，再独立验收原生软件。
