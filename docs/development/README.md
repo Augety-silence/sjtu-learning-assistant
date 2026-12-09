@@ -1,6 +1,6 @@
 # 开发指南
 
-最新开发接续为文档搜索完整流程与云盘入口校准：140文件/1,037项、针对65项、lint434、TypeScript/生产构建/Storybook、exporter18及门禁通过。原文件搜索定位/空结果/关闭、Excel公式跨工作表操作已补，云盘仅安装已有两页签。最终HTML57场景/487配置步骤；完整本机file/新源码原生仍待验。责任和分层验证见[当前交接](../../PROJECT_HANDOFF.md)最新节及[行为回归](ablation-regressions.md)。
+最新源码 `4b17e76385b244484a5512c6c189980a02b8e51d` 已仅本机提交。自动演示保留新增日程、课程、资料工作区及AI作品；连接后一次显示8门本机课程名称，时段明确演示编排。原有文档入口补齐关键词与上下匹配，移除自动点击粘滞矩形，左侧网页进入AI统一侧栏。143文件/1,056项、lint438、TypeScript、生产构建、Storybook、exporter18及门禁通过。最终HTML与本机下载SHA一致；真实本机file完整交互、HTTP展示和新源码原生界面未确认，详见文末最新节。旧节保留历史边界。
 
 
 使用 Python 3.12、Node 22.22.0 与 npm 10.9.4。主程序为 Python/pywebview，前端为 React 19、TypeScript 和 Vite。
@@ -189,3 +189,32 @@ node scripts/build_product_gallery.mjs /private/tmp/sjtu-document-navigation-202
 ```
 
 完整140文件/1,037项、lint434、TS/空envDir仓库外生产构建/Storybook、exporter18及门禁通过；完整命令/日志见仓库外verify.py、verification-final.json。源码指纹 `97ac832d9ee77c4462286e34a04139a258b1efeabc9593abc4e00ac367f9e841` 前后一致。私有资源不进Git/生产dist/env，六件888,514字节逐件重读无错误。最终HTML22,056,873字节、SHA `8b0fd8b74460508554e7abf0a985bab084109fc47bdd50a2413369bbbf20aa81`，本机下载与附件一致。合成行为、HTTP、直接文件和正常软件分别记账：本轮HTTP未做，静态首屏两次inconclusive，local probe_failed、用户file搜索跨页/窄窗键盘动效待验；安装仍2.1.4，未实装。无推送/部署/版本/登录配置修改，水源只读，仿真标记保持。
+
+## 2026-12-09 增量成果、正文搜索与AI统一网页侧栏（最新接续）
+
+源码 **4b17e76385b244484a5512c6c189980a02b8e51d**，30个源码/测试文件仅本机提交，固定仓库/分支/origin保持。两名实际子Agent只读核查文档导航与AI侧栏；主Agent独占修改、整合、HTML、四文档及Git索引/提交，保留他人工作。
+
+自动演示突出增量：添加/调整日程后保留，工作区选择后保留，媒体生成字幕讲义并回读；不自动点击删除或取消授权。新增生产日历连接流程，点击后一次加入8门本机课程名称，重复连接去重；日期、时段和地点明确演示编排，只保存在HTML内存。既有AI仿真对话/作品预览导出、作业提交回执、配置保存回读及邮件草稿等闭环继续保持，真实校园/邮件/社区与配置不写入。
+
+九组旧文档流程补关键词、首处/下一个/上一个、空结果/清除/恢复和关闭重开；金融SUM定位D4。原六件资源沿用真实正文。移除自动点击粘滞矩形，保留连续鼠标与波纹。左侧网页站点与校园网页卡片统一进入AI侧栏；水源阅读、原文浏览器、返回社区共用顶部切换并保留关键词，窄窗关闭左导航和退场遮罩；12px滑入与渐显支持减少动态效果。云盘继续保持安装已有两个页签。
+
+最终143文件/1,056项、lint438、TypeScript、空envDir/仓库外生产构建、Storybook类型、exporter18和秘密/文档/diff通过；源码指纹 `f2f5873e7eef824923639796962646bd5bde7895818161e8f78072c08ab99480` 前后及提交前一致。针对增量3项/系统7项及新增文档、网页、宿主回归通过。日志与失败留 `/private/tmp/sjtu-search-visible-20261209`，完整责任及复现过程见PROJECT_HANDOFF最新节。
+
+唯一HTML **59场景/700配置步骤/440内嵌资源**，22,079,207字节，SHA `a7d436b0b79b97d2ec7fb530afdeeee7067d566e15d29f50fb96deab66ff6dd5`，本机下载与交付附件一致。六件本机原文件888,514字节，导出逐件重读无资源错误；8课程/8作业/12文件/4公告保留原采集时间，缺正文不伪造。原始私有资料/数据清单/HTML均在仓库外，不进入Git。
+
+验收分层：以上是合成DOM与构建结果，不是700步用户浏览器全通过。本机HTTP尝试无GET且eval超时，未通过；local会话file导航被url_not_allowed拒绝，系统打开返回0仍未获得文件窗口完整确认。直接file、真实窄窗/键盘/动效性能和新源码原生软件待验；不引用旧HTTP/静态首屏作为本批通过。安装未替换，2.1.4未递增；不推送/部署/改真实配置登录，水源只读。
+
+
+重新导出（数据清单仅在当前本机）：
+
+```sh
+npm --prefix dashboard-web test -- --maxWorkers=2
+npm --prefix dashboard-web run lint
+node --test scripts/build_product_gallery.test.mjs
+python3 scripts/scan_secrets.py
+python3 scripts/check_docs.py
+git diff --check
+node scripts/build_product_gallery.mjs /private/tmp/sjtu-search-visible-20261209/export --local-excerpts /private/tmp/sjtu-interaction-rich-20261209/local-excerpts.json --local-resources /private/tmp/sjtu-local-resources-20261209/resources.json
+```
+
+完整TypeScript、Storybook类型与空envDir生产构建命令保留于同目录verify.py。GalleryFrameSource携带场景id，仅新增日程连接场景初始断开；默认既有场景仍连接。网页交接使用aiWebsiteNavigation的白名单、排队和一次消费；生产及预览均复用原统一侧栏。新增回归文件为GalleryCalendarIncrement、GalleryLegacyDocumentSearch、GalleryAIWebsiteNavigation，宿主矩形及旧Office环境回归随同维护。
