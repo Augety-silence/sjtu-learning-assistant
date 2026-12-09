@@ -1,5 +1,6 @@
 import { pdfDataUrl } from "./documentPreview";
 import type { ProductData } from "./fixtures";
+import { localAssignmentItems } from "./localExcerptPreview";
 export function createProductReader(data: ProductData) {
   const {
     settings,
@@ -29,6 +30,15 @@ export function createProductReader(data: ProductData) {
         candidate.kind === kind && candidate.source_id === sourceId,
     );
     if (!item) throw new Error("演示消息不存在");
+    if (item.source_id.startsWith("local-announcement-"))
+      return {
+        ...item,
+        body: "本机课程公告标题与发布时间的节选。此次未导出公告正文，原文请在正常应用查看。",
+        format: "text",
+        pending_body_sync: false,
+        attachments: [],
+        resources: [],
+      };
     return {
       title: item.title,
       source_label: item.source_label,
@@ -96,11 +106,27 @@ export function createProductReader(data: ProductData) {
       case "assignments_list":
         return {
           category: String(payload.category ?? "all"),
-          items: [assignment],
+          items: [assignment, ...localAssignmentItems(assignment)],
         };
       case "detail":
-        return assignment;
+        return (
+          localAssignmentItems(assignment).find(
+            (item) =>
+              item.id ===
+              String(payload.source_id || payload.id || payload.assignment_id),
+          ) || assignment
+        );
       case "can_submit":
+        if (
+          localAssignmentItems(assignment).some(
+            (item) => item.id === String(payload.assignment_id),
+          )
+        )
+          return {
+            can_submit: false,
+            requires_external_submission: false,
+            submission_types: [],
+          };
         return {
           can_submit: true,
           requires_external_submission: false,

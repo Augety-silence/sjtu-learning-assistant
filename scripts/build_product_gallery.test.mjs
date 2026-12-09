@@ -10,7 +10,7 @@ import { JSDOM } from "../dashboard-web/node_modules/jsdom/lib/api.js";
 import { parse } from "../dashboard-web/node_modules/@babel/parser/lib/index.js";
 const repo=dirname(dirname(fileURLToPath(import.meta.url)));
 const script=readFileSync(join(repo,"scripts/build_product_gallery.mjs"),"utf8");
-const runtimeSource=script.slice(script.indexOf("function runtime(resources){"),script.indexOf("\nconst payload="));
+const runtimeSource=script.slice(script.indexOf("function runtime(resources,"),script.indexOf("\nconst excerptIndex="));
 const moduleStrings=vm.runInNewContext(script.slice(script.indexOf("function moduleStrings(code){"),script.indexOf("\nconst resources="))+"\nmoduleStrings",{parse});
 const walk=directory=>readdirSync(directory).flatMap(name=>{const path=join(directory,name);return statSync(path).isDirectory()?walk(path):[path];});
 
@@ -255,9 +255,9 @@ test("真实Gallery导出模块在根属性丢失时恢复CSS，子页按可见�
     const gallery=await start(main,true),w=gallery.window,d=w.document;
     assert.equal(d.documentElement.dataset.uiRelease,"2");
     assert.equal(w.getComputedStyle(d.querySelector(".gallery-layout")).display,"grid");
-    assert.equal(w.getComputedStyle(d.querySelector(".gallery")).padding,"28px");
-    assert.equal(w.getComputedStyle(d.querySelector(".gallery-toolbar h2")).fontSize,"19px");
-    assert.ok(d.querySelector(".gallery-header h1").textContent.includes("逐页体验"));
+    assert.equal(w.getComputedStyle(d.querySelector(".gallery")).padding,"25px 32px");
+    assert.equal(w.getComputedStyle(d.querySelector(".gallery-toolbar h2")).fontSize,"18px");
+    assert.ok(d.querySelector(".gallery-header h1").textContent.includes("上海交通大学学习助手"));
     assert.ok(d.querySelector(".gallery-directory button"));
     assert.ok(w.__SJTU_GALLERY__.snapshot().host.layoutDisplay==="grid");
     const scene=await start(probe,false),sw=scene.window,sd=sw.document,node=sd.querySelector(".probe-content");
@@ -392,4 +392,15 @@ test("file嵌套文档使用srcdoc继承宿主访问、保留hash，重开/卸�
   }
   assert.equal(created.length,0);assert.equal(revoked.length,0);
  }finally{for(const dom of instances)dom.window.close();}
+});
+
+
+test("本机节选由宿主传到离线子页，不需要文件权限或网络",()=>{
+ let written=""; const host={};
+ const resources={"tests/fixtures/product-gallery.html":{mime:"text/html",data:Buffer.from("<html><head></head><body></body></html>").toString("base64")}};
+ const excerpts={source:"本机元数据节选",courses:[{name:"独立行为测试课程"}]};
+ vm.runInNewContext(runtimeSource+"\nruntime(resources,excerpts);",{window:host,document:{open(){},write(html){written=html;},close(){}},resources,excerpts,URL,Blob,Response,DOMException,TextDecoder,Uint8Array,atob});
+ assert.equal(host.__SJTU_LOCAL_EXCERPTS__,excerpts);
+ const dom=new JSDOM(written,{url:"file:///private/tmp/explicit-gallery.html"});
+ try { const guard=Array.from(dom.window.document.querySelectorAll("script")).find(node=>node.textContent.includes("function pageGuard")).textContent; const child={top:host}; vm.runInNewContext(guard,{window:child,URL,Blob,Uint8Array,atob}); assert.equal(child.__SJTU_LOCAL_EXCERPTS__,excerpts); }finally{dom.window.close();}
 });

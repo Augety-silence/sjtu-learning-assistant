@@ -1,6 +1,21 @@
+import {
+  galleryFrameEvidence,
+  galleryHostEvidence,
+  useGalleryFrameSource,
+} from "./galleryFrameSource";
+
+export {
+  galleryFrameEvidence,
+  galleryHostEvidence,
+  useGalleryFrameSource,
+} from "./galleryFrameSource";
+
+import { MousePointer2, Pause, Play, RotateCcw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { GalleryHeader } from "./GalleryHeader";
+import { galleryTargetBox, watchGalleryClicks } from "./galleryClickEffects";
 import {
   pageEvidence,
   playGalleryStep,
@@ -27,120 +42,16 @@ declare global {
     };
   }
 }
-function sourceDocument(scene: GalleryScene) {
-  const doc = window.__SJTU_GALLERY_DOCUMENTS__?.[scene.path];
-  if (!doc) return undefined;
-  const setup =
-    "<script>window.__SJTU_GALLERY_SCENE__=" +
-    JSON.stringify({ view: scene.view, scenario: scene.scenario }) +
-    ";<" +
-    "/script>";
-  return doc.replace("<head>", "<head>" + setup);
-}
-/** file 文档使用继承宿主来源的 srcdoc；HTTP 离线实例独占并释放 Blob URL。 */
-export function useGalleryFrameSource(scene: GalleryScene, replay: number) {
-  const offline = Boolean(window.__SJTU_GALLERY_DOCUMENTS__);
-  const inline = offline && window.location.protocol === "file:";
-  const key = scene.id + ":" + replay;
-  const [loadedSource, setLoadedSource] = useState<{
-    key: string;
-    url: string;
-  } | null>(null);
-  useEffect(() => {
-    if (!offline || inline) return;
-    const html = sourceDocument(scene);
-    if (!html) {
-      setLoadedSource(null);
-      return;
-    }
-    const url = URL.createObjectURL(
-      new Blob([html], { type: "text/html;charset=utf-8" }),
-    );
-    setLoadedSource({ key, url });
-    let released = false;
-    const release = () => {
-      if (!released) URL.revokeObjectURL(url);
-      released = true;
-    };
-    window.addEventListener("unload", release, { once: true });
-    return () => {
-      window.removeEventListener("unload", release);
-      release();
-    };
-  }, [scene, replay, offline, inline, key]);
-  if (inline) return sourceDocument(scene) || null;
-  if (offline) return loadedSource?.key === key ? loadedSource.url : null;
-  return (
-    "../../" +
-    scene.path +
-    (scene.view ? "?view=" + scene.view + "&scenario=" + scene.scenario : "")
-  );
-}
-export function galleryHostEvidence(doc: Document) {
-  const gallery = doc.querySelector(".gallery");
-  const layout = doc.querySelector(".gallery-layout");
-  return {
-    release: doc.documentElement.dataset.uiRelease,
-    layoutDisplay: layout
-      ? doc.defaultView?.getComputedStyle(layout).display
-      : "",
-    padding: gallery ? doc.defaultView?.getComputedStyle(gallery).padding : "",
-    width: gallery?.getBoundingClientRect().width || 0,
-    errors: [...(doc.defaultView?.__SJTU_GALLERY_ERRORS__ || [])],
-  };
-}
-/** 启动验收检查实际可见内容和样式，空白 onLoad 或未启动的嵌套页不会通过。 */
-export function galleryFrameEvidence(
-  doc: Document | null,
-  depth = 0,
-): { ready: boolean; error?: string } {
-  if (!doc?.defaultView || !doc.documentElement || !doc.body || depth > 3)
-    return { ready: false };
-  const errors = doc.defaultView.__SJTU_GALLERY_ERRORS__ || [];
-  if (errors.length)
-    return { ready: false, error: errors.join("；").slice(0, 500) };
-  if (doc.documentElement.dataset.uiRelease !== "2" || !doc.styleSheets.length)
-    return { ready: false };
-  const visible = (element: Element) => {
-    for (let node: Element | null = element; node; node = node.parentElement) {
-      const style = doc.defaultView!.getComputedStyle(node);
-      if (
-        style.display === "none" ||
-        style.visibility === "hidden" ||
-        node.hasAttribute("hidden") ||
-        node.hasAttribute("inert")
-      )
-        return false;
-    }
-    const box = element.getBoundingClientRect();
-    return box.width > 0 && box.height > 0;
-  };
-  const content = Array.from(doc.querySelectorAll("body *")).some(
-    (element) =>
-      !element.matches("script,style,link,meta,template") &&
-      (Array.from(element.childNodes).some(
-        (node) => node.nodeType === 3 && node.textContent?.trim(),
-      ) ||
-        element.matches("video,canvas,img")) &&
-      visible(element),
-  );
-  if (!content) return { ready: false };
-  for (const frame of doc.querySelectorAll<HTMLIFrameElement>(
-    "iframe[data-gallery-document],iframe[src]:not([srcdoc])",
-  )) {
-    if (!visible(frame)) continue;
-    try {
-      const child = galleryFrameEvidence(frame.contentDocument, depth + 1);
-      if (!child.ready) return child;
-    } catch {
-      return { ready: false, error: "无法读取仿真子页面，请重播当前页面" };
-    }
-  }
-  return { ready: true };
-}
 export function ProductGallery() {
   const [selected, setSelected] = useState(galleryScenes[0]);
   const [query, setQuery] = useState("");
+  const [pulse, setPulse] = useState<{
+    x: number;
+    y: number;
+    label: string;
+    key: number;
+  } | null>(null);
+  const pulseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [width, setWidth] = useState(1280);
   const [scale, setScale] = useState(1);
   const [replay, setReplay] = useState(0);
@@ -166,6 +77,8 @@ export function ProductGallery() {
     controller.current = null;
     setPlaying(false);
     setHighlight(null);
+    setPulse(null);
+    if (pulseTimer.current) clearTimeout(pulseTimer.current);
   }, []);
   const select = useCallback(
     (id: string) => {
@@ -268,8 +181,8 @@ export function ProductGallery() {
                 setHighlight(null);
                 return;
               }
-              const box = target.getBoundingClientRect();
-              setHighlight({ x: box.x, y: box.y, w: box.width, h: box.height });
+              if (frame.current)
+                setHighlight(galleryTargetBox(target, frame.current));
             },
             Math.max(0.05, speed),
           );
@@ -340,7 +253,10 @@ export function ProductGallery() {
     setReady(false);
     setFailure(null);
     if (!src) {
-      if (window.__SJTU_GALLERY_DOCUMENTS__ && !sourceDocument(selected))
+      if (
+        window.__SJTU_GALLERY_DOCUMENTS__ &&
+        !window.__SJTU_GALLERY_DOCUMENTS__[selected.path]
+      )
         setFailure("离线页面缺失，请重新导出或重播");
       return () => cancel.abort();
     }
@@ -367,25 +283,32 @@ export function ProductGallery() {
       });
     return () => cancel.abort();
   }, [src, selected, replay]);
+  useEffect(() => {
+    if (!ready || !frame.current) return;
+    const cleanup = watchGalleryClicks(frame.current, (box, label) => {
+      if (pulseTimer.current) clearTimeout(pulseTimer.current);
+      setPulse({
+        x: box.x + box.w / 2,
+        y: box.y + box.h / 2,
+        label,
+        key: Date.now(),
+      });
+      pulseTimer.current = setTimeout(() => setPulse(null), 850);
+    });
+    return () => {
+      cleanup();
+      if (pulseTimer.current) clearTimeout(pulseTimer.current);
+    };
+  }, [ready, selected, replay]);
   const filtered = galleryScenes.filter((s) =>
     (s.name + " " + s.description + " " + s.path).includes(query),
   );
   return (
     <main className="gallery">
-      <header className="gallery-header">
-        <div>
-          <span className="gallery-eyebrow">
-            SJTU LEARNING ASSISTANT · 本地仿真
-          </span>
-          <h1>逐页体验，看到每一步结果。</h1>
-          <p>38 个现有页面与状态 · 真实组件、合成内容 · 全部操作留在演示环境</p>
-        </div>
-        <span className="gallery-offline">
-          {window.__SJTU_GALLERY_DOCUMENTS__
-            ? "单 HTML · 离线可用"
-            : "本机源码预览"}
-        </span>
-      </header>
+      <GalleryHeader
+        offline={Boolean(window.__SJTU_GALLERY_DOCUMENTS__)}
+        onSelect={select}
+      />
       <div className="gallery-layout">
         <aside className="gallery-directory">
           <label htmlFor="gallery-search">查找页面</label>
@@ -396,6 +319,11 @@ export function ProductGallery() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
+          {!filtered.length && (
+            <p className="gallery-search-empty" role="status">
+              没有匹配页面，清空关键词后重试。
+            </p>
+          )}
           {["完整产品", "反馈状态", "专项仿真"].map((category) => (
             <section key={category}>
               <h2>{category}</h2>
@@ -464,32 +392,60 @@ export function ProductGallery() {
               </div>
             )}
             <div
-              className="gallery-viewport"
-              style={{ width, height: 900, transform: "scale(" + scale + ")" }}
+              className="gallery-extent"
+              style={{
+                width: Math.round(width * scale),
+                height: Math.round(900 * scale),
+              }}
             >
-              {src && (
-                <iframe
-                  key={selected.id + replay}
-                  ref={frame}
-                  className="gallery-frame"
-                  style={{ width, height: 900, border: 0, display: "block" }}
-                  title={selected.name + " · 实际交互"}
-                  src={inline ? undefined : src}
-                  srcDoc={inline ? src : undefined}
-                  sandbox="allow-scripts allow-same-origin allow-forms"
-                />
-              )}
-              {highlight && (
-                <div
-                  className="gallery-pointer"
-                  style={{
-                    left: highlight.x,
-                    top: highlight.y,
-                    width: highlight.w,
-                    height: highlight.h,
-                  }}
-                />
-              )}
+              <div
+                className="gallery-viewport"
+                style={{
+                  width,
+                  height: 900,
+                  transform: "scale(" + scale + ")",
+                }}
+              >
+                {src && (
+                  <iframe
+                    key={selected.id + replay}
+                    ref={frame}
+                    className="gallery-frame"
+                    style={{ width, height: 900, border: 0, display: "block" }}
+                    title={selected.name + " · 实际交互"}
+                    src={inline ? undefined : src}
+                    srcDoc={inline ? src : undefined}
+                    sandbox="allow-scripts allow-same-origin allow-forms"
+                  />
+                )}
+                {pulse && (
+                  <div
+                    key={pulse.key}
+                    className="gallery-click-pulse"
+                    style={{ left: pulse.x, top: pulse.y }}
+                  >
+                    <i />
+                    <span>{pulse.label}</span>
+                  </div>
+                )}
+                {highlight && (
+                  <div
+                    className="gallery-pointer"
+                    style={{
+                      left: highlight.x,
+                      top: highlight.y,
+                      width: highlight.w,
+                      height: highlight.h,
+                    }}
+                  >
+                    <MousePointer2
+                      className="gallery-cursor"
+                      size={25}
+                      fill="currentColor"
+                    />
+                  </div>
+                )}
+              </div>
             </div>
           </div>
           <div className="gallery-playback">
@@ -498,12 +454,14 @@ export function ProductGallery() {
               disabled={!ready || playing}
               onClick={() => void run()}
             >
-              ▶ 自动演示
+              <Play size={15} fill="currentColor" /> 自动演示
             </button>
             <button disabled={!playing} onClick={pause}>
-              Ⅱ 暂停
+              <Pause size={15} /> 暂停
             </button>
-            <button onClick={() => select(selected.id)}>↻ 重置并重播</button>
+            <button onClick={() => select(selected.id)}>
+              <RotateCcw size={15} /> 重置
+            </button>
             <span>
               {playing
                 ? "实际点击与输入中"
@@ -533,6 +491,18 @@ export function ProductGallery() {
                     {results[index]?.detail ||
                       "点击自动演示，或在页面中直接操作"}
                   </p>
+                  {results[index]?.before && (
+                    <div className="gallery-step-change">
+                      <span>操作前</span>
+                      <p>{results[index].before}</p>
+                    </div>
+                  )}
+                  {results[index]?.after && (
+                    <div className="gallery-step-change gallery-step-after">
+                      <span>操作后</span>
+                      <p>{results[index].after}</p>
+                    </div>
+                  )}
                 </div>
               </li>
             ))}
@@ -546,7 +516,7 @@ export function ProductGallery() {
               </span>
             )}
             <p>
-              AI输出和校园内容均为本项目自编仿真数据；演示不会调用真实模型、社区写入或读取本机凭据。支持系统“减少动态效果”。
+              本机课程与资料标题来自只读缓存节选；AI输出、媒体正文和操作结果为明确标注的仿真。演示操作在隔离环境内执行，支持系统“减少动态效果”。
             </p>
           </footer>
         </section>

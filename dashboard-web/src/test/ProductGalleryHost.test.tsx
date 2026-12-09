@@ -130,15 +130,16 @@ it("嵌套子页仍空白时不能把父页标题当成全部启动成功", () =
 it("onLoad空白页不能启用自动演示，超时明确显示来源和重播", async () => {
   render(<ProductGallery />);
   fireEvent.load(screen.getByTitle("学习概览 · 实际交互"));
-  expect((screen.getByText("▶ 自动演示") as HTMLButtonElement).disabled).toBe(
-    true,
-  );
+  expect(
+    (screen.getByRole("button", { name: /自动演示/ }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
   await act(() => vi.advanceTimersByTimeAsync(10100));
   expect(screen.getByRole("alert").textContent).toContain("页面加载超时");
   expect(screen.getByRole("alert").textContent).toContain(
     "tests/fixtures/product-page.html",
   );
-  expect(screen.getByText("↻ 重置并重播")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "重置" })).toBeTruthy();
 });
 it("缺失离线文档立即可见失败，不保持无期限加载", async () => {
   window.__SJTU_GALLERY_DOCUMENTS__ = {};
@@ -152,9 +153,10 @@ it("切页取消旧启动检测，晚到加载事件不改变新页面状态", a
   const previousFrame = screen.getByTitle("学习概览 · 实际交互");
   fireEvent.click(screen.getByRole("button", { name: /界面边界与快捷操作/ }));
   fireEvent.load(previousFrame);
-  expect((screen.getByText("▶ 自动演示") as HTMLButtonElement).disabled).toBe(
-    true,
-  );
+  expect(
+    (screen.getByRole("button", { name: /自动演示/ }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
   await act(() => vi.advanceTimersByTimeAsync(10100));
   expect(screen.getByRole("alert").textContent).toContain("ui-hardening.html");
   expect(screen.getByRole("alert").textContent).not.toContain(
@@ -215,9 +217,10 @@ it("跨来源读取在轮询后才抛错时仍被捕获，stage反馈不误报�
     },
   });
   await act(() => vi.advanceTimersByTimeAsync(100));
-  expect((screen.getByText("▶ 自动演示") as HTMLButtonElement).disabled).toBe(
-    true,
-  );
+  expect(
+    (screen.getByRole("button", { name: /自动演示/ }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
   expect(screen.getByRole("alert").closest(".gallery-stage")).not.toBeNull();
   expect(screen.getByRole("alert").textContent).toContain("来源");
   expect(() => window.__SJTU_GALLERY__!.snapshot()).not.toThrow();

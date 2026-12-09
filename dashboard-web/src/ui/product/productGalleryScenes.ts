@@ -1,4 +1,5 @@
 import type { ViewName } from "@/lib/types";
+import { getLocalExcerpts, type LocalExcerpts } from "./localExcerptPreview";
 import type { PreviewScenario } from "./PreviewBridge";
 export type GalleryStep = {
   kind: "observe" | "click" | "input" | "explore" | "explore-input";
@@ -22,7 +23,7 @@ export type GalleryScene = {
   content?: string;
   steps: GalleryStep[];
 };
-export const galleryScenes: GalleryScene[] = [
+const existingGalleryScenes: GalleryScene[] = [
   {
     id: "product-overview",
     name: "学习概览",
@@ -315,7 +316,7 @@ export const galleryScenes: GalleryScene[] = [
     view: "ai-chat",
     scenario: "ready",
     content: "如何比较文本分类基线",
-    description: "输入高数问题，观察流式输出与来源",
+    description: "输入、生成、停止、再次提问，观察仿真输出与来源",
     steps: [
       {
         kind: "observe",
@@ -335,9 +336,33 @@ export const galleryScenes: GalleryScene[] = [
         label: "发送并显示读取反馈",
       },
       {
+        kind: "click",
+        selector: "button[aria-label='停止本次任务']",
+        label: "停止本次仿真生成",
+      },
+      {
         kind: "observe",
-        text: "按知识点整理错题",
-        label: "查看建议、主题链接和未读范围",
+        selector:
+          "button[aria-label='停止本次任务'],button[aria-label='正在停止本次任务']",
+        absent: true,
+        label: "确认停止完成且没有旧任务继续输出",
+      },
+      {
+        kind: "input",
+        selector:
+          "textarea[aria-label='输入问题'],input[aria-label='输入问题']",
+        value: "水源关于高数复习的建议",
+        label: "停止后再次提问",
+      },
+      {
+        kind: "click",
+        selector: "button[aria-label='发送消息']",
+        label: "重新生成带来源的仿真建议",
+      },
+      {
+        kind: "observe",
+        text: "其余 2 条",
+        label: "查看完整仿真建议、主题链接和未读范围",
       },
     ],
   },
@@ -415,6 +440,77 @@ export const galleryScenes: GalleryScene[] = [
         kind: "observe",
         text: "独立完成",
         label: "检查完整回复和来源",
+      },
+      {
+        kind: "click",
+        selector: ".shuiyuan-source",
+        text: "原始主题",
+        label: "打开原文来源的仿真窗口",
+      },
+      {
+        kind: "observe",
+        selector: ".preview-campus-document",
+        text: "https://shuiyuan.sjtu.edu.cn/t/",
+        label: "检查原文来源地址与仿真标记",
+      },
+      {
+        kind: "click",
+        selector: "[role='dialog'] button",
+        text: "返回",
+        exact: true,
+        label: "关闭来源窗口继续阅读",
+      },
+      {
+        kind: "observe",
+        selector: ".preview-campus-document",
+        absent: true,
+        label: "来源窗口已关闭且不残留内容",
+      },
+      {
+        kind: "click",
+        text: "返回话题列表",
+        label: "返回搜索结果并保留关键词",
+      },
+      {
+        kind: "observe",
+        selector: "input[aria-label='搜索水源话题']",
+        value: "高数",
+        label: "回读保留的搜索关键词",
+      },
+      {
+        kind: "input",
+        selector: "input[aria-label='搜索水源话题']",
+        value: "不存在的演示关键词",
+        label: "搜索没有匹配的话题",
+      },
+      {
+        kind: "click",
+        text: "搜索",
+        scope: ".shuiyuan-panel",
+        label: "提交空结果查询",
+      },
+      {
+        kind: "observe",
+        selector: ".shuiyuan-title",
+        absent: true,
+        label: "确认旧话题结果已经清除",
+      },
+      {
+        kind: "input",
+        selector: "input[aria-label='搜索水源话题']",
+        value: "",
+        label: "清空搜索并恢复最新话题",
+      },
+      {
+        kind: "click",
+        text: "最新话题",
+        scope: ".shuiyuan-panel",
+        label: "重新读取可操作的话题列表",
+      },
+      {
+        kind: "observe",
+        selector: ".shuiyuan-title",
+        label: "重新呈现话题入口",
       },
     ],
   },
@@ -1262,3 +1358,84 @@ export const galleryScenes: GalleryScene[] = [
     ],
   },
 ];
+
+/** 本机节选只增加只读观察，不把缓存正文缺失说成原文可用。 */
+export function withLocalGallerySteps(
+  scenes: GalleryScene[],
+  excerpts: LocalExcerpts | null,
+): GalleryScene[] {
+  if (!excerpts) return scenes;
+  return scenes.map((scene) => {
+    const local: GalleryStep[] = [];
+    if (scene.id === "product-messages" && excerpts.announcements[0]) {
+      const title = excerpts.announcements[0].title;
+      local.push(
+        {
+          kind: "input",
+          selector: "input[aria-label='搜索消息']",
+          value: title,
+          label: "检索本机缓存中的课程公告",
+        },
+        {
+          kind: "click",
+          selector: "[role='list'] button",
+          text: title,
+          label: "打开本机公告节选",
+        },
+        {
+          kind: "observe",
+          text: "此次未导出公告正文",
+          label: "核实节选范围与正文缺失说明",
+        },
+      );
+      return { ...scene, steps: [...scene.steps, ...local] };
+    }
+    if (scene.id === "product-assignments" && excerpts.assignments[0]) {
+      local.push(
+        {
+          kind: "click",
+          text: excerpts.assignments[0].name,
+          label: "查看本机缓存的真实作业名称",
+        },
+        {
+          kind: "observe",
+          text: "本机缓存节选",
+          label: "检查截止时间与只读范围",
+        },
+      );
+    }
+    if (scene.id === "product-materials" && excerpts.files[0]) {
+      local.push(
+        {
+          kind: "click",
+          text: "本机课程资料节选",
+          label: "展开本机真实资料目录",
+        },
+        {
+          kind: "click",
+          text: excerpts.files[0].course,
+          label: "打开真实课程的资料节选",
+        },
+        {
+          kind: "observe",
+          text: excerpts.files[0].name,
+          label: "查看真实文件名称与缓存状态",
+        },
+        {
+          kind: "click",
+          selector: "[aria-label='资料路径'] .v2-file-breadcrumb button",
+          text: "全部资料",
+          exact: true,
+          label: "从资料路径返回全部资料",
+        },
+      );
+    }
+    return local.length
+      ? { ...scene, steps: [scene.steps[0], ...local, ...scene.steps.slice(1)] }
+      : scene;
+  });
+}
+export const galleryScenes = withLocalGallerySteps(
+  existingGalleryScenes,
+  getLocalExcerpts(),
+);

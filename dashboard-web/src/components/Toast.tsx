@@ -79,6 +79,7 @@ function ToastCard({
   onFocusChange: (focused: boolean) => void;
 }) {
   const isPresent = useIsPresent();
+  const invokedActionRevision = useRef<number | null>(null);
   const [hovered, setHovered] = useState(false);
   const [hoverExpired, setHoverExpired] = useState(false);
   const hoverRemaining = useRef(HOVER_READING_ALLOWANCE_MS);
@@ -141,13 +142,20 @@ function ToastCard({
       }}
     >
       <Icon className="toast-icon" aria-hidden="true" />
-      <p>{toast.message}</p>
+      <p tabIndex={isPresent ? 0 : -1}>{toast.message}</p>
       <div className="toast-controls">
         {toast.action && (
           <button
             type="button"
             className="toast-action"
+            disabled={!isPresent}
             onClick={() => {
+              if (
+                !isPresent ||
+                invokedActionRevision.current === toast.revision
+              )
+                return;
+              invokedActionRevision.current = toast.revision;
               toast.action?.onClick();
               dismiss();
             }}
@@ -159,6 +167,7 @@ function ToastCard({
           type="button"
           className="toast-close"
           aria-label="关闭通知"
+          disabled={!isPresent}
           onClick={dismiss}
         >
           <X aria-hidden="true" />

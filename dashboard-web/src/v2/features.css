@@ -88,17 +88,24 @@
   max-height: calc(100dvh - 40px);
   overflow-x: hidden;
   overflow-y: auto;
+  pointer-events: none;
+  scrollbar-gutter: stable;
 }
 :root[data-ui-release="2"] .toast {
   position: relative;
   min-width: 0;
   overflow: hidden;
+  pointer-events: auto;
+  border-inline-start-width: 3px;
 }
 :root[data-ui-release="2"] .toast p {
   min-width: 0;
   flex: 1;
   margin: 0;
   overflow-wrap: anywhere;
+  max-height: min(30dvh, 180px);
+  overflow-y: auto;
+  line-height: 1.65;
 }
 :root[data-ui-release="2"] .toast-icon {
   flex-shrink: 0;
@@ -111,6 +118,23 @@
 }
 :root[data-ui-release="2"] .toast-controls button {
   margin-left: 0;
+}
+:root[data-ui-release="2"] .toast-success {
+  border-inline-start-color: var(--status-success);
+}
+:root[data-ui-release="2"] .toast-error {
+  border-inline-start-color: var(--status-danger);
+}
+:root[data-ui-release="2"] .toast-info {
+  border-inline-start-color: var(--v2-accent);
+}
+:root[data-ui-release="2"] .toast-close {
+  width: 30px;
+  min-height: 30px;
+  padding: 5px;
+}
+:root[data-ui-release="2"] .toast[aria-hidden="true"] {
+  pointer-events: none;
 }
 :root[data-ui-release="2"] .toast-progress {
   position: absolute;

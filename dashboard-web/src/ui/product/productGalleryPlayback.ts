@@ -5,7 +5,53 @@ export type StepEvidence = {
   detail: string;
   changed?: boolean;
   target?: string;
+  before?: string;
+  after?: string;
 };
+function boundedText(text: string, focus?: string) {
+  const index = focus ? text.indexOf(focus) : -1;
+  return text
+    .slice(Math.max(0, index - 36))
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 160);
+}
+function targetEvidence(target: Element) {
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
+    return boundedText(
+      target.tagName.toLowerCase() +
+        "：" +
+        ((target as HTMLInputElement).value || "（空）"),
+    );
+  const state = ["aria-expanded", "aria-pressed", "aria-selected"].flatMap(
+    (name) => {
+      const value = target.getAttribute(name);
+      return value === null ? [] : [name + "=" + value];
+    },
+  );
+  return boundedText(
+    [
+      target.tagName.toLowerCase(),
+      ...state,
+      target.getAttribute("aria-label") || target.textContent || "",
+    ].join(" · "),
+  );
+}
+function changedPageText(before: string, after: string) {
+  let index = 0;
+  while (
+    index < before.length &&
+    index < after.length &&
+    before[index] === after[index]
+  )
+    index++;
+  return {
+    before:
+      boundedText(before.slice(Math.max(0, index - 36))) || "（无页面文字）",
+    after:
+      boundedText(after.slice(Math.max(0, index - 36))) || "（无页面文字）",
+  };
+}
 function visible(element: Element) {
   const style = element.ownerDocument.defaultView!.getComputedStyle(element);
   return (
@@ -43,7 +89,7 @@ function find(doc: Document, step: GalleryStep): Element | undefined {
       ).trim();
       return (
         visible(e) &&
-        !("disabled" in e && e.disabled) &&
+        (step.kind === "observe" || !("disabled" in e && e.disabled)) &&
         (!step.text ||
           (step.exact ? label === step.text : label.includes(step.text)))
       );
@@ -165,14 +211,15 @@ export async function playGalleryStep(
         : step.selector
           ? Boolean(
               matched &&
-                (!step.value ||
+                (step.value === undefined ||
                   (matched as HTMLInputElement).value === step.value),
             )
           : Boolean(evidence.text.trim());
       if (
         matches &&
         ready(doc, step) &&
-        (!step.text ||
+        (step.absent ||
+          !step.text ||
           documents(doc).some((d) =>
             (d.body?.innerText || "").includes(step.text!),
           ))
@@ -180,14 +227,29 @@ export async function playGalleryStep(
         return {
           label: step.label,
           status: "passed",
-          detail: step.text
-            ? "实际内容包含：" + step.text
-            : "已呈现 " +
-              evidence.text.trim().length +
-              " 字符，" +
-              evidence.dialogs +
-              " 个窗口",
+          detail: step.absent
+            ? "指定内容已关闭或移除"
+            : step.value !== undefined
+              ? "实际字段值：" + (step.value || "（空）")
+              : step.text
+                ? "实际内容包含：" + step.text
+                : "已呈现 " +
+                  evidence.text.trim().length +
+                  " 字符，" +
+                  evidence.dialogs +
+                  " 个窗口",
           changed: evidence.text !== before.text,
+          after: step.absent
+            ? "指定内容已关闭或移除"
+            : matched
+              ? boundedText(targetEvidence(matched), step.text)
+              : boundedText(
+                  documents(doc)
+                    .map((current) => current.body?.innerText || "")
+                    .find((text) => step.text && text.includes(step.text)) ||
+                    evidence.text,
+                  step.text,
+                ),
         };
       await delay(160);
     }
@@ -239,50 +301,72 @@ export async function playGalleryStep(
         "当前页面没有该可操作控件：" + (current.text || current.selector || ""),
     };
   target.scrollIntoView({ block: "nearest", behavior: "instant" });
-  highlight(target);
-  await delay(300);
-  if (current.kind === "input") {
-    const input = target as HTMLInputElement;
-    const realm = input.ownerDocument.defaultView!;
-    const setter = Object.getOwnPropertyDescriptor(
-      input.tagName === "TEXTAREA"
-        ? realm.HTMLTextAreaElement.prototype
-        : realm.HTMLInputElement.prototype,
-      "value",
-    )?.set;
-    const previousValue = input.value;
-    setter?.call(input, current.value || "复习");
-    const tracker = (
-      input as HTMLInputElement & {
-        _valueTracker?: { setValue: (value: string) => void };
-      }
-    )._valueTracker;
-    tracker?.setValue(previousValue);
-    input.dispatchEvent(
-      new realm.InputEvent("input", {
-        bubbles: true,
-        inputType: "insertText",
-        data: current.value || "复习",
-      }),
-    );
-    input.dispatchEvent(new realm.Event("change", { bubbles: true }));
-  } else (target as HTMLElement).click();
-  await delay(500);
-  highlight(null);
-  const after = pageEvidence(doc);
-  return {
-    label: step.label,
-    status: "passed",
-    detail:
-      "已操作 " +
-      (
-        target.getAttribute("aria-label") ||
-        target.textContent?.trim() ||
-        target.tagName
-      ).slice(0, 90),
-    target: target.tagName,
-    changed: before.text !== after.text || before.dialogs !== after.dialogs,
-  };
+  try {
+    highlight(target);
+    await delay(300);
+    if (!target.isConnected)
+      return {
+        label: step.label,
+        status: "failed",
+        detail: "控件已移除，请重置或重新选择页面",
+      };
+    const operationBefore = pageEvidence(doc);
+    const targetBefore = targetEvidence(target);
+    if (current.kind === "input") {
+      const input = target as HTMLInputElement;
+      const realm = input.ownerDocument.defaultView!;
+      const setter = Object.getOwnPropertyDescriptor(
+        input.tagName === "TEXTAREA"
+          ? realm.HTMLTextAreaElement.prototype
+          : realm.HTMLInputElement.prototype,
+        "value",
+      )?.set;
+      const previousValue = input.value;
+      setter?.call(input, current.value ?? "复习");
+      const tracker = (
+        input as HTMLInputElement & {
+          _valueTracker?: { setValue: (value: string) => void };
+        }
+      )._valueTracker;
+      tracker?.setValue(previousValue);
+      input.dispatchEvent(
+        new realm.InputEvent("input", {
+          bubbles: true,
+          inputType: "insertText",
+          data: current.value ?? "复习",
+        }),
+      );
+      input.dispatchEvent(new realm.Event("change", { bubbles: true }));
+    } else (target as HTMLElement).click();
+    await delay(500);
+    const after = pageEvidence(doc);
+    const targetAfter = targetEvidence(target);
+    const changed =
+      operationBefore.text !== after.text ||
+      operationBefore.dialogs !== after.dialogs ||
+      targetBefore !== targetAfter;
+    const transition =
+      current.kind === "input" || operationBefore.text === after.text
+        ? { before: targetBefore, after: targetAfter }
+        : changedPageText(operationBefore.text, after.text);
+    return {
+      label: step.label,
+      status: "passed",
+      detail:
+        "已触发 " +
+        (
+          target.getAttribute("aria-label") ||
+          target.textContent?.trim() ||
+          target.tagName
+        ).slice(0, 90) +
+        (changed ? "，已观察到变化" : "，当前内容未变化，继续观察后续结果"),
+      target: target.tagName,
+      changed,
+      ...transition,
+    };
+  } finally {
+    highlight(null);
+  }
 }
 
 export function waitForGalleryReady(
@@ -306,9 +390,15 @@ export function waitForGalleryReady(
         abort();
         return;
       }
-      if (isReady()) {
+      try {
+        if (isReady()) {
+          cleanup();
+          resolve();
+          return;
+        }
+      } catch (error) {
         cleanup();
-        resolve();
+        reject(error);
         return;
       }
       if (Date.now() - started >= timeoutMs) {

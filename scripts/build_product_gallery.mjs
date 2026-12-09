@@ -34,7 +34,8 @@ function moduleStrings(code){
  visit(ast);return values;
 }
 const resources=Object.fromEntries(walk(built).map(file=>{const name=relative(built,file).replaceAll("\\","/");const bytes=readFileSync(file);return [name,{mime:mime(name),data:bytes.toString("base64"),...(name.endsWith(".js")?{strings:moduleStrings(bytes.toString("utf8"))}:{})}];}));
-function runtime(resources){
+function runtime(resources,excerpts=null){
+ window.__SJTU_LOCAL_EXCERPTS__=excerpts;
  const decoded=new Map(),urls=new Map(),working=new Set();
  function offlineFetch(assets,nativeFetch){
   return async(input,init)=>{
@@ -81,6 +82,7 @@ function runtime(resources){
  }
  function style(path){return decode(path).replace(/url\((["']?)([^)'"\s]+)\1\)/g,(full,_quote,value)=>{const target=normalize(path,value);return target&&resources[target]?"url("+binary(target)+")":full;});}
  function pageGuard(){
+  window.__SJTU_LOCAL_EXCERPTS__=window.top.__SJTU_LOCAL_EXCERPTS__||null;
   window.open=()=>null;
   window.fetch=(input,init)=>window.top.__SJTU_GALLERY_RESOURCE_FETCH__(input,init);
   const W=window.Worker;
@@ -181,10 +183,18 @@ function runtime(resources){
  const main=documents["tests/fixtures/product-gallery.html"];
  document.open();document.write(main);document.close();
 }
+const excerptIndex=process.argv.indexOf("--local-excerpts");
+const excerpts=excerptIndex>=0?JSON.parse(readFileSync(resolve(process.argv[excerptIndex+1]),"utf8")):null;
+if(excerpts){
+ const allowed=["capturedAt","source","profile","scope","counts","courses","assignments","files","announcements"];
+ if(Object.keys(excerpts).some(key=>!allowed.includes(key)))throw new Error("节选只允许课程与资料元数据");
+ for(const key of ["courses","assignments","files","announcements"])if(!Array.isArray(excerpts[key])||excerpts[key].length>24)throw new Error("节选数组超出边界："+key);
+}
+const excerptPayload=JSON.stringify(excerpts).replaceAll("<","\\u003c");
 const payload=JSON.stringify(resources).replaceAll("<","\\u003c");
-const html='<!doctype html><html lang="zh-CN" data-ui-release="2"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>学习助手 · 38页实际交互演示</title></head><body><script>('+runtime.toString()+')('+payload+');<'+"/script></body></html>";
+const html='<!doctype html><html lang="zh-CN" data-ui-release="2"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>学习助手 · 38页实际交互演示</title></head><body><script>('+runtime.toString()+')('+payload+','+excerptPayload+');<'+"/script></body></html>";
 const target=join(output,"SJTU-页面交互与动效验收.html");
 writeFileSync(target,html);
-const receipt={html:target,bytes:Buffer.byteLength(html),sha256:createHash("sha256").update(html).digest("hex"),htmlEntries:pages.length,galleryEntries:38,resourceCount:Object.keys(resources).length,sourceRoot:repo,offline:true};
+const receipt={html:target,bytes:Buffer.byteLength(html),sha256:createHash("sha256").update(html).digest("hex"),htmlEntries:pages.length,galleryEntries:38,resourceCount:Object.keys(resources).length,sourceRoot:repo,offline:true,localExcerptCounts:excerpts?Object.fromEntries(["courses","assignments","files","announcements"].map(key=>[key,excerpts[key].length])):null};
 writeFileSync(join(output,"export-receipt.json"),JSON.stringify(receipt,null,2));
 console.log(JSON.stringify(receipt));

@@ -23,6 +23,7 @@ import type {
   TimetableStatus,
 } from "@/lib/types";
 import playerFixture from "../../test/assets/player-fixture.mp4";
+import { applyLocalExcerpts } from "./localExcerptPreview";
 
 export function createProductData(theme: ThemeMode = "light") {
   const now = new Date();
@@ -573,7 +574,7 @@ export function createProductData(theme: ThemeMode = "light") {
     messages,
   };
 
-  return {
+  const data = {
     now,
     daysFromNow,
     settings,
@@ -596,5 +597,7 @@ export function createProductData(theme: ThemeMode = "light") {
     grading,
     overview,
   };
+  applyLocalExcerpts(data);
+  return data;
 }
 export type ProductData = ReturnType<typeof createProductData>;

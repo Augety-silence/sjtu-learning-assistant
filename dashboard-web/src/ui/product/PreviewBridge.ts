@@ -18,13 +18,120 @@ export function createPreviewBridge(
 ) {
   const data = createProductData(theme);
   const readers = [
-    createAIPreview(data),
+    createAIPreview(
+      data,
+      typeof window !== "undefined" && window.__SJTU_GALLERY_SCENE__
+        ? 3500
+        : 1500,
+    ),
     createCommunityPreview(),
     createCalendarPreview(data),
     createDrivePreview(),
     createKnowledgePreview(),
     createProductReader(data),
   ];
+  const campusSites = [
+    {
+      id: "community",
+      label: "水源社区",
+      url: "https://shuiyuan.sjtu.edu.cn/",
+    },
+    { id: "canvas", label: "Canvas", url: "https://oc.sjtu.edu.cn/" },
+    { id: "mail", label: "交大邮箱", url: "https://mail.sjtu.edu.cn/" },
+    { id: "drive", label: "交大云盘", url: "https://pan.sjtu.edu.cn/" },
+    { id: "questionnaire", label: "交大问卷", url: "https://wj.sjtu.edu.cn/" },
+  ];
+  const campusStates = new Map<
+    string,
+    {
+      profile: string;
+      site: string;
+      phase: string;
+      host: string;
+      url: string;
+      display_url: string;
+      auth: string;
+    }
+  >();
+  const campusHistory = new Map<string, { urls: string[]; index: number }>();
+  let accessMode = "full";
+  const campusView = (payload: Record<string, unknown>) => {
+    if (typeof document === "undefined") return;
+    const viewport = document.querySelector(
+      ".campus-login-viewport,.ai-browser-viewport",
+    );
+    if (!viewport) return;
+    viewport.querySelector(".preview-campus-document")?.remove();
+    if (payload.visible === false) return;
+    const state = campusStates.get(String(payload.profile || "default"));
+    const card = document.createElement("section");
+    card.className = "preview-campus-document";
+    card.setAttribute("role", "document");
+    card.style.cssText =
+      "padding:24px;min-height:180px;overflow-wrap:anywhere;line-height:1.7;background:var(--surface,#fff);border-radius:12px";
+    const title = document.createElement("h2");
+    title.textContent =
+      "仿真来源预览 · " +
+      (campusSites.find((item) => item.id === state?.site)?.label ||
+        "校园网页");
+    const url = document.createElement("p");
+    url.textContent = state?.url || "尚未选择来源";
+    const note = document.createElement("p");
+    note.textContent =
+      "已在演示中打开此来源地址。此页显示跳转结果与原文入口，不代表已经联网读取正文或完成真实登录。可使用顶部返回继续阅读。";
+    card.append(title, url, note);
+    viewport.append(card);
+  };
+  const campusNavigate = (payload: Record<string, unknown>) => {
+    const profile = String(payload.profile || "default");
+    const site = String(payload.site || "community");
+    const selected = campusSites.find((item) => item.id === site);
+    if (!selected) throw new Error("演示未提供此校园平台");
+    const previous = campusStates.get(profile);
+    const history = campusHistory.get(profile) || { urls: [], index: -1 };
+    const action = String(payload.action || "url");
+    let url: string;
+    if (action === "back" || action === "forward") {
+      history.index = Math.max(
+        0,
+        Math.min(
+          history.urls.length - 1,
+          history.index + (action === "back" ? -1 : 1),
+        ),
+      );
+      url = history.urls[history.index] || previous?.url || selected.url;
+    } else if (action === "reload") {
+      url = previous?.url || selected.url;
+    } else if (action === "url") {
+      const source = new URL(String(payload.url || selected.url));
+      if (
+        source.protocol !== "https:" ||
+        source.username ||
+        source.password ||
+        !campusSites.some(
+          (item) => new URL(item.url).hostname === source.hostname,
+        )
+      )
+        throw new Error("演示来源只支持已列出的校园 HTTPS 地址");
+      url = source.href;
+      history.urls = history.urls.slice(0, history.index + 1);
+      if (history.urls[history.urls.length - 1] !== url) history.urls.push(url);
+      history.index = history.urls.length - 1;
+    } else throw new Error("演示不支持此导航动作");
+    const next = {
+      profile,
+      site,
+      phase: "loaded",
+      host: new URL(url).hostname,
+      url,
+      display_url: url,
+      auth: "unknown",
+    };
+    campusHistory.set(profile, history);
+    campusStates.set(profile, next);
+    campusView({ ...payload, visible: true });
+    return next;
+  };
   let fileChangeStatus = "pending";
   const calls: string[] = [],
     unsupported = new Set<string>();
@@ -143,32 +250,23 @@ export function createPreviewBridge(
               { id: "default", label: "默认账户" },
               { id: "secondary", label: "备用账户" },
             ],
-            sites: [
-              {
-                id: "community",
-                label: "水源社区",
-                url: "https://shuiyuan.sjtu.edu.cn/",
-              },
-              { id: "canvas", label: "Canvas", url: "https://oc.sjtu.edu.cn" },
-              {
-                id: "mail",
-                label: "交大邮箱",
-                url: "https://mail.sjtu.edu.cn",
-              },
-              {
-                id: "drive",
-                label: "交大云盘",
-                url: "https://pan.sjtu.edu.cn",
-              },
-              {
-                id: "questionnaire",
-                label: "交大问卷",
-                url: "https://wj.sjtu.edu.cn",
-              },
-            ],
-            states: [],
-            platform_scope: "仅预览校内网页入口",
+            sites: campusSites,
+            states: Array.from(campusStates.values()),
+            access_mode: accessMode,
+            platform_scope: "仅预览校内网页入口；不建立真实登录会话",
           });
+        if (action === "campus_web_open" || action === "campus_web_navigate")
+          return succeed(campusNavigate(payload));
+        if (action === "campus_web_mount") {
+          campusView(payload);
+          return succeed({ mounted: payload.visible !== false, preview: true });
+        }
+        if (action === "campus_web_access") {
+          if (payload.mode !== "full" && payload.mode !== "confirm")
+            return fail("演示权限模式不可用");
+          accessMode = payload.mode;
+          return succeed({ access_mode: accessMode, preview: true });
+        }
         if (action === "campus_sso_status")
           return succeed({
             configured: true,

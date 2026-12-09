@@ -35,6 +35,75 @@ afterEach(() => {
 });
 
 describe("ToastProvider", () => {
+  it("同一条通知的重试在快速双击和退场期间只执行一次", () => {
+    vi.useFakeTimers();
+    const retry = vi.fn();
+    render(
+      <ToastProvider>
+        <Trigger
+          toast={{
+            kind: "error",
+            message: "同步失败",
+            action: { label: "重试", onClick: retry },
+          }}
+        />
+      </ToastProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "触发通知" }));
+    const retryButton = screen.getByRole("button", { name: "重试" });
+    act(() => {
+      fireEvent.click(retryButton);
+      fireEvent.click(retryButton);
+    });
+    fireEvent.click(retryButton);
+    expect(retry).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("相同 id 更新后的新通知仍可执行一次重试", () => {
+    vi.useFakeTimers();
+    const retry = vi.fn();
+    render(
+      <ToastProvider>
+        <Trigger
+          toast={{
+            id: "retry-job",
+            kind: "error",
+            message: "同步失败",
+            action: { label: "重试", onClick: retry },
+          }}
+        />
+      </ToastProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "触发通知" }));
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    fireEvent.click(screen.getByRole("button", { name: "触发通知" }));
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    expect(retry).toHaveBeenCalledTimes(2);
+  });
+
+  it("长通知正文可用键盘聚焦阅读，失焦后自然关闭", () => {
+    vi.useFakeTimers();
+    const message = "本机同步结果与重试说明。".repeat(100);
+    render(
+      <ToastProvider>
+        <Trigger toast={{ kind: "info", message, duration: 1000 }} />
+      </ToastProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "触发通知" }));
+    const content = screen.getByRole("status").querySelector("p");
+    expect(content?.tabIndex).toBe(0);
+    expect(content?.textContent).toBe(message);
+    act(() => content?.focus());
+    expect(document.activeElement).toBe(content);
+    act(() => vi.advanceTimersByTime(30_000));
+    expect(screen.getByRole("status")).toBeTruthy();
+    act(() => screen.getByRole("button", { name: "触发通知" }).focus());
+    act(() => vi.advanceTimersByTime(1000));
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(content?.tabIndex).toBe(-1);
+  });
+
   it("错误通知会自然关闭，并支持可执行 action", () => {
     vi.useFakeTimers();
     const retry = vi.fn();

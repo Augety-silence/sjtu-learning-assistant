@@ -6,7 +6,7 @@ import type {
 import type { ProductData } from "./fixtures";
 
 /** 只推进内存任务；不建立计时器、真实模型请求或后台进程。 */
-export function createAIPreview(data: ProductData) {
+export function createAIPreview(data: ProductData, durationMs = 1500) {
   let sessions: AIChatSession[] = [data.aiSession];
   const tasks = new Map<
     string,
@@ -42,7 +42,7 @@ export function createAIPreview(data: ProductData) {
       appendEvent(snapshot, "content_delta", {
         delta: result.assistant_message.content.slice(0, split),
       });
-    if (elapsed < 1500) return;
+    if (elapsed < durationMs) return;
     appendEvent(snapshot, "content_delta", {
       delta: result.assistant_message.content.slice(split),
     });
