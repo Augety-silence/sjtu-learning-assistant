@@ -43,7 +43,7 @@
 .v2-event-form .v2-event-allday{display:flex;align-items:center;gap:8px}.v2-event-allday input{width:auto}
 
 .v2-conflict-event{display:none}
-@media(max-width:1050px){.v2-calendar-week .is-conflicting{display:none}.v2-calendar-week .v2-conflict-event{display:block}.v2-conflict-event strong{font-size:11px}.v2-conflict-event time{font-size:9px;letter-spacing:-.02em}.v2-schedule-layout{--v2-calendar-height:calc(100dvh - 266px);grid-template-columns:170px minmax(0,1fr);gap:12px}.v2-calendar-event{padding-inline:3px}.v2-schedule-toolbar .v2-tabs button{padding-inline:12px}}
+@media(max-width:1050px){.v2-calendar-week .is-crowded{display:none}.v2-calendar-week .v2-conflict-event.is-crowded{display:block}.v2-conflict-event strong{font-size:11px}.v2-conflict-event time{font-size:9px;letter-spacing:-.02em}.v2-schedule-layout{--v2-calendar-height:calc(100dvh - 266px);grid-template-columns:170px minmax(0,1fr);gap:12px}.v2-calendar-event{padding-inline:3px}.v2-schedule-toolbar .v2-tabs button{padding-inline:12px}}
 @media(max-width:699px){.v2-schedule-layout{--v2-calendar-height:calc(100dvh - 240px);grid-template-columns:minmax(0,1fr)}.v2-month{display:none}.v2-schedule-toolbar strong{font-size:13px}.v2-time-heading,.v2-all-day-band,.v2-time-grid{grid-template-columns:44px repeat(var(--calendar-days),minmax(0,1fr))}}
 
 /* 窄栏、长标题和表单字段保持在各自容器内。 */
@@ -57,3 +57,24 @@
 .v2-event-form select{width:100%;min-width:0;max-width:100%;box-sizing:border-box}
 .v2-event-detail dl{grid-template-columns:60px minmax(0,1fr)}
 .v2-schedule-toolbar>div{min-width:0;flex-wrap:wrap}
+
+/* 来源用颜色和文字同时说明；过去的安排也保留来源色。 */
+.v2-time-range{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;flex:none;padding:9px 12px;font-size:11px;color:var(--v2-muted);border-bottom:1px solid var(--v2-line)}
+.v2-time-range button{color:var(--v2-ink);font-size:11px;padding:3px 6px;border-radius:4px;background:var(--v2-soft)}
+.v2-calendar-event[data-schedule-source]{--event-source:#6083c4;background:color-mix(in srgb,var(--event-source) 20%,var(--v2-bg));color:var(--v2-ink);border-inline-start:3px solid var(--event-source);animation:v2-calendar-reveal 200ms ease-out}
+.v2-calendar-event[data-schedule-source="manual"]{--event-source:#46956e}
+.v2-calendar-event[data-schedule-source="local-sync"]{--event-source:#608bd9}
+.v2-calendar-event[data-schedule-source="assignment"]{--event-source:#c68d36}
+.v2-calendar-event[data-schedule-source].is-past{background:color-mix(in srgb,var(--event-source) 13%,var(--v2-bg));color:var(--v2-muted)}
+.v2-schedule-sources .local-sync{background:#608bd9}.v2-schedule-sources .personal{background:#46956e}
+@keyframes v2-calendar-reveal{from{opacity:0}to{opacity:1}}
+@media(prefers-reduced-motion:reduce){.v2-calendar-event[data-schedule-source]{animation:none}}
+
+.v2-schedule-sync-summary{display:flex;align-items:center;flex-wrap:wrap;gap:8px 18px;padding:10px 12px;margin-bottom:12px;border-radius:8px;background:var(--v2-soft);font-size:12px}
+.v2-schedule-sync-summary strong{font-size:12px;font-weight:600}
+.v2-schedule-sync-summary span{display:flex;align-items:center;gap:6px}
+.v2-schedule-sync-summary i{display:block;width:9px;height:9px;border-radius:3px}
+.v2-schedule-sync-summary .local-sync{background:#608bd9}.v2-schedule-sync-summary .manual{background:#46956e}
+.v2-schedule:has(.v2-schedule-sync-summary) .v2-schedule-layout{--v2-calendar-height:calc(100dvh - 290px)}
+@media(max-width:1050px){.v2-schedule:has(.v2-schedule-sync-summary) .v2-schedule-layout{--v2-calendar-height:calc(100dvh - 318px)}}
+@media(max-width:699px){.v2-schedule:has(.v2-schedule-sync-summary) .v2-schedule-layout{--v2-calendar-height:calc(100dvh - 300px)}}

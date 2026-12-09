@@ -45,7 +45,9 @@ export function createGalleryCalendarPreview(
   let linkedCount = 0;
   let revision = 1;
   let events = (
-    original("native_calendar_events", {}) as { items: NativeEvent[] }
+    (startConnected
+      ? original("native_calendar_events", {})
+      : { items: [] }) as { items: NativeEvent[] }
   ).items.map((event) => ({
     ...clone(event),
     calendar_id: calendarId,
@@ -163,6 +165,7 @@ export function createGalleryCalendarPreview(
             throw new Error("演示提醒格式无效");
           const event: Snapshot = {
             id: previous?.id ?? `gallery-event-${crypto.randomUUID()}`,
+            origin: previous?.origin ?? "manual",
             calendar_id: calendarId,
             calendar_title: calendarTitle,
             title,
@@ -197,19 +200,22 @@ export function createGalleryCalendarPreview(
             0,
             64,
           );
+          const today = new Date(data.daysFromNow(0));
+          const weekOffset = -((today.getDay() + 6) % 7);
           const linked = names.map(
             (title, index): Snapshot => ({
               id: `gallery-linked-course-${index}`,
+              origin: "local-sync",
               calendar_id: calendarId,
               calendar_title: "本机课程 · 演示时段",
               title,
               start_at: data.daysFromNow(
-                index % 4,
-                8 + Math.floor(index / 4) * 3,
+                weekOffset + (index % 4),
+                8 + (Math.floor(index / 4) % 4) * 3,
               ),
               end_at: data.daysFromNow(
-                index % 4,
-                10 + Math.floor(index / 4) * 3,
+                weekOffset + (index % 4),
+                10 + (Math.floor(index / 4) % 4) * 3,
               ),
               all_day: false,
               timezone: "Asia/Shanghai",

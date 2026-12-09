@@ -110,3 +110,14 @@ it("全天事项位于独立顶部，过去日程标灰，冲突日程并排", (
   expect(screen.getByText("冲突1")).toBeTruthy();
   expect(screen.getByText("冲突2")).toBeTruthy();
 });
+
+it("跨年周和日视图的日期范围完整显示年份", () => {
+  vi.setSystemTime(new Date(2026, 11, 31, 12));
+  day = new Date();
+  view();
+  const range = screen.getByLabelText("当前日期范围");
+  expect(range.textContent).toContain("2026年12月28日");
+  expect(range.textContent).toContain("2027年1月3日");
+  fireEvent.click(screen.getByRole("tab", { name: /^日$/ }));
+  expect(range.textContent).toBe("2026年12月31日");
+});

@@ -23,6 +23,8 @@ import {
   onDay,
   ScheduleGrid,
   type ScheduleMode,
+  scheduleSource,
+  scheduleSourceLabel,
 } from "./ScheduleGrid";
 
 type Event = CalendarEventItem | PersonalEvent;
@@ -72,6 +74,7 @@ export function V2Schedule({
   const [endDate, setEndDate] = useState("");
   const [alarm, setAlarm] = useState("-900");
   const [selected, setSelected] = useState(() => dateKey(new Date()));
+  const [focusEvent, setFocusEvent] = useState<CalendarEventItem>();
   const [mode, setMode] = useState<ScheduleMode>("week");
   const [detail, setDetail] = useState<Event | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Event | null>(null);
@@ -241,6 +244,7 @@ export function V2Schedule({
       });
       createDraft.current = null;
       setDetail(result);
+      setFocusEvent(result);
       choose(start);
     } catch (reason) {
       setFormError(
@@ -289,15 +293,16 @@ export function V2Schedule({
             <ChevronRight />
           </V2Button>
           <V2Button onClick={() => choose(new Date())}>今天</V2Button>
-          <strong>
+          <strong aria-label="当前日期范围">
             {mode === "month"
               ? `${month.getFullYear()}年 ${month.getMonth() + 1}月`
               : mode === "day"
                 ? chosen.toLocaleDateString("zh-CN", {
+                    year: "numeric",
                     month: "long",
                     day: "numeric",
                   })
-                : `${days[0].toLocaleDateString("zh-CN", { month: "long", day: "numeric" })} – ${days[6].toLocaleDateString("zh-CN", { month: "long", day: "numeric" })}`}
+                : `${days[0].toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric" })} – ${days[6].toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric" })}`}
           </strong>
         </div>
         <div>
@@ -325,6 +330,28 @@ export function V2Schedule({
         <div className="v2-inline-error" role="alert">
           {error}
           <V2Button onClick={onRetry}>重试</V2Button>
+        </div>
+      )}
+      {nativeCalendar.ready && nativeCalendar.status?.platform !== "win32" && (
+        <div
+          className="v2-schedule-sync-summary"
+          role="status"
+          aria-label="日程同步结果"
+        >
+          <strong>同步日程已显示</strong>
+          <span>
+            <i className="local-sync" />
+            {
+              all.filter((event) => scheduleSource(event) === "local-sync")
+                .length
+            }{" "}
+            项本地同步
+          </span>
+          <span>
+            <i className="manual" />
+            {all.filter((event) => scheduleSource(event) === "manual").length}{" "}
+            项手动添加
+          </span>
         </div>
       )}
       <div className="v2-schedule-layout">
@@ -445,12 +472,17 @@ export function V2Schedule({
             </span>
             <span>
               <i className="personal" />
-              个人日程
+              手动添加
+            </span>
+            <span>
+              <i className="local-sync" />
+              本地同步
             </span>
           </div>
         </aside>
         <ScheduleGrid
           mode={mode}
+          focusEvent={focusEvent}
           days={visibleDays}
           monthDays={calendar}
           events={all}
@@ -467,15 +499,7 @@ export function V2Schedule({
       {detail && (
         <V2Dialog title="日程详情" onClose={() => setDetail(null)}>
           <div className="v2-event-detail">
-            <span className="v2-badge">
-              {"native" in detail
-                ? "Mac 日历"
-                : "personal" in detail
-                  ? "个人日程"
-                  : detail.eventType === "course"
-                    ? "课程表"
-                    : "Canvas 作业"}
-            </span>
+            <span className="v2-badge">{scheduleSourceLabel(detail)}</span>
             <h2>{detail.title}</h2>
             {formError && <p role="alert">{formError}</p>}
             <dl>

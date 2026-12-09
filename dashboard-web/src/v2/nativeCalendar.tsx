@@ -20,6 +20,7 @@ export type NativeEvent = {
   writable: boolean;
   recurring: boolean;
   alarms: number[];
+  origin?: "local-sync" | "manual";
 };
 type Calendar = {
   id: string;
@@ -45,6 +46,7 @@ export function asPersonal(event: NativeEvent): NativePersonalEvent {
     personal: true,
     source: "native",
     native: event,
+    calendarOrigin: event.origin ?? "local-sync",
     title: event.title,
     startAt: event.start_at,
     endAt: event.end_at,
@@ -64,6 +66,7 @@ export function useNativeCalendar(month: Date) {
   const [loading, setLoading] = useState(true);
   const monthKey = `${month.getFullYear()}-${month.getMonth()}`;
   const generation = useRef(0);
+  const manualIds = useRef(new Set<string>());
   const ready = status?.enabled && status.authorization === "full_access";
   const refresh = useCallback(async () => {
     const token = ++generation.current;
@@ -92,7 +95,18 @@ export function useNativeCalendar(month: Date) {
           ? previous
           : (list.items.find((c) => c.writable)?.id ?? ""),
       );
-      setEvents(data.items.map(asPersonal));
+      setEvents(
+        data.items.map((item) =>
+          asPersonal({
+            ...item,
+            origin:
+              item.origin ??
+              (next.platform === "win32" || manualIds.current.has(item.id)
+                ? "manual"
+                : "local-sync"),
+          }),
+        ),
+      );
       setError(
         data.truncated ? "日程超过 2000 项，仅展示部分，请缩小范围。" : "",
       );
@@ -186,8 +200,15 @@ export function useNativeCalendar(month: Date) {
             : [options.alarm],
       span: "this",
     });
+    if (!existing) manualIds.current.add(result.id);
     await refresh();
-    return asPersonal(result);
+    return asPersonal({
+      ...result,
+      origin:
+        result.origin ??
+        existing?.origin ??
+        (manualIds.current.has(result.id) ? "manual" : "local-sync"),
+    });
   };
   const remove = async (event: NativeEvent) => {
     await invoke("native_calendar_delete", {
@@ -212,7 +233,7 @@ export function useNativeCalendar(month: Date) {
       .map((x) => x.toString(16).padStart(2, "0"))
       .join("");
     const requestId = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-    return invoke<NativeEvent>("native_calendar_save", {
+    const result = await invoke<NativeEvent>("native_calendar_save", {
       request_id: requestId,
       calendar_id: calendarId,
       title: event.title,
@@ -231,6 +252,8 @@ export function useNativeCalendar(month: Date) {
             ? []
             : [options.alarm],
     });
+    manualIds.current.add(result.id);
+    return { ...result, origin: result.origin ?? "manual" };
   };
   return {
     status,

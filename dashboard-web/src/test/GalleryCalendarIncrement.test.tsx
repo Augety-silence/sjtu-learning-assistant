@@ -134,6 +134,18 @@ it("生产日历连接前后展示增量课程与连接反馈", async () => {
     expect(screen.getByLabelText("演示连接结果").textContent).toContain(
       "新增 1 门课程安排",
     );
+    expect(
+      document.querySelectorAll(
+        ".v2-time-grid [data-schedule-source='local-sync']",
+      ).length,
+    ).toBe(1);
+    expect(
+      document.querySelector(".v2-time-grid [data-schedule-source='manual']")
+        ?.textContent,
+    ).toContain("课件复习 · 手动添加");
+    expect(screen.getByLabelText("日程同步结果").textContent).toContain(
+      "1 项本地同步",
+    );
   } finally {
     if (previous) window.__SJTU_GALLERY_SCENE__ = previous;
     else delete window.__SJTU_GALLERY_SCENE__;
@@ -144,4 +156,62 @@ it("自动演示保留成果，不执行内容删除或取消授权", () => {
     for (const step of scene.steps)
       if (step.kind === "click")
         expect(step.text || "").not.toMatch(/^(删除|确认删除日程|取消授权)$/);
+});
+
+it("周末连接的八门课程仍全部在当前周，手动新建与编辑回读保留来源", () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date(2026, 11, 13, 23, 30));
+    const data = createProductData();
+    const reader = createGalleryCalendarPreview(
+      data,
+      false,
+      Array.from({ length: 8 }, (_, i) => `测试课程${i}`),
+    );
+    reader("native_calendar_connect");
+    const events = (
+      reader("native_calendar_events") as {
+        items: { start_at: string; origin: string }[];
+      }
+    ).items;
+    expect(events).toHaveLength(8);
+    const begin = new Date(2026, 11, 7).getTime(),
+      end = new Date(2026, 11, 14).getTime();
+    expect(
+      events.every(
+        (event) =>
+          Date.parse(event.start_at) >= begin &&
+          Date.parse(event.start_at) < end &&
+          event.origin === "local-sync",
+      ),
+    ).toBe(true);
+    const payload = {
+      request_id: "new-manual",
+      calendar_id: "preview-calendar",
+      title: "人工复习",
+      start_at: data.daysFromNow(0, 13),
+      end_at: data.daysFromNow(0, 14),
+    };
+    const created = reader("native_calendar_save", payload) as {
+      id: string;
+      revision: string;
+      origin: string;
+    };
+    const edited = reader("native_calendar_save", {
+      ...payload,
+      id: created.id,
+      revision: created.revision,
+      request_id: "edit-manual",
+      title: "人工复习已调整",
+    }) as { origin: string };
+    expect(created.origin).toBe("manual");
+    expect(edited.origin).toBe("manual");
+    expect(
+      (
+        reader("native_calendar_events") as { items: { origin: string }[] }
+      ).items.filter((event) => event.origin === "manual"),
+    ).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
 });

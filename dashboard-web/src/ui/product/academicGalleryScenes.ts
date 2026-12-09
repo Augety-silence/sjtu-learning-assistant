@@ -4,14 +4,14 @@ import type { GalleryScene } from "./productGalleryScenes";
 export const academicGalleryScenes: GalleryScene[] = [
   {
     id: "product-calendar-connect",
-    name: "连接本地日程与课程增量",
+    name: "日程 · 双向连接与手动添加",
     category: "教学工具闭环",
     path: "tests/fixtures/product-page.html",
     view: "calendar",
     scenario: "ready",
     content: "未连接",
     description:
-      "点击连接后一次展示本机课程名称；课程时段明确为演示编排，不写入系统日历",
+      "双向连接后出现多项蓝色本地同步安排，再输入并保留绿色学习日程；时段为演示编排",
     steps: [
       {
         kind: "observe",
@@ -58,6 +58,76 @@ export const academicGalleryScenes: GalleryScene[] = [
         kind: "observe",
         text: getLocalExcerpts()?.courses[0]?.name || "文本分析与大模型",
         label: "本机课程名称实际进入日历",
+      },
+      {
+        kind: "click",
+        text: "查看日程时段",
+        exact: true,
+        label: "定位本地同步的课程时段",
+      },
+      {
+        kind: "observe",
+        selector: ".v2-time-grid [data-schedule-source='local-sync']",
+        text: getLocalExcerpts()?.courses[0]?.name || "文本分析与大模型",
+        label: "看到蓝色本地同步格子",
+      },
+      {
+        kind: "click",
+        text: "添加日程",
+        exact: true,
+        label: "在同步日程旁增加个人学习安排",
+      },
+      {
+        kind: "input",
+        selector: ".v2-event-form label:first-child input",
+        value: "课件复习 · 手动添加",
+        label: "人为输入新增日程标题",
+      },
+      {
+        kind: "input",
+        selector: ".v2-event-form>div label:first-child input[type='time']",
+        value: "10:15",
+        label: "设置手动日程开始时间",
+      },
+      {
+        kind: "input",
+        selector: ".v2-event-form>div label:last-child input[type='time']",
+        value: "10:45",
+        label: "设置手动日程结束时间",
+      },
+      {
+        kind: "click",
+        selector: ".v2-event-form button[type='submit']",
+        label: "保存新增的绿色日程",
+      },
+      {
+        kind: "observe",
+        selector: "[role='dialog']",
+        text: "课件复习 · 手动添加",
+        label: "回读手动添加的详情和时间",
+      },
+      {
+        kind: "click",
+        selector: "[role='dialog'] button[aria-label^='关闭']",
+        label: "关闭详情，保留新增日程",
+      },
+      {
+        kind: "click",
+        text: "查看日程时段",
+        exact: true,
+        label: "回到同周课程与手动日程的对照时段",
+      },
+      {
+        kind: "observe",
+        selector: ".v2-time-grid [data-schedule-source='manual']",
+        text: "课件复习 · 手动添加",
+        label: "看到绿色的手动输入日程格子",
+      },
+      {
+        kind: "observe",
+        selector: "[aria-label='日程同步结果']",
+        text: "1 项手动添加",
+        label: "数量反馈区分同步与手动增量",
       },
     ],
   },

@@ -12,6 +12,7 @@ export interface CalendarEventItem {
   periodLabel?: string | null;
   eventType?: "assignment" | "course";
   source?: string;
+  calendarOrigin?: "local-sync" | "manual";
   canonicalCourseId?: string | null;
   assignmentCourseId?: number | null;
   assignmentId?: number | null;

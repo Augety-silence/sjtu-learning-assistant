@@ -68,13 +68,13 @@ it("23:59和次日00:00截止属于同一天的全天区，普通时间仍在网
   expect(onDay(events[0], new Date(2026, 10, 29, 12))).toBe(false);
   expect(isAllDay(events[2])).toBe(false);
 });
-it("默认定位当前时间前150分钟并按半小时取整，凌晨深夜不干预", () => {
+it("默认定位当前时间前150分钟并按半小时取整，凌晨深夜定位白天", () => {
   const at = (h: number, m: number) => new Date(2026, 10, 28, h, m);
   expect(initialScrollMinutes(at(9, 30))).toBe(420);
   expect(initialScrollMinutes(at(10, 0))).toBe(450);
   expect(initialScrollMinutes(at(10, 17))).toBe(450);
-  expect(initialScrollMinutes(at(0, 0))).toBeNull();
-  expect(initialScrollMinutes(at(23, 59))).toBeNull();
+  expect(initialScrollMinutes(at(0, 0))).toBe(480);
+  expect(initialScrollMinutes(at(23, 59))).toBe(480);
 });
 it("刷新时间指针不拉回用户手动滚动位置", () => {
   vi.useFakeTimers();
