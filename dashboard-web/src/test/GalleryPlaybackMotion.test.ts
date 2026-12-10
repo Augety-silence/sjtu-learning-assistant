@@ -319,3 +319,85 @@ it("纵向嵌入只定位内部滚动容器，输入聚焦不带动宿主页", a
   });
   expect(focus).toHaveBeenCalledWith({ preventScroll: true });
 });
+
+describe("配置演示的原生模型选项", () => {
+  it("模型select一次选中完整值并派发一次change，不进行逐字输入", async () => {
+    document.body.innerHTML =
+      '<select aria-label="模型"><option value="old">原模型</option><option value="qwen">Qwen</option></select>';
+    const select = document.querySelector("select")!;
+    const inputs: string[] = [];
+    const changed = vi.fn();
+    select.addEventListener("input", () => inputs.push(select.value));
+    select.addEventListener("change", changed);
+    const result = playGalleryStep(
+      document,
+      { kind: "input", selector: "select", value: "qwen", label: "选择模型" },
+      new AbortController().signal,
+      () => {},
+      0.01,
+      1000,
+      { typeCharacters: true },
+    ).then(
+      (value) => ({ value }),
+      (error) => ({ error }),
+    );
+    await vi.runAllTimersAsync();
+    const outcome = await result;
+    expect("value" in outcome && outcome.value.status).toBe("passed");
+    expect(select.value).toBe("qwen");
+    expect(inputs).toEqual(["qwen"]);
+    expect(changed).toHaveBeenCalledOnce();
+  });
+  it.each(["missing", "disabled"])(
+    "不存在或禁用的%s选项有反馈，保留原值",
+    async (kind) => {
+      document.body.innerHTML =
+        '<select><option value="old">原模型</option><option value="disabled" disabled>不可用</option></select>';
+      const select = document.querySelector("select")!;
+      const changed = vi.fn();
+      select.addEventListener("change", changed);
+      const result = playGalleryStep(
+        document,
+        { kind: "input", selector: "select", value: kind, label: "选择模型" },
+        new AbortController().signal,
+        () => {},
+        0.01,
+        1000,
+        { typeCharacters: true },
+      ).then(
+        (value) => ({ value }),
+        (error) => ({ error }),
+      );
+      await vi.runAllTimersAsync();
+      const outcome = await result;
+      expect("value" in outcome && outcome.value.status).toBe("failed");
+      expect(select.value).toBe("old");
+      expect(changed).not.toHaveBeenCalled();
+    },
+  );
+  it("模型输入后取消不会触发晚到change", async () => {
+    document.body.innerHTML =
+      '<select><option value="old">原模型</option><option value="qwen">Qwen</option></select>';
+    const select = document.querySelector("select")!;
+    const controller = new AbortController();
+    const changed = vi.fn();
+    select.addEventListener("input", () => controller.abort());
+    select.addEventListener("change", changed);
+    const result = playGalleryStep(
+      document,
+      { kind: "input", selector: "select", value: "qwen", label: "选择模型" },
+      controller.signal,
+      () => {},
+      0.01,
+      1000,
+    ).then(
+      (value) => ({ value }),
+      (error) => ({ error }),
+    );
+    await vi.runAllTimersAsync();
+    const outcome = await result;
+    expect("error" in outcome && outcome.error.name).toBe("AbortError");
+    expect(changed).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});

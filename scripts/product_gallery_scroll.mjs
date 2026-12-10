@@ -10,7 +10,7 @@ export function mountScrollShowcase(moduleFactory, playbackFactory, styleFactory
   document.head.append(style);
   const shell = document.createElement("main");
   shell.className = "story-shell";
-  shell.innerHTML = '<header class="story-header"><a class="story-brand" href="#overview">SJTU<span>学习助手</span></a><details class="story-menu"><summary>功能目录</summary><nav class="story-nav" aria-label="功能模块"></nav></details></header><div class="story-pages"><p role="status" style="padding:50px">正在准备本机功能演示…</p></div><footer class="story-footer">AI 与写操作为演示仿真</footer>';
+  shell.innerHTML = '<header class="story-header"><a class="story-brand" href="#overview">SJTU<span>学习助手</span></a><details class="story-menu"><summary>功能目录</summary><nav class="story-nav" aria-label="功能模块"></nav></details></header><div class="story-pages"><p role="status" style="padding:50px">正在准备本机功能演示…</p></div><footer class="story-footer"><p>从一项学习任务开始。</p><a class="story-end-action" href="#overview">重新体验</a><small>AI 与写操作为演示仿真</small></footer>';
   document.body.prepend(shell);
   const live = document.createElement("div");
   live.className = "story-live";
@@ -25,8 +25,6 @@ export function mountScrollShowcase(moduleFactory, playbackFactory, styleFactory
   document.body.append(close);
   let modules = [], active = null, sequence = 0, timer = 0, readyTimer = 0, observer, resizer, closed = false, expanded = false, baseWidth = 1280, frameDocument = null, lastFocus = null, manualCleanup = () => {};
   const states = new Map();
-  let textureFrame=0;
-  const point={x:0,y:0};
   const api = () => window.__SJTU_GALLERY__;
   const reduced = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   function setStatus(module, value, text) {
@@ -80,7 +78,6 @@ export function mountScrollShowcase(moduleFactory, playbackFactory, styleFactory
     if (keepLoading) states.get(active.id).manualRequested = true;
     else {sequence++; clearTimeout(readyTimer);}
     api()?.pause();
-    cancelAnimationFrame(textureFrame);
     if (!retain || document.hidden) {
       const pauseMedia = doc => {for (const media of doc.querySelectorAll("video,audio")) media.pause(); for (const child of doc.querySelectorAll("iframe")) try {if (child.contentDocument) pauseMedia(child.contentDocument);} catch { /* 来源错误由预览反馈。 */ }};
       const doc = root.querySelector("iframe.gallery-frame")?.contentDocument;
@@ -185,7 +182,6 @@ export function mountScrollShowcase(moduleFactory, playbackFactory, styleFactory
     state.manualRequested = !autoplay;
     const token = ++sequence;
     state.page.classList.add("is-current", "is-revealed");
-    if(module.id==="overview") paintTexture();
     document.querySelectorAll(".story-nav a").forEach(link => {if (link.hash === "#" + module.id) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");});
     live.hidden = false;
     live.inert = true;
@@ -250,16 +246,16 @@ export function mountScrollShowcase(moduleFactory, playbackFactory, styleFactory
       const errorNode = document.createElement("p");
       errorNode.setAttribute("role", "alert");
       errorNode.hidden = true;
-      errorNode.style.cssText = "position:absolute;bottom:0;left:0;right:0;z-index:5;background:#fff2ed;color:#9d2738;padding:14px;font-size:12px;line-height:1.7;margin:0;pointer-events:none";
+      errorNode.style.cssText = "position:absolute;bottom:0;left:0;right:0;z-index:5;background:#fff;color:#333;padding:14px;font-size:12px;line-height:1.7;margin:0;pointer-events:none";
       section.querySelector(".story-preview").append(errorNode);
       section.querySelector(".story-kicker b").remove();
       const heading=section.querySelector("h1,h2");heading.setAttribute("aria-label",module.headline);
-      for(const [letterIndex,letter] of Array.from(module.headline).entries()){const part=document.createElement("span");part.className="story-letter";part.textContent=letter;part.style.setProperty("--story-letter-index",letterIndex);part.setAttribute("aria-hidden","true");heading.append(part);}
-      if(index===0){const texture=document.createElement("canvas");texture.className="story-texture";texture.width=640;texture.height=280;texture.setAttribute("aria-hidden","true");section.querySelector(".story-copy").append(texture);}
+      for(const [letterIndex,letter] of Array.from(module.headline).entries()){if(letter==="\n"){heading.append(document.createElement("br"));continue;}const part=document.createElement("span");part.className="story-letter";part.textContent=letter;part.style.setProperty("--story-letter-index",letterIndex);part.setAttribute("aria-hidden","true");heading.append(part);}
       section.querySelector(".story-copy>p").textContent = module.description;
       section.querySelector(".story-windowbar span").textContent = module.title;
       section.querySelector(".story-wait strong").textContent = module.title;
       const next = section.querySelector(".story-next");
+      const nextText=next.firstChild;nextText.textContent=index===0?"开始体验 ":index===modules.length-1?"回到开始 ":"下一个功能 ";
       next.href = index + 1 < modules.length ? "#" + modules[index + 1].id : "#overview";
       const select = section.querySelector("select");
       select.setAttribute("aria-label", module.title + " · 选择流程");
@@ -315,35 +311,11 @@ export function mountScrollShowcase(moduleFactory, playbackFactory, styleFactory
       navigate, pause:() => halt(), cleanup,
     };
   }
-  function paintTexture() {
-    cancelAnimationFrame(textureFrame);
-    const canvas=shell.querySelector("canvas.story-texture");
-    if(!canvas||!window.CanvasRenderingContext2D||reduced())return;
-    const context=canvas.getContext("2d");if(!context)return;
-    let last=0;
-    const draw=time=>{
-      if(closed||active?.id!=="overview"||document.hidden||reduced())return;
-      if(time-last>45){last=time;context.clearRect(0,0,640,280);context.font="11px monospace";
-        for(let y=0;y<24;y++)for(let x=0;x<57;x++){
-          const nx=(x-28)/29,ny=(y-13)/14;
-          const curve=Math.sin(nx*3.2+ny*1.4+time*.00006)*.2;
-          const distance=nx*nx+Math.pow(ny-curve,2);
-          if(distance>.95)continue;
-          const lift=Math.max(0,1-Math.hypot(x/57-point.x,y/24-point.y)*2);
-          context.fillStyle=`rgba(18,18,21,${(.02+(1-distance)*.12+lift*.07).toFixed(3)})`;
-          context.fillText("·:01+"[(x*7+y*3)%5],x*11,y*11+11);
-        }
-      }
-      textureFrame=requestAnimationFrame(draw);
-    };textureFrame=requestAnimationFrame(draw);
-  }
-  function texturePointer(event){const box=shell.querySelector("canvas.story-texture")?.getBoundingClientRect();if(box){point.x=(event.clientX-box.left)/box.width;point.y=(event.clientY-box.top)/box.height;}}
-  window.addEventListener("pointermove",texturePointer,{passive:true});
   function visibility() {if (document.hidden) halt("窗口进入后台，动画已暂停");}
   function keydown(event) {if (event.key === "Escape" && expanded && event.target === close) {event.preventDefault();exitExpanded();}}
   document.addEventListener("visibilitychange",visibility);
   document.addEventListener("keydown",keydown);
-  function cleanup() {closed=true;halt();clearInterval(timer);clearTimeout(readyTimer);clearTimeout(startupTimer);observer?.disconnect();resizer?.disconnect();manualCleanup();document.removeEventListener("visibilitychange",visibility);document.removeEventListener("keydown",keydown);window.removeEventListener("pagehide",cleanup);window.removeEventListener("pointermove",texturePointer);cancelAnimationFrame(textureFrame);}
+  function cleanup() {closed=true;halt();clearInterval(timer);clearTimeout(readyTimer);clearTimeout(startupTimer);observer?.disconnect();resizer?.disconnect();manualCleanup();document.removeEventListener("visibilitychange",visibility);document.removeEventListener("keydown",keydown);window.removeEventListener("pagehide",cleanup);}
   window.addEventListener("pagehide",cleanup,{once:true});
   const started = performance.now();
   let startupTimer;

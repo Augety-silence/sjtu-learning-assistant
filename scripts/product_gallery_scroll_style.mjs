@@ -2,13 +2,13 @@
 export function getScrollShowcaseStyle() {
   return `
     :root {
-      --story-paper: #fff9f2;
+      --story-paper: #fff;
       --story-ink: #171717;
-      --story-muted: #706c67;
+      --story-muted: #6c6c6c;
       --story-line: #1717171a;
       --story-enter: cubic-bezier(.12,.23,.5,1);
     }
-    html { scroll-padding-top: 78px; scroll-snap-type: y proximity; }
+    html { scroll-padding-top: 78px; }
     body {
       margin: 0 !important;
       background: var(--story-paper) !important;
@@ -55,20 +55,13 @@ export function getScrollShowcaseStyle() {
     .story-page {
       position: relative; min-height: calc(100svh - 72px); box-sizing: border-box;
       display: flex; align-items: center; padding: 56px 5vw;
-      scroll-snap-align: start; scroll-margin-top: 72px;
+      scroll-margin-top: 72px;
       border-bottom: 1px solid var(--story-line);
     }
     .story-page[data-module="overview"], .story-page[data-module="assistant"] { isolation: isolate; }
-    .story-page[data-module="overview"]::before,
-    .story-page[data-module="assistant"]::before {
-      content: ""; position: absolute; z-index: -1; pointer-events: none;
-      inset: auto 0 0; height: min(260px, 34%);
-      background: radial-gradient(ellipse at 15% 100%, #e9deff94, transparent 52%),
-        radial-gradient(ellipse at 68% 105%, #f4e9b594, transparent 52%);
-    }
     .story-texture {
       position: absolute; inset: auto auto 12px 4vw; width: min(360px, 38vw);
-      height: 150px; z-index: -1; opacity: .42; pointer-events: none;
+      height: 150px; z-index: -1; opacity: .42; pointer-events: none; filter: grayscale(1);
     }
     .story-inner {
       display: grid; grid-template-columns: minmax(230px, .82fr) minmax(0, 1.86fr);
@@ -103,7 +96,7 @@ export function getScrollShowcaseStyle() {
       padding: 0 14px; box-sizing: border-box; background: #fff;
       border: 1px solid var(--story-line); border-bottom: 0; border-radius: 14px 14px 0 0;
     }
-    .story-windowbar i { width: 6px; height: 6px; border-radius: 50%; background: #d4d2cf; }
+    .story-windowbar i { width: 6px; height: 6px; border-radius: 50%; background: #d3d3d3; }
     .story-windowbar span { margin: auto; padding-right: 30px; font-size: 13px; color: var(--story-muted); }
     .story-windowbar em { display: none; }
     .story-preview {
@@ -133,9 +126,9 @@ export function getScrollShowcaseStyle() {
     .story-shell button:active, .story-close:active { transform: scale(.98); }
     .story-shell button:disabled { opacity: .45; cursor: default; }
     .story-shell select { flex: 0 1 190px; width: 190px; max-width: 100%; min-width: 0; padding-right: 24px; }
-    .story-shell :focus-visible, .story-close:focus-visible { outline: 2px solid #65568c; outline-offset: 3px; }
+    .story-shell :focus-visible, .story-close:focus-visible { outline: 2px solid #5c5c5c; outline-offset: 3px; }
     .story-status { flex: 1 1 140px; min-width: 0; font-size: 14px; line-height: 1.6; color: var(--story-muted); overflow-wrap: anywhere; }
-    .story-status[data-state="failed"] { color: #9c3434; }
+    .story-status[data-state="failed"] { color: #343434; }
     .story-flow { position: relative; flex-shrink: 0; }
     .story-flow > summary {
       display: flex; align-items: center; gap: 10px; width: fit-content; min-height: 40px;
@@ -163,11 +156,23 @@ export function getScrollShowcaseStyle() {
     .story-records { margin-top: 12px; color: var(--story-muted); font-size: 14px; }
     .story-records > summary { cursor: pointer; width: fit-content; padding: 4px 0; }
     .story-records ol { max-height: 220px; overflow-y: auto; margin: 12px 0 0; padding: 12px 20px 12px 32px; line-height: 1.8; background: #ffffff80; border-radius: 8px; }
-    .story-records li[data-state="failed"] { color: #9c3434; }
+    .story-records li[data-state="failed"] { color: #343434; }
     .story-records p { margin: 4px 0; max-height: 110px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; }
     .story-next { display: inline-flex; align-items: center; gap: 14px; margin-top: 30px; color: var(--story-ink); font-size: 14px; text-decoration: none; }
     .story-next svg { width: 17px; height: 17px; }
-    .story-footer { padding: 32px 5vw; font-size: 14px; line-height: 1.6; color: var(--story-muted); text-align: center; }
+    .story-footer { scroll-margin-top: 72px; display: grid; justify-items: center; padding: 72px 5vw; box-sizing: border-box; font-size: 14px; line-height: 1.6; color: var(--story-muted); text-align: center; }
+    .story-footer > p { max-width: 650px; margin: 0; font-size: 32px; font-weight: 500; line-height: 1.35; letter-spacing: -.035em; color: var(--story-ink); overflow-wrap: anywhere; }
+    .story-end-action {
+      display: inline-flex; align-items: center; justify-content: center;
+      min-height: 48px; max-width: 100%; padding: 13px 24px; margin-top: 24px;
+      box-sizing: border-box; border: 1px solid var(--story-ink); border-radius: 9px;
+      background: var(--story-ink); color: #fff; font-size: 16px; line-height: 1.35;
+      text-decoration: none; text-align: center; overflow-wrap: anywhere;
+      cursor: pointer; touch-action: manipulation;
+      transition: background-color 160ms ease-out, transform 120ms ease-out;
+    }
+    .story-end-action:active { transform: scale(.98); }
+    .story-footer > small { display: block; max-width: 100%; margin-top: 20px; font-size: 14px; line-height: 1.7; overflow-wrap: anywhere; }
     .story-live {
       --story-base: 1280px; position: absolute; z-index: 3; overflow: hidden;
       border-radius: 0 0 12px 12px; background: #fff; pointer-events: none;
@@ -202,6 +207,7 @@ export function getScrollShowcaseStyle() {
       .story-shell button.primary:hover { background: #373737; }
       .story-nav a:not([aria-current]):hover { background: #17171708; color: var(--story-ink); }
       .story-flow > summary:hover { background: #17171709; }
+      .story-end-action:hover { background: #373737; }
     }
     @media (max-width: 1200px) and (min-width: 901px) {
       .story-inner { grid-template-columns: minmax(220px, .8fr) minmax(0, 1.75fr); gap: 28px; }
@@ -235,16 +241,17 @@ export function getScrollShowcaseStyle() {
       .story-flow-content { width: 100%; max-width: 100%; }
       .story-live.is-expanded { inset: 60px 8px 16px !important; }
       .story-close { right: 10px; top: 10px; }
-      .story-footer { padding: 28px 18px; }
+      .story-footer { padding: 48px 18px; }
+      .story-footer > p { font-size: 28px; }
     }
     @media (prefers-reduced-motion: reduce) {
       html { scroll-behavior: auto; }
       .story-inner, .story-progress > i, .story-letter, .story-live, .story-shell button,
-      .story-shell select, .story-nav a, .story-close, .story-flow > summary { animation: none !important; transition: none !important; }
+      .story-shell select, .story-nav a, .story-close, .story-flow > summary, .story-end-action { animation: none !important; transition: none !important; }
       .story-enhanced .story-page:not(.is-revealed) .story-inner,
       .story-enhanced .story-page:not(.is-revealed) .story-letter { opacity: 1; filter: none; }
       .story-texture { display: none; }
-      .story-shell button:active, .story-close:active { transform: none; }
+      .story-shell button:active, .story-close:active, .story-end-action:active { transform: none; }
     }
   `;
 }

@@ -3,27 +3,36 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import {getScrollModules, getScrollPlaybackPlan} from "./product_gallery_scroll_content.mjs";
 
-const ids = ["product-overview", "product-loading", "product-calendar-connect", "product-calendar", "product-timetable-import", "product-materials", "resource-real-ppt", "resource-real-doc", "resource-real-pdf", "resource-real-xlsx", "resource-real-md", "resource-real-txt", "product-knowledge", "workflow-knowledge-sync", "fixture-content-search", "fixture-knowledge-reader-audit", "fixture-knowledge-results-smoke", "fixture-slide-search-check", "product-assignments", "system-assignment-file", "system-assignment-url", "product-messages", "system-mail-send", "fixture-message-center", "product-backup", "workflow-cloud-backup", "fixture-current-term-md", "fixture-markdown-progress", "product-videos", "workflow-media-cancel", "workflow-media-results", "fixture-subtitle-player", "fixture-transcript-reader-audit", "product-ai-chat", "system-ai-artworks", "system-ai-workspace", "fixture-ai-execution", "fixture-aime-execution", "fixture-chat-steering", "fixture-office-output", "fixture-financial-excel", "product-campus-web", "system-ai-community-sidebar", "system-ai-mcp", "fixture-mcp-config", "product-settings", "system-settings-general", "system-settings-ai", "fixture-ui-hardening", "new-unknown-entry"];
+const ids = ["product-overview", "product-calendar", "product-messages", "product-assignments", "product-materials", "product-videos", "product-backup", "product-knowledge", "product-ai-chat", "product-settings", "product-campus-web", "product-empty", "product-error", "product-loading", "fixture-bugfix-native-check", "fixture-control-audit-check", "fixture-form-audit-check", "fixture-knowledge-reader-audit", "fixture-knowledge-results-smoke", "fixture-preview-native-check", "fixture-refinement-check", "fixture-scroll-motion-check", "fixture-slide-search-check", "fixture-transcript-reader-audit", "fixture-v2-matrix", "fixture-v2-visual-audit", "fixture-ai-execution", "fixture-aime-execution", "fixture-chat-steering", "fixture-content-search", "fixture-current-term-md", "fixture-financial-excel", "fixture-markdown-progress", "fixture-mcp-config", "fixture-message-center", "fixture-office-output", "fixture-subtitle-player", "fixture-ui-hardening", "system-mail-send", "resource-local-duality", "resource-local-modeling-syllabus", "resource-local-macro-slides", "resource-local-db-schema", "resource-local-study-workbook", "resource-local-db-recovery-md", "system-ai-community-sidebar", "system-ai-artworks", "system-settings-general", "system-settings-ai", "system-ai-workspace", "system-ai-mcp", "workflow-cloud-backup", "workflow-knowledge-sync", "workflow-media-cancel", "workflow-media-results", "product-calendar-connect", "product-timetable-import", "system-assignment-url", "system-assignment-file"];
 const scenes = ids.map(id => ({id, name: id, steps: [{id: "open", label: "打开页面"}]}));
 
-test("14 个功能模块只呈现中文标题和一句短说明", () => {
+test("13 个功能模块使用两行收益型中文标题与一句短说明", () => {
   const modules = getScrollModules(scenes);
-  assert.equal(modules.length, 14);
+  assert.equal(modules.length, 13);
   for (const module of modules) {
-    assert.equal(module.headline, module.title);
+    const lines = module.headline.split("\n");
+    assert.equal(lines.length, 2);
+    assert.ok(lines.every(line => line.length > 0 && line.length <= 7), module.id);
+    assert.notEqual(module.headline, module.title);
     assert.ok(module.description.length <= 24, module.id + ":" + module.description.length);
     assert.equal((module.description.match(/。/g) || []).length, 1);
-    assert.ok(!/https?:\/\/|采集|步骤|夹具|字节|SHA|缓存/.test(module.description));
+    assert.ok(!/https?:\/\/|采集|步骤|夹具|字节|SHA|缓存|SSH|口碑|下载量|使用量|千万|百万/.test(module.headline + module.description));
   }
+  assert.equal(modules[0].headline, "上海交通大学\n学习助手");
+  assert.ok(modules[0].description.includes("课程") && modules[0].description.includes("资料") && modules[0].description.includes("日程") && modules[0].description.includes("一个入口"));
+  assert.ok(modules.find(module => module.id === "assistant").description.includes("仿真"));
+  assert.ok(modules.find(module => module.id === "media").description.includes("仿真"));
 });
 
-test("所有既有入口唯一归属，新入口仍可在交互反馈中打开", () => {
+test("所有既有入口唯一归属，新入口仍可在更多流程中打开", () => {
   const modules = getScrollModules(scenes);
   const assigned = modules.flatMap(module => module.scenes.map(scene => scene.id));
+  assert.equal(ids.length, 59);
   assert.equal(assigned.length, ids.length);
   assert.equal(new Set(assigned).size, ids.length);
   assert.deepEqual(new Set(assigned), new Set(ids));
-  assert.ok(modules.at(-1).scenes.some(scene => scene.id === "new-unknown-entry"));
+  const extra = {id: "new-unknown-entry", name: "新增入口", steps: []};
+  assert.ok(getScrollModules([...scenes, extra]).at(-1).scenes.includes(extra));
   assert.equal(modules.find(module => module.id === "resources").scenes.length, 6);
 });
 
@@ -136,4 +145,18 @@ test("网页自动演示完成后保留 AI 右侧窗口，其他阅读器关闭�
   assert.deepEqual(getScrollPlaybackPlan(scene, {id: "web", documentSearch: false}).stepIndices, [0, 1, 2, 3, 4, 5]);
   assert.deepEqual(getScrollPlaybackPlan(scene, {id: "assistant", documentSearch: false}).stepIndices, [0, 1, 2, 3, 4, 5, 6, 7]);
   assert.equal(JSON.stringify(scene), baseline);
+});
+
+
+test("移除独立反馈页，设置默认展示模型且保留全部既有入口", () => {
+  const modules = getScrollModules(scenes);
+  assert.equal(modules.some(module => module.id === "details"), false);
+  assert.ok(modules.every(module => !/鼓掌|交互反馈/.test(module.title + module.headline)));
+  const settings = modules.find(module => module.id === "settings");
+  assert.equal(settings.scene, "system-settings-ai");
+  assert.ok(settings.scenes.some(scene => scene.id === "system-settings-general"));
+  assert.ok(settings.scenes.some(scene => scene.id === "fixture-ui-hardening"));
+  assert.ok(settings.description.includes("AI") && settings.description.includes("语音") && settings.description.includes("黑白"));
+  assert.deepEqual(modules.map(module => module.id), ["overview", "calendar", "materials", "resources", "knowledge", "assignments", "messages", "cloud", "media", "assistant", "web", "mcp", "settings"]);
+  assert.equal(modules.flatMap(module => module.scenes).length, 59);
 });

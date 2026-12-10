@@ -406,19 +406,43 @@ export async function playGalleryStep(
     const operationBefore = pageEvidence(doc);
     const targetBefore = targetEvidence(target);
     if (current.kind === "input") {
-      const input = target as HTMLInputElement;
+      const input = target as
+        | HTMLInputElement
+        | HTMLTextAreaElement
+        | HTMLSelectElement;
       const realm = input.ownerDocument.defaultView!;
+      const isSelect = input.tagName === "SELECT";
       const setter = Object.getOwnPropertyDescriptor(
-        input.tagName === "TEXTAREA"
-          ? realm.HTMLTextAreaElement.prototype
-          : realm.HTMLInputElement.prototype,
+        isSelect
+          ? realm.HTMLSelectElement.prototype
+          : input.tagName === "TEXTAREA"
+            ? realm.HTMLTextAreaElement.prototype
+            : realm.HTMLInputElement.prototype,
         "value",
       )?.set;
       const desired = current.value ?? "复习";
+      if (
+        isSelect &&
+        !Array.from((input as HTMLSelectElement).options).some(
+          (option) =>
+            option.value === desired &&
+            !option.disabled &&
+            !option.parentElement?.matches("optgroup:disabled"),
+        )
+      ) {
+        return {
+          label: step.label,
+          status: "failed",
+          detail: "该选项不存在或已禁用，请重新选择",
+        };
+      }
       const characters = Array.from(desired);
       const stride = Math.max(1, Math.ceil(characters.length / 32));
       const values =
-        options.typeCharacters && !reducedMotion && characters.length
+        options.typeCharacters &&
+        !isSelect &&
+        !reducedMotion &&
+        characters.length
           ? Array.from(
               { length: Math.ceil(characters.length / stride) },
               (_, index) => characters.slice(0, (index + 1) * stride).join(""),

@@ -25,7 +25,7 @@ test("滚动宿主内生产组件自主滚动和聚焦也不穿透iframe，普�
 });
 test("全部入口按模块唯一归属，六件本机文件可复用同一资源入口", () => {
   const modules = getScrollModules(scenes);
-  assert.equal(modules.length,14);
+  assert.equal(modules.length,13);
   const assigned = modules.flatMap(module=>module.scenes.map(scene=>scene.id));
   assert.equal(assigned.length,ids.length);
   assert.deepEqual(new Set(assigned),new Set(ids));
@@ -169,4 +169,18 @@ test("非当前模块加载期间放大再收起，手动意图和Document就绪
     assert.equal(s.active,"calendar");assert.equal(s.previewDocumentReady,true);
     assert.equal(f.w.document.querySelector(".story-shell").inert,false);
   } finally {f.cleanup();}
+});
+
+test("首屏讲清产品定位并保留开始/末尾体验入口，标题显式换行且没有装饰纹理",async()=>{
+ const f=await fixture({reduce:true});
+ try {
+  const first=f.w.document.querySelector("#overview h1");
+  assert.equal(first.getAttribute("aria-label"),"上海交通大学\n学习助手");
+  assert.equal(first.querySelectorAll("br").length,1);
+  assert.equal(first.textContent,"上海交通大学学习助手");
+  assert.ok(f.w.document.querySelector("#overview .story-next").textContent.includes("开始体验"));
+  assert.equal(f.w.document.querySelector("canvas.story-texture"),null);
+  f.w.document.querySelector(".story-end-action").click();
+  assert.equal(f.scrolled.at(-1).id,"overview");
+ }finally{f.cleanup();}
 });

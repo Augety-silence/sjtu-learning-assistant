@@ -1,0 +1,19 @@
+/* 主题变化只过渡既有表面的颜色；不移动窗口，也不延迟点击或焦点。 */
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-theme-transition="true"] body,
+  :root[data-theme-transition="true"] :is(
+    .v2-shell, .v2-sidebar, .v2-main, .v2-app-header, .v2-content,
+    .v2-settings-workspace, .v2-settings-workspace > nav,
+    .v2-settings-content, .settings-panel, .v2-dialog,
+    .ai-chat-workspace, .ai-chat-main, .ai-sidebar, .ai-side-panel
+  ),
+  :root[data-theme-transition="true"] .v2-sidebar :is(button, footer, strong, small),
+  :root[data-theme-transition="true"] .v2-settings-workspace :is(
+    button, label, input, select, h2, h3, h4, p, small, strong
+  ) {
+    transition:
+      background-color 300ms cubic-bezier(0.22, 1, 0.36, 1),
+      color 300ms cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 300ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
