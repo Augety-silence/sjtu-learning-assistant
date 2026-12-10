@@ -338,3 +338,5 @@ Dela公开页面介绍路径：明确品牌/受众 → 收益型标题及短说�
 全量前端： Test Files  147 passed (147);       Tests  1090 passed (1090)；Node：# pass 46; # fail 0。lint、TypeScript、生产构建、Storybook类型、秘密、文档和diff检查通过，源码验证前后指纹一致。未改后端；共享前端播放器与主题变化已跑前端全量，后端上轮证据没有称为本轮重跑。验收回执与截图在仓库外 `/private/tmp/sjtu-dela-20261210/`，包含scroll-verification.json、verification-final.json、baseline.log、targeted.log、export/export-receipt.json、dela-runtime.json、inline-settings-verification.json及desktop/390/深浅主题截图。正常安装软件、新源码WebKit、Windows实机、触控及用户本人窗口确认仍待验；不以HTTP/合成/旧安装证据替代。
 
 源码提交 `90749aac1325203b832cea358d0e602539fc4585`；维护提交由最终HEAD回读。唯一新白色HTML：22168388字节、SHA256 `d62d42d8e2bbd7fad72be096ee0a2cac631d22e546e8a2c268c0c4165ceb7fe4`；本机Downloads与工作区副本相同SHA。仅本机，无推送/部署/版本递增/替换已安装应用，无真实配置/登录修改。
+
+补充最终保存路径验收：本机可见隔离Chrome直接打开Downloads/SJTU-白色功能体验-20261210.html（非HTTP），初始overview预览已有428字可见正文；materials真实课程资料打开、PDF绘制、关键词和下一处等18步完整通过，无pageerror。downloads-verification.json所载SHA256与最终交付文件相同：`d62d42d8e2bbd7fad72be096ee0a2cac631d22e546e8a2c268c0c4165ceb7fe4`。不以HTTP或缓存代替直接文件证据；用户本人窗口确认及正常安装软件仍待验。
