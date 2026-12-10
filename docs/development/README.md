@@ -1,6 +1,6 @@
 # 开发指南
 
-2026-12-10按用户截图与avenia.io参考重做纵向功能体验：奶油色黑白、中文大标题、字符渐显、右侧唯一生产窗口；App内容1280×792匹配本机约1.616比例。网页入口默认收纳、图标文字同行，阅读在AI右侧且演示完成保留窗口；外侧资料/网址清单与重复旁注已移除。自动正文搜索仅课程资料首次、知识库第三次。14个默认完整流程阶段执行190步通过；最终文件另完成14个file首屏、7专项与HTTP14首屏。保留59入口/715配置步骤和6件本机原文件；源码本地提交de5c25077309，安装软件/WebKit/Windows仍待验。
+2026-12-10按用户最新要求借鉴Dela介绍方法，改为纯白背景、黑灰文字、两行中文收益标题和一句短说明；取消独立反馈页，设置展示AI模型/语音模型配置及黑白主题自然过渡；首屏开始体验、末尾重新体验。右侧唯一生产App保持1280×792本机比例，渐显与连续鼠标定位点击保留，删除装饰canvas及动画监听，改原生连续滚动。13模块、59入口、750配置步骤和6件12月9日本机原文件；本轮最终HTML直接file完整默认流程共207步、8专项、缩小窗口7次直接鼠标操作及HTTP13首屏通过，46项Node回归与全量前端/lint/TS/生产构建通过。源码本地提交90749aac1325，正常安装软件/WebKit/Windows与用户本人窗口确认仍待验。
 
 
 使用 Python 3.12、Node 22.22.0 与 npm 10.9.4。主程序为 Python/pywebview，前端为 React 19、TypeScript 和 Vite。
@@ -320,3 +320,21 @@ ScheduleGrid的period/content/manual状态限制初始内容定位，不用每�
 最终全量前端： Test Files  146 passed (146);       Tests  1079 passed (1079)；Node导出/滚动/文案/样式：# pass 46; # fail 0。lint、TypeScript、生产构建、Storybook类型、秘密/文档/diff检查通过，源码验证前后指纹相同。回执在仓库外 `/private/tmp/sjtu-avenia-20261210/`，包括scroll-primary.json、scroll-retain-stage.json、scroll-verification.json、baseline-behavior.log、verification-final.json、avenia-runtime.json及桌面/390截图。完整REA静态记录在任务临时reference目录，未提交大证据/日志。正常安装软件、新源码WebKit、Windows实机、触控与用户本人窗口确认仍待验；不以旧安装证据替代。
 
 源码提交 `de5c25077309ff67f9a4aef02265a9585862006f`；维护提交由最终HEAD回读。唯一交付HTML，22151258字节，SHA256 `a0263322c881923643ab6aa5a9e14a4580d1c8da205692f7a9853576326cec23`，本机Downloads与工作区副本按相同SHA核验。仅本机，不推送/部署/版本递增/替换已安装应用，不改真实配置或登录。
+
+## 2026-12-10 Dela介绍方法与白色演示验收
+
+固定仓库/分支/origin复核一致，起点1e740f793f8d，工作区干净。继续读取AGENT、交接、路线、开发README与本记录。主Agent独占六项既有scroll展示源码/测试、productGalleryPlayback及其行为回归、整合、PC同步、浏览器、四份维护文档及Git；实际协作dela_intro只负责reference证据、avenia_rea只负责style草稿/测试、scroll_content只负责content草稿/测试。前三位协作者只修改指定临时草稿，不操作PC/Git；所有人共用环境、责任互斥，不覆盖他人工作；追加实际启动settings_models拥有systemGalleryScenes与GallerySystemScenes两文件，theme_transition拥有主题实现/CSS/测试三文件，主Agent独占播放器两文件；总计13项源码/测试。所有协作者冻结后才统一验证。未复制Dela实现或另建同用途框架。
+
+Dela公开页面介绍路径：明确品牌/受众 → 收益型标题及短说明 → 对应产品窗口中的输入/点击/结果 → 再次行动。REA对公开HTML及两个选定JS完整记录3文件551642字节、37877 AST节点、0解析失败，Evidence `ev_d071848580f765b63c37866bb891acc1fc9bdc639d83b95ecab8c080dbc0cde6`。三文件容器图complete，语义图unknown；其他脚本/样式未纳入，网站覆盖partial。静态观察包括渐显、连续鼠标定位/点击时序、减少动态效果与清计时器声明，不能据此声称全部运行行为。主Agent另在本机可见隔离Chrome实际打开https://dela.changyo.me/，观察首页/滚动与390窄窗，无pageerror。保留旧截断记录，不冒充全站逆向。
+
+展示与配置动效整合：白色背景、黑灰文字，13屏两行短中文标题和一句说明；首屏“上海交通大学/学习助手”及“开始体验”，末尾“重新体验”；删除旧装饰canvas与其循环/鼠标监听。应用组件与真实资源内容仍由生产App/原夹具提供，1280×792等比嵌入；窗口渐显只改变透明度，标题渐显保留，快速切换/离屏/后台停止、减少动态效果和浮层几何继承。移除独立details反馈展示页，剩余旧入口在最后settings更多流程保留，59入口唯一归属完整；其他12模块顺序和文档搜索计划不变。settings默认system-settings-ai改为43步AI/语音配置和黑白主题流程，配置值仅当前HTML内存。自动正文搜索仍仅materials第一次、knowledge第三次；水源保留AI右侧窗口，网页入口收纳；作业、日程连接/添加、AI作品、云盘与设置既有增量流程保留。6件原文件888514字节及8课程/8作业/12资料/4公告是12月9日节选，不冒称本轮实时全量。AI和写操作仿真、水源只读，不写真实配置或登录。
+
+复现和行为回归：用户明确反馈现有配色；在原始mount函数快照上运行新增两行标题/体验入口测试，1 failed，实际br数量0而期待1；新实现相关46项Node测试通过，新增JSDOM检查首屏身份、显式换行、开始入口、无canvas及末尾导航。content模块归属/文档策略12/12、样式白色/灰阶/比例/浮层/减少动态效果及原生滚动4/4，合成证据独立记录。第一次实际file浏览器验收发现页尾CTA被最后模块吸附拉回屏外，30秒点击超时；保留scroll-footer-baseline.json/browser-footer-baseline.log。为footer增加独立end吸附点并补回归，最终改为原生连续滚动，并完整重跑通过。第二次白色阶段前13模块共176步通过，但最后旧details页从11986滚至12368.5，保留scroll-last-module-baseline.json；用户随后要求去掉反馈页。删除独立页并取消CSS吸附，最终settings长流程与主题切换的外层位置稳定。
+
+最终HTML `d62d42d8e2bbd7fad72be096ee0a2cac631d22e546e8a2c268c0c4165ceb7fe4` 本轮直接file逐页完整执行13个默认计划，共207步；首轮13模块完整通过，专项初版立即读取重新进入设置页的ready状态而失败，改为等待真实完成。随后缩小预览内Locator自动滚动导致切至mcp及Frame detached；专项改走产品放大入口、等待关闭动画结束后手动切换主题。保留scroll-complete-defaults.json及scroll-manual-autoscroll-stage.json；同一SHA续测materials/knowledge、设置完整43步、8专项与HTTP13首屏，不将验收脚本时序/自动滚动失败计为产品修复。随后另以本机可见Chrome直接打开相同SHA，在缩小嵌入窗口里只使用page.mouse连续16步移动到控件中心再点击，逐次等待600ms；7次直接鼠标操作包括关闭模型窗口/外观/深色/浅色/返回模型/打开配置/再次关闭，确认控件中心在预览内、外层滚动稳定、qwen仍保留、无pageerror，inline-settings-verification.json通过。此路径补齐手动确认，不使用Locator自动滚动作为通过证据。记录鼠标落入目标、点击时移动已结束、外层滚动未被内部聚焦/滚动抢走、单一实例、窗口1280×792比例及位置。8个专项：模型保存回读与放大模式真实颜色中间帧、白色/标题/首尾CTA、流程浮层几何、快速滚动与暂停、手动文档Enter/ShiftEnter/Escape及重播、390宿主/390生产App搜索与放大收起、减少动态效果/流程选择、2500ms注入就绪延迟下手动意图/焦点归还。注入延迟是合成边界，不是实际网络测量。HTTP另执行13首屏，不替代直接file。未声称全部59入口/750配置步骤本轮逐项重跑。桌面及390截图由主Agent一批复查；帧采样p95约18.7ms，长任务0项，为本机该轮测量，不代表所有硬件。
+
+配置行为基线：原settings场景完成后仍是旧AI模型、旧接口及语音密钥未保存，1failed/6skipped；新43步测试逐项执行生产App并回读设置，关联3文件22passed。原播放器向SELECT使用INPUT setter导致TypeError，4failed/13passed；修复选项原生setter、单次赋值、禁用/缺失项反馈及取消守卫后17/17。主题原立即切换基线5failed/2passed，修后7/7，关联27/27；300ms只过渡受控surface的background/color/border，减少动态效果立即更新、首调用无动画、快速反向及卸载清理。真实浏览器记录深/浅中间颜色帧，不只断言CSS声明。App既有异步读取保存主题可能先显示系统主题，本轮未改App初始化，此点保留正常软件待验。
+
+全量前端： Test Files  147 passed (147);       Tests  1090 passed (1090)；Node：# pass 46; # fail 0。lint、TypeScript、生产构建、Storybook类型、秘密、文档和diff检查通过，源码验证前后指纹一致。未改后端；共享前端播放器与主题变化已跑前端全量，后端上轮证据没有称为本轮重跑。验收回执与截图在仓库外 `/private/tmp/sjtu-dela-20261210/`，包含scroll-verification.json、verification-final.json、baseline.log、targeted.log、export/export-receipt.json、dela-runtime.json、inline-settings-verification.json及desktop/390/深浅主题截图。正常安装软件、新源码WebKit、Windows实机、触控及用户本人窗口确认仍待验；不以HTTP/合成/旧安装证据替代。
+
+源码提交 `90749aac1325203b832cea358d0e602539fc4585`；维护提交由最终HEAD回读。唯一新白色HTML：22168388字节、SHA256 `d62d42d8e2bbd7fad72be096ee0a2cac631d22e546e8a2c268c0c4165ceb7fe4`；本机Downloads与工作区副本相同SHA。仅本机，无推送/部署/版本递增/替换已安装应用，无真实配置/登录修改。
