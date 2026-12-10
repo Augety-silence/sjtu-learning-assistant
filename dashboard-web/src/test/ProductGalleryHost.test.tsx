@@ -368,3 +368,45 @@ it("同页重开空白load不提前定位，实际内容load后才进入预览�
       delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
   }
 });
+
+it("滚动展示选择可关闭自动定位，普通目录重新选择仍定位", async () => {
+  const doc = child("<main>本周课程讨论安排</main>");
+  vi.spyOn(
+    HTMLIFrameElement.prototype,
+    "contentDocument",
+    "get",
+  ).mockReturnValue(doc);
+  const previous = Object.getOwnPropertyDescriptor(
+    Element.prototype,
+    "scrollIntoView",
+  );
+  const scroll = vi.fn();
+  Object.defineProperty(Element.prototype, "scrollIntoView", {
+    configurable: true,
+    value: scroll,
+  });
+  try {
+    render(<ProductGallery />);
+    act(() =>
+      window.__SJTU_GALLERY__!.select("product-overview", { reveal: false }),
+    );
+    let frame = screen.getByTitle("学习概览 · 实际交互");
+    fireEvent.load(frame);
+    await act(() => vi.advanceTimersByTimeAsync(150));
+    expect(
+      (window.__SJTU_GALLERY__!.snapshot() as { ready: boolean }).ready,
+    ).toBe(true);
+    expect(scroll).not.toHaveBeenCalled();
+    act(() => window.__SJTU_GALLERY__!.select("product-overview"));
+    frame = screen.getByTitle("学习概览 · 实际交互");
+    fireEvent.load(frame);
+    await act(() => vi.advanceTimersByTimeAsync(150));
+    await act(() => vi.advanceTimersByTimeAsync(40));
+    expect(scroll).toHaveBeenCalledOnce();
+  } finally {
+    if (previous)
+      Object.defineProperty(Element.prototype, "scrollIntoView", previous);
+    else
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  }
+});

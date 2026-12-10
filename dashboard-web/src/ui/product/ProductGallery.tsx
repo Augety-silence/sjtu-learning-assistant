@@ -42,7 +42,7 @@ declare global {
     __SJTU_GALLERY_SCENE__?: { id?: string; view?: string; scenario?: string };
     __SJTU_GALLERY__?: {
       scenes: GalleryScene[];
-      select: (id: string) => void;
+      select: (id: string, options?: { reveal?: boolean }) => void;
       run: (id?: string, speed?: number) => Promise<StepEvidence[]>;
       pause: () => void;
       snapshot: () => unknown;
@@ -79,6 +79,7 @@ export function ProductGallery() {
   const evidence = useRef<StepEvidence[]>([]);
   const workspace = useRef<HTMLElement>(null);
   const revealWorkspace = useRef<{ id: string } | null>(null);
+  const allowAutomaticReveal = useRef(true);
   current.current = selected;
   const pause = useCallback(() => {
     controller.current?.abort();
@@ -89,10 +90,13 @@ export function ProductGallery() {
     if (pulseTimer.current) clearTimeout(pulseTimer.current);
   }, []);
   const select = useCallback(
-    (id: string) => {
+    (id: string, options?: { reveal?: boolean }) => {
       const scene = galleryScenes.find((s) => s.id === id);
       if (!scene) return;
-      revealWorkspace.current = { id: scene.id };
+      allowAutomaticReveal.current = options?.reveal !== false;
+      revealWorkspace.current = allowAutomaticReveal.current
+        ? { id: scene.id }
+        : null;
       pause();
       setPauseReason(null);
       if (pointer.current)
@@ -256,6 +260,7 @@ export function ProductGallery() {
             8000,
             {
               typeCharacters: true,
+              containScroll: !allowAutomaticReveal.current,
               reducedMotion: window.matchMedia(
                 "(prefers-reduced-motion: reduce)",
               ).matches,
@@ -387,7 +392,8 @@ export function ProductGallery() {
       () => {
         cancelAnimationFrame(align);
         align = requestAnimationFrame(() => {
-          if (!live || frame.current !== host) return;
+          if (!live || frame.current !== host || !allowAutomaticReveal.current)
+            return;
           const box = host.getBoundingClientRect();
           if (box.top < 0 || box.bottom > window.innerHeight)
             host.scrollIntoView?.({ block: "start", behavior: "instant" });

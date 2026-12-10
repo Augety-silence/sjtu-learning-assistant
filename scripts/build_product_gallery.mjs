@@ -1,4 +1,5 @@
 /** 本机逐页仿真导出。仅构建既有固定仓库，不部署、不替换生产 dist。 */
+import {mountScrollShowcase,getScrollModules} from "./product_gallery_scroll.mjs";
 import {build} from "../dashboard-web/node_modules/vite/dist/node/index.js";
 import {parse} from "../dashboard-web/node_modules/@babel/parser/lib/index.js";
 import {readFileSync,writeFileSync,mkdirSync,readdirSync,statSync,mkdtempSync,rmSync,lstatSync,realpathSync} from "node:fs";
@@ -102,7 +103,8 @@ function loadLocalResources(manifest){
  return result;
 }
 
-function runtime(resources,excerpts=null,localResources=null){
+function runtime(resources,excerpts=null,localResources=null,scrollMount=null,scrollModules=null){
+ window.__SJTU_SCROLL_SHOWCASE_ENABLED__=Boolean(scrollMount);
  window.__SJTU_LOCAL_EXCERPTS__=excerpts;
  window.__SJTU_LOCAL_RESOURCES__=localResources;
  const decoded=new Map(),urls=new Map(),working=new Set();
@@ -151,6 +153,16 @@ function runtime(resources,excerpts=null,localResources=null){
  }
  function style(path){return decode(path).replace(/url\((["']?)([^)'"\s]+)\1\)/g,(full,_quote,value)=>{const target=normalize(path,value);return target&&resources[target]?"url("+binary(target)+")":full;});}
  function pageGuard(){
+  // 演示壳按屏滚动；生产组件的自主滚动只留在各自iframe内部。
+  if(window.top.__SJTU_SCROLL_SHOWCASE_ENABLED__){
+   const scroll=window.Element?.prototype.scrollIntoView;
+   if(scroll)window.Element.prototype.scrollIntoView=function(options){
+    const settings=options&&typeof options==="object"?options:{block:options===false?"end":"start"};
+    return scroll.call(this,{...settings,container:"nearest"});
+   };
+   const focus=window.HTMLElement?.prototype.focus;
+   if(focus)window.HTMLElement.prototype.focus=function(options){return focus.call(this,{...options,preventScroll:true});};
+  }
   window.__SJTU_LOCAL_EXCERPTS__=window.top.__SJTU_LOCAL_EXCERPTS__||null;
   window.__SJTU_LOCAL_RESOURCES__=window.top.__SJTU_LOCAL_RESOURCES__||null;
   window.open=()=>null;
@@ -252,6 +264,7 @@ function runtime(resources,excerpts=null,localResources=null){
  window.__SJTU_GALLERY_DOCUMENTS__=documents;
  const main=documents["tests/fixtures/product-gallery.html"];
  document.open();document.write(main);document.close();
+ if(scrollMount)scrollMount(scrollModules);
 }
 function galleryInventory(excerpts, localResources){
  const directory=join(root,"src/ui/product");
@@ -285,9 +298,11 @@ const inventory=galleryInventory(excerpts,localResources);
 const localResourcePayload=JSON.stringify(localResources).replaceAll("<","\\u003c");
 const excerptPayload=JSON.stringify(excerpts).replaceAll("<","\\u003c");
 const payload=JSON.stringify(resources).replaceAll("<","\\u003c");
-const html='<!doctype html><html lang="zh-CN" data-ui-release="2"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>学习助手 · 全功能交互演示</title></head><body><script>('+runtime.toString()+')('+payload+','+excerptPayload+','+localResourcePayload+');<'+"/script></body></html>";
-const target=join(output,"SJTU-页面交互与动效验收.html");
+const scrollMode=process.argv.includes("--scroll");
+const scrollArguments=scrollMode?",("+mountScrollShowcase.toString()+"),("+getScrollModules.toString()+")":"";
+const html='<!doctype html><html lang="zh-CN" data-ui-release="2"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>学习助手 · 全功能交互演示</title></head><body><script>('+runtime.toString()+')('+payload+','+excerptPayload+','+localResourcePayload+scrollArguments+');<'+"/script></body></html>";
+const target=join(output,scrollMode?"SJTU-纵向功能演示.html":"SJTU-页面交互与动效验收.html");
 writeFileSync(target,html);
-const receipt={html:target,bytes:Buffer.byteLength(html),sha256:createHash("sha256").update(html).digest("hex"),htmlEntries:pages.length,galleryEntries:inventory.length,gallerySteps:inventory.reduce((sum,scene)=>sum+scene.steps,0),galleryIds:inventory.map(scene=>scene.id),resourceCount:Object.keys(resources).length,sourceRoot:repo,offline:true,localResourceCount:localResources?.resources.length||0,localResourceBytes:localResources?.resources.reduce((sum,item)=>sum+item.bytes,0)||0,localResourceErrors:localResources?.errors||[],localExcerptCounts:excerpts?Object.fromEntries(["courses","assignments","files","announcements"].map(key=>[key,excerpts[key].length])):null};
+const receipt={mode:scrollMode?"scroll":"gallery",html:target,bytes:Buffer.byteLength(html),sha256:createHash("sha256").update(html).digest("hex"),htmlEntries:pages.length,galleryEntries:inventory.length,gallerySteps:inventory.reduce((sum,scene)=>sum+scene.steps,0),galleryIds:inventory.map(scene=>scene.id),resourceCount:Object.keys(resources).length,sourceRoot:repo,offline:true,localResourceCount:localResources?.resources.length||0,localResourceBytes:localResources?.resources.reduce((sum,item)=>sum+item.bytes,0)||0,localResourceErrors:localResources?.errors||[],localExcerptCounts:excerpts?Object.fromEntries(["courses","assignments","files","announcements"].map(key=>[key,excerpts[key].length])):null};
 writeFileSync(join(output,"export-receipt.json"),JSON.stringify(receipt,null,2));
 console.log(JSON.stringify(receipt));

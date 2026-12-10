@@ -296,3 +296,26 @@ describe("已展开导航与真实展开操作", () => {
     ).rejects.toMatchObject({ name: "AbortError" });
   });
 });
+
+it("纵向嵌入只定位内部滚动容器，输入聚焦不带动宿主页", async () => {
+  document.body.innerHTML = "<input>";
+  const input = document.querySelector("input")!;
+  const focus = vi.spyOn(input, "focus");
+  const pending = playGalleryStep(
+    document,
+    { kind: "input", selector: "input", value: "复习", label: "输入关键词" },
+    new AbortController().signal,
+    () => Promise.resolve(),
+    0.01,
+    1000,
+    { typeCharacters: true, containScroll: true },
+  );
+  await vi.runAllTimersAsync();
+  expect((await pending).status).toBe("passed");
+  expect(input.scrollIntoView).toHaveBeenCalledWith({
+    block: "nearest",
+    behavior: "instant",
+    container: "nearest",
+  });
+  expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+});

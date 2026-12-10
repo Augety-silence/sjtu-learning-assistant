@@ -193,6 +193,8 @@ export function pageEvidence(doc: Document) {
 export type GalleryPlaybackOptions = {
   typeCharacters?: boolean;
   reducedMotion?: boolean;
+  /** 纵向展示只滚动内部容器，保持宿主页面位置。 */
+  containScroll?: boolean;
 };
 export async function playGalleryStep(
   doc: Document,
@@ -381,7 +383,11 @@ export async function playGalleryStep(
         "当前页面没有该可操作控件：" + (current.text || current.selector || ""),
     };
   assertActive();
-  target.scrollIntoView({ block: "nearest", behavior: "instant" });
+  target.scrollIntoView({
+    block: "nearest",
+    behavior: "instant",
+    ...(options.containScroll ? { container: "nearest" } : {}),
+  } as ScrollIntoViewOptions);
   try {
     const positioning = highlight(target);
     if (positioning) await awaitPosition(positioning);
@@ -418,7 +424,10 @@ export async function playGalleryStep(
               (_, index) => characters.slice(0, (index + 1) * stride).join(""),
             )
           : [desired];
-      if (options.typeCharacters) input.focus();
+      if (options.typeCharacters)
+        input.focus(
+          options.containScroll ? { preventScroll: true } : undefined,
+        );
       for (let index = 0; index < values.length; index++) {
         if (index > 0) await delay(45);
         assertActive();

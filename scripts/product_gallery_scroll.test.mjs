@@ -1,0 +1,167 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {JSDOM} from "../dashboard-web/node_modules/jsdom/lib/api.js";
+import {getScrollModules, mountScrollShowcase} from "./product_gallery_scroll.mjs";
+import {readFileSync} from "node:fs";
+import vm from "node:vm";
+
+const ids = ["product-overview","product-calendar-connect","product-materials","resource-real-ppt","resource-real-doc","product-knowledge","fixture-content-search","system-assignment-file","system-mail-send","workflow-cloud-backup","workflow-media-results","system-ai-artworks","system-ai-community-sidebar","system-ai-mcp","system-settings-general","fixture-ui-hardening","fixture-v2-matrix"];
+const scenes = ids.map(id => ({id,name:id,steps:[{label:"展示结果"}]}));
+test("滚动宿主内生产组件自主滚动和聚焦也不穿透iframe，普通演示不改",()=>{
+ const script=readFileSync(new URL('./build_product_gallery.mjs',import.meta.url),'utf8');
+ const guard=script.slice(script.indexOf('function pageGuard(){'),script.indexOf('\n function hostStartupGuard'));
+ for(const enabled of [true,false]){
+  const calls=[];
+  class Element {scrollIntoView(options){calls.push({kind:'scroll',options});}}
+  class HTMLElement extends Element {focus(options){calls.push({kind:'focus',options});}}
+  const child={Element,HTMLElement,top:{__SJTU_SCROLL_SHOWCASE_ENABLED__:enabled}};
+  vm.runInNewContext(guard+';pageGuard();',{window:child});
+  const target=new HTMLElement();target.scrollIntoView({block:'end',behavior:'smooth'});target.focus();
+  assert.equal(calls[0].options.container,enabled?'nearest':undefined);
+  assert.equal(calls[1].options?.preventScroll,enabled?true:undefined);
+ }
+});
+test("全部入口按模块唯一归属，六件本机文件可复用同一资源入口", () => {
+  const modules = getScrollModules(scenes);
+  assert.equal(modules.length,14);
+  const assigned = modules.flatMap(module=>module.scenes.map(scene=>scene.id));
+  assert.equal(assigned.length,ids.length);
+  assert.deepEqual(new Set(assigned),new Set(ids));
+  assert.equal(new Set(assigned).size,assigned.length);
+  assert.equal(modules.find(module=>module.id==="calendar").scene,"product-calendar-connect");
+  assert.equal(modules.find(module=>module.id==="assistant").scene,"system-ai-artworks");
+  assert.equal(modules.find(module=>module.id==="resources").scenes.length,2);
+});
+
+const sleep = ms => new Promise(resolve=>setTimeout(resolve,ms));
+async function fixture({reduce=false,holdRun=false,loading=false}={}) {
+  const dom = new JSDOM('<html><head></head><body><div id="root"><div class="gallery-stage"><iframe class="gallery-frame" data-ready="true"></iframe></div></div></body></html>', {url:"file:///private/tmp/test.html",runScripts:"outside-only",pretendToBeVisual:true});
+  const w=dom.window;
+  w.innerHeight=1000;
+  w.matchMedia=()=>({matches:reduce});
+  w.ResizeObserver=class{observe(){}disconnect(){this.disconnected=true;}};
+  let io, selected=ids[0], ready=!loading, runResolve, runCalls=0, paused=0;
+  const selectedCalls=[],scrolled=[];
+  let visible="overview";
+  w.IntersectionObserver=class{constructor(callback){io=callback;}observe(){}disconnect(){}};
+  w.Element.prototype.getBoundingClientRect=function(){const id=this.closest(".story-page")?.id;const top=id===visible?120:10000;return {left:420,top,right:1060,bottom:top+450,width:640,height:450};};
+  w.Element.prototype.scrollTo=function(options){this.scrollTop=options.top||0;this.scrollLeft=options.left||0;};
+  w.Element.prototype.scrollIntoView=function(options){scrolled.push({id:this.id,options});};
+  w.__SJTU_LOCAL_EXCERPTS__={courses:[{name:"真实课程名"}],assignments:[],files:[],capturedAt:"2026-12-09"};
+  w.__SJTU_GALLERY__={scenes,select:(id,options)=>{selected=id;selectedCalls.push({id,options});},pause:()=>{paused++;},snapshot:()=>({id:selected,ready,steps:[],host:{errors:[]}}),run:()=>{runCalls++;return holdRun?new Promise(resolve=>{runResolve=resolve;}):Promise.resolve([{label:"展示结果",status:"passed",after:"新增结果"}]);}};
+  w.eval("("+mountScrollShowcase.toString()+")("+getScrollModules.toString()+")");
+  const notify=id=>{visible=id;io([]);};
+  await sleep(100);
+  return {w,dom,notify,selectedCalls,scrolled,ready:()=>{ready=true;},resolve:rows=>runResolve(rows),calls:()=>({runCalls,paused}),cleanup:()=>{w.__SJTU_SCROLL_SHOWCASE__.cleanup();dom.window.close();}};
+}
+test("进入模块只挂载一个生产预览，等比640×450且不抢用户滚动", async()=>{
+  const f=await fixture({reduce:true});
+  try {
+    assert.equal(f.w.document.querySelectorAll("iframe.gallery-frame").length,1);
+    assert.equal(f.w.__SJTU_SCROLL_SHOWCASE__.snapshot().active,"overview");
+    assert.equal(f.w.document.querySelector(".story-live").style.width,"640px");
+    assert.equal(f.w.document.querySelector("#root").style.transform,"scale(0.5)");
+    assert.deepEqual(JSON.parse(JSON.stringify(f.selectedCalls[0])),{id:"product-overview",options:{reveal:false}});
+    assert.equal(f.scrolled.length,0);
+    assert.ok(f.w.document.querySelector(".story-local").textContent.includes("2026-12-09"));
+  } finally {f.cleanup();}
+});
+test("页面未就绪时没有自动点击，就绪后才开始",async()=>{
+  const f=await fixture({loading:true});
+  try {
+    await sleep(700);assert.equal(f.calls().runCalls,0);
+    assert.equal(f.w.__SJTU_SCROLL_SHOWCASE__.snapshot().status,"loading");
+    f.ready();await sleep(750);
+    assert.equal(f.calls().runCalls,1);
+    assert.equal(f.w.__SJTU_SCROLL_SHOWCASE__.snapshot().status,"complete");
+  } finally {f.cleanup();}
+});
+test("快速经过多个模块后只有最后一页播放，离开取消未到点击",async()=>{
+  const f=await fixture();
+  try {
+    f.notify("calendar");f.notify("materials");f.notify("calendar");
+    await sleep(750);
+    assert.equal(f.calls().runCalls,1);
+    assert.equal(f.w.__SJTU_SCROLL_SHOWCASE__.snapshot().active,"calendar");
+    f.notify("none");await sleep(700);
+    assert.equal(f.w.__SJTU_SCROLL_SHOWCASE__.snapshot().active,null);
+    assert.equal(f.calls().runCalls,1);
+    assert.equal(f.w.document.querySelector(".story-live").hidden,true);
+  } finally {f.cleanup();}
+});
+test("旧播放返回结果不会覆盖新模块，失败按步骤显示",async()=>{
+  const f=await fixture({holdRun:true});
+  try {
+    await sleep(700);assert.equal(f.calls().runCalls,1);
+    f.notify("calendar");
+    f.resolve([{label:"旧失败",status:"failed"}]);await sleep(100);
+    assert.equal(f.w.__SJTU_SCROLL_SHOWCASE__.snapshot().active,"calendar");
+    assert.notEqual(f.w.__SJTU_SCROLL_SHOWCASE__.snapshot().status,"failed");
+    await sleep(650);
+    f.resolve([{label:"当前失败",status:"failed",detail:"资源未加载"}]);await sleep(30);
+    assert.equal(f.w.__SJTU_SCROLL_SHOWCASE__.snapshot().status,"failed");
+    assert.ok(f.w.document.querySelector("#calendar .story-records").textContent.includes("资源未加载"));
+  } finally {f.cleanup();}
+});
+test("减少动态效果不自动播放，亲自操作不重置当前输入，重播明确重置",async()=>{
+  const f=await fixture({reduce:true});
+  try {
+    await sleep(650);assert.equal(f.calls().runCalls,0);
+    f.w.document.querySelector("#overview [data-action=manual]").click();
+    assert.equal(f.selectedCalls.length,1);
+    assert.equal(f.w.document.querySelector(".story-live").inert,false);
+    assert.equal(f.w.document.querySelector(".story-live").dataset.manual,"true");
+    f.w.document.querySelector("#overview [data-action=replay]").click();await sleep(750);
+    assert.equal(f.selectedCalls.length,2);
+    assert.equal(f.calls().runCalls,1);
+    assert.equal(f.w.__SJTU_SCROLL_SHOWCASE__.snapshot().status,"complete");
+  } finally {f.cleanup();}
+});
+test("边界通知不会反复重开当前模块，暂停与卸载取消未来播放",async()=>{
+  const f=await fixture();
+  try {
+    for(let i=0;i<10;i++)f.notify("overview");
+    assert.equal(f.selectedCalls.length,1);
+    f.w.document.querySelector("#overview [data-action=pause]").click();await sleep(750);
+    assert.equal(f.calls().runCalls,0);
+    f.w.document.querySelector("#overview [data-action=replay]").click();
+    f.w.__SJTU_SCROLL_SHOWCASE__.cleanup();await sleep(750);
+    assert.equal(f.calls().runCalls,0);
+  } finally {f.cleanup();}
+});
+
+test("加载期间点击亲自操作仍等待真实Document就绪且不自动播放",async()=>{
+  const f=await fixture({loading:true});
+  try {
+    f.w.document.querySelector("#overview [data-action=manual]").click();
+    f.ready();await sleep(200);
+    const s=f.w.__SJTU_SCROLL_SHOWCASE__.snapshot();
+    assert.equal(s.previewDocumentReady,true);
+    assert.equal(s.status,"ready");
+    assert.equal(f.calls().runCalls,0);
+  } finally {f.cleanup();}
+});
+test("初始手动激活未就绪时旧页面不能点击",async()=>{
+  const f=await fixture({reduce:true,loading:true});
+  try {
+    assert.equal(f.w.document.querySelector(".story-live").inert,true);
+    f.ready();await sleep(200);
+    assert.equal(f.w.document.querySelector(".story-live").inert,false);
+    assert.equal(f.w.__SJTU_SCROLL_SHOWCASE__.snapshot().previewDocumentReady,true);
+  } finally {f.cleanup();}
+});
+test("非当前模块加载期间放大再收起，手动意图和Document就绪不丢失",async()=>{
+  const f=await fixture({loading:true});
+  try {
+    f.w.document.querySelector("#calendar [data-action=expand]").click();
+    f.ready();await sleep(200);
+    let s=f.w.__SJTU_SCROLL_SHOWCASE__.snapshot();
+    assert.equal(s.active,"calendar");assert.equal(s.previewDocumentReady,true);
+    assert.equal(f.w.document.querySelector(".story-shell").inert,true);
+    assert.equal(s.status,"ready");assert.equal(f.calls().runCalls,0);
+    f.notify("calendar");f.w.document.querySelector(".story-close").click();await sleep(100);
+    s=f.w.__SJTU_SCROLL_SHOWCASE__.snapshot();
+    assert.equal(s.active,"calendar");assert.equal(s.previewDocumentReady,true);
+    assert.equal(f.w.document.querySelector(".story-shell").inert,false);
+  } finally {f.cleanup();}
+});
