@@ -1,0 +1,72 @@
+/** 展示文案与入口归属。自包含，供单文件 HTML 序列化使用。 */
+export function getScrollModules(scenes) {
+  const groups = [
+    ["overview", "学习概览", "课程、消息和待办，一眼看清。", "product-overview", ["product-overview", "product-loading"]],
+    ["calendar", "日程安排", "连接本机课表，再添一项自己的计划。", "product-calendar-connect", ["product-calendar-connect", "product-calendar", "product-timetable-import"]],
+    ["materials", "课程资料", "打开讲义，用关键词找到需要的内容。", "product-materials", ["product-materials"]],
+    ["resources", "本机资料", "把真实文件带进来，直接打开阅读。", "", []],
+    ["knowledge", "课程知识库", "搜索知识，再跳到下一处相关段落。", "fixture-content-search", ["product-knowledge", "workflow-knowledge-sync", "fixture-content-search", "fixture-knowledge-reader-audit", "fixture-knowledge-results-smoke", "fixture-slide-search-check"]],
+    ["assignments", "作业中心", "读清任务要求，准备文件并预演提交。", "system-assignment-file", ["product-assignments", "system-assignment-file", "system-assignment-url"]],
+    ["messages", "消息与邮件", "读完课程通知，接着写好一封回复。", "system-mail-send", ["product-messages", "system-mail-send", "fixture-message-center"]],
+    ["cloud", "交大云盘", "连接本地目录，让课程资料有序同步。", "workflow-cloud-backup", ["product-backup", "workflow-cloud-backup", "fixture-current-term-md", "fixture-markdown-progress"]],
+    ["media", "视频与字幕", "从一段课程视频，生成字幕和学习材料。", "workflow-media-results", ["product-videos", "workflow-media-cancel", "workflow-media-results", "fixture-subtitle-player", "fixture-transcript-reader-audit"]],
+    ["assistant", "AI 与作品", "从一次提问，走到一份可阅读的作品。", "system-ai-artworks", ["product-ai-chat", "system-ai-artworks", "system-ai-workspace", "fixture-ai-execution", "fixture-aime-execution", "fixture-chat-steering", "fixture-office-output", "fixture-financial-excel"]],
+    ["web", "网页与水源", "点开网页，在 AI 右侧继续阅读。", "system-ai-community-sidebar", ["product-campus-web", "system-ai-community-sidebar"]],
+    ["mcp", "MCP 接入", "连接学习工具，马上查询课程资料。", "system-ai-mcp", ["system-ai-mcp", "fixture-mcp-config"]],
+    ["settings", "个性化设置", "调整字号和偏好，立即看到变化。", "system-settings-general", ["product-settings", "system-settings-general", "system-settings-ai"]],
+    ["details", "交互反馈", "加载、重试与操作结果，都有回应。", "fixture-ui-hardening", []],
+  ];
+  const used = new Set();
+  const modules = groups.map(([id, title, description, preferred, ids]) => {
+    const items = scenes.filter(scene => ids.includes(scene.id) || id === "resources" && scene.id.startsWith("resource-"));
+    for (const item of items) used.add(item.id);
+    return {
+      id,
+      title,
+      headline: title,
+      description,
+      scene: items.find(item => item.id === preferred)?.id || items[0]?.id,
+      scenes: items,
+      documentSearch: id === "materials" || id === "knowledge",
+      documentAppearance: id === "materials" ? 1 : id === "resources" ? 2 : id === "knowledge" ? 3 : null,
+    };
+  });
+  const final = modules.at(-1);
+  final.scenes = scenes.filter(scene => !used.has(scene.id));
+  final.scene = final.scenes.find(scene => scene.id === "fixture-ui-hardening")?.id || final.scenes[0]?.id;
+  return modules.filter(module => module.scenes.length);
+}
+
+/** 仅裁剪自动演示步骤；原场景与应用的手动搜索能力保持原样。 */
+export function getScrollPlaybackPlan(scene, module) {
+  const searchSelector = /content-search-count|data-search-current|aria-label=["'](?:搜索文档(?:正文)?|下一个匹配|上一个匹配|清除搜索)["']/;
+  const inputSelector = /aria-label=["']搜索文档(?:正文)?["']/;
+  const nextSelector = /aria-label=["']下一个匹配["']/;
+  const resetSelector = /aria-label=["'](?:上一个匹配|清除搜索)["']/;
+  const stepIndices = [];
+  let started = false, advanced = false, finished = false;
+  for (const [index, step] of scene.steps.entries()) {
+    const selector = step.selector || "";
+    if (module.id === "web") {
+      const closesSidebar = step.kind === "click" && /^button\[aria-label=["']关闭辅助侧栏["']\]$/.test(selector.trim());
+      const assertsSidebarClosed = step.kind === "observe" && step.absent === true && /^aside\[aria-label=["']AI 辅助侧栏["']\]$/.test(selector.trim());
+      if (closesSidebar || assertsSidebarClosed) continue;
+    }
+    if (!searchSelector.test(selector)) {
+      stepIndices.push(index);
+      continue;
+    }
+    if (!module.documentSearch || finished) continue;
+    if (step.kind === "input" && inputSelector.test(selector)) {
+      if (started) {finished = true; continue;}
+      started = true;
+    }
+    if (step.kind === "click" && resetSelector.test(selector)) {finished = true; continue;}
+    if (step.kind === "click" && nextSelector.test(selector)) {
+      if (advanced) {finished = true; continue;}
+      advanced = true;
+    }
+    stepIndices.push(index);
+  }
+  return {sceneId: scene.id, stepIndices, total: stepIndices.length};
+}

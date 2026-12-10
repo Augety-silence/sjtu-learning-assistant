@@ -3,7 +3,9 @@
 .sidebar-websites summary::-webkit-details-marker { display: none; }
 .sidebar-websites summary > svg:last-child { margin-left: auto; }
 .sidebar-websites nav { display: grid; gap: 2px; padding: 2px 0 4px 10px; }
-.sidebar-websites nav button { min-width: 0; padding-block: 7px; }
+.sidebar-websites nav button { display: flex; align-items: center; gap: 9px; width: 100%; min-width: 0; padding: 7px 10px; text-align: left; }
+.sidebar-websites nav button > svg { flex-shrink: 0; }
+.sidebar-websites nav button > span { min-width: 0; overflow-wrap: anywhere; }
 .sidebar-websites summary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: 5px; }
 
 .ai-websites { max-height: 230px; overflow: auto; scrollbar-gutter: stable; }

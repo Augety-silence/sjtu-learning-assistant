@@ -13,6 +13,7 @@ import {
   galleryHostEvidence,
   ProductGallery,
 } from "@/ui/product/ProductGallery";
+import * as playback from "@/ui/product/productGalleryPlayback";
 import { galleryScenes } from "@/ui/product/productGalleryScenes";
 
 beforeEach(() => {
@@ -409,4 +410,81 @@ it("滚动展示选择可关闭自动定位，普通目录重新选择仍定位"
     else
       delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
   }
+});
+
+it("按步骤计划仅执行增量流程，不触发排除的正文搜索", async () => {
+  const scene = galleryScenes[0];
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  const before = scene.steps;
+  scene.steps = [
+    { kind: "click", label: "打开资料", selector: "#open" },
+    { kind: "input", label: "重复搜索", selector: "#search", value: "关键词" },
+    { kind: "click", label: "阅读结果", selector: "#read" },
+  ];
+  const execute = vi
+    .spyOn(playback, "playGalleryStep")
+    .mockImplementation(async (_doc, step) => ({
+      label: step.label,
+      status: "passed",
+      detail: "实际选择步骤",
+    }));
+  vi.spyOn(playback, "waitForGalleryReady").mockResolvedValue();
+  try {
+    render(<ProductGallery />);
+    const frame = document.querySelector(
+      "iframe.gallery-frame",
+    ) as HTMLIFrameElement;
+    const doc = child("<main>资料内容</main>");
+    Object.defineProperty(frame, "contentDocument", {
+      configurable: true,
+      get: () => doc,
+    });
+    fireEvent.load(frame);
+    const run = window.__SJTU_GALLERY__!.run as (
+      id: string,
+      speed: number,
+      options: { stepIndices: number[] },
+    ) => Promise<playback.StepEvidence[]>;
+    let rows: playback.StepEvidence[] = [];
+    await act(async () => {
+      rows = await run(scene.id, 1, { stepIndices: [0, 2] });
+    });
+    expect(execute.mock.calls.map((call) => call[1].label)).toEqual([
+      "打开资料",
+      "阅读结果",
+    ]);
+    expect(rows.map((row) => row.label)).toEqual(["打开资料", "阅读结果"]);
+    expect(scene.steps).toHaveLength(3);
+  } finally {
+    scene.steps = before;
+  }
+});
+it("无效步骤计划在执行前给出失败，避免重复点击", async () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  const execute = vi
+    .spyOn(playback, "playGalleryStep")
+    .mockResolvedValue({ label: "步骤", status: "passed", detail: "结果" });
+  vi.spyOn(playback, "waitForGalleryReady").mockResolvedValue();
+  render(<ProductGallery />);
+  const frame = document.querySelector(
+    "iframe.gallery-frame",
+  ) as HTMLIFrameElement;
+  const doc = child("<main>课程</main>");
+  Object.defineProperty(frame, "contentDocument", {
+    configurable: true,
+    get: () => doc,
+  });
+  fireEvent.load(frame);
+  const run = window.__SJTU_GALLERY__!.run as (
+    id: string,
+    speed: number,
+    options: { stepIndices: number[] },
+  ) => Promise<playback.StepEvidence[]>;
+  let rows: playback.StepEvidence[] = [];
+  await act(async () => {
+    rows = await run(galleryScenes[0].id, 1, { stepIndices: [0, 0] });
+  });
+  expect(execute).not.toHaveBeenCalled();
+  expect(rows[0].status).toBe("failed");
+  expect(rows[0].detail).toContain("步骤");
 });

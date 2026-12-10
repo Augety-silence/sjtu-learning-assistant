@@ -43,7 +43,11 @@ declare global {
     __SJTU_GALLERY__?: {
       scenes: GalleryScene[];
       select: (id: string, options?: { reveal?: boolean }) => void;
-      run: (id?: string, speed?: number) => Promise<StepEvidence[]>;
+      run: (
+        id?: string,
+        speed?: number,
+        options?: { stepIndices?: number[] },
+      ) => Promise<StepEvidence[]>;
       pause: () => void;
       snapshot: () => unknown;
     };
@@ -164,7 +168,7 @@ export function ProductGallery() {
     return () => observer.disconnect();
   }, [width]);
   const run = useCallback(
-    async (id?: string, speed = 1) => {
+    async (id?: string, speed = 1, options?: { stepIndices?: number[] }) => {
       pause();
       setPauseReason(null);
       if (document.visibilityState === "hidden") {
@@ -176,7 +180,39 @@ export function ProductGallery() {
       const scene = id
         ? galleryScenes.find((s) => s.id === id)
         : current.current;
-      if (!scene) return [];
+      if (!scene) {
+        controller.current = null;
+        return [];
+      }
+      const indices = options?.stepIndices;
+      if (
+        indices !== undefined &&
+        (!Array.isArray(indices) ||
+          indices.some(
+            (index, position) =>
+              !Number.isInteger(index) ||
+              index < 0 ||
+              index >= scene.steps.length ||
+              (position > 0 && index <= indices[position - 1]),
+          ))
+      ) {
+        const failed: StepEvidence[] = [
+          {
+            label: "选择演示流程",
+            status: "failed",
+            detail: "演示步骤计划无效，请重新打开当前流程",
+          },
+        ];
+        controller.current = null;
+        setPlaying(false);
+        setResults(failed);
+        evidence.current = failed;
+        return failed;
+      }
+      const chosenSteps =
+        indices === undefined
+          ? scene.steps
+          : indices.map((index) => scene.steps[index]);
       if (scene.id !== current.current.id) {
         revealWorkspace.current = { id: scene.id };
         flushSync(() => {
@@ -225,7 +261,7 @@ export function ProductGallery() {
       setResults([]);
       evidence.current = records;
       try {
-        for (const step of scene.steps) {
+        for (const step of chosenSteps) {
           if (
             cancel.signal.aborted ||
             current.current.id !== scene.id ||

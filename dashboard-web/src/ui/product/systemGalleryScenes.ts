@@ -53,6 +53,11 @@ const scene = (
 });
 
 export const aiCommunityReadingSteps: GalleryStep[] = [
+  {
+    ...click("展开AI网页菜单", ".ai-websites summary"),
+    skipIfVisible:
+      ".sidebar-websites button[aria-label='在AI侧栏打开水源社区']",
+  },
   click("点击左侧网页栏水源入口", "button[aria-label='在AI侧栏打开水源社区']"),
   observe("水源贴入统一AI侧栏", "aside[aria-label='AI 辅助侧栏']", "社区阅读"),
   observe("顶部社区阅读已选中", "#ai-side-tab-community[aria-selected='true']"),

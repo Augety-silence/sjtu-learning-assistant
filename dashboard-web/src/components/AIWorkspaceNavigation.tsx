@@ -220,7 +220,7 @@ export function AIWorkspaceNavigation({
         ))}
       </div>
       {onWebsite && (
-        <details className="sidebar-websites ai-websites" open>
+        <details className="sidebar-websites ai-websites">
           <summary>
             <Globe size={16} aria-hidden="true" />
             <span>网页</span>
@@ -233,7 +233,10 @@ export function AIWorkspaceNavigation({
                 className="sidebar-nav-item"
                 key={website.id}
                 aria-label={`在AI侧栏打开${website.label}`}
-                onClick={() => {
+                onClick={(event) => {
+                  event.currentTarget
+                    .closest("details")
+                    ?.removeAttribute("open");
                   setPicker(false);
                   onWebsite(website.id);
                   onClose();

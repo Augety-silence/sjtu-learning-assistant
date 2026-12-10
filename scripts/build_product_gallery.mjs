@@ -1,5 +1,7 @@
 /** 本机逐页仿真导出。仅构建既有固定仓库，不部署、不替换生产 dist。 */
 import {mountScrollShowcase,getScrollModules} from "./product_gallery_scroll.mjs";
+import {getScrollPlaybackPlan} from "./product_gallery_scroll_content.mjs";
+import {getScrollShowcaseStyle} from "./product_gallery_scroll_style.mjs";
 import {build} from "../dashboard-web/node_modules/vite/dist/node/index.js";
 import {parse} from "../dashboard-web/node_modules/@babel/parser/lib/index.js";
 import {readFileSync,writeFileSync,mkdirSync,readdirSync,statSync,mkdtempSync,rmSync,lstatSync,realpathSync} from "node:fs";
@@ -103,7 +105,7 @@ function loadLocalResources(manifest){
  return result;
 }
 
-function runtime(resources,excerpts=null,localResources=null,scrollMount=null,scrollModules=null){
+function runtime(resources,excerpts=null,localResources=null,scrollMount=null,scrollModules=null,scrollPlan=null,scrollStyle=null){
  window.__SJTU_SCROLL_SHOWCASE_ENABLED__=Boolean(scrollMount);
  window.__SJTU_LOCAL_EXCERPTS__=excerpts;
  window.__SJTU_LOCAL_RESOURCES__=localResources;
@@ -264,7 +266,7 @@ function runtime(resources,excerpts=null,localResources=null,scrollMount=null,sc
  window.__SJTU_GALLERY_DOCUMENTS__=documents;
  const main=documents["tests/fixtures/product-gallery.html"];
  document.open();document.write(main);document.close();
- if(scrollMount)scrollMount(scrollModules);
+ if(scrollMount)scrollMount(scrollModules,scrollPlan,scrollStyle);
 }
 function galleryInventory(excerpts, localResources){
  const directory=join(root,"src/ui/product");
@@ -299,7 +301,7 @@ const localResourcePayload=JSON.stringify(localResources).replaceAll("<","\\u003
 const excerptPayload=JSON.stringify(excerpts).replaceAll("<","\\u003c");
 const payload=JSON.stringify(resources).replaceAll("<","\\u003c");
 const scrollMode=process.argv.includes("--scroll");
-const scrollArguments=scrollMode?",("+mountScrollShowcase.toString()+"),("+getScrollModules.toString()+")":"";
+const scrollArguments=scrollMode?",("+mountScrollShowcase.toString()+"),("+getScrollModules.toString()+"),("+getScrollPlaybackPlan.toString()+"),("+getScrollShowcaseStyle.toString()+")":"";
 const html='<!doctype html><html lang="zh-CN" data-ui-release="2"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>学习助手 · 全功能交互演示</title></head><body><script>('+runtime.toString()+')('+payload+','+excerptPayload+','+localResourcePayload+scrollArguments+');<'+"/script></body></html>";
 const target=join(output,scrollMode?"SJTU-纵向功能演示.html":"SJTU-页面交互与动效验收.html");
 writeFileSync(target,html);

@@ -129,6 +129,7 @@ it("展开左导航后打开网页即时关闭遮罩，快速选站点保留最�
   await screen.findByRole("button", { name: "打开对话导航" });
   fireEvent.click(screen.getByRole("button", { name: "打开对话导航" }));
   const nav = screen.getByRole("complementary", { name: "AI 助手导航" });
+  fireEvent.click(nav.querySelector(".ai-websites summary")!);
   fireEvent.click(
     within(nav).getByRole("button", { name: "在AI侧栏打开水源社区" }),
   );
@@ -170,3 +171,26 @@ it("展开左导航后打开网页即时关闭遮罩，快速选站点保留最�
     screen.getByRole("tab", { name: "社区阅读" }).getAttribute("aria-selected"),
   ).toBe("true");
 }, 10000);
+
+it("网页默认收纳，展开选择后在右侧呈现并收起入口", async () => {
+  render(<ProductPreview view="ai-chat" />);
+  await screen.findByRole("button", { name: "打开对话导航" });
+  fireEvent.click(screen.getByRole("button", { name: "打开对话导航" }));
+  const nav = screen.getByRole("complementary", { name: "AI 助手导航" });
+  const group = nav.querySelector(".ai-websites") as HTMLDetailsElement;
+  expect(group.open).toBe(false);
+  fireEvent.click(group.querySelector("summary")!);
+  expect(group.open).toBe(true);
+  fireEvent.click(
+    within(nav).getByRole("button", { name: "在AI侧栏打开水源社区" }),
+  );
+  expect(group.open).toBe(false);
+  await waitFor(() =>
+    expect(
+      screen.getAllByRole("complementary", { name: "AI 辅助侧栏" }),
+    ).toHaveLength(1),
+  );
+  expect(
+    screen.getByRole("tab", { name: "社区阅读" }).getAttribute("aria-selected"),
+  ).toBe("true");
+});
