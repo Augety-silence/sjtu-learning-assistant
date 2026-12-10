@@ -203,6 +203,33 @@ export async function playGalleryStep(
   maxWaitMs = 8000,
   options: GalleryPlaybackOptions = {},
 ): Promise<StepEvidence> {
+  if (signal.aborted) throw new DOMException("播放已停止", "AbortError");
+  if (step.skipIfVisible) {
+    const achieved = documents(doc)
+      .flatMap((current) =>
+        Array.from(current.querySelectorAll(step.skipIfVisible!)),
+      )
+      .find((element) => {
+        const rect = element.getBoundingClientRect();
+        const view = element.ownerDocument.defaultView!;
+        return (
+          visible(element) &&
+          rect.height > 0 &&
+          rect.right > 0 &&
+          rect.bottom > 0 &&
+          rect.left < view.innerWidth &&
+          rect.top < view.innerHeight
+        );
+      });
+    if (achieved)
+      return {
+        label: step.label,
+        status: "passed",
+        detail: "目标区域已经可见，可继续操作",
+        changed: false,
+        after: targetEvidence(achieved),
+      };
+  }
   const before = pageEvidence(doc);
   const reducedMotion =
     options.reducedMotion ??

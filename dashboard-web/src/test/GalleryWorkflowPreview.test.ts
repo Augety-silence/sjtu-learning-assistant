@@ -13,6 +13,7 @@ import { createProductData } from "@/ui/product/fixtures";
 import type { GalleryLocalResource } from "@/ui/product/galleryLocalResources";
 import { createGallerySettingsPreview } from "@/ui/product/gallerySettingsPreview";
 import { createGalleryWorkflowPreview } from "@/ui/product/galleryWorkflowPreview";
+import { createPreviewBridge } from "@/ui/product/PreviewBridge";
 
 function setup() {
   const data = createProductData();
@@ -50,9 +51,39 @@ function localData() {
 afterEach(() => {
   vi.useRealTimers();
   delete window.__SJTU_LOCAL_RESOURCES__;
+  delete window.__SJTU_GALLERY_SCENE__;
 });
 
 describe("隔离归档、知识与媒体工作流", () => {
+  it("媒体场景以对象身份保留慢速操作窗口，随后回读新增材料", async () => {
+    vi.useFakeTimers();
+    window.__SJTU_GALLERY_SCENE__ = { id: "workflow-media-cancel" };
+    const { read } = setup();
+    const first = await read<TranscriptBatch>("transcript_playback_prepare", {
+      source_id: "visual-video-1",
+      course_id: 1001,
+    });
+    vi.advanceTimersByTime(16000);
+    expect(
+      await read("transcript_batch_get", { batch_id: first.id }),
+    ).toMatchObject({
+      jobs: [expect.objectContaining({ status: "organizing" })],
+    });
+    vi.advanceTimersByTime(2500);
+    expect(
+      await read("transcript_batch_get", { batch_id: first.id }),
+    ).toMatchObject({
+      jobs: [expect.objectContaining({ status: "completed" })],
+    });
+    expect(
+      await read("transcript_artifacts", { job_id: first.jobs[0].id }),
+    ).toMatchObject({
+      items: expect.arrayContaining([
+        expect.objectContaining({ kind: "lesson" }),
+      ]),
+    });
+  });
+
   it("归档真实节选资源后列表和详情可回读，同幂等键不会重复归档", async () => {
     localData();
     const { read } = setup();
@@ -333,4 +364,36 @@ describe("隔离归档、知识与媒体工作流", () => {
       await read("academic_export_reveal", { token: "unknown" }),
     ).toBeUndefined();
   });
+});
+
+it("实际仿真桥接让媒体导出进入PDF作品预览，未知凭证仍反馈错误", async () => {
+  const bridge = createPreviewBridge();
+  const opened = vi.fn();
+  window.addEventListener("sjtu-gallery-artwork-open", opened);
+  try {
+    const result = await bridge.invoke<{ reveal_token: string }>(
+      "video_slides_pdf",
+      {
+        source_id: "visual-video-1",
+      },
+    );
+    expect(result.ok).toBe(true);
+    const preview = await bridge.invoke("academic_export_reveal", {
+      token: result.data!.reveal_token,
+    });
+    expect(preview.ok).toBe(true);
+    expect(opened).toHaveBeenCalledOnce();
+    expect((opened.mock.calls[0][0] as CustomEvent).detail).toMatchObject({
+      simulation: true,
+      preview: {
+        kind: "pdf",
+        data_url: expect.stringMatching(/^data:application\/pdf/),
+      },
+    });
+    expect(
+      (await bridge.invoke("academic_export_reveal", { token: "unknown" })).ok,
+    ).toBe(false);
+  } finally {
+    window.removeEventListener("sjtu-gallery-artwork-open", opened);
+  }
 });

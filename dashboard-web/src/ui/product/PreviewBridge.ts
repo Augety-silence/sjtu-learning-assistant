@@ -233,6 +233,10 @@ export function createPreviewBridge(
             });
           }
         }
+        if (action === "academic_export_reveal") {
+          const value = await workflowReader(action, payload);
+          if (value !== undefined) return succeed(value);
+        }
         for (const reader of stateReaders) {
           const value = await reader(action, payload);
           if (value !== undefined) return succeed(value);

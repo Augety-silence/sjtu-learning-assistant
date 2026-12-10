@@ -401,7 +401,7 @@ export function ScheduleGrid({
                     type="button"
                     key={`${e.source}:${e.id}`}
                     data-schedule-source={scheduleSource(e)}
-                    className={`v2-calendar-event v2-timed-event ${lanes > 2 ? "is-crowded" : ""} ${lanes > 1 ? "is-conflicting" : ""} ${e.eventType || "personal"} ${ended(e) ? "is-past" : ""}`}
+                    className={`v2-calendar-event v2-timed-event ${end - start < 60 ? "is-short" : ""} ${lanes > 2 ? "is-crowded" : ""} ${lanes > 1 ? "is-conflicting" : ""} ${e.eventType || "personal"} ${ended(e) ? "is-past" : ""}`}
                     title={`${scheduleSourceLabel(e)} · ${e.title} · ${stamp(Math.floor(start))}–${stamp(Math.floor(end))}`}
                     style={{
                       top: (start / 60) * HOUR_HEIGHT,

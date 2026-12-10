@@ -1,6 +1,13 @@
 import { getLocalExcerpts } from "./localExcerptPreview";
 import type { GalleryScene } from "./productGalleryScenes";
 
+// 手动新增放在同周周五空档，课程名称真实，时段仍是演示编排。
+function manualStudyDate() {
+  const day = new Date();
+  day.setDate(day.getDate() - ((day.getDay() + 6) % 7) + 4);
+  return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
+}
+
 export const academicGalleryScenes: GalleryScene[] = [
   {
     id: "product-calendar-connect",
@@ -82,6 +89,12 @@ export const academicGalleryScenes: GalleryScene[] = [
         selector: ".v2-event-form label:first-child input",
         value: "课件复习 · 手动添加",
         label: "人为输入新增日程标题",
+      },
+      {
+        kind: "input",
+        selector: "input[aria-label='日期']",
+        value: manualStudyDate(),
+        label: "选择同周周五的独立学习空档",
       },
       {
         kind: "input",

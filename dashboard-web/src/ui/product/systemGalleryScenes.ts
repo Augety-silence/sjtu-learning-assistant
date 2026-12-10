@@ -33,8 +33,10 @@ const closedPreview = (): GalleryStep => ({
   absent: true,
 });
 const card = ".ai-file-change[aria-label='文件修改提议：课程复习计划.docx']";
-const openNavigation = () =>
-  click("打开统一AI导航", "button[aria-label='打开对话导航']");
+const openNavigation = (): GalleryStep => ({
+  ...click("打开统一AI导航", "button[aria-label='打开对话导航']"),
+  skipIfVisible: ".ai-sidebar",
+});
 const navigate = (text: string) =>
   click(
     "进入" + text,

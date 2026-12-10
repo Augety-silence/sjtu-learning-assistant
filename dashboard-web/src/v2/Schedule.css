@@ -78,3 +78,8 @@
 .v2-schedule:has(.v2-schedule-sync-summary) .v2-schedule-layout{--v2-calendar-height:calc(100dvh - 290px)}
 @media(max-width:1050px){.v2-schedule:has(.v2-schedule-sync-summary) .v2-schedule-layout{--v2-calendar-height:calc(100dvh - 318px)}}
 @media(max-width:699px){.v2-schedule:has(.v2-schedule-sync-summary) .v2-schedule-layout{--v2-calendar-height:calc(100dvh - 300px)}}
+
+/* 短日程保持真实时长高度，两行内容在32px格子内完整显示。 */
+.v2-timed-event.is-short{padding-block:2px}
+.v2-timed-event.is-short strong{font-size:11px;line-height:14px}
+.v2-timed-event.is-short time{font-size:9px;line-height:12px}

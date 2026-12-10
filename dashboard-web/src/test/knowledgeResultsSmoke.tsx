@@ -1,10 +1,8 @@
 /** 合成数据 UI 验收；没有真实课程或外部模型请求。 */
 
-import { FolderSync, HardDrive } from "lucide-react";
 import ReactDOM from "react-dom/client";
 import { CompiledKnowledgeBrowser } from "@/components/CompiledKnowledgeBrowser";
 import { ToastProvider } from "@/components/Toast";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/Tabs";
 
 const source = {
   id: "automatic-courses",
@@ -92,20 +90,12 @@ if (root)
   ReactDOM.createRoot(root).render(
     <ToastProvider>
       <main style={{ padding: 16 }}>
-        <div className="drive-page-head">
-          <Tabs defaultValue="files">
-            <TabsList indicator aria-label="交大云盘视图">
-              <TabsTrigger value="files">
-                <HardDrive className="drive-tab-icon" aria-hidden="true" />
-                我的文件
-              </TabsTrigger>
-              <TabsTrigger value="sync">
-                <FolderSync className="drive-tab-icon" aria-hidden="true" />
-                本地同步
-              </TabsTrigger>
-            </TabsList>
-          </Tabs>
-        </div>
+        <header style={{ marginBottom: 16 }}>
+          <h1 style={{ fontSize: 18, fontWeight: 600 }}>
+            课程知识库 · 查询结果
+          </h1>
+          <p>合成知识资料，支持正文搜索、结果阅读与分页。</p>
+        </header>
         <CompiledKnowledgeBrowser />
       </main>
     </ToastProvider>,

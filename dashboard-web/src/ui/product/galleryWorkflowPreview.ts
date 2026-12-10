@@ -212,9 +212,7 @@ export function createGalleryWorkflowPreview(data: ProductData) {
           Date.now() - (transcriptStarts.get(job.id) ?? Date.now());
         const duration =
           typeof window !== "undefined" &&
-          String(window.__SJTU_GALLERY_SCENE__ || "").includes(
-            "workflow-media-cancel",
-          ) &&
+          window.__SJTU_GALLERY_SCENE__?.id === "workflow-media-cancel" &&
           job.attempts === 1
             ? 18000
             : 1400;

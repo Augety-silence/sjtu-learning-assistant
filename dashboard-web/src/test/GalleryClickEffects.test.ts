@@ -50,3 +50,33 @@ it("手动点击特效可触发且卸载后不遗留监听", () => {
   button.click();
   expect(onClick).toHaveBeenCalledTimes(1);
 });
+
+it("新阅读窗口通知宿主定位，正文输入不重复定位，卸载后无晚到回调", async () => {
+  const root = document.createElement("iframe");
+  document.body.append(root);
+  const doc = root.contentDocument!;
+  const onDialog = vi.fn();
+  const stop = watchGalleryClicks(root, vi.fn(), onDialog);
+  const dialog = doc.createElement("section");
+  dialog.setAttribute("role", "dialog");
+  vi.spyOn(dialog, "getBoundingClientRect").mockReturnValue({
+    width: 300,
+    height: 500,
+  } as DOMRect);
+  doc.body.append(dialog);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(onDialog).toHaveBeenCalledOnce();
+  dialog.textContent = "搜索关键词后显示新正文";
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(onDialog).toHaveBeenCalledOnce();
+  stop();
+  const late = doc.createElement("section");
+  late.setAttribute("role", "dialog");
+  vi.spyOn(late, "getBoundingClientRect").mockReturnValue({
+    width: 300,
+    height: 500,
+  } as DOMRect);
+  doc.body.append(late);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(onDialog).toHaveBeenCalledOnce();
+});

@@ -21,6 +21,7 @@ export function galleryTargetBox(
 export function watchGalleryClicks(
   root: HTMLIFrameElement,
   onClick: (box: GalleryBox, label: string) => void,
+  onDialog?: () => void,
 ): () => void {
   const cleanups: (() => void)[] = [];
   const watch = (doc: Document, depth = 0) => {
@@ -40,6 +41,30 @@ export function watchGalleryClicks(
     };
     doc.addEventListener("click", listener, true);
     cleanups.push(() => doc.removeEventListener("click", listener, true));
+    if (onDialog && doc.body && doc.defaultView) {
+      const known = new WeakSet<Element>(
+        doc.querySelectorAll("[role='dialog'],[role='alertdialog']"),
+      );
+      const observer = new doc.defaultView.MutationObserver(() => {
+        for (const dialog of doc.querySelectorAll(
+          "[role='dialog'],[role='alertdialog']",
+        )) {
+          if (known.has(dialog)) continue;
+          known.add(dialog);
+          const box = dialog.getBoundingClientRect();
+          const style = doc.defaultView!.getComputedStyle(dialog);
+          if (
+            box.width &&
+            box.height &&
+            style.display !== "none" &&
+            style.visibility !== "hidden"
+          )
+            onDialog();
+        }
+      });
+      observer.observe(doc.body, { childList: true, subtree: true });
+      cleanups.push(() => observer.disconnect());
+    }
     for (const child of doc.querySelectorAll("iframe"))
       try {
         if (child.contentDocument) watch(child.contentDocument, depth + 1);

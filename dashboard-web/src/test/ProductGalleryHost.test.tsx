@@ -319,3 +319,52 @@ it("定位与点击波纹显示时不绘制粘在控件上的矩形框，暂停�
       .opacity,
   ).toBe("0");
 });
+
+it("同页重开空白load不提前定位，实际内容load后才进入预览区域", async () => {
+  const blank = child("");
+  const complete = child("<main>本周课程讨论安排</main>");
+  let currentDocument = blank;
+  vi.spyOn(
+    HTMLIFrameElement.prototype,
+    "contentDocument",
+    "get",
+  ).mockImplementation(() => currentDocument);
+  const previous = Object.getOwnPropertyDescriptor(
+    Element.prototype,
+    "scrollIntoView",
+  );
+  const scroll = vi.fn();
+  Object.defineProperty(Element.prototype, "scrollIntoView", {
+    configurable: true,
+    value: scroll,
+  });
+  try {
+    render(<ProductGallery />);
+    const nav = screen.getByRole("complementary", { name: "演示目录" });
+    fireEvent.click(
+      within(nav).getByText("学习概览", { exact: true }).closest("button")!,
+    );
+    const frame = screen.getByTitle("学习概览 · 实际交互");
+    fireEvent.load(frame);
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(scroll).not.toHaveBeenCalled();
+    currentDocument = complete;
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(
+      (window.__SJTU_GALLERY__!.snapshot() as { ready: boolean }).ready,
+    ).toBe(true);
+    expect(scroll).not.toHaveBeenCalled();
+    fireEvent.load(frame);
+    await act(() => vi.advanceTimersByTimeAsync(40));
+    expect(scroll).toHaveBeenCalledOnce();
+    expect(scroll).toHaveBeenCalledWith({
+      block: "start",
+      behavior: "instant",
+    });
+  } finally {
+    if (previous)
+      Object.defineProperty(Element.prototype, "scrollIntoView", previous);
+    else
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  }
+});

@@ -215,3 +215,84 @@ describe("有界逐字输入与减少动效", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+describe("已展开导航与真实展开操作", () => {
+  it("目标导航可见时不点击隐藏的展开按钮", async () => {
+    document.body.innerHTML =
+      '<aside class="ai-sidebar">工作区</aside><button style="display:none" aria-label="打开对话导航">打开</button>';
+    const click = vi.fn();
+    document.querySelector("button")!.addEventListener("click", click);
+    const result = await playGalleryStep(
+      document,
+      {
+        kind: "click",
+        selector: "button[aria-label='打开对话导航']",
+        skipIfVisible: ".ai-sidebar",
+        label: "导航",
+      },
+      new AbortController().signal,
+      vi.fn(),
+    );
+    expect(result.status).toBe("passed");
+    expect(result.detail).toContain("已经可见");
+    expect(click).not.toHaveBeenCalled();
+  });
+  it("屏幕外的导航仍需要实际点击展开，缺失控件不能假通过", async () => {
+    document.body.innerHTML =
+      '<aside class="ai-sidebar">工作区</aside><button aria-label="打开对话导航">打开</button>';
+    const nav = document.querySelector("aside")!,
+      button = document.querySelector("button")!;
+    vi.spyOn(nav, "getBoundingClientRect").mockReturnValue({
+      x: -300,
+      left: -300,
+      right: -60,
+      top: 0,
+      bottom: 600,
+      width: 240,
+      height: 600,
+    } as DOMRect);
+    const clicked = vi.fn();
+    button.addEventListener("click", clicked);
+    const step = {
+      kind: "click" as const,
+      selector: "button[aria-label='打开对话导航']",
+      skipIfVisible: ".ai-sidebar",
+      label: "导航",
+    };
+    const pending = playGalleryStep(
+      document,
+      step,
+      new AbortController().signal,
+      vi.fn(),
+      0.01,
+      100,
+    );
+    await vi.runAllTimersAsync();
+    expect((await pending).status).toBe("passed");
+    expect(clicked).toHaveBeenCalledTimes(1);
+    button.remove();
+    const absent = playGalleryStep(
+      document,
+      step,
+      new AbortController().signal,
+      vi.fn(),
+      0.01,
+      100,
+    );
+    await vi.runAllTimersAsync();
+    expect((await absent).status).toBe("failed");
+  });
+  it("已取消时也不能凭可见目标继续播放", async () => {
+    document.body.innerHTML = '<aside class="ai-sidebar">工作区</aside>';
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      playGalleryStep(
+        document,
+        { kind: "click", skipIfVisible: ".ai-sidebar", label: "导航" },
+        controller.signal,
+        vi.fn(),
+      ),
+    ).rejects.toMatchObject({ name: "AbortError" });
+  });
+});

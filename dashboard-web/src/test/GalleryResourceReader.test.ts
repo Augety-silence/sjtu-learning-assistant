@@ -208,3 +208,19 @@ it("本机知识源根层只显示课程文件夹，进入课程后才显示直�
     }),
   ).toMatchObject({ count: 1, items: [{ id: resource.id }] });
 });
+
+it("同一生产数据重复初始化不复制本机资源目录，已有资料保持", async () => {
+  setup();
+  const { createProductData } = await import("@/ui/product/fixtures");
+  const { createProductReader } = await import("@/ui/product/readProductData");
+  const data = createProductData();
+  const original = data.materialTree.root.children?.length ?? 0;
+  createProductReader(data);
+  createProductReader(data);
+  expect(
+    data.materialTree.root.children?.filter(
+      (node) => node.id === "gallery-original-resources",
+    ),
+  ).toHaveLength(1);
+  expect(data.materialTree.root.children).toHaveLength(original + 1);
+});

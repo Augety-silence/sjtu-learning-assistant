@@ -67,6 +67,9 @@ export function ProductGallery() {
   const [playing, setPlaying] = useState(false);
   const [pauseReason, setPauseReason] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
+  const [navigationDocument, setNavigationDocument] = useState<Document | null>(
+    null,
+  );
   const [failure, setFailure] = useState<string | null>(null);
   const frame = useRef<HTMLIFrameElement>(null),
     stage = useRef<HTMLDivElement>(null);
@@ -74,6 +77,8 @@ export function ProductGallery() {
     current = useRef(selected),
     loaded = useRef(false);
   const evidence = useRef<StepEvidence[]>([]);
+  const workspace = useRef<HTMLElement>(null);
+  const revealWorkspace = useRef<{ id: string } | null>(null);
   current.current = selected;
   const pause = useCallback(() => {
     controller.current?.abort();
@@ -87,12 +92,15 @@ export function ProductGallery() {
     (id: string) => {
       const scene = galleryScenes.find((s) => s.id === id);
       if (!scene) return;
+      revealWorkspace.current = { id: scene.id };
       pause();
       setPauseReason(null);
       if (pointer.current)
         pointer.current.style.transform = "translate3d(28px,30px,0)";
       loaded.current = false;
       setReady(false);
+      setNavigationDocument(null);
+      setFailure(null);
       setResults([]);
       evidence.current = [];
       setSelected(scene);
@@ -100,6 +108,48 @@ export function ProductGallery() {
     },
     [pause],
   );
+  // 高频切换先让预览就位，内容仍沿用渐显；不移动目录焦点或内部阅读位置。
+  useEffect(() => {
+    const request = revealWorkspace.current;
+    if (!request) return;
+    let currentDocument: Document | null | undefined;
+    try {
+      currentDocument = frame.current?.contentDocument;
+    } catch {
+      /* 错误由当前启动检测显示。 */
+    }
+    if (
+      !request ||
+      (!failure &&
+        (!ready || !currentDocument || navigationDocument !== currentDocument))
+    )
+      return;
+    let settled = 0;
+    const pending = requestAnimationFrame(() => {
+      settled = requestAnimationFrame(() => {
+        if (
+          revealWorkspace.current !== request ||
+          current.current.id !== request.id
+        )
+          return;
+        try {
+          if (!failure && frame.current?.contentDocument !== currentDocument)
+            return;
+        } catch {
+          return;
+        }
+        workspace.current?.scrollIntoView?.({
+          block: "start",
+          behavior: "instant",
+        });
+        if (revealWorkspace.current === request) revealWorkspace.current = null;
+      });
+    });
+    return () => {
+      cancelAnimationFrame(pending);
+      cancelAnimationFrame(settled);
+    };
+  }, [ready, failure, navigationDocument, selected.id, replay]);
   useEffect(() => {
     const host = stage.current;
     if (!host) return;
@@ -124,9 +174,12 @@ export function ProductGallery() {
         : current.current;
       if (!scene) return [];
       if (scene.id !== current.current.id) {
+        revealWorkspace.current = { id: scene.id };
         flushSync(() => {
           loaded.current = false;
           setReady(false);
+          setNavigationDocument(null);
+          setFailure(null);
           setResults([]);
           evidence.current = [];
           current.current = scene;
@@ -316,17 +369,34 @@ export function ProductGallery() {
   }, [src, selected, replay]);
   useEffect(() => {
     if (!ready || !frame.current) return;
-    const cleanup = watchGalleryClicks(frame.current, (box, label) => {
-      if (pulseTimer.current) clearTimeout(pulseTimer.current);
-      setPulse({
-        x: box.x + box.w / 2,
-        y: box.y + box.h / 2,
-        label,
-        key: Date.now(),
-      });
-      pulseTimer.current = setTimeout(() => setPulse(null), 850);
-    });
+    const host = frame.current;
+    let live = true;
+    let align = 0;
+    const cleanup = watchGalleryClicks(
+      host,
+      (box, label) => {
+        if (pulseTimer.current) clearTimeout(pulseTimer.current);
+        setPulse({
+          x: box.x + box.w / 2,
+          y: box.y + box.h / 2,
+          label,
+          key: Date.now(),
+        });
+        pulseTimer.current = setTimeout(() => setPulse(null), 850);
+      },
+      () => {
+        cancelAnimationFrame(align);
+        align = requestAnimationFrame(() => {
+          if (!live || frame.current !== host) return;
+          const box = host.getBoundingClientRect();
+          if (box.top < 0 || box.bottom > window.innerHeight)
+            host.scrollIntoView?.({ block: "start", behavior: "instant" });
+        });
+      },
+    );
     return () => {
+      live = false;
+      cancelAnimationFrame(align);
       cleanup();
       if (pulseTimer.current) clearTimeout(pulseTimer.current);
     };
@@ -372,7 +442,11 @@ export function ProductGallery() {
             </section>
           ))}
         </aside>
-        <section className="gallery-workspace">
+        <section
+          className="gallery-workspace"
+          ref={workspace}
+          style={{ scrollMarginTop: 16 }}
+        >
           <div className="gallery-toolbar">
             <div>
               <h2>{selected.name}</h2>
@@ -437,11 +511,21 @@ export function ProductGallery() {
                     ref={frame}
                     className="gallery-frame"
                     data-ready={ready}
+                    onLoad={(event) => {
+                      if (event.currentTarget !== frame.current) return;
+                      try {
+                        const document = event.currentTarget.contentDocument;
+                        if (document?.readyState === "complete")
+                          setNavigationDocument(document);
+                      } catch {
+                        setFailure("当前页面来源无法访问，请重新打开页面");
+                      }
+                    }}
                     style={{ width, height: 900, border: 0, display: "block" }}
                     title={selected.name + " · 实际交互"}
                     src={inline ? undefined : src}
                     srcDoc={inline ? src : undefined}
-                    sandbox="allow-scripts allow-same-origin allow-forms"
+                    sandbox="allow-scripts allow-same-origin allow-forms allow-downloads"
                   />
                 )}
                 {pulse && (

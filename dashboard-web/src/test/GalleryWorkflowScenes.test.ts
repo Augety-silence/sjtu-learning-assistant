@@ -45,8 +45,9 @@ describe("工作流自动演示脚本", () => {
       .find((scene) => scene.id === "workflow-media-cancel")!
       .steps.map((step) => step.text);
     expect(media).not.toContain("取消任务");
-    expect(media.indexOf("重新生成课堂材料")).toBeLessThan(
-      media.indexOf("课堂材料已就绪"),
+    expect(media).not.toContain("重新生成课堂材料");
+    expect(media.indexOf("课堂材料已就绪")).toBeLessThan(
+      media.indexOf("当堂老师讲了什么"),
     );
   });
   it("真实资源名称进入输入和阅读流程，缺正文的资源不冒充编译结果", () => {

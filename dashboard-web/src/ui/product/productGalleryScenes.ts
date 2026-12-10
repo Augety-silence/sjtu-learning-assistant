@@ -21,6 +21,8 @@ export type GalleryStep = {
   value?: string;
   exact?: boolean;
   absent?: boolean;
+  /** 已达到目标的可见状态时，无需重复点击隐藏的展开按钮。 */
+  skipIfVisible?: string;
   readiness?: "video-loaded" | "video-playing" | "pdf-painted";
 };
 export type GalleryScene = {
@@ -237,8 +239,8 @@ const existingGalleryScenes: GalleryScene[] = [
       {
         kind: "click",
         label: "打开第3讲课程",
-        selector: ".video-recording-play-target",
-        text: "第3周 · 周二 · 第1节",
+        selector:
+          ".video-recording-play-target[aria-label='播放 第3周 · 周二 · 第1节']",
       },
       {
         kind: "observe",

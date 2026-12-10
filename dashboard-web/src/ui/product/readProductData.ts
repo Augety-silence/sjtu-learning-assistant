@@ -26,7 +26,12 @@ export function createProductReader(data: ProductData) {
     daysFromNow,
   } = data;
   const resources = getGalleryLocalResources();
-  if (resources?.resources.length)
+  if (
+    resources?.resources.length &&
+    !materialTree.root.children?.some(
+      (node) => node.id === "gallery-original-resources",
+    )
+  )
     materialTree.root.children?.unshift({
       id: "gallery-original-resources",
       kind: "folder",

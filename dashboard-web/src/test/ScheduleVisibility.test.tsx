@@ -145,3 +145,15 @@ it("刚保存与调整时间的日程都定位到自己的格子", () => {
     screen.getByLabelText("00:00至24:00时间网格，可上下滚动").scrollTop,
   ).toBe(992);
 });
+
+it("30分钟格子保留真实高度并使用可容纳标题与时间的紧凑排版", () => {
+  const event = {
+    ...timed("半小时复习", 10, "personal"),
+    endAt: new Date(2026, 11, 9, 10, 30).toISOString(),
+  };
+  render(<Grid events={[event]} />);
+  const card = screen.getByRole("button", { name: /半小时复习/ });
+  expect(card.style.height).toBe("32px");
+  expect(card.classList.contains("is-short")).toBe(true);
+  expect(card.querySelector("time")?.textContent).toContain("10:00 – 10:30");
+});
