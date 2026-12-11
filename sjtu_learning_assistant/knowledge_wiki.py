@@ -275,6 +275,24 @@ class CourseWiki:
             fragment = raw[:16000] if type(raw) is str else ""
             payload = {**data, "previous_response": fragment,
                        "failure": "上次 JSON 或来源引用校验未通过，按完整 sources 重写。"}
+            # 仅对结构可读、引用已知的概念正文枚举缺失来源，不信任声明覆盖。
+            try:
+                candidate = _model_json(raw)
+                _ids(candidate.get("covered_documents"), allowed)
+                _citations(_text(candidate.get("overview"), 900), allowed)
+                concepts = candidate.get("concepts")
+                if type(concepts) is list and all(
+                        type(item) is dict and type(item.get("markdown")) is str for item in concepts):
+                    represented = set().union(*(set(re.findall(r"\[source:([^\]\n]+)\]", item["markdown"]))
+                                                for item in concepts))
+                    if represented <= allowed:
+                        payload["missing_source_ids"] = sorted(allowed - represented)
+                        if payload["missing_source_ids"]:
+                            payload["failure"] += ("逐份读取 missing_source_ids 对应的完整 sources，"
+                                                   "将其内容补入有实质论述的概念正文并标注引用；"
+                                                   "不能只补 covered_documents 或 source_ids 声明。")
+            except CompiledKnowledgeError:
+                pass
             encoded = json.dumps(payload, ensure_ascii=False)
             if len(encoded) > MAX_INPUT_CHARS:
                 raise CompiledKnowledgeError("Wiki 修复输入超过范围，未截断原始来源。")

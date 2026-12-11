@@ -78,6 +78,7 @@ class KnowledgeWikiRecoveryTests(unittest.TestCase):
         self.assertEqual(2, len(requests), "初稿和一次修复；不无限重试。")
         self.assertIn("修复", requests[1][0])
         self.assertTrue({"sources", "previous_response", "failure"} <= set(requests[1][1]))
+        self.assertNotIn("missing_source_ids", requests[1][1], "未知引用不能成为受信任的覆盖诊断。")
         record = self.assert_unpublished()
         self.assertEqual("source_validation", record.get("error_category"))
         self.assertTrue(record.get("repair_attempted"))
@@ -97,6 +98,7 @@ class KnowledgeWikiRecoveryTests(unittest.TestCase):
             if len(requests) == 2:
                 self.assertIn("修复", system)
                 self.assertEqual(truncated, data["previous_response"])
+                self.assertNotIn("missing_source_ids", data, "无法解析的片段使用通用修复。")
                 self.assertTrue({"sources", "previous_response", "failure"} <= set(data))
                 self.assertEqual({"S001", "S002"}, {row["id"] for row in data["sources"]})
             else:
@@ -260,6 +262,56 @@ class KnowledgeWikiRecoveryTests(unittest.TestCase):
 
     def test_api_failure_returned_during_cancellation_stays_resumable(self):
         self.assert_cancelled_failure_can_resume("api")
+
+    def test_repair_receives_exact_missing_sources_for_36_document_coverage(self):
+        for number in range(3, 37):
+            self.add(f"秋/数据库/课件/扩充{number:02d}.pdf",
+                     f"# 来源{number}\n\n该份课程资料的独立学习内容。")
+        self.group = next(group for group in self.wiki.snapshot() if group["term"] == "秋")
+        self.assertEqual(36, len(self.group["ready"]))
+        requests = []
+        def draft(data, represented_count):
+            ids = [source["id"] for source in data["sources"]]
+            concepts = []
+            for offset in range(0, represented_count, 6):
+                cited = ids[offset:offset + 6]
+                concepts.append(dict(name=f"主题{offset // 6 + 1}", aliases=[],
+                                     markdown="这些课程资料解释相关学习内容。 " + " ".join(
+                                         f"[source:{identity}]" for identity in cited),
+                                     source_ids=cited))
+            return json.dumps(dict(title="课程知识地图", overview=f"课程主线 [source:{ids[0]}]",
+                                   covered_documents=ids, concepts=concepts, relations=[]),
+                              ensure_ascii=False)
+        def request(model, system, content):
+            data = json.loads(content)
+            requests.append((model, system, data))
+            if len(requests) == 1:
+                return draft(data, 24)
+            if len(requests) == 2:
+                self.assertIn("修复", system)
+                self.assertEqual([f"S{number:03d}" for number in range(25, 37)],
+                                 data.get("missing_source_ids"))
+                self.assertIn("逐份", data["failure"])
+                self.assertIn("概念", data["failure"])
+                self.assertEqual(requests[0][2]["sources"], data["sources"],
+                                 "修复保留全部来源原文，不截断或重排。")
+                return draft(data, 36)
+            self.assertEqual("qwen3.8-27b", model)
+            self.assertIn("draft", data)
+            return json.dumps(dict(approved=True,
+                                   covered_documents=[row["id"] for row in data["sources"]],
+                                   issues=[]))
+        self.wiki.runner = request
+        fingerprint = self.group["fingerprint"]
+        result = self.wiki.refresh(only=self.group["id"])
+        self.assertEqual(1, result["built"], result)
+        self.assertEqual(3, len(requests), "初稿、一次补全和独立审校。")
+        self.assertEqual(36, result["covered_sources"])
+        record = self.wiki._state()["courses"][self.group["id"]]
+        self.assertEqual(fingerprint, record["fingerprint"])
+        self.assertEqual({source["id"] for source in self.group["ready"]}, set(record["source_ids"]))
+        self.assertEqual(1, self.wiki.refresh(only=self.group["id"])["cached"])
+        self.assertEqual(3, len(requests))
 
     def test_cancellation_after_repair_does_not_publish_or_start_review(self):
         stopped = False
