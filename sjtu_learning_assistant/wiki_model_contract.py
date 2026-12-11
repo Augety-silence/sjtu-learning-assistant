@@ -13,8 +13,18 @@ MAX_FEEDBACK_ISSUES = 200
 _SOURCE_ID = re.compile(r"(?:S[0-9]{3,6}|[a-f0-9]{32,64})\Z")
 _SHORT_ID = re.compile(r"S[0-9]{3,6}\Z")
 _CITATION = re.compile(r"\[source:([^\]\n]+)\]")
-_UNSAFE_BODY = re.compile(r"<[^>]+>|https?://|!\[")
+_UNSAFE_BODY = re.compile(r"<[A-Za-z!/?][^>]*>|https?://|!\[", re.ASCII | re.IGNORECASE)
 _UNSAFE_LABEL = re.compile(r"[\r\n\[\]<>]")
+
+
+def has_unsafe_wiki_markup(body: str) -> bool:
+    """Reject HTML-like tags, declarations, URLs and images, preserving math.
+
+    An angle opened by a number, whitespace, minus sign or TeX backslash is
+    mathematical text. Letter-opened tuples remain conservatively forbidden,
+    alongside real HTML tags, comments and processing declarations.
+    """
+    return bool(_UNSAFE_BODY.search(body))
 
 
 def _kind(value: object) -> str:
@@ -146,7 +156,7 @@ def extract_safe_validation_feedback(raw: object, allowed: set[str]) -> dict:
             valid = False
         if unknown_ids(selected, field):
             valid = False
-        if _UNSAFE_BODY.search(value):
+        if has_unsafe_wiki_markup(value):
             issue(field, "unsafe_format", instruction=(
                 "Use plain parentheses or LaTeX for mathematical tuples; "
                 "omit HTML, external links and remote images."))

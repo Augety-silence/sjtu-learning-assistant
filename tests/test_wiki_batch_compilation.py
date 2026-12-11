@@ -228,3 +228,92 @@ class WikiBatchCompilationTests(unittest.TestCase):
         self.assertEqual(0, progress[0]["covered_sources"])
         self.assertEqual(3, progress[-1]["reviewed_sources"])
         self.assertEqual(3, progress[-1]["covered_sources"])
+
+
+    def test_validation_change_retries_failed_batch_without_invalidating_reviewed_cache(self):
+        from sjtu_learning_assistant.knowledge_wiki import BUILD_REVISION
+        self.expand(12)
+        def response(model, system, content):
+            answer = json.loads(self.response(model, system, content))
+            if model == "deepseek-chat":
+                answer["concepts"][0]["markdown"] += " 参数 <0 时，另一项 >0。"
+            return json.dumps(answer)
+        self.wiki.runner = response
+        self.wiki.refresh(only=self.group["id"])
+        state = self.wiki._state()
+        record = state["courses"][self.group["id"]]
+        keys = [b["cache_key"] for b in record["batches"]]
+        record.update(status="failed", build_revision=BUILD_REVISION,
+                      validation_revision="old-angle-validator", error_category="source_validation",
+                      error="旧数学格式校验失败。")
+        record.pop("pages")
+        batch = record["batches"][0]
+        batch.update(status="failed", validation_revision="old-angle-validator",
+                     error_category="source_validation", error="旧数学格式校验失败。",
+                     repair_attempted=True, repair_status="completed")
+        for key in ("pages", "evidence_path", "evidence_sha256"):
+            batch.pop(key, None)
+        self.wiki._persist(state)
+        self.calls.clear()
+        self.wiki.runner = response
+        done = self.wiki.refresh(only=self.group["id"])
+        self.assertEqual(1, done["built"], done)
+        self.assertEqual(2, len(self.calls), "只对失败批重验与独立审校。")
+        current = self.wiki._state()["courses"][self.group["id"]]
+        self.assertEqual(keys, [b["cache_key"] for b in current["batches"]])
+        self.assertEqual(12, done["covered_sources"])
+
+
+    def test_repair_derives_only_redundant_known_source_indexes_from_unchanged_body(self):
+        self.expand(12)
+        def response(model, system, content):
+            data = json.loads(content)
+            answer = json.loads(self.response(model, system, content))
+            answer["concepts"][0]["source_ids"].append("S002")
+            if "previous_response" not in data:
+                answer["concepts"][0]["aliases"] = ["数学<标签>"]
+            return json.dumps(answer)
+        # Review checks exact body-derived indexes; no source statement is deleted or invented.
+        def checked(model, system, content):
+            data = json.loads(content)
+            if model == "qwen3.8-27b":
+                self.calls.append((model, data))
+                for index, concept in enumerate(data["draft"]["concepts"], 1):
+                    self.assertEqual([f"S{index:03d}"], concept["source_ids"])
+                    self.assertEqual(f"独立内容 [source:S{index:03d}]", concept["markdown"])
+                return json.dumps(dict(approved=True,
+                                       covered_documents=[s["id"] for s in data["sources"]], issues=[]))
+            return response(model, system, content)
+        self.wiki.runner = checked
+        done = self.wiki.refresh(only=self.group["id"])
+        self.assertEqual(1, done["built"], done)
+        self.assertEqual(12, done["covered_sources"])
+        self.assertEqual(6, len(self.calls))
+        record = self.wiki._state()["courses"][self.group["id"]]
+        for batch in record["batches"]:
+            self.assertTrue(batch["normalized_index_from_body"])
+            evidence = json.loads((self.target / batch["evidence_path"]).read_text())
+            self.assertEqual({"normalized_index_from_body": True, "concept_count": 1},
+                             evidence["normalization"])
+
+    def test_unknown_or_uncovered_source_indexes_cannot_be_canonicalized_as_valid(self):
+        self.expand(12)
+        for kind in ("unknown", "uncovered"):
+            with self.subTest(kind=kind):
+                def response(model, system, content):
+                    data = json.loads(content)
+                    self.assertNotEqual("qwen3.8-27b", model)
+                    answer = json.loads(self.response(model, system, content))
+                    if kind == "unknown":
+                        answer["concepts"][0]["source_ids"].append("S999")
+                    else:
+                        answer["concepts"].pop()
+                        answer["concepts"][0]["source_ids"].append("S006")
+                    return json.dumps(answer)
+                self.wiki.runner = response
+                done = self.wiki.refresh(only=self.group["id"])
+                self.assertEqual(1, done["failed"], done)
+                self.assertEqual(0, done["covered_sources"])
+                state = self.wiki._state()
+                state["courses"].pop(self.group["id"])
+                self.wiki._persist(state)

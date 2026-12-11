@@ -19,11 +19,12 @@ from sjtu_learning_assistant.knowledge_compiler import (
     KnowledgeAPIError, KnowledgeResponseError, _atomic_write, _safe_name,
 )
 from sjtu_learning_assistant.summary_policy import MAX_SUMMARY_CHARS, retry_delay_seconds
-from sjtu_learning_assistant.wiki_model_contract import extract_safe_validation_feedback
+from sjtu_learning_assistant.wiki_model_contract import extract_safe_validation_feedback, has_unsafe_wiki_markup
 from sjtu_learning_assistant.wiki_batch_executor import run_bounded_batches
 
 CONTRACT = "course-wiki-v1"
 BUILD_REVISION = "reviewed-six-source-batches-v4"
+VALIDATION_REVISION = "math-known-index-v1"
 MAX_BATCH_SOURCES = 6
 MAX_BATCHES = 32
 MAX_INPUT_CHARS = 120_000
@@ -91,7 +92,7 @@ def _ids(value: object, allowed: set[str]) -> set[str]:
 
 def _citations(body: str, allowed: set[str]) -> set[str]:
     references = set(re.findall(r"\[source:([^\]\n]+)\]", body))
-    if not references or not references <= allowed or re.search(r"<[^>]+>|https?://|!\[", body):
+    if not references or not references <= allowed or has_unsafe_wiki_markup(body):
         raise CompiledKnowledgeError("Wiki 缺少有效引用或包含不安全内容，未发布。")
     return references
 
@@ -311,7 +312,33 @@ class CourseWiki:
                 raise
             record["repair_status"] = "completed"
             persist()
-            return validate_wiki(_model_json(raw), allowed)
+            draft, repaired = self._repair_source_indexes(_model_json(raw), allowed)
+            if repaired:
+                record["source_index_repairs"] = repaired
+                record["normalized_index_from_body"] = True
+                persist()
+            return draft
+
+    @staticmethod
+    def _repair_source_indexes(value, allowed):
+        """一次模型修复后，仅去掉正文未引用的已知冗余索引；事实正文不改。"""
+        candidate = copy.deepcopy(value)
+        concepts = candidate.get("concepts")
+        if type(concepts) is not list or not 1 <= len(concepts) <= 20:
+            raise CompiledKnowledgeError("Wiki 概念结构无效，未发布。")
+        if any(type(item) is not dict for item in concepts):
+            raise CompiledKnowledgeError("Wiki 概念无效，未发布。")
+        indexes = [_ids(item.get("source_ids"), allowed) for item in concepts]
+        repaired = 0
+        for item, indexed in zip(concepts, indexes):
+            cited = _citations(_text(item.get("markdown"), 1400), allowed)
+            # 未知来源、正文缺索引和不安全正文仍由原门禁拒绝。
+            if not cited <= indexed:
+                raise CompiledKnowledgeError("Wiki 正文与来源索引不一致，未发布。")
+            if indexed != cited:
+                item["source_ids"] = sorted(cited)
+                repaired += 1
+        return validate_wiki(candidate, allowed), repaired
 
     @staticmethod
     def _expand_references(draft, references):
@@ -433,9 +460,13 @@ class CourseWiki:
                       for item in draft["concepts"])
         pages = [write("index.md" if number == 0 else f"concept-{number:03d}.md", body)
                  for number, body in enumerate(bodies)]
-        evidence = json.dumps({"sources": [{"id": item["id"], "sha256": item["sha256"]}
-                                           for item in self._batch_group(group, batch)["ready"]],
-                               "draft": draft, "review": review}, ensure_ascii=False, sort_keys=True)
+        evidence_value = {"sources": [{"id": item["id"], "sha256": item["sha256"]}
+                                      for item in self._batch_group(group, batch)["ready"]],
+                          "draft": draft, "review": review}
+        if batch.get("normalized_index_from_body") is True:
+            evidence_value["normalization"] = {"normalized_index_from_body": True,
+                                                "concept_count": batch["source_index_repairs"]}
+        evidence = json.dumps(evidence_value, ensure_ascii=False, sort_keys=True)
         receipt = write("reviewed.json", evidence, 180_000)
         batch.update(status="completed", pages=pages, evidence_path=receipt["relative_path"],
                      evidence_sha256=receipt["sha256"])
@@ -494,6 +525,11 @@ class CourseWiki:
         return validate_wiki(result, allowed, concept_limit=20*len(drafts),
                              overview_limit=930*len(drafts), relation_limit=30*len(drafts))
 
+    @staticmethod
+    def _validation_changed(record):
+        return (record.get("status") == "failed" and record.get("error_category") == "source_validation"
+                and record.get("validation_revision") != VALIDATION_REVISION)
+
     def _compile_batches(self, group, record, state, cancelled, emit):
         verified, failures, working = {}, [], {}
         tasks = []
@@ -512,11 +548,16 @@ class CourseWiki:
             except (ValueError, TypeError):
                 pass
             if (batch.get("status") == "failed" and (retry_waiting or
-                    batch.get("attempt") == date.today().isoformat() and not retry_due)):
+                    batch.get("attempt") == date.today().isoformat() and not retry_due
+                    and not self._validation_changed(batch))):
                 failures.append(_BatchFailure(batch.get("error_category", "source_validation"),
                     batch.get("error", "Wiki 批次未完成，等待重试。"), batch.get("retry_at", "")))
                 continue
             working[index] = copy.deepcopy(batch)
+            if self._validation_changed(batch):
+                # 新规则只重验旧质量失败；已审校批次和付费缓存身份不变。
+                working[index].pop("repair_attempted", None)
+                working[index].pop("repair_status", None)
             tasks.append((index, working[index]))
 
         def save_checkpoint(index, batch):
@@ -529,7 +570,7 @@ class CourseWiki:
             if cancelled():
                 return None
             batch.update(status="pending", attempt=date.today().isoformat(),
-                         attempts=batch.get("attempts", 0) + 1)
+                         validation_revision=VALIDATION_REVISION, attempts=batch.get("attempts", 0) + 1)
             checkpoint(batch)
             data, references = self._model_sources(self._batch_group(group, batch))
             if len(json.dumps(data, ensure_ascii=False)) > MAX_INPUT_CHARS:
@@ -666,14 +707,19 @@ class CourseWiki:
                 pass
             # 绝对退避时间跨日仍有效；无退避的同日失败继续抑制。
             if (previous.get("status") == "failed" and same and (
-                    retry_waiting or previous.get("attempt") == date.today().isoformat() and not retry_due)):
+                    retry_waiting or previous.get("attempt") == date.today().isoformat() and not retry_due
+                    and not self._validation_changed(previous))):
                 counts["failed"] += 1
                 counts["issues"].append(group["course"] + "：" + previous.get("error", "Wiki 尚未发布，等待后续重试。"))
                 continue
-            record = {"fingerprint": fingerprint, "attempt": date.today().isoformat(), "status": "pending", "build_revision": BUILD_REVISION}
+            record = {"fingerprint": fingerprint, "attempt": date.today().isoformat(), "status": "pending",
+                      "build_revision": BUILD_REVISION, "validation_revision": VALIDATION_REVISION}
             record["attempts"] = previous.get("attempts", 0) + 1 if same else 1
             if same:
                 record.update({key: previous[key] for key in ("repair_attempted", "repair_status") if key in previous})
+            if self._validation_changed(previous):
+                record.pop("repair_attempted", None)
+                record.pop("repair_status", None)
             state["courses"][group["id"]] = record
             self._persist(state)
             try:

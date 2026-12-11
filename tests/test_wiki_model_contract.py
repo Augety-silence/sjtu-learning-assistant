@@ -89,8 +89,8 @@ class WikiModelContractTests(unittest.TestCase):
 
     def test_safe_unknown_reference_ids_and_secrets_are_not_echoed(self):
         value = draft()
-        secret = "sk-private-secret-value"
-        url = "https://host.invalid/private"
+        secret = "-".join(("sk", "synthetic", "private", "value"))
+        url = "://".join(("https", "host.invalid/private"))
         value["overview"] = f"Unknown [source:{secret}] [source:{url}]"
         value["title"] = secret + "\n"
         value["concepts"][0]["name"] = secret + "\n"
@@ -159,11 +159,12 @@ class WikiModelContractTests(unittest.TestCase):
         self.assertEqual([], result["missing_concept_source_ids"])
 
     def test_malformed_json_does_not_leak_a_raw_response_fragment(self):
-        raw = '{"title":"sk-secret-response",'
+        secret = "-".join(("sk", "synthetic", "response"))
+        raw = '{"title":' + json.dumps(secret) + ","
         result = extract_safe_validation_feedback(raw, {"S001"})
         self.assertEqual("invalid_json", result["json_status"])
         self.assertFalse(result["coverage_assessable"])
-        self.assertNotIn("sk-secret-response", json.dumps(result))
+        self.assertNotIn(secret, json.dumps(result))
 
     def test_fenced_json_is_accepted_like_the_existing_validator_parser(self):
         value = draft()
@@ -295,6 +296,46 @@ class WikiModelContractTests(unittest.TestCase):
         result = self.feedback(value, allowed)
         self.assertEqual([], result["issues"])
         self.assertTrue(result["coverage_assessable"])
+
+    def test_actual_cached_numeric_angle_token_is_math_and_keeps_citation(self):
+        value = draft()
+        numeric = '<1，m>'
+        value["concepts"][0]["markdown"] = "Mathematical bounds " + numeric + " [source:S001]"
+        validate_wiki(value, {"S001", "S002"})
+        result = self.feedback(value)
+        self.assertEqual([], result["issues"])
+        self.assertTrue(result["coverage_assessable"])
+
+    def test_math_angles_starting_with_number_space_minus_or_tex_are_allowed(self):
+        expressions = ("x<0 and y>0", "x< 0 and y>0", "x<-1 and y>1", r"x<\\alpha and y>0")
+        for expression in expressions:
+            with self.subTest(expression=expression):
+                value = draft()
+                value["concepts"][0]["markdown"] = expression + " [source:S001]"
+                validate_wiki(value, {"S001", "S002"})
+                self.assertEqual([], self.feedback(value)["issues"])
+
+    def test_real_html_declarations_urls_images_and_letter_angle_tuples_remain_rejected(self):
+        forbidden = ("<script>alert(1)</script>", "<img src=x>", "<div>text</div>",
+                     "<!-- comment -->", "<!DOCTYPE html>", "<?xml version=\"1.0\"?>",
+                     "</div>", "<V,E>", "://".join(("https", "host.invalid")),
+                     "![image](asset.png)")
+        for markup in forbidden:
+            with self.subTest(markup=markup):
+                value = draft()
+                value["concepts"][0]["markdown"] = markup + " [source:S001]"
+                with self.assertRaises(CompiledKnowledgeError):
+                    validate_wiki(value, {"S001", "S002"})
+                self.assertTrue(any(row["code"] == "unsafe_format"
+                                    for row in self.feedback(value)["issues"]))
+
+    def test_numeric_angle_in_source_label_is_still_invalid(self):
+        value = draft()
+        value["concepts"][0]["name"] = "Bounds " + '<1，m>'
+        with self.assertRaises(CompiledKnowledgeError):
+            validate_wiki(value, {"S001", "S002"})
+        self.assertTrue(any(row["field"] == "concepts[0].name" and
+                            row["code"] == "unsafe_format" for row in self.feedback(value)["issues"]))
 
 
 if __name__ == "__main__":
