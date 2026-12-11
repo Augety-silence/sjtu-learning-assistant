@@ -221,3 +221,206 @@ it("退出后重开仍显示服务持久化的该课件步骤和降级结果", a
   expect(screen.getByText("本次模型请求 2/10")).toBeTruthy();
   expect(recoverCourseMarkdown).not.toHaveBeenCalled();
 });
+
+it("课件全部完成时仍显示 Wiki 部分发布与未覆盖来源", async () => {
+  vi.mocked(getCourseMarkdownStatus).mockResolvedValue({
+    ...state,
+    enabled: true,
+    status: "completed",
+    completed: 87,
+    pending: 0,
+    wiki: {
+      status: "partial",
+      built: 1,
+      cached: 0,
+      failed: 1,
+      total_courses: 2,
+      published_courses: 1,
+      total_sources: 87,
+      covered_sources: 50,
+      pending_sources: 37,
+      catalog_complete: true,
+      issues: ["建模课程 Wiki 发布失败"],
+    },
+  });
+  render(<CourseMarkdownSyncPanel />);
+  await screen.findByText(/课件 Markdown 已完成/);
+  expect(screen.queryByText(/已完成当前同步/)).toBeNull();
+  expect(screen.getByLabelText("Wiki 发布进度").textContent).toContain(
+    "部分来源待发布",
+  );
+  expect(screen.getByLabelText("Wiki 发布进度").textContent).toContain(
+    "来源覆盖 50/87",
+  );
+  expect(screen.getByLabelText("Wiki 发布进度").textContent).toContain(
+    "已发布课程 1/2",
+  );
+  expect(screen.getByLabelText("Wiki 发布进度").textContent).toContain(
+    "待发布 37",
+  );
+  expect(screen.getByRole("alert").textContent).toContain(
+    "建模课程 Wiki 发布失败",
+  );
+  expect(
+    screen
+      .getByRole("progressbar", { name: "课件完成进度" })
+      .getAttribute("value"),
+  ).toBe("87");
+  expect(
+    screen
+      .getByRole("progressbar", { name: "Wiki 来源覆盖进度" })
+      .getAttribute("value"),
+  ).toBe("50");
+});
+
+it("旧后端未提供 Wiki 状态时不从 Markdown 完成推断完整发布", async () => {
+  vi.mocked(getCourseMarkdownStatus).mockResolvedValue({
+    ...state,
+    enabled: true,
+    status: "completed",
+    completed: 87,
+    pending: 0,
+  });
+  render(<CourseMarkdownSyncPanel />);
+  await screen.findByText(/课件 Markdown 已完成/);
+  expect(screen.getByLabelText("Wiki 发布进度").textContent).toContain(
+    "发布状态未提供",
+  );
+  expect(screen.queryByText(/已完整发布/)).toBeNull();
+});
+
+it("只有目录已完整扫描且全部真实来源覆盖才显示 Wiki 完整发布", async () => {
+  vi.mocked(getCourseMarkdownStatus).mockResolvedValue({
+    ...state,
+    enabled: true,
+    status: "completed",
+    completed: 87,
+    pending: 0,
+    wiki: {
+      status: "complete",
+      built: 1,
+      cached: 1,
+      failed: 0,
+      total_sources: 87,
+      covered_sources: 87,
+      pending_sources: 0,
+      catalog_complete: true,
+    },
+  });
+  render(<CourseMarkdownSyncPanel />);
+  await screen.findByText(/已完整发布/);
+  expect(screen.getByLabelText("Wiki 发布进度").textContent).toContain(
+    "来源覆盖 87/87",
+  );
+});
+
+it("目录扫描不完整时即使 Wiki 返回 complete 也保留覆盖边界", async () => {
+  vi.mocked(getCourseMarkdownStatus).mockResolvedValue({
+    ...state,
+    enabled: true,
+    status: "completed",
+    completed: 87,
+    pending: 0,
+    wiki: {
+      status: "complete",
+      built: 1,
+      cached: 0,
+      failed: 0,
+      total_sources: 20,
+      covered_sources: 20,
+      catalog_complete: false,
+    },
+  });
+  render(<CourseMarkdownSyncPanel />);
+  await screen.findByText(/来源目录尚未完整扫描/);
+  expect(screen.queryByText(/已完整发布/)).toBeNull();
+});
+
+it("Wiki 发布异常与课件完成分开反馈且已完成正文仍保留", async () => {
+  vi.mocked(getCourseMarkdownStatus).mockResolvedValue({
+    ...state,
+    enabled: true,
+    status: "completed",
+    completed: 87,
+    pending: 0,
+    wiki: {
+      status: "failed",
+      built: 0,
+      cached: 0,
+      failed: 1,
+      error: "Wiki 审校未通过",
+    },
+  });
+  render(<CourseMarkdownSyncPanel />);
+  await screen.findByText(/课件 Markdown 已完成/);
+  expect(screen.getByRole("alert").textContent).toContain("Wiki 审校未通过");
+  expect(screen.getByLabelText("Wiki 发布进度").textContent).toContain(
+    "发布失败",
+  );
+  expect(screen.getByRole("alert").textContent).toContain(
+    "已生成的 Markdown 仍可阅读",
+  );
+  expect(recoverCourseMarkdown).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["running", "正在发布"],
+  ["paused", "已暂停发布"],
+  ["unavailable", "暂不可发布"],
+])("Wiki %s 状态独立于已完成课件显示", async (status, label) => {
+  vi.mocked(getCourseMarkdownStatus).mockResolvedValue({
+    ...state,
+    enabled: true,
+    status: "completed",
+    completed: 87,
+    pending: 0,
+    wiki: { status, built: 0, cached: 0, failed: 0 },
+  });
+  render(<CourseMarkdownSyncPanel />);
+  await screen.findByText(/课件 Markdown 已完成/);
+  expect(screen.getByLabelText("Wiki 发布进度").textContent).toContain(label);
+  expect(screen.queryByText(/已完整发布/)).toBeNull();
+});
+
+it("旧后端只有 Wiki 构建次数时明确发布状态未提供并保留计数", async () => {
+  vi.mocked(getCourseMarkdownStatus).mockResolvedValue({
+    ...state,
+    enabled: true,
+    status: "completed",
+    completed: 87,
+    pending: 0,
+    wiki: { built: 2, cached: 1, failed: 0 } as never,
+  });
+  render(<CourseMarkdownSyncPanel />);
+  await screen.findByText(/课件 Markdown 已完成/);
+  expect(screen.getByLabelText("Wiki 发布进度").textContent).toContain(
+    "发布状态未提供",
+  );
+  expect(screen.getByLabelText("Wiki 发布进度").textContent).toContain(
+    "本轮新建 2",
+  );
+  expect(
+    screen.queryByRole("progressbar", { name: "Wiki 来源覆盖进度" }),
+  ).toBeNull();
+});
+
+it("缺少目录完整性字段时全部已发现来源覆盖仍不等于完整 Wiki", async () => {
+  vi.mocked(getCourseMarkdownStatus).mockResolvedValue({
+    ...state,
+    enabled: true,
+    status: "completed",
+    completed: 87,
+    pending: 0,
+    wiki: {
+      status: "complete",
+      built: 1,
+      cached: 0,
+      failed: 0,
+      total_sources: 87,
+      covered_sources: 87,
+    },
+  });
+  render(<CourseMarkdownSyncPanel />);
+  await screen.findByText(/来源目录完整性尚未确认/);
+  expect(screen.queryByText(/已完整发布/)).toBeNull();
+});

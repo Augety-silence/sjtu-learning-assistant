@@ -52,6 +52,7 @@ class CourseMarkdownSync:
         self._guard = threading.RLock()
         self._manual_requests = {}
         self._manual_results = {}
+        self._wiki_retry_at: datetime | None = None
         self._status: dict[str, Any] = {"status": "disabled", "total": 0, "completed": 0,
                                       "failed": 0, "pending": 0, "calls_today": 0, "issues": []}
 
@@ -65,6 +66,7 @@ class CourseMarkdownSync:
     def notify(self, *, settings_changed: bool = False) -> None:
         if settings_changed:
             self._cancel.set()
+            self._wiki_retry_at = None
         self._wake.set()
 
     def close(self) -> None:
@@ -227,14 +229,35 @@ class CourseMarkdownSync:
             persist()
 
         def update_wiki():
-            if self.wiki_rebuilder is None or self._stop.is_set() or self._cancel.is_set():
+            if self.wiki_rebuilder is None:
                 return
+            cancelled = lambda: self._stop.is_set() or self._cancel.is_set()
+            previous = {"built": 0, "cached": 0, "failed": 0, **self.status().get("wiki", {})}
+            if cancelled():
+                self._set(wiki={**previous, "status": "paused"})
+                return
+            if self._wiki_retry_at and self._wiki_retry_at > self.now_provider():
+                return
+            self._set(wiki={**previous, "status": "running", "issues": [], "error": ""})
             try:
-                result = self.wiki_rebuilder(call, lambda: self._stop.is_set() or self._cancel.is_set())
-                self._set(wiki={key: result[key] for key in ("built", "cached", "failed")})
+                result = self.wiki_rebuilder(call, cancelled)
+                values = {key: result[key] for key in (
+                    "built", "cached", "failed", "total_courses", "published_courses",
+                    "total_sources", "covered_sources", "pending_sources",
+                    "catalog_complete", "issues", "error",
+                ) if key in result}
+                values["status"] = "paused" if cancelled() else result.get("status", "partial")
+                self._set(wiki=values)
+                self._wiki_retry_at = None
                 issues.extend(result.get("issues", []))
             except Exception:
-                issues.append("课程 Wiki 构建暂未完成；原 MD 保留且仍可阅读。")
+                if cancelled():
+                    self._set(wiki={**previous, "status": "paused"})
+                    return
+                error = "课程 Wiki 构建暂未完成；原 MD 保留且仍可阅读。"
+                self._wiki_retry_at = self.now_provider() + timedelta(seconds=max(1, self.interval))
+                self._set(wiki={**previous, "status": "unavailable", "error": error})
+                issues.append(error)
 
         persist()
         from .course_path_migration import sync_course_path_changes
@@ -652,7 +675,7 @@ class CourseMarkdownSync:
                         persist()
                     self._set(completed=completed, failed=failed, pending=pending, issues=issues[:20])
         # 没有可执行的总结时才补 Wiki，不挡首批正文。
-        if not self.max_documents_per_cycle or not has_runnable and not next_retry:
+        if not self.max_documents_per_cycle or not has_runnable:
             self._set(phase="wiki", current_file=None)
             update_wiki()
         if self._stop.is_set() or self._cancel.is_set():

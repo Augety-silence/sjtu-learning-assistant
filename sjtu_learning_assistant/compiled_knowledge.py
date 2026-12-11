@@ -286,6 +286,9 @@ class CompiledKnowledge:
                         marker = _safe(root, directory.name + "/manifest.json")
                         if not marker.exists() and source_states.get(directory.name) == "empty":
                             continue  # 学校暂无字幕，不是损坏知识索引。
+                        if not marker.exists() and source_states.get(directory.name) == "pending":
+                            issues.append("部分课堂资料尚未建立字幕索引，待后台处理。")
+                            continue
                         manifest = _json(marker)
                         identity = manifest.get("source", {}).get("source_id")
                         course_id, _ = parse_remote_source_id(identity)

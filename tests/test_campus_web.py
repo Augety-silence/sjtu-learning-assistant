@@ -2,6 +2,8 @@ from __future__ import annotations
 import io
 import json
 import unittest
+import tempfile
+from unittest.mock import Mock, patch
 from pathlib import Path
 from sjtu_learning_assistant.campus_web import CampusWebError, CampusWebService, navigation_kind, store_identifier
 
@@ -26,7 +28,9 @@ class CampusWebTests(unittest.TestCase):
         with self.assertRaises(CampusWebError):service.mount('mail','default',rect,fit_content='true')
     def service(self):
         process=Process()
-        service=CampusWebService(Path('/tmp/synthetic-campus-test'),launcher=lambda *a,**k:process,supported=True)
+        temporary = tempfile.TemporaryDirectory(prefix='sjtu-campus-web-test-')
+        self.addCleanup(temporary.cleanup)
+        service=CampusWebService(Path(temporary.name),launcher=lambda *a,**k:process,supported=True)
         service._read_events=lambda *a:None
         return service,process
     def test_navigation_rejects_local_protocols_and_ambiguous_authorities(self):
@@ -52,11 +56,46 @@ class CampusWebTests(unittest.TestCase):
         self.assertEqual({'command':'open','site':'mail'},json.loads(process.stdin.getvalue()))
     def test_clear_requires_boolean_confirmation_and_is_idempotent(self):
         service,process=self.service()
-        for confirmed in (False,1,'true',None):
-            with self.subTest(confirmed=confirmed),self.assertRaises(CampusWebError):service.clear(confirmed=confirmed)
-        self.assertEqual('',process.stdin.getvalue());service.clear(confirmed=True);first=process.stdin.getvalue()
-        service.clear(confirmed=True);self.assertEqual(first,process.stdin.getvalue())
-        with self.assertRaises(CampusWebError):service.open('canvas')
+        # 此协议测试隔离认证服务，不打开凭据存储或断开真实账号。
+        with patch('sjtu_learning_assistant.campus_sso.CampusSSOService', autospec=True) as sso, \
+             patch('sjtu_learning_assistant.jaccount.JAccountService', autospec=True) as oauth:
+            oauth.return_value.client=Mock()
+            for confirmed in (False,1,'true',None):
+                with self.subTest(confirmed=confirmed),self.assertRaises(CampusWebError):
+                    service.clear(confirmed=confirmed)
+            self.assertEqual('',process.stdin.getvalue())
+            sso.assert_not_called()
+            oauth.assert_not_called()
+            service.clear(confirmed=True)
+            first=process.stdin.getvalue()
+            self.assertEqual({'command':'clear','site':'canvas'},json.loads(first))
+            service.clear(confirmed=True)
+            self.assertEqual(first,process.stdin.getvalue())
+            sso.assert_called_once_with(service.root)
+            sso.return_value.disconnect.assert_called_once_with()
+            sso.return_value.close.assert_called_once_with()
+            oauth.assert_called_once_with(service.root)
+            oauth.return_value.disconnect.assert_called_once_with()
+            oauth.return_value.client.close.assert_called_once_with()
+            with self.assertRaises(CampusWebError):service.open('canvas')
+
+    def test_clear_store_failure_preserves_state_and_does_not_send_native_clear(self):
+        from sjtu_learning_assistant.campus_sso import CampusSSOError
+        service,process=self.service()
+        previous=dict(phase='loaded',site='mail',host='mail.sjtu.edu.cn')
+        service.states['default']=dict(previous)
+        with patch('sjtu_learning_assistant.campus_sso.CampusSSOService', autospec=True) as sso, \
+             patch('sjtu_learning_assistant.jaccount.JAccountService', autospec=True) as oauth:
+            sso.return_value.disconnect.side_effect=CampusSSOError('synthetic store refusal','local_store')
+            with self.assertRaises(CampusWebError) as failure:
+                service.clear(confirmed=True)
+            self.assertEqual('local_store',failure.exception.category)
+            self.assertEqual('校园会话清除未完成，原配置已保留。',str(failure.exception))
+            self.assertEqual(previous,service.states['default'])
+            self.assertEqual('',process.stdin.getvalue())
+            self.assertEqual({},service.processes)
+            sso.return_value.close.assert_called_once_with()
+            oauth.assert_not_called()
     def test_unsupported_platform_cannot_launch(self):
         service=CampusWebService(Path('/tmp/synthetic'),supported=False,launcher=lambda *a,**k:self.fail('must not launch'))
         self.assertFalse(service.status()['supported'])

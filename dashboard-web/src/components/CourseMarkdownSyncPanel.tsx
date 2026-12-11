@@ -17,11 +17,104 @@ const labels: Record<string, string> = {
   disabled: "未开启",
   needs_ai: "等待 AI 配置",
   running: "自动转换中",
-  completed: "已完成当前同步",
+  completed: "课件 Markdown 已完成",
   completed_with_warnings: "部分课件需要处理",
   paused: "已暂停",
   blocked: "需要检查配置或输出目录",
 };
+
+function validCount(value: number | undefined): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
+function CourseWikiProgress({ wiki }: { wiki?: CourseMarkdownStatus["wiki"] }) {
+  const hasCoverage =
+    validCount(wiki?.total_sources) &&
+    validCount(wiki?.covered_sources) &&
+    wiki.covered_sources <= wiki.total_sources;
+  const courseCoverage =
+    validCount(wiki?.total_courses) &&
+    validCount(wiki?.published_courses) &&
+    wiki.published_courses <= wiki.total_courses;
+  const complete =
+    wiki?.status === "complete" &&
+    wiki.catalog_complete === true &&
+    hasCoverage &&
+    wiki.covered_sources === wiki.total_sources &&
+    wiki.failed === 0 &&
+    (wiki.pending_sources === undefined || wiki.pending_sources === 0) &&
+    (!courseCoverage || wiki.published_courses === wiki.total_courses);
+  const wikiLabels: Record<string, string> = {
+    running: "正在发布",
+    partial: "部分来源待发布",
+    failed: "发布失败",
+    paused: "已暂停发布",
+    unavailable: "暂不可发布",
+  };
+  const label = complete
+    ? wiki?.total_sources === 0
+      ? "当前范围无可发布来源"
+      : "已完整发布"
+    : wiki?.status === "complete"
+      ? "部分来源待发布"
+      : wiki?.status
+        ? (wikiLabels[wiki.status] ?? "发布状态待确认")
+        : "发布状态未提供";
+  const warnings = Array.from(
+    new Set([wiki?.error, ...(wiki?.issues ?? [])].filter(Boolean)),
+  );
+  return (
+    <div className="course-sync-progress" aria-label="Wiki 发布进度">
+      <div role="status">
+        <strong>课程 Wiki · {label}</strong>
+        {hasCoverage && wiki && (
+          <>
+            <span>
+              {" "}
+              · 来源覆盖 {wiki.covered_sources}/{wiki.total_sources}
+            </span>
+            <progress
+              value={wiki.covered_sources}
+              max={Math.max(wiki.total_sources ?? 0, 1)}
+              aria-label="Wiki 来源覆盖进度"
+            />
+          </>
+        )}
+        {courseCoverage && wiki && (
+          <span>
+            {" "}
+            · 已发布课程 {wiki.published_courses}/{wiki.total_courses}
+          </span>
+        )}
+        {validCount(wiki?.pending_sources) && wiki.pending_sources > 0 && (
+          <span> · 待发布 {wiki.pending_sources}</span>
+        )}
+        {wiki && (
+          <span>
+            {" "}
+            · 本轮新建 {wiki.built} · 复用 {wiki.cached} · 失败 {wiki.failed}
+          </span>
+        )}
+        {wiki?.catalog_complete === false && (
+          <p>来源目录尚未完整扫描，覆盖统计仅限已发现来源。</p>
+        )}
+        {wiki?.status && wiki.catalog_complete === undefined && (
+          <p>来源目录完整性尚未确认。</p>
+        )}
+        {!hasCoverage && <p>来源覆盖范围未提供。</p>}
+        {!wiki?.status && <p>课件 Markdown 完成不代表 Wiki 已发布。</p>}
+      </div>
+      {(warnings.length > 0 ||
+        (wiki?.failed ?? 0) > 0 ||
+        wiki?.status === "failed") && (
+        <p role="alert">
+          {warnings.length ? warnings.join("；") : "部分课程 Wiki 发布失败。"}{" "}
+          已生成的 Markdown 仍可阅读。
+        </p>
+      )}
+    </div>
+  );
+}
 
 export function CourseMarkdownSyncPanel() {
   const [state, setState] = useState<CourseMarkdownStatus | null>(null);
@@ -98,7 +191,9 @@ export function CourseMarkdownSyncPanel() {
           <h2 id="course-md-title">同步进度</h2>
           <InfoTooltip label="课件同步说明">
             自动补扫已下载课件并增量生成
-            Markdown，按课程目录保存，保留人工修改。退出后暂停，重新打开后续编；没有每日调用上限，仍遵守接口限速。
+            Markdown，按课程目录保存，保留人工修改。Wiki 根据可用 Markdown
+            整理课程概览、概念资料与来源链接；课件完成与 Wiki 发布覆盖分别统计。
+            退出后暂停，重新打开后续编；没有每日调用上限，仍遵守接口限速。
             {state?.output_root && <>输出目录：{state.output_root}</>}
           </InfoTooltip>
         </div>
@@ -117,6 +212,7 @@ export function CourseMarkdownSyncPanel() {
               aria-label="课件完成进度"
             />
           </div>
+          <CourseWikiProgress wiki={state.wiki} />
         </>
       )}
       <div className="knowledge-scan-row">

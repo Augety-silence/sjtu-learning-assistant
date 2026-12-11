@@ -41,6 +41,17 @@ class CompiledKnowledgeTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_queued_transcript_without_manifest_reports_pending_instead_of_corruption(self):
+        from unittest.mock import patch
+        root = self.service.transcript_root / "videos" / ("a" * 32)
+        root.mkdir(parents=True)
+        (root / ".lesson.lock").write_text("0")
+        with patch("sjtu_learning_assistant.markdown_progress._source_states", return_value={"a" * 32: "pending"}):
+            result = self.service.sources()
+        self.assertIn("部分课堂资料尚未建立字幕索引，待后台处理。", result["issues"])
+        self.assertNotIn("部分课堂资料索引无效，已跳过。", result["issues"])
+        self.assertTrue((root / ".lesson.lock").exists())
+
     def test_automatic_catalog_and_unicode_body_search(self):
         sources = self.service.sources()
         self.assertEqual(1, sources["count"])

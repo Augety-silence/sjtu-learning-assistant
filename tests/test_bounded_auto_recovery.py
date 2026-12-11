@@ -129,21 +129,42 @@ class AutoWakeTests(TestCase):
     tearDown = course_tests.CourseMarkdownSyncTests.tearDown
     new_worker = course_tests.CourseMarkdownSyncTests.new_worker
 
-    def test_network_cooldown_and_due_wake_do_not_run_wiki(self):
+    def test_network_cooldown_runs_wiki_without_early_document_retry(self):
         self.worker.auto_recovery = True
         self.worker.max_documents_per_cycle = 10
-        self.worker.wiki_rebuilder = Mock()
+        def rebuild(runner, cancelled):
+            self.assertFalse(cancelled())
+            self.assertTrue(self.mirror.is_file())
+            complete = "contract: course-summary-v1" in self.mirror.read_text(encoding="utf-8")
+            return dict(status="complete" if complete else "partial", built=int(complete),
+                        cached=0, failed=0, total_courses=1, published_courses=int(complete),
+                        total_sources=1, covered_sources=int(complete),
+                        pending_sources=int(not complete), catalog_complete=True, issues=[])
+        wiki = Mock(side_effect=rebuild)
+        self.worker.wiki_rebuilder = wiki
+        original = self.path.read_bytes()
         self.runner.side_effect = TimeoutError()
         self.worker.run_once()
         self.assertEqual(30, self.worker._wait_seconds())
-        self.worker.wiki_rebuilder.assert_not_called()
+        wiki.assert_called_once()
+        self.assertEqual("partial", self.worker.status()["wiki"]["status"])
+        self.assertEqual(1, self.worker.status()["wiki"]["pending_sources"])
         before = self.runner.call_count
+        local_markdown = self.mirror.read_bytes()
         self.worker.run_once()
-        self.assertEqual(before, self.runner.call_count)
+        self.assertEqual(before, self.runner.call_count, "文档冷却期间不提前调用模型。")
+        self.assertEqual(local_markdown, self.mirror.read_bytes())
+        self.assertEqual(2, wiki.call_count, "Wiki 独立构建不等待文档冷却结束。")
+        self.assertEqual(30, self.worker._wait_seconds())
         self.now += timedelta(seconds=31)
         self.runner.side_effect = knowledge_response
         self.worker.run_once()
+        self.assertGreater(self.runner.call_count, before)
         self.assertEqual(1, self.worker.status()['completed'])
+        self.assertEqual(3, wiki.call_count)
+        self.assertEqual("complete", self.worker.status()["wiki"]["status"])
+        self.assertEqual(1, self.worker.status()["wiki"]["covered_sources"])
+        self.assertEqual(original, self.path.read_bytes())
 
     def test_network_policy_has_short_bounded_backoff(self):
         self.assertEqual([30, 90, 180, 600, 1800, 1800], [recovery_delay_seconds(n, 'timeout') for n in range(1, 7)])

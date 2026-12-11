@@ -142,7 +142,9 @@ class KnowledgeWikiTests(unittest.TestCase):
         self.wiki.runner = rejected
         self.assertEqual(1, self.wiki.refresh(only=self.group["id"])["failed"])
         self.assertFalse((self.target / "Wiki").exists())
-        self.wiki.refresh(only=self.group["id"])
+        retry = self.wiki.refresh(only=self.group["id"])
+        self.assertEqual(1, retry["failed"])
+        self.assertTrue(retry["issues"])
         self.assertEqual(1, len(self.calls))
 
     def test_cancelled_draft_never_publishes_or_requests_review(self):
@@ -211,7 +213,7 @@ class KnowledgeWikiTests(unittest.TestCase):
             for relative in re.findall(r"\]\(([^)]+\.md)\)", body):
                 self.assertTrue((note.parent / unquote(relative)).resolve().is_file())
 
-    def test_partial_catalog_still_navigates_readable_md_but_never_publishes_or_claims_complete(self):
+    def test_partial_catalog_can_publish_verified_subset_without_claiming_complete(self):
         from unittest.mock import patch
         catalog = self.knowledge._catalog()
         damaged = (catalog[0], catalog[1], ["部分课堂资料索引无效，已跳过。"], False)
@@ -223,9 +225,13 @@ class KnowledgeWikiTests(unittest.TestCase):
             self.assertTrue(all(group["page_id"] is None for group in result["items"]))
             identity = result["items"][0]["documents"][0]["id"]
             self.assertTrue(self.knowledge.read(identity)["text"])
-            with self.assertRaises(CompiledKnowledgeError):
-                self.wiki.refresh()
-        self.assertEqual([], self.calls)
+            built = self.wiki.refresh()
+            self.assertEqual(2, built["built"])
+            self.assertEqual("partial", built["status"])
+            self.assertFalse(built["catalog_complete"])
+            result = self.wiki.browse()
+            self.assertTrue(all(group["page_id"] for group in result["items"]))
+            self.assertTrue(all(group["coverage"] == "partial" for group in result["items"]))
 
     def test_compilation_status_counts_pending_and_failed_without_model_calls(self):
         self.state["items"]["秋/数据库/待重试.pdf"] = {"text_ready": False, "status": "failed"}
@@ -233,6 +239,136 @@ class KnowledgeWikiTests(unittest.TestCase):
         result = self.knowledge.compilation_status()
         self.assertEqual({"total": 5, "text_ready": 4, "summarized": 3, "failed": 1, "pending": 1, "other": 0}, result["course_files"])
         self.assertEqual([], self.calls)
+
+
+    def test_transcript_sources_publish_real_links_and_readable_concept_names(self):
+        from unittest.mock import patch
+        from urllib.parse import unquote
+        import re
+        catalog = self.knowledge._catalog()
+        root = self.root / "transcript-videos"
+        root.mkdir()
+        note = root / "lesson.md"
+        note.write_text("## 当堂老师讲了什么\n课堂中的选择运算。\n## 原始字幕\n完整字幕", encoding="utf-8")
+        source = {"id": "automatic-transcripts", "name": "课堂字幕与总结", "root": str(root)}
+        doc = self.knowledge._entry(source, "lesson.md", "completed")
+        doc.update(contract="classroom-notes-v1", term_name="秋", course_name="数据库")
+        mixed = (catalog[0] + [source], catalog[1] + [doc], [], False)
+        with patch.object(self.knowledge, "_catalog", return_value=mixed):
+            result = self.wiki.refresh(only=self.group["id"])
+            self.assertEqual(1, result["built"], result)
+            pages = self.wiki._state()["courses"][self.group["id"]]["pages"]
+            self.assertIn("选择运算", Path(pages[1]["relative_path"]).name)
+            self.assertIn(doc["id"], pages[1]["source_ids"])
+            for page in pages:
+                path = self.target / page["relative_path"]
+                for link in re.findall(r"\]\(([^)]+)\)", path.read_text()):
+                    self.assertTrue((path.parent / unquote(link)).is_file(), link)
+            item = next(x for x in self.wiki.browse()["items"] if x["id"] == self.group["id"])
+            self.assertEqual(3, item["published_count"])
+            self.assertEqual("partial", item["coverage"])
+
+    def test_ready_markdown_is_not_claimed_as_published_wiki(self):
+        item = next(x for x in self.wiki.browse()["items"] if x["term"] == "春")
+        self.assertEqual(1, item["compiled_count"])
+        self.assertEqual(0, item["published_count"])
+        self.assertEqual("partial", item["coverage"])
+        result = self.wiki.refresh()
+        self.assertEqual(4, result["total_sources"])
+        self.assertEqual(3, result["covered_sources"])
+        self.assertEqual(1, result["pending_sources"])
+        self.assertEqual("partial", result["status"])
+
+    def test_truncated_catalog_never_publishes_or_serves_verified_pages(self):
+        from unittest.mock import patch
+        self.wiki.refresh()
+        sources, docs, issues, _ = self.knowledge._catalog()
+        with patch.object(self.knowledge, "_catalog", return_value=(sources, docs, issues, True)):
+            with self.assertRaises(CompiledKnowledgeError):
+                self.wiki.refresh()
+            self.assertTrue(all(x["page_id"] is None for x in self.wiki.browse()["items"]))
+
+    def test_old_failed_build_retries_after_pipeline_fix_without_repeating_new_failures(self):
+        from datetime import date
+        state = self.wiki._state()
+        state["courses"][self.group["id"]] = {"status": "failed", "fingerprint": self.group["fingerprint"], "attempt": date.today().isoformat()}
+        self.wiki._persist(state)
+        self.assertEqual(1, self.wiki.refresh(only=self.group["id"])["built"])
+        self.assertEqual(2, len(self.calls))
+        self.assertEqual(1, self.wiki.refresh(only=self.group["id"])["cached"])
+
+    def test_readable_layout_migration_preserves_legacy_pages_and_ids_without_model(self):
+        self.wiki.refresh(only=self.group["id"])
+        state = self.wiki._state()
+        record = state["courses"][self.group["id"]]
+        topic = record["pages"][1]
+        readable = self.target / topic["relative_path"]
+        legacy = readable.with_name(topic["id"] + ".md")
+        readable.rename(legacy)
+        topic["relative_path"] = legacy.relative_to(self.target).as_posix()
+        index = record["pages"][0]
+        index_path = self.target / index["relative_path"]
+        from urllib.parse import quote
+        from sjtu_learning_assistant.knowledge_wiki import _hash
+        body = index_path.read_text().replace(quote(readable.name), legacy.name)
+        index_path.write_text(body, encoding="utf-8")
+        index["sha256"] = _hash(body)
+        self.wiki._persist(state)
+        before = {p: p.read_bytes() for p in (legacy, index_path)}
+        result = CourseWiki(self.knowledge).refresh_existing_paths()
+        self.assertEqual(1, result["updated"])
+        self.assertEqual(2, len(self.calls))
+        migrated = self.wiki._state()["courses"][self.group["id"]]["pages"][1]
+        self.assertEqual(topic["id"], migrated["id"])
+        self.assertIn("选择运算", Path(migrated["relative_path"]).name)
+        self.assertTrue(all(p.read_bytes() == data for p, data in before.items()))
+
+
+    def test_cancellation_during_page_write_does_not_register_published_wiki(self):
+        from unittest.mock import patch
+        cancelled = False
+        publish = self.wiki._publish
+        def late_cancel(*args):
+            nonlocal cancelled
+            pages = publish(*args)
+            cancelled = True
+            return pages
+        with patch.object(self.wiki, "_publish", side_effect=late_cancel):
+            result = self.wiki.refresh(only=self.group["id"], cancelled=lambda: cancelled)
+        self.assertEqual("paused", result["status"])
+        self.assertEqual(0, result["built"])
+        self.assertEqual(0, result["covered_sources"])
+        self.assertEqual("pending", self.wiki._state()["courses"][self.group["id"]]["status"])
+        self.assertIsNone(next(x for x in self.wiki.browse()["items"] if x["id"] == self.group["id"])["page_id"])
+        self.add("秋/数据库/课件/后来待处理.pdf", "原始正文", "pending")
+        resumed = self.wiki.refresh(only=self.group["id"])
+        self.assertEqual(1, resumed["built"], resumed)
+        self.assertEqual(2, resumed["covered_sources"])
+        self.assertEqual(4, resumed["total_sources"])
+
+    def test_cached_page_does_not_claim_current_coverage_after_pending_source_added(self):
+        from sjtu_learning_assistant.knowledge_wiki import _hash
+        group = next(x for x in self.wiki.snapshot() if x["term"] == "春")
+        self.wiki.refresh(only=group["id"])
+        state = self.wiki._state()
+        page = state["courses"][group["id"]]["pages"][0]
+        path = self.target / page["relative_path"]
+        legacy = path.read_text().replace("本版本发布时覆盖：", "当前 Wiki 发布来源：")
+        path.write_text(legacy, encoding="utf-8")
+        page["sha256"] = _hash(legacy)
+        self.wiki._persist(state)
+        self.add("春/数据库/课件/待处理.pdf", "原始正文", "pending")
+        result = self.wiki.refresh(only=group["id"])
+        self.assertEqual(1, result["cached"])
+        self.assertEqual(2, len(self.calls))
+        self.assertEqual(1, result["covered_sources"])
+        self.assertEqual(2, result["total_sources"])
+        self.assertEqual("partial", result["status"])
+        current = self.wiki._state()["courses"][group["id"]]["pages"][0]
+        self.assertIn("本版本发布时覆盖：", (self.target / current["relative_path"]).read_text())
+        self.assertNotIn("当前 Wiki 发布来源：", (self.target / current["relative_path"]).read_text())
+        self.assertEqual(legacy, path.read_text())
+
 
 
 if __name__ == "__main__":

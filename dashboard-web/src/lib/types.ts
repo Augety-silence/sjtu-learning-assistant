@@ -587,7 +587,23 @@ export interface SettingsStatus {
   theme_mode: ThemeMode;
 }
 
+export interface CourseWikiStatus {
+  status: string;
+  built: number;
+  cached: number;
+  failed: number;
+  total_courses?: number;
+  published_courses?: number;
+  total_sources?: number;
+  covered_sources?: number;
+  pending_sources?: number;
+  catalog_complete?: boolean;
+  issues?: string[];
+  error?: string;
+}
+
 export interface CourseMarkdownStatus {
+  wiki?: CourseWikiStatus;
   text_ready?: number;
   enabled: boolean;
   status: string;

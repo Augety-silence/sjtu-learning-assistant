@@ -44,6 +44,64 @@ class CourseMarkdownSyncTests(unittest.TestCase):
         self.assertEqual(2, worker.status()["completed"])
         self.assertEqual(0, worker.status()["failed"])
 
+    def test_document_retry_cooldown_does_not_starve_readable_course_wiki(self):
+        self.worker.max_documents_per_cycle = 1
+        self.runner.side_effect = RuntimeError("model temporarily unavailable")
+        result = dict(status="partial", built=0, cached=1, failed=0,
+                      total_courses=1, published_courses=1, total_sources=2,
+                      covered_sources=1, pending_sources=1, catalog_complete=True,
+                      issues=[])
+        wiki = Mock(return_value=result)
+        self.worker.wiki_rebuilder = wiki
+        self.worker.run_once()
+        state = self.worker.status()
+        self.assertIsNotNone(state["next_retry_at"])
+        self.assertFalse(state["has_runnable"])
+        self.assertEqual(1, state["failed"])
+        wiki.assert_called_once()
+        self.assertEqual(result, state["wiki"])
+        self.assertTrue(self.mirror.is_file())
+
+    def test_wiki_coverage_counts_survive_independent_markdown_status(self):
+        result = dict(status="partial", built=2, cached=3, failed=1,
+                      total_courses=8, published_courses=5, total_sources=20,
+                      covered_sources=12, pending_sources=8, catalog_complete=False,
+                      issues=["部分课程仍等待总结。"])
+        self.worker.wiki_rebuilder = Mock(return_value=result)
+        self.worker.run_once()
+        self.assertEqual(result, self.worker.status()["wiki"])
+        self.assertEqual(1, self.worker.status()["completed"])
+        self.assertEqual("completed_with_warnings", self.worker.status()["status"])
+
+    def test_unexpected_wiki_failure_has_safe_feedback_and_independent_cooldown(self):
+        wiki = Mock(side_effect=RuntimeError("private model response"))
+        self.worker.wiki_rebuilder = wiki
+        self.worker.run_once()
+        state = self.worker.status()
+        wiki.assert_called_once()
+        self.assertEqual("unavailable", state["wiki"]["status"])
+        self.assertIn("原 MD 保留", state["wiki"]["error"])
+        self.assertNotIn("private model response", str(state))
+        self.assertEqual(1, state["completed"])
+        self.worker.run_once()
+        self.assertEqual(1, wiki.call_count)
+        self.now += timedelta(seconds=61)
+        self.worker.run_once()
+        self.assertEqual(2, wiki.call_count)
+        self.assertTrue(self.mirror.is_file())
+
+    def test_wiki_result_after_cancellation_stays_paused(self):
+        def rebuild(runner, cancelled):
+            self.worker.notify(settings_changed=True)
+            return dict(status="complete", built=1, cached=0, failed=0,
+                        total_courses=1, published_courses=1, total_sources=1,
+                        covered_sources=1, pending_sources=0,
+                        catalog_complete=True, issues=[])
+        self.worker.wiki_rebuilder = rebuild
+        self.worker.run_once()
+        self.assertEqual("paused", self.worker.status()["wiki"]["status"])
+        self.runner.assert_not_called()
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name).resolve()

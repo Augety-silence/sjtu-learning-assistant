@@ -1,0 +1,285 @@
+"""Wiki 引用与一次有界修复；仅隔离来源和合成模型响应。"""
+from __future__ import annotations
+
+import json
+import re
+from datetime import date, datetime, timedelta, timezone
+import unittest
+
+import test_knowledge_wiki as wiki_tests
+from sjtu_learning_assistant.knowledge_compiler import KnowledgeAPIError, KnowledgeResponseError
+
+
+class KnowledgeWikiRecoveryTests(unittest.TestCase):
+    setUp = wiki_tests.KnowledgeWikiTests.setUp
+    tearDown = wiki_tests.KnowledgeWikiTests.tearDown
+    add = wiki_tests.KnowledgeWikiTests.add
+    runner = wiki_tests.KnowledgeWikiTests.runner
+
+    def valid(self, model, system, content):
+        return wiki_tests.KnowledgeWikiTests.runner(self, model, system, content)
+
+    def assert_unpublished(self):
+        record = self.wiki._state()["courses"][self.group["id"]]
+        self.assertEqual("failed", record["status"])
+        self.assertFalse(record.get("pages"))
+        self.assertFalse(list((self.target / "Wiki").rglob("index.md")))
+        item = next(row for row in self.wiki.browse()["items"] if row["id"] == self.group["id"])
+        self.assertEqual(0, item.get("published_count", 0))
+        return record
+
+    def test_short_model_references_map_back_to_real_ids_and_keep_full_sources(self):
+        requests = []
+        def request(model, system, content):
+            data = json.loads(content)
+            requests.append((model, data))
+            self.assertEqual({"S001", "S002"}, {source["id"] for source in data["sources"]})
+            self.assertEqual({source["text"] for source in self.group["ready"]},
+                             {source["text"] for source in data["sources"]})
+            if "draft" in data:
+                self.assertEqual({"S001", "S002"}, set(data["draft"]["covered_documents"]))
+            return self.valid(model, system, content)
+        self.wiki.runner = request
+        result = self.wiki.refresh(only=self.group["id"])
+        self.assertEqual(1, result["built"], result)
+        self.assertEqual(["deepseek-chat", "qwen3.8-27b"], [row[0] for row in requests])
+        self.assertEqual([row["id"] for row in requests[0][1]["sources"]],
+                         [row["id"] for row in requests[1][1]["sources"]])
+        real_ids = {source["id"] for source in self.group["ready"]}
+        record = self.wiki._state()["courses"][self.group["id"]]
+        self.assertEqual(real_ids, set(record["source_ids"]))
+        self.assertNotIn("S001", json.dumps(record))
+        for page in record["pages"]:
+            self.assertLessEqual(set(page["source_ids"]), real_ids)
+            body = (self.target / page["relative_path"]).read_text(encoding="utf-8")
+            self.assertNotRegex(body, r"\[source:S\d+\]")
+            self.assertTrue(set(re.findall(r"\[source:([^\]]+)\]", body)) <= real_ids)
+        item = next(row for row in self.wiki.browse()["items"] if row["id"] == self.group["id"])
+        concept = self.wiki.browse(page_id=item["topics"][0]["id"])
+        self.assertEqual(real_ids, set(concept["source_ids"]))
+        self.assertEqual(real_ids, set(self.wiki.browse(page_id=item["page_id"])["topics"][0]["source_ids"]))
+        for identity in real_ids:
+            self.assertTrue(self.knowledge.read(identity)["text"])
+        self.assertEqual(1, self.wiki.refresh(only=self.group["id"])["cached"])
+        self.assertEqual(2, len(requests))
+
+    def test_unknown_reference_after_one_repair_never_publishes_or_repeats_same_day(self):
+        requests = []
+        def request(model, system, content):
+            data = json.loads(content)
+            requests.append((system, data))
+            self.assertNotIn("draft", data, "未经验证的草稿不进入独立审校。")
+            draft = json.loads(self.valid(model, system, content))
+            draft["overview"] = "未知来源 [source:S999]"
+            return json.dumps(draft, ensure_ascii=False)
+        self.wiki.runner = request
+        first = self.wiki.refresh(only=self.group["id"])
+        self.assertEqual(1, first["failed"])
+        self.assertEqual(2, len(requests), "初稿和一次修复；不无限重试。")
+        self.assertIn("修复", requests[1][0])
+        self.assertTrue({"sources", "previous_response", "failure"} <= set(requests[1][1]))
+        record = self.assert_unpublished()
+        self.assertEqual("source_validation", record.get("error_category"))
+        self.assertTrue(record.get("repair_attempted"))
+        again = self.wiki.refresh(only=self.group["id"])
+        self.assertEqual(1, again["failed"])
+        self.assertTrue(again["issues"])
+        self.assertEqual(2, len(requests))
+
+    def test_truncated_response_repairs_once_then_has_independent_short_reference_review(self):
+        requests = []
+        truncated = '{"title":"数据库","concepts":['
+        def request(model, system, content):
+            data = json.loads(content)
+            requests.append((model, system, data))
+            if len(requests) == 1:
+                raise KnowledgeResponseError("模型响应截断。", content=truncated)
+            if len(requests) == 2:
+                self.assertIn("修复", system)
+                self.assertEqual(truncated, data["previous_response"])
+                self.assertTrue({"sources", "previous_response", "failure"} <= set(data))
+                self.assertEqual({"S001", "S002"}, {row["id"] for row in data["sources"]})
+            else:
+                self.assertEqual("qwen3.8-27b", model)
+                self.assertIn("draft", data)
+                self.assertEqual({"S001", "S002"}, set(data["draft"]["covered_documents"]))
+            return self.valid(model, system, content)
+        self.wiki.runner = request
+        result = self.wiki.refresh(only=self.group["id"])
+        self.assertEqual(1, result["built"], result)
+        self.assertEqual(3, len(requests))
+        record = self.wiki._state()["courses"][self.group["id"]]
+        self.assertEqual({row["id"] for row in self.group["ready"]}, set(record["source_ids"]))
+        self.assertNotIn(truncated, json.dumps(record))
+        self.assertEqual(1, self.wiki.refresh(only=self.group["id"])["cached"])
+        self.assertEqual(3, len(requests))
+
+    def test_failed_json_repair_is_bounded_and_not_sent_to_review(self):
+        requests = []
+        def request(model, system, content):
+            requests.append((model, system, json.loads(content)))
+            return '{"invalid":'
+        self.wiki.runner = request
+        result = self.wiki.refresh(only=self.group["id"])
+        self.assertEqual(1, result["failed"])
+        self.assertEqual(2, len(requests))
+        self.assertTrue(all(model == "deepseek-chat" for model, _, _ in requests))
+        self.assert_unpublished()
+        self.wiki.refresh(only=self.group["id"])
+        self.assertEqual(2, len(requests))
+
+    def test_api_failure_is_classified_safely_without_json_repair(self):
+        requests = []
+        def request(model, system, content):
+            requests.append((model, system, json.loads(content)))
+            raise KnowledgeAPIError("PRIVATE_MODEL_BODY", category="authentication")
+        self.wiki.runner = request
+        result = self.wiki.refresh(only=self.group["id"])
+        self.assertEqual(1, result["failed"])
+        self.assertEqual(1, len(requests), "API 错误不触发结构修复请求。")
+        record = self.assert_unpublished()
+        self.assertEqual("authentication", record.get("error_category"))
+        self.assertNotIn("PRIVATE_MODEL_BODY", json.dumps(record))
+        self.assertNotIn("PRIVATE_MODEL_BODY", str(result))
+        self.wiki.refresh(only=self.group["id"])
+        self.assertEqual(1, len(requests))
+
+    def test_network_retry_waits_until_due_without_spending_structural_repair(self):
+        requests = []
+        unavailable = True
+        def request(model, system, content):
+            requests.append((model, system, json.loads(content)))
+            if unavailable:
+                raise KnowledgeAPIError("PRIVATE_NETWORK_DETAIL", category="network")
+            return self.valid(model, system, content)
+        self.wiki.runner = request
+        started_at = datetime.now(timezone.utc)
+        result = self.wiki.refresh(only=self.group["id"])
+        finished_at = datetime.now(timezone.utc)
+        self.assertEqual(1, result["failed"])
+        self.assertEqual(1, len(requests))
+        record = self.assert_unpublished()
+        self.assertEqual("network", record["error_category"])
+        self.assertFalse(record.get("repair_attempted"))
+        retry_at = datetime.fromisoformat(record["retry_at"])
+        self.assertIsNotNone(retry_at.tzinfo)
+        self.assertGreaterEqual(retry_at, started_at + timedelta(seconds=299))
+        self.assertLessEqual(retry_at, finished_at + timedelta(seconds=301))
+        self.assertNotIn("PRIVATE_NETWORK_DETAIL", str(result))
+        waiting = self.wiki.refresh(only=self.group["id"])
+        self.assertEqual(1, waiting["failed"])
+        self.assertTrue(waiting["issues"])
+        self.assertEqual(1, len(requests))
+        state = self.wiki._state()
+        state["courses"][self.group["id"]]["retry_at"] = (
+            datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+        self.wiki._persist(state)
+        unavailable = False
+        done = self.wiki.refresh(only=self.group["id"])
+        self.assertEqual(1, done["built"], done)
+        self.assertEqual(3, len(requests), "到期后一次生成和独立审校。")
+        self.assertNotIn("修复", requests[-1][1])
+
+    def test_unknown_api_category_uses_safe_fallback(self):
+        requests = []
+        def request(model, system, content):
+            requests.append(1)
+            raise KnowledgeAPIError("PRIVATE_MODEL_DETAIL", category="PRIVATE_CATEGORY_DETAIL")
+        self.wiki.runner = request
+        result = self.wiki.refresh(only=self.group["id"])
+        self.assertEqual(1, result["failed"])
+        self.assertEqual(1, len(requests))
+        record = self.assert_unpublished()
+        self.assertEqual("model_or_storage", record["error_category"])
+        self.assertNotIn("PRIVATE_MODEL_DETAIL", json.dumps(record))
+        self.assertNotIn("PRIVATE_CATEGORY_DETAIL", json.dumps(record))
+        self.assertNotIn("PRIVATE_", str(result))
+        self.assertFalse(record.get("repair_attempted"))
+
+    def test_cross_day_future_retry_is_retained_until_due(self):
+        from sjtu_learning_assistant.knowledge_wiki import BUILD_REVISION
+        state = self.wiki._state()
+        failed = dict(status="failed", fingerprint=self.group["fingerprint"],
+                      build_revision=BUILD_REVISION, attempts=1,
+                      attempt=(date.today() - timedelta(days=1)).isoformat(),
+                      error_category="network", error="等待网络恢复。",
+                      retry_at=(datetime.now(timezone.utc) + timedelta(hours=1)).isoformat())
+        state["courses"][self.group["id"]] = failed
+        self.wiki._persist(state)
+        before = self.wiki.marker.read_bytes()
+        result = self.wiki.refresh(only=self.group["id"])
+        self.assertEqual(1, result["failed"])
+        self.assertTrue(result["issues"])
+        self.assertEqual([], self.calls, "跨日仍不能越过未来的绝对退避时间。")
+        self.assertEqual(before, self.wiki.marker.read_bytes())
+        state["courses"][self.group["id"]]["retry_at"] = (
+            datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+        self.wiki._persist(state)
+        resumed = self.wiki.refresh(only=self.group["id"])
+        self.assertEqual(1, resumed["built"], resumed)
+        self.assertEqual(2, len(self.calls))
+
+    def assert_cancelled_failure_can_resume(self, kind):
+        stopped = False
+        requests = []
+        originals = {path: path.read_bytes() for path in (self.target / "Courses").rglob("*.md")}
+        def request(model, system, content):
+            nonlocal stopped
+            requests.append((model, system, json.loads(content)))
+            stopped = True
+            if kind == "truncated":
+                raise KnowledgeResponseError("模型响应截断。", content='{"title":')
+            if kind == "api":
+                raise KnowledgeAPIError("PRIVATE_CANCELLED_NETWORK_DETAIL", category="network")
+            return '{"invalid":'
+        self.wiki.runner = request
+        result = self.wiki.refresh(only=self.group["id"], cancelled=lambda: stopped)
+        self.assertEqual("paused", result["status"])
+        self.assertEqual(0, result["failed"], "取消不能登记为来源或API失败。")
+        self.assertEqual(0, result["built"])
+        self.assertEqual(1, len(requests), "取消后不启动结构修复或独立审校。")
+        record = self.wiki._state()["courses"][self.group["id"]]
+        self.assertEqual("pending", record["status"])
+        self.assertNotIn("error_category", record)
+        self.assertNotIn("retry_at", record)
+        self.assertNotIn("error", record)
+        self.assertFalse(record.get("pages"))
+        self.assertEqual(originals, {path: path.read_bytes() for path in originals})
+        stopped = False
+        self.wiki.runner = self.valid
+        resumed = self.wiki.refresh(only=self.group["id"], cancelled=lambda: stopped)
+        self.assertEqual(1, resumed["built"], resumed)
+        self.assertEqual(0, resumed["failed"])
+        self.assertEqual(2, len(self.calls), "同日恢复仍可生成并独立审校。")
+
+    def test_invalid_response_returned_during_cancellation_stays_resumable(self):
+        self.assert_cancelled_failure_can_resume("invalid")
+
+    def test_truncated_response_returned_during_cancellation_stays_resumable(self):
+        self.assert_cancelled_failure_can_resume("truncated")
+
+    def test_api_failure_returned_during_cancellation_stays_resumable(self):
+        self.assert_cancelled_failure_can_resume("api")
+
+    def test_cancellation_after_repair_does_not_publish_or_start_review(self):
+        stopped = False
+        requests = []
+        def request(model, system, content):
+            nonlocal stopped
+            requests.append((model, system, json.loads(content)))
+            if len(requests) == 1:
+                raise KnowledgeResponseError("模型响应截断。", content='{"title":')
+            stopped = True
+            return self.valid(model, system, content)
+        self.wiki.runner = request
+        result = self.wiki.refresh(only=self.group["id"], cancelled=lambda: stopped)
+        self.assertEqual("paused", result["status"])
+        self.assertEqual(2, len(requests))
+        record = self.wiki._state()["courses"][self.group["id"]]
+        self.assertNotEqual("completed", record["status"])
+        self.assertFalse(record.get("pages"))
+        self.assertFalse(list((self.target / "Wiki").rglob("index.md")))
+
+
+if __name__ == "__main__":
+    unittest.main()
