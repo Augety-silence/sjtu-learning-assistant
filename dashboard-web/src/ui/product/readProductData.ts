@@ -1,3 +1,4 @@
+import { getGalleryShuiyuanExcerpts } from "./communityPreview";
 import { pdfDataUrl } from "./documentPreview";
 import type { ProductData } from "./fixtures";
 import { getGalleryLocalResources } from "./galleryLocalResources";
@@ -25,6 +26,35 @@ export function createProductReader(data: ProductData) {
     overview,
     daysFromNow,
   } = data;
+  const community = getGalleryShuiyuanExcerpts();
+  const sceneId =
+    typeof window === "undefined" ? "" : window.__SJTU_GALLERY_SCENE__?.id;
+  if (
+    community &&
+    ["system-ai-community-sidebar", "product-campus-web"].includes(
+      sceneId || "",
+    )
+  ) {
+    const read = community.reads[0];
+    if (read) {
+      const title = "水源关于高数复习的建议";
+      aiSession.title = aiSessionSummary.title = title;
+      aiSession.messages[0].content = title;
+      aiSession.messages[1].content = [
+        "**AI 仿真摘要 · 本机水源只读节选**",
+        `### ${read.topic.title}`,
+        `作者：${read.topic.author || "作者未提供"} · ${read.topic.created_at?.slice(0, 10) || ""}`,
+        `[查看原始主题](${read.topic.url})`,
+        ...read.posts.map(
+          (post) =>
+            `#### 第 ${post.post_number} 楼 · ${post.author}\n\n${post.text}\n\n[核对原始回复](${post.url})`,
+        ),
+        "本演示仅嵌入精选回复，社区观点请结合课程要求判断。",
+      ].join("\n\n");
+      aiSession.messages[1].trace_id = undefined;
+      aiSession.traces = [];
+    }
+  }
   const resources = getGalleryLocalResources();
   if (
     resources?.resources.length &&

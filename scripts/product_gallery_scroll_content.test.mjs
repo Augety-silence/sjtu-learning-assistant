@@ -24,7 +24,7 @@ test("13 个功能模块使用两行收益型中文标题与一句短说明", ()
   assert.ok(modules.find(module => module.id === "media").description.includes("仿真"));
 });
 
-test("所有既有入口唯一归属，新入口仍可在更多流程中打开", () => {
+test("所有既有入口唯一归属，新入口仍可在模块模型中保留", () => {
   const modules = getScrollModules(scenes);
   const assigned = modules.flatMap(module => module.scenes.map(scene => scene.id));
   assert.equal(ids.length, 59);
@@ -159,4 +159,13 @@ test("移除独立反馈页，设置默认展示模型且保留全部既有入�
   assert.ok(settings.description.includes("AI") && settings.description.includes("语音") && settings.description.includes("黑白"));
   assert.deepEqual(modules.map(module => module.id), ["overview", "calendar", "materials", "resources", "knowledge", "assignments", "messages", "cloud", "media", "assistant", "web", "mcp", "settings"]);
   assert.equal(modules.flatMap(module => module.scenes).length, 59);
+});
+
+
+test("云盘自动演示保留分享结果，系统剪贴板只由用户真实点击",()=>{
+ const steps=[{kind:'click',text:'创建分享'},{kind:'observe',text:'有效期至'},{kind:'click',text:'复制链接'},{kind:'observe',text:'已复制'},{kind:'click',text:'管理分享'},{kind:'observe',text:'仿真分享'},{kind:'click',text:'完成'},{kind:'observe',selector:"[role='dialog']",absent:true}];
+ const scene={id:'workflow-cloud-share',steps};const before=JSON.stringify(scene);
+ assert.deepEqual(getScrollPlaybackPlan(scene,{id:'cloud'}).stepIndices,[0,1,4,5]);
+ assert.equal(JSON.stringify(scene),before);
+ assert.equal(getScrollPlaybackPlan(scene,{id:'assistant'}).total,8);
 });

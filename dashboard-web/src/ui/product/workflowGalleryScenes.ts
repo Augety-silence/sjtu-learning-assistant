@@ -52,6 +52,7 @@ export function createWorkflowGalleryScenes(
     ),
   );
   const original = resources[originalIndex];
+  const shareFile = resources[0]?.name || "第3讲课件.pdf";
   const knowledgeSteps: GalleryStep[] = [
     observe("打开生产知识库页面", undefined, "[aria-label='编译结果与知识点']"),
     click("打开课件自动同步配置", "自动同步"),
@@ -120,6 +121,77 @@ export function createWorkflowGalleryScenes(
     );
   return [
     {
+      id: "workflow-cloud-share",
+      name: "交大云盘文件分享",
+      category: "完整产品",
+      path: page,
+      view: "backup",
+      scenario: "ready",
+      description: resources.length
+        ? "用本机文件元数据演示分享、提取码与复制；链接为仿真。"
+        : "演示文件分享、提取码与复制；链接为仿真。",
+      steps: [
+        observe("打开交大云盘文件页", undefined, "[aria-label='交大云盘视图']"),
+        click("切换我的文件", "我的文件", "[role='tab']"),
+        observe("展示所选文件名称", shareFile, ".drive-table"),
+        click(
+          "选择要分享的课程文件",
+          undefined,
+          "input[aria-label=" + JSON.stringify("选择“" + shareFile + "”") + "]",
+        ),
+        click(
+          "打开生产分享窗口",
+          undefined,
+          "button[aria-label='分享']",
+          "[aria-label='批量操作']",
+        ),
+        observe("核实分享目标", shareFile, ".drive-share-target"),
+        {
+          kind: "input",
+          label: "选择30天有效期",
+          selector: "[role='dialog'] select",
+          value: "30",
+        },
+        {
+          kind: "input",
+          label: "输入分享提取码",
+          selector: "[role='dialog'] input[placeholder='可留空']",
+          value: "SJTU2026",
+        },
+        click(
+          "允许接收者保存文件",
+          "保存到云盘",
+          ".drive-share-permissions label",
+        ),
+        click("创建内存仿真分享", "创建分享", "button", "[role='dialog']"),
+        observe("核对生成结果", "分享已创建并核验", "[role='dialog']"),
+        observe("显示30天有效期", "有效期至", ".drive-share-body p"),
+        {
+          kind: "observe",
+          label: "核实可复制的仿真链接",
+          selector:
+            ".drive-share-body input[readonly][value^='https://example.invalid/share/']",
+        },
+        click(
+          "复制生成的链接与提取码",
+          "复制链接",
+          "button",
+          "[role='dialog']",
+        ),
+        observe("显示复制成功反馈", "已复制", "[role='dialog']"),
+        click("打开我的分享管理", "管理分享", "button", "[role='dialog']"),
+        observe("回读同一课程文件的分享", shareFile, ".drive-share-row"),
+        observe("明确分享为仿真", "仿真分享", ".drive-share-row"),
+        click("完成分享返回文件页", "完成", "button", "[role='dialog']"),
+        {
+          kind: "observe",
+          label: "分享窗口关闭无残留",
+          selector: "[role='dialog']",
+          absent: true,
+        },
+      ],
+    },
+    {
       id: "workflow-cloud-backup",
       name: "本地同步与备份进度",
       category: "完整产品",
@@ -184,7 +256,7 @@ export function createWorkflowGalleryScenes(
           "[role='tab']",
           ".transcript-detail-drawer",
         ),
-        observe("核实字幕的仿真标记", "仿真字幕", ".transcript-detail-drawer"),
+        observe("核实字幕的仿真标记", "课堂仿真", ".transcript-detail-drawer"),
         click(
           "阅读新增内容提纲",
           "当堂老师讲了什么",
@@ -215,7 +287,7 @@ export function createWorkflowGalleryScenes(
       steps: [
         ...openVideo,
         click("切换字幕工具", "字幕", "[aria-label='学习工具'] [role='tab']"),
-        observe("看到可点的仿真字幕", "仿真字幕", "[aria-label='字幕时间轴']"),
+        observe("看到可点的仿真字幕", "课堂仿真", "[aria-label='字幕时间轴']"),
         click(
           "定位下一段字幕",
           undefined,
@@ -227,7 +299,7 @@ export function createWorkflowGalleryScenes(
           ".video-transcript-segment[aria-current='true']",
         ),
         click("切换仿真讲义", "讲义", "[aria-label='学习工具'] [role='tab']"),
-        observe("核对讲义输出", "仿真阅读准备"),
+        observe("核对讲义输出", "从问题到模型"),
         click("切换课程课件", "课件", "[aria-label='学习工具'] [role='tab']"),
         observe("确认课件画面读取", undefined, "img[alt='录像课件第 1 页']"),
         click("打开仿真PDF作品", "打开课件 PDF"),
@@ -238,7 +310,30 @@ export function createWorkflowGalleryScenes(
           selector: ".pdf-rendered-page canvas",
           readiness: "pdf-painted",
         },
-        ...documentSearchSteps("文本"),
+        click(
+          "关闭PDF回到课堂动画",
+          undefined,
+          "button[aria-label='关闭文件预览']",
+        ),
+        {
+          kind: "observe",
+          label: "确认PDF窗口关闭",
+          selector: "[role='dialog']",
+          absent: true,
+        },
+        click("返回课堂字幕", "字幕", "[aria-label='学习工具'] [role='tab']"),
+        observe("确认三章课堂字幕", "课堂仿真", "[aria-label='字幕时间轴']"),
+        click(
+          "回到动画首章",
+          undefined,
+          ".video-transcript-segment:first-child",
+        ),
+        {
+          kind: "observe",
+          label: "课堂动画正在播放",
+          selector: "video",
+          readiness: "video-playing",
+        },
       ],
     },
   ];

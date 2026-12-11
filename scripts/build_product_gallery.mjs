@@ -105,10 +105,11 @@ function loadLocalResources(manifest){
  return result;
 }
 
-function runtime(resources,excerpts=null,localResources=null,scrollMount=null,scrollModules=null,scrollPlan=null,scrollStyle=null){
+function runtime(resources,excerpts=null,localResources=null,scrollMount=null,scrollModules=null,scrollPlan=null,scrollStyle=null,shuiyuanExcerpts=null){
  window.__SJTU_SCROLL_SHOWCASE_ENABLED__=Boolean(scrollMount);
  window.__SJTU_LOCAL_EXCERPTS__=excerpts;
  window.__SJTU_LOCAL_RESOURCES__=localResources;
+ window.__SJTU_SHUIYUAN_EXCERPTS__=shuiyuanExcerpts;
  const decoded=new Map(),urls=new Map(),working=new Set();
  function offlineFetch(assets,nativeFetch){
   return async(input,init)=>{
@@ -167,6 +168,7 @@ function runtime(resources,excerpts=null,localResources=null,scrollMount=null,sc
   }
   window.__SJTU_LOCAL_EXCERPTS__=window.top.__SJTU_LOCAL_EXCERPTS__||null;
   window.__SJTU_LOCAL_RESOURCES__=window.top.__SJTU_LOCAL_RESOURCES__||null;
+  window.__SJTU_SHUIYUAN_EXCERPTS__=window.top.__SJTU_SHUIYUAN_EXCERPTS__||null;
   window.open=()=>null;
   window.fetch=(input,init)=>window.top.__SJTU_GALLERY_RESOURCE_FETCH__(input,init);
   const W=window.Worker;
@@ -268,10 +270,10 @@ function runtime(resources,excerpts=null,localResources=null,scrollMount=null,sc
  document.open();document.write(main);document.close();
  if(scrollMount)scrollMount(scrollModules,scrollPlan,scrollStyle);
 }
-function galleryInventory(excerpts, localResources){
+function galleryInventory(excerpts, localResources,shuiyuanExcerpts=null){
  const directory=join(root,"src/ui/product");
- const allowed=new Set(["productGalleryScenes.ts","systemGalleryScenes.ts","workflowGalleryScenes.ts","galleryResourceScenes.ts","academicGalleryScenes.ts","galleryLocalResources.ts","localExcerptPreview.ts"]);
- const previewWindow={__SJTU_LOCAL_EXCERPTS__:excerpts,__SJTU_LOCAL_RESOURCES__:localResources};
+ const allowed=new Set(["productGalleryScenes.ts","systemGalleryScenes.ts","workflowGalleryScenes.ts","galleryResourceScenes.ts","academicGalleryScenes.ts","galleryLocalResources.ts","localExcerptPreview.ts","communityPreview.ts"]);
+ const previewWindow={__SJTU_LOCAL_EXCERPTS__:excerpts,__SJTU_LOCAL_RESOURCES__:localResources,__SJTU_SHUIYUAN_EXCERPTS__:shuiyuanExcerpts};
  previewWindow.top=previewWindow;
  const cache=new Map();
  function load(name){
@@ -293,18 +295,29 @@ if(excerpts){
  if(Object.keys(excerpts).some(key=>!allowed.includes(key)))throw new Error("节选只允许课程与资料元数据");
  for(const key of ["courses","assignments","files","announcements"])if(!Array.isArray(excerpts[key])||excerpts[key].length>24)throw new Error("节选数组超出边界："+key);
 }
+function loadShuiyuanExcerpts(path){
+ const bytes=readFileSync(path);
+ if(bytes.length>128*1024)throw new Error("水源节选超过128KB");
+ const data=JSON.parse(bytes.toString("utf8"));
+ if(data?.ok!==true||typeof data.capturedAt!=="string"||typeof data.query!=="string"||!Array.isArray(data.topics)||data.topics.length>12||!Array.isArray(data.reads)||data.reads.length>12)throw new Error("水源节选结构无效");
+ for(const read of data.reads)if(!Number.isInteger(read?.topic?.topic_id)||!Array.isArray(read.posts)||read.posts.length>24||read.posts.some(post=>!Number.isInteger(post.post_number)||typeof post.text!=="string"||post.text.length>24000))throw new Error("水源帖子节选与主题不匹配或超出边界");
+ return data;
+}
+const shuiyuanIndex=process.argv.indexOf("--shuiyuan-excerpts");
+if(shuiyuanIndex>=0&&!process.argv[shuiyuanIndex+1])throw new Error("--shuiyuan-excerpts需要节选路径");
+const shuiyuanExcerpts=shuiyuanIndex>=0?loadShuiyuanExcerpts(resolve(process.argv[shuiyuanIndex+1])):null;
 const localResourcesIndex=process.argv.indexOf("--local-resources");
 if(localResourcesIndex>=0&&!process.argv[localResourcesIndex+1])throw new Error("--local-resources需要清单路径");
 const localResources=localResourcesIndex>=0?loadLocalResources(JSON.parse(readFileSync(resolve(process.argv[localResourcesIndex+1]),"utf8"))):null;
-const inventory=galleryInventory(excerpts,localResources);
+const inventory=galleryInventory(excerpts,localResources,shuiyuanExcerpts);
 const localResourcePayload=JSON.stringify(localResources).replaceAll("<","\\u003c");
 const excerptPayload=JSON.stringify(excerpts).replaceAll("<","\\u003c");
 const payload=JSON.stringify(resources).replaceAll("<","\\u003c");
 const scrollMode=process.argv.includes("--scroll");
-const scrollArguments=scrollMode?",("+mountScrollShowcase.toString()+"),("+getScrollModules.toString()+"),("+getScrollPlaybackPlan.toString()+"),("+getScrollShowcaseStyle.toString()+")":"";
-const html='<!doctype html><html lang="zh-CN" data-ui-release="2"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>学习助手 · 全功能交互演示</title></head><body><script>('+runtime.toString()+')('+payload+','+excerptPayload+','+localResourcePayload+scrollArguments+');<'+"/script></body></html>";
+const scrollArguments=scrollMode?",("+mountScrollShowcase.toString()+"),("+getScrollModules.toString()+"),("+getScrollPlaybackPlan.toString()+"),("+getScrollShowcaseStyle.toString()+")":",null,null,null,null";
+const html='<!doctype html><html lang="zh-CN" data-ui-release="2"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>学习助手 · 全功能交互演示</title></head><body><script>('+runtime.toString()+')('+payload+','+excerptPayload+','+localResourcePayload+scrollArguments+","+JSON.stringify(shuiyuanExcerpts).replaceAll("<","\\u003c")+');<'+"/script></body></html>";
 const target=join(output,scrollMode?"SJTU-纵向功能演示.html":"SJTU-页面交互与动效验收.html");
 writeFileSync(target,html);
-const receipt={mode:scrollMode?"scroll":"gallery",html:target,bytes:Buffer.byteLength(html),sha256:createHash("sha256").update(html).digest("hex"),htmlEntries:pages.length,galleryEntries:inventory.length,gallerySteps:inventory.reduce((sum,scene)=>sum+scene.steps,0),galleryIds:inventory.map(scene=>scene.id),resourceCount:Object.keys(resources).length,sourceRoot:repo,offline:true,localResourceCount:localResources?.resources.length||0,localResourceBytes:localResources?.resources.reduce((sum,item)=>sum+item.bytes,0)||0,localResourceErrors:localResources?.errors||[],localExcerptCounts:excerpts?Object.fromEntries(["courses","assignments","files","announcements"].map(key=>[key,excerpts[key].length])):null};
+const receipt={shuiyuanExcerpt:shuiyuanExcerpts?{capturedAt:shuiyuanExcerpts.capturedAt,query:shuiyuanExcerpts.query,topics:shuiyuanExcerpts.topics.length,posts:shuiyuanExcerpts.reads.reduce((sum,read)=>sum+read.posts.length,0)}:null,mode:scrollMode?"scroll":"gallery",html:target,bytes:Buffer.byteLength(html),sha256:createHash("sha256").update(html).digest("hex"),htmlEntries:pages.length,galleryEntries:inventory.length,gallerySteps:inventory.reduce((sum,scene)=>sum+scene.steps,0),galleryIds:inventory.map(scene=>scene.id),resourceCount:Object.keys(resources).length,sourceRoot:repo,offline:true,localResourceCount:localResources?.resources.length||0,localResourceBytes:localResources?.resources.reduce((sum,item)=>sum+item.bytes,0)||0,localResourceErrors:localResources?.errors||[],localExcerptCounts:excerpts?Object.fromEntries(["courses","assignments","files","announcements"].map(key=>[key,excerpts[key].length])):null};
 writeFileSync(join(output,"export-receipt.json"),JSON.stringify(receipt,null,2));
 console.log(JSON.stringify(receipt));

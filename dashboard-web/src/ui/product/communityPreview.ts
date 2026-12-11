@@ -1,5 +1,93 @@
 import type { ShuiyuanPost, ShuiyuanTopic } from "@/hooks/useShuiyuanReader";
 
+export type GalleryShuiyuanExcerpts = {
+  ok: boolean;
+  capturedAt: string;
+  source: string;
+  query: string;
+  topics: ShuiyuanTopic[];
+  reads: { topic: ShuiyuanTopic; posts: ShuiyuanPost[] }[];
+};
+declare global {
+  interface Window {
+    __SJTU_SHUIYUAN_EXCERPTS__?: GalleryShuiyuanExcerpts | null;
+  }
+}
+/** 仅回放用户授权采集的本机节选；未知搜索及主题不借用其他正文。 */
+export function getGalleryShuiyuanExcerpts(): GalleryShuiyuanExcerpts | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return (
+      window.__SJTU_SHUIYUAN_EXCERPTS__ ||
+      window.top?.__SJTU_SHUIYUAN_EXCERPTS__ ||
+      null
+    );
+  } catch {
+    return null;
+  }
+}
+function readLocalCommunity(
+  data: GalleryShuiyuanExcerpts,
+  action: string,
+  payload: Record<string, unknown>,
+): unknown {
+  if (!data.ok || !Array.isArray(data.topics) || !Array.isArray(data.reads))
+    throw new Error("本机水源节选加载失败，请重新打开演示。");
+  if (action === "shuiyuan_status")
+    return {
+      status: "connected",
+      authorized: true,
+      checked_at: data.capturedAt,
+      scope: data.source,
+      read_only: true,
+      excerpt_only: true,
+    };
+  const offset = Math.max(0, Number(payload.offset) || 0);
+  if (action === "shuiyuan_search" || action === "shuiyuan_list") {
+    const query = String(payload.query || "").trim();
+    const found =
+      !query || query === data.query
+        ? data.topics
+        : data.topics.filter((topic) =>
+            `${topic.title} ${topic.excerpt || ""}`.includes(query),
+          );
+    const limit = Math.max(1, Math.min(Number(payload.limit) || 20, 2));
+    const more = offset + limit < found.length;
+    return {
+      topics: found.slice(offset, offset + limit),
+      next_page: more ? Number(payload.page) || 1 : null,
+      next_offset: more ? offset + limit : null,
+      has_more: more,
+      truncated: found.length > 0,
+      queried_at: data.capturedAt,
+      scope: data.source,
+      excerpt_only: true,
+    };
+  }
+  if (action === "shuiyuan_read") {
+    const id = Number(payload.topic_id);
+    const read = data.reads.find((item) => item.topic.topic_id === id);
+    if (!read)
+      throw new Error("本机节选中没有这个话题正文，请打开原始链接查看。");
+    const posts = read.posts.filter((post) =>
+      post.url.startsWith(`https://shuiyuan.sjtu.edu.cn/t/${id}/`),
+    );
+    const limit = Math.max(1, Math.min(Number(payload.limit) || 15, 1));
+    const more = offset + limit < posts.length;
+    return {
+      topic: read.topic,
+      posts: posts.slice(offset, offset + limit),
+      next_offset: more ? offset + limit : null,
+      has_more: more,
+      truncated: (read.topic.posts_count || 0) > posts.length,
+      queried_at: data.capturedAt,
+      scope: data.source,
+      excerpt_only: true,
+    };
+  }
+  return undefined;
+}
+
 const date = "2026-12-08T08:00:00+08:00";
 const topics: ShuiyuanTopic[] = [
   {
@@ -30,9 +118,12 @@ const topics: ShuiyuanTopic[] = [
     excerpt: "固定数据划分和随机种子，报告每类召回率并抽查误分类样本。",
   },
 ];
-/** 只含本项目自编内容；原始链接仅展示格式，不冒充真实帖子。 */
+/** 有本机节选时使用真实只读结果；普通测试夹具保持合成内容。 */
 export function createCommunityPreview() {
+  const local = getGalleryShuiyuanExcerpts();
   return (action: string, payload: Record<string, unknown>): unknown => {
+    if (local && action.startsWith("shuiyuan_"))
+      return readLocalCommunity(local, action, payload);
     if (action === "shuiyuan_status")
       return {
         status: "connected",

@@ -329,8 +329,21 @@ describe("隔离归档、知识与媒体工作流", () => {
       status: "ready",
       document: { content: expect.stringContaining("未调用模型") },
       segments: [
-        expect.objectContaining({ content: expect.stringContaining("仿真") }),
-        expect.anything(),
+        expect.objectContaining({
+          start_ms: 0,
+          end_ms: 10000,
+          content: expect.stringContaining("变量"),
+        }),
+        expect.objectContaining({
+          start_ms: 10000,
+          end_ms: 20000,
+          content: expect.stringContaining("对偶"),
+        }),
+        expect.objectContaining({
+          start_ms: 20000,
+          end_ms: 30000,
+          content: expect.stringContaining("note_3_duality.pdf"),
+        }),
       ],
     });
     expect(

@@ -10,7 +10,7 @@ export function mountScrollShowcase(moduleFactory, playbackFactory, styleFactory
   document.head.append(style);
   const shell = document.createElement("main");
   shell.className = "story-shell";
-  shell.innerHTML = '<header class="story-header"><a class="story-brand" href="#overview">SJTU<span>学习助手</span></a><details class="story-menu"><summary>功能目录</summary><nav class="story-nav" aria-label="功能模块"></nav></details></header><div class="story-pages"><p role="status" style="padding:50px">正在准备本机功能演示…</p></div><footer class="story-footer"><p>从一项学习任务开始。</p><a class="story-end-action" href="#overview">重新体验</a><small>AI 与写操作为演示仿真</small></footer>';
+  shell.innerHTML = '<header class="story-header"><a class="story-brand" href="#overview">SJTU<span>学习助手</span></a><div class="story-pagination"><button class="story-page-prev" aria-label="上一个功能">↑</button><span class="story-position" aria-live="polite"></span><button class="story-page-next" aria-label="下一个功能">↓</button></div><details class="story-menu"><summary>功能目录</summary><nav class="story-nav" aria-label="功能模块"></nav></details></header><div class="story-pages"><p role="status" style="padding:50px">正在准备本机功能演示…</p></div><footer id="story-end" class="story-footer"><p>从一项学习任务开始。</p><a class="story-end-action" href="#overview">重新体验</a><small>AI 与写操作为演示仿真</small></footer>';
   document.body.prepend(shell);
   const live = document.createElement("div");
   live.className = "story-live";
@@ -18,62 +18,33 @@ export function mountScrollShowcase(moduleFactory, playbackFactory, styleFactory
   live.inert = true;
   live.append(root);
   document.body.append(live);
-  const close = document.createElement("button");
-  close.className = "story-close";
-  close.textContent = "收起 ×";
-  close.hidden = true;
-  document.body.append(close);
-  let modules = [], active = null, sequence = 0, timer = 0, readyTimer = 0, observer, resizer, closed = false, expanded = false, baseWidth = 1280, frameDocument = null, lastFocus = null, manualCleanup = () => {};
+  let modules = [], active = null, sequence = 0, timer = 0, readyTimer = 0, observer, resizer, closed = false, frameDocument = null, manualCleanup = () => {}, scrollFrame = 0, navigationTarget = null;
   const states = new Map();
   const api = () => window.__SJTU_GALLERY__;
   const reduced = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   function setStatus(module, value, text) {
     const state = states.get(module.id);
     state.status = value;
-    state.statusNode.dataset.state = value;
+    state.slot.dataset.state = value;
     state.statusNode.textContent = text;
     state.errorNode.hidden = value !== "failed";
-    state.errorNode.textContent = value === "failed" ? text : "";
+    state.errorText.textContent = value === "failed" ? text : "";
   }
   function updateRecords(module, records) {
     const state = states.get(module.id);
     state.records = records;
-    const passed = records.filter(row => row.status === "passed").length;
-    const scene = api()?.scenes.find(scene => scene.id === state.scene);
-    const total = scene ? playbackFactory(scene,module).total : 0;
-    state.progress.style.width = "100%";
-    state.progress.style.transform = `scaleX(${total ? passed / total : 0})`;
-    state.recordSummary.textContent = `操作前 → 操作后 · ${passed} / ${total} 步`;
-    const list = document.createElement("ol");
-    for (const row of records) {
-      const item = document.createElement("li");
-      item.dataset.state = row.status;
-      item.textContent = (row.status === "passed" ? "✓ " : row.status === "failed" ? "! " : "· ") + row.label;
-      if (row.before) {const before = document.createElement("p"); before.textContent = "操作前：" + row.before; item.append(before);}
-      if (row.after || row.detail) { const text = document.createElement("p"); text.textContent = "操作后：" + (row.after || row.detail); item.append(text); }
-      list.append(item);
-    }
-    state.recordList.replaceChildren(list);
   }
   function align() {
     if (!active || closed) return;
-    const slot = states.get(active.id).slot;
-    const box = slot.getBoundingClientRect();
-    if (expanded) {
-      const width = live.clientWidth || baseWidth;
-      const factor = Math.min(1, width / baseWidth);
-      live.style.setProperty("--story-height", Math.floor((live.clientHeight || 900) / factor) + "px");
-      root.style.transform = `scale(${factor})`;
-    } else {
-      live.style.removeProperty("--story-height");
-      live.style.left = box.left + window.scrollX + "px";
-      live.style.top = box.top + window.scrollY + "px";
-      live.style.width = box.width + "px";
-      live.style.height = box.height + "px";
-      root.style.transform = `scale(${box.width / 1280})`;
-    }
+    const box = states.get(active.id).slot.getBoundingClientRect();
+    live.style.left = box.left + window.scrollX + "px";
+    live.style.top = box.top + window.scrollY + "px";
+    live.style.width = box.width + "px";
+    live.style.height = box.height + "px";
+    root.style.transform = `scale(${box.width / 1280})`;
   }
-  function halt(reason = "已暂停 · 点击重播会从头开始", retain = true) {
+
+  function halt(reason = "已暂停 · 可继续操作当前页面", retain = true) {
     const keepLoading = retain && active && states.get(active.id).status === "loading" && !closed;
     if (keepLoading) states.get(active.id).manualRequested = true;
     else {sequence++; clearTimeout(readyTimer);}
@@ -91,7 +62,7 @@ export function mountScrollShowcase(moduleFactory, playbackFactory, styleFactory
       else if (state.status !== "complete" && state.status !== "failed") setStatus(active, "paused", reason);
       if (!retain) {
         state.page.classList.remove("is-current");
-        state.waitText.textContent = state.status === "complete" ? "本模块已演示完成；滚回这里将重新开始。" : "离开时已暂停；滚回这里可重新播放，也可亲自操作。";
+        state.waitText.textContent = state.status === "complete" ? "本模块已演示完成。" : "进入后开始演示";
         active = null;
         live.hidden = true;
         live.inert = true;
@@ -99,26 +70,6 @@ export function mountScrollShowcase(moduleFactory, playbackFactory, styleFactory
         manualCleanup = () => {};
       }
     }
-  }
-  function exitExpanded() {
-    expanded = false;
-    live.classList.remove("is-expanded");
-    document.body.classList.remove("story-open");
-    close.hidden = true;
-    shell.inert = false;
-    live.removeAttribute("role");
-    live.removeAttribute("aria-modal");
-    setBaseWidth(1280);
-    align();
-    arbitrate();
-    lastFocus?.focus({preventScroll: true});
-  }
-  close.addEventListener("click", exitExpanded);
-  function setBaseWidth(width) {
-    baseWidth = width;
-    live.style.setProperty("--story-base", width + "px");
-    const control = root.querySelector(".gallery-toolbar select");
-    if (control) {control.value = String(width); control.dispatchEvent(new Event("change", {bubbles: true}));}
   }
   function listenManual(doc) {
     manualCleanup();
@@ -132,19 +83,6 @@ export function mountScrollShowcase(moduleFactory, playbackFactory, styleFactory
       current.addEventListener("pointerdown", takeOver, true);
       current.addEventListener("keydown", takeOver, true);
       listeners.push(() => {current.removeEventListener("pointerdown", takeOver, true); current.removeEventListener("keydown", takeOver, true);});
-      const knownDialogs = new WeakSet(current.querySelectorAll("[role=dialog],[role=alertdialog]"));
-      const dialogs = new current.defaultView.MutationObserver(() => {
-        if (!expanded || !active || frameDocument !== doc) return;
-        for (const dialog of current.querySelectorAll("[role=dialog],[role=alertdialog]")) {
-          if (knownDialogs.has(dialog)) continue;
-          const box = dialog.getBoundingClientRect();
-          if (!box.width || !box.height) continue;
-          knownDialogs.add(dialog);
-          live.scrollTo({top:0,left:0,behavior:"instant"});
-        }
-      });
-      dialogs.observe(current.body, {childList:true,subtree:true});
-      listeners.push(() => dialogs.disconnect());
       for (const child of current.querySelectorAll("iframe")) try { if (child.contentDocument) visit(child.contentDocument); } catch { /* 原组件显示来源失败。 */ }
     }
     visit(doc);
@@ -153,8 +91,8 @@ export function mountScrollShowcase(moduleFactory, playbackFactory, styleFactory
   async function play(module, token) {
     const state = states.get(module.id);
     if (closed || active !== module || token !== sequence || document.hidden) return;
-    live.dataset.manual = "false";
-    live.inert = true;
+    live.dataset.manual = "true";
+    live.inert = false;
     setStatus(module, "playing", "演示中");
     try {
       const plan = playbackFactory(api().scenes.find(scene => scene.id === state.scene),module);
@@ -167,14 +105,14 @@ export function mountScrollShowcase(moduleFactory, playbackFactory, styleFactory
         live.inert = false;
         live.dataset.manual = "true";
       }
-      else if (results.some(row => row.status === "failed")) setStatus(module, "failed", "此流程未完成 · 展开记录查看原因，点击重播重试");
-      else setStatus(module, "paused", "演示已暂停 · 点击重播会从头开始");
+      else if (results.some(row => row.status === "failed")) setStatus(module, "failed", "此流程未完成：" + results.filter(row=>row.status==="failed").map(row=>row.detail || row.label).join("；") + "。可在此重试");
+      else setStatus(module, "paused", "演示已暂停 · 可继续操作当前页面");
     } catch (error) {
       if (active === module && token === sequence) setStatus(module, "failed", "演示失败：" + String(error.message || error));
     }
   }
   function activate(module, autoplay, force = false) {
-    if (closed || document.hidden || expanded || active === module && !force) return;
+    if (closed || document.hidden || active === module && !force) return;
     halt("滚离模块，演示已暂停", false);
     active = module;
     const state = states.get(module.id);
@@ -183,6 +121,9 @@ export function mountScrollShowcase(moduleFactory, playbackFactory, styleFactory
     const token = ++sequence;
     state.page.classList.add("is-current", "is-revealed");
     document.querySelectorAll(".story-nav a").forEach(link => {if (link.hash === "#" + module.id) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");});
+    shell.querySelector(".story-position").textContent = String(modules.indexOf(module)+1).padStart(2,"0") + " / " + modules.length;
+    shell.querySelector(".story-page-prev").disabled = modules.indexOf(module) === 0;
+    shell.querySelector(".story-page-next").disabled = false;
     live.hidden = false;
     live.inert = true;
     live.dataset.manual = String(!autoplay);
@@ -206,19 +147,23 @@ export function mountScrollShowcase(moduleFactory, playbackFactory, styleFactory
         setStatus(module, "ready", automatic ? "即将开始" : "手动模式");
         if (automatic) readyTimer = setTimeout(() => void play(module, token), 600);
         else {live.inert = false; live.dataset.manual = "true";}
-      } else if (performance.now() - started > 18000) setStatus(module, "failed", "当前预览启动超时 · 点击重播重新打开，其他模块仍可继续");
+      } else if (performance.now() - started > 18000) setStatus(module, "failed", "当前预览启动超时 · 可在此重试，或继续浏览其他模块");
       else readyTimer = setTimeout(check, 80);
     }
     readyTimer = setTimeout(check, 40);
   }
   function arbitrate() {
-    if (expanded || closed || document.hidden || !modules.length) return;
+    if (closed || document.hidden || !modules.length) return;
+    const header = shell.querySelector(".story-header").getBoundingClientRect().height || (innerWidth <= 900 ? 60 : 72);
+    if(navigationTarget) {const target=navigationTarget==="story-end"?shell.querySelector(".story-footer"):states.get(navigationTarget)?.page;if(target && Math.abs(target.getBoundingClientRect().top-header)>3)return;navigationTarget=null;}
+    const end = shell.querySelector(".story-footer").getBoundingClientRect();
+    if (end.top < header + (innerHeight-header)*.35) { if(active) halt("已到页尾",false); shell.querySelector(".story-position").textContent="完成"; shell.querySelector(".story-page-next").disabled=true; shell.querySelector(".story-page-prev").disabled=false; return; }
     let candidate = null, best = -Infinity;
     for (const module of modules) {
       const state = states.get(module.id), box = state.slot.getBoundingClientRect();
-      const visible = Math.max(0, Math.min(box.bottom, innerHeight - 25) - Math.max(box.top, 70));
-      const ratio = visible / Math.min(box.height, innerHeight - 95);
-      const distance = Math.abs((box.top + box.bottom) / 2 - innerHeight * .55) / innerHeight;
+      const visible = Math.max(0, Math.min(box.bottom, innerHeight - 25) - Math.max(box.top, header));
+      const ratio = visible / Math.min(box.height, innerHeight - header - 25);
+      const distance = Math.abs((box.top + box.bottom) / 2 - (innerHeight + header) / 2) / innerHeight;
       const score = ratio - distance * .3 + (active === module ? .14 : 0);
       if (ratio >= .42 && score > best) {candidate = module; best = score;}
     }
@@ -226,10 +171,16 @@ export function mountScrollShowcase(moduleFactory, playbackFactory, styleFactory
     else if (active) halt("滚离模块，演示已暂停", false);
   }
   function navigate(id) {
-    const module = modules.find(item => item.id === id);
-    if (!module) return;
-    if (expanded) exitExpanded();
-    states.get(id).page.scrollIntoView({block: "start", behavior: "instant"});
+    const target = id === "story-end" ? shell.querySelector(".story-footer") : states.get(id)?.page;
+    if (!target || closed) return;
+    navigationTarget=id;
+    if(active && active.id!==id)halt("切换模块，已停止旧操作",false);
+    target.scrollIntoView({block:"start",behavior:reduced()?"instant":"smooth"});
+  }
+  function nextPage(direction) {
+    const index = navigationTarget ? navigationTarget==="story-end"?modules.length:modules.findIndex(module=>module.id===navigationTarget) : active ? modules.indexOf(active) : modules.length;
+    const target = Math.max(0, Math.min(modules.length, index + direction));
+    navigate(target === modules.length ? "story-end" : modules[target].id);
   }
   function createContent() {
     const content = shell.querySelector(".story-pages");
@@ -241,13 +192,17 @@ export function mountScrollShowcase(moduleFactory, playbackFactory, styleFactory
       section.id = module.id;
       section.className = "story-page";
       section.dataset.module = module.id;
-      section.innerHTML = `<div class="story-inner"><div class="story-copy"><div class="story-kicker"><span>${String(index+1).padStart(2,"0")}</span><b></b></div><${index?"h2":"h1"}></${index?"h2":"h1"}><p></p><a class="story-next">下一个功能 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 4v16m-6-6 6 6 6-6"/></svg></a></div><div class="story-demobox"><div class="story-windowbar"><i></i><i></i><i></i><span></span></div><div class="story-preview"><div class="story-wait"><strong></strong><span>进入后开始演示</span></div></div><div class="story-controls"><button class="primary" data-action="replay">重播</button><button data-action="pause">暂停</button><button data-action="manual">亲自操作</button><button data-action="expand">放大</button><details class="story-flow"><summary>更多流程</summary><div class="story-flow-content"><select aria-label="选择流程"></select><details class="story-records"><summary>操作记录</summary><div></div></details></div></details><span class="story-status" role="status">等待开始</span></div><div class="story-progress"><i style="transform:scaleX(0)"></i></div></div></div>`;
+      section.innerHTML = `<div class="story-inner"><div class="story-copy"><div class="story-kicker"><span>${String(index+1).padStart(2,"0")}</span><b></b></div><${index?"h2":"h1"}></${index?"h2":"h1"}><p></p><a class="story-next">下一个功能 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 4v16m-6-6 6 6 6-6"/></svg></a></div><div class="story-demobox"><div class="story-windowbar"><i></i><i></i><i></i><span></span></div><div class="story-preview"><div class="story-wait"><strong></strong><span>进入后开始演示</span></div></div></div></div>`;
       section.setAttribute("aria-label", module.title);
-      const errorNode = document.createElement("p");
+      const errorNode = document.createElement("div");
       errorNode.setAttribute("role", "alert");
       errorNode.hidden = true;
-      errorNode.style.cssText = "position:absolute;bottom:0;left:0;right:0;z-index:5;background:#fff;color:#333;padding:14px;font-size:12px;line-height:1.7;margin:0;pointer-events:none";
+      errorNode.style.cssText = "position:absolute;bottom:0;left:0;right:0;z-index:5;background:#fff;color:#333;padding:14px;font-size:12px;line-height:1.7;margin:0;pointer-events:auto";
+      const errorText=document.createElement("p");
+      const retry=document.createElement("button");retry.textContent="重新打开";retry.addEventListener("click",()=>activate(module,true,true));
+      errorNode.append(errorText,retry);
       section.querySelector(".story-preview").append(errorNode);
+      const statusNode=document.createElement("span");statusNode.className="story-status";statusNode.setAttribute("role","status");section.querySelector(".story-preview").append(statusNode);
       section.querySelector(".story-kicker b").remove();
       const heading=section.querySelector("h1,h2");heading.setAttribute("aria-label",module.headline);
       for(const [letterIndex,letter] of Array.from(module.headline).entries()){if(letter==="\n"){heading.append(document.createElement("br"));continue;}const part=document.createElement("span");part.className="story-letter";part.textContent=letter;part.style.setProperty("--story-letter-index",letterIndex);part.setAttribute("aria-hidden","true");heading.append(part);}
@@ -255,40 +210,9 @@ export function mountScrollShowcase(moduleFactory, playbackFactory, styleFactory
       section.querySelector(".story-windowbar span").textContent = module.title;
       section.querySelector(".story-wait strong").textContent = module.title;
       const next = section.querySelector(".story-next");
-      const nextText=next.firstChild;nextText.textContent=index===0?"开始体验 ":index===modules.length-1?"回到开始 ":"下一个功能 ";
-      next.href = index + 1 < modules.length ? "#" + modules[index + 1].id : "#overview";
-      const select = section.querySelector("select");
-      select.setAttribute("aria-label", module.title + " · 选择流程");
-      for (const scene of module.scenes) {const option = document.createElement("option"); option.value = scene.id; option.textContent = scene.name; select.append(option);}
-      select.value = module.scene;
-      states.set(module.id, {page: section, slot: section.querySelector(".story-preview"), scene: module.scene, records: [], status: "waiting", manualRequested: false, statusNode: section.querySelector(".story-status"), errorNode, progress: section.querySelector(".story-progress i"), recordSummary: section.querySelector(".story-records>summary"), recordList: section.querySelector(".story-records>div"), waitText: section.querySelector(".story-wait span")});
-      section.querySelector("[data-action=replay]").addEventListener("click", () => {if (active !== module) navigate(module.id); activate(module, true, true);});
-      section.querySelector("[data-action=pause]").addEventListener("click", () => {if (active === module) halt();});
-      section.querySelector("[data-action=manual]").addEventListener("click", () => {
-        states.get(module.id).manualRequested = true;
-        if (active !== module) {navigate(module.id); activate(module, false, true);} else {halt("已交给你操作 · 点击重播会从头开始"); live.dataset.manual = "true"; live.inert = !frameDocument;}
-      });
-      section.querySelector("[data-action=expand]").addEventListener("click", event => {
-        states.get(module.id).manualRequested = true;
-        if (active !== module) activate(module, false, true);
-        halt("已放大 · 可亲自操作，收起后继续翻页");
-        lastFocus = event.currentTarget;
-        expanded = true;
-        setBaseWidth(innerWidth < 600 ? 390 : 1280);
-        live.dataset.manual = "true";
-        live.inert = !frameDocument;
-        live.classList.add("is-expanded");
-        document.body.classList.add("story-open");
-        shell.inert = true;
-        live.setAttribute("role", "dialog");
-        live.setAttribute("aria-modal", "true");
-        live.setAttribute("aria-label", module.title + " · 应用预览");
-        close.hidden = false;
-        align();
-        live.scrollTo({top:0,left:0,behavior:"instant"});
-        close.focus();
-      });
-      select.addEventListener("change", () => {states.get(module.id).scene = select.value; activate(module, !reduced(), true);});
+      const nextText=next.firstChild;nextText.textContent=index===0?"开始体验 ":index===modules.length-1?"继续向下 ":"下一个功能 ";
+      next.href = index + 1 < modules.length ? "#" + modules[index + 1].id : "#story-end";
+      states.set(module.id, {page:section,slot:section.querySelector(".story-preview"),scene:module.scene,records:[],status:"waiting",manualRequested:false,statusNode,errorNode,errorText,waitText:section.querySelector(".story-wait span")});
       content.append(section);
       const link = document.createElement("a"); link.href = "#" + module.id; link.textContent = module.title; shell.querySelector("nav").append(link);
     }
@@ -301,21 +225,32 @@ export function mountScrollShowcase(moduleFactory, playbackFactory, styleFactory
     for (const state of states.values()) {observer.observe(state.slot); resizer.observe(state.slot);}
     shell.addEventListener("click", event => {const link = event.target.closest('a[href^="#"]'); if (link) {event.preventDefault(); navigate(link.hash.slice(1)); shell.querySelector(".story-menu").open=false;}});
     timer = setInterval(() => {if (active && states.get(active.id).status === "playing") updateRecords(active, api()?.snapshot().steps || []);},250);
+    shell.querySelector(".story-page-prev").addEventListener("click",()=>nextPage(-1));
+    shell.querySelector(".story-page-next").addEventListener("click",()=>nextPage(1));
     const requested = location.hash.slice(1);
     if (modules.some(module => module.id === requested)) navigate(requested);
     else {states.get(modules[0].id).page.classList.add("is-revealed"); arbitrate();}
     window.__SJTU_SCROLL_SHOWCASE__ = {
       modules: modules.map(module => ({id:module.id,title:module.title,scene:module.scene,scenes:module.scenes.map(scene=>scene.id)})),
       plan: (id,sceneId) => {const module=modules.find(item=>item.id===id);return module ? playbackFactory(api().scenes.find(scene=>scene.id===(sceneId||states.get(id).scene)),module) : null;},
-      snapshot: () => ({plannedStepCount:active ? playbackFactory(api().scenes.find(scene=>scene.id===states.get(active.id).scene),active).total : 0,active:active?.id || null, scene:active ? states.get(active.id).scene : null, status:active ? states.get(active.id).status : "paused", expanded, sequence, previewDocumentReady:!!frameDocument && frameDocument === root.querySelector("iframe.gallery-frame")?.contentDocument && Boolean(api()?.snapshot().ready), gallery:api()?.snapshot(), states:modules.map(module=>({id:module.id,scene:states.get(module.id).scene,status:states.get(module.id).status,steps:states.get(module.id).records})), instances:document.querySelectorAll("iframe.gallery-frame").length}),
-      navigate, pause:() => halt(), cleanup,
+      snapshot: () => ({plannedStepCount:active ? playbackFactory(api().scenes.find(scene=>scene.id===states.get(active.id).scene),active).total : 0,active:active?.id || null, scene:active ? states.get(active.id).scene : null, status:active ? states.get(active.id).status : "paused", expanded:false, sequence, previewDocumentReady:!!frameDocument && frameDocument === root.querySelector("iframe.gallery-frame")?.contentDocument && Boolean(api()?.snapshot().ready), gallery:api()?.snapshot(), states:modules.map(module=>({id:module.id,scene:states.get(module.id).scene,status:states.get(module.id).status,steps:states.get(module.id).records})), instances:document.querySelectorAll("iframe.gallery-frame").length}),
+      navigate, pause:() => halt(), select:(id,sceneId,autoplay=true)=>{const module=modules.find(item=>item.id===id);if(!module?.scenes.some(scene=>scene.id===sceneId))return false;states.get(id).scene=sceneId;activate(module,autoplay,true);return true;}, cleanup,
     };
   }
   function visibility() {if (document.hidden) halt("窗口进入后台，动画已暂停");}
-  function keydown(event) {if (event.key === "Escape" && expanded && event.target === close) {event.preventDefault();exitExpanded();}}
+  function keydown(event) {
+    if(event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || /INPUT|TEXTAREA|SELECT/.test(event.target.tagName) || event.target.isContentEditable) return;
+    if (["PageDown","ArrowDown","PageUp","ArrowUp"].includes(event.key) && (event.target===document.body || event.target===document.documentElement || event.target.closest(".story-pagination"))) {event.preventDefault();nextPage(["PageDown","ArrowDown"].includes(event.key)?1:-1);}
+  }
+  function onScroll() { if(scrollFrame)return;scrollFrame=requestAnimationFrame(()=>{scrollFrame=0;align();arbitrate();}); }
+  function interruptNavigation(){navigationTarget=null;}
+  window.addEventListener("scroll",onScroll,{passive:true});
+  window.addEventListener("resize",onScroll,{passive:true});
+  window.addEventListener("wheel",interruptNavigation,{passive:true});
+  window.addEventListener("touchstart",interruptNavigation,{passive:true});
   document.addEventListener("visibilitychange",visibility);
   document.addEventListener("keydown",keydown);
-  function cleanup() {closed=true;halt();clearInterval(timer);clearTimeout(readyTimer);clearTimeout(startupTimer);observer?.disconnect();resizer?.disconnect();manualCleanup();document.removeEventListener("visibilitychange",visibility);document.removeEventListener("keydown",keydown);window.removeEventListener("pagehide",cleanup);}
+  function cleanup() {closed=true;halt();cancelAnimationFrame(scrollFrame);window.removeEventListener("scroll",onScroll);window.removeEventListener("resize",onScroll);window.removeEventListener("wheel",interruptNavigation);window.removeEventListener("touchstart",interruptNavigation);navigationTarget=null;clearInterval(timer);clearTimeout(readyTimer);clearTimeout(startupTimer);observer?.disconnect();resizer?.disconnect();manualCleanup();document.removeEventListener("visibilitychange",visibility);document.removeEventListener("keydown",keydown);window.removeEventListener("pagehide",cleanup);}
   window.addEventListener("pagehide",cleanup,{once:true});
   const started = performance.now();
   let startupTimer;

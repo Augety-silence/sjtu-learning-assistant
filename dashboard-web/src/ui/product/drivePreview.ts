@@ -1,4 +1,5 @@
 import type { DriveItem, DriveShare } from "@/lib/types";
+import { getGalleryLocalResources } from "./galleryLocalResources";
 
 const samePath = (a: string[], b: string[]) => a.join("/") === b.join("/");
 export function createDrivePreview() {
@@ -15,6 +16,21 @@ export function createDrivePreview() {
     path: [item.name],
     modified_at: now,
   }));
+  // 原文件只贡献演示元数据；分享始终保存在当前预览内存。
+  for (const resource of getGalleryLocalResources()?.resources || []) {
+    const item: DriveItem = {
+      name: resource.name,
+      is_directory: false,
+      size: resource.bytes,
+      content_type: resource.mime,
+      path: [resource.name],
+      created_at: resource.modifiedAt,
+      modified_at: resource.modifiedAt,
+    };
+    const existing = files.findIndex((file) => samePath(file.path, item.path));
+    if (existing >= 0) files[existing] = item;
+    else files.push(item);
+  }
   files.push({
     content_type: "text/markdown",
     created_at: now,
@@ -119,29 +135,57 @@ export function createDrivePreview() {
       );
       return { done: refs.map((ref) => ref.path), failed: [] };
     }
-    if (action === "drive_shares")
+    if (action === "drive_shares") {
+      const page = Math.max(1, Number(payload.page || 1));
+      const pageSize = Math.max(1, Number(payload.page_size || 20));
       return {
-        items: shares,
-        page: 1,
-        page_size: 20,
+        items: structuredClone(
+          shares.slice((page - 1) * pageSize, page * pageSize),
+        ),
+        page,
+        page_size: pageSize,
         total: shares.length,
-        pages: 1,
+        pages: Math.max(1, Math.ceil(shares.length / pageSize)),
       };
+    }
     if (action === "drive_share_create") {
+      const refs = payload.items as
+        | { path: string[]; is_directory: boolean }[]
+        | undefined;
+      const selected = refs?.map((ref) =>
+        files.find(
+          (file) =>
+            samePath(file.path, ref.path) &&
+            file.is_directory === ref.is_directory,
+        ),
+      );
+      if (!selected?.length || selected.some((item) => !item))
+        throw new Error("所选项目不存在，请重新选择文件。");
+      const expiry = Number(payload.expiry_days ?? 7);
+      if (![0, 1, 7, 30].includes(expiry))
+        throw new Error("请选择有效的分享有效期。");
+      const code = String(payload.extraction_code || "");
+      if (code && !/^[A-Za-z0-9]{4,16}$/.test(code))
+        throw new Error("提取码须为 4 到 16 位字母或数字。");
+      if (!payload.can_preview && !payload.can_download && !payload.can_save)
+        throw new Error("至少选择一项分享权限。");
       const id = crypto.randomUUID();
+      const created = new Date();
       const share = {
         id,
-        name: String(payload.title || "演示分享"),
+        name: selected.map((item) => item!.name).join("、") + "（仿真分享）",
         url: `https://example.invalid/share/${id}`,
-        extraction_code: String(payload.extraction_code || ""),
-        expires_at: "",
-        created_at: now,
-        permanent: true,
+        extraction_code: code,
+        expires_at: expiry
+          ? new Date(created.getTime() + expiry * 86400000).toISOString()
+          : "",
+        created_at: created.toISOString(),
+        permanent: expiry === 0,
         disabled: false,
         verified: true,
       } satisfies DriveShare;
       shares.push(share);
-      return share;
+      return structuredClone(share);
     }
     if (action === "drive_share_delete") {
       shares = shares.filter((s) => s.id !== payload.id);

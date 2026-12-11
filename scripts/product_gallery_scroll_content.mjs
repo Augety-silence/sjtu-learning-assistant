@@ -8,7 +8,7 @@ export function getScrollModules(scenes) {
     ["knowledge", "课程知识库", "搜索知识，再跳到下一处相关段落。", "fixture-content-search", ["product-knowledge", "workflow-knowledge-sync", "fixture-content-search", "fixture-knowledge-reader-audit", "fixture-knowledge-results-smoke", "fixture-slide-search-check"]],
     ["assignments", "作业中心", "读清任务要求，准备文件并预演提交。", "system-assignment-file", ["product-assignments", "system-assignment-file", "system-assignment-url"]],
     ["messages", "消息与邮件", "读完课程通知，接着写好一封回复。", "system-mail-send", ["product-messages", "system-mail-send", "fixture-message-center"]],
-    ["cloud", "交大云盘", "连接本地目录，让课程资料有序同步。", "workflow-cloud-backup", ["product-backup", "workflow-cloud-backup", "fixture-current-term-md", "fixture-markdown-progress"]],
+    ["cloud", "交大云盘", "选好资料，创建分享并复制链接。", "workflow-cloud-share", ["workflow-cloud-share", "product-backup", "workflow-cloud-backup", "fixture-current-term-md", "fixture-markdown-progress"]],
     ["media", "视频与字幕", "播放课程视频，查看字幕与仿真讲义。", "workflow-media-results", ["product-videos", "workflow-media-cancel", "workflow-media-results", "fixture-subtitle-player", "fixture-transcript-reader-audit"]],
     ["assistant", "AI 与作品", "AI 仿真生成作品，预览后可确认保存。", "system-ai-artworks", ["product-ai-chat", "system-ai-artworks", "system-ai-workspace", "fixture-ai-execution", "fixture-aime-execution", "fixture-chat-steering", "fixture-office-output", "fixture-financial-excel"]],
     ["web", "网页与水源", "点开网页，在 AI 右侧继续阅读。", "system-ai-community-sidebar", ["product-campus-web", "system-ai-community-sidebar"]],
@@ -23,7 +23,7 @@ export function getScrollModules(scenes) {
     knowledge: "关键词\n带你找到答案",
     assignments: "作业要求\n读清再提交",
     messages: "课程通知\n读完就能回复",
-    cloud: "课程资料\n有序同步",
+    cloud: "课程资料\n轻松分享",
     media: "课堂内容\n再听一遍",
     assistant: "从一个问题\n到一份作品",
     web: "网页和水源\n放进AI右侧",
@@ -60,6 +60,8 @@ export function getScrollPlaybackPlan(scene, module) {
   let started = false, advanced = false, finished = false;
   for (const [index, step] of scene.steps.entries()) {
     const selector = step.selector || "";
+    // 分享停在管理结果；系统剪贴板由用户真实点击，不自动触发。
+    if(module.id === "cloud" && scene.id === "workflow-cloud-share" && ((step.kind === "click" && ["复制链接","完成"].includes(step.text)) || (step.kind === "observe" && (step.text === "已复制" || step.absent === true && selector === "[role='dialog']")))) continue;
     if (module.id === "web") {
       const closesSidebar = step.kind === "click" && /^button\[aria-label=["']关闭辅助侧栏["']\]$/.test(selector.trim());
       const assertsSidebarClosed = step.kind === "observe" && step.absent === true && /^aside\[aria-label=["']AI 辅助侧栏["']\]$/.test(selector.trim());

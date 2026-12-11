@@ -177,8 +177,7 @@ test("嵌套iframe从内嵌HTML生成同源Blob，保留hash且父卸载释放�
   "child.html":{mime:"text/html",data:Buffer.from("<html><head></head><body>真实合成子页面</body></html>").toString("base64")},
  };
  let main="";const blobs=new Map(),revoked=[];
- class RuntimeURL extends URL{static createObjectURL(blob){const key="blob:https://gallery.invalid/"+blobs.size;blobs.set(key,blob);return key;}static revokeObjectURL(url){revoked.push(url);}}
- const host={};
+ class RuntimeURL extends URL{static createObjectURL(blob){const key="blob:https://gallery.invalid/"+blobs.size;blobs.set(key,blob);return key;}static revokeObjectURL(url){revoked.push(url);}}const host={};
  vm.runInNewContext(runtimeSource+"\nruntime(resources);",{window:host,document:{open(){},write(text){main=text;},close(){}},resources,URL:RuntimeURL,Response,DOMException,Blob,TextDecoder,Uint8Array,atob});
  const instances=[];
  try{
@@ -357,8 +356,7 @@ test("全部真实HTML入口都由离线guard启用当前样式作用域，旧�
    assert.equal(w.getComputedStyle(d.querySelector(".old-fixture-probe")).padding,"7px",path);
    assert.equal(w.getComputedStyle(d.querySelector(".old-fixture-probe")).display,"grid",path);
   }finally{dom.window.close();}
- }
-});
+ }});
 
 test("file嵌套文档使用srcdoc继承宿主访问、保留hash，重开/卸载不分配opaque Blob",async()=>{
  const resources={
@@ -508,4 +506,17 @@ test("导出目录计数来自实际场景模型，新增原文件与作业入�
  assert.ok(filled.some(scene=>scene.id==="resource-local-a"));
  assert.ok(filled.some(scene=>scene.id==="system-assignment-file"));
  assert.ok(filled.every(scene=>scene.steps>0));
+});
+test("本机水源节选传给主窗口和子页面，缺省参数兼容旧导出",()=>{
+ const data={ok:true,capturedAt:'2026-12-11',query:'高数复习',topics:[{id:264946}],reads:[{topic:{id:264946},posts:[{topicId:264946,raw:'真实节选'}]}]};
+ const resources={'tests/fixtures/product-gallery.html':{mime:'text/html',data:Buffer.from('<html><head></head><body></body></html>').toString('base64')}};
+ let written='';const host={};
+ vm.runInNewContext(runtimeSource+';runtime(resources,null,null,null,null,null,null,data);',{window:host,resources,data,document:{open(){},write(text){written=text;},close(){}},URL,Blob,TextDecoder,Uint8Array,atob});
+ assert.equal(host.__SJTU_SHUIYUAN_EXCERPTS__,data);
+ const dom=new JSDOM(written);
+ try{
+  const child={top:host};const guard=Array.from(dom.window.document.querySelectorAll('script')).find(node=>node.textContent.includes('function pageGuard')).textContent;
+  vm.runInNewContext(guard,{window:child});
+  assert.equal(child.__SJTU_SHUIYUAN_EXCERPTS__,data);
+ }finally{dom.window.close();}
 });

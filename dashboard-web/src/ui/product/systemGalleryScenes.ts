@@ -1,3 +1,4 @@
+import { getGalleryShuiyuanExcerpts } from "./communityPreview";
 import { documentSearchSteps } from "./galleryResourceScenes";
 import type { GalleryScene, GalleryStep } from "./productGalleryScenes";
 
@@ -52,6 +53,12 @@ const scene = (
   ...value,
 });
 
+const localCommunity = getGalleryShuiyuanExcerpts();
+const communityQuery = localCommunity?.query || "高数";
+const communityTitle = localCommunity?.topics[0]?.title || "高数期末复习";
+const communityReply =
+  localCommunity?.reads[0]?.posts[1]?.text.split("\n")[0] || "独立完成";
+
 export const aiCommunityReadingSteps: GalleryStep[] = [
   {
     ...click("展开AI网页菜单", ".ai-websites summary"),
@@ -61,12 +68,16 @@ export const aiCommunityReadingSteps: GalleryStep[] = [
   click("点击左侧网页栏水源入口", "button[aria-label='在AI侧栏打开水源社区']"),
   observe("水源贴入统一AI侧栏", "aside[aria-label='AI 辅助侧栏']", "社区阅读"),
   observe("顶部社区阅读已选中", "#ai-side-tab-community[aria-selected='true']"),
-  input("在侧栏输入高数关键词", "input[aria-label='搜索水源话题']", "高数"),
+  input(
+    "在侧栏输入高数关键词",
+    "input[aria-label='搜索水源话题']",
+    communityQuery,
+  ),
   click("在侧栏提交只读搜索", ".shuiyuan-panel button", "搜索"),
-  observe("呈现匹配主题", ".shuiyuan-title", "高数期末复习"),
+  observe("呈现匹配主题", ".shuiyuan-title", communityTitle),
   click("打开搜索主题正文", ".shuiyuan-title"),
   click("读取下一批回复", ".shuiyuan-panel button", "读取更多回复"),
-  observe("新增回复有可读结果", ".shuiyuan-panel", "独立完成"),
+  observe("新增回复有可读结果", ".shuiyuan-panel", communityReply),
   click("原文切至统一浏览器页签", ".shuiyuan-source", "原始主题"),
   observe(
     "原文由同一侧栏浏览器承载",
@@ -78,12 +89,12 @@ export const aiCommunityReadingSteps: GalleryStep[] = [
   {
     kind: "observe",
     selector: "input[aria-label='搜索水源话题']",
-    value: "高数",
+    value: communityQuery,
     label: "回读保留的搜索关键词",
   },
   click("快速切到执行轨迹", "#ai-side-tab-activity"),
   click("重新切回社区阅读", "#ai-side-tab-community"),
-  observe("切回仍显示搜索主题", ".shuiyuan-title", "高数期末复习"),
+  observe("切回仍显示搜索主题", ".shuiyuan-title", communityTitle),
   input(
     "输入没有匹配的话题",
     "input[aria-label='搜索水源话题']",
@@ -114,7 +125,7 @@ export const systemGalleryScenes: GalleryScene[] = [
     id: "system-ai-community-sidebar",
     name: "AI 网页栏与水源侧栏",
     view: "ai-chat",
-    content: "如何比较文本分类基线",
+    content: localCommunity ? "水源关于高数复习的建议" : "如何比较文本分类基线",
     description:
       "从左侧网页入口渐显贴入AI侧栏，完成搜索、主题、回复、原文与顶部切换",
     steps: aiCommunityReadingSteps,

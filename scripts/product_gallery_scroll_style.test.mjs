@@ -17,31 +17,20 @@ test("纯白展示样式独立序列化，所有显式色值为黑白灰且无�
   assert.match(css, /\.story-texture\s*\{[^}]*filter:\s*grayscale\(1\)/);
 });
 
-test("应用比例与动态展开高度保持原本机基准，渐显不移动预览容器", () => {
-  assert.match(css, /aspect-ratio:\s*1280\s*\/\s*792/);
-  assert.match(css, /\.story-live #root\s*\{[^}]*height:\s*792px/);
-  assert.match(css, /\.story-live \.gallery-stage, \.story-live \.gallery-extent, \.story-live \.gallery-viewport, \.story-live iframe\.gallery-frame\s*\{\s*height:\s*792px !important/);
-  assert.match(css, /height:\s*var\(--story-height, 792px\) !important/);
-  for (const [, selector, declarations] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    if (/\.story-(?:inner|preview|demobox)/.test(selector)) assert.doesNotMatch(declarations, /(?:transform|translate|scale)\s*:/, selector);
-  }
+test("窗口等比渐显、目录浮层和减少动态效果保留",()=>{
+ assert.match(css,/aspect-ratio:\s*1280\s*\/\s*792/);
+ assert.match(css,/\.story-live #root\s*\{[^}]*height:\s*792px/);
+ assert.match(css,/\.story-nav\s*\{[^}]*position:\s*absolute/);
+ assert.match(css,/@media \(prefers-reduced-motion: reduce\)[\s\S]*animation:\s*none !important/);
+ assert.match(css,/\.story-footer\s*\{[^}]*min-height:calc\(100svh - var\(--story-header\)\)/);
+ assert.match(css,/@media \(max-height: 560px\)[\s\S]*scroll-snap-type:none/);
 });
 
-test("更多流程和目录仍为浮层，窄窗限制宽度并保留减少动态效果", () => {
-  const shell = css.match(/\.story-shell\s*\{([^}]*)\}/)?.[1];
-  assert.ok(shell);
-  assert.doesNotMatch(shell, /isolation:\s*isolate|transform:|opacity:/);
-  assert.match(css, /\.story-flow-content\s*\{[^}]*position:\s*absolute;[^}]*overflow-y:\s*auto/);
-  assert.match(css, /width:\s*min\(380px, calc\(100vw - 36px\)\)/);
-  assert.match(css, /\.story-flow:not\(\[open\]\) > \.story-flow-content\s*\{ display:\s*none/);
-  const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
-  assert.match(reduced, /animation:\s*none !important/);
-  assert.match(reduced, /transition:\s*none !important/);
-  assert.match(reduced, /opacity:\s*1; filter:\s*none/);
-  assert.match(css, /@media \(max-width: 480px\)[\s\S]*?\.story-flow-content\s*\{ width:\s*100%; max-width:\s*100%/);
-});
-
-test("使用原生连续滚动，页面与页尾不会触发二次吸附推走窗口", () => {
-  assert.doesNotMatch(css, /scroll-snap-(?:type|align|stop)\s*:/);
-  assert.match(css, /\.story-footer\s*\{[^}]*scroll-margin-top:\s*72px;/);
+test("最新定位要求：单一页眉偏移、整屏定位与窗口高度约束",()=>{
+ assert.match(css,/--story-header:\s*72px/);
+ assert.match(css,/scroll-padding-top:\s*var\(--story-header\)/);
+ assert.match(css,/scroll-snap-type:\s*y mandatory/);
+ assert.match(css,/scroll-margin-top:\s*0/);
+ assert.match(css,/max-width:\s*min\(900px, calc\(\(100svh/);
+ assert.doesNotMatch(css,/story-controls|story-flow|story-progress|story-close/);
 });

@@ -35,7 +35,6 @@ const ids = [
   "fixture-financial-excel",
   "system-ai-artworks",
   "workflow-knowledge-sync",
-  "workflow-media-results",
 ];
 it.each(ids)("旧入口%s配置包含正文搜索、下一处、清除与结果步骤", (id) => {
   const scene = galleryScenes.find((entry) => entry.id === id)!;
@@ -60,6 +59,41 @@ it.each(ids)("旧入口%s配置包含正文搜索、下一处、清除与结果�
       (step) => step.kind === "click" && step.selector?.includes("清除搜索"),
     ),
   ).toBe(true);
+});
+
+it("媒体入口保留PDF阅读并返回动画首章播放，避免重复正文搜索", () => {
+  const scene = galleryScenes.find(
+    (entry) => entry.id === "workflow-media-results",
+  )!;
+  expect(scene).toBeDefined();
+  expect(
+    scene.steps.some(
+      (step) => step.kind === "input" && step.selector?.includes("搜索文档"),
+    ),
+  ).toBe(false);
+  const open = scene.steps.findIndex(
+    (step) => step.kind === "click" && step.text === "打开课件 PDF",
+  );
+  const painted = scene.steps.findIndex(
+    (step) => step.readiness === "pdf-painted",
+  );
+  const close = scene.steps.findIndex(
+    (step) => step.kind === "click" && step.selector?.includes("关闭文件预览"),
+  );
+  const firstChapter = scene.steps.findIndex(
+    (step) =>
+      step.kind === "click" &&
+      step.selector === ".video-transcript-segment:first-child",
+  );
+  const playing = scene.steps.findIndex(
+    (step) => step.readiness === "video-playing",
+  );
+  expect(open).toBeGreaterThanOrEqual(0);
+  expect(painted).toBeGreaterThan(open);
+  expect(close).toBeGreaterThan(painted);
+  expect(firstChapter).toBeGreaterThan(close);
+  expect(playing).toBeGreaterThan(firstChapter);
+  expect(scene.steps.at(-1)?.readiness).toBe("video-playing");
 });
 
 import {

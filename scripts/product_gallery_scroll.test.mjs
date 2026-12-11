@@ -7,7 +7,7 @@ import {getScrollShowcaseStyle} from "./product_gallery_scroll_style.mjs";
 import {readFileSync} from "node:fs";
 import vm from "node:vm";
 
-const ids = ["product-overview","product-calendar-connect","product-materials","resource-real-ppt","resource-real-doc","product-knowledge","fixture-content-search","system-assignment-file","system-mail-send","workflow-cloud-backup","workflow-media-results","system-ai-artworks","system-ai-community-sidebar","system-ai-mcp","system-settings-general","fixture-ui-hardening","fixture-v2-matrix"];
+const ids = ["product-overview","product-calendar-connect","product-materials","resource-real-ppt","resource-real-doc","product-knowledge","fixture-content-search","system-assignment-file","system-mail-send","workflow-cloud-share","workflow-cloud-backup","workflow-media-results","system-ai-artworks","system-ai-community-sidebar","system-ai-mcp","system-settings-general","fixture-ui-hardening","fixture-v2-matrix"];
 const scenes = ids.map(id => ({id,name:id,steps:[{label:"展示结果"}]}));
 test("滚动宿主内生产组件自主滚动和聚焦也不穿透iframe，普通演示不改",()=>{
  const script=readFileSync(new URL('./build_product_gallery.mjs',import.meta.url),'utf8');
@@ -44,9 +44,9 @@ async function fixture({reduce=false,holdRun=false,loading=false}={}) {
   w.ResizeObserver=class{observe(){}disconnect(){this.disconnected=true;}};
   let io, selected=ids[0], ready=!loading, runResolve, runCalls=0, paused=0;
   const selectedCalls=[],scrolled=[];
-  let visible="overview";
+  let visible="overview",positionShift=0;
   w.IntersectionObserver=class{constructor(callback){io=callback;}observe(){}disconnect(){}};
-  w.Element.prototype.getBoundingClientRect=function(){const id=this.closest(".story-page")?.id;const top=id===visible?120:10000;return {left:420,top,right:1060,bottom:top+396,width:640,height:396};};
+  w.Element.prototype.getBoundingClientRect=function(){if(this.classList.contains("story-header"))return {height:72};if(this.classList.contains("story-footer"))return {top:visible==="story-end"?72:10000};const id=this.closest(".story-page")?.id;const top=id===visible?120+positionShift:10000;return {left:420,top,right:1060,bottom:top+396,width:640,height:396};};
   w.Element.prototype.scrollTo=function(options){this.scrollTop=options.top||0;this.scrollLeft=options.left||0;};
   w.Element.prototype.scrollIntoView=function(options){scrolled.push({id:this.id,options});};
   w.__SJTU_LOCAL_EXCERPTS__={courses:[{name:"真实课程名"}],assignments:[],files:[],capturedAt:"2026-12-09"};
@@ -54,7 +54,7 @@ async function fixture({reduce=false,holdRun=false,loading=false}={}) {
   w.eval("("+mountScrollShowcase.toString()+")("+getScrollModules.toString()+","+getScrollPlaybackPlan.toString()+","+getScrollShowcaseStyle.toString()+")");
   const notify=id=>{visible=id;io([]);};
   await sleep(100);
-  return {w,dom,notify,selectedCalls,scrolled,ready:()=>{ready=true;},resolve:rows=>runResolve(rows),calls:()=>({runCalls,paused}),cleanup:()=>{w.__SJTU_SCROLL_SHOWCASE__.cleanup();dom.window.close();}};
+  return {shift:value=>{positionShift=value;},w,dom,notify,selectedCalls,scrolled,ready:()=>{ready=true;},resolve:rows=>runResolve(rows),calls:()=>({runCalls,paused}),cleanup:()=>{w.__SJTU_SCROLL_SHOWCASE__.cleanup();dom.window.close();}};
 }
 test("进入模块只挂载一个生产预览，等比640×396且不抢用户滚动", async()=>{
   const f=await fixture({reduce:true});
@@ -78,7 +78,7 @@ test("页面未就绪时没有自动点击，就绪后才开始",async()=>{
     f.ready();await sleep(750);
     assert.equal(f.calls().runCalls,1);
     assert.equal(f.w.__SJTU_SCROLL_SHOWCASE__.snapshot().status,"complete");
-    assert.equal(f.w.document.querySelector("#overview .story-flow>summary").textContent,"更多流程");
+    assert.equal(f.w.document.querySelector("#overview .story-flow"),null);
   } finally {f.cleanup();}
 });
 test("快速经过多个模块后只有最后一页播放，离开取消未到点击",async()=>{
@@ -105,47 +105,13 @@ test("旧播放返回结果不会覆盖新模块，失败按步骤显示",async(
     await sleep(650);
     f.resolve([{label:"当前失败",status:"failed",detail:"资源未加载"}]);await sleep(30);
     assert.equal(f.w.__SJTU_SCROLL_SHOWCASE__.snapshot().status,"failed");
-    assert.ok(f.w.document.querySelector("#calendar .story-records").textContent.includes("资源未加载"));
-  } finally {f.cleanup();}
-});
-test("减少动态效果不自动播放，亲自操作不重置当前输入，重播明确重置",async()=>{
-  const f=await fixture({reduce:true});
-  try {
-    await sleep(650);assert.equal(f.calls().runCalls,0);
-    f.w.document.querySelector("#overview [data-action=manual]").click();
-    assert.equal(f.selectedCalls.length,1);
-    assert.equal(f.w.document.querySelector(".story-live").inert,false);
-    assert.equal(f.w.document.querySelector(".story-live").dataset.manual,"true");
-    f.w.document.querySelector("#overview [data-action=replay]").click();await sleep(750);
-    assert.equal(f.selectedCalls.length,2);
-    assert.equal(f.calls().runCalls,1);
-    assert.equal(f.w.__SJTU_SCROLL_SHOWCASE__.snapshot().status,"complete");
-  } finally {f.cleanup();}
-});
-test("边界通知不会反复重开当前模块，暂停与卸载取消未来播放",async()=>{
-  const f=await fixture();
-  try {
-    for(let i=0;i<10;i++)f.notify("overview");
-    assert.equal(f.selectedCalls.length,1);
-    f.w.document.querySelector("#overview [data-action=pause]").click();await sleep(750);
-    assert.equal(f.calls().runCalls,0);
-    f.w.document.querySelector("#overview [data-action=replay]").click();
-    f.w.__SJTU_SCROLL_SHOWCASE__.cleanup();await sleep(750);
-    assert.equal(f.calls().runCalls,0);
+    assert.ok(f.w.document.querySelector("#calendar [role=alert]").textContent.includes("资源未加载"));
   } finally {f.cleanup();}
 });
 
-test("加载期间点击亲自操作仍等待真实Document就绪且不自动播放",async()=>{
-  const f=await fixture({loading:true});
-  try {
-    f.w.document.querySelector("#overview [data-action=manual]").click();
-    f.ready();await sleep(200);
-    const s=f.w.__SJTU_SCROLL_SHOWCASE__.snapshot();
-    assert.equal(s.previewDocumentReady,true);
-    assert.equal(s.status,"ready");
-    assert.equal(f.calls().runCalls,0);
-  } finally {f.cleanup();}
-});
+
+
+
 test("初始手动激活未就绪时旧页面不能点击",async()=>{
   const f=await fixture({reduce:true,loading:true});
   try {
@@ -155,21 +121,7 @@ test("初始手动激活未就绪时旧页面不能点击",async()=>{
     assert.equal(f.w.__SJTU_SCROLL_SHOWCASE__.snapshot().previewDocumentReady,true);
   } finally {f.cleanup();}
 });
-test("非当前模块加载期间放大再收起，手动意图和Document就绪不丢失",async()=>{
-  const f=await fixture({loading:true});
-  try {
-    f.w.document.querySelector("#calendar [data-action=expand]").click();
-    f.ready();await sleep(200);
-    let s=f.w.__SJTU_SCROLL_SHOWCASE__.snapshot();
-    assert.equal(s.active,"calendar");assert.equal(s.previewDocumentReady,true);
-    assert.equal(f.w.document.querySelector(".story-shell").inert,true);
-    assert.equal(s.status,"ready");assert.equal(f.calls().runCalls,0);
-    f.notify("calendar");f.w.document.querySelector(".story-close").click();await sleep(100);
-    s=f.w.__SJTU_SCROLL_SHOWCASE__.snapshot();
-    assert.equal(s.active,"calendar");assert.equal(s.previewDocumentReady,true);
-    assert.equal(f.w.document.querySelector(".story-shell").inert,false);
-  } finally {f.cleanup();}
-});
+
 
 test("首屏讲清产品定位并保留开始/末尾体验入口，标题显式换行且没有装饰纹理",async()=>{
  const f=await fixture({reduce:true});
@@ -182,5 +134,70 @@ test("首屏讲清产品定位并保留开始/末尾体验入口，标题显式�
   assert.equal(f.w.document.querySelector("canvas.story-texture"),null);
   f.w.document.querySelector(".story-end-action").click();
   assert.equal(f.scrolled.at(-1).id,"overview");
+ }finally{f.cleanup();}
+});
+
+
+test("最新交互要求：删除播放控件，保留页码定位和预览内失败原因",async()=>{
+ const f=await fixture({reduce:true});
+ try{
+  assert.equal(f.w.document.querySelectorAll('.story-controls,.story-progress,.story-flow,.story-close').length,0);
+  assert.equal(f.w.document.querySelector('.story-position').textContent,'01 / 13');
+  f.w.document.querySelector('.story-page-next').click();
+  assert.equal(f.scrolled.at(-1).id,'calendar');
+  assert.equal(f.scrolled.at(-1).options.behavior,'instant');
+ }finally{f.cleanup();}
+});
+
+
+test("暂停与卸载取消未来播放，减少动态效果保持直接可操作",async()=>{
+ const f=await fixture({reduce:true});
+ try{
+  for(let i=0;i<10;i++)f.notify("overview");
+  assert.equal(f.selectedCalls.length,1);
+  assert.equal(f.w.document.querySelector('.story-live').inert,false);
+  assert.equal(f.w.document.querySelector('.story-live').dataset.manual,'true');
+  f.w.__SJTU_SCROLL_SHOWCASE__.pause();await sleep(700);
+  assert.equal(f.calls().runCalls,0);
+  f.w.__SJTU_SCROLL_SHOWCASE__.select('calendar','product-calendar-connect');
+  f.w.__SJTU_SCROLL_SHOWCASE__.cleanup();await sleep(750);
+  assert.equal(f.calls().runCalls,0);
+ }finally{f.cleanup();}
+});
+
+test("键盘翻页有定位，输入区域按键不触发外层导航",async()=>{
+ const f=await fixture();
+ try{
+  f.w.document.body.dispatchEvent(new f.w.KeyboardEvent('keydown',{key:'PageDown',bubbles:true}));
+  assert.equal(f.scrolled.at(-1).id,'calendar');
+  assert.equal(f.scrolled.at(-1).options.behavior,'smooth');
+  const input=f.w.document.createElement('input');f.w.document.body.append(input);
+  const count=f.scrolled.length;input.dispatchEvent(new f.w.KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));
+  assert.equal(f.scrolled.length,count);
+ }finally{f.cleanup();}
+});
+
+
+test("减少动态效果下直接到页尾仍能上一页返回设置",async()=>{
+ const f=await fixture({reduce:true});
+ try{
+  assert.equal(f.w.document.querySelector('.story-page-prev').disabled,true);
+  f.notify('story-end');
+  assert.equal(f.w.__SJTU_SCROLL_SHOWCASE__.snapshot().active,null);
+  assert.equal(f.w.document.querySelector('.story-page-prev').disabled,false);
+  f.w.document.querySelector('.story-page-prev').click();
+  assert.equal(f.scrolled.at(-1).id,'settings');
+ }finally{f.cleanup();}
+});
+
+
+test("窗口只改变高度时预览重新贴齐槽位，连续翻页沿目标递进",async()=>{
+ const f=await fixture();
+ try{
+  f.shift(40);f.w.dispatchEvent(new f.w.Event('resize'));await sleep(60);
+  assert.equal(f.w.document.querySelector('.story-live').style.top,'160px');
+  f.w.document.querySelector('.story-page-next').click();
+  f.w.document.querySelector('.story-page-next').click();
+  assert.deepEqual(f.scrolled.slice(-2).map(row=>row.id),['calendar','materials']);
  }finally{f.cleanup();}
 });

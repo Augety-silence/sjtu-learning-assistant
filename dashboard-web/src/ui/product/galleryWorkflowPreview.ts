@@ -245,6 +245,53 @@ export function createGalleryWorkflowPreview(data: ProductData) {
   };
   const vtt =
     "WEBVTT\n\n00:00:00.000 --> 00:00:04.000\n【仿真字幕】阅读课程资料并记录关键词。\n\n00:00:04.000 --> 00:00:08.000\n【仿真字幕】整理实验问题与学习日程。\n";
+  const classroomChapters = [
+    {
+      start_ms: 0,
+      end_ms: 10000,
+      title: "课堂仿真 · 从问题到模型",
+      content:
+        "【课堂仿真】把现实问题写成数学模型：变量定义选择，约束描述边界，在可行域中寻找更优解。",
+    },
+    {
+      start_ms: 10000,
+      end_ms: 20000,
+      title: "课堂仿真 · 原问题与对偶",
+      content:
+        "【课堂仿真】原问题为 min c^T x，约束 Ax≥b、x≥0；对偶为 max b^T y，约束 A^T y≤c、y≥0。对偶给出可核验的下界；满足条件时最优值一致。",
+    },
+    {
+      start_ms: 20000,
+      end_ms: 30000,
+      title: "课堂仿真 · 复习线索",
+      content:
+        "【课堂仿真】关联 note_3_duality.pdf 与建模与优化2026大纲.docx，复习时依次定义变量、写出约束、检查结果。",
+    },
+  ];
+  const classroomContent = [
+    "此内容为课堂仿真动画的学习提纲，未读取真实课堂录音；未调用模型。",
+    ...classroomChapters.map(
+      (chapter) => "## " + chapter.title + "\n\n" + chapter.content,
+    ),
+    "关联材料：note_3_duality.pdf、建模与优化2026大纲.docx。动画为概念示意。",
+  ].join("\n\n");
+  const timestamp = (milliseconds: number) =>
+    "00:00:" + String(milliseconds / 1000).padStart(2, "0") + ".000";
+  const classroomVtt =
+    "WEBVTT\n\n" +
+    classroomChapters
+      .map(
+        (chapter) =>
+          timestamp(chapter.start_ms) +
+          " --> " +
+          timestamp(chapter.end_ms) +
+          "\n" +
+          chapter.content,
+      )
+      .join("\n\n") +
+    "\n";
+  const subtitleFor = (sourceId: unknown) =>
+    sourceId === "visual-video-1" ? classroomVtt : vtt;
   const artifact = (artifactId: unknown) => {
     if (typeof artifactId !== "string") throw new Error("演示产物标识无效");
     const jobId = artifactId.replace(/:(raw_vtt|lesson_summary|lesson)$/, "");
@@ -259,8 +306,10 @@ export function createGalleryWorkflowPreview(data: ProductData) {
       kind,
       content:
         kind === "raw_vtt"
-          ? vtt
-          : `# ${job.title}\n\n【仿真整理结果】此内容为交互演示样例，未读取真实录音或调用模型。\n\n1. 阅读课程资料。\n2. 对照关键词与实验要求。\n3. 将问题加入学习日程。`,
+          ? subtitleFor(job.source_id)
+          : job.source_id === "visual-video-1"
+            ? `# ${job.title}\n\n${classroomContent}`
+            : `# ${job.title}\n\n【仿真整理结果】此内容为交互演示样例，未读取真实录音或调用模型。\n\n1. 阅读课程资料。\n2. 对照关键词与实验要求。\n3. 将问题加入学习日程。`,
     };
   };
 
@@ -960,32 +1009,44 @@ export function createGalleryWorkflowPreview(data: ProductData) {
           is_processing: false,
           document: {
             status: "completed",
-            title: "仿真课程讲义",
+            title:
+              job.source_id === "visual-video-1" ? job.title : "仿真课程讲义",
             content:
-              "# 仿真课程讲义\n\n此内容为交互演示样例，未调用模型。\n\n阅读资料、整理关键词、核对实验要求。",
+              job.source_id === "visual-video-1"
+                ? "# " + job.title + "\n\n" + classroomContent
+                : "# 仿真课程讲义\n\n此内容为交互演示样例，未调用模型。\n\n阅读资料、整理关键词、核对实验要求。",
           },
-          segments: [
-            {
-              id: "gallery-learning-1",
-              start_ms: 0,
-              end_ms: 4000,
-              title: "仿真阅读准备",
-              content: "【仿真】阅读课程资料并记录关键词。",
-              kind: "summary",
-              source: "HTML 仿真",
-              provisional: true,
-            },
-            {
-              id: "gallery-learning-2",
-              start_ms: 4000,
-              end_ms: 8000,
-              title: "仿真实验要点",
-              content: "【仿真】对照实验要求与学习日程。",
-              kind: "summary",
-              source: "HTML 仿真",
-              provisional: true,
-            },
-          ],
+          segments:
+            job.source_id === "visual-video-1"
+              ? classroomChapters.map((chapter, chapterIndex) => ({
+                  ...chapter,
+                  id: "gallery-classroom-" + (chapterIndex + 1),
+                  kind: "summary",
+                  source: "HTML 课堂仿真",
+                  provisional: true,
+                }))
+              : [
+                  {
+                    id: "gallery-learning-1",
+                    start_ms: 0,
+                    end_ms: 4000,
+                    title: "仿真阅读准备",
+                    content: "【仿真】阅读课程资料并记录关键词。",
+                    kind: "summary",
+                    source: "HTML 仿真",
+                    provisional: true,
+                  },
+                  {
+                    id: "gallery-learning-2",
+                    start_ms: 4000,
+                    end_ms: 8000,
+                    title: "仿真实验要点",
+                    content: "【仿真】对照实验要求与学习日程。",
+                    kind: "summary",
+                    source: "HTML 仿真",
+                    provisional: true,
+                  },
+                ],
         });
       }
       case "transcript_playback_prepare": {
@@ -1028,8 +1089,12 @@ export function createGalleryWorkflowPreview(data: ProductData) {
           status: subtitleReady ? "ready" : "empty",
           message: "演示仿真字幕，未提取真实录播内容。",
           content_type: "text/vtt",
-          vtt: subtitleReady ? vtt : null,
-          cue_count: subtitleReady ? 2 : 0,
+          vtt: subtitleReady ? subtitleFor(payload.source_id) : null,
+          cue_count: subtitleReady
+            ? payload.source_id === "visual-video-1"
+              ? classroomChapters.length
+              : 2
+            : 0,
         });
       case "video_slides_metadata":
         media(payload.source_id);
