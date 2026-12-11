@@ -83,7 +83,9 @@ function CourseWikiProgress({
         wiki.completed_courses === wiki.total_courses &&
         wiki.partial_courses === 0));
   const wikiLabels: Record<string, string> = {
-    running: "正在发布",
+    running: "正在构建",
+    building: "正在构建",
+    publishing: "正在发布",
     partial:
       (wiki?.covered_sources ?? 0) > 0
         ? "部分已发布 · 可阅读"

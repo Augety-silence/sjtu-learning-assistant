@@ -124,6 +124,86 @@ class WikiBatchCompilationTests(unittest.TestCase):
         historical["manual_review_attempted"] = True
         self.assertEqual([historical], self.wiki._plan_batches(group, {"batches": [historical]}))
 
+    def scaled_approved_record(self, name_extra=""):
+        self.expand(44)
+        ordered = sorted(self.group["ready"], key=lambda row: row["id"])
+        sizes = [6, 6, 6, 6, 6, 6, 2, 3, 3]
+        concept_counts = [14, 11, 8, 12, 16, 9, 20, 15]
+        relation_counts = [9, 9, 7, 6, 12, 7, 18, 9]
+        batches, offset, serial = [], 0, 0
+        for number, count in enumerate(sizes):
+            members = [row["id"] for row in ordered[offset:offset + count]]
+            offset += count
+            batch = dict(source_ids=members, cache_key=self.wiki._batch_key(self.group, members), status="failed")
+            if number < 8:
+                concepts = []
+                for index in range(concept_counts[number]):
+                    serial += 1
+                    sid = members[index % len(members)]
+                    concepts.append(dict(name=f"宏观专题{serial:03d}经济增长" + name_extra, aliases=[],
+                                         markdown=f"来源中的条件与范围 [source:{sid}]", source_ids=[sid]))
+                relations = [dict(from_=concepts[index % len(concepts)]["name"],
+                                  to=concepts[(index + 1) % len(concepts)]["name"],
+                                  reason="课程资料说明模型成立的条件与适用范围。" * 3 + f" [source:{members[index % len(members)]}]")
+                             for index in range(relation_counts[number])]
+                relations = [{"from": row.pop("from_"), **row} for row in relations]
+                draft = dict(title="课程知识地图", overview="资料记录研究问题的前提与条件。" * 20 + f" [source:{members[0]}]",
+                             covered_documents=members, concepts=concepts, relations=relations)
+                review = dict(approved=True, covered_documents=members, issues=[])
+                self.wiki._cache_batch(self.group, batch, draft, review)
+            batches.append(batch)
+        return dict(fingerprint=self.group["fingerprint"], status="failed", build_status="failed",
+                    batch_count=9, batches=batches)
+
+    def test_105_concepts_77_relations_publish_41_sources_from_cache_and_read_entire_index(self):
+        from urllib.parse import unquote
+        import re
+        record = self.scaled_approved_record()
+        self.wiki.runner = lambda *args: self.fail("扩大发布只能读取已批准缓存")
+        for number in (3, 6, 7):
+            record["batches"][number]["status"] = "pending"
+        self.assertTrue(self.wiki._publish_approved_subsets(self.group, record, True))
+        self.assertEqual(30, len(record["source_ids"]))
+        old_pages = {p["relative_path"]: (self.target / p["relative_path"]).read_bytes() for p in record["pages"]}
+        for number in (3, 6, 7):
+            record["batches"][number]["status"] = "completed"
+        keys = [batch["cache_key"] for batch in record["batches"]]
+        self.assertTrue(self.wiki._publish_approved_subsets(self.group, record, True))
+        self.assertEqual(41, len(record["source_ids"]))
+        self.assertEqual(106, len(record["pages"]))
+        self.assertEqual(keys, [batch["cache_key"] for batch in record["batches"]])
+        index = self.target / record["pages"][0]["relative_path"]
+        body = index.read_text()
+        self.assertGreater(len(body.encode()), 60000)
+        self.assertLessEqual(len(body.encode()), 180000)
+        self.assertLessEqual(len(body), 60000)
+        self.assertEqual(77, len(re.findall(r"^-.+ → ", body, re.M)))
+        self.assertTrue(all((index.parent / unquote(link)).is_file() for link in re.findall(r"\]\(([^)]+)\)", body)))
+        self.assertEqual(old_pages, {name: (self.target / name).read_bytes() for name in old_pages})
+        state = self.wiki._state()
+        state["courses"][self.group["id"]] = record
+        self.wiki._persist(state)
+        self.assertEqual(41, self.wiki._publication_counts([self.group], state, True)["covered_sources"])
+        offset, parts = 0, []
+        while True:
+            page = self.wiki.browse(page_id=record["pages"][0]["id"], offset=offset, max_chars=12000)
+            self.assertLessEqual(len(page["text"]), 12000)
+            parts.append(page["text"])
+            if page["next_offset"] is None:
+                break
+            offset = page["next_offset"]
+            self.assertLessEqual(offset, 60000)
+        self.assertEqual(body, "".join(parts))
+
+    def test_valid_chinese_aggregate_exceeding_api_offset_range_is_rejected_without_truncation(self):
+        from sjtu_learning_assistant.compiled_knowledge import CompiledKnowledgeError
+        record = self.scaled_approved_record("经济增长与一般均衡模型的条件范围" * 2)
+        self.wiki.runner = lambda *args: self.fail("聚合容量检查不能调用模型")
+        with self.assertRaisesRegex(CompiledKnowledgeError, "索引超过完整分页范围"):
+            self.wiki._publish_approved_subsets(self.group, record, True)
+        self.assertNotIn("pages", record)
+        self.assertEqual(41, self.wiki._batch_stats(self.group, record)["reviewed_sources"])
+
     def test_36_sources_merge_more_than_20_concepts(self):
         self.expand()
         progress = []

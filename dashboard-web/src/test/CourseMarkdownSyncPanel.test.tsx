@@ -374,7 +374,7 @@ it("Wiki 发布异常与课件完成分开反馈且已完成正文仍保留", as
 });
 
 it.each([
-  ["running", "正在发布"],
+  ["running", "正在构建"],
   ["paused", "已暂停发布"],
   ["unavailable", "暂不可发布"],
 ])("Wiki %s 状态独立于已完成课件显示", async (status, label) => {
@@ -749,4 +749,67 @@ it("即使旧总状态称完整，也不能把部分课程计入完整课程", a
   const progress = await screen.findByLabelText("Wiki 发布进度");
   await waitFor(() => expect(progress.textContent).toContain("完整课程 0/1"));
   expect(progress.textContent).not.toContain("已完整发布");
+});
+
+it.each(["running", "building"])(
+  "模型构建阶段与正式发布阶段分开显示：%s",
+  async (phase) => {
+    vi.mocked(getCourseMarkdownStatus).mockResolvedValue({
+      ...state,
+      enabled: true,
+      status: "running",
+      wiki: {
+        ...batchedWiki,
+        status: phase,
+        total_courses: 1,
+        published_courses: 0,
+        total_sources: 6,
+        covered_sources: 0,
+        pending_sources: 6,
+        reviewed_sources: 0,
+        completed_batches: 0,
+        total_batches: 1,
+        current_course: "马克思主义基本原理",
+        current_batch: 1,
+      },
+    });
+    render(<CourseMarkdownSyncPanel />);
+    const progress = await screen.findByLabelText("Wiki 发布进度");
+    await waitFor(() =>
+      expect(progress.textContent).toContain("课程 Wiki · 正在构建"),
+    );
+    expect(progress.textContent).toContain("来源覆盖 0/6");
+    expect(progress.textContent).toContain("已审校批次 0/1");
+    expect(progress.textContent).not.toContain("正在发布");
+    expect(updateSettings).not.toHaveBeenCalled();
+  },
+);
+
+it("仅正式发布阶段使用正在发布，审校完成不代表已经发布", async () => {
+  vi.mocked(getCourseMarkdownStatus).mockResolvedValue({
+    ...state,
+    enabled: true,
+    status: "completed",
+    wiki: {
+      ...batchedWiki,
+      status: "publishing",
+      total_courses: 1,
+      published_courses: 0,
+      total_sources: 6,
+      covered_sources: 0,
+      pending_sources: 6,
+      reviewed_sources: 6,
+      completed_batches: 1,
+      total_batches: 1,
+    },
+  });
+  render(<CourseMarkdownSyncPanel />);
+  const progress = await screen.findByLabelText("Wiki 发布进度");
+  await waitFor(() =>
+    expect(progress.textContent).toContain("课程 Wiki · 正在发布"),
+  );
+  expect(progress.textContent).toContain("已审校批次 1/1");
+  expect(progress.textContent).toContain("来源覆盖 0/6");
+  expect(progress.textContent).not.toContain("已完整发布");
+  expect(progress.textContent).not.toContain("正在构建");
 });
