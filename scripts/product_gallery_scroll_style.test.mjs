@@ -34,3 +34,13 @@ test("最新定位要求：单一页眉偏移、整屏定位与窗口高度约�
  assert.match(css,/max-width:\s*min\(900px, calc\(\(100svh/);
  assert.doesNotMatch(css,/story-controls|story-flow|story-progress|story-close/);
 });
+
+test("极窄宿主保留全部导航入口与36px按钮，并用紧凑品牌避免挤出",()=> {
+ const narrow=css.slice(css.indexOf("@media (max-width: 360px)"),css.indexOf("@media (max-height: 560px)"));
+ assert.ok(narrow.length>0,"缺少极窄宿主布局");
+ assert.match(narrow,/\.story-header\s*\{[^}]*padding:\s*0 12px;[^}]*gap:\s*6px/);
+ assert.match(narrow,/\.story-brand\s*\{[^}]*flex-direction:\s*column;[^}]*gap:\s*0/);
+ assert.match(narrow,/\.story-menu > summary\s*\{[^}]*gap:\s*4px;[^}]*padding-left:\s*0/);
+ assert.doesNotMatch(narrow,/display:\s*none|min-width:\s*(?:[0-2]\d|3[0-5])px/);
+ assert.match(css,/\.story-shell button\s*\{[^}]*min-width:36px;[^}]*min-height:36px/);
+});

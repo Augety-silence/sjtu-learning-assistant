@@ -401,3 +401,69 @@ describe("配置演示的原生模型选项", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+describe("按压期间取消与控件变更", () => {
+  it.each(["pointerdown", "pointerup", "mouseup"])(
+    "%s处理器取消播放后不继续发送按压或点击",
+    async (cancelAt) => {
+      document.body.innerHTML = "<button>打开资料</button>";
+      const button = document.querySelector("button")!;
+      const controller = new AbortController();
+      const observed: string[] = [];
+      const events = [
+        "pointerdown",
+        "mousedown",
+        "pointerup",
+        "mouseup",
+        "click",
+      ];
+      for (const event of events) {
+        button.addEventListener(event, () => {
+          observed.push(event);
+          if (event === cancelAt) controller.abort();
+        });
+      }
+      const pending = playGalleryStep(
+        document,
+        { kind: "click", text: "打开资料", label: "打开" },
+        controller.signal,
+        () => {},
+        0.01,
+        1000,
+      );
+      const assertion = expect(pending).rejects.toMatchObject({
+        name: "AbortError",
+      });
+      await vi.runAllTimersAsync();
+      await assertion;
+      expect(observed).toEqual(events.slice(0, events.indexOf(cancelAt) + 1));
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+  it.each(["removed", "disabled", "hidden"])(
+    "按下切换页面使控件%s时不向旧控件发出点击",
+    async (change) => {
+      document.body.innerHTML = "<button>打开资料</button>";
+      const button = document.querySelector("button")!;
+      const clicked = vi.fn();
+      button.addEventListener("click", clicked);
+      button.addEventListener("mousedown", () => {
+        if (change === "removed") button.remove();
+        else if (change === "disabled")
+          button.setAttribute("aria-disabled", "true");
+        else button.hidden = true;
+      });
+      const pending = playGalleryStep(
+        document,
+        { kind: "click", text: "打开资料", label: "打开" },
+        new AbortController().signal,
+        () => {},
+        0.01,
+        1000,
+      );
+      await vi.runAllTimersAsync();
+      expect((await pending).status).toBe("failed");
+      expect(clicked).not.toHaveBeenCalled();
+    },
+  );
+});

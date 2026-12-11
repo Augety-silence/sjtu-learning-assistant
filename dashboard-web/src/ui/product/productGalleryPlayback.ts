@@ -489,7 +489,7 @@ export async function playGalleryStep(
         clientY: box.top + box.height / 2,
       };
       const Pointer = realm.PointerEvent || realm.MouseEvent;
-      target.dispatchEvent(
+      const pressEvents = [
         new Pointer("pointerdown", {
           ...coordinates,
           buttons: 1,
@@ -497,12 +497,7 @@ export async function playGalleryStep(
           pointerType: "mouse",
           isPrimary: true,
         }),
-      );
-      target.dispatchEvent(
         new realm.MouseEvent("mousedown", { ...coordinates, buttons: 1 }),
-      );
-      assertActive();
-      target.dispatchEvent(
         new Pointer("pointerup", {
           ...coordinates,
           buttons: 0,
@@ -510,10 +505,16 @@ export async function playGalleryStep(
           pointerType: "mouse",
           isPrimary: true,
         }),
-      );
-      target.dispatchEvent(
         new realm.MouseEvent("mouseup", { ...coordinates, buttons: 0 }),
-      );
+      ];
+      for (const event of pressEvents) {
+        target.dispatchEvent(event);
+        // 按压处理器可能切页或停止演示，不向旧控件继续派发操作。
+        assertActive();
+        const issue = targetIssue();
+        if (issue)
+          return { label: step.label, status: "failed", detail: issue };
+      }
       (target as HTMLElement).click();
     }
     await delay(reducedMotion ? 0 : 500);

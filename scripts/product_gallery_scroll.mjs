@@ -20,6 +20,15 @@ export function mountScrollShowcase(moduleFactory, playbackFactory, styleFactory
   document.body.append(live);
   let modules = [], active = null, sequence = 0, timer = 0, readyTimer = 0, observer, resizer, closed = false, frameDocument = null, manualCleanup = () => {}, scrollFrame = 0, navigationTarget = null;
   const states = new Map();
+  const menu = shell.querySelector(".story-menu");
+  function closeMenu(returnFocus = false) {
+    if (!menu.open) return;
+    menu.open = false;
+    if (returnFocus) menu.querySelector("summary").focus({preventScroll:true});
+  }
+  function dismissMenu(event) {
+    if (!menu.contains(event.target)) closeMenu();
+  }
   const api = () => window.__SJTU_GALLERY__;
   const reduced = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   function setStatus(module, value, text) {
@@ -217,13 +226,15 @@ export function mountScrollShowcase(moduleFactory, playbackFactory, styleFactory
       const link = document.createElement("a"); link.href = "#" + module.id; link.textContent = module.title; shell.querySelector("nav").append(link);
     }
     shell.classList.add("story-enhanced");
+    // 空内容时页尾也会参与吸附；等全部模块就位再启用整页定位。
+    document.documentElement.classList.add("story-ready");
     observer = new IntersectionObserver(entries => {
       for (const entry of entries) if (entry.isIntersecting) entry.target.closest(".story-page").classList.add("is-revealed");
       arbitrate();
     }, {rootMargin: "-10% 0px -10% 0px", threshold: [0,.2,.4,.6,.8,1]});
     resizer = new ResizeObserver(() => {align(); arbitrate();});
     for (const state of states.values()) {observer.observe(state.slot); resizer.observe(state.slot);}
-    shell.addEventListener("click", event => {const link = event.target.closest('a[href^="#"]'); if (link) {event.preventDefault(); navigate(link.hash.slice(1)); shell.querySelector(".story-menu").open=false;}});
+    shell.addEventListener("click", event => {const link = event.target.closest('a[href^="#"]'); if (link) {event.preventDefault(); navigate(link.hash.slice(1)); closeMenu(Boolean(link.closest(".story-menu")));}});
     timer = setInterval(() => {if (active && states.get(active.id).status === "playing") updateRecords(active, api()?.snapshot().steps || []);},250);
     shell.querySelector(".story-page-prev").addEventListener("click",()=>nextPage(-1));
     shell.querySelector(".story-page-next").addEventListener("click",()=>nextPage(1));
@@ -239,6 +250,11 @@ export function mountScrollShowcase(moduleFactory, playbackFactory, styleFactory
   }
   function visibility() {if (document.hidden) halt("窗口进入后台，动画已暂停");}
   function keydown(event) {
+    if (event.key === "Escape" && menu.open && !event.defaultPrevented) {
+      event.preventDefault();
+      closeMenu(true);
+      return;
+    }
     if(event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || /INPUT|TEXTAREA|SELECT/.test(event.target.tagName) || event.target.isContentEditable) return;
     if (["PageDown","ArrowDown","PageUp","ArrowUp"].includes(event.key) && (event.target===document.body || event.target===document.documentElement || event.target.closest(".story-pagination"))) {event.preventDefault();nextPage(["PageDown","ArrowDown"].includes(event.key)?1:-1);}
   }
@@ -250,7 +266,8 @@ export function mountScrollShowcase(moduleFactory, playbackFactory, styleFactory
   window.addEventListener("touchstart",interruptNavigation,{passive:true});
   document.addEventListener("visibilitychange",visibility);
   document.addEventListener("keydown",keydown);
-  function cleanup() {closed=true;halt();cancelAnimationFrame(scrollFrame);window.removeEventListener("scroll",onScroll);window.removeEventListener("resize",onScroll);window.removeEventListener("wheel",interruptNavigation);window.removeEventListener("touchstart",interruptNavigation);navigationTarget=null;clearInterval(timer);clearTimeout(readyTimer);clearTimeout(startupTimer);observer?.disconnect();resizer?.disconnect();manualCleanup();document.removeEventListener("visibilitychange",visibility);document.removeEventListener("keydown",keydown);window.removeEventListener("pagehide",cleanup);}
+  document.addEventListener("pointerdown",dismissMenu);
+  function cleanup() {closed=true;halt();cancelAnimationFrame(scrollFrame);window.removeEventListener("scroll",onScroll);window.removeEventListener("resize",onScroll);window.removeEventListener("wheel",interruptNavigation);window.removeEventListener("touchstart",interruptNavigation);navigationTarget=null;clearInterval(timer);clearTimeout(readyTimer);clearTimeout(startupTimer);observer?.disconnect();resizer?.disconnect();manualCleanup();document.removeEventListener("visibilitychange",visibility);document.removeEventListener("keydown",keydown);document.removeEventListener("pointerdown",dismissMenu);document.documentElement.classList.remove("story-ready");window.removeEventListener("pagehide",cleanup);}
   window.addEventListener("pagehide",cleanup,{once:true});
   const started = performance.now();
   let startupTimer;

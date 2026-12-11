@@ -36,7 +36,7 @@ test("全部入口按模块唯一归属，六件本机文件可复用同一资�
 });
 
 const sleep = ms => new Promise(resolve=>setTimeout(resolve,ms));
-async function fixture({reduce=false,holdRun=false,loading=false}={}) {
+async function fixture({reduce=false,holdRun=false,loading=false,startupDelayed=false}={}) {
   const dom = new JSDOM('<html><head></head><body><div id="root"><div class="gallery-stage"><iframe class="gallery-frame" data-ready="true"></iframe></div></div></body></html>', {url:"file:///private/tmp/test.html",runScripts:"outside-only",pretendToBeVisual:true});
   const w=dom.window;
   w.innerHeight=1000;
@@ -50,11 +50,12 @@ async function fixture({reduce=false,holdRun=false,loading=false}={}) {
   w.Element.prototype.scrollTo=function(options){this.scrollTop=options.top||0;this.scrollLeft=options.left||0;};
   w.Element.prototype.scrollIntoView=function(options){scrolled.push({id:this.id,options});};
   w.__SJTU_LOCAL_EXCERPTS__={courses:[{name:"真实课程名"}],assignments:[],files:[],capturedAt:"2026-12-09"};
-  w.__SJTU_GALLERY__={scenes,select:(id,options)=>{selected=id;selectedCalls.push({id,options});},pause:()=>{paused++;},snapshot:()=>({id:selected,ready,steps:[],host:{errors:[]}}),run:()=>{runCalls++;return holdRun?new Promise(resolve=>{runResolve=resolve;}):Promise.resolve([{label:"展示结果",status:"passed",after:"新增结果"}]);}};
+  const galleryApi={scenes,select:(id,options)=>{selected=id;selectedCalls.push({id,options});},pause:()=>{paused++;},snapshot:()=>({id:selected,ready,steps:[],host:{errors:[]}}),run:()=>{runCalls++;return holdRun?new Promise(resolve=>{runResolve=resolve;}):Promise.resolve([{label:"展示结果",status:"passed",after:"新增结果"}]);}};
+  if (!startupDelayed) w.__SJTU_GALLERY__=galleryApi;
   w.eval("("+mountScrollShowcase.toString()+")("+getScrollModules.toString()+","+getScrollPlaybackPlan.toString()+","+getScrollShowcaseStyle.toString()+")");
   const notify=id=>{visible=id;io([]);};
   await sleep(100);
-  return {shift:value=>{positionShift=value;},w,dom,notify,selectedCalls,scrolled,ready:()=>{ready=true;},resolve:rows=>runResolve(rows),calls:()=>({runCalls,paused}),cleanup:()=>{w.__SJTU_SCROLL_SHOWCASE__.cleanup();dom.window.close();}};
+  return {start:()=>{w.__SJTU_GALLERY__=galleryApi;},shift:value=>{positionShift=value;},w,dom,notify,selectedCalls,scrolled,ready:()=>{ready=true;},resolve:rows=>runResolve(rows),calls:()=>({runCalls,paused}),cleanup:()=>{w.__SJTU_SCROLL_SHOWCASE__?.cleanup();dom.window.close();}};
 }
 test("进入模块只挂载一个生产预览，等比640×396且不抢用户滚动", async()=>{
   const f=await fixture({reduce:true});
@@ -199,5 +200,54 @@ test("窗口只改变高度时预览重新贴齐槽位，连续翻页沿目标�
   f.w.document.querySelector('.story-page-next').click();
   f.w.document.querySelector('.story-page-next').click();
   assert.deepEqual(f.scrolled.slice(-2).map(row=>row.id),['calendar','materials']);
+ }finally{f.cleanup();}
+});
+
+
+test("功能目录Escape关闭并把键盘焦点归还入口，后续翻页仍可用",async()=>{
+ const f=await fixture({reduce:true});
+ try {
+  const menu=f.w.document.querySelector('.story-menu'), summary=menu.querySelector('summary');
+  menu.open=true;const link=menu.querySelector('a');link.focus();
+  link.dispatchEvent(new f.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+  assert.equal(menu.open,false);
+  assert.equal(f.w.document.activeElement,summary);
+  f.w.document.querySelector('.story-page-next').click();
+  assert.equal(f.scrolled.at(-1).id,'calendar');
+ }finally{f.cleanup();}
+});
+test("目录外点击关闭，内部点击仍导航且焦点归还，无滚动抢占",async()=>{
+ const f=await fixture({reduce:true});
+ try {
+  const menu=f.w.document.querySelector('.story-menu');menu.open=true;
+  f.w.document.querySelector('#overview h1').dispatchEvent(new f.w.MouseEvent('pointerdown',{bubbles:true}));
+  assert.equal(menu.open,false);
+  menu.open=true;const link=menu.querySelector('a[href="#calendar"]');
+  link.dispatchEvent(new f.w.MouseEvent('pointerdown',{bubbles:true}));assert.equal(menu.open,true);
+  link.click();assert.equal(menu.open,false);assert.equal(f.scrolled.at(-1).id,'calendar');
+  assert.equal(f.w.document.activeElement,menu.querySelector('summary'));
+ }finally{f.cleanup();}
+});
+test("卸载后不再拦截目录外点击或Escape",async()=>{
+ const f=await fixture({reduce:true});
+ try {
+  const menu=f.w.document.querySelector('.story-menu');f.w.__SJTU_SCROLL_SHOWCASE__.cleanup();menu.open=true;
+  f.w.document.body.dispatchEvent(new f.w.MouseEvent('pointerdown',{bubbles:true}));
+  f.w.document.body.dispatchEvent(new f.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+  assert.equal(menu.open,true);
+ }finally{f.cleanup();}
+});
+
+
+test("API未就绪的空内容不参与吸附，完整模块创建后才启用整页定位",async()=>{
+ const f=await fixture({reduce:true,startupDelayed:true});
+ try {
+  const html=f.w.document.documentElement;
+  assert.equal(f.w.document.querySelectorAll('.story-page').length,0);
+  assert.notEqual(f.w.getComputedStyle(html).scrollSnapType,'y mandatory');
+  f.start();await sleep(200);
+  assert.equal(f.w.document.querySelectorAll('.story-page').length,13);
+  assert.equal(f.w.getComputedStyle(html).scrollSnapType,'y mandatory');
+  assert.equal(f.w.__SJTU_SCROLL_SHOWCASE__.snapshot().active,'overview');
  }finally{f.cleanup();}
 });
