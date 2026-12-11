@@ -4526,6 +4526,13 @@ class DashboardService:
         except CompiledKnowledgeError as exc:
             raise DashboardError(str(exc)) from None
 
+    def compiled_knowledge_wiki(self, **arguments) -> dict[str, Any]:
+        """Read only the verified Wiki publication; construction uses the sync worker."""
+        try:
+            return self._compiled_knowledge_service().wiki(**arguments)
+        except CompiledKnowledgeError as exc:
+            raise DashboardError(str(exc)) from None
+
     def compiled_knowledge_open(self, source_id: object, document_id: object = "") -> dict[str, str]:
         try:
             path = self._compiled_knowledge_service().open_path(source_id, document_id)

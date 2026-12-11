@@ -257,7 +257,7 @@ it("课件全部完成时仍显示 Wiki 部分发布与未覆盖来源", async (
   await screen.findByText(/课件 Markdown 已完成/);
   expect(screen.queryByText(/已完成当前同步/)).toBeNull();
   expect(screen.getByLabelText("Wiki 发布进度").textContent).toContain(
-    "部分来源待发布",
+    "部分已发布 · 可阅读",
   );
   expect(screen.getByLabelText("Wiki 发布进度").textContent).toContain(
     "来源覆盖 50/87",
@@ -695,4 +695,58 @@ it("开启设置被拒绝时保持原状态且不显示成功反馈", async () =
       .getByRole("button", { name: "暂停自动同步" })
       .hasAttribute("disabled"),
   ).toBe(true);
+});
+
+it("部分发布课程单独计数，不把已发布课程当作完整课程", async () => {
+  vi.mocked(getCourseMarkdownStatus).mockResolvedValue({
+    ...state,
+    enabled: true,
+    status: "completed",
+    wiki: {
+      status: "partial",
+      built: 1,
+      cached: 0,
+      failed: 0,
+      total_courses: 2,
+      published_courses: 2,
+      completed_courses: 1,
+      partial_courses: 1,
+      total_sources: 12,
+      covered_sources: 9,
+      pending_sources: 3,
+      reviewed_sources: 10,
+      catalog_complete: true,
+    },
+  });
+  render(<CourseMarkdownSyncPanel />);
+  const progress = await screen.findByLabelText("Wiki 发布进度");
+  await waitFor(() => expect(progress.textContent).toContain("完整课程 1/2"));
+  expect(progress.textContent).toContain("部分发布课程 1");
+  expect(progress.textContent).toContain("部分已发布 · 可阅读");
+  expect(progress.textContent).toContain("来源覆盖 9/12");
+  expect(progress.textContent).toContain("已审校来源 10/12");
+  expect(progress.textContent).not.toContain("已完整发布");
+});
+it("即使旧总状态称完整，也不能把部分课程计入完整课程", async () => {
+  vi.mocked(getCourseMarkdownStatus).mockResolvedValue({
+    ...state,
+    wiki: {
+      status: "complete",
+      built: 1,
+      cached: 0,
+      failed: 0,
+      total_courses: 1,
+      published_courses: 1,
+      completed_courses: 0,
+      partial_courses: 1,
+      total_sources: 6,
+      covered_sources: 6,
+      pending_sources: 0,
+      catalog_complete: true,
+    },
+  });
+  render(<CourseMarkdownSyncPanel />);
+  const progress = await screen.findByLabelText("Wiki 发布进度");
+  await waitFor(() => expect(progress.textContent).toContain("完整课程 0/1"));
+  expect(progress.textContent).not.toContain("已完整发布");
 });

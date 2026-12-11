@@ -350,6 +350,50 @@ class CompiledKnowledgeTests(unittest.TestCase):
         os.mkfifo(self.mirror)
         self.assertEqual(0, self.service.sources()["count"])
 
+    def test_wiki_bridge_lists_real_catalog_and_rejects_arbitrary_fields(self):
+        from desktop_app import DesktopBridge
+        from tests.test_desktop_app import FakeService
+        service = FakeService()
+        service.compiled_knowledge_wiki = self.service.wiki
+        bridge = DesktopBridge(service)
+        result = bridge.invoke("compiled_knowledge_wiki", {"offset": 0, "limit": 1})
+        self.assertTrue(result["ok"])
+        self.assertIn("items", result["data"])
+        for payload in ({"path": "/etc/private"}, {"q": "数据库"},
+                        {"page_id": "../outside"}, {"limit": True},
+                        {"page_id": "0" * 32}):
+            with self.subTest(payload=payload):
+                self.assertFalse(bridge.invoke("compiled_knowledge_wiki", payload)["ok"])
+
+    def test_wiki_bridge_forwards_exact_page_scope_and_pagination(self):
+        from desktop_app import DesktopBridge
+        from tests.test_desktop_app import FakeService
+        service = FakeService()
+        received = []
+        def wiki(**arguments):
+            received.append(arguments)
+            return {"text": "# 已审课程 Wiki", "next_offset": 1500}
+        service.compiled_knowledge_wiki = wiki
+        bridge = DesktopBridge(service)
+        payload = {"page_id": "a" * 32, "offset": 500, "max_chars": 1000,
+                   "term_id": "term:30", "course_id": "93157", "query": "基本概念"}
+        result = bridge.invoke("compiled_knowledge_wiki", payload)
+        self.assertTrue(result["ok"])
+        self.assertEqual([payload], received)
+        self.assertEqual(1500, result["data"]["next_offset"])
+        self.assertFalse(bridge.invoke("compiled_knowledge_wiki", {"rebuild": True})["ok"])
+        self.assertEqual([payload], received)
+
+    def test_dashboard_wiki_is_read_only_and_converts_domain_errors(self):
+        from sjtu_learning_assistant.dashboard_service import DashboardService, DashboardError
+        service = DashboardService.__new__(DashboardService)
+        with patch.object(service, "_compiled_knowledge_service", return_value=self.service):
+            expected = self.service.wiki(limit=1)
+            self.assertEqual(expected, service.compiled_knowledge_wiki(limit=1))
+            with self.assertRaises(DashboardError):
+                service.compiled_knowledge_wiki(page_id="../outside")
+        self.assertFalse((self.target / "99_System/Course-Wiki.json").exists())
+
     def test_bridge_accepts_only_fixed_readonly_fields(self):
         from desktop_app import DesktopBridge
         from tests.test_desktop_app import FakeService

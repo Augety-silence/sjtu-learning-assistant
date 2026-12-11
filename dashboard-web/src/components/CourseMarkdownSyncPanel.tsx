@@ -42,6 +42,14 @@ function CourseWikiProgress({
     validCount(wiki?.total_courses) &&
     validCount(wiki?.published_courses) &&
     wiki.published_courses <= wiki.total_courses;
+  const detailedCoursesProvided =
+    wiki?.completed_courses !== undefined ||
+    wiki?.partial_courses !== undefined;
+  const detailedCourseCoverage =
+    courseCoverage &&
+    validCount(wiki?.completed_courses) &&
+    validCount(wiki?.partial_courses) &&
+    wiki.completed_courses + wiki.partial_courses === wiki.published_courses;
   const hasBatches =
     validCount(wiki?.total_batches) &&
     validCount(wiki?.completed_batches) &&
@@ -69,10 +77,17 @@ function CourseWikiProgress({
     wiki.covered_sources === wiki.total_sources &&
     wiki.failed === 0 &&
     (wiki.pending_sources === undefined || wiki.pending_sources === 0) &&
-    (!courseCoverage || wiki.published_courses === wiki.total_courses);
+    (!courseCoverage || wiki.published_courses === wiki.total_courses) &&
+    (!detailedCoursesProvided ||
+      (detailedCourseCoverage &&
+        wiki.completed_courses === wiki.total_courses &&
+        wiki.partial_courses === 0));
   const wikiLabels: Record<string, string> = {
     running: "正在发布",
-    partial: "部分来源待发布",
+    partial:
+      (wiki?.covered_sources ?? 0) > 0
+        ? "部分已发布 · 可阅读"
+        : "部分来源待发布",
     failed: "发布失败",
     paused: "已暂停发布",
     unavailable: "暂不可发布",
@@ -110,6 +125,13 @@ function CourseWikiProgress({
           <span>
             {" "}
             · 已发布课程 {wiki.published_courses}/{wiki.total_courses}
+          </span>
+        )}
+        {detailedCourseCoverage && wiki && (
+          <span>
+            {" "}
+            · 完整课程 {wiki.completed_courses}/{wiki.total_courses} ·
+            部分发布课程 {wiki.partial_courses}
           </span>
         )}
         {validCount(wiki?.pending_sources) && wiki.pending_sources > 0 && (
@@ -174,7 +196,7 @@ function CourseWikiProgress({
         wiki?.status === "failed") && (
         <p role="alert">
           {warnings.length ? warnings.join("；") : "部分课程 Wiki 发布失败。"}{" "}
-          已生成的 Markdown 仍可阅读。
+          已发布 Wiki 和已生成的 Markdown 仍可阅读。
         </p>
       )}
     </div>
@@ -289,7 +311,7 @@ export function CourseMarkdownSyncPanel() {
             Markdown，按课程目录保存，保留人工修改。Wiki 根据可用 Markdown
             整理课程概览、概念资料与来源链接；课件完成与 Wiki 发布覆盖分别统计。
             Wiki
-            按批审校并保存进度，课程全部批次通过后才发布；暂停和重开保留已审校批次。
+            按批审校并保存进度，已通过批次可先发布；完整覆盖全部来源后标记完整课程。暂停和重开保留已审校批次。
             退出后暂停，重新打开后续编；没有每日调用上限，仍遵守接口限速。
             {state?.output_root && <>输出目录：{state.output_root}</>}
           </InfoTooltip>

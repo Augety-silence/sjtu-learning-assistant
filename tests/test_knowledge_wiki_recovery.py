@@ -28,6 +28,78 @@ class KnowledgeWikiRecoveryTests(unittest.TestCase):
         self.assertEqual(0, item.get("published_count", 0))
         return record
 
+    def foundation_catalog(self, body="完整本地课件文本"):
+        sources, docs, issues, truncated = self.knowledge._catalog()
+        source = dict(id="current-term-md", name="本学期临时下载 Markdown", root=str(self.archive / "foundation/Documents"))
+        path = self.archive / "foundation/Documents/课程.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding="utf-8")
+        doc = self.knowledge._entry(source, "课程.md", "compiled")
+        doc.update(contract="local-foundation-md-v1", term_name="秋", course_name="数据库", course_file_source_id="new-file")
+        return sources + [source], docs + [doc], issues, truncated
+
+    def test_foundation_full_text_is_unreviewed_input_and_published_only_after_independent_review(self):
+        body = "完整课件正文" * 1600
+        catalog = self.foundation_catalog(body)
+        self.knowledge._catalog = lambda: catalog
+        group = next(g for g in self.wiki.snapshot() if g["term"] == "秋")
+        source = next(row for row in group["ready"] if row.get("provenance") == "current-term-foundation")
+        self.assertEqual(body, source["text"])
+        self.assertEqual("raw-unreviewed", source["input_mode"])
+        self.assertEqual(0, self.wiki._publication_counts([group], self.wiki._state(), True)["covered_sources"])
+        done = self.wiki.refresh(only=group["id"])
+        self.assertEqual(3, done["covered_sources"])
+        raw = next(row for row in self.calls[0][1]["sources"] if row.get("input_mode") == "raw-unreviewed")
+        self.assertEqual(body, raw["text"])
+        page = self.wiki._state()["courses"][group["id"]]["pages"][0]
+        self.assertIn("文本范围", (self.target / page["relative_path"]).read_text())
+
+    def test_foundation_deduplicates_reviewed_auto_and_oversize_remains_pending_without_truncation(self):
+        catalog = self.foundation_catalog("原" * 60001)
+        catalog[1][0]["course_file_source_id"] = "new-file"
+        group = next(g for g in self.wiki._snapshot(catalog) if g["term"] == "秋")
+        self.assertEqual(3, len(group["documents"]))
+        self.assertEqual(2, len(group["ready"]))
+        del catalog[1][0]["course_file_source_id"]
+        group = next(g for g in self.wiki._snapshot(catalog) if g["term"] == "秋")
+        item = next(row for row in group["documents"] if row.get("provenance") == "current-term-foundation")
+        self.assertEqual("over-limit", item["input_status"])
+        self.assertEqual(60001, item["input_characters"])
+        self.assertEqual(2, len(group["ready"]))
+
+    def test_raw_auto_requires_both_hashes_and_local_text_frontmatter_and_preserves_failed_state(self):
+        from hashlib import sha256
+        relative = "秋/数据库/课件/未完成.pdf"
+        source_hash = sha256((self.archive / relative).read_bytes()).hexdigest()
+        body = "---\nconverted_by: local-text\nsource_sha256: " + source_hash + "\n---\n" + "完整课件文本" * 2000
+        mirror = self.target / "Courses" / (relative + ".md")
+        mirror.write_text(body)
+        item = self.state["items"][relative]
+        item.update(status="failed", contract="course-lecture-v2", source_relative=relative,
+                    source_hash=source_hash, mirror_hash=sha256(mirror.read_bytes()).hexdigest())
+        self.marker.write_text(json.dumps(self.state))
+        group = next(g for g in self.wiki.snapshot() if g["term"] == "秋")
+        raw = next(row for row in group["ready"] if row.get("provenance") == "verified-local-course-text")
+        self.assertEqual("failed", raw["status"])
+        self.assertEqual("完整课件文本" * 2000, raw["text"])
+        self.assertEqual("failed", json.loads(self.marker.read_text())["items"][relative]["status"])
+        (self.archive / relative).write_bytes(b"modified original")
+        self.assertEqual(2, len(next(g for g in self.wiki.snapshot() if g["term"] == "秋")["ready"]))
+        (self.archive / relative).write_bytes(b"source")
+        mirror.write_text(body.replace("local-text", "failed-model"))
+        item["mirror_hash"] = sha256(mirror.read_bytes()).hexdigest()
+        self.marker.write_text(json.dumps(self.state))
+        self.assertEqual(2, len(next(g for g in self.wiki.snapshot() if g["term"] == "秋")["ready"]))
+
+    def test_pending_transcript_cannot_enter_raw_input(self):
+        sources, docs, issues, truncated = self.knowledge._catalog()
+        source = dict(id="automatic-transcripts", name="自动字幕", root=str(self.archive))
+        doc = dict(id="f" * 32, source_id="automatic-transcripts", title="字幕", source_name="自动字幕",
+                   relative_path="秋/数据库/字幕.md", folder="数据库", status="pending", contract="classroom-notes-v1")
+        group = next(g for g in self.wiki._snapshot((sources + [source], docs + [doc], issues, truncated)) if g["term"] == "秋")
+        self.assertEqual(4, len(group["documents"]))
+        self.assertEqual(2, len(group["ready"]))
+
     def test_short_model_references_map_back_to_real_ids_and_keep_full_sources(self):
         requests = []
         def request(model, system, content):

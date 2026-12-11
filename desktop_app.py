@@ -584,6 +584,7 @@ class DesktopBridge:
             "compiled_knowledge_search": lambda payload: self._compiled_knowledge_call(payload, "search"),
             "compiled_knowledge_read": lambda payload: self._compiled_knowledge_call(payload, "read"),
             "compiled_knowledge_open": lambda payload: self._compiled_knowledge_call(payload, "open"),
+            "compiled_knowledge_wiki": lambda payload: self._compiled_knowledge_call(payload, "wiki"),
             "ai_attachment_pick": self._ai_attachment_pick,
             "ai_attachment_ingest": self._ai_attachment_ingest,
             "ai_attachment_restore": self._ai_attachment_restore,
@@ -1186,7 +1187,8 @@ class DesktopBridge:
     def _compiled_knowledge_call(self, payload: Mapping[str, Any], operation: str) -> dict[str, Any]:
         fields = {"search": {"query", "source_id", "offset", "limit", "folder", "term_id", "course_id", "direct_children"},
                   "read": {"document_id", "offset", "max_chars"},
-                  "open": {"source_id", "document_id"}}[operation]
+                  "open": {"source_id", "document_id"},
+                  "wiki": {"page_id", "offset", "limit", "max_chars", "term_id", "course_id", "query"}}[operation]
         _only_keys(payload, fields)
         if operation == "read" and "document_id" not in payload:
             raise DashboardError("document_id 不能为空。")

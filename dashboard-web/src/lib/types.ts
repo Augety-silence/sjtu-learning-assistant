@@ -587,6 +587,62 @@ export interface SettingsStatus {
   theme_mode: ThemeMode;
 }
 
+export interface CourseWikiTopic {
+  id: string;
+  title: string;
+  aliases?: string[];
+  source_ids?: string[];
+}
+export interface CourseWikiCourse {
+  id: string;
+  term: string;
+  course: string;
+  term_id: string;
+  course_id: string;
+  status: string;
+  page_id: string | null;
+  topics: CourseWikiTopic[];
+  document_count: number;
+  compiled_count: number;
+  published_count: number;
+  coverage: string;
+  error?: string;
+  more_topics?: boolean;
+}
+export interface CourseWikiDirectory {
+  items: CourseWikiCourse[];
+  count: number;
+  next_offset: number | null;
+  issues: string[];
+  catalog_complete: boolean;
+  truncated: boolean;
+}
+export interface CourseWikiPage {
+  id: string;
+  title: string;
+  text: string;
+  offset: number;
+  next_offset: number | null;
+  total_chars: number;
+  source_ids: string[];
+  citation: string;
+  term_id: string;
+  course_id: string;
+  status: string;
+  topics?: CourseWikiTopic[];
+  truncated: boolean;
+  content_sha256?: string;
+}
+export interface CourseWikiQuery {
+  query?: string;
+  page_id?: string;
+  term_id?: string;
+  course_id?: string;
+  offset?: number;
+  limit?: number;
+  max_chars?: number;
+}
+
 export interface CourseWikiStatus {
   reviewed_sources?: number;
   completed_batches?: number;
@@ -600,6 +656,8 @@ export interface CourseWikiStatus {
   failed: number;
   total_courses?: number;
   published_courses?: number;
+  completed_courses?: number;
+  partial_courses?: number;
   total_sources?: number;
   covered_sources?: number;
   pending_sources?: number;

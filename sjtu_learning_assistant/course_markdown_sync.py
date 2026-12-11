@@ -246,6 +246,7 @@ class CourseMarkdownSync:
             self._set(wiki={**previous, "status": "running", "issues": [], "error": ""})
             fields = (
                 "built", "cached", "failed", "total_courses", "published_courses",
+                "completed_courses", "partial_courses",
                 "total_sources", "covered_sources", "pending_sources",
                 "catalog_complete", "issues", "error", "reviewed_sources",
                 "completed_batches", "total_batches", "current_course", "current_batch",

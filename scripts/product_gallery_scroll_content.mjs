@@ -5,7 +5,7 @@ export function getScrollModules(scenes) {
     ["calendar", "日程安排", "连接本机课表，再添一项自己的计划。", "product-calendar-connect", ["product-calendar-connect", "product-calendar", "product-timetable-import"]],
     ["materials", "课程资料", "打开讲义，搜索关键词并定位下一处。", "product-materials", ["product-materials"]],
     ["resources", "本机资料", "把真实文件带进来，直接打开阅读。", "", []],
-    ["knowledge", "课程知识库", "搜索知识，再跳到下一处相关段落。", "fixture-content-search", ["product-knowledge", "workflow-knowledge-sync", "fixture-content-search", "fixture-knowledge-reader-audit", "fixture-knowledge-results-smoke", "fixture-slide-search-check"]],
+    ["knowledge", "课程知识库", "搜索知识，再跳到下一处相关段落。", "product-knowledge", ["product-knowledge", "workflow-knowledge-sync", "fixture-content-search", "fixture-knowledge-reader-audit", "fixture-knowledge-results-smoke", "fixture-slide-search-check"]],
     ["assignments", "作业中心", "读清任务要求，准备文件并预演提交。", "system-assignment-file", ["product-assignments", "system-assignment-file", "system-assignment-url"]],
     ["messages", "消息与邮件", "读完课程通知，接着写好一封回复。", "system-mail-send", ["product-messages", "system-mail-send", "fixture-message-center"]],
     ["cloud", "交大云盘", "选好资料，创建分享并复制链接。", "workflow-cloud-share", ["workflow-cloud-share", "product-backup", "workflow-cloud-backup", "fixture-current-term-md", "fixture-markdown-progress"]],

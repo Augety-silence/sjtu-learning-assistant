@@ -21,6 +21,19 @@ from desktop_app import DesktopBridge
 
 
 class CourseMarkdownSyncTests(unittest.TestCase):
+    def test_wiki_partial_and_complete_course_counts_reach_app(self):
+        self.worker.wiki_rebuilder = lambda runner, cancelled: dict(
+            status="partial", published_courses=2, completed_courses=1,
+            partial_courses=1, covered_sources=9, total_sources=12,
+            reviewed_sources=9, pending_sources=3)
+        self.worker.run_once()
+        wiki = self.worker.status()["wiki"]
+        self.assertEqual(1, wiki["completed_courses"])
+        self.assertEqual(1, wiki["partial_courses"])
+        self.assertEqual(2, wiki["published_courses"])
+        self.assertEqual(9, wiki["covered_sources"])
+        self.assertEqual("partial", wiki["status"])
+
     def test_wiki_batch_progress_is_visible_before_final_publication(self):
         self.worker.wiki_progress = True
         observed = []
@@ -109,7 +122,7 @@ class CourseMarkdownSyncTests(unittest.TestCase):
         self.worker.max_documents_per_cycle = 1
         self.runner.side_effect = RuntimeError("model temporarily unavailable")
         result = dict(status="partial", built=0, cached=1, failed=0,
-                      total_courses=1, published_courses=1, total_sources=2,
+                      total_courses=1, published_courses=1, completed_courses=0, partial_courses=1, total_sources=2,
                       covered_sources=1, pending_sources=1, catalog_complete=True,
                       issues=[])
         wiki = Mock(return_value=result)

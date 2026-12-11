@@ -1,0 +1,390 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { CourseWikiBrowser } from "@/components/CourseWikiBrowser";
+import { KnowledgeCompilerView } from "@/components/KnowledgeCompilerView";
+import { browseCourseWiki } from "@/lib/api";
+import type {
+  CourseWikiCourse,
+  CourseWikiDirectory,
+  CourseWikiPage,
+} from "@/lib/types";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@/test/render";
+import { createKnowledgePreview } from "@/ui/product/knowledgePreview";
+
+vi.mock("@/components/CompiledKnowledgeBrowser", () => ({
+  CompiledKnowledgeBrowser: () => <section>既有资料目录</section>,
+}));
+vi.mock("@/lib/api", () => ({ browseCourseWiki: vi.fn() }));
+const course: CourseWikiCourse = {
+  id: "a".repeat(32),
+  course: "马克思主义基本原理",
+  term: "2026 秋季",
+  term_id: "term:30",
+  course_id: "1",
+  status: "partial",
+  page_id: "b".repeat(32),
+  topics: [{ id: "c".repeat(32), title: "实践与认识" }],
+  document_count: 6,
+  compiled_count: 6,
+  published_count: 3,
+  coverage: "partial",
+};
+const pending: CourseWikiCourse = {
+  ...course,
+  id: "e".repeat(32),
+  course: "尚未发布课程",
+  status: "pending",
+  page_id: null,
+  topics: [],
+  published_count: 0,
+};
+const directory: CourseWikiDirectory = {
+  items: [course, pending],
+  count: 2,
+  next_offset: null,
+  issues: [],
+  catalog_complete: true,
+  truncated: false,
+};
+const text = "# 课程概览\n\n已经审校的知识点。";
+const page: CourseWikiPage = {
+  id: course.page_id as string,
+  title: course.course,
+  text,
+  offset: 0,
+  next_offset: null,
+  total_chars: Array.from(text).length,
+  source_ids: ["source-a"],
+  citation: "Wiki/课程/index.md",
+  term_id: course.term_id,
+  course_id: course.course_id,
+  status: "partial",
+  truncated: false,
+  content_sha256: "1".repeat(64),
+};
+const mock = vi.mocked(browseCourseWiki);
+beforeEach(() => {
+  vi.clearAllMocks();
+  mock.mockImplementation(
+    async (payload) =>
+      (payload?.page_id
+        ? { ...page, id: payload.page_id }
+        : directory) as never,
+  );
+});
+afterEach(cleanup);
+async function chooseCourse() {
+  fireEvent.click(
+    await screen.findByRole("button", { name: /马克思主义基本原理/ }),
+  );
+}
+async function openOverview() {
+  await chooseCourse();
+  fireEvent.click(screen.getByRole("button", { name: "阅读课程概览" }));
+}
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((yes) => {
+    resolve = yes;
+  });
+  return { promise, resolve };
+}
+it("默认保留资料页签，并能进入独立课程Wiki目录", async () => {
+  mock.mockResolvedValue({ ...directory, items: [], count: 0 });
+  render(<KnowledgeCompilerView />);
+  expect(
+    screen
+      .getByRole("tab", { name: "资料 Markdown" })
+      .getAttribute("aria-selected"),
+  ).toBe("true");
+  expect(mock).not.toHaveBeenCalled();
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "课程 Wiki" }), {
+    button: 0,
+    ctrlKey: false,
+  });
+  expect(await screen.findByText("暂无课程 Wiki")).toBeTruthy();
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "资料 Markdown" }), {
+    button: 0,
+    ctrlKey: false,
+  });
+  expect(screen.getByText("既有资料目录")).toBeTruthy();
+});
+it("部分正式发布可展开和阅读，关闭后返回原课程目录", async () => {
+  render(<CourseWikiBrowser />);
+  await openOverview();
+  const dialog = await screen.findByRole("dialog");
+  expect(await within(dialog).findByText("已经审校的知识点。")).toBeTruthy();
+  expect(dialog.textContent).toContain("部分已发布，当前页面可阅读");
+  expect(dialog.textContent).toContain("来源覆盖 3/6");
+  fireEvent.click(within(dialog).getByRole("button", { name: "关闭文件预览" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "返回课程目录" }));
+  expect(screen.getByRole("list", { name: "Wiki 课程列表" })).toBeTruthy();
+});
+it("未发布课程可查看状态，但不请求不存在的Wiki正文", async () => {
+  render(<CourseWikiBrowser />);
+  fireEvent.click(await screen.findByRole("button", { name: /尚未发布课程/ }));
+  expect(screen.getByText("Wiki 尚未发布")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "阅读课程概览" })).toBeNull();
+  expect(mock.mock.calls.every((call) => !call[0]?.page_id)).toBe(true);
+});
+it("搜索发送生产query并反馈空目录", async () => {
+  render(<CourseWikiBrowser />);
+  await screen.findByRole("list", { name: "Wiki 课程列表" });
+  mock.mockResolvedValue({ ...directory, items: [], count: 0 });
+  fireEvent.change(screen.getByRole("searchbox", { name: "搜索 Wiki 课程" }), {
+    target: { value: "高数" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "搜索 Wiki" }));
+  expect(
+    await screen.findByText("未找到匹配课程，请调整关键词。"),
+  ).toBeTruthy();
+  expect(mock).toHaveBeenLastCalledWith(
+    { query: "高数", offset: 0, limit: 8 },
+    expect.any(AbortSignal),
+  );
+});
+it("课程目录分页后可以返回首组", async () => {
+  mock.mockResolvedValueOnce({ ...directory, next_offset: 8 });
+  render(<CourseWikiBrowser />);
+  fireEvent.click(await screen.findByRole("button", { name: "下一组课程" }));
+  await screen.findByRole("button", { name: "返回首组课程" });
+  expect(mock).toHaveBeenLastCalledWith(
+    { query: "", offset: 8, limit: 8 },
+    expect.any(AbortSignal),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "返回首组课程" }));
+  await waitFor(() =>
+    expect(mock).toHaveBeenLastCalledWith(
+      { query: "", offset: 0, limit: 8 },
+      expect.any(AbortSignal),
+    ),
+  );
+});
+it("快速搜索取消旧owner，迟到旧目录不覆盖新结果", async () => {
+  const old = deferred<CourseWikiDirectory>();
+  mock.mockReturnValueOnce(old.promise);
+  render(<CourseWikiBrowser />);
+  await waitFor(() => expect(mock).toHaveBeenCalledTimes(1));
+  const signal = mock.mock.calls[0][1];
+  mock.mockResolvedValueOnce({
+    ...directory,
+    items: [{ ...course, course: "新搜索结果" }],
+  });
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "新的" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "搜索 Wiki" }));
+  await screen.findByRole("button", { name: /新搜索结果/ });
+  expect(signal?.aborted).toBe(true);
+  await act(async () => old.resolve(directory));
+  expect(
+    screen.queryByRole("button", { name: /马克思主义基本原理/ }),
+  ).toBeNull();
+});
+it("手动取消目录读取后忽略迟到回执", async () => {
+  const late = deferred<CourseWikiDirectory>();
+  mock.mockReturnValueOnce(late.promise);
+  render(<CourseWikiBrowser />);
+  fireEvent.click(await screen.findByRole("button", { name: "取消读取" }));
+  await act(async () => late.resolve(directory));
+  expect(screen.getByText("已取消目录读取，已有结果保留。")).toBeTruthy();
+  expect(screen.queryByRole("list", { name: "Wiki 课程列表" })).toBeNull();
+});
+it("目录失败可重试，保留实际错误反馈", async () => {
+  mock.mockRejectedValueOnce(new Error("目录暂不可读"));
+  render(<CourseWikiBrowser />);
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("目录暂不可读");
+  fireEvent.click(within(alert).getByRole("button", { name: "重试" }));
+  await screen.findByRole("list", { name: "Wiki 课程列表" });
+  expect(screen.queryByText("目录暂不可读")).toBeNull();
+});
+it("关闭读取中的浮层不接受迟到正文", async () => {
+  render(<CourseWikiBrowser />);
+  await chooseCourse();
+  const late = deferred<CourseWikiPage>();
+  mock.mockReturnValueOnce(late.promise as never);
+  fireEvent.click(screen.getByRole("button", { name: "阅读课程概览" }));
+  const dialog = screen.getByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "关闭文件预览" }));
+  await act(async () => late.resolve(page));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByText("已经审校的知识点。")).toBeNull();
+});
+it("正文手动取消及重新读取遵循当前owner", async () => {
+  render(<CourseWikiBrowser />);
+  await chooseCourse();
+  const late = deferred<CourseWikiPage>();
+  mock.mockReturnValueOnce(late.promise as never);
+  fireEvent.click(screen.getByRole("button", { name: "阅读课程概览" }));
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "取消读取",
+    }),
+  );
+  await act(async () => late.resolve(page));
+  expect(screen.queryByText("已经审校的知识点。")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "重新读取" }));
+  expect(await screen.findByText("已经审校的知识点。")).toBeTruthy();
+});
+it("同一正式版本按生产offset继续读取全文", async () => {
+  const first = "# 开头\n\n",
+    second = "后续正文。",
+    end = Array.from(first).length;
+  render(<CourseWikiBrowser />);
+  await chooseCourse();
+  mock.mockResolvedValueOnce({
+    ...page,
+    text: first,
+    total_chars: end + second.length,
+    next_offset: end,
+  } as never);
+  fireEvent.click(screen.getByRole("button", { name: "阅读课程概览" }));
+  await screen.findByRole("button", { name: "继续阅读" });
+  mock.mockResolvedValueOnce({
+    ...page,
+    text: second,
+    offset: end,
+    total_chars: end + second.length,
+  } as never);
+  fireEvent.click(screen.getByRole("button", { name: "继续阅读" }));
+  expect(await screen.findByText(second)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "继续阅读" })).toBeNull();
+  expect(mock).toHaveBeenLastCalledWith(
+    {
+      page_id: page.id,
+      course_id: course.course_id,
+      term_id: course.term_id,
+      offset: end,
+      max_chars: 12000,
+    },
+    expect.any(AbortSignal),
+  );
+});
+it("分页版本改变时保留旧正文，重新从头读取可恢复", async () => {
+  const first = "# 开头\n\n",
+    second = "后续正文。",
+    end = Array.from(first).length;
+  render(<CourseWikiBrowser />);
+  await chooseCourse();
+  mock.mockResolvedValueOnce({
+    ...page,
+    text: first,
+    total_chars: end + second.length,
+    next_offset: end,
+  } as never);
+  fireEvent.click(screen.getByRole("button", { name: "阅读课程概览" }));
+  await screen.findByRole("button", { name: "继续阅读" });
+  mock.mockResolvedValueOnce({
+    ...page,
+    text: second,
+    offset: end,
+    total_chars: end + second.length,
+    content_sha256: "2".repeat(64),
+  } as never);
+  fireEvent.click(screen.getByRole("button", { name: "继续阅读" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("版本或来源已变化");
+  expect(screen.getByRole("heading", { name: "开头" })).toBeTruthy();
+  expect(screen.queryByText(second)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "从头阅读" }));
+  expect(await screen.findByText("已经审校的知识点。")).toBeTruthy();
+});
+it("正文读取失败可重试，不离开课程", async () => {
+  render(<CourseWikiBrowser />);
+  await chooseCourse();
+  mock.mockRejectedValueOnce(new Error("正文暂不可读"));
+  fireEvent.click(screen.getByRole("button", { name: "阅读课程概览" }));
+  const alert = await screen.findByRole("alert");
+  fireEvent.click(within(alert).getByRole("button", { name: "重试" }));
+  expect(await screen.findByText("已经审校的知识点。")).toBeTruthy();
+});
+it("切回资料页签时取消Wiki的未完成请求", async () => {
+  const late = deferred<CourseWikiDirectory>();
+  mock.mockReturnValueOnce(late.promise);
+  render(<KnowledgeCompilerView />);
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "课程 Wiki" }), {
+    button: 0,
+    ctrlKey: false,
+  });
+  await waitFor(() => expect(mock).toHaveBeenCalledTimes(1));
+  const signal = mock.mock.calls[0][1];
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "资料 Markdown" }), {
+    button: 0,
+    ctrlKey: false,
+  });
+  expect(signal?.aborted).toBe(true);
+  await act(async () => late.resolve(directory));
+  expect(screen.getByText("既有资料目录")).toBeTruthy();
+});
+it("HTML Wiki夹具明确仿真且支持部分发布与正文分页", () => {
+  const preview = createKnowledgePreview();
+  const listing = preview("compiled_knowledge_wiki", {
+    query: "文本",
+  }) as CourseWikiDirectory;
+  expect(listing.items.length).toBeGreaterThan(0);
+  expect(listing.items[0].course).toContain("仿真");
+  const partial = listing.items.find((item) => item.status === "partial");
+  expect(partial?.published_count).toBeGreaterThan(0);
+  const first = preview("compiled_knowledge_wiki", {
+    page_id: partial?.page_id,
+    max_chars: 10,
+  }) as CourseWikiPage;
+  const last = preview("compiled_knowledge_wiki", {
+    page_id: partial?.page_id,
+    offset: first.next_offset,
+    max_chars: 12000,
+  }) as CourseWikiPage;
+  expect(first.text + last.text).toContain("AI 仿真");
+  expect(last.next_offset).toBeNull();
+});
+
+it("快速切换概念时迟到旧正文不能覆盖新概念", async () => {
+  const concepts = [
+    { id: "c".repeat(32), title: "概念甲" },
+    { id: "d".repeat(32), title: "概念乙" },
+  ];
+  mock.mockImplementation(
+    async (payload) =>
+      (payload?.page_id
+        ? { ...page, id: payload.page_id, topics: concepts }
+        : directory) as never,
+  );
+  render(<CourseWikiBrowser />);
+  await openOverview();
+  await screen.findByText("已经审校的知识点。");
+  const old = deferred<CourseWikiPage>();
+  mock.mockReturnValueOnce(old.promise as never);
+  fireEvent.click(
+    within(screen.getByRole("navigation", { name: "Wiki 概念导航" })).getByRole(
+      "button",
+      { name: "概念甲" },
+    ),
+  );
+  mock.mockResolvedValueOnce({
+    ...page,
+    id: concepts[1].id,
+    text: "新概念正文",
+    total_chars: 5,
+    topics: [],
+  } as never);
+  fireEvent.click(
+    within(screen.getByRole("navigation", { name: "Wiki 概念导航" })).getByRole(
+      "button",
+      { name: "概念乙" },
+    ),
+  );
+  await screen.findByText("新概念正文");
+  await act(async () => old.resolve({ ...page, id: concepts[0].id }));
+  expect(screen.queryByText("已经审校的知识点。")).toBeNull();
+  expect(screen.getByText("新概念正文")).toBeTruthy();
+});

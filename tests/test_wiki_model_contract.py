@@ -338,5 +338,193 @@ class WikiModelContractTests(unittest.TestCase):
                             row["code"] == "unsafe_format" for row in self.feedback(value)["issues"]))
 
 
+class WikiSemanticReviewContractTests(unittest.TestCase):
+    def feedback(self, value, allowed=None):
+        from sjtu_learning_assistant.wiki_model_contract import extract_safe_review_feedback
+        return extract_safe_review_feedback(value, allowed or {f"S{i:03d}" for i in range(1, 7)})
+
+    def review(self):
+        return {"approved": False, "covered_documents": [f"S{i:03d}" for i in range(1, 7)],
+                "issues": ["Money neutrality cites S002; its supporting source is S005.",
+                           "The monetary policy relation must use evidence in S005.",
+                           "Frictional unemployment omits matching evidence in S002."]}
+
+    def test_actual_three_issue_rejection_is_actionable_without_changing_input(self):
+        import copy
+        value = self.review()
+        before = copy.deepcopy(value)
+        result = self.feedback(value)
+        self.assertTrue(result["actionable"])
+        self.assertIs(False, result["approved"])
+        self.assertEqual(3, result["issue_count"])
+        self.assertEqual(value["issues"], result["issues"])
+        self.assertTrue(result["coverage_complete"])
+        self.assertTrue(result["requires_independent_review"])
+        self.assertEqual(before, value)
+        json.dumps(result, allow_nan=False)
+
+    def test_known_partial_coverage_allows_revision_and_never_approves_publication(self):
+        value = self.review()
+        value["covered_documents"] = ["S002", "S005"]
+        result = self.feedback(value)
+        self.assertTrue(result["actionable"])
+        self.assertFalse(result["coverage_complete"])
+        self.assertEqual(["S001", "S003", "S004", "S006"], result["missing_source_ids"])
+        self.assertIs(False, result["approved"])
+        value["approved"] = True
+        value["issues"] = []
+        approved_partial = self.feedback(value)
+        self.assertFalse(approved_partial["actionable"])
+        self.assertEqual("inconsistent_approval", approved_partial["review_status"])
+
+    def test_approved_complete_review_does_not_request_semantic_repair(self):
+        value = self.review()
+        value.update(approved=True, issues=[])
+        result = self.feedback(value)
+        self.assertFalse(result["actionable"])
+        self.assertEqual("approved", result["review_status"])
+
+    def test_unknown_coverage_and_unknown_issue_references_never_trigger_repair(self):
+        for location in ("coverage", "issue"):
+            with self.subTest(location=location):
+                value = self.review()
+                if location == "coverage":
+                    value["covered_documents"].append("S999")
+                else:
+                    value["issues"].append("Wrong support [source:S999].")
+                result = self.feedback(value)
+                self.assertFalse(result["actionable"])
+                self.assertEqual(["S999"], result["unknown_source_ids"])
+                self.assertEqual([], result["issues"])
+
+    def test_arbitrary_unknown_reference_is_not_echoed(self):
+        value = self.review()
+        unknown = "-".join(("private", "opaque", "reference"))
+        value["issues"] = ["Wrong support [source:" + unknown + "]."]
+        result = self.feedback(value)
+        self.assertFalse(result["actionable"])
+        self.assertEqual(1, result["unknown_source_count"])
+        self.assertNotIn(unknown, json.dumps(result))
+
+    def test_duplicates_nonlists_and_nonboolean_approval_are_rejected(self):
+        for field, replacement in (("approved", "false"), ("approved", 0),
+                                   ("covered_documents", ["S001", "S001"]),
+                                   ("covered_documents", True), ("issues", "incorrect"),
+                                   ("issues", [None]), ("issues", ["  "]), ("issues", ["!!!"])):
+            with self.subTest(field=field):
+                value = self.review()
+                value[field] = replacement
+                self.assertFalse(self.feedback(value)["actionable"])
+
+    def test_issue_count_and_character_limits_are_exact_and_bounded(self):
+        value = self.review()
+        value["issues"] = ["Evidence " + "word " * 238 + "x"] * 16
+        self.assertTrue(self.feedback(value)["actionable"])
+        value["issues"].append("Another issue.")
+        result = self.feedback(value)
+        self.assertFalse(result["actionable"])
+        self.assertEqual(17, result["issue_count"])
+        self.assertLessEqual(len(result["issues"]), 16)
+        value["issues"] = ["x" * 1201]
+        self.assertFalse(self.feedback(value)["actionable"])
+
+    def test_unsafe_feedback_does_not_echo_urls_credentials_or_html(self):
+        unsafe = ("://".join(("https", "private.invalid/path")),
+                  "-".join(("sk", "synthetic", "private", "value")),
+                  " ".join(("Bearer", "unit" * 8)), "<script>test</script>",
+                  "![image](asset.png)", "X" * 40)
+        for text in unsafe:
+            with self.subTest(kind=len(text)):
+                value = self.review()
+                value["issues"] = ["Wrong evidence " + text]
+                result = self.feedback(value)
+                self.assertFalse(result["actionable"])
+                self.assertEqual([], result["issues"])
+                self.assertNotIn(text, json.dumps(result))
+                self.assertEqual(1, result["unsafe_issue_count"])
+
+    def test_mathematical_feedback_is_preserved_for_revision(self):
+        value = self.review()
+        value["issues"] = ["The sign x<0 and y>0 is reversed; verify against S005."]
+        result = self.feedback(value)
+        self.assertTrue(result["actionable"])
+        self.assertEqual(value["issues"], result["issues"])
+
+    def test_malformed_or_oversize_responses_do_not_echo_raw_fragments(self):
+        from sjtu_learning_assistant.wiki_model_contract import extract_safe_review_feedback
+        secret = "-".join(("private", "response", "fragment"))
+        for raw in (None, "[]", '{"issues":"' + secret, "x" * 60001):
+            with self.subTest(kind=type(raw).__name__):
+                result = extract_safe_review_feedback(raw, {"S001"})
+                self.assertFalse(result["actionable"])
+                self.assertNotIn(secret, json.dumps(result))
+                json.dumps(result, allow_nan=False)
+
+    def test_empty_rejection_and_inconsistent_approval_are_not_actionable(self):
+        value = self.review()
+        value["issues"] = []
+        self.assertEqual("rejected_without_issues", self.feedback(value)["review_status"])
+        value = self.review()
+        value["approved"] = True
+        self.assertEqual("inconsistent_approval", self.feedback(value)["review_status"])
+
+
+class WikiOverviewFeedbackTests(unittest.TestCase):
+    def test_all_concepts_cover_sources_but_overview_missing_citation_is_reported(self):
+        value = draft(6)
+        value["overview"] = "A coherent map without a source citation."
+        allowed = set(value["covered_documents"])
+        with self.assertRaises(CompiledKnowledgeError):
+            validate_wiki(value, allowed)
+        feedback = extract_safe_validation_feedback(json.dumps(value), allowed)
+        self.assertEqual(6, feedback["actual"]["concept_cited_source_count"])
+        self.assertEqual([], feedback["missing_concept_source_ids"])
+        self.assertEqual([{"field": "overview", "code": "missing_citation"}], feedback["issues"])
+        self.assertFalse(feedback["coverage_assessable"])
+
+
+class WikiStructuralRepairContractTests(unittest.TestCase):
+    def transactional(self):
+        value = draft()
+        value["concepts"][1].update(
+            name="Classroom record scope",
+            markdown=("This excerpt records paper distribution and attendance confirmation; "
+                      "it does not contain a substantive teaching topic. [source:S002]"))
+        value["overview"] = ("Course ideas are recorded in the study material [source:S001]; "
+                             "another excerpt only documents classroom interaction [source:S002].")
+        return value
+
+    def test_supported_transactional_scope_is_a_real_cited_topic(self):
+        value = self.transactional()
+        validate_wiki(value, {"S001", "S002"})
+        feedback = extract_safe_validation_feedback(json.dumps(value), {"S001", "S002"})
+        self.assertEqual([], feedback["issues"])
+        self.assertEqual([], feedback["missing_concept_source_ids"])
+        self.assertEqual(2, feedback["actual"]["concept_cited_source_count"])
+
+    def test_source_list_cannot_replace_factual_transactional_body_citation(self):
+        value = self.transactional()
+        value["concepts"][1]["markdown"] = "This excerpt only contains classroom interaction."
+        with self.assertRaises(CompiledKnowledgeError):
+            validate_wiki(value, {"S001", "S002"})
+        feedback = extract_safe_validation_feedback(json.dumps(value), {"S001", "S002"})
+        self.assertEqual(["S002"], feedback["missing_concept_source_ids"])
+        self.assertTrue(any(row["field"] == "concepts[1].markdown" and
+                            row["code"] == "missing_citation" for row in feedback["issues"]))
+
+    def test_overview_revision_can_preserve_all_existing_concept_bodies(self):
+        import copy
+        value = draft()
+        value["overview"] = "An uncited course outline."
+        concepts = copy.deepcopy(value["concepts"])
+        with self.assertRaises(CompiledKnowledgeError):
+            validate_wiki(value, {"S001", "S002"})
+        value["overview"] = "The material introduces the first course topic [source:S001]."
+        validate_wiki(value, {"S001", "S002"})
+        self.assertEqual(concepts, value["concepts"])
+        self.assertEqual([], extract_safe_validation_feedback(
+            json.dumps(value), {"S001", "S002"})["issues"])
+
+
 if __name__ == "__main__":
     unittest.main()

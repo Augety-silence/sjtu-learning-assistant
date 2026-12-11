@@ -169,3 +169,12 @@ test("云盘自动演示保留分享结果，系统剪贴板只由用户真实�
  assert.equal(JSON.stringify(scene),before);
  assert.equal(getScrollPlaybackPlan(scene,{id:'assistant'}).total,8);
 });
+
+
+test("知识库默认进入生产App以便直接切换课程Wiki，并保留第三次文档搜索", () => {
+  const module=getScrollModules(scenes).find(module=>module.id==="knowledge");
+  assert.equal(module.scene, "product-knowledge");
+  assert.equal(module.documentAppearance,3);
+  assert.equal(module.documentSearch,true);
+  assert.ok(module.scenes.some(scene=>scene.id==="fixture-content-search"));
+});

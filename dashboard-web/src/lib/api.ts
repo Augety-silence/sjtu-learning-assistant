@@ -431,6 +431,24 @@ export function getCourseMarkdownStatus() {
   );
 }
 
+export function browseCourseWiki(
+  payload: import("@/lib/types").CourseWikiQuery & { page_id: string },
+  signal?: AbortSignal,
+): Promise<import("@/lib/types").CourseWikiPage>;
+export function browseCourseWiki(
+  payload?: import("@/lib/types").CourseWikiQuery,
+  signal?: AbortSignal,
+): Promise<import("@/lib/types").CourseWikiDirectory>;
+export function browseCourseWiki(
+  payload: import("@/lib/types").CourseWikiQuery = {},
+  signal?: AbortSignal,
+) {
+  return invokeWithSignal<
+    | import("@/lib/types").CourseWikiDirectory
+    | import("@/lib/types").CourseWikiPage
+  >("compiled_knowledge_wiki", { ...payload }, signal);
+}
+
 export function listCompiledKnowledgeSources() {
   return invoke<{
     items: import("@/lib/types").CompiledKnowledgeSource[];
