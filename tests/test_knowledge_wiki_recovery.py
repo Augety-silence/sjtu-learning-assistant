@@ -274,7 +274,7 @@ class KnowledgeWikiRecoveryTests(unittest.TestCase):
             ids = [source["id"] for source in data["sources"]]
             concepts = []
             for offset in range(0, represented_count, 6):
-                cited = ids[offset:offset + 6]
+                cited = ids[offset:min(offset + 6, represented_count)]
                 concepts.append(dict(name=f"主题{offset // 6 + 1}", aliases=[],
                                      markdown="这些课程资料解释相关学习内容。 " + " ".join(
                                          f"[source:{identity}]" for identity in cited),
@@ -285,33 +285,71 @@ class KnowledgeWikiRecoveryTests(unittest.TestCase):
         def request(model, system, content):
             data = json.loads(content)
             requests.append((model, system, data))
-            if len(requests) == 1:
-                return draft(data, 24)
-            if len(requests) == 2:
-                self.assertIn("修复", system)
-                self.assertEqual([f"S{number:03d}" for number in range(25, 37)],
-                                 data.get("missing_source_ids"))
-                self.assertIn("逐份", data["failure"])
-                self.assertIn("概念", data["failure"])
-                self.assertEqual(requests[0][2]["sources"], data["sources"],
-                                 "修复保留全部来源原文，不截断或重排。")
-                return draft(data, 36)
-            self.assertEqual("qwen3.8-27b", model)
-            self.assertIn("draft", data)
-            return json.dumps(dict(approved=True,
-                                   covered_documents=[row["id"] for row in data["sources"]],
-                                   issues=[]))
+            self.assertEqual(6, len(data["sources"]))
+            if "draft" in data:
+                self.assertEqual("qwen3.8-27b", model)
+                return json.dumps(dict(approved=True,
+                                       covered_documents=[row["id"] for row in data["sources"]],
+                                       issues=[]))
+            if "previous_response" not in data:
+                return draft(data, 4)
+            self.assertIn("修复", system)
+            self.assertEqual(["S005", "S006"], data.get("missing_source_ids"))
+            self.assertEqual(["S005", "S006"],
+                             data["validation_feedback"]["missing_concept_source_ids"])
+            self.assertIn("逐份", data["failure"])
+            self.assertIn("概念", data["failure"])
+            self.assertEqual(requests[-2][2]["sources"], data["sources"],
+                             "修复保留当前批全部来源原文，不截断或重排。")
+            return draft(data, 6)
         self.wiki.runner = request
         fingerprint = self.group["fingerprint"]
         result = self.wiki.refresh(only=self.group["id"])
         self.assertEqual(1, result["built"], result)
-        self.assertEqual(3, len(requests), "初稿、一次补全和独立审校。")
+        self.assertEqual(18, len(requests), "每批初稿、一次精确补全和独立审校。")
         self.assertEqual(36, result["covered_sources"])
         record = self.wiki._state()["courses"][self.group["id"]]
         self.assertEqual(fingerprint, record["fingerprint"])
         self.assertEqual({source["id"] for source in self.group["ready"]}, set(record["source_ids"]))
         self.assertEqual(1, self.wiki.refresh(only=self.group["id"])["cached"])
-        self.assertEqual(3, len(requests))
+        self.assertEqual(18, len(requests))
+
+    def test_private_draft_diagnoses_36_declared_but_only_24_cited_sources(self):
+        """保留真实旧响应诊断，不让公有refresh再次整课请求。"""
+        for number in range(3, 37):
+            self.add(f"秋/数据库/课件/旧输入{number:02d}.pdf", f"# 来源{number}\n内容。")
+        group = next(group for group in self.wiki.snapshot() if group["term"] == "秋")
+        data, references = self.wiki._model_sources(group)
+        requests = []
+        def request(model, system, content):
+            value = json.loads(content)
+            requests.append(value)
+            ids = [source["id"] for source in value["sources"]]
+            if len(requests) == 2:
+                self.assertEqual(ids[24:], value["missing_source_ids"])
+                feedback = value["validation_feedback"]
+                self.assertEqual(36, feedback["actual"]["covered_documents_count"])
+                self.assertEqual(24, feedback["actual"]["concept_cited_source_count"])
+                self.assertEqual(17, feedback["actual"]["concept_count"])
+                represented = ids
+            else:
+                represented = ids[:24]
+            concepts = [dict(name=f"主题{i}", aliases=[],
+                             markdown=f"学习内容 [source:{identity}]", source_ids=[identity])
+                        for i, identity in enumerate(represented[:16])]
+            remaining = represented[16:]
+            concepts.append(dict(name="综合主题", aliases=[],
+                                 markdown="学习内容 " + " ".join(f"[source:{identity}]" for identity in remaining),
+                                 source_ids=remaining))
+            return json.dumps(dict(title="知识地图", overview=f"主线 [source:{ids[0]}]",
+                                   covered_documents=ids, concepts=concepts, relations=[]), ensure_ascii=False)
+        state = self.wiki._state()
+        record = state["courses"].setdefault(group["id"], dict(status="pending"))
+        self.wiki.runner = request
+        result = self.wiki._draft(data, references, record, state, lambda: False)
+        self.assertEqual(2, len(requests))
+        self.assertEqual(set(references), {identity for concept in result["concepts"]
+                                         for identity in concept["source_ids"]})
 
     def test_cancellation_after_repair_does_not_publish_or_start_review(self):
         stopped = False

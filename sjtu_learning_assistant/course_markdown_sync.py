@@ -30,7 +30,7 @@ class CourseMarkdownSync:
     def __init__(self, settings: Callable[[], LocalSettings], paths: Callable[[], list[Path]],
                  runner: Callable, *, interval: float = 60,
                  compiler_factory: Callable = DocumentCompiler,
-                 wiki_rebuilder: Callable | None = None,
+                 wiki_rebuilder: Callable | None = None, wiki_progress: bool = False,
                  max_documents_per_cycle: int = 0, slice_calls: int = 0, workers: int = 1,
                  review_percent: int = 100, parallel_batches: int = 1, auto_recovery: bool = False,
                  static_pptx_policy: bool = False, deterministic_diagnostics: bool = False,
@@ -39,6 +39,7 @@ class CourseMarkdownSync:
         self.settings, self.paths, self.runner = settings, paths, runner
         self.interval, self.compiler_factory, self.today = interval, compiler_factory, today
         self.wiki_rebuilder = wiki_rebuilder
+        self.wiki_progress = wiki_progress
         self.now_provider = now_provider
         self.max_documents_per_cycle = max(0, int(max_documents_per_cycle))
         self.slice_calls = max(0, int(slice_calls))
@@ -67,6 +68,10 @@ class CourseMarkdownSync:
         if settings_changed:
             self._cancel.set()
             self._wiki_retry_at = None
+            with self._guard:
+                previous = self._status.get("wiki")
+                if previous and previous.get("status") == "running":
+                    self._status["wiki"] = {**previous, "status": "paused"}
         self._wake.set()
 
     def close(self) -> None:
@@ -239,24 +244,40 @@ class CourseMarkdownSync:
             if self._wiki_retry_at and self._wiki_retry_at > self.now_provider():
                 return
             self._set(wiki={**previous, "status": "running", "issues": [], "error": ""})
+            fields = (
+                "built", "cached", "failed", "total_courses", "published_courses",
+                "total_sources", "covered_sources", "pending_sources",
+                "catalog_complete", "issues", "error", "reviewed_sources",
+                "completed_batches", "total_batches", "current_course", "current_batch",
+                "next_retry_at",
+            )
+            def on_progress(result):
+                if type(result) is not dict:
+                    return
+                with self._guard:
+                    if cancelled():
+                        return
+                    values = {key: result[key] for key in fields if key in result}
+                    self._status["wiki"] = {**self._status.get("wiki", previous),
+                                            **values, "status": "running"}
             try:
-                result = self.wiki_rebuilder(call, cancelled)
-                values = {key: result[key] for key in (
-                    "built", "cached", "failed", "total_courses", "published_courses",
-                    "total_sources", "covered_sources", "pending_sources",
-                    "catalog_complete", "issues", "error",
-                ) if key in result}
-                values["status"] = "paused" if cancelled() else result.get("status", "partial")
+                result = (self.wiki_rebuilder(call, cancelled, on_progress=on_progress)
+                          if self.wiki_progress else self.wiki_rebuilder(call, cancelled))
+                if cancelled():
+                    self._set(wiki={**self.status().get("wiki", previous), "status": "paused"})
+                    return
+                values = {key: result[key] for key in fields if key in result}
+                values["status"] = result.get("status", "partial")
                 self._set(wiki=values)
                 self._wiki_retry_at = None
                 issues.extend(result.get("issues", []))
             except Exception:
                 if cancelled():
-                    self._set(wiki={**previous, "status": "paused"})
+                    self._set(wiki={**self.status().get("wiki", previous), "status": "paused"})
                     return
                 error = "课程 Wiki 构建暂未完成；原 MD 保留且仍可阅读。"
                 self._wiki_retry_at = self.now_provider() + timedelta(seconds=max(1, self.interval))
-                self._set(wiki={**previous, "status": "unavailable", "error": error})
+                self._set(wiki={**self.status().get("wiki", previous), "status": "unavailable", "error": error})
                 issues.append(error)
 
         persist()

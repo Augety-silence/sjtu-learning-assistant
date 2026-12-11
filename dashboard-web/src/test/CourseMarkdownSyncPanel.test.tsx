@@ -6,7 +6,14 @@ import {
   recoverCourseMarkdown,
   updateSettings,
 } from "@/lib/api";
-import { cleanup, fireEvent, render, screen, waitFor } from "@/test/render";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@/test/render";
 
 vi.mock("@/lib/api", () => ({
   getCourseMarkdownStatus: vi.fn(),
@@ -30,7 +37,10 @@ beforeEach(() => {
   vi.mocked(getCourseMarkdownStatus).mockResolvedValue(state);
   vi.mocked(updateSettings).mockResolvedValue({} as never);
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 it("使用已配置目录开启自动同步，不要求选目录", async () => {
   render(<CourseMarkdownSyncPanel />);
   const button = await screen.findByRole("button", {
@@ -423,4 +433,266 @@ it("缺少目录完整性字段时全部已发现来源覆盖仍不等于完整 
   render(<CourseMarkdownSyncPanel />);
   await screen.findByText(/来源目录完整性尚未确认/);
   expect(screen.queryByText(/已完整发布/)).toBeNull();
+});
+
+it("暂停受理后较早发起的轮询晚到不会恢复旧的运行状态", async () => {
+  let poll!: () => void;
+  const setInterval = window.setInterval.bind(window);
+  vi.spyOn(window, "setInterval").mockImplementation(((
+    callback: TimerHandler,
+    delay?: number,
+  ) => {
+    if (delay === 2000) poll = callback as () => void;
+    return setInterval(callback, delay);
+  }) as typeof window.setInterval);
+  const running = { ...state, enabled: true, status: "running" };
+  let resolvePoll!: (value: typeof running) => void;
+  vi.mocked(getCourseMarkdownStatus)
+    .mockResolvedValueOnce(running)
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePoll = resolve;
+        }),
+    )
+    .mockResolvedValue({ ...state, enabled: false, status: "paused" });
+  render(<CourseMarkdownSyncPanel />);
+  const pause = await screen.findByRole("button", { name: "暂停自动同步" });
+  await waitFor(() => expect(pause.hasAttribute("disabled")).toBe(false));
+  await act(async () => {});
+  act(() => poll());
+  await waitFor(() => expect(getCourseMarkdownStatus).toHaveBeenCalledTimes(2));
+  fireEvent.click(pause);
+  await waitFor(() => expect(getCourseMarkdownStatus).toHaveBeenCalledTimes(3));
+  await act(async () => {
+    resolvePoll(running);
+  });
+  expect(pause.hasAttribute("disabled")).toBe(true);
+  expect(screen.getByRole("button", { name: "继续自动同步" })).toBeTruthy();
+});
+
+function pendingRecoveryState() {
+  return {
+    ...state,
+    enabled: true,
+    issue_items: [
+      {
+        source_id: "slow",
+        name: "分批课件.pdf",
+        course: "建模",
+        status: "failed",
+        reason: "上次未完成",
+        advice: "保留已有稿",
+        text_ready: true,
+        last_recovery: {
+          request_id: "old-request",
+          action: "retry",
+          status: "failed",
+          phase: "failed",
+        },
+      },
+    ],
+  };
+}
+
+it("恢复已受理但状态仍是旧请求时保留队列反馈并防止重复提交", async () => {
+  vi.mocked(getCourseMarkdownStatus).mockResolvedValue(pendingRecoveryState());
+  vi.mocked(recoverCourseMarkdown).mockResolvedValue({ status: "queued" });
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  render(<CourseMarkdownSyncPanel />);
+  const retry = await screen.findByRole("button", { name: "重试该课件" });
+  fireEvent.click(retry);
+  await waitFor(() => expect(getCourseMarkdownStatus).toHaveBeenCalledTimes(2));
+  await waitFor(() =>
+    expect(retry.closest("li")?.textContent).toContain("已加入队列"),
+  );
+  expect(retry.hasAttribute("disabled")).toBe(true);
+});
+
+it("取消人工稿选择后明确反馈取消结果并保留原失败项目", async () => {
+  vi.mocked(getCourseMarkdownStatus).mockResolvedValue(pendingRecoveryState());
+  vi.mocked(recoverCourseMarkdown).mockResolvedValue({ cancelled: true });
+  render(<CourseMarkdownSyncPanel />);
+  const importButton = await screen.findByRole("button", {
+    name: "导入人工 Markdown",
+  });
+  fireEvent.click(importButton);
+  await waitFor(() => expect(getCourseMarkdownStatus).toHaveBeenCalledTimes(2));
+  await waitFor(() =>
+    expect(importButton.closest("li")?.textContent).toContain("已取消选择"),
+  );
+  expect(importButton.hasAttribute("disabled")).toBe(false);
+  expect(importButton.closest("li")?.textContent).toContain("上次未完成");
+});
+
+it("恢复受理后的状态刷新失败不把受理结果改成恢复失败", async () => {
+  vi.mocked(getCourseMarkdownStatus)
+    .mockResolvedValueOnce(pendingRecoveryState())
+    .mockRejectedValue(new Error("状态连接暂不可用"));
+  vi.mocked(recoverCourseMarkdown).mockResolvedValue({ status: "queued" });
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  render(<CourseMarkdownSyncPanel />);
+  const retry = await screen.findByRole("button", { name: "重试该课件" });
+  fireEvent.click(retry);
+  await waitFor(() =>
+    expect(retry.closest("li")?.textContent).toContain("已加入队列"),
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toContain("状态连接暂不可用"),
+  );
+  expect(retry.hasAttribute("disabled")).toBe(true);
+  expect(retry.closest("li")?.textContent).not.toContain("本次恢复未完成");
+});
+
+const batchedWiki = {
+  status: "partial",
+  built: 0,
+  cached: 1,
+  failed: 0,
+  total_courses: 2,
+  published_courses: 1,
+  total_sources: 332,
+  covered_sources: 2,
+  pending_sources: 330,
+  catalog_complete: true,
+  reviewed_sources: 332,
+  completed_batches: 56,
+  total_batches: 56,
+  current_course: "建模与优化",
+  current_batch: 56,
+};
+
+it("全部批次已审校但尚未发布时仍按实际Wiki页面计算覆盖", async () => {
+  vi.mocked(getCourseMarkdownStatus).mockResolvedValue({
+    ...state,
+    enabled: true,
+    status: "completed",
+    wiki: batchedWiki,
+  });
+  render(<CourseMarkdownSyncPanel />);
+  const wiki = await screen.findByLabelText("Wiki 发布进度");
+  await waitFor(() => expect(wiki.textContent).toContain("已审校批次 56/56"));
+  expect(wiki.textContent).toContain("已审校来源 332/332");
+  expect(wiki.textContent).toContain("来源覆盖 2/332");
+  expect(wiki.textContent).toContain("已审校来源尚未全部发布");
+  expect(screen.queryByText(/已完整发布/)).toBeNull();
+  expect(
+    screen
+      .getByRole("progressbar", { name: "Wiki 来源覆盖进度" })
+      .getAttribute("value"),
+  ).toBe("2");
+});
+
+it("暂停和继续保留批次进度，暂停期间不承诺自动重试", async () => {
+  const pausedWiki = {
+    ...batchedWiki,
+    status: "paused",
+    reviewed_sources: 6,
+    completed_batches: 1,
+    current_batch: 2,
+    next_retry_at: "2026-12-12T03:00:00Z",
+  };
+  vi.mocked(getCourseMarkdownStatus).mockResolvedValue({
+    ...state,
+    enabled: false,
+    status: "paused",
+    wiki: pausedWiki,
+  });
+  render(<CourseMarkdownSyncPanel />);
+  const start = await screen.findByRole("button", { name: "继续自动同步" });
+  await waitFor(() => expect(start.hasAttribute("disabled")).toBe(false));
+  expect(screen.getByLabelText("Wiki 发布进度").textContent).toContain(
+    "已审校批次 1/56",
+  );
+  expect(screen.getByLabelText("Wiki 发布进度").textContent).toContain(
+    "恢复后继续未完成批次",
+  );
+  expect(screen.queryByText(/下次自动重试/)).toBeNull();
+  vi.mocked(getCourseMarkdownStatus).mockResolvedValue({
+    ...state,
+    enabled: true,
+    status: "running",
+    wiki: { ...pausedWiki, status: "running" },
+  });
+  fireEvent.click(start);
+  await screen.findByRole("button", { name: "继续自动同步" });
+  expect(screen.getByLabelText("Wiki 发布进度").textContent).toContain(
+    "已审校批次 1/56",
+  );
+  expect(screen.getByLabelText("Wiki 发布进度").textContent).toContain(
+    "当前课程：建模与优化",
+  );
+  expect(screen.getByLabelText("Wiki 发布进度").textContent).toContain(
+    "第 2 批",
+  );
+});
+
+it("失败退避保留已审校来源并显示真实重试时间", async () => {
+  vi.mocked(getCourseMarkdownStatus).mockResolvedValue({
+    ...state,
+    enabled: true,
+    status: "completed",
+    wiki: {
+      ...batchedWiki,
+      status: "failed",
+      failed: 1,
+      reviewed_sources: 6,
+      completed_batches: 1,
+      current_batch: 2,
+      next_retry_at: "2026-12-12T03:00:00Z",
+      error: "第二批审校暂未通过",
+    },
+  });
+  render(<CourseMarkdownSyncPanel />);
+  const wiki = await screen.findByLabelText("Wiki 发布进度");
+  await waitFor(() => expect(wiki.textContent).toContain("下次自动重试"));
+  expect(wiki.querySelector("time")?.getAttribute("datetime")).toBe(
+    "2026-12-12T03:00:00Z",
+  );
+  expect(wiki.textContent).toContain("已审校来源 6/332");
+  expect(screen.getByRole("alert").textContent).toContain("第二批审校暂未通过");
+  expect(
+    screen
+      .getByRole("button", { name: "暂停自动同步" })
+      .hasAttribute("disabled"),
+  ).toBe(false);
+});
+
+it("畸形批次计数和时间不制造审校完成或自动重试承诺", async () => {
+  vi.mocked(getCourseMarkdownStatus).mockResolvedValue({
+    ...state,
+    enabled: true,
+    status: "completed",
+    wiki: {
+      ...batchedWiki,
+      status: "complete",
+      completed_batches: 57,
+      reviewed_sources: 333,
+      current_batch: -1,
+      next_retry_at: "invalid",
+    },
+  });
+  render(<CourseMarkdownSyncPanel />);
+  await screen.findByLabelText("Wiki 发布进度");
+  expect(
+    screen.queryByRole("progressbar", { name: "Wiki 批次审校进度" }),
+  ).toBeNull();
+  expect(screen.queryByText(/已审校来源 333/)).toBeNull();
+  expect(screen.queryByText(/下次自动重试/)).toBeNull();
+  expect(screen.queryByText(/已完整发布/)).toBeNull();
+});
+
+it("开启设置被拒绝时保持原状态且不显示成功反馈", async () => {
+  vi.mocked(updateSettings).mockRejectedValue(new Error("设置保存被拒绝"));
+  render(<CourseMarkdownSyncPanel />);
+  const start = await screen.findByRole("button", { name: "开启课件自动同步" });
+  await waitFor(() => expect(start.hasAttribute("disabled")).toBe(false));
+  fireEvent.click(start);
+  await screen.findByText("设置保存被拒绝");
+  expect(screen.queryByText(/自动同步已开启/)).toBeNull();
+  expect(
+    screen
+      .getByRole("button", { name: "暂停自动同步" })
+      .hasAttribute("disabled"),
+  ).toBe(true);
 });

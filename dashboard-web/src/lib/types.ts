@@ -588,6 +588,12 @@ export interface SettingsStatus {
 }
 
 export interface CourseWikiStatus {
+  reviewed_sources?: number;
+  completed_batches?: number;
+  total_batches?: number;
+  current_course?: string | null;
+  current_batch?: number | null;
+  next_retry_at?: string | null;
   status: string;
   built: number;
   cached: number;

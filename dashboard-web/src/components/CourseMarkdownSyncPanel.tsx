@@ -23,11 +23,17 @@ const labels: Record<string, string> = {
   blocked: "需要检查配置或输出目录",
 };
 
-function validCount(value: number | undefined): value is number {
+function validCount(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 0;
 }
 
-function CourseWikiProgress({ wiki }: { wiki?: CourseMarkdownStatus["wiki"] }) {
+function CourseWikiProgress({
+  wiki,
+  enabled,
+}: {
+  wiki?: CourseMarkdownStatus["wiki"];
+  enabled: boolean;
+}) {
   const hasCoverage =
     validCount(wiki?.total_sources) &&
     validCount(wiki?.covered_sources) &&
@@ -36,8 +42,28 @@ function CourseWikiProgress({ wiki }: { wiki?: CourseMarkdownStatus["wiki"] }) {
     validCount(wiki?.total_courses) &&
     validCount(wiki?.published_courses) &&
     wiki.published_courses <= wiki.total_courses;
+  const hasBatches =
+    validCount(wiki?.total_batches) &&
+    validCount(wiki?.completed_batches) &&
+    wiki.completed_batches <= wiki.total_batches;
+  const hasReviewed =
+    validCount(wiki?.reviewed_sources) &&
+    (!validCount(wiki?.total_sources) ||
+      wiki.reviewed_sources <= wiki.total_sources);
+  const batchesComplete =
+    (wiki?.total_batches === undefined &&
+      wiki?.completed_batches === undefined) ||
+    (hasBatches && wiki?.completed_batches === wiki?.total_batches);
+  const retryAt =
+    enabled &&
+    wiki?.status !== "paused" &&
+    wiki?.next_retry_at &&
+    Number.isFinite(Date.parse(wiki.next_retry_at))
+      ? wiki.next_retry_at
+      : null;
   const complete =
     wiki?.status === "complete" &&
+    batchesComplete &&
     wiki.catalog_complete === true &&
     hasCoverage &&
     wiki.covered_sources === wiki.total_sources &&
@@ -95,6 +121,45 @@ function CourseWikiProgress({ wiki }: { wiki?: CourseMarkdownStatus["wiki"] }) {
             · 本轮新建 {wiki.built} · 复用 {wiki.cached} · 失败 {wiki.failed}
           </span>
         )}
+        {hasBatches && wiki && (
+          <p>
+            已审校批次 {wiki.completed_batches}/{wiki.total_batches}
+            <progress
+              value={wiki.completed_batches}
+              max={Math.max(wiki.total_batches ?? 0, 1)}
+              aria-label="Wiki 批次审校进度"
+            />
+          </p>
+        )}
+        {hasReviewed && wiki && (
+          <p>
+            已审校来源 {wiki.reviewed_sources}
+            {validCount(wiki.total_sources) && `/${wiki.total_sources}`}
+            {validCount(wiki.covered_sources) &&
+              (wiki.reviewed_sources ?? 0) > wiki.covered_sources &&
+              " · 已审校来源尚未全部发布，发布覆盖以实际 Wiki 页面为准。"}
+          </p>
+        )}
+        {wiki?.current_course && (
+          <p>
+            当前课程：{wiki.current_course}
+            {validCount(wiki.current_batch) &&
+              wiki.current_batch > 0 &&
+              ` · 第 ${wiki.current_batch} 批`}
+          </p>
+        )}
+        {retryAt && (
+          <p>
+            下次自动重试：
+            <time dateTime={retryAt}>
+              {new Date(retryAt).toLocaleString("zh-CN", { hour12: false })}
+            </time>
+            ，已审校批次保留。
+          </p>
+        )}
+        {hasBatches && (!enabled || wiki?.status === "paused") && (
+          <p>自动同步已暂停；恢复后继续未完成批次，已审校批次保留。</p>
+        )}
         {wiki?.catalog_complete === false && (
           <p>来源目录尚未完整扫描，覆盖统计仅限已发现来源。</p>
         )}
@@ -119,6 +184,10 @@ function CourseWikiProgress({ wiki }: { wiki?: CourseMarkdownStatus["wiki"] }) {
 export function CourseMarkdownSyncPanel() {
   const [state, setState] = useState<CourseMarkdownStatus | null>(null);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const statusVersion = useRef(0);
+  const [saving, setSaving] = useState<boolean | null>(null);
+  const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
   const [actions, setActions] = useState<
     Record<string, Recovery & { previousRequestId?: string }>
@@ -142,29 +211,44 @@ export function CourseMarkdownSyncPanel() {
   }, [actions, state]);
   useEffect(() => {
     let active = true;
-    const load = () =>
-      getCourseMarkdownStatus()
+    let loading = false;
+    const load = () => {
+      if (loading || busyRef.current) return;
+      loading = true;
+      const version = ++statusVersion.current;
+      return getCourseMarkdownStatus()
         .then((value) => {
-          if (active) {
+          if (active && version === statusVersion.current) {
             setState(value);
             setError("");
           }
         })
         .catch((reason: unknown) => {
-          if (active)
+          if (active && version === statusVersion.current)
             setError(
               reason instanceof Error ? reason.message : "自动同步状态读取失败",
             );
+        })
+        .finally(() => {
+          loading = false;
         });
+    };
     void load();
     const timer = window.setInterval(() => void load(), 2000);
     return () => {
       active = false;
+      ++statusVersion.current;
       window.clearInterval(timer);
     };
   }, []);
   const save = async (enabled: boolean) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    ++statusVersion.current;
     setBusy(true);
+    setSaving(enabled);
+    setFeedback("");
+    setError("");
     try {
       await updateSettings(
         enabled
@@ -174,6 +258,11 @@ export function CourseMarkdownSyncPanel() {
             }
           : { course_markdown_enabled: false },
       );
+      setFeedback(
+        enabled
+          ? "自动同步已开启；继续处理未完成课件与 Wiki 批次。"
+          : "已请求暂停自动同步；已有正文和已审校批次保留。",
+      );
       setState(await getCourseMarkdownStatus());
       setError("");
     } catch (reason) {
@@ -181,11 +270,17 @@ export function CourseMarkdownSyncPanel() {
         reason instanceof Error ? reason.message : "自动同步设置保存失败",
       );
     } finally {
+      busyRef.current = false;
       setBusy(false);
+      setSaving(null);
     }
   };
   return (
-    <section className="knowledge-config" aria-labelledby="course-md-title">
+    <section
+      className="knowledge-config"
+      aria-labelledby="course-md-title"
+      aria-busy={busy}
+    >
       <div className="section-header">
         <div className="heading-with-info">
           <h2 id="course-md-title">同步进度</h2>
@@ -193,6 +288,8 @@ export function CourseMarkdownSyncPanel() {
             自动补扫已下载课件并增量生成
             Markdown，按课程目录保存，保留人工修改。Wiki 根据可用 Markdown
             整理课程概览、概念资料与来源链接；课件完成与 Wiki 发布覆盖分别统计。
+            Wiki
+            按批审校并保存进度，课程全部批次通过后才发布；暂停和重开保留已审校批次。
             退出后暂停，重新打开后续编；没有每日调用上限，仍遵守接口限速。
             {state?.output_root && <>输出目录：{state.output_root}</>}
           </InfoTooltip>
@@ -212,21 +309,28 @@ export function CourseMarkdownSyncPanel() {
               aria-label="课件完成进度"
             />
           </div>
-          <CourseWikiProgress wiki={state.wiki} />
+          <CourseWikiProgress wiki={state.wiki} enabled={state.enabled} />
         </>
       )}
       <div className="knowledge-scan-row">
         <Button disabled={!state || busy} onClick={() => void save(true)}>
-          {state?.enabled ? "继续自动同步" : "开启课件自动同步"}
+          {saving === true
+            ? "正在开启自动同步…"
+            : state?.enabled ||
+                state?.status === "paused" ||
+                state?.wiki?.status === "paused"
+              ? "继续自动同步"
+              : "开启课件自动同步"}
         </Button>
         <Button
           variant="outline"
           disabled={!state?.enabled || busy}
           onClick={() => void save(false)}
         >
-          暂停自动同步
+          {saving === false ? "正在请求暂停…" : "暂停自动同步"}
         </Button>
       </div>
+      {feedback && <p role="status">{feedback}</p>}
       {error && <p role="alert">{error}</p>}
       {(state?.issue_items?.length ?? 0) > 0 && (
         <>
@@ -260,6 +364,9 @@ export function CourseMarkdownSyncPanel() {
                 const run = async (
                   action: "retry" | "local_text" | "import_md",
                 ) => {
+                  if (busyRef.current) return;
+                  busyRef.current = true;
+                  ++statusVersion.current;
                   setBusy(true);
                   lastActionRef.current = item.source_id;
                   setError("");
@@ -291,12 +398,16 @@ export function CourseMarkdownSyncPanel() {
                         previousRequestId,
                       },
                     }));
-                    setState(await getCourseMarkdownStatus());
-                    setActions((rows) => {
-                      const next = { ...rows };
-                      delete next[item.source_id];
-                      return next;
-                    });
+                    try {
+                      setState(await getCourseMarkdownStatus());
+                    } catch (reason) {
+                      setError(
+                        "恢复操作已受理，状态读取暂未完成：" +
+                          (reason instanceof Error
+                            ? reason.message
+                            : "请稍后查看进度"),
+                      );
+                    }
                   } catch (reason) {
                     setActions((rows) => ({
                       ...rows,
@@ -312,6 +423,7 @@ export function CourseMarkdownSyncPanel() {
                       },
                     }));
                   } finally {
+                    busyRef.current = false;
                     setBusy(false);
                   }
                 };

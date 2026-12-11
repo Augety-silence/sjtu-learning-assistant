@@ -21,6 +21,67 @@ from desktop_app import DesktopBridge
 
 
 class CourseMarkdownSyncTests(unittest.TestCase):
+    def test_wiki_batch_progress_is_visible_before_final_publication(self):
+        self.worker.wiki_progress = True
+        observed = []
+        def rebuild(runner, cancelled, *, on_progress):
+            on_progress(dict(reviewed_sources=6, completed_batches=1, total_batches=2,
+                             current_course="数据库", current_batch=1,
+                             covered_sources=0, total_sources=12, pending_sources=12,
+                             model_response="private response"))
+            observed.append(dict(self.worker.status()["wiki"]))
+            return dict(status="partial", built=0, cached=0, failed=0, issues=[],
+                        reviewed_sources=6, completed_batches=1, total_batches=2,
+                        current_course="数据库", current_batch=1,
+                        covered_sources=0, total_sources=12, pending_sources=12,
+                        next_retry_at="2026-11-14T00:05:00+00:00")
+        self.worker.wiki_rebuilder = rebuild
+        self.worker.run_once()
+        self.assertTrue(observed)
+        self.assertEqual("running", observed[0]["status"])
+        self.assertEqual(6, observed[0]["reviewed_sources"])
+        self.assertEqual(0, observed[0]["covered_sources"])
+        self.assertNotIn("model_response", observed[0])
+        final = self.worker.status()["wiki"]
+        self.assertEqual(1, final["completed_batches"])
+        self.assertEqual("数据库", final["current_course"])
+        self.assertEqual("2026-11-14T00:05:00+00:00", final["next_retry_at"])
+
+    def test_settings_change_immediately_pauses_wiki_and_ignores_late_progress(self):
+        self.worker.wiki_progress = True
+        observed = []
+        def rebuild(runner, cancelled, *, on_progress):
+            on_progress(dict(reviewed_sources=6, completed_batches=1, total_batches=2,
+                             covered_sources=0))
+            self.worker.notify(settings_changed=True)
+            observed.append(dict(self.worker.status()["wiki"]))
+            on_progress(dict(reviewed_sources=12, completed_batches=2, total_batches=2,
+                             covered_sources=12))
+            return dict(status="complete", built=1, cached=0, failed=0, issues=[],
+                        reviewed_sources=12, completed_batches=2, total_batches=2,
+                        covered_sources=12)
+        self.worker.wiki_rebuilder = rebuild
+        self.worker.run_once()
+        self.assertEqual("paused", observed[0]["status"])
+        final = self.worker.status()["wiki"]
+        self.assertEqual("paused", final["status"])
+        self.assertEqual(6, final["reviewed_sources"])
+        self.assertEqual(0, final["covered_sources"])
+
+    def test_wiki_batch_progress_survives_outer_failure_without_raw_error(self):
+        self.worker.wiki_progress = True
+        def rebuild(runner, cancelled, *, on_progress):
+            on_progress(dict(reviewed_sources=6, completed_batches=1, total_batches=2,
+                             covered_sources=0))
+            raise RuntimeError("private model response")
+        self.worker.wiki_rebuilder = rebuild
+        self.worker.run_once()
+        final = self.worker.status()["wiki"]
+        self.assertEqual("unavailable", final["status"])
+        self.assertEqual(6, final["reviewed_sources"])
+        self.assertEqual(1, final["completed_batches"])
+        self.assertNotIn("private model response", str(final))
+
     def test_automatic_slices_rotate_and_do_not_increment_failure_attempts(self):
         self.paths.append(build_pdf(self.path.parent / "next.pdf", ("Next",)))
         worker = CourseMarkdownSync(lambda: self.settings, lambda: self.paths, self.runner,

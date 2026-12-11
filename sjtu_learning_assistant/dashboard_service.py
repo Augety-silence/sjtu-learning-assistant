@@ -4549,7 +4549,7 @@ class DashboardService:
             from .summary_policy import REVIEW_SAMPLE_PERCENT, SUMMARY_PARALLEL_BATCHES
             self._course_markdown_instance = CourseMarkdownSync(
                 self._effective_settings, self._course_markdown_paths, self._run_knowledge_compiler_ai,
-                wiki_rebuilder=self._rebuild_course_wiki,
+                wiki_rebuilder=self._rebuild_course_wiki, wiki_progress=True,
                 max_documents_per_cycle=10, slice_calls=2, workers=6,
                 review_percent=REVIEW_SAMPLE_PERCENT, parallel_batches=SUMMARY_PARALLEL_BATCHES,
                 auto_recovery=True, static_pptx_policy=True, deterministic_diagnostics=True,
@@ -4575,9 +4575,9 @@ class DashboardService:
                 self.engine, self._effective_settings, download, sync_lock=self._sync_lock)
         self._current_term_md_instance.start()
 
-    def _rebuild_course_wiki(self, runner: Callable, cancelled: Callable) -> dict:
+    def _rebuild_course_wiki(self, runner: Callable, cancelled: Callable, *, on_progress: Callable | None = None) -> dict:
         from sjtu_learning_assistant.knowledge_wiki import CourseWiki
-        return CourseWiki(self._compiled_knowledge_service(), runner).refresh(cancelled=cancelled)
+        return CourseWiki(self._compiled_knowledge_service(), runner, batch_workers=3).refresh(cancelled=cancelled, on_progress=on_progress)
 
     def _notify_course_markdown_sync(self, *, settings_changed: bool = False) -> None:
         temporary_md = getattr(self, "_current_term_md_instance", None)
