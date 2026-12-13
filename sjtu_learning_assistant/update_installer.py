@@ -245,6 +245,62 @@ def atomic_install(staged: Path, target: Path, launch) -> Path:
     return backup
 
 
+def _macos_bundle_identity(bundle: Path) -> tuple[str, str]:
+    """仅读取非链接 bundle 的公开身份，不读取用户配置或凭据。"""
+    contents = bundle / 'Contents'
+    macos = contents / 'MacOS'
+    if (bundle.is_symlink() or not bundle.is_dir()
+            or contents.is_symlink() or not contents.is_dir()
+            or macos.is_symlink() or not macos.is_dir()):
+        raise ValueError('unsafe bundle')
+    info_path = contents / 'Info.plist'
+    if not stat.S_ISREG(info_path.lstat().st_mode):
+        raise ValueError('invalid bundle identity')
+    descriptor = os.open(info_path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0)
+                         | getattr(os, 'O_NONBLOCK', 0))
+    with os.fdopen(descriptor, 'rb') as stream:
+        metadata = os.fstat(stream.fileno())
+        if not stat.S_ISREG(metadata.st_mode) or metadata.st_size > 2 * 1024 * 1024:
+            raise ValueError('invalid bundle identity')
+        info = plistlib.loads(stream.read(2 * 1024 * 1024 + 1))
+    identity = info.get('CFBundleIdentifier')
+    executable = info.get('CFBundleExecutable')
+    binary = macos / 'SJTU Learning Assistant'
+    if (not isinstance(identity, str) or not identity.strip()
+            or executable != 'SJTU Learning Assistant'
+            or binary.is_symlink() or not binary.is_file()):
+        raise ValueError('invalid bundle identity')
+    return identity, executable
+
+
+def cleanup_macos_install_backups(target: Path) -> dict[str, object]:
+    """验证后清理同安装目录、同身份的精确 UUID 旧包；失败仅回报保留项。"""
+    deleted: list[str] = []
+    retained: list[str] = []
+    result: dict[str, object] = dict(deleted=deleted, retained=retained)
+    try:
+        if not target.is_absolute() or not target.name.endswith('.app') or target.parent.is_symlink():
+            raise ValueError('unsafe target')
+        expected = _macos_bundle_identity(target)
+        candidates = sorted(target.parent.iterdir(), key=lambda entry: entry.name)
+    except Exception:
+        result['error'] = '当前安装身份或目录无法确认，未清理历史备份。'
+        return result
+    pattern = re.compile(re.escape('.' + target.name + '.backup-') + '[a-f0-9]{32}')
+    for candidate in candidates:
+        if not pattern.fullmatch(candidate.name):
+            continue
+        try:
+            if _macos_bundle_identity(candidate) != expected:
+                retained.append(str(candidate))
+                continue
+            shutil.rmtree(candidate)
+            deleted.append(str(candidate))
+        except Exception:
+            retained.append(str(candidate))
+    return result
+
+
 def apply_update(manifest: Path) -> int:
     from sjtu_learning_assistant.automatic_update import write_state
     from sjtu_learning_assistant.database import APP_SUPPORT_DIR
@@ -278,7 +334,14 @@ def apply_update(manifest: Path) -> int:
                                  env={**os.environ, 'PYINSTALLER_RESET_ENVIRONMENT': '1'})
         write_state(status, dict(phase='installing', version=data['version'], message='正在安装新版…'))
         backup = atomic_install(staged, target, launch)
-        write_state(status, dict(phase='completed', version=data['version'], message='更新已安装并重新启动。', backup=str(backup)))
+        completed = dict(phase='completed', version=data['version'],
+                         message='更新已安装并重新启动。', backup=str(backup))
+        if sys.platform == 'darwin':
+            validate_macos_bundle(target, backup, data['version'])
+            cleanup = cleanup_macos_install_backups(target)
+            completed.update(backup=str(backup) if backup.exists() else None,
+                             backup_cleanup=cleanup)
+        write_state(status, completed)
         return 0
     except Exception:
         write_state(status, dict(phase='failed', message='自动安装未完成；原安装包已保留，可重新检查更新。'))

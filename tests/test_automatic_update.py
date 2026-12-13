@@ -1,5 +1,6 @@
 """有意义的升级边界测试：字节校验、取消、平台选择与原子回退。"""
 import hashlib
+import json
 import io
 import tempfile
 import threading
@@ -271,3 +272,143 @@ class AutomaticUpdateTests(unittest.TestCase):
                     archive.write_bytes(archive.read_bytes().replace(name.replace('\\','/').encode(),name.encode()))
                 with self.assertRaises(UpdateServiceError):extract_windows_package(archive,self.root/'out')
                 self.assertFalse((self.root/'evil.exe').exists())
+
+
+class InstallBackupCleanupTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.profile = self.root / 'profile'
+        self.updates = self.profile / 'updates'
+        self.updates.mkdir(parents=True)
+        self.target = self.root / 'SJTU Learning Assistant.app'
+        self.staged = self.root / ('.' + self.target.name + '.update-' + 'a' * 32 + '.app')
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def bundle(self, path, version='2.1.1', identity='edu.sjtu.synthetic'):
+        contents = path / 'Contents'
+        (contents / 'MacOS').mkdir(parents=True)
+        (contents / 'MacOS/SJTU Learning Assistant').write_bytes(b'synthetic')
+        (contents / 'Info.plist').write_bytes(plistlib.dumps(dict(
+            CFBundleExecutable='SJTU Learning Assistant',
+            CFBundleIdentifier=identity,
+            CFBundleShortVersionString=version,
+            CFBundleVersion=version,
+        )))
+        return path
+
+    def history(self, letter, identity='edu.sjtu.synthetic'):
+        return self.bundle(self.root / ('.' + self.target.name + '.backup-' + letter * 32), identity=identity)
+
+    def manifest(self):
+        path = self.updates / 'install.json'
+        path.write_text(json.dumps(dict(
+            target=str(self.target), staged=str(self.staged), parent_pid=42,
+            version='2.1.2', status=str(self.updates / 'status.json'),
+        )))
+        return path
+
+    def apply(self, runner):
+        with patch.object(update_installer.sys, 'platform', 'darwin'), \
+             patch('sjtu_learning_assistant.database.APP_SUPPORT_DIR', self.profile), \
+             patch.object(update_installer, 'parent_alive', return_value=False), \
+             patch.object(update_installer, '_run', side_effect=runner):
+            return update_installer.apply_update(self.manifest())
+
+    def test_successful_update_cleans_exact_same_app_history_after_validation(self):
+        self.bundle(self.target)
+        self.bundle(self.staged, version='2.1.2')
+        old = self.history('b')
+        foreign = self.history('c', identity='edu.other.application')
+        malformed = self.bundle(self.root / ('.' + self.target.name + '.backup-previous'))
+        other = self.bundle(self.root / ('.Other.app.backup-' + 'd' * 32))
+        launches = []
+        def run(argv, **kwargs):
+            if argv[0] == '/usr/bin/open':
+                launches.append(argv)
+                self.assertTrue(old.exists())
+        self.assertEqual(0, self.apply(run))
+        self.assertEqual(1, len(launches))
+        self.assertFalse(old.exists())
+        self.assertTrue(foreign.is_dir())
+        self.assertTrue(malformed.is_dir())
+        self.assertTrue(other.is_dir())
+        status = json.loads((self.updates / 'status.json').read_text())
+        self.assertEqual('completed', status['phase'])
+        self.assertIsNone(status['backup'])
+        self.assertEqual(2, len(status['backup_cleanup']['deleted']))
+        self.assertIn(str(foreign), status['backup_cleanup']['retained'])
+        self.assertEqual('2.1.2', plistlib.loads((self.target / 'Contents/Info.plist').read_bytes())['CFBundleVersion'])
+
+    def test_failed_new_launch_restores_old_app_and_never_cleans_history(self):
+        self.bundle(self.target)
+        self.bundle(self.staged, version='2.1.2')
+        history = self.history('b')
+        launches = []
+        def run(argv, **kwargs):
+            if argv[0] == '/usr/bin/open':
+                version = plistlib.loads((self.target / 'Contents/Info.plist').read_bytes())['CFBundleVersion']
+                launches.append(version)
+                if version == '2.1.2':
+                    raise OSError('synthetic startup failure')
+        self.assertEqual(2, self.apply(run))
+        self.assertEqual(['2.1.2', '2.1.1'], launches)
+        self.assertTrue(history.is_dir())
+        self.assertEqual('2.1.1', plistlib.loads((self.target / 'Contents/Info.plist').read_bytes())['CFBundleVersion'])
+
+    def test_cleanup_rejects_symlink_bundle_and_symlink_identity_file(self):
+        self.bundle(self.target, version='2.1.2')
+        original = self.history('b')
+        link = self.root / ('.' + self.target.name + '.backup-' + 'c' * 32)
+        link.symlink_to(original, target_is_directory=True)
+        linked_identity = self.history('d')
+        info = linked_identity / 'Contents/Info.plist'
+        info.unlink()
+        info.symlink_to(self.target / 'Contents/Info.plist')
+        linked_contents = self.root / ('.' + self.target.name + '.backup-' + 'e' * 32)
+        linked_contents.mkdir()
+        (linked_contents / 'Contents').symlink_to(self.target / 'Contents', target_is_directory=True)
+        result = update_installer.cleanup_macos_install_backups(self.target)
+        self.assertFalse(original.exists())
+        self.assertTrue(link.is_symlink())
+        self.assertTrue(linked_identity.is_dir())
+        self.assertTrue(linked_contents.is_dir())
+        self.assertTrue((self.target / 'Contents/Info.plist').is_file())
+        self.assertEqual({str(link), str(linked_identity), str(linked_contents)}, set(result['retained']))
+
+    def test_cleanup_failure_does_not_turn_installed_update_into_failed_state(self):
+        self.bundle(self.target)
+        self.bundle(self.staged, version='2.1.2')
+        history = self.history('b')
+        with patch.object(update_installer.shutil, 'rmtree', side_effect=OSError('synthetic cleanup denial')):
+            self.assertEqual(0, self.apply(lambda *args, **kwargs: None))
+        status = json.loads((self.updates / 'status.json').read_text())
+        self.assertEqual('completed', status['phase'])
+        self.assertTrue(history.is_dir())
+        self.assertTrue(Path(status['backup']).is_dir())
+        self.assertIn(str(history), status['backup_cleanup']['retained'])
+        self.assertEqual([], status['backup_cleanup']['deleted'])
+
+    def test_unknown_current_app_identity_preserves_all_backup_candidates(self):
+        self.target.mkdir()
+        history = self.history('b')
+        result = update_installer.cleanup_macos_install_backups(self.target)
+        self.assertTrue(history.is_dir())
+        self.assertEqual([], result['deleted'])
+        self.assertTrue(result['error'])
+
+    def test_cleanup_refuses_non_regular_identity_without_opening_it(self):
+        import os
+        self.bundle(self.target, version='2.1.2')
+        candidate = self.history('b')
+        info = candidate / 'Contents/Info.plist'
+        info.unlink()
+        os.mkfifo(info)
+        with patch.object(update_installer.os, 'open', wraps=os.open) as opened:
+            result = update_installer.cleanup_macos_install_backups(self.target)
+        self.assertTrue(candidate.is_dir())
+        self.assertEqual([str(candidate)], result['retained'])
+        self.assertEqual([], result['deleted'])
+        self.assertEqual(1, opened.call_count)

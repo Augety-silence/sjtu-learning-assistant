@@ -1,4 +1,4 @@
-"""验证并替换本机主线应用；保留旧包和用户数据，不启动第二份应用。"""
+"""验证并替换本机主线应用；保留用户数据，验证成功后清理旧包。"""
 from pathlib import Path
 import argparse
 import hashlib
@@ -36,7 +36,7 @@ def main():
         parser.error('需要唯一的已验证安装 ZIP。')
     sys.path.insert(0, str(args.repo))
     from sjtu_learning_assistant.update_installer import (
-        atomic_install, prepare_package, validate_macos_bundle,
+        atomic_install, cleanup_macos_install_backups, prepare_package, validate_macos_bundle,
     )
     from AppKit import NSWorkspace
     from Foundation import NSDate, NSRunLoop
@@ -128,7 +128,10 @@ def main():
              and str(app.bundleURL().path()) != str(target)]
     with packages[0].open('rb') as stream:
         digest = hashlib.file_digest(stream, 'sha256').hexdigest()
-    receipt = dict(ok=not extra, version=version, installation=str(target), backup=str(backup),
+    cleanup = (cleanup_macos_install_backups(target) if not extra else
+               dict(deleted=[], retained=[str(backup)], error='仍有其他应用实例，未清理历史备份。'))
+    receipt = dict(ok=not extra, version=version, installation=str(target),
+                   backup=str(backup) if backup.exists() else None, backup_cleanup=cleanup,
                    previous_processes_closed=len(before), extra_instances_running=len(extra),
                    startup_self_test='passed', user_configuration_replaced=False,
                    github_upload_enabled=True, zip_sha256=digest, profile_preparation=profile)
