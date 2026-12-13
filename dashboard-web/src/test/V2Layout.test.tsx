@@ -45,6 +45,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 describe("2.0 全新页面与真实行为", () => {
@@ -231,9 +232,17 @@ describe("2.0 全新页面与真实行为", () => {
     );
     expect(readPersonalEvents()).toHaveLength(0);
   });
-  it("时间网格点击作业跳原提交中心", () => {
+  it.each([
+    "2026-12-13T23:58:30",
+    "2026-12-13T23:59:30",
+    "2026-12-14T00:00:30",
+  ])("日界前后时间网格点击作业跳原提交中心（%s）", (now) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(now));
     const open = vi.fn(),
       start = new Date();
+    // 此用例验证普通定时作业；23:59/00:00 截止作业属于全天区域。
+    start.setHours(9, 0, 0, 0);
     render(
       <V2Schedule
         events={[

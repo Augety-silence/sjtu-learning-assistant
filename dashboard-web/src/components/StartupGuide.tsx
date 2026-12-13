@@ -61,7 +61,14 @@ export function StartupGuide({
   const dialogRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
-  useModalFocus(dialogRef, onDismiss, { initialFocusRef: headingRef });
+  const dismissTopLayer = () => {
+    const browserBack = dialogRef.current?.querySelector<HTMLButtonElement>(
+      ".campus-browser-screen [data-campus-browser-back]",
+    );
+    if (browserBack) browserBack.click();
+    else onDismiss();
+  };
+  useModalFocus(dialogRef, dismissTopLayer, { initialFocusRef: headingRef });
   useEffect(() => {
     if (bodyRef.current) bodyRef.current.scrollTop = 0;
     headingRef.current?.focus({ preventScroll: true });

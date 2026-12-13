@@ -292,7 +292,12 @@ export function CampusBrowserScreen({
                 : "重新打开登录页"}
           </Button>
         )}
-        <Button ref={close} variant="outline" onClick={onClose}>
+        <Button
+          ref={close}
+          data-campus-browser-back
+          variant="outline"
+          onClick={onClose}
+        >
           {backLabel}
         </Button>
       </header>

@@ -235,4 +235,24 @@ describe("StartupGuide", () => {
       document.querySelector(".startup-guide-step p,.startup-guide-step li"),
     ).toBeNull();
   });
+  it("原生网页转发到document的Escape先回配置，稍后按钮仍能退出", () => {
+    const browserBack = vi.fn();
+    const callbacks = props({
+      initialStep: 2,
+      configurationActive: true,
+      content: (
+        <section className="campus-browser-screen">
+          <button type="button" data-campus-browser-back onClick={browserBack}>
+            返回配置
+          </button>
+        </section>
+      ),
+    });
+    render(<StartupGuide {...callbacks} />);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(browserBack).toHaveBeenCalledOnce();
+    expect(callbacks.onDismiss).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "稍后配置" }));
+    expect(callbacks.onDismiss).toHaveBeenCalledOnce();
+  });
 });
