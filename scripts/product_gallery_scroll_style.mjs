@@ -169,12 +169,13 @@ export function getScrollShowcaseStyle() {
       :root { --story-header: 60px; }
       html.story-ready { scroll-snap-type: none; }
       .story-header { height: var(--story-header); padding: 0 24px; }
-      .story-page { height:auto; min-height:calc(100svh - var(--story-header)); padding:36px 24px; scroll-margin-top:0; }
-      .story-inner { grid-template-columns: minmax(0, 1fr); max-width: 760px; gap: 28px; }
-      .story-copy h1, .story-copy h2 { max-width: 650px; font-size: 42px; margin: 16px 0; }
-      .story-copy > p { max-width: 600px; font-size: 16px; }
+      .story-page { height:auto; min-height:calc(100svh - var(--story-header)); padding:16px 24px; scroll-margin-top:0; }
+      .story-inner { grid-template-columns: minmax(0, 1fr); max-width: 760px; gap: 16px; }
+      .story-kicker { font-size: 12px; margin-bottom: 12px; }
+      .story-copy h1, .story-copy h2 { max-width: 650px; font-size: 30px; line-height: 1.1; margin: 0 0 12px; }
+      .story-copy > p { max-width: 600px; font-size: 14px; line-height: 1.5; margin-bottom: 12px; }
       .story-demobox { max-width:760px; }
-      .story-copy .story-next { margin-top:18px; }
+      .story-copy .story-next { margin-top:0; font-size: 14px; }
       .story-texture { width: 250px; height: 100px; opacity: .3; }
     }
     @media (max-width: 480px) {
@@ -184,10 +185,8 @@ export function getScrollShowcaseStyle() {
       .story-position { min-width:48px;font-size:11px; }
       .story-menu > summary { gap:6px;font-size:12px;padding-left:4px; }
       .story-brand b { width: 26px; height: 26px; margin-right: 8px; }
-      .story-page { padding: 30px 18px 36px; }
-      .story-inner { gap: 24px; }
-      .story-copy h1, .story-copy h2 { font-size: 32px; line-height: 1.2; letter-spacing: -.035em; }
-      .story-copy > p { font-size: 15px; line-height: 1.8; }
+      .story-page { padding: 16px 18px; }
+      .story-copy h1, .story-copy h2 { letter-spacing: -.035em; }
       .story-windowbar { height: 30px; padding: 0 12px; }
       .story-footer { padding: 48px 18px; }
       .story-footer > p { font-size: 28px; }
