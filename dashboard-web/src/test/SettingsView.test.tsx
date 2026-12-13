@@ -38,6 +38,8 @@ vi.mock("@/components/CampusBrowserScreen", () => ({
     title,
     inline,
     backLabel,
+    preserveSession,
+    headerContent,
     onClose,
   }: {
     site?: string;
@@ -45,6 +47,8 @@ vi.mock("@/components/CampusBrowserScreen", () => ({
     title?: string;
     inline?: boolean;
     backLabel?: string;
+    preserveSession?: boolean;
+    headerContent?: React.ReactNode;
     onClose: () => void;
   }) => (
     <section
@@ -53,7 +57,9 @@ vi.mock("@/components/CampusBrowserScreen", () => ({
       data-site={site}
       data-url={url}
       data-inline={String(Boolean(inline))}
+      data-preserve-session={String(Boolean(preserveSession))}
     >
+      {headerContent}
       <button onClick={onClose}>{backLabel}</button>
     </section>
   ),
@@ -904,9 +910,9 @@ describe("Canvas本机登录", () => {
     fireEvent.click(screen.getByRole("button", { name: "使用本机登录" }));
     const browser = await screen.findByTestId("configuration-browser");
     expect(browser.getAttribute("data-site")).toBe("canvas");
-    expect(browser.getAttribute("data-url")).toBe(
-      "https://oc.sjtu.edu.cn/profile/settings",
-    );
+    expect(browser.getAttribute("data-url")).toBeNull();
+    expect(browser.getAttribute("data-preserve-session")).toBe("true");
+    await within(browser).findByText("Canvas 网页已连接。");
     fireEvent.click(within(browser).getByRole("button", { name: "返回配置" }));
     expect(screen.getByLabelText("Canvas 令牌")).toHaveProperty(
       "value",
@@ -954,7 +960,9 @@ describe("Canvas本机登录", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: "使用本机登录" }),
     );
-    await screen.findByText(message);
+    const browser = await screen.findByTestId("configuration-browser");
+    await within(browser).findByText(message);
+    fireEvent.click(within(browser).getByRole("button", { name: "返回配置" }));
     expect(screen.queryByTestId("configuration-browser")).toBeNull();
     expect(screen.getByRole("button", { name: "打开账户设置" })).toHaveProperty(
       "disabled",
@@ -963,6 +971,43 @@ describe("Canvas本机登录", () => {
     expect(saveCredential).not.toHaveBeenCalled();
     expect(updateSettings).not.toHaveBeenCalled();
   });
+  it("连接等待期间立即显示当前Canvas会话，返回后结果不重新打开", async () => {
+    let finish!: (value: unknown) => void;
+    vi.mocked(connectCanvasWeb).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }) as never,
+    );
+    render(<SettingsView guidedConfiguration="canvas" />);
+    fireEvent.change(await screen.findByLabelText("Canvas 令牌"), {
+      target: { value: "pending-draft-fixture" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "使用本机登录" }));
+    const browser = screen.getByTestId("configuration-browser");
+    expect(browser.getAttribute("data-preserve-session")).toBe("true");
+    expect(browser.getAttribute("data-url")).toBeNull();
+    expect(within(browser).getByText("正在连接 Canvas 网页…")).toBeTruthy();
+    fireEvent.click(within(browser).getByRole("button", { name: "返回配置" }));
+    expect(screen.getByLabelText("Canvas 令牌")).toHaveProperty(
+      "value",
+      "pending-draft-fixture",
+    );
+    finish({
+      status: "signed_in",
+      site: "canvas",
+      url: "https://oc.sjtu.edu.cn/profile/settings",
+    });
+    await Promise.resolve();
+    expect(screen.queryByText("Canvas 网页已连接。")).toBeNull();
+    expect(screen.getByText("已返回配置，可继续手动配置。")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "使用本机登录" })).toHaveProperty(
+      "disabled",
+      false,
+    );
+    expect(screen.queryByTestId("configuration-browser")).toBeNull();
+    expect(connectCanvasWeb).toHaveBeenCalledOnce();
+  });
+
   it("在途禁止重复连接，关闭后的迟到结果不重新打开网页", async () => {
     let finish!: (value: unknown) => void;
     vi.mocked(connectCanvasWeb).mockReturnValue(

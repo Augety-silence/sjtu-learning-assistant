@@ -82,7 +82,7 @@ def native_browser_class(scheduler):
     # Execute the actual owned methods without importing AppKit or initializing UI.
     source=Path(__file__).resolve().parents[1]/'sjtu_learning_assistant/campus_web_macos.py'
     cls=next(node for node in ast.parse(source.read_text()).body if isinstance(node,ast.ClassDef) and node.name=='CampusBrowser')
-    methods={'emit','connect_canvas','cancel_canvas_connection','automation'}
+    methods={'emit','connect_canvas','cancel_canvas_connection','automation','record_canvas_probe'}
     cls.body=[node for node in cls.body if isinstance(node,ast.FunctionDef) and node.name in methods]
     foundation=SimpleNamespace(NSURLRequest=SimpleNamespace(requestWithURL_=lambda url:url),NSURL=SimpleNamespace(URLWithString_=lambda url:url))
     class Thread:
@@ -206,3 +206,89 @@ def test_failed_connection_clears_private_flag_but_opaque_history_stays_masked()
         output=browser.event_stream.getvalue()
         assert 'synthetic-ticket' not in output and 'private=' not in output
         assert '"status": "needs_login"' in output
+
+
+def probe_snapshot(**changes):
+    return dict(probe=None,loaded=False,https=True,host='canvas',
+        at_account_settings=False,has_query=True,has_fragment=False,
+        mounted=False,visible=False,failure_stage='session_probe',**changes)
+
+
+def test_service_keeps_only_safe_latest_probe_fields(tmp_path):
+    snapshot=probe_snapshot()
+    snapshot.update(url='https://oc.sjtu.edu.cn/opaque-synthetic-ticket?private=x',
+        cookie='synthetic-cookie',title='synthetic-personal-profile',body='synthetic-private-body')
+    events=[dict(type='canvas_probe',probe=snapshot)]
+    process=Process('\n'.join(json.dumps(event) for event in events))
+    service=CampusWebService(tmp_path,supported=True);service.processes['default']=process
+    service._read_events('default',process)
+    assert service.status()['latest_canvas_probe']==probe_snapshot()
+    assert 'synthetic' not in json.dumps(service.status())
+
+
+def test_service_rejects_foreign_stale_clearing_and_malformed_probe(tmp_path):
+    service=CampusWebService(tmp_path,supported=True)
+    event=json.dumps(dict(type='canvas_probe',probe=probe_snapshot()))
+    service.processes['default']=Process()
+    service._read_events('default',Process(event))
+    secondary=Process(event);service.processes['secondary']=secondary
+    service._read_events('secondary',secondary)
+    assert service.status()['latest_canvas_probe'] is None
+    process=Process(event);service.processes['default']=process;service.states['default']={'phase':'clearing'}
+    service._read_events('default',process)
+    assert service.status()['latest_canvas_probe'] is None
+    service.states.clear()
+    for changes in ({'host':'synthetic-secret-host'},{'probe':'synthetic-secret-result'},
+            {'loaded':1},{'failure_stage':'synthetic-secret-stage'}):
+        invalid=probe_snapshot();invalid.update(changes)
+        process=Process(json.dumps(dict(type='canvas_probe',probe=invalid)))
+        service.processes['default']=process;service._read_events('default',process)
+    assert service.status()['latest_canvas_probe'] is None
+    assert 'synthetic' not in json.dumps(service.status())
+
+
+def test_native_probe_snapshot_reveals_flags_without_private_page_values():
+    browser,scheduler=browser_fixture(False)
+    browser.web.url='https://oc.sjtu.edu.cn/opaque-synthetic-ticket?private=x#synthetic-fragment'
+    browser.phase='loaded';browser.placement='embedded'
+    browser.web.window=lambda:SimpleNamespace(isVisible=lambda:True)
+    browser.web.isHiddenOrHasHiddenAncestor=lambda:False
+    browser.canvas_probe_stage='session_probe'
+    browser.record_canvas_probe(False)
+    snapshot=browser.latest_canvas_probe
+    assert snapshot==dict(probe=False,loaded=True,https=True,host='canvas',
+        at_account_settings=False,has_query=True,has_fragment=True,mounted=True,
+        visible=True,failure_stage='session_probe')
+    assert 'synthetic' not in browser.event_stream.getvalue()
+    before=browser.event_stream.getvalue();browser.record_canvas_probe(False)
+    assert browser.event_stream.getvalue()==before
+
+
+def test_native_probe_keeps_terminal_failure_stage_for_later_live_probe():
+    browser,scheduler=browser_fixture(False)
+    browser.web.url=CANVAS_SETTINGS;browser.phase='loaded'
+    browser.canvas_probe_stage='settings_timeout'
+    browser.record_canvas_probe(False)
+    browser.record_canvas_probe(True)
+    assert browser.latest_canvas_probe['probe'] is True
+    assert browser.latest_canvas_probe['at_account_settings'] is True
+    assert browser.latest_canvas_probe['failure_stage']=='settings_timeout'
+
+
+def test_cancelled_native_async_probe_cannot_navigate_or_replace_last_snapshot():
+    browser,scheduler=browser_fixture(False)
+    auth=SimpleNamespace(session_url=lambda:'https://oc.sjtu.edu.cn/opaque-synthetic-ticket')
+    pending=[]
+    original=browser.web.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler_
+    def capture_probe(source,args,frame,world,callback):
+        if 'opaque-synthetic-ticket' in browser.web.url:pending.append(callback)
+        else:original(source,args,frame,world,callback)
+    browser.web.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler_=capture_probe
+    with patch('sjtu_learning_assistant.canvas_web_auth.CanvasWebAuth',return_value=auth):
+        browser.connect_canvas({'request_id':'a'*32});scheduler.run()
+    assert len(pending)==1
+    browser.cancel_canvas_connection()
+    before=dict(browser.latest_canvas_probe);visits=list(browser.web.visits)
+    pending[0](True,None)
+    assert browser.web.visits==visits
+    assert browser.latest_canvas_probe==before

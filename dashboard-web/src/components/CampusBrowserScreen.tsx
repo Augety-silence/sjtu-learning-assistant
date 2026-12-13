@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/Button";
-import { invoke } from "@/lib/api";
+import { type CanvasWebConnection, invoke } from "@/lib/api";
 import { useModalFocus } from "@/lib/useModalFocus";
 import "./CampusBrowserScreen.css";
 
@@ -14,12 +14,18 @@ export type CampusStatus = {
   login_revision?: number;
 };
 
+export type CampusSessionStatus = {
+  canvas_connection?: CanvasWebConnection;
+};
+
 export function CampusBrowserScreen({
   site = "mail",
   url,
   profile = "default",
   login = false,
   oauth = false,
+  preserveSession = false,
+  onSessionStatus,
   title = "校内网页",
   inline = false,
   backLabel = "返回",
@@ -35,6 +41,8 @@ export function CampusBrowserScreen({
   profile?: string;
   login?: boolean;
   oauth?: boolean;
+  preserveSession?: boolean;
+  onSessionStatus?: (status: CampusSessionStatus) => void;
   title?: string;
   inline?: boolean;
   backLabel?: string;
@@ -49,22 +57,34 @@ export function CampusBrowserScreen({
   const viewport = useRef<HTMLDivElement>(null);
   const close = useRef<HTMLButtonElement>(null);
   const revision = useRef(0);
-  const [started, setStarted] = useState(false);
+  const [started, setStarted] = useState(preserveSession);
   const [mountedSite, setMountedSite] = useState(site);
   const [embedded, setEmbedded] = useState(true);
-  const [opening, setOpening] = useState(true);
+  const [opening, setOpening] = useState(!preserveSession);
   const [openAttempt, setOpenAttempt] = useState(0);
   const [connecting, setConnecting] = useState(false);
-  const [notice, setNotice] = useState("正在打开官方网页…");
+  const [notice, setNotice] = useState(
+    preserveSession ? "" : "正在打开官方网页…",
+  );
   const [retry, setRetry] = useState(0);
   const complete = useRef(onComplete);
   complete.current = onComplete;
   const authorized = useRef(onAuthorized);
   authorized.current = onAuthorized;
+  const sessionStatus = useRef(onSessionStatus);
+  sessionStatus.current = onSessionStatus;
   const externalCallback = useRef(onExternalCallback);
   externalCallback.current = onExternalCallback;
   useModalFocus(screen, onClose, { initialFocusRef: close, active: !inline });
   useEffect(() => {
+    if (preserveSession) {
+      setMountedSite(site);
+      setStarted(true);
+      setOpening(false);
+      setEmbedded(true);
+      setNotice("");
+      return;
+    }
     let active = true;
     setOpening(true);
     setStarted(false);
@@ -124,7 +144,7 @@ export function CampusBrowserScreen({
     return () => {
       active = false;
     };
-  }, [site, profile, url, login, oauth, openAttempt]);
+  }, [site, profile, url, login, oauth, openAttempt, preserveSession]);
   useEffect(() => {
     if (!started || !embedded || !viewport.current) return;
     const element = viewport.current;
@@ -176,7 +196,36 @@ export function CampusBrowserScreen({
     };
   }, [started, embedded, mountedSite, profile, login]);
   useEffect(() => {
-    if (!started || !login) return;
+    if (!started || !preserveSession) return;
+    let active = true;
+    let polling = false;
+    const poll = async () => {
+      if (polling) return;
+      polling = true;
+      try {
+        const status = await invoke<CampusSessionStatus>(
+          "campus_web_status",
+          {},
+        );
+        if (active) {
+          setNotice("");
+          sessionStatus.current?.(status);
+        }
+      } catch {
+        if (active) setNotice("连接状态暂未更新，请稍后检查。");
+      } finally {
+        polling = false;
+      }
+    };
+    const timer = window.setInterval(() => void poll(), 1500);
+    void poll();
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [started, preserveSession]);
+  useEffect(() => {
+    if (!started || !login || preserveSession) return;
     let active = true;
     let polling = false;
     let attempted: number | undefined | null = null;
@@ -240,7 +289,7 @@ export function CampusBrowserScreen({
       active = false;
       window.clearInterval(timer);
     };
-  }, [started, login, oauth, retry]);
+  }, [started, login, oauth, retry, preserveSession]);
   const content = (
     <section
       ref={screen}

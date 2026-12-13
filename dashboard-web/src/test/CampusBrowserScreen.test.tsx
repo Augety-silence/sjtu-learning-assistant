@@ -207,6 +207,108 @@ describe("CampusBrowserScreen内嵌真实网页", () => {
     vi.restoreAllMocks();
   });
 
+  it("保留已启动会话时立即挂载，只读状态且不重复打开或导航", async () => {
+    let finish!: (value: unknown) => void;
+    const onSessionStatus = vi.fn();
+    vi.mocked(invoke).mockImplementation((operation) =>
+      operation === "campus_web_status"
+        ? (new Promise((resolve) => {
+            finish = resolve;
+          }) as never)
+        : (Promise.resolve({}) as never),
+    );
+    const view = render(
+      <CampusBrowserScreen
+        inline
+        preserveSession
+        site="canvas"
+        url="https://oc.sjtu.edu.cn/profile/settings"
+        onSessionStatus={onSessionStatus}
+        onClose={vi.fn()}
+      />,
+    );
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        "campus_web_mount",
+        expect.objectContaining({ site: "canvas", visible: true }),
+      ),
+    );
+    expect(invoke).toHaveBeenCalledWith("campus_web_status", {});
+    expect(
+      vi
+        .mocked(invoke)
+        .mock.calls.some(
+          ([name]) =>
+            name === "campus_web_open" || name === "campus_web_navigate",
+        ),
+    ).toBe(false);
+    finish({ canvas_connection: { status: "signed_in", site: "canvas" } });
+    await waitFor(() =>
+      expect(onSessionStatus).toHaveBeenCalledWith({
+        canvas_connection: { status: "signed_in", site: "canvas" },
+      }),
+    );
+    expect(
+      vi
+        .mocked(invoke)
+        .mock.calls.some(
+          ([name]) =>
+            name === "campus_web_open" || name === "campus_web_navigate",
+        ),
+    ).toBe(false);
+    view.unmount();
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        "campus_web_mount",
+        expect.objectContaining({ site: "canvas", visible: false }),
+      ),
+    );
+  });
+
+  it("保留会话卸载后不接收迟到状态，不重新挂载", async () => {
+    let finish!: (value: unknown) => void;
+    const onSessionStatus = vi.fn();
+    vi.mocked(invoke).mockImplementation((operation) =>
+      operation === "campus_web_status"
+        ? (new Promise((resolve) => {
+            finish = resolve;
+          }) as never)
+        : (Promise.resolve({}) as never),
+    );
+    const view = render(
+      <CampusBrowserScreen
+        inline
+        preserveSession
+        site="canvas"
+        onSessionStatus={onSessionStatus}
+        onClose={vi.fn()}
+      />,
+    );
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("campus_web_status", {}),
+    );
+    view.unmount();
+    const visibleMounts = vi
+      .mocked(invoke)
+      .mock.calls.filter(
+        ([name, args]) =>
+          name === "campus_web_mount" &&
+          (args as { visible?: boolean }).visible,
+      ).length;
+    finish({ canvas_connection: { status: "signed_in", site: "canvas" } });
+    await Promise.resolve();
+    expect(onSessionStatus).not.toHaveBeenCalled();
+    expect(
+      vi
+        .mocked(invoke)
+        .mock.calls.filter(
+          ([name, args]) =>
+            name === "campus_web_mount" &&
+            (args as { visible?: boolean }).visible,
+        ),
+    ).toHaveLength(visibleMounts);
+  });
+
   it("指定网址走导航，并按返回的真实平台挂载", async () => {
     render(
       <CampusBrowserScreen

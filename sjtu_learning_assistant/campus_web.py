@@ -27,6 +27,23 @@ SITES = {
 PROFILES = {'default': '默认账户', 'secondary': '备用账户'}
 PHASES = frozenset({'opening', 'loaded', 'needs_login', 'failed', 'blocked', 'clearing', 'cleared', 'closed', 'authenticating'})
 
+CANVAS_PROBE_FAILURE_STAGES = frozenset({'none', 'existing_probe', 'exchange',
+    'session_probe', 'settings_probe', 'session_timeout', 'settings_timeout',
+    'cancelled', 'exchange_rejected', 'native_error', 'navigation_changed'})
+
+
+def sanitize_canvas_probe(value):
+    if type(value) is not dict: return None
+    booleans = ('loaded', 'https', 'at_account_settings', 'has_query',
+        'has_fragment', 'mounted', 'visible')
+    if any(type(value.get(key)) is not bool for key in booleans): return None
+    if value.get('probe') is not None and type(value.get('probe')) is not bool: return None
+    if value.get('host') not in {'canvas', 'jaccount', 'other'}: return None
+    if value.get('failure_stage') not in CANVAS_PROBE_FAILURE_STAGES: return None
+    return dict({key: value[key] for key in booleans}, probe=value.get('probe'),
+        host=value['host'], failure_stage=value['failure_stage'])
+
+
 class CampusWebError(ValueError):
     def __init__(self, message, *, category='execution', retryable=False):
         super().__init__(message)
@@ -104,6 +121,7 @@ class CampusWebService:
         self.pending = {}
         self.private_cookie_requests = {}
         self.canvas_connection = {'status': 'needs_login', 'site': 'canvas'}
+        self.latest_canvas_probe = None
         self.rpc_locks = {p: threading.Lock() for p in PROFILES}
 
     def status(self, *, include_address=False):
@@ -120,6 +138,7 @@ class CampusWebService:
                         sites=[dict(id=k, label=v[0], url=v[1]) for k,v in SITES.items()], states=states,
                         cloud_connection=self.cloud_binding.status() if self.cloud_binding else {'status':'not_enabled'},
                         canvas_connection=dict(self.canvas_connection),
+                        latest_canvas_probe=dict(self.latest_canvas_probe) if self.latest_canvas_probe is not None else None,
                         platform_scope='macOS 14及以上实验入口；Windows暂使用系统浏览器。')
 
     def _read_events(self, profile, process):
@@ -142,6 +161,14 @@ class CampusWebService:
                         with self.lock:
                             authorized = (profile == 'default' and self.cloud_binding is not None and not self.closed and self.processes.get(profile) is process and self.states.get(profile, {}).get('phase') != 'clearing')
                         if authorized: self.cloud_binding.submit(profile, value.get('credential'))
+                        continue
+                    if isinstance(value, dict) and value.get('type') == 'canvas_probe':
+                        probe = sanitize_canvas_probe(value.get('probe'))
+                        with self.lock:
+                            if (probe is not None and profile == 'default' and not self.closed
+                                    and self.processes.get(profile) is process
+                                    and self.states.get(profile, {}).get('phase') not in {'clearing', 'cleared'}):
+                                self.latest_canvas_probe = probe
                         continue
                     if isinstance(value, dict) and value.get('type') == 'canvas_connection':
                         from .canvas_web_auth import connection_result
@@ -254,6 +281,7 @@ class CampusWebService:
                 if self.states.get(profile, {}).get('phase') in {'clearing', 'cleared'}:
                     return connection_result('cancelled')
                 self.canvas_connection = connection_result('opening')
+                self.latest_canvas_probe = None
                 self._send(profile, 'canvas_connect', 'canvas', {'request_id': identity})
                 self.pending[identity] = (self.processes[profile], ready, response)
             if not ready.wait(42):
@@ -386,7 +414,9 @@ class CampusWebService:
                     oauth.client.close()
             site = self.states.get(profile, {}).get('site', 'canvas')
             self.states[profile] = dict(phase='clearing', site=site, host='')
-            if profile == 'default': self.canvas_connection = {'status': 'cancelled', 'site': 'canvas'}
+            if profile == 'default':
+                self.canvas_connection = {'status': 'cancelled', 'site': 'canvas'}
+                self.latest_canvas_probe = None
             if profile == 'default' and self.cloud_binding: self.cloud_binding.reset()
             if profile == 'default' and getattr(self, '_school_model_binding', None): self._school_model_binding.reset()
             if profile == 'default' and getattr(self, '_transcription_service', None): self._transcription_service.reset()

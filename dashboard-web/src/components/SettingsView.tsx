@@ -88,6 +88,22 @@ const AI_MODELS = [
 const CONFIGURATION_GUIDE_URL =
   "https://my.feishu.cn/wiki/S1RywYx2gilgEtkOne0cTsqpnzd";
 const CANVAS_ACCOUNT_SETTINGS_URL = "https://oc.sjtu.edu.cn/profile/settings";
+const canvasConnectionMessages: Record<string, string> = {
+  signed_in: "Canvas 网页已连接。",
+  opening: "正在打开 Canvas 登录页。",
+  needs_login: "请在 Canvas 官方页面登录。",
+  missing_token: "未保存 Canvas 令牌，可手动配置。",
+  invalid_token: "Canvas 令牌已失效，请重新配置。",
+  forbidden: "Canvas 登录权限不足，可手动登录。",
+  network_error: "Canvas 网络未连接，请稍后重试。",
+  invalid_response: "未确认 Canvas 连接状态，可手动登录。",
+  busy: "Canvas 正在连接，请稍后重试。",
+  cancelled: "已取消连接，可继续手动配置。",
+  unsupported: "当前平台不支持本机连接，可手动登录。",
+  server_error: "Canvas 服务暂不可用，请稍后重试。",
+  credential_unavailable: "本机凭据暂不可用，可手动配置。",
+};
+
 const OFFICIAL_RELEASE_URL =
   "https://github.com/Augety-silence/sjtu-learning-assistant/releases/latest";
 type ConfigKind = "canvas" | "ai";
@@ -1020,6 +1036,7 @@ function ConfigDialog({
     site: string;
     url?: string;
     title: string;
+    preserveSession?: boolean;
   } | null>(null);
   const openConfigurationBrowser = (site: string, url?: string) => {
     if (busy) return;
@@ -1044,36 +1061,19 @@ function ConfigDialog({
     const request = ++canvasRequest.current;
     canvasPending.current = true;
     setCanvasConnecting(true);
-    setCanvasConnection("");
+    setCanvasConnection("正在连接 Canvas 网页…");
+    setBrowserTarget({
+      site: "canvas",
+      title: "Canvas 官方账户设置",
+      preserveSession: true,
+    });
     try {
       const result = await connectCanvasWeb();
       if (request !== canvasRequest.current) return;
-      const messages: Record<string, string> = {
-        signed_in: "Canvas 网页已连接。",
-        opening: "正在打开 Canvas 登录页。",
-        needs_login: "请在 Canvas 官方页面登录。",
-        missing_token: "未保存 Canvas 令牌，可手动配置。",
-        invalid_token: "Canvas 令牌已失效，请重新配置。",
-        forbidden: "Canvas 登录权限不足，可手动登录。",
-        network_error: "Canvas 网络未连接，请稍后重试。",
-        invalid_response: "未确认 Canvas 连接状态，可手动登录。",
-        busy: "Canvas 正在连接，请稍后重试。",
-        cancelled: "已取消连接，可继续手动配置。",
-        unsupported: "当前平台不支持本机连接，可手动登录。",
-        server_error: "Canvas 服务暂不可用，请稍后重试。",
-        credential_unavailable: "本机凭据暂不可用，可手动配置。",
-      };
       setCanvasConnection(
-        messages[result.status] ?? "未确认 Canvas 连接状态，可手动登录。",
+        canvasConnectionMessages[result.status] ??
+          "未确认 Canvas 连接状态，可手动登录。",
       );
-      if (result.status === "signed_in") {
-        openConfigurationBrowser("canvas", CANVAS_ACCOUNT_SETTINGS_URL);
-      } else if (
-        result.status === "opening" ||
-        result.status === "needs_login"
-      ) {
-        openConfigurationBrowser("canvas");
-      }
     } catch (reason) {
       if (request === canvasRequest.current)
         setCanvasConnection(
@@ -1087,6 +1087,15 @@ function ConfigDialog({
         setCanvasConnecting(false);
       }
     }
+  };
+  const closeConfigurationBrowser = () => {
+    if (canvasPending.current) {
+      canvasRequest.current += 1;
+      canvasPending.current = false;
+      setCanvasConnecting(false);
+      setCanvasConnection("已返回配置，可继续手动配置。");
+    }
+    setBrowserTarget(null);
   };
   const schoolMode = kind === "ai" && aiSource === "school";
   const canSave = kind === "ai" || Boolean(secret.trim());
@@ -1393,9 +1402,32 @@ function ConfigDialog({
           inline={inline}
           site={browserTarget.site}
           url={browserTarget.url}
+          preserveSession={browserTarget.preserveSession}
+          onSessionStatus={
+            browserTarget.preserveSession
+              ? (status) => {
+                  const connection = status.canvas_connection;
+                  if (!connection) return;
+                  if (
+                    canvasPending.current &&
+                    connection.status === "needs_login"
+                  )
+                    return;
+                  setCanvasConnection(
+                    canvasConnectionMessages[connection.status] ??
+                      "未确认 Canvas 连接状态，可手动登录。",
+                  );
+                }
+              : undefined
+          }
+          headerContent={
+            browserTarget.preserveSession && canvasConnection ? (
+              <p role="status">{canvasConnection}</p>
+            ) : undefined
+          }
           title={`${inline ? `${guideStep ?? (kind === "canvas" ? 2 : 4)}/7 · ` : ""}${browserTarget.title}`}
           backLabel="返回配置"
-          onClose={() => setBrowserTarget(null)}
+          onClose={closeConfigurationBrowser}
         />
       )}
     </>

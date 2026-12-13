@@ -257,6 +257,7 @@ class CampusBrowser:
         self.rpc_busy = False
         self.mount_lease_token = 0
         self.canvas_connection = None; self.canvas_private_navigation = False
+        self.latest_canvas_probe = None; self.canvas_probe_stage = 'none'
         from .campus_web_exports import CampusExports
         self.exports = CampusExports()
         self.download_paths = {}
@@ -344,6 +345,9 @@ class CampusBrowser:
             address.setStringValue_('https://'+host if host else '校内网页')
             window.setTitle_('校内网页 · '+PROFILES[self.profile]+' · '+(host or SITES[self.site][0]))
         if self.controlled and view == self.web:
+            if self.site == 'canvas' and getattr(self, 'latest_canvas_probe', None) is not None:
+                previous = self.latest_canvas_probe.get('probe')
+                self.record_canvas_probe(previous if phase == 'loaded' else None)
             parts=urlsplit(str(url.absoluteString())) if url else None
             from .canvas_web_auth import safe_canvas_address
             private = getattr(self, 'canvas_private_navigation', False)
@@ -519,10 +523,12 @@ class CampusBrowser:
                 stable = (not self.clearing and self.session_generation == generation and self.site == 'canvas'
                     and latest is not None and str(latest.absoluteString()) == location and not self.web.isLoading())
                 if stable and error is None:
+                    self.record_canvas_probe(result)
                     self.auth = 'signed_in' if result is True else 'needs_login' if result is False else 'unknown'
                     self.emit(self.phase, self.web)
                 AppHelper.callLater(2, self.probe_status)
             if self.phase != 'loaded' or self.web.isLoading() or urlsplit(location).hostname != 'oc.sjtu.edu.cn':
+                self.record_canvas_probe(None)
                 AppHelper.callLater(2, self.probe_status); return
             self.web.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler_(
                 CANVAS_SESSION_PROBE, {}, None, self.automation_world, canvas_completed)
@@ -572,6 +578,33 @@ class CampusBrowser:
         self.web.loadRequest_(Foundation.NSURLRequest.requestWithURL_(Foundation.NSURL.URLWithString_(SITES[site][1])))
         self.show_primary()
 
+    def record_canvas_probe(self, result):
+        # This is a bounded projection, never an address, body, title or credential.
+        if self.profile != 'default': return
+        from .campus_web import CANVAS_PROBE_FAILURE_STAGES
+        url = self.web.URL() if self.web is not None else None
+        parts = urlsplit(str(url.absoluteString())) if url else None
+        host = parts.hostname if parts else ''
+        try:
+            window = self.web.window() if self.web is not None else None
+            visible = bool(window is not None and window.isVisible()
+                and not self.web.isHiddenOrHasHiddenAncestor())
+        except Exception: visible = False
+        stage = getattr(self, 'canvas_probe_stage', 'none')
+        if stage not in CANVAS_PROBE_FAILURE_STAGES: stage = 'native_error'
+        value = dict(probe=result if type(result) is bool else None,
+            loaded=bool(self.phase == 'loaded' and self.web is not None and not self.web.isLoading()),
+            https=bool(parts is not None and parts.scheme == 'https'),
+            host='canvas' if host == 'oc.sjtu.edu.cn' else 'jaccount' if host == 'jaccount.sjtu.edu.cn' else 'other',
+            at_account_settings=bool(parts is not None and parts.path == '/profile/settings'),
+            has_query=bool(parts is not None and parts.query),
+            has_fragment=bool(parts is not None and parts.fragment),
+            mounted=bool(self.placement == 'embedded'), visible=visible, failure_stage=stage)
+        if value == getattr(self, 'latest_canvas_probe', None): return
+        self.latest_canvas_probe = value
+        if self.controlled:
+            print(json.dumps({'type': 'canvas_probe', 'probe': value}), file=self.event_stream, flush=True)
+
     def cancel_canvas_connection(self):
         connection = getattr(self, 'canvas_connection', None)
         if connection is not None: connection.cancel()
@@ -583,11 +616,20 @@ class CampusBrowser:
         if type(identity) is not str or len(identity) != 32 or any(c not in '0123456789abcdef' for c in identity): return
         def reply(result):
             result = connection_result(result.get('status'), reused=result.get('reused'))
+            stage = getattr(self, 'canvas_probe_stage', 'none')
+            if result['status'] == 'signed_in': self.canvas_probe_stage = 'none'
+            elif result['status'] == 'needs_login':
+                self.canvas_probe_stage = 'settings_timeout' if stage == 'settings_probe' else 'session_timeout'
+            elif result['status'] == 'cancelled': self.canvas_probe_stage = 'cancelled'
+            elif result['status'] not in {'opening', 'busy'}:
+                self.canvas_probe_stage = 'exchange_rejected' if stage == 'exchange' else 'native_error'
             if result['status'] not in {'opening', 'busy'}:
                 self.canvas_private_navigation = False
             if result['status'] == 'signed_in':
                 self.auth = 'signed_in'; self.canvas_private_navigation = False
             elif result['status'] not in {'opening', 'busy', 'cancelled'}: self.auth = 'needs_login'
+            last_probe = getattr(self, 'latest_canvas_probe', None) or {}
+            self.record_canvas_probe(True if result['status'] == 'signed_in' else last_probe.get('probe'))
             print(json.dumps({'type': 'canvas_connection', 'request_id': identity, 'result': result}),
                 file=self.event_stream, flush=True)
             if not self.stopping and not self.clearing: self.emit(self.phase, self.web)
@@ -596,28 +638,40 @@ class CampusBrowser:
         existing = getattr(self, 'canvas_connection', None)
         if existing is not None and existing.active: reply(connection_result('busy')); return
         self.site = 'canvas'; self.sso_revision += 1
+        self.canvas_probe_stage = 'existing_probe'
         generation = self.session_generation
+        connection = None
         def current():
-            return not self.stopping and not self.clearing and self.profile == 'default' and self.site == 'canvas' and self.session_generation == generation
+            return (not self.stopping and not self.clearing and self.profile == 'default'
+                and self.site == 'canvas' and self.session_generation == generation
+                and connection is not None and self.canvas_connection is connection and not connection.finished)
         def navigate(url, private):
             if not current(): return
             if private: validate_session_url(url)
             elif url != CANVAS_SETTINGS: raise ValueError('fixed Canvas target required')
+            if private: self.canvas_probe_stage = 'session_probe'
+            elif self.canvas_probe_stage != 'existing_probe': self.canvas_probe_stage = 'settings_probe'
             self.canvas_private_navigation = private
             self.phase = 'opening'; self.auth = 'unknown'
             self.web.loadRequest_(Foundation.NSURLRequest.requestWithURL_(Foundation.NSURL.URLWithString_(url)))
+            self.record_canvas_probe(None)
             self.emit('opening', self.web)
         def probe(completed):
             if not current(): completed(None); return
             url = self.web.URL()
             parts = urlsplit(str(url.absoluteString())) if url else None
-            if self.phase in {'opening', 'closed'} or self.web.isLoading(): completed(None); return
-            if parts is None or parts.scheme != 'https' or parts.hostname != 'oc.sjtu.edu.cn': completed(False); return
-            if self.phase != 'loaded': completed(None); return
+            if self.phase in {'opening', 'closed'} or self.web.isLoading():
+                self.record_canvas_probe(None); completed(None); return
+            if parts is None or parts.scheme != 'https' or parts.hostname != 'oc.sjtu.edu.cn':
+                self.record_canvas_probe(False); completed(False); return
+            if self.phase != 'loaded':
+                self.record_canvas_probe(None); completed(None); return
             def verified(result, error):
+                if not current(): completed(None); return
                 latest = self.web.URL()
                 latest_parts = urlsplit(str(latest.absoluteString())) if latest else None
                 stable = current() and not self.web.isLoading() and latest_parts == parts
+                self.record_canvas_probe(result if stable and error is None and type(result) is bool else None)
                 if stable and error is None and result is True and parts.path != '/profile/settings':
                     navigate(CANVAS_SETTINGS, False)
                     completed(None)
@@ -626,14 +680,17 @@ class CampusBrowser:
             self.web.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler_(
                 CANVAS_SESSION_PROBE, {}, None, self.automation_world, verified)
         def background(work, completed):
+            self.canvas_probe_stage = 'exchange'
+            self.record_canvas_probe(None)
             def run():
                 outcome = work()
                 AppHelper.callAfter(completed, outcome)
             threading.Thread(target=run, name='sjtu-canvas-session', daemon=True).start()
-        self.canvas_connection = CanvasWebConnection(auth=CanvasWebAuth(), probe=probe,
+        connection = CanvasWebConnection(auth=CanvasWebAuth(), probe=probe,
             navigate=navigate, schedule=AppHelper.callLater, background=background,
             current=current, publish=reply)
-        self.canvas_connection.start()
+        self.canvas_connection = connection
+        connection.start()
 
     def clear(self):
         self.cancel_canvas_connection()
