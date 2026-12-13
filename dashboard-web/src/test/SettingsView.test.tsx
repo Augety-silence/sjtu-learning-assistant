@@ -892,11 +892,11 @@ describe("Canvas本机登录", () => {
     vi.mocked(getSettings).mockResolvedValue(status);
   });
   afterEach(cleanup);
-  it("复用本机登录打开官方账户页，返回保留输入，不保存或读取令牌", async () => {
+  it("复用本机登录打开课程首页，返回保留输入，不保存或读取令牌", async () => {
     vi.mocked(connectCanvasWeb).mockResolvedValue({
       status: "signed_in",
       site: "canvas",
-      url: "https://oc.sjtu.edu.cn/profile/settings",
+      url: "https://oc.sjtu.edu.cn/",
     });
     render(
       <SettingsView
@@ -910,7 +910,7 @@ describe("Canvas本机登录", () => {
     fireEvent.click(screen.getByRole("button", { name: "使用本机登录" }));
     const browser = await screen.findByTestId("configuration-browser");
     expect(browser.getAttribute("data-site")).toBe("canvas");
-    expect(browser.getAttribute("data-url")).toBeNull();
+    expect(browser.getAttribute("data-url")).toBe("https://oc.sjtu.edu.cn/");
     expect(browser.getAttribute("data-preserve-session")).toBe("true");
     await within(browser).findByText("Canvas 网页已连接。");
     fireEvent.click(within(browser).getByRole("button", { name: "返回配置" }));
@@ -936,7 +936,7 @@ describe("Canvas本机登录", () => {
       );
       const browser = await screen.findByTestId("configuration-browser");
       expect(browser.getAttribute("data-site")).toBe("canvas");
-      expect(browser.getAttribute("data-url")).toBeNull();
+      expect(browser.getAttribute("data-url")).toBe("https://oc.sjtu.edu.cn/");
       fireEvent.click(
         within(browser).getByRole("button", { name: "返回配置" }),
       );
@@ -985,7 +985,7 @@ describe("Canvas本机登录", () => {
     fireEvent.click(screen.getByRole("button", { name: "使用本机登录" }));
     const browser = screen.getByTestId("configuration-browser");
     expect(browser.getAttribute("data-preserve-session")).toBe("true");
-    expect(browser.getAttribute("data-url")).toBeNull();
+    expect(browser.getAttribute("data-url")).toBe("https://oc.sjtu.edu.cn/");
     expect(within(browser).getByText("正在连接 Canvas 网页…")).toBeTruthy();
     fireEvent.click(within(browser).getByRole("button", { name: "返回配置" }));
     expect(screen.getByLabelText("Canvas 令牌")).toHaveProperty(
@@ -995,7 +995,7 @@ describe("Canvas本机登录", () => {
     finish({
       status: "signed_in",
       site: "canvas",
-      url: "https://oc.sjtu.edu.cn/profile/settings",
+      url: "https://oc.sjtu.edu.cn/",
     });
     await Promise.resolve();
     expect(screen.queryByText("Canvas 网页已连接。")).toBeNull();
@@ -1006,6 +1006,35 @@ describe("Canvas本机登录", () => {
     );
     expect(screen.queryByTestId("configuration-browser")).toBeNull();
     expect(connectCanvasWeb).toHaveBeenCalledOnce();
+  });
+
+  it("本机课程连接和手动令牌申请保持不同官方目标", async () => {
+    vi.mocked(connectCanvasWeb).mockResolvedValue({
+      status: "signed_in",
+      site: "canvas",
+      url: "https://oc.sjtu.edu.cn/",
+    });
+    render(<SettingsView guidedConfiguration="canvas" />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "使用本机登录" }),
+    );
+    const courses = await screen.findByTestId("configuration-browser");
+    expect(courses.getAttribute("aria-label")).toBe("2/7 · Canvas 课程");
+    expect(courses.getAttribute("data-url")).toBe("https://oc.sjtu.edu.cn/");
+    expect(courses.getAttribute("data-preserve-session")).toBe("true");
+    await within(courses).findByText("Canvas 网页已连接。");
+    fireEvent.click(within(courses).getByRole("button", { name: "返回配置" }));
+    fireEvent.click(screen.getByRole("button", { name: "打开账户设置" }));
+    const settings = await screen.findByTestId("configuration-browser");
+    expect(settings.getAttribute("aria-label")).toBe(
+      "2/7 · Canvas 官方账户设置",
+    );
+    expect(settings.getAttribute("data-url")).toBe(
+      "https://oc.sjtu.edu.cn/profile/settings",
+    );
+    expect(settings.getAttribute("data-preserve-session")).toBe("false");
+    expect(connectCanvasWeb).toHaveBeenCalledOnce();
+    expect(saveCredential).not.toHaveBeenCalled();
   });
 
   it("在途禁止重复连接，关闭后的迟到结果不重新打开网页", async () => {
@@ -1024,7 +1053,7 @@ describe("Canvas本机登录", () => {
     finish({
       status: "signed_in",
       site: "canvas",
-      url: "https://oc.sjtu.edu.cn/profile/settings",
+      url: "https://oc.sjtu.edu.cn/",
     });
     await Promise.resolve();
     expect(screen.queryByTestId("configuration-browser")).toBeNull();

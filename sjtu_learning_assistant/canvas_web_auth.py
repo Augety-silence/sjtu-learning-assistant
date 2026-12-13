@@ -1,7 +1,7 @@
 """Private Canvas API-to-WebKit session bootstrap using an existing saved token.
 
 The official session_url is consumed by the native browser only. Public results
-contain fixed business status and a known account-settings address, never tickets.
+contain fixed business status and a known dashboard address, never tickets.
 """
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ import httpx
 
 CANVAS_ORIGIN = 'https://oc.sjtu.edu.cn'
 CANVAS_SETTINGS = CANVAS_ORIGIN + '/profile/settings'
+CANVAS_HOME = CANVAS_ORIGIN + '/'
 CONNECTION_STATUSES = frozenset({'opening', 'signed_in', 'busy', 'cancelled',
     'needs_login', 'missing_token', 'invalid_token', 'forbidden', 'server_error',
     'network_error', 'invalid_response', 'credential_unavailable', 'unsupported'})
@@ -27,7 +28,7 @@ class CanvasWebAuthError(RuntimeError):
 def connection_result(status, *, reused=None):
     result = {'status': status if status in CONNECTION_STATUSES else 'invalid_response', 'site': 'canvas'}
     if result['status'] == 'signed_in':
-        result['url'] = CANVAS_SETTINGS
+        result['url'] = CANVAS_HOME
         if type(reused) is bool: result['reused'] = reused
     return result
 
@@ -115,7 +116,7 @@ class CanvasWebAuth:
         except Exception: raise CanvasWebAuthError('invalid_response') from None
 
     def session_url(self):
-        value = self._get('/login/session_token', params={'return_to': CANVAS_SETTINGS})
+        value = self._get('/login/session_token', params={'return_to': CANVAS_HOME})
         return validate_session_url(value.get('session_url'))
 
     def token_status(self):
@@ -139,7 +140,7 @@ class CanvasWebConnection:
         if self.active: return connection_result('busy')
         self.active = True; self.finished = False
         if not self._current(): return connection_result('cancelled')
-        try: self.navigate(CANVAS_SETTINGS, False)
+        try: self.navigate(CANVAS_HOME, False)
         except Exception:
             self._finish('invalid_response')
             return connection_result('invalid_response')

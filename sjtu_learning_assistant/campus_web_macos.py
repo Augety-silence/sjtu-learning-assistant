@@ -610,7 +610,7 @@ class CampusBrowser:
         if connection is not None: connection.cancel()
 
     def connect_canvas(self, value):
-        from .canvas_web_auth import (CANVAS_ORIGIN, CANVAS_SETTINGS, CANVAS_SESSION_PROBE,
+        from .canvas_web_auth import (CANVAS_ORIGIN, CANVAS_HOME, CANVAS_SESSION_PROBE,
             CanvasWebAuth, CanvasWebConnection, connection_result, validate_session_url)
         identity = value.get('request_id')
         if type(identity) is not str or len(identity) != 32 or any(c not in '0123456789abcdef' for c in identity): return
@@ -648,7 +648,7 @@ class CampusBrowser:
         def navigate(url, private):
             if not current(): return
             if private: validate_session_url(url)
-            elif url != CANVAS_SETTINGS: raise ValueError('fixed Canvas target required')
+            elif url != CANVAS_HOME: raise ValueError('fixed Canvas target required')
             if private: self.canvas_probe_stage = 'session_probe'
             elif self.canvas_probe_stage != 'existing_probe': self.canvas_probe_stage = 'settings_probe'
             self.canvas_private_navigation = private
@@ -672,8 +672,8 @@ class CampusBrowser:
                 latest_parts = urlsplit(str(latest.absoluteString())) if latest else None
                 stable = current() and not self.web.isLoading() and latest_parts == parts
                 self.record_canvas_probe(result if stable and error is None and type(result) is bool else None)
-                if stable and error is None and result is True and parts.path != '/profile/settings':
-                    navigate(CANVAS_SETTINGS, False)
+                if stable and error is None and result is True and (parts.path not in {'/', '/dashboard'} or parts.query or parts.fragment):
+                    navigate(CANVAS_HOME, False)
                     completed(None)
                     return
                 completed(result if stable and error is None and type(result) is bool else None)

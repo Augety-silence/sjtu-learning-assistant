@@ -138,6 +138,51 @@ describe("Gallery 设置页内启动引导", () => {
       "settings_asr_transcribe",
     );
   });
+  it("Canvas本机连接显示课程首页，手动账户设置仍进入令牌申请页", async () => {
+    await renderSettings();
+    await openGuide();
+    advance(1);
+    const canvas = await screen.findByRole("region", { name: "Canvas 配置" });
+    fireEvent.change(within(canvas).getByLabelText("Canvas 令牌"), {
+      target: { value: "gallery-draft-fixture" },
+    });
+    fireEvent.click(
+      within(canvas).getByRole("button", { name: "使用本机登录" }),
+    );
+    const courses = await screen.findByRole("region", {
+      name: "2/7 · Canvas 课程",
+    });
+    await within(courses).findByText("https://oc.sjtu.edu.cn/");
+    await within(courses).findByText("请在 Canvas 官方页面登录。");
+    expect(screen.queryByText("Canvas 网页已连接。")).toBeNull();
+    expect(window.__SJTU_GALLERY_AUDIT__?.calls).not.toContain(
+      "campus_web_open",
+    );
+    expect(window.__SJTU_GALLERY_AUDIT__?.calls).not.toContain(
+      "campus_web_navigate",
+    );
+    fireEvent.click(within(courses).getByRole("button", { name: "返回配置" }));
+    const restored = await screen.findByRole("region", { name: "Canvas 配置" });
+    expect(within(restored).getByLabelText("Canvas 令牌")).toHaveProperty(
+      "value",
+      "gallery-draft-fixture",
+    );
+    fireEvent.click(
+      within(restored).getByRole("button", { name: "打开账户设置" }),
+    );
+    const settings = await screen.findByRole("region", {
+      name: "2/7 · Canvas 官方账户设置",
+    });
+    await within(settings).findByText(
+      "https://oc.sjtu.edu.cn/profile/settings",
+    );
+    expect(window.__SJTU_GALLERY_AUDIT__?.calls).toContain(
+      "campus_web_navigate",
+    );
+    expect(screen.getByText("2 / 7")).toBeTruthy();
+    expect(window.location.hash).toBe("#/settings");
+  });
+
   it("学校AI申请在第四步内打开，返回仍保持学校模型页签", async () => {
     await renderSettings();
     await openGuide();

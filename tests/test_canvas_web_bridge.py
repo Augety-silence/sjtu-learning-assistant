@@ -10,7 +10,7 @@ class CanvasWebBridgeTests(unittest.TestCase):
     def setUp(self):
         self.bridge = DesktopBridge(SimpleNamespace())
         self.campus = Mock()
-        self.campus.connect_canvas.return_value = {"status": "signed_in", "site": "canvas", "url": "https://oc.sjtu.edu.cn/profile/settings", "reused": True}
+        self.campus.connect_canvas.return_value = {"status": "signed_in", "site": "canvas", "url": "https://oc.sjtu.edu.cn/", "reused": True}
         self.bridge._campus_browser = self.campus
 
     def test_empty_request_uses_only_native_saved_connection(self):

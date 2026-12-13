@@ -125,7 +125,8 @@ class CampusWebTests(unittest.TestCase):
     def test_desktop_payload_does_not_allow_arbitrary_urls(self):
         from desktop_app import DesktopBridge
         from sjtu_learning_assistant.dashboard_service import DashboardError
-        bridge=DesktopBridge.__new__(DesktopBridge);bridge._campus_browser,_=self.service()
+        dashboard=Mock();dashboard._effective_settings.return_value=Mock(campus_web_access_mode='confirm')
+        bridge=DesktopBridge(dashboard);bridge._campus_browser,_=self.service()
         for operation,payload in (('open',{'site':'canvas','url':'file:///tmp'}),('clear',{'confirmed':True,'all_accounts':True}),('status',{'cookie':'private'})):
             with self.subTest(operation=operation),self.assertRaises(DashboardError):bridge._campus_web(operation,payload)
         self.assertTrue(bridge._campus_web('status',{})['supported'])

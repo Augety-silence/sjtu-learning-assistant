@@ -465,6 +465,7 @@ class DesktopBridge:
     ) -> None:
         self._service = service
         self._campus_browser: CampusWebService | None = None
+        self._campus_browser_lock = threading.Lock()
         self._learning_service = learning_service
         self._file_picker = file_picker
         self._ics_file_picker = ics_file_picker
@@ -729,13 +730,15 @@ class DesktopBridge:
         }
 
     def _campus_service(self):
-        if self._campus_browser is None:
-            options={}
-            if sys.platform=='darwin' and getattr(self,'_campus_view_provider',None):
-                from sjtu_learning_assistant.campus_web_native_host import native_launcher
-                options['launcher']=native_launcher(self._campus_view_provider)
-            self._campus_browser = CampusWebService(APP_SUPPORT_DIR, **options)
-        return self._campus_browser
+        # Mount, connect and broker status may arrive on different RPC threads.
+        with self._campus_browser_lock:
+            if self._campus_browser is None:
+                options={}
+                if sys.platform=='darwin' and getattr(self,'_campus_view_provider',None):
+                    from sjtu_learning_assistant.campus_web_native_host import native_launcher
+                    options['launcher']=native_launcher(self._campus_view_provider)
+                self._campus_browser = CampusWebService(APP_SUPPORT_DIR, **options)
+            return self._campus_browser
 
     def _campus_web(self, operation: str, payload: Mapping[str, Any]):
         if operation in {"status", "canvas_connect"}:

@@ -87,6 +87,7 @@ const AI_MODELS = [
 ] as const;
 const CONFIGURATION_GUIDE_URL =
   "https://my.feishu.cn/wiki/S1RywYx2gilgEtkOne0cTsqpnzd";
+const CANVAS_DASHBOARD_URL = "https://oc.sjtu.edu.cn/";
 const CANVAS_ACCOUNT_SETTINGS_URL = "https://oc.sjtu.edu.cn/profile/settings";
 const canvasConnectionMessages: Record<string, string> = {
   signed_in: "Canvas 网页已连接。",
@@ -1064,7 +1065,8 @@ function ConfigDialog({
     setCanvasConnection("正在连接 Canvas 网页…");
     setBrowserTarget({
       site: "canvas",
-      title: "Canvas 官方账户设置",
+      url: CANVAS_DASHBOARD_URL,
+      title: "Canvas 课程",
       preserveSession: true,
     });
     try {

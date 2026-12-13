@@ -2,7 +2,7 @@ import json
 import httpx
 import pytest
 from sjtu_learning_assistant.canvas_web_auth import (
-    CANVAS_ORIGIN, CANVAS_SETTINGS, CanvasWebAuth, CanvasWebAuthError,
+    CANVAS_ORIGIN, CANVAS_SETTINGS, CANVAS_HOME, CanvasWebAuth, CanvasWebAuthError,
     CanvasWebConnection, safe_canvas_address, validate_session_url,
 )
 
@@ -23,7 +23,7 @@ def test_official_exchange_keeps_token_in_header_and_fixed_return_target():
     assert result.endswith('ticket=synthetic-ticket')
     request=seen[0]
     assert request.method=='GET' and request.url.path=='/login/session_token'
-    assert dict(request.url.params)=={'return_to': CANVAS_SETTINGS}
+    assert dict(request.url.params)=={'return_to': CANVAS_HOME}
     assert request.headers['Authorization']=='Bearer synthetic-api-token'
     assert 'synthetic-api-token' not in str(request.url) and request.content==b''
 
@@ -82,8 +82,8 @@ class Driver:
 def test_existing_authenticated_cookie_session_is_reused_without_token_read():
     auth=CanvasWebAuth(token_loader=lambda:pytest.fail('must not read token'))
     driver=Driver([True],auth);driver.connection.start();driver.run()
-    assert driver.visits==[(CANVAS_SETTINGS,False)]
-    assert driver.results[-1]=={'status':'signed_in','site':'canvas','url':CANVAS_SETTINGS,'reused':True}
+    assert driver.visits==[(CANVAS_HOME,False)]
+    assert driver.results[-1]=={'status':'signed_in','site':'canvas','url':CANVAS_HOME,'reused':True}
 
 
 def test_saved_token_bootstrap_requires_authenticated_web_evidence():
@@ -131,7 +131,7 @@ def test_one_click_waits_for_false_then_redirect_then_authenticated_session():
     driver=Driver([False,False,False,None,True])
     driver.connection.start();driver.run()
     assert len(driver.visits)==2
-    assert driver.results==[{'status':'signed_in','site':'canvas','url':CANVAS_SETTINGS,'reused':False}]
+    assert driver.results==[{'status':'signed_in','site':'canvas','url':CANVAS_HOME,'reused':False}]
 
 
 def test_persistent_false_after_exchange_expires_without_extending_deadline():

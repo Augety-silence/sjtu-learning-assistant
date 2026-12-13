@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 from unittest.mock import patch
 
 from sjtu_learning_assistant.campus_web import CampusWebService, SITES, PROFILES, navigation_kind, address_target
-from sjtu_learning_assistant.canvas_web_auth import CANVAS_SETTINGS, CanvasWebAuth
+from sjtu_learning_assistant.canvas_web_auth import CANVAS_SETTINGS, CANVAS_HOME, CanvasWebAuth
 
 
 class Process:
@@ -30,7 +30,7 @@ def test_fixed_connect_command_has_no_credential_or_caller_url(tmp_path):
                 pending[1].set()
         threading.Timer(.01,respond).start()
     service._send=send
-    assert service.connect_canvas()=={'status':'signed_in','site':'canvas','url':CANVAS_SETTINGS,'reused':True}
+    assert service.connect_canvas()=={'status':'signed_in','site':'canvas','url':CANVAS_HOME,'reused':True}
     assert service.pending=={}
 
 
@@ -46,14 +46,14 @@ def test_duplicate_clear_unsupported_connect_do_not_start_native(tmp_path):
 
 
 def test_canvas_event_and_opaque_history_are_reconstructed_without_tickets(tmp_path):
-    secret='opaque-synthetic-ticket'
+    secret='fake-ticket'
     events=[{'type':'canvas_connection','result':{'status':'signed_in','site':'evil','session_url':'https://oc.sjtu.edu.cn/'+secret,'url':'https://evil.example/'+secret,'reused':True}},
         {'phase':'loaded','site':'canvas','host':'oc.sjtu.edu.cn','url':'https://oc.sjtu.edu.cn/'+secret,'display_url':'https://oc.sjtu.edu.cn/'+secret+'?token=private'}]
     process=Process('\n'.join(json.dumps(event) for event in events));service=CampusWebService(tmp_path,supported=True)
     service.processes['default']=process;service._read_events('default',process)
     result=service.status(include_address=True)
     assert secret not in json.dumps(result) and 'private' not in json.dumps(result)
-    assert result['canvas_connection']=={'status':'signed_in','site':'canvas','url':CANVAS_SETTINGS,'reused':True}
+    assert result['canvas_connection']=={'status':'signed_in','site':'canvas','url':CANVAS_HOME,'reused':True}
     assert result['states'][0]['display_url']=='https://oc.sjtu.edu.cn/'
 
 
@@ -130,17 +130,17 @@ def browser_fixture(reused):
     return browser,scheduler
 
 
-def test_native_cookie_reuse_goes_to_settings_with_real_probe_only():
+def test_native_cookie_reuse_goes_to_dashboard_with_real_probe_only():
     browser,scheduler=browser_fixture(True)
     with patch('sjtu_learning_assistant.canvas_web_auth.CanvasWebAuth',return_value=CanvasWebAuth(token_loader=lambda: (_ for _ in ()).throw(AssertionError('token read forbidden')))):
         browser.connect_canvas({'request_id':'a'*32});scheduler.run()
     events=[json.loads(line) for line in browser.event_stream.getvalue().splitlines()]
     result=next(event['result'] for event in events if event.get('type')=='canvas_connection')
     assert result['status']=='signed_in' and result['reused'] is True
-    assert browser.web.visits==[CANVAS_SETTINGS]
+    assert browser.web.visits==[CANVAS_HOME]
 
 
-def test_native_bootstrap_ticket_never_escapes_events_and_account_page_is_verified():
+def test_native_bootstrap_ticket_never_escapes_events_and_dashboard_is_verified():
     browser,scheduler=browser_fixture(False)
     auth=SimpleNamespace(session_url=lambda:'https://oc.sjtu.edu.cn/opaque-synthetic-ticket?private=x')
     with patch('sjtu_learning_assistant.canvas_web_auth.CanvasWebAuth',return_value=auth):
@@ -150,7 +150,7 @@ def test_native_bootstrap_ticket_never_escapes_events_and_account_page_is_verifi
     events=[json.loads(line) for line in output.splitlines()]
     result=next(event['result'] for event in events if event.get('type')=='canvas_connection')
     assert result['status']=='signed_in' and result['reused'] is False
-    assert browser.web.visits[-1]==CANVAS_SETTINGS and browser.auth=='signed_in'
+    assert browser.web.visits[-1]==CANVAS_HOME and browser.auth=='signed_in'
 
 
 def test_native_cancel_discards_queued_bootstrap_before_navigation():
@@ -159,7 +159,7 @@ def test_native_cancel_discards_queued_bootstrap_before_navigation():
     with patch('sjtu_learning_assistant.canvas_web_auth.CanvasWebAuth',return_value=auth):
         browser.connect_canvas({'request_id':'a'*32})
         browser.cancel_canvas_connection();scheduler.run()
-    assert browser.web.visits==[CANVAS_SETTINGS]
+    assert browser.web.visits==[CANVAS_HOME]
     assert '"status": "cancelled"' in browser.event_stream.getvalue()
 
 
@@ -173,7 +173,7 @@ def test_generic_rpc_cannot_read_private_bootstrap_or_revisited_ticket():
         assert 'needs_login' in output and 'synthetic-ticket' not in output
 
 
-def test_native_one_click_recovers_from_false_and_redirect_then_verifies_settings():
+def test_native_one_click_recovers_from_false_and_redirect_then_verifies_dashboard():
     browser,scheduler=browser_fixture(False)
     auth=SimpleNamespace(session_url=lambda:'https://oc.sjtu.edu.cn/opaque-synthetic-ticket?private=x')
     answers=[False,False,None,True]
@@ -187,8 +187,8 @@ def test_native_one_click_recovers_from_false_and_redirect_then_verifies_setting
         browser.connect_canvas({'request_id':'a'*32});scheduler.run()
     events=[json.loads(line) for line in browser.event_stream.getvalue().splitlines()]
     results=[event['result'] for event in events if event.get('type')=='canvas_connection']
-    assert results==[{'status':'signed_in','site':'canvas','url':CANVAS_SETTINGS,'reused':False}]
-    assert browser.web.visits[-1]==CANVAS_SETTINGS and browser.auth=='signed_in'
+    assert results==[{'status':'signed_in','site':'canvas','url':CANVAS_HOME,'reused':False}]
+    assert browser.web.visits[-1]==CANVAS_HOME and browser.auth=='signed_in'
     assert browser.canvas_private_navigation is False
     assert 'synthetic-ticket' not in browser.event_stream.getvalue()
 
@@ -292,3 +292,43 @@ def test_cancelled_native_async_probe_cannot_navigate_or_replace_last_snapshot()
     pending[0](True,None)
     assert browser.web.visits==visits
     assert browser.latest_canvas_probe==before
+
+
+def test_native_login_uses_dashboard_when_account_settings_requires_password():
+    browser,scheduler=browser_fixture(True)
+    load=browser.web.loadRequest_
+    def protected_settings(url):
+        if url=='https://oc.sjtu.edu.cn/profile/settings':
+            browser.web.visits.append(url)
+            browser.web.url='https://oc.sjtu.edu.cn/login/canvas?requires_password=1'
+            scheduler.callLater(0,browser.emit,'loaded',browser.web)
+        else:load(url)
+    browser.web.loadRequest_=protected_settings
+    auth=SimpleNamespace(session_url=lambda:'https://oc.sjtu.edu.cn/opaque-synthetic-ticket')
+    with patch('sjtu_learning_assistant.canvas_web_auth.CanvasWebAuth',return_value=auth):
+        browser.connect_canvas({'request_id':'a'*32});scheduler.run()
+    events=[json.loads(line) for line in browser.event_stream.getvalue().splitlines()]
+    results=[event['result'] for event in events if event.get('type')=='canvas_connection']
+    assert results==[{'status':'signed_in','site':'canvas','url':'https://oc.sjtu.edu.cn/','reused':True}]
+    assert browser.web.visits==['https://oc.sjtu.edu.cn/']
+
+
+def test_bootstrap_dashboard_query_is_removed_before_web_login_success():
+    browser,scheduler=browser_fixture(False)
+    load=browser.web.loadRequest_
+    def landing(url):
+        if 'opaque-synthetic-ticket' in url:
+            browser.web.visits.append(url);browser.web.signed=True
+            browser.web.url='https://oc.sjtu.edu.cn/?login_success=1'
+            scheduler.callLater(0,browser.emit,'loaded',browser.web)
+        else:load(url)
+    browser.web.loadRequest_=landing
+    auth=SimpleNamespace(session_url=lambda:'https://oc.sjtu.edu.cn/opaque-synthetic-ticket')
+    with patch('sjtu_learning_assistant.canvas_web_auth.CanvasWebAuth',return_value=auth):
+        browser.connect_canvas({'request_id':'a'*32});scheduler.run()
+    assert browser.web.url==CANVAS_HOME
+    assert browser.web.visits[-1]==CANVAS_HOME
+    assert browser.canvas_private_navigation is False
+    events=[json.loads(line) for line in browser.event_stream.getvalue().splitlines()]
+    results=[event['result'] for event in events if event.get('type')=='canvas_connection']
+    assert results==[{'status':'signed_in','site':'canvas','url':CANVAS_HOME,'reused':False}]
