@@ -54,6 +54,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/Tabs";
 import {
   authorizeUnifiedKeychain,
   checkForUpdates,
+  connectCanvasWeb,
   deleteCredential,
   exportDebugBundle,
   getSettings,
@@ -126,10 +127,12 @@ export function SettingsView({
   onThemeModeChange,
   initialSection,
   guidedConfiguration,
+  guideStep,
   onConfigurationClosed,
 }: {
   initialSection?: string;
-  guidedConfiguration?: ConfigKind;
+  guidedConfiguration?: ConfigKind | "speech";
+  guideStep?: number;
   onConfigurationClosed?: () => void;
   onArchiveChanged?: () => void;
   onThemeModeChange?: (mode: ThemeMode) => void;
@@ -138,7 +141,8 @@ export function SettingsView({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [setupTarget, setSetupTarget] = useState<ConfigKind | null>(() => {
-    if (guidedConfiguration) return guidedConfiguration;
+    if (guidedConfiguration)
+      return guidedConfiguration === "speech" ? null : guidedConfiguration;
     const canvas = takeCanvasSetupRequest();
     const school = takeSchoolModelSetupRequest();
     return canvas ? "canvas" : school ? "ai" : null;
@@ -516,6 +520,7 @@ export function SettingsView({
         <ConfigDialog
           kind={editing}
           inline={Boolean(guidedConfiguration)}
+          guideStep={guideStep}
           forceSchoolSource={schoolTargetActive}
           saved={editing === "ai" ? status.ai_key_saved : savedByKind[editing]}
           busy={Boolean(busy)}
@@ -557,6 +562,35 @@ export function SettingsView({
       )}
     </AnimatePresence>
   );
+  if (guidedConfiguration === "speech")
+    return (
+      <section
+        className="config-dialog speech-config-inline"
+        aria-label="语音配置"
+      >
+        <header>
+          <h3>语音配置</h3>
+        </header>
+        <ASRSettingsPanel
+          guided
+          guideStep={guideStep}
+          status={status}
+          onChange={applyStatus}
+          onBusyChange={handleASRBusy}
+          onSaved={onConfigurationClosed}
+        />
+        <footer className="config-dialog-footer">
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={Boolean(busy)}
+            onClick={onConfigurationClosed}
+          >
+            返回引导
+          </Button>
+        </footer>
+      </section>
+    );
   if (guidedConfiguration) return configuration;
 
   return (
@@ -920,6 +954,7 @@ export function SettingsView({
 
 function ConfigDialog({
   inline = false,
+  guideStep,
   forceSchoolSource = false,
   kind,
   saved,
@@ -942,6 +977,7 @@ function ConfigDialog({
   onSchoolModel,
 }: {
   inline?: boolean;
+  guideStep?: number;
   forceSchoolSource?: boolean;
   kind: ConfigKind;
   saved: boolean;
@@ -992,6 +1028,65 @@ function ConfigDialog({
       url,
       title: site === "canvas" ? "Canvas 官方账户设置" : "致远一号官方申请",
     });
+  };
+  const [canvasConnecting, setCanvasConnecting] = useState(false);
+  const [canvasConnection, setCanvasConnection] = useState("");
+  const canvasRequest = useRef(0);
+  const canvasPending = useRef(false);
+  useEffect(
+    () => () => {
+      canvasRequest.current += 1;
+    },
+    [],
+  );
+  const connectLocalCanvas = async () => {
+    if (busy || canvasPending.current) return;
+    const request = ++canvasRequest.current;
+    canvasPending.current = true;
+    setCanvasConnecting(true);
+    setCanvasConnection("");
+    try {
+      const result = await connectCanvasWeb();
+      if (request !== canvasRequest.current) return;
+      const messages: Record<string, string> = {
+        signed_in: "Canvas 网页已连接。",
+        opening: "正在打开 Canvas 登录页。",
+        needs_login: "请在 Canvas 官方页面登录。",
+        missing_token: "未保存 Canvas 令牌，可手动配置。",
+        invalid_token: "Canvas 令牌已失效，请重新配置。",
+        forbidden: "Canvas 登录权限不足，可手动登录。",
+        network_error: "Canvas 网络未连接，请稍后重试。",
+        invalid_response: "未确认 Canvas 连接状态，可手动登录。",
+        busy: "Canvas 正在连接，请稍后重试。",
+        cancelled: "已取消连接，可继续手动配置。",
+        unsupported: "当前平台不支持本机连接，可手动登录。",
+        server_error: "Canvas 服务暂不可用，请稍后重试。",
+        credential_unavailable: "本机凭据暂不可用，可手动配置。",
+      };
+      setCanvasConnection(
+        messages[result.status] ?? "未确认 Canvas 连接状态，可手动登录。",
+      );
+      if (result.status === "signed_in") {
+        openConfigurationBrowser("canvas", CANVAS_ACCOUNT_SETTINGS_URL);
+      } else if (
+        result.status === "opening" ||
+        result.status === "needs_login"
+      ) {
+        openConfigurationBrowser("canvas");
+      }
+    } catch (reason) {
+      if (request === canvasRequest.current)
+        setCanvasConnection(
+          reason instanceof Error
+            ? reason.message
+            : "Canvas 暂时无法连接，可手动登录。",
+        );
+    } finally {
+      if (request === canvasRequest.current) {
+        canvasPending.current = false;
+        setCanvasConnecting(false);
+      }
+    }
   };
   const schoolMode = kind === "ai" && aiSource === "school";
   const canSave = kind === "ai" || Boolean(secret.trim());
@@ -1130,8 +1225,15 @@ function ConfigDialog({
                 <div className="canvas-connection-actions">
                   <Button
                     type="button"
+                    disabled={busy || canvasConnecting}
+                    onClick={() => void connectLocalCanvas()}
+                  >
+                    {canvasConnecting ? "连接中…" : "使用本机登录"}
+                  </Button>
+                  <Button
+                    type="button"
                     variant="outline"
-                    disabled={busy}
+                    disabled={busy || canvasConnecting}
                     onClick={() =>
                       openConfigurationBrowser(
                         "canvas",
@@ -1142,6 +1244,7 @@ function ConfigDialog({
                     打开账户设置
                   </Button>
                 </div>
+                {canvasConnection && <p role="status">{canvasConnection}</p>}
                 <details className="canvas-token-guide">
                   <summary>令牌说明</summary>
                   <p>仅支持个人令牌；多人接入需学校 OAuth 授权。</p>
@@ -1274,7 +1377,10 @@ function ConfigDialog({
                 {inline ? "返回引导" : schoolMode ? "完成" : "取消"}
               </Button>
               {!schoolMode && (
-                <Button type="submit" disabled={busy || !canSave}>
+                <Button
+                  type="submit"
+                  disabled={busy || canvasConnecting || !canSave}
+                >
                   {busyAction === "save" ? "保存中…" : "保存配置"}
                 </Button>
               )}
@@ -1287,7 +1393,7 @@ function ConfigDialog({
           inline={inline}
           site={browserTarget.site}
           url={browserTarget.url}
-          title={`${inline ? (kind === "canvas" ? "2/7 · " : "5/7 · ") : ""}${browserTarget.title}`}
+          title={`${inline ? `${guideStep ?? (kind === "canvas" ? 2 : 4)}/7 · ` : ""}${browserTarget.title}`}
           backLabel="返回配置"
           onClose={() => setBrowserTarget(null)}
         />

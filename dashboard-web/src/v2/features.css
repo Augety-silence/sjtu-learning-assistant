@@ -3,9 +3,9 @@
 :root[data-ui-release="2"] .section-stack{display:flex;flex-direction:column;gap:20px;min-width:0}
 :root[data-ui-release="2"] .section-header{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px}
 :root[data-ui-release="2"] .heading-with-info{display:flex;align-items:center;gap:8px}
-:root[data-ui-release="2"] .v2-button-default{background:var(--action-primary)!important;color:#fff;border-color:var(--action-primary)!important}
-:root[data-ui-release="2"] .v2-button-ghost{border-color:transparent!important;background:transparent!important}
-:root[data-ui-release="2"] .v2-button-link{border:0!important;background:transparent!important;color:var(--v2-accent);padding:2px 5px;min-height:28px}
+:root[data-ui-release="2"] .v2-button-default{background:var(--action-primary);color:#fff;border-color:var(--action-primary)}
+:root[data-ui-release="2"] .v2-button-ghost{border-color:transparent;background:transparent}
+:root[data-ui-release="2"] .v2-button-link{border:0;background:transparent;color:var(--v2-accent);padding:2px 5px;min-height:28px}
 :root[data-ui-release="2"] .v2-button-size-icon{width:32px;padding:4px;flex:none}
 :root[data-ui-release="2"] .v2-tabs>[data-state=active]{background:var(--v2-bg);color:var(--v2-ink);box-shadow:0 1px 3px #17233314}
 :root[data-ui-release="2"] .selection-indicator{display:none}

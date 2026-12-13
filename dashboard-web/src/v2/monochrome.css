@@ -1,43 +1,42 @@
 @import "../ui/styles/tokens-monochrome.css";
-/* 2.0 所有页面的交互颜色契约；最后加载，覆盖旧页面的颜色。 */
-:root[data-ui-release="2"] .v2-button {color:var(--v2-ink);background:var(--v2-bg)!important;border-color:var(--v2-line)!important
+/* 晚载颜色契约：中性表面、浅色常规操作与克制的关键操作。 */
+:root[data-ui-release="2"] {
+ --primary:var(--v2-accent);--primary-foreground:#fff;--app-blue:var(--v2-accent);--action-primary:var(--v2-accent);--focus-ring:var(--v2-accent);
+ --button-soft:#edf2f8;--button-ink:#294d76;--button-hover:#e2ebf5;--button-primary:#335f96;--button-primary-hover:#2a507f;
+ --button-disabled-surface:#edf0f3;--button-disabled-ink:#687383;--ai-source-link:#2563a8;--ai-source-link-hover:#1f518b;
 }
-:root[data-ui-release="2"] .v2-button-default, :root[data-ui-release="2"] .v2-button.primary {color:var(--v2-bg);background:var(--v2-ink)!important;border-color:var(--v2-ink)!important
+:root[data-ui-release="2"][data-theme-mode="aime"] {
+ --v2-accent:#335f96;--v2-sidebar:#f3f5f7;--v2-soft:#f1f4f7;--v2-selected:#e8eff7;--v2-line:#e3e8ee;--focus-ring:var(--v2-accent);--status-info:var(--v2-accent);
 }
-:root[data-ui-release="2"] .v2-button-default:hover, :root[data-ui-release="2"] .v2-button.primary:hover {background:#343434!important;color:#fff
+:root[data-ui-release="2"][data-theme="dark"] {
+ --v2-accent:#9bc0ef;--v2-sidebar:#18202a;--v2-soft:#27313f;--v2-selected:#2b3d53;--v2-line:#354151;
+ --button-soft:#293b50;--button-ink:#d0e2fa;--button-hover:#344a63;--button-primary:#476d9e;--button-primary-hover:#527bad;
+ --button-disabled-surface:#293340;--button-disabled-ink:#acb7c7;--ai-source-link:#9bc0ef;--ai-source-link-hover:#c6dcfa;
 }
-:root[data-ui-release="2"] .v2-button-outline:hover, :root[data-ui-release="2"] .v2-button-ghost:hover {background:var(--v2-soft)!important;color:var(--v2-ink)
-}
-:root[data-ui-release="2"] button:disabled, :root[data-ui-release="2"] .v2-button:disabled {opacity:1;color:#454545!important;background:#ededed!important;border-color:#d5d5d5!important;cursor:default
-}
-:root[data-ui-release="2"] button:focus-visible {outline-color:var(--v2-ink)
-}
-:root[data-ui-release="2"] button[aria-selected=true], :root[data-ui-release="2"] button[aria-pressed=true], :root[data-ui-release="2"] button[data-state=active], :root[data-ui-release="2"] button.is-selected, :root[data-ui-release="2"] .v2-sidebar button[aria-current=page] {font-weight:650
-}
-:root[data-ui-release="2"] .assignment-submit-workspace :is(h4,label,p,small), :root[data-ui-release="2"] .submission-forms {color:var(--v2-ink)
-}
-:root[data-ui-release="2"] .submission-forms button:hover:not(:disabled) {color:#fff;background:#343434!important
-}
-:root[data-ui-release="2"] .ai-composer-actions>button:last-child {background:var(--v2-ink);color:var(--v2-bg)
-}
-:root[data-ui-release="2"] .ai-composer-actions>button:last-child:disabled {background:#ededed!important;color:#454545!important
-}
-:root[data-ui-release="2"] .ai-composer-actions>.ai-stop-button:last-child {background:var(--v2-ink);color:var(--v2-bg)
-}
-:root[data-ui-release="2"] .ui2-tabbar [aria-selected=true], :root[data-ui-release="2"] .v2-tabs [aria-selected=true], :root[data-ui-release="2"] .v2-tabs [data-state=active] {background:var(--v2-bg);color:var(--v2-ink);font-weight:650
-}
-:root[data-ui-release="2"] input[type=checkbox], :root[data-ui-release="2"] input[type=radio], :root[data-ui-release="2"] input[type=range] {accent-color:var(--v2-ink)
-}
-:root[data-ui-release="2"] .video-player-shell button:disabled {background:#333!important;color:#eee!important;border-color:#555!important
-}
-:root[data-ui-release="2"] .video-player-shell .video-tool-panel button:not(:disabled) {color:#fff
-}
-:root[data-ui-release="2"][data-theme=dark] button:disabled {color:#dedede!important;background:#333!important;border-color:#555!important
-}
-:root[data-ui-release="2"][data-theme=dark] .v2-button-default:hover {background:#ddd!important;color:#171717
-}
-
-:root[data-ui-release="2"] .ai-workspace-new-chat {background:var(--v2-ink)!important;color:var(--v2-bg)!important}
+:root[data-ui-release="2"] .v2-button {color:var(--v2-ink);background:transparent;border:1px solid transparent;box-shadow:none}
+:root[data-ui-release="2"] .v2-button-default {color:var(--button-ink);background:var(--button-soft)}
+:root[data-ui-release="2"] .v2-button-default:hover:not(:disabled) {background:var(--button-hover)}
+:root[data-ui-release="2"] .v2-button-outline {background:var(--v2-bg);border-color:var(--v2-line)}
+:root[data-ui-release="2"] :is(.v2-button-outline,.v2-button-ghost):hover:not(:disabled) {background:var(--v2-soft);color:var(--v2-ink)}
+:root[data-ui-release="2"] .v2-button-link {background:transparent;color:var(--v2-accent)}
+:root[data-ui-release="2"] .v2-button.primary {color:#fff;background:var(--button-primary)}
+:root[data-ui-release="2"] .v2-button.primary:hover:not(:disabled) {background:var(--button-primary-hover)}
+/* 发送与引导继续具有明确的提交/推进语义，其他默认按钮保持浅色。 */
+:root[data-ui-release="2"] :is(.startup-guide-footer,.startup-guide-actions,.config-dialog-footer,.drive-dialog-footer) .v2-button-default {color:#fff;background:var(--button-primary)}
+:root[data-ui-release="2"] :is(.startup-guide-footer,.startup-guide-actions,.config-dialog-footer,.drive-dialog-footer) .v2-button-default:hover:not(:disabled) {background:var(--button-primary-hover)}
+:root[data-ui-release="2"] .v2-button:disabled {opacity:1;color:var(--button-disabled-ink);background:var(--button-disabled-surface);border-color:transparent;cursor:default}
+:root[data-ui-release="2"] button:focus-visible {outline-color:var(--focus-ring)}
+:root[data-ui-release="2"] :is(button[aria-selected=true],button[data-state=active],button.is-selected), :root[data-ui-release="2"] .v2-sidebar button[aria-current=page] {font-weight:600}
+:root[data-ui-release="2"] .assignment-submit-workspace :is(h4,label,p,small), :root[data-ui-release="2"] .submission-forms {color:var(--v2-ink)}
+:root[data-ui-release="2"] .submission-forms button:hover:not(:disabled) {color:var(--button-ink);background:var(--button-hover)}
+:root[data-ui-release="2"] .ai-composer-actions>button:last-child {background:var(--button-primary);color:#fff}
+:root[data-ui-release="2"] .ai-composer-actions>button:last-child:disabled {background:var(--button-disabled-surface);color:var(--button-disabled-ink)}
+:root[data-ui-release="2"] .ai-composer-actions>.ai-stop-button:last-child {background:var(--v2-soft);color:var(--v2-ink)}
+:root[data-ui-release="2"] :is(.ui2-tabbar,.v2-tabs) :is([aria-selected=true],[data-state=active]) {background:var(--v2-selected);color:var(--v2-ink);font-weight:600;box-shadow:none}
+:root[data-ui-release="2"] :is(input[type=checkbox],input[type=radio],input[type=range]) {accent-color:var(--v2-accent)}
+:root[data-ui-release="2"] .video-player-shell button:disabled {background:#333;color:#ddd;border-color:#555}
+:root[data-ui-release="2"] .video-player-shell .video-tool-panel button:not(:disabled) {color:#fff}
+:root[data-ui-release="2"] .ai-workspace-new-chat {background:var(--button-soft);color:var(--button-ink)}
 
 /* AI 检索来源链接单独使用蓝色，便于识别和打开。 */
 :root[data-ui-release="2"] .ai-markdown a:is([href^="https://" i], [href^="http://" i]) {

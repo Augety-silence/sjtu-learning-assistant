@@ -88,10 +88,10 @@ function find(doc: Document, step: GalleryStep): Element | undefined {
           : e.getAttribute("aria-label") || e.textContent) || ""
       ).trim();
       return (
-        visible(e) &&
         (step.kind === "observe" || !("disabled" in e && e.disabled)) &&
         (!step.text ||
-          (step.exact ? label === step.text : label.includes(step.text)))
+          (step.exact ? label === step.text : label.includes(step.text))) &&
+        visible(e)
       );
     });
     if (target) return target;
@@ -141,6 +141,15 @@ function ready(doc: Document, step: GalleryStep) {
           (!video.paused && video.currentTime > 0)),
     );
   });
+}
+/** 播放只比较文字和对话框，完整控件与媒体审计仍由 pageEvidence 提供。 */
+function stepEvidence(doc: Document) {
+  const content = documents(doc)[0];
+  return {
+    text: (content.body?.innerText || "").slice(0, 6000),
+    dialogs: content.querySelectorAll("[role='dialog'],[role='alertdialog']")
+      .length,
+  };
 }
 export function pageEvidence(doc: Document) {
   const content = documents(doc)[0];
@@ -232,7 +241,7 @@ export async function playGalleryStep(
         after: targetEvidence(achieved),
       };
   }
-  const before = pageEvidence(doc);
+  const before = stepEvidence(doc);
   const reducedMotion =
     options.reducedMotion ??
     Boolean(
@@ -286,7 +295,7 @@ export async function playGalleryStep(
       i++
     ) {
       if (signal.aborted) throw new DOMException("播放已停止", "AbortError");
-      const evidence = pageEvidence(doc);
+      const evidence = stepEvidence(doc);
       const matched = step.selector ? find(doc, step) : undefined;
       const matches = step.absent
         ? !matched
@@ -403,7 +412,7 @@ export async function playGalleryStep(
           : null;
     const issue = targetIssue();
     if (issue) return { label: step.label, status: "failed", detail: issue };
-    const operationBefore = pageEvidence(doc);
+    const operationBefore = stepEvidence(doc);
     const targetBefore = targetEvidence(target);
     if (current.kind === "input") {
       const input = target as
@@ -518,7 +527,7 @@ export async function playGalleryStep(
       (target as HTMLElement).click();
     }
     await delay(reducedMotion ? 0 : 500);
-    const after = pageEvidence(doc);
+    const after = stepEvidence(doc);
     const targetAfter = targetEvidence(target);
     const changed =
       operationBefore.text !== after.text ||

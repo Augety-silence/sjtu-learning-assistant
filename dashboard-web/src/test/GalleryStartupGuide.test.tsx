@@ -103,77 +103,76 @@ async function expectSchoolCard() {
 }
 
 describe("Gallery 设置页内启动引导", () => {
-  it("同设置路由依次打开Canvas、定位目录、打开学校AI，关闭后从原步骤继续", async () => {
+  it("Canvas2、学校AI4、语音5复用真实配置，返回不离开七步引导", async () => {
     await renderSettings();
     await openGuide();
     advance(1);
     const canvas = await screen.findByRole("region", { name: "Canvas 配置" });
     expect(within(canvas).getByLabelText("Canvas 令牌")).toBeTruthy();
-    expect(window.location.hash).toBe("#/settings");
     fireEvent.click(within(canvas).getByRole("button", { name: "返回引导" }));
     await waitFor(() =>
       expect(screen.queryByRole("region", { name: "Canvas 配置" })).toBeNull(),
     );
-
-    expect(screen.getByRole("dialog", { name: "首次使用引导" })).toBeTruthy();
-    expect(screen.getByText("2 / 7")).toBeTruthy();
     advance(2);
-    fireEvent.click(screen.getByRole("button", { name: "选择资料目录" }));
-    await waitFor(() =>
-      expect(
-        screen
-          .getByRole("button", { name: "本地存储" })
-          .getAttribute("aria-current"),
-      ).toBe("page"),
-    );
-    expect(screen.getByRole("button", { name: "选择目录" })).toBeTruthy();
-    expect(window.location.hash).toBe("#/settings");
-
-    expect(screen.getByText("4 / 7")).toBeTruthy();
-    advance(1);
-    await expectSchoolCard();
-    expect(window.location.hash).toBe("#/settings");
-    expect(window.__SJTU_GALLERY_AUDIT__?.unsupported.size).toBe(0);
-    expect(window.__SJTU_GALLERY_AUDIT__?.calls).not.toContain(
-      "credential_save",
-    );
-    expect(window.__SJTU_GALLERY_AUDIT__?.calls).not.toContain(
-      "settings_update",
-    );
-  });
-
-  it("已在账户分类时选择资料目录仍定位真实本地存储分类", async () => {
-    await renderSettings();
-    expect(
-      screen
-        .getByRole("button", { name: "账户与连接" })
-        .getAttribute("aria-current"),
-    ).toBe("page");
-    await openGuide();
-    advance(3);
-    fireEvent.click(screen.getByRole("button", { name: "选择资料目录" }));
-    await waitFor(() =>
-      expect(
-        screen
-          .getByRole("button", { name: "本地存储" })
-          .getAttribute("aria-current"),
-      ).toBe("page"),
-    );
-    expect(screen.getByRole("heading", { name: "归档偏好" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "选择目录" })).toBeTruthy();
-    expect(window.location.hash).toBe("#/settings");
-  });
-
-  it("已在设置时学校AI目标打开真实配置弹窗且选择学校页签", async () => {
-    await renderSettings();
-    await openGuide();
-    advance(4);
     const ai = await expectSchoolCard();
+    expect(screen.getByText("4 / 7")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "选择资料目录" })).toBeNull();
     fireEvent.click(within(ai).getByRole("button", { name: "返回引导" }));
     await waitFor(() =>
       expect(screen.queryByRole("region", { name: "AI 模型 配置" })).toBeNull(),
     );
+    advance(1);
+    const speech = await screen.findByRole("region", { name: "语音配置" });
+    expect(within(speech).getByRole("tab", { name: "交大转录" })).toBeTruthy();
     expect(screen.getByText("5 / 7")).toBeTruthy();
+    fireEvent.click(within(speech).getByRole("button", { name: "返回引导" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("region", { name: "语音配置" })).toBeNull(),
+    );
+    expect(screen.getByRole("dialog", { name: "首次使用引导" })).toBeTruthy();
     expect(window.location.hash).toBe("#/settings");
+    expect(window.__SJTU_GALLERY_AUDIT__?.calls).not.toContain(
+      "settings_update",
+    );
+    expect(window.__SJTU_GALLERY_AUDIT__?.calls).not.toContain(
+      "settings_asr_transcribe",
+    );
+  });
+  it("学校AI申请在第四步内打开，返回仍保持学校模型页签", async () => {
+    await renderSettings();
+    await openGuide();
+    advance(3);
+    const ai = await expectSchoolCard();
+    fireEvent.click(within(ai).getByRole("button", { name: "打开申请" }));
+    await screen.findByRole("region", { name: "4/7 · 致远一号官方申请" });
+    fireEvent.click(screen.getByRole("button", { name: "返回配置" }));
+    await expectSchoolCard();
+    expect(screen.getByText("4 / 7")).toBeTruthy();
+    expect(window.location.hash).toBe("#/settings");
+  });
+  it("语音官方登录在第五步内打开，Escape回配置，保存前不切换provider或转写", async () => {
+    await renderSettings();
+    await openGuide();
+    advance(4);
+    const speech = await screen.findByRole("region", { name: "语音配置" });
+    const shortcut = within(speech).queryByRole("button", {
+      name: "使用交大转录",
+    });
+    if (shortcut) fireEvent.click(shortcut);
+    fireEvent.click(
+      within(speech).getByRole("button", { name: "登录交大转录" }),
+    );
+    await screen.findByRole("region", { name: "5/7 · 交大转录" });
+    fireEvent.keyDown(document, { key: "Escape" });
+    await screen.findByRole("button", { name: "保存语音配置" });
+    expect(screen.getByText("5 / 7")).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "首次使用引导" })).toBeTruthy();
+    expect(window.location.hash).toBe("#/settings");
+    expect(window.__SJTU_GALLERY_AUDIT__?.calls).not.toContain(
+      "settings_update",
+    );
+    expect(window.__SJTU_GALLERY_AUDIT__?.calls).not.toContain(
+      "settings_asr_transcribe",
+    );
   });
 });

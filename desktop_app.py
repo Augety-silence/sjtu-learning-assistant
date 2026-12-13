@@ -494,6 +494,7 @@ class DesktopBridge:
             'school_model_check': lambda payload: self._school_model_api('check', payload),
             'school_model_import': lambda payload: self._school_model_api('import', payload),
             **{f"shuiyuan_{op}": (lambda payload, operation=op: self._shuiyuan(operation, payload)) for op in ("status", "list", "search", "read")},
+            "canvas_web_connect": lambda payload: self._campus_web("canvas_connect", payload),
             "campus_web_status": lambda payload: self._campus_web("status", payload),
             "campus_web_open": lambda payload: self._campus_web("open", payload),
             "campus_web_clear": lambda payload: self._campus_web("clear", payload),
@@ -737,7 +738,7 @@ class DesktopBridge:
         return self._campus_browser
 
     def _campus_web(self, operation: str, payload: Mapping[str, Any]):
-        if operation == "status":
+        if operation in {"status", "canvas_connect"}:
             _empty_payload(payload)
         elif operation == "open":
             _only_keys(payload, {"site", "profile"})
@@ -753,6 +754,8 @@ class DesktopBridge:
         else:
             _only_keys(payload, {"profile", "confirmed"})
         self._campus_service()
+        if operation == "canvas_connect":
+            return self._campus_browser.connect_canvas()
         if operation == "status":
             mode=self._service._effective_settings().campus_web_access_mode if hasattr(self,"_service") else "confirm"
             return dict(self._campus_browser.status(include_address=True),access_mode=mode)

@@ -2040,3 +2040,25 @@ export function listDriveShares(page = 1) {
 export function deleteDriveShare(id: string) {
   return invoke<{ id: string; revoked: boolean }>("drive_share_delete", { id });
 }
+
+export type CanvasWebConnection = {
+  status:
+    | "signed_in"
+    | "opening"
+    | "needs_login"
+    | "missing_token"
+    | "invalid_token"
+    | "forbidden"
+    | "server_error"
+    | "credential_unavailable"
+    | "network_error"
+    | "invalid_response"
+    | "busy"
+    | "cancelled"
+    | "unsupported";
+  site: "canvas";
+  url?: string;
+  reused?: boolean;
+};
+export const connectCanvasWeb = () =>
+  invoke<CanvasWebConnection>("canvas_web_connect", {});

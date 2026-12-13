@@ -342,6 +342,12 @@ export function createPreviewBridge(
           });
         if (action === "school_model_import")
           return fail("仿真未核实获批申请，不能导入或冒充模型连接通过。");
+        if (action === "canvas_web_connect")
+          return succeed({
+            status: "needs_login",
+            site: "canvas",
+            preview: true,
+          });
         if (action === "campus_web_status")
           return succeed({
             supported: true,

@@ -32,7 +32,7 @@ vi.mock("@/components/SettingsView", () => ({
     guidedConfiguration?: string;
     onConfigurationClosed?: () => void;
   }) => (
-    <section aria-label="设置页面">
+    <section aria-label="设置页面" data-configuration={guidedConfiguration}>
       <h1>设置</h1>
       {guidedConfiguration && (
         <button type="button" onClick={onConfigurationClosed}>
@@ -281,9 +281,7 @@ describe("App 首次使用引导", () => {
     expect(screen.queryByRole("dialog", { name: "首次使用引导" })).toBeNull();
     await openManual();
     expect(screen.getByText("4 / 7")).toBeTruthy();
-    expect(
-      screen.getByRole("heading", { name: "选择本地资料目录" }),
-    ).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "连接学校 AI" })).toBeTruthy();
   });
 
   it("完成后跨App重开保持完成标记，仅手动打开引导", async () => {
@@ -301,7 +299,7 @@ describe("App 首次使用引导", () => {
     expect(updateSettings).not.toHaveBeenCalled();
   });
 
-  it.each([2, 5])(
+  it.each([2, 4, 5])(
     "第%s步在向导内打开配置，关闭直接回原步骤且不改路由",
     async (step) => {
       seedMarker("active", step);
@@ -319,7 +317,12 @@ describe("App 首次使用引导", () => {
       await waitFor(() =>
         expect(document.activeElement).toBe(
           within(guide).getByRole("heading", {
-            name: step === 2 ? "连接 Canvas 课程" : "连接学校 AI",
+            name:
+              step === 2
+                ? "连接 Canvas 课程"
+                : step === 4
+                  ? "连接学校 AI"
+                  : "配置语音输入",
           }),
         ),
       );
@@ -328,7 +331,12 @@ describe("App 首次使用引导", () => {
       expect(marker()).toEqual({ status: "active", step });
       fireEvent.click(
         screen.getByRole("button", {
-          name: step === 2 ? "连接 Canvas" : "申请并连接学校模型",
+          name:
+            step === 2
+              ? "连接 Canvas"
+              : step === 4
+                ? "连接学校 AI"
+                : "配置语音",
         }),
       );
       expect(

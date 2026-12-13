@@ -2,6 +2,7 @@
 export function getScrollModules(scenes) {
   const groups = [
     ["overview", "学习概览", "课程、资料与日程，一个入口就能找到。", "product-overview", ["product-overview", "product-loading"]],
+    ["settings", "交大 AI 与语音", "连接交大 AI 与语音，打开学习新方式。", "system-settings-ai", ["product-settings", "system-settings-general", "system-settings-ai"]],
     ["calendar", "日程安排", "连接本机课表，再添一项自己的计划。", "product-calendar-connect", ["product-calendar-connect", "product-calendar", "product-timetable-import"]],
     ["materials", "课程资料", "打开讲义，搜索关键词并定位下一处。", "product-materials", ["product-materials"]],
     ["resources", "本机资料", "把真实文件带进来，直接打开阅读。", "", []],
@@ -13,7 +14,6 @@ export function getScrollModules(scenes) {
     ["assistant", "AI 与作品", "AI 仿真生成作品，预览后可确认保存。", "system-ai-artworks", ["product-ai-chat", "system-ai-artworks", "system-ai-workspace", "fixture-ai-execution", "fixture-aime-execution", "fixture-chat-steering", "fixture-office-output", "fixture-financial-excel"]],
     ["web", "网页与水源", "点开网页，在 AI 右侧继续阅读。", "system-ai-community-sidebar", ["product-campus-web", "system-ai-community-sidebar"]],
     ["mcp", "MCP 接入", "连接学习工具，马上查询课程资料。", "system-ai-mcp", ["system-ai-mcp", "fixture-mcp-config"]],
-    ["settings", "模型与外观", "配置 AI、语音模型，再切换黑白外观。", "system-settings-ai", ["product-settings", "system-settings-general", "system-settings-ai"]],
   ];
   const headlines = {
     overview: "上海交通大学\n学习助手",
@@ -28,7 +28,7 @@ export function getScrollModules(scenes) {
     assistant: "从一个问题\n到一份作品",
     web: "网页和水源\n放进AI右侧",
     mcp: "学习工具\n连接就能查",
-    settings: "AI和语音\n按你所需配置",
+    settings: "交大AI和语音\n先连接再体验",
   };
   const used = new Set();
   const modules = groups.map(([id, title, description, preferred, ids]) => {
@@ -45,7 +45,7 @@ export function getScrollModules(scenes) {
       documentAppearance: id === "materials" ? 1 : id === "resources" ? 2 : id === "knowledge" ? 3 : null,
     };
   });
-  const final = modules.at(-1);
+  const final = modules.find(module => module.id === "settings");
   final.scenes.push(...scenes.filter(scene => !used.has(scene.id)));
   return modules.filter(module => module.scenes.length);
 }

@@ -1,6 +1,7 @@
 @import "../ui/styles/tokens-control-metrics.css";
 
-/* 共用控件尺寸。列表、日历事件和媒体滑条继续按内容布局。 */
+/* 输入36px、常规按钮36px、工具与页签32px；内容行按正文增长。 */
+:root[data-ui-release="2"] {--control-height:36px;--control-height-compact:32px;--control-height-inline:28px;--control-line-height:20px}
 
 :root[data-ui-release="2"] :where(
   select:not([multiple]):not([size]), select[size="1"],
@@ -19,7 +20,8 @@
   min-block-size: var(--ui-control-size, var(--control-height));
   padding-block: 0;
   line-height: var(--control-line-height);
-  flex-shrink: 0;
+  flex: 0 0 auto;
+  max-inline-size: 100%;
 }
 :root[data-ui-release="2"] .v2-button-size-sm,
 :root[data-ui-release="2"] .v2-button-size-icon {
@@ -90,7 +92,7 @@
   .ai-browser-toolbar button, .campus-web-toolbar button,
   .drive-transfer-actions button, .ai-compact-trigger, .ai-agent-trigger,
   .ai-skill-select-trigger, .ai-attachment-button, .ai-browser-tab,
-  .v2-native-status
+  .v2-native-status, .ai-source-switch .v2-tab
 ) {
   box-sizing: border-box;
   block-size: var(--ui-control-size, var(--control-height-compact));

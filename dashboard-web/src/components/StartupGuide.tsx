@@ -13,6 +13,7 @@ export interface StartupGuideProps {
   configurationActive?: boolean;
   onConfigureCanvas: () => void;
   onConfigureAI: () => void;
+  onConfigureSpeech?: () => void;
   onNavigate: (view: "overview" | "materials" | "settings") => void;
   onTryAI: (prompt: string) => void;
   onStepChange: (step: number) => void;
@@ -23,8 +24,8 @@ const titles = [
   "学习工作区",
   "连接 Canvas 课程",
   "查看课程与资料",
-  "选择本地资料目录",
   "连接学校 AI",
+  "配置语音输入",
   "试用 AI",
   "开始使用",
 ];
@@ -51,6 +52,7 @@ export function StartupGuide({
   configurationActive = false,
   onConfigureCanvas,
   onConfigureAI,
+  onConfigureSpeech,
   onNavigate,
   onTryAI,
   onStepChange,
@@ -100,7 +102,7 @@ export function StartupGuide({
             <h2 ref={headingRef} tabIndex={-1}>
               {titles[step - 1]}
             </h2>
-            {(step === 2 || step === 5) && !configurationActive && (
+            {(step === 2 || step === 4) && !configurationActive && (
               <span role="status" className="startup-guide-status">
                 {step === 2 ? "Canvas" : "AI"} ·{" "}
                 {savedLabel(step === 2 ? canvasKeySaved : aiKeySaved)}
@@ -133,13 +135,13 @@ export function StartupGuide({
                   </>
                 )}
                 {step === 4 && (
-                  <Button type="button" onClick={() => onNavigate("settings")}>
-                    选择资料目录
+                  <Button type="button" onClick={onConfigureAI}>
+                    连接学校 AI
                   </Button>
                 )}
                 {step === 5 && (
-                  <Button type="button" onClick={onConfigureAI}>
-                    申请并连接学校模型
+                  <Button type="button" onClick={onConfigureSpeech}>
+                    配置语音
                   </Button>
                 )}
                 {step === 6 && (

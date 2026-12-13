@@ -32,7 +32,7 @@ test("所有既有入口唯一归属，新入口仍可在模块模型中保留",
   assert.equal(new Set(assigned).size, ids.length);
   assert.deepEqual(new Set(assigned), new Set(ids));
   const extra = {id: "new-unknown-entry", name: "新增入口", steps: []};
-  assert.ok(getScrollModules([...scenes, extra]).at(-1).scenes.includes(extra));
+  assert.ok(getScrollModules([...scenes, extra]).find(module => module.id === "settings").scenes.includes(extra));
   assert.equal(modules.find(module => module.id === "resources").scenes.length, 6);
 });
 
@@ -156,8 +156,8 @@ test("移除独立反馈页，设置默认展示模型且保留全部既有入�
   assert.equal(settings.scene, "system-settings-ai");
   assert.ok(settings.scenes.some(scene => scene.id === "system-settings-general"));
   assert.ok(settings.scenes.some(scene => scene.id === "fixture-ui-hardening"));
-  assert.ok(settings.description.includes("AI") && settings.description.includes("语音") && settings.description.includes("黑白"));
-  assert.deepEqual(modules.map(module => module.id), ["overview", "calendar", "materials", "resources", "knowledge", "assignments", "messages", "cloud", "media", "assistant", "web", "mcp", "settings"]);
+  assert.ok(settings.description.includes("AI") && settings.description.includes("语音") && settings.description.includes("交大"));
+  assert.deepEqual(modules.map(module => module.id), ["overview", "settings", "calendar", "materials", "resources", "knowledge", "assignments", "messages", "cloud", "media", "assistant", "web", "mcp"]);
   assert.equal(modules.flatMap(module => module.scenes).length, 59);
 });
 

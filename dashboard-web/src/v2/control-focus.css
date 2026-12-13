@@ -1,35 +1,19 @@
-/* 全局聚焦采用填色、下划线和图标明暗反馈，取消额外粗框。 */
-:root[data-ui-release="2"] :focus {
-  outline: none !important;
-  box-shadow: none !important;
-}
-:root[data-ui-release="2"] :is(label,.v2-settings-search,.content-search-field,.ai-composer-box,.theme-option):focus-within,
-:root[data-ui-release="2"] .extension-switch input:focus-visible + span {
-  outline: none !important;
-  box-shadow: none !important;
-}
+/* 键盘焦点由控件或复合外壳显示，页面标题仍由组件负责定位。 */
 :root[data-ui-release="2"] input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),
-:root[data-ui-release="2"] textarea {
-  appearance: none;
-  -webkit-appearance: none;
+:root[data-ui-release="2"] textarea { appearance: none; -webkit-appearance: none; }
+:root[data-ui-release="2"] :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),textarea,select):not(:where(.shuiyuan-search-input input,.extension-search-test > label input,.ui2-task-search input,.search-control input,.v2-search input,.drive-search input,.v2-settings-search input,.ai-browser-address input)):not([aria-invalid=true]):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-color: var(--focus-ring);
 }
-:root[data-ui-release="2"] :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),textarea,select):not(:where(.shuiyuan-search-input input,.extension-search-test > label input,.ui2-task-search input,.search-control input,.v2-search input,.drive-search input,.v2-settings-search input,.ai-browser-address input)):not([aria-invalid=true]):focus,
-:root[data-ui-release="2"] .ai-composer-box:focus-within {
-  border-color: var(--v2-line) !important;
-}
-:root[data-ui-release="2"] :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),textarea,select):not(:where(.shuiyuan-search-input input,.extension-search-test > label input,.ui2-task-search input,.search-control input,.v2-search input,.drive-search input,.v2-settings-search input,.ai-browser-address input)):focus-visible {
-  background-color: var(--v2-soft);
-}
-:root[data-ui-release="2"] .ai-composer-input:focus-visible {
-  background: transparent !important;
-}
+:root[data-ui-release="2"] .ai-composer-box:focus-within { border-color: var(--focus-ring); }
+:root[data-ui-release="2"] .ai-composer-input:focus-visible { outline: none; background: transparent; }
 :root[data-ui-release="2"] :is(button,a):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
   text-decoration: underline;
   text-underline-offset: 3px;
   text-decoration-thickness: 1px;
-}
-:root[data-ui-release="2"] button:focus-visible svg {
-  opacity: .7;
 }
 :root[data-ui-release="2"] :is(.extension-switch,.settings-preference-switch):focus-within,
 :root[data-ui-release="2"] .settings-preference-choices label:has(input:focus-visible) {
@@ -37,7 +21,4 @@
   text-underline-offset: 3px;
   text-decoration-thickness: 1px;
 }
-:root[data-ui-release="2"] .theme-preview-options .theme-preview-image {
-  outline: 1px solid var(--v2-line) !important;
-  outline-offset: 0 !important;
-}
+:root[data-ui-release="2"] .theme-preview-options .theme-preview-image { outline: 1px solid var(--v2-line); outline-offset: 0; }

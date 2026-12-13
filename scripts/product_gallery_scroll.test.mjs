@@ -149,7 +149,7 @@ test("最新交互要求：删除播放控件，保留页码定位和预览内�
   assert.equal(f.w.document.querySelectorAll('.story-controls,.story-progress,.story-flow,.story-close').length,0);
   assert.equal(f.w.document.querySelector('.story-position').textContent,'01 / 13');
   f.w.document.querySelector('.story-page-next').click();
-  assert.equal(f.scrolled.at(-1).id,'calendar');
+  assert.equal(f.scrolled.at(-1).id,'settings');
   assert.equal(f.scrolled.at(-1).options.behavior,'instant');
  }finally{f.cleanup();}
 });
@@ -174,7 +174,7 @@ test("键盘翻页有定位，输入区域按键不触发外层导航",async()=>
  const f=await fixture();
  try{
   f.w.document.body.dispatchEvent(new f.w.KeyboardEvent('keydown',{key:'PageDown',bubbles:true}));
-  assert.equal(f.scrolled.at(-1).id,'calendar');
+  assert.equal(f.scrolled.at(-1).id,'settings');
   assert.equal(f.scrolled.at(-1).options.behavior,'smooth');
   const input=f.w.document.createElement('input');f.w.document.body.append(input);
   const count=f.scrolled.length;input.dispatchEvent(new f.w.KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));
@@ -183,7 +183,7 @@ test("键盘翻页有定位，输入区域按键不触发外层导航",async()=>
 });
 
 
-test("减少动态效果下直接到页尾仍能上一页返回设置",async()=>{
+test("减少动态效果下直接到页尾仍能上一页返回MCP",async()=>{
  const f=await fixture({reduce:true});
  try{
   assert.equal(f.w.document.querySelector('.story-page-prev').disabled,true);
@@ -191,7 +191,7 @@ test("减少动态效果下直接到页尾仍能上一页返回设置",async()=>
   assert.equal(f.w.__SJTU_SCROLL_SHOWCASE__.snapshot().active,null);
   assert.equal(f.w.document.querySelector('.story-page-prev').disabled,false);
   f.w.document.querySelector('.story-page-prev').click();
-  assert.equal(f.scrolled.at(-1).id,'settings');
+  assert.equal(f.scrolled.at(-1).id,'mcp');
  }finally{f.cleanup();}
 });
 
@@ -203,7 +203,7 @@ test("窗口只改变高度时预览重新贴齐槽位，连续翻页沿目标�
   assert.equal(f.w.document.querySelector('.story-live').style.top,'160px');
   f.w.document.querySelector('.story-page-next').click();
   f.w.document.querySelector('.story-page-next').click();
-  assert.deepEqual(f.scrolled.slice(-2).map(row=>row.id),['calendar','materials']);
+  assert.deepEqual(f.scrolled.slice(-2).map(row=>row.id),['settings','calendar']);
  }finally{f.cleanup();}
 });
 
@@ -217,7 +217,7 @@ test("功能目录Escape关闭并把键盘焦点归还入口，后续翻页仍�
   assert.equal(menu.open,false);
   assert.equal(f.w.document.activeElement,summary);
   f.w.document.querySelector('.story-page-next').click();
-  assert.equal(f.scrolled.at(-1).id,'calendar');
+  assert.equal(f.scrolled.at(-1).id,'settings');
  }finally{f.cleanup();}
 });
 test("目录外点击关闭，内部点击仍导航且焦点归还，无滚动抢占",async()=>{

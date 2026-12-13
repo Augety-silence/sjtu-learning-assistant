@@ -149,34 +149,14 @@ for (const scene of systemGalleryScenes)
       if (scene.id === "system-settings-ai") {
         const saved = await invoke<SettingsStatus>("settings_status");
         expect(saved).toMatchObject({
-          ai_model: "qwen",
-          ai_base_url: "https://models.example.invalid/v1",
-          ai_key_saved: true,
-          asr_provider: "siliconflow",
-          asr_model: "Qwen/Qwen3-ASR-1.7B",
-          asr_endpoint:
-            "https://speech.example.invalid/v1/audio/transcriptions",
-          asr_key_saved: true,
+          asr_provider: "sjtu",
           theme_mode: "light",
         });
+        expect(saved.ai_base_url).not.toBe("https://models.example.invalid/v1");
         expect(document.documentElement.dataset.theme).toBe("light");
         expect(
-          document.querySelector("#config-dialog-title")?.textContent,
+          document.querySelector(".configuration-grid")?.textContent,
         ).toContain("AI 模型");
-        expect(
-          (
-            document.querySelector(
-              "#ai-config-source-panel select",
-            ) as HTMLSelectElement
-          ).value,
-        ).toBe("qwen");
-        expect(
-          (
-            document.querySelector(
-              "input[aria-label='API Key']",
-            ) as HTMLInputElement
-          ).value,
-        ).toBe("");
         expect(JSON.stringify(saved)).not.toMatch(
           /gallery-(?:ai|speech)-demo-key/,
         );

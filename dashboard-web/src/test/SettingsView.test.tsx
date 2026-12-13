@@ -5,6 +5,7 @@ import { SettingsView } from "@/components/SettingsView";
 import {
   authorizeUnifiedKeychain,
   checkForUpdates,
+  connectCanvasWeb,
   deleteCredential,
   exportDebugBundle,
   getSettings,
@@ -87,6 +88,7 @@ vi.mock("@/lib/api", () => ({
   getRecordingASRStatus: vi.fn(async () => ({ enabled: false, paused: true })),
   getRecordingASRJobs: vi.fn(async () => ({ items: [] })),
   checkForUpdates: vi.fn(),
+  connectCanvasWeb: vi.fn(),
   getSettings: vi.fn(),
   openExternal: vi.fn(),
   organizeArchive: vi.fn(),
@@ -836,5 +838,150 @@ describe("使用引导内联配置", () => {
     });
     expect(await screen.findByLabelText("API Key")).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("语音引导真实配置", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getSettings).mockResolvedValue(status);
+  });
+  afterEach(cleanup);
+  it("复用真实表单，学校入口与返回不自动写配置或转写", async () => {
+    const close = vi.fn();
+    render(
+      <SettingsView
+        guidedConfiguration="speech"
+        onConfigurationClosed={close}
+      />,
+    );
+    const speech = await screen.findByRole("region", { name: "语音配置" });
+    expect(within(speech).getByRole("tab", { name: "交大转录" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(
+      within(speech).getByRole("button", { name: "使用交大转录" }),
+    );
+    fireEvent.click(
+      within(speech).getByRole("button", { name: "登录交大转录" }),
+    );
+    const browser = await screen.findByTestId("configuration-browser");
+    expect(browser.getAttribute("data-site")).toBe("transcribe");
+    expect(browser.getAttribute("data-inline")).toBe("true");
+    fireEvent.click(within(browser).getByRole("button", { name: "返回配置" }));
+    expect(
+      screen
+        .getByRole("tab", { name: "交大转录" })
+        .getAttribute("aria-selected"),
+    ).toBe("true");
+    fireEvent.click(within(speech).getByRole("button", { name: "返回引导" }));
+    expect(close).toHaveBeenCalledOnce();
+    expect(updateSettings).not.toHaveBeenCalled();
+    expect(transcribeSelectedAudio).not.toHaveBeenCalled();
+  });
+});
+
+describe("Canvas本机登录", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getSettings).mockResolvedValue(status);
+  });
+  afterEach(cleanup);
+  it("复用本机登录打开官方账户页，返回保留输入，不保存或读取令牌", async () => {
+    vi.mocked(connectCanvasWeb).mockResolvedValue({
+      status: "signed_in",
+      site: "canvas",
+      url: "https://oc.sjtu.edu.cn/profile/settings",
+    });
+    render(
+      <SettingsView
+        guidedConfiguration="canvas"
+        onConfigurationClosed={vi.fn()}
+      />,
+    );
+    fireEvent.change(await screen.findByLabelText("Canvas 令牌"), {
+      target: { value: "existing-draft-fixture" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "使用本机登录" }));
+    const browser = await screen.findByTestId("configuration-browser");
+    expect(browser.getAttribute("data-site")).toBe("canvas");
+    expect(browser.getAttribute("data-url")).toBe(
+      "https://oc.sjtu.edu.cn/profile/settings",
+    );
+    fireEvent.click(within(browser).getByRole("button", { name: "返回配置" }));
+    expect(screen.getByLabelText("Canvas 令牌")).toHaveProperty(
+      "value",
+      "existing-draft-fixture",
+    );
+    expect(screen.getByText("Canvas 网页已连接。")).toBeTruthy();
+    expect(connectCanvasWeb).toHaveBeenCalledOnce();
+    expect(saveCredential).not.toHaveBeenCalled();
+    expect(updateSettings).not.toHaveBeenCalled();
+  });
+  it.each(["opening", "needs_login"])(
+    "状态%s打开当前官方页，不假称登录成功",
+    async (statusName) => {
+      vi.mocked(connectCanvasWeb).mockResolvedValue({
+        status: statusName,
+        site: "canvas",
+      } as never);
+      render(<SettingsView guidedConfiguration="canvas" />);
+      fireEvent.click(
+        await screen.findByRole("button", { name: "使用本机登录" }),
+      );
+      const browser = await screen.findByTestId("configuration-browser");
+      expect(browser.getAttribute("data-site")).toBe("canvas");
+      expect(browser.getAttribute("data-url")).toBeNull();
+      fireEvent.click(
+        within(browser).getByRole("button", { name: "返回配置" }),
+      );
+      expect(screen.queryByText("Canvas 网页已连接。")).toBeNull();
+      expect(saveCredential).not.toHaveBeenCalled();
+    },
+  );
+  it.each([
+    ["missing_token", "未保存 Canvas 令牌，可手动配置。"],
+    ["invalid_token", "Canvas 令牌已失效，请重新配置。"],
+    ["forbidden", "Canvas 登录权限不足，可手动登录。"],
+    ["network_error", "Canvas 网络未连接，请稍后重试。"],
+    ["server_error", "Canvas 服务暂不可用，请稍后重试。"],
+    ["credential_unavailable", "本机凭据暂不可用，可手动配置。"],
+  ])("状态%s保留具体失败与手动入口", async (statusName, message) => {
+    vi.mocked(connectCanvasWeb).mockResolvedValue({
+      status: statusName,
+      site: "canvas",
+    } as never);
+    render(<SettingsView guidedConfiguration="canvas" />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "使用本机登录" }),
+    );
+    await screen.findByText(message);
+    expect(screen.queryByTestId("configuration-browser")).toBeNull();
+    expect(screen.getByRole("button", { name: "打开账户设置" })).toHaveProperty(
+      "disabled",
+      false,
+    );
+    expect(saveCredential).not.toHaveBeenCalled();
+    expect(updateSettings).not.toHaveBeenCalled();
+  });
+  it("在途禁止重复连接，关闭后的迟到结果不重新打开网页", async () => {
+    let finish!: (value: unknown) => void;
+    vi.mocked(connectCanvasWeb).mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }) as never,
+    );
+    const view = render(<SettingsView guidedConfiguration="canvas" />);
+    const button = await screen.findByRole("button", { name: "使用本机登录" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(connectCanvasWeb).toHaveBeenCalledOnce();
+    view.unmount();
+    finish({
+      status: "signed_in",
+      site: "canvas",
+      url: "https://oc.sjtu.edu.cn/profile/settings",
+    });
+    await Promise.resolve();
+    expect(screen.queryByTestId("configuration-browser")).toBeNull();
   });
 });

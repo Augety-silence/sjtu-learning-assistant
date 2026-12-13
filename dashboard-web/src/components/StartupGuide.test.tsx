@@ -12,6 +12,7 @@ function props(overrides: Partial<StartupGuideProps> = {}): StartupGuideProps {
     aiKeySaved: null,
     onConfigureCanvas: vi.fn(),
     onConfigureAI: vi.fn(),
+    onConfigureSpeech: vi.fn(),
     onNavigate: vi.fn(),
     onTryAI: vi.fn(),
     onStepChange: vi.fn(),
@@ -86,22 +87,23 @@ describe("StartupGuide", () => {
     expect(callbacks.onTryAI).not.toHaveBeenCalled();
   });
 
-  it("选择本地资料目录复用设置，不自行写入目录或开关", () => {
-    const callbacks = props({ initialStep: 4 });
+  it("语音配置提供真实表单入口，不自动切换来源或转写", () => {
+    const callbacks = props({ initialStep: 5 });
     render(<StartupGuide {...callbacks} />);
-    fireEvent.click(screen.getByRole("button", { name: "选择资料目录" }));
-    expect(callbacks.onNavigate).toHaveBeenCalledExactlyOnceWith("settings");
+    fireEvent.click(screen.getByRole("button", { name: "配置语音" }));
+    expect(callbacks.onConfigureSpeech).toHaveBeenCalledOnce();
+    expect(callbacks.onNavigate).not.toHaveBeenCalled();
     expect(callbacks.onStepChange).not.toHaveBeenCalled();
     expect(callbacks.onConfigureAI).not.toHaveBeenCalled();
     expect(callbacks.onComplete).not.toHaveBeenCalled();
   });
 
   it("学校模型连接显示保存状态并复用申请回调", () => {
-    const callbacks = props({ initialStep: 5, aiKeySaved: true });
+    const callbacks = props({ initialStep: 4, aiKeySaved: true });
     render(<StartupGuide {...callbacks} />);
     expect(screen.getByText(/AI · 凭据已保存/)).toBeTruthy();
     expect(screen.queryByText(/模型是否可用请在模型设置中验证/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "申请并连接学校模型" }));
+    fireEvent.click(screen.getByRole("button", { name: "连接学校 AI" }));
     expect(callbacks.onConfigureAI).toHaveBeenCalledOnce();
     expect(callbacks.onTryAI).not.toHaveBeenCalled();
     expect(callbacks.onStepChange).not.toHaveBeenCalled();

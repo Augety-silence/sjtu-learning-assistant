@@ -975,13 +975,19 @@ export default function App() {
   const guide = useStartupGuide(acceptSettings);
   const guideStep = guide.progress?.step ?? 1;
   const [guideConfiguration, setGuideConfiguration] = useState<
-    "canvas" | "ai" | null
+    "canvas" | "ai" | "speech" | null
   >(null);
   const [guideWorkActive, setGuideWorkActive] = useState(false);
   useEffect(() => {
     if (guide.visible)
       setGuideConfiguration(
-        guideStep === 2 ? "canvas" : guideStep === 5 ? "ai" : null,
+        guideStep === 2
+          ? "canvas"
+          : guideStep === 4
+            ? "ai"
+            : guideStep === 5
+              ? "speech"
+              : null,
       );
   }, [guide.visible, guideStep]);
   const returnToGuide = () => {
@@ -1338,6 +1344,7 @@ export default function App() {
               <SettingsView
                 key={guideConfiguration}
                 guidedConfiguration={guideConfiguration}
+                guideStep={guideStep}
                 onConfigurationClosed={finishGuideConfiguration}
                 onThemeModeChange={setThemeMode}
               />
@@ -1352,15 +1359,11 @@ export default function App() {
               />
             ) : guideStep === 3 ? (
               <CourseMaterialsView />
-            ) : guideStep === 4 ? (
-              <SettingsView
-                initialSection="archive-settings-title"
-                onThemeModeChange={setThemeMode}
-              />
             ) : null
           }
           onConfigureCanvas={() => setGuideConfiguration("canvas")}
           onConfigureAI={() => setGuideConfiguration("ai")}
+          onConfigureSpeech={() => setGuideConfiguration("speech")}
           onNavigate={(next) => {
             if (next === "settings") {
               document

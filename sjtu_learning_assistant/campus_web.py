@@ -103,6 +103,7 @@ class CampusWebService:
         self.closed = False
         self.pending = {}
         self.private_cookie_requests = {}
+        self.canvas_connection = {'status': 'needs_login', 'site': 'canvas'}
         self.rpc_locks = {p: threading.Lock() for p in PROFILES}
 
     def status(self, *, include_address=False):
@@ -118,6 +119,7 @@ class CampusWebService:
             return dict(supported=self.supported, profiles=[dict(id=k, label=v) for k,v in PROFILES.items()],
                         sites=[dict(id=k, label=v[0], url=v[1]) for k,v in SITES.items()], states=states,
                         cloud_connection=self.cloud_binding.status() if self.cloud_binding else {'status':'not_enabled'},
+                        canvas_connection=dict(self.canvas_connection),
                         platform_scope='macOS 14及以上实验入口；Windows暂使用系统浏览器。')
 
     def _read_events(self, profile, process):
@@ -141,6 +143,23 @@ class CampusWebService:
                             authorized = (profile == 'default' and self.cloud_binding is not None and not self.closed and self.processes.get(profile) is process and self.states.get(profile, {}).get('phase') != 'clearing')
                         if authorized: self.cloud_binding.submit(profile, value.get('credential'))
                         continue
+                    if isinstance(value, dict) and value.get('type') == 'canvas_connection':
+                        from .canvas_web_auth import connection_result
+                        raw = value.get('result')
+                        if type(raw) is not dict: continue
+                        result = connection_result(raw.get('status'), reused=raw.get('reused'))
+                        with self.lock:
+                            if profile != 'default' or self.closed or self.processes.get(profile) is not process:
+                                continue
+                            if (self.states.get(profile, {}).get('phase') in {'clearing', 'cleared'}
+                                    and result['status'] != 'cancelled'):
+                                continue
+                            self.canvas_connection = result
+                            pending = self.pending.get(value.get('request_id'))
+                            if pending and pending[0] is process:
+                                pending[2]['result'] = result
+                                pending[1].set()
+                        continue
                     if isinstance(value, dict) and value.get('request_id'):
                         with self.lock:
                             pending = self.pending.get(value['request_id'])
@@ -161,10 +180,12 @@ class CampusWebService:
                             url=value.get('url')
                             if type(url) is str and len(url)<=2048 and navigation_kind(url) in {'campus','external'}:
                                 parts=urlsplit(url)
-                                self.states[profile]['url']=parts._replace(query='',fragment='').geturl()
+                                from .canvas_web_auth import safe_canvas_address
+                                self.states[profile]['url']=safe_canvas_address(parts._replace(query='',fragment='').geturl())
                             display_url=value.get('display_url')
                             if type(display_url) is str and len(display_url)<=2048 and navigation_kind(display_url) in {'campus','external'}:
-                                self.states[profile]['display_url']=display_url
+                                from .canvas_web_auth import safe_canvas_address
+                                self.states[profile]['display_url']=safe_canvas_address(display_url)
                             for key,allowed in (('auth',{'signed_in','needs_login','unknown'}),('placement',{'embedded','detached','hidden'})):
                                 if value.get(key) in allowed:self.states[profile][key]=value[key]
                             quality=value.get('quality')
@@ -218,6 +239,30 @@ class CampusWebService:
             self.states[profile] = dict(phase='opening', site=site, host='')
             self._send(profile, 'open', site)
         return dict(status='opening', site=site, profile=profile)
+
+    def connect_canvas(self):
+        # Fixed empty-payload UI action; credentials and tickets stay in native code.
+        from .canvas_web_auth import connection_result
+        profile = 'default'
+        if not self.rpc_locks[profile].acquire(blocking=False):
+            return connection_result('busy')
+        identity = uuid.uuid4().hex; ready = threading.Event(); response = {}
+        try:
+            with self.lock:
+                if self.closed: return connection_result('cancelled')
+                if not self.supported: return connection_result('unsupported')
+                if self.states.get(profile, {}).get('phase') in {'clearing', 'cleared'}:
+                    return connection_result('cancelled')
+                self.canvas_connection = connection_result('opening')
+                self._send(profile, 'canvas_connect', 'canvas', {'request_id': identity})
+                self.pending[identity] = (self.processes[profile], ready, response)
+            if not ready.wait(42):
+                with self.lock: return dict(self.canvas_connection)
+            result = response.get('result', {})
+            return connection_result(result.get('status'), reused=result.get('reused'))
+        finally:
+            with self.lock: self.pending.pop(identity, None)
+            self.rpc_locks[profile].release()
 
     def download(self, site, profile, url, download_id):
         site=validate_site(site);profile=validate_profile(profile)
@@ -341,6 +386,7 @@ class CampusWebService:
                     oauth.client.close()
             site = self.states.get(profile, {}).get('site', 'canvas')
             self.states[profile] = dict(phase='clearing', site=site, host='')
+            if profile == 'default': self.canvas_connection = {'status': 'cancelled', 'site': 'canvas'}
             if profile == 'default' and self.cloud_binding: self.cloud_binding.reset()
             if profile == 'default' and getattr(self, '_school_model_binding', None): self._school_model_binding.reset()
             if profile == 'default' and getattr(self, '_transcription_service', None): self._transcription_service.reset()

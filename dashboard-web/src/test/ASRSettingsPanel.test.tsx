@@ -14,6 +14,29 @@ import {
 import type { SettingsStatus } from "@/lib/types";
 import { cleanup, fireEvent, render, screen, waitFor } from "@/test/render";
 
+vi.mock("@/components/CampusBrowserScreen", () => ({
+  CampusBrowserScreen: ({
+    site,
+    inline,
+    title,
+    onClose,
+  }: {
+    site?: string;
+    inline?: boolean;
+    title?: string;
+    onClose: () => void;
+  }) => (
+    <section
+      aria-label={title}
+      data-testid="speech-browser"
+      data-site={site}
+      data-inline={String(Boolean(inline))}
+    >
+      <button onClick={onClose}>返回配置</button>
+    </section>
+  ),
+}));
+
 vi.mock("@/lib/api", () => ({
   getRecordingASRStatus: vi
     .fn()
@@ -159,7 +182,7 @@ describe("交大语音来源", () => {
     ).toHaveProperty("value", "原始语音文字");
     expect(transcribeSelectedAudio).toHaveBeenCalledOnce();
   });
-  it("登录使用同一侧栏入口，并提供真实连接状态", async () => {
+  it("登录在配置内打开并返回，检查提供真实连接状态", async () => {
     vi.mocked(openSpeechLogin).mockResolvedValue();
     vi.mocked(getSpeechProviderStatus).mockResolvedValue({
       provider: "sjtu",
@@ -173,7 +196,10 @@ describe("交大语音来源", () => {
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: "登录交大转录" }));
-    await waitFor(() => expect(openSpeechLogin).toHaveBeenCalledOnce());
+    const browser = await screen.findByTestId("speech-browser");
+    expect(browser.getAttribute("data-site")).toBe("transcribe");
+    expect(openSpeechLogin).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "返回配置" }));
     fireEvent.click(screen.getByRole("button", { name: "检查连接" }));
     expect(await screen.findByRole("status")).toHaveProperty(
       "textContent",
@@ -213,4 +239,53 @@ it("语音来源复用左右切换并保持已保存配置", () => {
     true,
   );
   expect(updateSettings).not.toHaveBeenCalled();
+});
+
+it("引导保留已保存自定义来源，学校入口只选择草稿，网页返回后仍未转写或写入", async () => {
+  render(<ASRSettingsPanel guided status={status} onChange={vi.fn()} />);
+  expect(screen.getByLabelText("语音识别模型")).toHaveProperty(
+    "value",
+    status.asr_model,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "使用交大转录" }));
+  fireEvent.click(screen.getByRole("button", { name: "登录交大转录" }));
+  const browser = await screen.findByTestId("speech-browser");
+  expect(browser.getAttribute("data-inline")).toBe("true");
+  expect(browser.getAttribute("aria-label")).toContain("5/7");
+  fireEvent.click(screen.getByRole("button", { name: "返回配置" }));
+  expect(screen.getByRole("button", { name: "选择音频并转写" })).toHaveProperty(
+    "disabled",
+    true,
+  );
+  expect(updateSettings).not.toHaveBeenCalled();
+  expect(transcribeSelectedAudio).not.toHaveBeenCalled();
+  expect(openSpeechLogin).not.toHaveBeenCalled();
+});
+
+it("引导保存失败保留输入，成功后才返回，未保存凭据不回显", async () => {
+  const saved = vi.fn();
+  vi.mocked(updateSettings).mockResolvedValue(status);
+  vi.mocked(saveCredential).mockRejectedValueOnce(new Error("保存失败"));
+  vi.mocked(saveCredential).mockResolvedValueOnce(status);
+  render(
+    <ASRSettingsPanel
+      guided
+      status={status}
+      onChange={vi.fn()}
+      onSaved={saved}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText("语音识别 API Key"), {
+    target: { value: "guided-speech-test" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "保存语音配置" }));
+  await screen.findByText("保存失败");
+  expect(saved).not.toHaveBeenCalled();
+  expect(screen.getByLabelText("语音识别 API Key")).toHaveProperty(
+    "value",
+    "guided-speech-test",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "保存语音配置" }));
+  await waitFor(() => expect(saved).toHaveBeenCalledOnce());
+  expect(screen.getByLabelText("语音识别 API Key")).toHaveProperty("value", "");
 });
