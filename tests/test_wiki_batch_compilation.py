@@ -2,7 +2,7 @@
 import json
 import unittest
 import threading
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import test_knowledge_wiki as fixtures
 from sjtu_learning_assistant.knowledge_compiler import KnowledgeAPIError
 
@@ -792,14 +792,16 @@ class WikiBatchCompilationTests(unittest.TestCase):
                               dict(approved=True, covered_documents=sorted(references.values()), issues=[]))
         error = ("Wiki 未实质覆盖全部文档，未发布。" if coverage else
                  "Wiki 缺少有效引用或包含不安全内容，未发布。")
-        batches[0].update(status="failed", attempt=datetime.now(timezone.utc).date().isoformat(),
+        # Only the repair prompt is legacy; this fixture does not migrate validation.
+        batches[0].update(status="failed", validation_revision=VALIDATION_REVISION,
+                          attempt=date.today().isoformat(),
                           attempts=1, repair_attempted=True, repair_status="completed",
                           repair_revision="legacy-prompt", repair_completed_count=completed_repairs,
                           error_category="source_validation", error=error)
         state["courses"][self.group["id"]] = dict(
             status="failed", fingerprint=self.group["fingerprint"], build_revision=BUILD_REVISION,
             validation_revision=VALIDATION_REVISION, semantic_revision=SEMANTIC_REVISION,
-            attempt=datetime.now(timezone.utc).date().isoformat(), attempts=1,
+            attempt=date.today().isoformat(), attempts=1,
             error_category="source_validation", error=error, batches=batches, batch_count=2,
             repair_attempted=True, repair_status="completed", repair_revision="legacy-prompt",
             repair_completed_count=completed_repairs)
@@ -855,6 +857,26 @@ class WikiBatchCompilationTests(unittest.TestCase):
         batches = self.wiki._state()["courses"][self.group["id"]]["batches"]
         self.assertEqual(keys, [batch["cache_key"] for batch in batches])
         self.assertEqual(2, batches[0]["repair_completed_count"])
+
+    def test_legacy_fixture_uses_manifest_calendar_day_across_utc_midnight(self):
+        from unittest.mock import patch
+        actual_date, actual_datetime = date, datetime
+        class LocalCalendar:
+            @staticmethod
+            def today():
+                return actual_date(2026, 1, 2)
+        class UTCClock:
+            @staticmethod
+            def now(tz=None):
+                return actual_datetime(2026, 1, 1, 23, 30, tzinfo=timezone.utc)
+        with patch(__name__ + '.date', LocalCalendar), patch(__name__ + '.datetime', UTCClock), \
+                patch('sjtu_learning_assistant.knowledge_wiki.date', LocalCalendar):
+            self.legacy_structural_state(completed_repairs=2)
+            self.wiki.runner = self.response
+            result = self.wiki.refresh(only=self.group['id'])
+        self.assertEqual(0, len(self.calls), 'same manifest day cannot grant another request')
+        self.assertEqual(6, result['covered_sources'])
+        self.assertEqual('partial', result['status'])
 
     def test_two_completed_structural_repairs_or_unknown_sources_cannot_gain_migration_budget(self):
         for completed in (2, 1):
