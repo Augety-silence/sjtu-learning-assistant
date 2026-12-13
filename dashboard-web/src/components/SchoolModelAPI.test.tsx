@@ -7,10 +7,14 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getSettings, invoke } from "@/lib/api";
+import { getSettings, invoke, openExternal } from "@/lib/api";
 import { SchoolModelAPI } from "./SchoolModelAPI";
 
-vi.mock("@/lib/api", () => ({ invoke: vi.fn(), getSettings: vi.fn() }));
+vi.mock("@/lib/api", () => ({
+  invoke: vi.fn(),
+  getSettings: vi.fn(),
+  openExternal: vi.fn(),
+}));
 const row = {
   phase: "idle",
   message: "",
@@ -62,7 +66,7 @@ describe("学校模型API", () => {
       return state as never;
     });
     render(<SchoolModelAPI onChange={change} />);
-    fireEvent.click(screen.getByRole("button", { name: "使用致远一号配置" }));
+    fireEvent.click(screen.getByRole("button", { name: "已获批，一键连接" }));
     await waitFor(
       () =>
         expect(invoke).toHaveBeenCalledWith("school_model_import", {
@@ -94,9 +98,21 @@ describe("学校模型API", () => {
       message: "需要官方认证",
     });
     render(<SchoolModelAPI onChange={vi.fn()} />);
-    await screen.findByRole("button", { name: "登录交我办" });
-    expect(screen.getByText("需要官方认证")).toBeTruthy();
+    await screen.findByText("需要官方认证");
+    const progress = screen.getByRole("button", { name: "核对申请进度" });
+    expect(screen.queryByRole("button", { name: "登录交我办" })).toBeNull();
     expect(screen.queryByText(/文本调用已通过/)).toBeNull();
+    vi.mocked(invoke).mockResolvedValueOnce({ site: "portal" } as never);
+    fireEvent.click(progress);
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("campus_web_open", {
+        site: "portal",
+        profile: "default",
+      }),
+    );
+    await waitFor(() =>
+      expect(localStorage.getItem("sjtu.ai.browser-site")).toBe("portal"),
+    );
   });
 
   it("尚未申请时展开步骤，不显示记录编号和手动密钥输入", async () => {
@@ -106,11 +122,11 @@ describe("学校模型API", () => {
       message: "尚未申请",
     });
     render(<SchoolModelAPI onChange={vi.fn()} />);
-    await screen.findByText("尚未申请");
+    await screen.findByText(/未查询到已批准申请/);
     expect(
-      screen.getByText("还没申请？查看申请指引").closest("details"),
+      screen.getByText("申请与审批说明").closest("details"),
     ).toHaveProperty("open", true);
-    expect(screen.getByRole("button", { name: "前往交我办" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "核对申请进度" })).toBeTruthy();
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.queryByRole("button", { name: "刷新申请状态" })).toBeNull();
@@ -132,7 +148,7 @@ describe("学校模型API", () => {
       return row as never;
     });
     render(<SchoolModelAPI onChange={change} />);
-    fireEvent.click(screen.getByRole("button", { name: "使用致远一号配置" }));
+    fireEvent.click(screen.getByRole("button", { name: "已获批，一键连接" }));
     await waitFor(() => expect(change).toHaveBeenCalledTimes(1));
     expect(invoke).toHaveBeenCalledWith(
       "school_model_import",
@@ -175,7 +191,7 @@ describe("学校模型连接状态并发回归", () => {
     });
     render(<SchoolModelAPI onChange={vi.fn()} />);
     await act(async () => {});
-    fireEvent.click(screen.getByRole("button", { name: "使用致远一号配置" }));
+    fireEvent.click(screen.getByRole("button", { name: "已获批，一键连接" }));
     await act(async () => {});
     await act(async () => {
       finishInitial({ ...row, message: "旧连接状态" });
@@ -214,7 +230,7 @@ describe("学校模型连接状态并发回归", () => {
     });
     render(<SchoolModelAPI onChange={vi.fn()} />);
     await act(async () => {});
-    fireEvent.click(screen.getByRole("button", { name: "使用致远一号配置" }));
+    fireEvent.click(screen.getByRole("button", { name: "已获批，一键连接" }));
     await act(async () => {});
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10_000);
@@ -255,7 +271,7 @@ describe("学校模型连接状态并发回归", () => {
         .mocked(invoke)
         .mock.calls.filter(([action]) => action === "school_model_status"),
     ).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: "使用致远一号配置" }));
+    fireEvent.click(screen.getByRole("button", { name: "已获批，一键连接" }));
     await act(async () => {});
     await act(async () => {
       finishImport({ ...ready, phase: "connected" });
@@ -285,7 +301,7 @@ describe("学校模型导入在途状态", () => {
     });
     render(<SchoolModelAPI onChange={vi.fn()} />);
     await act(async () => {});
-    fireEvent.click(screen.getByRole("button", { name: "使用致远一号配置" }));
+    fireEvent.click(screen.getByRole("button", { name: "已获批，一键连接" }));
     await act(async () => {});
     const button = screen.getByRole("button", { name: "正在连接…" });
     expect(button.hasAttribute("disabled")).toBe(true);
@@ -328,7 +344,7 @@ describe("学校模型轮询释放", () => {
     });
     const { unmount } = render(<SchoolModelAPI onChange={vi.fn()} />);
     await act(async () => {});
-    fireEvent.click(screen.getByRole("button", { name: "使用致远一号配置" }));
+    fireEvent.click(screen.getByRole("button", { name: "已获批，一键连接" }));
     await act(async () => {});
     await act(async () => {
       await vi.advanceTimersByTimeAsync(65_000);
@@ -375,7 +391,7 @@ describe("学校模型导入响应晚到", () => {
     });
     render(<SchoolModelAPI onChange={vi.fn()} />);
     await act(async () => {});
-    fireEvent.click(screen.getByRole("button", { name: "使用致远一号配置" }));
+    fireEvent.click(screen.getByRole("button", { name: "已获批，一键连接" }));
     await act(async () => {});
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1000);
@@ -387,7 +403,7 @@ describe("学校模型导入响应晚到", () => {
     expect(screen.queryByText("旧导入状态")).toBeNull();
     expect(
       screen
-        .getByRole("button", { name: "使用致远一号配置" })
+        .getByRole("button", { name: "已获批，一键连接" })
         .hasAttribute("disabled"),
     ).toBe(false);
   });
@@ -424,7 +440,7 @@ describe("学校模型独立轮询完成导入", () => {
     });
     render(<SchoolModelAPI onChange={vi.fn()} onBusyChange={busy} />);
     await act(async () => {});
-    fireEvent.click(screen.getByRole("button", { name: "使用致远一号配置" }));
+    fireEvent.click(screen.getByRole("button", { name: "已获批，一键连接" }));
     await act(async () => {});
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1000);
@@ -432,7 +448,7 @@ describe("学校模型独立轮询完成导入", () => {
     expect(screen.getByText("已连接")).toBeTruthy();
     expect(
       screen
-        .getByRole("button", { name: "使用致远一号配置" })
+        .getByRole("button", { name: "已获批，一键连接" })
         .hasAttribute("disabled"),
     ).toBe(false);
     expect(busy).toHaveBeenLastCalledWith(false);
@@ -473,17 +489,17 @@ describe("学校模型独立轮询完成导入", () => {
     });
     render(<SchoolModelAPI onChange={vi.fn()} onBusyChange={busy} />);
     await act(async () => {});
-    fireEvent.click(screen.getByRole("button", { name: "使用致远一号配置" }));
+    fireEvent.click(screen.getByRole("button", { name: "已获批，一键连接" }));
     await act(async () => {});
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1000);
     });
     expect(
       screen
-        .getByRole("button", { name: "使用致远一号配置" })
+        .getByRole("button", { name: "已获批，一键连接" })
         .hasAttribute("disabled"),
     ).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "使用致远一号配置" }));
+    fireEvent.click(screen.getByRole("button", { name: "已获批，一键连接" }));
     await act(async () => {});
     expect(imports).toBe(2);
     await act(async () => {
@@ -500,8 +516,188 @@ describe("学校模型独立轮询完成导入", () => {
     });
     expect(
       screen
-        .getByRole("button", { name: "使用致远一号配置" })
+        .getByRole("button", { name: "已获批，一键连接" })
         .hasAttribute("disabled"),
+    ).toBe(false);
+  });
+});
+
+describe("学校API首次申请引导", () => {
+  afterEach(cleanup);
+  beforeEach(() => {
+    vi.resetAllMocks();
+    localStorage.clear();
+    window.location.hash = "";
+    vi.mocked(invoke).mockResolvedValue(row as never);
+  });
+  it("首次申请无需先检查就有一键入口和本人填写说明", () => {
+    vi.mocked(invoke).mockReturnValue(new Promise(() => {}) as never);
+    render(<SchoolModelAPI onChange={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "一键打开申请" })).toBeTruthy();
+    expect(screen.getByText(/联系邮箱/)).toBeTruthy();
+    expect(screen.getByText(/真实用途/)).toBeTruthy();
+    expect(screen.getByText(/学校审批/)).toBeTruthy();
+    expect(
+      vi
+        .mocked(invoke)
+        .mock.calls.some(([action]) => action === "school_model_check"),
+    ).toBe(false);
+  });
+  it("首次申请仅导航精确官方表单并按返回web展开AI右侧", async () => {
+    vi.mocked(invoke).mockImplementation(
+      async (action) =>
+        (action === "campus_web_navigate"
+          ? { site: "web", status: "opened" }
+          : row) as never,
+    );
+    const opened = vi.fn();
+    window.addEventListener("sjtu-open-ai-browser", opened);
+    try {
+      render(<SchoolModelAPI onChange={vi.fn()} />);
+      fireEvent.click(screen.getByRole("button", { name: "一键打开申请" }));
+      await waitFor(() =>
+        expect(invoke).toHaveBeenCalledWith("campus_web_navigate", {
+          site: "portal",
+          profile: "default",
+          action: "url",
+          url: "https://form.sjtu.edu.cn/infoplus/form/net_ai_api_apply/start",
+        }),
+      );
+      await waitFor(() => expect(opened).toHaveBeenCalledTimes(1));
+      expect(localStorage.getItem("sjtu.ai.browser-site")).toBe("web");
+      expect(localStorage.getItem("sjtu.ai.browser-open")).toBe("true");
+      expect(window.location.hash).toBe("#/ai-chat");
+      expect(
+        vi
+          .mocked(invoke)
+          .mock.calls.some(
+            ([action]) =>
+              action === "school_model_check" ||
+              action === "school_model_import" ||
+              action === "propose_campus_web_action",
+          ),
+      ).toBe(false);
+    } finally {
+      window.removeEventListener("sjtu-open-ai-browser", opened);
+    }
+  });
+  it("首次申请未匹配已办结不会断言用户尚未申请", async () => {
+    vi.mocked(invoke).mockResolvedValue({
+      ...row,
+      phase: "not_applied",
+      message: "尚未申请",
+    } as never);
+    render(<SchoolModelAPI onChange={vi.fn()} onManualKey={vi.fn()} />);
+    await screen.findByText(/未查询到已批准申请/);
+    expect(screen.queryByText("尚未申请")).toBeNull();
+    expect(screen.getByRole("button", { name: "核对申请进度" })).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "手动填写本人密钥" }),
+    ).toBeTruthy();
+  });
+  it("首次申请进度只打开交我办，不触发申请或导入", async () => {
+    vi.mocked(invoke).mockImplementation(
+      async (action) =>
+        (action === "campus_web_open" ? { site: "portal" } : row) as never,
+    );
+    render(<SchoolModelAPI onChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "核对申请进度" }));
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("campus_web_open", {
+        site: "portal",
+        profile: "default",
+      }),
+    );
+    expect(
+      vi
+        .mocked(invoke)
+        .mock.calls.some(
+          ([action]) =>
+            action === "school_model_check" || action === "school_model_import",
+        ),
+    ).toBe(false);
+  });
+  it("首次申请关闭后迟到导航不会跳页或展开窗口", async () => {
+    let finish!: (value: unknown) => void;
+    vi.mocked(invoke).mockImplementation((action) =>
+      action === "campus_web_navigate"
+        ? (new Promise((yes) => {
+            finish = yes;
+          }) as never)
+        : (Promise.resolve(row) as never),
+    );
+    const view = render(<SchoolModelAPI onChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "一键打开申请" }));
+    await waitFor(() => expect(finish).toBeTruthy());
+    view.unmount();
+    await act(async () => {
+      finish({ site: "web" });
+    });
+    expect(localStorage.getItem("sjtu.ai.browser-open")).toBeNull();
+    expect(window.location.hash).toBe("");
+  });
+  it("首次申请导航在途阻止重复打开、并发连接和手动切换", async () => {
+    let finish!: (value: unknown) => void;
+    const manual = vi.fn();
+    vi.mocked(invoke).mockImplementation((action) =>
+      action === "campus_web_navigate"
+        ? (new Promise((yes) => {
+            finish = yes;
+          }) as never)
+        : (Promise.resolve(row) as never),
+    );
+    render(<SchoolModelAPI onChange={vi.fn()} onManualKey={manual} />);
+    const apply = screen.getByRole("button", { name: "一键打开申请" });
+    const connect = screen.getByRole("button", { name: "已获批，一键连接" });
+    fireEvent.click(apply);
+    fireEvent.click(apply);
+    fireEvent.click(connect);
+    const fallback = screen.getByRole("button", { name: "手动填写本人密钥" });
+    expect(fallback.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(fallback);
+    expect(manual).not.toHaveBeenCalled();
+    expect(
+      vi
+        .mocked(invoke)
+        .mock.calls.filter(([action]) => action === "campus_web_navigate"),
+    ).toHaveLength(1);
+    expect(
+      vi
+        .mocked(invoke)
+        .mock.calls.some(([action]) => action === "school_model_check"),
+    ).toBe(false);
+    await act(async () => {
+      finish({ site: "web" });
+    });
+  });
+  it("首次申请内嵌失败后仅由用户选择系统浏览器回退", async () => {
+    vi.mocked(invoke).mockImplementation(async (action) => {
+      if (action === "campus_web_navigate") throw new Error("内嵌浏览器不可用");
+      return row as never;
+    });
+    vi.mocked(openExternal).mockResolvedValue({ status: "opened" });
+    render(<SchoolModelAPI onChange={vi.fn()} onManualKey={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "一键打开申请" }));
+    const external = await screen.findByRole("button", {
+      name: "在浏览器打开申请",
+    });
+    expect(openExternal).not.toHaveBeenCalled();
+    fireEvent.click(external);
+    await waitFor(() =>
+      expect(openExternal).toHaveBeenCalledWith(
+        "https://form.sjtu.edu.cn/infoplus/form/net_ai_api_apply/start",
+      ),
+    );
+    expect(await screen.findByText(/该浏览器不共享 App 认证/)).toBeTruthy();
+    expect(localStorage.getItem("sjtu.ai.browser-open")).toBeNull();
+    expect(window.location.hash).toBe("");
+    expect(
+      screen.getByRole("button", { name: "手动填写本人密钥" }),
+    ).toBeTruthy();
+    expect(
+      vi
+        .mocked(invoke)
+        .mock.calls.some(([action]) => action === "school_model_import"),
     ).toBe(false);
   });
 });

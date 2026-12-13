@@ -25,7 +25,9 @@ import { RetainedView } from "@/components/RetainedView";
 import { ScheduleView } from "@/components/ScheduleView";
 import { SettingsView } from "@/components/SettingsView";
 import type { SidebarAIRequest } from "@/components/SidebarAssistant";
+import { StartupGuide } from "@/components/StartupGuide";
 import { useToast } from "@/components/Toast";
+import { Button } from "@/components/ui/Button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/Tabs";
 import { type CourseVideoItem, VideosView } from "@/components/VideosView";
 import { WorkspaceTransition } from "@/components/WorkspaceTransition";
@@ -39,7 +41,6 @@ import {
   getCalendar,
   getCourseMedia,
   getMediaCapabilities,
-  getSettings,
   getTranscriptJobs,
   getTranscriptLearningSegments,
   getVideoPlayback,
@@ -64,18 +65,24 @@ import { uniqueCalendarEventsById } from "@/lib/calendarEvents";
 import { applyChatDisplay } from "@/lib/chatDisplay";
 import { applyMailResourcePolicy } from "@/lib/mailResourcePolicy";
 import { parseMessageLink } from "@/lib/messageLink";
+import {
+  requestCanvasSetup,
+  requestSchoolModelSetup,
+} from "@/lib/schoolModelSetup";
 import { applyThemeMode } from "@/lib/theme";
 import type {
   AppCapabilities,
   CalendarEventDto,
   CourseCapabilities,
   CourseMediaItemDto,
+  SettingsStatus,
   SyncStatus,
   ThemeMode,
   TranscriptArtifact,
   TranscriptJob,
   ViewName,
 } from "@/lib/types";
+import { useStartupGuide } from "@/lib/useStartupGuide";
 
 const views: ViewName[] = [
   "overview",
@@ -868,6 +875,10 @@ export default function App() {
   const [syncRequested, setSyncRequested] = useState(false);
   const [dataVersion, setDataVersion] = useState(0);
   const [themeMode, setThemeMode] = useState<ThemeMode>("system");
+  const [settingsVisitKey, setSettingsVisitKey] = useState(0);
+  const [settingsInitialSection, setSettingsInitialSection] = useState<
+    string | undefined
+  >();
   const [capabilities, setCapabilities] = useState<AppCapabilities | null>(
     null,
   );
@@ -895,6 +906,7 @@ export default function App() {
       ? selectedLearnerCourseId
       : (learnerCourseIds[0] ?? null);
   const setView = (next: ViewName) => {
+    if (next !== "settings") setSettingsInitialSection(undefined);
     window.location.hash = `/${next}`;
     setViewState(next);
   };
@@ -959,8 +971,47 @@ export default function App() {
     window.addEventListener(aiWebsiteEvent, open);
     return () => window.removeEventListener(aiWebsiteEvent, open);
   }, []);
+  const acceptSettings = useCallback((settings: SettingsStatus) => {
+    setThemeMode(settings.theme_mode);
+    applyChatDisplay(settings);
+    applyMailResourcePolicy(settings);
+  }, []);
+  const guide = useStartupGuide(acceptSettings);
+  const tryGuideAI = (prompt: string) => {
+    try {
+      const hasDraft = Array.from(aiDrafts.current.values()).some(
+        (draft) => draft.draft.trim() || draft.attachments.length,
+      );
+      const hasPending = !!window.localStorage.getItem(
+        "ai-chat-pending-prompt",
+      );
+      window.localStorage.removeItem("ai-chat-auto-submit");
+      window.localStorage.removeItem("ai-chat-pending-replace-draft");
+      if (!hasDraft && !hasPending) {
+        window.localStorage.setItem("ai-chat-pending-prompt", prompt);
+      } else {
+        showToast({
+          kind: "info",
+          message: "已保留你的问题和附件，可继续当前对话。",
+        });
+      }
+    } catch {
+      showToast({
+        kind: "error",
+        message: "浏览器存储不可用，请进入 AI 页面自行输入试用问题。",
+      });
+      return;
+    }
+    guide.leave();
+    setView("ai-chat");
+  };
   const headerActions: ReactNode = (
     <>
+      <Button type="button" variant="ghost" onClick={guide.open}>
+        {guide.progress && guide.progress.status !== "completed"
+          ? "继续使用引导"
+          : "使用引导"}
+      </Button>
       {view === "calendar" && (
         <Tabs
           value={scheduleMode}
@@ -979,21 +1030,6 @@ export default function App() {
     </>
   );
   useLayoutEffect(() => applyThemeMode(themeMode), [themeMode]);
-  useEffect(() => {
-    let active = true;
-    void getSettings()
-      .then((settings) => {
-        if (active) {
-          setThemeMode(settings.theme_mode);
-          applyChatDisplay(settings);
-          applyMailResourcePolicy(settings);
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-    };
-  }, []);
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
@@ -1263,6 +1299,49 @@ export default function App() {
   const syncing = syncRequested || syncStatus?.status === "syncing";
   return (
     <>
+      {guide.visible && (
+        <StartupGuide
+          initialStep={guide.progress?.step ?? 1}
+          canvasKeySaved={guide.credentials.canvas}
+          aiKeySaved={guide.credentials.ai}
+          syncStatus={
+            syncStatus
+              ? syncStatus.status === "syncing"
+                ? "正在同步，请在课程页面查看进度。"
+                : syncStatus.last_success_at
+                  ? `最近同步：${syncStatus.last_success_at}`
+                  : "尚无成功同步记录。"
+              : undefined
+          }
+          onConfigureCanvas={() => {
+            guide.leave();
+            requestCanvasSetup();
+            setSettingsVisitKey((value) => value + 1);
+            setView("settings");
+          }}
+          onConfigureAI={() => {
+            guide.leave();
+            requestSchoolModelSetup();
+            setSettingsVisitKey((value) => value + 1);
+            setView("settings");
+          }}
+          onNavigate={(next) => {
+            guide.leave();
+            if (next === "settings") {
+              setSettingsInitialSection("archive-settings-title");
+              setSettingsVisitKey((value) => value + 1);
+            }
+            setView(next);
+          }}
+          onTryAI={tryGuideAI}
+          onStepChange={guide.onStepChange}
+          onDismiss={guide.dismiss}
+          onComplete={() => {
+            guide.complete();
+            setView("overview");
+          }}
+        />
+      )}
       <WorkspaceTransition
         mode={view === "ai-chat" ? "assistant" : "workbench"}
       >
@@ -1365,6 +1444,8 @@ export default function App() {
               {view === "campus-web" && <CampusWebView />}
               {view === "settings" && (
                 <SettingsView
+                  key={settingsVisitKey}
+                  initialSection={settingsInitialSection}
                   onArchiveChanged={() => {
                     // 整理可能在用户已切到作业/评分页后才完成，同样不能重挂清空草稿。
                     if (draftViews.includes(currentView.current))

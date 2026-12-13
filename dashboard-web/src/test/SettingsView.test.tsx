@@ -16,6 +16,10 @@ import {
   transcribeSelectedAudio,
   updateSettings,
 } from "@/lib/api";
+import {
+  requestCanvasSetup,
+  requestSchoolModelSetup,
+} from "@/lib/schoolModelSetup";
 import type { SettingsStatus } from "@/lib/types";
 import {
   cleanup,
@@ -28,9 +32,16 @@ import {
 
 vi.mock("@/v2/Settings", () => ({
   useSettingsSectionActive: () => true,
-  V2SettingsSurface: ({ children }: { children: React.ReactNode }) => (
+  V2SettingsSurface: ({
+    children,
+    initialSection,
+  }: {
+    children: React.ReactNode;
+    initialSection?: string;
+  }) => (
     <div
       className="section-stack settings-page"
+      data-initial-section={initialSection}
       data-content-reveal="ready"
       style={{ "--content-reveal-duration": "420ms" } as React.CSSProperties}
     >
@@ -90,7 +101,7 @@ describe("SettingsView", () => {
     render(<SettingsView />);
     const buttons = await screen.findAllByRole("button", { name: "修改配置" });
     expect(
-      screen.queryByRole("button", { name: "使用致远一号配置" }),
+      screen.queryByRole("button", { name: "已获批，一键连接" }),
     ).toBeNull();
     fireEvent.click(buttons[1]);
     const dialog = screen.getByRole("dialog");
@@ -99,7 +110,7 @@ describe("SettingsView", () => {
       button: 0,
       ctrlKey: false,
     });
-    await within(dialog).findByRole("button", { name: "使用致远一号配置" });
+    await within(dialog).findByRole("button", { name: "已获批，一键连接" });
     expect(within(dialog).queryByText("Base URL")).toBeNull();
     expect(dialog.querySelector("input[type=password]")).toBeNull();
     expect(updateSettings).not.toHaveBeenCalled();
@@ -242,7 +253,10 @@ describe("SettingsView", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
-    vi.mocked(getSettings).mockResolvedValue(status);
+    vi.mocked(getSettings).mockResolvedValue({
+      ...status,
+      ai_base_url: "https://custom.example.test/v1",
+    });
     vi.mocked(openExternal).mockResolvedValue({ status: "opened" });
     vi.mocked(updateSettings).mockImplementation(async (changes) => ({
       ...status,
@@ -495,5 +509,210 @@ describe("SettingsView", () => {
     fireEvent.click(screen.getByRole("button", { name: "AI 归档分类/整理" }));
     await waitFor(() => expect(organizeArchive).toHaveBeenCalledOnce());
     expect(changed).toHaveBeenCalledOnce();
+  });
+});
+
+describe("学校模型设置目标消费", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    sessionStorage.clear();
+    vi.mocked(getSettings).mockResolvedValue(status);
+  });
+  afterEach(cleanup);
+  it("无AIKey且学校接口时默认学校路线，手动本人密钥回退聚焦空输入", async () => {
+    render(<SettingsView />);
+    const buttons = await screen.findAllByRole("button", { name: "修改配置" });
+    fireEvent.click(buttons[1]);
+    const dialog = screen.getByRole("dialog");
+    await within(dialog).findByRole("button", { name: "一键打开申请" });
+    expect(
+      within(dialog)
+        .getByRole("tab", { name: "致远一号" })
+        .getAttribute("aria-selected"),
+    ).toBe("true");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "手动填写本人密钥" }),
+    );
+    const input = await within(dialog).findByPlaceholderText("粘贴 API Key");
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    expect((input as HTMLInputElement).value).toBe("");
+    expect(updateSettings).not.toHaveBeenCalled();
+  });
+  it("设置目标消费一次打开学校AI配置并定位连接分类，普通下次不自动打开", async () => {
+    requestSchoolModelSetup();
+    const view = render(
+      <SettingsView initialSection="archive-settings-title" />,
+    );
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByRole("button", { name: "一键打开申请" });
+    expect(
+      document
+        .querySelector(".settings-page")
+        ?.getAttribute("data-initial-section"),
+    ).toBe("configuration-title");
+    expect(localStorage.getItem("sjtu.ai.connection-source")).toBeNull();
+    expect(updateSettings).not.toHaveBeenCalled();
+    view.unmount();
+    render(<SettingsView />);
+    await screen.findAllByRole("button", { name: "修改配置" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+  it("已保存其他供应商不会被学校路线偏好覆盖", async () => {
+    localStorage.setItem("sjtu.ai.connection-source", "school");
+    vi.mocked(getSettings).mockResolvedValue({
+      ...status,
+      ai_key_saved: true,
+      ai_base_url: "https://custom.example.test/v1",
+    });
+    render(<SettingsView />);
+    const buttons = await screen.findAllByRole("button", { name: "修改配置" });
+    fireEvent.click(buttons[1]);
+    const dialog = screen.getByRole("dialog");
+    expect(
+      within(dialog)
+        .getByRole("tab", { name: "自定义 API" })
+        .getAttribute("aria-selected"),
+    ).toBe("true");
+    expect(within(dialog).getByText("Base URL")).toBeTruthy();
+    expect(updateSettings).not.toHaveBeenCalled();
+  });
+});
+
+describe("Canvas个人测试令牌兼容说明", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    sessionStorage.clear();
+    vi.mocked(getSettings).mockResolvedValue(status);
+    vi.mocked(openExternal).mockResolvedValue({ status: "opened" });
+    vi.mocked(saveCredential).mockResolvedValue({
+      ...status,
+      canvas_token_saved: true,
+    });
+  });
+  afterEach(cleanup);
+  async function openCanvas() {
+    render(<SettingsView />);
+    fireEvent.click(
+      (await screen.findAllByRole("button", { name: "修改配置" }))[0],
+    );
+    return screen.getByRole("dialog", { name: "Canvas 配置" });
+  }
+  it("正式OAuth与个人测试兼容分开说明，官方入口只打开账户设置", async () => {
+    const dialog = await openCanvas();
+    expect(within(dialog).getByText(/OAuth/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByText("个人测试/已有令牌说明"));
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "打开Canvas账户设置" }),
+    );
+    await waitFor(() =>
+      expect(openExternal).toHaveBeenCalledWith(
+        "https://oc.sjtu.edu.cn/profile/settings",
+      ),
+    );
+    expect(within(dialog).getByText(/仅显示一次/)).toBeTruthy();
+    expect(saveCredential).not.toHaveBeenCalled();
+    expect(updateSettings).not.toHaveBeenCalled();
+  });
+  it("官方入口失败可重试并保留输入，已有令牌仍用原保存路径", async () => {
+    vi.mocked(openExternal).mockRejectedValueOnce(
+      new Error("官方页面暂未打开"),
+    );
+    const dialog = await openCanvas();
+    const input = within(dialog).getByLabelText("Canvas Access Token");
+    fireEvent.change(input, { target: { value: "personal-test-fixture" } });
+    fireEvent.click(within(dialog).getByText("个人测试/已有令牌说明"));
+    const guide = within(dialog).getByRole("button", {
+      name: "打开Canvas账户设置",
+    });
+    fireEvent.click(guide);
+    await within(dialog).findByText("官方页面暂未打开");
+    expect((input as HTMLInputElement).value).toBe("personal-test-fixture");
+    fireEvent.click(guide);
+    await waitFor(() => expect(openExternal).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(within(dialog).queryByText("官方页面暂未打开")).toBeNull(),
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "保存配置" }));
+    await waitFor(() =>
+      expect(saveCredential).toHaveBeenCalledWith(
+        "canvas",
+        "personal-test-fixture",
+      ),
+    );
+    expect(updateSettings).not.toHaveBeenCalled();
+  });
+});
+
+describe("Canvas设置目标一次消费", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    sessionStorage.clear();
+    vi.mocked(getSettings).mockResolvedValue({
+      ...status,
+      ai_key_saved: true,
+      ai_base_url: "https://custom.example.test/v1",
+    });
+  });
+  afterEach(cleanup);
+  it("Canvas请求直接打开账户配置并定位账户分类，不改变其他供应商配置", async () => {
+    requestCanvasSetup();
+    render(<SettingsView initialSection="archive-settings-title" />);
+    const dialog = await screen.findByRole("dialog", { name: "Canvas 配置" });
+    expect(within(dialog).getByLabelText("Canvas Access Token")).toBeTruthy();
+    expect(
+      document
+        .querySelector(".settings-page")
+        ?.getAttribute("data-initial-section"),
+    ).toBe("configuration-title");
+    expect(updateSettings).not.toHaveBeenCalled();
+    expect(saveCredential).not.toHaveBeenCalled();
+    expect(localStorage.getItem("sjtu.ai.connection-source")).toBeNull();
+  });
+  it("最新Canvas请求与学校目标互斥，关闭后普通下次不再弹窗", async () => {
+    requestSchoolModelSetup();
+    requestCanvasSetup();
+    const view = render(<SettingsView />);
+    const dialog = await screen.findByRole("dialog", { name: "Canvas 配置" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    view.unmount();
+    render(<SettingsView />);
+    const buttons = await screen.findAllByRole("button", { name: "修改配置" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(buttons[1]);
+    const ai = screen.getByRole("dialog", { name: "AI 模型 配置" });
+    expect(
+      within(ai)
+        .getByRole("tab", { name: "自定义 API" })
+        .getAttribute("aria-selected"),
+    ).toBe("true");
+    expect(updateSettings).not.toHaveBeenCalled();
+    expect(saveCredential).not.toHaveBeenCalled();
+  });
+});
+
+describe("SettingsView explicit archive entry", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    sessionStorage.clear();
+    vi.mocked(getSettings).mockResolvedValue(status);
+  });
+  afterEach(cleanup);
+  it("passes the archive category through and exposes directory selection without opening account configuration", async () => {
+    render(<SettingsView initialSection="archive-settings-title" />);
+    await screen.findByRole("heading", { name: "归档偏好" });
+    expect(
+      document
+        .querySelector(".settings-page")
+        ?.getAttribute("data-initial-section"),
+    ).toBe("archive-settings-title");
+    expect(screen.getByRole("button", { name: "选择目录" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(pickArchiveRoot).not.toHaveBeenCalled();
+    expect(updateSettings).not.toHaveBeenCalled();
   });
 });

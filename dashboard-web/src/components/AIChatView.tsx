@@ -75,6 +75,7 @@ import {
   reconcileChatTask,
 } from "@/lib/chatTaskRecovery";
 import { motionDuration, motionEase } from "@/lib/motion";
+import { requestSchoolModelSetup } from "@/lib/schoolModelSetup";
 import { mayContainCredential } from "@/lib/sensitiveConfig";
 import type {
   AIAgentPreset,
@@ -150,7 +151,7 @@ function chatPreferences(settings: AIChatPreferences): AIChatPreferences {
 }
 export function AIChatView({
   onBack,
-  onOpenSettings = onBack,
+  onOpenSettings,
 }: {
   onBack: () => void;
   onOpenSettings?: () => void;
@@ -231,6 +232,8 @@ export function AIChatView({
   const [dragActive, setDragActive] = useState(false);
   const [preferences, setPreferences] =
     useState<AIChatPreferences>(defaultPreferences);
+  const [aiKeySaved, setAIKeySaved] = useState<boolean | null>(null);
+  const settingsReadVersionRef = useRef(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [canRetry, setCanRetry] = useState(false);
@@ -1031,12 +1034,20 @@ export function AIChatView({
   }, [applySession, refreshSessions]);
   useEffect(() => {
     let cancelled = false;
+    const version = settingsReadVersionRef.current;
     void getSettings()
       .then((settings) => {
-        if (!cancelled) setPreferences(chatPreferences(settings));
+        if (!cancelled && version === settingsReadVersionRef.current) {
+          setPreferences(chatPreferences(settings));
+          setAIKeySaved(
+            typeof settings.ai_key_saved === "boolean"
+              ? settings.ai_key_saved
+              : null,
+          );
+        }
       })
       .catch((reason) => {
-        if (!cancelled) {
+        if (!cancelled && version === settingsReadVersionRef.current) {
           setError(
             reason instanceof Error
               ? `设置读取失败：${reason.message}`
@@ -1100,14 +1111,29 @@ export function AIChatView({
   useEffect(() => {
     let alive = true;
     const onSettingsChanged = (event: Event) => {
-      const detail = (event as CustomEvent<AIChatPreferences>).detail;
+      const detail = (
+        event as CustomEvent<AIChatPreferences & { ai_key_saved?: boolean }>
+      ).detail;
       if (detail && typeof detail === "object") {
         setPreferences(chatPreferences(detail));
+        if (typeof detail.ai_key_saved === "boolean") {
+          settingsReadVersionRef.current += 1;
+          setAIKeySaved(detail.ai_key_saved);
+        }
       } else {
         // 配置卡片发出的是刷新通知；读取本地实际保存的设置。
+        const version = ++settingsReadVersionRef.current;
+        setAIKeySaved(null);
         getSettings()
           .then((settings) => {
-            if (alive) setPreferences(chatPreferences(settings));
+            if (alive && version === settingsReadVersionRef.current) {
+              setPreferences(chatPreferences(settings));
+              setAIKeySaved(
+                typeof settings.ai_key_saved === "boolean"
+                  ? settings.ai_key_saved
+                  : null,
+              );
+            }
           })
           .catch(() => undefined);
       }
@@ -1852,7 +1878,7 @@ export function AIChatView({
             open={historyOpen}
             onClose={() => setHistoryOpen(false)}
             onBack={onBack}
-            onOpenSettings={onOpenSettings}
+            onOpenSettings={onOpenSettings ?? onBack}
             onNew={() => {
               setConfigPage(null);
               void newSession();
@@ -2057,6 +2083,22 @@ export function AIChatView({
                   会按需调用只读工具，查询课程、课程文件、截止日期、消息和资料树；每一步都可在
                   Activity 中核验。
                 </p>
+                {aiKeySaved === false && (
+                  <>
+                    <p>尚未连接 AI 模型。可以先填写问题，连接后再发送。</p>
+                    <Button
+                      type="button"
+                      className="self-center"
+                      onClick={() => {
+                        requestSchoolModelSetup();
+                        if (onOpenSettings) onOpenSettings();
+                        else window.location.hash = "/settings";
+                      }}
+                    >
+                      申请并连接学校模型
+                    </Button>
+                  </>
+                )}
                 {contextTitle && (
                   <span className="ai-context-chip">来自：{contextTitle}</span>
                 )}

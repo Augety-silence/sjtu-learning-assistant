@@ -63,6 +63,8 @@ export function createPreviewBridge(
     { id: "mail", label: "交大邮箱", url: "https://mail.sjtu.edu.cn/" },
     { id: "drive", label: "交大云盘", url: "https://pan.sjtu.edu.cn/" },
     { id: "questionnaire", label: "交大问卷", url: "https://wj.sjtu.edu.cn/" },
+    { id: "portal", label: "交我办", url: "https://my.sjtu.edu.cn/" },
+    { id: "web", label: "学校申请表", url: "https://form.sjtu.edu.cn/" },
   ];
   const campusStates = new Map<
     string,
@@ -143,7 +145,10 @@ export function createPreviewBridge(
     } else throw new Error("演示不支持此导航动作");
     const next = {
       profile,
-      site,
+      site:
+        campusSites.find(
+          (item) => new URL(item.url).hostname === new URL(url).hostname,
+        )?.id || site,
       phase: "loaded",
       host: new URL(url).hostname,
       url,
@@ -322,6 +327,21 @@ export function createPreviewBridge(
           action === "transcript_playback_update"
         )
           return succeed({ status: "ready", jobs: [] });
+        if (action === "school_model_status" || action === "school_model_check")
+          return succeed({
+            phase: "not_applied",
+            stage: "done",
+            applied: false,
+            has_key: false,
+            saved: false,
+            active: false,
+            text_verified: false,
+            records: [],
+            message:
+              "仿真：未查询到已批准申请；可能仍在审批或未匹配。本页不会提交申请或签发密钥。",
+          });
+        if (action === "school_model_import")
+          return fail("仿真未核实获批申请，不能导入或冒充模型连接通过。");
         if (action === "campus_web_status")
           return succeed({
             supported: true,

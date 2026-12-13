@@ -27,6 +27,13 @@ export function useSettingsSectionActive() {
 }
 const sections = [
   {
+    id: "configuration-title",
+    label: "账户与连接",
+    icon: UserRound,
+    keywords:
+      "模型 密钥 致远 一号 API 学校 jAccount 自动获取 Canvas 邮箱 云盘 语音 麦克风 ASR 录音 字幕 本学期 转写 配置",
+  },
+  {
     id: "general-settings-title",
     label: "通用",
     icon: SlidersHorizontal,
@@ -49,13 +56,6 @@ const sections = [
     label: "模型用量",
     icon: ChartNoAxesCombined,
     keywords: "token 开销 统计",
-  },
-  {
-    id: "configuration-title",
-    label: "账户与连接",
-    icon: UserRound,
-    keywords:
-      "模型 密钥 致远 一号 API 学校 jAccount 自动获取 Canvas 邮箱 云盘 语音 麦克风 ASR 录音 字幕 本学期 转写 配置",
   },
   {
     id: "mcp-settings-title",
@@ -82,8 +82,18 @@ const sections = [
     keywords: "版本 升级 关于",
   },
 ];
-export function V2SettingsSurface({ children }: { children: ReactNode }) {
-  const [selected, setSelected] = useState("general-settings-title");
+export function V2SettingsSurface({
+  children,
+  initialSection,
+}: {
+  children: ReactNode;
+  initialSection?: string;
+}) {
+  const [selected, setSelected] = useState(() =>
+    sections.some((section) => section.id === initialSection)
+      ? initialSection!
+      : "configuration-title",
+  );
   const [query, setQuery] = useState("");
   const items = Children.toArray(children).map((child) => {
     if (

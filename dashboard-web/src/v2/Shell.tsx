@@ -309,7 +309,7 @@ export function V2Shell({
             </h1>
           </div>
           <div>
-            {view === "overview" ? (
+            {view === "overview" && (
               <V2Button
                 onClick={() => {
                   select("calendar");
@@ -323,9 +323,8 @@ export function V2Shell({
                 <Plus />
                 添加日程
               </V2Button>
-            ) : (
-              headerActions
             )}
+            {headerActions}
             <V2Sync
               status={syncStatus}
               syncing={syncing}

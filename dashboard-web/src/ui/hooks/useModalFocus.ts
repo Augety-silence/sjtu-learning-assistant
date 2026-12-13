@@ -236,7 +236,13 @@ export function useModalFocus(
       const active = document.activeElement;
       const inside = active instanceof Node && container.contains(active);
 
-      if (!inside || active === container) {
+      // A heading with tabIndex=-1 can receive initial focus but is outside
+      // the Tab sequence. Route it to a boundary before native Tab can leave.
+      if (
+        !inside ||
+        active === container ||
+        !items.some((item) => item === active)
+      ) {
         event.preventDefault();
         (event.shiftKey ? last : first).focus();
       } else if (event.shiftKey && active === first) {

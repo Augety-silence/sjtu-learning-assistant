@@ -283,3 +283,49 @@ describe("2.0 全新页面与真实行为", () => {
     expect(readPersonalEvents()).toEqual([]);
   });
 });
+
+describe("首次AI配置的设置定位", () => {
+  it("进入账户与连接后仍可切回通用设置", () => {
+    render(
+      <V2SettingsSurface initialSection="configuration-title">
+        <section aria-labelledby="general-settings-title">
+          <p>通用内容</p>
+        </section>
+        <section aria-labelledby="configuration-title">
+          <p>连接内容</p>
+        </section>
+      </V2SettingsSurface>,
+    );
+    expect(screen.getByText("连接内容").closest("[hidden]")).toBeNull();
+    expect(screen.getByText("通用内容").closest("[hidden]")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "通用" }));
+    expect(screen.getByText("通用内容").closest("[hidden]")).toBeNull();
+  });
+});
+
+it("账户与连接默认在首位，用户仍可自由切换偏好", () => {
+  render(
+    <V2SettingsSurface>
+      <section aria-labelledby="general-settings-title">
+        <p>默认通用内容</p>
+      </section>
+      <section aria-labelledby="configuration-title">
+        <p>默认连接内容</p>
+      </section>
+    </V2SettingsSurface>,
+  );
+  const navigation = within(
+    screen.getByRole("navigation", { name: "设置分类" }),
+  );
+  expect(navigation.getAllByRole("button")[0].textContent).toContain(
+    "账户与连接",
+  );
+  expect(
+    navigation
+      .getByRole("button", { name: "账户与连接" })
+      .getAttribute("aria-current"),
+  ).toBe("page");
+  expect(screen.getByText("默认连接内容").closest("[hidden]")).toBeNull();
+  fireEvent.click(navigation.getByRole("button", { name: "通用" }));
+  expect(screen.getByText("默认通用内容").closest("[hidden]")).toBeNull();
+});

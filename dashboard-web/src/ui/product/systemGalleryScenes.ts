@@ -183,11 +183,7 @@ export const systemGalleryScenes: GalleryScene[] = [
     content: "通用",
     description: "搜索设置、修改字号与开关，观察选择状态、预览及保存反馈",
     steps: [
-      observe(
-        "展示通用偏好",
-        "section[aria-labelledby='general-settings-title']",
-        "对话字号",
-      ),
+      click("打开通用偏好", "nav[aria-label='设置分类'] button", "通用"),
       input("搜索字号设置", "input[aria-label='搜索设置']", "字号"),
       observe(
         "定位通用设置类别",

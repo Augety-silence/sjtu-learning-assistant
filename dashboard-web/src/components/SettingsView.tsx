@@ -67,6 +67,10 @@ import {
 import { applyChatDisplay } from "@/lib/chatDisplay";
 import { applyMailResourcePolicy } from "@/lib/mailResourcePolicy";
 import { motionDuration, motionEase } from "@/lib/motion";
+import {
+  takeCanvasSetupRequest,
+  takeSchoolModelSetupRequest,
+} from "@/lib/schoolModelSetup";
 import type { SettingsStatus, ThemeMode, UpdateCheckResult } from "@/lib/types";
 import { useModalFocus } from "@/lib/useModalFocus";
 import { V2SettingsSurface } from "@/v2/Settings";
@@ -81,6 +85,7 @@ const AI_MODELS = [
 ] as const;
 const CONFIGURATION_GUIDE_URL =
   "https://my.feishu.cn/wiki/S1RywYx2gilgEtkOne0cTsqpnzd";
+const CANVAS_ACCOUNT_SETTINGS_URL = "https://oc.sjtu.edu.cn/profile/settings";
 const OFFICIAL_RELEASE_URL =
   "https://github.com/Augety-silence/sjtu-learning-assistant/releases/latest";
 type ConfigKind = "canvas" | "ai";
@@ -118,14 +123,24 @@ const configMeta = {
 export function SettingsView({
   onArchiveChanged,
   onThemeModeChange,
+  initialSection,
 }: {
+  initialSection?: string;
   onArchiveChanged?: () => void;
   onThemeModeChange?: (mode: ThemeMode) => void;
 }) {
   const [status, setStatus] = useState<SettingsStatus | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
-  const [editing, setEditing] = useState<ConfigKind | null>(null);
+  const [setupTarget, setSetupTarget] = useState<ConfigKind | null>(() => {
+    const canvas = takeCanvasSetupRequest();
+    const school = takeSchoolModelSetupRequest();
+    return canvas ? "canvas" : school ? "ai" : null;
+  });
+  const [schoolTargetActive, setSchoolTargetActive] = useState(
+    setupTarget === "ai",
+  );
+  const [editing, setEditing] = useState<ConfigKind | null>(setupTarget);
   const [asrEditing, setASREditing] = useState(false);
   const [aiBaseUrl, setAiBaseUrl] = useState("");
   const [aiModel, setAiModel] = useState("");
@@ -490,7 +505,9 @@ export function SettingsView({
   const isFirstConfig = !Object.values(savedByKind).some(Boolean);
 
   return (
-    <V2SettingsSurface>
+    <V2SettingsSurface
+      initialSection={setupTarget ? "configuration-title" : initialSection}
+    >
       <GeneralPreferences
         status={status}
         busy={Boolean(busy)}
@@ -642,6 +659,8 @@ export function SettingsView({
                   onClick={(event) => {
                     configTriggerRef.current = event.currentTarget;
                     setSecret("");
+                    setSchoolTargetActive(false);
+                    setSetupTarget(null);
                     setEditing(kind);
                   }}
                 >
@@ -843,6 +862,7 @@ export function SettingsView({
         {editing && (
           <ConfigDialog
             kind={editing}
+            forceSchoolSource={schoolTargetActive}
             saved={
               editing === "ai" ? status.ai_key_saved : savedByKind[editing]
             }
@@ -871,6 +891,8 @@ export function SettingsView({
               // 关闭即清掉内存中未提交的明文凭据，避免残留在组件 state。
               setSecret("");
               setEditing(null);
+              setSchoolTargetActive(false);
+              setSetupTarget(null);
             }}
             onSave={saveConfig}
             onDelete={() => void removeCredential()}
@@ -886,6 +908,7 @@ export function SettingsView({
 }
 
 function ConfigDialog({
+  forceSchoolSource = false,
   kind,
   saved,
   busy,
@@ -906,6 +929,7 @@ function ConfigDialog({
   onSchoolBusy,
   onSchoolModel,
 }: {
+  forceSchoolSource?: boolean;
   kind: ConfigKind;
   saved: boolean;
   busy: boolean;
@@ -931,13 +955,59 @@ function ConfigDialog({
   const isPresent = useIsPresent();
   const reduceMotion = useReducedMotion();
   const meta = configMeta[kind];
-  const [aiSource, setAiSource] = useState(() =>
-    localStorage.getItem(AI_SOURCE_PREFERENCE) === "school"
+  const [aiSource, setAiSource] = useState(() => {
+    if (forceSchoolSource) return "school";
+    const schoolBase =
+      (aiBaseUrl.endsWith("/") ? aiBaseUrl.slice(0, -1) : aiBaseUrl) ===
+      SCHOOL_MODEL_URL;
+    if (!schoolBase) return "custom";
+    if (!saved) return "school";
+    return localStorage.getItem(AI_SOURCE_PREFERENCE) === "school"
       ? "school"
-      : "custom",
+      : "custom";
+  });
+  const [manualKeyFocus, setManualKeyFocus] = useState(false);
+  const [canvasGuideOpening, setCanvasGuideOpening] = useState(false);
+  const [canvasGuideError, setCanvasGuideError] = useState("");
+  const canvasGuidePending = useRef(false);
+  const canvasGuideOwner = useRef(0);
+  useEffect(
+    () => () => {
+      canvasGuideOwner.current += 1;
+    },
+    [],
   );
+  const openCanvasGuide = async () => {
+    if (busy || canvasGuidePending.current) return;
+    const owner = ++canvasGuideOwner.current;
+    canvasGuidePending.current = true;
+    setCanvasGuideOpening(true);
+    setCanvasGuideError("");
+    try {
+      await openExternal(CANVAS_ACCOUNT_SETTINGS_URL);
+    } catch (reason) {
+      if (owner === canvasGuideOwner.current)
+        setCanvasGuideError(
+          reason instanceof Error
+            ? reason.message
+            : "官方账户设置未打开，请重试。",
+        );
+    } finally {
+      if (owner === canvasGuideOwner.current) {
+        canvasGuidePending.current = false;
+        setCanvasGuideOpening(false);
+      }
+    }
+  };
   const schoolMode = kind === "ai" && aiSource === "school";
   const canSave = kind === "ai" || Boolean(secret.trim());
+  useEffect(() => {
+    if (!manualKeyFocus || schoolMode || !isPresent) return;
+    dialogRef.current
+      ?.querySelector<HTMLInputElement>('input[autocomplete="new-password"]')
+      ?.focus();
+    setManualKeyFocus(false);
+  }, [manualKeyFocus, schoolMode, isPresent]);
 
   useModalFocus(dialogRef, onClose, {
     initialFocusRef: closeButtonRef,
@@ -1069,6 +1139,36 @@ function ConfigDialog({
               kind === "ai" ? `${aiSource}-source-choice` : undefined
             }
           >
+            {kind === "canvas" && (
+              <>
+                <p>
+                  正常多用户接入需学校授予本应用 OAuth 权限。本版本尚未配置
+                  Canvas OAuth，以下仅兼容个人测试或已有令牌。
+                </p>
+                <details className="canvas-token-guide">
+                  <summary>个人测试/已有令牌说明</summary>
+                  <ol>
+                    <li>
+                      打开官方账户设置，在 Approved Integrations 中找到新增
+                      Access Token；页面标签可能不同。
+                    </li>
+                    <li>
+                      填写用途和有效期后自行生成。结果仅显示一次，请本人保存。
+                    </li>
+                    <li>回到本窗口，粘贴本人的已有令牌并保存。</li>
+                  </ol>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={busy || canvasGuideOpening}
+                    onClick={() => void openCanvasGuide()}
+                  >
+                    {canvasGuideOpening ? "正在打开…" : "打开Canvas账户设置"}
+                  </Button>
+                  {canvasGuideError && <p role="alert">{canvasGuideError}</p>}
+                </details>
+              </>
+            )}
             {!schoolMode && (
               <div className="credential-note">
                 <ShieldCheck aria-hidden="true" />
@@ -1081,6 +1181,11 @@ function ConfigDialog({
               <SchoolModelAPI
                 onChange={onSchoolConnected}
                 onBusyChange={onSchoolBusy}
+                onManualKey={() => {
+                  setAiSource("custom");
+                  onSecret("");
+                  setManualKeyFocus(true);
+                }}
               />
             )}
             {schoolMode &&

@@ -22,7 +22,15 @@ import {
   steerAiChatTask,
   updateSettings,
 } from "@/lib/api";
-import { cleanup, fireEvent, render, screen, waitFor } from "@/test/render";
+import { takeSchoolModelSetupRequest } from "@/lib/schoolModelSetup";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@/test/render";
 
 vi.mock("@/components/AIBrowserPanel", () => ({
   AIBrowserPanel: ({ onClose }: { onClose: () => void }) => (
@@ -62,6 +70,8 @@ const defaultSettings = {
   credential_storage_name: "Windows Credential Manager",
   credential_status_error: null,
   ai_enabled: true,
+  course_markdown_enabled: false,
+  course_markdown_daily_calls: 0,
   ai_base_url: "https://example.test",
   ai_model: "deepseek-chat",
   ai_key_saved: true,
@@ -222,6 +232,9 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   window.localStorage.clear();
+  takeSchoolModelSetupRequest();
+  window.sessionStorage.clear();
+  window.location.hash = "";
 });
 
 describe("AIChatView", () => {
@@ -2030,6 +2043,227 @@ describe("AIChatView", () => {
     await waitFor(() => expect(sendAiChatMessage).toHaveBeenCalledTimes(2));
     expect(await screen.findByText("优先事项")).toBeTruthy();
     expect((input as HTMLTextAreaElement).value).toBe("");
+  });
+
+  it("首次明确缺少密钥时直接申请学校模型，保留问题且不发送请求", async () => {
+    vi.mocked(getSettings).mockResolvedValueOnce({
+      ...defaultSettings,
+      ai_key_saved: false,
+      ai_enabled: false,
+    });
+    const onOpenSettings = vi.fn();
+    render(<AIChatView onBack={vi.fn()} onOpenSettings={onOpenSettings} />);
+    const apply = await screen.findByRole("button", {
+      name: "申请并连接学校模型",
+    });
+    expect(
+      screen.getByText("尚未连接 AI 模型。可以先填写问题，连接后再发送。"),
+    ).toBeTruthy();
+    const input = screen.getByRole("textbox", { name: "输入问题" });
+    fireEvent.change(input, { target: { value: "连接后继续整理复习安排" } });
+    expect(
+      screen.getByRole("button", {
+        name: "列出本周所有课程的截止事项，并按紧急程度排序",
+      }),
+    ).toBeTruthy();
+    fireEvent.click(apply);
+    expect(onOpenSettings).toHaveBeenCalledOnce();
+    expect(takeSchoolModelSetupRequest()).toBe(true);
+    expect(takeSchoolModelSetupRequest()).toBe(false);
+    expect((input as HTMLTextAreaElement).value).toBe("连接后继续整理复习安排");
+    expect(getSettings).toHaveBeenCalledTimes(1);
+    expect(sendAiChatMessage).not.toHaveBeenCalled();
+    expect(updateSettings).not.toHaveBeenCalled();
+  });
+
+  it("配置尚在读取时不把未知状态当作缺少密钥", async () => {
+    let resolveSettings:
+      | ((settings: typeof defaultSettings) => void)
+      | undefined;
+    vi.mocked(getSettings).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSettings = resolve;
+        }),
+    );
+    render(<AIChatView onBack={vi.fn()} />);
+    await screen.findByText("今天想一起完成什么？");
+    expect(
+      screen.queryByRole("button", { name: "申请并连接学校模型" }),
+    ).toBeNull();
+    resolveSettings?.({ ...defaultSettings, ai_key_saved: false });
+    expect(
+      await screen.findByRole("button", { name: "申请并连接学校模型" }),
+    ).toBeTruthy();
+  });
+
+  it("配置读取失败时显示真实错误，不宣称用户没有密钥", async () => {
+    vi.mocked(getSettings).mockRejectedValueOnce(new Error("配置暂时不可读取"));
+    render(<AIChatView onBack={vi.fn()} />);
+    expect(
+      await screen.findByText("设置读取失败：配置暂时不可读取"),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "申请并连接学校模型" }),
+    ).toBeNull();
+    expect(screen.getByRole("textbox", { name: "输入问题" })).toBeTruthy();
+  });
+
+  it("已保存密钥但 AI 未开启时不展示首次申请入口", async () => {
+    vi.mocked(getSettings).mockResolvedValueOnce({
+      ...defaultSettings,
+      ai_enabled: false,
+    });
+    render(<AIChatView onBack={vi.fn()} />);
+    await screen.findByText("今天想一起完成什么？");
+    expect(
+      screen.queryByRole("button", { name: "申请并连接学校模型" }),
+    ).toBeNull();
+    expect(updateSettings).not.toHaveBeenCalled();
+  });
+
+  it("保存配置通知刷新首次申请入口且不重复读取设置", async () => {
+    vi.mocked(getSettings).mockResolvedValueOnce({
+      ...defaultSettings,
+      ai_key_saved: false,
+    });
+    render(<AIChatView onBack={vi.fn()} />);
+    await screen.findByRole("button", { name: "申请并连接学校模型" });
+    const input = screen.getByRole("textbox", { name: "输入问题" });
+    fireEvent.change(input, { target: { value: "配置完成再发送" } });
+    fireEvent(
+      window,
+      new CustomEvent("sjtu-settings-changed", { detail: defaultSettings }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "申请并连接学校模型" }),
+      ).toBeNull(),
+    );
+    expect((input as HTMLTextAreaElement).value).toBe("配置完成再发送");
+    expect(getSettings).toHaveBeenCalledTimes(1);
+    expect(sendAiChatMessage).not.toHaveBeenCalled();
+  });
+
+  it("没有设置回调时学校申请仍导航到设置，保持问题", async () => {
+    vi.mocked(getSettings).mockResolvedValueOnce({
+      ...defaultSettings,
+      ai_key_saved: false,
+    });
+    const onBack = vi.fn();
+    render(<AIChatView onBack={onBack} />);
+    const apply = await screen.findByRole("button", {
+      name: "申请并连接学校模型",
+    });
+    const input = screen.getByRole("textbox", { name: "输入问题" });
+    fireEvent.change(input, { target: { value: "返回后继续" } });
+    fireEvent.click(apply);
+    expect(window.location.hash).toBe("#/settings");
+    expect(takeSchoolModelSetupRequest()).toBe(true);
+    expect((input as HTMLTextAreaElement).value).toBe("返回后继续");
+    expect(onBack).not.toHaveBeenCalled();
+    expect(sendAiChatMessage).not.toHaveBeenCalled();
+  });
+
+  it("学校申请退出再返回时恢复问题和附件，不自动发送", async () => {
+    vi.mocked(getSettings)
+      .mockResolvedValueOnce({ ...defaultSettings, ai_key_saved: false })
+      .mockResolvedValueOnce({ ...defaultSettings, ai_key_saved: false });
+    const drafts = new Map<string, AIComposerDraft>();
+    const onOpenSettings = vi.fn();
+    const view = () => (
+      <AIComposerDraftContext.Provider value={drafts}>
+        <AIChatView onBack={vi.fn()} onOpenSettings={onOpenSettings} />
+      </AIComposerDraftContext.Provider>
+    );
+    const first = render(view());
+    const apply = await screen.findByRole("button", {
+      name: "申请并连接学校模型",
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: "输入问题" }), {
+      target: { value: "带着资料继续复习" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "唤起技能与工具" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "添加本地文件" }));
+    await screen.findByText("复习提纲.txt");
+    fireEvent.click(apply);
+    expect(onOpenSettings).toHaveBeenCalledOnce();
+    expect(takeSchoolModelSetupRequest()).toBe(true);
+    first.unmount();
+    render(view());
+    await screen.findByRole("button", { name: "申请并连接学校模型" });
+    expect(
+      (screen.getByRole("textbox", { name: "输入问题" }) as HTMLTextAreaElement)
+        .value,
+    ).toBe("带着资料继续复习");
+    expect(screen.getByText("复习提纲.txt")).toBeTruthy();
+    expect(sendAiChatMessage).not.toHaveBeenCalled();
+    expect(updateSettings).not.toHaveBeenCalled();
+  });
+
+  it("配置卡无载荷通知重新读取已保存状态并移除首次入口", async () => {
+    vi.mocked(getSettings)
+      .mockResolvedValueOnce({ ...defaultSettings, ai_key_saved: false })
+      .mockResolvedValueOnce(defaultSettings);
+    render(<AIChatView onBack={vi.fn()} />);
+    await screen.findByRole("button", { name: "申请并连接学校模型" });
+    fireEvent(window, new Event("sjtu-settings-changed"));
+    await waitFor(() => expect(getSettings).toHaveBeenCalledTimes(2));
+    expect(
+      screen.queryByRole("button", { name: "申请并连接学校模型" }),
+    ).toBeNull();
+    expect(screen.getByRole("textbox", { name: "输入问题" })).toBeTruthy();
+    expect(sendAiChatMessage).not.toHaveBeenCalled();
+  });
+
+  it("迟到的初次配置读取不会覆盖最新保存通知", async () => {
+    let resolveSettings:
+      | ((settings: typeof defaultSettings) => void)
+      | undefined;
+    vi.mocked(getSettings).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSettings = resolve;
+        }),
+    );
+    render(<AIChatView onBack={vi.fn()} />);
+    await screen.findByText("今天想一起完成什么？");
+    fireEvent(
+      window,
+      new CustomEvent("sjtu-settings-changed", { detail: defaultSettings }),
+    );
+    resolveSettings?.({ ...defaultSettings, ai_key_saved: false });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(
+      screen.queryByRole("button", { name: "申请并连接学校模型" }),
+    ).toBeNull();
+    expect(getSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("迟到的初次配置读取失败不会覆盖已成功保存的状态", async () => {
+    let rejectSettings: ((reason: Error) => void) | undefined;
+    vi.mocked(getSettings).mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectSettings = reject;
+        }),
+    );
+    render(<AIChatView onBack={vi.fn()} />);
+    await screen.findByText("今天想一起完成什么？");
+    fireEvent(
+      window,
+      new CustomEvent("sjtu-settings-changed", { detail: defaultSettings }),
+    );
+    await act(async () => {
+      rejectSettings?.(new Error("旧配置读取已失败"));
+    });
+    expect(screen.queryByText("设置读取失败：旧配置读取已失败")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "申请并连接学校模型" }),
+    ).toBeNull();
+    expect(screen.getByRole("textbox", { name: "输入问题" })).toBeTruthy();
+    expect(getSettings).toHaveBeenCalledTimes(1);
+    expect(sendAiChatMessage).not.toHaveBeenCalled();
   });
 
   it("设置入口直接打开总设置，不再弹出个性化面板", async () => {

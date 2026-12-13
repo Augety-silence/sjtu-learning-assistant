@@ -62,3 +62,77 @@ describe("useModalFocus background ownership", () => {
     expect(view.container.hasAttribute("aria-hidden")).toBe(false);
   });
 });
+
+function HeadingFocusModal({ label }: { label: string }) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  useModalFocus(dialogRef, () => undefined, {
+    initialFocusRef: headingRef,
+    shouldRestoreFocus: () => false,
+  });
+  return createPortal(
+    <div data-modal-layer="">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={label}
+        tabIndex={-1}
+      >
+        <h2 ref={headingRef} tabIndex={-1}>
+          {label} heading
+        </h2>
+        <button type="button">{label} first</button>
+        <button type="button">{label} last</button>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+describe("useModalFocus non-tabbable initial focus", () => {
+  it.each([
+    { shiftKey: true, target: "last" },
+    { shiftKey: false, target: "first" },
+  ])(
+    "routes Tab from the initial heading to $target (shift=$shiftKey)",
+    async ({ shiftKey, target }) => {
+      const view = render(<HeadingFocusModal label="guide" />);
+      const heading = view.getByRole("heading", { name: "guide heading" });
+      await waitFor(() => expect(document.activeElement).toBe(heading));
+      const event = new KeyboardEvent("keydown", {
+        key: "Tab",
+        shiftKey,
+        bubbles: true,
+        cancelable: true,
+      });
+      heading.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(
+        view.getByRole("button", { name: `guide ${target}` }),
+      );
+    },
+  );
+
+  it("keeps the top modal in control when its initial heading is non-tabbable", async () => {
+    const view = render(
+      <>
+        <HeadingFocusModal label="outer" />
+        <HeadingFocusModal label="inner" />
+      </>,
+    );
+    const heading = view.getByRole("heading", { name: "inner heading" });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    const event = new KeyboardEvent("keydown", {
+      key: "Tab",
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    heading.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(
+      view.getByRole("button", { name: "inner last" }),
+    );
+  });
+});

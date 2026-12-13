@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
-import { getSettings, invoke } from "@/lib/api";
+import { getSettings, invoke, openExternal } from "@/lib/api";
 import { createBoundedReadPool } from "@/lib/boundedReadPool";
 import type { SettingsStatus } from "@/lib/types";
 
@@ -8,6 +8,8 @@ const statusReads = createBoundedReadPool();
 
 export const SCHOOL_MODEL_URL = "https://models.sjtu.edu.cn/api/v1";
 export const AI_SOURCE_PREFERENCE = "sjtu.ai.connection-source";
+export const SCHOOL_MODEL_APPLICATION_URL =
+  "https://form.sjtu.edu.cn/infoplus/form/net_ai_api_apply/start";
 type SchoolStatus = {
   phase: string;
   message: string;
@@ -22,13 +24,21 @@ type SchoolStatus = {
 export function SchoolModelAPI({
   onChange,
   onBusyChange,
+  onManualKey,
 }: {
   onChange: (status: SettingsStatus) => void;
   onBusyChange?: (busy: boolean) => void;
+  onManualKey?: () => void;
 }) {
   const [status, setStatus] = useState<SchoolStatus | null>(null);
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
+  const [navigation, setNavigation] = useState<
+    "application" | "progress" | "external" | null
+  >(null);
+  const [browserFailed, setBrowserFailed] = useState(false);
+  const [browserNotice, setBrowserNotice] = useState("");
+  const navigationOperation = useRef<object | null>(null);
   const [importPending, setImportPending] = useState(false);
   const importing =
     importPending ||
@@ -131,6 +141,7 @@ export function SchoolModelAPI({
     void readStatus(controller.signal, "暂时无法读取连接状态。");
     return () => {
       alive.current = false;
+      navigationOperation.current = null;
       statusRevision.current += 1;
       controller.abort();
     };
@@ -160,7 +171,7 @@ export function SchoolModelAPI({
   }, [importing, readStatus]);
 
   const acquire = async () => {
-    if (sending || importing) return;
+    if (navigationOperation.current || sending || importing) return;
     statusRevision.current += 1;
     setSending(true);
     setError("");
@@ -176,70 +187,142 @@ export function SchoolModelAPI({
       setSending(false);
     }
   };
-  const login = async () => {
-    setSending(true);
+  const openBrowser = async (kind: "application" | "progress") => {
+    if (navigationOperation.current || sending || importing) return;
+    const operation = {};
+    navigationOperation.current = operation;
+    setNavigation(kind);
     setError("");
+    setBrowserNotice("");
     try {
-      await invoke("campus_web_open", { site: "portal", profile: "default" });
-      localStorage.setItem("sjtu.ai.browser-site", "portal");
+      const result =
+        kind === "application"
+          ? await invoke<{ site: string }>("campus_web_navigate", {
+              site: "portal",
+              profile: "default",
+              action: "url",
+              url: SCHOOL_MODEL_APPLICATION_URL,
+            })
+          : await invoke<{ site: string }>("campus_web_open", {
+              site: "portal",
+              profile: "default",
+            });
+      if (!alive.current || navigationOperation.current !== operation) return;
+      if (!result || typeof result.site !== "string" || !result.site)
+        throw new Error("未确认官方页面已打开，请重试或在系统浏览器打开申请。");
+      localStorage.setItem("sjtu.ai.browser-site", result.site);
       localStorage.setItem("sjtu.ai.browser-open", "true");
       window.location.hash = "/ai-chat";
       window.dispatchEvent(new Event("sjtu-open-ai-browser"));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "交我办未打开。");
+      if (alive.current && navigationOperation.current === operation) {
+        setBrowserFailed(true);
+        setError(
+          reason instanceof Error
+            ? reason.message
+            : "官方页面未打开，请重试或在浏览器打开申请。",
+        );
+      }
     } finally {
-      setSending(false);
+      if (alive.current && navigationOperation.current === operation) {
+        navigationOperation.current = null;
+        setNavigation(null);
+      }
     }
   };
-  return (
-    <div className="school-model-connection" aria-label="致远一号连接">
-      <p>自动获取已批准申请中的 API Key，并配置学校模型接口。</p>
-      <Button
-        type="button"
-        disabled={sending || importing}
-        onClick={() => void acquire()}
-      >
-        {sending || importing ? "正在连接…" : "使用致远一号配置"}
-      </Button>
-      <p role="status">
-        {status?.message ||
+  const openInSystemBrowser = async () => {
+    if (navigationOperation.current || sending || importing) return;
+    const operation = {};
+    navigationOperation.current = operation;
+    setNavigation("external");
+    setError("");
+    try {
+      await openExternal(SCHOOL_MODEL_APPLICATION_URL);
+      if (alive.current && navigationOperation.current === operation)
+        setBrowserNotice(
+          "已请求在系统浏览器打开申请；该浏览器不共享 App 认证。获批后可返回手动填写本人密钥。",
+        );
+    } catch (reason) {
+      if (alive.current && navigationOperation.current === operation)
+        setError(
+          reason instanceof Error
+            ? reason.message
+            : "系统浏览器未打开，可重试或手动填写本人密钥。",
+        );
+    } finally {
+      if (alive.current && navigationOperation.current === operation) {
+        navigationOperation.current = null;
+        setNavigation(null);
+      }
+    }
+  };
+  const connectionMessage =
+    status?.phase === "not_applied"
+      ? "未查询到已批准申请；可能仍在审批中，或本次查询未匹配。请核对申请进度。"
+      : status?.phase === "key_missing"
+        ? "未取得可用学校密钥；请核对申请进度，获批后也可手动填写本人密钥。"
+        : status?.message ||
           (status?.saved
             ? "密钥已保存，本次启动尚未验证。"
-            : "尚未连接致远一号。")}
-      </p>
-      {status?.phase === "needs_login" && (
+            : "申请获批后，返回此处一键连接。");
+  return (
+    <div className="school-model-connection" aria-label="致远一号连接">
+      <p>一键打开官方申请表，由你填写并提交；获批后再连接学校模型。</p>
+      <Button
+        type="button"
+        disabled={sending || importing || Boolean(navigation)}
+        onClick={() => void openBrowser("application")}
+      >
+        {navigation === "application" ? "正在打开申请…" : "一键打开申请"}
+      </Button>
+      <Button
+        type="button"
+        disabled={sending || importing || Boolean(navigation)}
+        onClick={() => void acquire()}
+      >
+        {sending || importing ? "正在连接…" : "已获批，一键连接"}
+      </Button>
+      <p role="status">{connectionMessage}</p>
+      <Button
+        type="button"
+        variant="outline"
+        disabled={sending || importing || Boolean(navigation)}
+        onClick={() => void openBrowser("progress")}
+      >
+        核对申请进度
+      </Button>
+      <details className="school-model-guide" open={!status?.saved}>
+        <summary>申请与审批说明</summary>
+        <ol>
+          <li>登录交我办，进入“‘致远一号’AI模型API申请（测试）”。</li>
+          <li>填写联系邮箱与真实用途，由你自行提交，等待学校审批。</li>
+          <li>
+            获批后，邮箱或交我办消息会提供接口地址与密钥；返回设置点击“已获批，一键连接”。
+          </li>
+          <li>调用学校模型时请连接校园网或 VPN。</li>
+        </ol>
+      </details>
+      {browserFailed && (
         <Button
           type="button"
           variant="outline"
-          disabled={sending}
-          onClick={() => void login()}
+          disabled={sending || importing || Boolean(navigation)}
+          onClick={() => void openInSystemBrowser()}
         >
-          登录交我办
+          在浏览器打开申请
         </Button>
       )}
-      <details
-        className="school-model-guide"
-        open={
-          status?.phase === "not_applied" || status?.phase === "key_missing"
-            ? true
-            : undefined
-        }
-      >
-        <summary>还没申请？查看申请指引</summary>
-        <ol>
-          <li>登录交我办，搜索“致远一号”并完成 API 申请。</li>
-          <li>等待审批通过和密钥签发。</li>
-          <li>返回 AI 配置，点击“使用致远一号配置”。</li>
-        </ol>
+      {browserNotice && <p role="status">{browserNotice}</p>}
+      {onManualKey && (
         <Button
           type="button"
-          variant="outline"
-          disabled={sending || importing}
-          onClick={() => void login()}
+          variant="ghost"
+          disabled={sending || importing || Boolean(navigation)}
+          onClick={onManualKey}
         >
-          前往交我办
+          手动填写本人密钥
         </Button>
-      </details>
+      )}
       {error && <p role="alert">{error}</p>}
     </div>
   );
