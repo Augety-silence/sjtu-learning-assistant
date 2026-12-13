@@ -249,7 +249,7 @@ export function SchoolModelAPI({
       await openExternal(SCHOOL_MODEL_APPLICATION_URL);
       if (alive.current && navigationOperation.current === operation)
         setBrowserNotice(
-          "已请求在系统浏览器打开申请；该浏览器不共享 App 认证。获批后可返回手动填写本人密钥。",
+          "已请求在系统浏览器打开申请；该浏览器不共享 App 认证。",
         );
     } catch (reason) {
       if (alive.current && navigationOperation.current === operation)
@@ -267,71 +267,74 @@ export function SchoolModelAPI({
   };
   const connectionMessage =
     status?.phase === "not_applied"
-      ? "未查询到已批准申请；可能仍在审批中，或本次查询未匹配。请核对申请进度。"
+      ? "未匹配到已批准申请，请查看进度。"
       : status?.phase === "key_missing"
-        ? "未取得可用学校密钥；请核对申请进度，获批后也可手动填写本人密钥。"
+        ? "未取得可用密钥，请查看进度或手动填写。"
         : status?.message ||
-          (status?.saved
-            ? "密钥已保存，本次启动尚未验证。"
-            : "申请获批后，返回此处一键连接。");
+          (status?.saved ? "密钥已保存，连接未验证。" : "连接状态待确认。");
   return (
     <div className="school-model-connection" aria-label="致远一号连接">
-      <p>一键打开官方申请表，由你填写并提交；获批后再连接学校模型。</p>
-      <Button
-        type="button"
-        disabled={sending || importing || Boolean(navigation)}
-        onClick={() => void openBrowser("application")}
-      >
-        {navigation === "application" ? "正在打开申请…" : "一键打开申请"}
-      </Button>
-      <Button
-        type="button"
-        disabled={sending || importing || Boolean(navigation)}
-        onClick={() => void acquire()}
-      >
-        {sending || importing ? "正在连接…" : "已获批，一键连接"}
-      </Button>
-      <p role="status">{connectionMessage}</p>
-      <Button
-        type="button"
-        variant="outline"
-        disabled={sending || importing || Boolean(navigation)}
-        onClick={() => void openBrowser("progress")}
-      >
-        核对申请进度
-      </Button>
-      <details className="school-model-guide" open={!status?.saved}>
-        <summary>申请与审批说明</summary>
-        <ol>
-          <li>登录交我办，进入“‘致远一号’AI模型API申请（测试）”。</li>
-          <li>填写联系邮箱与真实用途，由你自行提交，等待学校审批。</li>
-          <li>
-            获批后，邮箱或交我办消息会提供接口地址与密钥；返回设置点击“已获批，一键连接”。
-          </li>
-          <li>调用学校模型时请连接校园网或 VPN。</li>
-        </ol>
-      </details>
-      {browserFailed && (
+      <div className="school-model-actions" role="group" aria-label="模型操作">
+        <Button
+          type="button"
+          disabled={sending || importing || Boolean(navigation)}
+          onClick={() => void openBrowser("application")}
+        >
+          {navigation === "application" ? "正在打开申请…" : "打开申请"}
+        </Button>
         <Button
           type="button"
           variant="outline"
           disabled={sending || importing || Boolean(navigation)}
-          onClick={() => void openInSystemBrowser()}
+          onClick={() => void acquire()}
         >
-          在浏览器打开申请
+          {sending || importing ? "正在连接…" : "连接模型"}
         </Button>
-      )}
-      {browserNotice && <p role="status">{browserNotice}</p>}
-      {onManualKey && (
+      </div>
+      <p role="status">{browserNotice || connectionMessage}</p>
+      <div
+        className="school-model-tools"
+        role="group"
+        aria-label="其他模型操作"
+      >
         <Button
           type="button"
           variant="ghost"
           disabled={sending || importing || Boolean(navigation)}
-          onClick={onManualKey}
+          onClick={() => void openBrowser("progress")}
         >
-          手动填写本人密钥
+          查看进度
         </Button>
-      )}
+        {onManualKey && (
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={sending || importing || Boolean(navigation)}
+            onClick={onManualKey}
+          >
+            手动填写
+          </Button>
+        )}
+        {browserFailed && (
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={sending || importing || Boolean(navigation)}
+            onClick={() => void openInSystemBrowser()}
+          >
+            浏览器打开
+          </Button>
+        )}
+      </div>
+      <details className="school-model-guide">
+        <summary>申请与审批说明</summary>
+        <ol>
+          <li>登录交我办，进入“‘致远一号’AI模型API申请（测试）”。</li>
+          <li>填写联系邮箱与真实用途，由你自行提交，等待学校审批。</li>
+          <li>获批后，邮箱或交我办会提供接口与密钥，返回此处连接模型。</li>
+          <li>调用学校模型时请连接校园网或 VPN。</li>
+        </ol>
+      </details>
       {error && <p role="alert">{error}</p>}
     </div>
   );

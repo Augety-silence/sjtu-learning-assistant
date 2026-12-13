@@ -128,9 +128,7 @@ describe("SettingsView", () => {
   it("致远一号收进AI配置，切换方式不写入设置，自定义仍保留URL和Key", async () => {
     render(<SettingsView />);
     const buttons = await screen.findAllByRole("button", { name: "修改配置" });
-    expect(
-      screen.queryByRole("button", { name: "已获批，一键连接" }),
-    ).toBeNull();
+    expect(screen.queryByRole("button", { name: "连接模型" })).toBeNull();
     fireEvent.click(buttons[1]);
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText("Base URL")).toBeTruthy();
@@ -138,7 +136,7 @@ describe("SettingsView", () => {
       button: 0,
       ctrlKey: false,
     });
-    await within(dialog).findByRole("button", { name: "已获批，一键连接" });
+    await within(dialog).findByRole("button", { name: "连接模型" });
     expect(within(dialog).queryByText("Base URL")).toBeNull();
     expect(dialog.querySelector("input[type=password]")).toBeNull();
     expect(updateSettings).not.toHaveBeenCalled();
@@ -346,7 +344,7 @@ describe("SettingsView", () => {
     const buttons = screen.getAllByRole("button", { name: "修改配置" });
     fireEvent.click(buttons[0]);
     expect(screen.getByRole("dialog", { name: "Canvas 配置" })).toBeTruthy();
-    expect(screen.getByLabelText("Canvas Access Token")).toBeTruthy();
+    expect(screen.getByLabelText("Canvas 令牌")).toBeTruthy();
   });
 
   it("disables configuration dialogs while a long-running task is active", async () => {
@@ -392,7 +390,7 @@ describe("SettingsView", () => {
     });
     await waitFor(() => expect(document.activeElement).toBe(close));
 
-    fireEvent.change(within(dialog).getByLabelText("Canvas Access Token"), {
+    fireEvent.change(within(dialog).getByLabelText("Canvas 令牌"), {
       target: { value: "test-token" },
     });
     const save = within(dialog).getByRole("button", { name: "保存配置" });
@@ -408,7 +406,7 @@ describe("SettingsView", () => {
   });
 
   it.each([
-    [0, "Canvas Access Token"],
+    [0, "Canvas 令牌"],
     [1, "API Key"],
   ])("凭据 %s 默认隐藏，可切换且取消后清空并重新隐藏", async (index, label) => {
     render(<SettingsView />);
@@ -446,9 +444,7 @@ describe("SettingsView", () => {
     render(<SettingsView />);
     const buttons = await screen.findAllByRole("button", { name: "修改配置" });
     fireEvent.click(buttons[0]);
-    const input = screen.getByLabelText(
-      "Canvas Access Token",
-    ) as HTMLInputElement;
+    const input = screen.getByLabelText("Canvas 令牌") as HTMLInputElement;
     fireEvent.change(input, { target: { value: "test-only-value" } });
     fireEvent.click(screen.getByRole("button", { name: "显示密码" }));
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
@@ -553,15 +549,13 @@ describe("学校模型设置目标消费", () => {
     const buttons = await screen.findAllByRole("button", { name: "修改配置" });
     fireEvent.click(buttons[1]);
     const dialog = screen.getByRole("dialog");
-    await within(dialog).findByRole("button", { name: "一键打开申请" });
+    await within(dialog).findByRole("button", { name: "打开申请" });
     expect(
       within(dialog)
         .getByRole("tab", { name: "致远一号" })
         .getAttribute("aria-selected"),
     ).toBe("true");
-    fireEvent.click(
-      within(dialog).getByRole("button", { name: "手动填写本人密钥" }),
-    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "手动填写" }));
     const input = await within(dialog).findByPlaceholderText("粘贴 API Key");
     await waitFor(() => expect(document.activeElement).toBe(input));
     expect((input as HTMLInputElement).value).toBe("");
@@ -573,7 +567,7 @@ describe("学校模型设置目标消费", () => {
       <SettingsView initialSection="archive-settings-title" />,
     );
     const dialog = await screen.findByRole("dialog");
-    await within(dialog).findByRole("button", { name: "一键打开申请" });
+    await within(dialog).findByRole("button", { name: "打开申请" });
     expect(
       document
         .querySelector(".settings-page")
@@ -629,10 +623,10 @@ describe("Canvas个人测试令牌兼容说明", () => {
   }
   it("官方账户入口直接可见，在配置内打开并返回保留令牌", async () => {
     const dialog = await openCanvas();
-    const input = within(dialog).getByLabelText("Canvas Access Token");
+    const input = within(dialog).getByLabelText("Canvas 令牌");
     fireEvent.change(input, { target: { value: "personal-test-fixture" } });
     const guide = within(dialog).getByRole("button", {
-      name: "打开Canvas账户设置",
+      name: "打开账户设置",
     });
     expect(guide.closest("details")).toBeNull();
     fireEvent.click(guide);
@@ -647,26 +641,23 @@ describe("Canvas个人测试令牌兼容说明", () => {
     fireEvent.click(within(browser).getByRole("button", { name: "返回配置" }));
     const restored = screen.getByRole("dialog", { name: "Canvas 配置" });
     expect(
-      (
-        within(restored).getByLabelText(
-          "Canvas Access Token",
-        ) as HTMLInputElement
-      ).value,
+      (within(restored).getByLabelText("Canvas 令牌") as HTMLInputElement)
+        .value,
     ).toBe("personal-test-fixture");
-    fireEvent.click(within(restored).getByText("个人测试/已有令牌说明"));
-    expect(within(restored).getByText(/尚未配置 Canvas OAuth/)).toBeTruthy();
-    expect(within(restored).getByText(/结果仅显示一次/)).toBeTruthy();
+    fireEvent.click(within(restored).getByText("令牌说明"));
+    expect(within(restored).getByText(/仅支持个人令牌/)).toBeTruthy();
+    expect(within(restored).getByText(/令牌仅显示一次/)).toBeTruthy();
   });
   it("官方网页返回后保存失败保留输入，重试仍走原凭据路径", async () => {
     vi.mocked(saveCredential).mockRejectedValueOnce(
       new Error("配置保存失败，请重试"),
     );
     const dialog = await openCanvas();
-    fireEvent.change(within(dialog).getByLabelText("Canvas Access Token"), {
+    fireEvent.change(within(dialog).getByLabelText("Canvas 令牌"), {
       target: { value: "personal-test-fixture" },
     });
     fireEvent.click(
-      within(dialog).getByRole("button", { name: "打开Canvas账户设置" }),
+      within(dialog).getByRole("button", { name: "打开账户设置" }),
     );
     fireEvent.click(
       within(await screen.findByTestId("configuration-browser")).getByRole(
@@ -677,7 +668,7 @@ describe("Canvas个人测试令牌兼容说明", () => {
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
     await screen.findByText("配置保存失败，请重试");
     expect(
-      (screen.getByLabelText("Canvas Access Token") as HTMLInputElement).value,
+      (screen.getByLabelText("Canvas 令牌") as HTMLInputElement).value,
     ).toBe("personal-test-fixture");
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
     await waitFor(() => expect(saveCredential).toHaveBeenCalledTimes(2));
@@ -705,7 +696,7 @@ describe("Canvas设置目标一次消费", () => {
     requestCanvasSetup();
     render(<SettingsView initialSection="archive-settings-title" />);
     const dialog = await screen.findByRole("dialog", { name: "Canvas 配置" });
-    expect(within(dialog).getByLabelText("Canvas Access Token")).toBeTruthy();
+    expect(within(dialog).getByLabelText("Canvas 令牌")).toBeTruthy();
     expect(
       document
         .querySelector(".settings-page")
@@ -787,9 +778,7 @@ describe("使用引导内联配置", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.querySelector("[data-modal-layer]")).toBeNull();
     expect(screen.queryByText("MCP 服务")).toBeNull();
-    fireEvent.click(
-      within(region).getByRole("button", { name: "返回使用引导" }),
-    );
+    fireEvent.click(within(region).getByRole("button", { name: "返回引导" }));
     expect(close).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("region", { name: "Canvas 配置" })).toBeNull();
   });
@@ -803,21 +792,21 @@ describe("使用引导内联配置", () => {
         onConfigurationClosed={close}
       />,
     );
-    const input = await screen.findByLabelText("Canvas Access Token");
+    const input = await screen.findByLabelText("Canvas 令牌");
     fireEvent.change(input, { target: { value: "guided-token-fixture" } });
-    fireEvent.click(screen.getByRole("button", { name: "打开Canvas账户设置" }));
+    fireEvent.click(screen.getByRole("button", { name: "打开账户设置" }));
     const browser = await screen.findByTestId("configuration-browser");
     expect(browser.getAttribute("data-inline")).toBe("true");
     expect(screen.queryByRole("region", { name: "Canvas 配置" })).toBeNull();
     fireEvent.click(within(browser).getByRole("button", { name: "返回配置" }));
     expect(
-      (screen.getByLabelText("Canvas Access Token") as HTMLInputElement).value,
+      (screen.getByLabelText("Canvas 令牌") as HTMLInputElement).value,
     ).toBe("guided-token-fixture");
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
     await screen.findByText("模拟保存失败");
     expect(close).not.toHaveBeenCalled();
     expect(
-      (screen.getByLabelText("Canvas Access Token") as HTMLInputElement).value,
+      (screen.getByLabelText("Canvas 令牌") as HTMLInputElement).value,
     ).toBe("guided-token-fixture");
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
     await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
@@ -832,9 +821,7 @@ describe("使用引导内联配置", () => {
     render(
       <SettingsView guidedConfiguration="ai" onConfigurationClosed={vi.fn()} />,
     );
-    fireEvent.click(
-      await screen.findByRole("button", { name: "一键打开申请" }),
-    );
+    fireEvent.click(await screen.findByRole("button", { name: "打开申请" }));
     const browser = await screen.findByTestId("configuration-browser");
     expect(browser.getAttribute("data-site")).toBe("portal");
     expect(browser.getAttribute("data-url")).toBe(

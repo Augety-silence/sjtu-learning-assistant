@@ -97,7 +97,7 @@ async function expectSchoolCard() {
       .getByRole("tab", { name: "致远一号" })
       .getAttribute("aria-selected"),
   ).toBe("true");
-  expect(within(ai).getByRole("button", { name: "一键打开申请" })).toBeTruthy();
+  expect(within(ai).getByRole("button", { name: "打开申请" })).toBeTruthy();
   expect(within(ai).getByLabelText("致远一号连接")).toBeTruthy();
   return ai;
 }
@@ -108,11 +108,9 @@ describe("Gallery 设置页内启动引导", () => {
     await openGuide();
     advance(1);
     const canvas = await screen.findByRole("region", { name: "Canvas 配置" });
-    expect(within(canvas).getByLabelText("Canvas Access Token")).toBeTruthy();
+    expect(within(canvas).getByLabelText("Canvas 令牌")).toBeTruthy();
     expect(window.location.hash).toBe("#/settings");
-    fireEvent.click(
-      within(canvas).getByRole("button", { name: "返回使用引导" }),
-    );
+    fireEvent.click(within(canvas).getByRole("button", { name: "返回引导" }));
     await waitFor(() =>
       expect(screen.queryByRole("region", { name: "Canvas 配置" })).toBeNull(),
     );
@@ -171,7 +169,7 @@ describe("Gallery 设置页内启动引导", () => {
     await openGuide();
     advance(4);
     const ai = await expectSchoolCard();
-    fireEvent.click(within(ai).getByRole("button", { name: "返回使用引导" }));
+    fireEvent.click(within(ai).getByRole("button", { name: "返回引导" }));
     await waitFor(() =>
       expect(screen.queryByRole("region", { name: "AI 模型 配置" })).toBeNull(),
     );

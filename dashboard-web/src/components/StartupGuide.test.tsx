@@ -27,9 +27,7 @@ describe("StartupGuide", () => {
     render(<StartupGuide {...callbacks} />);
     expect(screen.getByRole("dialog", { name: "首次使用引导" })).toBeTruthy();
     expect(screen.getByText("1 / 7")).toBeTruthy();
-    expect(
-      screen.getByRole("heading", { name: "开始你的学习工作区" }),
-    ).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "学习工作区" })).toBeTruthy();
     expect(
       (screen.getByRole("button", { name: "返回" }) as HTMLButtonElement)
         .disabled,
@@ -120,7 +118,7 @@ describe("StartupGuide", () => {
         ),
       ).toBeTruthy();
       const tryButton = screen.getByRole("button", {
-        name: "带着这个问题试用 AI",
+        name: "试用 AI",
       });
       expect((tryButton as HTMLButtonElement).disabled).toBe(true);
       fireEvent.click(tryButton);
@@ -135,9 +133,7 @@ describe("StartupGuide", () => {
   it("AI 试用只把具体问题交给草稿回调，不自动配置或标记完成", () => {
     const callbacks = props({ initialStep: 6, aiKeySaved: true });
     render(<StartupGuide {...callbacks} />);
-    fireEvent.click(
-      screen.getByRole("button", { name: "带着这个问题试用 AI" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "试用 AI" }));
     expect(callbacks.onTryAI).toHaveBeenCalledExactlyOnceWith(
       "帮我规划本周的复习安排",
     );
@@ -152,15 +148,13 @@ describe("StartupGuide", () => {
     expect(
       (
         screen.getByRole("button", {
-          name: "带着这个问题试用 AI",
+          name: "试用 AI",
         }) as HTMLButtonElement
       ).disabled,
     ).toBe(true);
     view.rerender(<StartupGuide {...callbacks} aiKeySaved={true} />);
     expect(screen.getByText("6 / 7")).toBeTruthy();
-    fireEvent.click(
-      screen.getByRole("button", { name: "带着这个问题试用 AI" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "试用 AI" }));
     expect(callbacks.onTryAI).toHaveBeenCalledExactlyOnceWith(
       "帮我规划本周的复习安排",
     );
@@ -170,7 +164,7 @@ describe("StartupGuide", () => {
   it("焦点进入当前步骤，Tab 在引导内循环且返回后聚焦新标题", async () => {
     render(<StartupGuide {...props()} />);
     const firstHeading = screen.getByRole("heading", {
-      name: "开始你的学习工作区",
+      name: "学习工作区",
     });
     await waitFor(() => expect(document.activeElement).toBe(firstHeading));
     const next = screen.getByRole("button", { name: "下一步" });
@@ -185,7 +179,7 @@ describe("StartupGuide", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "返回" }));
     expect(document.activeElement).toBe(
-      screen.getByRole("heading", { name: "开始你的学习工作区" }),
+      screen.getByRole("heading", { name: "学习工作区" }),
     );
   });
 
@@ -193,7 +187,7 @@ describe("StartupGuide", () => {
     const callbacks = props({ initialStep: 7 });
     render(<StartupGuide {...callbacks} />);
     expect(screen.getByText("7 / 7")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "完成并开始使用" }));
+    fireEvent.click(screen.getByRole("button", { name: "开始使用" }));
     expect(callbacks.onComplete).toHaveBeenCalledOnce();
     expect(callbacks.onDismiss).not.toHaveBeenCalled();
     expect(callbacks.onConfigureCanvas).not.toHaveBeenCalled();

@@ -109,8 +109,8 @@ const themeOptions = [
 const configMeta = {
   canvas: {
     title: "Canvas",
-    secretLabel: "Canvas Access Token",
-    placeholder: "粘贴 Canvas Access Token",
+    secretLabel: "Canvas 令牌",
+    placeholder: "输入 Canvas 令牌",
     icon: Database,
   },
   ai: {
@@ -1066,7 +1066,7 @@ function ConfigDialog({
           ease: motionEase.out,
         }}
       >
-        <header>
+        <header hidden={inline}>
           <div className="heading-with-info">
             <h3 id="config-dialog-title">{meta.title} 配置</h3>
           </div>
@@ -1127,30 +1127,28 @@ function ConfigDialog({
           >
             {kind === "canvas" && (
               <>
-                <span className="status-pill">个人令牌兼容</span>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() =>
-                    openConfigurationBrowser(
-                      "canvas",
-                      CANVAS_ACCOUNT_SETTINGS_URL,
-                    )
-                  }
-                >
-                  打开Canvas账户设置
-                </Button>
+                <div className="canvas-connection-actions">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() =>
+                      openConfigurationBrowser(
+                        "canvas",
+                        CANVAS_ACCOUNT_SETTINGS_URL,
+                      )
+                    }
+                  >
+                    打开账户设置
+                  </Button>
+                </div>
                 <details className="canvas-token-guide">
-                  <summary>个人测试/已有令牌说明</summary>
-                  <p>本版本尚未配置 Canvas OAuth；正式多人接入需学校授权。</p>
+                  <summary>令牌说明</summary>
+                  <p>仅支持个人令牌；多人接入需学校 OAuth 授权。</p>
                   <ol>
-                    <li>
-                      在官方账户设置的 Approved Integrations 中生成本人 Access
-                      Token。
-                    </li>
-                    <li>结果仅显示一次，请自行保存。</li>
-                    <li>返回配置，粘贴已有令牌并保存。</li>
+                    <li>在账户设置的 Approved Integrations 中生成本人令牌。</li>
+                    <li>令牌仅显示一次，请自行保存。</li>
+                    <li>返回此处粘贴并保存。</li>
                   </ol>
                 </details>
               </>
@@ -1159,7 +1157,11 @@ function ConfigDialog({
               <div className="credential-note">
                 <ShieldCheck aria-hidden="true" />
                 <span>
-                  敏感信息只保存在 {storageName}。已保存的内容不会回显。
+                  {inline ? (
+                    "保存在本机，已保存内容不回显。"
+                  ) : (
+                    <>敏感信息只保存在 {storageName}。已保存的内容不会回显。</>
+                  )}
                 </span>
               </div>
             )}
@@ -1229,7 +1231,7 @@ function ConfigDialog({
                   saved
                     ? kind === "ai"
                       ? "（留空则保持不变）"
-                      : "（已保存；如需更换请输入新的凭据）"
+                      : "（已保存）"
                     : ""
                 }`}
                 value={secret}
@@ -1240,7 +1242,7 @@ function ConfigDialog({
                 active={!busy && isPresent}
               />
             )}
-            <footer>
+            <footer className="config-dialog-footer">
               {saved && !schoolMode && (
                 <Button
                   type="button"
@@ -1269,7 +1271,7 @@ function ConfigDialog({
                 disabled={busy}
                 onClick={onClose}
               >
-                {inline ? "返回使用引导" : schoolMode ? "完成" : "取消"}
+                {inline ? "返回引导" : schoolMode ? "完成" : "取消"}
               </Button>
               {!schoolMode && (
                 <Button type="submit" disabled={busy || !canSave}>

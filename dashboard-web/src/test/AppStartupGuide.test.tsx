@@ -36,7 +36,7 @@ vi.mock("@/components/SettingsView", () => ({
       <h1>设置</h1>
       {guidedConfiguration && (
         <button type="button" onClick={onConfigurationClosed}>
-          返回使用引导
+          返回引导
         </button>
       )}
     </section>
@@ -230,8 +230,11 @@ describe("App 首次使用引导", () => {
       });
       expect(screen.queryByRole("dialog", { name: "首次使用引导" })).toBeNull();
       await openManual();
-      nextTo(5);
-      expect(screen.getByText("AI · 状态待确认")).toBeTruthy();
+      nextTo(6);
+      expect(
+        (screen.getByRole("button", { name: "试用 AI" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
     },
   );
 
@@ -244,8 +247,11 @@ describe("App 首次使用引导", () => {
     expect(getSettings).toHaveBeenCalled();
     expect(screen.queryByRole("dialog", { name: "首次使用引导" })).toBeNull();
     await openManual();
-    nextTo(5);
-    expect(screen.getByText("AI · 状态待确认")).toBeTruthy();
+    nextTo(6);
+    expect(
+      (screen.getByRole("button", { name: "试用 AI" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
     expect(updateSettings).not.toHaveBeenCalled();
     expect(sendAiChatMessage).not.toHaveBeenCalled();
   });
@@ -284,7 +290,7 @@ describe("App 首次使用引导", () => {
     const first = renderApp();
     await screen.findByRole("dialog", { name: "首次使用引导" });
     nextTo(7);
-    fireEvent.click(screen.getByRole("button", { name: "完成并开始使用" }));
+    fireEvent.click(screen.getByRole("button", { name: "开始使用" }));
     expect(marker()).toEqual({ status: "completed", step: 7 });
     first.unmount();
     renderApp();
@@ -306,14 +312,14 @@ describe("App 首次使用引导", () => {
       ).toBeTruthy();
       expect(window.location.hash).toBe("#/overview");
       const returnButton = within(guide).getByRole("button", {
-        name: "返回使用引导",
+        name: "返回引导",
       });
       returnButton.focus();
       fireEvent.click(returnButton);
       await waitFor(() =>
         expect(document.activeElement).toBe(
           within(guide).getByRole("heading", {
-            name: step === 2 ? "连接 Canvas 课程" : "申请并连接学校 AI",
+            name: step === 2 ? "连接 Canvas 课程" : "连接学校 AI",
           }),
         ),
       );
@@ -339,9 +345,7 @@ describe("App 首次使用引导", () => {
     localStorage.setItem("ai-chat-auto-submit", "true");
     renderApp();
     await openManual();
-    fireEvent.click(
-      screen.getByRole("button", { name: "带着这个问题试用 AI" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "试用 AI" }));
     const input = await screen.findByRole("textbox", { name: "输入问题" });
     await waitFor(() =>
       expect((input as HTMLTextAreaElement).value).toBe(
@@ -368,9 +372,7 @@ describe("App 首次使用引导", () => {
     await screen.findByRole("button", { name: "继续使用引导" });
     localStorage.setItem("ai-chat-auto-submit", "true");
     await openManual();
-    fireEvent.click(
-      screen.getByRole("button", { name: "带着这个问题试用 AI" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "试用 AI" }));
     const restored = await screen.findByRole("textbox", { name: "输入问题" });
     await waitFor(() =>
       expect((restored as HTMLTextAreaElement).value).toContain(
@@ -390,7 +392,7 @@ describe("App 首次使用引导", () => {
     expect(
       (
         screen.getByRole("button", {
-          name: "带着这个问题试用 AI",
+          name: "试用 AI",
         }) as HTMLButtonElement
       ).disabled,
     ).toBe(true);
@@ -404,7 +406,7 @@ describe("App 首次使用引导", () => {
     expect(
       (
         screen.getByRole("button", {
-          name: "带着这个问题试用 AI",
+          name: "试用 AI",
         }) as HTMLButtonElement
       ).disabled,
     ).toBe(false);
@@ -422,7 +424,7 @@ describe("App 首次使用引导", () => {
     expect(
       (
         screen.getByRole("button", {
-          name: "带着这个问题试用 AI",
+          name: "试用 AI",
         }) as HTMLButtonElement
       ).disabled,
     ).toBe(false);
@@ -439,7 +441,7 @@ describe("App 首次使用引导", () => {
       expect(
         (
           screen.getByRole("button", {
-            name: "带着这个问题试用 AI",
+            name: "试用 AI",
           }) as HTMLButtonElement
         ).disabled,
       ).toBe(true),
@@ -474,8 +476,11 @@ describe("App 首次使用引导", () => {
       });
       expect(screen.queryByRole("dialog", { name: "首次使用引导" })).toBeNull();
       await openManual();
-      nextTo(5);
-      expect(screen.getByText("AI · 凭据已保存")).toBeTruthy();
+      nextTo(6);
+      expect(
+        (screen.getByRole("button", { name: "试用 AI" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
       expect(getSettings).toHaveBeenCalledTimes(1);
       expect(sendAiChatMessage).not.toHaveBeenCalled();
     },

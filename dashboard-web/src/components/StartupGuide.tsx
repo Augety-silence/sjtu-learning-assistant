@@ -20,13 +20,13 @@ export interface StartupGuideProps {
   onComplete: () => void;
 }
 const titles = [
-  "开始你的学习工作区",
+  "学习工作区",
   "连接 Canvas 课程",
   "查看课程与资料",
   "选择本地资料目录",
-  "申请并连接学校 AI",
-  "带着一个问题试用 AI",
-  "准备好，开始自由探索",
+  "连接学校 AI",
+  "试用 AI",
+  "开始使用",
 ];
 const trialPrompt = "帮我规划本周的复习安排";
 function validStep(value: number) {
@@ -100,7 +100,7 @@ export function StartupGuide({
             <h2 ref={headingRef} tabIndex={-1}>
               {titles[step - 1]}
             </h2>
-            {(step === 2 || step === 5) && (
+            {(step === 2 || step === 5) && !configurationActive && (
               <span role="status" className="startup-guide-status">
                 {step === 2 ? "Canvas" : "AI"} ·{" "}
                 {savedLabel(step === 2 ? canvasKeySaved : aiKeySaved)}
@@ -155,7 +155,7 @@ export function StartupGuide({
                       disabled={aiKeySaved !== true}
                       onClick={() => onTryAI(trialPrompt)}
                     >
-                      带着这个问题试用 AI
+                      试用 AI
                     </Button>
                     {aiKeySaved !== true && (
                       <>
@@ -190,7 +190,7 @@ export function StartupGuide({
             </Button>
             {step === 7 ? (
               <Button type="button" onClick={onComplete}>
-                完成并开始使用
+                开始使用
               </Button>
             ) : (
               <Button type="button" onClick={() => moveTo(step + 1)}>

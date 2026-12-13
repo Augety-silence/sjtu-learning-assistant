@@ -55,6 +55,16 @@
 .school-model-connection{display:grid;gap:12px;min-width:0}
 .school-model-connection p{margin:0;color:var(--v2-muted);font-size:13px;overflow-wrap:anywhere}
 .school-model-connection>button{justify-self:start}
+.school-model-actions,.school-model-tools,.canvas-connection-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+:root[data-ui-release="2"] .config-dialog :is(.school-model-actions,.school-model-tools,.canvas-connection-actions,.config-dialog-footer) .v2-button{--ui-control-size:36px;box-sizing:border-box;flex:none;align-self:start;width:auto;min-width:0;height:36px;min-height:36px;padding:7px 14px;font-size:14px;line-height:20px;white-space:nowrap}
+.config-dialog .school-model-connection{gap:12px;text-align:left}
+.config-dialog :is(.school-model-connection,.canvas-token-guide) :is(p,li){font-size:13px;line-height:1.6;text-align:left}
+.config-dialog :is(.school-model-connection,.canvas-token-guide) p{margin:0}
+.config-dialog .canvas-token-guide{color:var(--v2-muted);font-size:13px;line-height:1.6;text-align:left}
+.config-dialog .canvas-token-guide summary{cursor:pointer}
+.config-dialog .canvas-token-guide ol{padding-left:20px;margin:10px 0}
+.config-dialog form>.config-dialog-footer{justify-content:flex-start}
+.config-dialog form>.config-dialog-footer>span:empty{display:none}
 .school-model-guide{color:var(--v2-muted);font-size:13px}
 .school-model-guide summary{cursor:pointer}
 .school-model-guide ol{padding-left:20px;margin:10px 0}
