@@ -19,6 +19,7 @@ export function mountScrollShowcase(moduleFactory, playbackFactory, styleFactory
   live.append(root);
   document.body.append(live);
   let modules = [], active = null, sequence = 0, timer = 0, readyTimer = 0, observer, resizer, closed = false, frameDocument = null, manualCleanup = () => {}, scrollFrame = 0, navigationTarget = null;
+  let viewportWidth = innerWidth, viewportHeight = innerHeight;
   const states = new Map();
   const menu = shell.querySelector(".story-menu");
   function closeMenu(returnFocus = false) {
@@ -232,7 +233,11 @@ export function mountScrollShowcase(moduleFactory, playbackFactory, styleFactory
       for (const entry of entries) if (entry.isIntersecting) entry.target.closest(".story-page").classList.add("is-revealed");
       arbitrate();
     }, {rootMargin: "-10% 0px -10% 0px", threshold: [0,.2,.4,.6,.8,1]});
-    resizer = new ResizeObserver(() => {align(); arbitrate();});
+    resizer = new ResizeObserver(() => {
+      // 窗口几何变化可能先由 ResizeObserver 报告，先锁当前页再判断可见模块。
+      if (innerWidth !== viewportWidth || innerHeight !== viewportHeight) {onResize(); return;}
+      align(); arbitrate();
+    });
     for (const state of states.values()) {observer.observe(state.slot); resizer.observe(state.slot);}
     shell.addEventListener("click", event => {const link = event.target.closest('a[href^="#"]'); if (link) {event.preventDefault(); navigate(link.hash.slice(1)); closeMenu(Boolean(link.closest(".story-menu")));}});
     timer = setInterval(() => {if (active && states.get(active.id).status === "playing") updateRecords(active, api()?.snapshot().steps || []);},250);
@@ -259,15 +264,20 @@ export function mountScrollShowcase(moduleFactory, playbackFactory, styleFactory
     if (["PageDown","ArrowDown","PageUp","ArrowUp"].includes(event.key) && (event.target===document.body || event.target===document.documentElement || event.target.closest(".story-pagination"))) {event.preventDefault();nextPage(["PageDown","ArrowDown"].includes(event.key)?1:-1);}
   }
   function onScroll() { if(scrollFrame)return;scrollFrame=requestAnimationFrame(()=>{scrollFrame=0;align();arbitrate();}); }
+  function onResize() {
+    viewportWidth = innerWidth; viewportHeight = innerHeight;
+    if (active) navigate(active.id);
+    onScroll();
+  }
   function interruptNavigation(){navigationTarget=null;}
   window.addEventListener("scroll",onScroll,{passive:true});
-  window.addEventListener("resize",onScroll,{passive:true});
+  window.addEventListener("resize",onResize,{passive:true});
   window.addEventListener("wheel",interruptNavigation,{passive:true});
   window.addEventListener("touchstart",interruptNavigation,{passive:true});
   document.addEventListener("visibilitychange",visibility);
   document.addEventListener("keydown",keydown);
   document.addEventListener("pointerdown",dismissMenu);
-  function cleanup() {closed=true;halt();cancelAnimationFrame(scrollFrame);window.removeEventListener("scroll",onScroll);window.removeEventListener("resize",onScroll);window.removeEventListener("wheel",interruptNavigation);window.removeEventListener("touchstart",interruptNavigation);navigationTarget=null;clearInterval(timer);clearTimeout(readyTimer);clearTimeout(startupTimer);observer?.disconnect();resizer?.disconnect();manualCleanup();document.removeEventListener("visibilitychange",visibility);document.removeEventListener("keydown",keydown);document.removeEventListener("pointerdown",dismissMenu);document.documentElement.classList.remove("story-ready");window.removeEventListener("pagehide",cleanup);}
+  function cleanup() {closed=true;halt();cancelAnimationFrame(scrollFrame);window.removeEventListener("scroll",onScroll);window.removeEventListener("resize",onResize);window.removeEventListener("wheel",interruptNavigation);window.removeEventListener("touchstart",interruptNavigation);navigationTarget=null;clearInterval(timer);clearTimeout(readyTimer);clearTimeout(startupTimer);observer?.disconnect();resizer?.disconnect();manualCleanup();document.removeEventListener("visibilitychange",visibility);document.removeEventListener("keydown",keydown);document.removeEventListener("pointerdown",dismissMenu);document.documentElement.classList.remove("story-ready");window.removeEventListener("pagehide",cleanup);}
   window.addEventListener("pagehide",cleanup,{once:true});
   const started = performance.now();
   let startupTimer;

@@ -41,7 +41,11 @@ async function fixture({reduce=false,holdRun=false,loading=false,startupDelayed=
   const w=dom.window;
   w.innerHeight=1000;
   w.matchMedia=()=>({matches:reduce});
-  w.ResizeObserver=class{observe(){}disconnect(){this.disconnected=true;}};
+  const listeners=new Map(), addListener=w.addEventListener.bind(w), removeListener=w.removeEventListener.bind(w);
+  w.addEventListener=(name,listener,options)=>{if(!listeners.has(name))listeners.set(name,new Set());listeners.get(name).add(listener);addListener(name,listener,options);};
+  w.removeEventListener=(name,listener,options)=>{listeners.get(name)?.delete(listener);removeListener(name,listener,options);};
+  let resizeObserved;
+  w.ResizeObserver=class{constructor(callback){resizeObserved=callback;}observe(){}disconnect(){this.disconnected=true;}};
   let io, selected=ids[0], ready=!loading, runResolve, runCalls=0, paused=0;
   const selectedCalls=[],scrolled=[];
   let visible="overview",positionShift=0;
@@ -55,7 +59,7 @@ async function fixture({reduce=false,holdRun=false,loading=false,startupDelayed=
   w.eval("("+mountScrollShowcase.toString()+")("+getScrollModules.toString()+","+getScrollPlaybackPlan.toString()+","+getScrollShowcaseStyle.toString()+")");
   const notify=id=>{visible=id;io([]);};
   await sleep(100);
-  return {start:()=>{w.__SJTU_GALLERY__=galleryApi;},shift:value=>{positionShift=value;},w,dom,notify,selectedCalls,scrolled,ready:()=>{ready=true;},resolve:rows=>runResolve(rows),calls:()=>({runCalls,paused}),cleanup:()=>{w.__SJTU_SCROLL_SHOWCASE__?.cleanup();dom.window.close();}};
+  return {start:()=>{w.__SJTU_GALLERY__=galleryApi;},shift:value=>{positionShift=value;},geometry:id=>{visible=id;},resizeObserved:()=>resizeObserved?.([]),listeners:name=>listeners.get(name)?.size||0,w,dom,notify,selectedCalls,scrolled,ready:()=>{ready=true;},resolve:rows=>runResolve(rows),calls:()=>({runCalls,paused}),cleanup:()=>{w.__SJTU_SCROLL_SHOWCASE__?.cleanup();dom.window.close();}};
 }
 test("进入模块只挂载一个生产预览，等比640×396且不抢用户滚动", async()=>{
   const f=await fixture({reduce:true});
@@ -249,5 +253,45 @@ test("API未就绪的空内容不参与吸附，完整模块创建后才启用�
   assert.equal(f.w.document.querySelectorAll('.story-page').length,13);
   assert.equal(f.w.getComputedStyle(html).scrollSnapType,'y mandatory');
   assert.equal(f.w.__SJTU_SCROLL_SHOWCASE__.snapshot().active,'overview');
+ }finally{f.cleanup();}
+});
+
+
+test("窗口缩窄后保留当前设置模块，滚轮意图仍允许切页且卸载解除监听",async()=>{
+ const f=await fixture({reduce:true});
+ try{
+  f.notify("settings");
+  assert.equal(f.w.__SJTU_SCROLL_SHOWCASE__.snapshot().active,"settings");
+  const selections=f.selectedCalls.length;
+  f.geometry("mcp");f.w.innerWidth=600;f.w.innerHeight=760;
+  f.w.dispatchEvent(new f.w.Event("resize"));
+  await sleep(60);f.resizeObserved();
+  assert.equal(f.w.__SJTU_SCROLL_SHOWCASE__.snapshot().active,"settings");
+  assert.equal(f.selectedCalls.length,selections);
+  assert.equal(f.scrolled.at(-1).id,"settings");
+  f.notify("mcp");
+  assert.equal(f.w.__SJTU_SCROLL_SHOWCASE__.snapshot().active,"settings");
+  f.w.dispatchEvent(new f.w.WheelEvent("wheel",{deltaY:160}));
+  f.notify("mcp");
+  assert.equal(f.w.__SJTU_SCROLL_SHOWCASE__.snapshot().active,"mcp");
+  assert.equal(f.listeners("resize"),1);
+  f.w.__SJTU_SCROLL_SHOWCASE__.cleanup();
+  for(const name of ["scroll","resize","wheel","touchstart","pagehide"])assert.equal(f.listeners(name),0,name);
+ }finally{f.cleanup();}
+});
+
+test("ResizeObserver先报告窗口几何变化时也先锁当前模块，首次观察不抢滚动",async()=>{
+ const f=await fixture({reduce:true});
+ try{
+  f.resizeObserved();
+  assert.equal(f.scrolled.length,0);
+  f.notify("settings");
+  const selections=f.selectedCalls.length;
+  f.geometry("mcp");f.w.innerWidth=600;f.w.innerHeight=760;
+  f.resizeObserved();
+  await sleep(60);
+  assert.equal(f.w.__SJTU_SCROLL_SHOWCASE__.snapshot().active,"settings");
+  assert.equal(f.selectedCalls.length,selections);
+  assert.equal(f.scrolled.at(-1).id,"settings");
  }finally{f.cleanup();}
 });
