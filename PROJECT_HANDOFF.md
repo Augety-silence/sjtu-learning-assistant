@@ -1,5 +1,22 @@
 # 当前开发与发行交接
 
+## 2026-12-13 安装版引导与历史备份清理（当前）
+
+用户本轮明确要求在 App 内使用引导、部署到本机并删除 App 历史备份，覆盖上一节“不替换安装版”的边界。接续实际 HEAD `9aefe10f55ba0f43327cdf771e6373b124221441`，分支/origin保持，起点工作区与索引为空。源码本地提交 `fb67d7a64e0d4ae23c1be25cb23a21d0d16a76a3`，版本保持 2.1.4；没有推送、云端部署或真实申请提交。
+
+三个协作 Agent 实际工作：交互 Agent 独占 update_installer.py、install_mainline_macos.py、test_automatic_update.py；界面 Agent 独占仓库外 native_ax.py，提供真实安装版的 AX/Quartz 检查；知识库协作 Agent 只读盘点备份并写精确清单。主 Agent 管 Git、打包、原生验收、删除与现有维护文档。没有覆盖、回滚其他人的工作。
+
+确认升级成功后无限保留 UUID 旧包的问题。新增清理函数只处理目标同目录、精确 UUID 名称且同 bundle 身份的旧 App；拒绝链接及无效身份。原子替换和失败恢复保持，成功启动/验证后才清理；清理失败单独记录，安装成功状态保持。Windows 行为保持。新增六项回归，首批五项基线 4 failed/1 passed，最终现有测试文件 27 passed/10 subtests passed。
+
+完整后端最终 3092 passed、990 subtests passed、1 skipped、2 个既有警告。首轮 3091 passed/1 failed 是 HOME 隔离与用例清空环境变量导致路径比较差异；仅修正仓库外运行器的稳定 Path.home，原测试和产品源码未因此改动，两轮回执分别保留。前端本轮 lint、TypeScript/生产构建通过；此前 156 文件/1213 项为上轮完整结果，本轮没有重复计入。最终 PyInstaller 新构建、签名、包结构、FFmpeg、Office、许可证、秘密模式及 diff 检查通过。
+
+已实际替换并启动 `/Applications/SJTU Learning Assistant.app`，最终正常实例 PID 22992。最终包的 278 个前端文件与实际安装逐字节一致。真实安装版 WKWebView 通过七步引导浏览、Canvas 配置取消续接、课程和本地目录返回、学校模型配置返回、AI 试用及自由探索；试用前后真实 AI 请求总数不变。真实 Shift+Tab/Space 完成末页并返回概览；实际最小窗口 960×673 的底部按钮可见，稍后/恢复/Esc 通过，恢复1280×820。完整七步先在本轮首包完成，最终包 UI 字节一致并另做真实打开/下一步/返回；最终窗口留在引导首页。没有用独立 fixture、HTTP 或 Chrome 替代安装版验收。
+
+精确盘点 262 项历史备份，最终升级自动删除15项、手工删除248项，共263项（包括本次新恢复副本）；清单剩余0，错误0。删除逻辑内容32,702,663,257字节；连同七处本轮临时构建/恢复副本清理后，磁盘可用空间增加28,895,526,912字节。已清空旧 App 包、恢复快照、完成更新残留与仓库历史备份容器。2270个配置和学习文件SHA未变，根数据库和活动2.1资料线数据库quick_check均ok。所有版本资料线、登录、当前配置、课程原件与人工笔记保留；旧2.0资料线未误当备份删除。
+
+回执在 `/private/tmp/sjtu-native-deploy-20261213/`：cleanup-final.json、native-verification.json、native-contact.jpg、backend-full-final.log，以及 final/verification.json、final/mainline-installation.json。构建和安装暂存副本已经清除，回执中路径用于追溯，不代表仍保留旧包。直接 file 和 HTTP 本轮未另跑，沿用上一轮独立结论；正常安装软件的新源码验收已完成。Windows、触控及用户本人最终窗口确认仍待。学校申请须本人提交/审批，正式 Canvas OAuth 仍待管理员登记与实现；Wiki此前217/345的覆盖结论不因安装或模型入口而变为全量完成。
+
+
 ## 2026-12-13 初始化引导与学校 AI 申请（本机最新）
 
 接续本机 `9cf4fada89f7c77f468ff49d4290206307a4cc02`，沿用 `aime/1796044800-sso-210` 与原 origin；开始索引为空、工作区干净，不回退或覆盖原成果。本批源码本地提交 `2a1745bc0c599397c60c5399288a1e4b8cf72d75`，版本仍 2.1.4；不推送、不部署、不替换安装版，不改真实登录、配置或凭据。
