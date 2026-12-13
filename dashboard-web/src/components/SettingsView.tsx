@@ -30,6 +30,7 @@ import settingsFirstConfigIllustration from "@/assets/empty-states/settings-firs
 import { AIExternalMCP } from "@/components/AIExternalMCP";
 import { AppUpdateStatus } from "@/components/AppUpdateStatus";
 import { ASRSettingsPanel } from "@/components/ASRSettingsPanel";
+import { CampusBrowserScreen } from "@/components/CampusBrowserScreen";
 import { CanvasReadingSettings } from "@/components/CanvasReadingSettings";
 import { ExtensionConfigDialog } from "@/components/ExtensionConfigDialog";
 import { JAccountConnections } from "@/components/JAccountConnections";
@@ -124,8 +125,12 @@ export function SettingsView({
   onArchiveChanged,
   onThemeModeChange,
   initialSection,
+  guidedConfiguration,
+  onConfigurationClosed,
 }: {
   initialSection?: string;
+  guidedConfiguration?: ConfigKind;
+  onConfigurationClosed?: () => void;
   onArchiveChanged?: () => void;
   onThemeModeChange?: (mode: ThemeMode) => void;
 }) {
@@ -133,6 +138,7 @@ export function SettingsView({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [setupTarget, setSetupTarget] = useState<ConfigKind | null>(() => {
+    if (guidedConfiguration) return guidedConfiguration;
     const canvas = takeCanvasSetupRequest();
     const school = takeSchoolModelSetupRequest();
     return canvas ? "canvas" : school ? "ai" : null;
@@ -292,6 +298,7 @@ export function SettingsView({
       applyStatus(next);
       setSecret("");
       setEditing(null);
+      onConfigurationClosed?.();
       showToast({
         id: "settings-credential",
         kind: "success",
@@ -503,6 +510,54 @@ export function SettingsView({
     ai: status.ai_key_saved,
   };
   const isFirstConfig = !Object.values(savedByKind).some(Boolean);
+  const configuration = (
+    <AnimatePresence initial={false}>
+      {editing && (
+        <ConfigDialog
+          kind={editing}
+          inline={Boolean(guidedConfiguration)}
+          forceSchoolSource={schoolTargetActive}
+          saved={editing === "ai" ? status.ai_key_saved : savedByKind[editing]}
+          busy={Boolean(busy)}
+          busyAction={
+            busy === `save-${editing}`
+              ? "save"
+              : busy === `delete-${editing}`
+                ? "delete"
+                : busy === "ai-test"
+                  ? "test"
+                  : null
+          }
+          aiBaseUrl={aiBaseUrl}
+          aiModel={aiModel}
+          secret={secret}
+          storageName={status.credential_storage_name}
+          triggerRef={configTriggerRef}
+          onAiBaseUrl={setAiBaseUrl}
+          onAiModel={setAiModel}
+          onSecret={setSecret}
+          onClose={() => {
+            if (busy) return;
+            setAiBaseUrl(status.ai_base_url);
+            setAiModel(status.ai_model);
+            // 关闭即清掉内存中未提交的明文凭据，避免残留在组件 state。
+            setSecret("");
+            setEditing(null);
+            setSchoolTargetActive(false);
+            setSetupTarget(null);
+            onConfigurationClosed?.();
+          }}
+          onSave={saveConfig}
+          onDelete={() => void removeCredential()}
+          onTestAI={() => void testAI()}
+          onSchoolConnected={applyStatus}
+          onSchoolBusy={handleSchoolBusy}
+          onSchoolModel={(model) => void update({ ai_model: model })}
+        />
+      )}
+    </AnimatePresence>
+  );
+  if (guidedConfiguration) return configuration;
 
   return (
     <V2SettingsSurface
@@ -858,56 +913,13 @@ export function SettingsView({
           />
         </ExtensionConfigDialog>
       )}
-      <AnimatePresence initial={false}>
-        {editing && (
-          <ConfigDialog
-            kind={editing}
-            forceSchoolSource={schoolTargetActive}
-            saved={
-              editing === "ai" ? status.ai_key_saved : savedByKind[editing]
-            }
-            busy={Boolean(busy)}
-            busyAction={
-              busy === `save-${editing}`
-                ? "save"
-                : busy === `delete-${editing}`
-                  ? "delete"
-                  : busy === "ai-test"
-                    ? "test"
-                    : null
-            }
-            aiBaseUrl={aiBaseUrl}
-            aiModel={aiModel}
-            secret={secret}
-            storageName={status.credential_storage_name}
-            triggerRef={configTriggerRef}
-            onAiBaseUrl={setAiBaseUrl}
-            onAiModel={setAiModel}
-            onSecret={setSecret}
-            onClose={() => {
-              if (busy) return;
-              setAiBaseUrl(status.ai_base_url);
-              setAiModel(status.ai_model);
-              // 关闭即清掉内存中未提交的明文凭据，避免残留在组件 state。
-              setSecret("");
-              setEditing(null);
-              setSchoolTargetActive(false);
-              setSetupTarget(null);
-            }}
-            onSave={saveConfig}
-            onDelete={() => void removeCredential()}
-            onTestAI={() => void testAI()}
-            onSchoolConnected={applyStatus}
-            onSchoolBusy={handleSchoolBusy}
-            onSchoolModel={(model) => void update({ ai_model: model })}
-          />
-        )}
-      </AnimatePresence>
+      {configuration}
     </V2SettingsSurface>
   );
 }
 
 function ConfigDialog({
+  inline = false,
   forceSchoolSource = false,
   kind,
   saved,
@@ -929,6 +941,7 @@ function ConfigDialog({
   onSchoolBusy,
   onSchoolModel,
 }: {
+  inline?: boolean;
   forceSchoolSource?: boolean;
   kind: ConfigKind;
   saved: boolean;
@@ -967,37 +980,18 @@ function ConfigDialog({
       : "custom";
   });
   const [manualKeyFocus, setManualKeyFocus] = useState(false);
-  const [canvasGuideOpening, setCanvasGuideOpening] = useState(false);
-  const [canvasGuideError, setCanvasGuideError] = useState("");
-  const canvasGuidePending = useRef(false);
-  const canvasGuideOwner = useRef(0);
-  useEffect(
-    () => () => {
-      canvasGuideOwner.current += 1;
-    },
-    [],
-  );
-  const openCanvasGuide = async () => {
-    if (busy || canvasGuidePending.current) return;
-    const owner = ++canvasGuideOwner.current;
-    canvasGuidePending.current = true;
-    setCanvasGuideOpening(true);
-    setCanvasGuideError("");
-    try {
-      await openExternal(CANVAS_ACCOUNT_SETTINGS_URL);
-    } catch (reason) {
-      if (owner === canvasGuideOwner.current)
-        setCanvasGuideError(
-          reason instanceof Error
-            ? reason.message
-            : "官方账户设置未打开，请重试。",
-        );
-    } finally {
-      if (owner === canvasGuideOwner.current) {
-        canvasGuidePending.current = false;
-        setCanvasGuideOpening(false);
-      }
-    }
+  const [browserTarget, setBrowserTarget] = useState<{
+    site: string;
+    url?: string;
+    title: string;
+  } | null>(null);
+  const openConfigurationBrowser = (site: string, url?: string) => {
+    if (busy) return;
+    setBrowserTarget({
+      site,
+      url,
+      title: site === "canvas" ? "Canvas 官方账户设置" : "致远一号官方申请",
+    });
   };
   const schoolMode = kind === "ai" && aiSource === "school";
   const canSave = kind === "ai" || Boolean(secret.trim());
@@ -1013,63 +1007,53 @@ function ConfigDialog({
     initialFocusRef: closeButtonRef,
     triggerRef,
     dismissible: !busy,
-    active: isPresent,
+    active: isPresent && !inline && !browserTarget,
   });
 
-  return createPortal(
-    <div
-      className="config-dialog-layer"
-      data-stable-frame={kind === "ai" || undefined}
-      style={{ background: "transparent" }}
-      data-modal-layer
-      data-motion-layer="modal"
-      role="presentation"
-      aria-hidden={isPresent ? undefined : true}
-      onMouseDown={(event) => {
-        // 仅主键（通常是左键）点空白处关闭，避免右键/中键按下即丢草稿。
-        if (
-          !busy &&
-          event.button === 0 &&
-          event.target === event.currentTarget
-        ) {
-          onClose();
-        }
-      }}
-    >
-      <motion.div
-        aria-hidden="true"
-        style={{
-          position: "absolute",
-          inset: 0,
-          background: "var(--surface-mask-soft)",
-          pointerEvents: isPresent ? "auto" : "none",
-        }}
-        initial={reduceMotion ? false : { opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        transition={{
-          type: "tween",
-          duration: reduceMotion
-            ? 0
-            : isPresent
-              ? motionDuration.control
-              : motionDuration.fast,
-        }}
-        onMouseDown={(event) => {
-          if (!busy && event.button === 0) onClose();
-        }}
-      />
+  const content = (
+    <>
+      {!inline && (
+        <motion.div
+          aria-hidden="true"
+          style={{
+            position: "absolute",
+            inset: 0,
+            background: "var(--surface-mask-soft)",
+            pointerEvents: isPresent ? "auto" : "none",
+          }}
+          initial={reduceMotion ? false : { opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{
+            type: "tween",
+            duration: reduceMotion
+              ? 0
+              : isPresent
+                ? motionDuration.control
+                : motionDuration.fast,
+          }}
+          onMouseDown={(event) => {
+            if (!busy && event.button === 0) onClose();
+          }}
+        />
+      )}
       <motion.section
         ref={dialogRef}
         className="config-dialog"
-        style={{ position: "relative" }}
-        role="dialog"
-        aria-modal="true"
+        style={{
+          position: "relative",
+          ...(inline
+            ? { width: "100%", maxWidth: "none", maxHeight: "none", margin: 0 }
+            : {}),
+          ...(inline && browserTarget ? { display: "none" } : {}),
+        }}
+        role={inline ? "region" : "dialog"}
+        aria-modal={inline ? undefined : true}
         aria-labelledby="config-dialog-title"
-        aria-hidden={isPresent ? undefined : true}
-        data-motion-surface="modal"
+        aria-hidden={isPresent && !browserTarget ? undefined : true}
+        data-motion-surface={inline ? undefined : "modal"}
         tabIndex={-1}
-        initial={reduceMotion ? false : { opacity: 0.55 }}
+        initial={inline || reduceMotion ? false : { opacity: 0.55 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
         transition={{
@@ -1086,16 +1070,18 @@ function ConfigDialog({
           <div className="heading-with-info">
             <h3 id="config-dialog-title">{meta.title} 配置</h3>
           </div>
-          <Button
-            ref={closeButtonRef}
-            variant="ghost"
-            size="icon"
-            aria-label="关闭配置窗口"
-            disabled={busy}
-            onClick={onClose}
-          >
-            <X aria-hidden="true" />
-          </Button>
+          {!inline && (
+            <Button
+              ref={closeButtonRef}
+              variant="ghost"
+              size="icon"
+              aria-label="关闭配置窗口"
+              disabled={busy}
+              onClick={onClose}
+            >
+              <X aria-hidden="true" />
+            </Button>
+          )}
         </header>
         <div id="ai-config-panel-chat">
           {kind === "ai" && (
@@ -1141,31 +1127,31 @@ function ConfigDialog({
           >
             {kind === "canvas" && (
               <>
-                <p>
-                  正常多用户接入需学校授予本应用 OAuth 权限。本版本尚未配置
-                  Canvas OAuth，以下仅兼容个人测试或已有令牌。
-                </p>
+                <span className="status-pill">个人令牌兼容</span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() =>
+                    openConfigurationBrowser(
+                      "canvas",
+                      CANVAS_ACCOUNT_SETTINGS_URL,
+                    )
+                  }
+                >
+                  打开Canvas账户设置
+                </Button>
                 <details className="canvas-token-guide">
                   <summary>个人测试/已有令牌说明</summary>
+                  <p>本版本尚未配置 Canvas OAuth；正式多人接入需学校授权。</p>
                   <ol>
                     <li>
-                      打开官方账户设置，在 Approved Integrations 中找到新增
-                      Access Token；页面标签可能不同。
+                      在官方账户设置的 Approved Integrations 中生成本人 Access
+                      Token。
                     </li>
-                    <li>
-                      填写用途和有效期后自行生成。结果仅显示一次，请本人保存。
-                    </li>
-                    <li>回到本窗口，粘贴本人的已有令牌并保存。</li>
+                    <li>结果仅显示一次，请自行保存。</li>
+                    <li>返回配置，粘贴已有令牌并保存。</li>
                   </ol>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={busy || canvasGuideOpening}
-                    onClick={() => void openCanvasGuide()}
-                  >
-                    {canvasGuideOpening ? "正在打开…" : "打开Canvas账户设置"}
-                  </Button>
-                  {canvasGuideError && <p role="alert">{canvasGuideError}</p>}
                 </details>
               </>
             )}
@@ -1179,6 +1165,7 @@ function ConfigDialog({
             )}
             {schoolMode && (
               <SchoolModelAPI
+                onOpenBrowser={openConfigurationBrowser}
                 onChange={onSchoolConnected}
                 onBusyChange={onSchoolBusy}
                 onManualKey={() => {
@@ -1282,7 +1269,7 @@ function ConfigDialog({
                 disabled={busy}
                 onClick={onClose}
               >
-                {schoolMode ? "完成" : "取消"}
+                {inline ? "返回使用引导" : schoolMode ? "完成" : "取消"}
               </Button>
               {!schoolMode && (
                 <Button type="submit" disabled={busy || !canSave}>
@@ -1293,6 +1280,34 @@ function ConfigDialog({
           </form>
         </div>
       </motion.section>
+      {browserTarget && (
+        <CampusBrowserScreen
+          inline={inline}
+          site={browserTarget.site}
+          url={browserTarget.url}
+          title={`${inline ? (kind === "canvas" ? "2/7 · " : "5/7 · ") : ""}${browserTarget.title}`}
+          backLabel="返回配置"
+          onClose={() => setBrowserTarget(null)}
+        />
+      )}
+    </>
+  );
+  if (inline) return content;
+  return createPortal(
+    <div
+      className="config-dialog-layer"
+      data-stable-frame={kind === "ai" || undefined}
+      style={{ background: "transparent" }}
+      data-modal-layer
+      data-motion-layer="modal"
+      role="presentation"
+      aria-hidden={isPresent ? undefined : true}
+      onMouseDown={(event) => {
+        if (!busy && event.button === 0 && event.target === event.currentTarget)
+          onClose();
+      }}
+    >
+      {content}
     </div>,
     document.body,
   );

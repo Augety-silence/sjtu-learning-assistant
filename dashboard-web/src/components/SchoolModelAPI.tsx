@@ -25,10 +25,12 @@ export function SchoolModelAPI({
   onChange,
   onBusyChange,
   onManualKey,
+  onOpenBrowser,
 }: {
   onChange: (status: SettingsStatus) => void;
   onBusyChange?: (busy: boolean) => void;
   onManualKey?: () => void;
+  onOpenBrowser?: (site: string, url?: string) => void;
 }) {
   const [status, setStatus] = useState<SchoolStatus | null>(null);
   const [error, setError] = useState("");
@@ -195,6 +197,13 @@ export function SchoolModelAPI({
     setError("");
     setBrowserNotice("");
     try {
+      if (onOpenBrowser) {
+        onOpenBrowser(
+          "portal",
+          kind === "application" ? SCHOOL_MODEL_APPLICATION_URL : undefined,
+        );
+        return;
+      }
       const result =
         kind === "application"
           ? await invoke<{ site: string }>("campus_web_navigate", {

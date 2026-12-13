@@ -25,9 +25,20 @@ vi.mock("@/components/OverviewView", () => ({
   OverviewView: () => <h1>本地课程概览</h1>,
 }));
 vi.mock("@/components/SettingsView", () => ({
-  SettingsView: () => (
+  SettingsView: ({
+    guidedConfiguration,
+    onConfigurationClosed,
+  }: {
+    guidedConfiguration?: string;
+    onConfigurationClosed?: () => void;
+  }) => (
     <section aria-label="设置页面">
       <h1>设置</h1>
+      {guidedConfiguration && (
+        <button type="button" onClick={onConfigurationClosed}>
+          返回使用引导
+        </button>
+      )}
     </section>
   ),
 }));
@@ -193,9 +204,7 @@ describe("App 首次使用引导", () => {
     renderApp();
     const guide = await screen.findByRole("dialog", { name: "首次使用引导" });
     expect(within(guide).getByText("1 / 7")).toBeTruthy();
-    expect(
-      within(guide).getByText(/课程、作业和资料浏览可以先使用，无需 AI 密钥/),
-    ).toBeTruthy();
+    expect(within(guide).getByText("本地课程概览")).toBeTruthy();
     expect(marker()).toEqual({ status: "active", step: 1 });
     expect(updateSettings).not.toHaveBeenCalled();
     expect(sendAiChatMessage).not.toHaveBeenCalled();
@@ -222,9 +231,7 @@ describe("App 首次使用引导", () => {
       expect(screen.queryByRole("dialog", { name: "首次使用引导" })).toBeNull();
       await openManual();
       nextTo(5);
-      expect(
-        screen.getByText("AI 凭据状态暂时未知。请在模型设置中查看。"),
-      ).toBeTruthy();
+      expect(screen.getByText("AI · 状态待确认")).toBeTruthy();
     },
   );
 
@@ -238,9 +245,7 @@ describe("App 首次使用引导", () => {
     expect(screen.queryByRole("dialog", { name: "首次使用引导" })).toBeNull();
     await openManual();
     nextTo(5);
-    expect(
-      screen.getByText("AI 凭据状态暂时未知。请在模型设置中查看。"),
-    ).toBeTruthy();
+    expect(screen.getByText("AI · 状态待确认")).toBeTruthy();
     expect(updateSettings).not.toHaveBeenCalled();
     expect(sendAiChatMessage).not.toHaveBeenCalled();
   });
@@ -290,24 +295,39 @@ describe("App 首次使用引导", () => {
     expect(updateSettings).not.toHaveBeenCalled();
   });
 
-  it.each([
-    { step: 2, action: "连接 Canvas" },
-    { step: 5, action: "申请并连接学校模型" },
-  ])(
-    "第$step步配置收起引导并进入设置，返回可续接",
-    async ({ step, action }) => {
+  it.each([2, 5])(
+    "第%s步在向导内打开配置，关闭直接回原步骤且不改路由",
+    async (step) => {
+      seedMarker("active", step);
       renderApp();
-      await screen.findByRole("dialog", { name: "首次使用引导" });
-      nextTo(step);
-      fireEvent.click(screen.getByRole("button", { name: action }));
-      expect(screen.queryByRole("dialog", { name: "首次使用引导" })).toBeNull();
+      const guide = await screen.findByRole("dialog", { name: "首次使用引导" });
       expect(
-        await screen.findByRole("region", { name: "设置页面" }),
+        within(guide).getByRole("region", { name: "设置页面" }),
       ).toBeTruthy();
-      expect(window.location.hash).toBe("#/settings");
-      expect(marker()).toEqual({ status: "active", step });
-      await openManual();
+      expect(window.location.hash).toBe("#/overview");
+      const returnButton = within(guide).getByRole("button", {
+        name: "返回使用引导",
+      });
+      returnButton.focus();
+      fireEvent.click(returnButton);
+      await waitFor(() =>
+        expect(document.activeElement).toBe(
+          within(guide).getByRole("heading", {
+            name: step === 2 ? "连接 Canvas 课程" : "申请并连接学校 AI",
+          }),
+        ),
+      );
       expect(screen.getByText(`${step} / 7`)).toBeTruthy();
+      expect(screen.getByRole("dialog", { name: "首次使用引导" })).toBeTruthy();
+      expect(marker()).toEqual({ status: "active", step });
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: step === 2 ? "连接 Canvas" : "申请并连接学校模型",
+        }),
+      );
+      expect(
+        within(guide).getByRole("region", { name: "设置页面" }),
+      ).toBeTruthy();
       expect(updateSettings).not.toHaveBeenCalled();
       expect(sendAiChatMessage).not.toHaveBeenCalled();
     },
@@ -455,9 +475,7 @@ describe("App 首次使用引导", () => {
       expect(screen.queryByRole("dialog", { name: "首次使用引导" })).toBeNull();
       await openManual();
       nextTo(5);
-      expect(
-        screen.getByText("AI 凭据已保存。模型是否可用请在模型设置中验证。"),
-      ).toBeTruthy();
+      expect(screen.getByText("AI · 凭据已保存")).toBeTruthy();
       expect(getSettings).toHaveBeenCalledTimes(1);
       expect(sendAiChatMessage).not.toHaveBeenCalled();
     },

@@ -91,7 +91,7 @@ function advance(count: number) {
   }
 }
 async function expectSchoolCard() {
-  const ai = await screen.findByRole("dialog", { name: "AI 模型 配置" });
+  const ai = await screen.findByRole("region", { name: "AI 模型 配置" });
   expect(
     within(ai)
       .getByRole("tab", { name: "致远一号" })
@@ -107,18 +107,17 @@ describe("Gallery 设置页内启动引导", () => {
     await renderSettings();
     await openGuide();
     advance(1);
-    fireEvent.click(screen.getByRole("button", { name: "连接 Canvas" }));
-    const canvas = await screen.findByRole("dialog", { name: "Canvas 配置" });
+    const canvas = await screen.findByRole("region", { name: "Canvas 配置" });
     expect(within(canvas).getByLabelText("Canvas Access Token")).toBeTruthy();
     expect(window.location.hash).toBe("#/settings");
     fireEvent.click(
-      within(canvas).getByRole("button", { name: "关闭配置窗口" }),
+      within(canvas).getByRole("button", { name: "返回使用引导" }),
     );
     await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Canvas 配置" })).toBeNull(),
+      expect(screen.queryByRole("region", { name: "Canvas 配置" })).toBeNull(),
     );
 
-    await openGuide();
+    expect(screen.getByRole("dialog", { name: "首次使用引导" })).toBeTruthy();
     expect(screen.getByText("2 / 7")).toBeTruthy();
     advance(2);
     fireEvent.click(screen.getByRole("button", { name: "选择资料目录" }));
@@ -132,10 +131,8 @@ describe("Gallery 设置页内启动引导", () => {
     expect(screen.getByRole("button", { name: "选择目录" })).toBeTruthy();
     expect(window.location.hash).toBe("#/settings");
 
-    await openGuide();
     expect(screen.getByText("4 / 7")).toBeTruthy();
     advance(1);
-    fireEvent.click(screen.getByRole("button", { name: "申请并连接学校模型" }));
     await expectSchoolCard();
     expect(window.location.hash).toBe("#/settings");
     expect(window.__SJTU_GALLERY_AUDIT__?.unsupported.size).toBe(0);
@@ -173,13 +170,11 @@ describe("Gallery 设置页内启动引导", () => {
     await renderSettings();
     await openGuide();
     advance(4);
-    fireEvent.click(screen.getByRole("button", { name: "申请并连接学校模型" }));
     const ai = await expectSchoolCard();
-    fireEvent.click(within(ai).getByRole("button", { name: "关闭配置窗口" }));
+    fireEvent.click(within(ai).getByRole("button", { name: "返回使用引导" }));
     await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "AI 模型 配置" })).toBeNull(),
+      expect(screen.queryByRole("region", { name: "AI 模型 配置" })).toBeNull(),
     );
-    await openGuide();
     expect(screen.getByText("5 / 7")).toBeTruthy();
     expect(window.location.hash).toBe("#/settings");
   });

@@ -28,7 +28,7 @@ describe("StartupGuide", () => {
     expect(screen.getByRole("dialog", { name: "首次使用引导" })).toBeTruthy();
     expect(screen.getByText("1 / 7")).toBeTruthy();
     expect(
-      screen.getByText(/课程、作业和资料浏览可以先使用，无需 AI 密钥/),
+      screen.getByRole("heading", { name: "开始你的学习工作区" }),
     ).toBeTruthy();
     expect(
       (screen.getByRole("button", { name: "返回" }) as HTMLButtonElement)
@@ -60,7 +60,7 @@ describe("StartupGuide", () => {
   it("课程连接只打开原设置，不推进步骤或启动同步", () => {
     const callbacks = props({ initialStep: 2, canvasKeySaved: true });
     render(<StartupGuide {...callbacks} />);
-    expect(screen.getByText(/Canvas 凭据已保存/)).toBeTruthy();
+    expect(screen.getByText(/Canvas · 凭据已保存/)).toBeTruthy();
     expect(screen.queryByText("Canvas 连接成功")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "连接 Canvas" }));
     expect(callbacks.onConfigureCanvas).toHaveBeenCalledOnce();
@@ -101,8 +101,8 @@ describe("StartupGuide", () => {
   it("学校模型连接显示保存状态并复用申请回调", () => {
     const callbacks = props({ initialStep: 5, aiKeySaved: true });
     render(<StartupGuide {...callbacks} />);
-    expect(screen.getByText(/AI 凭据已保存/)).toBeTruthy();
-    expect(screen.getByText(/模型是否可用请在模型设置中验证/)).toBeTruthy();
+    expect(screen.getByText(/AI · 凭据已保存/)).toBeTruthy();
+    expect(screen.queryByText(/模型是否可用请在模型设置中验证/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "申请并连接学校模型" }));
     expect(callbacks.onConfigureAI).toHaveBeenCalledOnce();
     expect(callbacks.onTryAI).not.toHaveBeenCalled();
@@ -116,9 +116,7 @@ describe("StartupGuide", () => {
       render(<StartupGuide {...callbacks} />);
       expect(
         screen.getByText(
-          aiKeySaved === null
-            ? "AI 凭据状态暂时未知。请先连接模型，再试用。"
-            : "尚未保存 AI 凭据。请先连接模型，再试用。",
+          aiKeySaved === null ? "AI · 状态待确认" : "AI · 待配置",
         ),
       ).toBeTruthy();
       const tryButton = screen.getByRole("button", {
@@ -201,5 +199,40 @@ describe("StartupGuide", () => {
     expect(callbacks.onConfigureCanvas).not.toHaveBeenCalled();
     expect(callbacks.onConfigureAI).not.toHaveBeenCalled();
     expect(callbacks.onTryAI).not.toHaveBeenCalled();
+  });
+  it("真实配置区与进度同时呈现，关闭配置不推进步骤", () => {
+    const callbacks = props({
+      initialStep: 2,
+      configurationActive: true,
+      content: (
+        <section aria-label="实际配置">
+          <button type="button" onClick={callbacksClose}>
+            返回配置
+          </button>
+        </section>
+      ),
+    });
+    function callbacksClose() {
+      callbacks.onConfigureCanvas();
+    }
+    render(<StartupGuide {...callbacks} />);
+    expect(screen.getByText("2 / 7")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "实际配置" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "连接 Canvas" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "返回配置" }));
+    expect(callbacks.onStepChange).not.toHaveBeenCalled();
+    expect(screen.getByText("2 / 7")).toBeTruthy();
+  });
+  it("界面内容承载说明，不生成介绍段落或功能列表", () => {
+    render(
+      <StartupGuide
+        {...props()}
+        content={<button type="button">实际课程入口</button>}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "实际课程入口" })).toBeTruthy();
+    expect(
+      document.querySelector(".startup-guide-step p,.startup-guide-step li"),
+    ).toBeNull();
   });
 });

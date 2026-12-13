@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/Button";
 import { invoke } from "@/lib/api";
@@ -21,6 +21,10 @@ export function CampusBrowserScreen({
   login = false,
   oauth = false,
   title = "校内网页",
+  inline = false,
+  backLabel = "返回",
+  headerContent,
+  footer,
   onClose,
   onComplete,
   onAuthorized,
@@ -32,6 +36,10 @@ export function CampusBrowserScreen({
   login?: boolean;
   oauth?: boolean;
   title?: string;
+  inline?: boolean;
+  backLabel?: string;
+  headerContent?: ReactNode;
+  footer?: ReactNode;
   onClose: () => void;
   onComplete?: (status: CampusStatus) => void;
   onAuthorized?: () => void;
@@ -42,6 +50,7 @@ export function CampusBrowserScreen({
   const close = useRef<HTMLButtonElement>(null);
   const revision = useRef(0);
   const [started, setStarted] = useState(false);
+  const [mountedSite, setMountedSite] = useState(site);
   const [embedded, setEmbedded] = useState(true);
   const [opening, setOpening] = useState(true);
   const [openAttempt, setOpenAttempt] = useState(0);
@@ -54,20 +63,34 @@ export function CampusBrowserScreen({
   authorized.current = onAuthorized;
   const externalCallback = useRef(onExternalCallback);
   externalCallback.current = onExternalCallback;
-  useModalFocus(screen, onClose, { initialFocusRef: close });
+  useModalFocus(screen, onClose, { initialFocusRef: close, active: !inline });
   useEffect(() => {
     let active = true;
     setOpening(true);
-    void invoke(
-      oauth
-        ? "jaccount_authorize"
-        : login
-          ? "campus_sso_login"
-          : "campus_web_open",
-      login ? {} : { site, profile, ...(url ? { url } : {}) },
-    )
+    setStarted(false);
+    setEmbedded(true);
+    const operation = oauth
+      ? "jaccount_authorize"
+      : login
+        ? "campus_sso_login"
+        : url
+          ? "campus_web_navigate"
+          : "campus_web_open";
+    const args = login
+      ? {}
+      : !oauth && url
+        ? { site, profile, action: "url", url }
+        : { site, profile };
+    void invoke<{
+      site?: string;
+      presentation?: string;
+      automatic_callback?: boolean;
+    }>(operation, args)
       .then((result) => {
         if (!active) return;
+        setMountedSite(
+          typeof result?.site === "string" && result.site ? result.site : site,
+        );
         setStarted(true);
         if (
           oauth &&
@@ -114,7 +137,7 @@ export function CampusBrowserScreen({
       revision.current = Math.max(Date.now(), revision.current + 1);
       try {
         await invoke("campus_web_mount", {
-          site,
+          site: mountedSite,
           profile,
           detached: false,
           lease_ms: 4000,
@@ -151,7 +174,7 @@ export function CampusBrowserScreen({
       document.removeEventListener("visibilitychange", update);
       void mount(false);
     };
-  }, [started, embedded, site, profile, login]);
+  }, [started, embedded, mountedSite, profile, login]);
   useEffect(() => {
     if (!started || !login) return;
     let active = true;
@@ -218,14 +241,37 @@ export function CampusBrowserScreen({
       window.clearInterval(timer);
     };
   }, [started, login, oauth, retry]);
-  return createPortal(
+  const content = (
     <section
       ref={screen}
-      className="campus-browser-screen"
-      role="dialog"
-      aria-modal="true"
+      className={
+        inline ? "campus-browser-screen is-inline" : "campus-browser-screen"
+      }
+      role={inline ? "region" : "dialog"}
+      aria-modal={inline ? undefined : true}
+      data-modal-layer={inline ? undefined : true}
+      tabIndex={inline ? undefined : -1}
       aria-label={title}
+      onKeyDown={
+        inline
+          ? (event) => {
+              if (
+                event.key !== "Escape" ||
+                event.defaultPrevented ||
+                event.nativeEvent.isComposing ||
+                event.nativeEvent.keyCode === 229
+              )
+                return;
+              event.preventDefault();
+              event.stopPropagation();
+              onClose();
+            }
+          : undefined
+      }
     >
+      {headerContent != null && (
+        <div className="campus-browser-header-content">{headerContent}</div>
+      )}
       <header>
         <strong>{title}</strong>
         <span role="status">{notice}</span>
@@ -247,7 +293,7 @@ export function CampusBrowserScreen({
           </Button>
         )}
         <Button ref={close} variant="outline" onClick={onClose}>
-          返回
+          {backLabel}
         </Button>
       </header>
       <div
@@ -255,7 +301,10 @@ export function CampusBrowserScreen({
         className="campus-login-viewport"
         aria-label="官方校园网页"
       />
-    </section>,
-    document.body,
+      {footer != null && (
+        <footer className="campus-browser-footer">{footer}</footer>
+      )}
+    </section>
   );
+  return inline ? content : createPortal(content, document.body);
 }

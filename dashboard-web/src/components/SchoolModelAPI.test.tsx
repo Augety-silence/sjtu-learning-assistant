@@ -701,3 +701,38 @@ describe("学校API首次申请引导", () => {
     ).toBe(false);
   });
 });
+
+describe("配置内学校官方网页入口", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    localStorage.clear();
+    window.location.hash = "";
+    vi.mocked(invoke).mockResolvedValue(row as never);
+  });
+  afterEach(cleanup);
+  it("有配置宿主时申请和进度交给宿主，保持路由与AI侧栏状态", async () => {
+    const open = vi.fn();
+    window.location.hash = "/settings";
+    render(<SchoolModelAPI onChange={vi.fn()} onOpenBrowser={open} />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "一键打开申请" }),
+    );
+    expect(open).toHaveBeenLastCalledWith(
+      "portal",
+      "https://form.sjtu.edu.cn/infoplus/form/net_ai_api_apply/start",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "核对申请进度" }));
+    expect(open).toHaveBeenLastCalledWith("portal", undefined);
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(window.location.hash).toBe("#/settings");
+    expect(localStorage.getItem("sjtu.ai.browser-open")).toBeNull();
+    expect(
+      vi
+        .mocked(invoke)
+        .mock.calls.some(
+          ([name]) =>
+            name === "campus_web_open" || name === "campus_web_navigate",
+        ),
+    ).toBe(false);
+  });
+});

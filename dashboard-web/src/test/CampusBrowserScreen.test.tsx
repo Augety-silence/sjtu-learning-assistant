@@ -1,9 +1,17 @@
 // @vitest-environment jsdom
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CampusBrowserScreen } from "@/components/CampusBrowserScreen";
 import { CampusConnections } from "@/components/CampusConnections";
 import { invoke } from "@/lib/api";
-import { cleanup, fireEvent, render, screen, waitFor } from "@/test/render";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@/test/render";
 
 vi.mock("@/lib/api", () => ({ invoke: vi.fn() }));
 const connected = {
@@ -164,5 +172,313 @@ describe("应用内全屏校园登录", () => {
     fireEvent.click(await screen.findByRole("button", { name: "重新登录" }));
     await screen.findByText("请在官方页面登录。完成后自动连接邮箱与云盘。");
     expect(invoke).not.toHaveBeenCalledWith("campus_sso_connect");
+  });
+});
+
+describe("CampusBrowserScreen内嵌真实网页", () => {
+  let geometry = { x: 60, y: 120, width: 720, height: 420 };
+  beforeEach(() => {
+    vi.resetAllMocks();
+    geometry = { x: 60, y: 120, width: 720, height: 420 };
+    Object.defineProperty(document, "hidden", {
+      configurable: true,
+      value: false,
+    });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      () => ({
+        ...geometry,
+        top: geometry.y,
+        left: geometry.x,
+        right: geometry.x + geometry.width,
+        bottom: geometry.y + geometry.height,
+        toJSON() {},
+      }),
+    );
+    vi.mocked(invoke).mockImplementation(async (operation) => {
+      if (operation === "campus_web_navigate") return { site: "web" } as never;
+      if (operation === "campus_web_open") return { site: "canvas" } as never;
+      if (operation === "campus_sso_status")
+        return { connected: false } as never;
+      return {} as never;
+    });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("指定网址走导航，并按返回的真实平台挂载", async () => {
+    render(
+      <CampusBrowserScreen
+        inline
+        site="portal"
+        url="https://form.sjtu.edu.cn/infoplus/form/net_ai_api_apply/start"
+        onClose={vi.fn()}
+      />,
+    );
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("campus_web_navigate", {
+        site: "portal",
+        profile: "default",
+        action: "url",
+        url: "https://form.sjtu.edu.cn/infoplus/form/net_ai_api_apply/start",
+      }),
+    );
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        "campus_web_mount",
+        expect.objectContaining({
+          site: "web",
+          visible: true,
+          rect: geometry,
+        }),
+      ),
+    );
+    expect(
+      vi.mocked(invoke).mock.calls.some(([name]) => name === "campus_web_open"),
+    ).toBe(false);
+  });
+
+  it("内嵌模式保留步骤和配置插槽，不锁外部焦点或创建模态层", async () => {
+    const view = render(
+      <div>
+        <button type="button">外部入口</button>
+        <CampusBrowserScreen
+          inline
+          title="Canvas课程连接"
+          backLabel="返回课程配置"
+          headerContent={<span>第2步，共7步</span>}
+          footer={<button type="button">已有令牌，连接课程</button>}
+          site="canvas"
+          onClose={vi.fn()}
+        />
+      </div>,
+    );
+    const region = screen.getByRole("region", { name: "Canvas课程连接" });
+    expect(view.container.contains(region)).toBe(true);
+    expect(region.hasAttribute("data-modal-layer")).toBe(false);
+    expect(region.hasAttribute("aria-modal")).toBe(false);
+    expect(within(region).getByText("第2步，共7步")).toBeTruthy();
+    expect(
+      within(region).getByRole("button", { name: "已有令牌，连接课程" }),
+    ).toBeTruthy();
+    expect(
+      within(region).getByRole("button", { name: "返回课程配置" }),
+    ).toBeTruthy();
+    const outside = screen.getByRole("button", { name: "外部入口" });
+    outside.focus();
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        "campus_web_mount",
+        expect.objectContaining({ visible: true }),
+      ),
+    );
+    expect(document.activeElement).toBe(outside);
+    expect(outside.closest("[inert]")).toBeNull();
+  });
+
+  it("返回时卸载并隐藏同一实际平台的原生网页", async () => {
+    function Host() {
+      const [open, setOpen] = useState(true);
+      return open ? (
+        <CampusBrowserScreen
+          inline
+          site="portal"
+          url="https://form.sjtu.edu.cn/"
+          backLabel="返回引导"
+          onClose={() => setOpen(false)}
+        />
+      ) : (
+        <span>第5步仍在</span>
+      );
+    }
+    render(<Host />);
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        "campus_web_mount",
+        expect.objectContaining({ site: "web", visible: true }),
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "返回引导" }));
+    expect(screen.getByText("第5步仍在")).toBeTruthy();
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        "campus_web_mount",
+        expect.objectContaining({ site: "web", visible: false }),
+      ),
+    );
+  });
+
+  it("内嵌Escape返回宿主配置并阻止外层引导关闭", async () => {
+    const dismissGuide = vi.fn();
+    const outerEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented) dismissGuide();
+    };
+    document.addEventListener("keydown", outerEscape);
+    function Host() {
+      const [browser, setBrowser] = useState(true);
+      return (
+        <div>
+          <span>第2步，Canvas配置仍在</span>
+          {browser ? (
+            <CampusBrowserScreen
+              inline
+              site="canvas"
+              onClose={() => setBrowser(false)}
+            />
+          ) : (
+            <button type="button">继续填写Canvas配置</button>
+          )}
+        </div>
+      );
+    }
+    try {
+      render(<Host />);
+      await waitFor(() =>
+        expect(invoke).toHaveBeenCalledWith(
+          "campus_web_mount",
+          expect.objectContaining({ site: "canvas", visible: true }),
+        ),
+      );
+      fireEvent.keyDown(screen.getByRole("button", { name: "返回" }), {
+        key: "Escape",
+      });
+      expect(dismissGuide).not.toHaveBeenCalled();
+      expect(
+        screen.getByRole("button", { name: "继续填写Canvas配置" }),
+      ).toBeTruthy();
+      expect(screen.getByText("第2步，Canvas配置仍在")).toBeTruthy();
+      await waitFor(() =>
+        expect(invoke).toHaveBeenCalledWith(
+          "campus_web_mount",
+          expect.objectContaining({ site: "canvas", visible: false }),
+        ),
+      );
+    } finally {
+      document.removeEventListener("keydown", outerEscape);
+    }
+  });
+
+  it("输入法组词的Escape不退出内嵌浏览器", async () => {
+    const close = vi.fn();
+    render(<CampusBrowserScreen inline site="canvas" onClose={close} />);
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        "campus_web_mount",
+        expect.objectContaining({ visible: true }),
+      ),
+    );
+    fireEvent.keyDown(screen.getByRole("button", { name: "返回" }), {
+      key: "Escape",
+      isComposing: true,
+      keyCode: 229,
+    });
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it("卸载后迟到的导航结果不会显示网页", async () => {
+    let finish!: (result: unknown) => void;
+    vi.mocked(invoke).mockImplementation((operation) =>
+      operation === "campus_web_navigate"
+        ? (new Promise((resolve) => {
+            finish = resolve;
+          }) as never)
+        : (Promise.resolve({}) as never),
+    );
+    const view = render(
+      <CampusBrowserScreen
+        inline
+        site="canvas"
+        url="https://oc.sjtu.edu.cn/profile/settings"
+        onClose={vi.fn()}
+      />,
+    );
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        "campus_web_navigate",
+        expect.objectContaining({ site: "canvas" }),
+      ),
+    );
+    view.unmount();
+    finish({ site: "canvas" });
+    await Promise.resolve();
+    expect(
+      vi
+        .mocked(invoke)
+        .mock.calls.some(
+          ([name, args]) =>
+            name === "campus_web_mount" &&
+            (args as { visible?: boolean }).visible,
+        ),
+    ).toBe(false);
+  });
+
+  it("未指定网址沿用平台打开，resize更新网页矩形", async () => {
+    render(<CampusBrowserScreen inline site="canvas" onClose={vi.fn()} />);
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("campus_web_open", {
+        site: "canvas",
+        profile: "default",
+      }),
+    );
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        "campus_web_mount",
+        expect.objectContaining({ site: "canvas", rect: geometry }),
+      ),
+    );
+    geometry = { x: 20, y: 80, width: 540, height: 350 };
+    fireEvent(window, new Event("resize"));
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        "campus_web_mount",
+        expect.objectContaining({ site: "canvas", rect: geometry }),
+      ),
+    );
+  });
+
+  it("普通模式继续portal并拥有最高模态层", async () => {
+    const view = render(
+      <CampusBrowserScreen title="官方登录" site="canvas" onClose={vi.fn()} />,
+    );
+    const dialog = screen.getByRole("dialog", { name: "官方登录" });
+    expect(view.container.contains(dialog)).toBe(false);
+    expect(dialog.hasAttribute("data-modal-layer")).toBe(true);
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+  });
+
+  it("旧登录模式保留登录与连接检查，不改走普通网页导航", async () => {
+    render(
+      <CampusBrowserScreen
+        login
+        site="mail"
+        url="https://oc.sjtu.edu.cn/"
+        onClose={vi.fn()}
+      />,
+    );
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("campus_sso_login", {}),
+    );
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("campus_sso_status"),
+    );
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        "campus_web_mount",
+        expect.objectContaining({
+          site: "mail",
+          fit_content: true,
+          visible: true,
+        }),
+      ),
+    );
+    expect(
+      vi
+        .mocked(invoke)
+        .mock.calls.some(
+          ([name]) =>
+            name === "campus_web_navigate" || name === "campus_web_open",
+        ),
+    ).toBe(false);
   });
 });
