@@ -403,3 +403,15 @@ Dela公开页面介绍路径：明确品牌/受众 → 收益型标题及短说�
 证据分账：新控件删除与定位要求在原源码上2项基线失败；最终Node ['# pass 49', '# fail 0']。前端全量 ['   ✓ 来源跳转与再次提问 > 实际 AI 页面生成、停止、再次提问全流程可见且全部步骤通过  2388ms', '   ✓ 真实产品组件库 > 真实 AI 输入与发送流程通过任务快照显示演示回复  1891ms', '   ✓ 学校模型API > 一键获取通过检查再导入，不要求复制密钥  2148ms', ' Test Files  151 passed (151)', '      Tests  1103 passed (1103)', 'stderr | src/test/ProductGalleryInteractionRound.test.ts > 来源跳转与再次提问 > 实际 AI 页面生成、停止、再次提问全流程可见且全部步骤通过']；lint ['Checked 447 files in 180ms. No fixes applied.']、TypeScript、独立empty-env生产构建、Storybook类型、秘密检查、文档检查及diff检查均通过，验证前后源码指纹一致。最后HTML SHA256 8edf162acba1c260c3fe9a7aa0ec53e193261116aaa420a87118643faa6ebc6b，21078956字节。直接file原生可见浏览器完整一轮逐页13模块默认共219步，同SHA分次补完手动流程，60入口全部首屏真实内容就绪；手动滚轮/键盘、连续翻页、页尾往返、窗口改高度、云盘复制与管理、真实水源检索单独通过；HTTP另13首屏。未声称全部758配置步骤逐项在浏览器重跑。键盘首轮把焦点设到不可聚焦body而失败，保留browser-keyboard-baseline.json/png；没有把该验收假设当作产品回滚理由，改用实际可聚焦顶部翻页按钮并记录焦点，再用PageDown等到真实定位完成。截图由主Agent复查，回执与截图位于仓库外/private/tmp/sjtu-scroll-20261211。AIME浏览器入口返回file URL invalid，本轮直接file使用用户此前明确授权的本机隔离可见Chrome；没有静默改用云端。
 
 正常安装软件、新源码WebKit、Windows实机、触控及用户本人最终窗口确认仍待验；不以合成、HTTP、模拟viewport或旧安装证据替代。源码提交3b19609187c795d9eb669715966f2039942f127f；维护提交由最终HEAD回读。唯一新HTML本机Downloads和workspace交付副本相同SHA。未推送、部署、递增版本、替换已安装应用、改真实配置或登录，未向真实社区/云盘/邮箱写入。
+
+## 2026-12-14 窗口对齐、七步引导与本机 Canvas 登录验收
+
+本轮沿用现有项目与aime/1796044800-sso-210，当前安装版运行时6950278，测试夹具db6f548；完整修改与边界见../../PROJECT_HANDOFF.md和ablation-regressions.md。
+
+验证通过：前端157文件1260项；后端3148项、999子测试、1跳过、2测试警告；Node导出/素材57项；lint、TypeScript、生产构建和Storybook类型。后端HOME/SJTU_APP_SUPPORT_DIR隔离，原断言与超时保持。日志位于/private/tmp/sjtu-ui-home-final-20261214/，最终后端为backend-full-release.log及.json，旧失败日志保留。
+
+正常软件证据位于/private/tmp/sjtu-ui-native-20261214/release-next/，编译、签名、严格验签、FFmpeg/Office/归档校验通过，已安装/Applications/SJTU Learning Assistant.app。Canvas本机真实会话复用成功；学校AI、语音与七步、稍后恢复、键盘完成及窄窗通过。
+
+直接file证据位于/private/tmp/sjtu-ui-gallery-home-20261214/direct-file/，13默认模块214动作、手动七步及连接返回通过；实际可见Chrome、viewport:null，非HTTP或正常软件替代。最新Downloads HTML为21170717字节，SHA256 807be9ab50f74548966d2be5a8487f9c2178818b6c1007ba480463cb1fa39ce4；13模块60入口750步骤，未逐项跑完750。
+
+18个核验临时App/ZIP副本已清理；当前App和证据保留，11份配置/锁文件哈希一致。维护后运行check_docs.py、scan_secrets.py、双端许可证检查和git diff --check。版本2.1.4不递增，无push/部署。Windows、触控、本人最终窗口确认仍待；Wiki217/345、128待处理。
