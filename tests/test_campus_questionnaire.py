@@ -3,6 +3,7 @@ import pytest
 from sqlalchemy import create_engine
 from sjtu_learning_assistant.campus_questionnaire import validate_design,make_plan,QuestionnaireService
 from sjtu_learning_assistant.campus_web import CampusWebError
+from sjtu_learning_assistant.campus_survey_text import plain_text
 from sjtu_learning_assistant.campus_web_automation import CampusWebBroker,schemas
 from sjtu_learning_assistant.agent_runtime.tools import ReadOnlyToolRegistry
 
@@ -207,7 +208,7 @@ def test_conditional_questions_and_finish_options_survive_api_roundtrip(tmp_path
     try:
         saved=dispatch(b,'survey_save',{'design':branching_design(),'summary':'创建包含条件分支的公开草稿'})
         assert saved['status']=='applied' and saved['execution']['verified']
-        qs=p.questions[1];items=qs[1]['option']['items'];value={x['title']:x['value'] for x in items}
+        qs=p.questions[1];items=qs[1]['option']['items'];value={plain_text(x['title']):x['value'] for x in items}
         def visible(q, answer):
             return not q.get('visible_logic') or any(all((answer==c['value']) if c['type']=='only_choose' else (answer!=c['value']) for c in group) for group in q['visible_logic'])
         assert visible(qs[2],value['未参加']) and not visible(qs[2],value['参加'])
@@ -246,3 +247,73 @@ def test_rewriting_existing_logic_cannot_remove_source_or_change_collected_answe
     with pytest.raises(CampusWebError):make_plan(validate_design(changed),meta,qs)
     changed=branching_design();changed['questions'][2]['show_when']=[]
     with pytest.raises(CampusWebError,match='已有答卷'):make_plan(validate_design(changed),dict(meta,submit_count=1),qs)
+
+
+def test_platform_plain_text_roundtrip_keeps_text_and_logic_ids(tmp_path):
+    from sjtu_learning_assistant.campus_survey_text import plain_text
+    p = Platform()
+    b = CampusWebBroker(tmp_path, lambda: p, access_provider=lambda: 'full')
+    d = branching_design()
+    d['questions'][0].update(title='名称 < 4 & 同意', description='第一行\n第二行')
+    try:
+        saved = dispatch(b, 'survey_save', {'design': d})
+        assert saved['execution']['saved']
+        q = p.questions[1][0]
+        assert q['title'] == '名称 < 4 & 同意'
+        assert '<p>' not in q['title'] and '&lt;' not in q['title']
+        assert plain_text(q['description']) == '第一行\n第二行'
+        assert '<br/>' not in q['description']
+        assert p.questions[1][1]['option']['items'][0]['title'] == '参加'
+        assert saved['execution']['questions'][0]['title'] == '名称 < 4 & 同意'
+        before = dispatch(b, 'survey_read', {'questionnaire_id': 1})
+        rebuilt = dict(title=before['title'], access=before['access'], questions=[
+            {k: v for k, v in q.items() if k != 'question_id'} for q in before['questions']])
+        ids = [q['id'] for q in p.questions[1]]
+        option_values = [o['value'] for o in p.questions[1][1]['option']['items']]
+        dispatch(b, 'survey_save', dict(design=rebuilt, questionnaire_id=1, revision=before['revision']))
+        assert ids == [q['id'] for q in p.questions[1]]
+        assert option_values == [o['value'] for o in p.questions[1][1]['option']['items']]
+        assert dispatch(b, 'survey_read', {'questionnaire_id': 1})['questions'] == before['questions']
+    finally:
+        b.vault.close()
+
+
+def test_save_records_grid_row_count_and_read_detects_missing_rows(tmp_path):
+    p = Platform()
+    b = CampusWebBroker(tmp_path, lambda: p, access_provider=lambda: 'full')
+    try:
+        saved = dispatch(b, 'survey_save', {'design': design()})
+        assert p.meta[1].get('row_count') == 4
+        before = saved['execution']
+        p.meta[1]['row_count'] = 0
+        broken = dispatch(b, 'survey_read', {'questionnaire_id': 1})
+        assert broken['revision'] != before['revision']
+        assert not broken['layout_valid']
+        outcome = dispatch(b, 'survey_publish', dict(questionnaire_id=1, revision=broken['revision']))
+        assert outcome['status'] == 'conflict'
+        assert ('release', 1) not in p.calls
+    finally:
+        b.vault.close()
+
+
+@pytest.mark.parametrize('location', ['title', 'description', 'choice'])
+def test_unresolved_prices_can_save_draft_but_cannot_publish(tmp_path, location):
+    p = Platform()
+    b = CampusWebBroker(tmp_path, lambda: p, access_provider=lambda: 'full')
+    d = design()
+    if location == 'choice':
+        d['questions'][1]['choices'][0] = '支付【本轮卡费】元'
+    else:
+        d['questions'][0][location] = '本轮价格【本轮杯价】元'
+    try:
+        saved = dispatch(b, 'survey_save', {'design': d})
+        before = saved['execution']
+        assert before['saved'] and not before['published']
+        assert before.get('publish_ready') is False
+        assert before.get('publish_blockers')
+        outcome = dispatch(b, 'survey_publish', dict(questionnaire_id=1, revision=before['revision']))
+        assert outcome['status'] == 'conflict'
+        assert '价格占位符' in outcome['error']
+        assert ('release', 1) not in p.calls
+    finally:
+        b.vault.close()

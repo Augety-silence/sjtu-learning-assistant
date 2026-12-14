@@ -70,14 +70,18 @@ def campus_intent(text: str) -> CampusIntent | None:
 
 
 # 短追问只继承最近用户的网页任务；遇到新的无关目标即停止。
-SHORT_FOLLOWUP = re.compile(r'^(?:确认|可以|好|好的|继续|继续执行|重新生成|再试试|再试一次|再试|重试|请读取|读取|全部完成|创建问卷|都可以(?:的)?[，,]?操作|全部完成[，,]?对的|用skill)$', re.I)
+SHORT_FOLLOWUP = re.compile(r'^(?:确认|可以|好|好的|继续|继续执行|直接做|直接执行|按照这个|重新生成|再试试|再试一次|再试一下|再试|重试|请读取|读取|全部完成|创建问卷|都可以(?:的)?[，,]?操作|全部完成[，,]?对的|用skill)$', re.I)
 
 def campus_followup(messages, user_text):
     short = user_text.strip().strip('！!。？? ')
     def followup(value):
         compact = re.sub(r'[，,\s]', '', value)
         return bool(SHORT_FOLLOWUP.fullmatch(value) or len(value)<=80 and re.fullmatch(r'(?:OK|好|好的|确认|可以|对的|继续)(?:确认的|确认|都用你说的|都可以|都按你说的|继续|好的|操作|全部完成)*',compact,re.I))
-    if not followup(short): return user_text
+    source_followup = re.compile(
+        r'^(?:按(?:照)?(?:我的\s*)?(?:word|docx|文档|附件|这个)(?:去)?(?:做|制作|执行)?)'
+        r'(?:[!！。\s]*[，,](?:是|主题是|内容是|关于).{1,60})?[!！。\s]*$', re.I)
+    if not followup(short) and not source_followup.fullmatch(short): return user_text
+    refinements = []
     history = list(messages)
     if history and history[-1].get('role') == 'user' and history[-1].get('content') == user_text:
         history.pop()
@@ -85,8 +89,12 @@ def campus_followup(messages, user_text):
         content = message.get('content')
         if message.get('role') != 'user' or not isinstance(content, str): continue
         if campus_intent(content) is not None:
-            return content[:2000] + '\n本轮继续当前页面，不要打开新的窗口。追问：' + user_text
-        if not followup(content.strip().strip('！!。？? ')): break
+            details = ('\n本轮用户补充：' + '\n'.join(reversed(refinements))) if refinements else ''
+            return content[:2000] + details[:1200] + '\n本轮继续当前页面，不要打开新的窗口。追问：' + user_text
+        cleaned = content.strip().strip('！!。？? ')
+        if source_followup.fullmatch(cleaned):
+            refinements.append(cleaned)
+        elif not followup(cleaned): break
     return user_text
 
 CAMPUS_TASK_TOOLS = frozenset({
@@ -171,6 +179,12 @@ def survey_workflow_prompt(text, *, skill_prompt='', default_create=True):
         '本轮是结构化问卷新建任务。当前页面是旧问卷、填写页或编辑页都不影响新建。'
         '直接propose_campus_survey_save传完整design，新建必须省略questionnaire_id和revision，不能改当前旧问卷。'
     )
+    if '本轮继续当前页面' in text:
+        operation_prompt = (
+            '本轮继续执行原问卷任务。先从同一任务已确认的工具回执定位已创建的问卷编号；'
+            '已有编号时campus_survey_read回读最新revision，propose_campus_survey_save沿用该编号，不能再次新建。'
+            '只有没有真实创建回执时才按原新建要求执行；当前页面的旧问卷不能当作同一任务的创建回执。'
+        )
     return (
         '回复语言遵循本轮已保存的AI回复语言偏好；保持附件原有题目语言。工具调用说明只写一句进度。\n'+operation_prompt+
         '网页登录只提供认证会话，创建和保存通过固定同源API完成。需要登录或恢复认证时必须打开https://wj.sjtu.edu.cn/questionnaire/list，由平台跳转认证，不能自行跳/login或拼jAccount登录链接。已有会话无需反复打开列表；不用找网页按钮、ref或快照。'

@@ -26,7 +26,7 @@ try {
   // 仅取业务字段；不返回服务端headers、错误原文或认证响应。
   const pick=(obj,keys)=>Object.fromEntries(keys.filter(k=>obj[k]!==undefined).map(k=>[k,obj[k]]));
   let data=payload.data;
-  if (request.action==='metadata') data=pick(data,['id','name','description','attachment_ids','permission','setting','status','submit_count','alias']);
+  if (request.action==='metadata') data=pick(data,['id','name','description','attachment_ids','permission','setting','status','submit_count','alias','row_count']);
   if (request.action==='questions') data=data.map(q=>pick(q,['id','title','description','hint','type','row','col','width','option','required','visible_logic','deleted']));
   return JSON.stringify({status:'ok',data});
 } catch (_) {

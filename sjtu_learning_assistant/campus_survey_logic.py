@@ -59,7 +59,7 @@ def compile_logic(design, questions):
                 compiled = []
                 for condition in group:
                     source = previous[condition['question']]
-                    option = next(o for o in source['option']['items'] if o['title'] == condition['choice'])
+                    option = next(o for o in source['option']['items'] if plain_text(o['title']) == condition['choice'])
                     code = OPERATORS[condition['operator']]
                     if code == 'contains' and source['type'] == 3: code = 'only_choose'
                     compiled.append({'question_id': source['id'], 'type': code, 'value': option['value']})
@@ -73,7 +73,7 @@ def compile_logic(design, questions):
             question['visible_logic'] = groups
         previous[item['title']] = question
         for title in item.get('finish_on', []):
-            option = next(o for o in question['option']['items'] if o['title'] == title)
+            option = next(o for o in question['option']['items'] if plain_text(o['title']) == title)
             stop_conditions.append({'question_id': question['id'], 'type': 'not_choose', 'value': option['value']})
 
 
@@ -88,9 +88,9 @@ def read_logic(question, previous):
             source = previous.get(condition.get('question_id'))
             if source is None or source['type'] not in {2, 3}:
                 raise invalid('服务器显示条件引用了无效的前置选择题。')
-            choice = next((o['title'] for o in source['option']['items'] if o['value'] == condition.get('value')), None)
+            choice = next((plain_text(o['title']) for o in source['option']['items'] if o['value'] == condition.get('value')), None)
             operator = next((k for k, v in OPERATORS.items() if v == condition.get('type')), None)
             if choice is None or operator is None: raise invalid('服务器包含未支持的显示条件，不能整体改写。')
-            conditions.append({'question': source['title'], 'operator': operator, 'choice': choice})
+            conditions.append({'question': plain_text(source['title']), 'operator': operator, 'choice': choice})
         if conditions: normalized.append(conditions)
     return normalized

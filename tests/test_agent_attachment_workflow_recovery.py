@@ -97,3 +97,62 @@ def test_pending_attachment_content_is_read_again_when_ready():
     with patch.object(Tools, 'execute', execute):
         _, tools, _ = run('根据附件创建交大问卷')
     assert len(tools.executions) == 2
+
+
+class PrematureSurveyClient(Client):
+    def chat_completion(self, messages, **kwargs):
+        self.requests.append((messages, kwargs))
+        return {'content': '已经完整读取 Word，现在开始保存问卷。', 'tool_calls': []}
+
+
+@pytest.mark.parametrize('followup', ('直接做', '直接执行', '再试一下', '继续', '继续执行'))
+def test_survey_followup_keeps_word_refinement_and_requires_save_receipt(followup):
+    history = [
+        {'role': 'user', 'content': '制作问卷，公开的，按照附件的完整题目去做'},
+        {'role': 'user', 'content': '按照这个'},
+        {'role': 'user', 'content': '按照我的Word去做！！！，是咖啡消费的'},
+        {'role': 'user', 'content': '直接做'},
+        {'role': 'user', 'content': '继续'},
+        {'role': 'user', 'content': followup},
+    ]
+    tools, client = Tools(), PrematureSurveyClient()
+    preset = AgentPreset('general', 'synthetic', 'synthetic', tuple(Tools.names), 'synthetic')
+    loop = AgentLoop(client, tools, preset, agent_prompt_path=Path(__file__).parents[1] / 'AGENT.md')
+    with patch.object(loop, '_prefetch', return_value=([], [])), patch.object(loop, '_time_hint', return_value=''):
+        result = loop.run(history, user_text=followup, max_tokens=500, temperature=0)
+    assert result.status == 'failed'
+    assert '尚未完成' in result.content
+    assert len(client.requests) == 3
+    system = client.requests[0][0][0]['content']
+    assert '本轮继续执行原问卷任务' in system
+    from sjtu_learning_assistant.agent_runtime.campus_intent import campus_followup
+    resolved = campus_followup(history, followup)
+    assert '咖啡消费' in resolved and '按照我的Word' in resolved
+    assert 'propose_campus_survey_save' in system
+    assert all('propose_office_document' not in {item['function']['name'] for item in kwargs.get('tools', [])}
+               for _, kwargs in client.requests)
+    assert not tools.executions
+
+
+def test_survey_source_followup_does_not_cross_unrelated_request():
+    from sjtu_learning_assistant.agent_runtime.campus_intent import campus_followup
+    history = [{'role': 'user', 'content': '制作一份公开问卷'},
+               {'role': 'user', 'content': '阅读昨天的邮件'},
+               {'role': 'user', 'content': '直接做'}]
+    assert campus_followup(history, '继续执行') == '继续执行'
+
+
+def test_survey_source_followup_does_not_change_word_into_website_request():
+    from sjtu_learning_assistant.agent_runtime.campus_intent import campus_followup
+    history = [{'role': 'user', 'content': '制作一份公开问卷'},
+               {'role': 'user', 'content': '按照我的Word去做网站'},
+               {'role': 'user', 'content': '直接做'}]
+    assert campus_followup(history, '继续执行') == '继续执行'
+
+
+def test_survey_continuation_prompt_requires_reusing_confirmed_questionnaire():
+    from sjtu_learning_assistant.agent_runtime.campus_intent import campus_followup, survey_workflow_prompt
+    query = campus_followup([{'role': 'user', 'content': '创建公开问卷'}], '继续执行')
+    prompt = survey_workflow_prompt(query)
+    assert '同一任务已确认' in prompt
+    assert '不能再次新建' in prompt

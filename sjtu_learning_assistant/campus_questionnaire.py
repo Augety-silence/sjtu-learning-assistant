@@ -110,9 +110,9 @@ def ordered(questions):
 def question_summary(q):
     option = q.get('option') or {}
     kind = {1: 'long_text' if option.get('multiline') else 'short_text', 3: 'single_choice', 2: 'multiple_choice', 5: 'number'}.get(q.get('type'), 'unsupported')
-    result = {'title': q.get('title', ''), 'kind': kind, 'required': bool(q.get('required')), 'question_id': q['id']}
+    result = {'title': plain_text(q.get('title', '')), 'kind': kind, 'required': bool(q.get('required')), 'question_id': q['id']}
     if q.get('type') in {2, 3}:
-        result['choices'] = [i.get('title', '') for i in option.get('items', [])]
+        result['choices'] = [plain_text(i.get('title', '')) for i in option.get('items', [])]
     if q.get('description'):
         result['description'] = plain_text(q['description'])
     if q.get('type') == 5:
@@ -139,7 +139,7 @@ def question_summaries(questions, *, strict=False):
 
 
 def revision(meta, questions):
-    fields = {k: meta.get(k) for k in ('id', 'name', 'description', 'permission', 'setting', 'status', 'submit_count')}
+    fields = {k: meta.get(k) for k in ('id', 'name', 'description', 'permission', 'setting', 'status', 'submit_count', 'row_count')}
     return hashlib.sha256(json.dumps([fields, ordered(questions)], ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()).hexdigest()[:24]
 
 
@@ -149,7 +149,7 @@ def make_plan(design, meta, existing):
     question_summaries(old, strict=True)
     if any(q.get('type') not in {1, 2, 3, 5} for q in old):
         raise error('既有问卷包含本工具尚不支持的题型，不能整体重写。')
-    by_title = {q.get('title'): q for q in old}
+    by_title = {plain_text(q.get('title', '')): q for q in old}
     if len(by_title) != len(old):
         raise error('既有问卷有重复题目标题，不能自动匹配更新。')
     used = {q['id'] for q in existing}; output = []; retained = set()
@@ -176,7 +176,7 @@ def make_plan(design, meta, existing):
             option.update(limit_min='min' in item, min=item.get('min', 0), limit_max='max' in item, max=item.get('max', 100),
                           step=item['step'], precision=item['precision'], is_percent=False)
         else:
-            prior = {i.get('title'): i for i in option.get('items', [])}
+            prior = {plain_text(i.get('title', '')): i for i in option.get('items', [])}
             # 仅为旧备注中明确重复的选项说明保留原value，避免格式修复生成新选项。
             _, annotated = choice_details(plain_text((previous or {}).get('description', '')), list(prior))
             for original, annotated_title in zip(list(prior), annotated):
@@ -206,7 +206,8 @@ def make_plan(design, meta, existing):
     if design['access'] == 'public':
         setting.update(only_allow_once=False, can_revoke=False, watermark_enable=False)
     fields = {'id': meta['id'], 'name': design['title'], 'description': '<p>' + html.escape(design['description']).replace('\n', '<br/>') + '</p>',
-              'attachment_ids': meta.get('attachment_ids', []), 'permission': permission, 'setting': setting}
+              'attachment_ids': meta.get('attachment_ids', []), 'permission': permission, 'setting': setting,
+              'row_count': max(q['row'] for q in output)}
     return fields, output + removed
 
 
@@ -239,11 +240,24 @@ class QuestionnaireService:
     def read(self, profile, qid):
         meta, questions = self.raw(profile, identifier(qid))
         alias = meta.get('alias'); fill = BASE + '/q/' + alias if type(alias) is str and re.fullmatch(r'[A-Za-z0-9_-]+', alias) else None
+        active = ordered(questions)
+        layout_valid = bool(active) and all(type(q.get('row')) is int and q['row'] >= 1 and
+            type(q.get('col')) is int and q['col'] >= 1 and 1 <= q.get('width', 0) <= 24 for q in active)
+        layout_valid = layout_valid and type(meta.get('row_count')) is int and meta['row_count'] == max(q['row'] for q in active)
+        summaries = question_summaries(questions)
+        blockers = []
+        if not layout_valid:
+            blockers.append('题目布局或总行数无效。')
+        placeholders = ('【本轮卡费】', '【本轮杯价】')
+        for question in summaries:
+            contents = (question['title'], question.get('description', ''), *question.get('choices', []))
+            if any(token in content for token in placeholders for content in contents):
+                blockers.append(question['title'] + '包含未替换的价格占位符。')
         return {'questionnaire_id': qid, 'title': meta.get('name'), 'revision': revision(meta, questions),
                 'access': 'public' if (meta.get('permission') or {}).get('permission') == 0 else 'login' if (meta.get('permission') or {}).get('permission') == 1 else 'restricted',
                 'published': meta.get('status') == 1, 'answer_count': meta.get('submit_count', 0),
-                'questions': question_summaries(questions), 'edit_url': BASE + '/questionnaire/edit/' + str(qid),
-                'fill_url': fill, 'layout_valid': all(type(q.get('row')) is int and q['row']>=1 and type(q.get('col')) is int and q['col']>=1 and 1<=q.get('width',0)<=24 for q in ordered(questions)), 'verified': True, 'status': 'ready', 'source': 'platform_api'}
+                'questions': summaries, 'publish_ready': not blockers, 'publish_blockers': blockers, 'edit_url': BASE + '/questionnaire/edit/' + str(qid),
+                'fill_url': fill, 'layout_valid': layout_valid, 'verified': True, 'status': 'ready', 'source': 'platform_api'}
 
     def execute(self, row):
         with self.lock:
@@ -253,6 +267,7 @@ class QuestionnaireService:
                 if before['revision'] != command['revision']:
                     raise error('问卷在确认前已改变，请重新读取后发布。', 'conflict')
                 if not before['questions'] or not before['layout_valid']: raise error('问卷为空或布局无效，不能发布。')
+                if before['publish_blockers']: raise error('；'.join(before['publish_blockers']))
                 if before['published']: return dict(before,status='verified',saved=True,browser_shown=self.show(profile,qid,'fill'))
                 self.request(profile, 'release', qid)
                 after = self.read(profile, qid)
@@ -293,7 +308,7 @@ def tool_schemas():
         'finish_on': {'type': 'array', 'minItems': 1, 'maxItems': 80, 'items': {'type':'string'}, 'description': '选择这些选项后跳过所有后续题，保留提交按钮；不会自动提交。只用于选择题。'}}}
     shared = {'profile': {'type': 'string', 'enum': ['default', 'secondary']}, 'questionnaire_id': {'type': 'integer', 'minimum': 1}, 'revision': {'type': 'string', 'pattern': '^[a-f0-9]{24}$'}}
     definitions = {
-        'campus_survey_read': ('通过应用当前问卷登录会话读取指定问卷的服务器保存状态、题目、选项、必填、权限和revision。优先于反复读取编辑器控件。', {'profile': shared['profile'], 'questionnaire_id': shared['questionnaire_id']}, ['questionnaire_id']),
+        'campus_survey_read': ('通过应用当前问卷登录会话读取指定问卷的服务器保存状态、题目、选项、必填、权限、revision及publish_blockers。优先于反复读取编辑器控件。', {'profile': shared['profile'], 'questionnaire_id': shared['questionnaire_id']}, ['questionnaire_id']),
         'propose_campus_survey_save': ('结构化保存整份问卷。新建省略编号；修改须先read取得编号和revision。full直接执行，confirm等待卡片。服务器回读verified且saved才代表保存成功，默认不发布。已有答卷拒绝结构修改，失败后沿用返回的编号，不重复新建。', {**shared, 'summary': {'type':'string','maxLength':500,'description':'可选任务摘要，不影响题目设计或执行权限。'}, 'design': {'type': 'object', 'additionalProperties': False, 'required': ['title', 'access', 'questions'], 'properties': {
             'title': {'type': 'string', 'maxLength': 200}, 'description': {'type': 'string', 'maxLength': 5000}, 'access': {'type': 'string', 'enum': ['public', 'login']},
             'questions': {'type': 'array', 'items': question, 'minItems': 1, 'maxItems': 80}}}}, ['design']),
