@@ -756,12 +756,24 @@ async function requestAiTaskCancel(taskId: string, pollSignal?: AbortSignal) {
   }
 }
 
+const aiStreamCursors = new Map<string, number>();
+
 function emitAIStreamEvents(
   snapshot: import("@/lib/types").AITaskSnapshot,
   taskId: string,
   sessionId: string,
 ) {
+  const key = JSON.stringify([sessionId, taskId]);
+  let cursor = aiStreamCursors.get(key) ?? -1;
   for (const event of snapshot.events) {
+    if (Number.isFinite(event.sequence)) {
+      if (event.sequence <= cursor) continue;
+      cursor = event.sequence;
+      aiStreamCursors.delete(key);
+      aiStreamCursors.set(key, cursor);
+      if (aiStreamCursors.size > 128)
+        aiStreamCursors.delete(aiStreamCursors.keys().next().value!);
+    }
     if (event.kind === "steering_applied") {
       emitAIStream({
         ...event.payload,
@@ -868,7 +880,12 @@ async function pollAiChatTask(
     if (options.pollSignal?.aborted) throw aiTaskDetachedError();
     if (snapshot.task.status === "completed") {
       const result = snapshot.task.result?.chat_result;
-      if (!result)
+      if (!result) {
+        emitAIStream({
+          type: "unavailable",
+          task_id: taskId,
+          session_id: sessionId,
+        });
         throw Object.assign(
           new Error("AI 任务已完成，但暂时无法读取对话结果。"),
           {
@@ -877,10 +894,16 @@ async function pollAiChatTask(
             task_id: taskId,
           },
         );
+      }
       emitAIStream({
         type: "complete",
         task_id: taskId,
         session_id: sessionId,
+        session_title: result.session?.title,
+        summary:
+          typeof result.assistant_message?.content === "string"
+            ? result.assistant_message.content.slice(0, 500)
+            : undefined,
       });
       return result;
     }
@@ -893,6 +916,11 @@ async function pollAiChatTask(
       ) as Error & { category?: string; retryable?: boolean };
       error.category = failure?.category;
       error.retryable = failure?.retryable ?? true;
+      emitAIStream({
+        type: "failed",
+        task_id: taskId,
+        session_id: sessionId,
+      });
       throw error;
     }
     if (snapshot.task.status === "cancelled") {
@@ -956,8 +984,14 @@ async function pollAiChatTask(
       }
       // 轮询已转交新页面实例时不能代为取消：新实例正在接管同一任务。
       if (options.pollSignal?.aborted) throw aiTaskDetachedError();
-      if (isTransientTaskPollError(error))
+      if (isTransientTaskPollError(error)) {
+        emitAIStream({
+          type: "unavailable",
+          task_id: taskId,
+          session_id: sessionId,
+        });
         throw aiTaskResumeUnconfirmedError(error);
+      }
       throw error;
     }
     if (options.pollSignal?.aborted) throw aiTaskDetachedError();
@@ -1074,6 +1108,11 @@ export async function resumeAiChatMessageTask(
           await waitForTaskPoll(250 * transientFailures);
           continue;
         }
+        emitAIStream({
+          type: "unavailable",
+          task_id: taskId,
+          session_id: sessionId,
+        });
         throw aiTaskResumeUnconfirmedError(error);
       }
       throw error;

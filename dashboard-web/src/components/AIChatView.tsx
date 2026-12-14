@@ -33,6 +33,7 @@ import {
   AIWorkspaceSidePanel,
 } from "@/components/AIWorkspaceSidePanel";
 import { ContentReveal } from "@/components/ContentReveal";
+import { useToast } from "@/components/Toast";
 import { Button } from "@/components/ui/Button";
 import {
   AIComposerDraftContext,
@@ -92,6 +93,7 @@ import type {
   AIWorkspaceStatus,
 } from "@/lib/types";
 import { useChatMeasure } from "@/lib/useChatMeasure";
+import { useChatSessionSnapshots } from "@/lib/useChatSessionSnapshots";
 import { useChatSessionTasks } from "@/lib/useChatSessionTasks";
 import { useMainSidebar } from "@/lib/useMainSidebar";
 import { useResizablePanes } from "@/lib/useResizablePanes";
@@ -211,9 +213,17 @@ function chatPreferences(settings: AIChatPreferences): AIChatPreferences {
 export function AIChatView({
   onBack,
   onOpenSettings,
+  visible = true,
+  requestedSession,
+  requestRevision = 0,
+  onActiveSessionChange,
 }: {
   onBack: () => void;
   onOpenSettings?: () => void;
+  visible?: boolean;
+  requestedSession?: { sessionId: string; revision: number };
+  requestRevision?: number;
+  onActiveSessionChange?: (sessionId: string | null) => void;
 }) {
   const [configPage, setConfigPage] = useState<AIWorkspacePage | null>(null);
   const { conversationRef, readingStyle } = useChatMeasure(true, !configPage);
@@ -234,7 +244,16 @@ export function AIChatView({
   };
   const [selectedPresetId, setSelectedPresetId] = useState("");
   const [sessions, setSessions] = useState<AIChatSessionSummary[]>([]);
-  const [active, setActive] = useState<AIChatSession | null>(null);
+  const {
+    active,
+    setActive,
+    updateSession,
+    mergeSession,
+    markTaskCompleted,
+    resolveMessageId,
+    aliasMessage,
+    dropSession,
+  } = useChatSessionSnapshots();
   const [draft, setDraft] = useState("");
   const maskingRef = useRef(false);
   const [contextTitle, setContextTitle] = useState<string | null>(null);
@@ -295,6 +314,7 @@ export function AIChatView({
   const settingsReadVersionRef = useRef(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const { showToast } = useToast();
   const [canRetry, setCanRetry] = useState(false);
   const [completedResultIssues, setCompletedResultIssues] = useState(
     readCompletedResultIssues,
@@ -361,7 +381,8 @@ export function AIChatView({
   activeSessionIdRef.current = active?.id ?? null;
   const pendingMessageCounterRef = useRef(0);
   const restoreComposerFocusRef = useRef(false);
-  const isPresent = useIsPresent();
+  const transitionPresent = useIsPresent();
+  const isPresent = transitionPresent && visible;
   const isPresentRef = useRef(isPresent);
   isPresentRef.current = isPresent;
   const shouldReduceMotion = useReducedMotion();
@@ -382,6 +403,7 @@ export function AIChatView({
       {
         taskId: string | null;
         failures: number;
+        request: PendingChatRequest;
         notBefore: number;
         cancel: boolean;
       }
@@ -394,6 +416,10 @@ export function AIChatView({
       model,
       depth,
     });
+  const resumeTimersRef = useRef(new Map<string, number>());
+  const consumePendingRef = useRef<(() => void) | null>(null);
+  const handledWorkspaceRequestRef = useRef<string | null>(null);
+  const handledSessionRequestRef = useRef<number | null>(null);
   const focusIfPresent = useCallback((target: HTMLElement | null) => {
     if (
       !isPresentRef.current ||
@@ -421,6 +447,9 @@ export function AIChatView({
       for (const task of sessionTasks.tasks.current.values()) {
         task.pollController.abort();
       }
+      for (const timer of resumeTimersRef.current.values())
+        window.clearTimeout(timer);
+      resumeTimersRef.current.clear();
     },
     [],
   );
@@ -464,13 +493,20 @@ export function AIChatView({
         else pendingComposerFocusRef.current = true;
       }
     };
+    consumePendingRef.current = consume;
     consume();
     const openMCP = (event: Event) => {
       setConfigPage(null);
       setHistoryOpen(false);
       const session = (event as CustomEvent<{ session?: AIChatSession }>).detail
         ?.session;
+      if (!isPresentRef.current) return;
       if (session) applySession(session);
+      else if (
+        window.localStorage.getItem("ai-chat-new-session") === "true" ||
+        window.localStorage.getItem("ai-chat-pending-session")
+      )
+        return;
       window.localStorage.removeItem("ai-chat-pending-session");
       consume();
     };
@@ -492,7 +528,7 @@ export function AIChatView({
         detail.type === "steering_applied" ||
         detail.type === "response_reset"
       ) {
-        setActive((current) =>
+        updateSession(sessionId, (current) =>
           current?.id === sessionId
             ? {
                 ...current,
@@ -515,7 +551,7 @@ export function AIChatView({
           | { proposal_id?: string; status?: string }
           | undefined;
         if (!result?.proposal_id) return;
-        setActive((current) =>
+        updateSession(sessionId, (current) =>
           current?.id === sessionId
             ? {
                 ...current,
@@ -593,7 +629,7 @@ export function AIChatView({
         const delta = detail.delta;
         if (detail.type === "progress_delta" && typeof delta !== "string")
           return;
-        setActive((current) => {
+        updateSession(sessionId, (current) => {
           if (current?.id !== sessionId) return current;
           const existing = current.traces.findIndex(
             (trace) => trace.id === streamId,
@@ -628,7 +664,7 @@ export function AIChatView({
         typeof detail.run === "object"
       ) {
         const run = detail.run as import("@/lib/types").AIToolRun;
-        setActive((current) => {
+        updateSession(sessionId, (current) => {
           if (current?.id !== sessionId) return current;
           // A tool event can arrive after the first content/reasoning delta
           // (replayed snapshot ordering, or streamed tool runs mid-answer);
@@ -669,7 +705,7 @@ export function AIChatView({
         return;
       const delta = detail.delta;
       if (typeof delta !== "string" || !delta) return;
-      setActive((current) => {
+      updateSession(sessionId, (current) => {
         if (current?.id !== sessionId) return current;
         const existing = current.messages.findIndex(
           (message) => message.id === streamId,
@@ -821,7 +857,7 @@ export function AIChatView({
     } catch {}
   }
   function preserveSteeringDraft(request: PendingChatRequest, message: string) {
-    setActive((current) =>
+    updateSession(request.sessionId, (current) =>
       current?.id === request.sessionId
         ? {
             ...current,
@@ -883,7 +919,7 @@ export function AIChatView({
               current === STEERING_RETRY_NOTICE ? null : current,
             );
           }
-          setActive((current) => {
+          updateSession(sessionId, (current) => {
             if (current?.id !== sessionId) return current;
             if (
               current.messages.some(
@@ -924,7 +960,7 @@ export function AIChatView({
             (item) => item !== request,
           );
           persistPendingSteering(sessionId);
-          setActive((current) =>
+          updateSession(sessionId, (current) =>
             current?.id === sessionId
               ? {
                   ...current,
@@ -950,7 +986,40 @@ export function AIChatView({
   }
   const applySession = useCallback(
     (session: AIChatSession) => {
-      reconcileChatTask(session);
+      let snapshot = mergeSession(session);
+      const retry = resumeRetryRef.current.get(session.id);
+      const lastMessage = session.messages[session.messages.length - 1];
+      let lastUser: AIChatMessage | undefined;
+      for (let index = session.messages.length - 1; index >= 0; index -= 1) {
+        if (session.messages[index].role === "user") {
+          lastUser = session.messages[index];
+          break;
+        }
+      }
+      if (
+        retry?.taskId &&
+        !session.active_task &&
+        lastMessage?.role === "assistant" &&
+        lastMessage.content.trim() &&
+        !lastMessage.id.startsWith("stream-") &&
+        lastUser?.id ===
+          resolveMessageId(session.id, retry.request.optimisticId)
+      ) {
+        resumeRetryRef.current.delete(session.id);
+        const timer = resumeTimersRef.current.get(session.id);
+        if (timer !== undefined) window.clearTimeout(timer);
+        resumeTimersRef.current.delete(session.id);
+        markTaskCompleted(session.id, retry.taskId);
+        clearPersistedChatTask(session.id, retry.taskId);
+        snapshot = mergeSession(session, retry.taskId);
+      } else if (
+        retry &&
+        retry.failures > 3 &&
+        retry.taskId === snapshot.active_task?.id
+      ) {
+        snapshot.active_task = null;
+      }
+      reconcileChatTask(snapshot);
       if (
         activeSessionIdRef.current &&
         activeSessionIdRef.current !== session.id
@@ -968,7 +1037,7 @@ export function AIChatView({
       setMotionMessageIds([]);
       stickToBottomRef.current = true;
       activeSessionIdRef.current = session.id;
-      setActive(session);
+      setActive(snapshot);
       const remembered = composerBySessionRef.current.get(session.id);
       setModel(remembered?.model ?? (session.model as AIModel) ?? "auto");
       setDepth(remembered?.depth ?? session.thinking_depth);
@@ -998,7 +1067,13 @@ export function AIChatView({
         for (const item of failed) restoreFailedRequest(item);
       }
     },
-    [restoreFailedRequest],
+    [
+      restoreFailedRequest,
+      mergeSession,
+      setActive,
+      resolveMessageId,
+      markTaskCompleted,
+    ],
   );
   const openSession = useCallback(
     async (sessionId: string) => {
@@ -1008,17 +1083,22 @@ export function AIChatView({
       try {
         const session = await getAiChatSession(sessionId);
         if (sequence !== sessionLoadSequenceRef.current) return;
-        sessionTasks.tasks.current.get(sessionId)?.pollController.abort();
         applySession(session);
         setHistoryOpen(false);
+        return true;
       } catch (reason) {
-        if (sequence === sessionLoadSequenceRef.current)
-          setError(reason instanceof Error ? reason.message : "对话读取失败");
+        if (sequence === sessionLoadSequenceRef.current) {
+          const message =
+            reason instanceof Error ? reason.message : "对话读取失败";
+          setError(message);
+          if (configPage) showToast({ kind: "error", message });
+        }
+        return false;
       } finally {
         if (sequence === sessionLoadSequenceRef.current) setLoading(false);
       }
     },
-    [applySession],
+    [applySession, configPage, showToast],
   );
   const newSession = useCallback(
     async (presetId = selectedPresetId) => {
@@ -1031,15 +1111,71 @@ export function AIChatView({
         if (sequence !== sessionLoadSequenceRef.current) return;
         applySession(session);
         setHistoryOpen(false);
+        return true;
       } catch (reason) {
         if (sequence === sessionLoadSequenceRef.current)
           setError(reason instanceof Error ? reason.message : "无法创建新对话");
+        return false;
       } finally {
         if (sequence === sessionLoadSequenceRef.current) setLoading(false);
       }
     },
     [applySession, refreshSessions, selectedPresetId],
   );
+  useEffect(() => {
+    onActiveSessionChange?.(
+      visible && !configPage ? (active?.id ?? null) : null,
+    );
+  }, [active?.id, visible, configPage, onActiveSessionChange]);
+  useEffect(() => {
+    if (!visible) {
+      handledWorkspaceRequestRef.current = null;
+      return;
+    }
+    if (loading || !active) return;
+    const key = `${requestRevision}:${requestedSession?.revision ?? ""}`;
+    if (handledWorkspaceRequestRef.current === key) return;
+    handledWorkspaceRequestRef.current = key;
+    const requested =
+      requestedSession &&
+      handledSessionRequestRef.current !== requestedSession.revision
+        ? requestedSession
+        : null;
+    const sessionId =
+      requested?.sessionId ||
+      window.localStorage.getItem("ai-chat-pending-session");
+    if (requested) handledSessionRequestRef.current = requested.revision;
+    const forceNew =
+      window.localStorage.getItem("ai-chat-new-session") === "true";
+    const hasPrompt = Boolean(
+      window.localStorage.getItem("ai-chat-pending-prompt"),
+    );
+    if (!sessionId && !forceNew && !hasPrompt) return;
+    window.localStorage.removeItem("ai-chat-pending-session");
+    window.localStorage.removeItem("ai-chat-new-session");
+    void (async () => {
+      const opened = sessionId
+        ? await openSession(sessionId)
+        : forceNew
+          ? await newSession()
+          : true;
+      if (opened === false) {
+        window.localStorage.removeItem("ai-chat-auto-submit");
+        return;
+      }
+      if (sessionId && opened === true) setConfigPage(null);
+      consumePendingRef.current?.();
+    })();
+  }, [
+    visible,
+    loading,
+    requestRevision,
+    requestedSession?.revision,
+    requestedSession?.sessionId,
+    active?.id,
+    openSession,
+    newSession,
+  ]);
   useEffect(() => {
     let cancelled = false;
     const initialLoad = async () => {
@@ -1438,7 +1574,7 @@ export function AIChatView({
     );
     const task = sessionTasks.begin(request.sessionId, resumeTaskId);
     if (!task) return;
-    setActive((current) =>
+    updateSession(request.sessionId, (current) =>
       current?.id === request.sessionId
         ? { ...current, active_task: null }
         : current,
@@ -1450,12 +1586,14 @@ export function AIChatView({
     if (resumeTaskId) {
       restorePendingSteering(request.sessionId);
       void flushSteering(request.sessionId, resumeTaskId);
-      setActive((current) => {
+      updateSession(request.sessionId, (current) => {
         if (
           current?.id !== request.sessionId ||
           readingCompletedResult ||
           current.messages.some(
-            (message) => message.id === request.optimisticId,
+            (message) =>
+              message.id === request.optimisticId ||
+              (message.role === "user" && message.content === request.text),
           )
         )
           return current;
@@ -1557,6 +1695,7 @@ export function AIChatView({
           ? assistant.id
           : `completed-${trackedTaskId ?? request.optimisticId}`;
       resumeRetryRef.current.delete(request.sessionId);
+      markTaskCompleted(request.sessionId, trackedTaskId);
       if (issue) rememberCompletedResult(request, trackedTaskId, issue);
       else forgetCompletedResult(request.sessionId, trackedTaskId);
       if (activeSessionIdRef.current === request.sessionId) {
@@ -1568,7 +1707,11 @@ export function AIChatView({
         );
         setMotionMessageIds([messageId]);
       }
-      setActive((current) => {
+      const requestMessageId = resolveMessageId(
+        request.sessionId,
+        request.optimisticId,
+      );
+      updateSession(request.sessionId, (current) => {
         if (current?.id !== request.sessionId) return current;
         const streamId = trackedTaskId ? `stream-${trackedTaskId}` : null;
         const stream = streamId
@@ -1609,7 +1752,7 @@ export function AIChatView({
           id:
             typeof user?.id === "string" && user.id
               ? user.id
-              : request.optimisticId,
+              : requestMessageId,
           role: "user",
           content:
             typeof user?.content === "string" ? user.content : request.text,
@@ -1644,6 +1787,7 @@ export function AIChatView({
           .flatMap((message) => {
             if (
               message.id !== request.optimisticId &&
+              message.id !== requestMessageId &&
               message.id !== userMessage.id
             )
               return [message];
@@ -1671,6 +1815,13 @@ export function AIChatView({
           ],
         };
       });
+      aliasMessage(
+        request.sessionId,
+        request.optimisticId,
+        typeof completion?.user_message?.id === "string"
+          ? completion.user_message.id
+          : requestMessageId,
+      );
       try {
         await refreshSessions();
       } catch (reason) {
@@ -1716,6 +1867,7 @@ export function AIChatView({
         resumeRetryRef.current.set(request.sessionId, {
           taskId: trackedTaskId,
           failures,
+          request,
           notBefore:
             Date.now() + Math.min(5000, 500 * 2 ** Math.min(failures - 1, 4)),
           // Keep an unconfirmed stop (user or timeout) alive across retries;
@@ -1725,31 +1877,47 @@ export function AIChatView({
             controller.signal.aborted ||
             (sameTask && previous.cancel),
         });
-        retryScheduled = true;
-        // The resumed poll replays every event from sequence 0; drop the partial
-        // stream now so the retry does not append the same text/tools twice.
-        setActive((current) =>
-          current?.id === request.sessionId
-            ? {
-                ...current,
-                messages: current.messages.filter(
-                  (item) => !item.id.startsWith("stream-"),
-                ),
-                traces: current.traces.filter(
-                  (item) => !item.id.startsWith("stream-"),
-                ),
+        // Keep already displayed content; the API deduplicates replayed events.
+        const previousTimer = resumeTimersRef.current.get(request.sessionId);
+        if (previousTimer !== undefined) window.clearTimeout(previousTimer);
+        resumeTimersRef.current.delete(request.sessionId);
+        retryScheduled = failures <= 3 && Boolean(trackedTaskId);
+        if (retryScheduled) {
+          const retry = resumeRetryRef.current.get(request.sessionId)!;
+          const timer = window.setTimeout(
+            () => {
+              resumeTimersRef.current.delete(request.sessionId);
+              if (
+                resumeRetryRef.current.get(request.sessionId) !== retry ||
+                sessionTasks.tasks.current.has(request.sessionId)
+              )
+                return;
+              void runSubmission(request, trackedTaskId);
+              if (retry.cancel) {
+                sessionTasks.update(request.sessionId, { stopping: true });
+                sessionTasks.tasks.current
+                  .get(request.sessionId)
+                  ?.controller.abort();
               }
-            : current,
-        );
-        if (failures >= 3 && activeSessionIdRef.current === request.sessionId)
-          setError(RESUME_RETRY_NOTICE);
+            },
+            Math.max(0, retry.notBefore - Date.now()),
+          );
+          resumeTimersRef.current.set(request.sessionId, timer);
+        }
+        if (activeSessionIdRef.current === request.sessionId) {
+          setCanRetry(false);
+          setError((current) =>
+            current === RESUME_RETRY_NOTICE ? null : current,
+          );
+        }
+        setResumeRetryTick((value) => value + 1);
         return;
       }
       resumeRetryRef.current.delete(request.sessionId);
       clearPersistedChatTask(request.sessionId, trackedTaskId);
       if (activeSessionIdRef.current === request.sessionId)
         setMotionMessageIds([]);
-      setActive((current) =>
+      updateSession(request.sessionId, (current) =>
         current?.id === request.sessionId
           ? {
               ...current,
@@ -1837,13 +2005,15 @@ export function AIChatView({
       loading ||
       !active ||
       sessionTasks.tasks.current.has(active.id) ||
-      completedResultIssuesRef.current.has(active.id)
+      completedResultIssuesRef.current.has(active.id) ||
+      resumeTimersRef.current.has(active.id)
     )
       return;
     const persisted = readPersistedChatTask(active.id);
     if (!persisted) return;
     const retry = resumeRetryRef.current.get(active.id);
     const retryMatchesTask = retry?.taskId === persisted.taskId;
+    if (retryMatchesTask && retry.failures > 3) return;
     if (retryMatchesTask && retry.notBefore > Date.now()) {
       const timer = window.setTimeout(
         () => setResumeRetryTick((value) => value + 1),
@@ -1946,7 +2116,12 @@ export function AIChatView({
       }
     }
     if (!busy && readPersistedChatTask(targetSession.id)) {
-      setError("这段对话仍有任务在运行，正在重新连接，请稍候。");
+      setError(
+        resumeRetryRef.current.get(targetSession.id)?.failures &&
+          resumeRetryRef.current.get(targetSession.id)!.failures > 3
+          ? "任务状态尚未确认，请先读取任务状态，或新建对话。"
+          : "这段对话仍有任务在运行，正在重新连接，请稍候。",
+      );
       return;
     }
     pendingMessageCounterRef.current += 1;
@@ -2007,10 +2182,19 @@ export function AIChatView({
   };
   useEffect(() => {
     const prompt = sidebarAutoSubmitRef.current;
-    if (!prompt || loading || !active || !selectedPresetId) return;
+    if (
+      !prompt ||
+      !visible ||
+      loading ||
+      !active ||
+      !selectedPresetId ||
+      window.localStorage.getItem("ai-chat-new-session") === "true" ||
+      window.localStorage.getItem("ai-chat-pending-session")
+    )
+      return;
     sidebarAutoSubmitRef.current = null;
     submit(prompt);
-  }, [active, loading, selectedPresetId, submit]);
+  }, [active, visible, loading, selectedPresetId, submit]);
   const toggleActivity = () => {
     const input = textareaRef.current;
     const selectionStart = input?.selectionStart ?? null;
@@ -2040,6 +2224,7 @@ export function AIChatView({
     try {
       await deleteAiChatSession(sessionId);
       deletedSessionIdsRef.current.add(sessionId);
+      dropSession(sessionId);
       failedRequestsRef.current.delete(sessionId);
       resumeRetryRef.current.delete(sessionId);
       pendingQueueRef.current = pendingQueueRef.current.filter(
@@ -2063,8 +2248,13 @@ export function AIChatView({
   const completedResultIssue = active
     ? completedResultIssues.get(active.id)
     : null;
+  const uncertainTask = active ? resumeRetryRef.current.get(active.id) : null;
+  const taskStatusUnknown = Boolean(
+    uncertainTask && uncertainTask.failures > 3,
+  );
   const hasUnansweredMessage = Boolean(
     !loading &&
+      !taskStatusUnknown &&
       !visibleBusy &&
       !error &&
       !canRetry &&
@@ -2401,6 +2591,29 @@ export function AIChatView({
                     />
                   );
                 })}
+                {taskStatusUnknown && uncertainTask && (
+                  <section
+                    role="status"
+                    aria-label="AI 任务状态提示"
+                    className="ai-reply-notice"
+                  >
+                    <p>暂时无法确认任务状态，已保留已有内容。</p>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => {
+                        if (uncertainTask.taskId)
+                          void runSubmission(
+                            uncertainTask.request,
+                            uncertainTask.taskId,
+                          );
+                      }}
+                    >
+                      读取任务状态
+                    </Button>
+                  </section>
+                )}
                 {hasUnansweredMessage && (
                   <section
                     className="ai-result-notice"

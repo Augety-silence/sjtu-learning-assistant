@@ -260,6 +260,7 @@ def to_shanghai(value: datetime | None) -> str | None:
 
 
 # 长会话：从最近的消息往前取，按字符预算装入本轮请求，而不是固定条数。
+CONFIG_CONFIRMATION_TIMEOUT_SECONDS = 300.0
 HISTORY_SCAN_LIMIT = 80
 HISTORY_CHAR_BUDGET = 24_000
 HISTORY_RECENT_MESSAGE_CHARS = 8_000
@@ -449,6 +450,8 @@ class DashboardService:
         self._ai_task_threads: dict[str, threading.Thread] = {}
         self._ai_task_lock = threading.Lock()
         self._chat_steering_controls: dict[str, ChatSteeringControl] = {}
+        if isinstance(engine, Engine):
+            self.ai_tasks.recover_interrupted()
         self.local_projects_path = Path(
             local_projects_path or APP_SUPPORT_DIR / "local-projects.json"
         )
@@ -3582,6 +3585,7 @@ class DashboardService:
 
     def _await_config_confirmation(self, row, session_id, task_id, event_callback, control=None):
         identity = row['proposal_id']
+        deadline = time.monotonic() + CONFIG_CONFIRMATION_TIMEOUT_SECONDS
         with self._ai_task_lock:
             if not hasattr(self, '_config_confirmation_waits'):
                 self._config_confirmation_waits = {}
@@ -3597,6 +3601,15 @@ class DashboardService:
                     self.ai_tasks.append_event(task_id, 'configuration_resolved', value)
                     event_callback('status', {'state':'recovering', 'reason':'确认已有结果，继续对话'})
                     return {**value, 'instruction':'这是本地实际执行结果。说明执行、放弃或失败状态；不要再次索要同一次确认。网页点击只表示已发出，必须回读核对保存、发布或导出是否成功。'}
+                if time.monotonic() >= deadline:
+                    resolved = self._proposal_service(identity).act(identity, session_id, 'reject')
+                    self.ai_tasks.append_event(task_id, 'configuration_resolved', resolved)
+                    if resolved.get('status') == 'applied':
+                        return resolved  # Confirmation won the race with timeout.
+                    self.ai_tasks.append_event(task_id, 'configuration_wait_timeout',
+                                               {'session_id': session_id, 'proposal_id': identity})
+                    raise DashboardError('等待确认已超时，未确认的操作没有执行；请重新发送。',
+                                         category='timeout', retryable=True)
                 if control is not None and control.has_pending():
                     # 新反馈撤回尚未执行的旧提议，供同一任务重新规划；不写设置。
                     value = self._proposal_service(identity).act(identity, session_id, 'reject')
@@ -3765,6 +3778,19 @@ class DashboardService:
                     ),
                 },
             )
+        # History text alone does not contain attachment IDs or names.
+        # Carry bounded summaries of this session's own attachments into follow-ups;
+        # the registry retains the complete authorized scope for explicit lookup.
+        from .chat_attachment_scope import session_attachment_scope
+        inherited_ids = session_attachment_scope(self.engine, session_id)
+        inherited_ids = [identity for identity in reversed(inherited_ids)
+                         if identity not in selected_attachment_ids][:20]
+        for identity in inherited_ids:
+            try:
+                attachment_context.extend(self.ai_files.summary_context([identity]))
+            except AIFileError:
+                continue  # A removed old attachment cannot block a new question.
+        context_attachment_ids = list(dict.fromkeys([*selected_attachment_ids, *inherited_ids]))[:20]
         if attachment_context:
             compact_context = json.dumps(
                 {"attachments": attachment_context},
@@ -3938,7 +3964,7 @@ class DashboardService:
                 user_text=text,
                 max_tokens=int(options["max_tokens"]),
                 temperature=float(options["temperature"]),
-                attachment_ids=selected_attachment_ids,
+                attachment_ids=context_attachment_ids,
                 event_callback=event_callback,
                 **({'steering_control': steering_control} if steering_control is not None else {}),
                 **({'configuration_wait': lambda row: self._await_config_confirmation(
@@ -4080,6 +4106,7 @@ class DashboardService:
             raise DashboardError("消息不能为空或超过 4000 字。")
         if getattr(self, "_updating", False):
             raise DashboardError("正在准备应用更新，请等待重启后发送。")
+        self.ai_tasks.recover_interrupted()
         context = normalize_page_context(page_context)
         from .skill_packages import SkillPackageError
         try:self._skill_packages().selected(skill_ids)
@@ -4105,6 +4132,11 @@ class DashboardService:
         except AITaskError as exc:
             raise DashboardError(str(exc)) from None
         task_id = str(snapshot["task"]["id"])
+        try:
+            self.ai_tasks.claim_execution(task_id)
+        except Exception:
+            self.ai_tasks.fail(task_id, "AI 执行连接创建失败，原始输入已保存。", category="internal")
+            raise DashboardError("AI 执行连接创建失败，原始输入已保存。") from None
         control = ChatSteeringControl(self.ai_tasks, task_id, session_id, original_id)
         thread = threading.Thread(
             target=self._run_ai_chat_task,
@@ -4131,6 +4163,7 @@ class DashboardService:
             thread.start()
         except RuntimeError:
             control.close()
+            self.ai_tasks.release_execution(task_id)
             with self._ai_task_lock:
                 self._ai_task_threads.pop(task_id, None)
                 self._chat_steering_controls.pop(task_id, None)
@@ -4201,6 +4234,9 @@ class DashboardService:
         finally:
             if steering_control is not None:
                 steering_control.close()
+            release = getattr(self.ai_tasks, "release_execution", None)
+            if callable(release):
+                release(task_id)
             with self._ai_task_lock:
                 self._ai_task_threads.pop(task_id, None)
                 if hasattr(self, '_chat_steering_controls'):
@@ -4295,7 +4331,11 @@ class DashboardService:
 
     def ai_task_status(self, task_id: str, after_sequence: int = 0) -> dict[str, Any]:
         try:
-            return self.ai_tasks.get(task_id, after_sequence=after_sequence)
+            self.ai_tasks.recover_interrupted(task_id)
+            snapshot = self.ai_tasks.get(task_id, after_sequence=after_sequence)
+            if snapshot['task']['status'] in {'queued', 'running'} and self.ai_tasks.execution_owner(task_id) is None:
+                snapshot['task']['execution_state'] = 'unknown'
+            return snapshot
         except AITaskError as exc:
             raise DashboardError(str(exc)) from None
 
@@ -4306,7 +4346,14 @@ class DashboardService:
                 control = self._chat_steering_controls.get(task_id)
             if control is not None and result['task']['cancel_requested']:
                 control.cancel()
-            return result
+            elif result['task']['cancel_requested'] and self.ai_tasks.execution_owner(task_id) is None:
+                with self._ai_task_lock:
+                    has_worker = task_id in self._ai_task_threads
+                if not has_worker:
+                    self.ai_tasks.finish_cancelled(task_id)
+                    result = self.ai_tasks.get(task_id)
+            self.ai_tasks.recover_interrupted(task_id)
+            return self.ai_tasks.get(task_id)
         except AITaskError as exc:
             raise DashboardError(str(exc)) from None
 
@@ -4874,6 +4921,8 @@ class DashboardService:
         for task_id in task_ids:
             try:
                 self.ai_task_cancel(task_id)
+                self.ai_tasks.finish_cancelled(task_id)
+                self.ai_tasks.release_execution(task_id)
             except Exception:
                 pass
         for temporary in (self._material_temp, self._academic_temp):

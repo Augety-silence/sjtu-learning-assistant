@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { AIChatView } from "@/components/AIChatView";
+import { AITaskNotifications } from "@/components/AITaskNotifications";
 import { AppShell } from "@/components/AppShell";
 import {
   AssignmentsView,
@@ -78,6 +79,7 @@ import type {
   TranscriptJob,
   ViewName,
 } from "@/lib/types";
+import { useAIBackgroundTasks } from "@/lib/useAIBackgroundTasks";
 import { useStartupGuide } from "@/lib/useStartupGuide";
 
 const views: ViewName[] = [
@@ -856,6 +858,15 @@ function VideosAdapter({
 }
 export default function App() {
   const aiDrafts = useRef(new Map<string, AIComposerDraft>());
+  const aiTarget = useRef<HTMLDivElement>(null);
+  const aiRequestSequence = useRef(0);
+  const [aiRequestRevision, setAIRequestRevision] = useState(0);
+  const [requestedAISession, setRequestedAISession] = useState<
+    { sessionId: string; revision: number } | undefined
+  >();
+  const [activeAISession, setActiveAISession] = useState<string | null>(null);
+  const { notices: aiNotices, foreground: aiForeground } =
+    useAIBackgroundTasks();
   const readRequest = useBoundedReadRequests();
   const [view, setViewState] = useState<ViewName>(initialView);
   const videoTarget = useRef<HTMLDivElement>(null);
@@ -947,6 +958,13 @@ export default function App() {
       });
       return;
     }
+    const revision = ++aiRequestSequence.current;
+    setAIRequestRevision(revision);
+    setRequestedAISession(
+      request.sessionId
+        ? { sessionId: request.sessionId, revision }
+        : undefined,
+    );
     setDrawerOpen(false);
     setView("ai-chat");
   };
@@ -1405,12 +1423,7 @@ export default function App() {
         mode={view === "ai-chat" ? "assistant" : "workbench"}
       >
         {view === "ai-chat" ? (
-          <AIComposerDraftContext.Provider value={aiDrafts.current}>
-            <AIChatView
-              onBack={() => setView("overview")}
-              onOpenSettings={() => setView("settings")}
-            />
-          </AIComposerDraftContext.Provider>
+          <div ref={aiTarget} className="ai-execution-target" />
         ) : (
           <AppShell
             view={view}
@@ -1542,6 +1555,24 @@ export default function App() {
           refreshVersion={dataVersion}
         />
       </RetainedView>
+      <RetainedView active={view === "ai-chat"} target={aiTarget}>
+        <AIComposerDraftContext.Provider value={aiDrafts.current}>
+          <AIChatView
+            visible={view === "ai-chat"}
+            requestedSession={requestedAISession}
+            requestRevision={aiRequestRevision}
+            onActiveSessionChange={setActiveAISession}
+            onBack={() => setView("overview")}
+            onOpenSettings={() => setView("settings")}
+          />
+        </AIComposerDraftContext.Provider>
+      </RetainedView>
+      <AITaskNotifications
+        notices={aiNotices}
+        isAIViewActive={view === "ai-chat" && aiForeground}
+        activeSessionId={activeAISession}
+        onOpenSession={(sessionId) => openSidebarAI({ sessionId })}
+      />
     </>
   );
 }

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import threading
 import time
 import uuid
 from datetime import datetime, timezone
@@ -13,6 +15,8 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from sjtu_learning_assistant.ai_capabilities import ai_task_catalog
+from sjtu_learning_assistant.backup_checkpoint import _process_alive
+from sjtu_learning_assistant.transcript_service import _process_start_marker
 from sjtu_learning_assistant.ai_classifier import extract_token_usage
 from sjtu_learning_assistant.models import AITask, AITaskEvent, AIUsageRecord
 
@@ -22,6 +26,8 @@ PAGE_CONTEXT_KEYS = frozenset({"page_id", "source", "title", "entity_ids", "sele
 # deltas vs. UI cancel) can make SQLite WAL return SQLITE_BUSY_SNAPSHOT or PostgreSQL
 # violate uq_ai_task_events_sequence. Re-running the whole transaction is safe.
 _WRITE_RETRY_DELAYS = (0.05, 0.1, 0.2)
+_ACTIVE_EXECUTIONS: set[str] = set()
+_EXECUTION_LOCK = threading.Lock()
 
 
 def _retry_write(operation: Callable[[], Any]) -> Any:
@@ -134,6 +140,73 @@ class AITaskLedger:
     ) -> None:
         self.engine = engine
         self.now = now_provider or (lambda: datetime.now(timezone.utc))
+        self._execution_ids: dict[str, str] = {}
+
+    def claim_execution(self, task_id: str) -> None:
+        """Persist the executor identity; another window must not interrupt it."""
+        execution_id = uuid.uuid4().hex
+        with _EXECUTION_LOCK:
+            if task_id in self._execution_ids:
+                raise AITaskError("AI 任务已有执行线程。")
+            self._execution_ids[task_id] = execution_id
+            _ACTIVE_EXECUTIONS.add(execution_id)
+        try:
+            self.append_event(task_id, "runtime_owner", {
+                "pid": os.getpid(), "process_start": _process_start_marker(os.getpid()),
+                "execution_id": execution_id,
+            })
+        except BaseException:
+            self.release_execution(task_id)
+            raise
+
+    def release_execution(self, task_id: str) -> None:
+        with _EXECUTION_LOCK:
+            identity = self._execution_ids.pop(task_id, None)
+            if identity is not None:
+                _ACTIVE_EXECUTIONS.discard(identity)
+
+    def execution_owner(self, task_id: str) -> dict[str, Any] | None:
+        with Session(self.engine) as session:
+            payload = session.scalar(select(AITaskEvent.payload).where(
+                AITaskEvent.task_id == task_id, AITaskEvent.kind == "runtime_owner"
+            ).order_by(AITaskEvent.sequence.desc()).limit(1))
+        return dict(payload) if isinstance(payload, Mapping) else None
+
+    @staticmethod
+    def _owner_alive(owner: Mapping[str, Any]) -> bool:
+        pid = owner.get("pid")
+        if type(pid) is not int or pid <= 0:
+            return True  # Unknown ownership is not proof of an interrupted task.
+        if pid == os.getpid():
+            with _EXECUTION_LOCK:
+                if owner.get("execution_id") in _ACTIVE_EXECUTIONS:
+                    return True
+            marker = _process_start_marker(pid)
+            if marker is None or not owner.get("process_start"):
+                return True
+            return False  # This process has no executor for the persisted nonce.
+        if not _process_alive(pid):
+            return False
+        marker = _process_start_marker(pid)
+        expected = owner.get("process_start")
+        return marker is None or not expected or marker == expected
+
+    def recover_interrupted(self, task_id: str | None = None) -> int:
+        """Finish proven dead executors, preserving live and legacy unknown owners."""
+        with Session(self.engine) as session:
+            query = select(AITask.id).where(AITask.status.in_(("queued", "running")))
+            if task_id is not None:
+                query = query.where(AITask.id == task_id)
+            identities = tuple(session.scalars(query))
+        recovered = 0
+        for identity in identities:
+            owner = self.execution_owner(identity)
+            if owner is None or self._owner_alive(owner):
+                continue
+            self.fail(identity, "AI 执行连接已中断，原始输入和已记录结果保留；请继续发送。",
+                      category="interrupted", retryable=True)
+            recovered += 1
+        return recovered
 
     @staticmethod
     def _event(session: Session, task_id: str, kind: str, payload: Mapping[str, Any]) -> AITaskEvent:
@@ -387,7 +460,7 @@ class AITaskLedger:
                 return
             row.status = "failed"
             row.error_text = safe
-            row.result = {"failure": failure}
+            row.result = {**dict(row.result or {}), "failure": failure}
             row.finished_at = self.now()
             self._event(session, task_id, "failed", failure)
 

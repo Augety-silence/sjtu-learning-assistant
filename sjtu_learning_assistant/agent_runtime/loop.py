@@ -662,8 +662,12 @@ class AgentLoop:
         from ..mcp_config_assistant import config_intent, TOOLS as MCP_CONFIG_TOOLS, skill_prompt as mcp_skill_prompt
         def office_request(text):
             import re
-            return (bool(re.search(r'word|docx|pptx?|powerpoint|excel|xlsx', text, re.I))
-                    and bool(re.search(r'生成|制作|创建|输出|导出|保存为|编辑|修改|微调|generate|create|export', text, re.I))
+            intent = campus_intent(text)
+            source_document = re.search(r'(?:根据|基于|参考|参照|依据).{0,20}(?:word|docx)|(?:word|docx).{0,10}附件', text, re.I)
+            explicit_output = re.search(r'(?:生成|制作|创建|输出|导出|保存为)\s*(?:一份|一个)?\s*(?:word|docx)', text, re.I)
+            if intent is not None and intent.workflow and source_document and not explicit_output:
+                return False
+            return (bool(re.search(r'(?:生成|制作|创建|输出|导出|保存为|编辑|修改|微调|generate|create|export).{0,30}(?:word|docx|pptx?|powerpoint|excel|xlsx)|(?:用|使用|采用)\s*(?:word|docx|pptx?|powerpoint|excel|xlsx).{0,20}(?:生成|制作|创建|输出|导出)', text, re.I))
                     and not bool(re.search(r'不要生成|不用生成|不生成|只(?:解释|介绍)|(?:如何|怎么|是否|能否).{0,10}(?:生成|制作|创建)', text)))
         def turn_scope(history, text):
             if office_request(text) and 'propose_office_document' in self.preset.allowed_tools and 'propose_office_document' in self.tools.names:
@@ -1051,7 +1055,7 @@ class AgentLoop:
                 survey_saved = any(r.get('tool_name') == 'propose_campus_survey_save' and r.get('result_summary', {}).get('status') in {'applied', 'verified'} and r['result_summary'].get('saved') and r['result_summary'].get('verified') for r in runs)
                 publish_receipt = next((r['result_summary'] for r in reversed(runs) if r.get('tool_name') == 'propose_campus_survey_publish' and r.get('result_summary', {}).get('status') in {'applied', 'verified'} and r['result_summary'].get('published') and r['result_summary'].get('verified') and r['result_summary'].get('fill_url')), None)
                 survey_incomplete = scope.kind == 'campus_survey' and (not survey_saved or survey_policy(scope.query) and publish_receipt is None)
-                if mode == 'full' and (unfinished or rejected or survey_incomplete):
+                if survey_incomplete or mode == 'full' and (unfinished or rejected):
                     if campus_repairs < 2 and not finalizing:
                         campus_repairs += 1
                         repair_prompt = (survey_instruction(scope.query) + ('保存已完成，请使用同一问卷编号独立读取最新revision，然后发布并取得填写链接；不得重复新建。' if survey_saved else '尚未取得真实保存结果，请立即调用结构化保存工具；若有错误只报告该错误。') if scope.kind == 'campus_survey' else '网页完整访问已授权，任务尚未完成。不要追加确认，不要用计划文字结束。使用campus_web_read(query=目标控件名称)取得短页面引用和ref，然后真实调用propose_campus_web_action并回读。已有引用无效时重新定位；真实阻塞需说明具体错误与未完成范围。')
@@ -1241,7 +1245,10 @@ class AgentLoop:
                         if name in {"list_courses", "list_course_files", "search_course_files", "get_material_tree",
                                     "get_knowledge_status", "browse_knowledge_wiki", "list_compiled_knowledge",
                                     "search_compiled_knowledge", "read_compiled_knowledge", "read_course_file_text",
-                                    "search_messages", "get_message_detail", "get_deadlines"}:
+                                    "search_messages", "get_message_detail", "get_deadlines"} or (
+                            name == "read_ai_attachment_text" and isinstance(execution.result.get("text"), str)
+                            and execution.result.get("text_status") not in {"pending", "failed", "error"}
+                        ):
                             successful_reads[request_key] = execution
                 except AgentToolError as exc:
                     error = str(exc)[:240]

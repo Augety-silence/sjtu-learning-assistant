@@ -96,7 +96,6 @@
   min-width: 0;
   overflow: hidden;
   pointer-events: auto;
-  border-inline-start-width: 3px;
 }
 :root[data-ui-release="2"] .toast p {
   min-width: 0;
@@ -118,15 +117,6 @@
 }
 :root[data-ui-release="2"] .toast-controls button {
   margin-left: 0;
-}
-:root[data-ui-release="2"] .toast-success {
-  border-inline-start-color: var(--status-success);
-}
-:root[data-ui-release="2"] .toast-error {
-  border-inline-start-color: var(--status-danger);
-}
-:root[data-ui-release="2"] .toast-info {
-  border-inline-start-color: var(--v2-accent);
 }
 :root[data-ui-release="2"] .toast-close {
   width: 30px;

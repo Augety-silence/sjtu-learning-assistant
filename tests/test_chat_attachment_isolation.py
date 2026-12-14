@@ -38,6 +38,7 @@ def test_cross_session_attachment_scope_includes_only_own_submission_and_explici
             found = registry.execute('search_ai_attachments', {}, ('search_ai_attachments',)).result['items']
             seen.append([item['id'] for item in found])
             if registry.attachment_ids:
+                assert '私有问卷.txt' in str(messages), 'same-session attachment summary must survive a follow-up'
                 read = registry.execute('read_ai_attachment_text', {'attachment_id': attachment['id']}, ('read_ai_attachment_text',))
                 assert '只属于会话A' in read.result['text']
             else:
