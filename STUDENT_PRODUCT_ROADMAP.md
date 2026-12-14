@@ -425,3 +425,21 @@ Dela公开页面介绍路径：明确品牌/受众 → 收益型标题及短说�
 尚未整体跑通：Q11—Q13三轮仍含占位符，不能发放。原稿要求从九组合抽取三个不同组合并绑定每轮A/B及六个价格字段；Q01瑞幸数字<4决定B组与定向选项；Q08/Q09非递减，Q16不超过同方案Q15，不采用自动0、均价不适用自动空。现平台编辑器与填写器只提供选择题条件，未找到这些数字/随机/赋值能力。B组、均价及联动现在只是选填或文字说明，不能视为实现；71控件不等于原表71数据列完整实现。保持未发布，不得擅自固定三轮价格或改变原研究设计。下一步需用户确定保留设计换实现平台，或接受交大平台简化方案；Windows、触控和真实模型新任务仍未验。
 
 证据：/private/tmp/sjtu-questionnaire-162695-20261214/，最终构建位于final-build/；重点questionnaire-final-verification.json、survey-final.json、editor-final.json、publish-blocked-final.json、regressions-final.log、final-build/backend-full.json、final-build/mainline-installation.json。旧阶段日志保留，不能作为最终源码验收。代码交付为独立sjtu-questionnaire-delivery，不覆盖旧后台任务接续包。
+
+## 2026-12-14 15题无跳转咖啡问卷完成
+
+接续本机 `fd4f140e38ffcaf35883dce3a017531b54e9ff2b`，沿用 `aime/1796044800-sso-210`、原 origin 与2.1.4版本。用户提供的新依据为飞书文档 `MCxodtl6Voy6Q2xyVuGmGnkxyRf` revision 50《上海高校咖啡消费与校园学期卡调研问卷（15题·无跳转版）》。该稿明确取消三轮随机价格、条件隐藏和自动跳题，取代上一轮71控件草稿；旧稿仍有价格占位符的阻塞不再适用于新稿。修改前重新回读162695，未发布、0答卷，旧稿完整备份后沿用同编号。
+
+新增原生复合题型：numeric_fields映射平台表格8，固定单行、2—20个数字字段；matrix_single_choice映射矩阵单选10，每行从choices单选，无默认选择。字段只接受非负整数、非负金额、整百金额、0—120整数四种固定format，不开放任意regex或脚本。摘要回读字段、矩阵行列，重复字段或未知配置拒绝整体重写；保留既有dataIndex和行列value，已有答卷结构保护不变；占位符门禁扩展到数字字段和矩阵行。
+
+真实162695：保存、独立回读、发布均由新安装App的原生问卷通道完成，saved/verified/published=true，公开、布局有效、15题32个回答字段。题1/2/3/6/7为单行数字表格，题4/5为矩阵单选，题8/10/12/14单选，题9/11/13/15数字；第6题8金额同题，第10题“不适用”留在同页，所有显示条件为空，杯数不设48/2/1上限。制作者说明不进入受访者正文。填写：https://wj.sjtu.edu.cn/q/gELS2zsN；编辑：https://wj.sjtu.edu.cn/questionnaire/edit/162695。最终revision与答卷数以仓库外survey-final.json为准，再次修改先read；已发布问卷仍保留原结构保护。
+
+实际填写页分别在安装App和本机Chrome读取。Chrome逐项确认15个题名、20个数字输入、49个单选按钮、两组矩阵及8金额；5个表格添加行按钮均禁用。实际填写2500、120及总杯数100，选择B不适用后第11题仍显示。未点击Submit、未提交测试答卷；数字规则有固定正则回归和平台原生提交校验代码依据，未将现场提交校验称为已验收。验收脚本首版题名行首正则返回空，随后按准确题名逐项确认；Reset会先弹确认框，明确点击OK后20输入全空、49单选未选。阶段证据保留，不计作产品缺陷。
+
+验证：新增25项用例，旧实现14失败/11通过；修后定向57通过。完整后端3203 passed、999 subtests passed、1 skipped、2既有warnings，无失败，约254.307秒。新PyInstaller、源码指纹不变、严格签名与验签、bundle/FFmpeg/Office/ZIP检查通过，安装至/Applications/SJTU Learning Assistant.app；278前端文件沿用已验构建，未冒称重跑前端全量。初次启动脚本误同步等待防休眠，构建未开始便取消；最终以caffeinate包裹真实构建通过，限时辅助进程已结束。
+
+资料线2.1保留：本轮安装前后12份JSON/锁文件哈希一致，任务295、消息326、消息附件7，数据库quick_check=ok。本轮新模型请求0、答卷提交0；不把本轮12份检查与上一轮16/17份缓存比较混记，不修改原任务历史冒称模型端到端已完成。仅本机提交和安装，无push或代码云部署。
+
+分析边界：非采用者0只占位，B不适用整组排除；采用者优惠杯数按总杯数与权益上限较小值估算，是假设充分使用，非实测核销，原利润需重算。C的120天总杯数不能确定前30天实际用券次数，估算仅作上限；第3题无消费的均价0分析转不适用。本版不采集方案后竞品杯数与期满消费，不能直接估计竞品转入杯数。
+
+证据：/private/tmp/sjtu-questionnaire-15-20261214/，含source-document/source-reference/design、survey-before/save/after-save/publish/final、native-fill-final、browser系列、compound-red/green、backend-full、verification、mainline-installation及preservation-final。上一轮证据和交付包均保留。后续可继续其他项目迭代；真实模型新任务、Windows和触控仍未验。
