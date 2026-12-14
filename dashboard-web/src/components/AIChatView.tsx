@@ -2402,13 +2402,25 @@ export function AIChatView({
                   );
                 })}
                 {hasUnansweredMessage && (
-                  <section role="status" aria-label="AI 回复提示">
-                    <p>这条消息暂无回复，可查看执行记录。</p>
-                    <Button onClick={openActivity}>查看执行记录</Button>
+                  <section
+                    className="ai-result-notice"
+                    role="status"
+                    aria-label="AI 回复提示"
+                  >
+                    <p>这条消息暂无回复。</p>
+                    <Button
+                      type="button"
+                      variant="link"
+                      size="sm"
+                      onClick={openActivity}
+                    >
+                      查看执行记录
+                    </Button>
                   </section>
                 )}
                 {completedResultIssue && (
                   <section
+                    className="ai-result-notice"
                     role="status"
                     aria-label="AI 结果提示"
                     data-completed-task-id={
@@ -2417,6 +2429,9 @@ export function AIChatView({
                   >
                     <p>{completedResultIssue.message}</p>
                     <Button
+                      type="button"
+                      variant="link"
+                      size="sm"
                       disabled={busy}
                       onClick={() => {
                         if (completedResultIssue.taskId)

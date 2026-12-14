@@ -88,3 +88,29 @@
 
 /* 外链、原始来源与分享入口共用紧凑箭头，保留各自操作语义。 */
 :root[data-ui-release="2"] svg.lucide-arrow-up-right { width: 14px; height: 14px; }
+
+.ai-result-notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  min-width: 0;
+  color: var(--v2-muted);
+  font-size: 14px;
+  line-height: 22px;
+}
+.ai-result-notice > p {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+:root[data-ui-release="2"] .ai-result-notice > .v2-button {
+  --ui-control-size: 28px;
+  flex: none;
+  height: auto;
+  min-height: 28px;
+  padding: 0;
+  font-size: inherit;
+  line-height: inherit;
+  text-align: left;
+}

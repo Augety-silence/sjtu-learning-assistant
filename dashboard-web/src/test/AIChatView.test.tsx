@@ -298,7 +298,7 @@ describe("AIChatView", () => {
       traces: [],
     });
     const { container } = render(<AIChatView onBack={vi.fn()} />);
-    await screen.findByText("这条消息暂无回复，可查看执行记录。");
+    await screen.findByText("这条消息暂无回复。");
     expect(screen.getAllByRole("article", { name: "你的消息" })).toHaveLength(
       1,
     );
@@ -339,7 +339,7 @@ describe("AIChatView", () => {
     );
     render(<AIChatView onBack={vi.fn()} />);
     await screen.findByRole("button", { name: "停止本次任务" });
-    expect(screen.queryByText("这条消息暂无回复，可查看执行记录。")).toBeNull();
+    expect(screen.queryByText("这条消息暂无回复。")).toBeNull();
     expect(screen.queryByRole("button", { name: "查看执行记录" })).toBeNull();
     expect(sendAiChatMessage).not.toHaveBeenCalled();
   });
@@ -360,7 +360,7 @@ describe("AIChatView", () => {
     });
     render(<AIChatView onBack={vi.fn()} />);
     await screen.findByRole("button", { name: "读取结果" });
-    expect(screen.queryByText("这条消息暂无回复，可查看执行记录。")).toBeNull();
+    expect(screen.queryByText("这条消息暂无回复。")).toBeNull();
     expect(sendAiChatMessage).not.toHaveBeenCalled();
     expect(resumeAiChatMessageTask).not.toHaveBeenCalled();
   });
@@ -377,7 +377,7 @@ describe("AIChatView", () => {
     render(<AIChatView onBack={vi.fn()} />);
     await screen.findByText("设置读取失败：设置暂时不可读取");
     await screen.findByRole("article", { name: "你的消息" });
-    expect(screen.queryByText("这条消息暂无回复，可查看执行记录。")).toBeNull();
+    expect(screen.queryByText("这条消息暂无回复。")).toBeNull();
     expect(sendAiChatMessage).not.toHaveBeenCalled();
     expect(resumeAiChatMessageTask).not.toHaveBeenCalled();
   });
