@@ -8,7 +8,10 @@ import {
 } from "@/components/AIConfigChangeCard";
 import { InlineAgentExecution } from "@/components/AIExecutionCard";
 import { AIFileChangeCard, fileChangeIds } from "@/components/AIFileChangeCard";
-import { MessageMarkdown } from "@/components/AIMarkdown";
+import {
+  MessageMarkdown,
+  shouldUseMarkdownSource,
+} from "@/components/AIMarkdown";
 import { motionDuration, motionEase } from "@/lib/motion";
 import { useStreamFade, useStreamReveal } from "@/lib/streamReveal";
 import type {
@@ -62,8 +65,11 @@ export const AIChatMessageBubble = memo(function AIChatMessageBubble({
   liveStatus?: AIAgentLiveStatus | null;
   sessionId?: string;
 }) {
+  const sourceOnly = shouldUseMarkdownSource(message.content);
   const collapsible =
-    message.role === "user" && isLongUserMessage(message.content);
+    message.role === "user" &&
+    !sourceOnly &&
+    isLongUserMessage(message.content);
   const [expanded, setExpanded] = useState(false);
   const contentId = useId();
   const [copyStatus, setCopyStatus] = useState<"copied" | "failed" | null>(
@@ -75,10 +81,12 @@ export const AIChatMessageBubble = memo(function AIChatMessageBubble({
   const streamingAnswer = message.role === "assistant" && running;
   const visibleContent = useStreamReveal(
     message.content,
-    streamingAnswer,
+    streamingAnswer && !sourceOnly,
     Boolean(shouldReduceMotion),
   );
-  const fade = useStreamFade(streamingAnswer && !shouldReduceMotion);
+  const fade = useStreamFade(
+    streamingAnswer && !shouldReduceMotion && !sourceOnly,
+  );
   useEffect(
     () => () => {
       if (copyTimerRef.current !== null)
@@ -153,6 +161,11 @@ export const AIChatMessageBubble = memo(function AIChatMessageBubble({
             onOpenActivity={onOpenActivity}
           />
         )}
+        {message.role === "assistant" &&
+          !running &&
+          !message.content.trim() && (
+            <p role="status">本次任务未返回回答正文，请查看执行记录。</p>
+          )}
         {collapsible ? (
           <div
             id={contentId}

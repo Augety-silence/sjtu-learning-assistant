@@ -868,7 +868,15 @@ async function pollAiChatTask(
     if (options.pollSignal?.aborted) throw aiTaskDetachedError();
     if (snapshot.task.status === "completed") {
       const result = snapshot.task.result?.chat_result;
-      if (!result) throw new Error("AI 任务完成但没有返回对话结果。");
+      if (!result)
+        throw Object.assign(
+          new Error("AI 任务已完成，但暂时无法读取对话结果。"),
+          {
+            category: "completed_result_unavailable",
+            retryable: false,
+            task_id: taskId,
+          },
+        );
       emitAIStream({
         type: "complete",
         task_id: taskId,

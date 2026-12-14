@@ -23,6 +23,7 @@ import type {
   AIWorkspaceStatus,
 } from "@/lib/types";
 
+const MAX_INPUT_CHARACTERS = 4000;
 const COMPOSER_MIN_HEIGHT = 42;
 const COMPOSER_MAX_HEIGHT = 160;
 const COMPOSER_MAX_VIEWPORT_RATIO = 0.32;
@@ -130,6 +131,11 @@ export function AIChatComposer({
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const controlsRef = useRef<HTMLDivElement>(null);
+  const draftLength = Array.from(draft).length;
+  const draftTooLong = draftLength > MAX_INPUT_CHARACTERS;
+  const lengthStatus = draftTooLong
+    ? `超出 ${draftLength - MAX_INPUT_CHARACTERS} 字，请精简或添加为附件`
+    : "";
   const hasDraft = Boolean(draft.trim()) || attachments.length > 0;
   const showStop = Boolean(busy && onCancel && !hasDraft);
   useEffect(() => {
@@ -169,7 +175,7 @@ export function AIChatComposer({
   }, []);
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    onSubmit(draft);
+    if (!draftTooLong) onSubmit(draft);
   };
   const attachmentChips = attachments.length > 0 && (
     <div className="ai-attachment-chips" role="group" aria-label="待发送附件">
@@ -239,7 +245,7 @@ export function AIChatComposer({
           ref={textareaRef}
           className="ai-composer-input"
           value={draft}
-          maxLength={4000}
+          aria-invalid={draftTooLong || undefined}
           rows={1}
           aria-label="输入问题"
           placeholder={"输入你的问题，添加文件或选择技能与工具"}
@@ -253,7 +259,7 @@ export function AIChatComposer({
               (sendShortcut === "enter" || event.metaKey || event.ctrlKey);
             if (shouldSend) {
               event.preventDefault();
-              onSubmit(draft);
+              if (!draftTooLong) onSubmit(draft);
             }
           }}
         />
@@ -290,7 +296,7 @@ export function AIChatComposer({
                   previous +
                   (previous && !/\s$/.test(previous) ? " " : "") +
                   text;
-                if (next.length > 4000) {
+                if (Array.from(next).length > MAX_INPUT_CHARACTERS) {
                   setVoiceStatus(
                     "识别文字超过草稿剩余空间，已保留在下方，可选择复制。",
                   );
@@ -331,6 +337,7 @@ export function AIChatComposer({
                 title={busy ? "立即补充当前任务的要求" : "发送消息"}
                 disabled={
                   attachmentBusy ||
+                  draftTooLong ||
                   (!draft.trim() && attachments.length === 0) ||
                   !active ||
                   !selectedPresetId
@@ -361,8 +368,8 @@ export function AIChatComposer({
         onPickAttachment={onPickAttachment}
         openMenu={openMenu}
         setOpenMenu={setOpenMenu}
-        length={draft.length}
-        status={voiceStatus || error}
+        length={draftLength}
+        status={lengthStatus || error || voiceStatus}
         retry={
           error && onRetry ? (
             <button

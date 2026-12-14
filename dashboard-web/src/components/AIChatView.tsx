@@ -79,8 +79,10 @@ import { requestSchoolModelSetup } from "@/lib/schoolModelSetup";
 import { mayContainCredential } from "@/lib/sensitiveConfig";
 import type {
   AIAgentPreset,
+  AIAgentTrace,
   AIChatMessage,
   AIChatPreferences,
+  AIChatSendResult,
   AIChatSession,
   AIChatSessionSummary,
   AIExtensionSkill,
@@ -135,6 +137,63 @@ interface FailedChatRequest {
   request: PendingChatRequest;
   message: string;
   retryable: boolean;
+}
+interface CompletedResultIssue {
+  request?: PendingChatRequest;
+  taskId: string | null;
+  message: string;
+}
+const COMPLETED_RESULTS_KEY = "ai-chat-completed-results";
+const COMPLETED_RESULT_NOTICE =
+  "任务已完成，但回复数据不完整。已保留已有内容和执行记录。";
+function readCompletedResultIssues(): Map<string, CompletedResultIssue> {
+  try {
+    const saved: unknown = JSON.parse(
+      window.localStorage.getItem(COMPLETED_RESULTS_KEY) || "[]",
+    );
+    if (!Array.isArray(saved)) return new Map();
+    return new Map(
+      saved
+        .slice(-20)
+        .flatMap((item) =>
+          item &&
+          typeof item.sessionId === "string" &&
+          item.sessionId.length > 0 &&
+          item.sessionId.length <= 256 &&
+          typeof item.taskId === "string" &&
+          item.taskId.length > 0 &&
+          item.taskId.length <= 256
+            ? [
+                [
+                  item.sessionId,
+                  { taskId: item.taskId, message: COMPLETED_RESULT_NOTICE },
+                ] as const,
+              ]
+            : [],
+        ),
+    );
+  } catch {
+    return new Map();
+  }
+}
+function persistCompletedResultIssues(
+  issues: Map<string, CompletedResultIssue>,
+) {
+  try {
+    const saved = [...issues]
+      .flatMap(([sessionId, issue]) =>
+        sessionId.length <= 256 && issue.taskId && issue.taskId.length <= 256
+          ? [{ sessionId, taskId: issue.taskId }]
+          : [],
+      )
+      .slice(-20);
+    if (saved.length)
+      window.localStorage.setItem(COMPLETED_RESULTS_KEY, JSON.stringify(saved));
+    else window.localStorage.removeItem(COMPLETED_RESULTS_KEY);
+    return true;
+  } catch {
+    return false;
+  }
 }
 const RESUME_RETRY_NOTICE = "暂时无法确认后台任务状态，正在自动重新连接…";
 const PENDING_STEERING_PREFIX = "ai-chat-pending-steering:";
@@ -237,6 +296,31 @@ export function AIChatView({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [canRetry, setCanRetry] = useState(false);
+  const [completedResultIssues, setCompletedResultIssues] = useState(
+    readCompletedResultIssues,
+  );
+  const completedResultIssuesRef = useRef(completedResultIssues);
+  function rememberCompletedResult(
+    request: PendingChatRequest,
+    taskId: string | null,
+    message: string,
+  ) {
+    const next = new Map(completedResultIssuesRef.current);
+    next.set(request.sessionId, { request, taskId, message });
+    completedResultIssuesRef.current = next;
+    setCompletedResultIssues(next);
+    // 配额或存储异常时保留原运行记录；本页的完成提示会阻止自动重连。
+    if (persistCompletedResultIssues(next))
+      clearPersistedChatTask(request.sessionId, taskId);
+  }
+  function forgetCompletedResult(sessionId: string, taskId: string | null) {
+    const next = new Map(completedResultIssuesRef.current);
+    next.delete(sessionId);
+    completedResultIssuesRef.current = next;
+    setCompletedResultIssues(next);
+    persistCompletedResultIssues(next);
+    clearPersistedChatTask(sessionId, taskId);
+  }
   const [historyOpen, setHistoryOpen] = useState(false);
   const [motionMessageIds, setMotionMessageIds] = useState<string[]>([]);
   const [websiteRequest, setWebsiteRequest] = useState<AIWebsiteRequest | null>(
@@ -1344,6 +1428,11 @@ export function AIChatView({
     request: PendingChatRequest,
     resumeTaskId: string | null = null,
   ) {
+    const readingCompletedResult = Boolean(
+      resumeTaskId &&
+        completedResultIssuesRef.current.get(request.sessionId)?.taskId ===
+          resumeTaskId,
+    );
     const attachmentIds = request.attachments.map(
       (attachment) => attachment.id,
     );
@@ -1364,6 +1453,7 @@ export function AIChatView({
       setActive((current) => {
         if (
           current?.id !== request.sessionId ||
+          readingCompletedResult ||
           current.messages.some(
             (message) => message.id === request.optimisticId,
           )
@@ -1384,97 +1474,225 @@ export function AIChatView({
       });
     }
     try {
-      const result = resumeTaskId
-        ? await resumeAiChatMessageTask(request.sessionId, resumeTaskId, {
-            signal: controller.signal,
-            pollSignal: pollController.signal,
-          })
-        : attachmentIds.length > 0
-          ? await sendAiChatMessage(
-              request.sessionId,
-              request.text,
-              request.model,
-              request.depth,
-              request.presetId,
-              attachmentIds,
-              {
-                signal: controller.signal,
-                pollSignal: pollController.signal,
-                skillIds: request.skillIds,
-                onTaskStart: (taskId) => {
-                  trackedTaskId = taskId;
-                  sessionTasks.update(request.sessionId, { taskId });
-                  persistChatTask(taskId, request);
-                  void flushSteering(request.sessionId, taskId);
+      let result: AIChatSendResult | undefined;
+      try {
+        result = resumeTaskId
+          ? await resumeAiChatMessageTask(request.sessionId, resumeTaskId, {
+              signal: controller.signal,
+              pollSignal: pollController.signal,
+            })
+          : attachmentIds.length > 0
+            ? await sendAiChatMessage(
+                request.sessionId,
+                request.text,
+                request.model,
+                request.depth,
+                request.presetId,
+                attachmentIds,
+                {
+                  signal: controller.signal,
+                  pollSignal: pollController.signal,
+                  skillIds: request.skillIds,
+                  onTaskStart: (taskId) => {
+                    trackedTaskId = taskId;
+                    sessionTasks.update(request.sessionId, { taskId });
+                    persistChatTask(taskId, request);
+                    void flushSteering(request.sessionId, taskId);
+                  },
                 },
-              },
-            )
-          : await sendAiChatMessage(
-              request.sessionId,
-              request.text,
-              request.model,
-              request.depth,
-              request.presetId,
-              undefined,
-              {
-                signal: controller.signal,
-                pollSignal: pollController.signal,
-                skillIds: request.skillIds,
-                onTaskStart: (taskId) => {
-                  trackedTaskId = taskId;
-                  sessionTasks.update(request.sessionId, { taskId });
-                  persistChatTask(taskId, request);
-                  void flushSteering(request.sessionId, taskId);
+              )
+            : await sendAiChatMessage(
+                request.sessionId,
+                request.text,
+                request.model,
+                request.depth,
+                request.presetId,
+                undefined,
+                {
+                  signal: controller.signal,
+                  pollSignal: pollController.signal,
+                  skillIds: request.skillIds,
+                  onTaskStart: (taskId) => {
+                    trackedTaskId = taskId;
+                    sessionTasks.update(request.sessionId, { taskId });
+                    persistChatTask(taskId, request);
+                    void flushSteering(request.sessionId, taskId);
+                  },
                 },
-              },
-            );
-      clearPersistedChatTask(request.sessionId, trackedTaskId);
+              );
+      } catch (reason) {
+        const completedError = reason as {
+          category?: string;
+          task_id?: string;
+        };
+        if (completedError?.category !== "completed_result_unavailable")
+          throw reason;
+        if (typeof completedError.task_id === "string")
+          trackedTaskId = completedError.task_id;
+      }
+      // 任务已完成。异常结果只能读取同一任务，不能恢复成待重发请求。
+      const completion = result as Partial<AIChatSendResult> | undefined;
+      const assistant = completion?.assistant_message;
+      const resultTrace = completion?.trace;
+      const hasAnswer =
+        typeof assistant?.content === "string" &&
+        Boolean(assistant.content.trim());
+      const completeFields = Boolean(
+        typeof assistant?.id === "string" &&
+          typeof completion?.user_message?.id === "string" &&
+          typeof completion?.user_message?.content === "string" &&
+          completion?.session?.id === request.sessionId &&
+          typeof resultTrace?.id === "string" &&
+          Array.isArray(resultTrace?.tool_runs),
+      );
+      const issue = !completeFields
+        ? "任务已完成，但回复数据不完整。已保留已有内容和执行记录。"
+        : !hasAnswer
+          ? "任务已完成，但未返回回答正文。已保留已有内容和执行记录。"
+          : null;
+      const messageId =
+        typeof assistant?.id === "string" &&
+        assistant.id &&
+        !assistant.id.startsWith("stream-")
+          ? assistant.id
+          : `completed-${trackedTaskId ?? request.optimisticId}`;
       resumeRetryRef.current.delete(request.sessionId);
+      if (issue) rememberCompletedResult(request, trackedTaskId, issue);
+      else forgetCompletedResult(request.sessionId, trackedTaskId);
       if (activeSessionIdRef.current === request.sessionId) {
+        setCanRetry(false);
         setError((current) =>
-          current === RESUME_RETRY_NOTICE ? null : current,
+          readingCompletedResult || current === RESUME_RETRY_NOTICE
+            ? null
+            : current,
         );
-        setMotionMessageIds([result.assistant_message.id]);
+        setMotionMessageIds([messageId]);
       }
       setActive((current) => {
         if (current?.id !== request.sessionId) return current;
-        // A resumed task may already be persisted and loaded with the session
-        // (it finished while this view was unmounted); drop those copies so the
-        // result is not rendered twice with duplicate React keys.
+        const streamId = trackedTaskId ? `stream-${trackedTaskId}` : null;
+        const stream = streamId
+          ? current.messages.find((message) => message.id === streamId)
+          : [...current.messages]
+              .reverse()
+              .find((message) => message.id.startsWith("stream-"));
+        const streamTrace = streamId
+          ? current.traces.find((trace) => trace.id === streamId)
+          : [...current.traces]
+              .reverse()
+              .find((trace) => trace.id.startsWith("stream-"));
+        const finalTrace: AIAgentTrace = {
+          ...streamTrace,
+          ...resultTrace,
+          id:
+            typeof resultTrace?.id === "string" &&
+            resultTrace.id &&
+            !resultTrace.id.startsWith("stream-")
+              ? resultTrace.id
+              : `completed-trace-${trackedTaskId ?? request.optimisticId}`,
+          preset_id: resultTrace?.preset_id || current.preset_id,
+          status: "completed",
+          steps:
+            typeof resultTrace?.steps === "number" &&
+            (resultTrace.steps > 0 || !issue)
+              ? resultTrace.steps
+              : (streamTrace?.steps ?? 0),
+          tool_runs:
+            Array.isArray(resultTrace?.tool_runs) &&
+            (resultTrace.tool_runs.length > 0 || !issue)
+              ? resultTrace.tool_runs
+              : (streamTrace?.tool_runs ?? []),
+        };
+        const user = completion?.user_message;
+        const userMessage: AIChatMessage = {
+          ...user,
+          id:
+            typeof user?.id === "string" && user.id
+              ? user.id
+              : request.optimisticId,
+          role: "user",
+          content:
+            typeof user?.content === "string" ? user.content : request.text,
+          attachments: Array.isArray(user?.attachments)
+            ? user.attachments
+            : request.attachments,
+        };
+        const assistantMessage: AIChatMessage = {
+          ...assistant,
+          id: messageId,
+          role: "assistant",
+          content: hasAnswer ? assistant!.content : (stream?.content ?? ""),
+          reasoning_content:
+            typeof assistant?.reasoning_content === "string"
+              ? assistant.reasoning_content
+              : stream?.reasoning_content,
+          model:
+            typeof assistant?.model === "string"
+              ? assistant.model
+              : (stream?.model ?? request.model),
+          trace_id: finalTrace.id,
+          tool_runs: Array.isArray(assistant?.tool_runs)
+            ? assistant.tool_runs
+            : finalTrace.tool_runs,
+        };
         let replacedUser = false;
         const messages = current.messages
           .filter(
             (message) =>
-              !message.id.startsWith("stream-") &&
-              message.id !== result.assistant_message.id,
+              !message.id.startsWith("stream-") && message.id !== messageId,
           )
           .flatMap((message) => {
             if (
               message.id !== request.optimisticId &&
-              message.id !== result.user_message.id
+              message.id !== userMessage.id
             )
               return [message];
             if (replacedUser) return [];
             replacedUser = true;
-            return [result.user_message];
+            return [userMessage];
           });
-        if (!replacedUser) messages.push(result.user_message);
-        messages.push(result.assistant_message);
+        if (
+          !replacedUser &&
+          (!readingCompletedResult || typeof user?.id === "string")
+        )
+          messages.push(userMessage);
+        messages.push(assistantMessage);
         return {
           ...current,
-          ...result.session,
+          ...(completion?.session?.id === current.id ? completion.session : {}),
+          active_task: null,
           messages,
           traces: [
             ...current.traces.filter(
               (trace) =>
-                !trace.id.startsWith("stream-") && trace.id !== result.trace.id,
+                !trace.id.startsWith("stream-") && trace.id !== finalTrace.id,
             ),
-            result.trace,
+            finalTrace,
           ],
         };
       });
-      await refreshSessions();
+      try {
+        await refreshSessions();
+      } catch (reason) {
+        if (activeSessionIdRef.current === request.sessionId) {
+          setCanRetry(false);
+          setError(
+            `回复已完成，但对话列表刷新失败：${
+              reason instanceof Error ? reason.message : "请稍后刷新对话列表。"
+            }`,
+          );
+        }
+      }
     } catch (reason) {
+      if (readingCompletedResult) {
+        if (activeSessionIdRef.current === request.sessionId) {
+          setCanRetry(false);
+          setError(
+            `完成结果读取失败：${reason instanceof Error ? reason.message : "请稍后读取。"}`,
+          );
+        }
+        return;
+      }
       const category =
         reason instanceof Error
           ? (
@@ -1615,7 +1833,13 @@ export function AIChatView({
     }
   }, [active?.id, loading, busy]);
   useEffect(() => {
-    if (loading || !active || sessionTasks.tasks.current.has(active.id)) return;
+    if (
+      loading ||
+      !active ||
+      sessionTasks.tasks.current.has(active.id) ||
+      completedResultIssuesRef.current.has(active.id)
+    )
+      return;
     const persisted = readPersistedChatTask(active.id);
     if (!persisted) return;
     const retry = resumeRetryRef.current.get(active.id);
@@ -1634,7 +1858,14 @@ export function AIChatView({
       sessionTasks.update(active.id, { stopping: true });
       sessionTasks.tasks.current.get(active.id)?.controller.abort();
     }
-  }, [active?.id, active?.active_task?.id, loading, busy, resumeRetryTick]);
+  }, [
+    active?.id,
+    active?.active_task?.id,
+    loading,
+    busy,
+    resumeRetryTick,
+    completedResultIssues,
+  ]);
   useEffect(() => {
     const reconnect = (event: Event) => {
       const sessionId = (event as CustomEvent<{ sessionId: string }>).detail
@@ -1649,8 +1880,20 @@ export function AIChatView({
     let text =
       content.trim() ||
       (attachments.length > 0 ? "请总结并分析这些附件。" : "");
+    if (Array.from(text).length > 4000) {
+      setCanRetry(false);
+      setError("问题最多 4000 字符，请删减后再发送。");
+      return;
+    }
     if (!text || attachmentBusy || !active || !selectedPresetId) return;
     if (maskingRef.current) return;
+    const completedIssue = completedResultIssuesRef.current.get(active.id);
+    if (completedIssue?.request?.text === text) {
+      setCanRetry(false);
+      setError("本次任务已完成，请读取已有结果；也可以发送新的问题。");
+      return;
+    }
+    if (completedIssue) forgetCompletedResult(active.id, completedIssue.taskId);
     let targetSession = active;
     if (active.id.startsWith("draft-")) {
       maskingRef.current = true;
@@ -1817,6 +2060,9 @@ export function AIChatView({
     presets.find((preset) => preset.id === selectedPresetId) ?? null;
   const hasMessages = Boolean(active?.messages.length);
   const visibleBusy = busy;
+  const completedResultIssue = active
+    ? completedResultIssues.get(active.id)
+    : null;
   const hasVisibleStream = Boolean(
     active?.messages.some(
       (message) =>
@@ -2145,6 +2391,38 @@ export function AIChatView({
                     />
                   );
                 })}
+                {completedResultIssue && (
+                  <section
+                    role="status"
+                    aria-label="AI 结果提示"
+                    data-completed-task-id={
+                      completedResultIssue.taskId ?? undefined
+                    }
+                  >
+                    <p>{completedResultIssue.message}</p>
+                    <Button
+                      disabled={busy}
+                      onClick={() => {
+                        if (completedResultIssue.taskId)
+                          void runSubmission(
+                            completedResultIssue.request ?? {
+                              sessionId: active!.id,
+                              text: "",
+                              optimisticId: `completed-user-${completedResultIssue.taskId}`,
+                              attachments: [],
+                              model,
+                              depth,
+                              presetId: selectedPresetId,
+                            },
+                            completedResultIssue.taskId,
+                          );
+                        else void openSession(active!.id);
+                      }}
+                    >
+                      读取结果
+                    </Button>
+                  </section>
+                )}
                 <AnimatePresence>
                   {visibleBusy && !hasVisibleStream && (
                     <motion.div

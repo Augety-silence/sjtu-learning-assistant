@@ -57,6 +57,45 @@ afterEach(() => {
 });
 
 describe("pywebview bridge client", () => {
+  it.each([undefined, {}, { chat_result: null }])(
+    "已完成任务缺少对话结果%j时发送和读取保留同任务身份，不再创建任务",
+    async (result) => {
+      const bridge = vi.fn().mockResolvedValue({
+        ok: true,
+        data: {
+          task: { id: "task-completed-missing", status: "completed", result },
+          next_sequence: 1,
+          events: [],
+        },
+      });
+      vi.stubGlobal("pywebview", { api: { invoke: bridge } });
+      const expected = {
+        category: "completed_result_unavailable",
+        retryable: false,
+        task_id: "task-completed-missing",
+      };
+      await expect(
+        sendAiChatMessage(
+          "session-1",
+          "分析资料",
+          "auto",
+          "standard",
+          "general",
+        ),
+      ).rejects.toMatchObject(expected);
+      await expect(
+        resumeAiChatMessageTask("session-1", "task-completed-missing"),
+      ).rejects.toMatchObject(expected);
+      expect(bridge.mock.calls.map(([action]) => action)).toEqual([
+        "ai_chat_stream_start",
+        "ai_task_status",
+      ]);
+      expect(bridge).toHaveBeenLastCalledWith("ai_task_status", {
+        task_id: "task-completed-missing",
+        after_sequence: 0,
+      });
+    },
+  );
   it("补充指令带会话、任务和幂等标识提交", async () => {
     const data = {
       task_id: "task-a",

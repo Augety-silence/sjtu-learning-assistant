@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { Component, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AIChatView } from "@/components/AIChatView";
 import {
@@ -237,7 +238,449 @@ afterEach(() => {
   window.location.hash = "";
 });
 
+class ChatErrorBoundary extends Component<
+  { children: ReactNode },
+  { failed: boolean }
+> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    return this.state.failed ? <p>聊天界面崩溃</p> : this.props.children;
+  }
+}
+function completedResponse(content: string) {
+  return {
+    session: {
+      id: "session-1",
+      title: "资料分析",
+      model: "auto",
+      thinking_depth: "standard" as const,
+      preset_id: "general",
+    },
+    trace,
+    user_message: {
+      id: "completed-user",
+      role: "user" as const,
+      content: "分析这份课程资料",
+      attachments: [
+        {
+          id: 7,
+          name: "课程资料.docx",
+          size: 128,
+          sha256: "a".repeat(64),
+          summary: null,
+          tags: [],
+          status: "local" as const,
+          cloud_ready: false,
+          text_status: "ready" as const,
+        },
+      ],
+    },
+    assistant_message: {
+      id: "completed-answer",
+      role: "assistant" as const,
+      content,
+      model: "deepseek-chat",
+      trace_id: trace.id,
+    },
+  };
+}
+
 describe("AIChatView", () => {
+  it("完成结果正文为空时保留同任务已显示的流式正文和执行记录", async () => {
+    let finish!: (
+      result: Awaited<ReturnType<typeof sendAiChatMessage>>,
+    ) => void;
+    vi.mocked(sendAiChatMessage).mockImplementationOnce(
+      (_s, _t, _m, _d, _p, _a, options) => {
+        options?.onTaskStart?.("task-completed-stream");
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      },
+    );
+    const { container } = render(<AIChatView onBack={vi.fn()} />);
+    const input = await screen.findByRole("textbox", { name: "输入问题" });
+    fireEvent.change(input, { target: { value: "分析这份课程资料" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(sendAiChatMessage).toHaveBeenCalledOnce());
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent("sjtu-ai-chat-stream", {
+          detail: {
+            type: "content_delta",
+            session_id: "session-1",
+            task_id: "task-completed-stream",
+            delta: "已经读取的资料结论",
+          },
+        }),
+      );
+    });
+    await waitFor(() =>
+      expect(
+        container.querySelector(".ai-message-assistant .ai-markdown")
+          ?.textContent,
+      ).toBe("已经读取的资料结论"),
+    );
+    await act(async () => {
+      finish(completedResponse(""));
+    });
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "停止本次任务" })).toBeNull(),
+    );
+    expect(
+      container.querySelector(".ai-message-assistant .ai-markdown")
+        ?.textContent,
+    ).toBe("已经读取的资料结论");
+    expect(screen.getByRole("button", { name: "读取结果" })).toBeTruthy();
+    expect(
+      container
+        .querySelector("[data-completed-task-id]")
+        ?.getAttribute("data-completed-task-id"),
+    ).toBe("task-completed-stream");
+    expect(screen.getAllByText("检索截止日期").length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: "重试本次" })).toBeNull();
+    expect(sendAiChatMessage).toHaveBeenCalledOnce();
+  });
+
+  it.each(["", " \n "])(
+    "完成结果正文为%s时只读取同一任务，不重发原问题或附件",
+    async (content) => {
+      vi.mocked(sendAiChatMessage).mockImplementationOnce(
+        async (_s, _t, _m, _d, _p, _a, options) => {
+          options?.onTaskStart?.("task-empty-result");
+          return completedResponse(content);
+        },
+      );
+      vi.mocked(resumeAiChatMessageTask)
+        .mockRejectedValueOnce(new Error("结果暂时不可读取"))
+        .mockResolvedValueOnce(completedResponse("已读取本次完成结果"));
+      vi.mocked(pickAiAttachment).mockResolvedValueOnce({
+        cancelled: false,
+        attachment: completedResponse("").user_message.attachments[0],
+      });
+      render(<AIChatView onBack={vi.fn()} />);
+      const input = await screen.findByRole("textbox", { name: "输入问题" });
+      fireEvent.click(screen.getByRole("button", { name: "唤起技能与工具" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "添加本地文件" }));
+      await screen.findByText("课程资料.docx");
+      fireEvent.change(input, { target: { value: "分析这份课程资料" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      const read = await screen.findByRole("button", { name: "读取结果" });
+      await waitFor(() => expect(read.hasAttribute("disabled")).toBe(false));
+      expect(screen.queryByRole("button", { name: "重试本次" })).toBeNull();
+      expect(input).toHaveProperty("value", "");
+      fireEvent.change(input, { target: { value: "分析这份课程资料" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      await act(async () => {});
+      expect(sendAiChatMessage).toHaveBeenCalledOnce();
+      expect(input).toHaveProperty("value", "分析这份课程资料");
+      fireEvent.click(read);
+      await screen.findByText("完成结果读取失败：结果暂时不可读取");
+      expect(screen.queryByRole("button", { name: "重试本次" })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "读取结果" }));
+      await screen.findByText("已读取本次完成结果");
+      expect(
+        screen.queryByText("完成结果读取失败：结果暂时不可读取"),
+      ).toBeNull();
+      expect(resumeAiChatMessageTask).toHaveBeenCalledWith(
+        "session-1",
+        "task-empty-result",
+        expect.anything(),
+      );
+      expect(sendAiChatMessage).toHaveBeenCalledOnce();
+      expect(createAiChatSession).toHaveBeenCalledOnce();
+      expect(screen.getAllByRole("article", { name: "你的消息" })).toHaveLength(
+        1,
+      );
+      expect(screen.queryByRole("button", { name: "读取结果" })).toBeNull();
+    },
+  );
+
+  it("完成数据缺少用户消息、会话和轨迹时保留界面与同任务读取入口", async () => {
+    let finish!: (result: unknown) => void;
+    vi.mocked(sendAiChatMessage).mockImplementationOnce(
+      (_s, _t, _m, _d, _p, _a, options) => {
+        options?.onTaskStart?.("task-missing-result");
+        return new Promise((resolve) => {
+          finish = resolve;
+        }) as never;
+      },
+    );
+    render(
+      <ChatErrorBoundary>
+        <AIChatView onBack={vi.fn()} />
+      </ChatErrorBoundary>,
+    );
+    const input = await screen.findByRole("textbox", { name: "输入问题" });
+    fireEvent.change(input, { target: { value: "分析这份课程资料" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(sendAiChatMessage).toHaveBeenCalledOnce());
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent("sjtu-ai-chat-stream", {
+          detail: {
+            type: "tool",
+            session_id: "session-1",
+            task_id: "task-missing-result",
+            run: trace.tool_runs[0],
+          },
+        }),
+      );
+    });
+    await act(async () => {
+      finish({
+        assistant_message: completedResponse("已有回答").assistant_message,
+      });
+    });
+    expect(
+      await screen.findByRole("button", { name: "读取结果" }),
+    ).toBeTruthy();
+    expect(screen.queryByText("聊天界面崩溃")).toBeNull();
+    expect(screen.getByRole("textbox", { name: "输入问题" })).toHaveProperty(
+      "value",
+      "",
+    );
+    expect(screen.getByRole("article", { name: "你的消息" })).toBeTruthy();
+    expect(screen.getAllByText("检索截止日期").length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: "重试本次" })).toBeNull();
+    expect(sendAiChatMessage).toHaveBeenCalledOnce();
+  });
+
+  it("完成结果异常后可以发送新问题并解除旧结果提示", async () => {
+    vi.mocked(sendAiChatMessage)
+      .mockImplementationOnce(async (_s, _t, _m, _d, _p, _a, options) => {
+        options?.onTaskStart?.("task-new-question");
+        return completedResponse("");
+      })
+      .mockResolvedValueOnce({
+        ...completedResponse("新问题的回答"),
+        user_message: {
+          ...completedResponse("").user_message,
+          id: "new-user",
+          content: "再列出本周作业",
+        },
+        assistant_message: {
+          ...completedResponse("新问题的回答").assistant_message,
+          id: "new-answer",
+        },
+      });
+    render(<AIChatView onBack={vi.fn()} />);
+    const input = await screen.findByRole("textbox", { name: "输入问题" });
+    fireEvent.change(input, { target: { value: "分析这份课程资料" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    const read = await screen.findByRole("button", { name: "读取结果" });
+    await waitFor(() => expect(read.hasAttribute("disabled")).toBe(false));
+    fireEvent.change(input, { target: { value: "再列出本周作业" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await screen.findByText("新问题的回答");
+    expect(sendAiChatMessage).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("button", { name: "读取结果" })).toBeNull();
+    expect(window.localStorage.getItem("ai-chat-completed-results")).toBeNull();
+  });
+
+  it("缺整个完成结果时保留已见正文和任务，不恢复原问题或附件", async () => {
+    let fail!: (reason: Error) => void;
+    vi.mocked(sendAiChatMessage).mockImplementationOnce(
+      (_s, _t, _m, _d, _p, _a, options) => {
+        options?.onTaskStart?.("task-no-chat-result");
+        return new Promise((_resolve, reject) => {
+          fail = reject;
+        });
+      },
+    );
+    const { container } = render(
+      <ChatErrorBoundary>
+        <AIChatView onBack={vi.fn()} />
+      </ChatErrorBoundary>,
+    );
+    const input = await screen.findByRole("textbox", { name: "输入问题" });
+    fireEvent.change(input, { target: { value: "分析这份课程资料" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(sendAiChatMessage).toHaveBeenCalledOnce());
+    act(() =>
+      window.dispatchEvent(
+        new CustomEvent("sjtu-ai-chat-stream", {
+          detail: {
+            type: "content_delta",
+            session_id: "session-1",
+            task_id: "task-no-chat-result",
+            delta: "已见资料摘要",
+          },
+        }),
+      ),
+    );
+    await act(async () =>
+      fail(
+        Object.assign(new Error("完成结果不可读取"), {
+          category: "completed_result_unavailable",
+          retryable: false,
+          task_id: "task-no-chat-result",
+        }),
+      ),
+    );
+    await screen.findByRole("button", { name: "读取结果" });
+    expect(
+      container.querySelector(".ai-message-assistant .ai-markdown")
+        ?.textContent,
+    ).toBe("已见资料摘要");
+    expect(
+      container
+        .querySelector("[data-completed-task-id]")
+        ?.getAttribute("data-completed-task-id"),
+    ).toBe("task-no-chat-result");
+    expect(input).toHaveProperty("value", "");
+    expect(screen.queryByRole("button", { name: "重试本次" })).toBeNull();
+    expect(screen.queryByText("聊天界面崩溃")).toBeNull();
+  });
+
+  it("完成提示存储配额异常时仍保留同任务读取且不会自动重连", async () => {
+    const setItem = Storage.prototype.setItem;
+    const storage = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(function (this: Storage, key, value) {
+        if (key === "ai-chat-completed-results")
+          throw new DOMException("存储已满", "QuotaExceededError");
+        setItem.call(this, key, value);
+      });
+    try {
+      vi.mocked(sendAiChatMessage).mockImplementationOnce(
+        async (_s, _t, _m, _d, _p, _a, options) => {
+          options?.onTaskStart?.("task-quota-result");
+          return completedResponse("");
+        },
+      );
+      render(
+        <ChatErrorBoundary>
+          <AIChatView onBack={vi.fn()} />
+        </ChatErrorBoundary>,
+      );
+      const input = await screen.findByRole("textbox", { name: "输入问题" });
+      fireEvent.change(input, { target: { value: "分析这份课程资料" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      const read = await screen.findByRole("button", { name: "读取结果" });
+      await waitFor(() => expect(read.hasAttribute("disabled")).toBe(false));
+      await act(async () => {});
+      expect(resumeAiChatMessageTask).not.toHaveBeenCalled();
+      expect(
+        window.localStorage.getItem("ai-chat-running-task:session-1"),
+      ).toContain("task-quota-result");
+      expect(screen.queryByText("聊天界面崩溃")).toBeNull();
+      expect(input).toHaveProperty("value", "");
+    } finally {
+      storage.mockRestore();
+    }
+  });
+
+  it("完成结果异常跨页面恢复时保留任务标识，只在点击后读取同一结果", async () => {
+    vi.mocked(sendAiChatMessage).mockImplementationOnce(
+      async (_s, _t, _m, _d, _p, _a, options) => {
+        options?.onTaskStart?.("task-retained-result");
+        return completedResponse("");
+      },
+    );
+    const first = render(<AIChatView onBack={vi.fn()} />);
+    const input = await screen.findByRole("textbox", { name: "输入问题" });
+    fireEvent.change(input, { target: { value: "分析这份课程资料" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    const read = await screen.findByRole("button", { name: "读取结果" });
+    await waitFor(() => expect(read.hasAttribute("disabled")).toBe(false));
+    expect(
+      JSON.parse(window.localStorage.getItem("ai-chat-completed-results")!),
+    ).toEqual([{ sessionId: "session-1", taskId: "task-retained-result" }]);
+    first.unmount();
+    const result = completedResponse("");
+    vi.mocked(getAiChatSessions).mockResolvedValue({ items: [result.session] });
+    vi.mocked(getAiChatSession).mockResolvedValue({
+      ...result.session,
+      messages: [result.user_message, result.assistant_message],
+      traces: [result.trace],
+    });
+    vi.mocked(resumeAiChatMessageTask).mockResolvedValueOnce(
+      completedResponse("跨页面读取结果"),
+    );
+    const second = render(<AIChatView onBack={vi.fn()} />);
+    const restored = await screen.findByRole("button", { name: "读取结果" });
+    await waitFor(() => expect(restored.hasAttribute("disabled")).toBe(false));
+    expect(
+      second.container
+        .querySelector("[data-completed-task-id]")
+        ?.getAttribute("data-completed-task-id"),
+    ).toBe("task-retained-result");
+    expect(resumeAiChatMessageTask).not.toHaveBeenCalled();
+    expect(sendAiChatMessage).toHaveBeenCalledOnce();
+    fireEvent.click(restored);
+    await screen.findByText("跨页面读取结果");
+    expect(resumeAiChatMessageTask).toHaveBeenCalledWith(
+      "session-1",
+      "task-retained-result",
+      expect.anything(),
+    );
+    expect(sendAiChatMessage).toHaveBeenCalledOnce();
+  });
+
+  it("完成回答后列表刷新失败只提示刷新错误，不恢复发送草稿或允许重发", async () => {
+    vi.mocked(getAiChatSessions)
+      .mockResolvedValueOnce({ items: [] })
+      .mockResolvedValueOnce({ items: [] })
+      .mockRejectedValueOnce(new Error("会话列表暂时不可读取"));
+    vi.mocked(sendAiChatMessage).mockResolvedValueOnce(
+      completedResponse("资料分析已完成"),
+    );
+    render(<AIChatView onBack={vi.fn()} />);
+    const input = await screen.findByRole("textbox", { name: "输入问题" });
+    fireEvent.change(input, { target: { value: "分析这份课程资料" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await screen.findByText("资料分析已完成");
+    await screen.findByText(
+      "回复已完成，但对话列表刷新失败：会话列表暂时不可读取",
+    );
+    expect(input).toHaveProperty("value", "");
+    expect(screen.queryByRole("button", { name: "重试本次" })).toBeNull();
+    expect(screen.getAllByRole("article", { name: "你的消息" })).toHaveLength(
+      1,
+    );
+    expect(sendAiChatMessage).toHaveBeenCalledOnce();
+    expect(resumeAiChatMessageTask).not.toHaveBeenCalled();
+  });
+
+  it.each(["汉", "😀"])(
+    "自动提交入口超过4000个%s码点时保留草稿且不创建任务",
+    async (character) => {
+      const content = character.repeat(4001);
+      window.localStorage.setItem("ai-chat-pending-prompt", content);
+      window.localStorage.setItem("ai-chat-auto-submit", "true");
+      render(<AIChatView onBack={vi.fn()} />);
+      await screen.findByText("超出 1 字，请精简或添加为附件");
+      await act(async () => {});
+      expect(screen.getByRole("textbox", { name: "输入问题" })).toHaveProperty(
+        "value",
+        content,
+      );
+      expect(createAiChatSession).not.toHaveBeenCalled();
+      expect(sendAiChatMessage).not.toHaveBeenCalled();
+    },
+  );
+
+  it("自动提交入口允许4000个emoji码点，不按UTF16长度误拒绝", async () => {
+    const content = "😀".repeat(4000);
+    window.localStorage.setItem("ai-chat-pending-prompt", content);
+    window.localStorage.setItem("ai-chat-auto-submit", "true");
+    render(<AIChatView onBack={vi.fn()} />);
+    await waitFor(() => expect(sendAiChatMessage).toHaveBeenCalledOnce());
+    expect(sendAiChatMessage).toHaveBeenCalledWith(
+      "session-1",
+      content,
+      "auto",
+      "standard",
+      "general",
+      undefined,
+      expect.anything(),
+    );
+  });
+
   it("页面任务缓存丢失时从后台绑定恢复，且不重复发送用户消息", async () => {
     window.localStorage.setItem("ai-chat-last-active", "session-recover");
     vi.mocked(getAiChatSessions).mockResolvedValue({
