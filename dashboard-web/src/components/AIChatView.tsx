@@ -2063,6 +2063,16 @@ export function AIChatView({
   const completedResultIssue = active
     ? completedResultIssues.get(active.id)
     : null;
+  const hasUnansweredMessage = Boolean(
+    !loading &&
+      !visibleBusy &&
+      !error &&
+      !canRetry &&
+      !completedResultIssue &&
+      active &&
+      !failedRequestsRef.current.has(active.id) &&
+      active.messages[active.messages.length - 1]?.role === "user",
+  );
   const hasVisibleStream = Boolean(
     active?.messages.some(
       (message) =>
@@ -2391,6 +2401,12 @@ export function AIChatView({
                     />
                   );
                 })}
+                {hasUnansweredMessage && (
+                  <section role="status" aria-label="AI 回复提示">
+                    <p>这条消息暂无回复，可查看执行记录。</p>
+                    <Button onClick={openActivity}>查看执行记录</Button>
+                  </section>
+                )}
                 {completedResultIssue && (
                   <section
                     role="status"

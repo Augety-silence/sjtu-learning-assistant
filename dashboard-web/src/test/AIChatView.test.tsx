@@ -289,6 +289,98 @@ function completedResponse(content: string) {
 }
 
 describe("AIChatView", () => {
+  it("历史最后一条只有用户消息时提示暂无回复，执行记录入口不发送或恢复请求", async () => {
+    const result = completedResponse("");
+    vi.mocked(getAiChatSessions).mockResolvedValue({ items: [result.session] });
+    vi.mocked(getAiChatSession).mockResolvedValue({
+      ...result.session,
+      messages: [{ ...result.user_message, model: "deepseek-chat" }],
+      traces: [],
+    });
+    const { container } = render(<AIChatView onBack={vi.fn()} />);
+    await screen.findByText("这条消息暂无回复，可查看执行记录。");
+    expect(screen.getAllByRole("article", { name: "你的消息" })).toHaveLength(
+      1,
+    );
+    expect(container.querySelector(".ai-message-assistant")).toBeNull();
+    expect(screen.getByRole("textbox", { name: "输入问题" })).toHaveProperty(
+      "value",
+      "",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "查看执行记录" }));
+    await waitFor(() =>
+      expect(
+        screen
+          .getByRole("tab", { name: "执行轨迹" })
+          .getAttribute("aria-selected"),
+      ).toBe("true"),
+    );
+    expect(sendAiChatMessage).not.toHaveBeenCalled();
+    expect(resumeAiChatMessageTask).not.toHaveBeenCalled();
+    expect(createAiChatSession).not.toHaveBeenCalled();
+  });
+
+  it("历史用户消息仍有运行任务时不提示暂无回复", async () => {
+    const result = completedResponse("");
+    vi.mocked(getAiChatSessions).mockResolvedValue({ items: [result.session] });
+    vi.mocked(getAiChatSession).mockResolvedValue({
+      ...result.session,
+      messages: [result.user_message],
+      traces: [],
+      active_task: {
+        id: "task-history-running",
+        status: "running",
+        user_message_id: result.user_message.id,
+        cancel_requested: false,
+      },
+    });
+    vi.mocked(resumeAiChatMessageTask).mockImplementationOnce(
+      () => new Promise(() => undefined),
+    );
+    render(<AIChatView onBack={vi.fn()} />);
+    await screen.findByRole("button", { name: "停止本次任务" });
+    expect(screen.queryByText("这条消息暂无回复，可查看执行记录。")).toBeNull();
+    expect(screen.queryByRole("button", { name: "查看执行记录" })).toBeNull();
+    expect(sendAiChatMessage).not.toHaveBeenCalled();
+  });
+
+  it("历史用户消息已有完成结果异常提示时不重复提示暂无回复", async () => {
+    const result = completedResponse("");
+    window.localStorage.setItem(
+      "ai-chat-completed-results",
+      JSON.stringify([
+        { sessionId: result.session.id, taskId: "task-history-completed" },
+      ]),
+    );
+    vi.mocked(getAiChatSessions).mockResolvedValue({ items: [result.session] });
+    vi.mocked(getAiChatSession).mockResolvedValue({
+      ...result.session,
+      messages: [result.user_message],
+      traces: [],
+    });
+    render(<AIChatView onBack={vi.fn()} />);
+    await screen.findByRole("button", { name: "读取结果" });
+    expect(screen.queryByText("这条消息暂无回复，可查看执行记录。")).toBeNull();
+    expect(sendAiChatMessage).not.toHaveBeenCalled();
+    expect(resumeAiChatMessageTask).not.toHaveBeenCalled();
+  });
+
+  it("历史用户消息已有错误提示时不重复提示暂无回复", async () => {
+    const result = completedResponse("");
+    vi.mocked(getAiChatSessions).mockResolvedValue({ items: [result.session] });
+    vi.mocked(getAiChatSession).mockResolvedValue({
+      ...result.session,
+      messages: [result.user_message],
+      traces: [],
+    });
+    vi.mocked(getSettings).mockRejectedValueOnce(new Error("设置暂时不可读取"));
+    render(<AIChatView onBack={vi.fn()} />);
+    await screen.findByText("设置读取失败：设置暂时不可读取");
+    await screen.findByRole("article", { name: "你的消息" });
+    expect(screen.queryByText("这条消息暂无回复，可查看执行记录。")).toBeNull();
+    expect(sendAiChatMessage).not.toHaveBeenCalled();
+    expect(resumeAiChatMessageTask).not.toHaveBeenCalled();
+  });
   it("完成结果正文为空时保留同任务已显示的流式正文和执行记录", async () => {
     let finish!: (
       result: Awaited<ReturnType<typeof sendAiChatMessage>>,
