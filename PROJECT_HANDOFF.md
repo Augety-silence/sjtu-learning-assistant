@@ -1,5 +1,23 @@
 # 当前开发与发行交接
 
+## 2026-12-14 后台对话保持与统一提醒（最新）
+
+接续干净 HEAD cf6ae799382582d4cf1e16930d7bdd8b8c3b097f，沿用 aime/1796044800-sso-210 与原 origin，不回退他人修改。源码本地提交 c46b05082a7addee6c9275e7f2c47918f462f826，共20文件。交互 Agent 独占 AIChatView/会话快照及测试；界面 Agent 独占通知组件/hook/测试与 v2/features.css；后端 Agent 独占 ai_tasks、dashboard_service、agent_runtime/loop 及三处测试；主 Agent 独占 App/API/后台观察器、整合、Git、打包、真机和四份维护文档。版本保持2.1.4，没有推送、云端部署或新模型/问卷写请求。
+
+录屏18.32秒可确认 App 内会话切换，不能据此判定内存耗尽或 OS 失焦。正常安装版原任务6bf6c3f9在14:30已 completed、保存114字回复，但原窗口仍显示正在执行。新 App 首次进入AI后保留生产 RetainedView 宿主，离开页面只脱离DOM；轮询和流式结果按会话持续保存。切回合并历史、正文和轨迹；API按task/session+sequence去重、游标最多128。读取恢复最多3次，之后明确状态未知、保留正文，可读取同一任务，不自动重发；确认最终历史归属原任务后清理旧stream和未知提示，未确认历史保留原内容。
+
+复用系统Toast展示回复就绪、明确等待确认、失败和状态未知，点击准确返回会话。当前聊天正文可见时抑制；AI内部技能/MCP/工作区/任务全页隐藏聊天时仍通知。requestedSession和旧pending-session/revision两入口成功后退出配置页，失败保留原页并用系统Toast提示。未读/已见与缓存均有界，窗口恢复时合并重展。共享Toast移除3px彩色侧边条及各kind侧色，保留系统1px边框、图标、按钮和原语义，不新造错误框。
+
+后端新任务记录PID、进程启动标记与nonce；只恢复可证明失活的owner，保护活进程/其他服务，正常关闭自有线程写取消终态且晚结果不能覆盖。legacy无owner不按年龄猜死，明确状态未知并保留手动停止。配置确认独立300秒期限，未确认提议超时拒绝。追问携带同会话旧附件摘要，成功相同附件读取在同轮复用；来源Word问卷不误路由Office输出。问卷没有真实save/publish核验回执时不能仅凭重复读取算完成，也不按最终文字猜needs_input。
+
+最终前端165文件/1334测试，lint、tsc -b、Storybook类型、仓库外生产构建通过。先红后绿覆盖缓存最终历史、配置全页可见性和两个返回入口；先前一轮V2Layout原5秒超时，原样孤立14项及后续全量通过，未放宽断言/超时。CSS在Biome配置中排除，按生产构建和实际截图验收。后端完整3165 passed、999 subtests、1 skipped、2既有warnings，收集3166，126.781秒；首轮3项失败来自模拟平台下/var临时HOME别名，仅改仓库外runner为/private/tmp canonical HOME后全量通过。测试隔离HOME/Path.home、空keyring和外网，只允许本地HTTP夹具。
+
+直接file：生产App+内存Bridge、隔离可见Chrome，7终态通过，含外页/另会话/内部技能页/真实680px窄窗、等待确认/failed/unavailable；零重发、取消、新会话与JS错误，提示四边1px同色。两项Chrome焦点恢复始终报告hasFocus=true，明确未验，不伪造事件；原整跑rc1与7终态专用绿色分别记录。HTTP本轮未另跑，不把内存夹具称作真实模型执行。
+
+新PyInstaller实际重建后端与前端，严格签名、bundle/FFmpeg/Office、ZIP解包比对和隔离启动自检通过；已更新/Applications/SJTU Learning Assistant.app，正常PID44816，278前端文件和主程序与新包一致，17配置SHA未变，安装产生1个旧App备份已清理。真实Quartz点击工作台/AI返回、Finder切出后按PID确认App前台、960×673窗口并恢复1280×820；实际截图正文/输入区和完成状态可见，无正在执行控件。task结果assistant字符串354与持久消息整数354同会话、同trace且114字逐字一致。原生AXPress初次未确认、AX全文匹配未通过，未冒称AX全文成功，正文由真实截图与DB回读核证。任务总数295前后相同、数据库quick_check ok。11月21日legacy running行无session关联，未按年龄擅自删除。
+
+证据在/private/tmp/sjtu-background-tasks-20261214：verification.json、backend-full.json、native-final.json、mainline-installation.json，以及controlled-file-v1/v2红绿、焦点未验和最终截图。当前原问卷回复仍只是准备保存，不能据此称问卷业务完成；没有重发真实付费模型或发布问卷。Windows/触控、真实模型在OS切走期间的终态通知仍待；本轮不改变之前Wiki覆盖范围或原HTML全模块验收结论。
+
 ## 2026-12-14 结果提示布局与本机更新
 
 接续0015987515a671a491206b38a6b0026d75bfa721，起点工作区/索引干净，分支/origin保持。主Agent唯一修改AIChatView、ui-2.css及对应测试文案；交互/界面两Agent只读审阅，不覆盖其他工作。源码本地提交2c26d7c3034d11b6ae7dd39d8155a9930fb12e38，版本2.1.4不变。
