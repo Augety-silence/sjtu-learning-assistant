@@ -1,5 +1,19 @@
 # 当前开发与发行交接
 
+## 2026-12-14 后台任务焦点恢复剩余验收（接续最新）
+
+接续 HEAD `64bf8038f69f8c53f2f2cf3ff496f3e17b71f253`，起始工作区和索引干净，沿用 `aime/1796044800-sso-210` 与原 origin。版本保持 2.1.4。主负责人独占本轮仓库外验收脚本、回执及四份维护文档；产品源码未改，20 处生产/测试文件指纹仍与上一轮构建回执一致，没有重跑全量测试、打包或安装。
+
+两项剩余验收通过：在非目标对话页面，任务于实际 macOS 失焦期间完成，系统 Toast 展示后自然到期；首次恢复测试窗口时重展未读提醒；重展自然到期后，再次切走并恢复不重复展示。使用上一轮生产 Web 构建的直接 file 页面、内存 Bridge 和独立可见 Chrome，任务提交 1 次、取消 0 次、新会话 0 次、页面 JavaScript 错误 0。此结果属于受控任务验收，不扩大为正常安装软件中的真实模型通知验收。
+
+此前另建 CDP 连接关闭焦点仿真仍失败。本轮 v5 按测试进程 PID 激活 Chrome 和 Finder，系统前台已准确变化，但页面仍 hasFocus=true。发现 Playwright 自身页面连接启用默认焦点仿真，改为独立 Chrome + connectOverCDP(noDefaults:true) 的默认上下文后得到原生 blur/focus。v6 已观察失焦、通知及到期，等待中前台变为飞书，脚本因错误要求 Finder 持续前台而中止；保留失败回执。v7 按“测试 Chrome 非前台且 document.hasFocus=false”核对持续失焦，实际完整通过。本轮没有覆盖 document.hasFocus、改写 document.hidden 或派发人工 focus/visibility 事件。回执记录 2 次原生 blur 和 3 次原生 focus，全部 isTrusted=true；失焦时 document.hidden=false，按窗口失焦记录。
+
+原始证据：`/private/tmp/sjtu-background-tasks-20261214/focus-continuation-20261214/`，含 `focus_acceptance_v5/v6/v7.cjs`、`focus_native.py`、各次 `browser.json`、`controlled-file-v7/focus-recovery.png` 与 `continuation-verification.json`。旧 v3/v4 未验回执保留；本节修订的是受控 Chrome 两项焦点验收范围，正常安装 App 的真实模型边界仍待。用户日常 Chrome 登录资料没有作为夹具使用。
+
+结束核对：17 份真实配置与本轮开始基线一致；开始时一份 credentials-v1.bin 已与上一轮基线不同，未读取正文或推断原因，不能称为本轮修改。持久任务仍 295，数据库 quick_check=ok，安装版本 2.1.4。隔离测试浏览器已退出，限时防休眠作业已解除，未改永久节能设置。没有发送真实付费模型任务、修改/发布问卷、push 或云端部署。原问卷业务仍缺真实保存/发布回执，不能由界面恢复推断完成。
+
+下一步边界：正常安装软件中真实模型在 OS 失焦期间完成后的通知重展、Windows 实机及真实触控仍未验。此前完整测试、安装、正常 App 返回及窄窗结论继续引用旧回执，不算作本轮新验证。
+
 ## 2026-12-14 后台对话保持与统一提醒（最新）
 
 接续干净 HEAD cf6ae799382582d4cf1e16930d7bdd8b8c3b097f，沿用 aime/1796044800-sso-210 与原 origin，不回退他人修改。源码本地提交 c46b05082a7addee6c9275e7f2c47918f462f826，共20文件。交互 Agent 独占 AIChatView/会话快照及测试；界面 Agent 独占通知组件/hook/测试与 v2/features.css；后端 Agent 独占 ai_tasks、dashboard_service、agent_runtime/loop 及三处测试；主 Agent 独占 App/API/后台观察器、整合、Git、打包、真机和四份维护文档。版本保持2.1.4，没有推送、云端部署或新模型/问卷写请求。
