@@ -127,14 +127,14 @@ class CampusWebClient:
 
 class CampusWebBroker:
     """仅私有Unix socket，确认写入只从桌面卡片入口调用；无网络端口。"""
-    def __init__(self, root, service_provider, *, access_provider=lambda: "confirm", acceptance_provider=None):
+    def __init__(self, root, service_provider, *, access_provider=lambda: "confirm", acceptance_provider=None, receipt_recorder=None):
         self.root=Path(root);self.path=socket_path(root); self.provider=service_provider; self.server=None; self.access_provider=access_provider
         from .campus_questionnaire import QuestionnaireService
         self.surveys=QuestionnaireService(service_provider)
         from .shuiyuan import ShuiyuanService
         self.shuiyuan = ShuiyuanService(service_provider)
         self.survey_creations={}
-        self.vault=SensitiveConfigVault(); self.rows={}; self.lock=threading.RLock();self.acceptance_provider=acceptance_provider
+        self.vault=SensitiveConfigVault(); self.rows={}; self.lock=threading.RLock();self.acceptance_provider=acceptance_provider;self.receipt_recorder=receipt_recorder
 
     def start(self):
         if os.name != 'posix':
@@ -276,14 +276,19 @@ class CampusWebBroker:
     def survey_dispatch(self, op, args, scope):
         from .campus_questionnaire import identifier, validate_design
         if not scope: raise CampusWebError('问卷操作未授权。')
-        allowed={'profile','questionnaire_id'} if op=='survey_read' else {'profile','questionnaire_id','revision','design','summary'} if op=='survey_save' else {'profile','questionnaire_id','revision'}
+        allowed={'profile','questionnaire_id','record_history'} if op=='survey_read' else {'profile','questionnaire_id','revision','design','summary'} if op=='survey_save' else {'profile','questionnaire_id','revision'}
         if set(args)-allowed: raise CampusWebError('问卷参数字段无效。')
         if 'summary' in args and (type(args['summary']) is not str or len(args['summary'])>500):raise CampusWebError('问卷摘要必须是500字以内的文字。',category='invalid_params')
         profile=validate_profile(args.get('profile','default'))
         qid=identifier(args['questionnaire_id']) if 'questionnaire_id' in args else None
         if op=='survey_read':
             if qid is None: raise CampusWebError('缺少问卷编号。')
-            return self.vault.safe(scope,safe_web(self.surveys.read(profile,qid)))
+            record_history=args.get('record_history',False)
+            if type(record_history) is not bool: raise CampusWebError('record_history必须是布尔值。')
+            result=self.surveys.read(profile,qid)
+            if record_history:
+                self.record_receipt(scope,op,result,'survey-read-'+str(qid)+'-'+result['revision'])
+            return self.vault.safe(scope,safe_web(result))
         revision=args.get('revision')
         if qid is not None and (type(revision) is not str or not re.fullmatch(r'[a-f0-9]{24}',revision)):
             raise CampusWebError('先读取问卷并使用返回的revision。',category='conflict',retryable=True)
@@ -311,6 +316,16 @@ class CampusWebBroker:
             self.rows[identity]=row
         return self.proposal(identity,scope,'apply') if self.access_provider()=='full' else self.public(row)
 
+    def record_receipt(self,scope,op,result,identity):
+        if self.receipt_recorder is None:
+            result['history_recorded']=False
+            return
+        try:
+            result['history_recorded']=bool(self.receipt_recorder(scope,op,result,identity))
+        except Exception:
+            # 服务器操作已完成；历史失败不能被误报为保存或发布失败。
+            result['history_recorded']=False
+
     def public(self,row):
         return self.vault.safe(row['scope'],safe_web({k:v for k,v in row.items() if k in {'proposal_id','target','title','changes','before','status','has_credential','error','execution','category'}}))
 
@@ -325,6 +340,8 @@ class CampusWebBroker:
         try:
             if row['command']['operation'] in {'survey_save','survey_publish'}:
                 result=self.surveys.execute(row)
+                if self.receipt_recorder is not None:
+                    self.record_receipt(scope,row['command']['operation'],result,identity)
                 with self.lock: row.update(status='applied',execution=result)
                 return self.public(row)
             result=self.provider().rpc(row['site'],row['profile'],row['command'])

@@ -18,6 +18,7 @@ import aiAgentLogo from "@/assets/ai-agent-logo.png";
 import aiChatNewIllustration from "@/assets/empty-states/ai-chat-new.webp";
 import { AIChatComposer } from "@/components/AIChatComposer";
 import { AIChatMessageBubble } from "@/components/AIChatMessageBubble";
+import { AIChatOperationReceipts } from "@/components/AIChatOperationReceipts";
 import {
   AIConfigChangeCard,
   configChangeIds,
@@ -59,6 +60,7 @@ import {
   getSettings,
   ingestAiAttachment,
   maskAiConfigInput,
+  openExternal,
   pickAiAttachment,
   pickAiWorkspace,
   resumeAiChatMessageTask,
@@ -2591,6 +2593,18 @@ export function AIChatView({
                     />
                   );
                 })}
+                <AIChatOperationReceipts
+                  receipts={active?.operation_receipts}
+                  onOpen={(url) => {
+                    void openExternal(url).catch((reason) =>
+                      setError(
+                        reason instanceof Error
+                          ? reason.message
+                          : "填写链接未打开",
+                      ),
+                    );
+                  }}
+                />
                 {taskStatusUnknown && uncertainTask && (
                   <section
                     role="status"

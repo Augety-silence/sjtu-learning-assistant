@@ -149,6 +149,7 @@ class DesktopLifecycleTests(unittest.TestCase):
         service = SimpleNamespace(
             trigger_sync=lambda: None,
             close=lambda: events.append("close"),
+            _record_campus_receipt=Mock(),
         )
         scheduler = SimpleNamespace(
             start=lambda: events.append("start"),

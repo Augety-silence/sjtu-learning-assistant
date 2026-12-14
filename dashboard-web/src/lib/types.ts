@@ -268,7 +268,23 @@ export interface AIChatSessionSummary {
   updated_at?: string | null;
 }
 
+export interface CampusOperationReceipt {
+  id: string;
+  action: "survey_read" | "survey_save" | "survey_publish";
+  title: string;
+  questionnaire_id: number;
+  revision: string;
+  question_count: number;
+  answer_field_count: number;
+  published: boolean;
+  answer_count: number;
+  fill_url: string;
+  source: "campus_native";
+  created_at?: string | null;
+}
+
 export interface AIChatSession extends AIChatSessionSummary {
+  operation_receipts?: CampusOperationReceipt[];
   active_task?: {
     id: string;
     status: "queued" | "running";

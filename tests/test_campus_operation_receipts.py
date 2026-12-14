@@ -1,0 +1,95 @@
+"""应用回执独立于模型回复；仅使用隔离数据库夹具。"""
+from copy import deepcopy
+from pathlib import Path
+import pytest
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session
+from sjtu_learning_assistant.dashboard_service import DashboardService
+from sjtu_learning_assistant.desktop_database import bootstrap_sqlite
+from sjtu_learning_assistant.local_settings import SettingsStore
+from sjtu_learning_assistant.models import AITask, AITaskEvent
+from sjtu_learning_assistant.chat_steering import create_chat_task
+
+
+@pytest.fixture
+def service(tmp_path):
+    engine = create_engine('sqlite:///' + str(tmp_path / 'app.db'))
+    bootstrap_sqlite(engine)
+    service = DashboardService(engine, archive_root=tmp_path / 'archive',
+                               settings_store=SettingsStore(tmp_path / 'settings.json'))
+    yield service
+    service.close(); engine.dispose()
+
+
+def binding(service):
+    chat = service.ai_chat_new('auto', 'standard')
+    task, _ = create_chat_task(service.ai_tasks, {'page_id': 'ai-chat'}, chat['id'],
+                              '隔离夹具中的用户输入', 'auto', [])
+    with Session(service.engine) as session, session.begin():
+        session.get(AITask, task['task']['id']).status = 'completed'
+    return chat['id'], task['task']['id']
+
+
+def receipt():
+    return dict(questionnaire_id=162695, title='15题问卷', revision='a' * 24,
+                saved=True, verified=True, published=True, access='public', answer_count=0,
+                questions=[{'kind': 'numeric_fields', 'fields': [{'title': '金额'}, {'title': '天数'}]},
+                           {'kind': 'single_choice'}],
+                fill_url='https://wj.sjtu.edu.cn/q/gELS2zsN')
+
+
+def test_verified_receipt_survives_service_reload_without_fabricating_messages(service, tmp_path):
+    scope, task_id = binding(service)
+    before = service.ai_chat_session(scope)['messages']
+    assert service._record_campus_receipt(scope, 'survey_read', receipt(), 'read-revision')
+    after = service.ai_chat_session(scope)
+    assert after['messages'] == before
+    assert after['operation_receipts'][0]['question_count'] == 2
+    assert after['operation_receipts'][0]['answer_field_count'] == 3
+    assert after['operation_receipts'][0]['action'] == 'survey_read'
+    with Session(service.engine) as session:
+        assert session.get(AITask, task_id).status == 'completed'
+    reloaded = DashboardService(service.engine, archive_root=tmp_path / 'reloaded',
+                                settings_store=SettingsStore(tmp_path / 'reloaded/settings.json'))
+    try:
+        assert reloaded.ai_chat_session(scope)['operation_receipts'] == after['operation_receipts']
+        assert reloaded.ai_chat_session(scope)['messages'] == before
+    finally:
+        reloaded.close()
+
+
+def test_receipt_is_idempotent_and_does_not_leak_other_session(service):
+    scope, _ = binding(service); other, _ = binding(service)
+    assert service._record_campus_receipt(scope, 'survey_read', receipt(), 'stable-revision')
+    assert service._record_campus_receipt(scope, 'survey_read', receipt(), 'stable-revision')
+    assert len(service.ai_chat_session(scope)['operation_receipts']) == 1
+    assert service.ai_chat_session(other)['operation_receipts'] == []
+
+
+@pytest.mark.parametrize('change', [{'verified': False}, {'questionnaire_id': -1},
+                                  {'fill_url': 'https://example.test/q/other'}])
+def test_unverified_or_foreign_result_cannot_become_receipt(service, change):
+    scope, _ = binding(service); value = receipt(); value.update(change)
+    assert not service._record_campus_receipt(scope, 'survey_read', value, 'invalid')
+    assert service.ai_chat_session(scope)['operation_receipts'] == []
+
+
+def test_unknown_scope_or_no_task_binding_does_not_create_fake_task(service):
+    no_binding = service.ai_chat_new('auto', 'standard')['id']
+    assert not service._record_campus_receipt(no_binding, 'survey_read', receipt(), 'none')
+    assert not service._record_campus_receipt('unknown-session', 'survey_read', receipt(), 'unknown')
+    with Session(service.engine) as session:
+        assert session.scalar(select(AITaskEvent).where(AITaskEvent.kind == 'campus_action_receipt')) is None
+
+
+def test_receipt_keeps_only_public_metadata(service):
+    scope, _ = binding(service); value = receipt()
+    value.update(cookie='secret-fixture', password='secret-fixture', owner='secret-fixture')
+    assert service._record_campus_receipt(scope, 'survey_read', value, 'public-only')
+    import json
+    assert 'secret-fixture' not in json.dumps(service.ai_chat_session(scope)['operation_receipts'])
+
+def test_publish_receipt_requires_confirmed_published_state(service):
+    scope, _ = binding(service); value = receipt(); value['published'] = False
+    assert not service._record_campus_receipt(scope, 'survey_publish', value, 'not-released')
+    assert service.ai_chat_session(scope)['operation_receipts'] == []

@@ -429,3 +429,35 @@ def test_compound_unresolved_price_is_a_publish_blocker(tmp_path, location):
         assert outcome['status'] == 'conflict' and ('release', 1) not in p.calls
     finally:
         b.vault.close()
+
+def test_survey_receipts_are_scoped_and_read_recording_is_explicit(tmp_path):
+    p = Platform(); calls = []
+    def record(scope, action, result, identity):
+        calls.append((scope, action, result['verified'], identity))
+        return True
+    b = CampusWebBroker(tmp_path, lambda: p, access_provider=lambda: 'full', receipt_recorder=record)
+    try:
+        saved = dispatch(b, 'survey_save', {'design': compound_design()})['execution']
+        assert saved['history_recorded'] is True
+        dispatch(b, 'survey_read', {'questionnaire_id': 1})
+        assert len(calls) == 1
+        value = dispatch(b, 'survey_read', {'questionnaire_id': 1, 'record_history': True})
+        assert value['history_recorded'] is True
+        assert [c[1] for c in calls] == ['survey_save', 'survey_read']
+        assert all(c[0] == 'synthetic-session' and c[2] for c in calls)
+        with pytest.raises(CampusWebError):
+            dispatch(b, 'survey_read', {'questionnaire_id': 1, 'record_history': 'yes'})
+    finally:
+        b.vault.close()
+
+
+def test_history_failure_does_not_relabel_successful_survey_as_failed(tmp_path):
+    p = Platform()
+    def fail(*args):
+        raise RuntimeError('isolated history failure')
+    b = CampusWebBroker(tmp_path, lambda: p, access_provider=lambda: 'full', receipt_recorder=fail)
+    try:
+        result = dispatch(b, 'survey_save', {'design': compound_design()})['execution']
+        assert result['saved'] and result['verified'] and result['history_recorded'] is False
+    finally:
+        b.vault.close()

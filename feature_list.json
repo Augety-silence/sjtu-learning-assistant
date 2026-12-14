@@ -3,6 +3,22 @@
   "project": "SJTU Learning Assistant",
   "features": [
     {
+      "id": "campus-survey-plain-conditional-20261214",
+      "category": "functional",
+      "priority": 1,
+      "description": "生产问卷普通填空、两行心理价位、年龄分组与采用/资格条件显示，真实回执保留原对话",
+      "steps": [
+        "普通数字格式和原生响应布局",
+        "9处条件与3/4杯边界",
+        "模型设计约束",
+        "正式应用安装、原会话及重启保留"
+      ],
+      "status": "completed",
+      "test_status": "passed",
+      "passes": true,
+      "test_output": "142定向、3251完整后端及999子测试通过；签名/冻结包/安装通过。原问卷162695已恢复发布，29控件23行35回答字段，年龄5组全部保留。真实Chrome验证两行对齐与全部资格/采用条件，0答卷。正式2.1.4重启后原12消息和295任务记录哈希一致、326消息、6配置哈希一致，6真实回执可见。平台选择题条件通过杯数分组+准确填空保留数量；Windows及手机实机未验。本轮无付费模型请求、提交或push。证据/private/tmp/sjtu-questionnaire-logic-20261214/。"
+    },
+    {
       "id": "knowledge-mcp-player-idle-20261129",
       "category": "functional",
       "priority": 1,

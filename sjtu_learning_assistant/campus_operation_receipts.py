@@ -1,0 +1,77 @@
+"""把服务器核验结果保存为应用回执，不改写模型对话或任务终态。"""
+from datetime import datetime, timezone
+import re
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
+from .ai_tasks import AITaskLedger, _retry_write
+from .models import AIChatSession, AITask, AITaskEvent
+from .campus_survey_text import plain_text
+
+KIND = 'campus_action_receipt'
+ACTIONS = {'survey_read', 'survey_save', 'survey_publish'}
+
+
+def public_receipt(action, result, identity):
+    if action not in ACTIONS or type(result) is not dict or result.get('verified') is not True:
+        return None
+    qid = result.get('questionnaire_id'); revision = result.get('revision')
+    questions = result.get('questions'); url = result.get('fill_url')
+    if (type(qid) is not int or qid <= 0 or type(identity) is not str or not 1 <= len(identity) <= 120
+            or type(revision) is not str or not re.fullmatch('[a-f0-9]{24}', revision)
+            or type(questions) is not list or not 1 <= len(questions) <= 80
+            or type(url) is not str or not re.fullmatch(r'https://wj[.]sjtu[.]edu[.]cn/q/[A-Za-z0-9_-]+', url)
+            or action != 'survey_read' and result.get('saved') is not True):
+        return None
+    if action == 'survey_publish' and result.get('published') is not True:
+        return None
+    title = result.get('title')
+    if type(title) is not str or not plain_text(title) or len(title) > 200:
+        return None
+    if type(result.get('published')) is not bool or type(result.get('answer_count')) is not int:
+        return None
+    count = sum(len(q.get('fields', q.get('rows', [None]))) for q in questions if type(q) is dict)
+    return dict(id=identity, action=action, title=plain_text(title), questionnaire_id=qid,
+                revision=revision, question_count=len(questions), answer_field_count=count,
+                published=result['published'], answer_count=result['answer_count'], fill_url=url,
+                source='campus_native')
+
+
+def record_receipt(engine, scope, action, result, identity):
+    receipt = public_receipt(action, result, identity)
+    if receipt is None:
+        return False
+    def write():
+        with Session(engine) as session, session.begin():
+            matched = session.execute(update(AIChatSession).where(AIChatSession.id == scope)
+                                      .values(updated_at=AIChatSession.updated_at)).rowcount
+            if not matched:
+                return False
+            binding = session.scalar(select(AITaskEvent.task_id)
+                .join(AITask, AITask.id == AITaskEvent.task_id)
+                .where(AITaskEvent.kind == 'chat_binding',
+                       AITaskEvent.payload['session_id'].as_string() == scope)
+                .order_by(AITask.created_at.desc(), AITaskEvent.id.desc()).limit(1))
+            if binding is None:
+                return False
+            previous = session.scalar(select(AITaskEvent.id).where(
+                AITaskEvent.kind == KIND, AITaskEvent.payload['session_id'].as_string() == scope,
+                AITaskEvent.payload['receipt']['id'].as_string() == identity))
+            if previous is None:
+                AITaskLedger._event(session, binding, KIND, dict(session_id=scope, receipt=receipt))
+                session.get(AIChatSession, scope).updated_at = datetime.now(timezone.utc)
+            return True
+    return bool(_retry_write(write))
+
+
+def read_receipts(session, scope):
+    rows = session.scalars(select(AITaskEvent).where(AITaskEvent.kind == KIND,
+        AITaskEvent.payload['session_id'].as_string() == scope)
+        .order_by(AITaskEvent.id.desc()).limit(20)).all()
+    receipts = []
+    for row in reversed(rows):
+        receipt = row.payload.get('receipt')
+        if type(receipt) is dict and receipt.get('source') == 'campus_native':
+            receipts.append(dict(receipt, created_at=row.created_at.isoformat() + 'Z'
+                if row.created_at and row.created_at.tzinfo is None else row.created_at.isoformat()
+                if row.created_at else None))
+    return receipts

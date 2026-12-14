@@ -13,6 +13,7 @@ import threading
 from .campus_web import CampusWebError
 from .campus_survey_text import plain_text, choice_details
 from .campus_survey_logic import validate_logic, compile_logic, read_logic
+from .campus_survey_presentation import validate_layout, validate_constraints, grid_valid
 from .campus_survey_compound import NUMERIC_FORMATS, validate_compound, compound_summary, compile_compound
 
 KINDS = {'short_text': 1, 'long_text': 1, 'single_choice': 3, 'multiple_choice': 2, 'number': 5, 'numeric_fields': 8, 'matrix_single_choice': 10}
@@ -39,7 +40,7 @@ def text(value, limit, name):
 
 
 def validate_design(value):
-    if type(value) is not dict or set(value) - {'title', 'access', 'questions', 'description'}:
+    if type(value) is not dict or set(value) - {'title', 'access', 'questions', 'description', 'constraints'}:
         raise error('问卷设计字段无效。')
     title = text(value.get('title'), 200, '标题')
     access = value.get('access')
@@ -50,7 +51,7 @@ def validate_design(value):
         raise error('问卷需要 1 至 80 道题目。')
     result = []; previous = {}
     for item in questions:
-        if type(item) is not dict or set(item) - {'title', 'kind', 'choices', 'required', 'identity', 'description', 'min', 'max', 'step', 'precision', 'show_when', 'finish_on', 'fields', 'rows'}:
+        if type(item) is not dict or set(item) - {'title', 'kind', 'choices', 'required', 'identity', 'description', 'min', 'max', 'step', 'precision', 'show_when', 'finish_on', 'fields', 'rows', 'format', 'layout'}:
             raise error('题目字段无效。')
         kind = item.get('kind'); identity = item.get('identity')
         if kind not in KINDS:
@@ -62,6 +63,12 @@ def validate_design(value):
         if item.get('description'):
             question['description'] = text(item['description'], 5000, '题目说明')
         question.update(validate_compound(item, text))
+        if 'layout' in item:
+            question['layout'] = deepcopy(item['layout'])
+        if 'format' in item:
+            if kind != 'short_text' or item.get('identity') or type(item['format']) is not str or item['format'] not in NUMERIC_FORMATS:
+                raise error('format仅用于普通短填空的固定数字校验。')
+            question['format'] = item['format']
         if kind == 'number':
             for field in ('min', 'max', 'step'):
                 if field in item:
@@ -99,10 +106,15 @@ def validate_design(value):
         previous[question['title']] = dict(question, input_choices=item.get('choices', []))
     if len({q['title'] for q in result}) != len(result):
         raise error('本工具要求题目标题唯一，避免更新时误认题目。')
+    validate_layout(result)
+    constraints = validate_constraints(value.get('constraints'), result)
     description = value.get('description', '')
     if type(description) is not str or len(description) > 5000:
         raise error('问卷说明格式无效。')
-    return {'title': title, 'access': access, 'questions': result, 'description': plain_text(description)}
+    normalized = {'title': title, 'access': access, 'questions': result, 'description': plain_text(description)}
+    if constraints is not None:
+        normalized['constraints'] = constraints
+    return normalized
 
 
 def ordered(questions):
@@ -126,6 +138,10 @@ def question_summary(q):
         result.update(step=option.get('step', 1), precision=option.get('precision', 0))
         if option.get('limit_min'): result['min'] = option.get('min')
         if option.get('limit_max'): result['max'] = option.get('max')
+    if q.get('type') == 1 and not option.get('multiline'):
+        numeric_format = next((name for name, pattern in NUMERIC_FORMATS.items() if pattern == option.get('regex')), None)
+        if numeric_format:
+            result['format'] = numeric_format
     if option.get('auto_fill'):
         result['identity'] = option['auto_fill']
     return result
@@ -133,7 +149,9 @@ def question_summary(q):
 
 def question_summaries(questions, *, strict=False):
     previous = {}; result = []
-    for question in ordered(questions):
+    active = ordered(questions)
+    custom_layout = any(q.get('row') != i + 1 or q.get('col') != 1 or q.get('width') != 24 for i, q in enumerate(active))
+    for question in active:
         value = question_summary(question)
         if strict and value['kind'] == 'unsupported':
             raise error('既有问卷包含不支持的题型或复合字段配置，不能整体重写。')
@@ -143,6 +161,8 @@ def question_summaries(questions, *, strict=False):
         except CampusWebError:
             if strict: raise
             value['logic_supported'] = False
+        if custom_layout:
+            value['layout'] = {key: question.get(key) for key in ('row', 'col', 'width')}
         result.append(value); previous[question['id']] = question
     return result
 
@@ -173,13 +193,16 @@ def make_plan(design, meta, existing):
             qid = secrets.randbelow(9_999_998) + 1
             while qid in used: qid = secrets.randbelow(9_999_998) + 1
             used.add(qid); q = {'id': qid, 'new': True}
-        q.update(type=code, row=position+1, col=1, width=24, title=item['title'], required=item['required'])
+        q.update(type=code, **item.get('layout', dict(row=position+1, col=1, width=24)), title=item['title'], required=item['required'])
         q['description'] = item.get('description', '')
         q.setdefault('hint', '请输入' if code == 1 else '请选择')
         option = q.setdefault('option', {})
         if code == 1:
             option.update(multiline=item['kind'] == 'long_text', editable=True, type=0, auto_fill=item.get('identity', ''))
             option.setdefault('max_length', 0); option.setdefault('line_height', 4); option.setdefault('unique', False)
+            if 'format' in item:
+                option['regex'] = NUMERIC_FORMATS[item['format']]
+                q['hint'] = '请输入数字'
         elif code == 5:
             q['hint'] = '请输入数字'
             option.update(limit_min='min' in item, min=item.get('min', 0), limit_max='max' in item, max=item.get('max', 100),
@@ -206,7 +229,9 @@ def make_plan(design, meta, existing):
     compile_logic(design, output)
     question_summaries(output, strict=True)
     removed = [dict(q, deleted=True) for q in old if q['id'] not in retained]
-    if meta.get('submit_count', 0) or meta.get('status') == 1:
+    if meta.get('status') == 1 and not meta.get('submit_count', 0):
+        raise error('问卷正在收集中，请先暂停收集，再使用最新revision保存结构修改。', 'collecting')
+    if meta.get('submit_count', 0):
         before = question_summaries(old); after = question_summaries(output)
         if before != after:
             raise error('该问卷已有答卷，结构化保存拒绝修改题目或选项，以保护已收答案。', 'data_loss')
@@ -252,9 +277,7 @@ class QuestionnaireService:
         meta, questions = self.raw(profile, identifier(qid))
         alias = meta.get('alias'); fill = BASE + '/q/' + alias if type(alias) is str and re.fullmatch(r'[A-Za-z0-9_-]+', alias) else None
         active = ordered(questions)
-        layout_valid = bool(active) and all(type(q.get('row')) is int and q['row'] >= 1 and
-            type(q.get('col')) is int and q['col'] >= 1 and 1 <= q.get('width', 0) <= 24 for q in active)
-        layout_valid = layout_valid and type(meta.get('row_count')) is int and meta['row_count'] == max(q['row'] for q in active)
+        layout_valid = grid_valid(active, meta.get('row_count'))
         summaries = question_summaries(questions)
         blockers = []
         if not layout_valid:
@@ -314,16 +337,19 @@ def tool_schemas():
         'description': {'type': 'string', 'maxLength': 5000, 'description': '纯文本备注，仅补充答题说明。不写HTML/Markdown标签，不重复列出选项；选项解释写在choices对应文字中。'},
         'min': {'type': 'number'}, 'max': {'type': 'number'}, 'step': {'type': 'number', 'exclusiveMinimum': 0},
         'precision': {'type': 'integer', 'minimum': 0, 'maximum': 6},
+        'format': {'type': 'string', 'enum': list(NUMERIC_FORMATS), 'description': '仅short_text普通填空，使用固定数字校验；无需表格。生活费hundreds，在校days_120，杯数nonnegative_integer，金额nonnegative_decimal。'},
+        'layout': {'type': 'object', 'additionalProperties': False, 'required': ['row', 'col', 'width'], 'description': '可选原生24列响应布局，1起始。使用时整份每题都提供，按行列顺序、连续不重叠。两组各4项可分两行，每行col=1/7/13/19、width=6；手机自动每项独占一行。', 'properties': {'row': {'type': 'integer', 'minimum': 1, 'maximum': 80}, 'col': {'type': 'integer', 'minimum': 1, 'maximum': 24}, 'width': {'type': 'integer', 'minimum': 1, 'maximum': 24}}},
         'required': {'type': 'boolean'}, 'choices': {'type': 'array', 'items': {'type': 'string'}, 'maxItems': 80},
-        'fields': {'type': 'array', 'minItems': 2, 'maxItems': 20, 'description': '仅numeric_fields：同一题的多个数字字段，固定一行；format指定非负整数、非负金额、整百金额或0至120整数。', 'items': {'type': 'object', 'additionalProperties': False, 'required': ['title', 'format'], 'properties': {'title': {'type': 'string', 'maxLength': 500}, 'format': {'type': 'string', 'enum': list(NUMERIC_FORMATS)}}}},
+        'fields': {'type': 'array', 'minItems': 2, 'maxItems': 20, 'description': '仅用户明确要可编辑表格时使用；普通多项填空不得用此题型，应拆成short_text+format+layout。此题型显示行号、表格操作和横向滚动。', 'items': {'type': 'object', 'additionalProperties': False, 'required': ['title', 'format'], 'properties': {'title': {'type': 'string', 'maxLength': 500}, 'format': {'type': 'string', 'enum': list(NUMERIC_FORMATS)}}}},
         'rows': {'type': 'array', 'minItems': 2, 'maxItems': 80, 'items': {'type': 'string', 'maxLength': 500}, 'description': '仅matrix_single_choice：每行从choices中单选；不设置默认选择。'},
         'identity': {'type': 'string', 'enum': sorted(IDENTITIES), 'description': '仅login问卷短填空可绑定校内身份自动填充；公开问卷省略。'},
         'show_when': {'type': 'array', 'maxItems': 16, 'description': '条件组之间为或，组内条件为且；只引用前面选择题的准确标题和选项。空数组取消显示条件。', 'items': {'type': 'array', 'minItems': 1, 'maxItems': 16, 'items': {'type': 'object', 'additionalProperties': False, 'required': ['question','operator','choice'], 'properties': {'question': {'type':'string'}, 'operator': {'type':'string','enum':['equals','includes','not_equals']}, 'choice': {'type':'string'}}}}},
         'finish_on': {'type': 'array', 'minItems': 1, 'maxItems': 80, 'items': {'type':'string'}, 'description': '选择这些选项后跳过所有后续题，保留提交按钮；不会自动提交。只用于选择题。'}}}
     shared = {'profile': {'type': 'string', 'enum': ['default', 'secondary']}, 'questionnaire_id': {'type': 'integer', 'minimum': 1}, 'revision': {'type': 'string', 'pattern': '^[a-f0-9]{24}$'}}
     definitions = {
-        'campus_survey_read': ('通过应用当前问卷登录会话读取指定问卷的服务器保存状态、题目、选项、必填、权限、revision及publish_blockers。优先于反复读取编辑器控件。', {'profile': shared['profile'], 'questionnaire_id': shared['questionnaire_id']}, ['questionnaire_id']),
+        'campus_survey_read': ('通过应用当前问卷登录会话读取指定问卷的服务器保存状态、题目、选项、必填、权限、revision及publish_blockers。优先于反复读取编辑器控件。', {'profile': shared['profile'], 'questionnaire_id': shared['questionnaire_id'], 'record_history': {'type':'boolean','description':'显式为true时，将本次服务器核验保存到当前真实会话的应用操作回执；不创建模型回复或提交答卷。'}}, ['questionnaire_id']),
         'propose_campus_survey_save': ('结构化保存整份问卷。新建省略编号；修改须先read取得编号和revision。full直接执行，confirm等待卡片。服务器回读verified且saved才代表保存成功，默认不发布。已有答卷拒绝结构修改，失败后沿用返回的编号，不重复新建。', {**shared, 'summary': {'type':'string','maxLength':500,'description':'可选任务摘要，不影响题目设计或执行权限。'}, 'design': {'type': 'object', 'additionalProperties': False, 'required': ['title', 'access', 'questions'], 'properties': {
+            'constraints': {'type': 'object', 'additionalProperties': False, 'description': '把用户明确的外观及跳转要求列为保存前硬约束。要求非表格填空时plain_inputs=true；列出必须条件显示的全部题目标题，拒绝仅写文字提示的假跳转。', 'properties': {'plain_inputs': {'type': 'boolean'}, 'conditional_questions': {'type': 'array', 'minItems': 1, 'maxItems': 80, 'items': {'type': 'string'}}}},
             'title': {'type': 'string', 'maxLength': 200}, 'description': {'type': 'string', 'maxLength': 5000}, 'access': {'type': 'string', 'enum': ['public', 'login']},
             'questions': {'type': 'array', 'items': question, 'minItems': 1, 'maxItems': 80}}}}, ['design']),
         'propose_campus_survey_publish': ('发布用户已授权的指定问卷；使用read返回的最新编号和revision。full直接执行，confirm等待卡片。回读published=true及fill_url才能报告可发放。不会发送邀请或提交答卷。', shared, ['questionnaire_id', 'revision'])}

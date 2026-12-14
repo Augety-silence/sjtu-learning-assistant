@@ -4,6 +4,8 @@ from .campus_web import CampusWebError
 from .campus_survey_text import plain_text
 
 NUMERIC_FORMATS = {
+    'positive_integer': r'^[1-9][0-9]*$',
+    'integer_min4': r'^(?:[4-9]|[1-9][0-9]+)$',
     'nonnegative_integer': r'^(?:0|[1-9][0-9]*)$',
     'nonnegative_decimal': r'^(?:0|[1-9][0-9]*)(?:[.][0-9]+)?$',
     'hundreds': r'^(?:0|[1-9][0-9]*00)$',

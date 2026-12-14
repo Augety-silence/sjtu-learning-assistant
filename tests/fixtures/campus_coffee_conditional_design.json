@@ -1,0 +1,584 @@
+{
+  "title": "上海高校咖啡消费与校园学期卡调研问卷",
+  "access": "public",
+  "questions": [
+    {
+      "title": "1. 您的年龄",
+      "kind": "single_choice",
+      "required": true,
+      "description": "请选择年龄层；不同年龄层的回答都会保留。",
+      "layout": {
+        "row": 1,
+        "col": 1,
+        "width": 24
+      },
+      "choices": [
+        "17岁及以下",
+        "18—20岁",
+        "21—23岁",
+        "24—26岁",
+        "27岁及以上"
+      ]
+    },
+    {
+      "title": "2. 每月生活费预算（元）",
+      "kind": "short_text",
+      "required": true,
+      "description": "请填整百金额，例如2000、2500、3000。",
+      "layout": {
+        "row": 2,
+        "col": 1,
+        "width": 24
+      },
+      "format": "hundreds"
+    },
+    {
+      "title": "3. 未来120天预计在校天数（天）",
+      "kind": "short_text",
+      "required": true,
+      "description": "请填写0至120的整数。",
+      "layout": {
+        "row": 3,
+        "col": 1,
+        "width": 24
+      },
+      "format": "days_120"
+    },
+    {
+      "title": "4. 近30天瑞幸咖啡消费杯数",
+      "kind": "single_choice",
+      "required": true,
+      "description": "只计您本人购买并饮用的咖啡；选择4杯及以上后填写准确杯数。",
+      "layout": {
+        "row": 4,
+        "col": 1,
+        "width": 24
+      },
+      "choices": [
+        "0杯",
+        "1杯",
+        "2杯",
+        "3杯",
+        "4杯及以上"
+      ]
+    },
+    {
+      "title": "4a. 近30天瑞幸咖啡的准确杯数（杯）",
+      "kind": "short_text",
+      "required": true,
+      "description": "请填写至少4杯的准确数量。",
+      "layout": {
+        "row": 5,
+        "col": 1,
+        "width": 24
+      },
+      "format": "integer_min4",
+      "show_when": [
+        [
+          {
+            "question": "4. 近30天瑞幸咖啡消费杯数",
+            "operator": "equals",
+            "choice": "4杯及以上"
+          }
+        ]
+      ]
+    },
+    {
+      "title": "5. 近30天是否购买并饮用其他品牌咖啡",
+      "kind": "single_choice",
+      "required": true,
+      "description": "其他品牌合计，不包含瑞幸。",
+      "layout": {
+        "row": 6,
+        "col": 1,
+        "width": 24
+      },
+      "choices": [
+        "是",
+        "否"
+      ]
+    },
+    {
+      "title": "5a. 近30天其他品牌咖啡的准确杯数（杯）",
+      "kind": "short_text",
+      "required": true,
+      "description": "请填写所有其他品牌合计杯数，至少1杯。",
+      "layout": {
+        "row": 7,
+        "col": 1,
+        "width": 24
+      },
+      "format": "positive_integer",
+      "show_when": [
+        [
+          {
+            "question": "5. 近30天是否购买并饮用其他品牌咖啡",
+            "operator": "equals",
+            "choice": "是"
+          }
+        ]
+      ]
+    },
+    {
+      "title": "6. 近30天瑞幸每杯平均实付价（元/杯）",
+      "kind": "short_text",
+      "required": true,
+      "description": "优惠后的平均实付价；只计饮品，不包含会员卡费。",
+      "layout": {
+        "row": 8,
+        "col": 1,
+        "width": 24
+      },
+      "format": "nonnegative_decimal",
+      "show_when": [
+        [
+          {
+            "question": "4. 近30天瑞幸咖啡消费杯数",
+            "operator": "equals",
+            "choice": "1杯"
+          }
+        ],
+        [
+          {
+            "question": "4. 近30天瑞幸咖啡消费杯数",
+            "operator": "equals",
+            "choice": "2杯"
+          }
+        ],
+        [
+          {
+            "question": "4. 近30天瑞幸咖啡消费杯数",
+            "operator": "equals",
+            "choice": "3杯"
+          }
+        ],
+        [
+          {
+            "question": "4. 近30天瑞幸咖啡消费杯数",
+            "operator": "equals",
+            "choice": "4杯及以上"
+          }
+        ]
+      ]
+    },
+    {
+      "title": "7. 近30天其他品牌每杯平均实付价（元/杯）",
+      "kind": "short_text",
+      "required": true,
+      "description": "其他品牌总实付金额÷总杯数，只计饮品费用。",
+      "layout": {
+        "row": 9,
+        "col": 1,
+        "width": 24
+      },
+      "format": "nonnegative_decimal",
+      "show_when": [
+        [
+          {
+            "question": "5. 近30天是否购买并饮用其他品牌咖啡",
+            "operator": "equals",
+            "choice": "是"
+          }
+        ]
+      ]
+    },
+    {
+      "title": "8. 购买咖啡的考虑因素",
+      "kind": "matrix_single_choice",
+      "required": true,
+      "description": "以下因素对您购买咖啡有多重要？平时不喝咖啡也可按您可能购买时的考虑作答。",
+      "rows": [
+        "提神效果",
+        "快速补给",
+        "口味稳定",
+        "停留空间",
+        "品牌审美",
+        "同伴社交"
+      ],
+      "choices": [
+        "1 完全不重要",
+        "2 不太重要",
+        "3 一般",
+        "4 比较重要",
+        "5 非常重要"
+      ],
+      "layout": {
+        "row": 10,
+        "col": 1,
+        "width": 24
+      }
+    },
+    {
+      "title": "9. 价格与领券习惯",
+      "kind": "matrix_single_choice",
+      "required": true,
+      "description": "您在多大程度上同意以下说法？",
+      "rows": [
+        "如果其他品牌咖啡更便宜，我会考虑更换购买品牌。",
+        "购买咖啡前，我习惯查看优惠券或比较不同品牌的实付价。"
+      ],
+      "choices": [
+        "1 非常不同意",
+        "2 比较不同意",
+        "3 既不同意也不反对",
+        "4 比较同意",
+        "5 非常同意"
+      ],
+      "layout": {
+        "row": 11,
+        "col": 1,
+        "width": 24
+      }
+    },
+    {
+      "title": "10. 单杯咖啡：太便宜（元）",
+      "kind": "short_text",
+      "required": true,
+      "description": "低到担心质量或权益可靠性，不愿购买。",
+      "layout": {
+        "row": 12,
+        "col": 1,
+        "width": 6
+      },
+      "format": "nonnegative_decimal"
+    },
+    {
+      "title": "10. 单杯咖啡：划算（元）",
+      "kind": "short_text",
+      "required": true,
+      "description": "您认为价格合适。",
+      "layout": {
+        "row": 12,
+        "col": 7,
+        "width": 6
+      },
+      "format": "nonnegative_decimal"
+    },
+    {
+      "title": "10. 单杯咖啡：偏贵（元）",
+      "kind": "short_text",
+      "required": true,
+      "description": "有些贵，但仍可能购买。",
+      "layout": {
+        "row": 12,
+        "col": 13,
+        "width": 6
+      },
+      "format": "nonnegative_decimal"
+    },
+    {
+      "title": "10. 单杯咖啡：太贵（元）",
+      "kind": "short_text",
+      "required": true,
+      "description": "您认为贵到不会购买。",
+      "layout": {
+        "row": 12,
+        "col": 19,
+        "width": 6
+      },
+      "format": "nonnegative_decimal"
+    },
+    {
+      "title": "11. 学期卡一次性卡费：太便宜（元）",
+      "kind": "short_text",
+      "required": true,
+      "description": "低到担心质量或权益可靠性，不愿购买。",
+      "layout": {
+        "row": 13,
+        "col": 1,
+        "width": 6
+      },
+      "format": "nonnegative_decimal"
+    },
+    {
+      "title": "11. 学期卡一次性卡费：划算（元）",
+      "kind": "short_text",
+      "required": true,
+      "description": "您认为价格合适。",
+      "layout": {
+        "row": 13,
+        "col": 7,
+        "width": 6
+      },
+      "format": "nonnegative_decimal"
+    },
+    {
+      "title": "11. 学期卡一次性卡费：偏贵（元）",
+      "kind": "short_text",
+      "required": true,
+      "description": "有些贵，但仍可能购买。",
+      "layout": {
+        "row": 13,
+        "col": 13,
+        "width": 6
+      },
+      "format": "nonnegative_decimal"
+    },
+    {
+      "title": "11. 学期卡一次性卡费：太贵（元）",
+      "kind": "short_text",
+      "required": true,
+      "description": "您认为贵到不会购买。",
+      "layout": {
+        "row": 13,
+        "col": 19,
+        "width": 6
+      },
+      "format": "nonnegative_decimal"
+    },
+    {
+      "title": "12. 维持现行优惠：未来120天瑞幸消费计划（杯）",
+      "kind": "short_text",
+      "required": true,
+      "description": "假设不推出新的校园方案，现有9.9元等常态优惠维持不变。",
+      "layout": {
+        "row": 14,
+        "col": 1,
+        "width": 24
+      },
+      "format": "nonnegative_integer"
+    },
+    {
+      "title": "13. 维持现行优惠：未来120天其他品牌消费计划（杯）",
+      "kind": "short_text",
+      "required": true,
+      "description": "请填其他品牌合计杯数；预计不消费填0。",
+      "layout": {
+        "row": 15,
+        "col": 1,
+        "width": 24
+      },
+      "format": "nonnegative_integer"
+    },
+    {
+      "title": "14. 方案A：普惠学期卡是否采用",
+      "kind": "single_choice",
+      "required": true,
+      "description": "29元开卡，指定饮品7.9元/杯，120天内最多48次，面向全体符合问卷资格的学生。 您会支付29元开卡并采用该方案吗？",
+      "layout": {
+        "row": 16,
+        "col": 1,
+        "width": 24
+      },
+      "choices": [
+        "是",
+        "否"
+      ]
+    },
+    {
+      "title": "15. 方案A：普惠学期卡消费计划（杯）",
+      "kind": "short_text",
+      "required": true,
+      "description": "采用该方案后，未来一学期（120天）预计购买的瑞幸总杯数。可超过优惠权益次数上限。",
+      "layout": {
+        "row": 17,
+        "col": 1,
+        "width": 24
+      },
+      "format": "nonnegative_integer",
+      "show_when": [
+        [
+          {
+            "question": "14. 方案A：普惠学期卡是否采用",
+            "operator": "equals",
+            "choice": "是"
+          }
+        ]
+      ]
+    },
+    {
+      "title": "16. 方案B：定向学期卡是否采用",
+      "kind": "single_choice",
+      "required": true,
+      "description": "29元开卡，指定饮品7.9元/杯，120天内最多48次，仅近30天瑞幸消费少于4杯的学生可参加。 您会支付29元开卡并采用该方案吗？",
+      "layout": {
+        "row": 18,
+        "col": 1,
+        "width": 24
+      },
+      "choices": [
+        "是",
+        "否"
+      ],
+      "show_when": [
+        [
+          {
+            "question": "4. 近30天瑞幸咖啡消费杯数",
+            "operator": "equals",
+            "choice": "0杯"
+          }
+        ],
+        [
+          {
+            "question": "4. 近30天瑞幸咖啡消费杯数",
+            "operator": "equals",
+            "choice": "1杯"
+          }
+        ],
+        [
+          {
+            "question": "4. 近30天瑞幸咖啡消费杯数",
+            "operator": "equals",
+            "choice": "2杯"
+          }
+        ],
+        [
+          {
+            "question": "4. 近30天瑞幸咖啡消费杯数",
+            "operator": "equals",
+            "choice": "3杯"
+          }
+        ]
+      ]
+    },
+    {
+      "title": "17. 方案B：定向学期卡消费计划（杯）",
+      "kind": "short_text",
+      "required": true,
+      "description": "采用该方案后，未来一学期（120天）预计购买的瑞幸总杯数。可超过优惠权益次数上限。",
+      "layout": {
+        "row": 19,
+        "col": 1,
+        "width": 24
+      },
+      "format": "nonnegative_integer",
+      "show_when": [
+        [
+          {
+            "question": "4. 近30天瑞幸咖啡消费杯数",
+            "operator": "equals",
+            "choice": "0杯"
+          },
+          {
+            "question": "16. 方案B：定向学期卡是否采用",
+            "operator": "equals",
+            "choice": "是"
+          }
+        ],
+        [
+          {
+            "question": "4. 近30天瑞幸咖啡消费杯数",
+            "operator": "equals",
+            "choice": "1杯"
+          },
+          {
+            "question": "16. 方案B：定向学期卡是否采用",
+            "operator": "equals",
+            "choice": "是"
+          }
+        ],
+        [
+          {
+            "question": "4. 近30天瑞幸咖啡消费杯数",
+            "operator": "equals",
+            "choice": "2杯"
+          },
+          {
+            "question": "16. 方案B：定向学期卡是否采用",
+            "operator": "equals",
+            "choice": "是"
+          }
+        ],
+        [
+          {
+            "question": "4. 近30天瑞幸咖啡消费杯数",
+            "operator": "equals",
+            "choice": "3杯"
+          },
+          {
+            "question": "16. 方案B：定向学期卡是否采用",
+            "operator": "equals",
+            "choice": "是"
+          }
+        ]
+      ]
+    },
+    {
+      "title": "18. 方案C：两次获客券是否采用",
+      "kind": "single_choice",
+      "required": true,
+      "description": "无开卡费，前两杯指定饮品4.9元/杯，须在前30天使用，随后恢复现行优惠。实际活动面向近30天瑞幸<4杯者；本题请所有人假设自己已获得该券。 假设您已获得该券，您会采用并使用至少一次优惠吗？",
+      "layout": {
+        "row": 20,
+        "col": 1,
+        "width": 24
+      },
+      "choices": [
+        "是",
+        "否"
+      ]
+    },
+    {
+      "title": "19. 方案C：两次获客券消费计划（杯）",
+      "kind": "short_text",
+      "required": true,
+      "description": "采用该方案后，未来一学期（120天）预计购买的瑞幸总杯数。可超过优惠权益次数上限。",
+      "layout": {
+        "row": 21,
+        "col": 1,
+        "width": 24
+      },
+      "format": "nonnegative_integer",
+      "show_when": [
+        [
+          {
+            "question": "18. 方案C：两次获客券是否采用",
+            "operator": "equals",
+            "choice": "是"
+          }
+        ]
+      ]
+    },
+    {
+      "title": "20. 方案D：联名尝鲜是否采用",
+      "kind": "single_choice",
+      "required": true,
+      "description": "无开卡费，指定联名饮品单次减2元，120天内限1次，附赠联名小物，面向全体符合问卷资格的学生。 您会采用并购买一次享受该优惠的联名饮品吗？",
+      "layout": {
+        "row": 22,
+        "col": 1,
+        "width": 24
+      },
+      "choices": [
+        "是",
+        "否"
+      ]
+    },
+    {
+      "title": "21. 方案D：联名尝鲜消费计划（杯）",
+      "kind": "short_text",
+      "required": true,
+      "description": "采用该方案后，未来一学期（120天）预计购买的瑞幸总杯数。可超过优惠权益次数上限。",
+      "layout": {
+        "row": 23,
+        "col": 1,
+        "width": 24
+      },
+      "format": "nonnegative_integer",
+      "show_when": [
+        [
+          {
+            "question": "20. 方案D：联名尝鲜是否采用",
+            "operator": "equals",
+            "choice": "是"
+          }
+        ]
+      ]
+    }
+  ],
+  "description": "同学您好！本问卷了解上海高校在读学生的咖啡消费与校园优惠偏好。请根据实际情况回答；后面的方案均为研究假设。参与自愿，无需填写姓名或联系方式，您可随时停止填写。年龄分组用于统计，不筛除任何年龄层。\n杯数只计本人购买并饮用的咖啡，未来一学期按120天估计。题目会随前面选择自动显示；不适用的题目无需作答或填0。金额以人民币元计，均价只计饮品费用。\n心理价位分别填写单杯咖啡和学期卡一次性卡费，两组各有太便宜、划算、偏贵、太贵四个金额，可相同。单杯指优惠后实付价；学期卡假设有效120天、指定饮品7.9元/杯、最多48次，卡费另付。\n所有方案分别与维持现行9.9元等常态优惠比较，互不叠加。定向学期卡仅向近30天瑞幸消费0至3杯者显示；方案C仍按全员假设已获得两次获客券作答。每套方案只在选择采用后填写预计瑞幸总杯数。\n感谢您的参与！",
+  "constraints": {
+    "plain_inputs": true,
+    "conditional_questions": [
+      "4a. 近30天瑞幸咖啡的准确杯数（杯）",
+      "5a. 近30天其他品牌咖啡的准确杯数（杯）",
+      "6. 近30天瑞幸每杯平均实付价（元/杯）",
+      "7. 近30天其他品牌每杯平均实付价（元/杯）",
+      "15. 方案A：普惠学期卡消费计划（杯）",
+      "16. 方案B：定向学期卡是否采用",
+      "17. 方案B：定向学期卡消费计划（杯）",
+      "19. 方案C：两次获客券消费计划（杯）",
+      "21. 方案D：联名尝鲜消费计划（杯）"
+    ]
+  }
+}

@@ -3438,6 +3438,7 @@ class DashboardService:
                 if message.trace_id and message.created_at is not None:
                     turn_times.setdefault(message.trace_id, []).append(message.created_at)
             from .chat_task_state import active_session_task
+            from .campus_operation_receipts import read_receipts
             return {
                 "id": row.id,
                 "active_task": active_session_task(session, session_id),
@@ -3447,6 +3448,7 @@ class DashboardService:
                 "preset_id": self._get_preset(row.preset_id).id,
                 "created_at": to_shanghai(row.created_at),
                 "updated_at": to_shanghai(row.updated_at),
+                "operation_receipts": read_receipts(session, session_id),
                 "messages": [
                     self._chat_message_dto(
                         message,
@@ -3530,6 +3532,10 @@ class DashboardService:
         if attachment_ids and (CONFIG_INTENT.search(content) or REF_IN_TEXT.search(text)):
             raise DashboardError('配置消息请只粘贴文本，先移除附件；截图和文档中的敏感信息尚未完成本地脱敏。', category='privacy', retryable=False)
         return text
+
+    def _record_campus_receipt(self, scope, action, result, identity):
+        from .campus_operation_receipts import record_receipt
+        return record_receipt(self.engine, scope, action, result, identity)
 
     def _campus_web_client(self):
         from .campus_web_automation import CampusWebClient
