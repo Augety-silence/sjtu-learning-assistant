@@ -13,8 +13,9 @@ import threading
 from .campus_web import CampusWebError
 from .campus_survey_text import plain_text, choice_details
 from .campus_survey_logic import validate_logic, compile_logic, read_logic
+from .campus_survey_compound import NUMERIC_FORMATS, validate_compound, compound_summary, compile_compound
 
-KINDS = {'short_text': 1, 'long_text': 1, 'single_choice': 3, 'multiple_choice': 2, 'number': 5}
+KINDS = {'short_text': 1, 'long_text': 1, 'single_choice': 3, 'multiple_choice': 2, 'number': 5, 'numeric_fields': 8, 'matrix_single_choice': 10}
 IDENTITIES = {'name', 'mobile', 'code', 'email', 'organization'}
 BASE = 'https://wj.sjtu.edu.cn'
 
@@ -49,17 +50,18 @@ def validate_design(value):
         raise error('问卷需要 1 至 80 道题目。')
     result = []; previous = {}
     for item in questions:
-        if type(item) is not dict or set(item) - {'title', 'kind', 'choices', 'required', 'identity', 'description', 'min', 'max', 'step', 'precision', 'show_when', 'finish_on'}:
+        if type(item) is not dict or set(item) - {'title', 'kind', 'choices', 'required', 'identity', 'description', 'min', 'max', 'step', 'precision', 'show_when', 'finish_on', 'fields', 'rows'}:
             raise error('题目字段无效。')
         kind = item.get('kind'); identity = item.get('identity')
         if kind not in KINDS:
-            raise error('当前问卷工具支持普通填空、多行填空、单选、多选和数字题。')
+            raise error('当前问卷工具支持填空、单选、多选、数字、单行数字表格和矩阵单选题。')
         required = item.get('required', True)
         if type(required) is not bool:
             raise error('required 必须是布尔值。')
         question = {'title': text(item.get('title'), 500, '题目标题'), 'kind': kind, 'required': required}
         if item.get('description'):
             question['description'] = text(item['description'], 5000, '题目说明')
+        question.update(validate_compound(item, text))
         if kind == 'number':
             for field in ('min', 'max', 'step'):
                 if field in item:
@@ -90,7 +92,7 @@ def validate_design(value):
             else: question.pop('description', None)
             if len(set(question['choices'])) != len(options):
                 raise error('选择题不能有重复选项。')
-        elif item.get('choices'):
+        elif kind != 'matrix_single_choice' and item.get('choices'):
             raise error('填空题不能指定选项。')
         question.update(validate_logic(dict(item, **question, input_choices=item.get('choices', [])), previous))
         result.append(question)
@@ -109,10 +111,15 @@ def ordered(questions):
 
 def question_summary(q):
     option = q.get('option') or {}
-    kind = {1: 'long_text' if option.get('multiline') else 'short_text', 3: 'single_choice', 2: 'multiple_choice', 5: 'number'}.get(q.get('type'), 'unsupported')
+    kind = {1: 'long_text' if option.get('multiline') else 'short_text', 3: 'single_choice', 2: 'multiple_choice', 5: 'number', 8: 'numeric_fields', 10: 'matrix_single_choice'}.get(q.get('type'), 'unsupported')
     result = {'title': plain_text(q.get('title', '')), 'kind': kind, 'required': bool(q.get('required')), 'question_id': q['id']}
     if q.get('type') in {2, 3}:
         result['choices'] = [plain_text(i.get('title', '')) for i in option.get('items', [])]
+    if q.get('type') in {8, 10}:
+        try:
+            result.update(compound_summary(q))
+        except CampusWebError:
+            result['kind'] = 'unsupported'
     if q.get('description'):
         result['description'] = plain_text(q['description'])
     if q.get('type') == 5:
@@ -128,6 +135,8 @@ def question_summaries(questions, *, strict=False):
     previous = {}; result = []
     for question in ordered(questions):
         value = question_summary(question)
+        if strict and value['kind'] == 'unsupported':
+            raise error('既有问卷包含不支持的题型或复合字段配置，不能整体重写。')
         try:
             groups = read_logic(question, previous)
             if groups: value['show_when'] = groups
@@ -147,7 +156,7 @@ def make_plan(design, meta, existing):
     """保留题目ID与旧选项值，未表达的字段保留；已有答卷不允许结构修改。"""
     old = ordered(existing)
     question_summaries(old, strict=True)
-    if any(q.get('type') not in {1, 2, 3, 5} for q in old):
+    if any(q.get('type') not in {1, 2, 3, 5, 8, 10} for q in old):
         raise error('既有问卷包含本工具尚不支持的题型，不能整体重写。')
     by_title = {plain_text(q.get('title', '')): q for q in old}
     if len(by_title) != len(old):
@@ -175,6 +184,8 @@ def make_plan(design, meta, existing):
             q['hint'] = '请输入数字'
             option.update(limit_min='min' in item, min=item.get('min', 0), limit_max='max' in item, max=item.get('max', 100),
                           step=item['step'], precision=item['precision'], is_percent=False)
+        elif code in {8, 10}:
+            compile_compound(item, q)
         else:
             prior = {plain_text(i.get('title', '')): i for i in option.get('items', [])}
             # 仅为旧备注中明确重复的选项说明保留原value，避免格式修复生成新选项。
@@ -250,7 +261,8 @@ class QuestionnaireService:
             blockers.append('题目布局或总行数无效。')
         placeholders = ('【本轮卡费】', '【本轮杯价】')
         for question in summaries:
-            contents = (question['title'], question.get('description', ''), *question.get('choices', []))
+            contents = (question['title'], question.get('description', ''), *question.get('choices', []),
+                        *question.get('rows', []), *(field['title'] for field in question.get('fields', [])))
             if any(token in content for token in placeholders for content in contents):
                 blockers.append(question['title'] + '包含未替换的价格占位符。')
         return {'questionnaire_id': qid, 'title': meta.get('name'), 'revision': revision(meta, questions),
@@ -303,6 +315,8 @@ def tool_schemas():
         'min': {'type': 'number'}, 'max': {'type': 'number'}, 'step': {'type': 'number', 'exclusiveMinimum': 0},
         'precision': {'type': 'integer', 'minimum': 0, 'maximum': 6},
         'required': {'type': 'boolean'}, 'choices': {'type': 'array', 'items': {'type': 'string'}, 'maxItems': 80},
+        'fields': {'type': 'array', 'minItems': 2, 'maxItems': 20, 'description': '仅numeric_fields：同一题的多个数字字段，固定一行；format指定非负整数、非负金额、整百金额或0至120整数。', 'items': {'type': 'object', 'additionalProperties': False, 'required': ['title', 'format'], 'properties': {'title': {'type': 'string', 'maxLength': 500}, 'format': {'type': 'string', 'enum': list(NUMERIC_FORMATS)}}}},
+        'rows': {'type': 'array', 'minItems': 2, 'maxItems': 80, 'items': {'type': 'string', 'maxLength': 500}, 'description': '仅matrix_single_choice：每行从choices中单选；不设置默认选择。'},
         'identity': {'type': 'string', 'enum': sorted(IDENTITIES), 'description': '仅login问卷短填空可绑定校内身份自动填充；公开问卷省略。'},
         'show_when': {'type': 'array', 'maxItems': 16, 'description': '条件组之间为或，组内条件为且；只引用前面选择题的准确标题和选项。空数组取消显示条件。', 'items': {'type': 'array', 'minItems': 1, 'maxItems': 16, 'items': {'type': 'object', 'additionalProperties': False, 'required': ['question','operator','choice'], 'properties': {'question': {'type':'string'}, 'operator': {'type':'string','enum':['equals','includes','not_equals']}, 'choice': {'type':'string'}}}}},
         'finish_on': {'type': 'array', 'minItems': 1, 'maxItems': 80, 'items': {'type':'string'}, 'description': '选择这些选项后跳过所有后续题，保留提交按钮；不会自动提交。只用于选择题。'}}}

@@ -317,3 +317,115 @@ def test_unresolved_prices_can_save_draft_but_cannot_publish(tmp_path, location)
         assert ('release', 1) not in p.calls
     finally:
         b.vault.close()
+
+def compound_design():
+    return {'title': '复合问卷', 'access': 'public', 'questions': [
+        {'title': '生活费与在校安排', 'kind': 'numeric_fields', 'required': True,
+         'fields': [{'title': '月生活费（元）', 'format': 'hundreds'},
+                    {'title': '在校天数', 'format': 'days_120'}], 'show_when': []},
+        {'title': '考虑因素', 'kind': 'matrix_single_choice', 'required': True,
+         'rows': ['提神', '口味'], 'choices': ['1 不重要', '2 一般', '3 重要'], 'show_when': []}]}
+
+
+def test_compound_roundtrip_uses_native_types_and_one_row_per_question(tmp_path):
+    p = Platform(); b = CampusWebBroker(tmp_path, lambda: p, access_provider=lambda: 'full')
+    try:
+        saved = dispatch(b, 'survey_save', {'design': compound_design()})['execution']
+        assert saved['saved'] and saved['verified'] and saved['layout_valid']
+        assert p.meta[1]['row_count'] == 2
+        table, matrix = p.questions[1]
+        assert table['type'] == 8 and table['option']['max_rows'] == 1
+        assert len(table['option']['columns']) == 2
+        assert matrix['type'] == 10 and len(matrix['option']['items']) == 2
+        assert matrix['option']['default'] is None
+        assert not table.get('visible_logic') and not matrix.get('visible_logic')
+        assert saved['questions'][0]['fields'] == compound_design()['questions'][0]['fields']
+        assert saved['questions'][1]['rows'] == ['提神', '口味']
+        rebuilt = dict(title=saved['title'], access=saved['access'],
+                       questions=[{k: v for k, v in q.items() if k != 'question_id'} for q in saved['questions']])
+        again = dispatch(b, 'survey_save', dict(design=rebuilt, questionnaire_id=1, revision=saved['revision']))['execution']
+        assert again['questions'] == saved['questions']
+        assert dispatch(b, 'survey_publish', dict(questionnaire_id=1, revision=again['revision']))['execution']['published']
+    finally:
+        b.vault.close()
+
+
+@pytest.mark.parametrize('kind,accepted,rejected', [
+    ('nonnegative_integer', ['0', '1', '49', '120', '1000'], ['-1', '1.5', '', '1e3']),
+    ('nonnegative_decimal', ['0', '0.0', '7.9', '29', '120.50'], ['-1', '', '1e3', 'NaN']),
+    ('hundreds', ['0', '100', '2000', '2500'], ['-100', '50', '2550', '2000.5']),
+    ('days_120', ['0', '1', '99', '100', '119', '120'], ['-1', '121', '1000', '1.5']),
+])
+def test_compound_numeric_formats_enforce_document_bounds(kind, accepted, rejected):
+    import re
+    from sjtu_learning_assistant.campus_survey_compound import NUMERIC_FORMATS
+    pattern = NUMERIC_FORMATS[kind]
+    assert all(re.fullmatch(pattern, value) for value in accepted)
+    assert not any(re.fullmatch(pattern, value) for value in rejected)
+
+
+@pytest.mark.parametrize('mutation', [
+    lambda d: d['questions'][0]['fields'][0].update(format='arbitrary_regex'),
+    lambda d: d['questions'][0]['fields'][0].update(regex='.*'),
+    lambda d: d['questions'][0]['fields'].append(deepcopy(d['questions'][0]['fields'][0])),
+    lambda d: d['questions'][0].update(choices=['是', '否']),
+    lambda d: d['questions'][0].update(rows=['一', '二']),
+    lambda d: d['questions'][1].update(fields=[{'title': '价格', 'format': 'hundreds'}]),
+    lambda d: d['questions'][1].update(rows=['提神', '提神']),
+    lambda d: d['questions'][1].update(choices=['1', '1']),
+    lambda d: d['questions'][1].update(rows=['提神']),
+    lambda d: d['questions'][1].update(default='1'),
+    lambda d: d['questions'][1].update(min=0),
+])
+def test_compound_invalid_or_mixed_structure_never_writes(mutation):
+    d = compound_design(); mutation(d)
+    with pytest.raises(CampusWebError):
+        validate_design(d)
+
+
+def test_compound_updates_preserve_values_and_protect_collected_answers():
+    d = validate_design(compound_design())
+    _, old = make_plan(d, {'id': 1}, [])
+    old[0]['option']['columns'][0]['dataIndex'] = 'preserved_field'
+    old[1]['option']['items'][0]['value'] = 'preserved_row'
+    old[1]['option']['columns'][0]['value'] = 'preserved_choice'
+    _, after = make_plan(d, {'id': 1, 'submit_count': 1}, old)
+    assert after[0]['option']['columns'][0]['dataIndex'] == 'preserved_field'
+    assert after[1]['option']['items'][0]['value'] == 'preserved_row'
+    assert after[1]['option']['columns'][0]['value'] == 'preserved_choice'
+    changed = compound_design(); changed['questions'][0]['fields'][0]['format'] = 'nonnegative_decimal'
+    with pytest.raises(CampusWebError, match='已有答卷'):
+        make_plan(validate_design(changed), {'id': 1, 'submit_count': 1}, old)
+    changed = compound_design(); changed['questions'][1]['rows'].reverse()
+    with pytest.raises(CampusWebError, match='已有答卷'):
+        make_plan(validate_design(changed), {'id': 1, 'submit_count': 1}, old)
+
+
+@pytest.mark.parametrize('mutation', [
+    lambda qs: qs[0]['option'].update(max_rows=2),
+    lambda qs: qs[0]['option']['columns'][0].update(regex='.+'),
+    lambda qs: qs[0]['option']['columns'][0].update(select=['选项']),
+    lambda qs: qs[1]['option'].update(default='option1'),
+    lambda qs: qs[1]['option']['items'][1].update(value=qs[1]['option']['items'][0]['value']),
+])
+def test_unknown_compound_configuration_cannot_be_rewritten(mutation):
+    d = validate_design(compound_design()); _, old = make_plan(d, {'id': 1}, [])
+    mutation(old)
+    with pytest.raises(CampusWebError, match='不支持'):
+        make_plan(d, {'id': 1}, old)
+
+
+@pytest.mark.parametrize('location', ['field', 'matrix_row', 'matrix_choice'])
+def test_compound_unresolved_price_is_a_publish_blocker(tmp_path, location):
+    p = Platform(); b = CampusWebBroker(tmp_path, lambda: p, access_provider=lambda: 'full')
+    d = compound_design()
+    if location == 'field': d['questions'][0]['fields'][0]['title'] = '【本轮卡费】元'
+    elif location == 'matrix_row': d['questions'][1]['rows'][0] = '【本轮杯价】'
+    else: d['questions'][1]['choices'][0] = '【本轮杯价】元'
+    try:
+        before = dispatch(b, 'survey_save', {'design': d})['execution']
+        assert not before['publish_ready']
+        outcome = dispatch(b, 'survey_publish', dict(questionnaire_id=1, revision=before['revision']))
+        assert outcome['status'] == 'conflict' and ('release', 1) not in p.calls
+    finally:
+        b.vault.close()
