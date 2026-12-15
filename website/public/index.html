@@ -1,4 +1,4 @@
-<!doctype html><html data-site-release="20261215-6" lang="zh-CN" data-ui-release="2"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>学习助手 · 全功能交互演示</title></head><body><script>(function runtime(resources,excerpts=null,localResources=null,scrollMount=null,scrollModules=null,scrollPlan=null,scrollStyle=null,shuiyuanExcerpts=null){
+<!doctype html><html data-site-release="20261215-7" lang="zh-CN" data-ui-release="2"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>学习助手 · 全功能交互演示</title></head><body><script>(function runtime(resources,excerpts=null,localResources=null,scrollMount=null,scrollModules=null,scrollPlan=null,scrollStyle=null,shuiyuanExcerpts=null){
  window.__SJTU_SCROLL_SHOWCASE_ENABLED__=Boolean(scrollMount);
  window.__SJTU_LOCAL_EXCERPTS__=excerpts;
  window.__SJTU_LOCAL_RESOURCES__=localResources;
@@ -163,8 +163,8 @@
  document.open();document.write(main);document.close();
  if(scrollMount)scrollMount(scrollModules,scrollPlan,scrollStyle);
  /* sjtu-motion-start */
- document.documentElement.dataset.siteRelease='20261215-6';
- document.documentElement.dataset.effectsRelease='20261215-6';
+ document.documentElement.dataset.siteRelease='20261215-7';
+ document.documentElement.dataset.effectsRelease='20261215-7';
  const effectsBase=new URL('./',location.href);
  let filePreviewPromise=null, previewFetch=null, originalPreviewFetch=null;
  window.__SJTU_RESTORE_FILE_FETCH__=function(){if(previewFetch && window.fetch===previewFetch)window.fetch=originalPreviewFetch;previewFetch=null;};
@@ -196,12 +196,12 @@
   link.href=new URL('components.html',effectsBase).href;
  }
  const effectsStyle=document.createElement('link');
- effectsStyle.rel='stylesheet';effectsStyle.href=new URL('motion.css?v=20261215-6',effectsBase).href;
+ effectsStyle.rel='stylesheet';effectsStyle.href=new URL('motion.css?v=20261215-7',effectsBase).href;
  effectsStyle.dataset.sjtuEffects='true';document.head.append(effectsStyle);
- const recordingStyle=document.createElement('link');recordingStyle.rel='stylesheet';recordingStyle.href=new URL('recording-demo.css?v=20261215-6',effectsBase).href;document.head.append(recordingStyle);
+ const recordingStyle=document.createElement('link');recordingStyle.rel='stylesheet';recordingStyle.href=new URL('recording-demo.css?v=20261215-7',effectsBase).href;document.head.append(recordingStyle);
  for(const filename of ['particles.js','motion.js','recording-demo.js']){
   const enhancement=document.createElement('script');
-  enhancement.src=new URL(filename+'?v=20261215-6',effectsBase).href;
+  enhancement.src=new URL(filename+'?v=20261215-7',effectsBase).href;
   enhancement.async=false;enhancement.dataset.sjtuEffects='true';
   document.body.append(enhancement);
  }

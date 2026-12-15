@@ -17,6 +17,13 @@
   min-height: 0;
   overflow: hidden;
 }
+@media (max-width: 700px) {
+  #resources[data-recording] .story-preview {
+    aspect-ratio: auto;
+    height: 410px;
+    min-height: 410px;
+  }
+}
 
 .story-shell[data-sjtu-motion] {
   --sjtu-motion-ease: cubic-bezier(.22, 1, .36, 1);

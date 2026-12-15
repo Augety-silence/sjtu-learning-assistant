@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 
 const input = path.resolve(process.argv[2] || 'website/public/index.html');
 const output = path.resolve(process.argv[3] || input);
-const release = '20261215-6';
+const release = '20261215-7';
 let html = fs.readFileSync(input, 'utf8');
 if (!html.includes('getDownloadContent') || !html.includes('mountScrollShowcase')) {
   throw new Error('缺少既有15页介绍与下载实现');
