@@ -5,12 +5,13 @@
 }
 
 /* 真实录屏和文件阅读共享原模块窗口，宿主状态不遮住播放控件。 */
-#resources[data-recording] .story-windowbar,
-#resources[data-recording] .story-wait,
-#resources[data-recording] .story-status {
+.story-page[data-dom-demo] .story-windowbar,
+.story-page[data-dom-demo] .story-wait,
+.story-page[data-dom-demo] .story-status {
   display: none;
 }
-#resources .recording-host {
+.local-file-host,
+.survey-story-host {
   position: absolute;
   inset: 0;
   min-width: 0;
@@ -18,12 +19,16 @@
   overflow: hidden;
 }
 @media (max-width: 700px) {
-  #resources[data-recording] .story-preview {
+  .story-page[data-dom-demo] .story-preview {
     aspect-ratio: auto;
     height: 410px;
     min-height: 410px;
   }
 }
+.survey-story-host[hidden]{display:none}
+.ai-demo-picker{display:flex;flex-direction:column;gap:8px;margin-top:22px;color:#555;font-size:12px}
+.ai-demo-select{width:100%;max-width:330px;padding:9px 30px 9px 10px;border:1px solid #d3d3d3;border-radius:5px;background:#fff;color:#222;font:inherit}
+.ai-demo-select:focus-visible{outline:2px solid #333;outline-offset:3px}
 
 .story-shell[data-sjtu-motion] {
   --sjtu-motion-ease: cubic-bezier(.22, 1, .36, 1);

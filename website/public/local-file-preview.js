@@ -1,47 +1,15 @@
-/* 真实录屏与浏览器本地文件阅读；不修改应用网络或原始演示状态。 */
+/* 浏览器本机文件阅读；文件只在当前页面读取。 */
 (function () {
   'use strict';
-  if (window.__SJTU_RECORDING_DEMO__) window.__SJTU_RECORDING_DEMO__.cleanup();
-  var script = document.currentScript, base = new URL('.', script && script.src || document.baseURI);
-  var CHAPTERS = [[0, '附件与指令'], [2, '发送与读取'], [10, '解析问卷'], [150, '确认会话'], [205, '保存问卷'], [211, '发布问卷'], [245, '生成结果'], [284, '查看填写链接'], [292, '应用内浏览器'], [296, '扩大与滚动问卷']];
+  if (window.__SJTU_LOCAL_FILE_DEMO__) window.__SJTU_LOCAL_FILE_DEMO__.cleanup();
   var ACCEPT = '.pdf,.docx,.pptx,.png,.jpg,.jpeg,.md,.txt,.xlsx';
-  var host = null, root = null, video = null, ui = {}, listeners = [], observer = null, entries = [];
-  var mode = 'recording', active = false, closed = true, sourceLoaded = false, selected = null, error = '', previewKind = null;
-  var generation = 0, task = null, nativeRoot = null, nativeObserver = null, objectURL = null, desiredTime = null, instance = 0;
-  var reduced = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
+  var host = null, root = null, ui = {}, listeners = [], entries = [];
+  var active = false, closed = true, selected = null, error = '', previewKind = null;
+  var generation = 0, task = null, nativeRoot = null, nativeObserver = null, objectURL = null;
   function element(tag, className, text) { var node = document.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = text; return node; }
   function on(target, name, fn, options) { target.addEventListener(name, fn, options); listeners.push(function () { target.removeEventListener(name, fn, options); }); }
   function button(text, fn, className) { var node = element('button', className || 'rd-button', text); node.type = 'button'; on(node, 'click', fn); return node; }
-  function seconds(value) { var n = Math.max(0, Math.floor(value || 0)); return String(Math.floor(n / 60)).padStart(2, '0') + ':' + String(n % 60).padStart(2, '0'); }
-  function duration() { return video && Number.isFinite(video.duration) ? video.duration : 302.72; }
-  function chapterIndex() { var time = video && video.currentTime || 0, i = 0; while (i < CHAPTERS.length - 1 && time >= CHAPTERS[i + 1][0]) i++; return i; }
-  function snapshot() { return { ready: !!root && !closed, mode: mode, playing: !!video && !video.paused && !video.ended, chapter: CHAPTERS[chapterIndex()][1], fileCount: entries.length, previewKind: previewKind, error: error || null }; }
-  function recordingStatus(text) { if (ui.recordStatus) ui.recordStatus.textContent = text; }
-  function updatePlayback() {
-    if (!video || !ui.play) return;
-    var playing = !video.paused && !video.ended;
-    ui.play.textContent = playing ? '暂停' : video.ended ? '重新播放' : '播放';
-    ui.play.setAttribute('aria-label', playing ? '暂停录屏' : video.ended ? '重新播放录屏' : '播放录屏');
-    ui.time.textContent = seconds(video.currentTime) + ' / ' + seconds(duration());
-    ui.seek.max = String(duration()); ui.seek.value = String(video.currentTime || 0);
-    ui.seek.setAttribute('aria-valuetext', seconds(video.currentTime) + '，共 ' + seconds(duration()));
-    ui.chapters.forEach(function (node, i) { if (i === chapterIndex()) node.setAttribute('aria-current', 'step'); else node.removeAttribute('aria-current'); });
-  }
-  function loadSource() { if (!video || sourceLoaded) return; sourceLoaded = true; video.src = new URL('recording-flow.mp4', base).href; video.load(); }
-  function pausePlayback() { if (video) video.pause(); updatePlayback(); }
-  async function play() {
-    if (closed || !video || mode !== 'recording') return;
-    active = true; loadSource();
-    if (video.ended) video.currentTime = 0;
-    try { await video.play(); if (closed || !active || mode !== 'recording' || document.hidden) pausePlayback(); }
-    catch (failure) { if (failure.name === 'NotAllowedError' || failure.name === 'AbortError') recordingStatus('点击播放，继续观看完整流程。'); else { error = '录屏暂时无法播放，请重试。'; recordingStatus(error); } }
-  }
-  function seekTo(time) {
-    if (closed || !video) return;
-    active = true; loadSource(); desiredTime = Math.max(0, Math.min(duration(), Number(time) || 0));
-    if (video.readyState >= 1) { video.currentTime = desiredTime; desiredTime = null; }
-    updatePlayback();
-  }
+  function snapshot() { return { ready: !!root && !closed, mode: 'files', fileCount: entries.length, previewKind: previewKind, error: error || null }; }
   function cancelPreview() {
     generation++;
     if (task) { if (selected && selected.status === '正在读取') selected.status = '待预览'; task.abort(); task = null; }
@@ -50,15 +18,6 @@
     if (objectURL) { URL.revokeObjectURL(objectURL); objectURL = null; }
     previewKind = null;
     if (ui.preview) ui.preview.replaceChildren();
-  }
-  function setMode(next) {
-    if (closed || ['recording', 'files'].indexOf(next) === -1) return;
-    mode = next; error = ''; pausePlayback();
-    ui.recordTab.setAttribute('aria-selected', String(next === 'recording')); ui.filesTab.setAttribute('aria-selected', String(next === 'files'));
-    ui.recordTab.tabIndex = next === 'recording' ? 0 : -1; ui.filesTab.tabIndex = next === 'files' ? 0 : -1;
-    ui.recordPanel.hidden = next !== 'recording'; ui.filesPanel.hidden = next !== 'files';
-    if (next === 'recording') { cancelPreview(); if (active) loadSource(); }
-    else if (selected) openFile(selected); else showEmpty();
   }
   function showEmpty() { if (ui.preview) ui.preview.replaceChildren(element('p', 'rd-empty', '选择一个文件，开始阅读。')); ui.fileStatus.textContent = '支持 PDF、Word、PPT、图片、文本与 Excel。'; }
   function fileSize(value) { return value < 1024 * 1024 ? Math.max(1, Math.round(value / 1024)) + ' KB' : (value / (1024 * 1024)).toFixed(1) + ' MB'; }
@@ -165,10 +124,10 @@
     return { sheets: sheets, truncated: truncated || sheetNodes.length > 20 };
   }
   async function openFile(entry) {
-    if (closed || mode !== 'files') return;
+    if (closed) return;
     cancelPreview(); selected = entry; error = ''; var token = generation, controller = new AbortController(); task = controller;
     var extension = entry.extension; entry.status = '正在读取'; renderFiles(); ui.fileStatus.textContent = '正在读取 ' + entry.file.name; ui.preview.append(element('p', 'rd-empty', '正在打开文件…'));
-    function valid() { return !closed && token === generation && mode === 'files'; }
+    function valid() { return !closed && token === generation; }
     try {
       if (['pdf', 'docx', 'pptx', 'png', 'jpg', 'jpeg', 'md', 'txt', 'xlsx'].indexOf(extension) < 0) throw new Error('暂不支持此格式，请选择 PDF、DOCX、PPTX、图片、文本或 XLSX。');
       if (!entry.file.size) throw new Error('文件为空，请选择有内容的文件。');
@@ -224,37 +183,9 @@
   function mount(container) {
     if (!container || typeof container.appendChild !== 'function') return false;
     if (!closed && container === host && root && root.isConnected) return api;
-    cleanup(); closed = false; host = container; instance++; mode = 'recording'; error = ''; sourceLoaded = false; active = false;
-    root = element('section', 'recording-demo'); root.setAttribute('aria-label', '录屏流程与本机文件');
-    var tabs = element('div', 'rd-tabs'); tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', '资料体验方式');
-    ui.recordTab = button('真实流程', function () { setMode('recording'); }, 'rd-tab'); ui.filesTab = button('本机文件', function () { setMode('files'); }, 'rd-tab');
-    [ui.recordTab, ui.filesTab].forEach(function (tab, i) { tab.setAttribute('role', 'tab'); tab.setAttribute('aria-selected', String(!i)); tab.tabIndex = i ? -1 : 0; tab.id = 'rd-tab-' + instance + '-' + i; tab.setAttribute('aria-controls', 'rd-panel-' + instance + '-' + i); });
-    on(tabs, 'keydown', function (event) { if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return; event.preventDefault(); var next = mode === 'recording' ? 'files' : 'recording'; setMode(next); (next === 'files' ? ui.filesTab : ui.recordTab).focus(); });
-    tabs.append(ui.recordTab, ui.filesTab); root.append(tabs);
-    ui.recordPanel = element('div', 'rd-record-panel'); ui.filesPanel = element('div', 'rd-files-panel'); ui.filesPanel.hidden = true;
-    [ui.recordPanel, ui.filesPanel].forEach(function (panel, i) { panel.id = 'rd-panel-' + instance + '-' + i; panel.setAttribute('role', 'tabpanel'); panel.setAttribute('aria-labelledby', 'rd-tab-' + instance + '-' + i); });
-    var stage = element('div', 'rd-video-stage'); stage.tabIndex = 0; stage.setAttribute('aria-label', '真实录屏，空格播放或暂停，左右键跳转五秒');
-    video = element('video', 'rd-video'); video.preload = 'metadata'; video.playsInline = true; video.muted = true; video.poster = new URL('recording-poster.webp', base).href; video.setAttribute('aria-label', '从附件指令到发布和填写问卷的完整录屏');
-    stage.append(video); ui.recordPanel.append(stage);
-    on(stage, 'keydown', function (event) { if (event.key === ' ') { event.preventDefault(); video.paused ? play() : pausePlayback(); } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); seekTo(video.currentTime + (event.key === 'ArrowLeft' ? -5 : 5)); } });
-    var controls = element('div', 'rd-playback'); ui.play = button('播放', function () { video.paused ? play() : pausePlayback(); }, 'rd-play'); ui.time = element('span', 'rd-time');
-    ui.seek = element('input', 'rd-seek'); ui.seek.type = 'range'; ui.seek.min = '0'; ui.seek.max = '302.72'; ui.seek.step = '.1'; ui.seek.value = '0'; ui.seek.setAttribute('aria-label', '录屏时间'); on(ui.seek, 'input', function () { seekTo(ui.seek.value); });
-    var speed = element('select', 'rd-speed'); speed.setAttribute('aria-label', '播放速度'); [.5, 1, 1.5, 2, 4].forEach(function (rate) { var option = element('option', '', rate + '×'); option.value = String(rate); speed.append(option); }); speed.value = '1'; on(speed, 'change', function () { video.playbackRate = Number(speed.value); });
-    var fullscreen = button('全屏观看', async function () {
-      try {
-        if (stage.requestFullscreen) await stage.requestFullscreen();
-        else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen();
-        else recordingStatus('浏览器暂不支持全屏，可继续在当前页面观看。');
-      } catch (_) { recordingStatus('全屏未能打开，可继续在当前页面观看或再次尝试。'); }
-    }, 'rd-fullscreen');
-    fullscreen.setAttribute('aria-label', '全屏观看录屏');
-    controls.append(ui.play, ui.time, ui.seek, speed, fullscreen); ui.recordPanel.append(controls);
-    var chapters = element('nav', 'rd-chapters'); chapters.setAttribute('aria-label', '录屏章节'); ui.chapters = CHAPTERS.map(function (chapter) { var node = button(seconds(chapter[0]) + ' ' + chapter[1], function () { seekTo(chapter[0]); }, 'rd-chapter'); chapters.append(node); return node; }); ui.recordPanel.append(chapters);
-    ui.recordStatus = element('p', 'rd-record-status', '原始录屏完整回放 · 约 5 分钟'); ui.recordStatus.setAttribute('role', 'status'); ui.recordPanel.append(ui.recordStatus);
-    ['timeupdate', 'play', 'pause', 'ended', 'ratechange'].forEach(function (event) { on(video, event, updatePlayback); });
-    on(video, 'loadedmetadata', function () { if (desiredTime !== null) { video.currentTime = Math.min(duration(), desiredTime); desiredTime = null; } if (mode === 'recording') error = ''; updatePlayback(); });
-    on(video, 'waiting', function () { recordingStatus('正在加载录屏…'); }); on(video, 'playing', function () { recordingStatus('原始录屏完整回放 · 按实际过程保留等待'); }); on(video, 'ended', function () { recordingStatus('完整流程已播放结束。'); });
-    on(video, 'error', function () { var message = '录屏加载失败，请重新播放或稍后重试。'; if (mode === 'recording') error = message; recordingStatus(message); sourceLoaded = false; updatePlayback(); });
+    cleanup(); closed = false; host = container; error = ''; active = false;
+    root = element('section', 'local-file-demo'); root.setAttribute('aria-label', '本机文件预览');
+    ui.filesPanel = element('div', 'rd-files-panel');
     var fileToolbar = element('div', 'rd-file-toolbar'); ui.input = element('input', 'rd-file-input'); ui.input.type = 'file'; ui.input.multiple = true; ui.input.accept = ACCEPT; ui.input.setAttribute('aria-label', '选择本机文件');
     var choose = button('选择文件', function () { ui.input.click(); });
     ui.closePreview = button('关闭预览', function () { cancelPreview(); selected = null; error = ''; showEmpty(); renderFiles(); });
@@ -264,19 +195,17 @@
     on(ui.filesPanel, 'dragenter', function (event) { event.preventDefault(); depth++; ui.drop.classList.add('rd-dragging'); }); on(ui.filesPanel, 'dragover', function (event) { event.preventDefault(); if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'; });
     on(ui.filesPanel, 'dragleave', function () { depth = Math.max(0, depth - 1); if (!depth) ui.drop.classList.remove('rd-dragging'); }); on(ui.filesPanel, 'drop', function (event) { event.preventDefault(); depth = 0; ui.drop.classList.remove('rd-dragging'); addFiles(event.dataTransfer && event.dataTransfer.files); }); ui.filesPanel.append(ui.drop);
     ui.fileList = element('div', 'rd-file-list'); ui.fileList.setAttribute('aria-label', '已选择的文件'); ui.filesPanel.append(ui.fileList);
-    ui.preview = element('div', 'rd-file-preview'); ui.fileStatus = element('p', 'rd-file-status'); ui.fileStatus.setAttribute('role', 'status'); ui.filesPanel.append(ui.preview, ui.fileStatus); root.append(ui.recordPanel, ui.filesPanel); host.append(root); showEmpty(); renderFiles(); updatePlayback();
-    on(document, 'visibilitychange', function () { if (document.hidden) pausePlayback(); }); on(window, 'pagehide', function (event) { if (event.persisted) pause(); else cleanup(); });
-    if (window.IntersectionObserver) { observer = new IntersectionObserver(function (items) { if (items.some(function (item) { return !item.isIntersecting; })) { active = false; pausePlayback(); } }); observer.observe(host); }
+    ui.preview = element('div', 'rd-file-preview'); ui.fileStatus = element('p', 'rd-file-status'); ui.fileStatus.setAttribute('role', 'status'); ui.filesPanel.append(ui.preview, ui.fileStatus); root.append(ui.filesPanel); host.append(root); showEmpty(); renderFiles();
+    on(document, 'visibilitychange', function () { if (document.hidden) pause(); });
+    on(window, 'pagehide', function (event) { if (event.persisted) pause(); else cleanup(); });
     return api;
   }
-  function activate(options) { if (closed) return false; active = true; if (mode === 'recording') { loadSource(); if (options && options.autoplay && !reduced.matches && !document.hidden) play(); } else if (selected && selected.status === '待预览') openFile(selected); return snapshot(); }
-  function pause() { active = false; pausePlayback(); if (task && !closed) { cancelPreview(); renderFiles(); ui.preview.append(element('p', 'rd-empty', '读取已暂停，返回后继续。')); } return snapshot(); }
+  function activate() { if (closed) return false; active = true; if (selected && selected.status === '待预览') openFile(selected); return snapshot(); }
+  function pause() { active = false; if (task && !closed) { cancelPreview(); renderFiles(); ui.preview.append(element('p', 'rd-empty', '读取已暂停，返回后继续。')); } return snapshot(); }
   function cleanup() {
-    active = false; closed = true; cancelPreview();
-    if (video) { video.pause(); video.removeAttribute('src'); video.load(); }
-    if (observer) observer.disconnect(); observer = null; listeners.forEach(function (remove) { remove(); }); listeners = [];
-    if (root) root.remove(); root = null; host = null; video = null; ui = {}; entries = []; selected = null; error = ''; desiredTime = null; sourceLoaded = false;
+    active = false; closed = true; cancelPreview(); listeners.forEach(function (remove) { remove(); }); listeners = [];
+    if (root) root.remove(); root = null; host = null; ui = {}; entries = []; selected = null; error = '';
   }
   var api = { mount: mount, activate: activate, pause: pause, cleanup: cleanup, snapshot: snapshot };
-  window.__SJTU_RECORDING_DEMO__ = api;
+  window.__SJTU_LOCAL_FILE_DEMO__ = api;
 }());

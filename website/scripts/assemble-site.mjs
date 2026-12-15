@@ -9,8 +9,8 @@ const publicDir = path.join(repo, 'website/public');
 const homepage = path.join(publicDir, 'index.html');
 const html = fs.readFileSync(homepage, 'utf8');
 const release = html.match(/data-site-release="([^"]+)"/)?.[1];
-const assets = ['particles.js', 'motion.js', 'motion.css', 'recording-demo.js', 'recording-demo.css', 'recording-flow.mp4', 'recording-poster.webp'];
-if (release !== '20261215-7' || !html.includes('sjtu-motion-start')) throw new Error('缺少当前动效介绍页');
+const assets = ['particles.js', 'motion.js', 'motion.css', 'local-file-preview.js', 'local-file-preview.css', 'survey-data.js', 'survey-preview.js', 'survey-preview.css', 'survey-story.js', 'survey-story.css'];
+if (release !== '20261215-8' || !html.includes('sjtu-survey-animation-adapter')) throw new Error('缺少当前 AI 网页动画介绍页');
 if (!fs.existsSync(path.join(dist, 'iframe.html'))) throw new Error('原组件展示未构建');
 const assetHashes = {};
 for (const filename of assets) {
@@ -24,5 +24,6 @@ fs.writeFileSync(preview, fs.readFileSync(preview, 'utf8').replace('<head>', '<h
 fs.copyFileSync(homepage, path.join(dist, 'index.html'));
 fs.copyFileSync(homepage, path.join(dist, 'brief.html'));
 for (const filename of assets) fs.copyFileSync(path.join(publicDir, filename), path.join(dist, filename));
-fs.writeFileSync(path.join(dist, 'site-version.json'), JSON.stringify({ release, sha256: createHash('sha256').update(html).digest('hex'), pages: 15, modules: 13, source: '公开合成演示', effects: assetHashes, routes: ['./', 'brief.html', 'components.html', 'iframe.html'] }));
+for (const filename of ['recording-demo.js','recording-demo.css','recording-flow.mp4','recording-poster.webp']) fs.rmSync(path.join(dist, filename), { force: true });
+fs.writeFileSync(path.join(dist, 'site-version.json'), JSON.stringify({ release, sha256: createHash('sha256').update(html).digest('hex'), pages: 15, modules: 13, source: '公开演示与实际问卷流程还原', effects: assetHashes, routes: ['./', 'brief.html', 'components.html', 'iframe.html'] }));
 console.log('15页介绍、粒子互动、组件库与旧入口均已准备');

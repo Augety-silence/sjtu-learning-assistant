@@ -1,4 +1,4 @@
-<!doctype html><html data-site-release="20261215-7" lang="zh-CN" data-ui-release="2"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>学习助手 · 全功能交互演示</title></head><body><script>(function runtime(resources,excerpts=null,localResources=null,scrollMount=null,scrollModules=null,scrollPlan=null,scrollStyle=null,shuiyuanExcerpts=null){
+<!doctype html><html data-site-release="20261215-8" lang="zh-CN" data-ui-release="2"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>学习助手 · 全功能交互演示</title></head><body><script>(function runtime(resources,excerpts=null,localResources=null,scrollMount=null,scrollModules=null,scrollPlan=null,scrollStyle=null,shuiyuanExcerpts=null){
  window.__SJTU_SCROLL_SHOWCASE_ENABLED__=Boolean(scrollMount);
  window.__SJTU_LOCAL_EXCERPTS__=excerpts;
  window.__SJTU_LOCAL_RESOURCES__=localResources;
@@ -163,8 +163,8 @@
  document.open();document.write(main);document.close();
  if(scrollMount)scrollMount(scrollModules,scrollPlan,scrollStyle);
  /* sjtu-motion-start */
- document.documentElement.dataset.siteRelease='20261215-7';
- document.documentElement.dataset.effectsRelease='20261215-7';
+ document.documentElement.dataset.siteRelease='20261215-8';
+ document.documentElement.dataset.effectsRelease='20261215-8';
  const effectsBase=new URL('./',location.href);
  let filePreviewPromise=null, previewFetch=null, originalPreviewFetch=null;
  window.__SJTU_RESTORE_FILE_FETCH__=function(){if(previewFetch && window.fetch===previewFetch)window.fetch=originalPreviewFetch;previewFetch=null;};
@@ -196,12 +196,14 @@
   link.href=new URL('components.html',effectsBase).href;
  }
  const effectsStyle=document.createElement('link');
- effectsStyle.rel='stylesheet';effectsStyle.href=new URL('motion.css?v=20261215-7',effectsBase).href;
+ effectsStyle.rel='stylesheet';effectsStyle.href=new URL('motion.css?v=20261215-8',effectsBase).href;
  effectsStyle.dataset.sjtuEffects='true';document.head.append(effectsStyle);
- const recordingStyle=document.createElement('link');recordingStyle.rel='stylesheet';recordingStyle.href=new URL('recording-demo.css?v=20261215-7',effectsBase).href;document.head.append(recordingStyle);
- for(const filename of ['particles.js','motion.js','recording-demo.js']){
+ for(const filename of ['local-file-preview.css','survey-preview.css','survey-story.css']){
+  const sheet=document.createElement('link');sheet.rel='stylesheet';sheet.href=new URL(filename+'?v='+document.documentElement.dataset.siteRelease,effectsBase).href;document.head.append(sheet);
+ }
+ for(const filename of ['particles.js','motion.js','local-file-preview.js','survey-data.js','survey-preview.js','survey-story.js']){
   const enhancement=document.createElement('script');
-  enhancement.src=new URL(filename+'?v=20261215-7',effectsBase).href;
+  enhancement.src=new URL(filename+'?v=20261215-8',effectsBase).href;
   enhancement.async=false;enhancement.dataset.sjtuEffects='true';
   document.body.append(enhancement);
  }
@@ -272,7 +274,8 @@
     const keepLoading = retain && active && states.get(active.id).status === "loading" && !closed;
     if (keepLoading) states.get(active.id).manualRequested = true;
     else {sequence++; clearTimeout(readyTimer);}
-    if (active?.id === "resources") window.__SJTU_RECORDING_DEMO__?.pause();
+    if(active?.id==="resources")window.__SJTU_LOCAL_FILE_DEMO__?.pause();
+    if(active?.id==="assistant")window.__SJTU_SURVEY_STORY__?.pause();
     api()?.pause();
     if (!retain || document.hidden) {
       const pauseMedia = doc => {for (const media of doc.querySelectorAll("video,audio")) media.pause(); for (const child of doc.querySelectorAll("iframe")) try {if (child.contentDocument) pauseMedia(child.contentDocument);} catch { /* 来源错误由预览反馈。 */ }};
@@ -350,30 +353,38 @@
     shell.querySelector(".story-position").textContent = String(modules.indexOf(module)+(landing ? 2 : 1)).padStart(2,"0") + " / " + (modules.length + (landing ? 2 : 0));
     shell.querySelector(".story-page-prev").disabled = !landing && modules.indexOf(module) === 0;
     shell.querySelector(".story-page-next").disabled = false;
-    /* sjtu-recording-adapter */
-    if (module.id === "resources") {
-      live.hidden = true; live.inert = true; frameDocument = null;
-      state.page.dataset.recording = "true";
-      updateRecords(module, []);
-      const started = performance.now();
-      function openRecording() {
-        if (closed || active !== module || token !== sequence) return;
-        const demo = window.__SJTU_RECORDING_DEMO__;
-        if (!demo) {
-          if (performance.now() - started > 15000) setStatus(module, "failed", "文件与真实流程暂未打开，请重试");
-          else readyTimer = setTimeout(openRecording, 80);
-          return;
-        }
-        try {
-          let host = state.slot.querySelector(".recording-host");
-          if (!host) {host = document.createElement("div");host.className = "recording-host";state.slot.append(host);}
-          demo.mount(host); demo.activate({autoplay: Boolean(autoplay)});
-          state.slot.querySelector(".story-wait")?.setAttribute("hidden", "");
-          setStatus(module, "ready", "真实流程与本机文件已就绪");
-        } catch (error) {setStatus(module, "failed", String(error.message || error));}
+    /* sjtu-survey-animation-adapter */
+    if (module.id === "assistant") {
+      let select=state.page.querySelector(".ai-demo-select");
+      if(!select){
+        const label=document.createElement("label");label.className="ai-demo-picker";label.textContent="AI 功能演示";
+        select=document.createElement("select");select.className="ai-demo-select";select.setAttribute("aria-label","选择 AI 功能演示");
+        for(const scene of module.scenes){const option=document.createElement("option");option.value=scene.id;option.textContent=scene.name||scene.title||scene.id;select.append(option);}
+        select.addEventListener("change",()=>{halt("切换场景，已停止旧操作",false);state.scene=select.value;activate(module,false,true);});
+        label.append(select);state.page.querySelector(".story-copy>p").after(label);
       }
-      openRecording(); return;
+      select.value=state.scene;
     }
+    const isSurvey=module.id==="assistant" && state.scene==="survey-story";
+    if(module.id==="resources" || isSurvey){
+      live.hidden=true;live.inert=true;frameDocument=null;
+      state.renderer=isSurvey?"survey":"local-files";state.page.dataset.domDemo=state.renderer;
+      updateRecords(module,[]);const started=performance.now();
+      function openDomDemo(){
+        if(closed || active!==module || token!==sequence)return;
+        const demo=isSurvey?window.__SJTU_SURVEY_STORY__:window.__SJTU_LOCAL_FILE_DEMO__;
+        if(!demo){if(performance.now()-started>15000)setStatus(module,"failed","演示暂未打开，请重试");else readyTimer=setTimeout(openDomDemo,80);return;}
+        try{
+          const className=isSurvey?"survey-story-host":"local-file-host";let host=state.slot.querySelector("."+className);
+          if(!host){host=document.createElement("div");host.className=className;state.slot.append(host);}host.hidden=false;
+          demo.mount(host);demo.activate({autoplay:Boolean(autoplay)});state.slot.querySelector(".story-wait")?.setAttribute("hidden","");
+          setStatus(module,"ready",isSurvey?"AI 网页动画与问卷已就绪":"本机文件阅读器已就绪");
+        }catch(error){setStatus(module,"failed",String(error.message||error));}
+      }
+      openDomDemo();return;
+    }
+    state.renderer="gallery";delete state.page.dataset.domDemo;
+    const surveyHost=state.slot.querySelector(".survey-story-host");if(surveyHost)surveyHost.hidden=true;
     live.hidden = false;
     live.inert = true;
     live.dataset.manual = String(!autoplay);
@@ -511,9 +522,9 @@
     else {states.get(modules[0].id).page.classList.add("is-revealed"); arbitrate();}
     window.__SJTU_SCROLL_SHOWCASE__ = {
       modules: modules.map(module => ({id:module.id,title:module.title,scene:module.scene,scenes:module.scenes.map(scene=>scene.id)})),
-      plan: (id,sceneId) => {const module=modules.find(item=>item.id===id);return module ? playbackFactory(api().scenes.find(scene=>scene.id===(sceneId||states.get(id).scene)),module) : null;},
-      snapshot: () => ({page:active?.id || currentPage,totalPages:modules.length+(landing?2:0),plannedStepCount:active ? playbackFactory(api().scenes.find(scene=>scene.id===states.get(active.id).scene),active).total : 0,active:active?.id || null, scene:active ? states.get(active.id).scene : null, status:active ? states.get(active.id).status : "paused", expanded:false, sequence, previewDocumentReady:!!frameDocument && frameDocument === root.querySelector("iframe.gallery-frame")?.contentDocument && Boolean(api()?.snapshot().ready), gallery:api()?.snapshot(), states:modules.map(module=>({id:module.id,scene:states.get(module.id).scene,status:states.get(module.id).status,steps:states.get(module.id).records})), instances:document.querySelectorAll("iframe.gallery-frame").length}),
-      navigate, pause:() => halt(), select:(id,sceneId,autoplay=true)=>{const module=modules.find(item=>item.id===id);if(!module?.scenes.some(scene=>scene.id===sceneId))return false;states.get(id).scene=sceneId;activate(module,autoplay,true);return true;}, cleanup,
+      plan: (id,sceneId) => {const module=modules.find(item=>item.id===id);return module ? playbackFactory(module.scenes.find(scene=>scene.id===(sceneId||states.get(id).scene)),module) : null;},
+      snapshot: () => ({page:active?.id || currentPage,totalPages:modules.length+(landing?2:0),plannedStepCount:active?.id==="assistant" && states.get("assistant").scene==="survey-story" ? 0 : active ? playbackFactory(api().scenes.find(scene=>scene.id===states.get(active.id).scene),active).total : 0,active:active?.id || null, scene:active ? states.get(active.id).scene : null, status:active ? states.get(active.id).status : "paused", expanded:false, sequence, renderer:active?states.get(active.id).renderer||"gallery":"none",survey:window.__SJTU_SURVEY_STORY__?.snapshot()||null,previewDocumentReady:active?.id==="resources"?Boolean(window.__SJTU_LOCAL_FILE_DEMO__?.snapshot().ready):active?.id==="assistant"&&states.get("assistant").scene==="survey-story"?Boolean(window.__SJTU_SURVEY_STORY__?.snapshot().ready):!!frameDocument && frameDocument === root.querySelector("iframe.gallery-frame")?.contentDocument && Boolean(api()?.snapshot().ready), gallery:api()?.snapshot(), states:modules.map(module=>({id:module.id,scene:states.get(module.id).scene,status:states.get(module.id).status,steps:states.get(module.id).records})), instances:document.querySelectorAll("iframe.gallery-frame").length}),
+      navigate, pause:() => halt(), select:(id,sceneId,autoplay=true)=>{const module=modules.find(item=>item.id===id);if(!module?.scenes.some(scene=>scene.id===sceneId))return false;if(active===module)halt("切换场景，已停止旧操作",false);states.get(id).scene=sceneId;activate(module,autoplay,true);return true;}, cleanup,
     };
   }
   function visibility() {if (document.hidden) halt("窗口进入后台，动画已暂停");}
@@ -541,7 +552,7 @@
   document.addEventListener("visibilitychange",visibility);
   document.addEventListener("keydown",keydown);
   document.addEventListener("pointerdown",dismissMenu);
-  function cleanup() {closed=true;halt();window.__SJTU_RECORDING_DEMO__?.cleanup();window.__SJTU_RESTORE_FILE_FETCH__?.();cancelAnimationFrame(scrollFrame);window.removeEventListener("scroll",onScroll);window.removeEventListener("resize",onResize);window.removeEventListener("wheel",interruptNavigation);window.removeEventListener("touchstart",interruptNavigation);navigationTarget=null;clearInterval(timer);clearTimeout(readyTimer);clearTimeout(startupTimer);observer?.disconnect();resizer?.disconnect();manualCleanup();document.removeEventListener("visibilitychange",visibility);document.removeEventListener("keydown",keydown);document.removeEventListener("pointerdown",dismissMenu);document.documentElement.classList.remove("story-ready");window.removeEventListener("pagehide",cleanup);}
+  function cleanup() {closed=true;halt();window.__SJTU_LOCAL_FILE_DEMO__?.cleanup();window.__SJTU_SURVEY_STORY__?.cleanup();window.__SJTU_RESTORE_FILE_FETCH__?.();cancelAnimationFrame(scrollFrame);window.removeEventListener("scroll",onScroll);window.removeEventListener("resize",onResize);window.removeEventListener("wheel",interruptNavigation);window.removeEventListener("touchstart",interruptNavigation);navigationTarget=null;clearInterval(timer);clearTimeout(readyTimer);clearTimeout(startupTimer);observer?.disconnect();resizer?.disconnect();manualCleanup();document.removeEventListener("visibilitychange",visibility);document.removeEventListener("keydown",keydown);document.removeEventListener("pointerdown",dismissMenu);document.documentElement.classList.remove("story-ready");window.removeEventListener("pagehide",cleanup);}
   window.addEventListener("pagehide",cleanup,{once:true});
   const started = performance.now();
   let startupTimer;
@@ -616,13 +627,13 @@
     ["settings", "交大 AI 与语音", "连接交大 AI 与语音，打开学习新方式。", "system-settings-ai", ["product-settings", "system-settings-general", "system-settings-ai"]],
     ["calendar", "日程安排", "连接本机课表，再添一项自己的计划。", "product-calendar-connect", ["product-calendar-connect", "product-calendar", "product-timetable-import"]],
     ["materials", "课程资料", "打开讲义，搜索关键词并定位下一处。", "product-materials", ["product-materials"]],
-    ["resources", "本机资料", "回看真实操作流程，也可以选择自己的文件，在页面内直接预览。", "", []],
+    ["resources", "本机资料", "选择或拖入自己的文件，直接在页面内阅读。", "", []],
     ["knowledge", "课程知识库", "搜索知识，再跳到下一处相关段落。", "product-knowledge", ["product-knowledge", "workflow-knowledge-sync", "fixture-content-search", "fixture-knowledge-reader-audit", "fixture-knowledge-results-smoke", "fixture-slide-search-check"]],
     ["assignments", "作业中心", "读清任务要求，准备文件并预演提交。", "system-assignment-file", ["product-assignments", "system-assignment-file", "system-assignment-url"]],
     ["messages", "消息与邮件", "读完课程通知，接着写好一封回复。", "system-mail-send", ["product-messages", "system-mail-send", "fixture-message-center"]],
     ["cloud", "交大云盘", "选好资料，创建分享并复制链接。", "workflow-cloud-share", ["workflow-cloud-share", "product-backup", "workflow-cloud-backup", "fixture-current-term-md", "fixture-markdown-progress"]],
     ["media", "视频与字幕", "播放课程视频，查看字幕与仿真讲义。", "workflow-media-results", ["product-videos", "workflow-media-cancel", "workflow-media-results", "fixture-subtitle-player", "fixture-transcript-reader-audit"]],
-    ["assistant", "AI 与作品", "AI 仿真生成作品，预览后可确认保存。", "system-ai-artworks", ["product-ai-chat", "system-ai-artworks", "system-ai-workspace", "fixture-ai-execution", "fixture-aime-execution", "fixture-chat-steering", "fixture-office-output", "fixture-financial-excel"]],
+    ["assistant", "AI 与作品", "把附件交给 AI，从读取、整理到问卷发布；也可以继续体验聊天与作品。", "survey-story", ["product-ai-chat", "system-ai-artworks", "system-ai-workspace", "fixture-ai-execution", "fixture-aime-execution", "fixture-chat-steering", "fixture-office-output", "fixture-financial-excel"]],
     ["web", "网页与水源", "点开网页，在 AI 右侧继续阅读。", "system-ai-community-sidebar", ["product-campus-web", "system-ai-community-sidebar"]],
     ["mcp", "MCP 接入", "连接学习工具，马上查询课程资料。", "system-ai-mcp", ["system-ai-mcp", "fixture-mcp-config"]],
   ];
@@ -630,13 +641,13 @@
     overview: "上海交通大学\n学习助手",
     calendar: "课表和计划\n一起安排",
     materials: "课程资料\n打开就能学",
-    resources: "从本机附件\n到问卷发布",
+    resources: "本机文件\n直接接着读",
     knowledge: "关键词\n带你找到答案",
     assignments: "作业要求\n读清再提交",
     messages: "课程通知\n读完就能回复",
     cloud: "课程资料\n轻松分享",
     media: "课堂内容\n再听一遍",
-    assistant: "从一个问题\n到一份作品",
+    assistant: "从一份附件\n到一份问卷",
     web: "网页和水源\n放进AI右侧",
     mcp: "学习工具\n连接就能查",
     settings: "交大AI和语音\n先连接再体验",
@@ -644,6 +655,7 @@
   const used = new Set();
   const modules = groups.map(([id, title, description, preferred, ids]) => {
     const items = scenes.filter(scene => ids.includes(scene.id) || id === "resources" && scene.id.startsWith("resource-"));
+    if(id==="assistant")items.unshift({id:"survey-story",name:"附件生成问卷 · 实际流程还原",description:"读取附件、整理题目、保存发布与问卷试看",steps:[],renderer:"dom"});
     for (const item of items) used.add(item.id);
     return {
       id,
@@ -660,7 +672,7 @@
   final.scenes.push(...scenes.filter(scene => !used.has(scene.id)));
   return modules.filter(module => module.id === "resources" || module.scenes.length);
 })(scenes);})),(function getScrollPlaybackPlan(scene, module) {
-  if (!scene || module.id === "resources") return {sceneId:scene?.id || "recording-flow",stepIndices:[],total:0};
+  if (!scene || module.id === "resources" || scene.id === "survey-story") return {sceneId:scene?.id || "local-files",stepIndices:[],total:0};
   // 金融模型的 D4 核验依赖完整搜索、清空和再次定位；裁掉搜索会留下无法完成的断言。
   // 新增场景也可声明 completeSearch，保留完整的有序依赖链。
   if (scene.id === "fixture-financial-excel" || scene.completeSearch === true) {

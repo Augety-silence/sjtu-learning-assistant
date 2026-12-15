@@ -2,16 +2,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { enhanceSurvey } from './survey-adapter.mjs';
 
 const input = path.resolve(process.argv[2] || 'website/public/index.html');
 const output = path.resolve(process.argv[3] || input);
-const release = '20261215-7';
+const release = '20261215-8';
 let html = fs.readFileSync(input, 'utf8');
 if (!html.includes('getDownloadContent') || !html.includes('mountScrollShowcase')) {
   throw new Error('缺少既有15页介绍与下载实现');
 }
 html = html.replace(/\n \/\* sjtu-motion-start \*\/[\s\S]*?\/\* sjtu-motion-end \*\//, '');
-if (!html.includes('/* sjtu-recording-adapter */')) {
+if (!html.includes('/* sjtu-recording-adapter */') && !html.includes('/* sjtu-survey-animation-adapter */')) {
   const activation = '    live.hidden = false;\n    live.inert = true;\n    live.dataset.manual = String(!autoplay);';
   if (html.split(activation).length !== 2) throw new Error('无法定位模块激活流程');
   const adapter = `    /* sjtu-recording-adapter */
@@ -47,6 +48,7 @@ if (!html.includes('/* sjtu-recording-adapter */')) {
   html = html.replace('resources: "本机文件\\n直接接着读",', 'resources: "从本机附件\\n到问卷发布",');
   html = html.replace('"把示例文件带进来，直接打开阅读。"', '"回看真实操作流程，也可以选择自己的文件，在页面内直接预览。"');
 }
+html = enhanceSurvey(html);
 const anchor = 'if(scrollMount)scrollMount(scrollModules,scrollPlan,scrollStyle);';
 if (html.split(anchor).length !== 2) throw new Error('无法唯一定位介绍宿主初始化');
 const hook = `
@@ -86,8 +88,10 @@ const hook = `
  const effectsStyle=document.createElement('link');
  effectsStyle.rel='stylesheet';effectsStyle.href=new URL('motion.css?v=${release}',effectsBase).href;
  effectsStyle.dataset.sjtuEffects='true';document.head.append(effectsStyle);
- const recordingStyle=document.createElement('link');recordingStyle.rel='stylesheet';recordingStyle.href=new URL('recording-demo.css?v=${release}',effectsBase).href;document.head.append(recordingStyle);
- for(const filename of ['particles.js','motion.js','recording-demo.js']){
+ for(const filename of ['local-file-preview.css','survey-preview.css','survey-story.css']){
+  const sheet=document.createElement('link');sheet.rel='stylesheet';sheet.href=new URL(filename+'?v='+document.documentElement.dataset.siteRelease,effectsBase).href;document.head.append(sheet);
+ }
+ for(const filename of ['particles.js','motion.js','local-file-preview.js','survey-data.js','survey-preview.js','survey-story.js']){
   const enhancement=document.createElement('script');
   enhancement.src=new URL(filename+'?v=${release}',effectsBase).href;
   enhancement.async=false;enhancement.dataset.sjtuEffects='true';
