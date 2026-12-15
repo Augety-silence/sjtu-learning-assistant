@@ -30,10 +30,40 @@
 :root[data-ui-release="2"] .v2-button-default:hover:not(:disabled) {background:var(--button-primary-hover)}
 :root[data-ui-release="2"] .v2-button:disabled {opacity:1;color:var(--button-disabled-ink);background:var(--button-disabled-surface)}
 :root[data-ui-release="2"] :is(input[type=checkbox],input[type=radio],input[type=range]) {accent-color:var(--v2-accent)}
-.gallery {color:#171717;background:#fff}
-.gallery :is(.gallery-seal,.gallery-primary) {background:#171717!important;color:#fff!important;border-color:#171717!important;box-shadow:none}
-.gallery :is(.gallery-eyebrow,.gallery-moving-pointer,.gallery-cursor) {color:#171717}
-.gallery-directory button[aria-current],.gallery-excerpts [role=tab][aria-selected=true] {color:#171717;background:#eaeaea}
-.gallery :is(.gallery-simulated,.gallery-local,.gallery-stage-feedback) {color:#626262;background:#f7f7f7;border-color:#e2e2e2}
-.gallery-step-change p {color:#626262}
-.gallery-steps [data-status=running] {background:#f3f3f3;border-color:#c8c8c8}
+:root[data-ui-release="2"] .gallery {color:#171717;background:#fff}
+:root[data-ui-release="2"] .gallery :is(.gallery-seal,.gallery-primary) {background:#171717!important;color:#fff!important;border-color:#171717!important;box-shadow:none}
+:root[data-ui-release="2"] .gallery :is(.gallery-eyebrow,.gallery-moving-pointer,.gallery-cursor) {color:#171717}
+:root[data-ui-release="2"] .gallery-directory button[aria-current],:root[data-ui-release="2"] .gallery-excerpts [role=tab][aria-selected=true] {color:#171717;background:#eaeaea}
+:root[data-ui-release="2"] .gallery :is(.gallery-simulated,.gallery-local,.gallery-stage-feedback) {color:#626262;background:#f7f7f7;border-color:#e2e2e2}
+:root[data-ui-release="2"] .gallery-step-change p {color:#626262}
+:root[data-ui-release="2"] .gallery-steps [data-status=running] {background:#f3f3f3;border-color:#c8c8c8}
+/* 搜索与录音沿用本地最新界面状态，阅读命中采用蓝色。 */
+:root[data-ui-release="2"] mark {background:#bfdcff;color:#222}
+:root[data-ui-release="2"] mark.content-search-hit {background:#9cc7f5;color:#112c46}
+:root[data-ui-release="2"] mark.content-search-hit[data-search-current=true] {background:#bfdcff;color:#222;outline:1px solid #335f96}
+:root[data-ui-release="2"][data-theme=dark] mark.content-search-hit,
+:root[data-ui-release="2"] .dark mark.content-search-hit {background:#84b7ef;color:#112c46}
+:root[data-ui-release="2"][data-theme=dark] mark.content-search-hit[data-search-current=true],
+:root[data-ui-release="2"] .dark mark.content-search-hit[data-search-current=true] {background:#bfdcff;color:#222;outline-color:#335f96}
+:root[data-ui-release="2"] .pdf-text-layer mark.content-search-hit {background:#398eed80!important;color:transparent!important}
+:root[data-ui-release="2"] .pdf-text-layer mark.content-search-hit[data-search-current=true] {background:#bfdcffb3!important;outline:1px solid #335f96}
+:root[data-ui-release="2"] .v2-material-folder-row svg {color:#8e8e8e}
+:root[data-ui-release="2"] .drive-file-icon[data-tone=folder] {color:#949494}
+:root[data-ui-release="2"] .ai-voice-button,
+:root[data-ui-release="2"] [data-theme=dark] .ai-voice-button {background:var(--button-soft);color:var(--button-ink)}
+:root[data-ui-release="2"] .ai-voice-button:hover,
+:root[data-ui-release="2"] .ai-voice-button[aria-pressed=true],
+:root[data-ui-release="2"] [data-theme=dark] .ai-voice-button:hover,
+:root[data-ui-release="2"] [data-theme=dark] .ai-voice-button[aria-pressed=true] {background:var(--button-hover)}
+:root[data-ui-release="2"] .gallery-search-result mark {background:#bfdcff;color:#222;animation:none}
+:root[data-ui-release="2"] .gallery-steps [data-status=failed] {border-color:#c8c8c8}
+:root[data-ui-release="2"] .gallery-failure {border-color:#c8c8c8;background:#f7f7f7;color:#626262}
+
+:root[data-ui-release="2"] .gallery-search-field:focus-within {border-color:#626262;outline:2px solid #17171720}
+:root[data-ui-release="2"] .gallery-search-result strong {color:#171717}
+:root[data-ui-release="2"] .gallery-local-heading small {color:#686868}
+:root[data-ui-release="2"] .gallery-stat-grid button {color:#171717}
+:root[data-ui-release="2"] .gallery-click-pulse i {border-color:#626262;background:#17171712}
+:root[data-ui-release="2"] .gallery-click-pulse span {background:#171717;color:#fff;box-shadow:0 3px 9px #17171718}
+:root[data-ui-release="2"] .gallery-loading:before {border-color:#e2e2e2;border-top-color:#171717}
+:root[data-ui-release="2"] .gallery button.gallery-primary:hover {background:#333!important;border-color:#333!important}

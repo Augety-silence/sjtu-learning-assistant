@@ -76,6 +76,7 @@
   let timer = 0;
   let frame = 0;
   let stopped = false;
+  let suspended = false;
   let shell = null;
 
   function node(tag, className, text) {
@@ -96,7 +97,7 @@
   }
   function sync() {
     frame = 0;
-    if (stopped || document.hidden || !api()) return;
+    if (stopped || suspended || document.hidden || !api()) return;
     const snapshot = api().snapshot();
     for (const [id, control] of controls) {
       const state = snapshot.states.find(item => item.id === id);
@@ -121,7 +122,7 @@
     }
   }
   function scheduleSync() {
-    if (!frame && !stopped && !document.hidden) frame = requestAnimationFrame(sync);
+    if (!frame && !stopped && !suspended && !document.hidden) frame = requestAnimationFrame(sync);
   }
 
   function mountGuide(module) {
@@ -250,6 +251,7 @@
   }
 
   function cleanup() {
+    if (stopped) return;
     stopped = true;
     clearTimeout(timer);
     cancelAnimationFrame(frame);
@@ -265,9 +267,22 @@
     controls.clear();
   }
 
+  function pageHide(event) {
+    if (!event.persisted) { cleanup(); return; }
+    suspended = true;
+    clearTimeout(timer); timer = 0;
+    cancelAnimationFrame(frame); frame = 0;
+  }
+  function pageShow(event) {
+    if (!event.persisted || stopped) return;
+    suspended = false;
+    if (controls.size) scheduleSync();
+    else start();
+  }
+
   const started = performance.now();
   function start() {
-    if (stopped) return;
+    if (stopped || suspended) return;
     shell = document.querySelector('.story-shell');
     const showcase = api();
     if (!shell || !showcase?.modules?.length || shell.querySelectorAll('.story-page').length !== showcase.modules.length) {
@@ -286,12 +301,13 @@
       if (preview) observer.observe(preview, { attributes: true, attributeFilter: ['data-state'] });
     });
     listen(document, 'visibilitychange', scheduleSync);
-    listen(window, 'pagehide', cleanup);
     sync();
   }
   window.__SJTU_EXPLORE__ = {
     cleanup,
-    snapshot: () => ({ ready: !stopped && controls.size > 0, modules: [...controls].map(([id, control]) => ({ id, scene: control.select.value, topics: control.select.options.length, open: control.guide.open })), routes: routes.map(route => ({ id: route.id, modules: route.steps.map(step => step[0]) })), selectors: shell?.querySelectorAll('.explore-scene-select, .explore-guide .ai-demo-select').length || 0 })
+    snapshot: () => ({ ready: !stopped && !suspended && controls.size > 0, suspended, modules: [...controls].map(([id, control]) => ({ id, scene: control.select.value, topics: control.select.options.length, open: control.guide.open })), routes: routes.map(route => ({ id: route.id, modules: route.steps.map(step => step[0]) })), selectors: shell?.querySelectorAll('.explore-scene-select, .explore-guide .ai-demo-select').length || 0 })
   };
+  listen(window, 'pagehide', pageHide);
+  listen(window, 'pageshow', pageShow);
   start();
 })();

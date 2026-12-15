@@ -42,13 +42,31 @@ function withLayoutStability(source) {
   return source.slice(0, start) + host + source.slice(end);
 }
 
+function withPageRestore(source) {
+  if (source.includes('/* sjtu-flow-page-restore */')) return source;
+  const start = source.indexOf('function mountScrollShowcase(');
+  const end = source.indexOf('})(modules,plan,style,', start);
+  if (start < 0 || end < 0) throw new Error('缺少页面恢复宿主');
+  let host = source.slice(start, end);
+  host = once(host, 'window.removeEventListener("pagehide",cleanup);', 'window.removeEventListener("pagehide",pageHide);window.removeEventListener("pageshow",pageShow);');
+  host = once(host, '  window.addEventListener("pagehide",cleanup,{once:true});', `  /* sjtu-flow-page-restore */
+  function pageHide(event) {
+    if (!event.persisted) {cleanup();return;}
+    halt();interruptNavigation();cancelAnimationFrame(scrollFrame);scrollFrame=0;
+  }
+  function pageShow(event) {if (event.persisted && !closed) onResize();}
+  window.addEventListener("pagehide",pageHide);
+  window.addEventListener("pageshow",pageShow);`);
+  return source.slice(0, start) + host + source.slice(end);
+}
+
 function once(source, before, after) {
   if (source.split(before).length !== 2) throw new Error('无法唯一定位滚动宿主：' + before.slice(0, 100));
   return source.replace(before, after);
 }
 
 export function transformFlowHtml(input) {
-  if (input.includes(MARKER)) return withAssets(withLayoutStability(input));
+  if (input.includes(MARKER)) return withPageRestore(withAssets(withLayoutStability(input)));
   const start = input.indexOf('function mountScrollShowcase(');
   const end = input.indexOf('})(modules,plan,style,', start);
   if (start < 0 || end < 0) throw new Error('缺少序列化滚动宿主');
@@ -81,7 +99,7 @@ export function transformFlowHtml(input) {
   host = once(host, '      navigate, pause:() => halt(),', '      navigate, cancelNavigation:interruptNavigation, pause:() => halt(),');
   tail = once(tail, 'html.story-ready { scroll-snap-type: y mandatory; }', 'html.story-ready { scroll-snap-type: none; }');
   let output = prefix + host + tail;
-  output = withLayoutStability(withAssets(output));
+  output = withPageRestore(withLayoutStability(withAssets(output)));
   // All mutations occur outside the resource dictionary and pageGuard prefix.
   const resultStart = output.indexOf('function mountScrollShowcase(');
   // The only prefix addition is the external flow assets loader.
