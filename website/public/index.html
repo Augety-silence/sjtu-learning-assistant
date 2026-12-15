@@ -1,4 +1,4 @@
-<!doctype html><html data-site-release="20261215-8" lang="zh-CN" data-ui-release="2"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>学习助手 · 全功能交互演示</title></head><body><script>(function runtime(resources,excerpts=null,localResources=null,scrollMount=null,scrollModules=null,scrollPlan=null,scrollStyle=null,shuiyuanExcerpts=null){
+<!doctype html><html data-site-release="20261215-9" lang="zh-CN" data-ui-release="2"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>学习助手 · 全功能交互演示</title></head><body><script>(function runtime(resources,excerpts=null,localResources=null,scrollMount=null,scrollModules=null,scrollPlan=null,scrollStyle=null,shuiyuanExcerpts=null){
  window.__SJTU_SCROLL_SHOWCASE_ENABLED__=Boolean(scrollMount);
  window.__SJTU_LOCAL_EXCERPTS__=excerpts;
  window.__SJTU_LOCAL_RESOURCES__=localResources;
@@ -54,7 +54,21 @@
    const scroll=window.Element?.prototype.scrollIntoView;
    if(scroll)window.Element.prototype.scrollIntoView=function(options){
     const settings=options&&typeof options==="object"?options:{block:options===false?"end":"start"};
-    return scroll.call(this,{...settings,container:"nearest"});
+    // 原组件的消息滚动只调整当前 iframe 内部，不依赖浏览器对 container 的支持。
+    let container=this.parentElement;
+    while(container){
+     const style=getComputedStyle(container);
+     if((container.scrollHeight>container.clientHeight+1&&/auto|scroll|overlay/.test(style.overflowY))||(container.scrollWidth>container.clientWidth+1&&/auto|scroll|overlay/.test(style.overflowX)))break;
+     container=container.parentElement;
+    }
+    container ||= document.scrollingElement;
+    if(!container)return;
+    const box=this.getBoundingClientRect(),area=container.getBoundingClientRect();
+    const rootContainer=container===document.scrollingElement;
+    const top=rootContainer?0:area.top+container.clientTop,left=rootContainer?0:area.left+container.clientLeft;
+    const height=rootContainer?innerHeight:container.clientHeight,width=rootContainer?innerWidth:container.clientWidth;
+    const delta=(start,end,origin,size,mode)=>mode==="center"?(start+end)/2-origin-size/2:mode==="end"?end-origin-size:mode==="nearest"?(start<origin?start-origin:end>origin+size?end-origin-size:0):start-origin;
+    container.scrollTo({top:container.scrollTop+delta(box.top,box.bottom,top,height,settings.block||"start"),left:container.scrollLeft+delta(box.left,box.right,left,width,settings.inline||"nearest"),behavior:settings.behavior||"auto"});
    };
    const focus=window.HTMLElement?.prototype.focus;
    if(focus)window.HTMLElement.prototype.focus=function(options){return focus.call(this,{...options,preventScroll:true});};
@@ -163,8 +177,8 @@
  document.open();document.write(main);document.close();
  if(scrollMount)scrollMount(scrollModules,scrollPlan,scrollStyle);
  /* sjtu-motion-start */
- document.documentElement.dataset.siteRelease='20261215-8';
- document.documentElement.dataset.effectsRelease='20261215-8';
+ document.documentElement.dataset.siteRelease='20261215-9';
+ document.documentElement.dataset.effectsRelease='20261215-9';
  const effectsBase=new URL('./',location.href);
  let filePreviewPromise=null, previewFetch=null, originalPreviewFetch=null;
  window.__SJTU_RESTORE_FILE_FETCH__=function(){if(previewFetch && window.fetch===previewFetch)window.fetch=originalPreviewFetch;previewFetch=null;};
@@ -196,14 +210,14 @@
   link.href=new URL('components.html',effectsBase).href;
  }
  const effectsStyle=document.createElement('link');
- effectsStyle.rel='stylesheet';effectsStyle.href=new URL('motion.css?v=20261215-8',effectsBase).href;
+ effectsStyle.rel='stylesheet';effectsStyle.href=new URL('motion.css?v=20261215-9',effectsBase).href;
  effectsStyle.dataset.sjtuEffects='true';document.head.append(effectsStyle);
  for(const filename of ['local-file-preview.css','survey-preview.css','survey-story.css']){
   const sheet=document.createElement('link');sheet.rel='stylesheet';sheet.href=new URL(filename+'?v='+document.documentElement.dataset.siteRelease,effectsBase).href;document.head.append(sheet);
  }
  for(const filename of ['particles.js','motion.js','local-file-preview.js','survey-data.js','survey-preview.js','survey-story.js']){
   const enhancement=document.createElement('script');
-  enhancement.src=new URL(filename+'?v=20261215-8',effectsBase).href;
+  enhancement.src=new URL(filename+'?v=20261215-9',effectsBase).href;
   enhancement.async=false;enhancement.dataset.sjtuEffects='true';
   document.body.append(enhancement);
  }
@@ -385,10 +399,10 @@
     }
     state.renderer="gallery";delete state.page.dataset.domDemo;
     const surveyHost=state.slot.querySelector(".survey-story-host");if(surveyHost)surveyHost.hidden=true;
-    live.hidden = false;
     live.inert = true;
     live.dataset.manual = String(!autoplay);
     align();
+    live.hidden = false;
     setStatus(module, "loading", "准备中");
     updateRecords(module, []);
     frameDocument = null;

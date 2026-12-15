@@ -1,6 +1,23 @@
 /** 将附件问卷会话放入 AI 模块，本机文件保留独立阅读器。 */
 export function enhanceSurvey(html) {
-  if (html.includes('/* sjtu-survey-animation-adapter */')) return html;
+  const stabilizeGallery = source => source
+    .replace('    live.hidden = false;\n    live.inert = true;\n    live.dataset.manual = String(!autoplay);\n    align();', '    live.inert = true;\n    live.dataset.manual = String(!autoplay);\n    align();\n    live.hidden = false;')
+    .replace('    return scroll.call(this,{...settings,container:"nearest"});', `    // 原组件的消息滚动只调整当前 iframe 内部，不依赖浏览器对 container 的支持。
+    let container=this.parentElement;
+    while(container){
+     const style=getComputedStyle(container);
+     if((container.scrollHeight>container.clientHeight+1&&/auto|scroll|overlay/.test(style.overflowY))||(container.scrollWidth>container.clientWidth+1&&/auto|scroll|overlay/.test(style.overflowX)))break;
+     container=container.parentElement;
+    }
+    container ||= document.scrollingElement;
+    if(!container)return;
+    const box=this.getBoundingClientRect(),area=container.getBoundingClientRect();
+    const rootContainer=container===document.scrollingElement;
+    const top=rootContainer?0:area.top+container.clientTop,left=rootContainer?0:area.left+container.clientLeft;
+    const height=rootContainer?innerHeight:container.clientHeight,width=rootContainer?innerWidth:container.clientWidth;
+    const delta=(start,end,origin,size,mode)=>mode==="center"?(start+end)/2-origin-size/2:mode==="end"?end-origin-size:mode==="nearest"?(start<origin?start-origin:end>origin+size?end-origin-size:0):start-origin;
+    container.scrollTo({top:container.scrollTop+delta(box.top,box.bottom,top,height,settings.block||"start"),left:container.scrollLeft+delta(box.left,box.right,left,width,settings.inline||"nearest"),behavior:settings.behavior||"auto"});`);
+  if (html.includes('/* sjtu-survey-animation-adapter */')) return stabilizeGallery(html);
   html = html.replace(/    \/\* sjtu-recording-adapter \*\/[\s\S]*?(?=    live.hidden = false;\n    live.inert = true;\n    live.dataset.manual)/, '');
   const activation = '    live.hidden = false;\n    live.inert = true;\n    live.dataset.manual = String(!autoplay);';
   if (html.split(activation).length !== 2) throw new Error('无法唯一定位宿主激活');
@@ -54,5 +71,5 @@ export function enhanceSurvey(html) {
   const ready='previewDocumentReady:!!frameDocument && frameDocument === root.querySelector("iframe.gallery-frame")?.contentDocument && Boolean(api()?.snapshot().ready)';
   html=html.replace(ready,'renderer:active?states.get(active.id).renderer||"gallery":"none",survey:window.__SJTU_SURVEY_STORY__?.snapshot()||null,previewDocumentReady:active?.id==="resources"?Boolean(window.__SJTU_LOCAL_FILE_DEMO__?.snapshot().ready):active?.id==="assistant"&&states.get("assistant").scene==="survey-story"?Boolean(window.__SJTU_SURVEY_STORY__?.snapshot().ready):!!frameDocument && frameDocument === root.querySelector("iframe.gallery-frame")?.contentDocument && Boolean(api()?.snapshot().ready)');
   html=html.replace('states.get(id).scene=sceneId;activate(module,autoplay,true);','if(active===module)halt("切换场景，已停止旧操作",false);states.get(id).scene=sceneId;activate(module,autoplay,true);');
-  return html;
+  return stabilizeGallery(html);
 }
