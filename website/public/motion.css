@@ -10,20 +10,12 @@
 .story-page[data-dom-demo] .story-status {
   display: none;
 }
-.local-file-host,
 .survey-story-host {
   position: absolute;
   inset: 0;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-}
-@media (max-width: 700px) {
-  .story-page[data-dom-demo="local-files"] .story-preview {
-    aspect-ratio: auto;
-    height: 410px;
-    min-height: 410px;
-  }
 }
 .survey-story-host[hidden]{display:none}
 .story-page[data-dom-demo="survey"] .story-windowbar{display:flex}

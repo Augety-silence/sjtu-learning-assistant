@@ -1,4 +1,4 @@
-<!doctype html><html data-site-release="20261215-10" lang="zh-CN" data-ui-release="2"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>学习助手 · 全功能交互演示</title></head><body><script>(function runtime(resources,excerpts=null,localResources=null,scrollMount=null,scrollModules=null,scrollPlan=null,scrollStyle=null,shuiyuanExcerpts=null){
+<!doctype html><html data-site-release="20261215-11" lang="zh-CN" data-ui-release="2"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>学习助手 · 全功能交互演示</title></head><body><script>(function runtime(resources,excerpts=null,localResources=null,scrollMount=null,scrollModules=null,scrollPlan=null,scrollStyle=null,shuiyuanExcerpts=null){
  window.__SJTU_SCROLL_SHOWCASE_ENABLED__=Boolean(scrollMount);
  window.__SJTU_LOCAL_EXCERPTS__=excerpts;
  window.__SJTU_LOCAL_RESOURCES__=localResources;
@@ -177,47 +177,21 @@
  document.open();document.write(main);document.close();
  if(scrollMount)scrollMount(scrollModules,scrollPlan,scrollStyle);
  /* sjtu-motion-start */
- document.documentElement.dataset.siteRelease='20261215-10';
- document.documentElement.dataset.effectsRelease='20261215-10';
+ document.documentElement.dataset.siteRelease='20261215-11';
+ document.documentElement.dataset.effectsRelease='20261215-11';
  const effectsBase=new URL('./',location.href);
- let filePreviewPromise=null, previewFetch=null, originalPreviewFetch=null;
- window.__SJTU_RESTORE_FILE_FETCH__=function(){if(previewFetch && window.fetch===previewFetch)window.fetch=originalPreviewFetch;previewFetch=null;};
- window.__SJTU_LOAD_FILE_PREVIEW__=function(){
-  if(filePreviewPromise)return filePreviewPromise;
-  originalPreviewFetch=window.fetch;
-  previewFetch=function(input,init){
-   const value=typeof input==='string'?input:input.url||String(input);
-   const path=new URL(value,document.baseURI).pathname.replace(/^\//,'');
-   return path.startsWith('pdf-assets/')?window.__SJTU_GALLERY_RESOURCE_FETCH__(input,init):originalPreviewFetch.call(window,input,init);
-  };
-  window.fetch=previewFetch;
-  filePreviewPromise=Promise.all([
-   import(resourceUrl('assets/react-vendor-BGFDaFby.js')),
-   import(resourceUrl('assets/FilePreviewDialog-DjOFozKt.js')),
-   import(resourceUrl('assets/jszip.min-mrIF6tdF.js'))
-  ]).then(function(parts){
-   const doc=new DOMParser().parseFromString(window.__SJTU_GALLERY_DOCUMENTS__['tests/fixtures/product-page.html'],'text/html');
-   const styles=Array.from(doc.querySelectorAll('style'),node=>node.textContent);
-   for(const link of doc.querySelectorAll('link[rel="stylesheet"]')){
-    const href=link.getAttribute('href')||'';
-    if(href.startsWith('data:') && href.includes(';base64,'))styles.push(new TextDecoder().decode(Uint8Array.from(atob(href.split(';base64,')[1].split('#')[0]),c=>c.charCodeAt(0))));
-   }
-   return {React:parts[0].r,createRoot:parts[0].c.createRoot,FilePreviewContent:parts[1].a,JSZip:parts[2].o,cssText:styles.join('\n').replace(/:root/g,':host')};
-  }).catch(function(error){filePreviewPromise=null;window.__SJTU_RESTORE_FILE_FETCH__();throw error;});
-  return filePreviewPromise;
- };
  for(const link of document.querySelectorAll('.story-shell a[href$="components.html"]')){
   link.href=new URL('components.html',effectsBase).href;
  }
  const effectsStyle=document.createElement('link');
- effectsStyle.rel='stylesheet';effectsStyle.href=new URL('motion.css?v=20261215-10',effectsBase).href;
+ effectsStyle.rel='stylesheet';effectsStyle.href=new URL('motion.css?v=20261215-11',effectsBase).href;
  effectsStyle.dataset.sjtuEffects='true';document.head.append(effectsStyle);
- for(const filename of ['local-file-preview.css','survey-preview.css','survey-story.css']){
+ for(const filename of ['survey-preview.css','survey-story.css']){
   const sheet=document.createElement('link');sheet.rel='stylesheet';sheet.href=new URL(filename+'?v='+document.documentElement.dataset.siteRelease,effectsBase).href;document.head.append(sheet);
  }
- for(const filename of ['particles.js','motion.js','local-file-preview.js','survey-data.js','survey-preview.js','survey-story.js']){
+ for(const filename of ['particles.js','motion.js','survey-data.js','survey-preview.js','survey-story.js']){
   const enhancement=document.createElement('script');
-  enhancement.src=new URL(filename+'?v=20261215-10',effectsBase).href;
+  enhancement.src=new URL(filename+'?v=20261215-11',effectsBase).href;
   enhancement.async=false;enhancement.dataset.sjtuEffects='true';
   document.body.append(enhancement);
  }
@@ -288,7 +262,6 @@
     const keepLoading = retain && active && states.get(active.id).status === "loading" && !closed;
     if (keepLoading) states.get(active.id).manualRequested = true;
     else {sequence++; clearTimeout(readyTimer);}
-    if(active?.id==="resources")window.__SJTU_LOCAL_FILE_DEMO__?.pause();
     if(active?.id==="assistant")window.__SJTU_SURVEY_STORY__?.pause();
     api()?.pause();
     if (!retain || document.hidden) {
@@ -380,19 +353,19 @@
       select.value=state.scene;
     }
     const isSurvey=module.id==="assistant" && state.scene==="survey-story";
-    if(module.id==="resources" || isSurvey){
+    if(isSurvey){
       live.hidden=true;live.inert=true;frameDocument=null;
-      state.renderer=isSurvey?"survey":"local-files";state.page.dataset.domDemo=state.renderer;
+      state.renderer="survey";state.page.dataset.domDemo=state.renderer;
       updateRecords(module,[]);const started=performance.now();
       function openDomDemo(){
         if(closed || active!==module || token!==sequence)return;
-        const demo=isSurvey?window.__SJTU_SURVEY_STORY__:window.__SJTU_LOCAL_FILE_DEMO__;
+        const demo=window.__SJTU_SURVEY_STORY__;
         if(!demo){if(performance.now()-started>15000)setStatus(module,"failed","演示暂未打开，请重试");else readyTimer=setTimeout(openDomDemo,80);return;}
         try{
-          const className=isSurvey?"survey-story-host":"local-file-host";let host=state.slot.querySelector("."+className);
+          const className="survey-story-host";let host=state.slot.querySelector("."+className);
           if(!host){host=document.createElement("div");host.className=className;state.slot.append(host);}host.hidden=false;
           demo.mount(host);demo.activate({autoplay:Boolean(autoplay)});state.slot.querySelector(".story-wait")?.setAttribute("hidden","");
-          setStatus(module,"ready",isSurvey?"AI 网页动画与问卷已就绪":"本机文件阅读器已就绪");
+          setStatus(module,"ready","AI 网页动画与问卷已就绪");
         }catch(error){setStatus(module,"failed",String(error.message||error));}
       }
       openDomDemo();return;
@@ -537,7 +510,7 @@
     window.__SJTU_SCROLL_SHOWCASE__ = {
       modules: modules.map(module => ({id:module.id,title:module.title,scene:module.scene,scenes:module.scenes.map(scene=>scene.id)})),
       plan: (id,sceneId) => {const module=modules.find(item=>item.id===id);return module ? playbackFactory(module.scenes.find(scene=>scene.id===(sceneId||states.get(id).scene)),module) : null;},
-      snapshot: () => ({page:active?.id || currentPage,totalPages:modules.length+(landing?2:0),plannedStepCount:active?.id==="assistant" && states.get("assistant").scene==="survey-story" ? 0 : active ? playbackFactory(api().scenes.find(scene=>scene.id===states.get(active.id).scene),active).total : 0,active:active?.id || null, scene:active ? states.get(active.id).scene : null, status:active ? states.get(active.id).status : "paused", expanded:false, sequence, renderer:active?states.get(active.id).renderer||"gallery":"none",survey:window.__SJTU_SURVEY_STORY__?.snapshot()||null,previewDocumentReady:active?.id==="resources"?Boolean(window.__SJTU_LOCAL_FILE_DEMO__?.snapshot().ready):active?.id==="assistant"&&states.get("assistant").scene==="survey-story"?Boolean(window.__SJTU_SURVEY_STORY__?.snapshot().ready):!!frameDocument && frameDocument === root.querySelector("iframe.gallery-frame")?.contentDocument && Boolean(api()?.snapshot().ready), gallery:api()?.snapshot(), states:modules.map(module=>({id:module.id,scene:states.get(module.id).scene,status:states.get(module.id).status,steps:states.get(module.id).records})), instances:document.querySelectorAll("iframe.gallery-frame").length}),
+      snapshot: () => ({page:active?.id || currentPage,totalPages:modules.length+(landing?2:0),plannedStepCount:active?.id==="assistant" && states.get("assistant").scene==="survey-story" ? 0 : active ? playbackFactory(api().scenes.find(scene=>scene.id===states.get(active.id).scene),active).total : 0,active:active?.id || null, scene:active ? states.get(active.id).scene : null, status:active ? states.get(active.id).status : "paused", expanded:false, sequence, renderer:active?states.get(active.id).renderer||"gallery":"none",survey:window.__SJTU_SURVEY_STORY__?.snapshot()||null,previewDocumentReady:active?.id==="assistant"&&states.get("assistant").scene==="survey-story"?Boolean(window.__SJTU_SURVEY_STORY__?.snapshot().ready):!!frameDocument && frameDocument === root.querySelector("iframe.gallery-frame")?.contentDocument && Boolean(api()?.snapshot().ready), gallery:api()?.snapshot(), states:modules.map(module=>({id:module.id,scene:states.get(module.id).scene,status:states.get(module.id).status,steps:states.get(module.id).records})), instances:document.querySelectorAll("iframe.gallery-frame").length}),
       navigate, pause:() => halt(), select:(id,sceneId,autoplay=true)=>{const module=modules.find(item=>item.id===id);if(!module?.scenes.some(scene=>scene.id===sceneId))return false;if(active===module)halt("切换场景，已停止旧操作",false);states.get(id).scene=sceneId;activate(module,autoplay,true);return true;}, cleanup,
     };
   }
@@ -566,7 +539,7 @@
   document.addEventListener("visibilitychange",visibility);
   document.addEventListener("keydown",keydown);
   document.addEventListener("pointerdown",dismissMenu);
-  function cleanup() {closed=true;halt();window.__SJTU_LOCAL_FILE_DEMO__?.cleanup();window.__SJTU_SURVEY_STORY__?.cleanup();window.__SJTU_RESTORE_FILE_FETCH__?.();cancelAnimationFrame(scrollFrame);window.removeEventListener("scroll",onScroll);window.removeEventListener("resize",onResize);window.removeEventListener("wheel",interruptNavigation);window.removeEventListener("touchstart",interruptNavigation);navigationTarget=null;clearInterval(timer);clearTimeout(readyTimer);clearTimeout(startupTimer);observer?.disconnect();resizer?.disconnect();manualCleanup();document.removeEventListener("visibilitychange",visibility);document.removeEventListener("keydown",keydown);document.removeEventListener("pointerdown",dismissMenu);document.documentElement.classList.remove("story-ready");window.removeEventListener("pagehide",cleanup);}
+  function cleanup() {closed=true;halt();window.__SJTU_SURVEY_STORY__?.cleanup();cancelAnimationFrame(scrollFrame);window.removeEventListener("scroll",onScroll);window.removeEventListener("resize",onResize);window.removeEventListener("wheel",interruptNavigation);window.removeEventListener("touchstart",interruptNavigation);navigationTarget=null;clearInterval(timer);clearTimeout(readyTimer);clearTimeout(startupTimer);observer?.disconnect();resizer?.disconnect();manualCleanup();document.removeEventListener("visibilitychange",visibility);document.removeEventListener("keydown",keydown);document.removeEventListener("pointerdown",dismissMenu);document.documentElement.classList.remove("story-ready");window.removeEventListener("pagehide",cleanup);}
   window.addEventListener("pagehide",cleanup,{once:true});
   const started = performance.now();
   let startupTimer;
@@ -641,7 +614,6 @@
     ["settings", "交大 AI 与语音", "连接交大 AI 与语音，打开学习新方式。", "system-settings-ai", ["product-settings", "system-settings-general", "system-settings-ai"]],
     ["calendar", "日程安排", "连接本机课表，再添一项自己的计划。", "product-calendar-connect", ["product-calendar-connect", "product-calendar", "product-timetable-import"]],
     ["materials", "课程资料", "打开讲义，搜索关键词并定位下一处。", "product-materials", ["product-materials"]],
-    ["resources", "本机资料", "选择或拖入自己的文件，直接在页面内阅读。", "", []],
     ["knowledge", "课程知识库", "搜索知识，再跳到下一处相关段落。", "product-knowledge", ["product-knowledge", "workflow-knowledge-sync", "fixture-content-search", "fixture-knowledge-reader-audit", "fixture-knowledge-results-smoke", "fixture-slide-search-check"]],
     ["assignments", "作业中心", "读清任务要求，准备文件并预演提交。", "system-assignment-file", ["product-assignments", "system-assignment-file", "system-assignment-url"]],
     ["messages", "消息与邮件", "读完课程通知，接着写好一封回复。", "system-mail-send", ["product-messages", "system-mail-send", "fixture-message-center"]],
@@ -655,7 +627,6 @@
     overview: "上海交通大学\n学习助手",
     calendar: "课表和计划\n一起安排",
     materials: "课程资料\n打开就能学",
-    resources: "本机文件\n直接接着读",
     knowledge: "关键词\n带你找到答案",
     assignments: "作业要求\n读清再提交",
     messages: "课程通知\n读完就能回复",
@@ -684,9 +655,9 @@
   });
   const final = modules.find(module => module.id === "settings");
   final.scenes.push(...scenes.filter(scene => !used.has(scene.id)));
-  return modules.filter(module => module.id === "resources" || module.scenes.length);
+  return modules.filter(module => module.id !== "resources" && module.scenes.length);
 })(scenes);})),(function getScrollPlaybackPlan(scene, module) {
-  if (!scene || module.id === "resources" || scene.id === "survey-story") return {sceneId:scene?.id || "local-files",stepIndices:[],total:0};
+  if (!scene || scene.id === "survey-story") return {sceneId:scene?.id || "survey-story",stepIndices:[],total:0};
   // 金融模型的 D4 核验依赖完整搜索、清空和再次定位；裁掉搜索会留下无法完成的断言。
   // 新增场景也可声明 completeSearch，保留完整的有序依赖链。
   if (scene.id === "fixture-financial-excel" || scene.completeSearch === true) {

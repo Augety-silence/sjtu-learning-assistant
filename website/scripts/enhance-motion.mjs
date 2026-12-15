@@ -6,7 +6,7 @@ import { enhanceSurvey } from './survey-adapter.mjs';
 
 const input = path.resolve(process.argv[2] || 'website/public/index.html');
 const output = path.resolve(process.argv[3] || input);
-const release = '20261215-10';
+const release = '20261215-11';
 let html = fs.readFileSync(input, 'utf8');
 if (!html.includes('getDownloadContent') || !html.includes('mountScrollShowcase')) {
   throw new Error('缺少既有15页介绍与下载实现');
@@ -56,42 +56,16 @@ const hook = `
  document.documentElement.dataset.siteRelease='${release}';
  document.documentElement.dataset.effectsRelease='${release}';
  const effectsBase=new URL('./',location.href);
- let filePreviewPromise=null, previewFetch=null, originalPreviewFetch=null;
- window.__SJTU_RESTORE_FILE_FETCH__=function(){if(previewFetch && window.fetch===previewFetch)window.fetch=originalPreviewFetch;previewFetch=null;};
- window.__SJTU_LOAD_FILE_PREVIEW__=function(){
-  if(filePreviewPromise)return filePreviewPromise;
-  originalPreviewFetch=window.fetch;
-  previewFetch=function(input,init){
-   const value=typeof input==='string'?input:input.url||String(input);
-   const path=new URL(value,document.baseURI).pathname.replace(/^\\//,'');
-   return path.startsWith('pdf-assets/')?window.__SJTU_GALLERY_RESOURCE_FETCH__(input,init):originalPreviewFetch.call(window,input,init);
-  };
-  window.fetch=previewFetch;
-  filePreviewPromise=Promise.all([
-   import(resourceUrl('assets/react-vendor-BGFDaFby.js')),
-   import(resourceUrl('assets/FilePreviewDialog-DjOFozKt.js')),
-   import(resourceUrl('assets/jszip.min-mrIF6tdF.js'))
-  ]).then(function(parts){
-   const doc=new DOMParser().parseFromString(window.__SJTU_GALLERY_DOCUMENTS__['tests/fixtures/product-page.html'],'text/html');
-   const styles=Array.from(doc.querySelectorAll('style'),node=>node.textContent);
-   for(const link of doc.querySelectorAll('link[rel="stylesheet"]')){
-    const href=link.getAttribute('href')||'';
-    if(href.startsWith('data:') && href.includes(';base64,'))styles.push(new TextDecoder().decode(Uint8Array.from(atob(href.split(';base64,')[1].split('#')[0]),c=>c.charCodeAt(0))));
-   }
-   return {React:parts[0].r,createRoot:parts[0].c.createRoot,FilePreviewContent:parts[1].a,JSZip:parts[2].o,cssText:styles.join('\\n').replace(/:root/g,':host')};
-  }).catch(function(error){filePreviewPromise=null;window.__SJTU_RESTORE_FILE_FETCH__();throw error;});
-  return filePreviewPromise;
- };
  for(const link of document.querySelectorAll('.story-shell a[href$="components.html"]')){
   link.href=new URL('components.html',effectsBase).href;
  }
  const effectsStyle=document.createElement('link');
  effectsStyle.rel='stylesheet';effectsStyle.href=new URL('motion.css?v=${release}',effectsBase).href;
  effectsStyle.dataset.sjtuEffects='true';document.head.append(effectsStyle);
- for(const filename of ['local-file-preview.css','survey-preview.css','survey-story.css']){
+ for(const filename of ['survey-preview.css','survey-story.css']){
   const sheet=document.createElement('link');sheet.rel='stylesheet';sheet.href=new URL(filename+'?v='+document.documentElement.dataset.siteRelease,effectsBase).href;document.head.append(sheet);
  }
- for(const filename of ['particles.js','motion.js','local-file-preview.js','survey-data.js','survey-preview.js','survey-story.js']){
+ for(const filename of ['particles.js','motion.js','survey-data.js','survey-preview.js','survey-story.js']){
   const enhancement=document.createElement('script');
   enhancement.src=new URL(filename+'?v=${release}',effectsBase).href;
   enhancement.async=false;enhancement.dataset.sjtuEffects='true';
