@@ -1,9 +1,13 @@
 # 学习助手公开介绍站
 
-首页为15页纵向介绍与首尾下载；提供13个模块和60个演示场景。全部文件、课程和社区正文使用合成示例。
+正式地址：https://augety.top/sjtu-learning-assistant/
 
-公开地址：https://augety.top/sjtu-learning-assistant/
+网站保留15页纵向介绍、13个模块与60个场景，首尾都提供官方Mac、Windows与ZIP下载。公开资料为合成示例。原组件库保留在`components.html`，旧产品展示iframe链接跳转到介绍首页。
 
-原组件库保留为components.html，旧iframe.html及资源链接保留。Product showcase流水线完成原前端测试、lint、Storybook类型与构建后，调用website/scripts/assemble-site.mjs发布。
+本轮在白色与中性灰配色中增加首尾粒子互动。使用880个点和44根纤维形成黑灰墨流；移动或拖动指针可梳理墨迹，点击留白使点云爆散并回聚。网页仅保留自然的暂停动效入口，没有模式或强度调试面板。画布不接受点击，不阻挡下载、目录或正文。粒子只在首尾可见时运行，页面隐藏或启用减少动态效果时暂停。
 
-本轮发布只涉及网页首页、装配脚本与Pages流水线，不包含安装软件或个人资料。
+下载按钮提供轻微指针反馈，目录展开与标题呈现增加分层斜向墨流动效，顶部细线显示阅读进度。生产功能预览的窗口、布局、资源和业务流程保持原有实现。
+
+`particles.js`、`motion.js`和`motion.css`为独立资源。`scripts/enhance-motion.mjs`把资源加载接入原介绍宿主，`scripts/assemble-site.mjs`在Storybook构建后装配首页、介绍副本、组件库与版本记录。Product showcase工作流继续运行原前端测试、lint、类型检查和构建。
+
+此次更新为网站展示增强，App下载仍来自官方v2.1.4发行，不代表安装软件新增同样的动效。

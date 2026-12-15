@@ -1,13 +1,28 @@
-/** 在原组件库上发布介绍首页，保留原iframe和组件目录。 */
-import fs from 'node:fs';import path from 'node:path';import {createHash} from 'node:crypto';
-const repo=path.resolve(import.meta.dirname,'../..'),dist=path.join(repo,'dashboard-web/storybook-static');
-const homepage=path.join(repo,'website/public/index.html');const html=fs.readFileSync(homepage,'utf8');
-if(!html.includes('data-site-release="20261215-1"')||!html.includes('getDownloadContent'))throw Error('缺少当前已验收介绍页');
-if(!fs.existsSync(path.join(dist,'iframe.html')))throw Error('原组件展示未构建');
-fs.copyFileSync(path.join(dist,'index.html'),path.join(dist,'components.html'));
-const preview=path.join(dist,'iframe.html');
-const redirect='<script>if(new URLSearchParams(location.search).get("id")==="产品展示-产品与组件--showcase")location.replace("./index.html");</script>';
-fs.writeFileSync(preview,fs.readFileSync(preview,'utf8').replace('<head>','<head>'+redirect));
-fs.copyFileSync(homepage,path.join(dist,'index.html'));fs.copyFileSync(homepage,path.join(dist,'brief.html'));
-fs.writeFileSync(path.join(dist,'site-version.json'),JSON.stringify({release:'20261215-1',sha256:createHash('sha256').update(html).digest('hex'),pages:15,modules:13,source:'公开合成演示',routes:['./','brief.html','components.html','iframe.html']}));
-console.log('15页介绍首页、组件库和旧iframe均已准备');
+/** 发布介绍与粒子增强，保留原组件库及旧链接。 */
+import fs from 'node:fs';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+
+const repo = path.resolve(import.meta.dirname, '../..');
+const dist = path.join(repo, 'dashboard-web/storybook-static');
+const publicDir = path.join(repo, 'website/public');
+const homepage = path.join(publicDir, 'index.html');
+const html = fs.readFileSync(homepage, 'utf8');
+const release = html.match(/data-site-release="([^"]+)"/)?.[1];
+const assets = ['particles.js', 'motion.js', 'motion.css'];
+if (release !== '20261215-3' || !html.includes('sjtu-motion-start')) throw new Error('缺少当前动效介绍页');
+if (!fs.existsSync(path.join(dist, 'iframe.html'))) throw new Error('原组件展示未构建');
+const assetHashes = {};
+for (const filename of assets) {
+  const bytes = fs.readFileSync(path.join(publicDir, filename));
+  assetHashes[filename] = createHash('sha256').update(bytes).digest('hex');
+}
+fs.copyFileSync(path.join(dist, 'index.html'), path.join(dist, 'components.html'));
+const preview = path.join(dist, 'iframe.html');
+const redirect = '<script>if(new URLSearchParams(location.search).get("id")==="产品展示-产品与组件--showcase")location.replace("./index.html");</script>';
+fs.writeFileSync(preview, fs.readFileSync(preview, 'utf8').replace('<head>', '<head>' + redirect));
+fs.copyFileSync(homepage, path.join(dist, 'index.html'));
+fs.copyFileSync(homepage, path.join(dist, 'brief.html'));
+for (const filename of assets) fs.copyFileSync(path.join(publicDir, filename), path.join(dist, filename));
+fs.writeFileSync(path.join(dist, 'site-version.json'), JSON.stringify({ release, sha256: createHash('sha256').update(html).digest('hex'), pages: 15, modules: 13, source: '公开合成演示', effects: assetHashes, routes: ['./', 'brief.html', 'components.html', 'iframe.html'] }));
+console.log('15页介绍、粒子互动、组件库与旧入口均已准备');
