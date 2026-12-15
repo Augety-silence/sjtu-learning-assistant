@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 
 const input = path.resolve(process.argv[2] || 'website/public/index.html');
 const output = path.resolve(process.argv[3] || input);
-const release = '20261215-3';
+const release = '20261215-4';
 let html = fs.readFileSync(input, 'utf8');
 if (!html.includes('getDownloadContent') || !html.includes('mountScrollShowcase')) {
   throw new Error('缺少既有15页介绍与下载实现');
@@ -18,6 +18,9 @@ const hook = `
  document.documentElement.dataset.siteRelease='${release}';
  document.documentElement.dataset.effectsRelease='${release}';
  const effectsBase=new URL('./',location.href);
+ for(const link of document.querySelectorAll('.story-shell a[href$="components.html"]')){
+  link.href=new URL('components.html',effectsBase).href;
+ }
  const effectsStyle=document.createElement('link');
  effectsStyle.rel='stylesheet';effectsStyle.href=new URL('motion.css?v=${release}',effectsBase).href;
  effectsStyle.dataset.sjtuEffects='true';document.head.append(effectsStyle);

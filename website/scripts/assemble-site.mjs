@@ -10,7 +10,7 @@ const homepage = path.join(publicDir, 'index.html');
 const html = fs.readFileSync(homepage, 'utf8');
 const release = html.match(/data-site-release="([^"]+)"/)?.[1];
 const assets = ['particles.js', 'motion.js', 'motion.css'];
-if (release !== '20261215-3' || !html.includes('sjtu-motion-start')) throw new Error('缺少当前动效介绍页');
+if (release !== '20261215-4' || !html.includes('sjtu-motion-start')) throw new Error('缺少当前动效介绍页');
 if (!fs.existsSync(path.join(dist, 'iframe.html'))) throw new Error('原组件展示未构建');
 const assetHashes = {};
 for (const filename of assets) {
