@@ -9,8 +9,8 @@ const publicDir = path.join(repo, 'website/public');
 const homepage = path.join(publicDir, 'index.html');
 const html = fs.readFileSync(homepage, 'utf8');
 const release = html.match(/data-site-release="([^"]+)"/)?.[1];
-const assets = ['particles.js', 'motion.js', 'motion.css', 'survey-data.js', 'survey-preview.js', 'survey-preview.css', 'survey-story.js', 'survey-story.css'];
-if (release !== '20261215-11' || !html.includes('sjtu-survey-animation-adapter')) throw new Error('缺少当前 AI 网页动画介绍页');
+const assets = ['particles.js', 'motion.js', 'motion.css', 'survey-data.js', 'survey-preview.js', 'survey-preview.css', 'survey-story.js', 'survey-story.css', 'product-theme.css', 'flow.js', 'flow.css', 'identity.js', 'identity.css', 'brand-mark.svg', 'explore.js', 'explore.css', 'chapter-motion.js', 'chapter-motion.css'];
+if (release !== '20261216-1' || !html.includes('sjtu-survey-animation-adapter')) throw new Error('缺少当前 AI 网页动画介绍页');
 if (!fs.existsSync(path.join(dist, 'iframe.html'))) throw new Error('原组件展示未构建');
 const assetHashes = {};
 for (const filename of assets) {

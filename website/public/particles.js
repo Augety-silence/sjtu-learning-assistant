@@ -468,7 +468,10 @@
     if (window.IntersectionObserver) observeFields();
     else { on(window, 'scroll', updateVisibility, { passive: true }); updateVisibility(); }
     if (window.ResizeObserver) {
-      resizeObserver = new ResizeObserver(measureAll); fields.forEach(function (field) { resizeObserver.observe(field.host); });
+      resizeObserver = new ResizeObserver(measureAll); fields.forEach(function (field) {
+        resizeObserver.observe(field.host);
+        field.host.querySelectorAll(".download-layout,.download-copy,.download-channels").forEach(function(node){resizeObserver.observe(node);});
+      });
     }
     on(window, 'resize', measureAll, { passive: true }); on(window, 'blur', clearPointers);
     on(document, 'visibilitychange', function () { clearPointers(); lastTime = 0; waves.length = 0; refresh(); });

@@ -1,0 +1,8 @@
+/* 页面滚动由浏览器驱动；章节按钮仍可平滑定位。 */
+html.story-ready { scroll-snap-type: none !important; }
+.story-shell { overflow-anchor: none; }
+.story-live { overflow-anchor: none; }
+.story-page, .story-landing, .story-footer { scroll-snap-align: none; }
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto !important; }
+}

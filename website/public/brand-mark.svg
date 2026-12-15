@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 112 112" fill="none" color="#171717" role="img" aria-labelledby="brand-mark-title">
+  <title id="brand-mark-title">千丝万缕聚合</title>
+  <g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 30C27 8 57 3 74 24C92 46 65 54 46 70C31 83 45 103 73 90" stroke-width="2.1"/>
+    <path d="M12 34C29 11 58 7 74 27C89 46 62 55 46 71C35 83 47 99 74 87" stroke-width="1.55" opacity=".87"/>
+    <path d="M13 38C29 14 59 11 74 30C87 47 61 55 47 71C38 82 49 95 75 84" stroke-width="1.45" opacity=".7"/>
+    <path d="M14 42C31 17 60 15 74 33C85 48 60 56 48 71C41 81 51 91 76 81" stroke-width="1.4" opacity=".58"/>
+    <path d="M15 46C33 20 61 19 74 36C82 49 60 57 49 71C44 80 53 87 77 78" stroke-width="1.5" opacity=".8"/>
+    <path d="M16 50C35 23 62 23 74 39C79 49 60 58 50 71C47 79 55 83 78 75" stroke-width="1.65"/>
+    <path d="M17 54C37 26 63 27 73 42C77 50 60 59 51 71C50 78 57 79 79 72" stroke-width="1.3" opacity=".68"/>
+    <path d="M18 58C39 29 64 31 72 45C74 51 60 60 52 71C53 77 59 75 80 69" stroke-width="1.3" opacity=".5"/>
+    <path d="M20 62C41 32 65 35 71 48C71 52 60 61 53 71C56 76 61 71 81 66" stroke-width="1.5" opacity=".82"/>
+    <path d="M22 66C43 35 65 39 70 51C68 53 60 62 54 71C59 75 63 67 82 63" stroke-width="1.8"/>
+    <path d="M25 70C45 38 65 43 69 54C65 54 60 63 55 71C62 74 66 63 83 60" stroke-width="1.35" opacity=".62"/>
+    <path d="M28 74C47 41 64 47 68 57C62 55 60 64 56 71C65 73 69 59 84 57" stroke-width="1.25" opacity=".45"/>
+    <path d="M31 78C49 44 63 51 67 60C59 56 60 65 57 71C68 72 72 55 85 54" stroke-width="1.45" opacity=".78"/>
+    <path d="M35 81C51 48 61 54 65 63C58 59 60 66 58 71C71 71 75 51 86 51" stroke-width="1.7"/>
+  </g>
+</svg>

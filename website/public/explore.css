@@ -1,0 +1,83 @@
+.story-shell .explore-situation {
+  margin: 14px 0 0;
+  max-width: 360px;
+  color: #555;
+  font-size: 12px;
+  line-height: 1.8;
+}
+.explore-guide, .explore-routes, .explore-help {
+  color: var(--story-ink, #171717);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.7;
+  text-align: left;
+}
+.explore-guide { margin-top: 19px; max-width: 370px; border-top: 1px solid #d7d7d7; }
+.explore-guide > summary, .explore-routes > summary, .explore-help > summary, .explore-help-item > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 42px;
+  cursor: pointer;
+  list-style: none;
+}
+.explore-guide summary::-webkit-details-marker, .explore-routes summary::-webkit-details-marker, .explore-help summary::-webkit-details-marker { display: none; }
+.explore-guide > summary::after, .explore-routes > summary::after, .explore-help > summary::after, .explore-help-item > summary::after {
+  content: "";
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  margin-right: 3px;
+  border-right: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
+  transform: rotate(45deg);
+}
+.explore-guide[open] > summary::after, .explore-routes[open] > summary::after, .explore-help[open] > summary::after, .explore-help-item[open] > summary::after { transform: rotate(225deg); }
+.explore-guide-body { padding: 4px 0 0; }
+.explore-tips { display: grid; gap: 7px; margin: 0 0 16px; padding-left: 17px; color: #555; }
+.explore-scene-picker, .explore-guide .ai-demo-picker { display: grid; gap: 7px; margin: 0; color: #555; font: inherit; }
+.explore-scene-select, .explore-guide .ai-demo-select {
+  width: 100%;
+  min-width: 0;
+  min-height: 38px;
+  padding: 8px 9px;
+  border: 1px solid #bdbdbd;
+  border-radius: 3px;
+  color: #171717;
+  background: #fff;
+  font: inherit;
+  font-size: 12px;
+  caret-color: #171717;
+}
+.story-shell .explore-manual { min-height: 38px; margin-top: 12px; padding: 8px 12px; border: 1px solid #bdbdbd; border-radius: 3px; font-size: 12px; }
+.story-shell .explore-manual:disabled { color: #686868; border-color: #ddd; opacity: 1; }
+.explore-status { margin: 9px 0 0; color: #686868; font-size: 11px; line-height: 1.7; }
+.story-page:has(.explore-guide[open]) { height: auto; min-height: calc(100svh - var(--story-header)); }
+.story-copy:has(.explore-guide) .story-next { margin-top: 22px; }
+.explore-routes, .explore-help { max-width: 460px; margin-top: 18px; border-top: 1px solid #d7d7d7; }
+.explore-routes-body { padding: 6px 0 2px; }
+.explore-route-tabs { display: flex; flex-wrap: wrap; gap: 4px 15px; padding-bottom: 12px; }
+.story-shell .explore-route-tabs button { min-width: 0; min-height: 36px; padding: 5px 0; border-radius: 0; border-bottom: 1px solid transparent; color: #686868; font-size: 12px; }
+.story-shell .explore-route-tabs button[aria-pressed="true"] { color: #171717; border-color: #171717; }
+.story-shell .explore-route-tabs button:hover { background: transparent; color: #171717; }
+.explore-route-description, .explore-route-note { margin: 0 0 10px; color: #555; font-size: 12px; line-height: 1.8; }
+.explore-route-steps { margin: 0; padding: 0 0 0 20px; }
+.explore-route-steps li { padding-left: 3px; }
+.explore-route-link { display: flex; justify-content: space-between; align-items: baseline; gap: 15px; padding: 9px 0; color: #171717; border-bottom: 1px solid #e7e7e7; text-decoration: none; font-size: 12px; }
+.explore-route-link small { color: #686868; font-size: 11px; text-align: right; }
+.explore-route-link:hover span { text-decoration: underline; text-underline-offset: 4px; }
+.explore-route-note { margin: 12px 0 0; font-size: 11px; color: #686868; }
+.explore-help-body { padding-bottom: 3px; }
+.explore-help-item { border-top: 1px solid #e7e7e7; }
+.explore-help-item > summary { justify-content: space-between; font-size: 12px; }
+.explore-help-item p { margin: 0 0 15px; color: #555; font-size: 12px; line-height: 1.85; }
+.explore-guide ::selection, .explore-routes ::selection, .explore-help ::selection { color: #fff; background: #333; }
+.explore-guide :focus-visible, .explore-routes :focus-visible, .explore-help :focus-visible { outline: 2px solid #171717; outline-offset: 3px; }
+@media (max-width: 760px) {
+  .story-shell .explore-situation { max-width: none; margin-top: 10px; }
+  .explore-guide { max-width: none; margin-top: 15px; }
+  .explore-routes, .explore-help { max-width: none; margin-top: 15px; }
+  .explore-route-link { gap: 12px; }
+  .explore-route-link small { max-width: 60%; }
+}
