@@ -1,4 +1,4 @@
-<!doctype html><html data-site-release="20261215-4" lang="zh-CN" data-ui-release="2"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>学习助手 · 全功能交互演示</title></head><body><script>(function runtime(resources,excerpts=null,localResources=null,scrollMount=null,scrollModules=null,scrollPlan=null,scrollStyle=null,shuiyuanExcerpts=null){
+<!doctype html><html data-site-release="20261215-6" lang="zh-CN" data-ui-release="2"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>学习助手 · 全功能交互演示</title></head><body><script>(function runtime(resources,excerpts=null,localResources=null,scrollMount=null,scrollModules=null,scrollPlan=null,scrollStyle=null,shuiyuanExcerpts=null){
  window.__SJTU_SCROLL_SHOWCASE_ENABLED__=Boolean(scrollMount);
  window.__SJTU_LOCAL_EXCERPTS__=excerpts;
  window.__SJTU_LOCAL_RESOURCES__=localResources;
@@ -163,18 +163,45 @@
  document.open();document.write(main);document.close();
  if(scrollMount)scrollMount(scrollModules,scrollPlan,scrollStyle);
  /* sjtu-motion-start */
- document.documentElement.dataset.siteRelease='20261215-4';
- document.documentElement.dataset.effectsRelease='20261215-4';
+ document.documentElement.dataset.siteRelease='20261215-6';
+ document.documentElement.dataset.effectsRelease='20261215-6';
  const effectsBase=new URL('./',location.href);
+ let filePreviewPromise=null, previewFetch=null, originalPreviewFetch=null;
+ window.__SJTU_RESTORE_FILE_FETCH__=function(){if(previewFetch && window.fetch===previewFetch)window.fetch=originalPreviewFetch;previewFetch=null;};
+ window.__SJTU_LOAD_FILE_PREVIEW__=function(){
+  if(filePreviewPromise)return filePreviewPromise;
+  originalPreviewFetch=window.fetch;
+  previewFetch=function(input,init){
+   const value=typeof input==='string'?input:input.url||String(input);
+   const path=new URL(value,document.baseURI).pathname.replace(/^\//,'');
+   return path.startsWith('pdf-assets/')?window.__SJTU_GALLERY_RESOURCE_FETCH__(input,init):originalPreviewFetch.call(window,input,init);
+  };
+  window.fetch=previewFetch;
+  filePreviewPromise=Promise.all([
+   import(resourceUrl('assets/react-vendor-BGFDaFby.js')),
+   import(resourceUrl('assets/FilePreviewDialog-DjOFozKt.js')),
+   import(resourceUrl('assets/jszip.min-mrIF6tdF.js'))
+  ]).then(function(parts){
+   const doc=new DOMParser().parseFromString(window.__SJTU_GALLERY_DOCUMENTS__['tests/fixtures/product-page.html'],'text/html');
+   const styles=Array.from(doc.querySelectorAll('style'),node=>node.textContent);
+   for(const link of doc.querySelectorAll('link[rel="stylesheet"]')){
+    const href=link.getAttribute('href')||'';
+    if(href.startsWith('data:') && href.includes(';base64,'))styles.push(new TextDecoder().decode(Uint8Array.from(atob(href.split(';base64,')[1].split('#')[0]),c=>c.charCodeAt(0))));
+   }
+   return {React:parts[0].r,createRoot:parts[0].c.createRoot,FilePreviewContent:parts[1].a,JSZip:parts[2].o,cssText:styles.join('\n').replace(/:root/g,':host')};
+  }).catch(function(error){filePreviewPromise=null;window.__SJTU_RESTORE_FILE_FETCH__();throw error;});
+  return filePreviewPromise;
+ };
  for(const link of document.querySelectorAll('.story-shell a[href$="components.html"]')){
   link.href=new URL('components.html',effectsBase).href;
  }
  const effectsStyle=document.createElement('link');
- effectsStyle.rel='stylesheet';effectsStyle.href=new URL('motion.css?v=20261215-4',effectsBase).href;
+ effectsStyle.rel='stylesheet';effectsStyle.href=new URL('motion.css?v=20261215-6',effectsBase).href;
  effectsStyle.dataset.sjtuEffects='true';document.head.append(effectsStyle);
- for(const filename of ['particles.js','motion.js']){
+ const recordingStyle=document.createElement('link');recordingStyle.rel='stylesheet';recordingStyle.href=new URL('recording-demo.css?v=20261215-6',effectsBase).href;document.head.append(recordingStyle);
+ for(const filename of ['particles.js','motion.js','recording-demo.js']){
   const enhancement=document.createElement('script');
-  enhancement.src=new URL(filename+'?v=20261215-4',effectsBase).href;
+  enhancement.src=new URL(filename+'?v=20261215-6',effectsBase).href;
   enhancement.async=false;enhancement.dataset.sjtuEffects='true';
   document.body.append(enhancement);
  }
@@ -245,6 +272,7 @@
     const keepLoading = retain && active && states.get(active.id).status === "loading" && !closed;
     if (keepLoading) states.get(active.id).manualRequested = true;
     else {sequence++; clearTimeout(readyTimer);}
+    if (active?.id === "resources") window.__SJTU_RECORDING_DEMO__?.pause();
     api()?.pause();
     if (!retain || document.hidden) {
       const pauseMedia = doc => {for (const media of doc.querySelectorAll("video,audio")) media.pause(); for (const child of doc.querySelectorAll("iframe")) try {if (child.contentDocument) pauseMedia(child.contentDocument);} catch { /* 来源错误由预览反馈。 */ }};
@@ -322,6 +350,30 @@
     shell.querySelector(".story-position").textContent = String(modules.indexOf(module)+(landing ? 2 : 1)).padStart(2,"0") + " / " + (modules.length + (landing ? 2 : 0));
     shell.querySelector(".story-page-prev").disabled = !landing && modules.indexOf(module) === 0;
     shell.querySelector(".story-page-next").disabled = false;
+    /* sjtu-recording-adapter */
+    if (module.id === "resources") {
+      live.hidden = true; live.inert = true; frameDocument = null;
+      state.page.dataset.recording = "true";
+      updateRecords(module, []);
+      const started = performance.now();
+      function openRecording() {
+        if (closed || active !== module || token !== sequence) return;
+        const demo = window.__SJTU_RECORDING_DEMO__;
+        if (!demo) {
+          if (performance.now() - started > 15000) setStatus(module, "failed", "文件与真实流程暂未打开，请重试");
+          else readyTimer = setTimeout(openRecording, 80);
+          return;
+        }
+        try {
+          let host = state.slot.querySelector(".recording-host");
+          if (!host) {host = document.createElement("div");host.className = "recording-host";state.slot.append(host);}
+          demo.mount(host); demo.activate({autoplay: Boolean(autoplay)});
+          state.slot.querySelector(".story-wait")?.setAttribute("hidden", "");
+          setStatus(module, "ready", "真实流程与本机文件已就绪");
+        } catch (error) {setStatus(module, "failed", String(error.message || error));}
+      }
+      openRecording(); return;
+    }
     live.hidden = false;
     live.inert = true;
     live.dataset.manual = String(!autoplay);
@@ -489,7 +541,7 @@
   document.addEventListener("visibilitychange",visibility);
   document.addEventListener("keydown",keydown);
   document.addEventListener("pointerdown",dismissMenu);
-  function cleanup() {closed=true;halt();cancelAnimationFrame(scrollFrame);window.removeEventListener("scroll",onScroll);window.removeEventListener("resize",onResize);window.removeEventListener("wheel",interruptNavigation);window.removeEventListener("touchstart",interruptNavigation);navigationTarget=null;clearInterval(timer);clearTimeout(readyTimer);clearTimeout(startupTimer);observer?.disconnect();resizer?.disconnect();manualCleanup();document.removeEventListener("visibilitychange",visibility);document.removeEventListener("keydown",keydown);document.removeEventListener("pointerdown",dismissMenu);document.documentElement.classList.remove("story-ready");window.removeEventListener("pagehide",cleanup);}
+  function cleanup() {closed=true;halt();window.__SJTU_RECORDING_DEMO__?.cleanup();window.__SJTU_RESTORE_FILE_FETCH__?.();cancelAnimationFrame(scrollFrame);window.removeEventListener("scroll",onScroll);window.removeEventListener("resize",onResize);window.removeEventListener("wheel",interruptNavigation);window.removeEventListener("touchstart",interruptNavigation);navigationTarget=null;clearInterval(timer);clearTimeout(readyTimer);clearTimeout(startupTimer);observer?.disconnect();resizer?.disconnect();manualCleanup();document.removeEventListener("visibilitychange",visibility);document.removeEventListener("keydown",keydown);document.removeEventListener("pointerdown",dismissMenu);document.documentElement.classList.remove("story-ready");window.removeEventListener("pagehide",cleanup);}
   window.addEventListener("pagehide",cleanup,{once:true});
   const started = performance.now();
   let startupTimer;
@@ -564,7 +616,7 @@
     ["settings", "交大 AI 与语音", "连接交大 AI 与语音，打开学习新方式。", "system-settings-ai", ["product-settings", "system-settings-general", "system-settings-ai"]],
     ["calendar", "日程安排", "连接本机课表，再添一项自己的计划。", "product-calendar-connect", ["product-calendar-connect", "product-calendar", "product-timetable-import"]],
     ["materials", "课程资料", "打开讲义，搜索关键词并定位下一处。", "product-materials", ["product-materials"]],
-    ["resources", "本机资料", "把示例文件带进来，直接打开阅读。", "", []],
+    ["resources", "本机资料", "回看真实操作流程，也可以选择自己的文件，在页面内直接预览。", "", []],
     ["knowledge", "课程知识库", "搜索知识，再跳到下一处相关段落。", "product-knowledge", ["product-knowledge", "workflow-knowledge-sync", "fixture-content-search", "fixture-knowledge-reader-audit", "fixture-knowledge-results-smoke", "fixture-slide-search-check"]],
     ["assignments", "作业中心", "读清任务要求，准备文件并预演提交。", "system-assignment-file", ["product-assignments", "system-assignment-file", "system-assignment-url"]],
     ["messages", "消息与邮件", "读完课程通知，接着写好一封回复。", "system-mail-send", ["product-messages", "system-mail-send", "fixture-message-center"]],
@@ -578,7 +630,7 @@
     overview: "上海交通大学\n学习助手",
     calendar: "课表和计划\n一起安排",
     materials: "课程资料\n打开就能学",
-    resources: "本机文件\n直接接着读",
+    resources: "从本机附件\n到问卷发布",
     knowledge: "关键词\n带你找到答案",
     assignments: "作业要求\n读清再提交",
     messages: "课程通知\n读完就能回复",
@@ -606,8 +658,9 @@
   });
   const final = modules.find(module => module.id === "settings");
   final.scenes.push(...scenes.filter(scene => !used.has(scene.id)));
-  return modules.filter(module => module.scenes.length);
+  return modules.filter(module => module.id === "resources" || module.scenes.length);
 })(scenes);})),(function getScrollPlaybackPlan(scene, module) {
+  if (!scene || module.id === "resources") return {sceneId:scene?.id || "recording-flow",stepIndices:[],total:0};
   // 金融模型的 D4 核验依赖完整搜索、清空和再次定位；裁掉搜索会留下无法完成的断言。
   // 新增场景也可声明 completeSearch，保留完整的有序依赖链。
   if (scene.id === "fixture-financial-excel" || scene.completeSearch === true) {
