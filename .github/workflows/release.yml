@@ -117,7 +117,7 @@ jobs:
       - run: node scripts/check_licenses.mjs
       - run: python scripts/scan_secrets.py
       - name: Redacted history secrets gate
-        run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.28.0 detect --source=/repo --redact --no-banner
+        run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.28.0 detect --source=/repo --config=/repo/.gitleaks.toml --redact --no-banner --verbose
 
   windows-preflight:
     # Fast, packaging-free Windows signal so encoding, locking or read-only

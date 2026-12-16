@@ -45,16 +45,16 @@ export function mountExperienceShowcase(moduleFactory, playbackFactory, styleFac
   let routeSerial=0;
   const newRouteId=()=>window.crypto?.randomUUID?.() || 'route-'+Date.now()+'-'+(++routeSerial);
   let route = [], routeTitle = '我的学习路线';
-  const storageKey = 'sjtu-experience-ui-v1';
+  const storageName = 'sjtu-experience-ui-v1';
   const knownScene = id => modules.flatMap(m => m.scenes).find(s => s.id === id);
   const owner = id => modules.find(m => m.scenes.some(s => s.id === id));
   const metadata = () => active ? metadataFactory(active) : null;
   function savePreferences() {
-    try { localStorage.setItem(storageKey, JSON.stringify({favorites:[...favorites],route:route.slice(0,12),routeTitle,theme:shell.dataset.theme,layout:shell.dataset.layout})); } catch { /* file:// 和隐私模式允许仅当前窗口保存。 */ }
+    try { localStorage.setItem(storageName, JSON.stringify({favorites:[...favorites],route:route.slice(0,12),routeTitle,theme:shell.dataset.theme,layout:shell.dataset.layout})); } catch { /* file:// 和隐私模式允许仅当前窗口保存。 */ }
   }
   function loadPreferences() {
     try {
-      const saved = JSON.parse(localStorage.getItem(storageKey) || 'null'); if (!saved || typeof saved !== 'object') return;
+      const saved = JSON.parse(localStorage.getItem(storageName) || 'null'); if (!saved || typeof saved !== 'object') return;
       if (Array.isArray(saved.favorites)) saved.favorites.filter(id => typeof id === 'string' && knownScene(id)).slice(0,60).forEach(id => favorites.add(id));
       if (Array.isArray(saved.route)) route = saved.route.filter(item => item && typeof item.sceneId === 'string' && knownScene(item.sceneId) && typeof item.task === 'string').slice(0,12).map(item => ({id:newRouteId(),sceneId:item.sceneId,task:item.task.slice(0,160)}));
       if (typeof saved.routeTitle === 'string') routeTitle = saved.routeTitle.slice(0,60);
