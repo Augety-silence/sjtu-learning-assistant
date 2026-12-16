@@ -59,6 +59,76 @@ class _Diagnostics:
         return dict(vars(self))
 
 
+class _HostTrace:
+    """只向 stdout 写有限诊断，不改变 schema 2 的报告字段。"""
+    ERROR_NAMES = frozenset(("none", "COMException", "ArgumentException",
+        "InvalidOperationException", "ObjectDisposedException",
+        "WebView2RuntimeNotFoundException", "RuntimeError", "OSError",
+        "TimeoutError", "unknown"))
+    HRESULTS = frozenset((0x80004004, 0x80004005, 0x80070002,
+                         0x80070005, 0x8007007E, 0x8007139F))
+    STAGES = frozenset(("shown", "host_resolved", "host_core_available",
+                       "host_core_completed", "host_core_ready", "host_close"))
+
+    def __init__(self):
+        self.started = time.monotonic()
+        self.control = self.handler = None
+
+    def emit(self, stage, diagnostics, *, success=True, error=None):
+        if stage not in self.STAGES:
+            return
+        name, hresult = "none", None
+        if error is not None:
+            name = type(error).__name__
+            try:
+                name = str(error.GetType().Name)
+            except Exception:
+                pass
+            name = name if name in self.ERROR_NAMES else "unknown"
+            try:
+                code = int(error.HResult) & 0xffffffff
+                if code in self.HRESULTS:
+                    hresult = code
+            except Exception:
+                pass
+        try:
+            elapsed = min(75000, max(0, round((time.monotonic() - self.started) * 1000)))
+            phase = diagnostics.stage if diagnostics.stage in DIAGNOSTIC_STAGES else "not_started"
+            print(json.dumps(dict(type="windows_campus_host", stage=stage,
+                phase=phase, elapsed_ms=elapsed, success=bool(success),
+                error_type=name, hresult=hresult)), flush=True)
+        except Exception:
+            pass
+
+    def observe(self, host, diagnostics):
+        control = host.webview
+        if control.CoreWebView2 is not None:
+            self.emit("host_core_available", diagnostics)
+            return
+
+        def completed(_sender, args):
+            try:
+                success = bool(args.IsSuccess)
+                self.emit("host_core_completed", diagnostics, success=success,
+                    error=None if success else args.InitializationException)
+            except Exception:
+                pass
+
+        try:
+            control.CoreWebView2InitializationCompleted += completed
+            self.control, self.handler = control, completed
+        except Exception:
+            pass
+
+    def detach(self):
+        try:
+            if self.control is not None and self.handler is not None:
+                self.control.CoreWebView2InitializationCompleted -= self.handler
+        except Exception:
+            pass
+        self.control = self.handler = None
+
+
 def _report(checks, reason, diagnostics=None):
     diagnostics = diagnostics or _Diagnostics()
     passed = reason == "ok" and all(checks.values())
@@ -127,12 +197,14 @@ def _native_host(window):
     return host
 
 
-def _await_host(window, diagnostics, timeout=20.0):
+def _await_host(window, diagnostics, timeout=20.0, *, trace=None):
     """pywebview 先启动 worker，再创建 Form；等待 shown 和主 Core。"""
     deadline = time.monotonic() + timeout
     diagnostics.mark("shown_wait")
     if not window.events.shown.wait(timeout):
         raise TimeoutError("合成宿主未显示")
+    if trace is not None:
+        trace.emit("shown", diagnostics)
     diagnostics.mark("host_wait")
     resolved = []
 
@@ -146,15 +218,23 @@ def _await_host(window, diagnostics, timeout=20.0):
     _wait(ready, timeout=max(0.01, deadline - time.monotonic()))
     host = resolved[0]
     diagnostics.host_resolved = True
+    if trace is not None:
+        trace.emit("host_resolved", diagnostics)
     diagnostics.mark("host_core")
+    if trace is not None:
+        _on_ui(host, lambda: trace.observe(host, diagnostics), diagnostics)
     _wait(lambda: _on_ui(host, lambda: host.webview.CoreWebView2 is not None, diagnostics),
           timeout=max(0.01, deadline - time.monotonic()))
     diagnostics.mark("host_ready")
+    if trace is not None:
+        trace.emit("host_core_ready", diagnostics)
     return host
 
 
-def _close_host(host, diagnostics):
+def _close_host(host, diagnostics, trace=None):
     diagnostics.mark("host_close")
+    if trace is not None:
+        trace.emit("host_close", diagnostics)
     _on_ui(host, host.Close, diagnostics)
 
 
@@ -424,6 +504,7 @@ def run_self_test(output: Path) -> int:
     watchdog = threading.Timer(75.0, timeout)
     watchdog.daemon = True
     watchdog.start()
+    host_trace = _HostTrace()
     try:
         import webview
         window = webview.create_window("合成 Windows 校园浏览器验收", html="<!doctype html><title>合成验收容器</title>", width=960, height=640, js_api=None)
@@ -433,7 +514,7 @@ def run_self_test(output: Path) -> int:
             diagnostics.mark("worker_start")
             host = None
             try:
-                host = _await_host(window, diagnostics)
+                host = _await_host(window, diagnostics, trace=host_trace)
                 result["reason"] = _exercise(root, window, fixture, checks, host, diagnostics)
             except TimeoutError as error:
                 diagnostics.failed(error)
@@ -455,7 +536,7 @@ def run_self_test(output: Path) -> int:
                         pass
                 if host is not None:
                     try:
-                        _close_host(host, diagnostics)
+                        _close_host(host, diagnostics, host_trace)
                     except Exception as error:
                         diagnostics.failed(error)
                         result["reason"] = "shutdown_failed"
@@ -468,6 +549,7 @@ def run_self_test(output: Path) -> int:
         result["reason"] = "native_startup_failed"
     finally:
         watchdog.cancel()
+        host_trace.detach()
         diagnostics.mark("cleanup")
         fixture.close()
         deadline = time.monotonic() + 15
