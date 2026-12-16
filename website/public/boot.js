@@ -1,0 +1,105 @@
+/* 下载首页先显示；演示资源异步加载，有明确的失败恢复和离页取消。 */
+(function () {
+  'use strict';
+  const entry = document.currentScript;
+  const base = new URL('./', location.href), release = '20261217-12';
+  const expectedHash = entry?.dataset.resourcesSha;
+  const expectedRuntimeHash = entry?.dataset.runtimeSha;
+  const originalHash = location.hash;
+  const clean = new URL(location.href);
+  for (const name of ['release', 'check']) clean.searchParams.delete(name);
+  history.replaceState(history.state, '', clean.pathname + clean.search + clean.hash);
+  const copy = document.querySelector('.download-copy');
+  const status = document.createElement('p'), message = document.createElement('span'), retry = document.createElement('button');
+  status.className = 'story-boot-status'; message.setAttribute('role', 'status'); message.setAttribute('aria-live', 'polite');
+  retry.type = 'button'; retry.textContent = '重新加载'; retry.hidden = true;
+  status.append(message, retry); copy?.append(status);
+  let current = null, cached = null, suspended = false, complete = false, sequence = 0, pendingHash = originalHash;
+  const metrics = { release, state: 'waiting', shellReadyMs: performance.now(), resourceBytes: 0, attempts: 0 };
+  window.__SJTU_LOADING__ = { snapshot: () => ({ ...metrics }), retry: () => start() };
+  function loadRuntime(signal) {
+    if (window.__SJTU_BOOT_GALLERY__) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = new URL('story-runtime.js?sha=' + (expectedRuntimeHash || release), base).href;
+      function finish(error) { signal.removeEventListener('abort', abort); script.onload = script.onerror = null; if (error) {script.remove(); reject(error);} else resolve(); }
+      function abort() { finish(new DOMException('已停止加载', 'AbortError')); }
+      script.onload = () => finish(window.__SJTU_BOOT_GALLERY__ ? null : new Error('运行时未准备好'));
+      script.onerror = () => finish(new Error('运行时读取失败'));
+      signal.addEventListener('abort', abort, { once: true });
+      document.head.append(script);
+    });
+  }
+  async function readResources(signal) {
+    if (cached) return cached;
+    const response = await fetch(new URL('story-resources.json?sha=' + (expectedHash || release), base), { signal, cache: metrics.attempts > 1 ? 'reload' : 'default' });
+    if (!response.ok) throw new Error('演示资源读取失败');
+    const text = await response.text();
+    if (signal.aborted) throw new DOMException('已停止加载', 'AbortError');
+    const bytes = new TextEncoder().encode(text); metrics.resourceBytes = bytes.length;
+    if (expectedHash && crypto.subtle) {
+      const digest = await crypto.subtle.digest('SHA-256', bytes);
+      const hash = [...new Uint8Array(digest)].map(n => n.toString(16).padStart(2, '0')).join('');
+      if (hash !== expectedHash) throw new Error('资源版本不一致');
+    }
+    const resources = JSON.parse(text);
+    if (Object.keys(resources).length !== 441 || !resources['tests/fixtures/product-gallery.html']) throw new Error('演示资源不完整');
+    cached = resources; metrics.resourcesReadyMs = performance.now(); return resources;
+  }
+  async function start() {
+    if (current || suspended || complete) return;
+    const token = ++sequence, controller = new AbortController(); current = controller;
+    metrics.attempts++; metrics.state = 'loading'; retry.hidden = true; message.textContent = '正在准备功能演示，下载已可使用。';
+    let timedOut = false;
+    const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, 60000);
+    try {
+      const [resources] = await Promise.all([readResources(controller.signal), loadRuntime(controller.signal)]);
+      if (suspended || controller.signal.aborted || token !== sequence) return;
+      metrics.state = 'starting'; metrics.runtimeStartMs = performance.now();
+      if (pendingHash) history.replaceState(history.state, '', location.pathname + location.search + pendingHash);
+      window.__SJTU_BOOT_GALLERY__(resources);
+      metrics.runtimeReturnedMs = performance.now();
+      const deadline = performance.now() + 20000;
+      while (!window.__SJTU_GALLERY__ || window.__SJTU_SCROLL_SHOWCASE__?.modules?.length !== 12) {
+        if (controller.signal.aborted) throw new DOMException('已停止加载', 'AbortError');
+        if (performance.now() > deadline) throw new Error('功能演示未就绪');
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      complete = true; metrics.state = 'started'; metrics.galleryReadyMs = performance.now();
+      if (pendingHash && pendingHash !== '#welcome') {
+        const started = performance.now();
+        function restore() {
+          const api = window.__SJTU_SCROLL_SHOWCASE__;
+          if (api?.modules?.length) api.navigate(pendingHash.slice(1));
+          else if (performance.now() - started < 20000) setTimeout(restore, 100);
+        }
+        restore();
+      }
+    } catch (error) {
+      if (suspended || token !== sequence) return;
+      metrics.state = 'failed'; metrics.failure = timedOut ? 'timeout' : error?.name === 'AbortError' ? 'cancelled' : 'resource';
+      message.textContent = timedOut ? '演示加载超时，请重试。下载仍可使用。' : '演示暂未加载成功，请重试。下载仍可使用。';
+      retry.hidden = false;
+      if (!status.isConnected) {
+        // 运行时已替换 DOM 而尚未就绪：在既有演示占位区提供完整重载。
+        const slot = document.querySelector('.story-pages') || document.getElementById('root');
+        retry.addEventListener('click', () => location.reload(), { once: true });
+        slot?.replaceChildren(status);
+      }
+    } finally {
+      clearTimeout(timeout);
+      if (token === sequence) { current = null; if (metrics.state === 'failed') controller.abort(); }
+    }
+  }
+  retry.addEventListener('click', start);
+  window.addEventListener('hashchange', () => { if (!complete) pendingHash = location.hash; });
+  document.querySelector('.download-explore')?.addEventListener('click', event => {
+    if (complete) return;
+    event.preventDefault(); pendingHash = '#overview';
+    message.textContent = '功能演示就绪后，将打开首页概览。';
+    start();
+  });
+  window.addEventListener('pagehide', () => { suspended = true; sequence++; current?.abort(); current = null; });
+  window.addEventListener('pageshow', event => { if (event.persisted) { suspended = false; start(); } });
+  requestAnimationFrame(() => requestAnimationFrame(start));
+}());

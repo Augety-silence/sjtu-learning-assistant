@@ -93,7 +93,9 @@
     row.check.setAttribute('aria-checked', String(row.checked));
     row.check.setAttribute('aria-label', (row.checked ? '取消完成：' : '标记完成：') + row.label);
     row.check.disabled = row.status === 'running';
-    row.run.textContent = row.status === 'running' ? '执行中' : '执行';
+    row.run.textContent = row.status === 'running' ? '执行中' : row.status === 'failed' ? '重试' : '执行';
+    row.run.setAttribute('aria-label', (row.status === 'failed' ? '重试：' : '自动执行：') + row.label);
+    row.run.title = row.status === 'failed' ? row.message : '';
     row.feedback.textContent = row.message;
   }
   function stopTasks(control, message = '') {
@@ -355,7 +357,8 @@
     shell = document.querySelector('.story-shell');
     const showcase = api();
     if (!shell || !showcase?.modules?.length || shell.querySelectorAll('.story-page').length !== showcase.modules.length) {
-      if (performance.now() - started < 20000) timer = setTimeout(start, 80);
+      // 慢网络下继续等待；离页和后台恢复仍由既有生命周期负责。
+      timer = setTimeout(start, performance.now() - started < 20000 ? 80 : 1000);
       return;
     }
     showcase.modules.forEach(mountGuide);
