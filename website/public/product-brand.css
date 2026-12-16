@@ -1,0 +1,46 @@
+/* 产品内品牌统一 · release 20261216-2；单一内嵌 SVG，无额外资源请求。 */
+:root {
+  --sjtu-product-brand-source: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMTIgMTEyIiBmaWxsPSJub25lIiBjb2xvcj0iIzE3MTcxNyIgcm9sZT0iaW1nIiBhcmlhLWxhYmVsbGVkYnk9ImJyYW5kLW1hcmstdGl0bGUiPgogIDx0aXRsZSBpZD0iYnJhbmQtbWFyay10aXRsZSI+5Y2D5Lid5LiH57yV6IGa5ZCIPC90aXRsZT4KICA8ZyBzdHJva2U9ImN1cnJlbnRDb2xvciIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIj4KICAgIDxwYXRoIGQ9Ik0xMiAzMEMyNyA4IDU3IDMgNzQgMjRDOTIgNDYgNjUgNTQgNDYgNzBDMzEgODMgNDUgMTAzIDczIDkwIiBzdHJva2Utd2lkdGg9IjIuMSIvPgogICAgPHBhdGggZD0iTTEyIDM0QzI5IDExIDU4IDcgNzQgMjdDODkgNDYgNjIgNTUgNDYgNzFDMzUgODMgNDcgOTkgNzQgODciIHN0cm9rZS13aWR0aD0iMS41NSIgb3BhY2l0eT0iLjg3Ii8+CiAgICA8cGF0aCBkPSJNMTMgMzhDMjkgMTQgNTkgMTEgNzQgMzBDODcgNDcgNjEgNTUgNDcgNzFDMzggODIgNDkgOTUgNzUgODQiIHN0cm9rZS13aWR0aD0iMS40NSIgb3BhY2l0eT0iLjciLz4KICAgIDxwYXRoIGQ9Ik0xNCA0MkMzMSAxNyA2MCAxNSA3NCAzM0M4NSA0OCA2MCA1NiA0OCA3MUM0MSA4MSA1MSA5MSA3NiA4MSIgc3Ryb2tlLXdpZHRoPSIxLjQiIG9wYWNpdHk9Ii41OCIvPgogICAgPHBhdGggZD0iTTE1IDQ2QzMzIDIwIDYxIDE5IDc0IDM2QzgyIDQ5IDYwIDU3IDQ5IDcxQzQ0IDgwIDUzIDg3IDc3IDc4IiBzdHJva2Utd2lkdGg9IjEuNSIgb3BhY2l0eT0iLjgiLz4KICAgIDxwYXRoIGQ9Ik0xNiA1MEMzNSAyMyA2MiAyMyA3NCAzOUM3OSA0OSA2MCA1OCA1MCA3MUM0NyA3OSA1NSA4MyA3OCA3NSIgc3Ryb2tlLXdpZHRoPSIxLjY1Ii8+CiAgICA8cGF0aCBkPSJNMTcgNTRDMzcgMjYgNjMgMjcgNzMgNDJDNzcgNTAgNjAgNTkgNTEgNzFDNTAgNzggNTcgNzkgNzkgNzIiIHN0cm9rZS13aWR0aD0iMS4zIiBvcGFjaXR5PSIuNjgiLz4KICAgIDxwYXRoIGQ9Ik0xOCA1OEMzOSAyOSA2NCAzMSA3MiA0NUM3NCA1MSA2MCA2MCA1MiA3MUM1MyA3NyA1OSA3NSA4MCA2OSIgc3Ryb2tlLXdpZHRoPSIxLjMiIG9wYWNpdHk9Ii41Ii8+CiAgICA8cGF0aCBkPSJNMjAgNjJDNDEgMzIgNjUgMzUgNzEgNDhDNzEgNTIgNjAgNjEgNTMgNzFDNTYgNzYgNjEgNzEgODEgNjYiIHN0cm9rZS13aWR0aD0iMS41IiBvcGFjaXR5PSIuODIiLz4KICAgIDxwYXRoIGQ9Ik0yMiA2NkM0MyAzNSA2NSAzOSA3MCA1MUM2OCA1MyA2MCA2MiA1NCA3MUM1OSA3NSA2MyA2NyA4MiA2MyIgc3Ryb2tlLXdpZHRoPSIxLjgiLz4KICAgIDxwYXRoIGQ9Ik0yNSA3MEM0NSAzOCA2NSA0MyA2OSA1NEM2NSA1NCA2MCA2MyA1NSA3MUM2MiA3NCA2NiA2MyA4MyA2MCIgc3Ryb2tlLXdpZHRoPSIxLjM1IiBvcGFjaXR5PSIuNjIiLz4KICAgIDxwYXRoIGQ9Ik0yOCA3NEM0NyA0MSA2NCA0NyA2OCA1N0M2MiA1NSA2MCA2NCA1NiA3MUM2NSA3MyA2OSA1OSA4NCA1NyIgc3Ryb2tlLXdpZHRoPSIxLjI1IiBvcGFjaXR5PSIuNDUiLz4KICAgIDxwYXRoIGQ9Ik0zMSA3OEM0OSA0NCA2MyA1MSA2NyA2MEM1OSA1NiA2MCA2NSA1NyA3MUM2OCA3MiA3MiA1NSA4NSA1NCIgc3Ryb2tlLXdpZHRoPSIxLjQ1IiBvcGFjaXR5PSIuNzgiLz4KICAgIDxwYXRoIGQ9Ik0zNSA4MUM1MSA0OCA2MSA1NCA2NSA2M0M1OCA1OSA2MCA2NiA1OCA3MUM3MSA3MSA3NSA1MSA4NiA1MSIgc3Ryb2tlLXdpZHRoPSIxLjciLz4KICA8L2c+Cjwvc3ZnPgo=");
+  --sjtu-product-brand-ink: #171717;
+}
+
+/* 保留原 img 的尺寸、替代文本和品牌按钮交互。 */
+.v2-brand-row > button.v2-brand > img {
+  content: var(--sjtu-product-brand-source);
+  object-fit: contain;
+  object-position: center;
+  filter: none;
+}
+
+/* 原 SVG 继续占据 47px；遮罩仅绘制该图标，不覆盖文字。 */
+.survey-story .ss-brand {
+  position: relative;
+}
+.survey-story .ss-brand > svg {
+  opacity: 0;
+}
+.survey-story .ss-brand::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 14px;
+  top: 50%;
+  width: 47px;
+  height: 47px;
+  transform: translateY(-50%);
+  background-color: var(--sjtu-product-brand-ink);
+  -webkit-mask: var(--sjtu-product-brand-source) center / contain no-repeat;
+  mask: var(--sjtu-product-brand-source) center / contain no-repeat;
+  pointer-events: none;
+}
+
+/* 跟随宿主 / 产品现有主题状态，不新增主题开关。 */
+[data-theme="dark"],
+html.dark,
+body.dark {
+  --sjtu-product-brand-ink: #f1f1f1;
+}
+[data-theme="dark"] .v2-brand-row > button.v2-brand > img,
+html.dark .v2-brand-row > button.v2-brand > img,
+body.dark .v2-brand-row > button.v2-brand > img {
+  filter: invert(1);
+}

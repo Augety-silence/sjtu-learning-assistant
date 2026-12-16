@@ -1,0 +1,25 @@
+/* 章节由手势控制器或明确导航定位，后台页面不接受自然漂移。 */
+html.story-ready { overflow:hidden !important; overscroll-behavior:none; scrollbar-width:none; scroll-snap-type:none !important; }
+html.story-ready body { overflow:clip !important; }
+html.story-ready::-webkit-scrollbar, html.story-ready body::-webkit-scrollbar { display:none; }
+.story-shell, .story-live { overflow-anchor:none; }
+/* 只限制窗口边缘的滚动链，不改变应用的滚动容器与布局。 */
+.story-demobox, .story-preview, .story-windowbar, .story-live, .survey-story-host { overscroll-behavior:contain; }
+html.story-ready .story-page, html.story-ready .story-landing, html.story-ready .story-footer.story-download {
+  height:calc(100svh - var(--story-header)) !important; min-height:0 !important; max-height:calc(100svh - var(--story-header)); overflow:hidden; scroll-snap-align:none;
+}
+html.story-ready .story-page .story-copy { max-height:calc(100svh - var(--story-header) - 80px); overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; }
+html.story-ready .download-layout { flex:1; height:100%; max-height:100%; min-height:0; }
+html.story-ready .download-copy, html.story-ready .download-channels { max-height:100%; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; }
+@media(max-width:760px) {
+  html.story-ready .story-page .story-inner { height:100%; display:grid; grid-template-rows:minmax(0,1.16fr) minmax(0,.84fr); gap:12px; }
+  html.story-ready .story-page .story-copy { max-height:100%; height:100%; }
+  html.story-ready .story-demobox { height:100%; min-height:0; }
+  html.story-ready .story-preview { height:calc(100% - 30px) !important; min-height:0 !important; aspect-ratio:auto; }
+  html.story-ready .story-page[data-dom-demo] .story-preview { height:100% !important; }
+  html.story-ready .download-layout { height:100%; grid-template-rows:minmax(0,.9fr) minmax(0,1.1fr); gap:16px; }
+  html.story-ready .download-copy, html.story-ready .download-channels { height:100%; max-height:100%; }
+  html.story-ready .story-landing, html.story-ready .story-footer.story-download { padding-top:20px; padding-bottom:16px; }
+  html.story-ready .download-bottom { flex:none; margin-top:12px; }
+}
+@media(prefers-reduced-motion:reduce) { html { scroll-behavior:auto !important; } }

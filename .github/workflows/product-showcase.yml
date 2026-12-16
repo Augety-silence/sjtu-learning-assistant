@@ -8,6 +8,7 @@ on:
       - aime/1796044800-sso-210
     paths:
       - 'dashboard-web/**'
+      - 'website/**'
       - '.github/workflows/product-showcase.yml'
 
 permissions:
@@ -35,6 +36,8 @@ jobs:
       - run: npm run lint
       - run: npm run check-storybook
       - run: npm run build-storybook
+      - name: 发布介绍首页并保留原组件库
+        run: node ../website/scripts/assemble-site.mjs
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:
@@ -49,6 +52,6 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: 发布已有组件库与产品展示
+      - name: 发布学习助手介绍、下载与组件库
         id: deployment
         uses: actions/deploy-pages@v4
