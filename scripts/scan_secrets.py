@@ -29,6 +29,7 @@ ALLOWLIST = {
     "tests/test_notifications.py",
     "tests/test_sjtu_pan.py",
     "tests/test_sync_runner.py",
+    "website/public/index.html",
 }
 
 
