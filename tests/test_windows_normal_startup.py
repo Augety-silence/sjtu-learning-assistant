@@ -1,0 +1,452 @@
+"""真实无参 GUI 门禁的隔离、目标绑定、失败关闭及本机协议回归。"""
+import base64
+import hashlib
+import json
+import http.server
+from pathlib import Path
+import socket
+import sqlite3
+import struct
+import subprocess
+import threading
+import time
+
+import pytest
+
+from scripts import verify_windows_normal_startup as gate
+
+
+def fixture_bundle(root):
+    bundle = root / '中文 应用目录'
+    frontend = bundle / '_internal/dashboard-web/dist'
+    frontend.mkdir(parents=True)
+    (bundle / 'SJTU Learning Assistant.exe').write_bytes(b'synthetic-executable')
+    index = frontend / 'index.html'
+    index.write_text('<!doctype html><script src="assets/app.js"></script>', encoding='utf-8')
+    (frontend / 'assets').mkdir()
+    (frontend / 'assets/app.js').write_text('synthetic-resource', encoding='utf-8')
+    return bundle, index
+
+
+def fixture_profile(root):
+    line = '.'.join(gate.__version__.split('.')[:2])
+    profile = root / 'version-profiles' / line
+    (profile / 'data').mkdir(parents=True, exist_ok=True)
+    (profile / 'profile.json').write_text(json.dumps(dict(format=1, line=line, version=gate.__version__,
+        database_seed='empty', original_profile_preserved=True)), encoding='utf-8')
+    (root / 'version-profiles/active.json').write_text(json.dumps(dict(format=1, line=line, version=gate.__version__)), encoding='utf-8')
+    with sqlite3.connect(profile / 'data/app.db') as db:
+        db.executescript('CREATE TABLE IF NOT EXISTS alembic_version(version_num TEXT);'
+                         'CREATE TABLE IF NOT EXISTS courses(id INTEGER);'
+                         'CREATE TABLE IF NOT EXISTS assignments(id INTEGER);'
+                         'CREATE TABLE IF NOT EXISTS items(id INTEGER);')
+        if not db.execute('SELECT COUNT(*) FROM alembic_version').fetchone()[0]:
+            db.execute('INSERT INTO alembic_version VALUES (?)', ('0022',))
+    return profile
+
+
+class FakeNative:
+    def __init__(self, application, env, cwd):
+        self.application, self.env, self.cwd = application, env, cwd
+        self.cleanup_called, self.normal_closed = False, False
+
+    def active_count(self):
+        return 1
+
+    def window(self):
+        return 123
+
+    def owns_listener(self, port):
+        return True
+
+    def normal_close(self, hwnd, deadline):
+        assert hwnd == 123
+        self.normal_closed = True
+        fixture_profile(Path(self.env['SJTU_VERSION_ROOT']))
+
+    def cleanup(self):
+        self.cleanup_called = True
+        return True
+
+
+class FakeCDP:
+    def __init__(self, url, port, deadline):
+        self.closed = False
+        self.target_url = None
+
+    def call(self, method, params, stage):
+        assert method == 'Target.getTargetInfo'
+        return {'targetInfo': {'targetId': 'owned-page', 'url': self.target_url, 'type': 'page'}}
+
+    def evaluate(self, expression, stage):
+        if stage == 'render':
+            return {'frontend_url': self.target_url, 'app_shell': True, 'bridge_ready': True}
+        assert "invoke('settings_status', {})" in expression
+        assert "invoke('overview', {})" in expression
+        return {key: True for key in ('settings_ok', 'overview_ok', 'credentials_absent',
+            'archive_isolated', 'ai_disabled', 'recording_disabled', 'local_credentials_ready', 'overview_empty')}
+
+    def close(self):
+        self.closed = True
+
+
+def fake_services(native_type=FakeNative, cdp_type=FakeCDP):
+    natives, clients = [], []
+    target = {}
+    def native_factory(*args):
+        native = native_type(*args)
+        natives.append(native)
+        return native
+    def client_factory(*args):
+        client = cdp_type(*args)
+        client.target_url = target['url']
+        clients.append(client)
+        return client
+    def discover(port, url, deadline):
+        target['url'] = url
+        return {'id': 'owned-page', 'url': url, 'type': 'page',
+                'webSocketDebuggerUrl': f'ws://127.0.0.1:{port}/devtools/page/owned-page'}
+    return natives, clients, dict(native_factory=native_factory, cdp_factory=client_factory, discover=discover)
+
+
+def test_success_requires_dom_real_readback_normal_close_and_profile(tmp_path, monkeypatch):
+    monkeypatch.setenv('SJTU_FAKE_SECRET', 'synthetic-private-value')
+    monkeypatch.setenv('OPENAI_API_KEY', 'synthetic-provider-secret')
+    bundle, index = fixture_bundle(tmp_path)
+    natives, clients, services = fake_services()
+    root = tmp_path / '全新资料'
+    result = gate.run_launch(bundle / 'SJTU Learning Assistant.exe', index, root, tmp_path / 'private',
+                             time.monotonic() + 3, **services)
+    assert result['ok'] and result['normal_gui_invoked'] and result['argv_no_parameters']
+    assert result['app_shell'] and result['real_bridge_readback'] and result['normal_closed']
+    assert natives[0].normal_closed and natives[0].cleanup_called and clients[0].closed
+    assert result['profile']['settings_json_present'] is False
+    assert result['profile']['sqlite_revision'] == '0022'
+    assert 'SJTU_FAKE_SECRET' not in natives[0].env and 'OPENAI_API_KEY' not in natives[0].env
+    assert natives[0].env['SJTU_APP_SUPPORT_DIR'] == str(root)
+    assert natives[0].env['SJTU_VERSION_ROOT'] == str(root)
+    assert not root.is_relative_to(bundle)
+
+
+@pytest.mark.parametrize('fault,stage,reason', [
+    ('window', 'window', 'wrong_target'), ('listener', 'page', 'wrong_target'),
+    ('target', 'page', 'wrong_target'), ('render_url', 'render', 'wrong_target'),
+    ('bridge', 'bridge', 'bridge_failed'), ('credentials', 'bridge', 'credentials_present'),
+    ('close', 'close', 'normal_close_failed'), ('cleanup', 'cleanup', 'cleanup_failed'),
+])
+def test_failed_proof_never_becomes_success_and_owned_processes_are_cleaned(tmp_path, fault, stage, reason):
+    bundle, index = fixture_bundle(tmp_path)
+    class Native(FakeNative):
+        def window(self):
+            if fault == 'window':
+                raise gate.GateError('window', 'wrong_target')
+            return super().window()
+        def owns_listener(self, port):
+            if fault == 'listener':
+                raise gate.GateError('page', 'wrong_target')
+            return True
+        def normal_close(self, hwnd, deadline):
+            if fault == 'close':
+                raise gate.GateError('close', 'normal_close_failed')
+            super().normal_close(hwnd, deadline)
+        def cleanup(self):
+            super().cleanup()
+            return fault != 'cleanup'
+    class Client(FakeCDP):
+        def call(self, *args):
+            value = super().call(*args)
+            if fault == 'target':
+                value['targetInfo']['targetId'] = 'another-instance'
+            return value
+        def evaluate(self, expression, stage):
+            value = super().evaluate(expression, stage)
+            if fault == 'render_url' and stage == 'render':
+                value['frontend_url'] = 'https://unrelated.invalid/'
+            if fault == 'bridge' and stage == 'bridge':
+                value['overview_ok'] = False
+            if fault == 'credentials' and stage == 'bridge':
+                value['credentials_absent'] = False
+            return value
+    natives, clients, services = fake_services(Native, Client)
+    with pytest.raises(gate.GateError) as caught:
+        gate.run_launch(bundle / 'SJTU Learning Assistant.exe', index, tmp_path / 'root',
+                        tmp_path / 'private', time.monotonic() + 3, **services)
+    assert (caught.value.stage, caught.value.reason) == (stage, reason)
+    assert caught.value.normal_gui_invoked
+    assert natives[0].cleanup_called
+    assert not clients or clients[0].closed
+
+
+@pytest.mark.parametrize('phase', ['window', 'render'])
+def test_timeout_is_bounded_and_forced_cleanup_does_not_count_as_normal_close(tmp_path, phase):
+    bundle, index = fixture_bundle(tmp_path)
+    class Native(FakeNative):
+        def window(self):
+            return None if phase == 'window' else 123
+    class Client(FakeCDP):
+        def evaluate(self, expression, stage):
+            value = super().evaluate(expression, stage)
+            value['app_shell'] = False
+            return value
+    natives, clients, services = fake_services(Native, Client)
+    start = time.monotonic()
+    with pytest.raises(gate.GateError) as caught:
+        gate.run_launch(bundle / 'SJTU Learning Assistant.exe', index, tmp_path / 'root',
+                        tmp_path / 'private', start + .05, **services)
+    assert caught.value.reason == 'timeout'
+    assert time.monotonic() - start < 1
+    assert natives[0].cleanup_called and not natives[0].normal_closed
+    assert not clients or clients[0].closed
+
+
+def test_initialization_failure_has_no_successful_gui_claim(tmp_path):
+    bundle, index = fixture_bundle(tmp_path)
+    def fail(*args):
+        raise gate.GateError('spawn', 'native_failure')
+    with pytest.raises(gate.GateError) as caught:
+        gate.run_launch(bundle / 'SJTU Learning Assistant.exe', index, tmp_path / 'root',
+                        tmp_path / 'private', time.monotonic() + 1, native_factory=fail)
+    assert caught.value.stage == 'spawn' and not caught.value.normal_gui_invoked
+
+
+@pytest.mark.parametrize('fault', ['metadata', 'revision', 'data', 'database_missing'])
+def test_profile_readback_rejects_foreign_revision_or_nonempty_learning_data(tmp_path, fault):
+    profile = fixture_profile(tmp_path)
+    if fault == 'metadata':
+        (profile / 'profile.json').write_text('{}', encoding='utf-8')
+    elif fault == 'database_missing':
+        (profile / 'data/app.db').unlink()
+    else:
+        with sqlite3.connect(profile / 'data/app.db') as db:
+            db.execute('UPDATE alembic_version SET version_num=?', ('0001',)) if fault == 'revision' else db.execute('INSERT INTO courses VALUES (1)')
+    with pytest.raises(gate.GateError) as caught:
+        gate.verify_profile(tmp_path)
+    assert caught.value.stage in ('profile', 'sqlite')
+
+
+def test_both_cases_have_independent_roots_and_corrupt_cache_is_seeded_after_normal_bootstrap(tmp_path):
+    bundle, _ = fixture_bundle(tmp_path)
+    natives, _, services = fake_services()
+    roots, deadlines, cache_seen = [], [], []
+    def launch(application, index, root, private, deadline):
+        roots.append(root)
+        deadlines.append(deadline)
+        cache = root / 'version-profiles' / '.'.join(gate.__version__.split('.')[:2]) / 'updates/status.json'
+        cache_seen.append(cache.read_text(encoding='utf-8') if cache.exists() else None)
+        return gate.run_launch(application, index, root, private, deadline, **services)
+    result = gate.run_gate(bundle, launcher=launch, require_windows=False)
+    assert result['ok'] and set(result['cases']) == {'clean', 'corrupt-cache'}
+    assert (result['stage'], result['reason']) == ('complete', 'ok')
+    assert roots[0] != roots[1] and roots[1] == roots[2]
+    assert len(set(deadlines)) == 1
+    assert cache_seen == [None, None, 'null']
+    assert len(natives) == 3 and all(native.cleanup_called and native.normal_closed for native in natives)
+    assert result['cases']['corrupt-cache']['bootstrap']['normal_gui_invoked']
+    assert result['cases']['corrupt-cache']['cache_seed'] == 'null_after_normal_bootstrap'
+    assert result['cases']['corrupt-cache']['cache_preserved']
+
+
+def test_process_liveness_or_single_ok_flag_is_not_a_gate_proof(tmp_path):
+    bundle, _ = fixture_bundle(tmp_path)
+    result = gate.run_gate(bundle, launcher=lambda *args: {'ok': True}, require_windows=False)
+    assert not result['ok']
+    assert result['cases']['clean']['reason'] == 'invalid_response'
+
+
+def test_frontend_mutation_is_rejected_and_failure_report_does_not_disclose_exception(tmp_path):
+    bundle, index = fixture_bundle(tmp_path)
+    _, _, services = fake_services()
+    def launch(application, index, root, private, deadline):
+        result = gate.run_launch(application, index, root, private, deadline, **services)
+        index.write_text('changed-resource', encoding='utf-8')
+        return result
+    result = gate.run_gate(bundle, launcher=launch, require_windows=False)
+    assert not result['ok'] and result['cases']['clean']['reason'] == 'resources_changed'
+    def secret_failure(*args):
+        raise RuntimeError('synthetic-secret-user-value')
+    result = gate.run_gate(bundle, launcher=secret_failure, require_windows=False)
+    assert 'synthetic-secret-user-value' not in json.dumps(result)
+    assert result['cases']['clean']['reason'] == 'unexpected_failure'
+
+
+def test_non_windows_cli_emits_safe_failure_and_nonzero_exit(tmp_path):
+    if gate.sys.platform == 'win32':
+        pytest.skip('此项验证非 Windows 拒绝入口')
+    bundle, _ = fixture_bundle(tmp_path)
+    output = tmp_path / 'result.json'
+    assert gate.main(['--bundle', str(bundle), '--output', str(output)]) == 2
+    result = json.loads(output.read_text(encoding='utf-8'))
+    assert not result['ok'] and result['reason'] == 'unsupported_environment'
+
+
+def read_exact(sock, count):
+    result = b''
+    while len(result) < count:
+        block = sock.recv(count - len(result))
+        if not block:
+            raise EOFError()
+        result += block
+    return result
+
+
+def test_local_cdp_client_handles_handshake_masked_request_events_ping_and_fragments():
+    listener = socket.socket()
+    listener.bind(('127.0.0.1', 0))
+    listener.listen(1)
+    port = listener.getsockname()[1]
+    errors, requests = [], []
+    def frame(payload, opcode=1, final=True):
+        data = payload if isinstance(payload, bytes) else json.dumps(payload).encode('utf-8')
+        return bytes(((0x80 if final else 0) | opcode, len(data))) + data
+    def server():
+        try:
+            connection, _ = listener.accept()
+            with connection:
+                connection.settimeout(2)
+                headers = b''
+                while b'\r\n\r\n' not in headers:
+                    headers += connection.recv(4096)
+                key = next(line.split(b':', 1)[1].strip() for line in headers.split(b'\r\n') if line.startswith(b'Sec-WebSocket-Key:'))
+                accept = base64.b64encode(hashlib.sha1(key + b'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest())
+                connection.sendall(b'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + b'\r\n\r\n')
+                first, second = read_exact(connection, 2)
+                assert first == 0x81 and second & 0x80
+                size = second & 127
+                if size == 126:
+                    size = struct.unpack('!H', read_exact(connection, 2))[0]
+                mask, payload = read_exact(connection, 4), read_exact(connection, size)
+                request = json.loads(bytes(byte ^ mask[index % 4] for index, byte in enumerate(payload)))
+                requests.append(request)
+                response = json.dumps({'id': request['id'], 'result': {'result': {'value': {'app_shell': True}}}}).encode('utf-8')
+                middle = len(response) // 2
+                connection.sendall(frame({'method': 'Runtime.consoleAPICalled'}) + frame(b'ping', 9) +
+                                   frame(response[:middle], final=False) + frame(response[middle:], opcode=0))
+        except Exception as error:
+            errors.append(error)
+        finally:
+            listener.close()
+    thread = threading.Thread(target=server)
+    thread.start()
+    client = gate.CDPClient(f'ws://127.0.0.1:{port}/devtools/page/owned', port, time.monotonic() + 3)
+    try:
+        assert client.evaluate('({app_shell:true})', 'render') == {'app_shell': True}
+    finally:
+        client.close()
+        thread.join(3)
+    assert not errors and not thread.is_alive()
+    assert requests[0]['params']['returnByValue'] and requests[0]['params']['awaitPromise']
+
+
+@pytest.mark.parametrize('url', ['ws://remote.invalid:1234/devtools/page/a',
+                                'ws://127.0.0.1:1235/devtools/page/a',
+                                'http://127.0.0.1:1234/devtools/page/a',
+                                'ws://127.0.0.1:1234/unrelated'])
+def test_cdp_client_refuses_unowned_or_remote_endpoints(url):
+    with pytest.raises(gate.GateError) as caught:
+        gate.CDPClient(url, 1234, time.monotonic() + 1)
+    assert caught.value.reason == 'wrong_target'
+
+
+@pytest.mark.parametrize('terminated,final_state,expected', [(True, 0, True), (False, 258, False), (True, 258, False)])
+def test_unassigned_suspended_process_requires_independent_termination_and_reap(terminated, final_state, expected):
+    calls = []
+    class Kernel:
+        def WaitForSingleObject(self, handle, timeout):
+            calls.append(('wait', handle, timeout))
+            return 258 if timeout == 0 else final_state
+        def TerminateProcess(self, handle, code):
+            calls.append(('terminate', handle, code))
+            return terminated
+        def CloseHandle(self, handle):
+            calls.append(('close', handle))
+    native = gate.OwnedWindowsProcess.__new__(gate.OwnedWindowsProcess)
+    native.kernel, native.job, native.assigned = Kernel(), 22, False
+    native.info = gate.PROCESSINFO()
+    native.info.process, native.info.thread = 11, 12
+    native.active_count = lambda: 0
+    assert native.cleanup() is expected
+    assert ('terminate', 11, 2) in calls and ('wait', 11, 3000) in calls
+    assert ('close', 11) in calls and ('close', 22) in calls
+
+
+def test_http_continuous_drip_cannot_extend_the_shared_deadline():
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            try:
+                for _ in range(100):
+                    self.wfile.write(b' ')
+                    self.wfile.flush()
+                    time.sleep(.005)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+        def log_message(self, *args):
+            pass
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    server.daemon_threads = True
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    start = time.monotonic()
+    try:
+        with pytest.raises(gate.GateError) as caught:
+            gate.discover_target(server.server_port, 'https://unrelated.invalid', start + .04)
+        assert caught.value.reason == 'timeout' and time.monotonic() - start < .3
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(2)
+
+
+def test_worker_timeout_kills_only_its_spawn_and_ignores_stale_success(tmp_path):
+    output = tmp_path / 'stale-success.json'
+    spawned = []
+    def popen(command, **kwargs):
+        process = subprocess.Popen(command, **kwargs)
+        spawned.append(process)
+        return process
+    command = [gate.sys.executable, '-c',
+               'import sys,time;from pathlib import Path;Path(sys.argv[1]).write_text("{\\"ok\\":true}");time.sleep(10)', str(output)]
+    start = time.monotonic()
+    result = gate.supervise_worker(command, output, timeout=.2, popen=popen)
+    assert output.exists() and not result['ok'] and result['reason'] == 'timeout'
+    assert spawned[0].poll() is not None and time.monotonic() - start < 2
+
+
+def test_worker_cleanup_failure_cannot_accept_an_existing_success(tmp_path):
+    output = tmp_path / 'stale.json'
+    output.write_text('{"ok":true}', encoding='utf-8')
+    class Process:
+        def wait(self, timeout):
+            raise subprocess.TimeoutExpired('owned-verifier', timeout)
+        def kill(self):
+            pass
+    with pytest.raises(gate.GateError) as caught:
+        gate.supervise_worker(['owned-verifier'], output, timeout=.01, popen=lambda *args, **kwargs: Process())
+    assert caught.value.stage == 'cleanup' and caught.value.reason == 'cleanup_failed'
+
+
+def test_verifier_worker_rejects_liveness_without_complete_case_evidence(tmp_path):
+    output = tmp_path / 'incomplete.json'
+    output.write_text(json.dumps(dict(schema_version=1, check='windows_normal_startup', ok=True,
+        cases={'clean': {'ok': True}, 'corrupt-cache': {'ok': True}})), encoding='utf-8')
+    class Process:
+        def wait(self, timeout):
+            return 0
+    with pytest.raises(gate.GateError) as caught:
+        gate.supervise_worker(['owned-verifier'], output, popen=lambda *args, **kwargs: Process())
+    assert caught.value.reason == 'invalid_response'
+
+
+def test_verifier_worker_accepts_only_complete_two_case_readback_contract(tmp_path):
+    bundle, _ = fixture_bundle(tmp_path)
+    _, _, services = fake_services()
+    def launch(application, index, root, private, deadline):
+        return gate.run_launch(application, index, root, private, deadline, **services)
+    report = gate.run_gate(bundle, launcher=launch, require_windows=False)
+    output = tmp_path / 'complete.json'
+    output.write_text(json.dumps(report), encoding='utf-8')
+    class Process:
+        def wait(self, timeout):
+            return 0
+    assert gate.supervise_worker(['owned-verifier'], output, popen=lambda *args, **kwargs: Process()) == report

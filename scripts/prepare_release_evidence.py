@@ -31,6 +31,7 @@ CODE_PATHS = (
     "scripts/build_windows_app.ps1", "scripts/verify_macos_bundle.py",
     "scripts/package_windows_portable.py", "scripts/verify_knowledge_mcp_bundle.py",
     "scripts/verify_windows_manifest.py", "packaging/desktop.spec",
+    "scripts/verify_windows_normal_startup.py",
     "packaging/windows.spec", "packaging/windows-installer.iss",
     "packaging/common-hooks/hook-imageio_ffmpeg.py",
     "packaging/runtime_hooks/ffmpeg.py", "sjtu_learning_assistant/__init__.py",

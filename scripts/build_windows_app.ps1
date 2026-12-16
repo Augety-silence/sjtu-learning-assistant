@@ -134,6 +134,13 @@ if ($LASTEXITCODE -ne 0) { throw "Knowledge MCP bundle verification failed" }
     --native-output (Join-Path $Root "build\windows-campus-native-report.json")
 if ($LASTEXITCODE -ne 0) { throw "Windows campus native verification failed" }
 
+# 用真实后端无参数启动冻结 EXE，分别验证空白资料与损坏的非关键更新缓存。
+if ($env:GITHUB_ACTIONS -eq "true") {
+    & $Python scripts/verify_windows_normal_startup.py --bundle $AppDir `
+        --output (Join-Path $Root "build\windows-normal-startup.json")
+    if ($LASTEXITCODE -ne 0) { throw "Windows 真实首次启动或更新缓存恢复验证失败。" }
+}
+
 $Zip = Join-Path $Root "dist\SJTU-Learning-Assistant-$Version-Windows-x64-portable.zip"
 & $Python scripts/package_windows_portable.py $AppDir $Zip
 if ($LASTEXITCODE -ne 0) { throw "Windows portable ZIP validation failed" }
