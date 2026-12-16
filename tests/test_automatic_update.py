@@ -20,6 +20,103 @@ from sjtu_learning_assistant import update_installer
 URL = 'https://github.com/Augety-silence/sjtu-learning-assistant/releases/download/v2.0.1/app.dmg'
 
 class AutomaticUpdateTests(unittest.TestCase):
+    def test_non_object_update_cache_does_not_interrupt_startup(self):
+        for payload in ([], None, 'cached', 1, False):
+            with self.subTest(payload=payload):
+                cache = self.root / 'status.json'
+                original = json.dumps(payload).encode('utf-8')
+                cache.write_bytes(original)
+                updater = AutomaticUpdater(None, self.root, self.root / 'app', lambda _: None)
+                self.assertEqual('idle', updater.status()['phase'])
+                self.assertEqual(original, cache.read_bytes())
+
+    def test_invalid_update_cache_fields_are_ignored_without_overwriting(self):
+        invalid_fields = (
+            ('phase', []), ('phase', {}), ('phase', None), ('phase', 'unknown'),
+            ('message', {}), ('message', []), ('message', 1),
+            ('version', []), ('version', None),
+            ('received', '10'), ('received', True), ('received', -1),
+            ('total', []), ('total', False), ('total', -1),
+        )
+        for key, value in invalid_fields:
+            with self.subTest(field=key, value=value):
+                cache = self.root / 'status.json'
+                original = json.dumps({'phase': 'failed', 'message': '已保留原安装包', key: value}).encode('utf-8')
+                cache.write_bytes(original)
+                updater = AutomaticUpdater(None, self.root, self.root / 'app', lambda _: None)
+                state = updater.status()
+                self.assertEqual('idle', state['phase'])
+                self.assertIsInstance(state['message'], str)
+                self.assertEqual(0, state['received'])
+                self.assertEqual(0, state['total'])
+                self.assertEqual(original, cache.read_bytes())
+
+    def test_unreadable_update_json_is_non_critical_and_preserved(self):
+        for original in (b'{', b'\xff', ('[' * 2000 + ']' * 2000).encode('utf-8')):
+            with self.subTest(kind=original[:1], size=len(original)):
+                cache = self.root / 'status.json'
+                cache.write_bytes(original)
+                updater = AutomaticUpdater(None, self.root, self.root / 'app', lambda _: None)
+                self.assertEqual('idle', updater.status()['phase'])
+                self.assertEqual(original, cache.read_bytes())
+
+    def test_valid_update_history_and_optional_fields_survive_restart(self):
+        for phase in ('idle', 'failed', 'cancelled', 'completed'):
+            with self.subTest(phase=phase):
+                payload = {'phase': phase, 'message': '已保留原安装包', 'version': '2.1.5',
+                           'backup': None, 'backup_cleanup': {'deleted': [], 'retained': ['合成备份']}}
+                cache = self.root / 'status.json'
+                original = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+                cache.write_bytes(original)
+                updater = AutomaticUpdater(None, self.root, self.root / 'app', lambda _: None)
+                self.assertEqual({**payload, 'received': 0, 'total': 0}, updater.status())
+                self.assertEqual(original, cache.read_bytes())
+
+    def test_interrupted_update_recovers_all_active_phases_without_writing_cache(self):
+        for phase in ('downloading', 'verifying', 'preparing', 'waiting', 'installing'):
+            with self.subTest(phase=phase):
+                payload = {'phase': phase, 'message': '正在更新', 'version': '2.1.5', 'received': 10, 'total': 20}
+                cache = self.root / 'status.json'
+                original = json.dumps(payload).encode('utf-8')
+                cache.write_bytes(original)
+                updater = AutomaticUpdater(None, self.root, self.root / 'app', lambda _: None)
+                self.assertEqual({**payload, 'phase': 'failed', 'message': '上次更新未完成，可重新检查更新。'}, updater.status())
+                self.assertEqual(original, cache.read_bytes())
+
+    def test_corrupt_update_cache_allows_a_new_download_and_keeps_profile(self):
+        cache_root = self.root / 'updates'
+        cache_root.mkdir()
+        (cache_root / 'status.json').write_text('null', encoding='utf-8')
+        profile = self.root / 'settings.json'
+        profile.write_bytes(b'synthetic-original-profile')
+        updater = AutomaticUpdater(self.service(lambda _: httpx.Response(200, content=self.payload)),
+                                   cache_root, self.root / 'installed.app', lambda _: None)
+        staged = self.root / 'staged.app'
+        with patch('sjtu_learning_assistant.automatic_update.sys.platform', 'darwin'), \
+             patch.object(update_installer, 'prepare_package', return_value=staged):
+            updater.start(self.plan)
+            updater.thread.join(5)
+        self.assertFalse(updater.thread.is_alive())
+        self.assertEqual('waiting', updater.status()['phase'])
+        self.assertEqual(b'synthetic-original-profile', profile.read_bytes())
+
+    def test_update_cache_does_not_hide_unexpected_programming_errors(self):
+        (self.root / 'status.json').write_text('{}', encoding='utf-8')
+        with patch.object(Path, 'read_text', side_effect=RuntimeError('synthetic programming failure')):
+            with self.assertRaisesRegex(RuntimeError, 'synthetic programming failure'):
+                AutomaticUpdater(None, self.root, self.root / 'app', lambda _: None)
+
+    def test_inaccessible_update_cache_does_not_interrupt_startup(self):
+        for operation in ('is_file', 'read_text'):
+            with self.subTest(operation=operation):
+                cache = self.root / 'status.json'
+                original = b'{"phase":"failed","message":"saved"}'
+                cache.write_bytes(original)
+                with patch.object(Path, operation, side_effect=PermissionError('synthetic cache access denied')):
+                    updater = AutomaticUpdater(None, self.root, self.root / 'app', lambda _: None)
+                self.assertEqual('idle', updater.status()['phase'])
+                self.assertEqual(original, cache.read_bytes())
+
     def test_windows_wrong_package_version_is_rejected_before_executable_runs(self):
         target = self.root / 'installed'
         target.mkdir()

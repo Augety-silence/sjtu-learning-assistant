@@ -24,6 +24,7 @@ from sjtu_learning_assistant.update_service import (
 
 MAX_PACKAGE_BYTES = 2 * 1024 * 1024 * 1024
 ACTIVE_PHASES = frozenset({"downloading", "verifying", "preparing", "waiting", "installing"})
+RESTORED_PHASES = ACTIVE_PHASES | {"idle", "failed", "cancelled", "completed"}
 
 
 def write_state(path: Path, state: dict) -> None:
@@ -100,14 +101,24 @@ class AutomaticUpdater:
         self.thread: threading.Thread | None = None
         self.state_path = root / 'status.json'
         self.state = dict(phase='idle', message='检查到新版后会自动下载并安装。', received=0, total=0)
-        if self.state_path.is_file():
-            try:
-                saved = json.loads(self.state_path.read_text(encoding='utf-8'))
-                if saved.get('phase') in ACTIVE_PHASES:
-                    saved.update(phase='failed', message='上次更新未完成，可重新检查更新。')
-                self.state = saved
-            except (ValueError, OSError):
-                pass
+        try:
+            if not self.state_path.is_file():
+                return
+            saved = json.loads(self.state_path.read_text(encoding='utf-8'))
+            # 更新缓存不是启动前提；只接受状态与界面实际使用字段的合法类型。
+            if (type(saved) is not dict or type(saved.get('phase')) is not str
+                    or saved['phase'] not in RESTORED_PHASES):
+                raise ValueError('Invalid cached update phase')
+            if any(key in saved and type(saved[key]) is not str for key in ('message', 'version')):
+                raise ValueError('Invalid cached update text')
+            if any(key in saved and (type(saved[key]) is not int or saved[key] < 0)
+                   for key in ('received', 'total')):
+                raise ValueError('Invalid cached update progress')
+            if saved.get('phase') in ACTIVE_PHASES:
+                saved.update(phase='failed', message='上次更新未完成，可重新检查更新。')
+            self.state.update(saved)
+        except (ValueError, OSError, RecursionError):
+            pass
 
     def status(self) -> dict:
         with self.lock:
