@@ -68,3 +68,19 @@ Actions 49875978398 在同一提交完成 Linux Python 3516 项、1098 子测试
 关联 62 项回归通过：真实 4000 秒 16k 单声道音频分为三段，首段含文件头恰为 52,428,800 字节，64,000,000 帧及 PCM 哈希完整保留，真实 multipart MockTransport 通过。新增 Windows 离线门禁用 bundle 内 FFmpeg 在中文空格目录编码一秒 AAC/M4A，调用生产探测、转换和分段，再核解码后的 PCM。该检查是生产源码 Python 配合冻结包 FFmpeg，不宣称执行了冻结应用 ASR 或真实远程模型请求；AAC 有损解码仅允许一帧填充，不与原 PCM 强行比同一哈希。门禁失败阻断打包，报告 windows-asr-native.json 与本轮原生证据一起留档。
 
 这类问题说明平台检查须覆盖所有业务入口，不能仅验证录播转写就推断手动上传也正常；字节限制须包含完整封装，不能只计算有效载荷。下一轮同一提交必须重新通过双端构建、冻结包及真实 Setup，才能替换公开 2.1.5。
+
+## 正常首次启动与安装后空白配置
+
+正常 frozen 无参数启动在进入 desktop_app 前先执行版本 bootstrap。损坏的 profile 元数据或目录访问失败可能在应用日志与启动分类建立前抛出异常；Office 与校园自检的命令行模式会跳过这条普通启动路径。故障注入确认了该边界，不能把 PyInstaller 默认错误窗口概括成必然静默。
+
+Windows version runtime hook 现为这类初始化失败显示固定中文窗口，安全日志仅记录阶段、白名单异常类型与时间，不保存原始异常或凭据。日志追加上限 16KiB，非阻塞锁限制并发写入，无法保存或窗口失败仍退出失败状态；原 profile 保留，不以空白替代配置掩盖故障。Mac、开发启动和命令行 helper 行为保持。该边界不覆盖更早的 FFmpeg hook。
+
+真实 Setup 增加安装后 EXE 的现有 --version-compat-check --step read：使用全新中文空格资料根、隔离用户目录、禁用系统凭据兜底和 legacy 迁移，核当前版本 profile、加密本地存储、无 probe、SQLite 完整性与迁移版本。报告明确 normal_gui_invoked=false；原有安装后浏览器 GUI、Office 和原资料哈希检查继续执行。两份整合回归 31 项、17 子测试通过，Windows msvcrt 锁和实际安装后 bootstrap 由下一完整发行验证。
+
+## c20d3a3 原生崩溃的调查边界
+
+Actions 49884229634 的 Windows Full 在 2000 文件备份续传用例、SQLite do_execute/do_commit 阶段出现 0xC0000005，故全量未完成，Windows 打包和公开替换均未发生。旧 c8eb80e 同一用例约 83.9 秒通过；本轮在目标前 400 项耗时约 264.5 秒，旧轮约 124 秒。两轮 Python 3.12.10、SQLAlchemy 2.1.10 和 pytest 9.2.0 相同，runner 镜像分别为 20261207.335.1 与 20261213.340.1；实际 SQLite DLL 版本当时未记录。
+
+本轮 120 秒 faulthandler 转储后约 72ms 出现访问冲突，两份栈属于同一线程；这些是时间相关证据，不能据此认定扫描或 SQLite 本身为根因，也没有共享连接并发的证据。用例同步执行约 4000 次持久事务，旧临时 fixture 使用默认 DELETE journal，而生产数据库工厂已配置 WAL。已将 fixture 对齐实际生产工厂，保留 2000/1200/800 和重复运行零远端请求等全部断言，不缩减规模、不跳过用例；原生过程必须再次通过。发行预检补记 Python/SQLite/线程安全等级/SQLAlchemy 和 SQLite DLL 哈希，以便复发时区分环境与源码。
+
+夹具整合验证：同一 Linux 沙箱顺序计时 39.4381 秒降至 12.4972 秒；两次均为 8015 条 SQL 和 4000 次提交，busy_timeout=5000、synchronous=2 保持。两个完整相关文件 31 项、2 子测试通过；PC 整合回归同样 31 项、2 子测试通过。该结果说明夹具与生产策略对齐及回归通过，不能替代 Windows 原生 AV 复测。

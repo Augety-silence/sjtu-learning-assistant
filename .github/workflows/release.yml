@@ -190,6 +190,23 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt
           python -m pip install -r requirements-windows.txt
+      - name: Record native Python and SQLite runtime identity
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          @'
+          import _sqlite3, hashlib, json, platform, sqlite3, sqlalchemy
+          from pathlib import Path
+          binary = Path(_sqlite3.__file__).with_name("sqlite3.dll")
+          digest = None
+          if binary.is_file():
+              with binary.open("rb") as stream:
+                  digest = hashlib.file_digest(stream, "sha256").hexdigest()
+          print(json.dumps(dict(python=platform.python_version(), architecture=platform.machine(),
+                                sqlite=sqlite3.sqlite_version, sqlite_threadsafety=sqlite3.threadsafety,
+                                sqlalchemy=sqlalchemy.__version__, sqlite_dll_sha256=digest)))
+          '@ | python -
       - name: Verify real Windows campus navigation and cookie roundtrip before packaging
         shell: pwsh
         run: |
@@ -222,7 +239,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
-          python -m pytest -vv -o faulthandler_timeout=45 tests/test_webview2_runtime.py tests/test_windows_setup.py tests/test_windows_startup_error.py
+          python -m pytest -vv -o faulthandler_timeout=45 tests/test_webview2_runtime.py tests/test_windows_setup.py tests/test_windows_startup_error.py tests/test_windows_runtime_startup_error.py
       - name: Full Windows tests without packaging
         shell: pwsh
         run: |

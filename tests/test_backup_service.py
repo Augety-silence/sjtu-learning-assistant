@@ -14,7 +14,7 @@ from pathlib import Path
 
 from unittest.mock import patch
 
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sjtu_learning_assistant.backup_service import (
@@ -26,6 +26,7 @@ from sjtu_learning_assistant.backup_service import (
     stable_filename,
 )
 from sjtu_learning_assistant.cloud_storage import CloudItem
+from sjtu_learning_assistant.database import create_database_engine
 from sjtu_learning_assistant.models import (
     Base,
     Course,
@@ -126,7 +127,7 @@ class BackupServiceTests(unittest.TestCase):
         self.archive.mkdir()
         self.mail.mkdir()
         (self.transcripts / "videos").mkdir(parents=True)
-        self.engine = create_engine(f"sqlite+pysqlite:///{root / 'backup.db'}")
+        self.engine = create_database_engine(f"sqlite+pysqlite:///{root / 'backup.db'}")
         Base.metadata.create_all(self.engine)
 
     def tearDown(self) -> None:

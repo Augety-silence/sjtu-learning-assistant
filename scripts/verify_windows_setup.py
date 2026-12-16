@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 import hashlib
 import json
 import os
@@ -9,9 +10,61 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import sqlite3
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.verify_windows_campus_bundle import verify_bundle
+from sjtu_learning_assistant import __version__
+
+
+def verify_installed_bootstrap(application: Path, cold_root: Path, output: Path) -> dict:
+    """用现有 CLI 初始化独立空白配置，验收 bootstrap/SQLite，不打开常规 GUI。"""
+    from sjtu_learning_assistant.desktop_database import SCHEMA_VERSION
+
+    if not cold_root.is_absolute() or cold_root.exists() or not output.is_absolute() or output.exists():
+        raise ValueError("bootstrap 验收必须使用全新的绝对资料根和报告路径。")
+    line = ".".join(__version__.split(".")[:2])
+    profile = cold_root / "version-profiles" / line
+    database = profile / "data" / "app.db"
+    env = dict(os.environ)
+    for name in tuple(env):
+        if name.startswith(("SJTU_", "OPENAI_", "ANTHROPIC_", "AZURE_")) or name.lower() in {
+                "http_proxy", "https_proxy", "all_proxy", "no_proxy"}:
+            env.pop(name, None)
+    env.update(SJTU_VERSION_ROOT=str(cold_root), SJTU_APP_SUPPORT_DIR=str(cold_root),
+               SJTU_DATABASE_URL="sqlite:///" + str(database),
+               PYTHON_KEYRING_BACKEND="keyring.backends.fail.Keyring",
+               PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
+    for name, child in (("USERPROFILE", "home"), ("APPDATA", "roaming"), ("LOCALAPPDATA", "local")):
+        isolated = cold_root.parent / "bootstrap 临时环境" / child
+        isolated.mkdir(parents=True, exist_ok=True)
+        env[name] = str(isolated)
+    subprocess.run([str(application), "--version-compat-check", str(output),
+                    "--root", str(cold_root), "--step", "read"],
+                   env=env, check=True, timeout=120, capture_output=True)
+    value = json.loads(output.read_text(encoding="utf-8"))
+    expected = {"version": __version__, "line": line, "created": True, "database_seed": "empty",
+                "storage": "encrypted_local_file", "system_keychain_accessed": False,
+                "probe_present": False, "probe_is_updated": False, "original_profile_preserved": True}
+    if type(value) is not dict or any(type(value.get(key)) is not type(expected_value) or
+                                     value.get(key) != expected_value for key, expected_value in expected.items()):
+        raise ValueError("安装后 bootstrap 没有返回独立空白配置的有效报告。")
+    metadata = json.loads((profile / "profile.json").read_text(encoding="utf-8"))
+    expected_metadata = {"format": 1, "line": line, "version": __version__, "database_seed": "empty",
+                         "original_profile_preserved": True}
+    if type(metadata) is not dict or any(type(metadata.get(key)) is not type(expected_value) or
+                                       metadata.get(key) != expected_value for key, expected_value in expected_metadata.items()):
+        raise ValueError("安装后 bootstrap 没有生成当前版本资料。")
+    if database.is_symlink() or not database.is_file():
+        raise ValueError("安装后 bootstrap 没有生成 SQLite。")
+    # mode=ro 防止验收代码创建数据库或改变初始化结果。
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as connection:
+        integrity = connection.execute("PRAGMA integrity_check").fetchone()
+        revision = connection.execute("SELECT version_num FROM alembic_version").fetchall()
+    if integrity != ("ok",) or revision != [(SCHEMA_VERSION,)]:
+        raise ValueError("安装后 SQLite 未达到当前迁移版本。")
+    return {"runtime": value, "profile_created": True, "sqlite_integrity": "ok",
+            "sqlite_revision": SCHEMA_VERSION, "normal_gui_invoked": False}
 
 
 def digest(path: Path) -> str:
@@ -47,7 +100,8 @@ def verify_setup(setup: Path, bundle: Path, output: Path) -> dict:
               "obsolete_internal_removed": False, "installed_app_check": False,
               "non_program_files_preserved": False, "data_preserved_after_first_install": False,
               "data_preserved_after_second_install": False, "data_preserved_after_office": False,
-              "installed_campus_check": False, "installed_campus_proof": None}
+              "installed_campus_check": False, "installed_campus_proof": None,
+              "installed_bootstrap_check": False, "installed_bootstrap_proof": None}
     with tempfile.TemporaryDirectory(prefix="sjtu-setup-") as temporary:
         root = Path(temporary)
         installed = root / "中文安装 目录" / "学习助手"
@@ -96,12 +150,15 @@ def verify_setup(setup: Path, bundle: Path, output: Path) -> dict:
             # 复用冻结包门禁：检查安装后的 CLR/JS 资源、真实 GUI、15 项导航/Cookie/退出。
             report["installed_campus_proof"] = verify_bundle(application)
             report["installed_campus_check"] = True
+            report["installed_bootstrap_proof"] = verify_installed_bootstrap(
+                application, root / "首次启动 空白资料根", root / "bootstrap-result.json")
+            report["installed_bootstrap_check"] = True
             report["configuration_preserved"] = all(digest(path) == expected for path, expected in sentinels.items())
             report["ok"] = all(report[name] is True for name in (
                 "unicode_space_path", "configuration_preserved", "resources_match",
                 "obsolete_internal_removed", "installed_app_check", "non_program_files_preserved",
                 "data_preserved_after_first_install", "data_preserved_after_second_install",
-                "data_preserved_after_office", "installed_campus_check"))
+                "data_preserved_after_office", "installed_campus_check", "installed_bootstrap_check"))
             if not report["ok"]:
                 raise RuntimeError("真实 Setup 安装/覆盖/配置保留验证失败。")
         finally:
