@@ -157,7 +157,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
-          python -m pytest -q tests/test_local_credential_store.py tests/test_credential_migration.py tests/test_campus_web_session.py tests/test_desktop_app.py tests/test_knowledge_wiki.py
+          python -m pytest -q tests/test_local_credential_store.py tests/test_credential_migration.py tests/test_campus_web_session.py tests/test_desktop_app.py tests/test_knowledge_wiki.py tests/test_onboarding.py tests/test_desktop_web_storage.py tests/test_desktop_onboarding_context.py tests/test_campus_web_layout.py
       - name: Full Windows tests without packaging
         shell: pwsh
         run: |
