@@ -132,3 +132,67 @@ def test_desktop_storage_failure_occurs_before_gui_and_background_services(tmp_p
     webview.create_window.assert_not_called()
     webview.start.assert_not_called()
     assert '浏览器数据目录暂不可写' in report.call_args.args[0]
+
+
+def test_write_probe_rejects_permission_error_without_retry(tmp_path, monkeypatch):
+    import os
+    from unittest.mock import Mock
+    denied = Mock(side_effect=PermissionError('synthetic ACL denial'))
+    monkeypatch.setattr(storage.os, 'open', denied)
+    monkeypatch.setattr(storage.os, 'access', lambda *args: True)
+    with pytest.raises(PermissionError, match='synthetic ACL denial'):
+        storage._write_probe(tmp_path)
+    assert denied.call_count == 1
+    assert not list(tmp_path.iterdir())
+
+
+def test_write_probe_bounds_collisions_and_preserves_existing_file(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    marker = tmp_path / '.sjtu-write-check-fixed'
+    marker.write_text('preserve existing file', encoding='utf-8')
+    collision = Mock(side_effect=FileExistsError('synthetic collision'))
+    monkeypatch.setattr(storage, 'uuid4', lambda: SimpleNamespace(hex='fixed'), raising=False)
+    monkeypatch.setattr(storage.os, 'open', collision)
+    with pytest.raises(storage.BrowserStorageError):
+        storage._write_probe(tmp_path)
+    assert collision.call_count == 3
+    assert marker.read_text(encoding='utf-8') == 'preserve existing file'
+
+
+def test_write_probe_recovers_from_one_real_name_collision(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    marker = tmp_path / '.sjtu-write-check-fixed'
+    marker.write_text('preserve existing file', encoding='utf-8')
+    names = iter(['fixed', 'fresh'])
+    monkeypatch.setattr(storage, 'uuid4', lambda: SimpleNamespace(hex=next(names)), raising=False)
+    storage._write_probe(tmp_path)
+    assert list(tmp_path.iterdir()) == [marker]
+    assert marker.read_text(encoding='utf-8') == 'preserve existing file'
+
+
+def test_probe_stream_initialization_failure_releases_owned_descriptor(tmp_path, monkeypatch):
+    import os
+    real_open = os.open
+    descriptors = []
+    def open_probe(*args, **kwargs):
+        fd = real_open(*args, **kwargs)
+        descriptors.append(fd)
+        return fd
+    def fail_stream(*args, **kwargs):
+        raise OSError('synthetic stream failure')
+    monkeypatch.setattr(storage.os, 'open', open_probe)
+    monkeypatch.setattr(storage.os, 'fdopen', fail_stream)
+    try:
+        with pytest.raises(OSError, match='synthetic stream failure'):
+            storage._write_probe(tmp_path)
+        assert len(descriptors) == 1
+        with pytest.raises(OSError):
+            os.fstat(descriptors[0])
+        assert not list(tmp_path.iterdir())
+    finally:
+        for fd in descriptors:
+            try:
+                os.close(fd)
+            except OSError:
+                pass

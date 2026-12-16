@@ -5,6 +5,7 @@ import hashlib
 import os
 import stat
 import tempfile
+from uuid import uuid4
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -32,9 +33,21 @@ def _check_directory(path: Path):
 
 
 def _write_probe(directory: Path):
-    fd, name = tempfile.mkstemp(prefix='.sjtu-write-check-', dir=directory)
+    # Windows 的 mkstemp 会在 ACL 拒写却被 os.access 判可写时反复重试。
+    # 随机独占文件只对真实的名称碰撞重试，权限错误立即交给备用目录。
+    for _attempt in range(3):
+        name = directory / ('.sjtu-write-check-' + uuid4().hex)
+        try:
+            fd = os.open(name, os.O_RDWR | os.O_CREAT | os.O_EXCL
+                         | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+            break
+        except FileExistsError:
+            continue
+    else:
+        raise BrowserStorageError()
     try:
         with os.fdopen(fd, 'w+b') as stream:
+            fd = None
             stream.write(b'SJTU WebView2 storage check')
             stream.flush()
             os.fsync(stream.fileno())
@@ -42,6 +55,11 @@ def _write_probe(directory: Path):
             if stream.read() != b'SJTU WebView2 storage check':
                 raise BrowserStorageError()
     finally:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
         Path(name).unlink(missing_ok=True)
 
 

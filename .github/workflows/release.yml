@@ -7,6 +7,14 @@ on:
         description: Release tag to retry (keep the candidate version; for example v2.0.2)
         required: true
         type: string
+      macos_runner:
+        description: 原生 macOS ARM64 托管 runner，仅允许 macos-15 或 macos-26。
+        required: true
+        type: choice
+        default: macos-15
+        options:
+          - macos-15
+          - macos-26
       replace_published:
         description: Explicitly replace a published release only after both native builds and durable backup pass.
         required: true
@@ -45,6 +53,7 @@ jobs:
       use_local_macos: ${{ steps.identity.outputs.use_local_macos }}
       eligible: ${{ steps.draft.outputs.eligible }}
       replace_published: ${{ steps.identity.outputs.replace_published }}
+      macos_runner: ${{ steps.identity.outputs.macos_runner }}
       old_tag_object: ${{ steps.draft.outputs.old_tag_object }}
       old_tag_commit: ${{ steps.draft.outputs.old_tag_commit }}
       release_lease: ${{ steps.draft.outputs.release_lease }}
@@ -60,10 +69,16 @@ jobs:
         id: identity
         env:
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+          MACOS_RUNNER_SELECTION: ${{ github.event_name == 'workflow_dispatch' && inputs.macos_runner || 'macos-15' }}
           REPLACE_PUBLISHED: ${{ github.event_name == 'workflow_dispatch' && inputs.replace_published || false }}
           USE_LOCAL_MACOS: ${{ github.event_name == 'workflow_dispatch' && inputs.use_local_macos }}
         run: |
           set -euo pipefail
+          case "$MACOS_RUNNER_SELECTION" in
+            macos-15|macos-26) ;;
+            *) printf '%s\n' 'macOS runner 不在允许列表中。' >&2; exit 1 ;;
+          esac
+          printf 'macos_runner=%s\n' "$MACOS_RUNNER_SELECTION" >> "$GITHUB_OUTPUT"
           test "$USE_LOCAL_MACOS" = "false" || { printf '%s\n' 'Local proof bypass is disabled; native Mac CI is required.' >&2; exit 1; }
           CANDIDATE_ARGS=()
           if test "$REPLACE_PUBLISHED" = "true"; then
@@ -188,6 +203,13 @@ jobs:
           name: windows-campus-source-release-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/windows-campus-source-result.json
           if-no-files-found: warn
+      - name: Windows browser ACL recovery and native working-area checks
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pytest -vv -o faulthandler_timeout=30 tests/test_windows_browser_storage.py tests/test_windows_browser_storage_acl.py tests/test_windows_window_geometry.py
       - name: Check local credentials, startup and Wiki path migration first
         shell: pwsh
         run: |
@@ -306,7 +328,7 @@ jobs:
     needs: initialize
     # Both native jobs build the exact resolved tag commit; local proofs cannot substitute.
     if: needs.initialize.outputs.eligible == 'true'
-    runs-on: macos-15
+    runs-on: ${{ needs.initialize.outputs.macos_runner == 'macos-26' && 'macos-26' || 'macos-15' }}
     timeout-minutes: 90
     permissions:
       contents: write
