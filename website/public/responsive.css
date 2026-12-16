@@ -243,3 +243,33 @@ html.story-ready .story-shell[data-sjtu-identity] .story-page .story-copy > * {
     height: auto;
   }
 }
+
+/* 章节文案统一分组留白；短屏沿用紧凑规则以保留完整清单。 */
+@media (min-width: 1024px) and (min-height: 600px) {
+  html.story-ready .story-shell[data-sjtu-identity] .story-kicker { margin-bottom: 16px; }
+  html.story-ready .story-shell[data-sjtu-identity] .story-copy h1,
+  html.story-ready .story-shell[data-sjtu-identity] .story-copy h2 { margin-bottom: 24px; line-height: 1.18; }
+  html.story-ready .story-shell[data-sjtu-identity] .story-copy > p { margin: 0; }
+  html.story-ready .story-shell[data-sjtu-identity] .story-copy > .explore-situation { margin-top: 14px; }
+  html.story-ready .story-shell[data-sjtu-identity] .explore-guide { margin-top: 28px; }
+  html.story-ready .story-shell[data-sjtu-identity] .explore-todo-heading { margin: 16px 0 10px; }
+  html.story-ready .story-shell[data-sjtu-identity] .explore-todo-list { row-gap: 4px; }
+  html.story-ready .story-shell[data-sjtu-identity] .story-copy:has(.explore-guide) .story-next { margin-top: 24px; }
+  html.story-ready .story-shell[data-sjtu-identity] .download-description { line-height: 1.85; }
+  html.story-ready .story-shell[data-sjtu-identity] .download-platform { padding-block: 24px; }
+}
+@media (min-width: 1024px) and (min-height: 900px) {
+  html.story-ready .story-shell[data-sjtu-identity] .story-copy h1,
+  html.story-ready .story-shell[data-sjtu-identity] .story-copy h2 { margin-bottom: 32px; }
+  html.story-ready .story-shell[data-sjtu-identity] .explore-guide { margin-top: 36px; }
+  html.story-ready .story-shell[data-sjtu-identity] .explore-todo-heading { margin-top: 20px; margin-bottom: 14px; }
+  html.story-ready .story-shell[data-sjtu-identity] .explore-todo-list { row-gap: 8px; }
+  html.story-ready .story-shell[data-sjtu-identity] .story-copy:has(.explore-guide) .story-next { margin-top: 32px; }
+}
+@media (max-width: 1023px) and (min-height: 800px) {
+  html.story-ready .story-shell[data-sjtu-identity] .story-kicker { margin-bottom: 10px; }
+  html.story-ready .story-shell[data-sjtu-identity] .story-copy h1,
+  html.story-ready .story-shell[data-sjtu-identity] .story-copy h2 { margin-bottom: 16px; }
+  html.story-ready .story-shell[data-sjtu-identity] .explore-guide { margin-top: 18px; }
+  html.story-ready .story-shell[data-sjtu-identity] .explore-todo-heading { margin: 12px 0 8px; }
+}
