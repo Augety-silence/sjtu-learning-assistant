@@ -266,18 +266,30 @@ def test_reasoning_only_or_whitespace_is_never_verified(finish):
 
 def test_private_cookie_reply_never_enters_state_or_generic_rpc(tmp_path):
     from sjtu_learning_assistant.campus_web import CampusWebService
+    generic_ready = threading.Event();generic_result = {}
+    class ReplyStream(io.StringIO):
+        def __iter__(self):
+            yield self.readline()
+            # 私有回执到达后、EOF 前，通用请求仍不得取得或完成私有数据。
+            assert not generic_ready.is_set()
+            assert generic_result == {}
     class Process:
         returncode = None
         def __init__(self):
-            self.stdout = io.StringIO(json.dumps({'type': 'school_model_cookies', 'request_id': 'private', 'cookies': ROWS}) + '\n')
+            self.stdout = ReplyStream(json.dumps({'type': 'school_model_cookies', 'request_id': 'private', 'cookies': ROWS}) + '\n')
         def poll(self):return None
     process = Process();ready = threading.Event();result = {}
     b = CampusWebService(tmp_path, supported=True);b.processes['default'] = process
     b.private_cookie_requests['private'] = (process, ready, result)
-    b.pending['private'] = (process, threading.Event(), {})
+    b.pending['private'] = (process, generic_ready, generic_result)
     b._read_events('default', process)
     assert ready.is_set() and result['cookies'] == ROWS
-    assert not b.pending['private'][1].is_set()
+    # EOF 应及时释放通用请求，但只能交付固定失败回执。
+    assert generic_ready.is_set()
+    assert generic_result == {'result': {
+        'status': 'invalid_response', 'site': 'canvas', 'category': 'execution',
+        'error': '应用内校园网页已关闭或加载失败，请重新打开官方页面。'}}
+    assert 'synthetic-identity' not in json.dumps(generic_result)
     assert 'synthetic-identity' not in json.dumps(b.status())
 
 
