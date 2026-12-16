@@ -196,7 +196,7 @@ def transcribe_audio(path: Path, *, endpoint: str, model: str, api_key: str, tra
 
 
 def _duration_seconds(path: Path) -> float:
-    """读取音频时长；未知或无效时返回 0，由体积上限兜底。"""
+    """读取音频时长；未知返回 0，Windows 由转 WAV 后分段兜底。"""
     if path.suffix.lower() == ".wav":
         try:
             with wave.open(str(path), "rb") as source:
@@ -205,6 +205,26 @@ def _duration_seconds(path: Path) -> float:
                 return source.getnframes() / source.getframerate()
         except (wave.Error, EOFError, ZeroDivisionError):
             return 0.0
+    if sys.platform == "win32":
+        from .media_features import MediaFeatureError, _ffmpeg_executable
+        try:
+            executable = _ffmpeg_executable()
+            if not executable:
+                return 0.0
+            with tempfile.TemporaryFile() as diagnostics:
+                subprocess.run(
+                    [executable, "-nostdin", "-hide_banner", "-max_alloc", "67108864",
+                     "-protocol_whitelist", "file", "-i", str(path)],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                    stderr=diagnostics, timeout=30,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                diagnostics.seek(0)
+                output = diagnostics.read(64 * 1024).decode("utf-8", errors="replace")
+        except (MediaFeatureError, OSError, subprocess.SubprocessError):
+            return 0.0
+        found = re.search(r"^  Duration:\s*(\d{1,9}):([0-5]\d):([0-5]\d(?:\.\d{1,9})?)", output, re.MULTILINE)
+        return (int(found[1]) * 3600 + int(found[2]) * 60 + float(found[3])) if found else 0.0
     try:
         output = subprocess.run(["/usr/bin/afinfo", str(path)], capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
@@ -251,8 +271,10 @@ def _split_wav(source: Path, directory: Path, *, max_seconds: int, max_bytes: in
             if rate <= 0 or frame_bytes <= 0:
                 raise ASRError("WAV 采样参数无效。")
             by_seconds = int(max_seconds * rate)
-            by_bytes = int(max_bytes / frame_bytes)
-            limit = max(1, min(by_seconds, by_bytes))
+            by_bytes = (max_bytes - 44) // frame_bytes  # Python wave 的 PCM 文件头占 44 字节。
+            if by_seconds <= 0 or by_bytes <= 0:
+                raise ASRError("音频分段上限无法容纳完整采样帧。")
+            limit = min(by_seconds, by_bytes)
             total = reader.getnframes()
             start = 0
             while start < total:
@@ -285,7 +307,8 @@ def transcribe_audio_chunked(path: Path, *, endpoint: str, model: str, api_key: 
         except OSError:
             raise ASRError("音频无法读取。") from None
         duration = _duration_seconds(path)
-        fits = 0 < size <= MAX_AUDIO_BYTES and (duration <= 0 or duration <= MAX_AUDIO_SECONDS)
+        fits = (0 < size <= MAX_AUDIO_BYTES and duration <= MAX_AUDIO_SECONDS
+                and (duration > 0 or sys.platform != "win32"))
         if fits:
             return transcribe_audio(path, endpoint=endpoint, model=model, api_key=api_key, transport=transport)
         with tempfile.TemporaryDirectory(prefix="sjtu-asr-chunks-") as raw:

@@ -121,6 +121,8 @@ if (-not (Test-Path -LiteralPath $BundledFfmpeg -PathType Leaf)) {
 }
 & $Python scripts/verify_ffmpeg.py --bundle $AppDir
 if ($LASTEXITCODE -ne 0) { throw "FFmpeg bundle verification failed" }
+& $Python scripts/verify_windows_asr_duration.py --bundle $AppDir --output (Join-Path $Root "build\windows-asr-native.json")
+if ($LASTEXITCODE -ne 0) { throw "Windows ASR 原生时长、中文路径及 WAV 验收失败。" }
 & $Python scripts/verify_office_bundle.py "$AppDir/SJTU Learning Assistant.exe"
 if ($LASTEXITCODE -ne 0) { throw "Office bundle verification failed" }
 & $Python scripts/verify_knowledge_mcp_bundle.py $Executable --output (Join-Path $Root "build\knowledge-mcp-smoke.json")

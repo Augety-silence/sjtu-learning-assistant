@@ -321,6 +321,11 @@ describe("当前资料目录与文件预览", () => {
     expect(screen.getByRole("button", { name: "Week 1" })).toBeTruthy();
   });
   it("文件分类与恢复自动分类在预览内可操作", async () => {
+    vi.mocked(previewMaterial).mockResolvedValue({
+      kind: "text",
+      name: "讲义.pdf · MD",
+      text: "分类操作预览正文",
+    });
     await previewRow(await renderFile());
     fireEvent.click(screen.getByRole("button", { name: "恢复自动分类" }));
     await waitFor(() =>
