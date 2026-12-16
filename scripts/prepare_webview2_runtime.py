@@ -22,6 +22,10 @@ SIGNATURE_STATUSES = frozenset({"Valid", "UnknownError", "NotSigned", "HashMisma
 SIGNATURE_API_ERRORS = frozenset({"api_file_error", "api_lookup_error", "api_status_error",
                                   "api_publisher_error", "api_timestamp_error"})
 SIGNATURE_OUTCOMES = frozenset({"valid", "file_missing", "rejected"}) | SIGNATURE_API_ERRORS
+SIGNATURE_EXCEPTION_TYPES = frozenset({"PSArgumentException", "RuntimeException", "MethodInvocationException",
+    "ParameterBindingException", "PSInvalidOperationException", "PropertyNotFoundException",
+    "UnauthorizedAccessException", "IOException", "Win32Exception", "CryptographicException",
+    "ArgumentException", "InvalidOperationException", "unknown"})
 NOTICE = """Microsoft Edge WebView2 Runtime
 本应用需要 WebView2 显示界面。缺少运行时时，安装器将安装从微软取得的运行时。
 运行时受微软许可条款约束，并会自动更新；SmartScreen 可能向微软发送安全检查信息。
@@ -89,7 +93,7 @@ class SignatureVerificationError(RuntimeError):
 
 def _signature_failure(outcome: str) -> dict:
     return dict(schema=1, stage="signature", outcome=outcome, file_present=None,
-                signature_status=None, microsoft_publisher=None, timestamp_present=None)
+                signature_status=None, microsoft_publisher=None, timestamp_present=None, exception_chain=[])
 
 
 def _signature_diagnostic(output: str | None) -> dict | None:
@@ -100,7 +104,7 @@ def _signature_diagnostic(output: str | None) -> dict | None:
     except (ValueError, TypeError, RecursionError):
         return None
     keys = {"schema", "stage", "outcome", "file_present", "signature_status",
-            "microsoft_publisher", "timestamp_present"}
+            "microsoft_publisher", "timestamp_present", "exception_chain"}
     if type(value) is not dict or set(value) != keys or type(value["schema"]) is not int or value["schema"] != 1:
         return None
     if value["stage"] != "signature" or type(value["outcome"]) is not str or value["outcome"] not in SIGNATURE_OUTCOMES:
@@ -109,6 +113,14 @@ def _signature_diagnostic(output: str | None) -> dict | None:
         return None
     for key in ("file_present", "microsoft_publisher", "timestamp_present"):
         if value[key] is not None and type(value[key]) is not bool:
+            return None
+    chain = value["exception_chain"]
+    if type(chain) is not list or len(chain) > 3 or value["outcome"] != "api_lookup_error" and chain:
+        return None
+    for error in chain:
+        if (type(error) is not dict or set(error) != {"type", "hresult"} or type(error["type"]) is not str or
+                error["type"] not in SIGNATURE_EXCEPTION_TYPES or type(error["hresult"]) is not int or
+                not -2147483648 <= error["hresult"] <= 2147483647):
             return None
     if value["outcome"] == "valid" and not (value["file_present"] is True and
             value["signature_status"] == "Valid" and value["microsoft_publisher"] is True and
@@ -137,8 +149,8 @@ def verify_signature(path: Path, installer_script: Path) -> dict:
     try:
         result = subprocess.run([
             str(powershell), "-NoLogo", "-NoProfile", "-NonInteractive",
-            "-ExecutionPolicy", "Bypass", "-File", str(installer_script),
-            "-Mode", "Verify", "-Bootstrapper", str(path),
+            "-ExecutionPolicy", "Bypass", "-File", str(installer_script.resolve()),
+            "-Mode", "Verify", "-Bootstrapper", str(path.resolve()),
         ], check=True, timeout=35, capture_output=True, text=True, encoding="utf-8", errors="replace")
     except subprocess.CalledProcessError as error:
         diagnostic = _signature_diagnostic(error.stdout)

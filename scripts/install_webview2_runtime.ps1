@@ -36,14 +36,34 @@ function Stop-WebView2SignatureVerification($Diagnostic) {
     throw $failure
 }
 
+function Get-WebView2ExceptionChain([System.Exception]$Failure) {
+    $known = @("PSArgumentException", "RuntimeException", "MethodInvocationException", "ParameterBindingException",
+        "PSInvalidOperationException", "PropertyNotFoundException", "UnauthorizedAccessException", "IOException",
+        "Win32Exception", "CryptographicException", "ArgumentException", "InvalidOperationException")
+    $chain = @()
+    $current = $Failure
+    while ($null -ne $current -and $chain.Count -lt 3) {
+        $name = $current.GetType().Name
+        $chain += [ordered]@{
+            type = $(if ($name -cin $known) { $name } else { "unknown" })
+            hresult = [int]$current.HResult
+        }
+        $current = $current.InnerException
+    }
+    return ,$chain
+}
+
 function Test-MicrosoftSignature([string]$Path) {
     # 仅记录固定状态和布尔值，证书 Subject、文件路径和 API 异常不进入诊断。
     $diagnostic = [ordered]@{
         schema = 1; stage = "signature"; outcome = "api_file_error"
         file_present = $null; signature_status = $null
-        microsoft_publisher = $null; timestamp_present = $null
+        microsoft_publisher = $null; timestamp_present = $null; exception_chain = @()
     }
-    try { $present = Test-Path -LiteralPath $Path -PathType Leaf } catch {
+    try {
+        $literalPath = [System.IO.Path]::GetFullPath($Path)
+        $present = Test-Path -LiteralPath $literalPath -PathType Leaf
+    } catch {
         Stop-WebView2SignatureVerification $diagnostic
     }
     $diagnostic.file_present = [bool]$present
@@ -53,7 +73,7 @@ function Test-MicrosoftSignature([string]$Path) {
     }
     try {
         $diagnostic.outcome = "api_lookup_error"
-        $signature = Get-AuthenticodeSignature -LiteralPath $Path
+        $signature = Get-AuthenticodeSignature -LiteralPath $literalPath
         $diagnostic.outcome = "api_status_error"
         $status = [string]$signature.Status
         $known = @("Valid", "UnknownError", "NotSigned", "HashMismatch", "NotTrusted", "NotSupportedFileFormat", "Incompatible")
@@ -64,6 +84,9 @@ function Test-MicrosoftSignature([string]$Path) {
         $diagnostic.outcome = "api_timestamp_error"
         $diagnostic.timestamp_present = [bool]($null -ne $signature.TimeStamperCertificate)
     } catch {
+        if ($diagnostic.outcome -eq "api_lookup_error") {
+            $diagnostic.exception_chain = Get-WebView2ExceptionChain $_.Exception
+        }
         $diagnostic.signature_status = $null
         $diagnostic.microsoft_publisher = $null
         $diagnostic.timestamp_present = $null
@@ -117,7 +140,7 @@ if ($MyInvocation.InvocationName -eq '.') { return }
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 try {
     switch ($Mode) {
-        "Verify" { Test-MicrosoftSignature $Bootstrapper | ConvertTo-Json -Compress }
+        "Verify" { Test-MicrosoftSignature $Bootstrapper | ConvertTo-Json -Compress -Depth 4 }
         "Detect" {
             $version = Get-WebView2Version
             if (-not $version) { exit 2 }
@@ -128,7 +151,7 @@ try {
     exit 0
 } catch {
     if ($Mode -eq "Verify" -and $_.Exception.Data.Contains("WebView2SignatureDiagnostic")) {
-        $_.Exception.Data["WebView2SignatureDiagnostic"] | ConvertTo-Json -Compress | Write-Output
+        $_.Exception.Data["WebView2SignatureDiagnostic"] | ConvertTo-Json -Compress -Depth 4 | Write-Output
     }
     [Console]::Error.WriteLine("WebView2 $Mode 步骤失败；请检查网络、签名验证和运行时安装状态。")
     exit 1

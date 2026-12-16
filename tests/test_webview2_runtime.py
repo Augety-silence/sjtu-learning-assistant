@@ -14,7 +14,7 @@ from scripts import prepare_webview2_runtime as runtime
 
 
 VALID_SIGNATURE = dict(schema=1, stage="signature", outcome="valid", file_present=True,
-                       signature_status="Valid", microsoft_publisher=True, timestamp_present=True)
+                       signature_status="Valid", microsoft_publisher=True, timestamp_present=True, exception_chain=[])
 
 
 class RuntimePreparationTests(unittest.TestCase):
@@ -58,7 +58,8 @@ class RuntimePreparationTests(unittest.TestCase):
                 [], 0, json.dumps(VALID_SIGNATURE), "")) as run:
             runtime.verify_signature(Path("中文 空格/bootstrap.exe"), Path("中文 空格/verify.ps1"))
         args, kwargs = run.call_args
-        self.assertIn(str(Path("中文 空格/bootstrap.exe")), args[0])
+        self.assertIn(str(Path("中文 空格/bootstrap.exe").resolve()), args[0])
+        self.assertIn(str(Path("中文 空格/verify.ps1").resolve()), args[0])
         self.assertEqual(kwargs["timeout"], 35)
         self.assertTrue(kwargs["check"])
         self.assertEqual(kwargs["encoding"], "utf-8")
@@ -143,6 +144,34 @@ class RuntimePreparationTests(unittest.TestCase):
                                       signature_status=None, microsoft_publisher=None, timestamp_present=None)
                     diagnostic.update(changes)
                     self.assertIsNone(runtime._signature_diagnostic(json.dumps(diagnostic)))
+
+    def test_lookup_exception_chain_accepts_only_public_types_and_int32_codes(self):
+        diagnostic = dict(VALID_SIGNATURE, outcome="api_lookup_error", signature_status=None,
+                          microsoft_publisher=None, timestamp_present=None)
+        for chain in ([], [dict(type="RuntimeException", hresult=-2146233087)],
+                      [dict(type="unknown", hresult=0), dict(type="CryptographicException", hresult=-2146893808),
+                       dict(type="IOException", hresult=-2147024891)]):
+            with self.subTest(chain=chain):
+                expected = dict(diagnostic, exception_chain=chain)
+                self.assertEqual(runtime._signature_diagnostic(json.dumps(expected)), expected)
+                with mock.patch.object(runtime.subprocess, "run", side_effect=subprocess.CalledProcessError(
+                        1, ["SECRET_TOKEN"], output=json.dumps(expected), stderr="SECRET_TOKEN")):
+                    with self.assertRaises(runtime.SignatureVerificationError) as caught:
+                        runtime.verify_signature(Path("bootstrap.exe"), Path("verify.ps1"))
+                self.assertEqual(caught.exception.diagnostic, expected)
+                self.assertNotIn("SECRET_TOKEN", str(caught.exception))
+        malformed = (None, {}, "RuntimeException", [dict(type="SECRET_TOKEN", hresult=0)],
+                     [dict(type="RuntimeException", hresult="-1")], [dict(type="RuntimeException", hresult=True)],
+                     [dict(type="RuntimeException", hresult=1.0)], [dict(type="RuntimeException", hresult=2147483648)],
+                     [dict(type="RuntimeException", hresult=-2147483649)],
+                     [dict(type="RuntimeException", hresult=0, message="SECRET_TOKEN")],
+                     [dict(type="RuntimeException", hresult=0)] * 4)
+        for chain in malformed:
+            with self.subTest(chain=chain):
+                self.assertIsNone(runtime._signature_diagnostic(json.dumps(dict(diagnostic, exception_chain=chain))))
+        for outcome in ("valid", "rejected", "file_missing", "api_status_error", "api_publisher_error", "api_timestamp_error"):
+            self.assertIsNone(runtime._signature_diagnostic(json.dumps(dict(VALID_SIGNATURE, outcome=outcome,
+                exception_chain=[dict(type="RuntimeException", hresult=0)]))))
 
     def test_failure_keeps_safe_download_proof_and_cleans_binary(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -332,6 +361,7 @@ class NativeRuntimeInstallerTests(unittest.TestCase):
                 self.assertNotIn("SECRET_TOKEN", text)
                 self.assertNotIn("SECRET_TIMESTAMP", text)
                 self.assertNotIn(directory, text)
+                self.assertEqual(diagnostic["exception_chain"], [])
 
     def test_native_missing_file_and_api_exception_are_safe_and_distinct(self):
         for body, expected in (("Test-MicrosoftSignature 'SECRET_TOKEN-missing.exe'", "file_missing"),
@@ -341,7 +371,7 @@ class NativeRuntimeInstallerTests(unittest.TestCase):
                                ("function Test-Path { return $true }\nfunction Get-AuthenticodeSignature { return [pscustomobject]@{ Status='Valid'; SignerCertificate=[pscustomobject]@{}; TimeStamperCertificate=$null } }\nTest-MicrosoftSignature 'SECRET_TOKEN.exe'", "api_publisher_error"),
                                ("function Test-Path { return $true }\nfunction Get-AuthenticodeSignature { return [pscustomobject]@{ Status='Valid'; SignerCertificate=[pscustomobject]@{ Subject='O=Microsoft Corporation' } } }\nTest-MicrosoftSignature 'SECRET_TOKEN.exe'", "api_timestamp_error")):
             with self.subTest(expected=expected):
-                result = self.run_powershell("try {\n" + body + "\nexit 9 } catch { $_.Exception.Data['WebView2SignatureDiagnostic'] | ConvertTo-Json -Compress }\n")
+                result = self.run_powershell("try {\n" + body + "\nexit 9 } catch { $_.Exception.Data['WebView2SignatureDiagnostic'] | ConvertTo-Json -Compress -Depth 4 }\n")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 text = result.stdout.decode("utf-8", errors="replace").lstrip("\ufeff")
                 diagnostic = json.loads(text)
@@ -349,9 +379,40 @@ class NativeRuntimeInstallerTests(unittest.TestCase):
                 self.assertIsNone(diagnostic["signature_status"])
                 self.assertIsNone(diagnostic["microsoft_publisher"])
                 self.assertIsNone(diagnostic["timestamp_present"])
+                if expected == "api_lookup_error":
+                    self.assertTrue(diagnostic["exception_chain"])
+                    self.assertIsNotNone(runtime._signature_diagnostic(text))
+                else:
+                    self.assertEqual(diagnostic["exception_chain"], [])
                 self.assertNotIn("SECRET_TOKEN", text)
                 self.assertNotIn("private", text)
                 self.assertEqual(result.stderr, b"")
+
+    def test_native_lookup_exception_chain_is_bounded_and_contains_no_messages(self):
+        body = """function Test-Path { return $true }
+function Get-AuthenticodeSignature {
+    $fourth = [System.Security.Cryptography.CryptographicException]::new('SECRET_FOURTH')
+    $third = [System.IO.IOException]::new('SECRET_THIRD', $fourth)
+    $second = [System.NotImplementedException]::new('SECRET_SECOND', $third)
+    throw [System.InvalidOperationException]::new('SECRET_FIRST /private/credentials.pem', $second)
+}
+try { Test-MicrosoftSignature 'SECRET_TOKEN.exe'; exit 9 } catch {
+    $_.Exception.Data['WebView2SignatureDiagnostic'] | ConvertTo-Json -Compress -Depth 4
+}
+"""
+        result = self.run_powershell(body)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = result.stdout.decode("utf-8", errors="replace").lstrip("\ufeff")
+        diagnostic = runtime._signature_diagnostic(text)
+        self.assertIsNotNone(diagnostic)
+        self.assertEqual(diagnostic["outcome"], "api_lookup_error")
+        chain = diagnostic["exception_chain"]
+        self.assertEqual(len(chain), 3)
+        self.assertIn("unknown", [error["type"] for error in chain])
+        self.assertTrue(all(type(error["hresult"]) is int for error in chain))
+        self.assertNotIn("SECRET", text)
+        self.assertNotIn("private", text)
+        self.assertEqual(result.stderr, b"")
 
     def test_native_python_uses_system_powershell_and_receives_safe_missing_file(self):
         powershell = Path(os.environ["SystemRoot"]) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
