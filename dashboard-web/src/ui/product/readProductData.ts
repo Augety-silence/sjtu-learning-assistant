@@ -26,6 +26,23 @@ export function createProductReader(data: ProductData) {
     overview,
     daysFromNow,
   } = data;
+  const onboardingChecks = {
+    browser: {
+      verified: false,
+      status: "pending",
+      message: "仿真：等待校园登录检查。",
+    },
+    canvas: {
+      verified: false,
+      status: "pending",
+      message: "仿真：等待读取课程。",
+    },
+    ai: {
+      verified: false,
+      status: "pending",
+      message: "仿真：等待 AI 连接检查。",
+    },
+  };
   const community = getGalleryShuiyuanExcerpts();
   const sceneId =
     typeof window === "undefined" ? "" : window.__SJTU_GALLERY_SCENE__?.id;
@@ -115,6 +132,29 @@ export function createProductReader(data: ProductData) {
     payload: Record<string, unknown> = {},
   ) {
     switch (action) {
+      case "onboarding_verify": {
+        const target = payload.target;
+        if (target === "browser" || target === "canvas" || target === "ai") {
+          onboardingChecks[target] = {
+            verified: true,
+            status: "verified",
+            message: "仿真连接检查通过，未请求真实服务。",
+          };
+        }
+        return {
+          checks: onboardingChecks,
+          all_required_verified: Object.values(onboardingChecks).every(
+            (check) => check.verified,
+          ),
+        };
+      }
+      case "onboarding_status":
+        return {
+          checks: onboardingChecks,
+          all_required_verified: Object.values(onboardingChecks).every(
+            (check) => check.verified,
+          ),
+        };
       case "overview":
         return overview;
       case "sync_status":

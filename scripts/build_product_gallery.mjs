@@ -1,7 +1,8 @@
 /** 本机逐页仿真导出。仅构建既有固定仓库，不部署、不替换生产 dist。 */
-import {mountScrollShowcase,getScrollModules} from "./product_gallery_scroll.mjs";
-import {getScrollPlaybackPlan} from "./product_gallery_scroll_content.mjs";
-import {getScrollShowcaseStyle} from "./product_gallery_scroll_style.mjs";
+import {mountScrollShowcase} from "./product_gallery_scroll.mjs";
+import {getDownloadContent} from "./product_gallery_download.mjs";
+import {getBriefModules,getBriefStyle} from "./product_gallery_brief.mjs";
+import {getScrollPlaybackPlan,prepareExperienceScenes} from "./product_gallery_scroll_content.mjs";
 import {build} from "../dashboard-web/node_modules/vite/dist/node/index.js";
 import {parse} from "../dashboard-web/node_modules/@babel/parser/lib/index.js";
 import {readFileSync,writeFileSync,mkdirSync,readdirSync,statSync,mkdtempSync,rmSync,lstatSync,realpathSync} from "node:fs";
@@ -314,7 +315,9 @@ const localResourcePayload=JSON.stringify(localResources).replaceAll("<","\\u003
 const excerptPayload=JSON.stringify(excerpts).replaceAll("<","\\u003c");
 const payload=JSON.stringify(resources).replaceAll("<","\\u003c");
 const scrollMode=process.argv.includes("--scroll");
-const scrollArguments=scrollMode?",("+mountScrollShowcase.toString()+"),("+getScrollModules.toString()+"),("+getScrollPlaybackPlan.toString()+"),("+getScrollShowcaseStyle.toString()+")":",null,null,null,null";
+const briefModules="(function(scenes){("+prepareExperienceScenes.toString()+")(scenes);return ("+getBriefModules.toString()+")(scenes);})";
+const scrollMount="(function(modules,plan,style){return ("+mountScrollShowcase.toString()+")(modules,plan,style,("+getDownloadContent.toString()+"));})";
+const scrollArguments=scrollMode?","+scrollMount+","+briefModules+",("+getScrollPlaybackPlan.toString()+"),("+getBriefStyle.toString()+")":",null,null,null,null";
 const html='<!doctype html><html lang="zh-CN" data-ui-release="2"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>学习助手 · 全功能交互演示</title></head><body><script>('+runtime.toString()+')('+payload+','+excerptPayload+','+localResourcePayload+scrollArguments+","+JSON.stringify(shuiyuanExcerpts).replaceAll("<","\\u003c")+');<'+"/script></body></html>";
 const target=join(output,scrollMode?"SJTU-纵向功能演示.html":"SJTU-页面交互与动效验收.html");
 writeFileSync(target,html);

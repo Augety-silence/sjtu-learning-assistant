@@ -23,7 +23,7 @@ function PreferenceChoice({
   onChange,
 }: {
   label: string;
-  description: string;
+  description?: string;
   value: string;
   choices: { value: string; label: string }[];
   busy: boolean;
@@ -34,7 +34,7 @@ function PreferenceChoice({
     <div className="settings-preference-row">
       <div>
         <strong id={id}>{label}</strong>
-        <p>{description}</p>
+        {description && <p>{description}</p>}
       </div>
       <div
         className="settings-preference-choices"
@@ -85,7 +85,6 @@ export function GeneralPreferences({
       </div>
       <PreferenceChoice
         label="对话字号"
-        description="调整 AI 回复与输入文字的大小，操作按钮保持紧凑。"
         value={status.ai_chat_font_size || "standard"}
         busy={busy}
         choices={[
@@ -101,7 +100,6 @@ export function GeneralPreferences({
       />
       <div className="settings-reading-preview" aria-label="对话字号预览">
         <p className="ai-markdown">把课程资料、日程和想法整理在一起。</p>
-        <small>这是当前对话字号的预览</small>
       </div>
       <PreferenceChoice
         label="发送快捷键"
@@ -122,7 +120,6 @@ export function GeneralPreferences({
       <label className="settings-preference-row settings-preference-switch">
         <div>
           <strong>代码块行号</strong>
-          <p>在 AI 回复的多行代码旁显示行号。</p>
         </div>
         <input
           type="checkbox"
@@ -151,9 +148,6 @@ export function GeneralPreferences({
           }
         />
       </label>
-      <p className="settings-preference-footnote">
-        偏好保存在这台设备，修改后自动生效。
-      </p>
     </section>
   );
 }
@@ -177,7 +171,6 @@ export function AIReplyPreferences({
       </div>
       <PreferenceChoice
         label="回复语言"
-        description="为助手设置默认回复语言。"
         value={status.ai_reply_language || "auto"}
         busy={busy}
         choices={[
@@ -208,10 +201,6 @@ export function AIReplyPreferences({
           })
         }
       />
-
-      <p className="settings-preference-footnote">
-        实际回复与阅读范围仍取决于所选模型和任务。模型连接在“账户与连接”中配置。
-      </p>
     </section>
   );
 }

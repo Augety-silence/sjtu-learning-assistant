@@ -1,16 +1,25 @@
 export {getScrollModules} from "./product_gallery_scroll_content.mjs";
 
 /** 此函数会序列化进单文件；依赖全部通过参数或本机 Gallery 提供。 */
-export function mountScrollShowcase(moduleFactory, playbackFactory, styleFactory) {
+export function mountScrollShowcase(moduleFactory, playbackFactory, styleFactory, landingFactory = null) {
   document.title = "上海交通大学学习助手 · 向下探索功能";
   const root = document.getElementById("root");
   if (!root) return;
   const style = document.createElement("style");
-  style.textContent = styleFactory();
+  const landing = landingFactory?.();
+  let currentPage = landing ? "welcome" : null;
+  style.textContent = styleFactory() + (landing?.style || "");
   document.head.append(style);
   const shell = document.createElement("main");
   shell.className = "story-shell";
   shell.innerHTML = '<header class="story-header"><a class="story-brand" href="#overview">SJTU<span>学习助手</span></a><div class="story-pagination"><button class="story-page-prev" aria-label="上一个功能">↑</button><span class="story-position" aria-live="polite"></span><button class="story-page-next" aria-label="下一个功能">↓</button></div><details class="story-menu"><summary>功能目录</summary><nav class="story-nav" aria-label="功能模块"></nav></details></header><div class="story-pages"><p role="status" style="padding:50px">正在准备本机功能演示…</p></div><footer id="story-end" class="story-footer"><p>从一项学习任务开始。</p><a class="story-end-action" href="#overview">重新体验</a><small>AI 与写操作为演示仿真</small></footer>';
+  if (landing) {
+    const welcome = document.createElement("section");
+    welcome.id = "welcome"; welcome.className = "story-landing"; welcome.setAttribute("aria-labelledby", "welcome-title"); welcome.innerHTML = landing.welcomeHtml;
+    shell.querySelector(".story-pages").before(welcome);
+    const footer = shell.querySelector(".story-footer"); footer.classList.add("story-download"); footer.setAttribute("aria-labelledby", "download-title"); footer.innerHTML = landing.closingHtml;
+    shell.querySelector(".story-brand").href = "#welcome";
+  }
   document.body.prepend(shell);
   const live = document.createElement("div");
   live.className = "story-live";
@@ -125,14 +134,15 @@ export function mountScrollShowcase(moduleFactory, playbackFactory, styleFactory
     if (closed || document.hidden || active === module && !force) return;
     halt("滚离模块，演示已暂停", false);
     active = module;
+    currentPage = module.id;
     const state = states.get(module.id);
     autoplay ??= !reduced() && !state.manualRequested;
     state.manualRequested = !autoplay;
     const token = ++sequence;
     state.page.classList.add("is-current", "is-revealed");
     document.querySelectorAll(".story-nav a").forEach(link => {if (link.hash === "#" + module.id) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");});
-    shell.querySelector(".story-position").textContent = String(modules.indexOf(module)+1).padStart(2,"0") + " / " + modules.length;
-    shell.querySelector(".story-page-prev").disabled = modules.indexOf(module) === 0;
+    shell.querySelector(".story-position").textContent = String(modules.indexOf(module)+(landing ? 2 : 1)).padStart(2,"0") + " / " + (modules.length + (landing ? 2 : 0));
+    shell.querySelector(".story-page-prev").disabled = !landing && modules.indexOf(module) === 0;
     shell.querySelector(".story-page-next").disabled = false;
     live.hidden = false;
     live.inert = true;
@@ -165,9 +175,13 @@ export function mountScrollShowcase(moduleFactory, playbackFactory, styleFactory
   function arbitrate() {
     if (closed || document.hidden || !modules.length) return;
     const header = shell.querySelector(".story-header").getBoundingClientRect().height || (innerWidth <= 900 ? 60 : 72);
-    if(navigationTarget) {const target=navigationTarget==="story-end"?shell.querySelector(".story-footer"):states.get(navigationTarget)?.page;if(target && Math.abs(target.getBoundingClientRect().top-header)>3)return;navigationTarget=null;}
+    if(navigationTarget) {const target=navigationTarget==="story-end"?shell.querySelector(".story-footer"):navigationTarget==="welcome"?shell.querySelector(".story-landing"):states.get(navigationTarget)?.page;if(target && Math.abs(target.getBoundingClientRect().top-header)>3)return;navigationTarget=null;}
+    if (landing) {
+      const welcome = shell.querySelector(".story-landing").getBoundingClientRect();
+      if (welcome.bottom > header + (innerHeight-header)*.55) {showLanding("welcome"); return;}
+    }
     const end = shell.querySelector(".story-footer").getBoundingClientRect();
-    if (end.top < header + (innerHeight-header)*.35) { if(active) halt("已到页尾",false); shell.querySelector(".story-position").textContent="完成"; shell.querySelector(".story-page-next").disabled=true; shell.querySelector(".story-page-prev").disabled=false; return; }
+    if (end.top < header + (innerHeight-header)*.35) { if (landing) {showLanding("story-end"); return;} if(active) halt("已到页尾",false); shell.querySelector(".story-position").textContent="完成"; shell.querySelector(".story-page-next").disabled=true; shell.querySelector(".story-page-prev").disabled=false; return; }
     let candidate = null, best = -Infinity;
     for (const module of modules) {
       const state = states.get(module.id), box = state.slot.getBoundingClientRect();
@@ -180,14 +194,27 @@ export function mountScrollShowcase(moduleFactory, playbackFactory, styleFactory
     if (candidate) activate(candidate);
     else if (active) halt("滚离模块，演示已暂停", false);
   }
+  function showLanding(id) {
+    if (active) halt("已离开功能展示", false);
+    currentPage = id; live.hidden = true; live.inert = true; frameDocument = null;
+    shell.querySelector(".story-position").textContent = (id === "welcome" ? "01" : String(modules.length+2).padStart(2,"0")) + " / " + (modules.length+2);
+    shell.querySelector(".story-page-prev").disabled = id === "welcome";
+    shell.querySelector(".story-page-next").disabled = id === "story-end";
+    shell.querySelectorAll(".story-nav a").forEach(link => {if(link.hash === "#"+id)link.setAttribute("aria-current","page");else link.removeAttribute("aria-current");});
+  }
   function navigate(id) {
-    const target = id === "story-end" ? shell.querySelector(".story-footer") : states.get(id)?.page;
+    const target = id === "story-end" ? shell.querySelector(".story-footer") : id === "welcome" && landing ? shell.querySelector(".story-landing") : states.get(id)?.page;
     if (!target || closed) return;
     navigationTarget=id;
     if(active && active.id!==id)halt("切换模块，已停止旧操作",false);
     target.scrollIntoView({block:"start",behavior:reduced()?"instant":"smooth"});
   }
   function nextPage(direction) {
+    if (landing) {
+      const pages = ["welcome", ...modules.map(module=>module.id), "story-end"];
+      const index = pages.indexOf(navigationTarget || active?.id || currentPage);
+      navigate(pages[Math.max(0, Math.min(pages.length-1, index+direction))]); return;
+    }
     const index = navigationTarget ? navigationTarget==="story-end"?modules.length:modules.findIndex(module=>module.id===navigationTarget) : active ? modules.indexOf(active) : modules.length;
     const target = Math.max(0, Math.min(modules.length, index + direction));
     navigate(target === modules.length ? "story-end" : modules[target].id);
@@ -197,12 +224,15 @@ export function mountScrollShowcase(moduleFactory, playbackFactory, styleFactory
     content.replaceChildren();
     modules = moduleFactory(api().scenes);
 
+    if (landing) {
+      const link = document.createElement("a"); link.href="#welcome"; link.textContent="介绍与下载"; shell.querySelector("nav").append(link);
+    }
     for (const [index, module] of modules.entries()) {
       const section = document.createElement("section");
       section.id = module.id;
       section.className = "story-page";
       section.dataset.module = module.id;
-      section.innerHTML = `<div class="story-inner"><div class="story-copy"><div class="story-kicker"><span>${String(index+1).padStart(2,"0")}</span><b></b></div><${index?"h2":"h1"}></${index?"h2":"h1"}><p></p><a class="story-next">下一个功能 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 4v16m-6-6 6 6 6-6"/></svg></a></div><div class="story-demobox"><div class="story-windowbar"><i></i><i></i><i></i><span></span></div><div class="story-preview"><div class="story-wait"><strong></strong><span>进入后开始演示</span></div></div></div></div>`;
+      section.innerHTML = `<div class="story-inner"><div class="story-copy"><div class="story-kicker"><span>${String(index+1).padStart(2,"0")}</span><b></b></div><${index || landing?"h2":"h1"}></${index || landing?"h2":"h1"}><p></p><a class="story-next">下一个功能 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 4v16m-6-6 6 6 6-6"/></svg></a></div><div class="story-demobox"><div class="story-windowbar"><i></i><i></i><i></i><span></span></div><div class="story-preview"><div class="story-wait"><strong></strong><span>进入后开始演示</span></div></div></div></div>`;
       section.setAttribute("aria-label", module.title);
       const errorNode = document.createElement("div");
       errorNode.setAttribute("role", "alert");
@@ -220,11 +250,14 @@ export function mountScrollShowcase(moduleFactory, playbackFactory, styleFactory
       section.querySelector(".story-windowbar span").textContent = module.title;
       section.querySelector(".story-wait strong").textContent = module.title;
       const next = section.querySelector(".story-next");
-      const nextText=next.firstChild;nextText.textContent=index===0?"开始体验 ":index===modules.length-1?"继续向下 ":"下一个功能 ";
+      const nextText=next.firstChild;nextText.textContent=index===modules.length-1?(landing?"前往下载 ":"继续向下 "):index===0&&!landing?"开始体验 ":"下一个功能 ";
       next.href = index + 1 < modules.length ? "#" + modules[index + 1].id : "#story-end";
       states.set(module.id, {page:section,slot:section.querySelector(".story-preview"),scene:module.scene,records:[],status:"waiting",manualRequested:false,statusNode,errorNode,errorText,waitText:section.querySelector(".story-wait span")});
       content.append(section);
       const link = document.createElement("a"); link.href = "#" + module.id; link.textContent = module.title; shell.querySelector("nav").append(link);
+    }
+    if (landing) {
+      const link = document.createElement("a"); link.href="#story-end"; link.textContent="下载应用"; shell.querySelector("nav").append(link);
     }
     shell.classList.add("story-enhanced");
     // 空内容时页尾也会参与吸附；等全部模块就位再启用整页定位。
@@ -244,12 +277,12 @@ export function mountScrollShowcase(moduleFactory, playbackFactory, styleFactory
     shell.querySelector(".story-page-prev").addEventListener("click",()=>nextPage(-1));
     shell.querySelector(".story-page-next").addEventListener("click",()=>nextPage(1));
     const requested = location.hash.slice(1);
-    if (modules.some(module => module.id === requested)) navigate(requested);
+    if (modules.some(module => module.id === requested) || landing && ["welcome","story-end"].includes(requested)) navigate(requested);
     else {states.get(modules[0].id).page.classList.add("is-revealed"); arbitrate();}
     window.__SJTU_SCROLL_SHOWCASE__ = {
       modules: modules.map(module => ({id:module.id,title:module.title,scene:module.scene,scenes:module.scenes.map(scene=>scene.id)})),
       plan: (id,sceneId) => {const module=modules.find(item=>item.id===id);return module ? playbackFactory(api().scenes.find(scene=>scene.id===(sceneId||states.get(id).scene)),module) : null;},
-      snapshot: () => ({plannedStepCount:active ? playbackFactory(api().scenes.find(scene=>scene.id===states.get(active.id).scene),active).total : 0,active:active?.id || null, scene:active ? states.get(active.id).scene : null, status:active ? states.get(active.id).status : "paused", expanded:false, sequence, previewDocumentReady:!!frameDocument && frameDocument === root.querySelector("iframe.gallery-frame")?.contentDocument && Boolean(api()?.snapshot().ready), gallery:api()?.snapshot(), states:modules.map(module=>({id:module.id,scene:states.get(module.id).scene,status:states.get(module.id).status,steps:states.get(module.id).records})), instances:document.querySelectorAll("iframe.gallery-frame").length}),
+      snapshot: () => ({page:active?.id || currentPage,totalPages:modules.length+(landing?2:0),plannedStepCount:active ? playbackFactory(api().scenes.find(scene=>scene.id===states.get(active.id).scene),active).total : 0,active:active?.id || null, scene:active ? states.get(active.id).scene : null, status:active ? states.get(active.id).status : "paused", expanded:false, sequence, previewDocumentReady:!!frameDocument && frameDocument === root.querySelector("iframe.gallery-frame")?.contentDocument && Boolean(api()?.snapshot().ready), gallery:api()?.snapshot(), states:modules.map(module=>({id:module.id,scene:states.get(module.id).scene,status:states.get(module.id).status,steps:states.get(module.id).records})), instances:document.querySelectorAll("iframe.gallery-frame").length}),
       navigate, pause:() => halt(), select:(id,sceneId,autoplay=true)=>{const module=modules.find(item=>item.id===id);if(!module?.scenes.some(scene=>scene.id===sceneId))return false;states.get(id).scene=sceneId;activate(module,autoplay,true);return true;}, cleanup,
     };
   }
@@ -267,6 +300,7 @@ export function mountScrollShowcase(moduleFactory, playbackFactory, styleFactory
   function onResize() {
     viewportWidth = innerWidth; viewportHeight = innerHeight;
     if (active) navigate(active.id);
+    else if (landing && currentPage) navigate(currentPage);
     onScroll();
   }
   function interruptNavigation(){navigationTarget=null;}

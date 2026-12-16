@@ -21,6 +21,7 @@ import { CourseMaterialsView } from "@/components/CourseMaterialsView";
 import { DeadlinesView } from "@/components/DeadlinesView";
 import { KnowledgeCompilerView } from "@/components/KnowledgeCompilerView";
 import { MessagesView } from "@/components/MessagesView";
+import { OnboardingWorkspace } from "@/components/OnboardingWorkspace";
 import { OverviewView } from "@/components/OverviewView";
 import { RetainedView } from "@/components/RetainedView";
 import { ScheduleView } from "@/components/ScheduleView";
@@ -66,6 +67,7 @@ import { uniqueCalendarEventsById } from "@/lib/calendarEvents";
 import { applyChatDisplay, SETTINGS_CHANGED_EVENT } from "@/lib/chatDisplay";
 import { applyMailResourcePolicy } from "@/lib/mailResourcePolicy";
 import { parseMessageLink } from "@/lib/messageLink";
+import { useOnboarding } from "@/lib/onboarding";
 import { applyThemeMode } from "@/lib/theme";
 import type {
   AppCapabilities,
@@ -990,63 +992,18 @@ export default function App() {
     applyChatDisplay(settings);
     applyMailResourcePolicy(settings);
   }, []);
-  const guide = useStartupGuide(acceptSettings);
+  const onboarding = useOnboarding();
+  const guide = useStartupGuide(acceptSettings, onboarding.verification);
   const guideStep = guide.progress?.step ?? 1;
-  const [guideConfiguration, setGuideConfiguration] = useState<
-    "canvas" | "ai" | "speech" | null
-  >(null);
-  const [guideWorkActive, setGuideWorkActive] = useState(false);
-  useEffect(() => {
-    if (guide.visible)
-      setGuideConfiguration(
-        guideStep === 2
-          ? "canvas"
-          : guideStep === 4
-            ? "ai"
-            : guideStep === 5
-              ? "speech"
-              : null,
-      );
-  }, [guide.visible, guideStep]);
+  const [guideActionBusy, setGuideActionBusy] = useState(false);
+  useEffect(() => setGuideActionBusy(false), [guideStep, guide.visible]);
   const returnToGuide = () => {
-    setGuideWorkActive(false);
     guide.open();
+    void onboarding.refresh();
   };
-  const leaveGuideFor = (next: ViewName) => {
-    guide.leave();
-    setGuideWorkActive(true);
-    setView(next);
-  };
-  const finishGuideConfiguration = () => {
-    setGuideConfiguration(null);
-    window.dispatchEvent(new Event(SETTINGS_CHANGED_EVENT));
-  };
-  const tryGuideAI = (prompt: string) => {
-    try {
-      const hasDraft = Array.from(aiDrafts.current.values()).some(
-        (draft) => draft.draft.trim() || draft.attachments.length,
-      );
-      const hasPending = !!window.localStorage.getItem(
-        "ai-chat-pending-prompt",
-      );
-      window.localStorage.removeItem("ai-chat-auto-submit");
-      window.localStorage.removeItem("ai-chat-pending-replace-draft");
-      if (!hasDraft && !hasPending) {
-        window.localStorage.setItem("ai-chat-pending-prompt", prompt);
-      } else {
-        showToast({
-          kind: "info",
-          message: "已保留你的问题和附件，可继续当前对话。",
-        });
-      }
-    } catch {
-      showToast({
-        kind: "error",
-        message: "浏览器存储不可用，请进入 AI 页面自行输入试用问题。",
-      });
-      return;
-    }
-    leaveGuideFor("ai-chat");
+  const configuredGuide = (target: "canvas" | "ai") => {
+    void guide.refresh();
+    void onboarding.verify(target);
   };
   const headerActions: ReactNode = (
     <>
@@ -1344,80 +1301,55 @@ export default function App() {
     <>
       {guide.visible && (
         <StartupGuide
-          initialStep={guide.progress?.step ?? 1}
+          initialStep={guideStep}
           canvasKeySaved={guide.credentials.canvas}
           aiKeySaved={guide.credentials.ai}
-          syncStatus={
-            syncStatus
-              ? syncStatus.status === "syncing"
-                ? "正在同步，请在课程页面查看进度。"
-                : syncStatus.last_success_at
-                  ? `最近同步：${syncStatus.last_success_at}`
-                  : "尚无成功同步记录。"
-              : undefined
-          }
-          configurationActive={Boolean(guideConfiguration)}
+          verification={onboarding.verification}
+          checking={onboarding.checking}
+          actionBusy={guideActionBusy || onboarding.loading}
+          onVerify={(target) => void onboarding.verify(target)}
           content={
-            guideConfiguration ? (
-              <SettingsView
-                key={guideConfiguration}
-                guidedConfiguration={guideConfiguration}
-                guideStep={guideStep}
-                onConfigurationClosed={finishGuideConfiguration}
-                onThemeModeChange={setThemeMode}
-              />
-            ) : guideStep === 1 || guideStep === 7 ? (
-              <OverviewView
-                navigate={leaveGuideFor}
-                onAssignment={(target) => {
-                  setAssignmentTarget(target);
-                  leaveGuideFor("assignments");
+            <>
+              {guide.settingsError && (
+                <p role="alert">
+                  {guide.settingsError}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={guide.settingsChecking}
+                    onClick={() => void guide.refresh()}
+                  >
+                    重新读取配置
+                  </Button>
+                </p>
+              )}
+              <OnboardingWorkspace
+                step={guideStep}
+                verified={
+                  guideStep === 2
+                    ? onboarding.verification?.checks.canvas.verified
+                    : guideStep === 3
+                      ? onboarding.verification?.checks.ai.verified
+                      : false
+                }
+                error={onboarding.error}
+                onVerify={(target) => void onboarding.verify(target)}
+                onRefresh={() => {
+                  void guide.refresh();
+                  void onboarding.refresh();
                 }}
-                onAskAI={tryGuideAI}
+                onConfigured={configuredGuide}
+                onThemeModeChange={setThemeMode}
+                onBusyChange={setGuideActionBusy}
               />
-            ) : guideStep === 3 ? (
-              <CourseMaterialsView />
-            ) : null
+            </>
           }
-          onConfigureCanvas={() => setGuideConfiguration("canvas")}
-          onConfigureAI={() => setGuideConfiguration("ai")}
-          onConfigureSpeech={() => setGuideConfiguration("speech")}
-          onNavigate={(next) => {
-            if (next === "settings") {
-              document
-                .querySelector<HTMLButtonElement>(
-                  ".startup-guide-preview .settings-panel button",
-                )
-                ?.focus();
-            } else leaveGuideFor(next);
-          }}
-          onTryAI={tryGuideAI}
           onStepChange={guide.onStepChange}
           onDismiss={guide.dismiss}
           onComplete={() => {
-            setGuideWorkActive(false);
-            guide.complete();
-            setView("overview");
+            if (guide.complete()) setView("overview");
           }}
         />
-      )}
-      {guideWorkActive && !guide.visible && (
-        <aside className="startup-guide-return" aria-label="使用引导进度">
-          <span>{guideStep} / 7</span>
-          <Button type="button" onClick={returnToGuide}>
-            返回引导
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => {
-              guide.onStepChange(Math.min(7, guideStep + 1));
-              returnToGuide();
-            }}
-          >
-            继续下一步
-          </Button>
-        </aside>
       )}
       <WorkspaceTransition
         mode={view === "ai-chat" ? "assistant" : "workbench"}
@@ -1525,6 +1457,7 @@ export default function App() {
                     else setDataVersion((value) => value + 1);
                   }}
                   onThemeModeChange={setThemeMode}
+                  onBusyChange={setGuideActionBusy}
                 />
               )}
             </div>

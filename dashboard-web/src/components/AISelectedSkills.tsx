@@ -150,9 +150,6 @@ export function AISelectedSkillPicker({
             </label>
           ))}
       </div>
-      <p className="ai-skill-select-note">
-        不选择技能时使用当前助理的基础能力。
-      </p>
     </section>
   );
 }

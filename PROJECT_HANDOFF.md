@@ -986,6 +986,15 @@ HTML：`/Users/bytedance/Downloads/SJTU-交互功能体验-20261214.html`，2117
 证据：/private/tmp/sjtu-questionnaire-15-20261214/，含source-document/source-reference/design、survey-before/save/after-save/publish/final、native-fill-final、browser系列、compound-red/green、backend-full、verification、mainline-installation及preservation-final。上一轮证据和交付包均保留。后续可继续其他项目迭代；真实模型新任务、Windows和触控仍未验。
 
 
+## 2026-12-14 体验网站修正
+
+删除主导航底部及AI导航底部小网页菜单与onWebsite回调，水源流程改从现有浏览器进入。外层取消右侧介绍栏和等比缩放，使用纯白与中性灰；搜索高亮改蓝，任务和文件夹暖色改灰。保留13模块60入口、五条学习旅程与自定义路线。
+
+最终HTML：`/Users/bytedance/Downloads/SJTU-学习体验工作台.html`；SHA256：`80c56d02f06cc8fe8a741ec27af4797de15587ab40accf851a1fc2f3b2ec727c`。应用资源由本机当前源码重新构建；课程、6件本机文件和水源三组载荷与原单文件逐字一致。
+
+本机Node61项、两份生产React测试、直接file://原生Chrome1280×820与500px窄窗、24项外层交互、60首屏、2条水源及金融/媒体恢复链通过。Chrome viewport=null，仅使用隔离会话；安装App只读取窗口尺寸，不替换安装包。AI、提交、分享等仍为HTML内存模拟。版本2.1.4，不推送、不部署、不改真实账户数据。
+
+
 ## 2026-12-14 问卷普通填空、两行心理价位与条件显示
 
 用户新要求替代MCxodtl6Voy6Q2xyVuGmGnkxyRf revision50的固定15题无跳转规则。沿用本机aime/1796044800-sso-210分支和2.1.4版本，问卷编号162695、填写链接https://wj.sjtu.edu.cn/q/gELS2zsN不变。修改前两次回读确认已发布且0答卷；经官方暂停收集、应用结构化保存与服务器回读后恢复发布，最终revision为ec8464df3b5056778780603f。
@@ -1001,3 +1010,34 @@ HTML：`/Users/bytedance/Downloads/SJTU-交互功能体验-20261214.html`，2117
 验证：新增38项回归，初始17项中11失败/6通过；最终定向142通过，完整后端3251 passed、999 subtests passed、1 skipped、2既有warnings。新PyInstaller、严格签名验签、bundle/FFmpeg/Office/ZIP通过。沿用上一阶段已验证的278前端资源，本阶段无前端源码修改，未重复宣称跑过前端全量。真实填写页验证所有杯数分组、3/4杯边界、资格改答、A—D是/否、其他品牌条件与5个年龄层；最终预览为空、0答卷。既有其他体验界面工作区改动保留。本轮仅本机提交与安装，不push、不云部署。
 
 证据：/private/tmp/sjtu-questionnaire-logic-20261214/，含design、field-map、presentation-red/green-final、backend-full、verification、mainline-installation、survey系列、browser-branch-verification、browser-final-layout、production-verification、restart-verification、preservation-final和production-restarted原生截图。上一阶段回执修复证据保留在/private/tmp/sjtu-production-history-20261214/。最终填写内容以survey-final为准；价格对齐修正后9处逻辑与首轮真实分支验收一致。
+
+
+## 2026-12-15 按钮、界面说明与隐藏窗口清理
+
+按用户要求并行遍历前端按钮、小字文案和原生窗口生命周期。12份CSS统一常规36px、紧凑32px、内嵌28px按钮与居中图标；主按钮恢复黑白，修复晚载样式覆盖、AI顶部按钮、暗色开关及窄窗换行。Canvas改为“排除课程”，移除重复说明，保留课程选择、错误与实际操作结果；设置、AI、资料、云盘等小字已精简。
+
+InfoTooltip仅打开时创建portal；AI浮层在入口移出DOM或祖先隐藏时关闭。受控CampusBrowser仅创建WKWebView与滚动容器，不创建独立NSWindow；保留后台页面、会话、挂载租约、Dock重开和独立浏览器入口，并修复关闭后的迟到初始化/事件。
+
+最终167个前端文件1339项测试、Biome、TypeScript/Vite、Storybook类型检查、55个窗口/会话回归通过；49份CSS解析通过。原生可见WKWebView在1280/640、浅/深主题共60场景2219次控件检查，缺陷与错误为0。初次完整测试中2项依赖常驻隐藏提示的旧断言失败；改为聚焦打开并验证完整业务信息后，最终全量通过。
+
+新PyInstaller、严格签名验签、bundle/FFmpeg/Office/ZIP、实际包内Dock/自动化自检和隔离启动检查全部通过。安装到/Applications/SJTU Learning Assistant.app并重启，278份前端资源逐文件与验证构建一致；安装版可见主窗口1个。WindowServer原始条目不能等同NSWindow数量，另有5条无标题隐藏记录，具体来源未确证，未按尺寸删除。隔离最小pywebview仅有1个WindowHost，不能据此推断实际安装App全部辅助记录的类名。
+
+安装前后296任务、328消息、68会话完整记录哈希及5份配置哈希一致，数据库quick_check=ok。原有11月21日running历史记录保留；当前模型在途/排队请求均为0。版本2.1.4不变，本轮未push或云发布。证据目录/private/tmp/aime-ui-cleanup-20261215。
+
+
+## 2026-12-16 新手实际配置引导（当前）
+
+以校园登录、Canvas课程连接、AI API和首次连接确认四步替换旧七步巡览。官方网页在引导内打开；步骤、来源、URL、模型和密钥草稿在返回时保留；返回配置定位密钥输入。保存后执行真实验证，验证成功只解锁手动下一步；打开网页、保存和验证时锁定切步，暂存退出保留进度。仅保存非敏感界面进度。旧completed碰到明确双空白配置或首次读取失败时回到第1步，主动later仍保留。
+
+Canvas教程以已核实的中文页面“允许融入使用的外部软件”“创建新访问许可证”“生成令牌”为准。学校AI教程包含阅读须知、本人确认责任承诺、Start进入表单、本人填写提交、等待审批及已有获批申请导入。没有任意供应商模型ID输入；固定可用模型列表仍按真实后台支持。自动分类开关不作为API连接前提，不为引导擅自启用自动功能。
+
+后端证据通过SSO/GetInfo、Canvas真实课程读取、AI一次最小无工具文本请求产生，凭据或模型改变后失效。Canvas有Token时仅验证Token，网页Cookie不掩盖坏Token；无Token的网页课程验证明确显示来源。正式版本active与shared凭据根分开，只有明确匹配的当前版本路径才使用共享根；独立空白根仍禁止隐式读取外国凭据。
+
+Mac pywebview忽略storage_path且private_mode会清默认store，本轮没有使用该行为。新配置目录在WKWebView初始化前分配独立持久store并在导航前核对identifier；已有正式数据库的旧安装继续沿用默认store。网页profile标记保留同根重启，根删除重建产生新标记；不清理正常App网页登录存储。
+
+真实原生验收从独立空白目录开始，仅复用用户允许的现有校园登录，不复制生产API Key。新建短期Canvas Token由引导表单保存并实际读取8门课程；学校AI从官方已有获批申请领取并导入，deepseek-chat返回实际文本。四步手动完成、窄窗footer36px、配置草稿返回、暂存/重启、完成状态刷新保持通过。另一个全新目录按正式版version-profiles/2.1＋shared结构也完整通过。无已有获批申请的用户仍需本人提交并等待学校审批；本轮未提交新申请，不能冒称新申请获批。
+
+主要回执在/private/tmp/aime-onboarding-20261216：native-flow-v4.json、native-flow-versioned-v5.json、backend-final.log。后续安装与精确回归以release/verification.json、release/mainline-installation.json及installed-onboarding.json为准；不要把早期失败/单项通过回执当成最终整流程通过。版本2.1.4保持，本轮不推送或云发布，原任务和资料保留。
+
+
+最终本机2.1.4已重新打包、签名并安装：171前端文件1389项测试、176后端测试和38子测试通过；包内Dock、自动化与启动检查通过。正常安装App四步原生点击、窄窗官方页返回、切步锁定及完成均通过；278安装Web资源与验证构建相同。安装和原生连接验收后297任务、330消息、69会话及5份配置哈希与安装前基线一致。后续Windows实机与新学校申请审批仍不计入已通过范围。

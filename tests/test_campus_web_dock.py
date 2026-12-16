@@ -153,3 +153,41 @@ def test_native_shutdown_failure_still_closes_event_reader():
     process.done = threading.Event()
     process.finish()
     assert process.done.is_set() and list(process.stdout) == []
+
+
+@pytest.mark.parametrize('closing', [False, True])
+def test_native_initialization_cancelled_before_delivery_creates_no_browser(monkeypatch, closing):
+    import sys
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from sjtu_learning_assistant.campus_web_native_host import NativeCampusProcess
+    constructor=Mock()
+    monkeypatch.setitem(sys.modules,'sjtu_learning_assistant.campus_web_macos',SimpleNamespace(CampusBrowser=constructor))
+    process=NativeCampusProcess.__new__(NativeCampusProcess)
+    process.returncode=None if closing else 0;process.closing=closing;process.browser=None
+    process.initialize()
+    constructor.assert_not_called()
+    assert process.browser is None
+
+
+def test_native_closed_during_initialization_releases_unpublished_browser(monkeypatch,tmp_path):
+    import sys,threading
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from sjtu_learning_assistant.campus_web_native_host import NativeCampusProcess,EventPipe
+    process=NativeCampusProcess.__new__(NativeCampusProcess)
+    process.returncode=None;process.closing=False;process.browser=None;process.root=tmp_path
+    process.profile='default';process.site='questionnaire';process.stdout=EventPipe();process.done=threading.Event()
+    process.view_provider=lambda:None
+    instance=SimpleNamespace(create_window=Mock(side_effect=process.complete),shutdown=Mock())
+    constructor=Mock(return_value=instance)
+    monkeypatch.setitem(sys.modules,'sjtu_learning_assistant.campus_web_macos',SimpleNamespace(CampusBrowser=constructor))
+    process.initialize()
+    assert process.browser is None and process.done.is_set()
+    instance.shutdown.assert_called_once()
+
+
+def test_native_closed_event_pipe_ignores_delayed_browser_events():
+    from sjtu_learning_assistant.campus_web_native_host import EventPipe
+    pipe=EventPipe();pipe.close();pipe.write('delayed event\n')
+    assert list(pipe)==[] and pipe.queue.empty()

@@ -79,6 +79,7 @@ it("已启用时没有每日额度控件，仍可暂停并显示问题", async (
   );
   expect(screen.queryByText(/今日调用/)).toBeNull();
   const info = screen.getByRole("button", { name: "课件同步说明" });
+  fireEvent.focus(info);
   expect(
     document.getElementById(info.getAttribute("aria-describedby") || "")
       ?.textContent,

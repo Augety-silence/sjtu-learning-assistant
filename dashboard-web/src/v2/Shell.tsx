@@ -1,4 +1,3 @@
-import "@/v2/website-navigation.css";
 import {
   CalendarDays,
   ChevronDown,
@@ -23,7 +22,6 @@ import { AIFloatingMenu } from "@/components/AIFloatingMenu";
 import { MarkdownSyncProgress } from "@/components/MarkdownSyncProgress";
 import type { SidebarAIRequest } from "@/components/SidebarAssistant";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
-import { aiWebsites, queueAIWebsite } from "@/lib/aiWebsiteNavigation";
 import { invoke } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import type { SyncStatus, ViewName } from "@/lib/types";
@@ -229,31 +227,6 @@ export function V2Shell({
             </button>
           ))}
         </nav>
-        <details className="sidebar-websites">
-          <summary>
-            <Globe size={17} aria-hidden="true" />
-            <span>网页</span>
-            <ChevronDown size={14} aria-hidden="true" />
-          </summary>
-          <nav aria-label="网页快捷入口">
-            {aiWebsites.map((website) => (
-              <button
-                key={website.id}
-                type="button"
-                className="sidebar-nav-item"
-                aria-label={`在AI侧栏打开${website.label}`}
-                onClick={() => {
-                  queueAIWebsite(website.id);
-                  onOpenAI();
-                  setDrawerOpen(false);
-                }}
-              >
-                <Globe size={16} aria-hidden="true" />
-                <span>{website.label}</span>
-              </button>
-            ))}
-          </nav>
-        </details>
         <SidebarSettings
           active={view === "settings"}
           onClick={() => select("settings")}

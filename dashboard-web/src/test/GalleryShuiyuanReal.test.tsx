@@ -57,6 +57,9 @@ const excerpts: GalleryShuiyuanExcerpts = {
 };
 
 beforeEach(() => {
+  localStorage.removeItem("sjtu.ai.browser-open");
+  localStorage.removeItem("sjtu.ai.side-tab");
+  localStorage.removeItem("sjtu.ai.browser-site");
   vi.stubGlobal("__SJTU_SHUIYUAN_EXCERPTS__", structuredClone(excerpts));
   vi.stubGlobal("__SJTU_GALLERY_SCENE__", {
     id: "system-ai-community-sidebar",
@@ -141,10 +144,13 @@ it("实际App保持AI摘要、右侧主题与原文一致，翻页后切换不�
   );
   fireEvent.click(screen.getByRole("button", { name: "打开对话导航" }));
   const nav = screen.getByRole("complementary", { name: "AI 助手导航" });
-  fireEvent.click(nav.querySelector(".ai-websites summary")!);
-  fireEvent.click(
-    within(nav).getByRole("button", { name: "在AI侧栏打开水源社区" }),
-  );
+  expect(nav.querySelector(".sidebar-websites")).toBeNull();
+  fireEvent.click(within(nav).getByRole("button", { name: /^浏览器$/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "选择校内平台" }));
+  fireEvent.change(await screen.findByLabelText("校内平台"), {
+    target: { value: "community" },
+  });
+  fireEvent.click(await screen.findByRole("tab", { name: "社区阅读" }));
   const panel = await screen.findByRole("region", { name: "水源社区阅读" });
   await within(panel).findByRole("button", { name: first.title });
   fireEvent.change(within(panel).getByLabelText("搜索水源话题"), {

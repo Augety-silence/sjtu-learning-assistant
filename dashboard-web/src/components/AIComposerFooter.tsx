@@ -1,5 +1,4 @@
 import {
-  Check,
   ChevronDown,
   FolderOpen,
   Paperclip,
@@ -162,23 +161,21 @@ export function AIComposerFooter({
                   AI
                   可读取已添加的文件和选定的工作区。文件变更先生成差异提议，确认后应用。
                 </p>
-                <p className="ai-permission-status">
-                  <Check />
-                  当前已启用修改前确认
-                </p>
               </section>
             </AIFloatingMenu>
           )}
         </div>
       }
-      <div
-        className="ai-composer-feedback"
-        role={status ? "alert" : undefined}
-        aria-atomic="true"
-      >
-        <span title={status || undefined}>{status}</span>
-        {retry}
-      </div>
+      {(status || retry) && (
+        <div
+          className="ai-composer-feedback"
+          role={status ? "alert" : undefined}
+          aria-atomic="true"
+        >
+          <span title={status || undefined}>{status}</span>
+          {retry}
+        </div>
+      )}
       <p className="ai-chat-notice">{length}/4000 字</p>
     </div>
   );

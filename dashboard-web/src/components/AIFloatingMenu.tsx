@@ -31,7 +31,13 @@ export function AIFloatingMenu({
   useLayoutEffect(() => {
     const position = () => {
       const anchor = anchorRef.current;
-      if (!anchor) return;
+      if (
+        !anchor?.isConnected ||
+        anchor.closest('[hidden], [inert], [aria-hidden="true"]')
+      ) {
+        close.current();
+        return;
+      }
       const r = anchor.getBoundingClientRect();
       const w = Math.min(width, window.innerWidth - 24);
       const availableBelow = window.innerHeight - r.bottom - 20;
@@ -73,11 +79,27 @@ export function AIFloatingMenu({
         anchorRef.current?.focus();
       }
     };
+    const dismissUnavailable = () => {
+      const anchor = anchorRef.current;
+      if (
+        !anchor?.isConnected ||
+        anchor.closest('[hidden], [inert], [aria-hidden="true"]')
+      )
+        close.current();
+    };
+    const observer = new MutationObserver(dismissUnavailable);
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["hidden", "inert", "aria-hidden"],
+    });
     document.addEventListener("pointerdown", dismiss);
     document.addEventListener("keydown", keyboard, true);
     window.addEventListener("resize", position);
     window.addEventListener("scroll", reposition, true);
     return () => {
+      observer.disconnect();
       document.removeEventListener("pointerdown", dismiss);
       document.removeEventListener("keydown", keyboard, true);
       window.removeEventListener("resize", position);

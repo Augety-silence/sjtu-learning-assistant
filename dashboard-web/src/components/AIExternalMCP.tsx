@@ -103,10 +103,7 @@ export function AIExternalMCP() {
             }}
           >
             <Sparkles size={22} />
-            <span>
-              <strong>AI 辅助配置</strong>
-              <small>描述服务，AI 完成接入</small>
-            </span>
+            <strong>AI 辅助配置</strong>
             <ChevronRight size={18} />
           </button>
           <details

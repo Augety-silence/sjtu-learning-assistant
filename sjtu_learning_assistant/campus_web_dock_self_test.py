@@ -27,6 +27,7 @@ def main():
                 while process.browser is None and process.poll() is None and time.monotonic()<deadline:time.sleep(.05)
                 assert process.browser is not None
                 browser=process.browser
+                checks['controlled_host_has_no_extra_window']=browser.window is None
                 service=CampusWebService(root,supported=True)
                 service.processes['default']=process;service.states['default']={'site':'questionnaire','phase':'opening','host':''}
                 threading.Thread(target=service._read_events,args=('default',process),daemon=True).start()
@@ -62,7 +63,7 @@ def main():
                 original=browser.web
                 service.mount('questionnaire','default',rect,detached=True)
                 time.sleep(.2)
-                checks['legacy_detach_stays_embedded']=browser.web is original and browser.host_container.superview()==parent and not browser.window.isVisible()
+                checks['legacy_detach_stays_embedded']=browser.web is original and browser.host_container.superview()==parent and browser.window is None
                 service.mount('questionnaire','default',dict(rect,width=420,height=450))
                 time.sleep(.2)
                 checks['reattached_visible']=not browser.host_container.isHidden()
@@ -87,7 +88,7 @@ def main():
                 checks['hidden_readable']=any(v.get('value')=='确认后标题' for v in client.call('read',{'site':'questionnaire'},scope)['items'])
                 checks['hidden_keeps_host_alive']=process.poll() is None
                 AppHelper.callAfter(browser.show_primary);time.sleep(.2)
-                checks['background_open_does_not_show']=browser.host_container.isHidden() and not browser.window.isVisible()
+                checks['background_open_does_not_show']=browser.host_container.isHidden() and browser.window is None
         except Exception as exc:error.append(type(exc).__name__)
         finally:
             if broker:broker.close()

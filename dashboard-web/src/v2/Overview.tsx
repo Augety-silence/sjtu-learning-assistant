@@ -162,9 +162,6 @@ export function V2Overview({
         <button type="button" onClick={() => navigate("messages")}>
           <span>未读邮件</span>
           <strong>{data.unread_emails}</strong>
-          <small>
-            {data.unread_emails ? "课程邮件与通知等待查看" : "邮件已全部阅读"}
-          </small>
         </button>
         <button type="button" onClick={() => navigate("calendar")}>
           <span>今日日程</span>
@@ -175,10 +172,6 @@ export function V2Overview({
                 ? "—"
                 : today.length}
           </strong>
-          <small>
-            课表 · Canvas · 个人日程
-            {nativeCalendar.ready ? " · Apple 日历" : ""}
-          </small>
         </button>
       </div>
       <div className="v2-overview-grid">

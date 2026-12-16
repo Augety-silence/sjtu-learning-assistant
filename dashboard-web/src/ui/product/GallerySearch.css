@@ -2,11 +2,11 @@
   min-width: 0;
   width: 100%;
   padding-bottom: 10px;
-  border-bottom: 1px solid #ded8cf;
+  border-bottom: 1px solid #d9d9d9;
 }
 .gallery-search > label {
   display: block;
-  color: #77695f;
+  color: #6b6b6b;
   font-size: 12px;
   margin-bottom: 8px;
 }
@@ -16,10 +16,10 @@
   gap: 7px;
   min-width: 0;
   padding: 0 9px;
-  border: 1px solid #d5cec3;
+  border: 1px solid #cfcfcf;
   border-radius: 7px;
-  background: #fffdf9;
-  color: #988d80;
+  background: #fdfdfd;
+  color: #8e8e8e;
 }
 .gallery-search-field > svg { flex-shrink: 0; }
 .gallery .gallery-search-field > input {
@@ -30,7 +30,7 @@
   padding: 9px 0;
   background: transparent;
   box-shadow: none;
-  color: #302b28;
+  color: #2c2c2c;
   font-size: 12px;
 }
 .gallery .gallery-search-field > input:focus {
@@ -58,8 +58,8 @@
   min-width: 0;
   margin: 0;
   padding: 7px 4px;
-  border: 1px solid #d8d0c5;
-  background: #fdfaf6;
+  border: 1px solid #d1d1d1;
+  background: #fafafa;
   font-size: 11px;
   text-align: center;
   white-space: nowrap;
@@ -67,7 +67,7 @@
 .gallery-search-result {
   min-height: 36px;
   margin: 9px 0 4px;
-  color: #887768;
+  color: #7a7a7a;
   font-size: 11px;
   line-height: 1.65;
   overflow-wrap: anywhere;
@@ -85,7 +85,7 @@
 }
 .gallery-search-hint {
   display: block;
-  color: #9b8d7f;
+  color: #8f8f8f;
   font-size: 9px;
   line-height: 1.6;
   overflow-wrap: anywhere;

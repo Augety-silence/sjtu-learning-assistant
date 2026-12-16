@@ -34,11 +34,6 @@ export function CloudDriveView() {
             </TabsTrigger>
           </TabsList>
           {tab === "sync" && <TransferTray placement="header" />}
-          {
-            <small>
-              {tab === "files" ? "交大云盘 · 个人空间" : "本地文件与云端同步"}
-            </small>
-          }
         </header>
         {/* 文件浏览保持挂载：切到「本地同步」再回来时保留所在文件夹、选择与滚动位置。 */}
         <TabsContent

@@ -202,7 +202,12 @@ describe("真实产品组件库", () => {
     expect(original.getItem("preview-host-sentinel")).toBe("保留");
     expect(original.getItem("preview-user-value")).toBeNull();
     const second = installPreviewEnvironment("messages", "dark", "ready");
-    expect(window.localStorage.length).toBe(0);
+    expect(window.localStorage.getItem("preview-user-value")).toBeNull();
+    expect(
+      JSON.parse(
+        window.localStorage.getItem("sjtu.startup-guide.v2") || "null",
+      ),
+    ).toEqual({ status: "later", step: 1 });
     second.restore();
     original.removeItem("preview-host-sentinel");
   });

@@ -46,10 +46,16 @@ describe("TokenUsageDashboard", () => {
     await screen.findByText("1,020");
     expect(screen.getByText("未报告")).toBeTruthy();
     expect(screen.getByText("2 次未报告")).toBeTruthy();
+    fireEvent.focus(screen.getByRole("button", { name: "用量统计说明" }));
+    expect(
+      within(screen.getByRole("tooltip")).getByText(/2 次请求/),
+    ).toBeTruthy();
     fireEvent.change(screen.getByRole("combobox", { name: "统计范围" }), {
       target: { value: "week" },
     });
-    expect(screen.getByText(/3 次请求/)).toBeTruthy();
+    const explanation = screen.getByRole("tooltip");
+    expect(within(explanation).getByText(/3 次请求/)).toBeTruthy();
+    expect(explanation.textContent).toContain("缓存属于输入，不重复相加");
   });
   it("失败可重试，不阻塞设置页", async () => {
     vi.mocked(getProviderUsage).mockRejectedValueOnce(new Error("private"));

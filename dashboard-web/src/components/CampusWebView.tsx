@@ -142,9 +142,7 @@ export function CampusWebView() {
           清除网页登录态
         </V2Button>
       </div>
-      <p className="campus-web-intro">
-        在官方网页完成登录后，同一账户的校内页面会复用有效会话。综合助手可读取页面、提议编辑或导出；确认操作后继续核对结果。默认账户与备用账户分别保存网页登录数据。
-      </p>
+      <p className="campus-web-intro">默认账户与备用账户分别保存登录状态。</p>
       {snapshot && !snapshot.supported && (
         <p className="campus-web-note">{snapshot.platform_scope}</p>
       )}
@@ -224,10 +222,6 @@ export function CampusWebView() {
           }
         </p>
       )}
-      <p className="campus-web-note">
-        页面加载成功不代表登录已完成，请以网页中的身份信息为准。Canvas API
-        保留独立配置；校园邮箱读取与云盘同步使用统一交大登录。
-      </p>
       {browserSite && (
         <CampusBrowserScreen
           site={browserSite.id}

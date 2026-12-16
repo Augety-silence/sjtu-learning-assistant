@@ -1,0 +1,12 @@
+.onboarding-workspace { display: flex; flex-direction: column; gap: 12px; min-width: 0; color: var(--text-primary, #171717); }
+.onboarding-workspace h3 { margin: 0; font-size: 16px; font-weight: 600; line-height: 24px; }
+.onboarding-workspace p { margin: 0; max-width: 70ch; font-size: 14px; line-height: 22px; }
+.onboarding-instructions { display: grid; gap: 8px; margin: 0; padding-left: 22px; list-style: decimal; font-size: 14px; line-height: 22px; }
+.onboarding-instructions li { padding-left: 2px; }
+.onboarding-workspace > .v2-button { align-self: flex-start; }
+.onboarding-results { list-style: none; padding: 0; margin: 0; }
+.onboarding-results li { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--border, #d6d6d6); }
+.onboarding-results strong { font-size: 14px; }
+.onboarding-results p { margin-top: 4px; }
+.onboarding-workspace.is-browser { height: 100%; min-height: 0; overflow: hidden; }
+.onboarding-workspace .campus-browser-screen.is-inline { flex: 1; min-height: 0; height: 100%; overflow: hidden; }

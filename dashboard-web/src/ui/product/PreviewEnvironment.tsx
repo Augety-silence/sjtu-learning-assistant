@@ -48,6 +48,11 @@ export function installPreviewEnvironment(
     previousTitle = document.title,
     previousHistoryState = window.history.state;
   const local = new MemoryStorage();
+  // 常规素材扮演已选择自主探索的用户；引导通过明确入口展开。
+  local.setItem(
+    "sjtu.startup-guide.v2",
+    JSON.stringify({ status: "later", step: 1 }),
+  );
   Object.defineProperties(window, {
     __SJTU_GALLERY_AUDIT__: {
       configurable: true,

@@ -38,6 +38,9 @@ import { playGalleryStep } from "@/ui/product/productGalleryPlayback";
 import { galleryScenes } from "@/ui/product/productGalleryScenes";
 
 beforeEach(() => {
+  localStorage.removeItem("sjtu.ai.browser-open");
+  localStorage.removeItem("sjtu.ai.side-tab");
+  localStorage.removeItem("sjtu.ai.browser-site");
   document.documentElement.dataset.uiRelease = "2";
   vi.stubGlobal(
     "matchMedia",
@@ -102,7 +105,7 @@ it("懒加载前保留最新网站请求，消费一次并拒绝未知站点", (
   );
 });
 for (const id of ["system-ai-community-sidebar", "product-campus-web"]) {
-  it(id + "从左侧网页栏进入实际AI侧栏并完成水源闭环", async () => {
+  it(id + "从现有浏览器进入实际AI侧栏并完成水源闭环", async () => {
     const scene = galleryScenes.find((entry) => entry.id === id)!;
     render(<ProductPreview view={scene.view} />);
     for (const step of scene.steps) {
@@ -124,15 +127,13 @@ for (const id of ["system-ai-community-sidebar", "product-campus-web"]) {
     expect(document.querySelector(".ai-sidebar-backdrop")).toBeNull();
   }, 25000);
 }
-it("展开左导航后打开网页即时关闭遮罩，快速选站点保留最新请求", async () => {
+it("展开左导航后进入浏览器即时关闭遮罩，快速选站点保留最新请求", async () => {
   render(<ProductPreview view="ai-chat" />);
   await screen.findByRole("button", { name: "打开对话导航" });
   fireEvent.click(screen.getByRole("button", { name: "打开对话导航" }));
   const nav = screen.getByRole("complementary", { name: "AI 助手导航" });
-  fireEvent.click(nav.querySelector(".ai-websites summary")!);
-  fireEvent.click(
-    within(nav).getByRole("button", { name: "在AI侧栏打开水源社区" }),
-  );
+  expect(nav.querySelector(".sidebar-websites")).toBeNull();
+  fireEvent.click(within(nav).getByRole("button", { name: /^浏览器$/ }));
   expect(
     document
       .querySelector(".ai-workspace")
@@ -172,19 +173,21 @@ it("展开左导航后打开网页即时关闭遮罩，快速选站点保留最�
   ).toBe("true");
 }, 10000);
 
-it("网页默认收纳，展开选择后在右侧呈现并收起入口", async () => {
+it("移除底部网页入口后，现有浏览器仍能选择水源社区", async () => {
   render(<ProductPreview view="ai-chat" />);
   await screen.findByRole("button", { name: "打开对话导航" });
   fireEvent.click(screen.getByRole("button", { name: "打开对话导航" }));
   const nav = screen.getByRole("complementary", { name: "AI 助手导航" });
-  const group = nav.querySelector(".ai-websites") as HTMLDetailsElement;
-  expect(group.open).toBe(false);
-  fireEvent.click(group.querySelector("summary")!);
-  expect(group.open).toBe(true);
-  fireEvent.click(
-    within(nav).getByRole("button", { name: "在AI侧栏打开水源社区" }),
-  );
-  expect(group.open).toBe(false);
+  expect(nav.querySelector(".sidebar-websites")).toBeNull();
+  expect(
+    within(nav).queryByRole("button", { name: "在AI侧栏打开水源社区" }),
+  ).toBeNull();
+  fireEvent.click(within(nav).getByRole("button", { name: /^浏览器$/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "选择校内平台" }));
+  fireEvent.change(await screen.findByLabelText("校内平台"), {
+    target: { value: "community" },
+  });
+  fireEvent.click(await screen.findByRole("tab", { name: "社区阅读" }));
   await waitFor(() =>
     expect(
       screen.getAllByRole("complementary", { name: "AI 辅助侧栏" }),

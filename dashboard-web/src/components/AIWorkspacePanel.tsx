@@ -107,10 +107,6 @@ export function AIWorkspacePanel({
                 </button>
               )}
             </div>
-            <p className="ui2-muted">
-              支持 Markdown、TXT、CSV、JSON
-              和代码等文本文件。修改先显示差异，应用前检查文件版本并备份。
-            </p>
           </article>
         )}
         {page === "tasks" && (

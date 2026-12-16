@@ -28,14 +28,14 @@ def worker(root, cloud=False):
     from PyObjCTools import AppHelper
     from .campus_web_macos import CampusBrowser
     app=AppKit.NSApplication.sharedApplication();app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyProhibited)
-    browser=CampusBrowser(root,'default','drive' if cloud else 'questionnaire',controlled=True);browser.create_window();browser.window.orderOut_(None)
+    browser=CampusBrowser(root,'default','drive' if cloud else 'questionnaire',controlled=True);browser.create_window()
     path=root/'演示导出.csv';path.write_text('分数,评价\n1,满意\n3,满意\n,一般\n',encoding='utf-8');browser.exports.completed(path)
     def commands():
         for line in (sys.stdin or os.fdopen(0,'r',encoding='utf-8',closefd=False)):
             try:
                 value=json.loads(line)
                 if value.get('command') == 'synthetic-close-primary':
-                    AppHelper.callAfter(browser.window.performClose_, None)
+                    AppHelper.callAfter(browser.hide_primary)
                 else: AppHelper.callAfter(browser.handle,value)
             except ValueError:pass
         AppHelper.callAfter(browser.shutdown)

@@ -23,11 +23,13 @@ export function CampusBrowserScreen({
   url,
   profile = "default",
   login = false,
+  connectServices = true,
   oauth = false,
   preserveSession = false,
   onSessionStatus,
   title = "校内网页",
   inline = false,
+  fitContent = false,
   backLabel = "返回",
   headerContent,
   footer,
@@ -40,11 +42,13 @@ export function CampusBrowserScreen({
   url?: string;
   profile?: string;
   login?: boolean;
+  connectServices?: boolean;
   oauth?: boolean;
   preserveSession?: boolean;
   onSessionStatus?: (status: CampusSessionStatus) => void;
   title?: string;
   inline?: boolean;
+  fitContent?: boolean;
   backLabel?: string;
   headerContent?: ReactNode;
   footer?: ReactNode;
@@ -130,7 +134,9 @@ export function CampusBrowserScreen({
           oauth
             ? "请在官方页面授权。完成后自动同步课表、考试与成绩。"
             : login
-              ? "请在官方页面登录。完成后自动连接邮箱与云盘。"
+              ? connectServices
+                ? "请在官方页面登录。完成后自动连接邮箱与云盘。"
+                : "请在官方页面完成 jAccount 登录，返回后验证校园身份。"
               : "",
         );
       })
@@ -144,7 +150,16 @@ export function CampusBrowserScreen({
     return () => {
       active = false;
     };
-  }, [site, profile, url, login, oauth, openAttempt, preserveSession]);
+  }, [
+    site,
+    profile,
+    url,
+    login,
+    oauth,
+    openAttempt,
+    preserveSession,
+    connectServices,
+  ]);
   useEffect(() => {
     if (!started || !embedded || !viewport.current) return;
     const element = viewport.current;
@@ -162,7 +177,7 @@ export function CampusBrowserScreen({
           detached: false,
           lease_ms: 4000,
           revision: revision.current,
-          fit_content: login,
+          fit_content: login || fitContent,
           viewport: { width: window.innerWidth, height: window.innerHeight },
           rect: {
             x: Math.max(0, box.x),
@@ -194,7 +209,7 @@ export function CampusBrowserScreen({
       document.removeEventListener("visibilitychange", update);
       void mount(false);
     };
-  }, [started, embedded, mountedSite, profile, login]);
+  }, [started, embedded, mountedSite, profile, login, fitContent]);
   useEffect(() => {
     if (!started || !preserveSession) return;
     let active = true;
@@ -264,6 +279,11 @@ export function CampusBrowserScreen({
         if (!active || !next.connected || attempted === next.login_revision)
           return;
         attempted = next.login_revision;
+        if (!connectServices) {
+          setNotice("已检测到校园会话，正在确认有效身份…");
+          complete.current?.(next);
+          return;
+        }
         setConnecting(true);
         setNotice("正在连接邮箱与云盘…");
         const result = await invoke<{ status: CampusStatus }>(
@@ -289,7 +309,7 @@ export function CampusBrowserScreen({
       active = false;
       window.clearInterval(timer);
     };
-  }, [started, login, oauth, retry, preserveSession]);
+  }, [started, login, oauth, retry, preserveSession, connectServices]);
   const content = (
     <section
       ref={screen}
@@ -318,9 +338,6 @@ export function CampusBrowserScreen({
           : undefined
       }
     >
-      {headerContent != null && (
-        <div className="campus-browser-header-content">{headerContent}</div>
-      )}
       <header>
         <strong>{title}</strong>
         <span role="status">{notice}</span>
@@ -351,10 +368,26 @@ export function CampusBrowserScreen({
         </Button>
       </header>
       <div
-        ref={viewport}
-        className="campus-login-viewport"
-        aria-label="官方校园网页"
-      />
+        className={
+          headerContent != null
+            ? "campus-browser-workspace has-guide"
+            : "campus-browser-workspace"
+        }
+      >
+        {headerContent != null && (
+          <aside
+            className="campus-browser-header-content"
+            aria-label="当前操作指引"
+          >
+            {headerContent}
+          </aside>
+        )}
+        <div
+          ref={viewport}
+          className="campus-login-viewport"
+          aria-label="官方校园网页"
+        />
+      </div>
       {footer != null && (
         <footer className="campus-browser-footer">{footer}</footer>
       )}

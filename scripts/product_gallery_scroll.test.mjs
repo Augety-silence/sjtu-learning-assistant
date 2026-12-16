@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {JSDOM} from "../dashboard-web/node_modules/jsdom/lib/api.js";
+import {JSDOM} from "jsdom";
 import {getScrollModules, mountScrollShowcase} from "./product_gallery_scroll.mjs";
 import {getScrollPlaybackPlan} from "./product_gallery_scroll_content.mjs";
 import {getScrollShowcaseStyle} from "./product_gallery_scroll_style.mjs";
 import {readFileSync} from "node:fs";
 import vm from "node:vm";
+import {getDownloadContent} from "./product_gallery_download.mjs";
 
 const ids = ["product-overview","product-calendar-connect","product-materials","resource-real-ppt","resource-real-doc","product-knowledge","fixture-content-search","system-assignment-file","system-mail-send","workflow-cloud-share","workflow-cloud-backup","workflow-media-results","system-ai-artworks","system-ai-community-sidebar","system-ai-mcp","system-settings-general","fixture-ui-hardening","fixture-v2-matrix"];
 const scenes = ids.map(id => ({id,name:id,steps:[{label:"展示结果"}]}));
@@ -36,7 +37,7 @@ test("全部入口按模块唯一归属，六件本机文件可复用同一资�
 });
 
 const sleep = ms => new Promise(resolve=>setTimeout(resolve,ms));
-async function fixture({reduce=false,holdRun=false,loading=false,startupDelayed=false}={}) {
+async function fixture({reduce=false,holdRun=false,loading=false,startupDelayed=false,landing=false}={}) {
   const dom = new JSDOM('<html><head></head><body><div id="root"><div class="gallery-stage"><iframe class="gallery-frame" data-ready="true"></iframe></div></div></body></html>', {url:"file:///private/tmp/test.html",runScripts:"outside-only",pretendToBeVisual:true});
   const w=dom.window;
   w.innerHeight=1000;
@@ -48,15 +49,15 @@ async function fixture({reduce=false,holdRun=false,loading=false,startupDelayed=
   w.ResizeObserver=class{constructor(callback){resizeObserved=callback;}observe(){}disconnect(){this.disconnected=true;}};
   let io, selected=ids[0], ready=!loading, runResolve, runCalls=0, paused=0;
   const selectedCalls=[],scrolled=[];
-  let visible="overview",positionShift=0;
+  let visible=landing?"welcome":"overview",positionShift=0;
   w.IntersectionObserver=class{constructor(callback){io=callback;}observe(){}disconnect(){}};
-  w.Element.prototype.getBoundingClientRect=function(){if(this.classList.contains("story-header"))return {height:72};if(this.classList.contains("story-footer"))return {top:visible==="story-end"?72:10000};const id=this.closest(".story-page")?.id;const top=id===visible?120+positionShift:10000;return {left:420,top,right:1060,bottom:top+396,width:640,height:396};};
+  w.Element.prototype.getBoundingClientRect=function(){if(this.classList.contains("story-header"))return {height:72};if(this.classList.contains("story-landing"))return {top:visible==="welcome"?72:-10000,bottom:visible==="welcome"?1000:-9000};if(this.classList.contains("story-footer"))return {top:visible==="story-end"?72:10000};const id=this.closest(".story-page")?.id;const top=id===visible?120+positionShift:10000;return {left:420,top,right:1060,bottom:top+396,width:640,height:396};};
   w.Element.prototype.scrollTo=function(options){this.scrollTop=options.top||0;this.scrollLeft=options.left||0;};
   w.Element.prototype.scrollIntoView=function(options){scrolled.push({id:this.id,options});};
   w.__SJTU_LOCAL_EXCERPTS__={courses:[{name:"真实课程名"}],assignments:[],files:[],capturedAt:"2026-12-09"};
   const galleryApi={scenes,select:(id,options)=>{selected=id;selectedCalls.push({id,options});},pause:()=>{paused++;},snapshot:()=>({id:selected,ready,steps:[],host:{errors:[]}}),run:()=>{runCalls++;return holdRun?new Promise(resolve=>{runResolve=resolve;}):Promise.resolve([{label:"展示结果",status:"passed",after:"新增结果"}]);}};
   if (!startupDelayed) w.__SJTU_GALLERY__=galleryApi;
-  w.eval("("+mountScrollShowcase.toString()+")("+getScrollModules.toString()+","+getScrollPlaybackPlan.toString()+","+getScrollShowcaseStyle.toString()+")");
+  w.eval("("+mountScrollShowcase.toString()+")("+getScrollModules.toString()+","+getScrollPlaybackPlan.toString()+","+getScrollShowcaseStyle.toString()+(landing?",("+getDownloadContent.toString()+")":"")+")");
   const notify=id=>{visible=id;io([]);};
   await sleep(100);
   return {start:()=>{w.__SJTU_GALLERY__=galleryApi;},shift:value=>{positionShift=value;},geometry:id=>{visible=id;},resizeObserved:()=>resizeObserved?.([]),listeners:name=>listeners.get(name)?.size||0,w,dom,notify,selectedCalls,scrolled,ready:()=>{ready=true;},resolve:rows=>runResolve(rows),calls:()=>({runCalls,paused}),cleanup:()=>{w.__SJTU_SCROLL_SHOWCASE__?.cleanup();dom.window.close();}};
@@ -294,4 +295,29 @@ test("ResizeObserver先报告窗口几何变化时也先锁当前模块，首次
   assert.equal(f.selectedCalls.length,selections);
   assert.equal(f.scrolled.at(-1).id,"settings");
  }finally{f.cleanup();}
+});
+
+test("首屏为介绍和真实下载渠道，未进入功能时不播放", async()=>{
+ const f=await fixture({landing:true});try {
+  const s=f.w.__SJTU_SCROLL_SHOWCASE__.snapshot();assert.equal(s.page,"welcome");assert.equal(s.active,null);assert.equal(s.totalPages,15);assert.equal(f.selectedCalls.length,0);
+  assert.equal(f.w.document.querySelector(".story-live").hidden,true);
+  assert.equal(f.w.document.querySelector(".story-position").textContent,"01 / 15");
+  for(const id of ["welcome","story-end"]){const node=f.w.document.getElementById(id);assert.equal(node.querySelectorAll(".download-primary").length,2);assert.equal(node.querySelectorAll('.download-primary[href*="/releases/download/v2.1.4/"]').length,2);}
+  assert.equal(f.w.document.querySelectorAll("h1").length,1);await sleep(700);assert.equal(f.calls().runCalls,0);
+ }finally {f.cleanup();}
+});
+test("首尾页参与上下翻页，进入功能和退出时暂停单实例", async()=>{
+ const f=await fixture({landing:true,reduce:true});try {
+  f.w.document.querySelector(".story-page-next").click();assert.equal(f.scrolled.at(-1).id,"overview");
+  f.shift(-48);f.geometry("overview");f.notify("overview");await sleep(150);assert.equal(f.w.__SJTU_SCROLL_SHOWCASE__.snapshot().active,"overview");assert.equal(f.w.document.querySelector(".story-position").textContent,"02 / 15");
+  f.w.document.querySelector(".story-page-prev").click();assert.equal(f.scrolled.at(-1).id,"welcome");f.notify("welcome");assert.equal(f.w.__SJTU_SCROLL_SHOWCASE__.snapshot().active,null);assert.equal(f.w.document.querySelector(".story-live").hidden,true);
+  f.w.__SJTU_SCROLL_SHOWCASE__.navigate("story-end");f.notify("story-end");assert.equal(f.w.document.querySelector(".story-position").textContent,"15 / 15");f.w.document.querySelector(".story-page-prev").click();assert.equal(f.scrolled.at(-1).id,"mcp");
+ }finally {f.cleanup();}
+});
+test("下载页无需等待应用预览启动，目录可直达首尾", async()=>{
+ const f=await fixture({landing:true,startupDelayed:true});try {
+  assert.equal(f.w.document.querySelectorAll("#welcome .download-primary").length,2);assert.equal(f.w.document.querySelector(".story-live").hidden,true);
+  f.start();await sleep(150);
+  const links=f.w.document.querySelectorAll('.story-nav a[href="#welcome"],.story-nav a[href="#story-end"]');assert.equal(links.length,2);links[1].click();assert.equal(f.scrolled.at(-1).id,"story-end");
+ }finally {f.cleanup();}
 });

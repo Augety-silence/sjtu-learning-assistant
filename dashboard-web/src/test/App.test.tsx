@@ -261,6 +261,10 @@ function statusCallCount() {
 }
 
 beforeEach(() => {
+  localStorage.setItem(
+    "sjtu.startup-guide.v2",
+    JSON.stringify({ status: "later", step: 1 }),
+  );
   window.location.hash = "#/overview";
   vi.clearAllMocks();
   vi.mocked(getAICapabilities).mockResolvedValue({

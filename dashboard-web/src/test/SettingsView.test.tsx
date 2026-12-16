@@ -9,6 +9,7 @@ import {
   deleteCredential,
   exportDebugBundle,
   getSettings,
+  invoke,
   openExternal,
   organizeArchive,
   pickArchiveRoot,
@@ -40,6 +41,7 @@ vi.mock("@/components/CampusBrowserScreen", () => ({
     backLabel,
     preserveSession,
     headerContent,
+    onSessionStatus,
     onClose,
   }: {
     site?: string;
@@ -49,6 +51,9 @@ vi.mock("@/components/CampusBrowserScreen", () => ({
     backLabel?: string;
     preserveSession?: boolean;
     headerContent?: React.ReactNode;
+    onSessionStatus?: (status: {
+      canvas_connection: { status: string };
+    }) => void;
     onClose: () => void;
   }) => (
     <section
@@ -60,6 +65,15 @@ vi.mock("@/components/CampusBrowserScreen", () => ({
       data-preserve-session={String(Boolean(preserveSession))}
     >
       {headerContent}
+      {onSessionStatus && (
+        <button
+          onClick={() =>
+            onSessionStatus({ canvas_connection: { status: "signed_in" } })
+          }
+        >
+          模拟登录完成
+        </button>
+      )}
       <button onClick={onClose}>{backLabel}</button>
     </section>
   ),
@@ -136,7 +150,7 @@ describe("SettingsView", () => {
   it("致远一号收进AI配置，切换方式不写入设置，自定义仍保留URL和Key", async () => {
     render(<SettingsView />);
     const buttons = await screen.findAllByRole("button", { name: "修改配置" });
-    expect(screen.queryByRole("button", { name: "连接模型" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "自动连接" })).toBeNull();
     fireEvent.click(buttons[1]);
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText("Base URL")).toBeTruthy();
@@ -144,7 +158,7 @@ describe("SettingsView", () => {
       button: 0,
       ctrlKey: false,
     });
-    await within(dialog).findByRole("button", { name: "连接模型" });
+    await within(dialog).findByRole("button", { name: "自动连接" });
     expect(within(dialog).queryByText("Base URL")).toBeNull();
     expect(dialog.querySelector("input[type=password]")).toBeNull();
     expect(updateSettings).not.toHaveBeenCalled();
@@ -632,6 +646,12 @@ describe("Canvas个人测试令牌兼容说明", () => {
   it("官方账户入口直接可见，在配置内打开并返回保留令牌", async () => {
     const dialog = await openCanvas();
     const input = within(dialog).getByLabelText("Canvas 令牌");
+    const focus = vi.spyOn(input, "focus");
+    const scroll = vi.fn();
+    Object.defineProperty(input, "scrollIntoView", {
+      configurable: true,
+      value: scroll,
+    });
     fireEvent.change(input, { target: { value: "personal-test-fixture" } });
     const guide = within(dialog).getByRole("button", {
       name: "打开账户设置",
@@ -641,13 +661,16 @@ describe("Canvas个人测试令牌兼容说明", () => {
     const browser = await screen.findByTestId("configuration-browser");
     expect(browser.getAttribute("data-site")).toBe("canvas");
     expect(browser.getAttribute("data-url")).toBe(
-      "https://oc.sjtu.edu.cn/profile/settings",
+      "https://oc.sjtu.edu.cn/profile/settings#access_tokens_holder",
     );
     expect(browser.getAttribute("data-inline")).toBe("false");
     expect(openExternal).not.toHaveBeenCalled();
     expect(saveCredential).not.toHaveBeenCalled();
     fireEvent.click(within(browser).getByRole("button", { name: "返回配置" }));
     const restored = screen.getByRole("dialog", { name: "Canvas 配置" });
+    expect(focus).not.toHaveBeenCalled();
+    expect(scroll).not.toHaveBeenCalled();
+    focus.mockRestore();
     expect(
       (within(restored).getByLabelText("Canvas 令牌") as HTMLInputElement)
         .value,
@@ -786,42 +809,361 @@ describe("使用引导内联配置", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.querySelector("[data-modal-layer]")).toBeNull();
     expect(screen.queryByText("MCP 服务")).toBeNull();
-    fireEvent.click(within(region).getByRole("button", { name: "返回引导" }));
-    expect(close).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("region", { name: "Canvas 配置" })).toBeNull();
+    fireEvent.change(within(region).getByLabelText("Canvas 令牌"), {
+      target: { value: "return-token-draft" },
+    });
+    expect(
+      within(region).queryByRole("button", { name: "返回引导" }),
+    ).toBeNull();
+    expect(close).not.toHaveBeenCalled();
+    expect(screen.getByRole("region", { name: "Canvas 配置" })).toBe(region);
+    expect(screen.getByLabelText("Canvas 令牌")).toHaveProperty(
+      "value",
+      "return-token-draft",
+    );
+    expect(saveCredential).not.toHaveBeenCalled();
   });
 
-  it("内联官方网页返回保留输入，保存失败不退出，成功才通知父流程", async () => {
+  it("内联官方网页返回保留输入，失败不通知，保存成功仍停留并请求验证", async () => {
     const close = vi.fn();
+    const configured = vi.fn();
     vi.mocked(saveCredential).mockRejectedValueOnce(new Error("模拟保存失败"));
     render(
       <SettingsView
         guidedConfiguration="canvas"
         onConfigurationClosed={close}
+        onConfigured={configured}
       />,
     );
     const input = await screen.findByLabelText("Canvas 令牌");
+    const scroll = vi.fn();
+    Object.defineProperty(input, "scrollIntoView", {
+      configurable: true,
+      value: scroll,
+    });
     fireEvent.change(input, { target: { value: "guided-token-fixture" } });
     fireEvent.click(screen.getByRole("button", { name: "打开账户设置" }));
     const browser = await screen.findByTestId("configuration-browser");
     expect(browser.getAttribute("data-inline")).toBe("true");
+    expect(
+      within(browser).getByText(/复制令牌，再点“返回配置”粘贴并保存/),
+    ).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Canvas 配置" })).toBeNull();
     fireEvent.click(within(browser).getByRole("button", { name: "返回配置" }));
     expect(
       (screen.getByLabelText("Canvas 令牌") as HTMLInputElement).value,
     ).toBe("guided-token-fixture");
+    expect(document.activeElement).toBe(input);
+    expect(input.closest('[aria-hidden="true"]')).toBeNull();
+    expect(scroll).toHaveBeenCalledExactlyOnceWith({
+      block: "nearest",
+      inline: "nearest",
+    });
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
     await screen.findByText("模拟保存失败");
     expect(close).not.toHaveBeenCalled();
+    expect(configured).not.toHaveBeenCalled();
     expect(
       (screen.getByLabelText("Canvas 令牌") as HTMLInputElement).value,
     ).toBe("guided-token-fixture");
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
-    await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(configured).toHaveBeenCalledExactlyOnceWith("canvas"),
+    );
+    expect(close).not.toHaveBeenCalled();
+    expect(screen.getByRole("region", { name: "Canvas 配置" })).toBeTruthy();
+    expect(
+      screen.getByText(/配置已保存。连接验证结果显示在本步骤上方。/),
+    ).toBeTruthy();
+    expect(screen.getByLabelText("Canvas 令牌")).toHaveProperty("value", "");
     expect(saveCredential).toHaveBeenLastCalledWith(
       "canvas",
       "guided-token-fixture",
     );
+  });
+
+  it("Canvas引导默认展开个人令牌的完整步骤且返回不等于完成", async () => {
+    const close = vi.fn();
+    const configured = vi.fn();
+    render(
+      <SettingsView
+        guidedConfiguration="canvas"
+        onConfigurationClosed={close}
+        onConfigured={configured}
+      />,
+    );
+    const region = await screen.findByRole("region", { name: "Canvas 配置" });
+    const guide = within(region)
+      .getByText("一步步获取 Canvas 令牌")
+      .closest("details");
+    expect(guide?.open).toBe(true);
+    expect(within(region).getByText(/允许融入使用的外部软件/)).toBeTruthy();
+    expect(within(region).getByText(/Approved Integrations/)).toBeTruthy();
+    expect(within(region).getByText(/创建新访问许可证/)).toBeTruthy();
+    expect(within(region).getByText(/生成访问许可证/)).toBeTruthy();
+    expect(within(region).getByText(/生成令牌/)).toBeTruthy();
+    expect(within(region).getByText(/到期日期/)).toBeTruthy();
+    expect(
+      within(region).getByText(/不是 jAccount 或 Canvas 的网页登录密码/),
+    ).toBeTruthy();
+    expect(
+      within(region).queryByRole("button", { name: "返回引导" }),
+    ).toBeNull();
+    expect(close).not.toHaveBeenCalled();
+    expect(configured).not.toHaveBeenCalled();
+    expect(saveCredential).not.toHaveBeenCalled();
+  });
+
+  it("已有学校key直接配置，保存后保持表单并通知验证，不自动完成", async () => {
+    const close = vi.fn();
+    const configured = vi.fn();
+    vi.mocked(saveCredential).mockResolvedValue({
+      ...status,
+      ai_key_saved: true,
+    });
+    vi.mocked(updateSettings).mockResolvedValue({
+      ...status,
+      ai_base_url: "https://models.sjtu.edu.cn/api/v1",
+      ai_model: "deepseek-chat",
+    });
+    render(
+      <SettingsView
+        guidedConfiguration="ai"
+        onConfigurationClosed={close}
+        onConfigured={configured}
+      />,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "已有 API Key" }),
+    );
+    const input = await screen.findByLabelText("API Key");
+    expect(screen.getByLabelText("Base URL")).toHaveProperty(
+      "value",
+      "https://models.sjtu.edu.cn/api/v1",
+    );
+    expect(screen.getByLabelText("默认模型")).toHaveProperty(
+      "value",
+      "deepseek-chat",
+    );
+    expect(screen.getByRole("button", { name: "保存配置" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    fireEvent.change(input, { target: { value: "guided-school-fixture" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    await waitFor(() =>
+      expect(configured).toHaveBeenCalledExactlyOnceWith("ai"),
+    );
+    expect(close).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("API Key")).toHaveProperty("value", "");
+    expect(
+      screen.getByText(/配置已保存。连接验证结果显示在本步骤上方。/),
+    ).toBeTruthy();
+    expect(saveCredential).toHaveBeenCalledWith("ai", "guided-school-fixture");
+  });
+
+  it("仅选择真实支持的模型，官方帮助在引导内打开并保留草稿", async () => {
+    const hash = window.location.hash;
+    render(<SettingsView guidedConfiguration="ai" />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "已有 API Key" }),
+    );
+    fireEvent.change(screen.getByLabelText("默认模型"), {
+      target: { value: "minimax" },
+    });
+    fireEvent.change(screen.getByLabelText("API Key"), {
+      target: { value: "keep-key-draft" },
+    });
+    fireEvent.change(screen.getByLabelText("Base URL"), {
+      target: { value: "https://provider.example.test/v1" },
+    });
+    const keyInput = screen.getByLabelText("API Key");
+    const scroll = vi.fn();
+    Object.defineProperty(keyInput, "scrollIntoView", {
+      configurable: true,
+      value: scroll,
+    });
+    expect(screen.getByText(/401：重新复制 API Key/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "查看学校官方说明" }));
+    const browser = await screen.findByTestId("configuration-browser");
+    expect(browser.getAttribute("data-url")).toBe(
+      "https://claw.sjtu.edu.cn/guide/sjtu-api/",
+    );
+    expect(browser.getAttribute("data-inline")).toBe("true");
+    expect(window.location.hash).toBe(hash);
+    fireEvent.click(within(browser).getByRole("button", { name: "返回配置" }));
+    expect(screen.getByLabelText("默认模型")).toHaveProperty(
+      "value",
+      "minimax",
+    );
+    expect(screen.getByLabelText("API Key")).toHaveProperty(
+      "value",
+      "keep-key-draft",
+    );
+    expect(screen.getByLabelText("Base URL")).toHaveProperty(
+      "value",
+      "https://provider.example.test/v1",
+    );
+    expect(
+      screen
+        .getByRole("tab", { name: "自定义 API" })
+        .getAttribute("aria-selected"),
+    ).toBe("true");
+    expect(document.activeElement).toBe(keyInput);
+    expect(scroll).toHaveBeenCalledExactlyOnceWith({
+      block: "nearest",
+      inline: "nearest",
+    });
+    expect(updateSettings).not.toHaveBeenCalled();
+  });
+
+  it.each(["canvas", "ai"] as const)(
+    "%s官方网页整个打开期间上报动作锁，返回释放且保留配置",
+    async (kind) => {
+      const busy = vi.fn();
+      render(<SettingsView guidedConfiguration={kind} onBusyChange={busy} />);
+      const button = await screen.findByRole("button", {
+        name: kind === "canvas" ? "打开账户设置" : "打开申请",
+      });
+      expect(busy).toHaveBeenLastCalledWith(false);
+      fireEvent.click(button);
+      const browser = await screen.findByTestId("configuration-browser");
+      await waitFor(() => expect(busy).toHaveBeenLastCalledWith(true));
+      fireEvent.click(
+        within(browser).getByRole("button", { name: "返回配置" }),
+      );
+      await waitFor(() => expect(busy).toHaveBeenLastCalledWith(false));
+      expect(
+        screen.getByRole("button", {
+          name: kind === "canvas" ? "打开账户设置" : "打开申请",
+        }),
+      ).toBeTruthy();
+    },
+  );
+
+  it("本机登录已返回成功但网页仍开着时保持动作锁，关闭才释放", async () => {
+    const busy = vi.fn();
+    vi.mocked(connectCanvasWeb).mockResolvedValue({
+      status: "signed_in",
+      site: "canvas",
+      url: "https://oc.sjtu.edu.cn/",
+    });
+    render(<SettingsView guidedConfiguration="canvas" onBusyChange={busy} />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "使用本机登录" }),
+    );
+    const browser = await screen.findByTestId("configuration-browser");
+    await within(browser).findByText("Canvas 网页已连接。");
+    const locate = within(browser).getByRole("button", {
+      name: "定位访问许可证",
+    });
+    const firstStep = locate.closest("li");
+    expect(firstStep?.parentElement?.firstElementChild).toBe(firstStep);
+    expect(firstStep?.textContent).toContain(
+      "登录成功。点击“定位访问许可证”，进入账户设置。",
+    );
+    expect(
+      within(firstStep as HTMLElement).getByText("手动查找设置"),
+    ).toBeTruthy();
+    expect(
+      within(firstStep as HTMLElement).getByText(/在网页左侧点击“账户”→“设置”/),
+    ).toBeTruthy();
+
+    expect(busy).toHaveBeenLastCalledWith(true);
+    fireEvent.click(within(browser).getByRole("button", { name: "返回配置" }));
+    await waitFor(() => expect(busy).toHaveBeenLastCalledWith(false));
+  });
+
+  it("保存请求完成前持续上报动作锁，完成仍保留待验证表单，卸载释放", async () => {
+    const busy = vi.fn();
+    const configured = vi.fn();
+    let finish!: (value: SettingsStatus) => void;
+    vi.mocked(saveCredential).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const view = render(
+      <SettingsView
+        guidedConfiguration="canvas"
+        onBusyChange={busy}
+        onConfigured={configured}
+      />,
+    );
+    fireEvent.change(await screen.findByLabelText("Canvas 令牌"), {
+      target: { value: "locked-token-fixture" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    await waitFor(() => expect(busy).toHaveBeenLastCalledWith(true));
+    expect(configured).not.toHaveBeenCalled();
+    finish({ ...status, canvas_token_saved: true });
+    await waitFor(() =>
+      expect(configured).toHaveBeenCalledExactlyOnceWith("canvas"),
+    );
+    await waitFor(() => expect(busy).toHaveBeenLastCalledWith(false));
+    expect(screen.getByRole("region", { name: "Canvas 配置" })).toBeTruthy();
+    view.unmount();
+    expect(busy).toHaveBeenLastCalledWith(false);
+  });
+
+  it("官方网页打开中卸载会释放动作锁", async () => {
+    const busy = vi.fn();
+    const view = render(
+      <SettingsView guidedConfiguration="canvas" onBusyChange={busy} />,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "打开账户设置" }),
+    );
+    await screen.findByTestId("configuration-browser");
+    await waitFor(() => expect(busy).toHaveBeenLastCalledWith(true));
+    view.unmount();
+    expect(busy).toHaveBeenLastCalledWith(false);
+  });
+
+  it("AI引导返回通知父流程但仍保留自定义来源和未保存草稿", async () => {
+    const close = vi.fn();
+    const configured = vi.fn();
+    render(
+      <SettingsView
+        guidedConfiguration="ai"
+        onConfigurationClosed={close}
+        onConfigured={configured}
+      />,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "已有 API Key" }),
+    );
+    fireEvent.change(screen.getByLabelText("Base URL"), {
+      target: { value: "https://provider.example.test/v1" },
+    });
+    fireEvent.change(screen.getByLabelText("默认模型"), {
+      target: { value: "deepseek-reasoner" },
+    });
+    fireEvent.change(screen.getByLabelText("API Key"), {
+      target: { value: "return-key-draft" },
+    });
+    expect(screen.queryByRole("button", { name: "返回引导" })).toBeNull();
+    expect(close).not.toHaveBeenCalled();
+    expect(
+      screen
+        .getByRole("tab", { name: "自定义 API" })
+        .getAttribute("aria-selected"),
+    ).toBe("true");
+    expect(screen.getByLabelText("Base URL")).toHaveProperty(
+      "value",
+      "https://provider.example.test/v1",
+    );
+    expect(screen.getByLabelText("默认模型")).toHaveProperty(
+      "value",
+      "deepseek-reasoner",
+    );
+    expect(screen.getByLabelText("API Key")).toHaveProperty(
+      "value",
+      "return-key-draft",
+    );
+    expect(configured).not.toHaveBeenCalled();
+    expect(saveCredential).not.toHaveBeenCalled();
+    expect(updateSettings).not.toHaveBeenCalled();
   });
 
   it("AI引导默认致远一号，申请网页内联打开，返回仍可切换自定义", async () => {
@@ -832,18 +1174,87 @@ describe("使用引导内联配置", () => {
     fireEvent.click(await screen.findByRole("button", { name: "打开申请" }));
     const browser = await screen.findByTestId("configuration-browser");
     expect(browser.getAttribute("data-site")).toBe("portal");
+    expect(browser.getAttribute("aria-label")).toBe("3/4 · 致远一号官方申请");
     expect(browser.getAttribute("data-url")).toBe(
       "https://form.sjtu.edu.cn/infoplus/form/net_ai_api_apply/start",
     );
     expect(browser.getAttribute("data-inline")).toBe("true");
     expect(window.location.hash).toBe(hash);
-    fireEvent.click(within(browser).getByRole("button", { name: "返回配置" }));
+    const back = within(browser).getByRole("button", { name: "返回配置" });
+    back.focus();
+    fireEvent.click(back);
+    expect(screen.queryByLabelText("API Key")).toBeNull();
+    expect(document.activeElement).toBe(document.body);
     fireEvent.mouseDown(screen.getByRole("tab", { name: "自定义 API" }), {
       button: 0,
       ctrlKey: false,
     });
     expect(await screen.findByLabelText("API Key")).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("官方申请返回后连接状态", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    vi.mocked(getSettings).mockResolvedValue(status);
+    vi.mocked(invoke).mockImplementation(async (operation) => {
+      if (operation === "school_model_check")
+        return {
+          phase: "ready",
+          saved: false,
+          message: "找到本人已批准申请",
+          account_revision: "application-return-account",
+          settings_revision: 1,
+          selected_instance: "application-return-instance",
+        } as never;
+      if (operation === "school_model_import")
+        return {
+          phase: "connected",
+          saved: true,
+          message: "本次模型连接已保存",
+        } as never;
+      return { phase: "not_applied", saved: false, message: "" } as never;
+    });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.mocked(invoke).mockReset().mockResolvedValue({ items: [] });
+  });
+
+  it("打开申请并返回后显示新的连接结果，申请提示不会遮盖", async () => {
+    const configured = vi.fn();
+    render(<SettingsView guidedConfiguration="ai" onConfigured={configured} />);
+    fireEvent.click(await screen.findByRole("button", { name: "打开申请" }));
+    const browser = await screen.findByTestId("configuration-browser");
+    expect(
+      within(browser).getByText(
+        /先阅读申请须知与责任承诺，由本人确认符合后勾选/,
+      ),
+    ).toBeTruthy();
+    expect(
+      within(browser).getByText(/填写联系邮箱和真实用途，核对后提交并等待审批/),
+    ).toBeTruthy();
+    expect(
+      within(browser).getByText(/点击“返回配置”后查看进度，获批后自动连接/),
+    ).toBeTruthy();
+    fireEvent.click(within(browser).getByRole("button", { name: "返回配置" }));
+    expect(
+      screen.getByText(/已打开申请页。请先阅读申请须知与责任承诺/),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "自动连接" }));
+    await screen.findByText("本次模型连接已保存");
+    expect(
+      screen.queryByText(/已打开申请页。请先阅读申请须知与责任承诺/),
+    ).toBeNull();
+    expect(invoke).toHaveBeenCalledWith("school_model_import", {
+      account_revision: "application-return-account",
+      settings_revision: 1,
+      instance_id: "application-return-instance",
+      connect_current: true,
+    });
+    expect(configured).toHaveBeenCalledExactlyOnceWith("ai");
   });
 });
 
@@ -892,7 +1303,7 @@ describe("Canvas本机登录", () => {
     vi.mocked(getSettings).mockResolvedValue(status);
   });
   afterEach(cleanup);
-  it("复用本机登录打开课程首页，返回保留输入，不保存或读取令牌", async () => {
+  it("复用本机登录定位访问许可证，返回保留输入，不保存或读取令牌", async () => {
     vi.mocked(connectCanvasWeb).mockResolvedValue({
       status: "signed_in",
       site: "canvas",
@@ -910,8 +1321,13 @@ describe("Canvas本机登录", () => {
     fireEvent.click(screen.getByRole("button", { name: "使用本机登录" }));
     const browser = await screen.findByTestId("configuration-browser");
     expect(browser.getAttribute("data-site")).toBe("canvas");
-    expect(browser.getAttribute("data-url")).toBe("https://oc.sjtu.edu.cn/");
+    expect(browser.getAttribute("data-url")).toBe(
+      "https://oc.sjtu.edu.cn/profile/settings#access_tokens_holder",
+    );
     expect(browser.getAttribute("data-preserve-session")).toBe("true");
+    expect(
+      within(browser).getByText(/复制令牌，再点“返回配置”粘贴并保存/),
+    ).toBeTruthy();
     await within(browser).findByText("Canvas 网页已连接。");
     fireEvent.click(within(browser).getByRole("button", { name: "返回配置" }));
     expect(screen.getByLabelText("Canvas 令牌")).toHaveProperty(
@@ -920,6 +1336,12 @@ describe("Canvas本机登录", () => {
     );
     expect(screen.getByText("Canvas 网页已连接。")).toBeTruthy();
     expect(connectCanvasWeb).toHaveBeenCalledOnce();
+    expect(invoke).toHaveBeenCalledWith("campus_web_navigate", {
+      site: "canvas",
+      profile: "default",
+      action: "url",
+      url: "https://oc.sjtu.edu.cn/profile/settings#access_tokens_holder",
+    });
     expect(saveCredential).not.toHaveBeenCalled();
     expect(updateSettings).not.toHaveBeenCalled();
   });
@@ -1008,7 +1430,7 @@ describe("Canvas本机登录", () => {
     expect(connectCanvasWeb).toHaveBeenCalledOnce();
   });
 
-  it("本机课程连接和手动令牌申请保持不同官方目标", async () => {
+  it("本机和手动入口均定位许可证，但保持不同会话策略", async () => {
     vi.mocked(connectCanvasWeb).mockResolvedValue({
       status: "signed_in",
       site: "canvas",
@@ -1019,21 +1441,57 @@ describe("Canvas本机登录", () => {
       await screen.findByRole("button", { name: "使用本机登录" }),
     );
     const courses = await screen.findByTestId("configuration-browser");
-    expect(courses.getAttribute("aria-label")).toBe("2/7 · Canvas 课程");
-    expect(courses.getAttribute("data-url")).toBe("https://oc.sjtu.edu.cn/");
+    expect(courses.getAttribute("aria-label")).toBe(
+      "2/4 · Canvas 官方账户设置",
+    );
+    expect(courses.getAttribute("data-url")).toBe(
+      "https://oc.sjtu.edu.cn/profile/settings#access_tokens_holder",
+    );
     expect(courses.getAttribute("data-preserve-session")).toBe("true");
     await within(courses).findByText("Canvas 网页已连接。");
     fireEvent.click(within(courses).getByRole("button", { name: "返回配置" }));
     fireEvent.click(screen.getByRole("button", { name: "打开账户设置" }));
     const settings = await screen.findByTestId("configuration-browser");
     expect(settings.getAttribute("aria-label")).toBe(
-      "2/7 · Canvas 官方账户设置",
+      "2/4 · Canvas 官方账户设置",
     );
     expect(settings.getAttribute("data-url")).toBe(
-      "https://oc.sjtu.edu.cn/profile/settings",
+      "https://oc.sjtu.edu.cn/profile/settings#access_tokens_holder",
     );
     expect(settings.getAttribute("data-preserve-session")).toBe("false");
     expect(connectCanvasWeb).toHaveBeenCalledOnce();
+    expect(saveCredential).not.toHaveBeenCalled();
+  });
+
+  it("登录完成回执只定位一次，不重复重置用户正在操作的设置页", async () => {
+    vi.mocked(connectCanvasWeb).mockResolvedValue({
+      status: "opening",
+      site: "canvas",
+    } as never);
+    render(<SettingsView guidedConfiguration="canvas" />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "使用本机登录" }),
+    );
+    const browser = await screen.findByTestId("configuration-browser");
+    expect(browser.getAttribute("data-url")).toBe("https://oc.sjtu.edu.cn/");
+    fireEvent.click(
+      within(browser).getByRole("button", { name: "模拟登录完成" }),
+    );
+    await waitFor(() =>
+      expect(browser.getAttribute("data-url")).toBe(
+        "https://oc.sjtu.edu.cn/profile/settings#access_tokens_holder",
+      ),
+    );
+    fireEvent.click(
+      within(browser).getByRole("button", { name: "模拟登录完成" }),
+    );
+    expect(
+      vi
+        .mocked(invoke)
+        .mock.calls.filter(
+          ([operation]) => operation === "campus_web_navigate",
+        ),
+    ).toHaveLength(1);
     expect(saveCredential).not.toHaveBeenCalled();
   });
 
@@ -1057,5 +1515,37 @@ describe("Canvas本机登录", () => {
     });
     await Promise.resolve();
     expect(screen.queryByTestId("configuration-browser")).toBeNull();
+  });
+});
+
+describe("引导内配置结果一致性", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    vi.mocked(getSettings).mockResolvedValue({ ...status, ai_key_saved: true });
+    vi.mocked(invoke).mockResolvedValue({
+      phase: "key_missing",
+      saved: true,
+      active: false,
+      text_verified: false,
+      message: "密钥已保存，连接未验证。",
+    });
+  });
+  afterEach(cleanup);
+  it("上层已有真实验证回执时学校模块显示相同结果，不触发自动申请", async () => {
+    const configured = vi.fn();
+    render(
+      <SettingsView
+        guidedConfiguration="ai"
+        configurationVerified
+        onConfigured={configured}
+      />,
+    );
+    expect(
+      await screen.findByText("AI 连接已验证，可继续下一步。"),
+    ).toBeTruthy();
+    expect(screen.queryByText("密钥已保存，连接未验证。")).toBeNull();
+    expect(configured).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "返回引导" })).toBeNull();
   });
 });

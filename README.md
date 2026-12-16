@@ -50,6 +50,15 @@
 开发接续读取 [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md) 与 [STUDENT_PRODUCT_ROADMAP.md](STUDENT_PRODUCT_ROADMAP.md)。历史记录保留其当时的版本和验收结果，不作为当前版本已通过的证明。
 
 
+## 2026-12-14 体验网站修正
+
+删除主导航底部及AI导航底部小网页菜单与onWebsite回调，水源流程改从现有浏览器进入。外层取消右侧介绍栏和等比缩放，使用纯白与中性灰；搜索高亮改蓝，任务和文件夹暖色改灰。保留13模块60入口、五条学习旅程与自定义路线。
+
+最终HTML：`/Users/bytedance/Downloads/SJTU-学习体验工作台.html`；SHA256：`80c56d02f06cc8fe8a741ec27af4797de15587ab40accf851a1fc2f3b2ec727c`。应用资源由本机当前源码重新构建；课程、6件本机文件和水源三组载荷与原单文件逐字一致。
+
+本机Node61项、两份生产React测试、直接file://原生Chrome1280×820与500px窄窗、24项外层交互、60首屏、2条水源及金融/媒体恢复链通过。Chrome viewport=null，仅使用隔离会话；安装App只读取窗口尺寸，不替换安装包。AI、提交、分享等仍为HTML内存模拟。版本2.1.4，不推送、不部署、不改真实账户数据。
+
+
 ## 2026-12-14 问卷普通填空、两行心理价位与条件显示
 
 用户新要求替代MCxodtl6Voy6Q2xyVuGmGnkxyRf revision50的固定15题无跳转规则。沿用本机aime/1796044800-sso-210分支和2.1.4版本，问卷编号162695、填写链接https://wj.sjtu.edu.cn/q/gELS2zsN不变。修改前两次回读确认已发布且0答卷；经官方暂停收集、应用结构化保存与服务器回读后恢复发布，最终revision为ec8464df3b5056778780603f。

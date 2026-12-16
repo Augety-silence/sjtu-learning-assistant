@@ -25,7 +25,7 @@ const palettes = {
     soft: "#dcece5",
     line: "#dce5df",
     ink: "#222222",
-    accent: "#15816c",
+    accent: "#171717",
   },
 };
 

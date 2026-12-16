@@ -4,7 +4,6 @@ import { MotionConfig } from "motion/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "@/App";
 import {
-  createAiChatSession,
   getSettings,
   invoke,
   sendAiChatMessage,
@@ -12,7 +11,6 @@ import {
 } from "@/lib/api";
 import type { SettingsStatus } from "@/lib/types";
 import {
-  act,
   cleanup,
   fireEvent,
   render,
@@ -28,12 +26,20 @@ vi.mock("@/components/SettingsView", () => ({
   SettingsView: ({
     guidedConfiguration,
     onConfigurationClosed,
+    onConfigured,
   }: {
     guidedConfiguration?: string;
     onConfigurationClosed?: () => void;
+    onConfigured?: (target: "canvas" | "ai") => void;
   }) => (
     <section aria-label="设置页面" data-configuration={guidedConfiguration}>
       <h1>设置</h1>
+      <button
+        type="button"
+        onClick={() => onConfigured?.(guidedConfiguration as "canvas" | "ai")}
+      >
+        保存配置
+      </button>
       {guidedConfiguration && (
         <button type="button" onClick={onConfigurationClosed}>
           返回引导
@@ -97,7 +103,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   })),
 }));
 
-const markerKey = "sjtu.startup-guide.v1";
+const markerKey = "sjtu.startup-guide.v2";
 function settings(overrides: Partial<SettingsStatus> = {}): SettingsStatus {
   return {
     archive_root_ready: true,
@@ -146,10 +152,34 @@ async function openManual() {
   );
   return screen.findByRole("dialog", { name: "首次使用引导" });
 }
-function nextTo(step: number) {
-  for (let current = 1; current < step; current += 1) {
-    fireEvent.click(screen.getByRole("button", { name: "下一步" }));
-  }
+function connectionStatus(verified: string[] = []) {
+  return {
+    checks: Object.fromEntries(
+      ["browser", "canvas", "ai"].map((target) => [
+        target,
+        {
+          verified: verified.includes(target),
+          status: "pending",
+          message: verified.includes(target)
+            ? `${target}已验证`
+            : `${target}待验证`,
+        },
+      ]),
+    ),
+    all_required_verified: verified.length === 3,
+  };
+}
+let verification = connectionStatus();
+async function checkLogin() {
+  fireEvent.click(
+    await screen.findByRole("button", { name: "检查登录与网络" }),
+  );
+  await waitFor(() =>
+    expect(
+      (screen.getByRole("button", { name: "下一步" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false),
+  );
 }
 
 beforeEach(() => {
@@ -158,6 +188,7 @@ beforeEach(() => {
   sessionStorage.clear();
   window.location.hash = "#/overview";
   savedSettings = settings();
+  verification = connectionStatus();
   vi.stubGlobal(
     "matchMedia",
     vi.fn(() => ({
@@ -173,6 +204,8 @@ beforeEach(() => {
   );
   vi.mocked(getSettings).mockImplementation(async () => savedSettings);
   vi.mocked(invoke).mockImplementation(async (action) => {
+    if (action === "onboarding_status") return verification as never;
+    if (action === "onboarding_verify") return verification as never;
     if (action === "capabilities")
       return {
         courses: { items: [] },
@@ -199,298 +232,143 @@ afterEach(() => {
   window.location.hash = "";
 });
 
-describe("App 首次使用引导", () => {
-  it("明确两个凭据均未保存且无标记时自动打开真实7步引导", async () => {
+describe("App 实际配置引导", () => {
+  it("空白配置自动进入第一步，不自动发模型请求或同步", async () => {
     renderApp();
     const guide = await screen.findByRole("dialog", { name: "首次使用引导" });
-    expect(within(guide).getByText("1 / 7")).toBeTruthy();
-    expect(within(guide).getByText("本地课程概览")).toBeTruthy();
+    expect(within(guide).getByText("1 / 4")).toBeTruthy();
+    expect(
+      within(guide).getByRole("region", { name: "校园登录配置" }),
+    ).toBeTruthy();
     expect(marker()).toEqual({ status: "active", step: 1 });
     expect(updateSettings).not.toHaveBeenCalled();
     expect(sendAiChatMessage).not.toHaveBeenCalled();
     expect(
       vi
         .mocked(invoke)
-        .mock.calls.some(([action]) => action === "sync_trigger"),
+        .mock.calls.some(
+          ([action]) =>
+            action === "onboarding_verify" || action === "sync_trigger",
+        ),
     ).toBe(false);
   });
-
-  it.each(["unknown", "failed"])(
-    "配置状态为%s时不自动认定首次用户，仍可手动查看",
-    async (state) => {
-      if (state === "unknown")
-        vi.mocked(getSettings).mockResolvedValue({
-          theme_mode: "system",
-        } as SettingsStatus);
-      else vi.mocked(getSettings).mockRejectedValue(new Error("配置读取失败"));
-      renderApp();
-      await screen.findByRole("button", { name: "使用引导" });
-      await act(async () => {
-        await Promise.resolve();
-      });
-      expect(screen.queryByRole("dialog", { name: "首次使用引导" })).toBeNull();
-      await openManual();
-      nextTo(6);
-      expect(
-        (screen.getByRole("button", { name: "试用 AI" }) as HTMLButtonElement)
-          .disabled,
-      ).toBe(true);
-    },
-  );
-
-  it("凭据存储读取失败且两个保存标志为false时不自动认定首次用户", async () => {
-    savedSettings = settings({ credential_status_error: "凭据状态读取失败" });
+  it("保存的凭据不能代替真实验证", async () => {
+    seedMarker("active", 1);
+    savedSettings = settings({ canvas_token_saved: true, ai_key_saved: true });
     renderApp();
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(getSettings).toHaveBeenCalled();
-    expect(screen.queryByRole("dialog", { name: "首次使用引导" })).toBeNull();
-    await openManual();
-    nextTo(6);
+    await screen.findByRole("dialog", { name: "首次使用引导" });
+    await waitFor(() => expect(screen.getByText("browser待验证")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "下一步" }));
+    expect(screen.getByText("1 / 4")).toBeTruthy();
     expect(
-      (screen.getByRole("button", { name: "试用 AI" }) as HTMLButtonElement)
+      (screen.getByRole("button", { name: "下一步" }) as HTMLButtonElement)
         .disabled,
     ).toBe(true);
-    expect(updateSettings).not.toHaveBeenCalled();
-    expect(sendAiChatMessage).not.toHaveBeenCalled();
   });
-
-  it.each(["canvas", "ai"])("已有%s凭据时不重复认定首次用户", async (kind) => {
-    savedSettings = settings(
-      kind === "canvas" ? { canvas_token_saved: true } : { ai_key_saved: true },
-    );
+  it("配置读取失败仍提供新手操作与明确重试", async () => {
+    vi.mocked(getSettings).mockRejectedValue(new Error("配置读取失败"));
     renderApp();
-    await screen.findByRole("button", { name: "使用引导" });
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(screen.queryByRole("dialog", { name: "首次使用引导" })).toBeNull();
-    expect(localStorage.getItem(markerKey)).toBeNull();
-  });
-
-  it("稍后配置跨App重开不再自动弹出，并从原步骤手动续接", async () => {
-    const first = renderApp();
     await screen.findByRole("dialog", { name: "首次使用引导" });
-    nextTo(4);
-    fireEvent.click(screen.getByRole("button", { name: "稍后配置" }));
-    expect(marker()).toEqual({ status: "later", step: 4 });
-    first.unmount();
-    renderApp();
-    await screen.findByRole("button", { name: "继续使用引导" });
-    expect(screen.queryByRole("dialog", { name: "首次使用引导" })).toBeNull();
-    await openManual();
-    expect(screen.getByText("4 / 7")).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "连接学校 AI" })).toBeTruthy();
+    expect(screen.getByText("配置读取失败")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "重新读取配置" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "打开校园登录" })).toBeTruthy();
   });
-
-  it("完成后跨App重开保持完成标记，仅手动打开引导", async () => {
-    const first = renderApp();
+  it("登录验证完成后等待用户下一步，配置始终在引导内", async () => {
+    renderApp();
     await screen.findByRole("dialog", { name: "首次使用引导" });
-    nextTo(7);
-    fireEvent.click(screen.getByRole("button", { name: "开始使用" }));
-    expect(marker()).toEqual({ status: "completed", step: 7 });
-    first.unmount();
-    renderApp();
-    await screen.findByRole("button", { name: "使用引导" });
-    expect(screen.queryByRole("dialog", { name: "首次使用引导" })).toBeNull();
-    await openManual();
-    expect(screen.getByRole("dialog", { name: "首次使用引导" })).toBeTruthy();
-    expect(updateSettings).not.toHaveBeenCalled();
+    verification = connectionStatus(["browser"]);
+    await checkLogin();
+    expect(screen.getByText("1 / 4")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "下一步" }));
+    const config = screen.getByRole("region", { name: "设置页面" });
+    expect(config.getAttribute("data-configuration")).toBe("canvas");
+    expect(window.location.hash).toBe("#/overview");
+    fireEvent.click(within(config).getByRole("button", { name: "返回引导" }));
+    expect(screen.getByText("2 / 4")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "设置页面" })).toBeTruthy();
   });
-
-  it.each([2, 4, 5])(
-    "第%s步在向导内打开配置，关闭直接回原步骤且不改路由",
-    async (step) => {
+  it.each([
+    [2, "canvas"],
+    [3, "ai"],
+  ] as const)(
+    "第%s步真实保存后验证%s，保留配置与步骤",
+    async (step, target) => {
       seedMarker("active", step);
-      renderApp();
-      const guide = await screen.findByRole("dialog", { name: "首次使用引导" });
-      expect(
-        within(guide).getByRole("region", { name: "设置页面" }),
-      ).toBeTruthy();
-      expect(window.location.hash).toBe("#/overview");
-      const returnButton = within(guide).getByRole("button", {
-        name: "返回引导",
-      });
-      returnButton.focus();
-      fireEvent.click(returnButton);
-      await waitFor(() =>
-        expect(document.activeElement).toBe(
-          within(guide).getByRole("heading", {
-            name:
-              step === 2
-                ? "连接 Canvas 课程"
-                : step === 4
-                  ? "连接学校 AI"
-                  : "配置语音输入",
-          }),
-        ),
+      verification = connectionStatus(
+        target === "canvas" ? ["browser"] : ["browser", "canvas"],
       );
-      expect(screen.getByText(`${step} / 7`)).toBeTruthy();
-      expect(screen.getByRole("dialog", { name: "首次使用引导" })).toBeTruthy();
-      expect(marker()).toEqual({ status: "active", step });
-      fireEvent.click(
-        screen.getByRole("button", {
-          name:
-            step === 2
-              ? "连接 Canvas"
-              : step === 4
-                ? "连接学校 AI"
-                : "配置语音",
+      renderApp();
+      await screen.findByRole("region", { name: "设置页面" });
+      verification = connectionStatus(
+        target === "canvas"
+          ? ["browser", "canvas"]
+          : ["browser", "canvas", "ai"],
+      );
+      fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+      await waitFor(() =>
+        expect(vi.mocked(invoke)).toHaveBeenCalledWith("onboarding_verify", {
+          target,
         }),
       );
-      expect(
-        within(guide).getByRole("region", { name: "设置页面" }),
-      ).toBeTruthy();
-      expect(updateSettings).not.toHaveBeenCalled();
-      expect(sendAiChatMessage).not.toHaveBeenCalled();
-    },
-  );
-
-  it("试用进入真实AI页并只预填问题，清除旧自动发送标记", async () => {
-    savedSettings = settings({ ai_key_saved: true });
-    seedMarker("later", 6);
-    localStorage.setItem("ai-chat-auto-submit", "true");
-    renderApp();
-    await openManual();
-    fireEvent.click(screen.getByRole("button", { name: "试用 AI" }));
-    const input = await screen.findByRole("textbox", { name: "输入问题" });
-    await waitFor(() =>
-      expect((input as HTMLTextAreaElement).value).toBe(
-        "帮我规划本周的复习安排",
-      ),
-    );
-    expect(localStorage.getItem("ai-chat-auto-submit")).toBeNull();
-    expect(createAiChatSession).not.toHaveBeenCalled();
-    expect(sendAiChatMessage).not.toHaveBeenCalled();
-    expect(updateSettings).not.toHaveBeenCalled();
-  });
-
-  it("真实AI已有问题和附件时，试用返回后保留原草稿且不自动发送", async () => {
-    savedSettings = settings({ ai_key_saved: true });
-    seedMarker("later", 6);
-    window.location.hash = "#/ai-chat";
-    renderApp();
-    const input = await screen.findByRole("textbox", { name: "输入问题" });
-    fireEvent.change(input, { target: { value: "我已有的复习问题" } });
-    fireEvent.click(screen.getByRole("button", { name: "唤起技能与工具" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "添加本地文件" }));
-    await screen.findByText("复习提纲.txt");
-    fireEvent.click(screen.getByRole("button", { name: "返回工作台" }));
-    await screen.findByRole("button", { name: "继续使用引导" });
-    localStorage.setItem("ai-chat-auto-submit", "true");
-    await openManual();
-    fireEvent.click(screen.getByRole("button", { name: "试用 AI" }));
-    const restored = await screen.findByRole("textbox", { name: "输入问题" });
-    await waitFor(() =>
-      expect((restored as HTMLTextAreaElement).value).toContain(
-        "我已有的复习问题",
-      ),
-    );
-    expect(screen.getByText("复习提纲.txt")).toBeTruthy();
-    expect(createAiChatSession).not.toHaveBeenCalled();
-    expect(sendAiChatMessage).not.toHaveBeenCalled();
-    expect(localStorage.getItem("ai-chat-auto-submit")).toBeNull();
-  });
-
-  it("引导停在试用时完整配置通知直接更新状态，不额外读取", async () => {
-    seedMarker("later", 6);
-    renderApp();
-    await openManual();
-    expect(
-      (
-        screen.getByRole("button", {
-          name: "试用 AI",
-        }) as HTMLButtonElement
-      ).disabled,
-    ).toBe(true);
-    const before = vi.mocked(getSettings).mock.calls.length;
-    fireEvent(
-      window,
-      new CustomEvent("sjtu-settings-changed", {
-        detail: settings({ ai_key_saved: true }),
-      }),
-    );
-    expect(
-      (
-        screen.getByRole("button", {
-          name: "试用 AI",
-        }) as HTMLButtonElement
-      ).disabled,
-    ).toBe(false);
-    expect(screen.getByText("6 / 7")).toBeTruthy();
-    expect(getSettings).toHaveBeenCalledTimes(before);
-    expect(createAiChatSession).not.toHaveBeenCalled();
-    expect(sendAiChatMessage).not.toHaveBeenCalled();
-  });
-
-  it("部分配置通知重新读取真实保存状态，再更新试用入口", async () => {
-    savedSettings = settings({ ai_key_saved: true });
-    seedMarker("later", 6);
-    renderApp();
-    await openManual();
-    expect(
-      (
-        screen.getByRole("button", {
-          name: "试用 AI",
-        }) as HTMLButtonElement
-      ).disabled,
-    ).toBe(false);
-    const before = vi.mocked(getSettings).mock.calls.length;
-    savedSettings = settings({ ai_key_saved: false });
-    fireEvent(
-      window,
-      new CustomEvent("sjtu-settings-changed", {
-        detail: { ai_key_saved: false },
-      }),
-    );
-    await waitFor(() => expect(getSettings).toHaveBeenCalledTimes(before + 1));
-    await waitFor(() =>
-      expect(
-        (
-          screen.getByRole("button", {
-            name: "试用 AI",
-          }) as HTMLButtonElement
-        ).disabled,
-      ).toBe(true),
-    );
-    expect(screen.getByText("6 / 7")).toBeTruthy();
-    expect(createAiChatSession).not.toHaveBeenCalled();
-    expect(sendAiChatMessage).not.toHaveBeenCalled();
-  });
-
-  it.each(["resolve", "reject"])(
-    "最新配置通知后旧初读迟到%s，不再自动弹出或误报缺凭据",
-    async (outcome) => {
-      let resolveSettings!: (value: SettingsStatus) => void;
-      let rejectSettings!: (reason: Error) => void;
-      vi.mocked(getSettings).mockImplementationOnce(
-        () =>
-          new Promise((resolve, reject) => {
-            resolveSettings = resolve;
-            rejectSettings = reject;
-          }),
+      await waitFor(() =>
+        expect(
+          (screen.getByRole("button", { name: "下一步" }) as HTMLButtonElement)
+            .disabled,
+        ).toBe(false),
       );
-      renderApp();
-      await screen.findByRole("button", { name: "使用引导" });
-      await act(async () => {
-        window.dispatchEvent(
-          new CustomEvent("sjtu-settings-changed", {
-            detail: settings({ canvas_token_saved: true, ai_key_saved: true }),
-          }),
-        );
-        if (outcome === "resolve") resolveSettings(settings());
-        else rejectSettings(new Error("迟到的读取失败"));
-      });
-      expect(screen.queryByRole("dialog", { name: "首次使用引导" })).toBeNull();
-      await openManual();
-      nextTo(6);
-      expect(
-        (screen.getByRole("button", { name: "试用 AI" }) as HTMLButtonElement)
-          .disabled,
-      ).toBe(false);
-      expect(getSettings).toHaveBeenCalledTimes(1);
-      expect(sendAiChatMessage).not.toHaveBeenCalled();
+      expect(screen.getByRole("region", { name: "设置页面" })).toBeTruthy();
+      expect(screen.getByText(`${step} / 4`)).toBeTruthy();
+      expect(window.location.hash).toBe("#/overview");
     },
   );
+  it("暂存退出跨重启保留原步骤，手动返回不跳过验证", async () => {
+    seedMarker("active", 3);
+    const first = renderApp();
+    await screen.findByRole("dialog", { name: "首次使用引导" });
+    fireEvent.click(screen.getByRole("button", { name: "暂存并退出" }));
+    expect(marker()).toEqual({ status: "later", step: 3 });
+    first.unmount();
+    renderApp();
+    await screen.findByRole("button", { name: "继续使用引导" });
+    expect(screen.queryByRole("dialog", { name: "首次使用引导" })).toBeNull();
+    await openManual();
+    expect(screen.getByText("3 / 4")).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: "下一步" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+  });
+  it("缺任一验证不能完成；三项有效才记录完成", async () => {
+    seedMarker("active", 4);
+    verification = connectionStatus(["browser", "canvas"]);
+    renderApp();
+    await screen.findByRole("dialog", { name: "首次使用引导" });
+    expect(
+      (screen.getByRole("button", { name: "完成配置" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    verification = connectionStatus(["browser", "canvas", "ai"]);
+    fireEvent.click(
+      screen.getByRole("button", { name: "重新检查配置 AI API" }),
+    );
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("button", { name: "完成配置" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "完成配置" }));
+    expect(marker()).toEqual({ status: "completed", step: 4 });
+    expect(screen.queryByRole("dialog", { name: "首次使用引导" })).toBeNull();
+  });
+  it("旧七步完成标记迁移后重新检查，不能直接视为连接成功", async () => {
+    localStorage.setItem(
+      "sjtu.startup-guide.v1",
+      JSON.stringify({ status: "completed", step: 7 }),
+    );
+    renderApp();
+    await screen.findByRole("dialog", { name: "首次使用引导" });
+    expect(screen.getByText("1 / 4")).toBeTruthy();
+    expect(marker()).toEqual({ status: "active", step: 1 });
+  });
 });

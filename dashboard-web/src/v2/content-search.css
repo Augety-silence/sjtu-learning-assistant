@@ -12,11 +12,11 @@
 .content-search-note { display: block; margin: 0 0 8px; font-size: 12px; }
 /* 当前阅读项浅绿，其余搜索命中浅蓝；深色主题保留对应色相。 */
 mark.content-search-hit { background: #9cc7f5; color: #112c46; border-radius: 2px; padding: 0; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
-mark.content-search-hit[data-search-current=true] { background: #fff24b; color: #27220a; outline: 1px solid #bba400; }
+mark.content-search-hit[data-search-current=true] { background: #bfdcff; color: #222222; outline: 1px solid #335f96; }
 :root[data-theme=dark] mark.content-search-hit,
 .dark mark.content-search-hit { background: #84b7ef; color: #112c46; }
 :root[data-theme=dark] mark.content-search-hit[data-search-current=true],
-.dark mark.content-search-hit[data-search-current=true] { background: #fff24b; color: #27220a; outline-color: #bba400; }
+.dark mark.content-search-hit[data-search-current=true] { background: #bfdcff; color: #222222; outline-color: #335f96; }
 .content-search-empty { padding: 18px 4px; font-size: 13px; }
 .video-transcript-search .content-search-bar { margin-bottom: 4px; }
 .knowledge-reader-search { display: flex; flex-direction: column; flex: 1; overflow: hidden; }

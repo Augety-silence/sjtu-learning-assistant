@@ -15,7 +15,7 @@
   background: var(--button-primary); border-color: var(--button-primary);
 }
 :root[data-ui-release="2"] :is(.settings-toggle-row input[role="switch"], .ai-preference-toggle input):checked::after {
-  transform: translateX(15px); background: #fff;
+  transform: translateX(15px); background: var(--button-primary-ink);
 }
 :root[data-ui-release="2"] :is(.settings-toggle-row input[role="switch"], .ai-preference-toggle input):focus-visible {
   outline: 2px solid var(--focus-ring); outline-offset: 3px;
@@ -60,4 +60,4 @@
 :root[data-ui-release="2"][data-theme="dark"] :is(.settings-toggle-row input[role="switch"], .ai-preference-toggle input):checked {
   background: var(--button-primary); border-color: var(--button-primary);
 }
-:root[data-ui-release="2"][data-theme="dark"] :is(.settings-toggle-row input[role="switch"], .ai-preference-toggle input):checked::after { background: #fff; }
+:root[data-ui-release="2"][data-theme="dark"] :is(.settings-toggle-row input[role="switch"], .ai-preference-toggle input):checked::after { background: var(--button-primary-ink); }

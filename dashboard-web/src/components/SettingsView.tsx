@@ -33,6 +33,10 @@ import { ASRSettingsPanel } from "@/components/ASRSettingsPanel";
 import { CampusBrowserScreen } from "@/components/CampusBrowserScreen";
 import { CanvasReadingSettings } from "@/components/CanvasReadingSettings";
 import { ExtensionConfigDialog } from "@/components/ExtensionConfigDialog";
+import {
+  GuidedConfigurationBrowserHelp,
+  GuidedConfigurationHelp,
+} from "@/components/GuidedConfigurationHelp";
 import { JAccountConnections } from "@/components/JAccountConnections";
 import {
   AI_SOURCE_PREFERENCE,
@@ -88,7 +92,8 @@ const AI_MODELS = [
 const CONFIGURATION_GUIDE_URL =
   "https://my.feishu.cn/wiki/S1RywYx2gilgEtkOne0cTsqpnzd";
 const CANVAS_DASHBOARD_URL = "https://oc.sjtu.edu.cn/";
-const CANVAS_ACCOUNT_SETTINGS_URL = "https://oc.sjtu.edu.cn/profile/settings";
+const CANVAS_ACCOUNT_SETTINGS_URL =
+  "https://oc.sjtu.edu.cn/profile/settings#access_tokens_holder";
 const canvasConnectionMessages: Record<string, string> = {
   signed_in: "Canvas 网页已连接。",
   opening: "正在打开 Canvas 登录页。",
@@ -120,7 +125,7 @@ const themeOptions = [
   {
     mode: "aime",
     label: "Aime 风格",
-    description: "绿色点缀与简洁面板",
+    description: "黑白配色与简洁面板",
   },
 ] as const;
 
@@ -145,18 +150,25 @@ export function SettingsView({
   initialSection,
   guidedConfiguration,
   guideStep,
+  configurationVerified = false,
   onConfigurationClosed,
+  onConfigured,
+  onBusyChange,
 }: {
   initialSection?: string;
   guidedConfiguration?: ConfigKind | "speech";
   guideStep?: number;
+  configurationVerified?: boolean;
   onConfigurationClosed?: () => void;
+  onConfigured?: (kind: ConfigKind) => void;
+  onBusyChange?: (busy: boolean) => void;
   onArchiveChanged?: () => void;
   onThemeModeChange?: (mode: ThemeMode) => void;
 }) {
   const [status, setStatus] = useState<SettingsStatus | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
+  const [interactionBusy, setInteractionBusy] = useState(false);
   const [setupTarget, setSetupTarget] = useState<ConfigKind | null>(() => {
     if (guidedConfiguration)
       return guidedConfiguration === "speech" ? null : guidedConfiguration;
@@ -172,6 +184,12 @@ export function SettingsView({
   const [aiBaseUrl, setAiBaseUrl] = useState("");
   const [aiModel, setAiModel] = useState("");
   const [secret, setSecret] = useState("");
+  const [configurationNotice, setConfigurationNotice] = useState("");
+  const [configurationError, setConfigurationError] = useState("");
+  useEffect(() => {
+    onBusyChange?.(Boolean(busy) || interactionBusy);
+  }, [busy, interactionBusy, onBusyChange]);
+  useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
   const [updateError, setUpdateError] = useState("");
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(
     null,
@@ -300,7 +318,10 @@ export function SettingsView({
   const saveConfig = async (event: FormEvent) => {
     event.preventDefault();
     if (!editing) return;
-    startBusy(`save-${editing}`);
+    const kind = editing;
+    startBusy(`save-${kind}`);
+    setConfigurationNotice("");
+    setConfigurationError("");
     // 非敏感字段已写入但随后凭据保存失败时，仍需同步界面状态，避免显示旧值。
     let partial: SettingsStatus | null = null;
     try {
@@ -318,20 +339,31 @@ export function SettingsView({
       }
       applyStatus(next);
       setSecret("");
-      setEditing(null);
-      onConfigurationClosed?.();
-      showToast({
-        id: "settings-credential",
-        kind: "success",
-        message: `${configMeta[editing].title} 配置已保存。敏感信息仅存入 ${next.credential_storage_name}。`,
-      });
+      if (guidedConfiguration) {
+        setConfigurationNotice("配置已保存。连接验证结果显示在本步骤上方。");
+      } else {
+        setEditing(null);
+        onConfigurationClosed?.();
+      }
+      if (kind === "canvas" ? next.canvas_token_saved : next.ai_key_saved)
+        onConfigured?.(kind);
+      if (!guidedConfiguration)
+        showToast({
+          id: "settings-credential",
+          kind: "success",
+          message: `${configMeta[editing].title} 配置已保存。敏感信息仅存入 ${next.credential_storage_name}。`,
+        });
     } catch (reason) {
       if (partial) applyStatus(partial);
-      showToast({
-        id: "settings-credential",
-        kind: "error",
-        message: reason instanceof Error ? reason.message : "配置保存失败",
-      });
+      setConfigurationError(
+        reason instanceof Error ? reason.message : "配置保存失败",
+      );
+      if (!guidedConfiguration)
+        showToast({
+          id: "settings-credential",
+          kind: "error",
+          message: reason instanceof Error ? reason.message : "配置保存失败",
+        });
     } finally {
       setBusy("");
     }
@@ -538,6 +570,10 @@ export function SettingsView({
           kind={editing}
           inline={Boolean(guidedConfiguration)}
           guideStep={guideStep}
+          configurationVerified={configurationVerified}
+          configurationNotice={configurationNotice}
+          configurationError={configurationError}
+          onInteractionBusy={setInteractionBusy}
           forceSchoolSource={schoolTargetActive}
           saved={editing === "ai" ? status.ai_key_saved : savedByKind[editing]}
           busy={Boolean(busy)}
@@ -560,6 +596,10 @@ export function SettingsView({
           onSecret={setSecret}
           onClose={() => {
             if (busy) return;
+            if (guidedConfiguration) {
+              onConfigurationClosed?.();
+              return;
+            }
             setAiBaseUrl(status.ai_base_url);
             setAiModel(status.ai_model);
             // 关闭即清掉内存中未提交的明文凭据，避免残留在组件 state。
@@ -573,6 +613,14 @@ export function SettingsView({
           onDelete={() => void removeCredential()}
           onTestAI={() => void testAI()}
           onSchoolConnected={applyStatus}
+          onSchoolConfigured={() => {
+            setConfigurationError("");
+            if (guidedConfiguration)
+              setConfigurationNotice(
+                "配置已保存。连接验证结果显示在本步骤上方。",
+              );
+            onConfigured?.("ai");
+          }}
           onSchoolBusy={handleSchoolBusy}
           onSchoolModel={(model) => void update({ ai_model: model })}
         />
@@ -972,6 +1020,10 @@ export function SettingsView({
 function ConfigDialog({
   inline = false,
   guideStep,
+  configurationVerified = false,
+  configurationNotice,
+  configurationError,
+  onInteractionBusy,
   forceSchoolSource = false,
   kind,
   saved,
@@ -990,11 +1042,16 @@ function ConfigDialog({
   onDelete,
   onTestAI,
   onSchoolConnected,
+  onSchoolConfigured,
   onSchoolBusy,
   onSchoolModel,
 }: {
   inline?: boolean;
   guideStep?: number;
+  configurationVerified?: boolean;
+  configurationNotice?: string;
+  configurationError?: string;
+  onInteractionBusy: (busy: boolean) => void;
   forceSchoolSource?: boolean;
   kind: ConfigKind;
   saved: boolean;
@@ -1013,6 +1070,7 @@ function ConfigDialog({
   onDelete: () => void;
   onTestAI: () => void;
   onSchoolConnected: (status: SettingsStatus) => void;
+  onSchoolConfigured: () => void;
   onSchoolBusy: (busy: boolean) => void;
   onSchoolModel: (model: string) => void;
 }) {
@@ -1044,11 +1102,20 @@ function ConfigDialog({
     setBrowserTarget({
       site,
       url,
-      title: site === "canvas" ? "Canvas 官方账户设置" : "致远一号官方申请",
+      title:
+        site === "canvas"
+          ? "Canvas 官方账户设置"
+          : url === "https://claw.sjtu.edu.cn/guide/sjtu-api/"
+            ? "学校模型官方说明"
+            : "致远一号官方申请",
     });
   };
   const [canvasConnecting, setCanvasConnecting] = useState(false);
   const [canvasConnection, setCanvasConnection] = useState("");
+  useEffect(() => {
+    onInteractionBusy(Boolean(browserTarget) || canvasConnecting);
+  }, [browserTarget, canvasConnecting, onInteractionBusy]);
+  useEffect(() => () => onInteractionBusy(false), [onInteractionBusy]);
   const canvasRequest = useRef(0);
   const canvasPending = useRef(false);
   useEffect(
@@ -1057,6 +1124,25 @@ function ConfigDialog({
     },
     [],
   );
+  const openCanvasAccessSettings = () => {
+    setBrowserTarget((current) =>
+      current?.site === "canvas"
+        ? {
+            ...current,
+            url: CANVAS_ACCOUNT_SETTINGS_URL,
+            title: "Canvas 官方账户设置",
+          }
+        : current,
+    );
+    void invoke("campus_web_navigate", {
+      site: "canvas",
+      profile: "default",
+      action: "url",
+      url: CANVAS_ACCOUNT_SETTINGS_URL,
+    }).catch(() =>
+      setCanvasConnection("账户设置暂时无法打开，请点击“定位访问许可证”重试。"),
+    );
+  };
   const connectLocalCanvas = async () => {
     if (busy || canvasPending.current) return;
     const request = ++canvasRequest.current;
@@ -1072,6 +1158,7 @@ function ConfigDialog({
     try {
       const result = await connectCanvasWeb();
       if (request !== canvasRequest.current) return;
+      if (inline && result.status === "signed_in") openCanvasAccessSettings();
       setCanvasConnection(
         canvasConnectionMessages[result.status] ??
           "未确认 Canvas 连接状态，可手动登录。",
@@ -1100,7 +1187,11 @@ function ConfigDialog({
     setBrowserTarget(null);
   };
   const schoolMode = kind === "ai" && aiSource === "school";
-  const canSave = kind === "ai" || Boolean(secret.trim());
+  const canSave =
+    kind === "ai"
+      ? !inline ||
+        Boolean(aiBaseUrl.trim() && aiModel.trim() && (saved || secret.trim()))
+      : Boolean(secret.trim());
   useEffect(() => {
     if (!manualKeyFocus || schoolMode || !isPresent) return;
     dialogRef.current
@@ -1108,6 +1199,18 @@ function ConfigDialog({
       ?.focus();
     setManualKeyFocus(false);
   }, [manualKeyFocus, schoolMode, isPresent]);
+  const browserWasOpen = useRef(false);
+  useEffect(() => {
+    const returning = browserWasOpen.current && !browserTarget;
+    browserWasOpen.current = Boolean(browserTarget);
+    if (!returning || !inline || schoolMode || !isPresent) return;
+    const input = dialogRef.current?.querySelector<HTMLInputElement>(
+      'input[autocomplete="new-password"]:not(:disabled)',
+    );
+    if (!input || input.closest('[aria-hidden="true"]')) return;
+    input.focus({ preventScroll: true });
+    input.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [browserTarget, inline, schoolMode, isPresent]);
 
   useModalFocus(dialogRef, onClose, {
     initialFocusRef: closeButtonRef,
@@ -1256,15 +1359,22 @@ function ConfigDialog({
                   </Button>
                 </div>
                 {canvasConnection && <p role="status">{canvasConnection}</p>}
-                <details className="canvas-token-guide">
-                  <summary>令牌说明</summary>
-                  <p>仅支持个人令牌；多人接入需学校 OAuth 授权。</p>
-                  <ol>
-                    <li>在账户设置的 Approved Integrations 中生成本人令牌。</li>
-                    <li>令牌仅显示一次，请自行保存。</li>
-                    <li>返回此处粘贴并保存。</li>
-                  </ol>
-                </details>
+                {inline ? (
+                  <GuidedConfigurationHelp kind="canvas" />
+                ) : (
+                  <details className="canvas-token-guide">
+                    <summary>令牌说明</summary>
+                    <p>仅支持个人令牌；多人接入需学校 OAuth 授权。</p>
+                    <ol>
+                      <li>
+                        在账户设置的“允许融入使用的外部软件”（Approved
+                        Integrations）中，点击“创建新访问许可证”，在“生成访问许可证”对话框中生成本人令牌。
+                      </li>
+                      <li>令牌仅显示一次，请自行保存。</li>
+                      <li>返回此处粘贴并保存。</li>
+                    </ol>
+                  </details>
+                )}
               </>
             )}
             {!schoolMode && (
@@ -1281,11 +1391,16 @@ function ConfigDialog({
             )}
             {schoolMode && (
               <SchoolModelAPI
+                guided={inline}
+                verified={configurationVerified}
+                onConfigured={onSchoolConfigured}
                 onOpenBrowser={openConfigurationBrowser}
                 onChange={onSchoolConnected}
                 onBusyChange={onSchoolBusy}
                 onManualKey={() => {
                   setAiSource("custom");
+                  onAiBaseUrl(SCHOOL_MODEL_URL);
+                  onAiModel("deepseek-chat");
                   onSecret("");
                   setManualKeyFocus(true);
                 }}
@@ -1317,6 +1432,7 @@ function ConfigDialog({
                     value={aiBaseUrl}
                     onChange={(event) => onAiBaseUrl(event.target.value)}
                     inputMode="url"
+                    placeholder="https://models.sjtu.edu.cn/api/v1"
                     spellCheck={false}
                     autoCapitalize="off"
                     autoComplete="off"
@@ -1337,6 +1453,12 @@ function ConfigDialog({
                 </label>
               </>
             )}
+            {inline && kind === "ai" && !schoolMode && (
+              <GuidedConfigurationHelp
+                kind="ai"
+                onOpenBrowser={openConfigurationBrowser}
+              />
+            )}
             {!schoolMode && (
               <SecretInput
                 key={kind}
@@ -1356,52 +1478,65 @@ function ConfigDialog({
                 active={!busy && isPresent}
               />
             )}
-            <footer className="config-dialog-footer">
-              {saved && !schoolMode && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className="aura-tone-danger"
-                  disabled={busy}
-                  onClick={onDelete}
-                >
-                  {busyAction === "delete" ? "删除中…" : "删除凭据"}
-                </Button>
-              )}
-              {kind === "ai" && saved && !schoolMode && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={onTestAI}
-                >
-                  {busyAction === "test" ? "测试中…" : "测试连接"}
-                </Button>
-              )}
-              <span />
-              <Button
-                type="button"
-                variant="ghost"
-                disabled={busy}
-                onClick={onClose}
-              >
-                {inline ? "返回引导" : schoolMode ? "完成" : "取消"}
-              </Button>
-              {!schoolMode && (
-                <Button
-                  type="submit"
-                  disabled={busy || canvasConnecting || !canSave}
-                >
-                  {busyAction === "save" ? "保存中…" : "保存配置"}
-                </Button>
-              )}
-            </footer>
+            {inline && configurationError && (
+              <p role="alert">{configurationError}</p>
+            )}
+            {inline && configurationNotice && (
+              <p role="status">{configurationNotice}</p>
+            )}
+            {(!inline || !schoolMode) && (
+              <footer className="config-dialog-footer">
+                {saved && !schoolMode && !inline && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="aura-tone-danger"
+                    disabled={busy}
+                    onClick={onDelete}
+                  >
+                    {busyAction === "delete" ? "删除中…" : "删除凭据"}
+                  </Button>
+                )}
+                {kind === "ai" && saved && !schoolMode && !inline && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={onTestAI}
+                  >
+                    {busyAction === "test" ? "测试中…" : "测试连接"}
+                  </Button>
+                )}
+                {!inline && (
+                  <>
+                    <span />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={onClose}
+                    >
+                      {schoolMode ? "完成" : "取消"}
+                    </Button>
+                  </>
+                )}
+                {!schoolMode && (
+                  <Button
+                    type="submit"
+                    disabled={busy || canvasConnecting || !canSave}
+                  >
+                    {busyAction === "save" ? "保存中…" : "保存配置"}
+                  </Button>
+                )}
+              </footer>
+            )}
           </form>
         </div>
       </motion.section>
       {browserTarget && (
         <CampusBrowserScreen
           inline={inline}
+          fitContent={inline}
           site={browserTarget.site}
           url={browserTarget.url}
           preserveSession={browserTarget.preserveSession}
@@ -1415,6 +1550,12 @@ function ConfigDialog({
                     connection.status === "needs_login"
                   )
                     return;
+                  if (
+                    inline &&
+                    connection.status === "signed_in" &&
+                    browserTarget.url === CANVAS_DASHBOARD_URL
+                  )
+                    openCanvasAccessSettings();
                   setCanvasConnection(
                     canvasConnectionMessages[connection.status] ??
                       "未确认 Canvas 连接状态，可手动登录。",
@@ -1423,11 +1564,28 @@ function ConfigDialog({
               : undefined
           }
           headerContent={
-            browserTarget.preserveSession && canvasConnection ? (
-              <p role="status">{canvasConnection}</p>
+            inline || (browserTarget.preserveSession && canvasConnection) ? (
+              <>
+                {inline && (kind === "canvas" || kind === "ai") && (
+                  <GuidedConfigurationBrowserHelp
+                    kind={kind}
+                    url={browserTarget.url}
+                    preserveSession={browserTarget.preserveSession}
+                    signedIn={
+                      canvasConnection === canvasConnectionMessages.signed_in
+                    }
+                    onOpenSettings={
+                      kind === "canvas" ? openCanvasAccessSettings : undefined
+                    }
+                  />
+                )}
+                {browserTarget.preserveSession && canvasConnection && (
+                  <p role="status">{canvasConnection}</p>
+                )}
+              </>
             ) : undefined
           }
-          title={`${inline ? `${guideStep ?? (kind === "canvas" ? 2 : 4)}/7 · ` : ""}${browserTarget.title}`}
+          title={`${inline ? `${guideStep ?? (kind === "canvas" ? 2 : 3)}/4 · ` : ""}${browserTarget.title}`}
           backLabel="返回配置"
           onClose={closeConfigurationBrowser}
         />

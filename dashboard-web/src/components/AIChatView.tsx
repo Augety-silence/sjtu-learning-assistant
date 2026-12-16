@@ -42,7 +42,6 @@ import {
   draftSession,
 } from "@/lib/aiDrafts";
 import {
-  type AIWebsiteId,
   type AIWebsiteRequest,
   aiWebsiteEvent,
   isAIWebsiteRequest,
@@ -2343,9 +2342,6 @@ export function AIChatView({
             onDeleteSession={(id) => void removeSession(id)}
             browserOpen={browserOpen}
             onBrowser={toggleBrowser}
-            onWebsite={(site: AIWebsiteId) =>
-              openWebsite({ site, profile: "default" })
-            }
             page={configPage}
             onPage={setConfigPage}
           />

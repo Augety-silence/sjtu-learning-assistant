@@ -17,7 +17,7 @@
 :root[data-ui-release="2"] .drive-transfer-status svg { width:14px; height:14px; }
 :root[data-ui-release="2"] .drive-transfer-meta { margin:4px 0 0; font-size:12px; line-height:1.5; overflow-wrap:anywhere; }
 :root[data-ui-release="2"] .drive-transfer-actions { display:flex; align-items:center; gap:4px; flex:none; }
-:root[data-ui-release="2"] .drive-transfer-actions button { width:28px; height:28px; }
+:root[data-ui-release="2"] .drive-transfer-actions button { width:32px; height:32px; }
 :root[data-ui-release="2"] .drive-transfer-actions svg { width:15px; height:15px; }
 :root[data-ui-release="2"] .drive-progress { height:3px; margin-top:7px; border-radius:3px; background:var(--v2-line); overflow:hidden; }
 :root[data-ui-release="2"] .drive-progress > span { display:block; height:100%; background:var(--v2-ink); }

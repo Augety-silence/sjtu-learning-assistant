@@ -117,7 +117,6 @@ export function AIChatTracePanel({
               <Search aria-hidden="true" />
             </span>
             <strong>还没有检索活动</strong>
-            <p>开始提问后，这里会用简洁时间线展示检索与整理进度。</p>
           </div>
         )}
 
@@ -138,7 +137,6 @@ export function AIChatTracePanel({
               </span>
               <span className="ai-trace-summary-copy">
                 <strong>等待 Agent 返回</strong>
-                <small>请求已发送，尚未收到新的工具事件</small>
               </span>
             </article>
           )}

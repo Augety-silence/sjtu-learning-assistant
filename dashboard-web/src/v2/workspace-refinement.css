@@ -55,8 +55,8 @@
 .knowledge-mcp-config textarea{display:block;width:100%;min-width:0;min-height:210px;max-height:36vh;margin:0;padding:12px;border:1px solid var(--v2-line);border-radius:6px;background:var(--v2-soft);color:var(--v2-ink);font:12px/1.7 ui-monospace,monospace;white-space:pre;overflow:auto;resize:none}
 
 /* 主工作台和AI导航采用同一行高、图标和浅色选中态。 */
-:root[data-ui-release="2"] :is(.v2-sidebar,.ai-sidebar) .sidebar-nav-item{min-height:36px;padding:7px 12px;font-size:var(--v2-sidebar-font-size);line-height:20px;gap:10px;border-radius:7px}
+:root[data-ui-release="2"] :is(.v2-sidebar,.ai-sidebar) .sidebar-nav-item{--ui-control-size:var(--control-height);min-height:36px;padding:7px 12px;font-size:var(--v2-sidebar-font-size);line-height:20px;gap:10px;border-radius:7px}
 :root[data-ui-release="2"] :is(.v2-sidebar,.ai-sidebar) .sidebar-nav-item:is([aria-current=page],.is-active){background:var(--v2-selected);color:var(--v2-ink);font-weight:600}
 :root[data-ui-release="2"] .ai-sidebar-brand{height:68px;min-height:68px}
 :root[data-ui-release="2"] .ai-conversation-header{height:68px;min-height:68px}
-:root[data-ui-release="2"] .ai-sidebar .ui2-sidebar-actions .is-primary{background:var(--button-soft);color:var(--button-ink)}
+:root[data-ui-release="2"] .ai-sidebar .ui2-sidebar-actions .is-primary{background:var(--button-primary);color:var(--button-primary-ink)}

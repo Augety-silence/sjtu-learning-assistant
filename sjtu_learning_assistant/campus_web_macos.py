@@ -16,6 +16,7 @@ import WebKit
 import objc
 from PyObjCTools import AppHelper
 from sjtu_learning_assistant.campus_web import SITES, PROFILES, navigation_kind, store_identifier, address_target
+from sjtu_learning_assistant.campus_web_layout import fit_page_zoom, CANVAS_ACCESS_SECTION_SCRIPT
 
 # 新系统提供的WebKit block可能缺少PyObjC签名；由专用Objective-C库
 # 调用固定类型的completion，避免Python解释block或依赖PyObjC私有符号。
@@ -49,7 +50,8 @@ class CampusScrollView(AppKit.NSScrollView):
             fitting=getattr(self,'fit_content',False)
             width=max(1,size.width) if fitting else max(1024,size.width)
             document.setFrame_(Foundation.NSMakeRect(0,0,width,max(1,size.height)))
-            document.setPageZoom_(min(1,max(.25,min(size.width/1060,size.height/700))) if fitting else 1)
+            zoom=fit_page_zoom(max(1,size.width),getattr(self,'fit_reference_width',1060)) if fitting else 1
+            if abs(float(document.pageZoom())-zoom)>.001:document.setPageZoom_(zoom)
             clip.scrollToPoint_(Foundation.NSMakePoint(min(offset,max(0,document.frame().size.width-size.width)),0))
             self.reflectScrolledClipView_(clip)
 
@@ -123,7 +125,8 @@ class CampusWebDelegate(Foundation.NSObject, protocols=[objc.protocolNamed('WKNa
     def windowWillClose_(self, notification): self.owner.window_closed(notification.object())
     def webViewDidClose_(self, view):
         item = self.owner.views.get(view)
-        if item: item[0].close()
+        if item and item[0] is not None: item[0].close()
+        elif view == self.owner.web: self.owner.hide_primary()
 
     def webView_decidePolicyForNavigationAction_decisionHandler_(self, view, action, decide):
         url = str(action.request().URL().absoluteString())
@@ -157,6 +160,8 @@ class CampusWebDelegate(Foundation.NSObject, protocols=[objc.protocolNamed('WKNa
     def webView_didStartProvisionalNavigation_(self, view, navigation): self.owner.emit('opening', view)
     def webView_didFinishNavigation_(self, view, navigation):
         self.owner.emit('loaded', view)
+        self.owner.guided_prepared_url=None
+        self.owner.prepare_guided_page(view)
         AppHelper.callLater(.25,self.owner.resume_sso,view)
     def webView_didFailProvisionalNavigation_withError_(self, view, navigation, error):
         if error.code() != -999: self.owner.emit('failed', view)
@@ -269,10 +274,22 @@ class CampusBrowser:
         self.event_stream = (sys.stdout or os.fdopen(1,'w',encoding='utf-8',closefd=False)) if controlled else None
 
     def create_window(self, *, config=None, popup=False, show=True):
+        if self.controlled and self.web is not None:
+            return self.web
         config = config or WebKit.WKWebViewConfiguration.new()
         config.setWebsiteDataStore_(self.store)
         # 不注册脚本处理器或业务API；网页只能使用WebKit原生网页能力。
         view = WebKit.WKWebView.alloc().initWithFrame_configuration_(Foundation.NSMakeRect(0,0,1040,720), config)
+        if self.controlled:
+            # 受控网页直接挂在主应用内，只保留页面和滚动容器。
+            scroll = campus_scroll_surface(view, Foundation.NSMakeRect(0,0,1040,720))
+            scroll.setHidden_(True)
+            view.setNavigationDelegate_(self.delegate); view.setUIDelegate_(self.delegate)
+            self.views[view] = (None,None,None)
+            self.scroll_surfaces[view] = scroll
+            self.web = view; self.host_container = scroll
+            self.restore_session()
+            return view
         flags = AppKit.NSWindowStyleMaskTitled | AppKit.NSWindowStyleMaskClosable | AppKit.NSWindowStyleMaskResizable | AppKit.NSWindowStyleMaskMiniaturizable
         window = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(Foundation.NSMakeRect(160,140,1040,780),flags,AppKit.NSBackingStoreBuffered,False)
         window.setReleasedWhenClosed_(False); window.setMinSize_(Foundation.NSMakeSize(760,560)); window.setDelegate_(self.delegate)
@@ -342,8 +359,8 @@ class CampusBrowser:
             AppHelper.callLater(1, self.poll_cloud_token)
         if view in self.views:
             window,address,picker=self.views[view]
-            address.setStringValue_('https://'+host if host else '校内网页')
-            window.setTitle_('校内网页 · '+PROFILES[self.profile]+' · '+(host or SITES[self.site][0]))
+            if address is not None:address.setStringValue_('https://'+host if host else '校内网页')
+            if window is not None:window.setTitle_('校内网页 · '+PROFILES[self.profile]+' · '+(host or SITES[self.site][0]))
         if self.controlled and view == self.web:
             if self.site == 'canvas' and getattr(self, 'latest_canvas_probe', None) is not None:
                 previous = self.latest_canvas_probe.get('probe')
@@ -480,7 +497,7 @@ class CampusBrowser:
         # 可见性只能由AI侧栏挂载请求决定。旧客户端detached参数也不能弹窗。
         if self.stopping:return
         self.mount_lease_token += 1
-        self.window.orderOut_(None)
+        if self.window is not None:self.window.orderOut_(None)
         scroll=self.host_container
         parent=self.host_parent
         if not visible or parent is None:
@@ -500,10 +517,32 @@ class CampusBrowser:
             scroll.setFrame_(Foundation.NSMakeRect(x,y,width,view_height))
             scroll.resizeSubviewsWithOldSize_(scroll.frame().size)
             scroll.setHidden_(False);self.placement='embedded'
+            if fit_content and self.phase=='loaded':self.prepare_guided_page(self.web)
             if lease_ms is not None:
                 AppHelper.callLater(lease_ms / 1000, self.expire_mount_lease, self.mount_lease_token)
         self.emit(self.phase,self.web)
         if not self.probe_started:self.probe_started=True;AppHelper.callLater(1,self.probe_status)
+
+    def prepare_guided_page(self, view):
+        scroll=getattr(self,'host_container',None)
+        if view != self.web or scroll is None or not getattr(scroll,'fit_content',False):return
+        current=view.URL();location=str(current.absoluteString()) if current else ''
+        if self.phase!='loaded' or view.isLoading() or getattr(self,'guided_prepared_url',None)==location:return
+        self.guided_prepared_url=location
+        scroll.fit_reference_width=1060
+        scroll.resizeSubviewsWithOldSize_(scroll.frame().size)
+        def measured(result,error):
+            latest=view.URL()
+            if self.stopping or error is not None or latest is None or str(latest.absoluteString())!=location or not getattr(scroll,'fit_content',False):return
+            try:reference=max(1060,float(result))
+            except (TypeError,ValueError):return
+            if not 1060<=reference<=10000:return
+            scroll.fit_reference_width=reference
+            scroll.resizeSubviewsWithOldSize_(scroll.frame().size)
+            parts=urlsplit(location)
+            if parts.hostname=='oc.sjtu.edu.cn' and parts.path=='/profile/settings' and parts.fragment=='access_tokens_holder':
+                view.evaluateJavaScript_inFrame_inContentWorld_completionHandler_(CANVAS_ACCESS_SECTION_SCRIPT,None,self.automation_world,lambda result,error:None)
+        view.evaluateJavaScript_inFrame_inContentWorld_completionHandler_("Math.max(document.documentElement.scrollWidth, document.body?.scrollWidth || 0, innerWidth)",None,self.automation_world,measured)
 
     def expire_mount_lease(self, token):
         # 只隐藏失联侧栏；保留同一 WebKit、页面、草稿与登录态供重新挂载。
@@ -546,7 +585,7 @@ class CampusBrowser:
 
     def hide_primary(self):
         # 关闭受主应用管理的窗口仅隐藏，保留WebKit页面、草稿与会话Cookie。
-        self.window.orderOut_(None)
+        if self.window is not None:self.window.orderOut_(None)
         self.mount_lease_token += 1
         if self.host_container:self.host_container.setHidden_(True)
         self.placement="hidden"
@@ -555,7 +594,7 @@ class CampusBrowser:
     def show_primary(self):
         if self.controlled:
             # 后台打开、SSO恢复与API任务不抢占用户界面，也不重新显示已关闭的侧栏。
-            self.window.orderOut_(None)
+            if self.window is not None:self.window.orderOut_(None)
             self.emit(self.phase,self.web)
             return
         if self.host_container:self.host_container.setHidden_(False)
@@ -868,23 +907,30 @@ class CampusBrowser:
         if attempts<150:
             AppHelper.callLater(.1,self.poll_history_navigation,identity,before_item,target_item,attempts+1)
 
+    def release_view(self, view):
+        if view not in self.views:return
+        surface=self.scroll_surfaces.pop(view,None)
+        if surface is not None:
+            surface.remove_wheel_monitor()
+            surface.removeFromSuperview()
+        view.stopLoading();view.setNavigationDelegate_(None);view.setUIDelegate_(None)
+        del self.views[view]
+        if view == self.web:self.web=None;self.window=None;self.host_container=None
+
     def window_closed(self, window):
+        primary = window == self.window
         for view,item in tuple(self.views.items()):
-            if item[0] == window:
-                surface=self.scroll_surfaces.pop(view,None)
-                if surface is not None:surface.remove_wheel_monitor()
-                view.stopLoading();view.setNavigationDelegate_(None);view.setUIDelegate_(None);del self.views[view]
-        if window == self.window or not self.views: self.shutdown()
+            if item[0] == window:self.release_view(view)
+        if primary or not self.views:self.shutdown()
 
     def shutdown(self):
         self.cancel_canvas_connection()
         if self.stopping: return
         self.stopping=True
         def finished():
-            for window,_,_ in tuple(self.views.values()): window.close()
-            if self.host_container:
-                self.host_container.remove_wheel_monitor()
-                self.host_container.removeFromSuperview();self.host_container=None
+            for view,(window,_,_) in tuple(self.views.items()):
+                if window is not None:window.close()
+                self.release_view(view)
             if self.on_host_shutdown:self.on_host_shutdown()
             else:AppHelper.stopEventLoop()
         self.checkpoint_session(finished)

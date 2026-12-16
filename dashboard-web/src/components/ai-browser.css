@@ -23,7 +23,7 @@
 .ai-browser-status{display:flex;align-items:center;gap:6px;min-height:28px;padding:0 16px;color:var(--v2-muted);font-size:12px}
 .ai-browser-status-dot{width:6px;height:6px;flex-shrink:0;border-radius:50%;background:var(--v2-muted)}
 .ai-browser-status[data-auth="signed_in"] .ai-browser-status-dot{background:var(--status-success,#2c7550)}
-.ai-browser-status[data-auth="needs_login"] .ai-browser-status-dot{background:var(--status-warning,#a85c20)}
+.ai-browser-status[data-auth="needs_login"] .ai-browser-status-dot{background:var(--status-warning,#686868)}
 .ai-browser-host{margin-left:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
 .ai-browser-permissions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:8px 16px 10px;margin:0;border:0;border-bottom:1px solid var(--v2-line)}
 .ai-browser-permissions legend{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}

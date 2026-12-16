@@ -9,6 +9,7 @@ from pathlib import Path
 class EventPipe:
     def __init__(self): self.queue=queue.Queue(); self.buffer=''; self.closed=False
     def write(self,text):
+        if self.closed:return
         self.buffer+=text
         while '\n' in self.buffer:
             line,self.buffer=self.buffer.split('\n',1);self.queue.put(line+'\n')
@@ -41,6 +42,7 @@ class NativeCampusProcess:
         self.browser=None;self.closing=False;self.done=threading.Event();self.root=root;self.profile=profile;self.site=site;self.view_provider=view_provider
         AppHelper.callAfter(self.initialize)
     def initialize(self):
+        if self.returncode is not None or getattr(self,'closing',False):return
         browser=None
         try:
             from .campus_web_macos import CampusBrowser
@@ -49,6 +51,9 @@ class NativeCampusProcess:
             browser.host_parent=self.view_provider()
             browser.on_host_shutdown=self.complete
             browser.create_window(show=False)
+            if self.returncode is not None or getattr(self,'closing',False):
+                browser.shutdown()
+                return
             # 构建完成后才公开对象，后台状态读取不能拿到半初始化的WebView。
             self.browser=browser
         except Exception:

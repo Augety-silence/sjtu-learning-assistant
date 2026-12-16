@@ -71,8 +71,27 @@ export function InfoTooltip({
         setOpen(false);
       }
     };
+    const dismissUnavailable = () => {
+      const anchor = host.current;
+      if (
+        !anchor?.isConnected ||
+        anchor.closest('[hidden], [inert], [aria-hidden="true"]')
+      )
+        setOpen(false);
+    };
+    const observer = new MutationObserver(dismissUnavailable);
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["hidden", "inert", "aria-hidden"],
+    });
+    dismissUnavailable();
     document.addEventListener("keydown", escape);
-    return () => document.removeEventListener("keydown", escape);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("keydown", escape);
+    };
   }, [open]);
   useEffect(
     () => () => {
@@ -101,25 +120,25 @@ export function InfoTooltip({
         type="button"
         className="info-tooltip-trigger"
         aria-label={label}
-        aria-describedby={id}
+        aria-describedby={open ? id : undefined}
       >
         <Info aria-hidden="true" size={16} strokeWidth={1.5} />
       </button>
-      {createPortal(
-        <span
-          ref={bubble}
-          id={id}
-          role="tooltip"
-          className="info-tooltip-bubble"
-          hidden={!open}
-          style={placement}
-          onMouseEnter={cancelClose}
-          onMouseLeave={closeLater}
-        >
-          {children}
-        </span>,
-        document.body,
-      )}
+      {open &&
+        createPortal(
+          <span
+            ref={bubble}
+            id={id}
+            role="tooltip"
+            className="info-tooltip-bubble"
+            style={placement}
+            onMouseEnter={cancelClose}
+            onMouseLeave={closeLater}
+          >
+            {children}
+          </span>,
+          document.body,
+        )}
     </span>
   );
 }

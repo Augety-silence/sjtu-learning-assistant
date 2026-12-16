@@ -619,6 +619,7 @@ class DesktopStartupLifecycleTests(unittest.TestCase):
         engine.dialect.name = "sqlite"
         webview = SimpleNamespace()
         with (
+            patch("sjtu_learning_assistant.desktop_web_storage.install_desktop_web_storage", return_value=False),
             patch("desktop_app.STATIC_INDEX", SimpleNamespace(is_file=lambda: True)),
             patch.dict("sys.modules", {"webview": webview}),
             patch("desktop_app._install_macos_native_file_drop_hook"),
@@ -981,6 +982,7 @@ class DesktopStartupLifecycleTests(unittest.TestCase):
             read_bytes=lambda: index_payload,
         )
         with (
+            patch("sjtu_learning_assistant.desktop_web_storage.install_desktop_web_storage", return_value=False),
             tempfile.TemporaryDirectory(prefix="sjtu-startup-test-") as support_directory,
             patch("desktop_app.APP_SUPPORT_DIR", Path(support_directory)),
             patch("sjtu_learning_assistant.campus_web_automation.CampusWebBroker"),

@@ -88,11 +88,13 @@ function SegmentedChoice<T extends string>({
   choices,
   disabled,
   onChange,
+  showDetail = false,
 }: {
   label: string;
   value: T;
   choices: Choice<T>[];
   disabled: boolean;
+  showDetail?: boolean;
   onChange: (value: T) => void;
 }) {
   const indicatorId = useSelectionIndicatorId("ai-preference");
@@ -162,7 +164,11 @@ function SegmentedChoice<T extends string>({
           </button>
         ))}
       </div>
-      <small>{choices.find((choice) => choice.value === value)?.detail}</small>
+      {showDetail && (
+        <small>
+          {choices.find((choice) => choice.value === value)?.detail}
+        </small>
+      )}
     </fieldset>
   );
 }
@@ -249,10 +255,7 @@ export function AIChatSettingsPanel({
         {open && (
           <PersonalizationSurface embedded={embedded}>
             <header>
-              <span>
-                <strong>个性化设置</strong>
-                <small>只保存在这台设备</small>
-              </span>
+              <strong>个性化设置</strong>
               {!embedded && (
                 <button
                   type="button"
@@ -268,6 +271,7 @@ export function AIChatSettingsPanel({
             <div className="ai-personalization-scroll">
               <SegmentedChoice
                 label="发送快捷键"
+                showDetail
                 value={preferences.ai_chat_send_shortcut}
                 choices={shortcutChoices}
                 disabled={saving}
@@ -289,9 +293,6 @@ export function AIChatSettingsPanel({
                   onChange({ ai_attachment_context_budget: value })
                 }
               />
-              <p className="ai-preference-note">
-                语言与附件预算偏好已保存；实际回复仍取决于当前模型与任务。
-              </p>
               {onPickWorkspace && (
                 <section
                   className="ai-workspace-setting"
@@ -333,7 +334,6 @@ export function AIChatSettingsPanel({
               <label className="ai-preference-toggle">
                 <span>
                   <strong>代码块行号</strong>
-                  <small>在多行代码旁显示行号</small>
                 </span>
                 {/* 与上方单选组相同：保存期间不用 disabled，否则 WebView2 会把已聚焦的
                     checkbox 焦点丢到 <body>；受控 checkbox 忽略 onChange 时保持原值。 */}
@@ -348,9 +348,11 @@ export function AIChatSettingsPanel({
                 />
               </label>
             </div>
-            <p className="ai-personalization-status" role="status">
-              {saving ? "正在保存…" : status || "设置会自动保存"}
-            </p>
+            {(saving || status) && (
+              <p className="ai-personalization-status" role="status">
+                {saving ? "正在保存…" : status}
+              </p>
+            )}
           </PersonalizationSurface>
         )}
       </AnimatePresence>

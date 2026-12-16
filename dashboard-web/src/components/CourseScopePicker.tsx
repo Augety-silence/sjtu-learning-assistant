@@ -88,11 +88,7 @@ export function CourseScopePicker({
       <Button variant="ghost" disabled={busy} onClick={() => void load(true)}>
         {busy ? "读取目录…" : "发现全部学期"}
       </Button>
-      <small>
-        {catalog
-          ? `${catalog.count} 门缓存课程${catalog.complete ? " · 已发现历史目录" : " · 点击发现全部学期获取历史课程"}`
-          : "读取本地目录"}
-      </small>
+      {catalog && <small>{catalog.count} 门课程</small>}
       {error && <p role="alert">{error}</p>}
     </div>
   );

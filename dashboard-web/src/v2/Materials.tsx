@@ -149,7 +149,6 @@ export function V2Materials({
             <strong>
               {formatSize(downloaded.reduce((s, f) => s + (f.size ?? 0), 0))}
             </strong>
-            <small>根据资料索引统计；完整同步与存储配置在设置中管理。</small>
           </div>
         )}
       </aside>

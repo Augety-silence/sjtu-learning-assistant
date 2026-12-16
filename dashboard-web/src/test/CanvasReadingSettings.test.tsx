@@ -20,7 +20,7 @@ it("手动读取目录后按课程选择跳过，并能恢复全部", async () =
     <CanvasReadingSettings skipped={[]} busy={false} onChange={change} />,
   );
   expect(invoke).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByText("Canvas 读取范围"));
+  fireEvent.click(screen.getByText("Canvas 排除课程"));
   fireEvent.click(screen.getByRole("button", { name: "读取可见课程" }));
   fireEvent.click(
     await screen.findByRole("checkbox", { name: "跳过读取 课程三 3" }),

@@ -67,7 +67,7 @@ describe("学校模型API", () => {
       return state as never;
     });
     render(<SchoolModelAPI onChange={change} />);
-    fireEvent.click(screen.getByRole("button", { name: "连接模型" }));
+    fireEvent.click(screen.getByRole("button", { name: "自动连接" }));
     await waitFor(
       () =>
         expect(invoke).toHaveBeenCalledWith("school_model_import", {
@@ -149,7 +149,7 @@ describe("学校模型API", () => {
       return row as never;
     });
     render(<SchoolModelAPI onChange={change} />);
-    fireEvent.click(screen.getByRole("button", { name: "连接模型" }));
+    fireEvent.click(screen.getByRole("button", { name: "自动连接" }));
     await waitFor(() => expect(change).toHaveBeenCalledTimes(1));
     expect(invoke).toHaveBeenCalledWith(
       "school_model_import",
@@ -192,7 +192,7 @@ describe("学校模型连接状态并发回归", () => {
     });
     render(<SchoolModelAPI onChange={vi.fn()} />);
     await act(async () => {});
-    fireEvent.click(screen.getByRole("button", { name: "连接模型" }));
+    fireEvent.click(screen.getByRole("button", { name: "自动连接" }));
     await act(async () => {});
     await act(async () => {
       finishInitial({ ...row, message: "旧连接状态" });
@@ -231,7 +231,7 @@ describe("学校模型连接状态并发回归", () => {
     });
     render(<SchoolModelAPI onChange={vi.fn()} />);
     await act(async () => {});
-    fireEvent.click(screen.getByRole("button", { name: "连接模型" }));
+    fireEvent.click(screen.getByRole("button", { name: "自动连接" }));
     await act(async () => {});
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10_000);
@@ -272,7 +272,7 @@ describe("学校模型连接状态并发回归", () => {
         .mocked(invoke)
         .mock.calls.filter(([action]) => action === "school_model_status"),
     ).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: "连接模型" }));
+    fireEvent.click(screen.getByRole("button", { name: "自动连接" }));
     await act(async () => {});
     await act(async () => {
       finishImport({ ...ready, phase: "connected" });
@@ -302,7 +302,7 @@ describe("学校模型导入在途状态", () => {
     });
     render(<SchoolModelAPI onChange={vi.fn()} />);
     await act(async () => {});
-    fireEvent.click(screen.getByRole("button", { name: "连接模型" }));
+    fireEvent.click(screen.getByRole("button", { name: "自动连接" }));
     await act(async () => {});
     const button = screen.getByRole("button", { name: "正在连接…" });
     expect(button.hasAttribute("disabled")).toBe(true);
@@ -345,7 +345,7 @@ describe("学校模型轮询释放", () => {
     });
     const { unmount } = render(<SchoolModelAPI onChange={vi.fn()} />);
     await act(async () => {});
-    fireEvent.click(screen.getByRole("button", { name: "连接模型" }));
+    fireEvent.click(screen.getByRole("button", { name: "自动连接" }));
     await act(async () => {});
     await act(async () => {
       await vi.advanceTimersByTimeAsync(65_000);
@@ -392,7 +392,7 @@ describe("学校模型导入响应晚到", () => {
     });
     render(<SchoolModelAPI onChange={vi.fn()} />);
     await act(async () => {});
-    fireEvent.click(screen.getByRole("button", { name: "连接模型" }));
+    fireEvent.click(screen.getByRole("button", { name: "自动连接" }));
     await act(async () => {});
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1000);
@@ -403,7 +403,7 @@ describe("学校模型导入响应晚到", () => {
     });
     expect(screen.queryByText("旧导入状态")).toBeNull();
     expect(
-      screen.getByRole("button", { name: "连接模型" }).hasAttribute("disabled"),
+      screen.getByRole("button", { name: "自动连接" }).hasAttribute("disabled"),
     ).toBe(false);
   });
 });
@@ -439,14 +439,14 @@ describe("学校模型独立轮询完成导入", () => {
     });
     render(<SchoolModelAPI onChange={vi.fn()} onBusyChange={busy} />);
     await act(async () => {});
-    fireEvent.click(screen.getByRole("button", { name: "连接模型" }));
+    fireEvent.click(screen.getByRole("button", { name: "自动连接" }));
     await act(async () => {});
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1000);
     });
     expect(screen.getByText("已连接")).toBeTruthy();
     expect(
-      screen.getByRole("button", { name: "连接模型" }).hasAttribute("disabled"),
+      screen.getByRole("button", { name: "自动连接" }).hasAttribute("disabled"),
     ).toBe(false);
     expect(busy).toHaveBeenLastCalledWith(false);
     const reads = vi
@@ -486,15 +486,15 @@ describe("学校模型独立轮询完成导入", () => {
     });
     render(<SchoolModelAPI onChange={vi.fn()} onBusyChange={busy} />);
     await act(async () => {});
-    fireEvent.click(screen.getByRole("button", { name: "连接模型" }));
+    fireEvent.click(screen.getByRole("button", { name: "自动连接" }));
     await act(async () => {});
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1000);
     });
     expect(
-      screen.getByRole("button", { name: "连接模型" }).hasAttribute("disabled"),
+      screen.getByRole("button", { name: "自动连接" }).hasAttribute("disabled"),
     ).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "连接模型" }));
+    fireEvent.click(screen.getByRole("button", { name: "自动连接" }));
     await act(async () => {});
     expect(imports).toBe(2);
     await act(async () => {
@@ -510,7 +510,7 @@ describe("学校模型独立轮询完成导入", () => {
       finishes[1]({ ...ready, phase: "connected" });
     });
     expect(
-      screen.getByRole("button", { name: "连接模型" }).hasAttribute("disabled"),
+      screen.getByRole("button", { name: "自动连接" }).hasAttribute("disabled"),
     ).toBe(false);
   });
 });
@@ -525,11 +525,19 @@ describe("学校API首次申请引导", () => {
   });
   it("首次申请无需先检查就有一键入口和本人填写说明", () => {
     vi.mocked(invoke).mockReturnValue(new Promise(() => {}) as never);
-    render(<SchoolModelAPI onChange={vi.fn()} />);
+    render(<SchoolModelAPI guided onChange={vi.fn()} />);
     expect(screen.getByRole("button", { name: "打开申请" })).toBeTruthy();
-    expect(screen.getByText(/联系邮箱/)).toBeTruthy();
-    expect(screen.getByText(/真实用途/)).toBeTruthy();
-    expect(screen.getByText(/学校审批/)).toBeTruthy();
+    const help = screen.getByText("申请与审批说明").closest("details");
+    expect(help).toHaveProperty("open", true);
+    expect(within(help!).getByText(/填写本人联系邮箱与真实用途/)).toBeTruthy();
+    expect(within(help!).getByText(/由本人核对并提交/)).toBeTruthy();
+    expect(
+      within(help!).getByText(
+        /提交后等待邮箱发送 API 密钥，收到后点击“自动连接”/,
+      ),
+    ).toBeTruthy();
+    expect(within(help!).queryByText(/审批结果将通过/)).toBeNull();
+    expect(screen.getByRole("button", { name: "自动连接" })).toBeTruthy();
     expect(
       vi
         .mocked(invoke)
@@ -639,7 +647,7 @@ describe("学校API首次申请引导", () => {
     );
     render(<SchoolModelAPI onChange={vi.fn()} onManualKey={manual} />);
     const apply = screen.getByRole("button", { name: "打开申请" });
-    const connect = screen.getByRole("button", { name: "连接模型" });
+    const connect = screen.getByRole("button", { name: "自动连接" });
     fireEvent.click(apply);
     fireEvent.click(apply);
     fireEvent.click(connect);
@@ -751,7 +759,7 @@ describe("学校模型卡片操作布局", () => {
       within(actions)
         .getAllByRole("button")
         .map((button) => button.textContent),
-    ).toEqual(["打开申请", "连接模型"]);
+    ).toEqual(["打开申请", "自动连接"]);
     expect(
       within(actions)
         .getByRole("button", { name: "打开申请" })
@@ -759,7 +767,7 @@ describe("学校模型卡片操作布局", () => {
     ).toBe(true);
     expect(
       within(actions)
-        .getByRole("button", { name: "连接模型" })
+        .getByRole("button", { name: "自动连接" })
         .classList.contains("v2-button-outline"),
     ).toBe(true);
     expect(
@@ -773,8 +781,8 @@ describe("学校模型卡片操作布局", () => {
     expect(screen.queryByText(/一键打开官方申请表/)).toBeNull();
     const help = screen.getByText("申请与审批说明").closest("details");
     expect(help).toHaveProperty("open", false);
-    expect(within(help!).getByText(/学校审批/)).toBeTruthy();
-    expect(within(help!).getByText(/校园网或 VPN/)).toBeTruthy();
+    expect(within(help!).getByText(/提交后等待邮箱发送 API 密钥/)).toBeTruthy();
+    expect(within(help!).getByText(/校园网或学校 VPN/)).toBeTruthy();
     fireEvent.click(within(tools).getByRole("button", { name: "手动填写" }));
     expect(manual).toHaveBeenCalledTimes(1);
   });

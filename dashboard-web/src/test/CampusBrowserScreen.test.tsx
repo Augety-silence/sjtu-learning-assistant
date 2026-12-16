@@ -584,3 +584,29 @@ describe("CampusBrowserScreen内嵌真实网页", () => {
     ).toBe(false);
   });
 });
+
+describe("引导网页布局", () => {
+  it("适配原生网页宽度，指引和网页为独立区域", async () => {
+    const view = render(
+      <CampusBrowserScreen
+        inline
+        fitContent
+        site="canvas"
+        url="https://oc.sjtu.edu.cn/profile/settings#access_tokens_holder"
+        headerContent={<p>复制令牌后返回配置</p>}
+        onClose={vi.fn()}
+      />,
+    );
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        "campus_web_mount",
+        expect.objectContaining({ fit_content: true }),
+      ),
+    );
+    const help = screen.getByRole("complementary", { name: "当前操作指引" });
+    const viewport = view.container.querySelector(".campus-login-viewport");
+    expect(help.parentElement).toBe(viewport?.parentElement);
+    expect(viewport?.contains(help)).toBe(false);
+    expect(help.textContent).toBe("复制令牌后返回配置");
+  });
+});

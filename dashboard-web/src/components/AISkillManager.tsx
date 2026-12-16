@@ -320,7 +320,7 @@ export function AISkillManager({
             </fieldset>
             <fieldset>
               <legend>
-                参考资料（增强上下文，最多 10 个）
+                参考资料（最多 10 个）
                 <button
                   type="button"
                   className="ai-skill-add"
@@ -330,13 +330,8 @@ export function AISkillManager({
                   添加文件
                 </button>
               </legend>
-              <p className="ai-skill-hint">
-                每次使用该技能时，助手都会看到这些资料的摘要，并可按需读取全文（PDF、PPTX、DOCX、文本等）。
-              </p>
               <div className="ai-skill-references">
-                {attachments.length === 0 && (
-                  <small>还没有 AI 附件，点击“添加文件”选择本地资料。</small>
-                )}
+                {attachments.length === 0 && <p>暂无参考资料</p>}
                 {attachments.map((attachment) => (
                   <label
                     className="ai-skill-check"

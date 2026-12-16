@@ -128,3 +128,160 @@
 ) {
   block-size: auto;
 }
+
+/* 同行操作统一高度，内容列表和日历事件仍按内容增长。 */
+:root[data-ui-release="2"] :is(
+  .settings-actions, .course-sync-actions, .canvas-connection-actions,
+  .school-model-actions, .school-model-tools, .config-dialog-footer,
+  .confirm-actions, .knowledge-run-actions, .drive-toolbar,
+  .drive-toolbar-primary, .v2-page-heading, .v2-schedule-toolbar
+) {
+  --ui-control-size: var(--control-height);
+  align-items: center;
+  gap: 8px;
+}
+:root[data-ui-release="2"] :is(
+  .settings-actions, .course-sync-actions, .canvas-connection-actions,
+  .school-model-actions, .school-model-tools, .confirm-actions,
+  .knowledge-run-actions, .drive-toolbar, .drive-toolbar-primary
+) {
+  display: flex;
+  flex-wrap: wrap;
+}
+:root[data-ui-release="2"] :is(
+  .settings-actions, .course-sync-actions, .canvas-connection-actions,
+  .school-model-actions, .school-model-tools, .config-dialog-footer,
+  .confirm-actions, .knowledge-run-actions, .drive-toolbar,
+  .drive-toolbar-primary, .drive-pagination, .v2-file-preview-actions,
+  .toast-controls, .markdown-progress-window footer, .extension-empty,
+  .extension-import-actions, .extension-search-test
+) > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  block-size: var(--ui-control-size, var(--control-height-compact));
+  min-block-size: var(--ui-control-size, var(--control-height-compact));
+  padding-block: 0;
+  line-height: var(--control-line-height);
+  flex-shrink: 0;
+  gap: 6px;
+}
+:root[data-ui-release="2"] :is(
+  .ui2-sidebar-actions, .ui2-config-bars, .ai-resource-actions,
+  .ai-message-body > footer, .ai-attachment-chips,
+  .v2-file-preview-actions, .toast-controls,
+  .markdown-progress-window footer, .drive-pagination,
+  .extension-search-test
+) {
+  --ui-control-size: var(--control-height-compact);
+  align-items: center;
+}
+:root[data-ui-release="2"] :is(
+  .ui2-sidebar-actions > button, .ui2-config-bars > button,
+  .ui2-all-tasks, .ai-resource-actions > button, .ai-composer-controls > button,
+  .ai-message-body > footer > button, .ai-user-expand,
+  .ai-chat-error > button, .ai-config-change > button,
+  .ai-inline-models > button, .v2-file-path button,
+  .drive-breadcrumbs button, .drive-picker-crumbs button,
+  .markdown-progress-window button
+) {
+  box-sizing: border-box;
+  min-block-size: var(--control-height-compact);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  line-height: var(--control-line-height);
+}
+:root[data-ui-release="2"] :is(
+  .v2-dialog > header > button, .speech-config-dialog > header > button,
+  .ai-personalization-panel > header > button, .drive-transfer-actions > button,
+  .ai-conversation-header > .v2-button-size-icon, .ai-activity-header > button,
+  .v2-file-preview-header > button, .config-dialog > header > button,
+  .drive-dialog-header > button, .extension-modal > header > button
+) {
+  --ui-control-size: var(--control-height-compact);
+  inline-size: var(--ui-control-size);
+  block-size: var(--ui-control-size);
+  min-block-size: var(--ui-control-size);
+  padding: 0;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  flex: 0 0 auto;
+}
+:root[data-ui-release="2"] .drive-transfer-actions > button {
+  inline-size: var(--control-height-compact);
+}
+:root[data-ui-release="2"] .v2-button > svg {
+  flex: 0 0 auto;
+  inline-size: 16px;
+  block-size: 16px;
+}
+:root[data-ui-release="2"] :is(.drive-search, .extension-search-test > label, .ui2-task-search, .shuiyuan-search-input) {
+  box-sizing: border-box;
+  block-size: var(--ui-control-size, var(--control-height));
+  min-block-size: 0;
+  padding-block: 0;
+  align-items: center;
+}
+:root[data-ui-release="2"] :is(.extension-search-test > label, .ui2-task-search, .shuiyuan-search-input) input {
+  block-size: 100%;
+  min-block-size: 0;
+}
+:root[data-ui-release="2"] :is(.settings-row, .settings-toggle-row) {
+  min-width: 0;
+  gap: 12px;
+}
+:root[data-ui-release="2"] :is(.settings-row, .settings-toggle-row) > :is(span, div) {
+  min-width: 0;
+}
+:root[data-ui-release="2"] .course-sync-settings {
+  margin-block: 16px 0;
+  padding-block: 12px 0;
+  border-top: 1px solid var(--v2-line);
+}
+:root[data-ui-release="2"] .course-sync-settings > summary {
+  margin: 0;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+}
+:root[data-ui-release="2"] .course-sync-settings > .course-sync-actions {
+  margin: 12px 0 0;
+}
+:root[data-ui-release="2"] .course-sync-settings > fieldset {
+  margin: 16px 0 0;
+}
+/* display:flex/grid 的组件也必须遵守显式隐藏状态。 */
+:root[data-ui-release="2"] [hidden]:not([hidden="until-found"]) {
+  display: none !important;
+}
+
+:root[data-ui-release="2"] .v2-date-popover :is(header, footer) > button {
+  block-size: var(--control-height-compact);
+  min-block-size: var(--control-height-compact);
+  padding-block: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: var(--control-line-height);
+}
+:root[data-ui-release="2"] .v2-date-popover header > button {
+  inline-size: var(--control-height-compact);
+}
+:root[data-ui-release="2"] .ai-history-item > button:last-child {
+  inline-size: var(--control-height-compact);
+  block-size: var(--control-height-compact);
+  padding: 0;
+}
+
+:root[data-ui-release="2"] :is(
+  .ui2-all-tasks, .ai-resource-actions > button, .ai-composer-controls > button,
+  .ai-config-change > button, .ai-inline-models > button
+) {
+  block-size: var(--control-height-compact);
+  min-block-size: var(--control-height-compact);
+  padding-block: 0;
+}

@@ -7,3 +7,25 @@
 :root[data-ui-release="2"] .campus-browser-screen.is-inline { position: relative; inset: auto; z-index: auto; flex: 1; width: 100%; height: 100%; min-width: 0; min-height: 0; padding: 0; }
 .campus-browser-header-content, .campus-browser-footer { flex: none; min-width: 0; }
 .campus-browser-screen header > button { flex: none; }
+.campus-browser-screen { font-size: 14px; line-height: 22px; }
+.campus-browser-screen header strong { min-width: 0; flex: 0 1 auto; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.campus-browser-workspace { display: flex; flex-direction: column; gap: 12px; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+.campus-browser-screen.is-inline .campus-browser-workspace.has-guide { display: grid; grid-template-columns: 224px minmax(0, 1fr); }
+.campus-browser-screen.is-inline .campus-browser-header-content { min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 12px; background: var(--v2-sidebar); border-radius: 6px; }
+.campus-browser-header-content :is(h3, p, ol) { margin: 0; }
+.campus-browser-header-content h3 { font-size: 16px; font-weight: 600; line-height: 24px; }
+.campus-browser-header-content :is(p, li, summary) { font-size: 14px; line-height: 22px; overflow-wrap: anywhere; }
+.campus-browser-header-content ol { display: grid; gap: 10px; list-style: decimal; padding-left: 20px; }
+.campus-browser-header-content li { padding-left: 2px; }
+.campus-browser-guide { display: grid; align-content: start; gap: 12px; }
+.campus-browser-guide details p { margin-top: 8px; }
+.campus-browser-header-content > [role=status] { margin-top: 12px; }
+@media (max-width: 800px) {
+  .campus-browser-screen.is-inline .campus-browser-workspace.has-guide { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .campus-browser-screen.is-inline .campus-browser-header-content { max-height: 152px; }
+  .campus-browser-screen header { gap: 8px; }
+}
+
+.campus-browser-guide-step-action { display: flex; width: fit-content; max-width: 100%; margin-top: 8px; }
+.campus-browser-guide-manual-path { margin-top: 8px; }
+.campus-browser-guide-manual-path summary { cursor: pointer; }

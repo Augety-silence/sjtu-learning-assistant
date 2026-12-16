@@ -72,6 +72,10 @@ function capabilities(): AppCapabilities {
 }
 
 beforeEach(async () => {
+  localStorage.setItem(
+    "sjtu.startup-guide.v2",
+    JSON.stringify({ status: "later", step: 1 }),
+  );
   role = "student";
   window.location.hash = "#/overview";
   vi.clearAllMocks();

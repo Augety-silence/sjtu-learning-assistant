@@ -423,7 +423,7 @@ const existingGalleryScenes: GalleryScene[] = [
     view: "overview",
     scenario: "ready",
     content: "本周课程讨论安排",
-    description: "从工作台左侧网页栏打开水源，渐显进入AI统一侧栏并完成只读搜索",
+    description: "从工作台进入AI助手的浏览器，选择水源社区并完成只读搜索",
     steps: [
       {
         kind: "observe",
@@ -432,8 +432,8 @@ const existingGalleryScenes: GalleryScene[] = [
       },
       {
         kind: "click",
-        selector: ".sidebar-websites summary",
-        label: "展开左侧网页栏",
+        selector: "button[aria-label='AI 助手']",
+        label: "从主导航进入AI助手",
       },
       ...aiCommunityReadingSteps,
     ],

@@ -1,15 +1,47 @@
-/* 从现有主题提取；保留原载入顺序。 */
-
+/* 中性表面和黑白操作色；状态与正文来源链接保留语义色。 */
 :root[data-ui-release="2"] {
-  --primary:#171717;--primary-foreground:#fff;--app-blue:var(--v2-ink);
-  --action-primary:var(--v2-ink);--focus-ring:var(--v2-ink)
+  --primary: #171717;
+  --primary-foreground: #fff;
+  --app-blue: var(--v2-ink);
+  --action-primary: var(--v2-ink);
+  --focus-ring: var(--v2-ink);
+  --button-soft: #f3f3f3;
+  --button-ink: #171717;
+  --button-hover: #eaeaea;
+  --button-primary: #171717;
+  --button-primary-hover: #333;
+  --button-primary-ink: #fff;
+  --button-disabled-surface: #f1f1f1;
+  --button-disabled-ink: #757575;
+  --ai-source-link: #2563a8;
+  --ai-source-link-hover: #1f518b;
 }
-:root[data-ui-release="2"][data-theme-mode="aime"] {--v2-accent:var(--v2-ink);--action-primary:var(--v2-ink);--v2-sidebar:#f7f7f7;--v2-soft:#f3f3f3;--v2-selected:#eaeaea;--v2-line:#e2e2e2;--focus-ring:var(--v2-ink);--status-info:var(--v2-ink)}
-:root[data-ui-release="2"] {
-  --ai-source-link: #2563eb;
-  --ai-source-link-hover: #1d4ed8;
+:root[data-ui-release="2"][data-theme-mode="aime"] {
+  --v2-accent: var(--v2-ink);
+  --action-primary: var(--v2-ink);
+  --v2-sidebar: #f7f7f7;
+  --v2-soft: #f3f3f3;
+  --v2-selected: #eaeaea;
+  --v2-line: #e2e2e2;
+  --focus-ring: var(--v2-ink);
+  --status-info: var(--v2-ink);
 }
 :root[data-ui-release="2"][data-theme="dark"] {
-  --ai-source-link: #7db4ff;
-  --ai-source-link-hover: #a8ccff;
+  --primary: #f1f1f1;
+  --primary-foreground: #191919;
+  --v2-accent: #f1f1f1;
+  --v2-sidebar: #151515;
+  --v2-soft: #252525;
+  --v2-selected: #363636;
+  --v2-line: #3d3d3d;
+  --button-soft: #252525;
+  --button-ink: #f1f1f1;
+  --button-hover: #363636;
+  --button-primary: #f1f1f1;
+  --button-primary-hover: #d9d9d9;
+  --button-primary-ink: #191919;
+  --button-disabled-surface: #292929;
+  --button-disabled-ink: #929292;
+  --ai-source-link: #9bc0ef;
+  --ai-source-link-hover: #c6dcfa;
 }

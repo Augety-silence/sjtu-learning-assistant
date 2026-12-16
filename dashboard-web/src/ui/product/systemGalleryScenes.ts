@@ -60,12 +60,19 @@ const communityReply =
   localCommunity?.reads[0]?.posts[1]?.text.split("\n")[0] || "独立完成";
 
 export const aiCommunityReadingSteps: GalleryStep[] = [
+  openNavigation(),
   {
-    ...click("展开AI网页菜单", ".ai-websites summary"),
-    skipIfVisible:
-      ".sidebar-websites button[aria-label='在AI侧栏打开水源社区']",
+    ...navigate("浏览器"),
+    skipIfVisible: "#ai-side-tab-browser",
   },
-  click("点击左侧网页栏水源入口", "button[aria-label='在AI侧栏打开水源社区']"),
+  {
+    ...click("收起AI导航", "button[aria-label='关闭对话导航']"),
+    skipIfVisible: ".ai-workspace[data-navigation-open='false']",
+  },
+  click("进入现有浏览器页签", "#ai-side-tab-browser"),
+  click("展开校内平台选择", "button[aria-label='选择校内平台']"),
+  input("选择水源社区平台", "select[aria-label='校内平台']", "community"),
+  click("切至社区阅读", "#ai-side-tab-community"),
   observe("水源贴入统一AI侧栏", "aside[aria-label='AI 辅助侧栏']", "社区阅读"),
   observe("顶部社区阅读已选中", "#ai-side-tab-community[aria-selected='true']"),
   input(
@@ -123,11 +130,11 @@ export const aiCommunityReadingSteps: GalleryStep[] = [
 export const systemGalleryScenes: GalleryScene[] = [
   scene({
     id: "system-ai-community-sidebar",
-    name: "AI 网页栏与水源侧栏",
+    name: "AI 浏览器与水源侧栏",
     view: "ai-chat",
     content: localCommunity ? "水源关于高数复习的建议" : "如何比较文本分类基线",
     description:
-      "从左侧网页入口渐显贴入AI侧栏，完成搜索、主题、回复、原文与顶部切换",
+      "从现有AI浏览器选择水源社区，完成搜索、主题、回复、原文与顶部切换",
     steps: aiCommunityReadingSteps,
   }),
   scene({
@@ -241,7 +248,7 @@ export const systemGalleryScenes: GalleryScene[] = [
       observe("呈现AI模型配置", "#config-dialog-title", "AI 模型 配置"),
       click("选择学校AI服务", "#school-source-choice"),
       observe("学校申请与连接入口", ".school-model-connection", "打开申请"),
-      click("仿真检查学校申请", ".school-model-connection button", "连接模型"),
+      click("仿真检查学校申请", ".school-model-connection button", "自动连接"),
       observe(
         "明确展示尚未获批",
         ".school-model-connection [role='status']",

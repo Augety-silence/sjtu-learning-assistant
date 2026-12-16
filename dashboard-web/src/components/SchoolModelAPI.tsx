@@ -26,8 +26,14 @@ export function SchoolModelAPI({
   onBusyChange,
   onManualKey,
   onOpenBrowser,
+  onConfigured,
+  guided = false,
+  verified = false,
 }: {
   onChange: (status: SettingsStatus) => void;
+  onConfigured?: () => void;
+  guided?: boolean;
+  verified?: boolean;
   onBusyChange?: (busy: boolean) => void;
   onManualKey?: () => void;
   onOpenBrowser?: (site: string, url?: string) => void;
@@ -54,6 +60,8 @@ export function SchoolModelAPI({
   const statusRevision = useRef(0);
   const changed = useRef(onChange);
   changed.current = onChange;
+  const configured = useRef(onConfigured);
+  configured.current = onConfigured;
 
   const accept = useCallback((row: SchoolStatus) => {
     if (!row || !alive.current) return;
@@ -106,6 +114,7 @@ export function SchoolModelAPI({
       importSent.current = false;
       autoImport.current = false;
       localStorage.setItem(AI_SOURCE_PREFERENCE, "school");
+      if (row.saved) configured.current?.();
       void getSettings()
         .then((next) => {
           if (alive.current) changed.current(next);
@@ -177,6 +186,7 @@ export function SchoolModelAPI({
     statusRevision.current += 1;
     setSending(true);
     setError("");
+    setBrowserNotice("");
     autoImport.current = true;
     importSent.current = false;
     try {
@@ -198,6 +208,10 @@ export function SchoolModelAPI({
     setBrowserNotice("");
     try {
       if (onOpenBrowser) {
+        if (guided && kind === "application")
+          setBrowserNotice(
+            "已打开申请页。请先阅读申请须知与责任承诺，由本人确认符合后勾选，再点击“Start（开始）”进入正式表单；填写本人联系邮箱与真实用途，核对后提交并等待审批。",
+          );
         onOpenBrowser(
           "portal",
           kind === "application" ? SCHOOL_MODEL_APPLICATION_URL : undefined,
@@ -265,9 +279,12 @@ export function SchoolModelAPI({
       }
     }
   };
-  const connectionMessage =
-    status?.phase === "not_applied"
-      ? "未匹配到已批准申请，请查看进度。"
+  const connectionMessage = verified
+    ? "AI 连接已验证，可继续下一步。"
+    : status?.phase === "not_applied"
+      ? guided
+        ? "尚未找到已批准申请。已提交的申请请查看进度并等待审批，不要重复申请。"
+        : "未匹配到已批准申请，请查看进度。"
       : status?.phase === "key_missing"
         ? "未取得可用密钥，请查看进度或手动填写。"
         : status?.message ||
@@ -288,7 +305,7 @@ export function SchoolModelAPI({
           disabled={sending || importing || Boolean(navigation)}
           onClick={() => void acquire()}
         >
-          {sending || importing ? "正在连接…" : "连接模型"}
+          {sending || importing ? "正在连接…" : "自动连接"}
         </Button>
       </div>
       <p role="status">{browserNotice || connectionMessage}</p>
@@ -299,7 +316,7 @@ export function SchoolModelAPI({
       >
         <Button
           type="button"
-          variant="ghost"
+          variant={guided ? "outline" : "ghost"}
           disabled={sending || importing || Boolean(navigation)}
           onClick={() => void openBrowser("progress")}
         >
@@ -308,17 +325,17 @@ export function SchoolModelAPI({
         {onManualKey && (
           <Button
             type="button"
-            variant="ghost"
+            variant={guided ? "outline" : "ghost"}
             disabled={sending || importing || Boolean(navigation)}
             onClick={onManualKey}
           >
-            手动填写
+            {guided ? "已有 API Key" : "手动填写"}
           </Button>
         )}
-        {browserFailed && (
+        {browserFailed && !guided && (
           <Button
             type="button"
-            variant="ghost"
+            variant={guided ? "outline" : "ghost"}
             disabled={sending || importing || Boolean(navigation)}
             onClick={() => void openInSystemBrowser()}
           >
@@ -326,13 +343,23 @@ export function SchoolModelAPI({
           </Button>
         )}
       </div>
-      <details className="school-model-guide">
+      <details className="school-model-guide" open={guided || undefined}>
         <summary>申请与审批说明</summary>
         <ol>
-          <li>登录交我办，进入“‘致远一号’AI模型API申请（测试）”。</li>
-          <li>填写联系邮箱与真实用途，由你自行提交，等待学校审批。</li>
-          <li>获批后，邮箱或交我办会提供接口与密钥，返回此处连接模型。</li>
-          <li>调用学校模型时请连接校园网或 VPN。</li>
+          <li>
+            点击“打开申请”，在当前引导内登录交我办；也可搜索“‘致远一号’AI模型API申请（测试）”。
+          </li>
+          <li>
+            先阅读申请须知与责任承诺，由本人确认符合后勾选承诺，再点击“Start（开始）”进入正式表单。
+          </li>
+          <li>
+            填写本人联系邮箱与真实用途，例如课程学习或本人科研，由本人核对并提交。
+          </li>
+          <li>提交后等待邮箱发送 API 密钥，收到后点击“自动连接”。</li>
+          <li>
+            学校 Base URL 为 https://models.sjtu.edu.cn/api/v1，默认模型
+            deepseek-chat；调用时连接校园网或学校 VPN。
+          </li>
         </ol>
       </details>
       {error && <p role="alert">{error}</p>}

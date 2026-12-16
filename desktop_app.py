@@ -466,6 +466,9 @@ class DesktopBridge:
         self._service = service
         self._campus_browser: CampusWebService | None = None
         self._campus_browser_lock = threading.Lock()
+        self._onboarding_lock = threading.Lock()
+        self._onboarding_checker = None
+        self._onboarding_runtime = None
         self._learning_service = learning_service
         self._file_picker = file_picker
         self._ics_file_picker = ics_file_picker
@@ -490,6 +493,8 @@ class DesktopBridge:
         self._drive_pending_downloads: dict[str, tuple[Any, tuple[str, ...], float]] = {}
         self._command_runner = command_runner or subprocess.run
         self._handlers: dict[str, Callable[[Mapping[str, Any]], Any]] = {
+            'onboarding_status': lambda payload: self._onboarding('status', payload),
+            'onboarding_verify': lambda payload: self._onboarding('verify', payload),
             'speech_provider_status': lambda payload: self._speech_provider_status(payload),
             'school_model_status': lambda payload: self._school_model_api('status', payload),
             'school_model_check': lambda payload: self._school_model_api('check', payload),
@@ -728,6 +733,31 @@ class DesktopBridge:
             "drive_transfers": self._drive_transfers,
             "drive_cancel": self._drive_cancel,
         }
+
+    def _onboarding(self, operation, payload):
+        from sjtu_learning_assistant.onboarding import OnboardingService, OnboardingRuntime, live_canvas_cookies
+        if operation == 'status': _empty_payload(payload)
+        else: _only_keys(payload, {'target'})
+        with self._onboarding_lock:
+            if self._onboarding_checker is None:
+                path = getattr(self._service.settings_store, 'path', None)
+                root = Path(path).parent if isinstance(path, (str, Path)) else APP_SUPPORT_DIR
+                credential_root = root
+                shared_root = os.environ.get('SJTU_VERSION_ROOT')
+                if shared_root:
+                    from sjtu_learning_assistant import __version__
+                    from sjtu_learning_assistant.version_profiles import version_line
+                    shared = Path(shared_root).resolve()
+                    expected = shared / 'version-profiles' / version_line(__version__)
+                    if root.resolve() == APP_SUPPORT_DIR.resolve() == expected:
+                        credential_root = shared
+                self._onboarding_runtime = OnboardingRuntime(root, credential_root=credential_root,
+                    settings=self._service._effective_settings, ai_factory=self._service.ai_client_factory,
+                    canvas_session_loader=lambda: live_canvas_cookies(self._campus_browser))
+                self._onboarding_checker = OnboardingService(root,
+                    identity=self._onboarding_runtime.identity, probe=self._onboarding_runtime.probe)
+            checker = self._onboarding_checker
+        return checker.status() if operation == 'status' else checker.verify(dict(payload))
 
     def _campus_service(self):
         # Mount, connect and broker status may arrive on different RPC threads.
@@ -3178,6 +3208,13 @@ def run_desktop_app() -> int:
         _report_startup_error("错误：缺少 pywebview，请重新安装依赖。")
         return 2
 
+    if sys.platform == "darwin":
+        try:
+            from sjtu_learning_assistant.desktop_web_storage import install_desktop_web_storage
+            install_desktop_web_storage(APP_SUPPORT_DIR)
+        except Exception as exc:
+            _report_startup_error(f"错误：网页存储无法初始化（{safe_message(exc)}）。")
+            return 2
     _install_macos_native_file_drop_hook()
     _install_macos_background_lifecycle()
     try:
@@ -3392,6 +3429,8 @@ def run_desktop_app() -> int:
             _close_quietly("统一登录连接", bridge._jaccount.client.close)
         if bridge is not None and getattr(bridge, "_campus_sso", None) is not None:
             _close_quietly("校园内容连接", bridge._campus_sso.close)
+        if bridge is not None and getattr(bridge, "_onboarding_runtime", None) is not None:
+            _close_quietly("新手连接验证", bridge._onboarding_runtime.close)
         if scheduler is not None:
             _close_quietly("计划调度器", scheduler.stop)
         if backup_manager is not None:

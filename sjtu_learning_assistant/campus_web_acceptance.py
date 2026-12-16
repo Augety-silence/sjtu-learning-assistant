@@ -248,7 +248,7 @@ class CampusAIAcceptance:
                 b=getattr(process,'browser',None)
                 if b is not None:
                     from urllib.parse import urlsplit
-                    native.append({'placement':b.placement,'window_visible':bool(b.window.isVisible()),'surface_hidden':bool(b.host_container.isHidden()),'alive':process.poll() is None,
+                    native.append({'placement':b.placement,'window_visible':bool(b.window is not None and b.window.isVisible()),'has_extra_window':b.window is not None,'surface_hidden':bool(b.host_container.isHidden()),'alive':process.poll() is None,
                                    'horizontal_offset':float(b.host_container.contentView().bounds().origin.x),
                                    'document_width':float(b.web.frame().size.width),
                                    'url_path':urlsplit(str(b.web.URL().absoluteString()) if b.web.URL() else '').path,

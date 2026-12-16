@@ -33,15 +33,12 @@ export function CanvasReadingSettings({
     }
   };
   return (
-    <details className="settings-list">
+    <details className="settings-list course-sync-settings">
       <summary>
-        Canvas 读取范围
+        Canvas 排除课程
         {skipped.length ? ` · 已跳过 ${skipped.length} 门课程` : ""}
       </summary>
-      <p>
-        勾选后，同步时跳过该课程的公告、作业、文件和模块读取，保留已有数据。取消勾选后，下次同步恢复读取。
-      </p>
-      <div className="settings-actions">
+      <div className="settings-actions course-sync-actions">
         <Button
           variant="outline"
           disabled={busy || loading}
@@ -64,8 +61,8 @@ export function CanvasReadingSettings({
           <legend>{term.name}</legend>
           {term.courses.map((course) => (
             <label key={course.id} className="settings-row">
-              <span>
-                {course.name} · {course.id}
+              <span title={`课程 ${course.id} · 排除读取时保留已有数据`}>
+                {course.name}
               </span>
               <input
                 type="checkbox"
