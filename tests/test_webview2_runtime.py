@@ -118,16 +118,31 @@ class RuntimePreparationTests(unittest.TestCase):
             self.assertNotIn("SECRET_TOKEN", str(caught.exception))
 
     def test_signature_file_missing_and_api_errors_remain_distinct(self):
-        for diagnostic in (dict(VALID_SIGNATURE, outcome="file_missing", file_present=False,
-                                signature_status=None, microsoft_publisher=None, timestamp_present=None),
-                           dict(VALID_SIGNATURE, outcome="api_error", signature_status=None,
-                                microsoft_publisher=None, timestamp_present=None)):
+        cases = [dict(VALID_SIGNATURE, outcome="file_missing", file_present=False,
+                      signature_status=None, microsoft_publisher=None, timestamp_present=None)]
+        cases += [dict(VALID_SIGNATURE, outcome=outcome,
+                       file_present=None if outcome == "api_file_error" else True,
+                       signature_status=None, microsoft_publisher=None, timestamp_present=None)
+                  for outcome in sorted(runtime.SIGNATURE_API_ERRORS)]
+        for diagnostic in cases:
             with self.subTest(outcome=diagnostic["outcome"]), mock.patch.object(runtime.subprocess, "run",
                     side_effect=subprocess.CalledProcessError(1, ["secret-path"],
                         output=json.dumps(diagnostic), stderr="SECRET_TOKEN")):
                 with self.assertRaises(runtime.SignatureVerificationError) as caught:
                     runtime.verify_signature(Path("bootstrap.exe"), Path("verify.ps1"))
             self.assertEqual(caught.exception.diagnostic, diagnostic)
+
+    def test_api_failure_metadata_cannot_claim_known_signature_results(self):
+        for outcome in runtime.SIGNATURE_API_ERRORS:
+            for changes in (dict(signature_status="Valid"), dict(microsoft_publisher=True),
+                            dict(timestamp_present=True), dict(file_present=False),
+                            dict(file_present=True if outcome == "api_file_error" else None)):
+                with self.subTest(outcome=outcome, changes=changes):
+                    diagnostic = dict(VALID_SIGNATURE, outcome=outcome,
+                                      file_present=None if outcome == "api_file_error" else True,
+                                      signature_status=None, microsoft_publisher=None, timestamp_present=None)
+                    diagnostic.update(changes)
+                    self.assertIsNone(runtime._signature_diagnostic(json.dumps(diagnostic)))
 
     def test_failure_keeps_safe_download_proof_and_cleans_binary(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -320,13 +335,20 @@ class NativeRuntimeInstallerTests(unittest.TestCase):
 
     def test_native_missing_file_and_api_exception_are_safe_and_distinct(self):
         for body, expected in (("Test-MicrosoftSignature 'SECRET_TOKEN-missing.exe'", "file_missing"),
-                               ("function Test-Path { return $true }\nfunction Get-AuthenticodeSignature { throw 'SECRET_TOKEN /private/path' }\nTest-MicrosoftSignature 'SECRET_TOKEN.exe'", "api_error"),
-                               ("function Test-Path { throw 'SECRET_TOKEN /private/path' }\nTest-MicrosoftSignature 'SECRET_TOKEN.exe'", "api_error")):
+                               ("function Test-Path { return $true }\nfunction Get-AuthenticodeSignature { throw 'SECRET_TOKEN /private/path' }\nTest-MicrosoftSignature 'SECRET_TOKEN.exe'", "api_lookup_error"),
+                               ("function Test-Path { throw 'SECRET_TOKEN /private/path' }\nTest-MicrosoftSignature 'SECRET_TOKEN.exe'", "api_file_error"),
+                               ("function Test-Path { return $true }\nfunction Get-AuthenticodeSignature { return [pscustomobject]@{} }\nTest-MicrosoftSignature 'SECRET_TOKEN.exe'", "api_status_error"),
+                               ("function Test-Path { return $true }\nfunction Get-AuthenticodeSignature { return [pscustomobject]@{ Status='Valid'; SignerCertificate=[pscustomobject]@{}; TimeStamperCertificate=$null } }\nTest-MicrosoftSignature 'SECRET_TOKEN.exe'", "api_publisher_error"),
+                               ("function Test-Path { return $true }\nfunction Get-AuthenticodeSignature { return [pscustomobject]@{ Status='Valid'; SignerCertificate=[pscustomobject]@{ Subject='O=Microsoft Corporation' } } }\nTest-MicrosoftSignature 'SECRET_TOKEN.exe'", "api_timestamp_error")):
             with self.subTest(expected=expected):
                 result = self.run_powershell("try {\n" + body + "\nexit 9 } catch { $_.Exception.Data['WebView2SignatureDiagnostic'] | ConvertTo-Json -Compress }\n")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 text = result.stdout.decode("utf-8", errors="replace").lstrip("\ufeff")
-                self.assertEqual(json.loads(text)["outcome"], expected)
+                diagnostic = json.loads(text)
+                self.assertEqual(diagnostic["outcome"], expected)
+                self.assertIsNone(diagnostic["signature_status"])
+                self.assertIsNone(diagnostic["microsoft_publisher"])
+                self.assertIsNone(diagnostic["timestamp_present"])
                 self.assertNotIn("SECRET_TOKEN", text)
                 self.assertNotIn("private", text)
                 self.assertEqual(result.stderr, b"")

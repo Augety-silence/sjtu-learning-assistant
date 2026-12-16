@@ -39,7 +39,7 @@ function Stop-WebView2SignatureVerification($Diagnostic) {
 function Test-MicrosoftSignature([string]$Path) {
     # 仅记录固定状态和布尔值，证书 Subject、文件路径和 API 异常不进入诊断。
     $diagnostic = [ordered]@{
-        schema = 1; stage = "signature"; outcome = "api_error"
+        schema = 1; stage = "signature"; outcome = "api_file_error"
         file_present = $null; signature_status = $null
         microsoft_publisher = $null; timestamp_present = $null
     }
@@ -52,12 +52,16 @@ function Test-MicrosoftSignature([string]$Path) {
         Stop-WebView2SignatureVerification $diagnostic
     }
     try {
+        $diagnostic.outcome = "api_lookup_error"
         $signature = Get-AuthenticodeSignature -LiteralPath $Path
+        $diagnostic.outcome = "api_status_error"
         $status = [string]$signature.Status
         $known = @("Valid", "UnknownError", "NotSigned", "HashMismatch", "NotTrusted", "NotSupportedFileFormat", "Incompatible")
         $diagnostic.signature_status = if ($status -cin $known) { $status } else { "Unknown" }
+        $diagnostic.outcome = "api_publisher_error"
         $diagnostic.microsoft_publisher = [bool]($null -ne $signature.SignerCertificate -and
             $signature.SignerCertificate.Subject -match '(^|,\s*)O=Microsoft Corporation(,|$)')
+        $diagnostic.outcome = "api_timestamp_error"
         $diagnostic.timestamp_present = [bool]($null -ne $signature.TimeStamperCertificate)
     } catch {
         $diagnostic.signature_status = $null

@@ -19,7 +19,9 @@ MAX_BYTES = 8 * 1024 * 1024
 DOWNLOAD_SECONDS = 90
 SIGNATURE_STATUSES = frozenset({"Valid", "UnknownError", "NotSigned", "HashMismatch",
                                "NotTrusted", "NotSupportedFileFormat", "Incompatible", "Unknown"})
-SIGNATURE_OUTCOMES = frozenset({"valid", "file_missing", "api_error", "rejected"})
+SIGNATURE_API_ERRORS = frozenset({"api_file_error", "api_lookup_error", "api_status_error",
+                                  "api_publisher_error", "api_timestamp_error"})
+SIGNATURE_OUTCOMES = frozenset({"valid", "file_missing", "rejected"}) | SIGNATURE_API_ERRORS
 NOTICE = """Microsoft Edge WebView2 Runtime
 本应用需要 WebView2 显示界面。缺少运行时时，安装器将安装从微软取得的运行时。
 运行时受微软许可条款约束，并会自动更新；SmartScreen 可能向微软发送安全检查信息。
@@ -120,9 +122,13 @@ def _signature_diagnostic(output: str | None) -> dict | None:
             type(value["microsoft_publisher"]) is bool and type(value["timestamp_present"]) is bool and
             (value["signature_status"] != "Valid" or value["microsoft_publisher"] is False)):
         return None
-    if value["outcome"] == "api_error" and any(value[key] is not None for key in
-            ("signature_status", "microsoft_publisher", "timestamp_present")):
-        return None
+    if value["outcome"] in SIGNATURE_API_ERRORS:
+        if any(value[key] is not None for key in ("signature_status", "microsoft_publisher", "timestamp_present")):
+            return None
+        if value["outcome"] == "api_file_error" and value["file_present"] is not None:
+            return None
+        if value["outcome"] != "api_file_error" and value["file_present"] is not True:
+            return None
     return value
 
 

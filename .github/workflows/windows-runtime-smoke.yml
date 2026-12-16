@@ -23,6 +23,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Record public Windows PowerShell Authenticode API metadata
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          [ordered]@{
+            powershell_version = $PSVersionTable.PSVersion.ToString()
+            authenticode_parameters = @((Get-Command Get-AuthenticodeSignature -CommandType Cmdlet).Parameters.Keys | Sort-Object)
+            signature_properties = @([System.Management.Automation.Signature].GetProperties().Name | Sort-Object -Unique)
+          } | ConvertTo-Json -Depth 3
       - name: Verify runtime diagnostics with native Windows PowerShell
         shell: pwsh
         timeout-minutes: 2
