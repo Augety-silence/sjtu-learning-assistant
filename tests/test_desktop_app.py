@@ -867,7 +867,7 @@ class DesktopStartupLifecycleTests(unittest.TestCase):
         self.assertIn("addEventListener('drop',h,{capture:true})", script)
         self.assertIn('p._eventHandlers["handler123"]', script)
 
-    def _run_windows_frontend_fixture(self, invalid_resources=False, backend_error=None):
+    def _run_windows_frontend_fixture(self, invalid_resources=False, backend_error=None, settings_error=None, service_error=None):
         from sjtu_learning_assistant.frontend_startup import FrontendResourceError
 
         order = list()
@@ -875,6 +875,7 @@ class DesktopStartupLifecycleTests(unittest.TestCase):
         engine.dialect.name = "postgresql"
         dashboard, learning, scheduler, backup_manager = Mock(), Mock(), Mock(), Mock()
         dashboard.settings_store.load.return_value = SimpleNamespace(mail_account="synthetic")
+        dashboard.settings_store.load.side_effect = settings_error
         loader = Mock()
         window = SimpleNamespace(uid='windows-startup', evaluate_js=Mock())
         loader.attach.side_effect = lambda value: order.append("attach")
@@ -897,7 +898,7 @@ class DesktopStartupLifecycleTests(unittest.TestCase):
             patch("desktop_app._install_recording_asr_quit_guard", side_effect=lambda *args: order.append("quit_guard")),
             patch("desktop_app._static_index_url", side_effect=AssertionError("Windows must not use file URLs")),
             patch("desktop_app.create_database_engine", return_value=engine),
-            patch("desktop_app.DashboardService", return_value=dashboard),
+            patch("desktop_app.DashboardService", return_value=dashboard, side_effect=service_error),
             patch("desktop_app.DesktopLearningService", return_value=learning),
             patch("desktop_app.BackupManager", return_value=backup_manager),
             patch("desktop_app.DiagnosticBundleService"),
@@ -915,6 +916,31 @@ class DesktopStartupLifecycleTests(unittest.TestCase):
             scheduler=scheduler, backup=backup_manager, loader=loader,
             loader_factory=loader_factory, webview=webview, window=window, report=report,
         )
+
+    def test_windows_unreadable_settings_report_preserves_cleanup_before_gui(self):
+        from sjtu_learning_assistant.local_settings import SettingsError
+
+        for stage in ("service", "settings"):
+            with self.subTest(stage=stage):
+                error = SettingsError("password=synthetic-private; C:\\Users\\private\\settings.json")
+                options = {"service_error" if stage == "service" else "settings_error": error}
+                fixture = self._run_windows_frontend_fixture(**options)
+                self.assertEqual(2, fixture.code)
+                fixture.webview.create_window.assert_not_called()
+                fixture.webview.start.assert_not_called()
+                fixture.report.assert_called_once()
+                message = fixture.report.call_args.args[0]
+                self.assertIn("读取权限", message)
+                self.assertIn("原配置已保留", message)
+                self.assertNotIn("synthetic-private", message)
+                self.assertNotIn("C:\\Users", message)
+                fixture.engine.dispose.assert_called_once_with()
+                if stage == "settings":
+                    fixture.dashboard.close.assert_called_once_with()
+                    fixture.learning.close.assert_called_once_with()
+                else:
+                    fixture.dashboard.close.assert_not_called()
+                    fixture.learning.close.assert_not_called()
 
     def test_windows_loader_precedes_latest_background_startup_and_preserves_cleanup(self):
         from sjtu_learning_assistant.frontend_startup import BOOTSTRAP_HTML

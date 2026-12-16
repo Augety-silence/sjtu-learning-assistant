@@ -3488,6 +3488,15 @@ def run_desktop_app() -> int:
                 )
             return 2
         return 0
+    except SettingsError as exc:
+        # 配置拒读不能在无控制台的发行包中无提示退出；保留原配置。
+        LOGGER.warning("本地配置启动失败；exception_type=%s", type(exc).__name__)
+        _report_startup_error(
+            "本地配置无法加载。请检查应用数据目录中 settings.json 的读取权限，"
+            "以及配置的目录和环境变量是否有效，再重新打开应用。"
+            "原配置已保留。诊断入口：应用数据目录中的 logs/desktop.log。"
+        )
+        return 2
     finally:
         def _close_quietly(name: str, closer: Callable[[], Any]) -> None:
             try:

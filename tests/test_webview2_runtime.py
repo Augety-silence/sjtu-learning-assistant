@@ -470,15 +470,39 @@ try { Test-MicrosoftSignature 'SECRET_TOKEN.exe'; exit 9 } catch {
         self.assertEqual(caught.exception.diagnostic["exception_chain"], [])
 
     def test_native_owned_powershell_isolates_child_and_keeps_other_environment(self):
-        body = r"""$native = [System.IO.Path]::Combine($env:SystemRoot, 'System32\WindowsPowerShell\v1.0\powershell.exe')
-$env:PSModulePath = 'untrusted-parent-module-path'
-$env:WEBVIEW2_PRESERVED = 'yes'
-$arguments = '-NoLogo -NoProfile -NonInteractive -Command "if ($env:PSModulePath -eq [System.IO.Path]::Combine($PSHOME, ''Modules'') -and $env:WEBVIEW2_PRESERVED -eq ''yes'') { exit 0 } else { exit 23 }"'
-Invoke-OwnedProcess $native $arguments 10
-if ($env:PSModulePath -ne 'untrusted-parent-module-path') { throw 'parent environment changed' }
+        import base64
+
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "owned-environment.json"
+            child = r"""$ErrorActionPreference = 'Stop'
+$paths = @($env:PSModulePath -split ';')
+$builtin = [System.IO.Path]::Combine($PSHOME, 'Modules')
+$pwshModules = [System.IO.Path]::Combine([System.IO.Path]::GetDirectoryName((Get-Command pwsh -CommandType Application).Source), 'Modules')
+$result = [ordered]@{
+    builtin_present = [bool]($paths -contains $builtin)
+    polluted_path_absent = [bool]($paths -notcontains 'untrusted-parent-module-path')
+    ps7_modules_absent = [bool]($paths -notcontains $pwshModules)
+    other_environment_preserved = [bool]($env:WEBVIEW2_PRESERVED -eq 'yes' -and $env:WEBVIEW2_PS7_PROBE -eq $pwshModules)
+}
 """
-        result = self.run_powershell(body)
-        self.assertEqual(result.returncode, 0, result.stderr)
+            child += "[System.IO.File]::WriteAllText('" + str(report).replace("'", "''") + "', ($result | ConvertTo-Json -Compress))\n"
+            child += "if (-not ($result.builtin_present -and $result.polluted_path_absent -and $result.ps7_modules_absent -and $result.other_environment_preserved)) { exit 23 }\nexit 0\n"
+            encoded = base64.b64encode(child.encode("utf-16-le")).decode("ascii")
+            body = r"""$native = [System.IO.Path]::Combine($env:SystemRoot, 'System32\WindowsPowerShell\v1.0\powershell.exe')
+$pwshModules = [System.IO.Path]::Combine([System.IO.Path]::GetDirectoryName((Get-Command pwsh -CommandType Application).Source), 'Modules')
+$polluted = 'untrusted-parent-module-path;' + $pwshModules
+$env:PSModulePath = $polluted
+$env:WEBVIEW2_PRESERVED = 'yes'
+$env:WEBVIEW2_PS7_PROBE = $pwshModules
+"""
+            body += "Invoke-OwnedProcess $native '-NoLogo -NoProfile -NonInteractive -EncodedCommand " + encoded + "' 10\n"
+            body += "if ($env:PSModulePath -ne $polluted) { throw 'parent environment changed' }\n"
+            result = self.run_powershell(body)
+            self.assertTrue(report.is_file(), "child environment checks did not produce a report")
+            checks = json.loads(report.read_text(encoding="utf-8-sig"))
+        self.assertEqual(checks, dict(builtin_present=True, polluted_path_absent=True,
+                                      ps7_modules_absent=True, other_environment_preserved=True))
+        self.assertEqual(result.returncode, 0, "native owned process environment checks failed")
 
     def test_native_owned_process_nonzero_is_failure(self):
         result = self.run_powershell("try { Invoke-OwnedProcess (Join-Path $env:SystemRoot 'System32\\cmd.exe') '/c exit 23' 2; exit 9 } catch { exit 0 }\n")

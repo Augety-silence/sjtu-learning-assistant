@@ -14,7 +14,47 @@ import sqlite3
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.verify_windows_campus_bundle import verify_bundle
+from scripts import verify_windows_normal_startup as normal_startup
 from sjtu_learning_assistant import __version__
+
+
+def verify_installed_normal_startup(application: Path, output: Path) -> dict:
+    """复用正常启动 worker：自有 Job、独立空白资料根及正常关窗均由原门禁验收。"""
+    if sys.platform != "win32" or os.environ.get("GITHUB_ACTIONS") != "true":
+        raise RuntimeError("安装后正常启动验收仅在隔离 Windows CI runner 中运行。")
+    if (not application.is_absolute() or application.name != "SJTU Learning Assistant.exe"
+            or application.is_symlink() or not application.is_file()
+            or not output.is_absolute() or output.exists() or output.is_symlink()
+            or output.is_relative_to(application.parent)):
+        raise ValueError("正常启动验收必须使用安装后的真实程序及独立的新报告路径。")
+    try:
+        indices = [path for path in (
+            application.parent / "_internal/dashboard-web/dist/index.html",
+            application.parent / "dashboard-web/dist/index.html")
+            if path.is_file() and not path.is_symlink()]
+        if not indices:
+            raise normal_startup.GateError("resources", "invalid_input")
+        index = indices[0]
+        executable_sha = normal_startup.file_hash(application)
+        frontend_sha = normal_startup.file_hash(index)
+        command = [sys.executable, str(Path(normal_startup.__file__).resolve()),
+                   "--bundle", str(application.parent), "--output", str(output), "--worker"]
+        # 不套 subprocess.run 的进程存活检查；此 supervisor 保留 worker 硬期限、
+        # 超时后自有树回收及完整 clean/corrupt-cache 正常关闭证据的严格校验。
+        proof = normal_startup.supervise_worker(command, output)
+        if proof.get("ok") is True and (
+                proof.get("executable_sha256") != executable_sha
+                or proof.get("frontend_sha256") != frontend_sha
+                or application.is_symlink() or index.is_symlink()
+                or normal_startup.file_hash(application) != executable_sha
+                or normal_startup.file_hash(index) != frontend_sha):
+            raise normal_startup.GateError("resources", "resources_changed")
+        return proof
+    except normal_startup.GateError as error:
+        return normal_startup.failure_report(error.stage, error.reason)
+    except Exception:
+        # 安装失败报告只保存固定阶段，不附带用户路径、原异常文本或服务回执。
+        return normal_startup.failure_report("environment", "unexpected_failure")
 
 
 def verify_installed_bootstrap(application: Path, cold_root: Path, output: Path) -> dict:
@@ -101,7 +141,10 @@ def verify_setup(setup: Path, bundle: Path, output: Path) -> dict:
               "non_program_files_preserved": False, "data_preserved_after_first_install": False,
               "data_preserved_after_second_install": False, "data_preserved_after_office": False,
               "installed_campus_check": False, "installed_campus_proof": None,
-              "installed_bootstrap_check": False, "installed_bootstrap_proof": None}
+              "installed_bootstrap_check": False, "installed_bootstrap_proof": None,
+              "installed_normal_startup_check": False, "installed_normal_startup_proof": None,
+              "installed_main_invoked": False, "installed_backend_check": False,
+              "data_preserved_after_normal_startup": False}
     with tempfile.TemporaryDirectory(prefix="sjtu-setup-") as temporary:
         root = Path(temporary)
         installed = root / "中文安装 目录" / "学习助手"
@@ -153,12 +196,29 @@ def verify_setup(setup: Path, bundle: Path, output: Path) -> dict:
             report["installed_bootstrap_proof"] = verify_installed_bootstrap(
                 application, root / "首次启动 空白资料根", root / "bootstrap-result.json")
             report["installed_bootstrap_check"] = True
+            report["installed_normal_startup_proof"] = verify_installed_normal_startup(
+                application, root / "normal-startup-result.json")
+            normal_proof = report["installed_normal_startup_proof"]
+            cases = normal_proof.get("cases", {})
+            report["installed_main_invoked"] = any(
+                case.get("normal_gui_invoked") is True for case in cases.values())
+            report["installed_normal_startup_check"] = normal_proof.get("ok") is True
+            report["installed_backend_check"] = (report["installed_normal_startup_check"]
+                and set(cases) == {"clean", "corrupt-cache"}
+                and all(all(case.get(key) is True for key in (
+                    "app_shell", "bridge_ready", "real_bridge_readback", "window_and_page_owned",
+                    "argv_no_parameters", "normal_closed", "owned_children_reaped"))
+                    for case in cases.values()))
+            report["data_preserved_after_normal_startup"] = all(
+                digest(path) == expected for path, expected in sentinels.items())
             report["configuration_preserved"] = all(digest(path) == expected for path, expected in sentinels.items())
             report["ok"] = all(report[name] is True for name in (
                 "unicode_space_path", "configuration_preserved", "resources_match",
                 "obsolete_internal_removed", "installed_app_check", "non_program_files_preserved",
                 "data_preserved_after_first_install", "data_preserved_after_second_install",
-                "data_preserved_after_office", "installed_campus_check", "installed_bootstrap_check"))
+                "data_preserved_after_office", "installed_campus_check", "installed_bootstrap_check",
+                "installed_normal_startup_check", "installed_main_invoked", "installed_backend_check",
+                "data_preserved_after_normal_startup"))
             if not report["ok"]:
                 raise RuntimeError("真实 Setup 安装/覆盖/配置保留验证失败。")
         finally:

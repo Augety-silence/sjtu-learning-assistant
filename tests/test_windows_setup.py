@@ -10,7 +10,26 @@ from unittest import mock
 from contextlib import closing
 import sqlite3
 
-from scripts.verify_windows_setup import run_setup, verify_setup, verify_installed_bootstrap, __version__
+from scripts.verify_windows_setup import (run_setup, verify_setup, verify_installed_bootstrap,
+                                         verify_installed_normal_startup, normal_startup, __version__)
+
+
+def normal_proof(executable_sha="a" * 64, frontend_sha="b" * 64):
+    profile = dict(version=__version__, line=".".join(__version__.split(".")[:2]),
+        database_seed="empty", sqlite_integrity="ok", sqlite_revision=normal_startup.expected_schema_version(),
+        empty_learning_tables=True, settings_json_present=False)
+    launch = dict(ok=True, stage="complete", reason="ok", normal_gui_invoked=True,
+        argv_no_parameters=True, app_shell=True, bridge_ready=True, real_bridge_readback=True,
+        window_and_page_owned=True, normal_closed=True, owned_children_reaped=True, profile=profile)
+    clean = dict(launch, executable_sha256=executable_sha, frontend_sha256=frontend_sha,
+                 synthetic_only=True, cache_seed="none")
+    corrupt = dict(launch, executable_sha256=executable_sha, frontend_sha256=frontend_sha,
+        synthetic_only=True, cache_seed="null_after_normal_bootstrap", bootstrap=dict(launch), cache_preserved=True)
+    return dict(schema_version=1, check="windows_normal_startup", ok=True, version=__version__,
+        stage="complete", reason="ok", executable_sha256=executable_sha, frontend_sha256=frontend_sha,
+        scope=dict(synthetic_only=True, real_school_accounts_used=False, paid_operations_requested=False,
+                   bridge_actions=["settings_status", "overview"], debug_port_ci_only=True),
+        cases={"clean": clean, "corrupt-cache": corrupt})
 
 
 class WindowsSetupTests(unittest.TestCase):
@@ -33,7 +52,7 @@ class WindowsSetupTests(unittest.TestCase):
                 verify_setup(Path("setup.exe"), Path("bundle"), Path("report.json"))
 
     def exercise_isolated_setup(self, *, mutate_settings=False, gui_failure=False, gui_mutates_settings=False,
-                               bootstrap_failure=False):
+                               bootstrap_failure=False, normal_failure=None, normal_mutates_settings=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             setup = root / "setup.exe"
@@ -79,14 +98,26 @@ class WindowsSetupTests(unittest.TestCase):
                     raise RuntimeError("安装后 bootstrap 失败。")
                 return {"normal_gui_invoked": False, "sqlite_integrity": "ok"}
 
+            def normal(executable, normal_output):
+                self.assertEqual(executable.name, "SJTU Learning Assistant.exe")
+                self.assertIn("中文安装 目录", str(executable))
+                self.assertFalse(normal_output.exists())
+                self.assertFalse(normal_output.is_relative_to(state["data_root"]))
+                if normal_mutates_settings:
+                    (state["data_root"] / "version-profiles/2.1/settings.json").write_text("{}")
+                if normal_failure:
+                    return normal_failure
+                return normal_proof()
+
             with mock.patch("scripts.verify_windows_setup.sys.platform", "win32"), \
                  mock.patch.dict("os.environ", {"GITHUB_ACTIONS": "true"}), \
                  mock.patch.dict("sys.modules", {"winreg": registry}), \
                  mock.patch("scripts.verify_windows_setup.run_setup", side_effect=install) as install_mock, \
                  mock.patch("scripts.verify_windows_setup.subprocess.run", side_effect=office), \
                  mock.patch("scripts.verify_windows_setup.verify_bundle", side_effect=campus) as campus_mock, \
-                 mock.patch("scripts.verify_windows_setup.verify_installed_bootstrap", side_effect=bootstrap) as bootstrap_mock:
-                if mutate_settings or gui_failure or gui_mutates_settings or bootstrap_failure:
+                 mock.patch("scripts.verify_windows_setup.verify_installed_bootstrap", side_effect=bootstrap) as bootstrap_mock, \
+                 mock.patch("scripts.verify_windows_setup.verify_installed_normal_startup", side_effect=normal) as normal_mock:
+                if mutate_settings or gui_failure or gui_mutates_settings or bootstrap_failure or normal_failure or normal_mutates_settings:
                     with self.assertRaises(ValueError if gui_failure else RuntimeError):
                         verify_setup(setup, bundle, output)
                 else:
@@ -97,6 +128,10 @@ class WindowsSetupTests(unittest.TestCase):
                 bootstrap_mock.assert_not_called()
             else:
                 bootstrap_mock.assert_called_once()
+            if gui_failure or bootstrap_failure:
+                normal_mock.assert_not_called()
+            else:
+                normal_mock.assert_called_once()
             return json.loads(output.read_text())
 
     def test_installed_validation_uses_real_profile_shape_and_preserves_files(self):
@@ -111,6 +146,11 @@ class WindowsSetupTests(unittest.TestCase):
         self.assertTrue(report["non_program_files_preserved"])
         self.assertTrue(report["resources_match"])
         self.assertTrue(report["obsolete_internal_removed"])
+        self.assertTrue(report["installed_normal_startup_check"])
+        self.assertTrue(report["installed_main_invoked"])
+        self.assertTrue(report["installed_backend_check"])
+        self.assertTrue(report["data_preserved_after_normal_startup"])
+        self.assertEqual(report["installed_normal_startup_proof"], normal_proof())
 
     def test_installed_application_mutating_config_fails_validation(self):
         report = self.exercise_isolated_setup(mutate_settings=True)
@@ -133,6 +173,33 @@ class WindowsSetupTests(unittest.TestCase):
         report = self.exercise_isolated_setup(bootstrap_failure=True)
         self.assertTrue(report["installed_campus_check"])
         self.assertFalse(report["installed_bootstrap_check"])
+        self.assertFalse(report["ok"])
+
+    def test_installed_normal_startup_failure_preserves_safe_proof_and_fails_setup(self):
+        proof = normal_startup.failure_report("environment", "timeout")
+        report = self.exercise_isolated_setup(normal_failure=proof)
+        self.assertFalse(report["ok"])
+        self.assertTrue(report["installed_campus_check"])
+        self.assertTrue(report["installed_bootstrap_check"])
+        self.assertFalse(report["installed_normal_startup_check"])
+        self.assertFalse(report["installed_main_invoked"])
+        self.assertFalse(report["installed_backend_check"])
+        self.assertEqual(report["installed_normal_startup_proof"], proof)
+
+    def test_failed_normal_close_cannot_be_reported_as_installed_backend_success(self):
+        proof = normal_proof()
+        proof["ok"] = False
+        proof["cases"]["clean"]["normal_closed"] = False
+        report = self.exercise_isolated_setup(normal_failure=proof)
+        self.assertTrue(report["installed_main_invoked"])
+        self.assertFalse(report["installed_backend_check"])
+        self.assertFalse(report["ok"])
+
+    def test_configuration_is_checked_after_installed_normal_startup(self):
+        report = self.exercise_isolated_setup(normal_mutates_settings=True)
+        self.assertTrue(report["installed_normal_startup_check"])
+        self.assertFalse(report["configuration_preserved"])
+        self.assertFalse(report["data_preserved_after_normal_startup"])
         self.assertFalse(report["ok"])
 
 
@@ -241,3 +308,144 @@ class InstalledBootstrapTests(unittest.TestCase):
                     verify_installed_bootstrap(root / "app.exe", root / "new cold", output)
             self.assertEqual(existing.read_text(), "keep")
             runner.assert_not_called()
+
+
+class InstalledNormalStartupTests(unittest.TestCase):
+    def exercise(self, *, change=None, process_failure=None, returncode=0, mutate=None):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bundle = root / "中文安装 目录" / "学习助手"
+            frontend = bundle / "_internal/dashboard-web/dist"
+            (frontend / "assets").mkdir(parents=True)
+            application = bundle / "SJTU Learning Assistant.exe"
+            application.write_bytes(b"synthetic-installed-executable")
+            index = frontend / "index.html"
+            index.write_text('<!doctype html><script src="assets/app.js"></script>', encoding="utf-8")
+            resource = frontend / "assets/app.js"
+            resource.write_text("synthetic-react-resource", encoding="utf-8")
+            output = root / "normal-proof.json"
+            expected = normal_proof(normal_startup.file_hash(application), normal_startup.file_hash(index))
+            if change:
+                change(expected)
+            process = mock.Mock()
+            process.wait.return_value = returncode
+            if process_failure:
+                process.wait.side_effect = [process_failure, -9]
+            supervisor = normal_startup.supervise_worker
+
+            def spawn(command, **kwargs):
+                self.assertEqual(command, [normal_startup.sys.executable,
+                    str(Path(normal_startup.__file__).resolve()), "--bundle", str(bundle),
+                    "--output", str(output), "--worker"])
+                self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
+                self.assertEqual(kwargs["stdout"], subprocess.DEVNULL)
+                self.assertEqual(kwargs["stderr"], subprocess.DEVNULL)
+                output.write_text(json.dumps(expected), encoding="utf-8")
+                if mutate == "executable":
+                    application.write_bytes(b"changed-after-launch")
+                if mutate == "index":
+                    index.write_text("changed-after-launch", encoding="utf-8")
+                return process
+
+            def controlled(command, result):
+                return supervisor(command, result, popen=spawn)
+
+            with mock.patch("scripts.verify_windows_setup.sys.platform", "win32"), \
+                 mock.patch.dict("os.environ", {"GITHUB_ACTIONS": "true"}), \
+                 mock.patch.object(normal_startup, "supervise_worker", side_effect=controlled) as runner:
+                proof = verify_installed_normal_startup(application, output)
+            runner.assert_called_once()
+            self.assertEqual(process.wait.call_args_list[0], mock.call(timeout=115))
+            if process_failure:
+                process.kill.assert_called_once_with()
+                self.assertEqual(process.wait.call_args_list[-1], mock.call(timeout=4))
+            else:
+                process.kill.assert_not_called()
+            return proof, expected
+
+    def test_installed_executable_reuses_complete_owned_worker_proof(self):
+        proof, expected = self.exercise()
+        self.assertEqual(proof, expected)
+        self.assertTrue(proof["ok"])
+        self.assertTrue(proof["cases"]["clean"]["argv_no_parameters"])
+        self.assertTrue(proof["cases"]["corrupt-cache"]["bootstrap"]["normal_closed"])
+        self.assertTrue(proof["cases"]["corrupt-cache"]["cache_preserved"])
+
+    def test_incomplete_or_wrong_native_success_is_rejected_by_existing_supervisor(self):
+        changes = (
+            lambda value: value["cases"].pop("corrupt-cache"),
+            lambda value: value["cases"]["clean"].update(normal_closed=False),
+            lambda value: value["cases"]["clean"].update(window_and_page_owned=False),
+            lambda value: value["cases"]["clean"].update(real_bridge_readback=False),
+            lambda value: value["cases"]["corrupt-cache"]["bootstrap"].update(argv_no_parameters=False),
+            lambda value: value["cases"]["corrupt-cache"].update(cache_preserved=False),
+            lambda value: value["scope"].update(real_school_accounts_used=True),
+            lambda value: value.update(version="0.0.0"),
+        )
+        for change in changes:
+            with self.subTest(change=change):
+                proof, _ = self.exercise(change=change)
+                self.assertFalse(proof["ok"])
+
+    def test_installed_hash_mismatch_and_post_launch_changes_are_rejected(self):
+        def wrong_hash(value):
+            value["executable_sha256"] = "c" * 64
+            for case in value["cases"].values():
+                case["executable_sha256"] = "c" * 64
+        def wrong_frontend(value):
+            value["frontend_sha256"] = "d" * 64
+            for case in value["cases"].values():
+                case["frontend_sha256"] = "d" * 64
+        for change, mutate in ((wrong_hash, None), (wrong_frontend, None),
+                               (None, "executable"), (None, "index")):
+            with self.subTest(mutate=mutate, change=change):
+                proof, _ = self.exercise(change=change, mutate=mutate)
+                self.assertFalse(proof["ok"])
+                self.assertEqual((proof["stage"], proof["reason"]), ("resources", "resources_changed"))
+
+    def test_timeout_reaps_owned_worker_and_rejects_preexisting_success(self):
+        proof, _ = self.exercise(process_failure=subprocess.TimeoutExpired("synthetic", 115))
+        self.assertEqual(proof, normal_startup.failure_report("environment", "timeout"))
+
+    def test_nonzero_worker_cannot_claim_installed_normal_success(self):
+        proof, _ = self.exercise(returncode=2)
+        self.assertFalse(proof["ok"])
+
+    def test_invalid_inputs_and_non_ci_are_refused_before_worker(self):
+        with tempfile.TemporaryDirectory() as directory, \
+             mock.patch.object(normal_startup, "supervise_worker") as worker:
+            root = Path(directory)
+            application = root / "installed" / "SJTU Learning Assistant.exe"
+            application.parent.mkdir()
+            application.write_bytes(b"synthetic")
+            output = root / "result.json"
+            with mock.patch.dict("os.environ", {"GITHUB_ACTIONS": "false"}):
+                with self.assertRaises(RuntimeError):
+                    verify_installed_normal_startup(application, output)
+            with mock.patch("scripts.verify_windows_setup.sys.platform", "win32"), \
+                 mock.patch.dict("os.environ", {"GITHUB_ACTIONS": "true"}):
+                for candidate, result in ((Path("app.exe"), output), (application, Path("relative.json")),
+                        (application, application.parent / "report.json"), (root / "missing.exe", output)):
+                    with self.subTest(candidate=candidate, result=result), self.assertRaises(ValueError):
+                        verify_installed_normal_startup(candidate, result)
+                output.write_text("keep", encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    verify_installed_normal_startup(application, output)
+                self.assertEqual(output.read_text(), "keep")
+            worker.assert_not_called()
+
+    def test_unexpected_worker_exception_is_safely_reported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            application = root / "installed" / "SJTU Learning Assistant.exe"
+            application.parent.mkdir()
+            application.write_bytes(b"synthetic")
+            frontend = application.parent / "_internal/dashboard-web/dist"
+            frontend.mkdir(parents=True)
+            (frontend / "index.html").write_text("synthetic-index", encoding="utf-8")
+            with mock.patch("scripts.verify_windows_setup.sys.platform", "win32"), \
+                 mock.patch.dict("os.environ", {"GITHUB_ACTIONS": "true"}), \
+                 mock.patch.object(normal_startup, "supervise_worker", side_effect=RuntimeError("Bearer private-token /private/user")):
+                proof = verify_installed_normal_startup(application, root / "result.json")
+            self.assertEqual(proof, normal_startup.failure_report("environment", "unexpected_failure"))
+            self.assertNotIn("private-token", json.dumps(proof))
