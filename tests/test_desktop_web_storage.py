@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 from pathlib import Path
 import pytest
@@ -12,7 +13,8 @@ def test_fresh_profiles_are_isolated_and_restarts_preserve_identity(tmp_path):
     assert first and second and first != second
     assert desktop_store_identity(one) == first
     assert desktop_store_identity(two) == second
-    assert (one/PROFILE_NAME).stat().st_mode & 0o777 == 0o600
+    if os.name != "nt":
+        assert (one/PROFILE_NAME).stat().st_mode & 0o777 == 0o600
 
 
 def test_removing_test_profile_creates_new_blank_store(tmp_path):

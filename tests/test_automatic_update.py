@@ -1,5 +1,6 @@
 """有意义的升级边界测试：字节校验、取消、平台选择与原子回退。"""
 import hashlib
+import os
 import json
 import io
 import tempfile
@@ -399,6 +400,7 @@ class InstallBackupCleanupTests(unittest.TestCase):
         self.assertEqual([], result['deleted'])
         self.assertTrue(result['error'])
 
+    @unittest.skipIf(os.name == "nt", "POSIX mkfifo unavailable on Windows")
     def test_cleanup_refuses_non_regular_identity_without_opening_it(self):
         import os
         self.bundle(self.target, version='2.1.2')

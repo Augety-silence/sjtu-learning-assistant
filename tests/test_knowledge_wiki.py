@@ -311,7 +311,7 @@ class KnowledgeWikiTests(unittest.TestCase):
         from urllib.parse import quote
         from sjtu_learning_assistant.knowledge_wiki import _hash
         body = index_path.read_text().replace(quote(readable.name), legacy.name)
-        index_path.write_text(body, encoding="utf-8")
+        index_path.write_text(body, encoding="utf-8", newline="\n")
         index["sha256"] = _hash(body)
         self.wiki._persist(state)
         before = {p: p.read_bytes() for p in (legacy, index_path)}
@@ -354,7 +354,7 @@ class KnowledgeWikiTests(unittest.TestCase):
         page = state["courses"][group["id"]]["pages"][0]
         path = self.target / page["relative_path"]
         legacy = path.read_text().replace("本版本发布时覆盖：", "当前 Wiki 发布来源：")
-        path.write_text(legacy, encoding="utf-8")
+        path.write_text(legacy, encoding="utf-8", newline="\n")
         page["sha256"] = _hash(legacy)
         self.wiki._persist(state)
         self.add("春/数据库/课件/待处理.pdf", "原始正文", "pending")
