@@ -3556,6 +3556,14 @@ def run_desktop_app() -> int:
         )
         return 2
     except JAccountError as exc:
+        if exc.code == "invalid_tls_configuration":
+            LOGGER.warning("TLS 初始化启动失败；exception_type=%s", type(exc).__name__)
+            _report_startup_error(
+                "TLS 初始化失败。请检查 SSL_CERT_FILE 和 SSL_CERT_DIR 指定的证书文件、目录及读取权限；"
+                "未配置这些变量时，请修复应用安装后重试。"
+                "原配置已保留。诊断入口：应用数据目录中的 logs/desktop.log。"
+            )
+            return 2
         if exc.code != "invalid_proxy_configuration":
             raise
         LOGGER.warning("系统代理配置启动失败；exception_type=%s", type(exc).__name__)

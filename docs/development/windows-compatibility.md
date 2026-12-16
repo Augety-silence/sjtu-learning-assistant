@@ -197,3 +197,17 @@ Actions49922531964同提交Linux3711项/1380子测试通过、25项平台跳过�
 完整候选 8f2a6fb / Actions 49925610924 的 macOS 任务和 Linux 全量通过；Windows 源码原生 15 项、运行库准备与目录权限检查通过，全量为 3708 passed、37 skipped、1398 subtests，仅两项测试夹具失败，打包和发布未执行。SQLite 连接上下文只提交而不关闭，Windows 删除缺库场景的数据库触发 WinError 32；假 WebSocket 服务发送 ping 与响应后未读取真实客户端 Pong 即关 socket，Windows 触发 WinError 10053。二者不是本次产品启动异常，不能通过忽略异常或改产品期限掩盖。
 
 夹具明确关闭 SQLite 连接，保留缺库拒绝及库不存在检查；假服务实际读取并验证 masked Pong，再有界等待客户端正常 EOF，确保服务线程回收。产品正常启动脚本、异常处理、重试与客户端期限不变。本机关联两文件 53 passed；独立 Windows source smoke 加入正常启动夹具与 push 路径，先在目标系统确认，再重跑同一提交双端发行。最终冻结 EXE 与安装后无参数 gate 尚需通过后才可替换公开 2.1.5。
+
+
+## TLS 初始化与另一处 SQLite 夹具
+
+持续扫描用 HTTPX 0.28.1 真实构造器复现：SSL_CERT_FILE 指向丢失文件、损坏证书或目录时分别抛出 FileNotFoundError、SSLError 或 IsADirectoryError，原入口在窗口创建前退出且没有提示。仅未注入 client 时显式通过 HTTPX 公开 create_ssl_context(verify=True, trust_env=True) 建立 TLS 窄边界；其中 OSError 给固定安全提示并返回 2，再把有效 context 交给原 Client。证书验证、主机名验证、环境代理、15 秒请求期限与禁止自动跳转均保留；不移除 SSL 变量、不降级验证，其他 Client IO 或非 IO 构造错误原样传播。有效证书文件、证书目录、默认 CA、注入 client、真实 parser 失败及组件清理均有隔离回归。此证据不表示用户当前机器具有坏证书变量。
+
+SQLiteIntegrationTests 的 read_alembic_revision 同样只使用提交上下文：实际 helper 返回后 FD 从 0 到 1，GC 后回到 0；独立连接不属于 engine.dispose 管理。该只读 helper 改为 closing，正常与缺表提前返回均即时关闭；不更改产品事务。Mac 合成 Windows 测试的临时根先 resolve，避免系统 /var 别名被误判为用户链接；产品路径验证不变。整合五文件 149 passed、141 subtests，本机文档与秘密扫描另作检查；最终 Windows 与双端发行仍需同提交重新验证。
+
+
+## 截图对应的旧 EBWebView 拒写必须独立验收
+
+现有 clean/corrupt-cache 正常启动两场景不制造旧 WebView2 拒写；即使通过，也不能单独证明截图的目录失败已恢复。新增独立冻结 EXE 检查，不改原两场景和22文件证据合同：私有中文资料根预建有效版本 metadata、历史与学习资料标记，仅对旧 EBWebView 施加当前用户拒写 ACL；确认真实拒写后，复用原 Job、窗口/端口/CDP归属、main/backend回读和正常 WM_CLOSE。仅查询本次私有 Job 中已核身份的 Edge 主进程，读取实际 user-data-dir，必须匹配备用路径并避开旧目录。
+
+控制进程在成功、失败或 worker 超时后恢复精确原 ACL，并核历史与学习标记字节；报告绑定实际 EXE/index 哈希，不记录私人路径。worker115秒/回收4秒、每次ACL操作15秒，发行独立步骤3分钟，失败不能发布。系统PS5子进程移除继承模块变量后固定自身内置Modules，父环境保持。独立30项及发行110项/361子测试通过；NtQuery与真实ACL、最终冻结/安装路径仍由下一同提交完整Windows发行确认。有效TLS与代理8场景及MemoryBIO无网络握手另证行为保持，默认不受信CA与错误主机名继续拒绝。

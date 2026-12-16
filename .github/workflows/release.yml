@@ -314,6 +314,21 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           if (-not (Test-Path -LiteralPath $env:SJTU_MSYS2_BASH)) { throw "setup-msys2 Bash not found" }
           ./scripts/build_windows_app.ps1
+      - name: Verify real EXE recovery from an unwritable old WebView2 directory
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          & .venv/Scripts/python.exe scripts/verify_windows_fallback_startup.py --bundle "dist/SJTU Learning Assistant" --output "build/windows-fallback-startup.json"
+      - name: Preserve isolated Windows fallback startup proof
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-fallback-native-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/windows-fallback-startup.json
+          if-no-files-found: warn
+          retention-days: 30
       - name: Preserve frozen Windows campus native checks
         if: always()
         uses: actions/upload-artifact@v4

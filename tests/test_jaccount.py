@@ -1,6 +1,7 @@
 """统一授权、续期、官方内容适配与消融的隔离回归测试。"""
 import json
 import os
+import ssl
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import tempfile
@@ -73,6 +74,142 @@ class JAccountProxyConstructionTests(unittest.TestCase):
             with self.assertRaises(ValueError) as caught:
                 JAccountService(Path(directory))
         self.assertIs(caught.exception, error)
+
+
+class JAccountTLSConstructionTests(unittest.TestCase):
+    def environment(self, root, key=None, value=None):
+        excluded = {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR"}
+        result = {name: content for name, content in os.environ.items() if name.upper() not in excluded}
+        result.update(SJTU_VERSION_ROOT=str(root), SJTU_APP_SUPPORT_DIR=str(root), NO_PROXY="")
+        if key is not None:
+            result[key] = value
+        return result
+
+    def test_real_certificate_parser_reports_missing_malformed_and_directory_without_network(self):
+        for case in ("missing", "malformed", "directory"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                certificate = root / "private-synthetic-certificate.pem"
+                if case == "malformed":
+                    certificate.write_bytes(b"synthetic non-certificate bytes")
+                elif case == "directory":
+                    certificate.mkdir()
+                settings = root / "settings.json"
+                settings.write_bytes(b'{"synthetic":"preserved"}')
+                with patch.dict(os.environ, self.environment(root, "SSL_CERT_FILE", str(certificate)), clear=True), \
+                     patch.object(httpx.HTTPTransport, "handle_request", side_effect=AssertionError("network must not run")) as network:
+                    before = dict(os.environ)
+                    with self.assertRaises(JAccountError) as caught:
+                        JAccountService(root)
+                    self.assertEqual(dict(os.environ), before)
+                self.assertEqual(caught.exception.code, "invalid_tls_configuration")
+                self.assertIn("TLS 初始化失败", str(caught.exception))
+                self.assertIn("SSL_CERT_FILE", str(caught.exception))
+                self.assertNotIn(directory, str(caught.exception))
+                self.assertNotIn(certificate.name, str(caught.exception))
+                self.assertEqual(settings.read_bytes(), b'{"synthetic":"preserved"}')
+                if case == "malformed":
+                    self.assertEqual(certificate.read_bytes(), b"synthetic non-certificate bytes")
+                elif case == "directory":
+                    self.assertTrue(certificate.is_dir())
+                else:
+                    self.assertFalse(certificate.exists())
+                network.assert_not_called()
+
+    def test_certificate_permission_error_matches_environment_and_keeps_original_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            certificate = root / "private-synthetic-certificate.pem"
+            certificate.write_bytes(b"synthetic preserved certificate bytes")
+            with patch.dict(os.environ, self.environment(root, "SSL_CERT_FILE", str(certificate)), clear=True), \
+                 patch("ssl.create_default_context", side_effect=PermissionError(13, "synthetic certificate denied", str(certificate))) as parser, \
+                 patch.object(httpx.HTTPTransport, "handle_request", side_effect=AssertionError("network must not run")) as network:
+                before = dict(os.environ)
+                with self.assertRaises(JAccountError) as caught:
+                    JAccountService(root)
+                self.assertEqual(dict(os.environ), before)
+            parser.assert_called_once_with(cafile=str(certificate))
+            self.assertEqual(caught.exception.code, "invalid_tls_configuration")
+            self.assertNotIn(directory, str(caught.exception))
+            self.assertEqual(certificate.read_bytes(), b"synthetic preserved certificate bytes")
+            network.assert_not_called()
+
+    def test_valid_file_directory_and_default_preserve_certificate_and_hostname_verification(self):
+        import certifi
+
+        for key in (None, "SSL_CERT_FILE", "SSL_CERT_DIR"):
+            with self.subTest(variable=key), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                certificate = root / "public-certificate.pem"
+                certificate.write_bytes(Path(certifi.where()).read_bytes())
+                value = str(root) if key == "SSL_CERT_DIR" else str(certificate)
+                with patch.dict(os.environ, self.environment(root, key, value), clear=True), \
+                     patch.object(httpx, "create_ssl_context", wraps=httpx.create_ssl_context) as context_factory, \
+                     patch.object(httpx.HTTPTransport, "handle_request", side_effect=AssertionError("network must not run")) as network:
+                    before = dict(os.environ)
+                    service = JAccountService(root)
+                    try:
+                        context_factory.assert_called_once_with(verify=True, trust_env=True)
+                        context = service.client._transport._pool._ssl_context
+                        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+                        self.assertTrue(context.check_hostname)
+                        self.assertTrue(service.client._trust_env)
+                        self.assertFalse(service.client.follow_redirects)
+                        self.assertEqual(service.client.timeout, httpx.Timeout(15))
+                        self.assertEqual(dict(os.environ), before)
+                    finally:
+                        service.client.close()
+                self.assertEqual(certificate.read_bytes(), Path(certifi.where()).read_bytes())
+                network.assert_not_called()
+
+    def test_injected_client_skips_tls_construction_entirely(self):
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(httpx, "create_ssl_context", side_effect=AssertionError("injected client must skip TLS")) as context_factory:
+            client = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200)))
+            try:
+                service = JAccountService(Path(directory), client=client)
+                self.assertIs(service.client, client)
+            finally:
+                client.close()
+            context_factory.assert_not_called()
+
+    def test_real_default_client_request_keeps_timeout_and_does_not_follow_redirects(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.dict(os.environ, self.environment(root), clear=True), \
+                 patch.object(httpx.HTTPTransport, "handle_request", return_value=httpx.Response(
+                     302, headers={"Location": "https://synthetic-contract.invalid/next"})) as transport:
+                service = JAccountService(root)
+                try:
+                    response = service.client.get("https://synthetic-contract.invalid/start")
+                    self.assertEqual(response.status_code, 302)
+                    transport.assert_called_once()
+                    request = transport.call_args.args[0]
+                    self.assertEqual(str(request.url), "https://synthetic-contract.invalid/start")
+                    self.assertEqual(request.extensions["timeout"], dict(connect=15, read=15, write=15, pool=15))
+                finally:
+                    service.client.close()
+
+    def test_unrelated_client_io_errors_and_non_io_context_errors_propagate(self):
+        client_errors = (
+            FileNotFoundError(2, "unrelated client file", "other-synthetic-file"),
+            PermissionError(13, "unrelated client permission", "other-synthetic-file"),
+            IsADirectoryError(21, "unrelated client directory"),
+            OSError("unrelated client IO"),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.dict(os.environ, self.environment(root), clear=True):
+                for error in client_errors:
+                    with self.subTest(source="client", error_type=type(error).__name__), patch.object(httpx, "Client", side_effect=error):
+                        with self.assertRaises(type(error)) as caught:
+                            JAccountService(root)
+                        self.assertIs(caught.exception, error)
+                for error in (ValueError("unrelated TLS value"), RuntimeError("unrelated TLS runtime")):
+                    with self.subTest(source="context", error_type=type(error).__name__), patch.object(httpx, "create_ssl_context", side_effect=error):
+                        with self.assertRaises(type(error)) as caught:
+                            JAccountService(root)
+                        self.assertIs(caught.exception, error)
 
 
 class JAccountFixture(unittest.TestCase):

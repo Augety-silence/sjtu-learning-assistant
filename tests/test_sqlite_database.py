@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import closing
 import gc
 import os
 import sqlite3
@@ -112,7 +113,7 @@ EMAIL = EmailRecord(
 
 
 def read_alembic_revision(path: Path) -> str | None:
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection:
         table = connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='alembic_version'"
         ).fetchone()
