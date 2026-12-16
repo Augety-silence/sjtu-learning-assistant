@@ -298,7 +298,7 @@ jobs:
           .venv/bin/python scripts/package_macos_zip.py "dist/SJTU Learning Assistant.app" "dist/SJTU-Learning-Assistant-${{ needs.initialize.outputs.version }}-macOS-arm64.zip"
       - uses: actions/upload-artifact@v4
         with:
-          name: SJTU-macos-zip-${{ github.run_id }}
+          name: SJTU-macos-zip-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             dist/SJTU-Learning-Assistant-${{ needs.initialize.outputs.version }}-macOS-arm64.zip
             dist/SJTU-Learning-Assistant-${{ needs.initialize.outputs.version }}-macOS-arm64.zip.sha256
@@ -360,7 +360,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: SJTU-macos-zip-${{ github.run_id }}
+          name: SJTU-macos-zip-${{ github.run_id }}-${{ github.run_attempt }}
           path: macos-zip
       - name: Verify ZIP checksum and upload to the verified release
         working-directory: macos-zip
