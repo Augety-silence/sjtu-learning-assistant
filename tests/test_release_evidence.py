@@ -52,6 +52,57 @@ def pe_bytes():
     return bytes(data)
 
 
+def synthetic_windows_reports(version, application_sha, frontend_sha, ffmpeg_sha):
+    """Contract fixtures for consumer tests; these never constitute native proof."""
+    import verify_windows_campus_bundle as campus
+    profile = {"version": version, "line": ".".join(version.split(".")[:2]),
+               "database_seed": "empty", "sqlite_integrity": "ok",
+               "sqlite_revision": assets.windows_schema_version(),
+               "empty_learning_tables": True, "settings_json_present": False}
+    launch = {key: True for key in ("ok", "normal_gui_invoked", "argv_no_parameters", "app_shell",
+              "bridge_ready", "real_bridge_readback", "window_and_page_owned", "normal_closed", "owned_children_reaped")}
+    launch.update(stage="complete", reason="ok", profile=profile)
+    clean = dict(copy.deepcopy(launch), executable_sha256=application_sha, frontend_sha256=frontend_sha,
+                 synthetic_only=True, cache_seed="none")
+    corrupt = dict(copy.deepcopy(clean), cache_seed="null_after_normal_bootstrap",
+                   bootstrap=copy.deepcopy(launch), cache_preserved=True)
+    normal = {"schema_version": 1, "check": "windows_normal_startup", "ok": True, "version": version,
+              "executable_sha256": application_sha, "frontend_sha256": frontend_sha,
+              "cases": {"clean": clean, "corrupt-cache": corrupt}, "stage": "complete", "reason": "ok",
+              "scope": {"synthetic_only": True, "real_school_accounts_used": False,
+                        "paid_operations_requested": False, "bridge_actions": ["settings_status", "overview"],
+                        "debug_port_ci_only": True}}
+    campus_report = {"check": "windows_campus_browser", "tool": prepare.APP + ".exe", "returncode": 0,
+                     "resources": {key: True for key in ("webview2_assemblies", "x64_loader", "pythonnet_runtime",
+                         "javascript_resources", "cpython_runtime", "application_javascript", "frontend_resources")},
+                     "native": {"schema_version": 2, "result": "passed", "reason": "ok", "renderer": "edgechromium",
+                         "synthetic_only": True, "checks": {key: True for key in campus.CHECK_NAMES},
+                         "diagnostics": {"stage": "complete", "failure_stage": "none", "error_type": "none",
+                             "worker_entered": True, "host_resolved": True, "ui_requested": 7, "ui_completed": 7}}}
+    setup = {key: True for key in ("ok", "unicode_space_path", "configuration_preserved", "resources_match",
+             "obsolete_internal_removed", "installed_app_check", "non_program_files_preserved",
+             "data_preserved_after_first_install", "data_preserved_after_second_install", "data_preserved_after_office",
+             "installed_campus_check", "installed_bootstrap_check", "installed_normal_startup_check",
+             "installed_main_invoked", "installed_backend_check", "data_preserved_after_normal_startup")}
+    setup.update(same_version_installs=2, installed_campus_proof=copy.deepcopy(campus_report),
+                 installed_normal_startup_proof=copy.deepcopy(normal), installed_bootstrap_proof={
+                     "runtime": {"version": version, "line": ".".join(version.split(".")[:2]), "created": True,
+                         "database_seed": "empty", "storage": "encrypted_local_file", "system_keychain_accessed": False,
+                         "probe_present": False, "probe_is_updated": False, "original_profile_preserved": True},
+                     "profile_created": True, "sqlite_integrity": "ok", "sqlite_revision": assets.windows_schema_version(),
+                     "normal_gui_invoked": False})
+    asr = {key: True for key in ("ok", "synthetic_only", "bundle_resolver", "aac_encoded", "duration_probe",
+                                "converted_wav", "samples_preserved", "unicode_space_directory")}
+    asr.update(schema_version=1, platform="windows", scope="production_source_python_with_bundled_ffmpeg",
+               frozen_application_invoked=False, failure_stage="none", error_type="none", duration_seconds=1.0,
+               converted_frames=16384, chunks=1, chunk_sizes=[32812], bundle_ffmpeg_sha256=ffmpeg_sha,
+               input_frames=16000, processes=[{"kind": kind, "bundle_binary": True, "no_console": True,
+                   "requested_timeout_seconds": requested, "effective_timeout_seconds": 30,
+                   "returncode": 1 if kind == "duration_probe" else 0}
+                   for kind, requested in zip(("media_conversion", "duration_probe", "media_conversion"), (30, 30, 600))])
+    return {"normal_startup": normal, "setup": setup, "campus": campus_report, "asr": asr}
+
+
 class NativePreparationTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -309,11 +360,14 @@ class ReleaseAssetTests(unittest.TestCase):
                 dict(check="frontend_startup", tool=prepare.APP + ".exe", returncode=0),
                 copy.deepcopy(self.evidence.get("windows").get("application").get("frontend_startup")))):
                 evidence = prepare.prepare(self.tag, self.commit, "windows", bundle,
-                                           bundle / "_internal/ffmpeg", self.base, output)
+                                           bundle / "_internal/ffmpeg", self.base, output,
+                                           windows_reports_dir=self.base)
             self.assertEqual("passed", evidence["native_verification"]["result"])
             self.assertEqual(self.code, evidence["code_sha256"])
             self.assertEqual(self.commit, evidence["release_commit"])
             self.assertTrue((output / "windows-evidence.json").is_file())
+            for name in prepare.WINDOWS_NATIVE_REPORTS.values():
+                self.assertEqual((self.base / name).read_bytes(), (output / name).read_bytes())
             for path in output.iterdir():
                 if not path.name.endswith(".sha256"):
                     assets.checksum(path)
@@ -408,6 +462,18 @@ class ReleaseAssetTests(unittest.TestCase):
             for name in (*prepare.artifact_names(cls.version)[platform_name], *prepare.SHARED_NAMES):
                 path = cls.base / name
                 evidence["assets"].append({"name": name, "sha256": prepare.digest(path), "bytes": path.stat().st_size})
+            if windows:
+                cls.native_fixtures = synthetic_windows_reports(cls.version, app["sha256"],
+                    app["frontend_startup"]["frontend"]["sha256"], manifest["binary_sha256"])
+                for check, name in prepare.WINDOWS_NATIVE_REPORTS.items():
+                    (cls.base / name).write_bytes(json.dumps(cls.native_fixtures[check], sort_keys=True).encode() + b"\n")
+                evidence["windows_native_reports"] = {"schema_version": 1, "tag": cls.tag,
+                    "app_version": cls.version, "release_commit": cls.commit, "workflow_provenance": cls.provenance,
+                    "application_sha256": app["sha256"], "frontend_sha256": app["frontend_startup"]["frontend"]["sha256"],
+                    "ffmpeg_sha256": manifest["binary_sha256"],
+                    "setup_sha256": prepare.digest(cls.base / prepare.artifact_names(cls.version)["windows"][0]),
+                    "reports": {check: {"name": name, "sha256": prepare.digest(cls.base / name),
+                        "bytes": (cls.base / name).stat().st_size} for check, name in prepare.WINDOWS_NATIVE_REPORTS.items()}}
             cls.evidence[platform_name] = evidence
             (cls.base / proof_name).write_text(json.dumps(evidence))
         for path in tuple(cls.base.iterdir()):
@@ -438,7 +504,7 @@ class ReleaseAssetTests(unittest.TestCase):
         with patch.object(subprocess, "run", side_effect=AssertionError("No native execution on publisher")):
             self.assertEqual(assets.public_names(self.version), self.verify())
         self.assertEqual(3, len(self.metadata["assets"]))
-        self.assertEqual(18, len(assets.required_names(self.version)))
+        self.assertEqual(26, len(assets.required_names(self.version)))
 
     def test_windows_internal_stage_retains_native_proof_and_checksum_sidecars(self):
         # Producer startup execution has separate native self-test tests. This
@@ -464,6 +530,145 @@ class ReleaseAssetTests(unittest.TestCase):
             with patch.object(sys, "platform", "win32"), patch.object(prepare, "execute", side_effect=ValueError("native failed")), self.assertRaises(ValueError):
                 prepare.prepare(self.tag, self.commit, "windows", root, root, root, output)
             self.assertFalse((output / "windows-evidence.json").exists())
+
+    def test_windows_report_identity_and_asset_bindings_cannot_be_self_authorized(self):
+        for field in ("tag", "app_version", "release_commit", "application_sha256", "frontend_sha256",
+                      "ffmpeg_sha256", "setup_sha256", "schema_version", "workflow_provenance"):
+            evidence = copy.deepcopy(self.evidence["windows"])
+            evidence["windows_native_reports"][field] = (True if field == "schema_version" else
+                dict(self.provenance, run_id="124") if field == "workflow_provenance" else "changed")
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "identity/run/bytes"):
+                assets.validate_windows_native_reports(evidence, self.base)
+
+    def test_windows_report_set_reference_and_raw_digest_are_required(self):
+        for check in prepare.WINDOWS_NATIVE_REPORTS:
+            for mutation in ("missing", "name", "sha256", "bytes", "bool-bytes", "extra"):
+                evidence = copy.deepcopy(self.evidence["windows"])
+                references = evidence["windows_native_reports"]["reports"]
+                if mutation == "missing": references.pop(check)
+                elif mutation == "extra": references[check]["extra"] = True
+                else: references[check]["bytes" if mutation == "bool-bytes" else mutation] = (
+                    True if mutation == "bool-bytes" else 0 if mutation == "bytes" else "changed")
+                with self.subTest(check=check, mutation=mutation), self.assertRaises(ValueError):
+                    assets.validate_windows_native_reports(evidence, self.base)
+
+    def test_raw_windows_reports_are_bounded_strict_json_regular_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "report.json"
+            for raw in (b'{"ok":true,"ok":true}', b'{"a":{"b":1,"b":2}}', b'{"v":NaN}',
+                        b'{"v":Infinity}', b'[]', b'', b' ' * (64 * 1024 + 1)):
+                report.write_bytes(raw)
+                with self.subTest(raw=raw[:40]), self.assertRaises(ValueError):
+                    assets.read_native_report(report)
+            report.unlink()
+            with self.assertRaises(ValueError): assets.read_native_report(report)
+            report.symlink_to(self.base / prepare.WINDOWS_NATIVE_REPORTS["normal_startup"])
+            with self.assertRaises(ValueError): assets.read_native_report(report)
+
+    def test_collection_rejects_failed_or_missing_report_before_copying(self):
+        for failure in ("missing", "normal", "raw-digest"):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                source, output = root / "source", root / "output"
+                source.mkdir(); output.mkdir()
+                for name in prepare.WINDOWS_NATIVE_REPORTS.values():
+                    shutil.copyfile(self.base / name, source / name)
+                normal = source / prepare.WINDOWS_NATIVE_REPORTS["normal_startup"]
+                if failure == "missing": normal.unlink()
+                elif failure == "normal":
+                    value = copy.deepcopy(self.native_fixtures["normal_startup"])
+                    value["cases"]["clean"]["normal_closed"] = False
+                    normal.write_text(json.dumps(value))
+                with patch.object(subprocess, "run", side_effect=AssertionError("No native execution during collection")):
+                    if failure == "raw-digest":
+                        real_read = assets.read_native_report
+                        reads = 0
+                        def changing_read(path):
+                            nonlocal reads
+                            reads += 1
+                            if reads == 5:
+                                normal.write_bytes(normal.read_bytes() + b"\n")
+                            return real_read(path)
+                        with patch.object(assets, "read_native_report", side_effect=changing_read), self.assertRaisesRegex(ValueError, "digest"):
+                            prepare.collect_windows_native_reports(copy.deepcopy(self.evidence["windows"]), source, output)
+                    else:
+                        with self.assertRaises(ValueError):
+                            prepare.collect_windows_native_reports(copy.deepcopy(self.evidence["windows"]), source, output)
+                self.assertEqual([], list(output.iterdir()))
+
+    def test_normal_reports_require_real_main_close_profile_and_corrupt_cache(self):
+        valid = self.native_fixtures["normal_startup"]
+        arguments = (self.version, valid["executable_sha256"], valid["frontend_sha256"])
+        mutations = (("version", "1.8.20"), ("ok", 1), ("schema_version", True),
+            ("scope.synthetic_only", 1), ("cases.clean.normal_gui_invoked", False),
+            ("cases.clean.argv_no_parameters", False), ("cases.clean.real_bridge_readback", False),
+            ("cases.clean.normal_closed", False), ("cases.clean.owned_children_reaped", False),
+            ("cases.clean.profile.sqlite_revision", "old"), ("cases.clean.profile.empty_learning_tables", False),
+            ("cases.clean.executable_sha256", "0" * 64), ("cases.corrupt-cache.cache_preserved", False),
+            ("cases.corrupt-cache.cache_seed", "none"), ("cases.corrupt-cache.bootstrap.normal_closed", False))
+        for field, replacement in mutations:
+            value = copy.deepcopy(valid)
+            parts = field.split(".")
+            target = value
+            for part in parts[:-1]: target = target[part]
+            target[parts[-1]] = replacement
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                assets.validate_normal_startup(value, *arguments)
+        for field in ("bootstrap", "cache_preserved"):
+            value = copy.deepcopy(valid)
+            value["cases"]["corrupt-cache"].pop(field)
+            with self.subTest(missing=field), self.assertRaises(ValueError):
+                assets.validate_normal_startup(value, *arguments)
+        with self.assertRaises(ValueError): assets.validate_normal_startup({"ok": True}, *arguments)
+
+    def test_setup_reports_require_installed_main_backend_and_preservation(self):
+        valid = self.native_fixtures["setup"]
+        normal = self.native_fixtures["normal_startup"]
+        arguments = (self.version, normal["executable_sha256"], normal["frontend_sha256"])
+        for field in ("installed_normal_startup_check", "installed_main_invoked", "installed_backend_check",
+                      "data_preserved_after_normal_startup", "installed_normal_startup_proof"):
+            for missing in (True, False):
+                value = copy.deepcopy(valid)
+                if missing: value.pop(field)
+                else: value[field] = False
+                with self.subTest(field=field, missing=missing), self.assertRaises(ValueError):
+                    assets.validate_setup_proof(value, *arguments)
+        for mutation in ("cli-as-normal", "bootstrap-main", "bootstrap-revision", "bootstrap-credentials", "bool-installs"):
+            value = copy.deepcopy(valid)
+            if mutation == "cli-as-normal": value["installed_normal_startup_proof"] = value["installed_bootstrap_proof"]
+            elif mutation == "bootstrap-main": value["installed_bootstrap_proof"]["normal_gui_invoked"] = True
+            elif mutation == "bootstrap-revision": value["installed_bootstrap_proof"]["sqlite_revision"] = "old"
+            elif mutation == "bootstrap-credentials": value["installed_bootstrap_proof"]["runtime"]["system_keychain_accessed"] = True
+            else: value["same_version_installs"] = True
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                assets.validate_setup_proof(value, *arguments)
+
+    def test_campus_and_asr_report_failures_block_publication(self):
+        campus = self.native_fixtures["campus"]
+        for field in campus["native"]["checks"]:
+            value = copy.deepcopy(campus)
+            value["native"]["checks"][field] = False
+            with self.subTest(campus_check=field), self.assertRaises(ValueError): assets.validate_campus_proof(value)
+        for field, replacement in (("stage", "cleanup"), ("ui_completed", 6), ("host_resolved", False)):
+            value = copy.deepcopy(campus)
+            value["native"]["diagnostics"][field] = replacement
+            with self.subTest(diagnostic=field), self.assertRaises(ValueError): assets.validate_campus_proof(value)
+        asr = self.native_fixtures["asr"]
+        mutations = (("scope", "frozen_application"), ("frozen_application_invoked", True),
+            ("bundle_ffmpeg_sha256", "0" * 64), ("samples_preserved", False), ("converted_frames", 15000),
+            ("duration_seconds", float("nan")), ("duration_seconds", True), ("chunk_sizes", [30000]), ("chunks", True))
+        for field, replacement in mutations:
+            value = copy.deepcopy(asr)
+            value[field] = replacement
+            with self.subTest(asr=field, replacement=replacement), self.assertRaises(ValueError):
+                assets.validate_asr_proof(value, asr["bundle_ffmpeg_sha256"])
+        for index in range(3):
+            for field, replacement in (("effective_timeout_seconds", 600), ("no_console", False),
+                                       ("bundle_binary", False), ("returncode", 7)):
+                value = copy.deepcopy(asr)
+                value["processes"][index][field] = replacement
+                with self.subTest(process=index, field=field), self.assertRaises(ValueError):
+                    assets.validate_asr_proof(value, asr["bundle_ffmpeg_sha256"])
 
     def test_missing_mac_evidence_and_published_release_fail(self):
         for change in ("missing", "published"):

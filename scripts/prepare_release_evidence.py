@@ -32,6 +32,8 @@ CODE_PATHS = (
     "scripts/package_windows_portable.py", "scripts/verify_knowledge_mcp_bundle.py",
     "scripts/verify_windows_manifest.py", "packaging/desktop.spec",
     "scripts/verify_windows_normal_startup.py",
+    "scripts/verify_windows_setup.py", "scripts/verify_windows_campus_bundle.py",
+    "scripts/verify_windows_asr_duration.py", "sjtu_learning_assistant/desktop_database.py",
     "packaging/windows.spec", "packaging/windows-installer.iss",
     "packaging/common-hooks/hook-imageio_ffmpeg.py",
     "packaging/runtime_hooks/ffmpeg.py", "sjtu_learning_assistant/__init__.py",
@@ -40,6 +42,13 @@ CODE_PATHS = (
     "sjtu_learning_assistant/frontend_self_test.py",
     "sjtu_learning_assistant/helper_stdio.py", "scripts/check_packaged_mcp.py",
 )
+
+WINDOWS_NATIVE_REPORTS = {
+    "normal_startup": "windows-normal-startup.json",
+    "setup": "windows-setup-native.json",
+    "campus": "windows-campus-native.json",
+    "asr": "windows-asr-native.json",
+}
 
 
 def require(value, message):
@@ -284,7 +293,36 @@ def write_checksum(path):
     path.with_name(path.name + ".sha256").write_bytes(f"{digest(path)}  {path.name}\n".encode("ascii"))
 
 
-def prepare(tag, commit, platform_name, bundle, stage, artifacts_dir, output, *, candidate=False):
+def collect_windows_native_reports(evidence, source, output):
+    """归并本次已执行的报告；不重跑原生程序，不以报告声明替代校验。"""
+    from verify_release_assets import read_native_report, validate_windows_native_reports
+    bindings = {
+        "schema_version": 1, "tag": evidence["tag"], "app_version": evidence["app_version"],
+        "release_commit": evidence["release_commit"],
+        "workflow_provenance": evidence["workflow_provenance"],
+        "application_sha256": evidence["application"]["sha256"],
+        "frontend_sha256": evidence["application"]["frontend_startup"]["frontend"]["sha256"],
+        "ffmpeg_sha256": evidence["ffmpeg"]["packaged_binary_sha256"],
+        "setup_sha256": next(item["sha256"] for item in evidence["assets"]
+                             if item["name"] == artifact_names(evidence["app_version"])["windows"][0]),
+        "reports": {},
+    }
+    snapshots = {}
+    for check, name in WINDOWS_NATIVE_REPORTS.items():
+        _, raw = read_native_report(source / name)
+        snapshots[name] = raw
+        bindings["reports"][check] = {"name": name, "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)}
+    evidence["windows_native_reports"] = bindings
+    validate_windows_native_reports(evidence, source, check_sidecars=False)
+    for name, raw in snapshots.items():
+        require((source / name).read_bytes() == raw, "Windows native report changed during collection")
+        destination = output / name
+        destination.write_bytes(raw)
+        write_checksum(destination)
+
+
+def prepare(tag, commit, platform_name, bundle, stage, artifacts_dir, output, *, candidate=False,
+            windows_reports_dir=None):
     version, code_hashes = validate_identity(tag, commit, candidate=candidate)
     require(sys.platform == {"macos": "darwin", "windows": "win32"}[platform_name], "Evidence requires the native target OS")
     output.mkdir(parents=True, exist_ok=True)
@@ -341,6 +379,7 @@ def prepare(tag, commit, platform_name, bundle, stage, artifacts_dir, output, *,
         write_checksum(destination)
     if platform_name == "windows":
         from verify_release_assets import verify_installer, verify_windows_zip
+        collect_windows_native_reports(evidence, windows_reports_dir or ROOT / "build", output)
         verify_installer(output / names[0])
         verify_windows_zip(output / names[1], evidence)
     require(validate_identity(tag, commit, candidate=candidate) == (version, code_hashes), "Release code changed during verification")

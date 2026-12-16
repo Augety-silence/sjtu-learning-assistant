@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import re
 import shutil
 import shlex
@@ -51,14 +52,15 @@ def public_names(version):
 
 def platform_names(version, platform_name):
     primary = (*proof.artifact_names(version)[platform_name], *proof.SHARED_NAMES,
-               "mac-evidence.json" if platform_name == "macos" else "windows-evidence.json")
+               "mac-evidence.json" if platform_name == "macos" else "windows-evidence.json",
+               *(proof.WINDOWS_NATIVE_REPORTS.values() if platform_name == "windows" else ()))
     return {name for base in primary for name in (base, base + ".sha256")}
 
 
 def required_names(version):
     """Internal validation material, NEVER the public Release upload whitelist."""
     primary = (*proof.artifact_names(version)["macos"], *proof.artifact_names(version)["windows"],
-               *proof.SHARED_NAMES, "mac-evidence.json", "windows-evidence.json")
+               *proof.SHARED_NAMES, "mac-evidence.json", "windows-evidence.json", *proof.WINDOWS_NATIVE_REPORTS.values())
     return {name for base in primary for name in (base, base + ".sha256")}
 
 
@@ -115,6 +117,178 @@ def validate_frontend_startup(report, platform_name):
             "Frontend startup report digest missing")
 
 
+def read_native_report(path):
+    require(not path.is_symlink() and path.is_file() and 0 < path.stat().st_size <= MAX_JSON // 4,
+            "Missing/unsafe/bounded Windows native report")
+    raw = path.read_bytes()
+    require(0 < len(raw) <= MAX_JSON // 4, "Oversized Windows native report")
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            require(key not in result, "Duplicate Windows native report field")
+            result[key] = value
+        return result
+    def invalid_constant(value):
+        raise ValueError("Invalid Windows native numeric constant")
+    value = json.loads(raw.decode("utf-8"), object_pairs_hook=unique, parse_constant=invalid_constant)
+    require(type(value) is dict, "Windows native report must be an object")
+    return value, raw
+
+
+def windows_schema_version():
+    import ast
+    tree = ast.parse((proof.ROOT / "sjtu_learning_assistant/desktop_database.py").read_text(encoding="utf-8"))
+    values = [node.value.value for node in tree.body if isinstance(node, ast.Assign)
+              and any(isinstance(target, ast.Name) and target.id == "SCHEMA_VERSION" for target in node.targets)
+              and isinstance(node.value, ast.Constant) and type(node.value.value) is str]
+    require(len(values) == 1, "Missing committed Windows SQLite revision")
+    return values[0]
+
+
+def validate_normal_startup(value, version, application_sha, frontend_sha):
+    """消费真实 main 门禁；CLI bootstrap 和 reject-only 前端不能替代。"""
+    flags = {"ok", "normal_gui_invoked", "argv_no_parameters", "app_shell", "bridge_ready",
+             "real_bridge_readback", "window_and_page_owned", "normal_closed", "owned_children_reaped"}
+    base = flags | {"stage", "reason", "profile"}
+    def launch(case, *, enriched=False, corrupt=False):
+        expected = base | ({"executable_sha256", "frontend_sha256", "synthetic_only", "cache_seed"} if enriched else set())
+        if corrupt:
+            expected |= {"bootstrap", "cache_preserved"}
+        require(type(case) is dict and set(case) == expected and all(case[key] is True for key in flags)
+                and case["stage"] == "complete" and case["reason"] == "ok", "Incomplete real Windows normal startup")
+        profile = case["profile"]
+        require(type(profile) is dict and set(profile) == {"version", "line", "database_seed", "sqlite_integrity",
+                "sqlite_revision", "empty_learning_tables", "settings_json_present"}
+                and profile["version"] == version and profile["line"] == ".".join(version.split(".")[:2])
+                and profile["database_seed"] == "empty" and profile["sqlite_integrity"] == "ok"
+                and profile["sqlite_revision"] == windows_schema_version()
+                and profile["empty_learning_tables"] is True and type(profile["settings_json_present"]) is bool,
+                "Windows normal startup profile/version mismatch")
+        if enriched:
+            require(case["executable_sha256"] == application_sha and case["frontend_sha256"] == frontend_sha
+                    and case["synthetic_only"] is True
+                    and case["cache_seed"] == ("null_after_normal_bootstrap" if corrupt else "none"),
+                    "Windows normal startup bytes/scope mismatch")
+        if corrupt:
+            require(case["cache_preserved"] is True, "Corrupt Windows update cache was not preserved")
+            launch(case["bootstrap"])
+    require(type(value) is dict and set(value) == {"schema_version", "check", "ok", "version", "executable_sha256",
+            "frontend_sha256", "cases", "scope", "stage", "reason"}
+            and type(value["schema_version"]) is int and value["schema_version"] == 1
+            and value["check"] == "windows_normal_startup" and value["ok"] is True
+            and value["version"] == version and value["executable_sha256"] == application_sha
+            and value["frontend_sha256"] == frontend_sha and value["stage"] == "complete" and value["reason"] == "ok",
+            "Windows normal startup identity/result mismatch")
+    require(value["scope"] == {"synthetic_only": True, "real_school_accounts_used": False,
+            "paid_operations_requested": False, "bridge_actions": ["settings_status", "overview"], "debug_port_ci_only": True}
+            and all(type(value["scope"].get(key)) is bool for key in
+                    ("synthetic_only", "real_school_accounts_used", "paid_operations_requested", "debug_port_ci_only")),
+            "Windows normal startup scope mismatch")
+    require(type(value["cases"]) is dict and set(value["cases"]) == {"clean", "corrupt-cache"}, "Missing Windows normal startup cases")
+    launch(value["cases"]["clean"], enriched=True)
+    launch(value["cases"]["corrupt-cache"], enriched=True, corrupt=True)
+
+
+def validate_campus_proof(value):
+    from verify_windows_campus_bundle import validate_report
+    require(type(value) is dict and set(value) == {"check", "tool", "returncode", "resources", "native"}
+            and value["check"] == "windows_campus_browser" and value["tool"] == proof.APP + ".exe"
+            and type(value["returncode"]) is int and value["returncode"] == 0, "Windows campus executable proof mismatch")
+    resources = value["resources"]
+    require(type(resources) is dict and set(resources) == {"webview2_assemblies", "x64_loader", "pythonnet_runtime",
+            "javascript_resources", "cpython_runtime", "application_javascript", "frontend_resources"}
+            and all(flag is True for flag in resources.values()), "Windows campus resources incomplete")
+    validate_report(value["native"])
+
+
+def validate_setup_proof(value, version, application_sha, frontend_sha):
+    flags = {"ok", "unicode_space_path", "configuration_preserved", "resources_match", "obsolete_internal_removed",
+             "installed_app_check", "non_program_files_preserved", "data_preserved_after_first_install",
+             "data_preserved_after_second_install", "data_preserved_after_office", "installed_campus_check",
+             "installed_bootstrap_check", "installed_normal_startup_check", "installed_main_invoked",
+             "installed_backend_check", "data_preserved_after_normal_startup"}
+    require(type(value) is dict and set(value) == flags | {"same_version_installs", "installed_campus_proof",
+            "installed_bootstrap_proof", "installed_normal_startup_proof"}
+            and all(value[key] is True for key in flags) and type(value["same_version_installs"]) is int
+            and value["same_version_installs"] == 2, "Windows Setup install/preservation proof incomplete")
+    validate_campus_proof(value["installed_campus_proof"])
+    validate_normal_startup(value["installed_normal_startup_proof"], version, application_sha, frontend_sha)
+    bootstrap = value["installed_bootstrap_proof"]
+    require(type(bootstrap) is dict and set(bootstrap) == {"runtime", "profile_created", "sqlite_integrity",
+            "sqlite_revision", "normal_gui_invoked"} and bootstrap["profile_created"] is True
+            and bootstrap["normal_gui_invoked"] is False and bootstrap["sqlite_integrity"] == "ok"
+            and bootstrap["sqlite_revision"] == windows_schema_version(), "Installed CLI bootstrap scope mismatch")
+    runtime = {"version": version, "line": ".".join(version.split(".")[:2]), "created": True,
+               "database_seed": "empty", "storage": "encrypted_local_file", "system_keychain_accessed": False,
+               "probe_present": False, "probe_is_updated": False, "original_profile_preserved": True}
+    require(type(bootstrap["runtime"]) is dict and set(bootstrap["runtime"]) == set(runtime)
+            and all(type(bootstrap["runtime"][key]) is type(expected) and bootstrap["runtime"][key] == expected
+                    for key, expected in runtime.items()), "Installed bootstrap version/credentials mismatch")
+
+
+def validate_asr_proof(value, ffmpeg_sha):
+    fields = {"schema_version", "ok", "platform", "scope", "frozen_application_invoked", "synthetic_only",
+              "failure_stage", "error_type", "bundle_resolver", "aac_encoded", "duration_probe", "duration_seconds",
+              "converted_wav", "converted_frames", "chunks", "chunk_sizes", "samples_preserved", "processes",
+              "bundle_ffmpeg_sha256", "input_frames", "unicode_space_directory"}
+    require(type(value) is dict and set(value) == fields and type(value["schema_version"]) is int
+            and value["schema_version"] == 1 and value["platform"] == "windows"
+            and value["scope"] == "production_source_python_with_bundled_ffmpeg"
+            and value["frozen_application_invoked"] is False and value["failure_stage"] == "none"
+            and value["error_type"] == "none" and value["bundle_ffmpeg_sha256"] == ffmpeg_sha
+            and all(value[key] is True for key in ("ok", "synthetic_only", "bundle_resolver", "aac_encoded",
+                    "duration_probe", "converted_wav", "samples_preserved", "unicode_space_directory")), "Windows ASR scope/result/bytes mismatch")
+    require(type(value["duration_seconds"]) in (int, float) and math.isfinite(value["duration_seconds"])
+            and .9 <= value["duration_seconds"] <= 1.1 and type(value["input_frames"]) is int
+            and value["input_frames"] == 16000 and type(value["converted_frames"]) is int
+            and 14976 <= value["converted_frames"] <= 17024 and type(value["chunks"]) is int
+            and 0 < value["chunks"] <= 10 and type(value["chunk_sizes"]) is list
+            and len(value["chunk_sizes"]) == value["chunks"]
+            and all(type(size) is int and 44 < size <= 50 * 1024 * 1024 for size in value["chunk_sizes"])
+            and sum(value["chunk_sizes"]) == 2 * value["converted_frames"] + 44 * value["chunks"], "Windows ASR samples/duration mismatch")
+    calls = value["processes"]
+    require(type(calls) is list and len(calls) == 3, "Windows ASR native processes missing")
+    for call, kind, requested in zip(calls, ("media_conversion", "duration_probe", "media_conversion"), (30, 30, 600)):
+        require(type(call) is dict and set(call) == {"kind", "bundle_binary", "no_console", "requested_timeout_seconds",
+                "effective_timeout_seconds", "returncode"} and call["kind"] == kind
+                and call["bundle_binary"] is True and call["no_console"] is True
+                and type(call["requested_timeout_seconds"]) in (int, float) and call["requested_timeout_seconds"] == requested
+                and type(call["effective_timeout_seconds"]) in (int, float) and call["effective_timeout_seconds"] == 30
+                and type(call["returncode"]) is int and call["returncode"] in ({0, 1} if kind == "duration_probe" else {0}),
+                "Windows ASR process scope/result mismatch")
+
+
+def validate_windows_native_reports(evidence, directory, *, check_sidecars=True):
+    bindings = evidence.get("windows_native_reports")
+    setup_name = proof.artifact_names(evidence["app_version"])["windows"][0]
+    setup_sha = next((item["sha256"] for item in evidence["assets"] if item["name"] == setup_name), None)
+    expected = {"schema_version": 1, "tag": evidence["tag"], "app_version": evidence["app_version"],
+                "release_commit": evidence["release_commit"], "workflow_provenance": evidence.get("workflow_provenance"),
+                "application_sha256": evidence["application"]["sha256"],
+                "frontend_sha256": evidence["application"]["frontend_startup"]["frontend"]["sha256"],
+                "ffmpeg_sha256": evidence["ffmpeg"]["packaged_binary_sha256"], "setup_sha256": setup_sha}
+    require(type(bindings) is dict and set(bindings) == set(expected) | {"reports"}
+            and type(bindings["schema_version"]) is int and all(bindings[key] == value for key, value in expected.items()),
+            "Windows native report identity/run/bytes mismatch")
+    require(type(bindings["reports"]) is dict and set(bindings["reports"]) == set(proof.WINDOWS_NATIVE_REPORTS),
+            "Windows native report set mismatch")
+    reports = {}
+    for check, name in proof.WINDOWS_NATIVE_REPORTS.items():
+        entry = bindings["reports"][check]
+        require(type(entry) is dict and set(entry) == {"name", "sha256", "bytes"} and entry["name"] == name,
+                "Windows native report reference mismatch")
+        value, raw = read_native_report(directory / name)
+        require(type(entry["bytes"]) is int and entry["bytes"] == len(raw)
+                and entry["sha256"] == sha_bytes(raw), "Windows native report digest mismatch")
+        if check_sidecars:
+            checksum(directory / name)
+        reports[check] = value
+    validate_normal_startup(reports["normal_startup"], expected["app_version"], expected["application_sha256"], expected["frontend_sha256"])
+    validate_setup_proof(reports["setup"], expected["app_version"], expected["application_sha256"], expected["frontend_sha256"])
+    validate_campus_proof(reports["campus"])
+    validate_asr_proof(reports["asr"], expected["ffmpeg_sha256"])
+
+
 def validate_evidence(evidence, platform_name, tag, commit, version, code, directory, provenance=None):
     expected = {"schema_version": 1, "platform": platform_name, "architecture": "arm64" if platform_name == "macos" else "x64",
                 "tag": tag, "app_version": version, "release_commit": commit, "code_sha256": code}
@@ -165,6 +339,11 @@ def validate_evidence(evidence, platform_name, tag, commit, version, code, direc
     else:
         require(app.get("manifest_verified") is True and app.get("version_scope") == "exact-commit-build", "Missing native Windows app proof")
         require(fm["packaged_binary_sha256"] == fm["stage_binary_sha256"], "Windows stage/package mismatch")
+        require({
+            "scripts/verify_windows_normal_startup.py", "scripts/verify_windows_setup.py",
+            "scripts/verify_windows_campus_bundle.py", "scripts/verify_windows_asr_duration.py",
+            "sjtu_learning_assistant/desktop_database.py"} <= set(code), "Windows native gate source hashes missing")
+        validate_windows_native_reports(evidence, directory)
     entries = evidence["assets"]
     names = {*proof.artifact_names(version)[platform_name], *proof.SHARED_NAMES}
     require(isinstance(entries, list) and len(entries) == len(names), "Platform asset list mismatch")
