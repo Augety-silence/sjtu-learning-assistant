@@ -603,6 +603,7 @@ class DesktopStartupLifecycleTests(unittest.TestCase):
             patch("desktop_app.STATIC_INDEX", SimpleNamespace(is_file=lambda: True)),
             patch.dict("sys.modules", {"webview": webview}),
             patch("desktop_app._install_macos_native_file_drop_hook"),
+            patch("sjtu_learning_assistant.desktop_web_storage.install_desktop_web_storage", return_value=False),
             patch(
                 "desktop_app.create_database_engine",
                 side_effect=DatabaseConfigError("database configuration invalid"),

@@ -173,6 +173,7 @@ class DesktopLifecycleTests(unittest.TestCase):
             # This unit verifies shutdown ordering, not native frontend startup.
             # Keep logging and platform hooks away from real application data/UI.
             patch("desktop_app._configure_desktop_logging"),
+            patch("sjtu_learning_assistant.desktop_web_storage.install_desktop_web_storage", return_value=False),
             patch("desktop_app._install_macos_native_file_drop_hook"),
             patch("desktop_app._install_macos_background_lifecycle"),
             patch("desktop_app._install_recording_asr_quit_guard"),
