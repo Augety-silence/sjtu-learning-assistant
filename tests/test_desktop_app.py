@@ -1084,6 +1084,204 @@ class DesktopStartupLifecycleTests(unittest.TestCase):
         engine.dispose.assert_called_once_with()
 
 
+class WindowsNativeDropLifecycleTests(unittest.TestCase):
+    class Event:
+        def __init__(self):
+            self.handlers = []
+
+        def __iadd__(self, handler):
+            self.handlers.append(handler)
+            return self
+
+        def fire(self):
+            for handler in self.handlers:
+                handler()
+
+    def test_single_windows_worker_preserves_trusted_drop_payload_and_closes_when_idle(self):
+        import desktop_app as app
+
+        ready, forwarded = threading.Event(), threading.Event()
+        drop, closed = self.Event(), self.Event()
+        scripts = []
+        class Drop:
+            def __iadd__(self, handler):
+                drop.handlers.append(handler)
+                ready.set()
+                return self
+        document = SimpleNamespace(events=SimpleNamespace(drop=Drop()))
+        def evaluate(script):
+            scripts.append(script)
+            if "sjtu-native-file-drop" in script:
+                forwarded.set()
+        window = SimpleNamespace(events=SimpleNamespace(closed=closed,
+            loaded=SimpleNamespace(wait=lambda timeout: True)), dom=SimpleNamespace(document=document),
+            evaluate_js=evaluate)
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "真实拖放.txt"
+            source.write_text("synthetic", encoding="utf-8")
+            native = {"paths": app._TrustedNativeDropQueue()}
+            with patch("desktop_app.sys.platform", "win32"), \
+                 patch("desktop_app._enable_macos_window_material"), \
+                 patch("desktop_app._MACOS_NATIVE_DROP_HOOK_INSTALLED", False), \
+                 patch("desktop_app._REQUIRE_NATIVE_DROP_RECORD", True), \
+                 patch("desktop_app._install_trusted_native_drop_queue", return_value=native):
+                _initialize_desktop_window(window)
+                worker = window._sjtu_native_drop_worker
+                try:
+                    self.assertTrue(ready.wait(2))
+                    self.assertTrue(worker.thread.daemon)
+                    _initialize_desktop_window(window)
+                    self.assertIs(worker, window._sjtu_native_drop_worker)
+                    self.assertFalse(forwarded.is_set())
+                    native["paths"] += [(source.name, str(source))]
+                    event = {"dataTransfer": {"files": [{"name": source.name}]}}
+                    callback = threading.Thread(target=drop.handlers[0], args=(event,))
+                    callback.start()
+                    callback.join(2)
+                    self.assertFalse(callback.is_alive())
+                    self.assertTrue(forwarded.wait(2))
+                    self.assertIn(json.dumps(str(source.resolve()), ensure_ascii=False), scripts[-1])
+                    self.assertIn("drop_token", scripts[-1])
+                    self.assertEqual([], native["paths"])
+                finally:
+                    closed.fire()
+                    worker.thread.join(2)
+                self.assertFalse(worker.thread.is_alive())
+                self.assertFalse(worker.submit("after-close"))
+
+    def test_full_windows_queue_is_bounded_and_close_discards_pending_work(self):
+        import desktop_app as app
+
+        entered, release = threading.Event(), threading.Event()
+        closed = self.Event()
+        window = SimpleNamespace(events=SimpleNamespace(closed=closed), evaluate_js=Mock())
+        def initialize(_window):
+            entered.set()
+            release.wait(2)
+        with patch("desktop_app.sys.platform", "win32"), \
+             patch("desktop_app._enable_macos_window_material"), \
+             patch("desktop_app._MACOS_NATIVE_DROP_HOOK_INSTALLED", False), \
+             patch("desktop_app._install_native_file_drop_bridge", side_effect=initialize) as installer:
+            _initialize_desktop_window(window)
+            worker = window._sjtu_native_drop_worker
+            try:
+                self.assertTrue(entered.wait(1))
+                for number in range(8):
+                    self.assertTrue(worker.submit(str(number)))
+                self.assertFalse(worker.submit("overflow"))
+                self.assertEqual(worker.pending.qsize(), 8)
+                _initialize_desktop_window(window)
+                self.assertIs(worker, window._sjtu_native_drop_worker)
+                installer.assert_called_once_with(window)
+                closed.fire()
+                self.assertFalse(worker.submit("closed"))
+            finally:
+                release.set()
+                worker.thread.join(2)
+            self.assertFalse(worker.thread.is_alive())
+            window.evaluate_js.assert_not_called()
+
+    def test_other_platforms_keep_synchronous_drop_initialization(self):
+        for platform_name in ("darwin", "linux"):
+            window = SimpleNamespace()
+            callers = []
+            with self.subTest(platform=platform_name), \
+                 patch("desktop_app.sys.platform", platform_name), \
+                 patch("desktop_app._enable_macos_window_material"), \
+                 patch("desktop_app._MACOS_NATIVE_DROP_HOOK_INSTALLED", False), \
+                 patch("desktop_app._install_native_file_drop_bridge", side_effect=lambda _: callers.append(threading.current_thread())):
+                _initialize_desktop_window(window)
+                self.assertEqual(callers, [threading.current_thread()])
+                self.assertFalse(hasattr(window, "_sjtu_native_drop_worker"))
+
+    def test_faulted_native_continuation_does_not_hold_initializer_or_dom_threads(self):
+        # 编译依赖包的原 evaluate_js，只替换 native Task；无需 Windows/账户。
+        # 子进程必须正常退出，不能通过 test 自行释放故障 semaphore 来伪造通过。
+        script = r'''
+import ast, json, logging, threading, sys, tempfile
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+import desktop_app as app
+import webview
+from webview import util
+scenario, parse_json = sys.argv[1], sys.argv[2] == 'true'
+tree = ast.parse((Path(webview.__file__).parent / 'platforms/edgechromium.py').read_text())
+edge = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == 'EdgeChrome')
+method = next(node for node in edge.body if isinstance(node, ast.FunctionDef) and node.name == 'evaluate_js')
+faulted, ready = threading.Event(), threading.Event()
+class Generic:
+    def __class_getitem__(cls, _): return lambda callback: callback
+class NativeTask:
+    def __init__(self, fail): self.fail = fail
+    @property
+    def Result(self):
+        if self.fail: raise RuntimeError('synthetic native Task fault')
+        return 'null'
+    def ContinueWith(self, callback, scheduler):
+        def continuation():
+            try: callback(self)
+            except RuntimeError: faulted.set()
+        threading.Thread(target=continuation, daemon=True).start()
+namespace = dict(json=json, Semaphore=threading.Semaphore, Func=Generic, Object=object,
+    Action=Generic, Task=Generic, String=str, logger=logging.getLogger('synthetic'))
+exec(compile(ast.Module(body=[method], type_ignores=[]), '<unmodified EdgeChrome>', 'exec'), namespace)
+backend = SimpleNamespace(webview=SimpleNamespace(Invoke=lambda action:action(),
+    ExecuteScriptAsync=lambda code:NativeTask(scenario == 'init' or 'sjtu-native-file-drop' in code)),
+    syncContextTaskScheduler=object(), js_result_semaphore=threading.Semaphore(0))
+class Closed:
+    def __init__(self): self.handlers=[]
+    def __iadd__(self, handler): self.handlers.append(handler); return self
+    def fire(self):
+        for handler in self.handlers: handler()
+closed = Closed()
+document = SimpleNamespace(_event_handlers={'drop': []})
+class Drop:
+    def __iadd__(self, handler): document._event_handlers['drop'].append(handler); ready.set(); return self
+document.events = SimpleNamespace(drop=Drop())
+window = SimpleNamespace(events=SimpleNamespace(closed=closed, loaded=SimpleNamespace(wait=lambda timeout:True)),
+    dom=SimpleNamespace(document=document, _elements={'document':document}),
+    evaluate_js=lambda code:namespace['evaluate_js'](backend, code, parse_json))
+event_threads=[]
+class RecordedThread(threading.Thread):
+    def __init__(self, *args, **kwargs): super().__init__(*args, **kwargs); event_threads.append(self)
+with tempfile.TemporaryDirectory() as directory:
+    source=Path(directory)/'drop.txt'; source.write_text('synthetic')
+    with patch.object(app.sys,'platform','win32'), patch.object(app,'_enable_macos_window_material'), \
+         patch.object(app,'_MACOS_NATIVE_DROP_HOOK_INSTALLED',False), \
+         patch.object(app,'_REQUIRE_NATIVE_DROP_RECORD',False), patch.object(util,'Thread',RecordedThread):
+        initializer=threading.Thread(target=app._initialize_desktop_window,args=(window,))
+        initializer.start(); initializer.join(2)
+        assert not initializer.is_alive()
+        worker=window._sjtu_native_drop_worker
+        if scenario == 'drop':
+            assert ready.wait(2)
+            for _ in range(12):
+                event={'type':'drop','dataTransfer':{'files':[{'name':source.name,'pywebviewFullPath':str(source)}]}}
+                util.js_bridge_call(window,'pywebviewEventHandler',{'event':event,'nodeId':'document'},'eventHandler')
+                event_threads[-1].join(2)
+                assert not event_threads[-1].is_alive() and not event_threads[-1].daemon
+        assert faulted.wait(2)
+        backend.js_result_semaphore.release()
+        assert worker.thread.is_alive() and worker.thread.daemon and worker.pending.qsize() <= 8
+        app._initialize_desktop_window(window)
+        assert window._sjtu_native_drop_worker is worker
+        closed.fire()
+        assert worker.closed.is_set() and not worker.submit('after-close')
+        if scenario == 'drop':
+            count=worker.pending.qsize()
+            util.js_bridge_call(window,'pywebviewEventHandler',{'event':event,'nodeId':'document'},'eventHandler')
+            event_threads[-1].join(2)
+            assert not event_threads[-1].is_alive() and worker.pending.qsize() == count
+        print(json.dumps({'ok':True,'owned_daemon_only':True,'synthetic_only':True}))
+'''
+        for scenario, parse_json in (("init", "true"), ("drop", "true"), ("init", "false")):
+            with self.subTest(scenario=scenario, parse_json=parse_json):
+                result = subprocess.run([sys.executable, "-c", script, scenario, parse_json],
+                    check=True, capture_output=True, text=True, timeout=12)
+                self.assertEqual(json.loads(result.stdout), {"ok": True, "owned_daemon_only": True, "synthetic_only": True})
+
+
 class DesktopMcpStdioTests(unittest.TestCase):
     @patch("desktop_app.sys.frozen", True, create=True)
     @patch("desktop_app.sys.argv", ["app", "--mcp-stdio"])

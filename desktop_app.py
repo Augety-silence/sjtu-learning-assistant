@@ -13,6 +13,7 @@ import json
 import logging
 import logging.handlers
 import os
+import queue as thread_queue
 import secrets
 import stat
 import subprocess
@@ -2993,6 +2994,52 @@ def _native_file_drop_paths(
     return tuple(result)
 
 
+class _WindowsNativeDropWorker:
+    """单窗口可选拖放队列；原生 JS 等待不占用 pywebview 的非 daemon 回调。"""
+    def __init__(self, window: object) -> None:
+        self.window = window
+        self.closed = threading.Event()
+        self.pending = thread_queue.Queue(maxsize=8)
+        self.thread = threading.Thread(target=self._run, name="sjtu-native-drop", daemon=True)
+        closed = getattr(getattr(window, "events", None), "closed", None)
+        if closed is not None:
+            closed += self.close
+
+    def start(self) -> None:
+        self.thread.start()
+
+    def close(self, *_args) -> None:
+        self.closed.set()
+
+    def submit(self, script: str) -> bool:
+        if self.closed.is_set():
+            return False
+        try:
+            self.pending.put_nowait(script)
+            return True
+        except thread_queue.Full:
+            return False
+
+    def _run(self) -> None:
+        if self.closed.is_set():
+            return
+        try:
+            _install_native_file_drop_bridge(self.window)
+        except Exception:
+            LOGGER.warning("Windows 文件拖放初始化未完成；可使用文件选择按钮。")
+        while not self.closed.is_set():
+            try:
+                script = self.pending.get(timeout=0.2)
+            except thread_queue.Empty:
+                continue
+            if self.closed.is_set():
+                return
+            try:
+                self.window.evaluate_js(script)
+            except Exception:
+                LOGGER.warning("文件拖放事件转发失败。")
+
+
 def _install_native_file_drop_bridge(window: object) -> None:
     """Forward native file paths from pywebview DOM events to the React app."""
     try:
@@ -3023,6 +3070,9 @@ def _install_native_file_drop_bridge(window: object) -> None:
         )
 
     def forward_drop(event: object) -> None:
+        worker = getattr(window, "_sjtu_native_drop_worker", None)
+        if worker is not None and worker.closed.is_set():
+            return
         pending_native_paths: object = ()
         if dnd_state is not None:
             pending_native_paths = list(dnd_state.get("paths", ()))
@@ -3044,10 +3094,12 @@ def _install_native_file_drop_bridge(window: object) -> None:
             payload["files"] = _authorize_native_drop_paths(trusted)
         detail = json.dumps(payload, ensure_ascii=False)
         event_name = json.dumps(NATIVE_FILE_DROP_EVENT)
+        script = f"window.dispatchEvent(new CustomEvent({event_name}, {{detail: {detail}}}))"
+        if worker is not None:
+            worker.submit(script)
+            return
         try:
-            window.evaluate_js(
-                f"window.dispatchEvent(new CustomEvent({event_name}, {{detail: {detail}}}))"
-            )
+            window.evaluate_js(script)
         except Exception:
             LOGGER.warning("文件拖放事件转发失败。")
             return
@@ -3144,7 +3196,13 @@ def _install_recording_asr_quit_guard(window, service):
 def _initialize_desktop_window(window: object) -> None:
     _enable_macos_window_material(window)
     if not _MACOS_NATIVE_DROP_HOOK_INSTALLED:
-        _install_native_file_drop_bridge(window)
+        if sys.platform == "win32":
+            if getattr(window, "_sjtu_native_drop_worker", None) is None:
+                worker = _WindowsNativeDropWorker(window)
+                setattr(window, "_sjtu_native_drop_worker", worker)
+                worker.start()
+        else:
+            _install_native_file_drop_bridge(window)
 
 
 def _initialize_keychain(service, *, retry=False, migrate_interactively=False):
