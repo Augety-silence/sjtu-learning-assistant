@@ -965,6 +965,57 @@ class DesktopStartupLifecycleTests(unittest.TestCase):
         fixture.learning.close.assert_called_once_with()
         fixture.engine.dispose.assert_called_once_with()
 
+    def test_real_invalid_proxy_is_reported_before_gui_with_safe_message_and_cleanup(self):
+        import httpx
+        from sjtu_learning_assistant.jaccount import JAccountService
+
+        authority = "proxy-user" + ":" + "proxy-secret" + "@synthetic-proxy.invalid"
+        for value in ("http://" + authority + ":bad", "unsupported://" + authority):
+            with self.subTest(scheme=value.split(":")[0]), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                settings = root / "settings.json"
+                credentials = root / "local-config" / "credentials-v1.bin"
+                credentials.parent.mkdir()
+                settings.write_bytes(b'{"synthetic":"settings preserved"}')
+                credentials.write_bytes(b"synthetic credential bytes preserved")
+                before = (settings.read_bytes(), credentials.read_bytes())
+                excluded = {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR"}
+                environment = {key: content for key, content in os.environ.items() if key.upper() not in excluded}
+                environment.update(HTTPS_PROXY=value, NO_PROXY="", SJTU_VERSION_ROOT=str(root), SJTU_APP_SUPPORT_DIR=str(root))
+                with patch.dict(os.environ, environment, clear=True), \
+                     patch("desktop_app.JAccountService", side_effect=lambda: JAccountService(root)), \
+                     patch("desktop_app._prepare_desktop_browser_storage", return_value=root / "web-storage"), \
+                     patch("desktop_app.LOGGER") as logger, \
+                     patch.object(httpx.HTTPTransport, "handle_request", side_effect=AssertionError("network must not run")) as network:
+                    fixture = self._run_windows_frontend_fixture()
+                self.assertEqual(fixture.code, 2)
+                fixture.report.assert_called_once()
+                message = fixture.report.call_args.args[0]
+                self.assertIn("HTTPS_PROXY", message)
+                self.assertIn("原配置已保留", message)
+                logger.warning.assert_called_once_with("系统代理配置启动失败；exception_type=%s", "JAccountError")
+                log = " ".join(str(arg) for arg in logger.warning.call_args.args)
+                for sensitive in ("proxy-user", "proxy-secret", "synthetic-proxy.invalid", directory):
+                    self.assertNotIn(sensitive, message + log)
+                fixture.webview.create_window.assert_not_called()
+                fixture.webview.start.assert_not_called()
+                fixture.scheduler.start.assert_not_called()
+                for closer in (fixture.scheduler.stop, fixture.backup.close, fixture.dashboard.close,
+                               fixture.learning.close, fixture.engine.dispose):
+                    closer.assert_called_once_with()
+                self.assertEqual((settings.read_bytes(), credentials.read_bytes()), before)
+                network.assert_not_called()
+
+    def test_non_proxy_jaccount_startup_error_is_not_mislabeled_or_swallowed(self):
+        from sjtu_learning_assistant.jaccount import JAccountError
+
+        error = JAccountError("network", "synthetic service error")
+        with patch("desktop_app.JAccountService", side_effect=error), patch("desktop_app.LOGGER") as logger:
+            with self.assertRaises(JAccountError) as caught:
+                self._run_windows_frontend_fixture()
+        self.assertIs(caught.exception, error)
+        logger.warning.assert_not_called()
+
     def test_windows_missing_resources_start_no_background_and_close_all_services(self):
         fixture = self._run_windows_frontend_fixture(invalid_resources=True)
         self.assertEqual(2, fixture.code)

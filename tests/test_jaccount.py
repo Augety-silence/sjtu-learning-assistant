@@ -1,5 +1,6 @@
 """统一授权、续期、官方内容适配与消融的隔离回归测试。"""
 import json
+import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import tempfile
@@ -23,6 +24,55 @@ def lessons():
         "code": "CS101", "name": "计算机基础"}, "classes": [{"schedule": {
         "week": 0, "day": 0, "period": "0", "last": 2,
         "start": 1796169600, "finish": 1796175600}, "classroom": {"name": "东上院101"}}]}]}
+
+
+class JAccountProxyConstructionTests(unittest.TestCase):
+    def environment(self, root, key, value):
+        excluded = {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR"}
+        result = {name: content for name, content in os.environ.items() if name.upper() not in excluded}
+        result.update(SJTU_VERSION_ROOT=str(root), SJTU_APP_SUPPORT_DIR=str(root), NO_PROXY="")
+        result[key] = value
+        return result
+
+    def test_real_proxy_parser_reports_bad_port_and_unsupported_scheme_without_secrets(self):
+        authority = "proxy-user" + ":" + "proxy-secret" + "@synthetic-proxy.invalid"
+        for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+            for value in ("http://" + authority + ":bad", "unsupported://" + authority):
+                with self.subTest(key=key, scheme=value.split(":")[0]), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    original = root / "settings.json"
+                    original.write_bytes(b'{"synthetic":"preserved"}')
+                    with patch.dict(os.environ, self.environment(root, key, value), clear=True), \
+                         patch.object(httpx.HTTPTransport, "handle_request", side_effect=AssertionError("network must not run")) as network:
+                        with self.assertRaises(JAccountError) as caught:
+                            JAccountService(root)
+                    self.assertEqual(caught.exception.code, "invalid_proxy_configuration")
+                    self.assertIn("HTTP_PROXY", str(caught.exception))
+                    for sensitive in ("proxy-user", "proxy-secret", "synthetic-proxy.invalid", directory):
+                        self.assertNotIn(sensitive, str(caught.exception))
+                    self.assertEqual(original.read_bytes(), b'{"synthetic":"preserved"}')
+                    network.assert_not_called()
+
+    def test_valid_proxy_url_constructs_client_without_network_or_environment_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.dict(os.environ, self.environment(root, "HTTPS_PROXY", "http://127.0.0.1:9"), clear=True), \
+                 patch.object(httpx.HTTPTransport, "handle_request", side_effect=AssertionError("network must not run")) as network:
+                before = dict(os.environ)
+                service = JAccountService(root)
+                try:
+                    self.assertIsInstance(service.client, httpx.Client)
+                    self.assertEqual(dict(os.environ), before)
+                finally:
+                    service.client.close()
+            network.assert_not_called()
+
+    def test_unrelated_client_value_error_is_not_reported_as_proxy_configuration(self):
+        error = ValueError("unrelated client configuration")
+        with tempfile.TemporaryDirectory() as directory, patch.object(httpx, "Client", side_effect=error):
+            with self.assertRaises(ValueError) as caught:
+                JAccountService(Path(directory))
+        self.assertIs(caught.exception, error)
 
 
 class JAccountFixture(unittest.TestCase):

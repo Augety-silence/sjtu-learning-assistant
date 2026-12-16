@@ -73,7 +73,13 @@ class JAccountService:
             root = APP_SUPPORT_DIR
         self.root = Path(root)
         self.store = store if store is not None else CampusSecretStore(self.root)
-        self.client = client or httpx.Client(timeout=15, follow_redirects=False)
+        try:
+            self.client = client or httpx.Client(timeout=15, follow_redirects=False)
+        except (httpx.InvalidURL, ValueError) as error:
+            if isinstance(error, ValueError) and not str(error).startswith("Unknown scheme for proxy URL"):
+                raise
+            raise JAccountError("invalid_proxy_configuration",
+                "系统代理地址格式无效。请检查 HTTP_PROXY、HTTPS_PROXY 或 ALL_PROXY 的协议、主机及端口。原配置已保留。") from None
         self.clock = clock
         self._lock = threading.RLock()
         self._transaction_active = False

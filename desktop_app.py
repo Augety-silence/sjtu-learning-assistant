@@ -3555,6 +3555,15 @@ def run_desktop_app() -> int:
             "原配置已保留。诊断入口：应用数据目录中的 logs/desktop.log。"
         )
         return 2
+    except JAccountError as exc:
+        if exc.code != "invalid_proxy_configuration":
+            raise
+        LOGGER.warning("系统代理配置启动失败；exception_type=%s", type(exc).__name__)
+        _report_startup_error(
+            "系统代理地址无法解析。请检查 HTTP_PROXY、HTTPS_PROXY 或 ALL_PROXY 的协议、主机及端口，再重新打开应用。"
+            "原配置已保留。诊断入口：应用数据目录中的 logs/desktop.log。"
+        )
+        return 2
     finally:
         def _close_quietly(name: str, closer: Callable[[], Any]) -> None:
             try:
