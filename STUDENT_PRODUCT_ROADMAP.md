@@ -1,5 +1,9 @@
 # 当前产品路线
 
+## 2026-12-17 Windows PowerShell 模块隔离接续
+
+接续9ba13b8/008e3da。独立run49916772405的33项原生tests通过，目标与系统PE都报CouldNotAutoloadMatchingModule、ObjectSecurity三成员重复；官方PSModulePath与issue18681完全匹配pwsh7→Python→PS5模块继承机制。copy落实runtime三文件子环境隔离，parent/registry/network及Valid+Microsoft条件保持；root整合六文件189passed/385subtests，17原生Windows检查本机跳过。root提前运行库准备至Windows依赖/全量前，98相关项/241subtests通过。下一独立smoke验证真实系统签名、未签名和微软引导器，再用同SHA完整Win/Mac/正常无参数启动/真实Setup发行保持2.1.5。公开tag/7资产未变；此前cba冻结Campus通过但Setup未执行，不能替代最终验收。
+
 ## 2026-12-17 Windows 原生首次启动与安装器接续
 
 cba2c0f完整run49903459044：Linux、WindowsFull、Mac、冻结校园及便携ZIP通过，安装器微软引导器验签rc1阻断，旧tag/7资产不变。053e771已推送安全诊断和下载长度完整性；独立run49912452986的26项WindowsPS检查通过，实际文件存在/1993952字节且签名api_error，继续收窄查询/字段边界，不猜证书根因。新增真实EXE无参数、真实后端、空白profile与损坏更新缓存两场景门禁，115秒worker及最多4秒自有清理，正常关闭和完整回执才通过。根整合六文件195passed/357subtests、9项WindowsPS本机跳过；Windows无参数门禁仍待下一同提交完整发行。版本保持2.1.5，根独占Git/CI/tag/资产；button实现新门禁两文件、window独立只读复核、copy实现验签四文件，未覆盖彼此编辑。

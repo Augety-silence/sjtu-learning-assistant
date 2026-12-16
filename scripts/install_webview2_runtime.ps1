@@ -2,6 +2,8 @@
     [ValidateSet("Verify", "Detect", "Install")][string]$Mode = "Install",
     [string]$Bootstrapper = ""
 )
+# Windows PowerShell 5.1 只自动加载自己的内置模块；不修改调用者环境。
+$env:PSModulePath = [System.IO.Path]::Combine($PSHOME, "Modules")
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
@@ -106,6 +108,8 @@ function Invoke-OwnedProcess([string]$File, [string]$Arguments, [int]$TimeoutSec
     $info.Arguments = $Arguments
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
+    $info.EnvironmentVariables["PSModulePath"] = [System.IO.Path]::Combine(
+        $env:SystemRoot, "System32\WindowsPowerShell\v1.0\Modules")
     $process = New-Object System.Diagnostics.Process
     $process.StartInfo = $info
     try {

@@ -146,12 +146,15 @@ def _signature_diagnostic(output: str | None) -> dict | None:
 
 def verify_signature(path: Path, installer_script: Path) -> dict:
     powershell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    # pwsh 的模块路径不交给 Windows PowerShell 5.1；只隔离本次验签子进程。
+    environment = {key: value for key, value in os.environ.items() if key.casefold() != "psmodulepath"}
+    environment["PSModulePath"] = str(powershell.parent / "Modules")
     try:
         result = subprocess.run([
             str(powershell), "-NoLogo", "-NoProfile", "-NonInteractive",
             "-ExecutionPolicy", "Bypass", "-File", str(installer_script.resolve()),
             "-Mode", "Verify", "-Bootstrapper", str(path.resolve()),
-        ], check=True, timeout=35, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        ], check=True, timeout=35, capture_output=True, text=True, encoding="utf-8", errors="replace", env=environment)
     except subprocess.CalledProcessError as error:
         diagnostic = _signature_diagnostic(error.stdout)
         if diagnostic is None or diagnostic["outcome"] == "valid":

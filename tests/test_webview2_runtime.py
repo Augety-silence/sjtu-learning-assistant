@@ -66,6 +66,21 @@ class RuntimePreparationTests(unittest.TestCase):
         self.assertEqual(kwargs["errors"], "replace")
         self.assertTrue(args[0][0].endswith(str(Path("System32") / "WindowsPowerShell" / "v1.0" / "powershell.exe")))
 
+    def test_signature_process_isolates_only_child_module_path_and_preserves_parent(self):
+        variables = {"SystemRoot": r"C:\Trusted Windows", "PSModulePath": "untrusted-pwsh-modules",
+                     "PSMODULEPATH": "another-untrusted-value", "WEBVIEW2_PRESERVED": "unchanged"}
+        with mock.patch.dict(runtime.os.environ, variables, clear=True), mock.patch.object(runtime.subprocess, "run",
+                return_value=subprocess.CompletedProcess([], 0, json.dumps(VALID_SIGNATURE), "")) as run:
+            original = dict(runtime.os.environ)
+            runtime.verify_signature(Path("中文 空格/bootstrap.exe"), Path("中文 空格/verify.ps1"))
+            self.assertEqual(dict(runtime.os.environ), original)
+        child = run.call_args.kwargs["env"]
+        expected = str(Path(r"C:\Trusted Windows") / "System32" / "WindowsPowerShell" / "v1.0" / "Modules")
+        self.assertEqual(child["PSModulePath"], expected)
+        self.assertEqual([key for key in child if key.casefold() == "psmodulepath"], ["PSModulePath"])
+        self.assertEqual(child["WEBVIEW2_PRESERVED"], "unchanged")
+        self.assertEqual([value for key, value in child.items() if key.casefold() == "systemroot"], [r"C:\Trusted Windows"])
+
     def test_signature_failure_exposes_only_whitelisted_metadata(self):
         for status, publisher in (("NotSigned", True), ("NotTrusted", True), ("HashMismatch", True),
                                   ("UnknownError", True), ("NotSupportedFileFormat", True),
@@ -423,6 +438,48 @@ try { Test-MicrosoftSignature 'SECRET_TOKEN.exe'; exit 9 } catch {
         self.assertEqual(caught.exception.diagnostic["outcome"], "file_missing")
         self.assertNotIn("SECRET_TOKEN", str(caught.exception))
 
+    def test_native_signature_under_polluted_parent_modules_is_valid_for_system_file(self):
+        root = Path(os.environ["SystemRoot"])
+        executable = root / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+        script = Path(__file__).resolve().parents[1] / "scripts" / "install_webview2_runtime.ps1"
+        pwsh_modules = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "PowerShell" / "7" / "Modules"
+        polluted = str(pwsh_modules) + os.pathsep + os.environ.get("PSModulePath", "")
+        with mock.patch.dict(os.environ, {"PSModulePath": polluted}):
+            original = dict(os.environ)
+            result = runtime.verify_signature(executable, script)
+            self.assertEqual(dict(os.environ), original)
+        self.assertEqual(result["outcome"], "valid")
+        self.assertEqual(result["signature_status"], "Valid")
+        self.assertTrue(result["microsoft_publisher"])
+        self.assertEqual(result["exception_chain"], [])
+
+    def test_native_unsigned_script_under_polluted_parent_is_rejected_by_signature(self):
+        script = Path(__file__).resolve().parents[1] / "scripts" / "install_webview2_runtime.ps1"
+        pwsh_modules = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "PowerShell" / "7" / "Modules"
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "中文 空格 未签名.ps1"
+            target.write_text("# unsigned fixture; never executed\n", encoding="utf-8-sig")
+            with mock.patch.dict(os.environ, {"PSModulePath": str(pwsh_modules)}):
+                original = dict(os.environ)
+                with self.assertRaises(runtime.SignatureVerificationError) as caught:
+                    runtime.verify_signature(target, script)
+                self.assertEqual(dict(os.environ), original)
+        self.assertEqual(caught.exception.diagnostic["outcome"], "rejected")
+        self.assertEqual(caught.exception.diagnostic["signature_status"], "NotSigned")
+        self.assertFalse(caught.exception.diagnostic["microsoft_publisher"])
+        self.assertEqual(caught.exception.diagnostic["exception_chain"], [])
+
+    def test_native_owned_powershell_isolates_child_and_keeps_other_environment(self):
+        body = r"""$native = [System.IO.Path]::Combine($env:SystemRoot, 'System32\WindowsPowerShell\v1.0\powershell.exe')
+$env:PSModulePath = 'untrusted-parent-module-path'
+$env:WEBVIEW2_PRESERVED = 'yes'
+$arguments = '-NoLogo -NoProfile -NonInteractive -Command "if ($env:PSModulePath -eq [System.IO.Path]::Combine($PSHOME, ''Modules'') -and $env:WEBVIEW2_PRESERVED -eq ''yes'') { exit 0 } else { exit 23 }"'
+Invoke-OwnedProcess $native $arguments 10
+if ($env:PSModulePath -ne 'untrusted-parent-module-path') { throw 'parent environment changed' }
+"""
+        result = self.run_powershell(body)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_native_owned_process_nonzero_is_failure(self):
         result = self.run_powershell("try { Invoke-OwnedProcess (Join-Path $env:SystemRoot 'System32\\cmd.exe') '/c exit 23' 2; exit 9 } catch { exit 0 }\n")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -463,7 +520,7 @@ class NativeSignatureProbeTests(unittest.TestCase):
             "unix='/Users/alice/private/credentials.pem'; unc='\\\\server\\user\\credential'; "
             "token=SECRET_TOKEN; password='SECRET_PASSWORD'; api_key=SECRET_API; "
             "Authorization: Bearer SECRET_AUTH; url=https://SECRET_USER:SECRET_PASS@example.invalid/path; "
-            "key=-----BEGIN PRIVATE KEY-----\nSECRET_PEM\n-----END PRIVATE KEY-----; "
+            "key=-----BEGIN " + "PRIVATE KEY-----\nSECRET_PEM\n-----END PRIVATE KEY-----; "
             "pat=" + synthetic_pat + "; jwt=" + synthetic_jwt + "; "
             "Expected native failure remains."
         )
