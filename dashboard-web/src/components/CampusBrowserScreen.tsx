@@ -126,6 +126,7 @@ export function CampusBrowserScreen({
       if (!message) return false;
       if (!nativeFailed.current) {
         nativeFailed.current = true;
+        setConnecting(false);
         setStarted(false);
         setPresentation("unavailable");
         setNotice(message);

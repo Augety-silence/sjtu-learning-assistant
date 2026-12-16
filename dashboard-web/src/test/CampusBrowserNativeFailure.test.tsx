@@ -30,6 +30,76 @@ const settle = () =>
   });
 
 describe("Windows 原生失败回执", () => {
+  it.each([false, true])(
+    "oauth=%s 在途连接遇到 native failed 后可重试，旧回执不解除新连接锁",
+    async (oauth) => {
+      let phase = "loaded";
+      const finishes: ((value: unknown) => void)[] = [];
+      const connected = {
+        connected: true,
+        login_revision: 7,
+        mail_connected: true,
+        cloud_connected: true,
+      };
+      const action = oauth ? "jaccount_sync" : "campus_sso_connect";
+      vi.mocked(invoke).mockImplementation(async (name) => {
+        if (name === action)
+          return await new Promise((resolve) => {
+            finishes.push(resolve);
+          });
+        if (name === "campus_web_status")
+          return {
+            supported: true,
+            presentation: "embedded",
+            states: [{ profile: "default", phase }],
+          };
+        if (name === "campus_sso_status") return connected;
+        if (name === "jaccount_status")
+          return { authorized: true, state: "connected" };
+        return { supported: true, presentation: "embedded" };
+      });
+      const unavailable = vi.fn();
+      const completed = vi.fn();
+      const authorized = vi.fn();
+      render(
+        <CampusBrowserScreen
+          login
+          oauth={oauth}
+          onClose={vi.fn()}
+          onUnavailable={unavailable}
+          onComplete={completed}
+          onAuthorized={authorized}
+        />,
+      );
+      await settle();
+      expect(finishes).toHaveLength(1);
+      phase = "failed";
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1500);
+      });
+      expect(unavailable).toHaveBeenCalledOnce();
+      const reopen = screen.getByRole("button", { name: "重新打开登录页" });
+      expect(reopen.hasAttribute("disabled")).toBe(false);
+      phase = "loaded";
+      fireEvent.click(reopen);
+      await settle();
+      expect(finishes).toHaveLength(2);
+      const check = screen.getByRole("button", { name: "检查登录状态" });
+      expect(check.hasAttribute("disabled")).toBe(true);
+      await act(async () => {
+        finishes[0]({ status: { ...connected, authorized: true } });
+      });
+      expect(check.hasAttribute("disabled")).toBe(true);
+      expect(completed).not.toHaveBeenCalled();
+      expect(authorized).not.toHaveBeenCalled();
+      await act(async () => {
+        finishes[1]({ status: { ...connected, authorized: true } });
+      });
+      expect(check.hasAttribute("disabled")).toBe(false);
+      expect(oauth ? authorized : completed).toHaveBeenCalledOnce();
+    },
+  );
+
   it.each([true, false])(
     "login=%s 的异步 failed 停止挂载和轮询，显式重试才再打开",
     async (login) => {
