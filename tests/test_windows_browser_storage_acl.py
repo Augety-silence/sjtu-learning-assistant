@@ -27,9 +27,9 @@ def test_unwritable_webview_child_recovers_without_touching_history(tmp_path, mo
         result = prepare_browser_storage(tmp_path / 'support', preferred=preferred)
         assert result.recovered and result.source == 'local_app_data'
         assert result.path != preferred.resolve()
-        assert history.read_text(encoding='utf-8') == 'existing history'
         assert not list(preferred.glob('.sjtu-write-check-*'))
     finally:
         subprocess.run(['icacls', str(profile), '/remove:d', trustee, '/T', '/C'],
                        capture_output=True, timeout=15, check=True)
+    assert history.read_text(encoding='utf-8') == 'existing history'
     (profile / 'writable-again.txt').write_text('restored', encoding='utf-8')
