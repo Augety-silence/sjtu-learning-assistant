@@ -1,0 +1,45 @@
+name: Windows WebView2 runtime smoke
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - aime/1796044800-sso-210
+    paths:
+      - .github/workflows/windows-runtime-smoke.yml
+      - scripts/prepare_webview2_runtime.py
+      - scripts/install_webview2_runtime.ps1
+      - tests/test_webview2_runtime.py
+
+permissions:
+  contents: read
+
+jobs:
+  verify-runtime:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify runtime diagnostics with native Windows PowerShell
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m unittest tests.test_webview2_runtime -v
+      - name: Download official bootstrapper and verify Microsoft Authenticode
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          python scripts/prepare_webview2_runtime.py --destination "$env:RUNNER_TEMP/webview2-runtime-smoke"
+      - name: Preserve only safe runtime diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-runtime-diagnostic-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/webview2-runtime-smoke/webview2-diagnostic.json
+          if-no-files-found: warn

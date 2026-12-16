@@ -1,5 +1,7 @@
 """WebView2 下载验签的失败隔离以及 Windows 安装行为。"""
 from pathlib import Path
+import json
+import io
 import os
 import subprocess
 import sys
@@ -11,18 +13,27 @@ from unittest import mock
 from scripts import prepare_webview2_runtime as runtime
 
 
+VALID_SIGNATURE = dict(schema=1, stage="signature", outcome="valid", file_present=True,
+                       signature_status="Valid", microsoft_publisher=True, timestamp_present=True)
+
+
 class RuntimePreparationTests(unittest.TestCase):
     def test_signed_bootstrapper_is_published_with_source_and_notice(self):
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory) / "中文 空格"
             with mock.patch.object(runtime, "download_bootstrapper", side_effect=lambda path: path.write_bytes(b"MZ" + b"x" * 2048)), \
-                 mock.patch.object(runtime, "verify_signature") as signature:
+                 mock.patch.object(runtime, "verify_signature", return_value=VALID_SIGNATURE) as signature:
                 result = runtime.prepare_runtime(destination, Path("verify.ps1"))
             signature.assert_called_once()
             self.assertTrue((destination / "MicrosoftEdgeWebview2Setup.exe").is_file())
             self.assertEqual(result["source"], runtime.DOWNLOAD_URL)
             self.assertEqual(len(result["sha256"]), 64)
             self.assertIn("SmartScreen", (destination / "webview2-notice.txt").read_text(encoding="utf-8-sig"))
+            diagnostic = json.loads((destination / "webview2-diagnostic.json").read_text(encoding="utf-8"))
+            self.assertEqual(diagnostic["result"], "prepared")
+            self.assertEqual(diagnostic["signature"], VALID_SIGNATURE)
+            self.assertEqual(diagnostic["size"], 2050)
+            self.assertEqual(diagnostic["sha256"], result["sha256"])
 
     def test_failure_removes_stale_and_unverified_binary(self):
         for failure in (RuntimeError("invalid Microsoft signature"), subprocess.TimeoutExpired("verify", 35)):
@@ -33,22 +44,121 @@ class RuntimePreparationTests(unittest.TestCase):
                      mock.patch.object(runtime, "verify_signature", side_effect=failure):
                     with self.assertRaises(type(failure)):
                         runtime.prepare_runtime(destination, Path("verify.ps1"))
-                self.assertEqual(list(destination.iterdir()), [])
+                self.assertEqual([path.name for path in destination.iterdir()], ["webview2-diagnostic.json"])
 
     def test_download_failure_leaves_no_distributable(self):
         with tempfile.TemporaryDirectory() as directory:
             with mock.patch.object(runtime, "download_bootstrapper", side_effect=OSError("network")):
                 with self.assertRaises(OSError):
                     runtime.prepare_runtime(Path(directory), Path("verify.ps1"))
-            self.assertEqual(list(Path(directory).iterdir()), [])
+            self.assertEqual([path.name for path in Path(directory).iterdir()], ["webview2-diagnostic.json"])
 
     def test_signature_process_has_deadline_and_argument_boundaries(self):
-        with mock.patch.object(runtime.subprocess, "run") as run:
+        with mock.patch.object(runtime.subprocess, "run", return_value=subprocess.CompletedProcess(
+                [], 0, json.dumps(VALID_SIGNATURE), "")) as run:
             runtime.verify_signature(Path("中文 空格/bootstrap.exe"), Path("中文 空格/verify.ps1"))
         args, kwargs = run.call_args
         self.assertIn(str(Path("中文 空格/bootstrap.exe")), args[0])
         self.assertEqual(kwargs["timeout"], 35)
         self.assertTrue(kwargs["check"])
+        self.assertEqual(kwargs["encoding"], "utf-8")
+        self.assertEqual(kwargs["errors"], "replace")
+        self.assertTrue(args[0][0].endswith(str(Path("System32") / "WindowsPowerShell" / "v1.0" / "powershell.exe")))
+
+    def test_signature_failure_exposes_only_whitelisted_metadata(self):
+        for status, publisher in (("NotSigned", True), ("NotTrusted", True), ("HashMismatch", True),
+                                  ("UnknownError", True), ("NotSupportedFileFormat", True),
+                                  ("Incompatible", True), ("Unknown", True), ("Valid", False)):
+            with self.subTest(status=status, publisher=publisher):
+                diagnostic = dict(VALID_SIGNATURE, outcome="rejected", signature_status=status,
+                                  microsoft_publisher=publisher, timestamp_present=False)
+                failure = subprocess.CalledProcessError(1, ["/private/secret-path"],
+                    output=json.dumps(diagnostic), stderr="SECRET_TOKEN /private/credential.pem")
+                with mock.patch.object(runtime.subprocess, "run", side_effect=failure):
+                    with self.assertRaises(runtime.SignatureVerificationError) as caught:
+                        runtime.verify_signature(Path("SECRET_TOKEN.exe"), Path("secret.ps1"))
+                self.assertEqual(caught.exception.diagnostic, diagnostic)
+                self.assertNotIn("SECRET_TOKEN", str(caught.exception))
+                self.assertNotIn("private", str(caught.exception))
+
+    def test_untrusted_output_and_exit_status_cannot_authorize_signature(self):
+        malformed = ["SECRET_TOKEN /private/path", json.dumps(dict(VALID_SIGNATURE, secret="SECRET_TOKEN")),
+                     json.dumps(dict(VALID_SIGNATURE, signature_status="SECRET_TOKEN")),
+                     json.dumps(dict(VALID_SIGNATURE, outcome=[])),
+                     json.dumps(dict(VALID_SIGNATURE, signature_status=[])),
+                     json.dumps(dict(VALID_SIGNATURE, microsoft_publisher="true")),
+                     json.dumps(dict(VALID_SIGNATURE, file_present=False)),
+                     json.dumps(dict(VALID_SIGNATURE, timestamp_present=None)),
+                     json.dumps(dict(VALID_SIGNATURE, schema=True)), "x" * 8193]
+        for output in malformed:
+            for returncode in (0, 1):
+                with self.subTest(output=output[:80], returncode=returncode):
+                    response = subprocess.CompletedProcess([], 0, output, "SECRET_TOKEN")
+                    failure = subprocess.CalledProcessError(1, ["secret-path"], output=output, stderr="SECRET_TOKEN")
+                    with mock.patch.object(runtime.subprocess, "run", return_value=response,
+                                           side_effect=failure if returncode else None):
+                        with self.assertRaises(runtime.SignatureVerificationError) as caught:
+                            runtime.verify_signature(Path("bootstrap.exe"), Path("verify.ps1"))
+                    self.assertEqual(caught.exception.diagnostic["outcome"], "invalid_response")
+                    self.assertNotIn("SECRET_TOKEN", str(caught.exception))
+        with mock.patch.object(runtime.subprocess, "run", side_effect=subprocess.CalledProcessError(
+                1, ["secret-path"], output=json.dumps(VALID_SIGNATURE), stderr="SECRET_TOKEN")):
+            with self.assertRaises(runtime.SignatureVerificationError) as caught:
+                runtime.verify_signature(Path("bootstrap.exe"), Path("verify.ps1"))
+        self.assertEqual(caught.exception.diagnostic["outcome"], "invalid_response")
+
+    def test_signature_timeout_and_process_error_are_sanitized(self):
+        for failure, outcome in ((subprocess.TimeoutExpired(["SECRET_TOKEN"], 35,
+                                    output=b"SECRET_TOKEN", stderr=b"secret-path"), "timeout"),
+                                 (OSError("SECRET_TOKEN /private/path"), "process_error")):
+            with self.subTest(outcome=outcome), mock.patch.object(runtime.subprocess, "run", side_effect=failure):
+                with self.assertRaises(runtime.SignatureVerificationError) as caught:
+                    runtime.verify_signature(Path("bootstrap.exe"), Path("verify.ps1"))
+            self.assertEqual(caught.exception.diagnostic["outcome"], outcome)
+            self.assertNotIn("SECRET_TOKEN", str(caught.exception))
+
+    def test_signature_file_missing_and_api_errors_remain_distinct(self):
+        for diagnostic in (dict(VALID_SIGNATURE, outcome="file_missing", file_present=False,
+                                signature_status=None, microsoft_publisher=None, timestamp_present=None),
+                           dict(VALID_SIGNATURE, outcome="api_error", signature_status=None,
+                                microsoft_publisher=None, timestamp_present=None)):
+            with self.subTest(outcome=diagnostic["outcome"]), mock.patch.object(runtime.subprocess, "run",
+                    side_effect=subprocess.CalledProcessError(1, ["secret-path"],
+                        output=json.dumps(diagnostic), stderr="SECRET_TOKEN")):
+                with self.assertRaises(runtime.SignatureVerificationError) as caught:
+                    runtime.verify_signature(Path("bootstrap.exe"), Path("verify.ps1"))
+            self.assertEqual(caught.exception.diagnostic, diagnostic)
+
+    def test_failure_keeps_safe_download_proof_and_cleans_binary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory)
+            diagnostic = dict(VALID_SIGNATURE, outcome="rejected", signature_status="NotTrusted")
+            failure = subprocess.CalledProcessError(1, ["SECRET_TOKEN"], output=json.dumps(diagnostic), stderr="SECRET_TOKEN")
+            with mock.patch.object(runtime, "download_bootstrapper", side_effect=lambda path: path.write_bytes(b"MZ" + b"x" * 2048)), \
+                 mock.patch.object(runtime.subprocess, "run", side_effect=failure):
+                with self.assertRaises(runtime.SignatureVerificationError):
+                    runtime.prepare_runtime(destination, Path("SECRET_TOKEN.ps1"))
+            self.assertEqual([path.name for path in destination.iterdir()], ["webview2-diagnostic.json"])
+            text = (destination / "webview2-diagnostic.json").read_text(encoding="utf-8")
+            result = json.loads(text)
+            self.assertEqual(result["signature"], diagnostic)
+            self.assertEqual(result["size"], 2050)
+            self.assertEqual(len(result["sha256"]), 64)
+            self.assertEqual(result["result"], "failed")
+            self.assertNotIn("SECRET_TOKEN", text)
+            self.assertNotIn(directory, text)
+
+    def test_cli_failure_does_not_print_original_exception_or_traceback(self):
+        output = io.StringIO()
+        with mock.patch.object(sys, "argv", ["prepare", "--destination", "SECRET_TOKEN"]), \
+             mock.patch.object(runtime, "prepare_runtime", side_effect=RuntimeError("SECRET_TOKEN /private/path")), \
+             mock.patch.object(sys, "stderr", output):
+            with self.assertRaises(SystemExit) as caught:
+                runtime.main()
+        self.assertEqual(caught.exception.code, 1)
+        self.assertIn("webview2-diagnostic.json", output.getvalue())
+        self.assertNotIn("SECRET_TOKEN", output.getvalue())
+        self.assertNotIn("Traceback", output.getvalue())
 
     def test_https_downgrade_is_rejected(self):
         with self.assertRaises(ValueError):
@@ -81,6 +191,37 @@ class RuntimePreparationTests(unittest.TestCase):
                 with self.assertRaises(TimeoutError):
                     runtime._download_bootstrapper(Path(directory) / "bootstrap.exe")
 
+    def test_download_requires_legal_declared_size_and_complete_content(self):
+        data = b"MZ" + b"x" * 2048
+        for declared in ("4096", "1024", "-2050", "+2050", " 2050", "2e3", "２０５０", "0", "", str(runtime.MAX_BYTES + 1)):
+            with self.subTest(declared=declared), tempfile.TemporaryDirectory() as directory:
+                response = mock.MagicMock()
+                response.__enter__.return_value = response
+                response.geturl.return_value = "https://download.microsoft.com/runtime.exe"
+                response.headers = {"Content-Length": declared}
+                response.read.side_effect = [data, b""]
+                opener = mock.Mock()
+                opener.open.return_value = response
+                with mock.patch.object(runtime.urllib.request, "build_opener", return_value=opener):
+                    with self.assertRaises(ValueError):
+                        runtime._download_bootstrapper(Path(directory) / "bootstrap.exe")
+
+    def test_download_accepts_complete_response_with_or_without_length(self):
+        data = b"MZ" + b"x" * 2048
+        for headers in ({}, {"Content-Length": str(len(data))}):
+            with self.subTest(headers=headers), tempfile.TemporaryDirectory() as directory:
+                response = mock.MagicMock()
+                response.__enter__.return_value = response
+                response.geturl.return_value = "https://download.microsoft.com/runtime.exe"
+                response.headers = headers
+                response.read.side_effect = [data, b""]
+                opener = mock.Mock()
+                opener.open.return_value = response
+                target = Path(directory) / "bootstrap.exe"
+                with mock.patch.object(runtime.urllib.request, "build_opener", return_value=opener):
+                    runtime._download_bootstrapper(target)
+                self.assertEqual(target.read_bytes(), data)
+
     def test_download_worker_has_hard_deadline_and_partial_file_is_cleaned(self):
         with tempfile.TemporaryDirectory() as directory:
             def slow_worker(arguments, **kwargs):
@@ -91,7 +232,7 @@ class RuntimePreparationTests(unittest.TestCase):
             with mock.patch.object(runtime.subprocess, "run", side_effect=slow_worker):
                 with self.assertRaises(subprocess.TimeoutExpired):
                     runtime.prepare_runtime(Path(directory), Path("verify.ps1"))
-            self.assertEqual(list(Path(directory).iterdir()), [])
+            self.assertEqual([path.name for path in Path(directory).iterdir()], ["webview2-diagnostic.json"])
 
     def test_continuously_active_download_worker_is_killed_and_reaped(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -109,7 +250,7 @@ class RuntimePreparationTests(unittest.TestCase):
                 with self.assertRaises(subprocess.TimeoutExpired):
                     runtime.prepare_runtime(root / "output", Path("verify.ps1"))
             self.assertLess(time.monotonic() - start, 5)
-            self.assertEqual(list((root / "output").iterdir()), [])
+            self.assertEqual([path.name for path in (root / "output").iterdir()], ["webview2-diagnostic.json"])
             pid = int(pid_path.read_text())
             if sys.platform != "win32":
                 with self.assertRaises(ProcessLookupError):
@@ -147,10 +288,57 @@ class NativeRuntimeInstallerTests(unittest.TestCase):
             with self.subTest(status=status), tempfile.TemporaryDirectory() as directory:
                 executable = Path(directory) / "fake.exe"
                 executable.write_bytes(b"MZ")
-                body = "function Get-AuthenticodeSignature { return [pscustomobject]@{ Status='" + status + "'; SignerCertificate=[pscustomobject]@{ Subject='" + subject + "' } } }\n"
+                body = "function Get-AuthenticodeSignature { return [pscustomobject]@{ Status='" + status + "'; SignerCertificate=[pscustomobject]@{ Subject='" + subject + "' }; TimeStamperCertificate=$null } }\n"
                 body += "try { Test-MicrosoftSignature '" + str(executable).replace("'", "''") + "'; exit 9 } catch { exit 0 }\n"
                 result = self.run_powershell(body)
                 self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_native_signature_diagnostics_cover_status_publisher_and_timestamp(self):
+        cases = [(status, True, False, "rejected") for status in
+                 ("UnknownError", "NotSigned", "HashMismatch", "NotTrusted", "NotSupportedFileFormat", "Incompatible")]
+        cases += [("Valid", False, True, "rejected"), ("Valid", True, False, "valid"),
+                  ("Valid", True, True, "valid"), ("SECRET_TOKEN", True, True, "rejected")]
+        for status, publisher, timestamp, outcome in cases:
+            with self.subTest(status=status, publisher=publisher, timestamp=timestamp), tempfile.TemporaryDirectory() as directory:
+                executable = Path(directory) / "SECRET_TOKEN.exe"
+                executable.write_bytes(b"MZ")
+                subject = "CN=SECRET_TOKEN, O=Microsoft Corporation, C=US" if publisher else "CN=SECRET_TOKEN, O=Other Company"
+                time_certificate = "[pscustomobject]@{ Subject='SECRET_TIMESTAMP' }" if timestamp else "$null"
+                body = "function Get-AuthenticodeSignature { return [pscustomobject]@{ Status='" + status + "'; SignerCertificate=[pscustomobject]@{ Subject='" + subject + "' }; TimeStamperCertificate=" + time_certificate + " } }\n"
+                body += "try { $result = Test-MicrosoftSignature '" + str(executable).replace("'", "''") + "'; $result | ConvertTo-Json -Compress } catch { $_.Exception.Data['WebView2SignatureDiagnostic'] | ConvertTo-Json -Compress }\n"
+                result = self.run_powershell(body)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                text = result.stdout.decode("utf-8", errors="replace").lstrip("\ufeff")
+                diagnostic = json.loads(text)
+                self.assertEqual(diagnostic["outcome"], outcome)
+                self.assertEqual(diagnostic["signature_status"], status if status != "SECRET_TOKEN" else "Unknown")
+                self.assertEqual(diagnostic["microsoft_publisher"], publisher)
+                self.assertEqual(diagnostic["timestamp_present"], timestamp)
+                self.assertNotIn("SECRET_TOKEN", text)
+                self.assertNotIn("SECRET_TIMESTAMP", text)
+                self.assertNotIn(directory, text)
+
+    def test_native_missing_file_and_api_exception_are_safe_and_distinct(self):
+        for body, expected in (("Test-MicrosoftSignature 'SECRET_TOKEN-missing.exe'", "file_missing"),
+                               ("function Test-Path { return $true }\nfunction Get-AuthenticodeSignature { throw 'SECRET_TOKEN /private/path' }\nTest-MicrosoftSignature 'SECRET_TOKEN.exe'", "api_error"),
+                               ("function Test-Path { throw 'SECRET_TOKEN /private/path' }\nTest-MicrosoftSignature 'SECRET_TOKEN.exe'", "api_error")):
+            with self.subTest(expected=expected):
+                result = self.run_powershell("try {\n" + body + "\nexit 9 } catch { $_.Exception.Data['WebView2SignatureDiagnostic'] | ConvertTo-Json -Compress }\n")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                text = result.stdout.decode("utf-8", errors="replace").lstrip("\ufeff")
+                self.assertEqual(json.loads(text)["outcome"], expected)
+                self.assertNotIn("SECRET_TOKEN", text)
+                self.assertNotIn("private", text)
+                self.assertEqual(result.stderr, b"")
+
+    def test_native_python_uses_system_powershell_and_receives_safe_missing_file(self):
+        powershell = Path(os.environ["SystemRoot"]) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+        self.assertTrue(powershell.is_file())
+        script = Path(__file__).resolve().parents[1] / "scripts" / "install_webview2_runtime.ps1"
+        with self.assertRaises(runtime.SignatureVerificationError) as caught:
+            runtime.verify_signature(Path("SECRET_TOKEN-missing.exe"), script)
+        self.assertEqual(caught.exception.diagnostic["outcome"], "file_missing")
+        self.assertNotIn("SECRET_TOKEN", str(caught.exception))
 
     def test_native_owned_process_nonzero_is_failure(self):
         result = self.run_powershell("try { Invoke-OwnedProcess (Join-Path $env:SystemRoot 'System32\\cmd.exe') '/c exit 23' 2; exit 9 } catch { exit 0 }\n")

@@ -30,14 +30,47 @@ function Get-WebView2Version {
     return ""
 }
 
+function Stop-WebView2SignatureVerification($Diagnostic) {
+    $failure = New-Object System.InvalidOperationException "WebView2 引导程序签名验证失败。"
+    $failure.Data["WebView2SignatureDiagnostic"] = $Diagnostic
+    throw $failure
+}
+
 function Test-MicrosoftSignature([string]$Path) {
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "WebView2 引导程序不存在。" }
-    $signature = Get-AuthenticodeSignature -LiteralPath $Path
-    if ($signature.Status -ne [System.Management.Automation.SignatureStatus]::Valid -or
-        $null -eq $signature.SignerCertificate -or
-        $signature.SignerCertificate.Subject -notmatch '(^|,\s*)O=Microsoft Corporation(,|$)') {
-        throw "WebView2 引导程序没有有效的 Microsoft Corporation 签名。"
+    # 仅记录固定状态和布尔值，证书 Subject、文件路径和 API 异常不进入诊断。
+    $diagnostic = [ordered]@{
+        schema = 1; stage = "signature"; outcome = "api_error"
+        file_present = $null; signature_status = $null
+        microsoft_publisher = $null; timestamp_present = $null
     }
+    try { $present = Test-Path -LiteralPath $Path -PathType Leaf } catch {
+        Stop-WebView2SignatureVerification $diagnostic
+    }
+    $diagnostic.file_present = [bool]$present
+    if (-not $present) {
+        $diagnostic.outcome = "file_missing"
+        Stop-WebView2SignatureVerification $diagnostic
+    }
+    try {
+        $signature = Get-AuthenticodeSignature -LiteralPath $Path
+        $status = [string]$signature.Status
+        $known = @("Valid", "UnknownError", "NotSigned", "HashMismatch", "NotTrusted", "NotSupportedFileFormat", "Incompatible")
+        $diagnostic.signature_status = if ($status -cin $known) { $status } else { "Unknown" }
+        $diagnostic.microsoft_publisher = [bool]($null -ne $signature.SignerCertificate -and
+            $signature.SignerCertificate.Subject -match '(^|,\s*)O=Microsoft Corporation(,|$)')
+        $diagnostic.timestamp_present = [bool]($null -ne $signature.TimeStamperCertificate)
+    } catch {
+        $diagnostic.signature_status = $null
+        $diagnostic.microsoft_publisher = $null
+        $diagnostic.timestamp_present = $null
+        Stop-WebView2SignatureVerification $diagnostic
+    }
+    if ($diagnostic.signature_status -cne "Valid" -or -not $diagnostic.microsoft_publisher) {
+        $diagnostic.outcome = "rejected"
+        Stop-WebView2SignatureVerification $diagnostic
+    }
+    $diagnostic.outcome = "valid"
+    return $diagnostic
 }
 
 function Invoke-OwnedProcess([string]$File, [string]$Arguments, [int]$TimeoutSeconds) {
@@ -77,9 +110,10 @@ function Install-WebView2Runtime([string]$Path, [string]$ScriptPath) {
 
 # 单元测试可载入函数，不执行安装入口。
 if ($MyInvocation.InvocationName -eq '.') { return }
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 try {
     switch ($Mode) {
-        "Verify" { Test-MicrosoftSignature $Bootstrapper }
+        "Verify" { Test-MicrosoftSignature $Bootstrapper | ConvertTo-Json -Compress }
         "Detect" {
             $version = Get-WebView2Version
             if (-not $version) { exit 2 }
@@ -89,6 +123,9 @@ try {
     }
     exit 0
 } catch {
+    if ($Mode -eq "Verify" -and $_.Exception.Data.Contains("WebView2SignatureDiagnostic")) {
+        $_.Exception.Data["WebView2SignatureDiagnostic"] | ConvertTo-Json -Compress | Write-Output
+    }
     [Console]::Error.WriteLine("WebView2 $Mode 步骤失败；请检查网络、签名验证和运行时安装状态。")
     exit 1
 }
