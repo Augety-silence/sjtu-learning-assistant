@@ -182,6 +182,13 @@ jobs:
             requirements.txt
             requirements-dev.txt
             requirements-windows.txt
+      - name: Verify Microsoft runtime distribution before full Windows work
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          python scripts/prepare_webview2_runtime.py --destination "$env:RUNNER_TEMP/webview2-preflight"
       - name: Install test dependencies
         shell: pwsh
         run: |
@@ -218,7 +225,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: windows-campus-source-release-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/windows-campus-source-result.json
+          path: |
+            ${{ runner.temp }}/windows-campus-source-result.json
+            ${{ runner.temp }}/webview2-preflight/webview2-diagnostic.json
+            ${{ runner.temp }}/webview2-preflight/webview2-manifest.json
           if-no-files-found: warn
       - name: Windows browser ACL recovery and native working-area checks
         timeout-minutes: 3
