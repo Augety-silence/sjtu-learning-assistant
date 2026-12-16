@@ -1,5 +1,6 @@
 """WebView2 的真实目录检查、故障恢复与会话保留回归。"""
 from pathlib import Path
+import sys
 
 import pytest
 
@@ -22,6 +23,58 @@ def test_existing_profile_and_history_are_not_changed(tmp_path):
     storage.prepare_browser_storage(tmp_path / 'support')
     assert history.read_bytes() == b'synthetic-existing-history'
     assert tuple(path.name for path in directory.iterdir()) == ('History',)
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='Windows uses the native reparse-point regression')
+def test_dangling_default_link_uses_fallback_and_preserves_original(tmp_path, monkeypatch):
+    root = tmp_path / 'support'
+    profile = root / 'webview/EBWebView'
+    profile.mkdir(parents=True)
+    history = profile / 'existing-history.txt'
+    history.write_text('preserve history', encoding='utf-8')
+    default = profile / 'Default'
+    target = tmp_path / 'removed-profile'
+    default.symlink_to(target, target_is_directory=True)
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'current-user'))
+
+    result = storage.prepare_browser_storage(root)
+
+    assert result.source == 'local_app_data' and result.recovered
+    assert default.is_symlink() and default.readlink() == target
+    assert history.read_text(encoding='utf-8') == 'preserve history'
+    assert not tuple(profile.glob('.sjtu-write-check-*'))
+
+
+def test_default_lstat_permission_failure_uses_fallback_without_retry(tmp_path, monkeypatch):
+    root = tmp_path / 'support'
+    default = root / 'webview/EBWebView/Default'
+    default.mkdir(parents=True)
+    history = default / 'History'
+    history.write_bytes(b'preserve history')
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'current-user'))
+    original = Path.lstat
+    attempts = []
+
+    def lstat(path, *args, **kwargs):
+        if path == default:
+            attempts.append(path)
+            raise PermissionError('synthetic Default ACL denial')
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'lstat', lstat)
+    result = storage.prepare_browser_storage(root)
+
+    assert result.source == 'local_app_data' and result.recovered
+    assert attempts == [default]
+    assert history.read_bytes() == b'preserve history'
+
+
+def test_genuinely_absent_default_keeps_preferred_profile(tmp_path):
+    root = tmp_path / 'support'
+    result = storage.prepare_browser_storage(root)
+    assert result.source == 'preferred' and not result.recovered
+    with pytest.raises(FileNotFoundError):
+        (result.path / 'EBWebView/Default').lstat()
 
 
 @pytest.mark.parametrize('bad_child', ('webview', 'webview/EBWebView', 'webview/EBWebView/Default'))

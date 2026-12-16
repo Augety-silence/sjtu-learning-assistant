@@ -8,6 +8,44 @@ import pytest
 from sjtu_learning_assistant.windows_browser_storage import prepare_browser_storage
 
 
+@pytest.mark.skipif(sys.platform != 'win32', reason='requires native Windows reparse points')
+@pytest.mark.parametrize('preferred_kind', ('symlink', 'junction'))
+def test_native_dangling_default_recovers_and_preserves_link(tmp_path, monkeypatch, preferred_kind):
+    preferred = tmp_path / 'user data' / 'webview'
+    profile = preferred / 'EBWebView'
+    profile.mkdir(parents=True)
+    history = profile / 'existing-history.txt'
+    history.write_text('preserve native history', encoding='utf-8')
+    default = profile / 'Default'
+    target = tmp_path / 'removed native profile'
+    target.mkdir()
+    kind = preferred_kind
+    if kind == 'symlink':
+        try:
+            default.symlink_to(target, target_is_directory=True)
+        except OSError:
+            kind = 'junction'
+    if kind == 'junction':
+        result = subprocess.run(['cmd', '/c', 'mklink', '/J', str(default), str(target)],
+                                capture_output=True, timeout=15)
+        assert result.returncode == 0, 'Unable to create native Windows junction fixture'
+    try:
+        target.rmdir()
+        original = default.lstat()
+        assert original.st_reparse_tag != 0
+        monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'current-user-local'))
+        result = prepare_browser_storage(tmp_path / 'support', preferred=preferred)
+        assert result.recovered and result.source == 'local_app_data'
+        assert default.lstat().st_reparse_tag == original.st_reparse_tag
+        assert history.read_text(encoding='utf-8') == 'preserve native history'
+        assert not tuple(profile.glob('.sjtu-write-check-*'))
+    finally:
+        if kind == 'junction':
+            default.rmdir()
+        else:
+            default.unlink()
+
+
 @pytest.mark.skipif(sys.platform != 'win32', reason='requires native Windows ACL enforcement')
 def test_unwritable_webview_child_recovers_without_touching_history(tmp_path, monkeypatch):
     preferred = tmp_path / 'user data' / 'webview'

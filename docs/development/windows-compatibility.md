@@ -110,3 +110,10 @@ PDF 用例修正的相关四文件22项通过，外部引擎使用受控回执�
 ## 失败后的重试按钮锁
 
 9888131原源码新增两条回归确认：校园连接或OAuth同步在途时收到原生failed，started变为false并清理原effect；旧finally因active保护不再清理connecting，导致“重新打开登录页”永久禁用。失败处理及时释放当前connecting，保留请求去重和旧active保护。回归同时验证失败后立即重试、旧成功回执不解除新连接锁、不触发完成回调及新请求实际完成后恢复按钮。独立八文件100项和两文件Biome通过；最终由下一同版本双端发行验证。
+
+
+## 终止入口统一恢复与失效链接
+
+后续扫描确认原生phase、挂载拒绝、状态拒绝及返回unavailable四个入口都可能终止当前连接。统一失败处理释放connecting、停止started并只回调一次；新打开上下文重置失败标记。两处连接/sync的await返回后同时核active和nativeFailed，避免同批微任务里失败已经发生但React尚未cleanup时误报成功。回归分别覆盖校园登录与OAuth、立即重试、旧请求不解锁新连接，以及同批失败/成功；独立8文件108项通过。
+
+目录Default使用exists会将目标已删除的链接当成不存在，跳过链接约束。改用lstat仅对真正FileNotFound跳过，其余交给既有目录校验或备用机制。沙箱复现并验证备用目录、原链接/历史保留和PermissionError不重试；追加Windows原生symlink与junction两种检查，放入现有三分钟权限预检。非Windows跳过原生用例不等于Windows已验收，最终由下一候选完整发行确认。

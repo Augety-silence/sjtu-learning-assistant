@@ -71,9 +71,12 @@ def _probe_directory(path: Path):
     _check_directory(profile)
     _write_probe(profile)
     default = profile / 'Default'
-    if default.exists():
-        _check_directory(default)
-        _write_probe(default)
+    try:
+        default.lstat()
+    except FileNotFoundError:
+        return
+    _check_directory(default)
+    _write_probe(default)
 
 
 def prepare_browser_storage(support_root: Path, *, purpose='desktop', profile='default', preferred=None):

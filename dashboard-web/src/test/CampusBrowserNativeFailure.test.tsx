@@ -31,10 +31,11 @@ const settle = () =>
 
 describe("Windows 原生失败回执", () => {
   it.each([false, true])(
-    "oauth=%s 在途连接遇到 native failed 后可重试，旧回执不解除新连接锁",
+    "oauth=%s 同一批回执中网页不可用先于连接成功，不触发完成",
     async (oauth) => {
-      let phase = "loaded";
-      const finishes: ((value: unknown) => void)[] = [];
+      let holdStatus = false;
+      let finishStatus!: (value: unknown) => void;
+      let finishConnection!: (value: unknown) => void;
       const connected = {
         connected: true,
         login_revision: 7,
@@ -45,12 +46,92 @@ describe("Windows 原生失败回执", () => {
       vi.mocked(invoke).mockImplementation(async (name) => {
         if (name === action)
           return await new Promise((resolve) => {
-            finishes.push(resolve);
+            finishConnection = resolve;
+          });
+        if (name === "campus_web_status" && holdStatus)
+          return await new Promise((resolve) => {
+            finishStatus = resolve;
           });
         if (name === "campus_web_status")
           return {
             supported: true,
             presentation: "embedded",
+            states: [{ profile: "default", phase: "loaded" }],
+          };
+        if (name === "campus_sso_status") return connected;
+        if (name === "jaccount_status")
+          return { authorized: true, state: "connected" };
+        return { supported: true, presentation: "embedded" };
+      });
+      const completed = vi.fn();
+      const authorized = vi.fn();
+      const unavailable = vi.fn();
+      render(
+        <CampusBrowserScreen
+          login
+          oauth={oauth}
+          onClose={vi.fn()}
+          onComplete={completed}
+          onAuthorized={authorized}
+          onUnavailable={unavailable}
+        />,
+      );
+      await settle();
+      expect(invoke).toHaveBeenCalledWith(action);
+      holdStatus = true;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1500);
+      });
+      await act(async () => {
+        finishStatus({ supported: false, presentation: "unavailable" });
+        finishConnection({ status: { ...connected, authorized: true } });
+      });
+      expect(unavailable).toHaveBeenCalledOnce();
+      expect(oauth ? authorized : completed).not.toHaveBeenCalled();
+      expect(
+        screen
+          .getByRole("button", { name: "重新打开登录页" })
+          .hasAttribute("disabled"),
+      ).toBe(false);
+    },
+  );
+
+  it.each(
+    [false, true].flatMap((oauth) =>
+      ["phase", "mount", "status", "unavailable"].map((channel) => ({
+        oauth,
+        channel,
+      })),
+    ),
+  )(
+    "oauth=$oauth 在途连接遇到 $channel 失败后可重试，旧回执不解除新连接锁",
+    async ({ oauth, channel }) => {
+      let phase = "loaded";
+      let failure = false;
+      const finishes: ((value: unknown) => void)[] = [];
+      const connected = {
+        connected: true,
+        login_revision: 7,
+        mail_connected: true,
+        cloud_connected: true,
+      };
+      const action = oauth ? "jaccount_sync" : "campus_sso_connect";
+      vi.mocked(invoke).mockImplementation(async (name) => {
+        if (
+          failure &&
+          ((channel === "mount" && name === "campus_web_mount") ||
+            (channel === "status" && name === "campus_web_status"))
+        )
+          throw new Error("合成网页回执失败");
+        if (name === action)
+          return await new Promise((resolve) => {
+            finishes.push(resolve);
+          });
+        if (name === "campus_web_status")
+          return {
+            supported: !(failure && channel === "unavailable"),
+            presentation:
+              failure && channel === "unavailable" ? "unavailable" : "embedded",
             states: [{ profile: "default", phase }],
           };
         if (name === "campus_sso_status") return connected;
@@ -73,7 +154,8 @@ describe("Windows 原生失败回执", () => {
       );
       await settle();
       expect(finishes).toHaveLength(1);
-      phase = "failed";
+      failure = true;
+      if (channel === "phase") phase = "failed";
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1500);
       });
@@ -81,6 +163,7 @@ describe("Windows 原生失败回执", () => {
       const reopen = screen.getByRole("button", { name: "重新打开登录页" });
       expect(reopen.hasAttribute("disabled")).toBe(false);
       phase = "loaded";
+      failure = false;
       fireEvent.click(reopen);
       await settle();
       expect(finishes).toHaveLength(2);
