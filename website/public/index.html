@@ -1,4 +1,4 @@
-<!doctype html><html data-site-release="20261216-7" lang="zh-CN" data-ui-release="2"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>学习助手 · 全功能交互演示</title></head><body><script>(function runtime(resources,excerpts=null,localResources=null,scrollMount=null,scrollModules=null,scrollPlan=null,scrollStyle=null,shuiyuanExcerpts=null){
+<!doctype html><html data-site-release="20261216-8" lang="zh-CN" data-ui-release="2"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>学习助手 · 全功能交互演示</title></head><body><script>(function runtime(resources,excerpts=null,localResources=null,scrollMount=null,scrollModules=null,scrollPlan=null,scrollStyle=null,shuiyuanExcerpts=null){
  window.__SJTU_SCROLL_SHOWCASE_ENABLED__=Boolean(scrollMount);
  window.__SJTU_LOCAL_EXCERPTS__=excerpts;
  window.__SJTU_LOCAL_RESOURCES__=localResources;
@@ -30,7 +30,23 @@
  const decode=path=>{if(!decoded.has(path)){const raw=atob(resources[path].data);const bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));decoded.set(path,new TextDecoder().decode(bytes));}return decoded.get(path);};
  const normalize=(from,to)=>{if(to.startsWith("data:")||to.startsWith("blob:")||to.startsWith("http"))return null;const parts=(to.startsWith("/")?to.slice(1):from.slice(0,from.lastIndexOf("/")+1)+to).split("/"),out=[];for(const p of parts){if(p==="..")out.pop();else if(p&&p!==".")out.push(p);}return out.join("/").split(/[?#]/)[0];};
  const binary=path=>"data:"+resources[path].mime+";base64,"+resources[path].data+(path.endsWith(".css")?"#sjtu.css":"");
- function resourceUrl(path){
+
+  /* sjtu-task-gallery-start */
+  const taskGalleryAdapterSource = "\n  let taskGallerySequence = 0;\n  function bindTaskGalleryApi(element, api) {\n    const container = element?.closest('[data-sjtu-task-gallery-instance]');\n    const instance = container?.__sjtuTaskGalleryInstance__;\n    if (instance && !instance.disposed) {\n      instance.api = api;\n      if (container.dataset.taskPreparation !== 'true') window.__SJTU_GALLERY__ = api;\n    }\n    return instance;\n  }\n  // Gallery 的组件 effect 会在同一派生模块内调用这个函数。\n  void bindTaskGalleryApi;\n  function mountTaskGallery(container) {\n    if (!container || container.ownerDocument !== document || !container.isConnected) {\n      throw new TypeError('Gallery 实例需要当前页面中已连接的容器。');\n    }\n    if (container.__sjtuTaskGalleryInstance__) throw new Error('这个容器已经挂载 Gallery。');\n    container.dataset.sjtuTaskGalleryInstance = String(++taskGallerySequence);\n    const reactRoot = ze.createRoot(container);\n    const instance = {\n      container,\n      api: null,\n      disposed: false,\n      getApi() { return instance.disposed ? null : instance.api; },\n      dispose() {\n        if (instance.disposed) return;\n        instance.disposed = true;\n        try { instance.api?.pause(); }\n        finally {\n          try { reactRoot.unmount(); }\n          finally {\n            instance.api = null;\n            delete container.__sjtuTaskGalleryInstance__;\n            container.removeAttribute('data-sjtu-task-gallery-instance');\n            container.remove();\n          }\n        }\n      }\n    };\n    container.__sjtuTaskGalleryInstance__ = instance;\n    try { reactRoot.render(l.jsx(Tt, {})); }\n    catch (error) { instance.dispose(); throw error; }\n    return instance;\n  }\n  window.__SJTU_TASK_GALLERY_MOUNT__ = mountTaskGallery;\n  const taskGalleryHost = document.getElementById('root');\n  if (taskGalleryHost) {\n    const container = document.createElement('div');\n    container.className = 'task-gallery-container';\n    container.style.cssText = 'width:100%;min-width:0';\n    taskGalleryHost.replaceChildren(container);\n    window.__SJTU_TASK_GALLERY_INSTANCE__ = mountTaskGallery(container);\n  }\n";
+function taskGallerySource(path, code, adapter) {
+  if (!/^assets\/product-gallery-[^/]+\.js$/.test(path)) return code;
+  const entry = 'const Ne=document.getElementById("root");Ne&&ze.createRoot(Ne).render(l.jsx(Tt,{}));';
+  const effectStart = 'h.useEffect(()=>(window.__SJTU_GALLERY__={';
+  const effectEnd = '},()=>{B(),delete window.__SJTU_GALLERY__}),[ke,B,W])';
+  if (code.split(entry).length !== 2 || code.split(effectStart).length !== 2 || code.split(effectEnd).length !== 2) {
+    throw new Error('Gallery 模块的挂载或实例接口位置不唯一，无法安全适配。');
+  }
+  return code.replace(effectStart, 'h.useEffect(()=>{const element=X.current;const api={')
+    .replace(effectEnd, '};const instance=bindTaskGalleryApi(element,api);return()=>{B();if(instance?.api===api)instance.api=null;if(window.__SJTU_GALLERY__===api)delete window.__SJTU_GALLERY__};},[ke,B,W])')
+    .replace(entry, adapter);
+}
+  /* sjtu-task-gallery-end */
+function resourceUrl(path){
   if(urls.has(path))return urls.get(path);
   if(!resources[path])return path;
   if(!path.endsWith(".js"))return binary(path);
@@ -43,6 +59,7 @@
    if(!target||!resources[target])continue;
    code=code.slice(0,literal.start)+JSON.stringify(resourceUrl(target))+code.slice(literal.end);
   }
+  /* sjtu-task-gallery-derive */ code = taskGallerySource(path, code, taskGalleryAdapterSource);
   const url=URL.createObjectURL(new Blob([code],{type:"text/javascript"}));
   window.__SJTU_GALLERY_MODULE_TEXT__[url]=code;
   urls.set(path,url);working.delete(path);return url;
@@ -180,21 +197,21 @@
  document.open();document.write(main);document.close();
  if(scrollMount)scrollMount(scrollModules,scrollPlan,scrollStyle);
  /* sjtu-motion-start */
- document.documentElement.dataset.siteRelease='20261216-7';
- document.documentElement.dataset.effectsRelease='20261216-7';
+ document.documentElement.dataset.siteRelease='20261216-8';
+ document.documentElement.dataset.effectsRelease='20261216-8';
  const effectsBase=new URL('./',location.href);
  for(const link of document.querySelectorAll('.story-shell a[href$="components.html"]')){
   link.href=new URL('components.html',effectsBase).href;
  }
  const effectsStyle=document.createElement('link');
- effectsStyle.rel='stylesheet';effectsStyle.href=new URL('motion.css?v=20261216-7',effectsBase).href;
+ effectsStyle.rel='stylesheet';effectsStyle.href=new URL('motion.css?v=20261216-8',effectsBase).href;
  effectsStyle.dataset.sjtuEffects='true';document.head.append(effectsStyle);
  for(const filename of ['survey-preview.css','survey-story.css','chapter-motion.css']){
   const sheet=document.createElement('link');sheet.rel='stylesheet';sheet.href=new URL(filename+'?v='+document.documentElement.dataset.siteRelease,effectsBase).href;document.head.append(sheet);
  }
  for(const filename of ['particles.js','motion.js','survey-data.js','survey-preview.js','survey-story.js','chapter-motion.js']){
   const enhancement=document.createElement('script');
-  enhancement.src=new URL(filename+'?v=20261216-7',effectsBase).href;
+  enhancement.src=new URL(filename+'?v=20261216-8',effectsBase).href;
   enhancement.async=false;enhancement.dataset.sjtuEffects='true';
   document.body.append(enhancement);
  }
@@ -215,13 +232,13 @@
  /* sjtu-content-end */
  /* sjtu-identity-start */
  {
-  document.documentElement.dataset.identityRelease="20261216-7";
+  document.documentElement.dataset.identityRelease="20261216-8";
   const identityBase=new URL('./',location.href);
   const identityStyle=document.createElement('link');
-  identityStyle.rel='stylesheet';identityStyle.href=new URL('identity.css?v=20261216-7',identityBase).href;
+  identityStyle.rel='stylesheet';identityStyle.href=new URL('identity.css?v=20261216-8',identityBase).href;
   identityStyle.dataset.sjtuIdentity='true';document.head.append(identityStyle);
   const identityScript=document.createElement('script');
-  identityScript.src=new URL('identity.js?v=20261216-7',identityBase).href;
+  identityScript.src=new URL('identity.js?v=20261216-8',identityBase).href;
   identityScript.async=false;identityScript.dataset.sjtuIdentity='true';document.body.append(identityScript);
  }
  /* sjtu-identity-end */
@@ -528,8 +545,8 @@
         if (!evidence.verified || !(book.actions.get(index) > 0)) continue;
         const previous = book.fingerprints.get(index);
         const serial = book.actions.get(index);
-        // 面板关闭或提示消失不能把同一次动作重新发布成成功。
-        if (previous?.fingerprint === evidence.fingerprint || book.tasks[index].ok && previous && previous.serial >= serial) continue;
+        // 同一次动作只发布一次；后续真实操作可以再次完成已取消的项目。
+        if (previous && previous.serial >= serial) continue;
         book.fingerprints.set(index, { fingerprint: evidence.fingerprint, serial });
         taskPublish(id, index, { ok: true, verified: true, source: 'manual-observed', message: evidence.message });
       }
@@ -539,8 +556,8 @@
     }
   }
   function taskCanContinue(id, index) {
-    const doc = taskCurrent(id), book = taskBook(id);
-    if (!doc || !book.tasks.slice(0, index).every(row => row.ok && row.verified)) return false;
+    const doc = taskCurrent(id);
+    if (!doc) return false;
     const node = selector => taskNode(doc, selector);
     if (id === 'materials' || id === 'knowledge') {
       if (index === 1) return Boolean(node(id === 'materials' ? '.v2-material-row' : '.v2-knowledge-file-row'));
@@ -589,6 +606,57 @@
     if (id === 'mcp' && index === 2) return doc.querySelector('.extension-rows')?.textContent.includes('本机只读资料') === true;
     return true;
   }
+  async function taskPrepareGallery(id, index, scene, check, waitFor) {
+    const mount = window.__SJTU_TASK_GALLERY_MOUNT__, previous = window.__SJTU_TASK_GALLERY_INSTANCE__;
+    if (!mount || !previous) throw new Error('独立任务预览暂未准备好。');
+    const previousApi = previous.getApi() || api();
+    const container = document.createElement('div');
+    container.className = 'task-gallery-container';
+    container.dataset.taskPreparation = 'true';
+    container.style.cssText = 'position:fixed;left:-24000px;top:0;width:1280px;height:900px;pointer-events:none';
+    document.getElementById('root').append(container);
+    const next = mount(container);
+    previous.container.inert = true;
+    let committed = false;
+    try {
+      const preparedApi = await waitFor(() => next.getApi());
+      check(); preparedApi.select(scene, { reveal: false });
+      await waitFor(() => next.getApi()?.snapshot().id === scene && next.getApi().snapshot().ready);
+      const plan = taskPlans[id], first = plan[1][index][0];
+      const prefix = Array.from({ length: first }, (_, step) => step);
+      if (prefix.length) {
+        let result, preparationError, settled = false;
+        next.getApi().run(scene, .05, { stepIndices: prefix }).then(rows => {
+          result = rows; settled = true;
+        }, error => {
+          preparationError = error; settled = true;
+        });
+        // 持续检查取消和切页，及时由 finally 清理实例，不等待准备自然结束。
+        await waitFor(() => settled);
+        check();
+        if (preparationError) throw preparationError;
+        if (result.length !== prefix.length || result.some(row => row.status !== 'passed')) throw new Error('这项任务的起点暂未准备好，请重试。');
+      }
+      const doc = container.querySelector('iframe.gallery-frame')?.contentDocument;
+      if (!doc || doc.readyState !== 'complete') throw new Error('独立任务页面暂未加载完成。');
+      check();
+      previous.dispose();
+      window.__SJTU_TASK_GALLERY_INSTANCE__ = next;
+      window.__SJTU_GALLERY__ = next.getApi();
+      container.style.cssText = 'width:100%;min-width:0';
+      delete container.dataset.taskPreparation;
+      frameDocument = doc;
+      listenManual(doc);
+      taskReset(id); taskWatch(id, doc);
+      committed = true;
+    } finally {
+      if (!committed) {
+        next.dispose();
+        previous.container.inert = false;
+        if (!previous.disposed) window.__SJTU_GALLERY__ = previousApi;
+      }
+    }
+  }
   async function runTask(id, index, options = {}) {
     const module = modules.find(item => item.id === id), signal = options.signal;
     const rejected = message => ({ ok: false, verified: false, scene: taskScene(id), message });
@@ -617,8 +685,8 @@
     }
     try {
       const retry = id !== 'overview' && id !== 'assistant' && taskBook(id).attempted.has(index);
-      const prepare = id !== 'overview' && id !== 'assistant' && (index > 0 && !taskCanContinue(id, index) || index === 0 && taskBook(id).manualSerial > 0);
-      if (states.get(id).scene !== scene || retry || prepare) {
+      const prepare = id !== 'overview' && id !== 'assistant' && (retry || index > 0 && !taskCanContinue(id, index) || index === 0 && taskBook(id).manualSerial > 0);
+      if (states.get(id).scene !== scene) {
         halt('切换到任务对应的预览', false);
         states.get(id).scene = scene; activate(module, false, true);
       } else {
@@ -642,16 +710,8 @@
           states.get(id).slot.querySelector('.ss-info-close')?.click();
         } else {
           states.get(id).slot.querySelector('.ss-info-close')?.click();
-          if (story.snapshot().sourceTime < 277) {
-            const playButton = states.get(id).slot.querySelector('.ss-control-primary');
-            if (!playButton) throw new Error('问卷演示暂未准备好。');
-            if (!story.snapshot().playing) playButton.click();
-            await waitFor(() => {
-              const state = story.snapshot();
-              if (state.error) throw new Error(state.error);
-              return state.sourceTime >= 277 && state.toolCount === 7 && taskVisible(states.get(id).slot.querySelector('.ss-result'));
-            }, 38000);
-          }
+          if (!story.prepareTask?.(index, { signal })) throw new Error('问卷任务起点暂未准备好。');
+          await waitFor(() => { const state = story.snapshot(); return state.sourceTime >= 277 && state.toolCount === 7 && taskVisible(states.get(id).slot.querySelector('.ss-result')); });
           story.pause();
           if (index === 2) {
             states.get(id).slot.querySelector('.ss-fill-link')?.click();
@@ -666,6 +726,10 @@
         return taskPublish(id, index, { ok: true, verified: true, message: ['已读取附件中的 22 道问题。', '已核对会话、工具调用和问卷创建结果。', '22 题问卷已打开，可直接填写。'][index] });
       }
       await waitFor(() => frameDocument && api()?.snapshot().ready && api()?.snapshot().id === scene);
+      if (prepare) {
+        await taskPrepareGallery(id, index, scene, check, waitFor);
+        taskBook(id).attempted.add(index);
+      }
       live.inert = false; live.dataset.manual = 'true';
       taskWatch(id, frameDocument);
       if (id === 'overview') {
@@ -677,15 +741,15 @@
       const plan = taskPlans[id], book = taskBook(id);
       const sceneData = api().scenes.find(item => item.id === scene);
       if (!sceneData) throw new Error('任务对应预览暂不可用。');
-      for (let part = 0; part <= index; part++) {
-        if (part < index && book.tasks[part].ok && book.tasks[part].verified) continue;
+      {
+        const part = index;
         check();
         book.attempted.add(part);
         const [first, last] = plan[1][part];
         const indices = Array.from({ length: last - first + 1 }, (_, offset) => first + offset);
         if (indices.some(step => !sceneData.steps[step])) throw new Error('预览步骤不完整。');
         setStatus(module, 'playing', '正在执行第 ' + (part + 1) + ' 项操作');
-        const result = await api().run(scene, 2.2, { stepIndices: indices });
+        const result = await api().run(scene, .65, { stepIndices: indices });
         check(); updateRecords(module, result);
         const verified = result.length === indices.length && result.every(row => row.status === 'passed') && taskPostcondition(id, part);
         const message = verified ? '已完成并核验：' + result.at(-1).label : result.find(row => row.status === 'failed')?.detail || '结果未能确认，可以重试或手动完成。';
@@ -696,7 +760,7 @@
         taskPublish(id, part, { ok: verified, verified, message });
         if (!verified) {
           setStatus(module, 'paused', '这项操作未完成，可重试或自己操作');
-          return part === index ? { ...book.tasks[index], scene } : taskPublish(id, index, { ok: false, verified: false, message: '前一项操作未完成，请先完成后重试。' });
+          return { ...book.tasks[index], scene };
         }
       }
       setStatus(module, 'ready', '这项操作已完成，可以继续体验');

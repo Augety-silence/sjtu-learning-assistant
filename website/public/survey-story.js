@@ -39,6 +39,20 @@
   function play() { if (closed) return; active = true; if (time >= DURATION) restart(false); playing = true; lastTick = 0; schedule(); updateControls(); }
   function tick(now) { raf = null; if (closed || !playing || !active || !visible || document.hidden) { stop(); return; } var delta = lastTick ? Math.max(0,(now-lastTick)/1000) : 0; lastTick = now; time = Math.min(DURATION,time+delta*speed); render(); if(time>=292&&!autoPanelShown){autoPanelShown=true;openPanel(true);} if(time>=296&&panelOpen)setPanelWidth(820); if (time >= DURATION) pause(); else schedule(); }
   function seek(value) { if (closed) return; time = Math.max(0,Math.min(DURATION,Number(value)||0)); lastTick = 0; render(); }
+  // 任务只准备其对应画面；完成判定由宿主在真实操作后处理。
+  function prepareTask(index, options) {
+    if(closed||!Number.isInteger(index)||index<0||index>2||options&&options.signal&&options.signal.aborted)return false;
+    pause();closeInfo();closePanel();
+    if(index===0)attached=true;
+    phase=-1;seek(index===0?0:277);
+    if(index===1) {
+      ui.activity.open=true;
+      [5,6].forEach(function(tool){var item=ui.activityBody.querySelector('[data-tool="'+tool+'"] .ss-tool');if(item)item.open=true;});
+      var target=ui.activityBody.querySelector('[data-tool="5"]');
+      if(target)ui.activityBody.scrollTop=Math.max(0,target.offsetTop-ui.activityBody.offsetTop);
+    }
+    return snapshot();
+  }
   function restart(auto) { if (closed) return; pause(); closeInfo(); time = 0; phase = -1; attached = true; autoPanelShown = false; closePanel(); render(); status('完整流程约 30 秒，点击填写链接可暂停并试填问卷。'); if (auto) play(); }
   function updateControls() { if (!ui.play) return; ui.play.textContent = playing?'暂停':'播放'; ui.play.setAttribute('aria-label',playing?'暂停演示':'播放演示'); root.dataset.playing=String(playing); }
   function measure() { if (!root || closed) return; var rect = ui.viewport.getBoundingClientRect(); scale = Math.max(.05,Math.min(rect.width/WIDTH,rect.height/HEIGHT)); ui.holder.style.width=rect.width+'px';ui.holder.style.height=rect.height+'px';ui.app.style.width=rect.width/scale+'px';ui.app.style.height=rect.height/scale+'px';ui.app.style.transform='scale('+scale+')'; }
@@ -135,5 +149,5 @@
   }
   function activate(options){if(closed)return false;active=true;if(options&&options.autoplay&&!reduced.matches&&!document.hidden)play();return snapshot();}
   function cleanup(){closed=true;active=false;playing=false;stop();loadToken++;surveyLoading=false;if(surveyMount){if(surveyMount.cleanup)surveyMount.cleanup();else if(window.__SJTU_SURVEY_PREVIEW__)window.__SJTU_SURVEY_PREVIEW__.cleanup(ui.surveyHost);}surveyMount=null;if(observer)observer.disconnect();if(resizer)resizer.disconnect();observer=null;resizer=null;listeners.forEach(function(remove){remove();});listeners=[];if(root)root.remove();root=null;host=null;ui={};phase=-1;panelOpen=false;error='';}
-  var api={mount:mount,activate:activate,pause:pause,cleanup:cleanup,snapshot:snapshot};window.__SJTU_SURVEY_STORY__=api;
+  var api={mount:mount,activate:activate,pause:pause,prepareTask:prepareTask,cleanup:cleanup,snapshot:snapshot};window.__SJTU_SURVEY_STORY__=api;
 }());

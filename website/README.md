@@ -46,3 +46,7 @@
 `scripts/enhance-tasks.mjs`幂等装配逐项任务接口，不更改原应用资源字典。`python3 verify_todo.py --phase=overview/modules/survey/cancel`分别复核首页、真实模块流程、问卷与中断；`--native --phase=layout`使用用户本机视口核验布局，`--online`验证正式网站。
 
 第七轮删除清单下方完成说明和“更多使用主题”入口。右侧实际操作通过完成证据同步左侧清单；点击后续任务时自动准备所需步骤，支持直接跳到目标操作。所有完成证据仍绑定当前预览实例，取消、切页和旧结果不会虚假勾选。
+
+第八轮把跳步改为独立演示：直接点击第二或第三项，只在可见窗口播放所选任务。需要起始资料时，在离屏 Gallery 实例中快速准备；就绪后替换可见实例，准备过程不发布前置任务的完成状态。前两项保持未完成，取消或切页会销毁后台实例并恢复原窗口。`scripts/task-gallery.mjs`只适配加载后的 Gallery 入口，原应用441资源字典保持逐字一致。
+
+AI问卷提供同步任务起点：直接核对创建结果或打开22题问卷，不重播前面生成过程；默认30秒完整演示保留。`python3 verify_task_jump.py --phase=all --release=20261216-8`核验10个Gallery模块直接执行第三项，`--phase=survey`核验直接试填；`verify_task_jump_cancel.py`核验准备期间取消、切页和重试。

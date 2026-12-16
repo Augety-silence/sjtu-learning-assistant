@@ -1,5 +1,5 @@
 /** 将常显任务清单连接到原应用的逐项操作和结果。 */
-function taskRuntime(frameDocument, modules, active, closed, sequence, states, api, halt, activate, live, reduced, setStatus, updateRecords) {
+function taskRuntime(frameDocument, modules, active, closed, sequence, states, api, halt, activate, live, reduced, setStatus, updateRecords, listenManual) {
   const taskPlans = {
     settings: ['system-settings-ai', [[0, 11], [12, 24], [25, 34]]],
     calendar: ['product-calendar-connect', [[0, 9], [10, 16], [17, 20]]],
@@ -183,8 +183,8 @@ function taskRuntime(frameDocument, modules, active, closed, sequence, states, a
         if (!evidence.verified || !(book.actions.get(index) > 0)) continue;
         const previous = book.fingerprints.get(index);
         const serial = book.actions.get(index);
-        // 面板关闭或提示消失不能把同一次动作重新发布成成功。
-        if (previous?.fingerprint === evidence.fingerprint || book.tasks[index].ok && previous && previous.serial >= serial) continue;
+        // 同一次动作只发布一次；后续真实操作可以再次完成已取消的项目。
+        if (previous && previous.serial >= serial) continue;
         book.fingerprints.set(index, { fingerprint: evidence.fingerprint, serial });
         taskPublish(id, index, { ok: true, verified: true, source: 'manual-observed', message: evidence.message });
       }
@@ -194,8 +194,8 @@ function taskRuntime(frameDocument, modules, active, closed, sequence, states, a
     }
   }
   function taskCanContinue(id, index) {
-    const doc = taskCurrent(id), book = taskBook(id);
-    if (!doc || !book.tasks.slice(0, index).every(row => row.ok && row.verified)) return false;
+    const doc = taskCurrent(id);
+    if (!doc) return false;
     const node = selector => taskNode(doc, selector);
     if (id === 'materials' || id === 'knowledge') {
       if (index === 1) return Boolean(node(id === 'materials' ? '.v2-material-row' : '.v2-knowledge-file-row'));
@@ -244,6 +244,57 @@ function taskRuntime(frameDocument, modules, active, closed, sequence, states, a
     if (id === 'mcp' && index === 2) return doc.querySelector('.extension-rows')?.textContent.includes('本机只读资料') === true;
     return true;
   }
+  async function taskPrepareGallery(id, index, scene, check, waitFor) {
+    const mount = window.__SJTU_TASK_GALLERY_MOUNT__, previous = window.__SJTU_TASK_GALLERY_INSTANCE__;
+    if (!mount || !previous) throw new Error('独立任务预览暂未准备好。');
+    const previousApi = previous.getApi() || api();
+    const container = document.createElement('div');
+    container.className = 'task-gallery-container';
+    container.dataset.taskPreparation = 'true';
+    container.style.cssText = 'position:fixed;left:-24000px;top:0;width:1280px;height:900px;pointer-events:none';
+    document.getElementById('root').append(container);
+    const next = mount(container);
+    previous.container.inert = true;
+    let committed = false;
+    try {
+      const preparedApi = await waitFor(() => next.getApi());
+      check(); preparedApi.select(scene, { reveal: false });
+      await waitFor(() => next.getApi()?.snapshot().id === scene && next.getApi().snapshot().ready);
+      const plan = taskPlans[id], first = plan[1][index][0];
+      const prefix = Array.from({ length: first }, (_, step) => step);
+      if (prefix.length) {
+        let result, preparationError, settled = false;
+        next.getApi().run(scene, .05, { stepIndices: prefix }).then(rows => {
+          result = rows; settled = true;
+        }, error => {
+          preparationError = error; settled = true;
+        });
+        // 持续检查取消和切页，及时由 finally 清理实例，不等待准备自然结束。
+        await waitFor(() => settled);
+        check();
+        if (preparationError) throw preparationError;
+        if (result.length !== prefix.length || result.some(row => row.status !== 'passed')) throw new Error('这项任务的起点暂未准备好，请重试。');
+      }
+      const doc = container.querySelector('iframe.gallery-frame')?.contentDocument;
+      if (!doc || doc.readyState !== 'complete') throw new Error('独立任务页面暂未加载完成。');
+      check();
+      previous.dispose();
+      window.__SJTU_TASK_GALLERY_INSTANCE__ = next;
+      window.__SJTU_GALLERY__ = next.getApi();
+      container.style.cssText = 'width:100%;min-width:0';
+      delete container.dataset.taskPreparation;
+      frameDocument = doc;
+      listenManual(doc);
+      taskReset(id); taskWatch(id, doc);
+      committed = true;
+    } finally {
+      if (!committed) {
+        next.dispose();
+        previous.container.inert = false;
+        if (!previous.disposed) window.__SJTU_GALLERY__ = previousApi;
+      }
+    }
+  }
   async function runTask(id, index, options = {}) {
     const module = modules.find(item => item.id === id), signal = options.signal;
     const rejected = message => ({ ok: false, verified: false, scene: taskScene(id), message });
@@ -272,8 +323,8 @@ function taskRuntime(frameDocument, modules, active, closed, sequence, states, a
     }
     try {
       const retry = id !== 'overview' && id !== 'assistant' && taskBook(id).attempted.has(index);
-      const prepare = id !== 'overview' && id !== 'assistant' && (index > 0 && !taskCanContinue(id, index) || index === 0 && taskBook(id).manualSerial > 0);
-      if (states.get(id).scene !== scene || retry || prepare) {
+      const prepare = id !== 'overview' && id !== 'assistant' && (retry || index > 0 && !taskCanContinue(id, index) || index === 0 && taskBook(id).manualSerial > 0);
+      if (states.get(id).scene !== scene) {
         halt('切换到任务对应的预览', false);
         states.get(id).scene = scene; activate(module, false, true);
       } else {
@@ -297,16 +348,8 @@ function taskRuntime(frameDocument, modules, active, closed, sequence, states, a
           states.get(id).slot.querySelector('.ss-info-close')?.click();
         } else {
           states.get(id).slot.querySelector('.ss-info-close')?.click();
-          if (story.snapshot().sourceTime < 277) {
-            const playButton = states.get(id).slot.querySelector('.ss-control-primary');
-            if (!playButton) throw new Error('问卷演示暂未准备好。');
-            if (!story.snapshot().playing) playButton.click();
-            await waitFor(() => {
-              const state = story.snapshot();
-              if (state.error) throw new Error(state.error);
-              return state.sourceTime >= 277 && state.toolCount === 7 && taskVisible(states.get(id).slot.querySelector('.ss-result'));
-            }, 38000);
-          }
+          if (!story.prepareTask?.(index, { signal })) throw new Error('问卷任务起点暂未准备好。');
+          await waitFor(() => { const state = story.snapshot(); return state.sourceTime >= 277 && state.toolCount === 7 && taskVisible(states.get(id).slot.querySelector('.ss-result')); });
           story.pause();
           if (index === 2) {
             states.get(id).slot.querySelector('.ss-fill-link')?.click();
@@ -321,6 +364,10 @@ function taskRuntime(frameDocument, modules, active, closed, sequence, states, a
         return taskPublish(id, index, { ok: true, verified: true, message: ['已读取附件中的 22 道问题。', '已核对会话、工具调用和问卷创建结果。', '22 题问卷已打开，可直接填写。'][index] });
       }
       await waitFor(() => frameDocument && api()?.snapshot().ready && api()?.snapshot().id === scene);
+      if (prepare) {
+        await taskPrepareGallery(id, index, scene, check, waitFor);
+        taskBook(id).attempted.add(index);
+      }
       live.inert = false; live.dataset.manual = 'true';
       taskWatch(id, frameDocument);
       if (id === 'overview') {
@@ -332,15 +379,15 @@ function taskRuntime(frameDocument, modules, active, closed, sequence, states, a
       const plan = taskPlans[id], book = taskBook(id);
       const sceneData = api().scenes.find(item => item.id === scene);
       if (!sceneData) throw new Error('任务对应预览暂不可用。');
-      for (let part = 0; part <= index; part++) {
-        if (part < index && book.tasks[part].ok && book.tasks[part].verified) continue;
+      {
+        const part = index;
         check();
         book.attempted.add(part);
         const [first, last] = plan[1][part];
         const indices = Array.from({ length: last - first + 1 }, (_, offset) => first + offset);
         if (indices.some(step => !sceneData.steps[step])) throw new Error('预览步骤不完整。');
         setStatus(module, 'playing', '正在执行第 ' + (part + 1) + ' 项操作');
-        const result = await api().run(scene, 2.2, { stepIndices: indices });
+        const result = await api().run(scene, .65, { stepIndices: indices });
         check(); updateRecords(module, result);
         const verified = result.length === indices.length && result.every(row => row.status === 'passed') && taskPostcondition(id, part);
         const message = verified ? '已完成并核验：' + result.at(-1).label : result.find(row => row.status === 'failed')?.detail || '结果未能确认，可以重试或手动完成。';
@@ -351,7 +398,7 @@ function taskRuntime(frameDocument, modules, active, closed, sequence, states, a
         taskPublish(id, part, { ok: verified, verified, message });
         if (!verified) {
           setStatus(module, 'paused', '这项操作未完成，可重试或自己操作');
-          return part === index ? { ...book.tasks[index], scene } : taskPublish(id, index, { ok: false, verified: false, message: '前一项操作未完成，请先完成后重试。' });
+          return { ...book.tasks[index], scene };
         }
       }
       setStatus(module, 'ready', '这项操作已完成，可以继续体验');
