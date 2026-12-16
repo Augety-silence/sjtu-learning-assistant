@@ -14,12 +14,23 @@ function taskRuntime(frameDocument, modules, active, closed, sequence, states, a
   };
   const taskBooks = new Map();
   let taskRevision = 0, runningTask = null;
+  function taskVisibility() {
+    if (!document.hidden) return;
+    for (const book of taskBooks.values()) {
+      book.manualSerial = book.observedSerial = 0; book.seen.clear(); book.actions.clear(); book.fingerprints.clear();
+    }
+  }
+  function taskDispose() {
+    document.removeEventListener('visibilitychange', taskVisibility);
+    for (const book of taskBooks.values()) book.cleanup?.();
+  }
+  document.addEventListener('visibilitychange', taskVisibility);
   const taskScene = id => id === 'overview' ? 'product-overview' : id === 'assistant' ? 'survey-story' : taskPlans[id]?.[0];
   function taskBook(id) {
     const scene = taskScene(id);
     let book = taskBooks.get(id);
     if (!book) {
-      book = { scene, attempted: new Set(), tasks: Array.from({ length: 3 }, (_, index) => ({ index, ok: false, verified: false, message: '', revision: 0 })) };
+      book = { scene, attempted: new Set(), seen: new Set(), actions: new Map(), manualSerial: 0, observedSerial: 0, fingerprints: new Map(), watch: null, cleanup: null, tasks: Array.from({ length: 3 }, (_, index) => ({ index, ok: false, verified: false, message: '', revision: 0 })) };
       taskBooks.set(id, book);
     }
     return book;
@@ -32,15 +43,172 @@ function taskRuntime(frameDocument, modules, active, closed, sequence, states, a
   }
   function taskSnapshot(id) {
     const book = taskBook(id);
-    // 完成证据只来自实际执行；取消后的旧快照不产生新 revision。
+    taskObserve(id);
     return { scene: book.scene, tasks: book.tasks.map(row => ({ ...row })) };
   }
   function taskReset(id) {
     if (!taskBooks.has(id)) return;
-    const book = taskBook(id); book.attempted.clear();
+    const book = taskBook(id); book.attempted.clear(); book.seen.clear(); book.actions.clear(); book.fingerprints.clear();
+    book.manualSerial = book.observedSerial = 0; book.eventTitle = ''; book.cleanup?.(); book.cleanup = null; book.watch = null;
     book.tasks.forEach(row => taskPublish(id, row.index, { invalidated: true, ok: false, verified: false, message: '' }));
   }
   const taskVisible = node => Boolean(node && !node.closest('[hidden],[inert],[aria-hidden="true"]') && node.getBoundingClientRect().width > 0 && node.getBoundingClientRect().height > 0);
+  const taskNode = (doc, selector) => [...doc.querySelectorAll(selector)].find(taskVisible);
+  const taskText = (doc, selector, text) => [...doc.querySelectorAll(selector)].some(node => taskVisible(node) && node.textContent.includes(text));
+  function taskCurrent(id) {
+    if (closed || document.hidden || active?.id !== id || states.get(id)?.scene !== taskScene(id)) return null;
+    if (id === 'assistant') return states.get(id).slot;
+    return frameDocument && api()?.snapshot().ready && api()?.snapshot().id === taskScene(id) ? frameDocument : null;
+  }
+  function taskFacts(id, doc, book) {
+    const remember = (key, value) => { if (value) book.seen.add(key); };
+    if (id === 'settings') {
+      remember('model-check', taskText(doc, '.school-model-connection [role="status"]', '未匹配到已批准申请'));
+      remember('speech-result', taskNode(doc, 'textarea[aria-label="语音识别结果，可选择复制"]')?.value.includes('【仿真转写结果】'));
+      remember('theme-dark', doc.documentElement?.dataset.theme === 'dark' && taskNode(doc, 'input[name="theme-mode"][value="dark"]:checked'));
+      remember('theme-light', book.seen.has('theme-dark') && doc.documentElement?.dataset.theme === 'light' && taskNode(doc, 'input[name="theme-mode"][value="light"]:checked'));
+    }
+    if (id === 'assignments') remember('file-picker', taskText(doc, '[role="dialog"]', '取消选择文件'));
+    if (id === 'messages') remember('mail-review', taskNode(doc, '.mail-compose-review'));
+    if (id === 'messages') remember('mail-sent', taskText(doc, '.mail-compose-result', '未发送真实邮件'));
+    if (id === 'cloud') {
+      remember('share-target', taskNode(doc, '.drive-share-target')?.textContent.trim());
+      remember('share-created', taskText(doc, '[role="dialog"]', '分享已创建并核验') && taskNode(doc, '.drive-share-body input[readonly][value^="https://example.invalid/share/"]'));
+    }
+    if (id === 'media') {
+      remember('lecture', taskText(doc, 'h1,h2,h3,h4,p', '从问题到模型'));
+      remember('slides', taskNode(doc, 'img[alt="录像课件第 1 页"]')?.complete);
+      const canvas = taskNode(doc, '.pdf-rendered-page canvas');
+      remember('media-pdf', canvas && canvas.width > 0 && canvas.height > 0);
+    }
+    if (id === 'web') remember('original-web', taskNode(doc, '#ai-side-tab-browser[aria-selected="true"]') && taskNode(doc, 'input[aria-label="当前网页地址"]')?.value.includes('shuiyuan'));
+    if (id === 'mcp') remember('mcp-config', taskText(doc, '[role="dialog"]', '本机只读资料 服务配置'));
+  }
+  function taskManualEvidence(id, index, doc, book) {
+    const node = selector => taskNode(doc, selector), text = (selector, value) => taskText(doc, selector, value);
+    const match = node('.content-search-count')?.textContent.match(/(\d+)\s*\/\s*(\d+)/);
+    const search = node('input[aria-label="搜索文档正文"],input[aria-label="搜索文档"]');
+    const highlighted = search?.value.trim() && match && Number(match[2]) > 0 && node('mark[data-search-current="true"]');
+    let proof = false, fingerprint = '';
+    if (id === 'overview') proof = book.seen.has('overview-' + index) && overviewEvidence(index);
+    if (id === 'settings') proof = index === 0 ? book.seen.has('model-check') : index === 1 ? book.seen.has('speech-result') : book.seen.has('theme-dark') && book.seen.has('theme-light') && text('.configuration-grid', 'AI 模型');
+    if (id === 'calendar') {
+      const connected = text('button[aria-label="配置 Mac 日历连接"]', '双向连接');
+      const local = node('[data-schedule-source="local-sync"]');
+      const manual = node('[data-schedule-source="manual"]');
+      const title = book.eventTitle;
+      const savedDetails = title && [...doc.querySelectorAll('[role="dialog"]')].some(item => taskVisible(item) && !item.matches('.v2-event-form') && !item.querySelector('.v2-event-form') && item.textContent.includes(title));
+      proof = index === 0 ? connected && (text('[aria-label="演示连接结果"]', '新增') || local) : index === 1 ? title && (savedDetails || manual?.textContent.includes(title)) : connected && local && manual && text('[aria-label="日程同步结果"]', '手动添加');
+      fingerprint = [connected, local?.textContent, manual?.textContent, title].join('|');
+    }
+    if (id === 'materials') proof = index === 0 ? text('.v2-material-row', '文本表示') : index === 1 ? highlighted && node('.pdf-rendered-page canvas') : highlighted && Number(match[1]) >= 2 && book.seen.has('next-match');
+    if (id === 'knowledge') proof = index === 0 ? node('input[placeholder="课程名、知识点或公式关键词"]')?.value.trim() && node('.v2-knowledge-file-row') : index === 1 ? highlighted : highlighted && Number(match[1]) >= 2 && book.seen.has('next-match');
+    if (id === 'materials' || id === 'knowledge') fingerprint = [search?.value, match?.[0], node('.v2-material-row,.v2-knowledge-file-row')?.textContent].join('|');
+    if (id === 'assignments') proof = index === 0 ? book.seen.has('file-picker') && book.seen.has('cancel-picker') && !text('[role="dialog"]', '取消选择文件') : index === 1 ? text('button', '准备提交本地文件') && book.seen.has('choose-file') : text('.submission-success[role="status"]', '演示提交已验证（隔离状态）');
+    if (id === 'messages') {
+      const recipient = node('.mail-compose-dialog label input')?.value.trim(), subject = node('.mail-compose-dialog input[maxlength="200"]')?.value.trim(), body = node('.mail-compose-dialog textarea')?.value.trim();
+      const draft = recipient && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient) && subject && body;
+      proof = index === 0 ? draft : index === 1 ? draft && book.seen.has('mail-review') && book.seen.has('return-draft') && !node('.mail-compose-review') : book.seen.has('mail-sent');
+      fingerprint = [recipient, subject, body, node('.mail-compose-result')?.textContent].join('|');
+    }
+    if (id === 'cloud') proof = index === 0 ? book.seen.has('share-target') : index === 1 ? book.seen.has('share-created') : text('.drive-share-row', '仿真分享');
+    if (id === 'media') {
+      const video = node('video');
+      proof = index === 0 ? video?.readyState >= 1 && node('.video-transcript-segment[aria-current="true"]') && book.seen.has('subtitle-seek') : index === 1 ? book.seen.has('lecture') && book.seen.has('slides') && book.seen.has('media-pdf') : video?.readyState >= 2 && !video.paused && book.seen.has('subtitle-return') && node('.video-transcript-segment:first-child[aria-current="true"]');
+    }
+    if (id === 'web') proof = index === 0 ? node('#ai-side-tab-community[aria-selected="true"]') && text('aside[aria-label="AI 辅助侧栏"]', '社区阅读') : index === 1 ? node('input[aria-label="搜索水源话题"]')?.value.trim() && book.seen.has('more-replies') && text('.shuiyuan-panel', '独立完成') : book.seen.has('original-web') && book.seen.has('topic-list') && node('.shuiyuan-title') && node('#ai-side-tab-community[aria-selected="true"]');
+    if (id === 'mcp') proof = index === 0 ? text('.extension-rows', '本机只读资料') && text('.extension-library', 'DuckDuckGo') : index === 1 ? text('[aria-label="MCP 搜索结果"]', 'AI/MCP 仿真搜索结果') && node('input[aria-label="MCP 测试搜索词"]')?.value.trim() : book.seen.has('mcp-config') && !node('.extension-modal[role="dialog"]') && text('.extension-rows', '本机只读资料');
+    if (id === 'assistant') {
+      const state = window.__SJTU_SURVEY_STORY__?.snapshot(), host = node('.ss-survey-host');
+      proof = index === 0 ? doc.querySelectorAll('.ss-info[aria-label="问卷内容提要"] .ss-question-outline > li').length === 22 : index === 1 ? state?.sourceTime >= 277 && state.toolCount === 7 && node('.ss-result') && !state.error : state?.panelOpen && state.surveyReady && !state.error && window.__SJTU_SURVEY_PREVIEW__?.snapshot(host)?.questionCount === 22;
+      fingerprint = [state?.phase, state?.panelOpen, state?.surveyReady].join('|');
+    }
+    return { verified: Boolean(proof), fingerprint: fingerprint || 'completed', message: '已根据当前预览中的实际结果核验完成。' };
+  }
+  function taskWatch(id, target = taskCurrent(id)) {
+    const book = taskBook(id);
+    if (!target || book.watch === target) return;
+    book.cleanup?.(); book.watch = target;
+    const handler = event => {
+      if (!event.isTrusted || runningTask || taskCurrent(id) !== target) return;
+      const element = event.target?.closest ? event.target : event.target?.parentElement;
+      if (!element) return;
+      book.manualSerial++;
+      const label = element.closest('button,summary')?.textContent || '';
+      if (event.type === 'click' && element.closest('button[aria-label="下一个匹配"]')) book.seen.add('next-match');
+      if (label.includes('取消选择文件')) book.seen.add('cancel-picker');
+      if (element.closest('[role="dialog"]') && /\.(pdf|docx?|xlsx?)\b/i.test(label)) book.seen.add('choose-file');
+      if (label.includes('返回修改')) book.seen.add('return-draft');
+      if (label.includes('读取更多回复')) book.seen.add('more-replies');
+      if (label.includes('返回话题列表')) book.seen.add('topic-list');
+      if (element.closest('.video-transcript-segment')) book.seen.add('subtitle-seek');
+      if (element.closest('.video-transcript-segment:first-child')) book.seen.add('subtitle-return');
+      if (id === 'overview') {
+        if (element.closest('.v2-summary')) book.seen.add('overview-0');
+        if (element.closest('.v2-agenda-scroll')) book.seen.add('overview-2');
+        if (element.closest('.v2-section')?.querySelector('h2')?.textContent === '最近截止') book.seen.add('overview-1');
+      }
+      if (id === 'calendar') book.eventTitle = target.querySelector('.v2-event-form label:first-child input')?.value.trim() || book.eventTitle;
+      const inputChanged = event.type === 'input' || event.type === 'change';
+      const action = (index, matches) => { if (matches && ['click', 'input', 'change'].includes(event.type)) book.actions.set(index, book.manualSerial); };
+      action(2, element.closest('button[aria-label="下一个匹配"]'));
+      if (id === 'calendar') { action(0, label.includes('连接 Mac 日历')); action(1, element.closest('.v2-event-form')); action(2, label.includes('查看日程时段') || element.closest('[aria-label="日历视图"]')); }
+      if (id === 'materials') { action(0, /秋季学期|文本分析与大模型|课件/.test(label) || element.closest('.v2-material-row')); action(1, element.closest('.v2-material-row') || inputChanged && element.closest('input[aria-label="搜索文档正文"]')); }
+      if (id === 'knowledge') { action(0, element.closest('input[placeholder="课程名、知识点或公式关键词"],button[aria-label="搜索正文"]')); action(1, element.closest('.v2-knowledge-file-row') || inputChanged && element.closest('input[aria-label="搜索文档"]')); }
+      if (id === 'settings') { action(0, element.closest('.config-dialog,.school-model-connection')); action(1, element.closest('.speech-config-dialog')); action(2, element.closest('.theme-option')); }
+      if (id === 'assignments') { action(0, /选择本地文件|取消选择文件/.test(label)); action(1, element.closest('[role="dialog"]')); action(2, /确认提交|准备提交/.test(label)); }
+      if (id === 'messages') { action(0, element.closest('.mail-compose-dialog input,.mail-compose-dialog textarea')); action(1, /确认邮件|返回修改/.test(label)); action(2, /确认发送/.test(label)); }
+      if (id === 'cloud') { action(0, element.closest('.drive-share-target') || /分享/.test(label)); action(1, element.closest('.drive-share-body')); action(2, label.includes('管理分享')); }
+      if (id === 'media') { action(0, element.closest('.video-transcript-segment')); action(1, /讲义|课件|文件预览/.test(label)); action(2, element.closest('.video-transcript-segment:first-child')); }
+      if (id === 'web') { action(0, element.closest('#ai-side-tab-community')); action(1, element.closest('.shuiyuan-panel')); action(2, /原始主题|返回话题列表|最新话题/.test(label)); }
+      if (id === 'mcp') { action(0, /导入配置/.test(label)); action(1, element.closest('input[aria-label="MCP 测试搜索词"]') || /测试搜索|重新连接/.test(label)); action(2, element.closest('button[aria-label="关闭配置窗口"]')); }
+      if (id === 'assistant') { action(0, element.closest('.ss-input-filename,.ss-attachment-message')); action(1, element.closest('.ss-control-primary')); action(2, element.closest('.ss-fill-link,.sjtu-survey-form')); }
+      if (id === 'overview') for (let index = 0; index < 3; index++) action(index, book.seen.has('overview-' + index));
+      taskFacts(id, target, book);
+    };
+    const events = ['pointerdown', 'click', 'input', 'change', 'wheel', 'keydown'];
+    events.forEach(type => target.addEventListener(type, handler, true));
+    book.cleanup = () => events.forEach(type => target.removeEventListener(type, handler, true));
+  }
+  function taskObserve(id) {
+    const target = taskCurrent(id), book = taskBook(id);
+    if (!target || runningTask || book.observing) return;
+    taskWatch(id, target);
+    if (!book.manualSerial) return;
+    book.observing = true;
+    try {
+      taskFacts(id, target, book);
+      for (let index = 0; index < 3; index++) {
+        const evidence = taskManualEvidence(id, index, target, book);
+        if (!evidence.verified || !(book.actions.get(index) > 0)) continue;
+        const previous = book.fingerprints.get(index);
+        const serial = book.actions.get(index);
+        // 面板关闭或提示消失不能把同一次动作重新发布成成功。
+        if (previous?.fingerprint === evidence.fingerprint || book.tasks[index].ok && previous && previous.serial >= serial) continue;
+        book.fingerprints.set(index, { fingerprint: evidence.fingerprint, serial });
+        taskPublish(id, index, { ok: true, verified: true, source: 'manual-observed', message: evidence.message });
+      }
+      book.observedSerial = book.manualSerial;
+    } finally {
+      book.observing = false;
+    }
+  }
+  function taskCanContinue(id, index) {
+    const doc = taskCurrent(id), book = taskBook(id);
+    if (!doc || !book.tasks.slice(0, index).every(row => row.ok && row.verified)) return false;
+    const node = selector => taskNode(doc, selector);
+    if (id === 'materials' || id === 'knowledge') {
+      if (index === 1) return Boolean(node(id === 'materials' ? '.v2-material-row' : '.v2-knowledge-file-row'));
+      return /^1\s*\//.test(node('.content-search-count')?.textContent.trim() || '') && Boolean(node('mark[data-search-current="true"]')) && Boolean(node('button[aria-label="下一个匹配"]:enabled'));
+    }
+    if (id === 'calendar') return index === 1 ? !node('.v2-event-form,[role="dialog"]') && taskText(doc, 'button[aria-label="配置 Mac 日历连接"]', '双向连接') : taskText(doc, '[role="dialog"]', '课件复习 · 手动添加');
+    if (id === 'settings') return Boolean(node('.configuration-grid')) && !node('.config-dialog,.speech-config-dialog');
+    if (id === 'assignments') return index === 2 && taskText(doc, 'button', '准备提交本地文件');
+    if (id === 'messages') return taskPostcondition(id, 0) && !node('.mail-compose-review');
+    if (id === 'cloud') return Boolean(node(index === 1 ? '.drive-share-target' : '.drive-share-body input[readonly][value^="https://example.invalid/share/"]'));
+    if (id === 'mcp') return index === 1 ? !node('.extension-modal[role="dialog"]') && taskText(doc, '.extension-rows', '本机只读资料') : taskText(doc, '[aria-label="MCP 搜索结果"]', 'AI/MCP 仿真搜索结果');
+    return false;
+  }
   function overviewEvidence(index) {
     const doc = frameDocument;
     const view = doc?.querySelector('.workspace-scene[data-workspace-state="active"] .v2-overview');
@@ -81,6 +249,9 @@ function taskRuntime(frameDocument, modules, active, closed, sequence, states, a
     const rejected = message => ({ ok: false, verified: false, scene: taskScene(id), message });
     if (!module || !Number.isInteger(index) || index < 0 || index > 2 || active !== module || closed || document.hidden || signal?.aborted) return rejected('请在当前功能页执行这项操作。');
     if (runningTask) return rejected('请等待当前操作完成。');
+    taskObserve(id);
+    const current = taskCurrent(id), existing = current && taskManualEvidence(id, index, current, taskBook(id));
+    if (existing?.verified && taskBook(id).tasks[index].ok && taskBook(id).tasks[index].verified) return { ...taskBook(id).tasks[index], scene: taskScene(id) };
     const operation = {}; runningTask = operation;
     let token, scene = taskScene(id);
     const aborted = () => closed || document.hidden || active !== module || signal?.aborted || token !== sequence || states.get(id).scene !== scene;
@@ -101,7 +272,8 @@ function taskRuntime(frameDocument, modules, active, closed, sequence, states, a
     }
     try {
       const retry = id !== 'overview' && id !== 'assistant' && taskBook(id).attempted.has(index);
-      if (states.get(id).scene !== scene || retry) {
+      const prepare = id !== 'overview' && id !== 'assistant' && (index > 0 && !taskCanContinue(id, index) || index === 0 && taskBook(id).manualSerial > 0);
+      if (states.get(id).scene !== scene || retry || prepare) {
         halt('切换到任务对应的预览', false);
         states.get(id).scene = scene; activate(module, false, true);
       } else {
@@ -109,6 +281,8 @@ function taskRuntime(frameDocument, modules, active, closed, sequence, states, a
         halt('逐项执行操作');
       }
       token = sequence;
+      taskBook(id).manualSerial = taskBook(id).observedSerial = 0;
+      taskBook(id).seen.clear(); taskBook(id).actions.clear(); taskBook(id).fingerprints.clear();
       taskBook(id).attempted.add(index);
       taskPublish(id, index, { invalidated: true, ok: false, verified: false, message: '' });
       signal?.addEventListener('abort', cancel, { once: true });
@@ -148,6 +322,7 @@ function taskRuntime(frameDocument, modules, active, closed, sequence, states, a
       }
       await waitFor(() => frameDocument && api()?.snapshot().ready && api()?.snapshot().id === scene);
       live.inert = false; live.dataset.manual = 'true';
+      taskWatch(id, frameDocument);
       if (id === 'overview') {
         const evidence = await waitFor(() => overviewEvidence(index));
         evidence.node.animate?.([{ opacity: .5 }, { opacity: 1 }], { duration: reduced() ? 0 : 360, easing: 'ease-out' });
@@ -169,6 +344,10 @@ function taskRuntime(frameDocument, modules, active, closed, sequence, states, a
         check(); updateRecords(module, result);
         const verified = result.length === indices.length && result.every(row => row.status === 'passed') && taskPostcondition(id, part);
         const message = verified ? '已完成并核验：' + result.at(-1).label : result.find(row => row.status === 'failed')?.detail || '结果未能确认，可以重试或手动完成。';
+        if (verified) {
+          const evidence = taskManualEvidence(id, part, frameDocument, book);
+          book.fingerprints.set(part, { fingerprint: evidence.fingerprint, serial: book.actions.get(part) || 0 });
+        }
         taskPublish(id, part, { ok: verified, verified, message });
         if (!verified) {
           setStatus(module, 'paused', '这项操作未完成，可重试或自己操作');
@@ -190,7 +369,7 @@ function taskRuntime(frameDocument, modules, active, closed, sequence, states, a
       if (runningTask === operation) runningTask = null;
     }
   }
-  return { runTask, taskSnapshot, taskReset };
+  return { runTask, taskSnapshot, taskReset, taskDispose };
 }
 
 export function enhanceTasks(input) {
@@ -198,7 +377,7 @@ export function enhanceTasks(input) {
   const anchor = '  async function play(module, token) {';
   if (html.split(anchor).length !== 2) throw new Error('无法唯一定位任务宿主。');
   const source = taskRuntime.toString();
-  const body = source.slice(source.indexOf('{') + 1, source.lastIndexOf('}')).replace('  return { runTask, taskSnapshot, taskReset };', '');
+  const body = source.slice(source.indexOf('{') + 1, source.lastIndexOf('}')).replace('  return { runTask, taskSnapshot, taskReset, taskDispose };', '');
   html = html.replace(anchor, '\n  /* sjtu-task-api-start */\n' + body + '\n  /* sjtu-task-api-end */\n' + anchor);
   const original = '    autoplay ??= !reduced() && !state.manualRequested;';
   const policy = '    /* sjtu-task-autoplay-policy */\n    autoplay ??= module.id === "assistant" && state.scene === "survey-story" && !reduced() && !state.manualRequested;\n    if (module.id === "overview") {autoplay = false;state.scene = "product-overview";}';
@@ -208,6 +387,20 @@ export function enhanceTasks(input) {
   const contextHook = '    const state = states.get(module.id);\n    /* sjtu-task-context */ taskReset(module.id);\n    /* sjtu-task-autoplay-policy */';
   if (html.includes(contextAnchor)) html = html.replace(contextAnchor, contextHook);
   else if (!html.includes(contextHook)) throw new Error('无法定位预览实例与任务证据。');
+  const watchAnchor = '        frameDocument = doc;\n        listenManual(doc);';
+  const watchHook = '        frameDocument = doc;\n        /* sjtu-task-watch */ taskWatch(module.id, doc);\n        listenManual(doc);';
+  if (html.includes(watchAnchor)) html = html.replace(watchAnchor, watchHook);
+  else if (!html.includes(watchHook)) throw new Error('无法定位真实操作的就绪监听。');
+  const surveyAnchor = 'demo.mount(host);demo.activate({autoplay:Boolean(autoplay)});';
+  const surveyHook = surveyAnchor + '/* sjtu-task-survey-watch */taskWatch(module.id,state.slot);';
+  if (!html.includes('/* sjtu-task-survey-watch */')) {
+    if (!html.includes(surveyAnchor)) throw new Error('无法定位问卷操作的就绪监听。');
+    html = html.replace(surveyAnchor, surveyHook);
+  }
+  const cleanupAnchor = 'function cleanup() {closed=true;halt();';
+  const cleanupHook = 'function cleanup() {/* sjtu-task-cleanup */taskDispose();closed=true;halt();';
+  if (html.includes(cleanupAnchor)) html = html.replace(cleanupAnchor, cleanupHook);
+  else if (!html.includes(cleanupHook)) throw new Error('无法定位任务观察器清理。');
   const apiAnchor = '      navigate, cancelNavigation:interruptNavigation,';
   const apiExtension = '      /* sjtu-task-methods */ runTask, taskSnapshot,\n' + apiAnchor;
   if (!html.includes('/* sjtu-task-methods */')) {
