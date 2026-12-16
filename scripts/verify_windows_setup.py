@@ -1,0 +1,122 @@
+"""在 Windows CI 中验证真实 Setup 的中文目录同版覆盖和数据保留。"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+
+def digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def run_setup(setup: Path, destination: Path, log: Path, *, env: dict | None = None) -> None:
+    subprocess.run([
+        str(setup), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-",
+        f"/DIR={destination}", f"/LOG={log}",
+    ], check=True, timeout=420, capture_output=True, env=env)
+
+
+def verify_setup(setup: Path, bundle: Path, output: Path) -> dict:
+    if sys.platform != "win32" or os.environ.get("GITHUB_ACTIONS") != "true":
+        raise RuntimeError("真实 Setup 验证仅在隔离 Windows CI runner 中运行。")
+    import winreg
+    app_key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{A167694E-E57C-4B43-9272-D97F94658C1D}_is1"
+    # 不覆盖机器上已有的用户安装记录。
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        for view in (winreg.KEY_WOW64_32KEY, winreg.KEY_WOW64_64KEY):
+            try:
+                key = winreg.OpenKey(hive, app_key, 0, winreg.KEY_READ | view)
+            except FileNotFoundError:
+                continue
+            else:
+                key.Close()
+                raise RuntimeError("runner 已有应用安装记录，拒绝覆盖。")
+    if not setup.is_file() or not bundle.is_dir():
+        raise ValueError("缺少待验证的真实 Setup 或 frozen bundle。")
+    report = {"ok": False, "same_version_installs": 0, "unicode_space_path": False,
+              "configuration_preserved": False, "resources_match": False,
+              "obsolete_internal_removed": False, "installed_app_check": False,
+              "non_program_files_preserved": False, "data_preserved_after_first_install": False,
+              "data_preserved_after_second_install": False}
+    with tempfile.TemporaryDirectory(prefix="sjtu-setup-") as temporary:
+        root = Path(temporary)
+        installed = root / "中文安装 目录" / "学习助手"
+        data_root = root / "资料 根目录"
+        profile = data_root / "version-profiles" / "2.1"
+        profile.mkdir(parents=True)
+        settings = profile / "settings.json"
+        settings.write_text('{"theme":"dark"}\n', encoding="utf-8")
+        metadata = profile / "profile.json"
+        metadata.write_text('{"format":1,"line":"2.1","database_seed":"empty"}\n', encoding="utf-8")
+        learning = profile / "data" / "setup-test-learning-note.md"
+        learning.parent.mkdir(parents=True)
+        learning.write_text("# 合成学习资料\n安装前保存的中文内容。\n", encoding="utf-8")
+        sentinels = {item: digest(item) for item in (settings, metadata, learning)}
+        env = dict(os.environ, SJTU_VERSION_ROOT=str(data_root), SJTU_APP_SUPPORT_DIR=str(data_root))
+        uninstaller = installed / "unins000.exe"
+        try:
+            run_setup(setup.resolve(), installed, root / "first.log", env=env)
+            report["same_version_installs"] = 1
+            report["data_preserved_after_first_install"] = all(digest(path) == expected for path, expected in sentinels.items())
+            config = installed / "version-profiles" / "2.1" / "config.json"
+            config.parent.mkdir(parents=True)
+            config.write_text('{"test_only":true,"keep":"中文配置"}\n', encoding="utf-8")
+            config_digest = digest(config)
+            obsolete = installed / "_internal" / "obsolete-setup-test.txt"
+            obsolete.write_text("synthetic obsolete module", encoding="utf-8")
+            run_setup(setup.resolve(), installed, root / "second.log", env=env)
+            report["same_version_installs"] = 2
+            report["data_preserved_after_second_install"] = all(digest(path) == expected for path, expected in sentinels.items())
+            report["non_program_files_preserved"] = digest(config) == config_digest
+            report["obsolete_internal_removed"] = not obsolete.exists()
+            resources = [item for item in bundle.rglob("*") if item.is_file()]
+            report["resources_match"] = bool(resources) and all(
+                (installed / item.relative_to(bundle)).is_file() and
+                digest(installed / item.relative_to(bundle)) == digest(item) for item in resources)
+            report["unicode_space_path"] = "中文安装 目录" in str(installed)
+            # 运行安装后的真实程序隔离生成文档；不打开校园或读取用户凭据。
+            application = installed / "SJTU Learning Assistant.exe"
+            self_test_output = root / "office-result.json"
+            subprocess.run([str(application), "--office-self-test", "--output", str(self_test_output)],
+                           env=env, check=True, timeout=120, capture_output=True)
+            office = json.loads(self_test_output.read_text(encoding="utf-8"))
+            report["installed_app_check"] = (office.get("ok") is True and
+                                             office.get("production_writes") == 0)
+            report["configuration_preserved"] = all(digest(path) == expected for path, expected in sentinels.items())
+            report["ok"] = all(report[name] is True for name in (
+                "unicode_space_path", "configuration_preserved", "resources_match",
+                "obsolete_internal_removed", "installed_app_check", "non_program_files_preserved",
+                "data_preserved_after_first_install", "data_preserved_after_second_install"))
+            if not report["ok"]:
+                raise RuntimeError("真实 Setup 安装/覆盖/配置保留验证失败。")
+        finally:
+            try:
+                if uninstaller.is_file():
+                    subprocess.run([str(uninstaller), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"],
+                                   check=True, timeout=120, capture_output=True)
+            except Exception:
+                report["ok"] = False
+                raise
+            finally:
+                output.parent.mkdir(parents=True, exist_ok=True)
+                output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return report
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("setup", type=Path)
+    parser.add_argument("--bundle", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    print(json.dumps(verify_setup(args.setup, args.bundle, args.output), ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

@@ -9,6 +9,9 @@
 本机完整 Python 回归 3413 passed、1041 subtests passed、1 skipped；新增音频相关 112 passed。Windows 原生 CI 与最终双端 Release 结果尚待，不能把本机或本地合成页面结果说成 Windows 真实校园登录成功。根因、改进与门禁见 [Windows 兼容性](docs/development/windows-compatibility.md)。发布仅在相同提交双端原生证据、全部资产和旧版备份通过后替换；默认发布仍拒绝覆盖公开版本。Windows 源码原生校园预检已 15/15 通过；前端、Ubuntu 后端、许可证和秘密扫描成功。追加附件定位、技能脚本有限清理、三处流初始化 fd 回收与窄矮窗指引；相关回归分别通过，关闭链的 checkpoint drain 保持。新同版本事务控制器相关 107 项测试与 269 个子测试通过；追加完整本机回归在 240 秒超时，不能记为通过，最终 Release 同 SHA 完整检查继续作为门禁。第一批 Windows 全量 3388 passed、34 skipped、1039 子测试通过；最终追加原生工作区约束与 prepared-only 中断恢复。恢复相关 115 passed、273 子测试，窗口相关 56 passed、36 子测试，真正 Windows ACL 与 WinForms 工作区测试随最终 Release 预检执行。候选74635b7的完整Linux检查3469passed/1060subtests、前端1423passed，但Mac任务因GitHub ARM容量未获取runner取消，Windows真正ACL测试又暴露mkstemp重试阻塞，已主动取消该轮，未变更公开资产/tag。新增exclusive UUID有界probe及fd回收，82相关tests/36subtests通过，两个Windows真实用例Mac跳过；Windows先行检查三分钟门禁与Mac15/26白名单选择相关102tests/247subtests通过。准备新候选保持2.1.5重新执行同run双端门禁。正常合并远端官网28f94e6形成29e5536，未force分支；macos26运行器成功获取并开始真实构建。Windows先行权限fallback与真实Form均通过；唯一测试错误为拒权生效时回读历史，已移至ACL恢复后，26本机用例通过（2 native skip）。29轮也已取消，未涉及公开资产，后续新候选继续同版本。后续持续扫描、界面和发布结果追加到本节。
 
 
+最新接续66e8e5f：独立真实Windows ACL与Form检查28/28无skip，完整Python及frontend1423通过；该轮因官网字体Base64误报秘密扫描而主动取消，未变更公开tag/资产。现在外置59个CSS/KaTeX字体且保留4个PDF字体数据协议。Windows backend错误提示分类52项/43子测试通过；Setup补齐微软验签bootstrapper、整体下载/安装边界与失败复核，Mac准备回归12项/4子测试通过，6项Windows原生PS检查待CI。最终候选仍为2.1.5，真实Setup双次安装、隔离资料保留及双端冻结包结果由新的完整Release run确认，不能以已有部分检查代替。
+
+
 ## 2026-12-17 Windows 校园浏览器紧急修复
 
 接续 0550dd198d824fe076e5d42388130266152fb4b3，分支 aime/1796044800-sso-210，工作区起始干净。版本保持 2.1.5，正式 v2.1.5 已由用户部署，本轮使用开发分支 CI 验证，不覆盖既有发行资产。Windows 主窗虽有 WebView2，但校园浏览器只装配 macOS WKWebView，是首次引导显示不支持和黑色空白的根因。

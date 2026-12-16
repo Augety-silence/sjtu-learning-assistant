@@ -1,0 +1,170 @@
+"""WebView2 下载验签的失败隔离以及 Windows 安装行为。"""
+from pathlib import Path
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+from scripts import prepare_webview2_runtime as runtime
+
+
+class RuntimePreparationTests(unittest.TestCase):
+    def test_signed_bootstrapper_is_published_with_source_and_notice(self):
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "中文 空格"
+            with mock.patch.object(runtime, "download_bootstrapper", side_effect=lambda path: path.write_bytes(b"MZ" + b"x" * 2048)), \
+                 mock.patch.object(runtime, "verify_signature") as signature:
+                result = runtime.prepare_runtime(destination, Path("verify.ps1"))
+            signature.assert_called_once()
+            self.assertTrue((destination / "MicrosoftEdgeWebview2Setup.exe").is_file())
+            self.assertEqual(result["source"], runtime.DOWNLOAD_URL)
+            self.assertEqual(len(result["sha256"]), 64)
+            self.assertIn("SmartScreen", (destination / "webview2-notice.txt").read_text(encoding="utf-8-sig"))
+
+    def test_failure_removes_stale_and_unverified_binary(self):
+        for failure in (RuntimeError("invalid Microsoft signature"), subprocess.TimeoutExpired("verify", 35)):
+            with self.subTest(failure=type(failure).__name__), tempfile.TemporaryDirectory() as directory:
+                destination = Path(directory)
+                (destination / "MicrosoftEdgeWebview2Setup.exe").write_bytes(b"stale")
+                with mock.patch.object(runtime, "download_bootstrapper", side_effect=lambda path: path.write_bytes(b"MZ" + b"x" * 2048)), \
+                     mock.patch.object(runtime, "verify_signature", side_effect=failure):
+                    with self.assertRaises(type(failure)):
+                        runtime.prepare_runtime(destination, Path("verify.ps1"))
+                self.assertEqual(list(destination.iterdir()), [])
+
+    def test_download_failure_leaves_no_distributable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with mock.patch.object(runtime, "download_bootstrapper", side_effect=OSError("network")):
+                with self.assertRaises(OSError):
+                    runtime.prepare_runtime(Path(directory), Path("verify.ps1"))
+            self.assertEqual(list(Path(directory).iterdir()), [])
+
+    def test_signature_process_has_deadline_and_argument_boundaries(self):
+        with mock.patch.object(runtime.subprocess, "run") as run:
+            runtime.verify_signature(Path("中文 空格/bootstrap.exe"), Path("中文 空格/verify.ps1"))
+        args, kwargs = run.call_args
+        self.assertIn("中文 空格/bootstrap.exe", args[0])
+        self.assertEqual(kwargs["timeout"], 35)
+        self.assertTrue(kwargs["check"])
+
+    def test_https_downgrade_is_rejected(self):
+        with self.assertRaises(ValueError):
+            runtime.HTTPSRedirectHandler().redirect_request(None, None, 302, "", {}, "http://example.com/runtime.exe")
+
+    def test_download_rejects_oversized_or_non_executable_response(self):
+        for data in (b"not an executable" * 100, b"MZ" + b"x" * 2048):
+            with self.subTest(data=data[:2]), tempfile.TemporaryDirectory() as directory:
+                response = mock.MagicMock()
+                response.__enter__.return_value = response
+                response.geturl.return_value = "https://download.microsoft.com/runtime.exe"
+                response.headers = {"Content-Length": str(runtime.MAX_BYTES + 1)} if data[:2] == b"MZ" else {}
+                response.read.side_effect = [data, b""]
+                opener = mock.Mock()
+                opener.open.return_value = response
+                with mock.patch.object(runtime.urllib.request, "build_opener", return_value=opener):
+                    with self.assertRaises(ValueError):
+                        runtime._download_bootstrapper(Path(directory) / "bootstrap.exe")
+
+    def test_download_has_total_deadline(self):
+        with tempfile.TemporaryDirectory() as directory:
+            response = mock.MagicMock()
+            response.__enter__.return_value = response
+            response.geturl.return_value = "https://download.microsoft.com/runtime.exe"
+            response.headers = {}
+            opener = mock.Mock()
+            opener.open.return_value = response
+            with mock.patch.object(runtime.urllib.request, "build_opener", return_value=opener), \
+                 mock.patch.object(runtime.time, "monotonic", side_effect=[0, runtime.DOWNLOAD_SECONDS + 1]):
+                with self.assertRaises(TimeoutError):
+                    runtime._download_bootstrapper(Path(directory) / "bootstrap.exe")
+
+    def test_download_worker_has_hard_deadline_and_partial_file_is_cleaned(self):
+        with tempfile.TemporaryDirectory() as directory:
+            def slow_worker(arguments, **kwargs):
+                Path(arguments[-1]).write_bytes(b"MZpartial")
+                self.assertEqual(kwargs["timeout"], runtime.DOWNLOAD_SECONDS)
+                self.assertTrue(kwargs["check"])
+                raise subprocess.TimeoutExpired(arguments, kwargs["timeout"])
+            with mock.patch.object(runtime.subprocess, "run", side_effect=slow_worker):
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    runtime.prepare_runtime(Path(directory), Path("verify.ps1"))
+            self.assertEqual(list(Path(directory).iterdir()), [])
+
+    def test_continuously_active_download_worker_is_killed_and_reaped(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            worker = root / "slow-worker.py"
+            pid_path = root / "worker.pid"
+            worker.write_text(
+                "import os,sys,time\nfrom pathlib import Path\n" +
+                "Path(" + repr(str(pid_path)) + ").write_text(str(os.getpid()))\n" +
+                "with Path(sys.argv[-1]).open('wb') as output:\n" +
+                "    while True:\n        output.write(b'x');output.flush();time.sleep(0.01)\n", encoding="utf-8")
+            start = time.monotonic()
+            with mock.patch.object(runtime, "__file__", str(worker)), \
+                 mock.patch.object(runtime, "DOWNLOAD_SECONDS", 0.5):
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    runtime.prepare_runtime(root / "output", Path("verify.ps1"))
+            self.assertLess(time.monotonic() - start, 5)
+            self.assertEqual(list((root / "output").iterdir()), [])
+            pid = int(pid_path.read_text())
+            if sys.platform != "win32":
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(pid, 0)
+            else:
+                import ctypes
+                kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+                kernel32.OpenProcess.restype = ctypes.c_void_p
+                handle = kernel32.OpenProcess(0x1000, False, pid)
+                if handle:
+                    try:
+                        code = ctypes.c_ulong()
+                        self.assertTrue(kernel32.GetExitCodeProcess(ctypes.c_void_p(handle), ctypes.byref(code)))
+                        self.assertNotEqual(code.value, 259)
+                    finally:
+                        kernel32.CloseHandle(ctypes.c_void_p(handle))
+
+
+@unittest.skipUnless(sys.platform == "win32", "需要 Windows PowerShell")
+class NativeRuntimeInstallerTests(unittest.TestCase):
+    def run_powershell(self, body, *, timeout=15):
+        script = Path(__file__).resolve().parents[1] / "scripts" / "install_webview2_runtime.ps1"
+        with tempfile.TemporaryDirectory() as directory:
+            harness = Path(directory) / "中文 测试.ps1"
+            harness.write_text("$ErrorActionPreference = 'Stop'\n. '" + str(script).replace("'", "''") + "'\n" + body, encoding="utf-8-sig")
+            return subprocess.run(["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(harness)],
+                                  capture_output=True, timeout=timeout)
+
+    def test_existing_runtime_skips_even_missing_bootstrapper(self):
+        result = self.run_powershell("function Get-WebView2Version { return '123.0.0.1' }\nfunction Invoke-OwnedProcess { throw 'must not start' }\nInstall-WebView2Runtime 'missing.exe' 'missing.ps1'\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_unsigned_and_non_microsoft_signers_are_rejected(self):
+        for status, subject in (("NotSigned", "O=Microsoft Corporation"), ("Valid", "CN=Other, O=Other Company, C=US")):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as directory:
+                executable = Path(directory) / "fake.exe"
+                executable.write_bytes(b"MZ")
+                body = "function Get-AuthenticodeSignature { return [pscustomobject]@{ Status='" + status + "'; SignerCertificate=[pscustomobject]@{ Subject='" + subject + "' } } }\n"
+                body += "try { Test-MicrosoftSignature '" + str(executable).replace("'", "''") + "'; exit 9 } catch { exit 0 }\n"
+                result = self.run_powershell(body)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_native_owned_process_nonzero_is_failure(self):
+        result = self.run_powershell("try { Invoke-OwnedProcess (Join-Path $env:SystemRoot 'System32\\cmd.exe') '/c exit 23' 2; exit 9 } catch { exit 0 }\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_native_owned_process_timeout_is_failure(self):
+        result = self.run_powershell("try { Invoke-OwnedProcess (Join-Path $env:SystemRoot 'System32\\WindowsPowerShell\\v1.0\\powershell.exe') '-NoProfile -Command Start-Sleep -Seconds 60' 1; exit 9 } catch { exit 0 }\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_signature_worker_failure_never_starts_bootstrapper(self):
+        result = self.run_powershell("function Get-WebView2Version { return '' }\nfunction Invoke-OwnedProcess { param($File,$Arguments,$TimeoutSeconds) if ($TimeoutSeconds -ne 30) { exit 9 }; throw 'signature failure' }\ntry { Install-WebView2Runtime 'missing.exe' 'missing.ps1'; exit 8 } catch { exit 0 }\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_successful_exit_without_runtime_is_failure(self):
+        body = "function Get-WebView2Version { return '' }\nfunction Invoke-OwnedProcess {}\ntry { Install-WebView2Runtime 'missing.exe' 'missing.ps1'; exit 9 } catch { exit 0 }\n"
+        result = self.run_powershell(body, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)

@@ -3477,14 +3477,15 @@ def run_desktop_app() -> int:
         try:
             webview.start(_initialize_desktop_window, (window,), **start_options)
         except Exception as exc:  # noqa: BLE001 - surface GUI backend failures in windowed builds
-            hint = (
-                "请安装或修复 Microsoft Edge WebView2 Runtime 后重试。"
-                if sys.platform == "win32"
-                else "请重新安装 SJTU 学习助手。"
-            )
-            _report_startup_error(
-                f"错误：无法启动界面（{type(exc).__name__}: {safe_message(exc)}）。{hint}"
-            )
+            if sys.platform == "win32":
+                from sjtu_learning_assistant.windows_startup_error import windows_backend_startup_message
+                message = windows_backend_startup_message(exc)
+                LOGGER.warning("Windows 界面启动失败；exception_type=%s；diagnosis=%s", type(exc).__name__, message)
+                _report_startup_error(message)
+            else:
+                _report_startup_error(
+                    f"错误：无法启动界面（{type(exc).__name__}: {safe_message(exc)}）。请重新安装 SJTU 学习助手。"
+                )
             return 2
         return 0
     finally:

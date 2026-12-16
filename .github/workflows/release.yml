@@ -288,6 +288,8 @@ jobs:
           path: |
             build/windows-campus-native.json
             build/windows-campus-native-report.json
+            build/windows-setup-native.json
+            build/webview2/webview2-manifest.json
           if-no-files-found: warn
       - name: Verify frozen MCP discovery and UTF-8 call without web requests
         run: .venv/Scripts/python.exe scripts/check_packaged_mcp.py --bundle "dist/SJTU Learning Assistant"

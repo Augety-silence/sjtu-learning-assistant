@@ -3,11 +3,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { createHash } from 'node:crypto';
+import { splitFontResources } from './split-font-resources.mjs';
 const dir = path.resolve(process.argv[2] || 'website/public');
 const filename = path.join(dir, 'index.html');
 const original = fs.readFileSync(filename, 'utf8');
 if (original.includes('data-sjtu-progressive')) {
-  console.log('首页已拆分，保留当前资源与运行时。');
+  console.log(JSON.stringify({ message: '首页已拆分，保留当前资源与运行时。', ...splitFontResources(dir) }));
   process.exit(0);
 }
 const match = [...original.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].find(item => item[1].includes('function runtime('));
@@ -47,4 +48,5 @@ html[data-sjtu-progressive] { scroll-snap-type:none; }
 a:focus-visible,button:focus-visible { outline:2px solid var(--story-ink); outline-offset:4px; }
 </style><link rel="stylesheet" href="identity.css?v=20261217-12"><link rel="stylesheet" href="responsive.css?v=20261217-12"></head><body><main class="story-shell" data-sjtu-identity="true"><header class="story-header"><a class="story-brand" href="#welcome">SJTU<span>学习助手</span></a></header><section id="welcome" class="story-landing" aria-labelledby="welcome-title">${landing.welcomeHtml}</section></main><script src="boot.js?v=20261217-12" defer data-resources-sha="${sha256}" data-runtime-sha="${runtimeSha}"></script><noscript><p>功能演示需要启用 JavaScript；上方下载渠道仍可使用。</p></noscript></body></html>`;
 fs.writeFileSync(filename, html.split('\n').map(line => line.trimEnd()).join('\n'));
-console.log(JSON.stringify({ release:'20261217-12', originalHtmlBytes:Buffer.byteLength(original), htmlBytes:Buffer.byteLength(html), runtimeBytes:Buffer.byteLength(runtime), resourcesBytes:Buffer.byteLength(resources), resources:441, resourcesSha256:sha256 }));
+const fontAssets = splitFontResources(dir);
+console.log(JSON.stringify({ release:'20261217-12', originalHtmlBytes:Buffer.byteLength(original), htmlBytes:Buffer.byteLength(html), runtimeBytes:Buffer.byteLength(runtime), resourcesBytes:Buffer.byteLength(resources), resources:441, resourcesSha256:fontAssets.resourcesSha256, runtimeSha256:fontAssets.runtimeSha256, staticFonts:fontAssets.files.length }));

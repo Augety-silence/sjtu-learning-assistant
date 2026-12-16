@@ -8,7 +8,7 @@
 
 ## Mac 运行器容量与重试
 
-默认 `macos_runner=macos-15`，显式重试可选择 `macos-26`；初始化只接受这两个白名单，并映射固定 ARM64 label。官方说明这两个 label 均为 ARM64 标准运行器，Mac 在高需求时可能等待更久；本轮实际告警为 hosted runner 未获取和 ARM64 capacity constraints。候选改用另一个已支持的 ARM64 系统继续验收，同 run、attempt、SHA 的双端证据要求保持。[官方运行器说明](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)::cite[104]
+默认 `macos_runner=macos-15`，显式重试可选择 `macos-26`；初始化只接受这两个白名单，并映射固定 ARM64 label。官方说明这两个 label 均为 ARM64 标准运行器，Mac 在高需求时可能等待更久；本轮实际告警为 hosted runner 未获取和 ARM64 capacity constraints。候选改用另一个已支持的 ARM64 系统继续验收，同 run、attempt、SHA 的双端证据要求保持。[官方运行器说明](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
 
 Windows 真实浏览器目录 ACL 和原生窗口工作区检查在完整测试前单独执行，步骤上限三分钟。平台排队和源码编译警告不当作应用运行通过；故障修复后继续固定2.1.5重试，不移动旧公开 tag，直至全部候选与备份就绪。
 

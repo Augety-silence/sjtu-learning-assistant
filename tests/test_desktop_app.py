@@ -867,7 +867,7 @@ class DesktopStartupLifecycleTests(unittest.TestCase):
         self.assertIn("addEventListener('drop',h,{capture:true})", script)
         self.assertIn('p._eventHandlers["handler123"]', script)
 
-    def _run_windows_frontend_fixture(self, invalid_resources=False):
+    def _run_windows_frontend_fixture(self, invalid_resources=False, backend_error=None):
         from sjtu_learning_assistant.frontend_startup import FrontendResourceError
 
         order = list()
@@ -885,7 +885,7 @@ class DesktopStartupLifecycleTests(unittest.TestCase):
         dashboard.start_recording_asr_sync.side_effect = lambda: order.append("asr")
         webview = SimpleNamespace(
             create_window=Mock(return_value=window),
-            start=Mock(side_effect=lambda *args, **kwargs: order.append("webview")),
+            start=Mock(side_effect=backend_error or (lambda *args, **kwargs: order.append("webview"))),
         )
         with (
             patch("desktop_app.sys.platform", "win32"),
@@ -957,6 +957,34 @@ class DesktopStartupLifecycleTests(unittest.TestCase):
         fixture.dashboard.close.assert_called_once_with()
         fixture.learning.close.assert_called_once_with()
         fixture.engine.dispose.assert_called_once_with()
+
+    def test_windows_backend_failure_has_specific_safe_hint_and_closes_services(self):
+        private = r" C:\Users\fixture-user\private Bearer fixture-secret password=fixture-password"
+        cases = (
+            (RuntimeError("WebView2 Runtime is not installed" + private), "未找到可用的 Microsoft Edge WebView2 Runtime"),
+            (ModuleNotFoundError("missing" + private, name="clr"), "pythonnet/CLR"),
+            (OSError("WebView2Loader.dll" + private), "安装包中的 WebView2 界面组件无法加载"),
+            (RuntimeError("unknown" + private), "本机诊断日志"),
+        )
+        for error, expected in cases:
+            with self.subTest(expected=expected):
+                fixture = self._run_windows_frontend_fixture(backend_error=error)
+                self.assertEqual(2, fixture.code)
+                fixture.report.assert_called_once()
+                message = fixture.report.call_args.args[0]
+                self.assertIn(expected, message)
+                self.assertIn("logs/desktop.log", message)
+                self.assertNotIn("fixture-user", message)
+                self.assertNotIn("fixture-secret", message)
+                self.assertNotIn("fixture-password", message)
+                if expected == "本机诊断日志":
+                    self.assertNotIn("WebView2 Runtime", message)
+                fixture.loader.attach.assert_called_once_with(fixture.window)
+                fixture.scheduler.stop.assert_called_once_with()
+                fixture.backup.close.assert_called_once_with()
+                fixture.dashboard.close.assert_called_once_with()
+                fixture.learning.close.assert_called_once_with()
+                fixture.engine.dispose.assert_called_once_with()
 
     def test_startup_does_not_require_credentials_and_closes_services(self):
         engine = Mock()

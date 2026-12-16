@@ -1,4 +1,4 @@
-#Requires -Version 7.4
+﻿#Requires -Version 7.4
 $ErrorActionPreference = "Stop"
 $PSNativeCommandUseErrorActionPreference = $true
 $env:PYTHONUTF8 = "1"
@@ -155,10 +155,18 @@ if (-not $IsccPath) {
     }
 }
 if ($IsccPath) {
+    & $Python -m unittest tests.test_webview2_runtime tests.test_windows_setup -v
+    if ($LASTEXITCODE -ne 0) { throw "WebView2 安装流程测试失败。" }
+    & $Python scripts/prepare_webview2_runtime.py --destination (Join-Path $Root "build\webview2")
+    if ($LASTEXITCODE -ne 0) { throw "WebView2 官方下载或 Microsoft 签名验证失败。" }
     & $IsccPath "/DAppVersion=$Version" "packaging\windows-installer.iss"
     $Setup = Join-Path $Root "dist\SJTU-Learning-Assistant-$Version-Windows-x64-Setup.exe"
     if (-not (Test-Path $Setup)) {
         throw "Inno Setup 未生成预期安装器：$Setup"
+    }
+    if ($env:GITHUB_ACTIONS -eq "true") {
+        & $Python scripts/verify_windows_setup.py $Setup --bundle $AppDir --output (Join-Path $Root "build\windows-setup-native.json")
+        if ($LASTEXITCODE -ne 0) { throw "真实 Windows Setup 安装、同版覆盖与配置保留验证失败。" }
     }
     $SetupHash = (Get-FileHash $Setup -Algorithm SHA256).Hash.ToLowerInvariant()
     [System.IO.File]::WriteAllText(
