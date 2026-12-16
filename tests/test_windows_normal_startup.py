@@ -1,5 +1,6 @@
 """真实无参 GUI 门禁的隔离、目标绑定、失败关闭及本机协议回归。"""
 import base64
+from contextlib import closing
 import hashlib
 import json
 import http.server
@@ -35,7 +36,7 @@ def fixture_profile(root):
     (profile / 'profile.json').write_text(json.dumps(dict(format=1, line=line, version=gate.__version__,
         database_seed='empty', original_profile_preserved=True)), encoding='utf-8')
     (root / 'version-profiles/active.json').write_text(json.dumps(dict(format=1, line=line, version=gate.__version__)), encoding='utf-8')
-    with sqlite3.connect(profile / 'data/app.db') as db:
+    with closing(sqlite3.connect(profile / 'data/app.db')) as db, db:
         db.executescript('CREATE TABLE IF NOT EXISTS alembic_version(version_num TEXT);'
                          'CREATE TABLE IF NOT EXISTS courses(id INTEGER);'
                          'CREATE TABLE IF NOT EXISTS assignments(id INTEGER);'
@@ -216,12 +217,15 @@ def test_profile_readback_rejects_foreign_revision_or_nonempty_learning_data(tmp
         (profile / 'profile.json').write_text('{}', encoding='utf-8')
     elif fault == 'database_missing':
         (profile / 'data/app.db').unlink()
+        assert not (profile / 'data/app.db').exists()
     else:
-        with sqlite3.connect(profile / 'data/app.db') as db:
+        with closing(sqlite3.connect(profile / 'data/app.db')) as db, db:
             db.execute('UPDATE alembic_version SET version_num=?', ('0001',)) if fault == 'revision' else db.execute('INSERT INTO courses VALUES (1)')
     with pytest.raises(gate.GateError) as caught:
         gate.verify_profile(tmp_path)
     assert caught.value.stage in ('profile', 'sqlite')
+    if fault == 'database_missing':
+        assert not (profile / 'data/app.db').exists()
 
 
 def test_both_cases_have_independent_roots_and_corrupt_cache_is_seeded_after_normal_bootstrap(tmp_path):
@@ -293,8 +297,9 @@ def test_local_cdp_client_handles_handshake_masked_request_events_ping_and_fragm
     listener = socket.socket()
     listener.bind(('127.0.0.1', 0))
     listener.listen(1)
+    listener.settimeout(2)
     port = listener.getsockname()[1]
-    errors, requests = [], []
+    errors, requests, pongs, graceful_closes = [], [], [], []
     def frame(payload, opcode=1, final=True):
         data = payload if isinstance(payload, bytes) else json.dumps(payload).encode('utf-8')
         return bytes(((0x80 if final else 0) | opcode, len(data))) + data
@@ -305,7 +310,9 @@ def test_local_cdp_client_handles_handshake_masked_request_events_ping_and_fragm
                 connection.settimeout(2)
                 headers = b''
                 while b'\r\n\r\n' not in headers:
-                    headers += connection.recv(4096)
+                    block = connection.recv(4096)
+                    assert block, 'client disconnected during handshake'
+                    headers += block
                 key = next(line.split(b':', 1)[1].strip() for line in headers.split(b'\r\n') if line.startswith(b'Sec-WebSocket-Key:'))
                 accept = base64.b64encode(hashlib.sha1(key + b'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest())
                 connection.sendall(b'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + b'\r\n\r\n')
@@ -321,19 +328,32 @@ def test_local_cdp_client_handles_handshake_masked_request_events_ping_and_fragm
                 middle = len(response) // 2
                 connection.sendall(frame({'method': 'Runtime.consoleAPICalled'}) + frame(b'ping', 9) +
                                    frame(response[:middle], final=False) + frame(response[middle:], opcode=0))
+                # 消费真实 client 的 masked Pong，再等其正常 EOF，避免未读数据
+                # 在 Windows close 时转成 TCP reset；不放宽 client 的错误处理。
+                first, second = read_exact(connection, 2)
+                assert first == 0x8a and second == 0x84
+                mask, payload = read_exact(connection, 4), read_exact(connection, 4)
+                pong = bytes(byte ^ mask[index % 4] for index, byte in enumerate(payload))
+                assert pong == b'ping'
+                pongs.append(pong)
+                assert connection.recv(1) == b''
+                graceful_closes.append(True)
         except Exception as error:
             errors.append(error)
         finally:
             listener.close()
     thread = threading.Thread(target=server)
     thread.start()
-    client = gate.CDPClient(f'ws://127.0.0.1:{port}/devtools/page/owned', port, time.monotonic() + 3)
+    client = None
     try:
+        client = gate.CDPClient(f'ws://127.0.0.1:{port}/devtools/page/owned', port, time.monotonic() + 3)
         assert client.evaluate('({app_shell:true})', 'render') == {'app_shell': True}
     finally:
-        client.close()
+        if client is not None:
+            client.close()
         thread.join(3)
     assert not errors and not thread.is_alive()
+    assert pongs == [b'ping'] and graceful_closes == [True]
     assert requests[0]['params']['returnByValue'] and requests[0]['params']['awaitPromise']
 
 

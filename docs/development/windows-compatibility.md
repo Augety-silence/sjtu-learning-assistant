@@ -190,3 +190,10 @@ Actions49922531964同提交Linux3711项/1380子测试通过、25项平台跳过�
 8b6a63c的Windows source smoke49924758430通过全部15项检查。实际trace显示environment callback在1.672秒进入、task completed且未fault，Ensure调用正常返回；6.531秒Core完成成功，8.375秒关闭，138次UI请求全部完成，配置路径匹配/存在/普通写访问布尔为true。它证明该新runner上的宿主与校园控制流通过，不证明e473超时原因已被修复；保留20秒与75秒门禁，最终同提交完整发行继续执行该原生检查。
 
 独立合成复现HTTPX构造遇坏代理端口或不支持协议会在JAccountService创建时抛InvalidURL/ValueError，发生在GUI创建前。明确HTTPX构造边界归类为proxy_configuration，其他ValueError原样传播；启动只捕获对应code，给固定代理/网络配置提示与仅类型日志、return2，保留原代理、配置、凭据及finally关闭。有效代理的连接失败继续归network，不误报配置解析错误，不绕过trust_env。测试使用真实HTTPX parser与阻止网络的transport哨兵，并核原文件字节和全部组件关闭。Mac上的合成Windows分支将临时根resolve为真实路径，避免固定/var系统别名被测试错当自定义链接；未改变产品目录校验。关联七文件229项/435子测试通过，文档与秘密扫描通过。
+
+
+## Windows 夹具必须遵守目标系统的关闭语义
+
+完整候选 8f2a6fb / Actions 49925610924 的 macOS 任务和 Linux 全量通过；Windows 源码原生 15 项、运行库准备与目录权限检查通过，全量为 3708 passed、37 skipped、1398 subtests，仅两项测试夹具失败，打包和发布未执行。SQLite 连接上下文只提交而不关闭，Windows 删除缺库场景的数据库触发 WinError 32；假 WebSocket 服务发送 ping 与响应后未读取真实客户端 Pong 即关 socket，Windows 触发 WinError 10053。二者不是本次产品启动异常，不能通过忽略异常或改产品期限掩盖。
+
+夹具明确关闭 SQLite 连接，保留缺库拒绝及库不存在检查；假服务实际读取并验证 masked Pong，再有界等待客户端正常 EOF，确保服务线程回收。产品正常启动脚本、异常处理、重试与客户端期限不变。本机关联两文件 53 passed；独立 Windows source smoke 加入正常启动夹具与 push 路径，先在目标系统确认，再重跑同一提交双端发行。最终冻结 EXE 与安装后无参数 gate 尚需通过后才可替换公开 2.1.5。
