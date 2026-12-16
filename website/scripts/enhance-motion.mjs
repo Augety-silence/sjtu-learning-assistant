@@ -7,10 +7,11 @@ import { enhanceTheme } from './enhance-theme.mjs';
 import { enhanceFlow } from './enhance-flow.mjs';
 import { enhanceIdentity } from './enhance-identity.mjs';
 import { enhanceContent } from './enhance-content.mjs';
+import { enhanceTasks } from './enhance-tasks.mjs';
 
 const input = path.resolve(process.argv[2] || 'website/public/index.html');
 const output = path.resolve(process.argv[3] || input);
-const release = '20261216-5';
+const release = '20261216-6';
 let html = fs.readFileSync(input, 'utf8');
 if (!html.includes('getDownloadContent') || !html.includes('mountScrollShowcase')) {
   throw new Error('缺少既有15页介绍与下载实现');
@@ -52,7 +53,7 @@ if (!html.includes('/* sjtu-recording-adapter */') && !html.includes('/* sjtu-su
   html = html.replace('resources: "本机文件\\n直接接着读",', 'resources: "从本机附件\\n到问卷发布",');
   html = html.replace('"把示例文件带进来，直接打开阅读。"', '"回看真实操作流程，也可以选择自己的文件，在页面内直接预览。"');
 }
-html = enhanceContent(enhanceIdentity(enhanceFlow(enhanceTheme(enhanceSurvey(html))), {release}));
+html = enhanceTasks(enhanceContent(enhanceIdentity(enhanceFlow(enhanceTheme(enhanceSurvey(html))), {release})));
 const anchor = 'if(scrollMount)scrollMount(scrollModules,scrollPlan,scrollStyle);';
 if (html.split(anchor).length !== 2) throw new Error('无法唯一定位介绍宿主初始化');
 const hook = `
