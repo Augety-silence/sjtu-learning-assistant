@@ -19,7 +19,7 @@ html[data-theme=dark] .story-shell[data-sjtu-identity],.story-shell[data-sjtu-id
 .story-shell[data-sjtu-identity] .identity-entry-arrow{display:block;flex:none;width:14px;height:14px;color:var(--identity-muted)}
 .story-shell[data-sjtu-identity] .download-copy h1,.story-shell[data-sjtu-identity] .download-copy h2{margin:0 0 28px;font-size:clamp(44px,5vw,72px);font-weight:580;line-height:1.12;letter-spacing:-.04em;text-wrap:balance}
 .story-shell[data-sjtu-identity] .download-description{max-width:460px;color:var(--identity-muted);font-size:17px;line-height:1.8}
-.story-shell[data-sjtu-identity] .download-platform h3{font-size:23px;line-height:1.35;font-weight:600}
+.story-shell[data-sjtu-identity] .download-platform :is(h2,h3){font-size:23px;line-height:1.35;font-weight:600}
 .story-shell[data-sjtu-identity] .download-platform p{font-size:14px;color:var(--identity-muted)}
 .story-shell[data-sjtu-identity] .download-primary{background:var(--identity-ink);color:var(--identity-paper);font-weight:550}
 .story-shell[data-sjtu-identity] .download-heading,.story-shell[data-sjtu-identity] .download-compatibility,.story-shell[data-sjtu-identity] .download-bottom{color:var(--identity-muted)}

@@ -87,6 +87,16 @@
     const editable = event.target.closest?.('input,textarea,select,[contenteditable]');
     let direction;
     if (dead || suspended || event.altKey || event.ctrlKey || event.metaKey || editable || event.defaultPrevented) return;
+    // 预览和可滚动文案保留原生键盘阅读；到边缘也不穿透到下一章。
+    direction = event.key === 'PageUp' || event.key === 'ArrowUp' || event.key === 'Home' || (event.key === ' ' && event.shiftKey) ? -1 : 1;
+    if (['PageDown', 'PageUp', ' ', 'ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+      const reading = event.target.closest?.('.story-copy');
+      if (insideDemo(event, document) || (reading && reading.scrollHeight > reading.clientHeight + 1)) {
+        if (event.key === ' ' && event.target.closest?.('button,a[href],summary,[role="button"],[role="checkbox"]')) return;
+        if (!canConsume(event.target, document, direction) && event.cancelable) event.preventDefault();
+        return;
+      }
+    }
     if (event.key === 'PageDown' || event.key === 'PageUp' || ([' ', 'ArrowDown', 'ArrowUp'].includes(event.key) && (event.target === document.body || event.target === document.documentElement || event.target.closest?.('.story-pagination')))) {
       event.preventDefault(); event.stopPropagation(); if (event.repeat) return;
       direction = event.key === 'PageUp' || event.key === 'ArrowUp' || (event.key === ' ' && event.shiftKey) ? -1 : 1; step(direction, 'keyboard');
@@ -168,7 +178,7 @@
   }
   function pageShow(event) { if (!event.persisted || dead) return; suspended = false; frames.forEach(loaded => loaded()); discover(); alignPage(); }
   window.__SJTU_FLOW__ = { cleanup, beginNavigation, snapshot: function () {
-    return { version: '20261216-flow-3', mode: 'chapters', demoIsolation: true, active: !dead && !suspended, suspended, page: pageId, target: targetId, locked: locked(), wheelGestureFired: wheelFired, wheelGestureOrigin: wheelOriginInside === null ? null : wheelOriginInside ? 'inside' : 'outside', wheelIdleMs: IDLE, threshold: THRESHOLD, documents: docs.size, frames: frames.size, ...counters, scrollY: window.scrollY };
+    return { version: '20261217-flow-4', mode: 'chapters', demoIsolation: true, active: !dead && !suspended, suspended, page: pageId, target: targetId, locked: locked(), wheelGestureFired: wheelFired, wheelGestureOrigin: wheelOriginInside === null ? null : wheelOriginInside ? 'inside' : 'outside', wheelIdleMs: IDLE, threshold: THRESHOLD, documents: docs.size, frames: frames.size, ...counters, scrollY: window.scrollY };
   } };
   window.addEventListener('pagehide', pageHide); window.addEventListener('pageshow', pageShow); window.addEventListener('scroll', onScroll, { passive: true }); window.addEventListener('resize', onResize, { passive: true }); window.addEventListener('keydown', keydown, true);
 }());
