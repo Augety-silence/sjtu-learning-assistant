@@ -1,7 +1,17 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/Button";
 import { type CanvasWebConnection, invoke } from "@/lib/api";
+import {
+  campusBrowserFailure,
+  campusBrowserPhase,
+} from "@/lib/campusBrowserFailure";
 import {
   browserPresentation,
   type CampusBrowserCapability,
@@ -109,8 +119,25 @@ export function CampusBrowserScreen({
   unavailable.current = onUnavailable;
   const externalCallback = useRef(onExternalCallback);
   externalCallback.current = onExternalCallback;
+  const nativeFailed = useRef(false);
+  const rejectNativeFailure = useCallback(
+    (status: unknown) => {
+      const message = campusBrowserFailure(status, profile);
+      if (!message) return false;
+      if (!nativeFailed.current) {
+        nativeFailed.current = true;
+        setStarted(false);
+        setPresentation("unavailable");
+        setNotice(message);
+        unavailable.current?.(message);
+      }
+      return true;
+    },
+    [profile],
+  );
   useModalFocus(screen, onClose, { initialFocusRef: close, active: !inline });
   useEffect(() => {
+    nativeFailed.current = false;
     if (preserveSession && openAttempt === 0) {
       setMountedSite(site);
       setStarted(true);
@@ -183,6 +210,7 @@ export function CampusBrowserScreen({
         if (active) {
           const message =
             error instanceof Error ? error.message : "网页未打开。";
+          nativeFailed.current = true;
           setStarted(false);
           setPresentation("unavailable");
           setNotice(message);
@@ -247,6 +275,7 @@ export function CampusBrowserScreen({
             reason instanceof Error
               ? reason.message
               : "浏览器暂未连接，请重新打开官方页面。";
+          nativeFailed.current = true;
           setStarted(false);
           setPresentation("unavailable");
           setNotice(message);
@@ -273,7 +302,7 @@ export function CampusBrowserScreen({
     };
   }, [started, presentation, mountedSite, profile, login, fitContent]);
   useEffect(() => {
-    if (!started || (login && !preserveSession)) return;
+    if (!started) return;
     let active = true;
     let polling = false;
     const poll = async () => {
@@ -285,6 +314,7 @@ export function CampusBrowserScreen({
           {},
         );
         if (active) {
+          if (rejectNativeFailure(status)) return;
           const next = browserPresentation(status);
           if (next != null) setPresentation(next);
           if (next === "unavailable") {
@@ -294,7 +324,7 @@ export function CampusBrowserScreen({
             unavailable.current?.(message);
             return;
           }
-          if (next === "embedded") setNotice("");
+          if (next === "embedded" && !login) setNotice("");
           else if (next === "detached")
             setNotice("请在独立窗口完成官方操作，返回后检查连接状态。");
           else if (next === "external")
@@ -307,6 +337,8 @@ export function CampusBrowserScreen({
             reason instanceof Error
               ? reason.message
               : "连接状态暂未更新，请稍后检查。";
+          nativeFailed.current = true;
+          setStarted(false);
           setPresentation("unavailable");
           setNotice(message);
           unavailable.current?.(message);
@@ -321,7 +353,14 @@ export function CampusBrowserScreen({
       active = false;
       window.clearInterval(timer);
     };
-  }, [started, preserveSession, retry, openAttempt, login]);
+  }, [
+    started,
+    preserveSession,
+    retry,
+    openAttempt,
+    login,
+    rejectNativeFailure,
+  ]);
   useEffect(() => {
     if (!started || !login || preserveSession) return;
     let active = true;
@@ -358,8 +397,21 @@ export function CampusBrowserScreen({
           authorized.current?.();
           return;
         }
+        const browser = await invoke<CampusSessionStatus>(
+          "campus_web_status",
+          {},
+        );
+        if (!active || rejectNativeFailure(browser) || nativeFailed.current)
+          return;
+        const phase = campusBrowserPhase(browser, profile);
+        if (phase === "opening" || phase === "clearing") return;
         const next = await invoke<CampusStatus>("campus_sso_status");
-        if (!active || !next.connected || attempted === next.login_revision)
+        if (
+          !active ||
+          nativeFailed.current ||
+          !next.connected ||
+          attempted === next.login_revision
+        )
           return;
         attempted = next.login_revision;
         if (!connectServices) {
@@ -392,7 +444,16 @@ export function CampusBrowserScreen({
       active = false;
       window.clearInterval(timer);
     };
-  }, [started, login, oauth, retry, preserveSession, connectServices]);
+  }, [
+    started,
+    login,
+    oauth,
+    retry,
+    preserveSession,
+    connectServices,
+    profile,
+    rejectNativeFailure,
+  ]);
   const guideHasConnectionCheck =
     hasGuide && !login && started && presentation === "embedded";
   const content = (

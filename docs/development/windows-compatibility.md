@@ -84,3 +84,19 @@ Actions 49884229634 的 Windows Full 在 2000 文件备份续传用例、SQLite 
 本轮 120 秒 faulthandler 转储后约 72ms 出现访问冲突，两份栈属于同一线程；这些是时间相关证据，不能据此认定扫描或 SQLite 本身为根因，也没有共享连接并发的证据。用例同步执行约 4000 次持久事务，旧临时 fixture 使用默认 DELETE journal，而生产数据库工厂已配置 WAL。已将 fixture 对齐实际生产工厂，保留 2000/1200/800 和重复运行零远端请求等全部断言，不缩减规模、不跳过用例；原生过程必须再次通过。发行预检补记 Python/SQLite/线程安全等级/SQLAlchemy 和 SQLite DLL 哈希，以便复发时区分环境与源码。
 
 夹具整合验证：同一 Linux 沙箱顺序计时 39.4381 秒降至 12.4972 秒；两次均为 8015 条 SQL 和 4000 次提交，busy_timeout=5000、synchronous=2 保持。两个完整相关文件 31 项、2 子测试通过；PC 整合回归同样 31 项、2 子测试通过。该结果说明夹具与生产策略对齐及回归通过，不能替代 Windows 原生 AV 复测。
+
+## 2e5ee57 完整检查与 PDF 用例边界
+
+Actions 49888189235 的 Linux 完整检查为 3574 项、1122 子测试、前端 1423 项通过，756 个历史提交无泄露；Mac 构建、DMG/ZIP 和冻结包通过，Mac Python 3577 项、1122 子测试通过、9 项跳过。Windows Full 为 3551 项、1116 子测试通过、35 项跳过，2000 文件续传用例明确通过；这轮仍使用 20261207.335.1 镜像。原生身份为 Python 3.12.10、SQLite 3.49.1（threadsafety=3）、SQLAlchemy 2.1.10，SQLite DLL SHA256 为 8daa45684bf6688fca28d956b2e8942f2fa98f656675ce68e6d61dd869848a7a。此次通过不等于已确认前轮访问冲突的唯一根因。
+
+Windows Build 在前端 FilePreviewDialog 的 PDF ready reveal 用例被阻断：预期错误正文尚未出现，DOM仍是“正在加载 PDF…”，对话框与关闭按钮存在；其他 1422 项通过。该用例依赖真实 pdfjs 动态加载、worker 和无效 test 字节解析时序，单独基线运行通过、CI则耗时约17秒。后续控制外部引擎与资源读取回执，保留 Dialog、NativePreviewBody、PdfSearchPreview 真实组件，分别验证正文完成及解析失败的显现与关闭，不能据此宣称产品 PDF 解析有缺陷。该轮尚未执行 Windows frozen/ASR/真实 Setup，所有发布步骤跳过。
+
+## 校园浏览器终止状态与过期登录
+
+Windows native_launcher 返回同进程 NativeCampusProcess，initialize 的 win32 分支创建 WindowsCampusBrowser/CoreWebView2。初始化失败或事件通道 EOF 原先不能及时释放上层 pending；登录界面还可能保持 opening。现对当前宿主的普通及私有回执及时结束等待，保留第一次结果，迟到成功不覆盖失败。EOF 即使 poll 暂时为空也标终态；状态元数据和最近已验证的 signed_in/reused 保留。隐藏挂载不重新启动失败宿主，用户显式重试才关闭旧宿主并新建，关闭等待有界。对象 terminate/kill 仅处理本浏览器控件，不终止主应用。
+
+前端所有登录模式都处理 failed/closed/blocked，停止自动挂载和轮询并显示重试；opening/clearing 时不以旧 connected 完成登录。实际 SSO 校验已标 needs_login 后，enable_login 和旧缓存恢复保留该标记。同 JAAuthCookie 的 JATrustCookie 新增、变化或省略只更新 Cookie 内容，保留过期标记与 login_revision；新认证 Cookie 和有效登录继续原行为。没有缓存邮箱 token 时，校园门户和邮箱两个步骤遇到5xx返回网络错误，保留登录信息，不误判为过期。
+
+这些缺口均有基线红例。整合后 PC 后端七文件 145 项、22 子测试通过，前端六文件61项与三文件Biome通过；原生 Windows 运行继续由下一候选发行确认。检查仅使用合成账户与HTTP回执，不操作用户凭据、Cookie或网络设置。
+
+PDF 用例修正的相关四文件22项通过，外部引擎使用受控回执，关闭与ready绑定继续由真实产品组件执行；移除产品onReady的变异检查使两个PDF用例均失败，随后恢复原产品。独立扫描未发现其他Vitest非PDF行为用例有同样的未控制引擎冷加载依赖。Windows前置步骤增加校园失败/SSO回归，全量仍保留，最终原生结果由下一同提交发行确认。

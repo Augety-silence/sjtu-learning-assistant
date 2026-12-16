@@ -239,7 +239,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
-          python -m pytest -vv -o faulthandler_timeout=45 tests/test_webview2_runtime.py tests/test_windows_setup.py tests/test_windows_startup_error.py tests/test_windows_runtime_startup_error.py
+          python -m pytest -vv -o faulthandler_timeout=45 tests/test_webview2_runtime.py tests/test_windows_setup.py tests/test_windows_startup_error.py tests/test_windows_runtime_startup_error.py tests/test_windows_campus_startup_feedback.py
       - name: Full Windows tests without packaging
         shell: pwsh
         run: |

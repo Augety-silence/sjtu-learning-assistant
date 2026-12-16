@@ -1,0 +1,180 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CampusBrowserScreen } from "@/components/CampusBrowserScreen";
+import { invoke } from "@/lib/api";
+import { act, cleanup, fireEvent, render, screen } from "@/test/render";
+
+vi.mock("@/lib/api", () => ({ invoke: vi.fn() }));
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+});
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+const disconnected = { connected: false, login_revision: 1 };
+const settle = () =>
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(1);
+  });
+
+describe("Windows 原生失败回执", () => {
+  it.each([true, false])(
+    "login=%s 的异步 failed 停止挂载和轮询，显式重试才再打开",
+    async (login) => {
+      let attempts = 0;
+      const unavailable = vi.fn();
+      const done = vi.fn();
+      vi.mocked(invoke).mockImplementation(async (action) => {
+        if (action === "campus_sso_login" || action === "campus_web_open") {
+          attempts += 1;
+          return { presentation: "embedded" };
+        }
+        if (action === "campus_web_status")
+          return {
+            supported: true,
+            states: [
+              {
+                profile: "default",
+                phase: attempts === 1 ? "failed" : "loaded",
+              },
+            ],
+          };
+        if (action === "campus_sso_status") return disconnected;
+        return { supported: true, presentation: "embedded" };
+      });
+      render(
+        <CampusBrowserScreen
+          login={login}
+          onClose={vi.fn()}
+          onUnavailable={unavailable}
+          onComplete={done}
+        />,
+      );
+      await settle();
+      expect(
+        screen.getByText("应用内校园网页启动或加载失败，请重新打开官方页面。"),
+      ).toBeTruthy();
+      expect(unavailable).toHaveBeenCalledOnce();
+      expect(done).not.toHaveBeenCalled();
+      const visibleMounts = () =>
+        vi
+          .mocked(invoke)
+          .mock.calls.filter(
+            ([action, payload]) =>
+              action === "campus_web_mount" && payload?.visible,
+          ).length;
+      const before = visibleMounts();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(visibleMounts()).toBe(before);
+      expect(attempts).toBe(1);
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: login ? "重新打开登录页" : "重新打开官方网页",
+        }),
+      );
+      await settle();
+      expect(attempts).toBe(2);
+      expect(visibleMounts()).toBeGreaterThan(before);
+      expect(invoke).toHaveBeenCalledWith(
+        "campus_web_mount",
+        expect.objectContaining({
+          profile: "default",
+          site: "mail",
+          visible: true,
+          fit_content: login,
+          viewport: expect.objectContaining({
+            width: expect.any(Number),
+            height: expect.any(Number),
+          }),
+        }),
+      );
+      expect(done).not.toHaveBeenCalled();
+      expect(
+        vi
+          .mocked(invoke)
+          .mock.calls.some(
+            ([action]) =>
+              action === "campus_web_clear" ||
+              action === "campus_sso_disconnect",
+          ),
+      ).toBe(false);
+    },
+  );
+
+  it("宿主仍 opening 时旧 connected 不完成登录，loaded 后才检查并完成", async () => {
+    let phase = "opening";
+    const done = vi.fn();
+    vi.mocked(invoke).mockImplementation(async (action) => {
+      if (action === "campus_web_status")
+        return { supported: true, states: [{ profile: "default", phase }] };
+      if (action === "campus_sso_status")
+        return { connected: true, login_revision: 1 };
+      return { presentation: "embedded" };
+    });
+    render(
+      <CampusBrowserScreen
+        login
+        connectServices={false}
+        onClose={vi.fn()}
+        onComplete={done}
+      />,
+    );
+    await settle();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(done).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalledWith("campus_sso_status");
+    phase = "loaded";
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(done).toHaveBeenCalledOnce();
+    expect(invoke).not.toHaveBeenCalledWith("campus_sso_connect");
+  });
+
+  it("备用账户 failed 不影响默认账户登录", async () => {
+    const unavailable = vi.fn();
+    vi.mocked(invoke).mockImplementation(async (action) => {
+      if (action === "campus_web_status")
+        return {
+          supported: true,
+          states: [
+            { profile: "default", phase: "loaded" },
+            { profile: "secondary", phase: "failed" },
+          ],
+        };
+      if (action === "campus_sso_status") return disconnected;
+      return { presentation: "embedded" };
+    });
+    render(
+      <CampusBrowserScreen
+        login
+        onClose={vi.fn()}
+        onUnavailable={unavailable}
+      />,
+    );
+    await settle();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(unavailable).not.toHaveBeenCalled();
+    expect(
+      screen.queryByText("应用内校园网页启动或加载失败，请重新打开官方页面。"),
+    ).toBeNull();
+  });
+});

@@ -113,6 +113,10 @@ class CampusSSOService:
                 return False
             if data.get("cookies") == selected:
                 return True
+            if data.get("needs_login") and data.get("cookies", {}).get("JAAuthCookie") == selected["JAAuthCookie"]:
+                data["cookies"] = selected
+                self._write(data)
+                return True
             data = {"version": 2, "cookies": selected, "captured_at": self.clock(),
                     "generation": data.get('generation', 0),
                     "device_id": data.get("device_id") or secrets.token_hex(16)}
@@ -120,7 +124,8 @@ class CampusSSOService:
         return True
 
     def _restore_browser_cache(self):
-        if self._read().get("disabled"):
+        data = self._read()
+        if data.get("disabled") or data.get("needs_login"):
             return
         from .campus_web_session import CampusSessionCache
         rows = CampusSessionCache(self.root, "default").load()
@@ -171,7 +176,6 @@ class CampusSSOService:
         with self._transaction():
             d = self._read()
             d.pop("disabled", None)
-            d.pop("needs_login", None)
             self._write(d)
 
     def _seed(self, data):
@@ -290,11 +294,15 @@ class CampusSSOService:
             if not force and cached.get("token") and cached.get("expires_at", 0) > self.clock()+30:
                 return cached["token"]
             status, final, _ = self._request("GET", "https://my.sjtu.edu.cn/")
+            if 500 <= status < 600:
+                raise CampusSSOError("校园服务暂时不可用，请稍后重试。", "network_error")
             if urlsplit(final).hostname != "my.sjtu.edu.cn":
                 d["needs_login"] = True
                 self._write(d)
                 raise CampusSSOError("校园登录已过期，请重新登录一次。", "needs_login")
             status, final, _ = self._request("GET", MAIL + "/")
+            if 500 <= status < 600:
+                raise CampusSSOError("校园服务暂时不可用，请稍后重试。", "network_error")
             token = next((c.value for c in self.client.cookies.jar if c.name == "ZM_AUTH_TOKEN"
                           and c.domain.lstrip(".") == "mail.sjtu.edu.cn"), None)
             if status != 200 or urlsplit(final).hostname != "mail.sjtu.edu.cn" or not token:

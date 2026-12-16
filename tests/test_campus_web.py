@@ -110,7 +110,7 @@ class CampusWebTests(unittest.TestCase):
         values=[[],{'phase':'loaded','site':'canvas','host':'jaccount.sjtu.edu.cn/login?code=private'},{'phase':'loaded','site':'web','host':'evil.example'},{'phase':'loaded','site':'canvas','host':'jaccount.sjtu.edu.cn','cookie':'private','url':'?code=private'}]
         process=Process('\n'.join(json.dumps(v) for v in values));service=CampusWebService(Path('/tmp/synthetic'),supported=True)
         service.processes['default']=process;service._read_events('default',process)
-        self.assertEqual({'phase':'loaded','site':'canvas','host':'jaccount.sjtu.edu.cn','profile':'default'},service.status()['states'][0])
+        self.assertEqual({'phase':'failed','site':'canvas','host':'','profile':'default'},service.status()['states'][0])
         self.assertNotIn('private',json.dumps(service.status()))
     def test_old_process_cannot_overwrite_restarted_account(self):
         old=Process(json.dumps({'phase':'failed','site':'canvas','host':''})+'\n');service=CampusWebService(Path('/tmp/synthetic'),supported=True)

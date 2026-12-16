@@ -38,7 +38,7 @@ class ReleaseWindowsPreflightTests(unittest.TestCase):
         self.assertLess(self.preflight.index(name), self.preflight.index('Full Windows tests without packaging'))
         self.assertIn('timeout-minutes: 5', step)
         self.assertIn('$PSNativeCommandUseErrorActionPreference = $true', step)
-        for file in ('tests/test_webview2_runtime.py', 'tests/test_windows_setup.py', 'tests/test_windows_startup_error.py', 'tests/test_windows_runtime_startup_error.py'):
+        for file in ('tests/test_webview2_runtime.py', 'tests/test_windows_setup.py', 'tests/test_windows_startup_error.py', 'tests/test_windows_runtime_startup_error.py', 'tests/test_windows_campus_startup_feedback.py'):
             self.assertIn(file, step)
         self.assertNotIn('continue-on-error', step)
         self.assertNotIn('if:', step)

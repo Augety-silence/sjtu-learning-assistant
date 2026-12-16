@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FilePreviewDialog } from "@/components/FilePreviewDialog";
 import type { MaterialPreview } from "@/lib/types";
 import {
@@ -12,7 +12,83 @@ import {
   waitFor,
 } from "@/test/render";
 
-afterEach(cleanup);
+const pdfEngine = vi.hoisted(() => ({
+  getDocument: vi.fn(),
+  renderText: vi.fn(),
+}));
+vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => ({
+  getDocument: pdfEngine.getDocument,
+  TextLayer: class {
+    render() {
+      return pdfEngine.renderText();
+    }
+    cancel = vi.fn();
+  },
+}));
+vi.mock("pdfjs-dist/legacy/build/pdf.worker.mjs", () => ({}));
+
+beforeEach(() => {
+  pdfEngine.getDocument.mockReset();
+  pdfEngine.renderText.mockReset();
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: Error) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
+
+function pdfFixture() {
+  const paint = deferred<void>();
+  const text = deferred<void>();
+  const page = {
+    getViewport: ({ scale }: { scale: number }) => ({
+      width: 612 * scale,
+      height: 792 * scale,
+      scale,
+    }),
+    getTextContent: vi.fn().mockResolvedValue({ items: [] }),
+    render: vi.fn(() => ({ promise: paint.promise, cancel: vi.fn() })),
+  };
+  const document = { numPages: 1, getPage: vi.fn().mockResolvedValue(page) };
+  const loaded = deferred<typeof document>();
+  pdfEngine.getDocument.mockReturnValue({
+    promise: loaded.promise,
+    destroy: vi.fn().mockResolvedValue(undefined),
+  });
+  pdfEngine.renderText.mockReturnValue(text.promise);
+  const OriginalURL = URL;
+  vi.stubGlobal(
+    "URL",
+    class extends OriginalURL {
+      static createObjectURL = vi.fn(() => "blob:pdf-fixture");
+      static revokeObjectURL = vi.fn();
+    },
+  );
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue({
+      blob: async () => new Blob(["synthetic pdf"]),
+      arrayBuffer: async () => new Uint8Array([37, 80, 68, 70]).buffer,
+    }),
+  );
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  return { document, loaded, page, paint, text };
+}
 
 describe("FilePreviewDialog ready reveal", () => {
   it("预览层直接挂载到 body，脱离正文层叠且保留关闭焦点", async () => {
@@ -160,26 +236,70 @@ describe("FilePreviewDialog ready reveal", () => {
   });
 
   it("PDF 正文渲染完成才触发显现，框体始终可关闭", async () => {
+    const pdf = pdfFixture();
+    const close = vi.fn();
     render(
       <FilePreviewDialog
         preview={{
           kind: "pdf",
           name: "课程.pdf",
-          data_url: "data:application/pdf;base64,test",
+          data_url: "data:application/pdf;base64,JVBERg==",
         }}
-        onClose={vi.fn()}
+        onClose={close}
       />,
     );
     expect(screen.getByRole("dialog", { name: "课程.pdf" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "关闭文件预览" })).toBeTruthy();
+    const body = screen
+      .getByText("正在准备预览内容…")
+      .closest("[data-content-reveal]") as HTMLElement;
+    await waitFor(() => expect(pdfEngine.getDocument).toHaveBeenCalledOnce());
+    expect(body.getAttribute("data-content-reveal")).toBe("loading");
+    fireEvent.click(screen.getByRole("button", { name: "关闭文件预览" }));
+    expect(close).toHaveBeenCalledOnce();
+    await act(async () => pdf.loaded.resolve(pdf.document));
+    await waitFor(() => expect(pdf.page.render).toHaveBeenCalledOnce());
+    expect(body.getAttribute("data-content-reveal")).toBe("loading");
+    await act(async () => pdf.text.resolve());
+    expect(body.getAttribute("data-content-reveal")).toBe("loading");
+    await act(async () => pdf.paint.resolve());
     await waitFor(() =>
-      expect(
-        screen.getByText("PDF 页面加载失败，请重新打开预览或下载原文件。"),
-      ).toBeTruthy(),
+      expect(body.getAttribute("data-content-reveal")).toBe("ready"),
     );
-    await waitFor(() =>
-      expect(screen.queryByText("正在准备预览内容…")).toBeNull(),
+    expect(screen.queryByText("正在准备预览内容…")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("PDF 解析失败显现真实错误正文，并保留关闭按钮", async () => {
+    const pdf = pdfFixture();
+    const close = vi.fn();
+    render(
+      <FilePreviewDialog
+        preview={{
+          kind: "pdf",
+          name: "课程.pdf",
+          data_url: "data:application/pdf;base64,JVBERg==",
+        }}
+        onClose={close}
+      />,
     );
+    await waitFor(() => expect(pdfEngine.getDocument).toHaveBeenCalledOnce());
+    expect(screen.getByText("正在准备预览内容…")).toBeTruthy();
+    await act(async () =>
+      pdf.loaded.reject(new Error("synthetic invalid pdf")),
+    );
+    const error = await screen.findByRole("alert");
+    expect(error.textContent).toBe(
+      "PDF 页面加载失败，请重新打开预览或下载原文件。",
+    );
+    expect(
+      error
+        .closest("[data-content-reveal]")
+        ?.getAttribute("data-content-reveal"),
+    ).toBe("ready");
+    expect(screen.queryByText("正在准备预览内容…")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "关闭文件预览" }));
+    expect(close).toHaveBeenCalledOnce();
   });
 
   it("已准备好的文本不等待媒体信号", () => {

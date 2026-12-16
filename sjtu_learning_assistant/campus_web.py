@@ -141,6 +141,29 @@ class CampusWebService:
                         latest_canvas_probe=dict(self.latest_canvas_probe) if self.latest_canvas_probe is not None else None,
                         platform_scope='macOS 14及以上或 Windows WebView2 应用内浏览器。')
 
+    def _fail_pending(self, profile, process, *, cancelled=False):
+        """终止回执只作用于当前宿主，不重发请求或清除网页登录数据。"""
+        with self.lock:
+            if self.processes.get(profile) is not process: return False
+            from .canvas_web_auth import connection_result
+            status = 'cancelled' if cancelled else 'invalid_response'
+            failure = dict(status=status, site=self.states.get(profile, {}).get('site', 'canvas'),
+                error='应用内校园网页已关闭或加载失败，请重新打开官方页面。', category='execution')
+            if profile == 'default' and self.canvas_connection.get('status') == 'opening':
+                self.canvas_connection = connection_result(status)
+            released = False
+            for owner, ready, response in self.pending.values():
+                if owner is process and not ready.is_set():
+                    response['result'] = dict(failure)
+                    ready.set()
+                    released = True
+            for owner, ready, response in self.private_cookie_requests.values():
+                if owner is process and not ready.is_set():
+                    response['cookies'] = []
+                    ready.set()
+                    released = True
+            return released
+
     def _read_events(self, profile, process):
         try:
             for line in process.stdout:
@@ -152,7 +175,7 @@ class CampusWebService:
                         # 只交给确定性的学校API服务，不进入通用RPC、网页状态或Agent。
                         with self.lock:
                             pending = self.private_cookie_requests.get(value.get('request_id'))
-                            if (pending and pending[0] is process and profile == 'default' and
+                            if (pending and pending[0] is process and not pending[1].is_set() and profile == 'default' and
                                     not self.closed and self.states.get(profile, {}).get('phase') != 'clearing'):
                                 pending[2]['cookies'] = value.get('cookies', [])
                                 pending[1].set()
@@ -178,11 +201,15 @@ class CampusWebService:
                         with self.lock:
                             if profile != 'default' or self.closed or self.processes.get(profile) is not process:
                                 continue
+                            if self.states.get(profile, {}).get('phase') in {'failed', 'closed'}:
+                                continue
+                            pending = self.pending.get(value.get('request_id'))
+                            if pending and pending[1].is_set():
+                                continue
                             if (self.states.get(profile, {}).get('phase') in {'clearing', 'cleared'}
                                     and result['status'] != 'cancelled'):
                                 continue
                             self.canvas_connection = result
-                            pending = self.pending.get(value.get('request_id'))
                             if pending and pending[0] is process:
                                 pending[2]['result'] = result
                                 pending[1].set()
@@ -190,7 +217,7 @@ class CampusWebService:
                     if isinstance(value, dict) and value.get('request_id'):
                         with self.lock:
                             pending = self.pending.get(value['request_id'])
-                            if pending and pending[0] is process:
+                            if pending and pending[0] is process and not pending[1].is_set():
                                 pending[2].update(value)
                                 pending[1].set()
                         continue
@@ -227,10 +254,20 @@ class CampusWebService:
                             navigation = value.get('navigation')
                             if type(navigation) is dict:
                                 self.states[profile]['navigation'] = {k:v for k,v in navigation.items() if k in {'can_go_back','can_go_forward'} and type(v) is bool}
+                            if phase in {'failed', 'closed'}:
+                                self._fail_pending(profile, process, cancelled=phase == 'closed')
                 except (ValueError, TypeError, AttributeError):
                     continue
         finally:
             process.stdout.close()
+            with self.lock:
+                if self.processes.get(profile) is process:
+                    code = process.poll()
+                    self._fail_pending(profile, process, cancelled=code == 0)
+                    state = self.states.get(profile, {})
+                    if state.get('phase') not in {'clearing', 'cleared', 'failed', 'closed'}:
+                        self.states[profile] = dict(state, phase='closed' if code == 0 else 'failed',
+                            site=state.get('site', 'canvas'), host='')
 
     def _send(self, profile, command, site, payload=None):
         process = self.processes.get(profile)
@@ -263,6 +300,19 @@ class CampusWebService:
                 raise CampusWebError('当前系统不支持应用内校园浏览器。')
             if self.states.get(profile, {}).get('phase') == 'clearing':
                 raise CampusWebError('正在清除这个账户的网页登录数据，请稍后再打开。')
+            process = self.processes.get(profile)
+            if self.states.get(profile, {}).get('phase') in {'failed', 'closed'} and process is not None and process.poll() is None:
+                try:
+                    process.terminate()
+                    process.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    try:
+                        process.kill()
+                        process.wait(timeout=2)
+                    except (OSError, ValueError, subprocess.TimeoutExpired):
+                        raise CampusWebError('无法关闭失败的校园网页，请重新打开应用。') from None
+                except (OSError, ValueError):
+                    raise CampusWebError('无法关闭失败的校园网页，请重新打开应用。') from None
             self.states[profile] = dict(phase='opening', site=site, host='')
             self._send(profile, 'open', site)
         return dict(status='opening', site=site, profile=profile)
@@ -285,7 +335,9 @@ class CampusWebService:
                 self._send(profile, 'canvas_connect', 'canvas', {'request_id': identity})
                 self.pending[identity] = (self.processes[profile], ready, response)
             if not ready.wait(42):
-                with self.lock: return dict(self.canvas_connection)
+                with self.lock:
+                    self.canvas_connection = connection_result('invalid_response')
+                    return dict(self.canvas_connection)
             result = response.get('result', {})
             return connection_result(result.get('status'), reused=result.get('reused'))
         finally:
@@ -327,7 +379,12 @@ class CampusWebService:
         if lease_ms is not None and (type(lease_ms) is not int or not 250 <= lease_ms <= 60000):raise CampusWebError('网页面板续租时间无效。')
         with self.lock:
             if self.closed or not self.supported:raise CampusWebError('当前系统不支持内嵌校内网页。')
-            if not visible and profile not in self.processes:return {'status':'hidden'}
+            process = self.processes.get(profile)
+            if not visible and (process is None or process.poll() is not None
+                    or self.states.get(profile, {}).get('phase') in {'failed', 'closed'}):return {'status':'hidden'}
+            if visible and (self.states.get(profile, {}).get('phase') in {'failed', 'closed'}
+                    or process is not None and process.poll() is not None):
+                raise CampusWebError('应用内校园网页已关闭或加载失败，请重新打开官方页面。')
             if profile not in self.states:self.states[profile]={'phase':'opening','site':site,'host':''}
             self._send(profile,'mount',site,{'rect':rect,'visible':visible,'detached':detached,**({'revision':revision} if revision is not None else {}),**({'lease_ms':lease_ms} if lease_ms is not None else {}),**({'viewport':viewport} if viewport is not None else {}),**({'fit_content':True} if fit_content else {})})
         return {'status':'mounted' if visible else 'hidden'}
