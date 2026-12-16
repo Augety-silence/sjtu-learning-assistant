@@ -2,6 +2,11 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/Button";
 import { type CanvasWebConnection, invoke } from "@/lib/api";
+import {
+  browserPresentation,
+  type CampusBrowserCapability,
+  type CampusBrowserPresentation,
+} from "@/lib/campusBrowserPresentation";
 import { useModalFocus } from "@/lib/useModalFocus";
 import "./CampusBrowserScreen.css";
 
@@ -14,7 +19,7 @@ export type CampusStatus = {
   login_revision?: number;
 };
 
-export type CampusSessionStatus = {
+export type CampusSessionStatus = CampusBrowserCapability & {
   canvas_connection?: CanvasWebConnection;
 };
 
@@ -27,6 +32,7 @@ export function CampusBrowserScreen({
   oauth = false,
   preserveSession = false,
   onSessionStatus,
+  onUnavailable,
   title = "校内网页",
   inline = false,
   fitContent = false,
@@ -46,6 +52,7 @@ export function CampusBrowserScreen({
   oauth?: boolean;
   preserveSession?: boolean;
   onSessionStatus?: (status: CampusSessionStatus) => void;
+  onUnavailable?: (message: string) => void;
   title?: string;
   inline?: boolean;
   fitContent?: boolean;
@@ -63,7 +70,8 @@ export function CampusBrowserScreen({
   const revision = useRef(0);
   const [started, setStarted] = useState(preserveSession);
   const [mountedSite, setMountedSite] = useState(site);
-  const [embedded, setEmbedded] = useState(true);
+  const [presentation, setPresentation] =
+    useState<CampusBrowserPresentation | null>(null);
   const [opening, setOpening] = useState(!preserveSession);
   const [openAttempt, setOpenAttempt] = useState(0);
   const [connecting, setConnecting] = useState(false);
@@ -77,22 +85,24 @@ export function CampusBrowserScreen({
   authorized.current = onAuthorized;
   const sessionStatus = useRef(onSessionStatus);
   sessionStatus.current = onSessionStatus;
+  const unavailable = useRef(onUnavailable);
+  unavailable.current = onUnavailable;
   const externalCallback = useRef(onExternalCallback);
   externalCallback.current = onExternalCallback;
   useModalFocus(screen, onClose, { initialFocusRef: close, active: !inline });
   useEffect(() => {
-    if (preserveSession) {
+    if (preserveSession && openAttempt === 0) {
       setMountedSite(site);
       setStarted(true);
       setOpening(false);
-      setEmbedded(true);
-      setNotice("");
+      setPresentation(null);
+      setNotice("正在确认网页连接…");
       return;
     }
     let active = true;
     setOpening(true);
     setStarted(false);
-    setEmbedded(true);
+    setPresentation(null);
     const operation = oauth
       ? "jaccount_authorize"
       : login
@@ -105,44 +115,59 @@ export function CampusBrowserScreen({
       : !oauth && url
         ? { site, profile, action: "url", url }
         : { site, profile };
-    void invoke<{
-      site?: string;
-      presentation?: string;
-      automatic_callback?: boolean;
-    }>(operation, args)
+    void invoke<
+      CampusBrowserCapability & {
+        site?: string;
+        status?: string;
+        automatic_callback?: boolean;
+      }
+    >(operation, args)
       .then((result) => {
         if (!active) return;
         setMountedSite(
           typeof result?.site === "string" && result.site ? result.site : site,
         );
+        const next = browserPresentation(result, "embedded");
+        setPresentation(next);
+        if (next === "unavailable") {
+          const message = "当前系统无法打开应用内校园网页，请返回配置后重试。";
+          setNotice(message);
+          unavailable.current?.(message);
+          return;
+        }
         setStarted(true);
-        if (
-          oauth &&
-          (result as { presentation?: string })?.presentation === "external"
-        ) {
-          setEmbedded(false);
-          setNotice("请在系统浏览器完成官方授权，应用会自动检查结果。");
-          if (
-            (result as { automatic_callback?: boolean }).automatic_callback ===
-            false
-          ) {
+        if (next === "external") {
+          setNotice(
+            oauth
+              ? "请在系统浏览器完成官方授权，应用会自动检查结果。"
+              : "请在系统浏览器完成官方操作，返回后检查连接状态。",
+          );
+          if (oauth && result.automatic_callback === false) {
             externalCallback.current?.();
           }
           return;
         }
         setNotice(
-          oauth
-            ? "请在官方页面授权。完成后自动同步课表、考试与成绩。"
-            : login
-              ? connectServices
-                ? "请在官方页面登录。完成后自动连接邮箱与云盘。"
-                : "请在官方页面完成 jAccount 登录，返回后验证校园身份。"
-              : "",
+          next === "detached"
+            ? "请在独立窗口完成官方操作，应用会检查连接状态。"
+            : oauth
+              ? "请在官方页面授权。完成后自动同步课表、考试与成绩。"
+              : login
+                ? connectServices
+                  ? "请在官方页面登录。完成后自动连接邮箱与云盘。"
+                  : "请在官方页面完成 jAccount 登录，返回后验证校园身份。"
+                : "",
         );
       })
       .catch((error) => {
-        if (active)
-          setNotice(error instanceof Error ? error.message : "网页未打开。");
+        if (active) {
+          const message =
+            error instanceof Error ? error.message : "网页未打开。";
+          setStarted(false);
+          setPresentation("unavailable");
+          setNotice(message);
+          unavailable.current?.(message);
+        }
       })
       .finally(() => {
         if (active) setOpening(false);
@@ -161,7 +186,7 @@ export function CampusBrowserScreen({
     connectServices,
   ]);
   useEffect(() => {
-    if (!started || !embedded || !viewport.current) return;
+    if (!started || presentation !== "embedded" || !viewport.current) return;
     const element = viewport.current;
     let active = true;
     let mounting = false;
@@ -171,25 +196,42 @@ export function CampusBrowserScreen({
       const box = element.getBoundingClientRect();
       revision.current = Math.max(Date.now(), revision.current + 1);
       try {
-        await invoke("campus_web_mount", {
-          site: mountedSite,
-          profile,
-          detached: false,
-          lease_ms: 4000,
-          revision: revision.current,
-          fit_content: login || fitContent,
-          viewport: { width: window.innerWidth, height: window.innerHeight },
-          rect: {
-            x: Math.max(0, box.x),
-            y: Math.max(0, box.y),
-            width: box.width,
-            height: box.height,
+        const result = await invoke<CampusBrowserCapability>(
+          "campus_web_mount",
+          {
+            site: mountedSite,
+            profile,
+            detached: false,
+            lease_ms: 4000,
+            revision: revision.current,
+            fit_content: login || fitContent,
+            viewport: { width: window.innerWidth, height: window.innerHeight },
+            rect: {
+              x: Math.max(0, box.x),
+              y: Math.max(0, box.y),
+              width: box.width,
+              height: box.height,
+            },
+            visible: visible && active && !document.hidden,
           },
-          visible: visible && active && !document.hidden,
-        });
-      } catch {
-        if (active && visible)
-          setNotice("浏览器暂未连接，请重新打开登录页面。");
+        );
+        if (active && visible) {
+          const next = browserPresentation(result);
+          if (next === "unavailable")
+            throw new Error("浏览器暂未连接，请重新打开官方页面。");
+          if (next != null && next !== "embedded") setPresentation(next);
+        }
+      } catch (reason) {
+        if (active && visible) {
+          const message =
+            reason instanceof Error
+              ? reason.message
+              : "浏览器暂未连接，请重新打开官方页面。";
+          setStarted(false);
+          setPresentation("unavailable");
+          setNotice(message);
+          unavailable.current?.(message);
+        }
       } finally {
         mounting = false;
       }
@@ -209,9 +251,9 @@ export function CampusBrowserScreen({
       document.removeEventListener("visibilitychange", update);
       void mount(false);
     };
-  }, [started, embedded, mountedSite, profile, login, fitContent]);
+  }, [started, presentation, mountedSite, profile, login, fitContent]);
   useEffect(() => {
-    if (!started || !preserveSession) return;
+    if (!started || (login && !preserveSession)) return;
     let active = true;
     let polling = false;
     const poll = async () => {
@@ -223,11 +265,32 @@ export function CampusBrowserScreen({
           {},
         );
         if (active) {
-          setNotice("");
-          sessionStatus.current?.(status);
+          const next = browserPresentation(status);
+          if (next != null) setPresentation(next);
+          if (next === "unavailable") {
+            const message =
+              "当前系统无法打开应用内校园网页，请返回配置后重试。";
+            setNotice(message);
+            unavailable.current?.(message);
+            return;
+          }
+          if (next === "embedded") setNotice("");
+          else if (next === "detached")
+            setNotice("请在独立窗口完成官方操作，返回后检查连接状态。");
+          else if (next === "external")
+            setNotice("请在系统浏览器完成官方操作，返回后检查连接状态。");
+          if (next != null) sessionStatus.current?.(status);
         }
-      } catch {
-        if (active) setNotice("连接状态暂未更新，请稍后检查。");
+      } catch (reason) {
+        if (active) {
+          const message =
+            reason instanceof Error
+              ? reason.message
+              : "连接状态暂未更新，请稍后检查。";
+          setPresentation("unavailable");
+          setNotice(message);
+          unavailable.current?.(message);
+        }
       } finally {
         polling = false;
       }
@@ -238,7 +301,7 @@ export function CampusBrowserScreen({
       active = false;
       window.clearInterval(timer);
     };
-  }, [started, preserveSession]);
+  }, [started, preserveSession, retry, openAttempt, login]);
   useEffect(() => {
     if (!started || !login || preserveSession) return;
     let active = true;
@@ -341,21 +404,35 @@ export function CampusBrowserScreen({
       <header>
         <strong>{title}</strong>
         <span role="status">{notice}</span>
-        {login && (
+        {login && started && presentation !== "unavailable" && (
           <Button
             variant="outline"
             disabled={connecting || opening}
-            onClick={() =>
-              started
-                ? setRetry((value) => value + 1)
-                : setOpenAttempt((value) => value + 1)
-            }
+            onClick={() => setRetry((value) => value + 1)}
+          >
+            检查登录状态
+          </Button>
+        )}
+        {(!started || presentation !== "embedded" || !login) && (
+          <Button
+            variant="outline"
+            disabled={connecting || opening}
+            onClick={() => setOpenAttempt((value) => value + 1)}
           >
             {opening
               ? "正在打开…"
-              : started
-                ? "检查登录状态"
-                : "重新打开登录页"}
+              : login
+                ? "重新打开登录页"
+                : "重新打开官方网页"}
+          </Button>
+        )}
+        {!login && started && presentation !== "unavailable" && (
+          <Button
+            variant="outline"
+            disabled={opening}
+            onClick={() => setRetry((value) => value + 1)}
+          >
+            检查连接状态
           </Button>
         )}
         <Button
@@ -382,11 +459,33 @@ export function CampusBrowserScreen({
             {headerContent}
           </aside>
         )}
-        <div
-          ref={viewport}
-          className="campus-login-viewport"
-          aria-label="官方校园网页"
-        />
+        {started && presentation === "embedded" ? (
+          <div
+            ref={viewport}
+            className="campus-login-viewport"
+            aria-label="官方校园网页"
+          />
+        ) : (
+          <div
+            className="campus-browser-presentation"
+            aria-label="校园网页状态"
+          >
+            <strong>
+              {presentation === "external"
+                ? "官方页面已在系统浏览器打开"
+                : presentation === "detached"
+                  ? "官方页面已在独立窗口打开"
+                  : presentation === "unavailable"
+                    ? "官方网页暂未打开"
+                    : "正在确认官方网页"}
+            </strong>
+            <p>
+              {presentation === "external" || presentation === "detached"
+                ? "完成官方页面操作后，可检查连接状态或返回配置；窗口关闭后可重新打开。"
+                : "可重新打开官方网页，或返回配置继续填写。"}
+            </p>
+          </div>
+        )}
       </div>
       {footer != null && (
         <footer className="campus-browser-footer">{footer}</footer>

@@ -102,7 +102,7 @@ def store_identifier(support_root: Path, profile: str) -> str:
 
 def available() -> bool:
     try:
-        return sys.platform == 'darwin' and int(platform.mac_ver()[0].split('.')[0]) >= 14
+        return sys.platform == 'win32' or (sys.platform == 'darwin' and int(platform.mac_ver()[0].split('.')[0]) >= 14)
     except (ValueError, IndexError):
         return False
 
@@ -139,7 +139,7 @@ class CampusWebService:
                         cloud_connection=self.cloud_binding.status() if self.cloud_binding else {'status':'not_enabled'},
                         canvas_connection=dict(self.canvas_connection),
                         latest_canvas_probe=dict(self.latest_canvas_probe) if self.latest_canvas_probe is not None else None,
-                        platform_scope='macOS 14及以上实验入口；Windows暂使用系统浏览器。')
+                        platform_scope='macOS 14及以上或 Windows WebView2 应用内浏览器。')
 
     def _read_events(self, profile, process):
         try:
@@ -260,7 +260,7 @@ class CampusWebService:
         site = validate_site(site); profile = validate_profile(profile)
         with self.lock:
             if self.closed or not self.supported:
-                raise CampusWebError('网页共享登录态实验需要macOS 14或以上。')
+                raise CampusWebError('当前系统不支持应用内校园浏览器。')
             if self.states.get(profile, {}).get('phase') == 'clearing':
                 raise CampusWebError('正在清除这个账户的网页登录数据，请稍后再打开。')
             self.states[profile] = dict(phase='opening', site=site, host='')
@@ -392,7 +392,7 @@ class CampusWebService:
             raise CampusWebError('请先确认清除这个账户的网页登录数据。')
         with self.lock:
             if self.closed or not self.supported:
-                raise CampusWebError('网页共享登录态实验需要macOS 14或以上。')
+                raise CampusWebError('当前系统不支持应用内校园浏览器。')
             if self.states.get(profile, {}).get('phase') == 'clearing':
                 return dict(status='clearing', profile=profile)
             if profile == 'default':
@@ -431,7 +431,7 @@ class CampusWebService:
         try:
             with self.lock:
                 if self.closed or not self.supported:
-                    raise SchoolModelError('自动获取需要本机 macOS 14 或以上网页登录。')
+                    raise SchoolModelError('自动获取需要本机应用内网页登录。')
                 if self.states.get('default', {}).get('phase') == 'clearing':
                     raise SchoolModelError('正在清除登录数据，请稍后重新获取。', 'conflict')
                 site = self.states.get('default', {}).get('site', 'portal')
@@ -454,7 +454,7 @@ class CampusWebService:
         try:
             with self.lock:
                 if self.closed or not self.supported:
-                    raise ASRError('交大转录需要 macOS 14 或以上的应用内登录。')
+                    raise ASRError('交大转录需要本机应用内登录。')
                 if self.states.get('default', {}).get('phase') == 'clearing':
                     raise ASRError('正在清除登录数据，请稍后重新登录。')
                 site = self.states.get('default', {}).get('site', 'transcribe')
@@ -573,7 +573,10 @@ def main(argv=None):
     if not available():
         return 2
     from sjtu_learning_assistant.database import APP_SUPPORT_DIR
-    from sjtu_learning_assistant.campus_web_macos import run_browser
+    if sys.platform == 'win32':
+        from sjtu_learning_assistant.campus_web_windows import run_browser
+    else:
+        from sjtu_learning_assistant.campus_web_macos import run_browser
     return run_browser(APP_SUPPORT_DIR, args.profile, args.site, controlled=args.controlled)
 
 if __name__ == '__main__':

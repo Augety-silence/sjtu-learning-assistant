@@ -764,7 +764,7 @@ class DesktopBridge:
         with self._campus_browser_lock:
             if self._campus_browser is None:
                 options={}
-                if sys.platform=='darwin' and getattr(self,'_campus_view_provider',None):
+                if sys.platform in ('darwin', 'win32') and getattr(self,'_campus_view_provider',None):
                     from sjtu_learning_assistant.campus_web_native_host import native_launcher
                     options['launcher']=native_launcher(self._campus_view_provider)
                 self._campus_browser = CampusWebService(APP_SUPPORT_DIR, **options)
@@ -787,15 +787,21 @@ class DesktopBridge:
         else:
             _only_keys(payload, {"profile", "confirmed"})
         self._campus_service()
+        def present(result):
+            result = dict(result)
+            supported = self._campus_browser.supported is True
+            result['supported'] = supported
+            result['presentation'] = 'embedded' if supported else 'unavailable'
+            return result
         if operation == "canvas_connect":
-            return self._campus_browser.connect_canvas()
+            return present(self._campus_browser.connect_canvas())
         if operation == "status":
             mode=self._service._effective_settings().campus_web_access_mode if hasattr(self,"_service") else "confirm"
-            return dict(self._campus_browser.status(include_address=True),access_mode=mode)
+            return present(dict(self._campus_browser.status(include_address=True),access_mode=mode))
         if operation == 'mount':return self._campus_browser.mount(payload.get('site'),payload.get('profile','default'),payload.get('rect'),visible=payload.get('visible',True),detached=payload.get('detached',False),revision=payload.get('revision'),lease_ms=payload.get('lease_ms'),viewport=payload.get('viewport'),fit_content=payload.get('fit_content',False))
         if operation == 'navigate':return self._campus_browser.navigate(payload.get('site'),payload.get('profile','default'),payload.get('action'),payload.get('url'))
         if operation == "open":
-            return self._campus_browser.open(payload.get("site"), payload.get("profile", "default"))
+            return present(self._campus_browser.open(payload.get("site"), payload.get("profile", "default")))
         return self._campus_browser.clear(payload.get("profile", "default"), confirmed=payload.get("confirmed"))
 
     def _shuiyuan(self, operation, payload):
@@ -3312,7 +3318,7 @@ def run_desktop_app() -> int:
                 engine, PROJECT_ROOT / "resources" / "samples" / "sjtu_lessons_anonymous.json", jaccount=jaccount
             ),
         )
-        if sys.platform == 'darwin':
+        if sys.platform in ('darwin', 'win32'):
             from sjtu_learning_assistant.campus_web_automation import CampusWebBroker
             from sjtu_learning_assistant.campus_web_acceptance import CampusAIAcceptance
             campus_acceptance = CampusAIAcceptance(APP_SUPPORT_DIR, bridge)
@@ -3340,14 +3346,17 @@ def run_desktop_app() -> int:
             vibrancy=native_vibrancy,
             text_select=True,
         )
-        if sys.platform=='darwin':
+        if sys.platform in ('darwin', 'win32'):
             def campus_view_provider():
-                from webview.platforms.cocoa import BrowserView
-                instance=BrowserView.instances.get(window.uid)
-                if instance is None:raise RuntimeError('主窗口尚未就绪')
-                return instance.webview
-            bridge._campus_view_provider=campus_view_provider
-            bridge._campus_ui_evaluate=window.evaluate_js
+                if sys.platform == 'win32':
+                    from webview.platforms.winforms import BrowserView
+                else:
+                    from webview.platforms.cocoa import BrowserView
+                instance = BrowserView.instances.get(window.uid)
+                if instance is None: raise RuntimeError('主窗口尚未就绪')
+                return instance if sys.platform == 'win32' else instance.webview
+            bridge._campus_view_provider = campus_view_provider
+            bridge._campus_ui_evaluate = window.evaluate_js
         if windows_frontend:
             windows_frontend.attach(window)
         _install_recording_asr_quit_guard(window, service)
@@ -3443,6 +3452,11 @@ def run_desktop_app() -> int:
 
 
 def main() -> int:
+    if tuple(sys.argv[1:2]) == ('--windows-campus-self-test',):
+        if len(sys.argv) != 4 or sys.argv[2] != '--output' or not Path(sys.argv[3]).is_absolute():
+            return 2
+        from sjtu_learning_assistant.windows_campus_self_test import run_self_test
+        return run_self_test(Path(sys.argv[3]))
     """Dispatch frozen helper modes without opening a desktop window."""
     if tuple(sys.argv[1:2]) == ("--migrate-legacy-credentials",):
         from sjtu_learning_assistant.credential_migration import main as migration_main
@@ -3544,6 +3558,9 @@ def main() -> int:
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--campus-web"]:
+        from sjtu_learning_assistant.helper_stdio import restore_helper_stdio
+        if not restore_helper_stdio():
+            raise SystemExit(2)
         from sjtu_learning_assistant.campus_web import main as campus_main
         raise SystemExit(campus_main(sys.argv[2:]))
     if sys.argv[1:2] == ["--campus-web-automation-self-test"]:

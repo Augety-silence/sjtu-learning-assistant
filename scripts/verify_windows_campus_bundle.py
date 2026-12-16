@@ -1,0 +1,153 @@
+"""验证 Windows 安装包的校园 WebView2 资源及实际原生导航、会话与退出。"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+CHECK_NAMES = frozenset((
+    "native_created", "loopback_navigation_only", "navigation_completed",
+    "document_rendered", "no_application_bridge", "http_only_cookie",
+    "private_cookie_roundtrip", "transcription_cookie_roundtrip",
+    "public_state_redacted", "profile_isolation", "mounted_in_host",
+    "hidden_keeps_session", "remounted_same_page", "navigation_history",
+    "shutdown_completed",
+))
+
+
+def _regular(path):
+    if path.is_symlink() or not path.is_file() or path.stat().st_size == 0:
+        raise ValueError("安装包缺少有效的校园浏览器资源")
+    return path
+
+
+def _pe(path, *, x64=False):
+    _regular(path)
+    with path.open("rb") as stream:
+        header = stream.read(64)
+        if len(header) != 64 or header[:2] != b"MZ":
+            raise ValueError("校园浏览器 DLL 不是有效的 Windows 二进制")
+        offset = struct.unpack_from("<I", header, 60)[0]
+        if offset > path.stat().st_size - 6:
+            raise ValueError("校园浏览器 DLL 的 PE 头无效")
+        stream.seek(offset)
+        pe = stream.read(6)
+    if pe[:4] != b"PE\0\0" or (x64 and struct.unpack_from("<H", pe, 4)[0] != 0x8664):
+        raise ValueError("校园浏览器 DLL 的架构或 PE 头无效")
+
+
+def verify_resources(bundle):
+    bundle = Path(bundle).resolve()
+    internal = bundle / "_internal"
+    webview = internal / "webview"
+    _pe(webview / "lib" / "Microsoft.Web.WebView2.Core.dll")
+    _pe(webview / "lib" / "Microsoft.Web.WebView2.WinForms.dll")
+    loaders = [webview / "lib" / "runtimes" / "win-x64" / "native" / "WebView2Loader.dll", webview / "lib" / "win-x64" / "WebView2Loader.dll"]
+    loader = next((path for path in loaders if path.is_file()), None)
+    if loader is None:
+        raise ValueError("安装包缺少 x64 WebView2Loader.dll")
+    _pe(loader, x64=True)
+    runtimes = [internal / "pythonnet" / "runtime" / "Python.Runtime.dll", internal / "Python.Runtime.dll"]
+    present = [path for path in runtimes if path.is_file()]
+    if len(present) != 1:
+        raise ValueError("安装包缺少唯一的 Python.Runtime.dll")
+    _pe(present[0])
+    _regular(webview / "js" / "api.js")
+    return {"webview2_assemblies": True, "x64_loader": True, "pythonnet_runtime": True, "javascript_resources": True}
+
+
+def validate_report_shape(value):
+    expected = {"schema_version", "result", "reason", "renderer", "synthetic_only", "checks"}
+    if type(value) is not dict or set(value) != expected:
+        raise ValueError("原生校园浏览器报告格式无效")
+    reasons = {"ok", "unsupported_platform", "native_startup_failed", "navigation_failed", "cookie_failed", "mount_failed", "shutdown_failed", "timeout", "check_failed"}
+    if any(type(value[field]) is not str for field in ("result", "reason", "renderer")):
+        raise ValueError("Windows 原生校园浏览器报告字段无效")
+    if type(value["schema_version"]) is not int or value["schema_version"] != 1 or value["result"] not in {"passed", "failed"} or value["reason"] not in reasons or value["renderer"] != "edgechromium" or value["synthetic_only"] is not True:
+        raise ValueError("Windows 原生校园浏览器报告字段无效")
+    checks = value["checks"]
+    if type(checks) is not dict or set(checks) != CHECK_NAMES or any(type(flag) is not bool for flag in checks.values()):
+        raise ValueError("原生校园浏览器报告缺少实际导航、会话或退出验证")
+    return value
+
+
+def validate_report(value):
+    validate_report_shape(value)
+    if value["result"] != "passed" or value["reason"] != "ok" or any(flag is not True for flag in value["checks"].values()):
+        raise ValueError("原生校园浏览器报告缺少实际导航、会话或退出验证")
+    return value
+
+
+def verify_bundle(executable, *, output=None, native_output=None, runner=subprocess.run):
+    if sys.platform != "win32":
+        raise ValueError("Windows 校园浏览器安装包必须在 Windows 上验收")
+    executable = Path(executable).resolve()
+    _regular(executable)
+    resources = verify_resources(executable.parent)
+    with tempfile.TemporaryDirectory(prefix="sjtu-windows-campus-gate-") as directory:
+        private = Path(directory)
+        report = private / "native-report.json"
+        env = os.environ.copy()
+        for key in tuple(env):
+            if key.startswith(("SJTU_", "OPENAI_", "ANTHROPIC_", "AZURE_")) or key.lower() in {"http_proxy", "https_proxy", "all_proxy", "no_proxy"}:
+                env.pop(key, None)
+        env.update(PYTHONUTF8="1", PYTHONIOENCODING="utf-8", PYTHON_KEYRING_BACKEND="keyring.backends.fail.Keyring")
+        for variable, name in (("USERPROFILE", "home"), ("APPDATA", "roaming"), ("LOCALAPPDATA", "local"), ("SJTU_APP_SUPPORT_DIR", "support")):
+            path = private / name
+            path.mkdir()
+            env[variable] = str(path)
+        try:
+            completed = runner([str(executable), "--windows-campus-self-test", "--output", str(report)], cwd=private, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=95)
+        except subprocess.TimeoutExpired:
+            raise ValueError("Windows 原生校园浏览器验收超时") from None
+        if native_output is not None and not report.is_symlink() and report.is_file() and 0 < report.stat().st_size <= 8192:
+            try:
+                native = validate_report_shape(json.loads(report.read_text(encoding="utf-8")))
+            except (OSError, ValueError, TypeError):
+                native = None
+            if native is not None:
+                destination = Path(native_output)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                with destination.open("x", encoding="utf-8") as stream:
+                    json.dump({"process_returncode": completed.returncode, "native": native}, stream, ensure_ascii=False, sort_keys=True)
+                    stream.write("\n")
+        if completed.returncode != 0:
+            raise ValueError("Windows 原生校园浏览器进程验收失败")
+        if report.is_symlink() or not report.is_file() or not 0 < report.stat().st_size <= 8192:
+            raise ValueError("原生校园浏览器没有返回有效报告")
+        try:
+            value = validate_report(json.loads(report.read_text(encoding="utf-8")))
+        except (OSError, json.JSONDecodeError):
+            raise ValueError("原生校园浏览器报告无法读取") from None
+    proof = {"check": "windows_campus_browser", "tool": executable.name, "returncode": 0, "resources": resources, "native": value}
+    if output is not None:
+        output = Path(output)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        with output.open("x", encoding="utf-8") as stream:
+            json.dump(proof, stream, sort_keys=True, ensure_ascii=False)
+            stream.write("\n")
+    return proof
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("executable", type=Path)
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--native-output", type=Path)
+    arguments = parser.parse_args(argv)
+    try:
+        verify_bundle(arguments.executable, output=arguments.output, native_output=arguments.native_output)
+    except (ValueError, OSError) as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    print("Windows 原生校园浏览器、Cookie 回传与退出验收通过")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -2089,6 +2089,8 @@ export function deleteDriveShare(id: string) {
 }
 
 export type CanvasWebConnection = {
+  supported?: boolean;
+  presentation?: import("@/lib/campusBrowserPresentation").CampusBrowserPresentation;
   status:
     | "signed_in"
     | "opening"

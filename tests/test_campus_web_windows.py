@@ -1,0 +1,357 @@
+"""用受控原生对象核对 Windows 宿主协议；真机自检另行覆盖 WebView2。"""
+import io
+import json
+import sys
+import threading
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+from sjtu_learning_assistant import campus_web_windows as windows
+from sjtu_learning_assistant.campus_web_native_host import NativeCampusProcess, native_launcher
+
+
+class Event:
+    def __init__(self): self.handlers = []
+    def __iadd__(self, fn): self.handlers.append(fn); return self
+
+
+class Control:
+    def __init__(self):
+        self.Controls = SimpleNamespace(Add=Mock(), Remove=Mock())
+        self.ClientSize = SimpleNamespace(Width=1200, Height=800)
+        self.Location = SimpleNamespace(X=0, Y=0)
+        self.Visible = False
+        self.IsDisposed = self.InvokeRequired = False
+        self.BringToFront = Mock()
+        self.Dispose = Mock()
+
+
+def net():
+    def make_web():
+        web = Control()
+        web.Source = None
+        web.CoreWebView2InitializationCompleted = Event()
+        web.NavigationStarting = Event()
+        web.NavigationCompleted = Event()
+        web.EnsureCoreWebView2Async = Mock()
+        return web
+    return SimpleNamespace(forms=SimpleNamespace(Panel=Control, Application=SimpleNamespace(DoEvents=Mock())),
+        Action=lambda fn: fn, WebView2=make_web, CreationProperties=SimpleNamespace,
+        Color=SimpleNamespace(White='white'), Point=lambda x, y: SimpleNamespace(X=x, Y=y),
+        Size=lambda w, h: SimpleNamespace(Width=w, Height=h))
+
+
+def browser():
+    b = windows.WindowsCampusBrowser.__new__(windows.WindowsCampusBrowser)
+    b.net = net()
+    b.host_parent = Control()
+    b.host_parent.webview = Control()
+    b.host_container = Control()
+    b.web = Control()
+    b.web.Source = 'https://wj.sjtu.edu.cn/questionnaire/list'
+    b.core = SimpleNamespace(CanGoBack=False, CanGoForward=False, Navigate=Mock(), Stop=Mock(),
+        CookieManager=SimpleNamespace(DeleteAllCookies=Mock()), Profile=SimpleNamespace(ClearBrowsingDataAsync=Mock()))
+    b.site = 'questionnaire'
+    b.profile = 'default'
+    b.phase = 'loaded'
+    b.auth, b.quality = 'unknown', {}
+    b.placement = 'hidden'
+    b.session_generation = b.navigation_generation = b.mount_lease_token = 0
+    b.stopping = b.clearing = b.rpc_busy = False
+    b.session_ready = True
+    b.session_pending = []
+    b.pending_navigation = b.canvas_connection = None
+    b.canvas_private_navigation = False
+    b.canvas_probe_stage = 'none'
+    b.latest_canvas_probe = None
+    b._timers, b._downloads = set(), {}
+    b._cdp_context = None
+    b.sso_attempts = {}
+    b.event_stream = io.StringIO()
+    b.session_cache = SimpleNamespace(status=lambda: {}, clear=Mock(), generation=0)
+    b.schedule = Mock()
+    b.on_host_shutdown = Mock()
+    return b
+
+
+def test_module_import_is_platform_neutral():
+    assert windows._load_dotnet.__name__ == '_load_dotnet'
+    assert 'clr' not in windows.__dict__
+
+
+def test_host_creates_only_child_controls_without_navigation_or_application_bridge(tmp_path, monkeypatch):
+    b = browser()
+    b.web = None
+    b.support_root, b.profile = tmp_path, 'default'
+    monkeypatch.setattr(windows, '_load_dotnet', net)
+    monkeypatch.setitem(sys.modules, 'sjtu_learning_assistant.local_credential_store',
+        SimpleNamespace(validated_local_root=lambda value: value))
+    web = b.create_window()
+    b.host_parent.Controls.Add.assert_called_once_with(b.host_container)
+    b.host_container.Controls.Add.assert_called_once_with(web)
+    assert not b.host_container.Visible
+    assert web.Source is None and not hasattr(web, 'WebMessageReceived')
+    assert str(tmp_path) in web.CreationProperties.UserDataFolder
+    assert b.create_window() is web
+    b.host_parent.Controls.Add.assert_called_once()
+
+
+def test_initialization_disables_both_bridge_and_host_objects():
+    b = browser()
+    b.web.CoreWebView2 = SimpleNamespace(Settings=SimpleNamespace(), NewWindowRequested=Event(),
+        SourceChanged=Event(), DownloadStarting=Event())
+    b._restore_session = Mock()
+    b._initialized(b.web, SimpleNamespace(IsSuccess=True))
+    assert b.core.Settings.IsWebMessageEnabled is False
+    assert b.core.Settings.AreHostObjectsAllowed is False
+    b._restore_session.assert_called_once()
+
+
+def test_dpi_mount_hide_remount_keeps_same_page_and_only_latest_lease():
+    b = browser()
+    original = b.web
+    rect = dict(x=600, y=100, width=400, height=500)
+    viewport = dict(width=1000, height=800)
+    b.mount(rect, True, True, 4000, viewport)
+    assert (b.host_container.Location.X, b.host_container.Location.Y) == (720, 100)
+    assert b.host_container.Size.Width == 480
+    assert b.placement == 'embedded' and b.host_container.Visible
+    first = b.mount_lease_token
+    b.mount(rect, False)
+    assert b.placement == 'hidden' and not b.host_container.Visible
+    b.mount(rect, True)
+    b.expire_mount_lease(first)
+    assert b.placement == 'embedded'
+    b.expire_mount_lease(b.mount_lease_token)
+    assert b.placement == 'hidden' and b.web is original
+    b.core.Navigate.assert_not_called()
+
+
+def test_new_window_reuses_existing_page_and_blocks_file_scheme():
+    b = browser()
+    args = SimpleNamespace(Uri='https://jaccount.sjtu.edu.cn/', Handled=False)
+    b._new_window(None, args)
+    assert args.Handled
+    b.core.Navigate.assert_called_once_with(args.Uri)
+    args = SimpleNamespace(Uri='file:///private/data', Handled=False)
+    b._new_window(None, args)
+    assert args.Handled and b.phase == 'blocked'
+    b.core.Navigate.assert_called_once()
+
+
+def test_clear_invalidates_cookie_generation_and_waits_for_native_data_clear():
+    b = browser()
+    pending = []
+    b._continue = lambda task, completed: pending.append(completed)
+    b.clear()
+    assert b.clearing and b.session_generation == 1
+    b.session_cache.clear.assert_called_once()
+    b.core.CookieManager.DeleteAllCookies.assert_called_once()
+    assert not b.stopping
+    pending[0](None, None)
+    assert b.stopping and b.session_generation == 2
+    assert json.loads(b.event_stream.getvalue().splitlines()[-1])['phase'] == 'cleared'
+    b.web.Dispose.assert_called_once()
+    b.on_host_shutdown.assert_called_once_with()
+
+
+def test_failed_native_clear_has_failed_receipt_and_nonzero_exit():
+    b = browser()
+    b._continue = lambda task, completed: completed(None, RuntimeError())
+    b.clear()
+    assert b.phase == 'failed'
+    b.on_host_shutdown.assert_called_once_with(1)
+
+
+def test_private_cookie_read_does_not_publish_cookie_and_rejects_stale_callback():
+    b = browser()
+    rows = [dict(name='JAAuthCookie', domain='jaccount.sjtu.edu.cn', path='/', value='test-only')]
+    b.cookie_rows = lambda _: rows
+    b._get_cookies = lambda completed: completed([], None)
+    assert b.live_cookie_rows() == rows
+    assert b.event_stream.getvalue() == ''
+    def stale(completed):
+        b.session_generation += 1
+        completed([], None)
+    b._get_cookies = stale
+    with pytest.raises(RuntimeError): b.live_cookie_rows(.01)
+
+
+def test_cookie_conversion_preserves_httponly_and_excludes_external_domain():
+    c = SimpleNamespace(Name='JAAuthCookie', Domain='jaccount.sjtu.edu.cn', Path='/',
+        Value='test-only', IsSecure=True, IsHttpOnly=True, IsSession=True)
+    other = SimpleNamespace(**(c.__dict__ | {'Domain': 'outside.example'}))
+    rows = windows.WindowsCampusBrowser.cookie_rows([c, other])
+    assert len(rows) == 1 and rows[0]['http_only'] is True and rows[0]['expires'] is None
+
+
+def test_isolated_cdp_executes_async_fixed_script_and_rejects_old_navigation():
+    b = browser()
+    calls, pending = [], []
+    def cdp(method, args, completed):
+        calls.append((method, args))
+        if method == 'Page.getFrameTree': completed({'frameTree': {'frame': {'id': 'main'}}}, None)
+        elif method == 'Page.createIsolatedWorld': completed({'executionContextId': 9}, None)
+        else: pending.append(completed)
+    b._cdp = cdp
+    results = []
+    b.evaluate_fixed('return request.action;', {'action': 'probe'}, lambda *args: results.append(args), async_body=True)
+    assert calls[1][0] == 'Page.createIsolatedWorld'
+    params = calls[2][1]
+    assert params['contextId'] == 9 and params['awaitPromise'] is True
+    assert 'async function(request)' in params['expression']
+    b.navigation_generation += 1
+    pending[0]({'result': {'value': 'probe'}}, None)
+    assert results[0][0] is None and isinstance(results[0][1], RuntimeError)
+
+
+def test_canvas_connection_only_reports_signed_in_after_real_probe(monkeypatch):
+    b = browser()
+    b.site, b.web.Source = 'canvas', 'https://oc.sjtu.edu.cn/'
+    def evaluate(source, args, completed, **_): completed(True, None)
+    b.evaluate_fixed = evaluate
+    b.connect_canvas({'request_id': 'a' * 32})
+    messages = [json.loads(line) for line in b.event_stream.getvalue().splitlines()]
+    result = next(m for m in messages if m.get('type') == 'canvas_connection')['result']
+    assert result['status'] == 'signed_in' and result['reused'] is True
+    assert 'ticket' not in b.event_stream.getvalue()
+
+
+def test_native_launcher_preserves_process_protocol_and_queues_on_host_ui(tmp_path, monkeypatch):
+    queue = []
+    parent = SimpleNamespace(IsDisposed=False, InvokeRequired=True, BeginInvoke=queue.append)
+    monkeypatch.setitem(sys.modules, 'System', SimpleNamespace(Action=lambda fn: fn))
+    monkeypatch.setattr(sys, 'platform', 'win32')
+    fake = SimpleNamespace(event_stream=None, host_parent=None, on_host_shutdown=None,
+        create_window=Mock(), handle=Mock(), shutdown=Mock())
+    monkeypatch.setattr(windows, 'WindowsCampusBrowser', Mock(return_value=fake))
+    process = native_launcher(lambda: parent)(['app', '--profile', 'default', '--site', 'canvas'],
+        env={'SJTU_APP_SUPPORT_DIR': str(tmp_path)})
+    assert process.poll() is None and len(queue) == 1
+    queue.pop(0)()
+    assert process.browser is fake and fake.host_parent is parent
+    process.stdin.write(json.dumps(dict(command='mount', site='canvas', revision=2)) + '\n')
+    process.stdin.flush()
+    queue.pop(0)()
+    fake.handle.assert_called_once()
+    process.handle(dict(command='mount', site='canvas', revision=1))
+    fake.handle.assert_called_once()
+    process.complete()
+    assert process.poll() == 0 and process.wait(0) == 0
+
+
+def test_windows_and_macos_availability_remain_separate(monkeypatch):
+    from sjtu_learning_assistant import campus_web
+    monkeypatch.setattr(sys, 'platform', 'win32')
+    assert campus_web.available()
+    monkeypatch.setattr(sys, 'platform', 'linux')
+    assert not campus_web.available()
+
+
+def test_startup_timeout_replies_to_queued_canvas_and_private_cookie_requests():
+    b = browser()
+    b.session_ready = False
+    b.session_pending = [dict(command='canvas_connect', request_id='a' * 32),
+        dict(command='school_model_cookies', request_id='b' * 32),
+        dict(command='navigate', request_id='c' * 32)]
+    b._startup_timeout()
+    assert b.stopping and b.phase == 'failed' and b.session_pending == []
+    messages = [json.loads(line) for line in b.event_stream.getvalue().splitlines()]
+    assert messages[0]['type'] == 'canvas_connection' and messages[0]['result']['status'] == 'invalid_response'
+    assert messages[1]['type'] == 'school_model_cookies' and messages[1]['cookies'] == []
+    assert messages[2]['result']['category'] == 'execution'
+    b.on_host_shutdown.assert_called_once_with(1)
+
+
+def test_restore_thread_failure_releases_host_instead_of_remaining_opening():
+    b = browser()
+    b.session_ready, b.phase = False, 'opening'
+    b.session_cache.load = Mock(side_effect=RuntimeError('synthetic store error'))
+    done = threading.Event()
+    b.on_host_shutdown = lambda code: done.set()
+    b._restore_session()
+    assert done.wait(1)
+    assert b.stopping and b.phase == 'failed'
+
+
+def test_synchronous_native_cookie_failure_always_completes_callback():
+    b = browser()
+    b.core.CookieManager.GetCookiesAsync = Mock(side_effect=RuntimeError('native disposed'))
+    results = []
+    b._get_cookies(lambda *value: results.append(value))
+    assert results[0][0] is None and isinstance(results[0][1], RuntimeError)
+    with pytest.raises(RuntimeError): b.live_cookie_rows(.01)
+
+
+def test_ui_cookie_read_pumps_queued_completion_without_deadlock():
+    b = browser()
+    pending = []
+    b.cookie_rows = lambda _: []
+    b._get_cookies = lambda callback: pending.append(lambda: callback([], None))
+    b.net.forms.Application.DoEvents = lambda: pending.pop(0)()
+    assert b.live_cookie_rows(.1) == []
+    assert pending == []
+
+
+def test_synchronous_clear_error_and_timed_out_clear_finish_once():
+    b = browser()
+    b.core.Stop = Mock(side_effect=RuntimeError('native disposed'))
+    b.clear()
+    assert b.stopping and b.phase == 'failed'
+    b.on_host_shutdown.assert_called_once_with(1)
+    b = browser()
+    pending = []
+    b._continue = lambda task, callback: pending.append(callback)
+    b.clear()
+    delay, callback = b.schedule.call_args.args
+    assert delay == 12
+    callback()
+    assert b.stopping and b.phase == 'failed'
+    pending[0](None, None)
+    b.on_host_shutdown.assert_called_once_with(1)
+
+
+def test_native_commands_before_initialize_are_replayed_and_closed_host_is_safe(tmp_path, monkeypatch):
+    queue = []
+    parent = SimpleNamespace(IsDisposed=False, InvokeRequired=True, BeginInvoke=queue.append)
+    monkeypatch.setitem(sys.modules, 'System', SimpleNamespace(Action=lambda fn: fn))
+    monkeypatch.setattr(sys, 'platform', 'win32')
+    fake = SimpleNamespace(event_stream=None, host_parent=None, on_host_shutdown=None,
+        create_window=Mock(), handle=Mock(), shutdown=Mock())
+    monkeypatch.setattr(windows, 'WindowsCampusBrowser', Mock(return_value=fake))
+    process = native_launcher(lambda: parent)(['app', '--profile', 'default', '--site', 'canvas'],
+        env={'SJTU_APP_SUPPORT_DIR': str(tmp_path)})
+    value = dict(command='open', site='canvas')
+    process.handle(value)
+    assert process.pending_commands == [value]
+    queue.pop(0)()
+    fake.handle.assert_called_once_with(value)
+    parent.IsDisposed = True
+    process.stdin.close(force=True)
+    assert process.wait(0) == 0
+    with pytest.raises(OSError): process.stdin.write('{}\n')
+
+
+def test_spa_source_change_finishes_navigation_and_old_document_completion_is_ignored():
+    b = browser()
+    b.phase, b.pending_navigation = 'opening', 'a' * 32
+    b._source_changed(None, SimpleNamespace(IsNewDocument=False))
+    assert b.phase == 'loaded' and b.pending_navigation is None
+    b.phase, b._navigation_id = 'opening', 2
+    b.checkpoint_session = Mock()
+    b._navigation_completed(None, SimpleNamespace(IsSuccess=True, NavigationId=1))
+    assert b.phase == 'opening'
+    b.checkpoint_session.assert_not_called()
+
+
+def test_native_navigation_error_returns_one_error_receipt_and_failed_state():
+    b = browser()
+    b.core.Navigate = Mock(side_effect=RuntimeError('native disposed'))
+    b.handle(dict(command='navigate', action='url', site='questionnaire',
+        url='https://wj.sjtu.edu.cn/questionnaire/list', request_id='a' * 32))
+    assert b.phase == 'failed'
+    messages = [json.loads(line) for line in b.event_stream.getvalue().splitlines()]
+    replies = [value for value in messages if value.get('request_id') == 'a' * 32]
+    assert len(replies) == 1 and replies[0]['result']['category'] == 'execution'

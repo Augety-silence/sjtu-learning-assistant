@@ -876,7 +876,7 @@ class DesktopStartupLifecycleTests(unittest.TestCase):
         dashboard, learning, scheduler, backup_manager = Mock(), Mock(), Mock(), Mock()
         dashboard.settings_store.load.return_value = SimpleNamespace(mail_account="synthetic")
         loader = Mock()
-        window = SimpleNamespace()
+        window = SimpleNamespace(uid='windows-startup', evaluate_js=Mock())
         loader.attach.side_effect = lambda value: order.append("attach")
         scheduler.start.side_effect = lambda: order.append("scheduler")
         dashboard.start_current_term_markdown.side_effect = lambda: order.append("current_term")

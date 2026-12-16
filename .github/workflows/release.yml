@@ -152,6 +152,19 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt
           python -m pip install -r requirements-windows.txt
+      - name: Verify real Windows campus navigation and cookie roundtrip before packaging
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m sjtu_learning_assistant.windows_campus_self_test --output "$env:RUNNER_TEMP/windows-campus-source-result.json"
+      - name: Preserve source Windows campus native checks
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-campus-source-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/windows-campus-source-result.json
+          if-no-files-found: warn
       - name: Check local credentials, startup and Wiki path migration first
         shell: pwsh
         run: |
@@ -219,6 +232,15 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           if (-not (Test-Path -LiteralPath $env:SJTU_MSYS2_BASH)) { throw "setup-msys2 Bash not found" }
           ./scripts/build_windows_app.ps1
+      - name: Preserve frozen Windows campus native checks
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-campus-frozen-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/windows-campus-native.json
+            build/windows-campus-native-report.json
+          if-no-files-found: warn
       - name: Verify frozen MCP discovery and UTF-8 call without web requests
         run: .venv/Scripts/python.exe scripts/check_packaged_mcp.py --bundle "dist/SJTU Learning Assistant"
       - name: Verify frozen Office generation and financial spreadsheet styles

@@ -17,11 +17,15 @@ import {
   requestAIWebsite,
 } from "@/lib/aiWebsiteNavigation";
 import { invoke, openExternal } from "@/lib/api";
+import {
+  browserPresentation,
+  type CampusBrowserCapability,
+} from "@/lib/campusBrowserPresentation";
 import { V2Button, V2Dialog } from "@/v2/primitives";
 import "./campus-web.css";
 
 type Site = { id: string; label: string; url: string };
-type Snapshot = {
+type Snapshot = CampusBrowserCapability & {
   supported: boolean;
   profiles: { id: string; label: string }[];
   sites: Site[];
@@ -82,6 +86,9 @@ export function CampusWebView() {
       window.clearInterval(timer);
     };
   }, []);
+  const presentation = snapshot ? browserPresentation(snapshot) : null;
+  const browserAvailable =
+    presentation != null && presentation !== "unavailable";
   const state = snapshot?.states.find((item) => item.profile === profile);
   const label =
     snapshot?.profiles.find((item) => item.id === profile)?.label ?? "默认账户";
@@ -143,7 +150,7 @@ export function CampusWebView() {
         </V2Button>
       </div>
       <p className="campus-web-intro">默认账户与备用账户分别保存登录状态。</p>
-      {snapshot && !snapshot.supported && (
+      {snapshot && !browserAvailable && (
         <p className="campus-web-note">{snapshot.platform_scope}</p>
       )}
       <div className="campus-web-state" role="status">
@@ -168,19 +175,24 @@ export function CampusWebView() {
                 {new URL(site.url).hostname}
               </span>
               <div className="campus-web-actions">
-                {site.id === "community" && snapshot.supported && (
-                  <V2Button
-                    disabled={busy}
-                    onClick={() => requestAIWebsite("community", profile)}
-                  >
-                    读取社区内容
-                  </V2Button>
-                )}
-                {snapshot.supported && (
+                {site.id === "community" &&
+                  browserAvailable &&
+                  presentation === "embedded" && (
+                    <V2Button
+                      disabled={busy}
+                      onClick={() => requestAIWebsite("community", profile)}
+                    >
+                      读取社区内容
+                    </V2Button>
+                  )}
+                {browserAvailable && (
                   <V2Button
                     disabled={busy || state?.phase === "clearing"}
                     onClick={() => {
-                      if (site.id === "drive" && profile === "default")
+                      if (
+                        presentation !== "embedded" ||
+                        (site.id === "drive" && profile === "default")
+                      )
                         setBrowserSite(site);
                       else if (
                         aiWebsites.some((website) => website.id === site.id)
@@ -192,7 +204,9 @@ export function CampusWebView() {
                     <RefreshCw size={15} />
                     {site.id === "drive" && profile === "default"
                       ? "登录并连接云盘"
-                      : "在应用内打开"}
+                      : presentation === "embedded"
+                        ? "在应用内打开"
+                        : "打开官方网页"}
                   </V2Button>
                 )}
                 <V2Button

@@ -272,3 +272,53 @@ it("切换站点再返回后仍忽略前一周期挂载失败", async () => {
   expect(onError).not.toHaveBeenCalled();
   expect(calls("campus_web_mount").at(-1)?.[1].site).toBe("drive");
 });
+
+it.each(["detached", "external", "unavailable"])(
+  "状态声明%s时不提交原生内嵌挂载",
+  async (presentation) => {
+    invoke.mockResolvedValue({ supported: true, presentation });
+    render(<Panel />);
+    await advance(3100);
+    expect(calls("campus_web_mount")).toHaveLength(0);
+    expect(onStatus).toHaveBeenCalled();
+  },
+);
+
+it("能力尚未返回时不挂载，确认不支持后仍不挂载", async () => {
+  let finish!: (value: unknown) => void;
+  invoke.mockImplementation((action) =>
+    action === "campus_web_status"
+      ? new Promise((resolve) => {
+          finish = resolve;
+        })
+      : Promise.resolve({}),
+  );
+  render(<Panel />);
+  await advance(50);
+  expect(calls("campus_web_mount")).toHaveLength(0);
+  await act(async () => {
+    finish({ supported: false });
+  });
+  await advance(1100);
+  expect(calls("campus_web_mount")).toHaveLength(0);
+});
+
+it("服务原生控件隐藏仍支持重新嵌入，能力丢失时隐藏旧挂载", async () => {
+  invoke.mockResolvedValue({
+    supported: true,
+    states: [{ placement: "hidden", visibility: "hidden" }],
+  });
+  render(<Panel />);
+  await advance(50);
+  expect(calls("campus_web_mount").at(-1)?.[1].visible).toBe(true);
+  invoke.mockResolvedValue({ supported: false, presentation: "unavailable" });
+  await advance(1500);
+  const boundary = calls("campus_web_mount").length;
+  await advance(1000);
+  expect(
+    calls("campus_web_mount")
+      .slice(boundary)
+      .every(([, args]) => !args.visible),
+  ).toBe(true);
+  expect(calls("campus_web_mount").at(-1)?.[1].visible).toBe(false);
+});

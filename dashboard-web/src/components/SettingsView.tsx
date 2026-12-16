@@ -1091,14 +1091,19 @@ function ConfigDialog({
       : "custom";
   });
   const [manualKeyFocus, setManualKeyFocus] = useState(false);
+  const [browserFailure, setBrowserFailure] = useState("");
   const [browserTarget, setBrowserTarget] = useState<{
     site: string;
     url?: string;
     title: string;
     preserveSession?: boolean;
   } | null>(null);
+  const browserTargetRef = useRef(browserTarget);
+  browserTargetRef.current = browserTarget;
   const openConfigurationBrowser = (site: string, url?: string) => {
     if (busy) return;
+    setBrowserFailure("");
+    if (site === "canvas") setCanvasConnection("");
     setBrowserTarget({
       site,
       url,
@@ -1139,9 +1144,11 @@ function ConfigDialog({
       profile: "default",
       action: "url",
       url: CANVAS_ACCOUNT_SETTINGS_URL,
-    }).catch(() =>
-      setCanvasConnection("账户设置暂时无法打开，请点击“定位访问许可证”重试。"),
-    );
+    }).catch(() => {
+      browserTargetRef.current = null;
+      setBrowserTarget(null);
+      setCanvasConnection("账户设置暂时无法打开，请点击“定位访问许可证”重试。");
+    });
   };
   const connectLocalCanvas = async () => {
     if (busy || canvasPending.current) return;
@@ -1158,18 +1165,31 @@ function ConfigDialog({
     try {
       const result = await connectCanvasWeb();
       if (request !== canvasRequest.current) return;
-      if (inline && result.status === "signed_in") openCanvasAccessSettings();
+      if (
+        result.status === "unsupported" ||
+        result.supported === false ||
+        result.presentation === "unavailable"
+      ) {
+        browserTargetRef.current = null;
+        setBrowserTarget(null);
+        setCanvasConnection(canvasConnectionMessages.unsupported);
+        return;
+      } else if (inline && result.status === "signed_in")
+        openCanvasAccessSettings();
       setCanvasConnection(
         canvasConnectionMessages[result.status] ??
           "未确认 Canvas 连接状态，可手动登录。",
       );
     } catch (reason) {
-      if (request === canvasRequest.current)
+      if (request === canvasRequest.current) {
+        browserTargetRef.current = null;
+        setBrowserTarget(null);
         setCanvasConnection(
           reason instanceof Error
             ? reason.message
             : "Canvas 暂时无法连接，可手动登录。",
         );
+      }
     } finally {
       if (request === canvasRequest.current) {
         canvasPending.current = false;
@@ -1184,6 +1204,7 @@ function ConfigDialog({
       setCanvasConnecting(false);
       setCanvasConnection("已返回配置，可继续手动配置。");
     }
+    browserTargetRef.current = null;
     setBrowserTarget(null);
   };
   const schoolMode = kind === "ai" && aiSource === "school";
@@ -1293,6 +1314,7 @@ function ConfigDialog({
           )}
         </header>
         <div id="ai-config-panel-chat">
+          {browserFailure && <p role="alert">{browserFailure}</p>}
           {kind === "ai" && (
             <Tabs
               value={aiSource}
@@ -1540,9 +1562,15 @@ function ConfigDialog({
           site={browserTarget.site}
           url={browserTarget.url}
           preserveSession={browserTarget.preserveSession}
+          onUnavailable={(message) => {
+            closeConfigurationBrowser();
+            if (kind === "canvas") setCanvasConnection(message);
+            else setBrowserFailure(message);
+          }}
           onSessionStatus={
             browserTarget.preserveSession
               ? (status) => {
+                  if (browserTargetRef.current !== browserTarget) return;
                   const connection = status.canvas_connection;
                   if (!connection) return;
                   if (

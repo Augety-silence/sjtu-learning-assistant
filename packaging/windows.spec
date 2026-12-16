@@ -12,7 +12,8 @@ subprocess.run(
     check=True,
 )
 
-from PyInstaller.utils.hooks import collect_data_files, copy_metadata
+from importlib.metadata import distribution
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, copy_metadata
 from PyInstaller.utils.win32.versioninfo import VSVersionInfo, FixedFileInfo, StringFileInfo, StringTable, StringStruct, VarFileInfo, VarStruct
 
 from sjtu_learning_assistant import __version__
@@ -20,7 +21,23 @@ from sjtu_learning_assistant import __version__
 APP_NAME = "SJTU Learning Assistant"
 ICON = ROOT / "packaging" / "app.ico"
 
+# Preserve pywebview's own hook layout, including JavaScript and architecture-specific loaders.
+# pythonnet loads its managed runtime dynamically, so fail the build if it is absent or ambiguous.
+pythonnet_runtime_files = [item for item in (distribution("pythonnet").files or ())
+                          if item.name == "Python.Runtime.dll"]
+if len(pythonnet_runtime_files) != 1:
+    raise RuntimeError("Windows browser requires exactly one Python.Runtime.dll")
+pythonnet_runtime = pythonnet_runtime_files[0]
+windows_browser_binaries = [
+    *collect_dynamic_libs("webview"),
+    (str(pythonnet_runtime.locate()), pythonnet_runtime.parent.as_posix()),
+]
+
 datas = [
+    *collect_data_files("webview", subdir="lib"),
+    *collect_data_files("webview", subdir="js"),
+    *copy_metadata("pywebview"),
+    *copy_metadata("pythonnet"),
     (str(FFMPEG_STAGE / "licenses"), "ffmpeg/licenses"),
     (str(FFMPEG_STAGE / "source"), "ffmpeg/source"),
     (str(FFMPEG_STAGE / "build-manifest.json"), "ffmpeg"),
@@ -70,6 +87,9 @@ hiddenimports = [
     "sqlalchemy.sql.default_comparator",
     "webview.platforms.edgechromium",
     "webview.platforms.winforms",
+    "clr",
+    "pythonnet",
+    "clr_loader",
 ]
 
 excludes = [
@@ -102,7 +122,7 @@ excludes = [
 analysis = Analysis(
     [str(ROOT / "desktop_app.py")],
     pathex=[str(ROOT)],
-    binaries=[(str(FFMPEG_STAGE / "bin" / "ffmpeg.exe"), "ffmpeg/bin")],
+    binaries=[(str(FFMPEG_STAGE / "bin" / "ffmpeg.exe"), "ffmpeg/bin"), *windows_browser_binaries],
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[str(ROOT / "packaging" / "common-hooks"), str(ROOT / "packaging" / "windows-hooks")],

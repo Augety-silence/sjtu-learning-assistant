@@ -126,6 +126,12 @@ if ($LASTEXITCODE -ne 0) { throw "Office bundle verification failed" }
 & $Python scripts/verify_knowledge_mcp_bundle.py $Executable --output (Join-Path $Root "build\knowledge-mcp-smoke.json")
 if ($LASTEXITCODE -ne 0) { throw "Knowledge MCP bundle verification failed" }
 
+# Test the actual frozen campus browser before producing either distributable.
+& $Python scripts/verify_windows_campus_bundle.py $Executable `
+    --output (Join-Path $Root "build\windows-campus-native.json") `
+    --native-output (Join-Path $Root "build\windows-campus-native-report.json")
+if ($LASTEXITCODE -ne 0) { throw "Windows campus native verification failed" }
+
 $Zip = Join-Path $Root "dist\SJTU-Learning-Assistant-$Version-Windows-x64-portable.zip"
 & $Python scripts/package_windows_portable.py $AppDir $Zip
 if ($LASTEXITCODE -ne 0) { throw "Windows portable ZIP validation failed" }

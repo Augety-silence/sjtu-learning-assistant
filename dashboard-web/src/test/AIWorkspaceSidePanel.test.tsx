@@ -143,6 +143,13 @@ it("顶部标签共用一个侧栏，离开浏览器后隐藏原生页面，社�
 });
 it("标签可用方向键切换，关闭后所有内容和原生挂载不可见", async () => {
   render(<Harness />);
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith(
+      "campus_web_mount",
+      expect.objectContaining({ visible: true }),
+    ),
+  );
+  const mountedAt = invoke.mock.calls.length;
   const browser = screen.getByRole("tab", { name: "浏览器" });
   browser.focus();
   fireEvent.keyDown(browser, { key: "ArrowRight" });
@@ -163,6 +170,13 @@ it("标签可用方向键切换，关闭后所有内容和原生挂载不可见"
   expect(invoke).toHaveBeenCalledWith(
     "campus_web_mount",
     expect.objectContaining({ visible: false }),
+  );
+  const afterLeaving = invoke.mock.calls
+    .slice(mountedAt)
+    .filter(([name]) => name === "campus_web_mount");
+  expect(afterLeaving.length).toBeGreaterThan(0);
+  expect(afterLeaving.every(([, payload]) => payload.visible === false)).toBe(
+    true,
   );
 });
 
@@ -201,4 +215,27 @@ it("键盘切离浏览器和关闭侧栏后不残留选项Portal", async () => {
   expect(screen.getByRole("dialog", { name: "浏览器选项" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "关闭辅助侧栏" }));
   expect(screen.queryByRole("dialog", { name: "浏览器选项" })).toBeNull();
+});
+
+it("能力检查未返回就关闭侧栏，迟到回执不创建原生挂载", async () => {
+  let finish!: (value: unknown) => void;
+  invoke.mockImplementation((action) =>
+    action === "campus_web_status"
+      ? new Promise((resolve) => {
+          finish = resolve;
+        })
+      : Promise.resolve({}),
+  );
+  render(<Harness />);
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("campus_web_status"));
+  fireEvent.click(screen.getByRole("button", { name: "关闭辅助侧栏" }));
+  expect(
+    screen.queryByRole("complementary", { name: "AI 辅助侧栏" }),
+  ).toBeNull();
+  await act(async () => {
+    finish({ supported: true, sites: [], states: [] });
+  });
+  expect(
+    invoke.mock.calls.filter(([name]) => name === "campus_web_mount"),
+  ).toHaveLength(0);
 });

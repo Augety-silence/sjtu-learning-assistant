@@ -1,0 +1,848 @@
+"""主窗口内的隔离 WebView2 校园网页；不安装应用 JavaScript 桥接。"""
+from __future__ import annotations
+
+import json
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import unquote, urlsplit
+
+from .campus_web import SITES, address_target, navigation_kind, store_identifier, validate_profile
+
+
+def _load_dotnet():
+    # pywebview 已分发并加载 WebView2 的托管 DLL 与平台 loader。
+    from webview.platforms import edgechromium
+    import System.Windows.Forms as forms
+    from System import Action, Uri
+    from System.Drawing import Color, Point, Size
+    return SimpleNamespace(forms=forms, Action=Action, Uri=Uri, Color=Color,
+        Point=Point, Size=Size, WebView2=edgechromium.WebView2,
+        CreationProperties=edgechromium.CoreWebView2CreationProperties)
+
+
+def scaled_rect(rect, viewport, client_width, client_height):
+    """用主网页实际客户区换算 CSS 坐标，避免再次乘系统 DPI。"""
+    sx = client_width / viewport['width'] if viewport else 1
+    sy = client_height / viewport['height'] if viewport else 1
+    return (round(rect['x'] * sx), round(rect['y'] * sy),
+            max(1, round(rect['width'] * sx)), max(1, round(rect['height'] * sy)))
+
+
+class WindowsCampusBrowser:
+    def __init__(self, support_root, profile, site, *, controlled=False, session_cache=None):
+        from .campus_web_session import CampusSessionCache
+        from .campus_web_exports import CampusExports
+        self.support_root = Path(support_root)
+        self.profile = validate_profile(profile)
+        self.site = site
+        self.controlled = controlled
+        self.session_cache = session_cache or CampusSessionCache(self.support_root, profile)
+        self.exports = CampusExports()
+        self.session_generation = 0
+        self.campus_login_generation = 0
+        try:
+            from .campus_sso import CampusSSOService
+            sso = CampusSSOService(self.support_root)
+            try: self.campus_login_generation = sso.generation()
+            finally: sso.close()
+        except Exception:
+            pass
+        self.host_parent = self.host_container = self.web = self.core = None
+        self.event_stream = None
+        self.on_host_shutdown = None
+        self.phase = 'opening'
+        self.auth = 'unknown'
+        self.quality = {}
+        self.placement = 'hidden'
+        self.stopping = self.clearing = self.session_ready = False
+        self.session_pending = []
+        self.mount_lease_token = 0
+        self.navigation_generation = 0
+        self.pending_navigation = None
+        self.canvas_connection = None
+        self.canvas_private_navigation = False
+        self.canvas_probe_stage = 'none'
+        self.latest_canvas_probe = None
+        self.rpc_busy = False
+        self.sso_attempts = {}
+        self._timers = set()
+        self._downloads = {}
+        self._cdp_context = None
+        self.automation_source = Path(__file__).with_name('campus_web_dom.js').read_text(encoding='utf-8')
+
+    def _ui(self, callback):
+        parent = self.host_parent
+        if parent is None or parent.IsDisposed: return
+        if parent.InvokeRequired: parent.BeginInvoke(self.net.Action(callback))
+        else: callback()
+
+    def schedule(self, delay, callback):
+        def fired():
+            self._timers.discard(timer)
+            if not self.stopping: self._ui(callback)
+        timer = threading.Timer(delay, fired)
+        timer.daemon = True
+        self._timers.add(timer)
+        timer.start()
+
+    def _continue(self, task, completed):
+        def done():
+            try:
+                result, error = task.GetAwaiter().GetResult(), None
+            except Exception:
+                result, error = None, RuntimeError('原生网页请求未完成')
+            self._ui(lambda: completed(result, error))
+        if task.IsCompleted: done()
+        else: task.GetAwaiter().OnCompleted(self.net.Action(done))
+
+    def create_window(self, *, show=False, **_):
+        if self.web is not None: return self.web
+        if self.host_parent is None: raise RuntimeError('校园网页需要主窗口宿主')
+        self.net = _load_dotnet()
+        panel = self.net.forms.Panel()
+        panel.Visible = False
+        panel.AutoScroll = True
+        panel.Size = self.net.Size(1040, 720)
+        web = self.net.WebView2()
+        properties = self.net.CreationProperties()
+        identity = store_identifier(self.support_root, self.profile)
+        directory = self.support_root / 'campus-webview2' / identity
+        from .local_credential_store import validated_local_root
+        validated_local_root(directory)
+        directory.mkdir(parents=True, exist_ok=True)
+        properties.UserDataFolder = str(directory)
+        # 独立目录已经隔离账户；正常运行保留 WebView2 原生存储。
+        properties.IsInPrivateModeEnabled = False
+        properties.AdditionalBrowserArguments = '--disable-features=ElasticOverscroll'
+        web.CreationProperties = properties
+        web.DefaultBackgroundColor = self.net.Color.White
+        web.Location = self.net.Point(0, 0)
+        web.Size = self.net.Size(1040, 720)
+        panel.Controls.Add(web)
+        self.host_parent.Controls.Add(panel)
+        self.host_container, self.web = panel, web
+        web.CoreWebView2InitializationCompleted += self._initialized
+        web.NavigationStarting += self._navigation_starting
+        web.NavigationCompleted += self._navigation_completed
+        self.schedule(20, self._startup_timeout)
+        web.EnsureCoreWebView2Async(None)
+        return web
+
+    def _startup_timeout(self):
+        if not self.session_ready and not self.stopping: self._fail_startup()
+
+    def _fail_startup(self):
+        if self.stopping: return
+        pending, self.session_pending = self.session_pending, []
+        for value in pending: self._command_failure(value)
+        self.emit('failed')
+        self.shutdown(failed=True)
+
+    def _command_failure(self, value):
+        identity, command = value.get('request_id'), value.get('command')
+        if identity and self.pending_navigation == identity: self.pending_navigation = None
+        if command == 'canvas_connect':
+            self._write({'type': 'canvas_connection', 'request_id': identity,
+                'result': {'status': 'invalid_response', 'site': 'canvas'}})
+        elif command in {'school_model_cookies', 'transcription_cookies'}:
+            self._write({'type': command, 'request_id': identity, 'cookies': []})
+        else:
+            self._reply(identity, {'error': '应用内网页请求未完成，请重新打开。', 'category': 'execution'})
+
+    def _initialized(self, sender, args):
+        if self.stopping: return
+        if not args.IsSuccess:
+            self._fail_startup()
+            return
+        try:
+            self.core = self.web.CoreWebView2
+            settings = self.core.Settings
+            settings.IsWebMessageEnabled = False
+            settings.AreHostObjectsAllowed = False
+            settings.AreDevToolsEnabled = False
+            settings.IsStatusBarEnabled = False
+            settings.AreDefaultContextMenusEnabled = True
+            self.core.NewWindowRequested += self._new_window
+            self.core.SourceChanged += self._source_changed
+            self.core.DownloadStarting += self._download_starting
+            self._restore_session()
+        except Exception:
+            self._fail_startup()
+
+    def _write(self, value):
+        if self.event_stream is not None:
+            print(json.dumps(value, ensure_ascii=False), file=self.event_stream, flush=True)
+
+    def _reply(self, identity, result):
+        if identity: self._write({'request_id': identity, 'result': result})
+
+    def current_url(self):
+        try: return str(self.web.Source) if self.web is not None and self.web.Source is not None else ''
+        except Exception: return ''
+
+    def emit(self, phase):
+        if self.clearing and phase not in {'clearing', 'cleared', 'failed'}: return
+        address = self.current_url()
+        kind = navigation_kind(address)
+        parts = urlsplit(address) if kind in {'campus', 'external'} else None
+        host = parts.hostname if parts else ''
+        if phase == 'loaded' and host == 'jaccount.sjtu.edu.cn': phase = 'authenticating'
+        if phase == 'loaded' and parts and not self.canvas_private_navigation:
+            _, self.site = address_target(address, self.site)
+        self.phase = phase
+        if phase in {'opening', 'failed', 'blocked'}: self.auth, self.quality = 'unknown', {}
+        if phase == 'authenticating': self.auth = 'needs_login'
+        from .canvas_web_auth import safe_canvas_address
+        safe = safe_canvas_address(address, private=self.canvas_private_navigation) if host else ''
+        navigation = {'can_go_back': bool(self.core and self.core.CanGoBack),
+                      'can_go_forward': bool(self.core and self.core.CanGoForward)}
+        self._write(dict(phase=phase, site=self.site, host=host or '', url=safe,
+            display_url=safe, auth=self.auth, quality=self.quality,
+            session=dict(self.session_cache.status(), sso_attempts=sum(self.sso_attempts.values())),
+            placement=self.placement, navigation=navigation,
+            visibility='visible' if self.placement == 'embedded' else 'hidden'))
+        if phase in {'loaded', 'authenticating', 'failed', 'blocked'} and self.pending_navigation:
+            identity, self.pending_navigation = self.pending_navigation, None
+            self._reply(identity, {'status': 'ready' if phase == 'loaded' else
+                'needs_login' if phase == 'authenticating' else phase,
+                'site': self.site, 'url': safe, 'navigation': navigation})
+
+    def _navigation_starting(self, sender, args):
+        if self.stopping or self.clearing:
+            args.Cancel = True
+            return
+        target = str(args.Uri)
+        pending_download = getattr(self, '_pending_download_url', None)
+        if pending_download in self._downloads:
+            from .mcp_setup_docs import public_doc_url, public_address
+            try:
+                public_doc_url(target)
+                public_address(urlsplit(target).hostname)
+            except Exception:
+                args.Cancel = True
+                self._finish_download(pending_download, '下载重定向地址无效。')
+                self.emit('blocked')
+                return
+        if navigation_kind(target) not in {'campus', 'external', 'blank'}:
+            args.Cancel = True
+            self.emit('blocked')
+            return
+        self.navigation_generation += 1
+        self._navigation_id = getattr(args, 'NavigationId', None)
+        self._cdp_context = None
+        self.emit('opening')
+
+    def _navigation_completed(self, sender, args):
+        if self.stopping or self.clearing: return
+        navigation_id = getattr(args, 'NavigationId', None)
+        if navigation_id is not None and navigation_id != getattr(self, '_navigation_id', navigation_id): return
+        self.emit('loaded' if args.IsSuccess else 'failed')
+        if args.IsSuccess:
+            self.checkpoint_session()
+            self.schedule(.25, self.resume_sso)
+            self.schedule(.4, self.probe_status)
+
+    def _source_changed(self, sender, args):
+        if self.stopping or self.clearing: return
+        # SPA 历史跳转不总触发 NavigationCompleted。
+        if not bool(args.IsNewDocument): self.emit('loaded')
+
+    def _new_window(self, sender, args):
+        args.Handled = True
+        if self.stopping or self.clearing: return
+        target = str(args.Uri)
+        if navigation_kind(target) in {'campus', 'external'}:
+            self.cancel_canvas_connection()
+            try: self.core.Navigate(target)
+            except Exception: self.emit('failed')
+        else: self.emit('blocked')
+
+    def mount(self, rect, visible, detached=False, lease_ms=None, viewport=None, fit_content=False):
+        if self.stopping: return
+        self.mount_lease_token += 1
+        token = self.mount_lease_token
+        panel = self.host_container
+        if not visible or self.host_parent is None:
+            self.hide_primary()
+        else:
+            # 使用主网页实际客户区，兼容 Form 自动 DPI 缩放和页面缩放。
+            main = getattr(self.host_parent, 'webview', None)
+            client = main.ClientSize if main is not None else self.host_parent.ClientSize
+            x, y, width, height = scaled_rect(rect, viewport, client.Width, client.Height)
+            if main is not None:
+                x += main.Location.X
+                y += main.Location.Y
+            panel.Location = self.net.Point(x, y)
+            panel.Size = self.net.Size(width, height)
+            self.web.Size = self.net.Size(width if fit_content else max(1060, width), height)
+            panel.AutoScroll = not fit_content
+            # 小侧栏按真实网页宽度缩放，保留网站自己的纵向滚动。
+            self.web.ZoomFactor = min(1.0, width / 1060) if fit_content else 1.0
+            panel.Visible = True
+            panel.BringToFront()
+            self.placement = 'embedded'
+            if lease_ms is not None: self.schedule(lease_ms / 1000, lambda: self.expire_mount_lease(token))
+        self.emit(self.phase)
+
+    def hide_primary(self):
+        if self.host_container is not None: self.host_container.Visible = False
+        self.placement = 'hidden'
+
+    def expire_mount_lease(self, token):
+        if token == self.mount_lease_token and not self.stopping:
+            self.hide_primary()
+            self.emit(self.phase)
+
+    @staticmethod
+    def cookie_rows(cookies):
+        from .campus_web_session import campus_domain
+        rows = []
+        for cookie in cookies:
+            if not campus_domain(str(cookie.Domain)): continue
+            expires = None
+            if not cookie.IsSession:
+                # System.DateTime.ToUniversalTime().Ticks -> Unix seconds。
+                expires = (int(cookie.Expires.ToUniversalTime().Ticks) - 621355968000000000) / 10000000
+            rows.append(dict(name=str(cookie.Name), domain=str(cookie.Domain), path=str(cookie.Path),
+                value=str(cookie.Value), secure=bool(cookie.IsSecure),
+                http_only=bool(cookie.IsHttpOnly), expires=expires))
+        return rows
+
+    def _get_cookies(self, completed):
+        if self.core is None:
+            completed(None, RuntimeError('网页尚未就绪'))
+            return
+        # 空 URI 获取此独立 profile 的全部 Cookie，随后限定域。
+        try: task = self.core.CookieManager.GetCookiesAsync('')
+        except Exception:
+            completed(None, RuntimeError('本机网页登录状态读取未完成'))
+            return
+        self._continue(task, completed)
+
+    def live_cookie_rows(self, timeout=2.0):
+        """仅后端使用；不导航、不把 Cookie 放进状态或模型结果。"""
+        if self.stopping or self.clearing: return None
+        generation = self.session_generation
+        ready, result = threading.Event(), {}
+        def received(cookies, error):
+            try:
+                if error is None and not self.stopping and not self.clearing and generation == self.session_generation:
+                    result['rows'] = self.cookie_rows(cookies)
+            except Exception: pass
+            finally: ready.set()
+        self._ui(lambda: self._get_cookies(received))
+        if not self.host_parent.InvokeRequired:
+            deadline = time.monotonic() + timeout
+            while not ready.is_set() and time.monotonic() < deadline:
+                self.net.forms.Application.DoEvents()
+                ready.wait(.01)
+        else: ready.wait(timeout)
+        if not ready.is_set() or 'rows' not in result: raise RuntimeError('本机网页登录状态读取未完成')
+        return result['rows']
+
+    def _restore_session(self):
+        generation = self.session_generation
+        def work():
+            try: rows = self.session_cache.load()
+            except Exception:
+                self._ui(self._fail_startup)
+                return
+            def apply():
+                if self.stopping or self.clearing or generation != self.session_generation: return
+                def existing(cookies, error):
+                    if error is not None: self._fail_startup(); return
+                    if self.stopping or self.clearing or generation != self.session_generation: return
+                    try:
+                        present = {(str(c.Domain), str(c.Path), str(c.Name)) for c in cookies}
+                        manager = self.core.CookieManager
+                        for row in rows:
+                            if (row['domain'], row['path'], row['name']) in present: continue
+                            c = manager.CreateCookie(row['name'], row['value'], row['domain'], row['path'])
+                            c.IsSecure, c.IsHttpOnly = row['secure'], row['http_only']
+                            if row.get('expires') is not None:
+                                from System import DateTime, DateTimeKind
+                                c.Expires = DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(row['expires'])
+                            manager.AddOrUpdateCookie(c)
+                    except Exception:
+                        self._fail_startup()
+                        return
+                    self.session_ready = True
+                    pending, self.session_pending = self.session_pending, []
+                    for value in pending:
+                        try: self.handle(value)
+                        except Exception: self._command_failure(value)
+                    self.schedule(3, self._periodic_checkpoint)
+                self._get_cookies(existing)
+            self._ui(apply)
+        threading.Thread(target=work, name='campus-webview2-session', daemon=True).start()
+
+    def _periodic_checkpoint(self):
+        if self.stopping or self.clearing: return
+        self.checkpoint_session()
+        self.schedule(3, self._periodic_checkpoint)
+
+    def checkpoint_session(self, completion=None):
+        if self.clearing: return
+        generation = self.session_generation
+        cache_generation = self.session_cache.generation
+        def received(cookies, error):
+            if error is not None or self.clearing or generation != self.session_generation:
+                if completion: completion()
+                return
+            rows = self.cookie_rows(cookies)
+            def work():
+                self.session_cache.save(rows, generation=cache_generation)
+                if self.profile == 'default' and not self.clearing and generation == self.session_generation:
+                    try:
+                        from .campus_sso import CampusSSOService
+                        sso = CampusSSOService(self.support_root)
+                        try: sso.capture(rows, generation=self.campus_login_generation)
+                        finally: sso.close()
+                    except Exception: pass
+                if completion: self._ui(completion)
+            threading.Thread(target=work, name='campus-webview2-checkpoint', daemon=True).start()
+            if self.profile == 'default':
+                for row in rows:
+                    if row['domain'].lstrip('.') == 'pan.sjtu.edu.cn' and row['name'] == 'USER_TOKEN':
+                        self._write({'type': 'cloud_token', 'credential': unquote(row['value'])})
+        self._get_cookies(received)
+
+    def clear(self):
+        if self.clearing or self.stopping: return
+        try: self.cancel_canvas_connection()
+        except Exception: pass
+        self.clearing = True
+        self.session_generation += 1
+        generation = self.session_generation
+        self.navigation_generation += 1
+        self._cdp_context = None
+        self.emit('clearing')
+        self.hide_primary()
+        def done(_, error):
+            if self.stopping or generation != self.session_generation: return
+            if error is not None:
+                self.emit('failed')
+                self.shutdown(failed=True)
+                return
+            self.emit('cleared')
+            self.shutdown()
+        # Cookie 之外也清除站点 localStorage、IndexedDB 和缓存。
+        try:
+            self.session_cache.clear()
+            self.core.Stop()
+            self.core.CookieManager.DeleteAllCookies()
+            self._continue(self.core.Profile.ClearBrowsingDataAsync(), done)
+            self.schedule(12, lambda: done(None, RuntimeError('网页登录数据清除超时')))
+        except Exception: done(None, RuntimeError('网页登录数据清除未完成'))
+
+    def _cdp(self, method, parameters, completed):
+        try:
+            task = self.core.CallDevToolsProtocolMethodAsync(method, json.dumps(parameters, ensure_ascii=True))
+        except Exception:
+            completed(None, RuntimeError('隔离网页执行暂不可用'))
+            return
+        def received(raw, error):
+            if error is not None: completed(None, error); return
+            try:
+                value = json.loads(str(raw))
+                if type(value) is not dict: raise ValueError()
+            except (TypeError, ValueError): completed(None, RuntimeError('网页执行返回格式无效')); return
+            completed(value, None)
+        self._continue(task, received)
+
+    def evaluate_fixed(self, source, arguments, completed, *, async_body=False):
+        """固定后端脚本在 CDP isolated world 执行；不接收模型脚本。"""
+        generation, navigation, address = self.session_generation, self.navigation_generation, self.current_url()
+        def current():
+            return (not self.stopping and not self.clearing and generation == self.session_generation
+                and navigation == self.navigation_generation and address == self.current_url())
+        def execute(context):
+            if not current(): completed(None, RuntimeError('网页已变化')); return
+            expression = ('(async function(request){' + source + '\n})(' + json.dumps(arguments, ensure_ascii=True) + ')'
+                if async_body else source)
+            def evaluated(value, error):
+                if not current(): completed(None, RuntimeError('网页已变化')); return
+                if error is not None or value.get('exceptionDetails'):
+                    completed(None, error or RuntimeError('网页执行失败')); return
+                result = value.get('result', {})
+                if result.get('subtype') == 'error': completed(None, RuntimeError('网页执行失败'))
+                else: completed(result.get('value'), None)
+            self._cdp('Runtime.evaluate', {'expression': expression, 'contextId': context,
+                'awaitPromise': True, 'returnByValue': True}, evaluated)
+        if self._cdp_context is not None:
+            execute(self._cdp_context)
+            return
+        def tree(value, error):
+            if error is not None: completed(None, error); return
+            if not current(): completed(None, RuntimeError('网页已变化')); return
+            try: frame = value['frameTree']['frame']['id']
+            except (KeyError, TypeError): completed(None, RuntimeError('网页执行框架无效')); return
+            def created(value, error):
+                if error is not None: completed(None, error); return
+                if not current(): completed(None, RuntimeError('网页已变化')); return
+                context = value.get('executionContextId')
+                if type(context) is not int: completed(None, RuntimeError('隔离上下文未创建')); return
+                self._cdp_context = context
+                execute(context)
+            self._cdp('Page.createIsolatedWorld', {'frameId': frame,
+                'worldName': 'SJTU Campus Automation', 'grantUniveralAccess': False}, created)
+        self._cdp('Page.getFrameTree', {}, tree)
+
+    def resume_sso(self, remaining=40):
+        parts = urlsplit(self.current_url())
+        if self.stopping or self.clearing or self.site != 'questionnaire' or self.sso_attempts.get(self.site, 0): return
+        if parts.hostname != 'wj.sjtu.edu.cn' or parts.path not in {'/', '/questionnaire/list', '/user/login'}: return
+        if parts.path != '/user/login':
+            if remaining: self.schedule(.5, lambda: self.resume_sso(remaining - 1))
+            return
+        from .campus_web_session import SSO_ENTRY_SCRIPT
+        def completed(result, error):
+            if error is None and result == 'true': self.sso_attempts['questionnaire'] = 1
+            elif remaining: self.schedule(.5, lambda: self.resume_sso(remaining - 1))
+        self.evaluate_fixed(SSO_ENTRY_SCRIPT, {}, completed)
+
+    def probe_status(self):
+        if self.stopping or self.clearing or self.phase not in {'loaded', 'authenticating'}: return
+        if self.site == 'canvas':
+            from .canvas_web_auth import CANVAS_SESSION_PROBE
+            def completed(result, error):
+                if error is None:
+                    self.auth = 'signed_in' if result is True else 'needs_login' if result is False else 'unknown'
+                    self.record_canvas_probe(result)
+                    self.emit(self.phase)
+            self.evaluate_fixed(CANVAS_SESSION_PROBE, {}, completed, async_body=True)
+        else:
+            source = self.automation_source.replace('CAMPUS_ARGS', json.dumps({'operation': 'status'}))
+            def completed(result, error):
+                if error is not None: return
+                try:
+                    value = json.loads(result)
+                    self.auth, self.quality = value.get('auth', 'unknown'), value.get('quality', {})
+                    self.emit(self.phase)
+                except (TypeError, ValueError): pass
+            self.evaluate_fixed(source, {}, completed)
+
+    def record_canvas_probe(self, result):
+        if self.profile != 'default': return
+        parts = urlsplit(self.current_url())
+        value = dict(probe=result if type(result) is bool else None,
+            loaded=self.phase == 'loaded', https=parts.scheme == 'https',
+            host='canvas' if parts.hostname == 'oc.sjtu.edu.cn' else
+                'jaccount' if parts.hostname == 'jaccount.sjtu.edu.cn' else 'other',
+            at_account_settings=parts.path == '/profile/settings', has_query=bool(parts.query),
+            has_fragment=bool(parts.fragment), mounted=self.placement == 'embedded',
+            visible=bool(self.host_container and self.host_container.Visible), failure_stage=self.canvas_probe_stage)
+        if value != self.latest_canvas_probe:
+            self.latest_canvas_probe = value
+            self._write({'type': 'canvas_probe', 'probe': value})
+
+    def cancel_canvas_connection(self):
+        if self.canvas_connection is not None: self.canvas_connection.cancel()
+
+    def connect_canvas(self, value):
+        from .canvas_web_auth import (CANVAS_HOME, CANVAS_SESSION_PROBE, CanvasWebAuth,
+            CanvasWebConnection, connection_result, validate_session_url)
+        identity = value.get('request_id')
+        if not self._valid_identity(identity): return
+        def reply(result):
+            status = result.get('status')
+            self.canvas_private_navigation = status in {'opening', 'busy'} and self.canvas_private_navigation
+            if status not in {'opening', 'busy'}:
+                self.canvas_probe_stage = ('none' if status == 'signed_in' else 'cancelled' if status == 'cancelled'
+                    else 'exchange_rejected' if self.canvas_probe_stage == 'exchange' else 'settings_timeout')
+            if status == 'signed_in': self.auth = 'signed_in'
+            self.record_canvas_probe(status == 'signed_in')
+            self._write({'type': 'canvas_connection', 'request_id': identity,
+                'result': connection_result(status, reused=result.get('reused'))})
+            self.emit(self.phase)
+        if self.profile != 'default': reply(connection_result('unsupported')); return
+        if self.stopping or self.clearing: reply(connection_result('cancelled')); return
+        if self.canvas_connection is not None and self.canvas_connection.active:
+            reply(connection_result('busy')); return
+        generation = self.session_generation
+        self.site, self.canvas_probe_stage = 'canvas', 'existing_probe'
+        connection = None
+        def current():
+            return (not self.stopping and not self.clearing and self.site == 'canvas'
+                and self.session_generation == generation and self.canvas_connection is connection)
+        def navigate(url, private):
+            if not current(): return
+            if private: validate_session_url(url)
+            elif url != CANVAS_HOME: raise ValueError('Canvas 需要固定入口')
+            self.canvas_private_navigation = private
+            self.canvas_probe_stage = 'session_probe' if private else 'settings_probe'
+            self.core.Navigate(url)
+        def probe(completed):
+            if not current() or self.phase != 'loaded': completed(None); return
+            if urlsplit(self.current_url()).hostname != 'oc.sjtu.edu.cn': completed(False); return
+            def received(result, error):
+                if not current(): completed(None); return
+                self.record_canvas_probe(result if error is None else None)
+                parts = urlsplit(self.current_url())
+                if error is None and result is True and (parts.path not in {'/', '/dashboard'} or parts.query or parts.fragment):
+                    navigate(CANVAS_HOME, False)
+                    completed(None)
+                    return
+                completed(result if error is None and type(result) is bool else None)
+            self.evaluate_fixed(CANVAS_SESSION_PROBE, {}, received, async_body=True)
+        def background(work, completed):
+            self.canvas_probe_stage = 'exchange'
+            def run():
+                result = work()
+                self._ui(lambda: completed(result))
+            threading.Thread(target=run, name='campus-webview2-canvas', daemon=True).start()
+        connection = CanvasWebConnection(auth=CanvasWebAuth(), probe=probe, navigate=navigate,
+            schedule=self.schedule, background=background, current=current, publish=reply)
+        self.canvas_connection = connection
+        connection.start()
+
+    @staticmethod
+    def _valid_identity(identity):
+        return type(identity) is str and len(identity) == 32 and all(c in '0123456789abcdef' for c in identity)
+
+    def automation(self, value):
+        identity, args = value.get('request_id'), value.get('arguments')
+        if not self._valid_identity(identity) or type(args) is not dict: return
+        def reply(result):
+            self.rpc_busy = False
+            self._reply(identity, result)
+        from .canvas_web_auth import canvas_address_is_private
+        if self.site == 'canvas' and (self.canvas_private_navigation or canvas_address_is_private(self.current_url())):
+            reply({'status': 'needs_login', 'instruction': 'Canvas 登录连接尚未完成。'}); return
+        if self.rpc_busy or self.clearing or value.get('site') != self.site:
+            reply({'error': '网页正在处理其他请求。', 'category': 'conflict'}); return
+        host = urlsplit(self.current_url()).hostname
+        generic = self.site == 'web' and navigation_kind(self.current_url()) in {'campus', 'external'}
+        if self.phase != 'loaded' or not generic and host != urlsplit(SITES[self.site][1]).hostname:
+            reply({'status': 'needs_login', 'instruction': '请在官方页面完成认证。'}); return
+        operation = args.get('operation')
+        if operation in {'survey_request', 'survey_view'} and self.site != 'questionnaire':
+            reply({'error': '问卷接口只能在交大问卷平台执行。', 'category': 'invalid_params'}); return
+        if operation == 'shuiyuan_request' and self.site != 'community':
+            reply({'error': '水源接口只能在水源平台执行。', 'category': 'invalid_params'}); return
+        if operation == 'export':
+            try: reply(self.exports.read(args.get('export_ref'), args.get('offset', 0)))
+            except Exception: reply({'error': '导出文件无法读取。', 'category': 'execution'})
+            return
+        self.rpc_busy = True
+        if operation in {'survey_request', 'survey_view', 'shuiyuan_request'}:
+            name = 'shuiyuan_transport.js' if operation == 'shuiyuan_request' else 'campus_questionnaire_transport.js'
+            source = Path(__file__).with_name(name).read_text(encoding='utf-8')
+            request = dict(args, request_id=identity) if operation == 'shuiyuan_request' else args
+            if operation == 'survey_view':
+                qid, surface = args.get('questionnaire_id'), args.get('surface')
+                if type(qid) is not int or not 0 < qid < 2 ** 31 or surface not in {'edit', 'fill'}:
+                    reply({'error': '问卷页面参数无效。', 'category': 'invalid_params'}); return
+                if surface == 'edit':
+                    self.core.Navigate('https://wj.sjtu.edu.cn/questionnaire/edit/' + str(qid))
+                    reply({'status': 'dispatched'}); return
+                request = {'action': 'metadata', 'questionnaire_id': qid}
+            def completed(result, error):
+                if error is not None: reply({'error': '网页原生传输未完成。', 'category': 'execution'}); return
+                try:
+                    output = json.loads(result)
+                    if operation == 'survey_view':
+                        import re
+                        data = output['data']
+                        if data.get('id') != qid or data.get('status') != 1 or not re.fullmatch(r'[A-Za-z0-9_-]+', data.get('alias', '')):
+                            raise ValueError()
+                        self.core.Navigate('https://wj.sjtu.edu.cn/q/' + data['alias'])
+                        output = {'status': 'dispatched'}
+                except (ValueError, TypeError, KeyError): output = {'error': '网页返回格式无效。', 'category': 'protocol'}
+                reply(output)
+            self.evaluate_fixed(source, request, completed, async_body=True)
+            return
+        source = self.automation_source.replace('CAMPUS_ARGS', json.dumps(args, ensure_ascii=True))
+        def completed(result, error):
+            if error is not None: reply({'error': '网页读取或操作未完成。', 'category': 'execution'}); return
+            try: output = json.loads(result)
+            except (ValueError, TypeError): output = {'error': '网页返回格式无效。', 'category': 'protocol'}
+            output['exports'] = self.exports.list()
+            reply(output)
+        self.evaluate_fixed(source, {}, completed)
+
+    def _begin_download(self, value):
+        from .mcp_packages import SetupPackages
+        from .mcp_setup_docs import public_doc_url, public_address
+        identity, request = value.get('download_id'), value.get('request_id')
+        try:
+            library = SetupPackages(self.support_root)
+            record = library.record(identity)
+            url = public_doc_url(value.get('url'))
+            public_address(urlsplit(url).hostname)
+            if record['source_url'] != url or record['status'] != 'downloading': raise ValueError()
+        except Exception:
+            self._reply(request, {'error': '下载请求与登记记录不一致。', 'category': 'download'}); return
+        # 原生下载使用同一 CoreWebView2 Cookie，保存目标由本机登记决定。
+        self._downloads[url] = (library, identity, request)
+        self._pending_download_url = url
+        try: self.core.Navigate(url)
+        except Exception: self._finish_download(url, '下载未启动。')
+        self.schedule(60, lambda: self._finish_download(url, '下载超过时间限制。'))
+
+    def _download_starting(self, sender, args):
+        if self.stopping or self.clearing:
+            args.Cancel = True
+            return
+        operation = args.DownloadOperation
+        url = str(operation.Uri)
+        if url not in self._downloads:
+            url = getattr(self, '_pending_download_url', url)
+        item = self._downloads.get(url)
+        if item is None:
+            # 未登记的页面下载留给用户原生保存 UI，不声称后台完成。
+            return
+        library, identity, _ = item[:3]
+        from .mcp_setup_docs import public_doc_url, public_address
+        from .mcp_packages import MAX_DOWNLOAD_BYTES
+        try:
+            actual = public_doc_url(str(operation.Uri))
+            public_address(urlsplit(actual).hostname)
+            if int(operation.TotalBytesToReceive) > MAX_DOWNLOAD_BYTES: raise ValueError()
+        except Exception:
+            args.Cancel = True
+            self._finish_download(url, '下载目标或大小无效。')
+            return
+        args.Handled = True
+        args.ResultFilePath = str(library.target(identity))
+        def changed(sender, _):
+            from .mcp_packages import MAX_DOWNLOAD_BYTES
+            if int(operation.BytesReceived) > MAX_DOWNLOAD_BYTES:
+                operation.Cancel()
+                self._finish_download(url, '下载超过大小限制。')
+            elif str(operation.State) == 'Completed': self._finish_download(url)
+            elif str(operation.State) == 'Interrupted': self._finish_download(url, '下载被中断。')
+        operation.StateChanged += changed
+        operation.BytesReceivedChanged += changed
+        self._downloads[url] = (*item, operation, changed)
+
+    def _finish_download(self, url, error=None):
+        item = self._downloads.pop(url, None)
+        if item is None: return
+        if getattr(self, '_pending_download_url', None) == url: self._pending_download_url = None
+        library, identity, request = item[:3]
+        if error:
+            if len(item) > 3:
+                try: item[3].Cancel()
+                except Exception: pass
+            library.fail(identity)
+            self._reply(request, {'error': error, 'category': 'download'})
+        else:
+            try: result = library.complete(identity)
+            except Exception: result = {'error': '下载文件校验未通过。', 'category': 'download'}
+            self._reply(request, result)
+
+    def handle(self, value):
+        try: self._handle(value)
+        except Exception:
+            self._command_failure(value)
+            if value.get('command') in {'open', 'mount', 'navigate'}: self.emit('failed')
+
+    def _handle(self, value):
+        command = value.get('command')
+        if self.stopping: return
+        if command == 'mount':
+            self.mount(value['rect'], value['visible'], value.get('detached', False),
+                value.get('lease_ms'), value.get('viewport'), value.get('fit_content', False))
+            if value['visible'] and not self.current_url(): self.handle({'command': 'open', 'site': value['site']})
+            return
+        if self.clearing: return
+        if not self.session_ready:
+            self.session_pending.append(dict(value))
+            return
+        if command in {'open', 'navigate', 'clear'}: self.cancel_canvas_connection()
+        if command == 'open':
+            site = value.get('site')
+            if site not in SITES: return
+            if site == self.site and self.current_url(): return
+            self.site = site
+            self.core.Navigate(SITES[site][1])
+        elif command == 'navigate':
+            identity = value.get('request_id')
+            if self.pending_navigation: self._reply(self.pending_navigation, {'status': 'superseded', 'site': self.site})
+            self.pending_navigation = identity
+            action = value.get('action')
+            if action in {'back', 'forward'} and not (self.core.CanGoBack if action == 'back' else self.core.CanGoForward):
+                self.pending_navigation = None
+                self._reply(identity, {'status': 'no_history', 'site': self.site})
+            elif action == 'back': self.core.GoBack()
+            elif action == 'forward': self.core.GoForward()
+            elif action == 'reload': self.core.Reload()
+            elif action == 'url':
+                target, self.site = address_target(value.get('url'), value.get('site', self.site))
+                self.core.Navigate(target)
+        elif command == 'clear': self.clear()
+        elif command == 'canvas_connect': self.connect_canvas(value)
+        elif command == 'automation': self.automation(value)
+        elif command == 'automation_cancel':
+            identity = value.get('request_id')
+            if self._valid_identity(identity):
+                self.evaluate_fixed('globalThis.__sjtuShuiyuanReads?.get(request.request_id)?.abort();',
+                    {'request_id': identity}, lambda *_: None, async_body=True)
+        elif command in {'school_model_cookies', 'transcription_cookies'}:
+            if command == 'school_model_cookies': from .school_model_protocol import COOKIE_DOMAINS
+            else: from .sjtu_transcription import COOKIE_DOMAINS
+            generation = self.session_generation
+            def received(cookies, error):
+                if error is not None or self.clearing or self.stopping or generation != self.session_generation: return
+                rows = [row for row in self.cookie_rows(cookies) if row['domain'].lstrip('.') in COOKIE_DOMAINS]
+                self._write({'type': command, 'request_id': value.get('request_id'), 'cookies': rows})
+            self._get_cookies(received)
+        elif command == 'download': self._begin_download(value)
+
+    def shutdown(self, *, failed=False):
+        if self.stopping: return
+        try: self.cancel_canvas_connection()
+        except Exception: pass
+        self.stopping = True
+        self.session_generation += 1
+        for timer in tuple(self._timers): timer.cancel()
+        self._timers.clear()
+        for url in tuple(self._downloads):
+            try: self._finish_download(url, '浏览器已关闭。')
+            except Exception: pass
+        try:
+            if self.web is not None: self.web.Dispose()
+        finally:
+            try:
+                if self.host_container is not None:
+                    if self.host_parent is not None and not self.host_parent.IsDisposed:
+                        self.host_parent.Controls.Remove(self.host_container)
+                    self.host_container.Dispose()
+            finally:
+                if self.on_host_shutdown:
+                    if failed: self.on_host_shutdown(1)
+                    else: self.on_host_shutdown()
+
+
+CampusBrowser = WindowsCampusBrowser
+
+
+def run_browser(root, profile, site, *, controlled=False):
+    # 受控生产入口必须由主窗口 NativeCampusProcess 提供宿主。
+    if controlled: return 2
+    net = _load_dotnet()
+    from System.Threading import Thread, ThreadStart, ApartmentState
+    def run():
+        net.forms.Application.EnableVisualStyles()
+        form = net.forms.Form()
+        form.Text = '校内网页'
+        form.ClientSize = net.Size(1060, 720)
+        browser = WindowsCampusBrowser(root, profile, site)
+        browser.host_parent = form
+        browser.create_window()
+        def resize(*_):
+            browser.mount({'x': 0, 'y': 0, 'width': form.ClientSize.Width,
+                'height': form.ClientSize.Height}, True)
+        form.Resize += resize
+        form.FormClosed += lambda *_: browser.shutdown()
+        resize()
+        browser.handle({'command': 'open', 'site': site})
+        net.forms.Application.Run(form)
+    thread = Thread(ThreadStart(run))
+    thread.SetApartmentState(ApartmentState.STA)
+    thread.Start()
+    thread.Join()
+    return 0

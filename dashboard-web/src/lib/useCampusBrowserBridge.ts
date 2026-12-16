@@ -1,6 +1,11 @@
 import { type RefObject, useCallback, useEffect, useRef } from "react";
 import { invoke } from "@/lib/api";
 import { createBoundedReadPool } from "@/lib/boundedReadPool";
+import {
+  browserPresentation,
+  type CampusBrowserCapability,
+  type CampusBrowserPresentation,
+} from "@/lib/campusBrowserPresentation";
 
 type Mount = Record<string, unknown> & { visible: boolean };
 let viewportRevision = 0;
@@ -40,7 +45,9 @@ function mountWriter(onError: (error: unknown, owner: object) => void) {
   };
 }
 
-export function useCampusBrowserBridge<T extends { supported: boolean }>({
+export function useCampusBrowserBridge<
+  T extends { supported: boolean } & CampusBrowserCapability,
+>({
   viewport,
   active,
   nativeVisible = true,
@@ -91,10 +98,14 @@ export function useCampusBrowserBridge<T extends { supported: boolean }>({
       live.current = false;
     };
   }, []);
+  const capability = useRef<CampusBrowserPresentation | null>(null);
+  const mounted = useRef(false);
   const lastRect = useRef({ x: 0, y: 0, width: 320, height: 120 });
   const mount = useCallback(
     (visible = true) => {
       if (document.querySelector(".campus-login-viewport")) return;
+      if (visible && capability.current !== "embedded") return;
+      if (!visible && !mounted.current) return;
       if (!viewport.current && visible) return;
       const bounds =
         viewport.current?.getBoundingClientRect() || lastRect.current;
@@ -108,6 +119,7 @@ export function useCampusBrowserBridge<T extends { supported: boolean }>({
         document.querySelector('[role="dialog"],[aria-modal="true"]'),
       );
       viewportRevision = Math.max(Date.now(), viewportRevision + 1);
+      mounted.current = true;
       writer.current!(
         {
           site,
@@ -131,6 +143,8 @@ export function useCampusBrowserBridge<T extends { supported: boolean }>({
     },
     [viewport, site, profile, active, nativeVisible, owner],
   );
+  const currentMount = useRef(mount);
+  currentMount.current = mount;
   useEffect(() => {
     if (!active) return;
     const controller = new AbortController();
@@ -149,8 +163,13 @@ export function useCampusBrowserBridge<T extends { supported: boolean }>({
         if (
           !controller.signal.aborted &&
           selectedSite.current === requestedSite
-        )
+        ) {
+          const previous = capability.current;
+          capability.current = browserPresentation(value);
           callbacks.current.onStatus(value, requestedSite);
+          if (capability.current === "embedded") currentMount.current();
+          else if (previous === "embedded") currentMount.current(false);
+        }
       } catch (error) {
         if (!controller.signal.aborted)
           callbacks.current.onError(

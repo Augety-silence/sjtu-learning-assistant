@@ -194,3 +194,39 @@ it("reads community from the existing campus entry and opens the original topic"
     vi.mocked(invoke).mock.calls.some(([name]) => name === "shuiyuan_list"),
   ).toBe(false);
 });
+
+it.each(["detached", "external"])(
+  "原生能力为%s时保留官方网页入口而不交接内嵌AI侧栏",
+  async (presentation) => {
+    vi.mocked(invoke).mockImplementation(
+      async (name) =>
+        (name === "campus_web_status"
+          ? {
+              ...snapshot(),
+              presentation,
+              platform_scope: "Windows原生校园网页",
+            }
+          : { supported: true, presentation }) as never,
+    );
+    render(<CampusWebView />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "打开官方网页" }),
+    );
+    await screen.findByText(
+      presentation === "external"
+        ? "官方页面已在系统浏览器打开"
+        : "官方页面已在独立窗口打开",
+    );
+    expect(invoke).toHaveBeenCalledWith("campus_web_open", {
+      site: "canvas",
+      profile: "default",
+    });
+    expect(takeAIWebsite()).toBeNull();
+    expect(invoke).not.toHaveBeenCalledWith(
+      "campus_web_mount",
+      expect.anything(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    expect(screen.queryByRole("dialog", { name: "Canvas" })).toBeNull();
+  },
+);

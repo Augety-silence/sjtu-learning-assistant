@@ -4,6 +4,7 @@ import json
 import queue
 import threading
 import subprocess
+import sys
 from pathlib import Path
 
 class EventPipe:
@@ -24,12 +25,28 @@ class EventPipe:
 
 class CommandPipe:
     def __init__(self,process): self.process=process;self.buffer=''
-    def write(self,text):self.buffer+=text
+    def write(self,text):
+        if sys.platform == 'win32' and self.process.poll() is not None:raise OSError('校园网页已关闭')
+        self.buffer+=text
     def flush(self):
-        from PyObjCTools import AppHelper
-        for line in self.buffer.splitlines():AppHelper.callAfter(self.process.handle,json.loads(line))
+        try:
+            for line in self.buffer.splitlines():self.process.dispatch(self.process.handle,json.loads(line))
+        except Exception:
+            if sys.platform == 'win32':raise OSError('校园网页请求未发送') from None
+            raise
         self.buffer=''
     def close(self, *, force=False):
+        if sys.platform == 'win32':
+            if self.process.poll() is not None:return
+            try:
+                if self.process.view_provider().IsDisposed:
+                    self.process.complete()
+                    return
+            except Exception:
+                self.process.complete()
+                return
+            self.process.dispatch(lambda: self.process.finish(force=force))
+            return
         from PyObjCTools import AppHelper
         import Foundation
         if Foundation.NSThread.isMainThread():self.process.finish(force=force)
@@ -37,15 +54,32 @@ class CommandPipe:
 
 class NativeCampusProcess:
     def __init__(self,root,profile,site,view_provider):
-        from PyObjCTools import AppHelper
         self.returncode=None;self.stdout=EventPipe();self.stdin=CommandPipe(self)
         self.browser=None;self.closing=False;self.done=threading.Event();self.root=root;self.profile=profile;self.site=site;self.view_provider=view_provider
-        AppHelper.callAfter(self.initialize)
+        self.pending_commands=[]
+        try:self.dispatch(self.initialize)
+        except Exception:
+            if sys.platform != 'win32':raise
+            self.stdout.write(json.dumps({'phase':'failed','site':self.site,'host':''})+'\n')
+            self.complete(1)
+    def dispatch(self, callback, *args):
+        if sys.platform == 'win32':
+            from System import Action
+            parent=self.view_provider()
+            if parent.IsDisposed:raise RuntimeError('主窗口已关闭')
+            if parent.InvokeRequired:parent.BeginInvoke(Action(lambda: callback(*args)))
+            else:callback(*args)
+        else:
+            from PyObjCTools import AppHelper
+            AppHelper.callAfter(callback,*args)
     def initialize(self):
         if self.returncode is not None or getattr(self,'closing',False):return
         browser=None
         try:
-            from .campus_web_macos import CampusBrowser
+            if sys.platform == 'win32':
+                from .campus_web_windows import WindowsCampusBrowser as CampusBrowser
+            else:
+                from .campus_web_macos import CampusBrowser
             browser=CampusBrowser(self.root,self.profile,self.site,controlled=True)
             browser.event_stream=self.stdout
             browser.host_parent=self.view_provider()
@@ -56,12 +90,24 @@ class NativeCampusProcess:
                 return
             # 构建完成后才公开对象，后台状态读取不能拿到半初始化的WebView。
             self.browser=browser
+            pending,self.pending_commands=self.pending_commands,[]
+            for value in pending:self.handle(value)
         except Exception:
+            if sys.platform == 'win32':
+                self.stdout.write(json.dumps({'phase':'failed','site':self.site,'host':''})+'\n')
+                if browser is not None:
+                    try:browser.shutdown(failed=True)
+                    except Exception:pass
+                self.complete(1)
+                return
             if browser is not None:
                 try:browser.shutdown()
                 except Exception:pass
             self.stdout.write(json.dumps({'phase':'failed','site':self.site,'host':''})+'\n');self.finish()
     def handle(self,value):
+        if self.browser is None and self.returncode is None and not getattr(self,'closing',False):
+            self.pending_commands.append(value)
+            return
         if self.browser is not None and self.returncode is None:
             if value.get('command')=='mount':
                 revision=value.get('revision')
@@ -83,12 +129,24 @@ class NativeCampusProcess:
             self.complete()
         finally:
             if force:self.complete()
-    def complete(self):
+    def complete(self, returncode=0):
         if self.returncode is not None:return
-        self.returncode=0
+        self.returncode=returncode
         self.stdout.close();self.done.set()
     def poll(self):return self.returncode
     def wait(self,timeout=None):
+        if self.done.is_set():return self.returncode
+        if sys.platform == 'win32':
+            import time
+            parent=self.view_provider()
+            if not parent.InvokeRequired:
+                from System.Windows.Forms import Application
+                deadline=time.monotonic()+timeout if timeout is not None else float('inf')
+                while not self.done.is_set():
+                    if time.monotonic()>=deadline:raise subprocess.TimeoutExpired('campus-native-host',timeout)
+                    Application.DoEvents();self.done.wait(.01)
+            elif not self.done.wait(timeout):raise subprocess.TimeoutExpired('campus-native-host',timeout)
+            return self.returncode
         import Foundation,time
         if Foundation.NSThread.isMainThread():
             deadline=time.monotonic()+timeout if timeout is not None else float('inf')

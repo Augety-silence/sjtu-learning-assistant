@@ -1,0 +1,377 @@
+"""在隔离账户中验收真实 Windows 校园 WebView2；仅使用本地合成页面。"""
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import shutil
+import sys
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+
+CHECK_NAMES = (
+    "native_created", "loopback_navigation_only", "navigation_completed",
+    "document_rendered", "no_application_bridge", "http_only_cookie",
+    "private_cookie_roundtrip", "transcription_cookie_roundtrip",
+    "public_state_redacted", "profile_isolation", "mounted_in_host",
+    "hidden_keeps_session", "remounted_same_page", "navigation_history",
+    "shutdown_completed",
+)
+
+
+def _report(checks, reason):
+    passed = reason == "ok" and all(checks.values())
+    if reason == "ok" and not passed:
+        reason = "check_failed"
+    return {
+        "schema_version": 1, "result": "passed" if passed else "failed",
+        "reason": reason, "renderer": "edgechromium", "synthetic_only": True,
+        "checks": dict(checks),
+    }
+
+
+def _write_report(output, value):
+    try:
+        with Path(output).open("x", encoding="utf-8") as stream:
+            json.dump(value, stream, ensure_ascii=False, sort_keys=True)
+            stream.write("\n")
+        return True
+    except OSError:
+        return False
+
+
+def _wait(predicate, timeout=10.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        time.sleep(0.04)
+    raise TimeoutError("合成原生验收超时")
+
+
+def _on_ui(host, operation):
+    from System import Action
+    result = []
+    errors = []
+
+    def apply():
+        try:
+            result.append(operation())
+        except Exception as error:
+            errors.append(error)
+
+    if host.InvokeRequired:
+        host.Invoke(Action(apply))
+    else:
+        apply()
+    if errors:
+        raise errors[0]
+    return result[0]
+
+
+def _native_host(window):
+    from webview.platforms.winforms import BrowserView
+    host = BrowserView.instances.get(window.uid)
+    if host is None:
+        raise RuntimeError("合成原生宿主尚未就绪")
+    return host
+
+
+def _evaluate_main(host, browser, source):
+    """在页面主世界检查桥接，避免隔离世界中的假阴性。"""
+    from System import Action, String
+    from System.Threading.Tasks import Task, TaskScheduler
+    ready = threading.Event()
+    values = []
+
+    def start():
+        scheduler = TaskScheduler.FromCurrentSynchronizationContext()
+
+        def finished(task):
+            try:
+                values.append(json.loads(str(task.Result)))
+            except Exception:
+                values.append(None)
+            ready.set()
+
+        browser.web.ExecuteScriptAsync(source).ContinueWith(
+            Action[Task[String]](finished), scheduler,
+        )
+
+    _on_ui(host, start)
+    if not ready.wait(10):
+        raise TimeoutError("合成页面未返回结果")
+    return values[0]
+
+
+def _native_cookies(host, browser, url):
+    from System import Action
+    from System.Collections.Generic import List
+    from System.Threading.Tasks import Task, TaskScheduler
+    from Microsoft.Web.WebView2.Core import CoreWebView2Cookie
+    ready = threading.Event()
+    rows = []
+    errors = []
+
+    def start():
+        scheduler = TaskScheduler.FromCurrentSynchronizationContext()
+
+        def finished(task):
+            try:
+                rows.extend({
+                    "name": str(cookie.Name), "value": str(cookie.Value),
+                    "http_only": bool(cookie.IsHttpOnly),
+                } for cookie in task.Result)
+            except Exception as error:
+                errors.append(error)
+            ready.set()
+
+        browser.web.CoreWebView2.CookieManager.GetCookiesAsync(url).ContinueWith(
+            Action[Task[List[CoreWebView2Cookie]]](finished), scheduler,
+        )
+
+    _on_ui(host, start)
+    if not ready.wait(10) or errors:
+        raise TimeoutError("合成 Cookie 未返回")
+    return rows
+
+
+class _Fixture:
+    def __init__(self, nonce):
+        self.nonce = nonce
+        self.requests = []
+        fixture = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                path = urlsplit(self.path).path
+                fixture.requests.append(path)
+                if path == "/login":
+                    self.send_response(302)
+                    self.send_header("Location", "/first")
+                    self.send_header("Set-Cookie", f"synthetic_http_only={nonce}; Path=/; HttpOnly; SameSite=Lax")
+                    self.end_headers()
+                    return
+                if path not in {"/first", "/second", "/favicon.ico"}:
+                    self.send_error(404)
+                    return
+                body = ("<!doctype html><meta charset=utf-8><title>合成校园页面</title>"
+                        f"<p id=synthetic-marker>{nonce}:{path}</p>"
+                        "<input id=synthetic-password type=password value=synthetic-untouched>").encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *arguments):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+
+    def start(self):
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def _exercise(root, window, fixture, checks):
+    from .campus_web import CampusWebService
+    from .campus_web_native_host import native_launcher
+    from Microsoft.Web.WebView2.Core import CoreWebView2WebResourceContext
+    from System.Windows.Forms import Application
+
+    service = CampusWebService(root, launcher=native_launcher(lambda: _native_host(window)))
+    process = None
+    browser = None
+    host = _native_host(window)
+    reason = "native_startup_failed"
+    try:
+        process = service.launcher(
+            ["--profile", "default", "--site", "web"],
+            env={"SJTU_APP_SUPPORT_DIR": str(root)},
+        )
+        _wait(lambda: process.browser is not None and process.poll() is None)
+        browser = process.browser
+        _wait(lambda: _on_ui(host, lambda: browser.web.CoreWebView2 is not None))
+        checks["native_created"] = service.supported is True and _on_ui(host, lambda: Application.OpenForms.Count == 1)
+        service.processes["default"] = process
+        service.states["default"] = {"phase": "opening", "site": "web", "host": ""}
+        threading.Thread(target=service._read_events, args=("default", process), daemon=True).start()
+
+        guard = {"installed": False, "allowed": 0, "blocked": 0}
+
+        def install_guard():
+            core = browser.web.CoreWebView2
+
+            def requested(sender, arguments):
+                parts = urlsplit(str(arguments.Request.Uri))
+                if parts.scheme == "http" and parts.hostname == "127.0.0.1" and parts.port == fixture.server.server_port:
+                    guard["allowed"] += 1
+                else:
+                    guard["blocked"] += 1
+                    arguments.Response = core.Environment.CreateWebResourceResponse(None, 403, "Blocked", "Content-Type: text/plain")
+
+            core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All)
+            core.WebResourceRequested += requested
+            browser._synthetic_request_guard = requested
+            guard["installed"] = True
+
+        _on_ui(host, install_guard)
+        reason = "navigation_failed"
+        service.navigate("web", "default", "url", fixture.url + "/login")
+        _wait(lambda: any(row.get("phase") == "loaded" for row in service.status()["states"]))
+        checks["navigation_completed"] = True
+        marker = json.dumps(fixture.nonce + ":/first")
+        _wait(lambda: _evaluate_main(host, browser, f"document.querySelector('#synthetic-marker')?.textContent === {marker}") is True)
+        checks["document_rendered"] = True
+        checks["no_application_bridge"] = _evaluate_main(host, browser, "typeof window.pywebview === 'undefined' && typeof window.__sjtuDesktopBridge === 'undefined'") is True
+        checks["no_application_bridge"] = checks["no_application_bridge"] and _on_ui(host, lambda: not browser.web.CoreWebView2.Settings.IsWebMessageEnabled and not browser.web.CoreWebView2.Settings.AreHostObjectsAllowed)
+        checks["loopback_navigation_only"] = guard["installed"] and guard["allowed"] > 0 and guard["blocked"] == 0
+
+        reason = "cookie_failed"
+        rows = _native_cookies(host, browser, fixture.url)
+        checks["http_only_cookie"] = any(row["name"] == "synthetic_http_only" and row["value"] == fixture.nonce and row["http_only"] for row in rows)
+        checks["http_only_cookie"] = checks["http_only_cookie"] and _evaluate_main(host, browser, "!document.cookie.includes('synthetic_http_only')") is True
+
+        def inject_campus_cookies():
+            manager = browser.web.CoreWebView2.CookieManager
+            for domain, name in (("my.sjtu.edu.cn", "SYNTHETIC_MODEL_SELF_TEST"), ("translate.sjtu.edu.cn", "SYNTHETIC_TRANSCRIPTION_SELF_TEST")):
+                cookie = manager.CreateCookie(name, fixture.nonce, domain, "/")
+                cookie.IsHttpOnly = True
+                cookie.IsSecure = True
+                manager.AddOrUpdateCookie(cookie)
+
+        _on_ui(host, inject_campus_cookies)
+        private = browser.live_cookie_rows(timeout=5.0)
+        checks["private_cookie_roundtrip"] = any(row.get("name") == "SYNTHETIC_MODEL_SELF_TEST" and row.get("value") == fixture.nonce and row.get("http_only") is True for row in private)
+        model = service.school_model_cookie_snapshot()
+        checks["private_cookie_roundtrip"] = checks["private_cookie_roundtrip"] and any(row.get("name") == "SYNTHETIC_MODEL_SELF_TEST" and row.get("value") == fixture.nonce for row in model)
+        transcription = service.transcription_cookie_snapshot()
+        checks["transcription_cookie_roundtrip"] = any(row.get("name") == "SYNTHETIC_TRANSCRIPTION_SELF_TEST" and row.get("value") == fixture.nonce for row in transcription)
+        checks["public_state_redacted"] = fixture.nonce not in json.dumps(service.status())
+
+        secondary = service.launcher(["--profile", "secondary", "--site", "web"], env={"SJTU_APP_SUPPORT_DIR": str(root)})
+        service.processes["secondary"] = secondary
+        _wait(lambda: secondary.browser is not None)
+        _wait(lambda: _on_ui(host, lambda: secondary.browser.web.CoreWebView2 is not None))
+        checks["profile_isolation"] = not any(row.get("value") == fixture.nonce for row in secondary.browser.live_cookie_rows(timeout=5.0))
+
+        reason = "mount_failed"
+        rect = {"x": 20, "y": 60, "width": 700, "height": 440}
+        original = browser.web
+        def viewport_size():
+            client = getattr(host, "webview", host).ClientSize
+            return {"width": int(client.Width), "height": int(client.Height)}
+        service.mount("web", "default", rect, viewport=_on_ui(host, viewport_size), fit_content=True)
+        _wait(lambda: _on_ui(host, lambda: browser.host_container.Parent == host and browser.host_container.Visible))
+        checks["mounted_in_host"] = _on_ui(host, lambda: browser.web.Parent == browser.host_container and browser.host_container.Width == 700 and browser.host_container.Height == 440 and Application.OpenForms.Count == 1)
+        service.mount("web", "default", rect, visible=False)
+        _wait(lambda: _on_ui(host, lambda: not browser.host_container.Visible))
+        checks["hidden_keeps_session"] = process.poll() is None and browser.web is original and bool(browser.live_cookie_rows(timeout=5.0))
+        service.mount("web", "default", rect)
+        _wait(lambda: _on_ui(host, lambda: browser.host_container.Visible))
+        checks["remounted_same_page"] = browser.web is original and _evaluate_main(host, browser, f"document.querySelector('#synthetic-marker')?.textContent === {marker}") is True
+
+        reason = "navigation_failed"
+        service.navigate("web", "default", "url", fixture.url + "/second")
+        second_marker = json.dumps(fixture.nonce + ":/second")
+        _wait(lambda: _evaluate_main(host, browser, f"document.querySelector('#synthetic-marker')?.textContent === {second_marker}") is True)
+        service.navigate("web", "default", "back")
+        _wait(lambda: _evaluate_main(host, browser, f"document.querySelector('#synthetic-marker')?.textContent === {marker}") is True)
+        checks["navigation_history"] = True
+        checks["loopback_navigation_only"] = checks["loopback_navigation_only"] and guard["blocked"] == 0
+        reason = "ok"
+    finally:
+        try:
+            service.close()
+            checks["shutdown_completed"] = bool(service.processes) and all(item.poll() == 0 for item in service.processes.values()) and (browser is None or _on_ui(host, lambda: browser.web is None or browser.web.IsDisposed or browser.host_container.IsDisposed))
+        except Exception:
+            checks["shutdown_completed"] = False
+        if not checks["shutdown_completed"] and reason == "ok":
+            reason = "shutdown_failed"
+    return reason
+
+
+def run_self_test(output: Path) -> int:
+    """固定 CLI 模式调用；结果仅包含有限的布尔检查，不返回正文或 Cookie。"""
+    output = Path(output)
+    checks = dict.fromkeys(CHECK_NAMES, False)
+    if output.exists() or not output.parent.is_dir():
+        return 2
+    if sys.platform != "win32":
+        _write_report(output, _report(checks, "unsupported_platform"))
+        return 2
+    root = Path(tempfile.mkdtemp(prefix="sjtu-windows-campus-self-test-", dir=output.parent))
+    (root / "campus-web-local-test.json").write_text(json.dumps({"session_cache": "local_test", "web_access": "full"}), encoding="utf-8")
+    environment = {key: os.environ.get(key) for key in ("SJTU_APP_SUPPORT_DIR", "SJTU_VERSION_ROOT", "PYTHON_KEYRING_BACKEND")}
+    os.environ["SJTU_APP_SUPPORT_DIR"] = str(root)
+    os.environ.pop("SJTU_VERSION_ROOT", None)
+    os.environ["PYTHON_KEYRING_BACKEND"] = "keyring.backends.fail.Keyring"
+    fixture = _Fixture(secrets.token_hex(16))
+    fixture.start()
+    result = {"reason": "native_startup_failed"}
+    report_lock = threading.Lock()
+
+    def timeout():
+        with report_lock:
+            _write_report(output, _report(checks, "timeout"))
+        os._exit(1)
+
+    watchdog = threading.Timer(75.0, timeout)
+    watchdog.daemon = True
+    watchdog.start()
+    try:
+        import webview
+        window = webview.create_window("合成 Windows 校园浏览器验收", html="<!doctype html><title>合成验收容器</title>", width=960, height=640, js_api=None)
+
+        def worker():
+            try:
+                result["reason"] = _exercise(root, window, fixture, checks)
+            except TimeoutError:
+                result["reason"] = "timeout"
+            except Exception:
+                result["reason"] = "native_startup_failed"
+            finally:
+                window.destroy()
+
+        webview.start(worker, gui="edgechromium", private_mode=True, storage_path=str(root / "host-profile"), debug=False, http_server=False)
+    except Exception:
+        result["reason"] = "native_startup_failed"
+    finally:
+        watchdog.cancel()
+        fixture.close()
+        deadline = time.monotonic() + 15
+        while True:
+            try:
+                shutil.rmtree(root)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    result["reason"] = "shutdown_failed"
+                    break
+                time.sleep(0.1)
+        for key, previous in environment.items():
+            if previous is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = previous
+    value = _report(checks, result["reason"])
+    with report_lock:
+        written = _write_report(output, value)
+    return 0 if written and value["result"] == "passed" else 1
+
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, required=True)
+    raise SystemExit(run_self_test(parser.parse_args().output))

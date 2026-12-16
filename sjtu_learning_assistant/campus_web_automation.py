@@ -20,6 +20,15 @@ from .campus_web import CampusWebError, SITES, address_target, validate_profile,
 from .sensitive_config import SensitiveConfigVault
 
 MAX_MESSAGE = 250_000
+_LOCAL_BROKERS = {}
+_LOCAL_BROKERS_LOCK = threading.RLock()
+
+def _in_process_transport():
+    return os.name != 'posix'
+
+def _broker_key(root):
+    return os.path.normcase(str(Path(root).resolve()))
+
 from .shuiyuan import TOOL_NAMES as SHUIYUAN_TOOLS
 
 TOOL_NAMES = ('campus_web_status', 'campus_web_open', 'campus_web_navigate', 'campus_web_read', 'campus_web_download', 'propose_campus_web_action', 'campus_web_read_export', 'campus_survey_read', 'propose_campus_survey_save', 'propose_campus_survey_publish', 'jaccount_api_status', 'jaccount_api_read') + SHUIYUAN_TOOLS
@@ -80,11 +89,48 @@ def _receive(stream):
 
 
 class CampusWebClient:
-    def __init__(self, root): self.path=socket_path(root) if os.name=='posix' else None
+    def __init__(self, root):
+        self.key = _broker_key(root)
+        self.path = None if _in_process_transport() else socket_path(root)
+
+    def _local_call(self, raw, operation):
+        with _LOCAL_BROKERS_LOCK:
+            broker = _LOCAL_BROKERS.get(self.key)
+        if broker is None:
+            raise CampusWebError('本机网页执行未连接，请保持桌面应用运行并打开校内网页。', category='connection')
+        cancel_check = None
+        if operation in SHUIYUAN_TOOLS:
+            from .ai_runtime import current_cancellation_check
+            cancel_check = current_cancellation_check()
+        try:
+            result = {'result': broker.dispatch(_receive(io.BytesIO(raw)), cancel_check=cancel_check)}
+        except CampusWebError as error:
+            result = {'error': str(error)[:240], 'category': error.category, 'retryable': error.retryable}
+        except (ValueError, KeyError):
+            result = {'error': '网页执行未完成，请重新读取页面或检查登录。'}
+        return _receive(io.BytesIO(_json(result)))
+
 
     def call(self, operation, arguments=None, scope=''):
-        if self.path is None: raise CampusWebError('当前系统尚不支持应用内网页执行。', category='unsupported')
         request = _json({'operation':operation,'arguments':arguments or {},'scope':scope})
+        try:
+            if self.path is None:
+                response = self._local_call(request, operation)
+            else:
+                response = self._socket_call(request, operation)
+        except CampusWebError:
+            raise
+        except OSError:
+            raise CampusWebError('本机网页执行未连接，请保持桌面应用运行并打开校内网页。', category='connection') from None
+        except ValueError:
+            raise CampusWebError('本机网页返回的消息无效，请重新读取页面。', category='protocol') from None
+        if 'error' in response:
+            raise CampusWebError(response['error'], category=response.get('category', 'execution'), retryable=response.get('retryable', False))
+        if 'result' not in response:
+            raise CampusWebError('本机网页返回的消息缺少结果。', category='protocol')
+        return response['result']
+
+    def _socket_call(self, request, operation):
         try:
             parent=self.path.parent.stat()
             if parent.st_uid != os.getuid() or stat.S_IMODE(parent.st_mode)!=0o700: raise OSError('private directory required')
@@ -114,19 +160,14 @@ class CampusWebClient:
             raise CampusWebError('本机网页执行未连接，请保持桌面应用运行并打开校内网页。', category='connection') from None
         except ValueError:
             raise CampusWebError('本机网页返回的消息无效，请重新读取页面。', category='protocol') from None
-        # 服务的业务错误在传输异常捕获之外处理，不能覆盖为“未连接”。
-        if 'error' in response:
-            raise CampusWebError(response['error'], category=response.get('category', 'execution'), retryable=response.get('retryable', False))
-        if 'result' not in response:
-            raise CampusWebError('本机网页返回的消息缺少结果。', category='protocol')
-        return response['result']
+        return response
 
     def get(self, identity, scope): return self.call('proposal_get',{'proposal_id':identity},scope)
     def act(self, identity, scope, action): return self.call('proposal_'+action,{'proposal_id':identity},scope)
 
 
 class CampusWebBroker:
-    """仅私有Unix socket，确认写入只从桌面卡片入口调用；无网络端口。"""
+    """POSIX 私有 socket / Windows 进程内调度；不开放网络端口。"""
     def __init__(self, root, service_provider, *, access_provider=lambda: "confirm", acceptance_provider=None, receipt_recorder=None):
         self.root=Path(root);self.path=socket_path(root); self.provider=service_provider; self.server=None; self.access_provider=access_provider
         from .campus_questionnaire import QuestionnaireService
@@ -137,8 +178,13 @@ class CampusWebBroker:
         self.vault=SensitiveConfigVault(); self.rows={}; self.lock=threading.RLock();self.acceptance_provider=acceptance_provider;self.receipt_recorder=receipt_recorder
 
     def start(self):
-        if os.name != 'posix':
-            raise CampusWebError('当前系统尚不支持应用内网页执行。', category='unsupported')
+        if _in_process_transport():
+            with _LOCAL_BROKERS_LOCK:
+                key = _broker_key(self.root)
+                if key in _LOCAL_BROKERS and _LOCAL_BROKERS[key] is not self:
+                    raise CampusWebError('另一个应用实例正在管理网页会话。', category='connection')
+                _LOCAL_BROKERS[key] = self
+            return self
         directory=self.path.parent
         directory.mkdir(mode=0o700,exist_ok=True)
         info=directory.lstat()
@@ -370,6 +416,10 @@ class CampusWebBroker:
         return self.public(row)
 
     def close(self):
+        with _LOCAL_BROKERS_LOCK:
+            key = _broker_key(self.root)
+            if _LOCAL_BROKERS.get(key) is self:
+                del _LOCAL_BROKERS[key]
         if self.server:
             self.server.shutdown();self.server.server_close();self.path.unlink(missing_ok=True)
         self.vault.close()

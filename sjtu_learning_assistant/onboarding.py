@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sys
 import tempfile
 import threading
 import time
@@ -187,6 +188,19 @@ def live_canvas_cookies(campus):
         browser = getattr(process, 'browser', None)
         if browser is None or browser.stopping or process.poll() is not None: return None
         generation = browser.session_generation
+    if sys.platform == 'win32':
+        try:
+            rows = browser.live_cookie_rows(timeout=2.0)
+        except Exception:
+            raise OnboardingError('credential_unavailable') from None
+        with campus.lock:
+            if (campus.closed or campus.processes.get('default') is not process
+                    or browser.stopping or process.poll() is not None
+                    or browser.session_generation != generation):
+                return None
+        if type(rows) is not list:
+            raise OnboardingError('credential_unavailable')
+        return rows
     from PyObjCTools import AppHelper
     import Foundation
     ready, rows = threading.Event(), []

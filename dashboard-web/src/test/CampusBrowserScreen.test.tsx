@@ -207,7 +207,7 @@ describe("CampusBrowserScreen内嵌真实网页", () => {
     vi.restoreAllMocks();
   });
 
-  it("保留已启动会话时立即挂载，只读状态且不重复打开或导航", async () => {
+  it("保留会话先确认内嵌能力，再挂载且不重复打开或导航", async () => {
     let finish!: (value: unknown) => void;
     const onSessionStatus = vi.fn();
     vi.mocked(invoke).mockImplementation((operation) =>
@@ -227,6 +227,19 @@ describe("CampusBrowserScreen内嵌真实网页", () => {
         onClose={vi.fn()}
       />,
     );
+    expect(screen.queryByLabelText("官方校园网页")).toBeNull();
+    expect(invoke).not.toHaveBeenCalledWith(
+      "campus_web_mount",
+      expect.anything(),
+    );
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("campus_web_status", {}),
+    );
+    finish({
+      supported: true,
+      presentation: "embedded",
+      canvas_connection: { status: "signed_in", site: "canvas" },
+    });
     await waitFor(() =>
       expect(invoke).toHaveBeenCalledWith(
         "campus_web_mount",
@@ -242,9 +255,10 @@ describe("CampusBrowserScreen内嵌真实网页", () => {
             name === "campus_web_open" || name === "campus_web_navigate",
         ),
     ).toBe(false);
-    finish({ canvas_connection: { status: "signed_in", site: "canvas" } });
     await waitFor(() =>
       expect(onSessionStatus).toHaveBeenCalledWith({
+        supported: true,
+        presentation: "embedded",
         canvas_connection: { status: "signed_in", site: "canvas" },
       }),
     );
@@ -609,4 +623,171 @@ describe("引导网页布局", () => {
     expect(viewport?.contains(help)).toBe(false);
     expect(help.textContent).toBe("复制令牌后返回配置");
   });
+});
+
+describe("校园网页能力与失败恢复", () => {
+  it("Windows内嵌普通SSO保留真实登录检查，不以打开成功完成引导", async () => {
+    const complete = vi.fn();
+    let signedIn = false;
+    vi.mocked(invoke).mockImplementation(async (action) => {
+      if (action === "campus_sso_login")
+        return {
+          supported: true,
+          presentation: "embedded",
+          site: "mail",
+        } as never;
+      if (action === "campus_sso_status")
+        return { ...connected, connected: signedIn } as never;
+      return {} as never;
+    });
+    render(
+      <CampusBrowserScreen
+        login
+        connectServices={false}
+        onComplete={complete}
+        onClose={vi.fn()}
+      />,
+    );
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        "campus_web_mount",
+        expect.objectContaining({ visible: true, detached: false }),
+      ),
+    );
+    expect(screen.getByLabelText("官方校园网页")).toBeTruthy();
+    expect(complete).not.toHaveBeenCalled();
+    signedIn = true;
+    fireEvent.click(screen.getByRole("button", { name: "检查登录状态" }));
+    await waitFor(() => expect(complete).toHaveBeenCalledOnce());
+    expect(invoke).not.toHaveBeenCalledWith("campus_sso_connect");
+  });
+
+  it("不支持时没有空网页区域，也不接受模拟已登录状态", async () => {
+    const complete = vi.fn();
+    const close = vi.fn();
+    const unavailable = vi.fn();
+    vi.mocked(invoke).mockImplementation(async (action) =>
+      action === "campus_sso_login"
+        ? ({ supported: false, presentation: "unavailable" } as never)
+        : (connected as never),
+    );
+    render(
+      <CampusBrowserScreen
+        login
+        onComplete={complete}
+        onUnavailable={unavailable}
+        onClose={close}
+      />,
+    );
+    await screen.findByText("官方网页暂未打开");
+    expect(screen.queryByLabelText("官方校园网页")).toBeNull();
+    expect(invoke).not.toHaveBeenCalledWith(
+      "campus_web_mount",
+      expect.anything(),
+    );
+    expect(invoke).not.toHaveBeenCalledWith("campus_sso_status");
+    expect(complete).not.toHaveBeenCalled();
+    expect(unavailable).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it.each(["detached", "external"])(
+    "%s普通登录可重新打开和检查但不挂载",
+    async (presentation) => {
+      let opens = 0;
+      vi.mocked(invoke).mockImplementation(async (action) => {
+        if (action === "campus_sso_login") {
+          opens++;
+          return { supported: true, presentation } as never;
+        }
+        return { connected: false } as never;
+      });
+      render(<CampusBrowserScreen login onClose={vi.fn()} />);
+      await screen.findByText(
+        presentation === "external"
+          ? "官方页面已在系统浏览器打开"
+          : "官方页面已在独立窗口打开",
+      );
+      expect(screen.queryByLabelText("官方校园网页")).toBeNull();
+      expect(invoke).not.toHaveBeenCalledWith(
+        "campus_web_mount",
+        expect.anything(),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "检查登录状态" }));
+      await waitFor(() =>
+        expect(invoke).toHaveBeenCalledWith("campus_sso_status"),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "重新打开登录页" }));
+      await waitFor(() => expect(opens).toBe(2));
+      expect(invoke).not.toHaveBeenCalledWith(
+        "campus_web_mount",
+        expect.anything(),
+      );
+    },
+  );
+
+  it("挂载失败移除空区域并允许返回，清理仍发送隐藏租约", async () => {
+    const close = vi.fn();
+    vi.mocked(invoke).mockImplementation(async (action, args) => {
+      if (action === "campus_web_open")
+        return { supported: true, presentation: "embedded" } as never;
+      if (action === "campus_web_mount" && args?.visible)
+        throw new Error("Windows校园网页控件无法连接");
+      return {} as never;
+    });
+    render(<CampusBrowserScreen onClose={close} />);
+    await screen.findByText("Windows校园网页控件无法连接");
+    expect(screen.queryByLabelText("官方校园网页")).toBeNull();
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        "campus_web_mount",
+        expect.objectContaining({ visible: false, lease_ms: 4000 }),
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it.each([{}, { supported: false, presentation: "unavailable" }])(
+    "保留会话能力未知或不可用，不按signed_in误判可挂载",
+    async (capability) => {
+      const onSessionStatus = vi.fn();
+      vi.mocked(invoke).mockResolvedValue({
+        ...capability,
+        canvas_connection: { status: "signed_in", site: "canvas" },
+      } as never);
+      render(
+        <CampusBrowserScreen
+          preserveSession
+          site="canvas"
+          onSessionStatus={onSessionStatus}
+          onClose={vi.fn()}
+        />,
+      );
+      await waitFor(() =>
+        expect(invoke).toHaveBeenCalledWith("campus_web_status", {}),
+      );
+      expect(screen.queryByLabelText("官方校园网页")).toBeNull();
+      expect(invoke).not.toHaveBeenCalledWith(
+        "campus_web_mount",
+        expect.anything(),
+      );
+      expect(onSessionStatus).not.toHaveBeenCalled();
+    },
+  );
+});
+
+it("未知显式展示模式不当成内嵌能力", async () => {
+  vi.mocked(invoke).mockResolvedValue({
+    supported: true,
+    presentation: "future-mode",
+  } as never);
+  render(<CampusBrowserScreen onClose={vi.fn()} />);
+  await screen.findByText("官方网页暂未打开");
+  expect(screen.queryByLabelText("官方校园网页")).toBeNull();
+  expect(invoke).not.toHaveBeenCalledWith(
+    "campus_web_mount",
+    expect.anything(),
+  );
 });
