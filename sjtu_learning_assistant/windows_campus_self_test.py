@@ -63,18 +63,29 @@ class _HostTrace:
     """只向 stdout 写有限诊断，不改变 schema 2 的报告字段。"""
     ERROR_NAMES = frozenset(("none", "COMException", "ArgumentException",
         "InvalidOperationException", "ObjectDisposedException",
-        "WebView2RuntimeNotFoundException", "RuntimeError", "OSError",
+        "WebView2RuntimeNotFoundException", "AggregateException", "RuntimeError", "OSError",
         "TimeoutError", "unknown"))
     HRESULTS = frozenset((0x80004004, 0x80004005, 0x80070002,
                          0x80070005, 0x8007007E, 0x8007139F))
     STAGES = frozenset(("shown", "host_resolved", "host_core_available",
-                       "host_core_completed", "host_core_ready", "host_close"))
+        "host_core_completed", "host_core_ready", "host_close", "await_started",
+        "before_show", "host_snapshot", "host_profile", "callback_observer",
+        "environment_callback", "host_core_call_site", "host_core_call_returned",
+        "host_core_call_failed"))
+    BOOL_FIELDS = frozenset(("trace_available", "task_completed", "task_faulted",
+        "task_canceled", "task_state_readable", "host_handle_created", "host_disposed",
+        "control_handle_created", "control_disposed", "core_present", "invoke_required", "profile_matches",
+        "profile_exists", "profile_access_writable", "profile_not_symlink", "private_mode_disabled"))
 
     def __init__(self):
         self.started = time.monotonic()
         self.control = self.handler = None
+        self.await_started = self.await_deadline = None
+        self.after_close = False
+        self.callback_code = self.callback_browser = self.python_probe = None
+        self.previous_trace = self.trace_thread = None
 
-    def emit(self, stage, diagnostics, *, success=True, error=None):
+    def emit(self, stage, diagnostics, *, success=True, error=None, state=None):
         if stage not in self.STAGES:
             return
         name, hresult = "none", None
@@ -92,16 +103,131 @@ class _HostTrace:
             except Exception:
                 pass
         try:
-            elapsed = min(75000, max(0, round((time.monotonic() - self.started) * 1000)))
+            now = time.monotonic()
+            elapsed = min(75000, max(0, round((now - self.started) * 1000)))
             phase = diagnostics.stage if diagnostics.stage in DIAGNOSTIC_STAGES else "not_started"
-            print(json.dumps(dict(type="windows_campus_host", stage=stage,
+            value = dict(type="windows_campus_host", stage=stage,
                 phase=phase, elapsed_ms=elapsed, success=bool(success),
-                error_type=name, hresult=hresult)), flush=True)
+                error_type=name, hresult=hresult, after_close=self.after_close,
+                ui_requested=min(10000, max(0, diagnostics.ui_requested)),
+                ui_completed=min(10000, max(0, diagnostics.ui_completed)))
+            if self.await_started is not None and self.await_deadline is not None:
+                value.update(await_elapsed_ms=min(75000, max(0, round((now - self.await_started) * 1000))),
+                             remaining_ms=min(75000, max(0, round((self.await_deadline - now) * 1000))))
+            if type(state) is dict:
+                value.update({key: flag for key, flag in state.items()
+                              if key in self.BOOL_FIELDS and type(flag) is bool})
+            print(json.dumps(value), flush=True)
         except Exception:
             pass
 
+    def begin_await(self, diagnostics, started, deadline):
+        self.await_started, self.await_deadline = started, deadline
+        self.emit("await_started", diagnostics)
+
+    def snapshot_host(self, host, diagnostics, expected_profile):
+        """只读属性；os.access 仅作为访问提示，不替代生产资料目录验收。"""
+        state = {}
+        try:
+            control = host.webview
+            state.update(host_handle_created=bool(host.IsHandleCreated), host_disposed=bool(host.IsDisposed),
+                         control_handle_created=bool(control.IsHandleCreated), control_disposed=bool(control.IsDisposed),
+                         core_present=control.CoreWebView2 is not None, invoke_required=bool(host.InvokeRequired))
+        except Exception:
+            pass
+        self.emit("host_snapshot", diagnostics, state=state)
+        state = {}
+        try:
+            from webview import _state
+            expected = Path(expected_profile).resolve()
+            actual = Path(str(host.webview.CreationProperties.UserDataFolder)).resolve()
+            state.update(profile_matches=actual == expected and Path(_state["storage_path"]).resolve() == expected,
+                         profile_exists=expected.is_dir(), profile_access_writable=os.access(expected, os.W_OK),
+                         profile_not_symlink=not Path(expected_profile).is_symlink(),
+                         private_mode_disabled=_state["private_mode"] is False)
+        except Exception:
+            pass
+        self.emit("host_profile", diagnostics, state=state)
+
+    def install_callback_observer(self, host, diagnostics):
+        """仅观察 pywebview 5.4 已排队的 Python continuation，不调用原生方法。"""
+        try:
+            browser = host.browser
+            method = browser.setup_webview2_environment
+            code = method.__func__.__code__
+            candidates = [value for value in code.co_consts if type(value) is type(code)
+                          and value.co_name == "_callback"
+                          and set(value.co_names) == {"webview", "EnsureCoreWebView2Async", "Result"}
+                          and value.co_varnames == ("task",)]
+            previous = sys.gettrace()
+            # 不覆盖已有 debugger/profiler；未知依赖代码继续原验收。
+            if len(candidates) != 1 or previous is not None:
+                self.emit("callback_observer", diagnostics, state={"trace_available": False})
+                return
+            self.callback_code, self.callback_browser = candidates[0], browser
+            self.previous_trace, self.trace_thread = previous, threading.get_ident()
+            active = {}
+
+            def observer(frame, event, argument):
+                try:
+                    if frame.f_code is not self.callback_code or frame.f_locals.get("self") is not self.callback_browser:
+                        return None
+                    identity = id(frame)
+                    if event == "call":
+                        active[identity] = {"failed": False, "line_seen": False}
+                        state = {"task_state_readable": False}
+                        try:
+                            task = frame.f_locals["task"]
+                            state = dict(task_completed=bool(task.IsCompleted), task_faulted=bool(task.IsFaulted),
+                                         task_canceled=bool(task.IsCanceled), task_state_readable=True)
+                        except Exception:
+                            pass
+                        self.emit("environment_callback", diagnostics, state=state)
+                    elif event == "line" and identity in active and not active[identity]["line_seen"]:
+                        active[identity]["line_seen"] = True
+                        # 该单语句先读取 task.Result；正常返回才证明 Ensure 已调用并返回。
+                        self.emit("host_core_call_site", diagnostics)
+                    elif event == "exception" and identity in active:
+                        active[identity]["failed"] = True
+                        self.emit("host_core_call_failed", diagnostics, success=False, error=argument[1])
+                    elif event == "return":
+                        value = active.pop(identity, {"failed": True})
+                        if not value["failed"]:
+                            self.emit("host_core_call_returned", diagnostics)
+                        self.restore_callback_observer()
+                    return observer
+                except BaseException:
+                    # 诊断故障绝不能传播到 pywebview 原 continuation。
+                    return None
+
+            self.python_probe = observer
+            sys.settrace(observer)
+            self.emit("callback_observer", diagnostics, state={"trace_available": True})
+        except Exception:
+            self.emit("callback_observer", diagnostics, state={"trace_available": False})
+
+    def restore_callback_observer(self):
+        try:
+            if threading.get_ident() == self.trace_thread and sys.gettrace() is self.python_probe:
+                sys.settrace(self.previous_trace)
+        except Exception:
+            pass
+
+    def before_show(self, window, diagnostics, expected_profile):
+        """5.4 before_show 同步运行于 Form 所在 STA，早于 Show/Application.Run。"""
+        try:
+            host = _native_host(window)
+            self.emit("before_show", diagnostics)
+            self.snapshot_host(host, diagnostics, expected_profile)
+            self.observe(host, diagnostics)
+            self.install_callback_observer(host, diagnostics)
+        except Exception:
+            self.emit("callback_observer", diagnostics, state={"trace_available": False})
+
     def observe(self, host, diagnostics):
         control = host.webview
+        if self.control is control and self.handler is not None:
+            return
         if control.CoreWebView2 is not None:
             self.emit("host_core_available", diagnostics)
             return
@@ -121,6 +247,7 @@ class _HostTrace:
             pass
 
     def detach(self):
+        self.restore_callback_observer()
         try:
             if self.control is not None and self.handler is not None:
                 self.control.CoreWebView2InitializationCompleted -= self.handler
@@ -199,8 +326,11 @@ def _native_host(window):
 
 def _await_host(window, diagnostics, timeout=20.0, *, trace=None):
     """pywebview 先启动 worker，再创建 Form；等待 shown 和主 Core。"""
-    deadline = time.monotonic() + timeout
+    started = time.monotonic()
+    deadline = started + timeout
     diagnostics.mark("shown_wait")
+    if trace is not None:
+        trace.begin_await(diagnostics, started, deadline)
     if not window.events.shown.wait(timeout):
         raise TimeoutError("合成宿主未显示")
     if trace is not None:
@@ -234,8 +364,15 @@ def _await_host(window, diagnostics, timeout=20.0, *, trace=None):
 def _close_host(host, diagnostics, trace=None):
     diagnostics.mark("host_close")
     if trace is not None:
+        trace.after_close = True
         trace.emit("host_close", diagnostics)
-    _on_ui(host, host.Close, diagnostics)
+    def close():
+        try:
+            host.Close()
+        finally:
+            if trace is not None:
+                trace.restore_callback_observer()
+    _on_ui(host, close, diagnostics)
 
 
 def _evaluate_main(host, browser, source, diagnostics=None):
@@ -508,6 +645,7 @@ def run_self_test(output: Path) -> int:
     try:
         import webview
         window = webview.create_window("合成 Windows 校园浏览器验收", html="<!doctype html><title>合成验收容器</title>", width=960, height=640, js_api=None)
+        window.events.before_show += lambda: host_trace.before_show(window, diagnostics, root / "host-profile")
 
         def worker():
             diagnostics.worker_entered = True

@@ -176,3 +176,10 @@ Windows aggregate归并无参数启动、Setup、校园、ASR四份原始报告�
 修复限定Windows可选拖放：每窗口仅一个自有daemon worker，初始化与后续脚本串行执行；DOM回调即时快照本次可信路径/能力token，仅非阻塞提交到最多8项队列。关闭只发停止信号并停止接收，重复初始化不累积线程。Mac及其他平台保留同步路径。故障回归要求初始化和真实第三方DOM非daemon线程都及时返回、测试子进程正常退出；正常可信路径转发、满队列和关闭后拒绝也覆盖。它隔离可选拖放的第三方无界等待，不改变主后端、校园连接或付费任务。
 
 发现此问题后取消尚未发布的候选49920873329，公开tag与7项旧资产保持。下一同提交完整发行重新验收真实Windows主界面和Setup，仍复用v2.1.5，不将取消run计为通过。
+
+
+## e473e97主宿主Core阶段再现与独立验证
+
+Actions49922531964同提交Linux3711项/1380子测试通过、25项平台跳过，前端1438项通过，772个历史提交扫描无命中。Windows运行库准备通过，source宿主shown/host_resolved在5.859秒，407次UI请求全部完成；22.437秒关闭请求后，26.765秒Core完成回调为COMException/E_ABORT。报告failure_stage=host_core、reason=shutdown_failed，尚未创建校园子浏览器；Windows全量/打包/Setup未执行，不能归因于已改的可选拖放或子浏览器目录。Mac仍在执行，其结果另以最终回执记录。
+
+为区分environment创建、同期continuation和Ensure返回后的Core等待，selftest增加有限stdout阶段观察：独立await起点/剩余时间、单一已识别pywebview5.4callback被动trace、task状态/有限异常类型及HResult、主profile与控件布尔状态。before_show只挂观察，不再调用Ensure，未知callback/已有调试trace仅报告不可观察并继续；保存/恢复原线程trace，不改变20秒期限、poll、schema2或重试。未观测callback不代表未调用，profile布尔不替代真实ACL验收。新增独立Windows source smoke复用发行依赖、执行原生宿主与15项导航并保留合成报告，缩短失败诊断等待；完整双端发行仍是公开替换前提。关联五文件127项/379子测试通过。native报告生产源加入发行代码哈希绑定。

@@ -1,0 +1,62 @@
+name: Windows campus source smoke
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - aime/1796044800-sso-210
+    paths:
+      - .github/workflows/windows-campus-smoke.yml
+      - sjtu_learning_assistant/windows_campus_self_test.py
+      - tests/test_windows_campus_self_test.py
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: utf-8
+
+jobs:
+  verify-source-host:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+            requirements-windows.txt
+      - name: Install the same native dependencies as Release preflight
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install -r requirements-dev.txt
+          python -m pip install -r requirements-windows.txt
+      - name: Verify source-host regression contracts
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pytest -q tests/test_windows_campus_self_test.py
+      - name: Run the real Windows host and campus navigation
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m sjtu_learning_assistant.windows_campus_self_test --output "$env:RUNNER_TEMP/windows-campus-source-result.json"
+      - name: Preserve the bounded synthetic source report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-campus-source-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/windows-campus-source-result.json
+          if-no-files-found: warn
+          retention-days: 30

@@ -184,7 +184,7 @@ class WindowsCampusSelfTestTests(unittest.TestCase):
              patch.object(sys, "stdout", output):
             self.assertIs(host, native_test._await_host(window, diagnostics, timeout=0.1, trace=trace))
         events = [json.loads(line) for line in output.getvalue().splitlines()]
-        self.assertEqual(["shown", "host_resolved", "host_core_available", "host_core_ready"],
+        self.assertEqual(["await_started", "shown", "host_resolved", "host_core_available", "host_core_ready"],
                          [value["stage"] for value in events])
         self.assertTrue(all(value["success"] is True for value in events))
         self.assertIsNone(trace.handler)
@@ -209,8 +209,165 @@ class WindowsCampusSelfTestTests(unittest.TestCase):
         self.assertTrue(all(value["phase"] == "host_close" for value in events))
         self.assertIs(False, events[1]["success"])
         self.assertEqual(0x80004004, events[1]["hresult"])
+        self.assertTrue(all(value["after_close"] is True for value in events))
         trace.detach()
         self.assertEqual([], event.handlers)
+
+    def test_await_trace_uses_its_own_origin_and_preserves_schema_two(self):
+        diagnostics = native_test._Diagnostics()
+        diagnostics.mark("shown_wait")
+        output = io.StringIO()
+        with patch.object(native_test.time, "monotonic", side_effect=[100, 106, 107]), patch.object(sys, "stdout", output):
+            trace = native_test._HostTrace()
+            trace.begin_await(diagnostics, 104, 124)
+            trace.emit("shown", diagnostics)
+        events = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual([6000, 7000], [event["elapsed_ms"] for event in events])
+        self.assertEqual([2000, 3000], [event["await_elapsed_ms"] for event in events])
+        self.assertEqual([18000, 17000], [event["remaining_ms"] for event in events])
+        report = native_test._report(dict.fromkeys(native_test.CHECK_NAMES, False), "timeout", diagnostics)
+        self.assertEqual(2, report["schema_version"])
+        self.assertNotIn("await_elapsed_ms", report["diagnostics"])
+
+    def test_before_show_subscribes_on_host_and_records_only_profile_booleans(self):
+        event = CoreEvent()
+        with tempfile.TemporaryDirectory(prefix="synthetic-private-profile-") as directory:
+            profile = Path(directory)
+            control = SimpleNamespace(CoreWebView2=None, CoreWebView2InitializationCompleted=event,
+                IsHandleCreated=True, IsDisposed=False, CreationProperties=SimpleNamespace(UserDataFolder=str(profile)))
+            host = SimpleNamespace(webview=control, IsHandleCreated=True, IsDisposed=False, InvokeRequired=False)
+            diagnostics = native_test._Diagnostics()
+            trace = native_test._HostTrace()
+            output = io.StringIO()
+            state = SimpleNamespace(_state={"storage_path": str(profile), "private_mode": False})
+            with patch.dict(sys.modules, {"webview": state}), patch.object(native_test, "_native_host", return_value=host), \
+                 patch.object(sys, "stdout", output):
+                trace.before_show(object(), diagnostics, profile)
+            events = [json.loads(line) for line in output.getvalue().splitlines()]
+            details = next(value for value in events if value["stage"] == "host_profile")
+            self.assertTrue(details["profile_matches"])
+            self.assertTrue(details["profile_exists"])
+            self.assertTrue(details["profile_access_writable"])
+            self.assertTrue(details["private_mode_disabled"])
+            self.assertEqual(1, len(event.handlers))
+            self.assertIs(False, events[-1]["trace_available"])
+            self.assertNotIn(directory, output.getvalue())
+            trace.detach()
+
+    def test_single_callback_probe_preserves_one_original_ensure_call_and_restores_trace(self):
+        calls = []
+        class Browser:
+            def __init__(self):
+                self.webview = SimpleNamespace(EnsureCoreWebView2Async=lambda value: calls.append(value))
+            def setup_webview2_environment(self):
+                def _callback(task):
+                    self.webview.EnsureCoreWebView2Async(task.Result)
+                return _callback
+        browser = Browser()
+        diagnostics = native_test._Diagnostics()
+        output = io.StringIO()
+        previous = sys.gettrace()
+        try:
+            sys.settrace(None)
+            with patch.object(sys, "stdout", output):
+                trace = native_test._HostTrace()
+                trace.install_callback_observer(SimpleNamespace(browser=browser), diagnostics)
+                callback = browser.setup_webview2_environment()
+                callback(SimpleNamespace(Result="synthetic-env", IsCompleted=True, IsFaulted=False, IsCanceled=False))
+            self.assertIsNone(sys.gettrace())
+        finally:
+            sys.settrace(previous)
+        self.assertEqual(["synthetic-env"], calls)
+        events = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual(["callback_observer", "environment_callback", "host_core_call_site", "host_core_call_returned"],
+                         [value["stage"] for value in events])
+        self.assertIs(True, events[1]["task_completed"])
+        self.assertIs(False, events[1]["task_faulted"])
+        self.assertNotIn("synthetic-env", output.getvalue())
+
+    def test_callback_result_failure_is_distinguished_from_an_ensure_call(self):
+        calls = []
+        class PrivateError(RuntimeError):
+            HResult = 0x80004004
+            def __str__(self):
+                raise AssertionError("private exception text must not be read")
+        class FailedTask:
+            IsCompleted, IsFaulted, IsCanceled = True, True, False
+            @property
+            def Result(self):
+                raise PrivateError("private-cookie")
+        class Browser:
+            webview = SimpleNamespace(EnsureCoreWebView2Async=lambda value: calls.append(value))
+            def setup_webview2_environment(self):
+                def _callback(task):
+                    self.webview.EnsureCoreWebView2Async(task.Result)
+                return _callback
+        previous = sys.gettrace()
+        output = io.StringIO()
+        try:
+            sys.settrace(None)
+            with patch.object(sys, "stdout", output):
+                trace = native_test._HostTrace()
+                browser = Browser()
+                trace.install_callback_observer(SimpleNamespace(browser=browser), native_test._Diagnostics())
+                with self.assertRaises(PrivateError):
+                    browser.setup_webview2_environment()(FailedTask())
+            self.assertIsNone(sys.gettrace())
+        finally:
+            sys.settrace(previous)
+        self.assertEqual([], calls)
+        events = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertIs(True, events[1]["task_faulted"])
+        self.assertEqual("host_core_call_failed", events[-1]["stage"])
+        self.assertEqual(0x80004004, events[-1]["hresult"])
+        self.assertNotIn("private-cookie", output.getvalue())
+
+    def test_observer_skips_unknown_code_and_existing_debugger_without_replacing_native(self):
+        diagnostics = native_test._Diagnostics()
+        output = io.StringIO()
+        with patch.object(sys, "stdout", output), patch.object(sys, "settrace") as settrace:
+            native_test._HostTrace().install_callback_observer(SimpleNamespace(browser=object()), diagnostics)
+        settrace.assert_not_called()
+        self.assertIs(False, json.loads(output.getvalue())["trace_available"])
+        class Browser:
+            def setup_webview2_environment(self):
+                def _callback(task):
+                    self.webview.EnsureCoreWebView2Async(task.Result)
+                return _callback
+        output = io.StringIO()
+        sentinel = object()
+        with patch.object(sys, "stdout", output), patch.object(sys, "gettrace", return_value=sentinel), \
+             patch.object(sys, "settrace") as settrace:
+            native_test._HostTrace().install_callback_observer(SimpleNamespace(browser=Browser()), diagnostics)
+        settrace.assert_not_called()
+        self.assertIs(False, json.loads(output.getvalue())["trace_available"])
+
+    def test_frozen_missing_stdout_and_diagnostic_failure_do_not_change_continuation(self):
+        calls = []
+        class Browser:
+            webview = SimpleNamespace(EnsureCoreWebView2Async=lambda value: calls.append(value))
+            def setup_webview2_environment(self):
+                def _callback(task):
+                    self.webview.EnsureCoreWebView2Async(task.Result)
+                return _callback
+        previous = sys.gettrace()
+        try:
+            sys.settrace(None)
+            trace = native_test._HostTrace()
+            browser = Browser()
+            with patch.object(sys, "stdout", None):
+                trace.install_callback_observer(SimpleNamespace(browser=browser), native_test._Diagnostics())
+                browser.setup_webview2_environment()(SimpleNamespace(Result="first", IsCompleted=True, IsFaulted=False, IsCanceled=False))
+            self.assertIsNone(sys.gettrace())
+            trace = native_test._HostTrace()
+            trace.install_callback_observer(SimpleNamespace(browser=browser), native_test._Diagnostics())
+            with patch.object(trace, "emit", side_effect=RuntimeError("synthetic diagnostic failure")):
+                browser.setup_webview2_environment()(SimpleNamespace(Result="second", IsCompleted=True, IsFaulted=False, IsCanceled=False))
+            trace.restore_callback_observer()
+            self.assertIsNone(sys.gettrace())
+        finally:
+            sys.settrace(previous)
+        self.assertEqual(["first", "second"], calls)
 
     def test_trace_output_or_subscription_failure_does_not_change_host_behavior(self):
         class BrokenOutput:
