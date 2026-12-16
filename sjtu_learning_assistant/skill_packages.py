@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import ntpath
 import os
 import signal
 import stat
@@ -51,6 +52,39 @@ def script_interpreter(suffix: str) -> str:
 
 class SkillPackageError(RuntimeError):
     pass
+
+
+def _stop_timed_out_script(process) -> bool:
+    tree_stopped = False
+    if os.name == 'nt':
+        taskkill = ntpath.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', 'taskkill.exe')
+        try:
+            result = subprocess.run(
+                [taskkill, '/PID', str(process.pid), '/T', '/F'],
+                capture_output=True, timeout=5,
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+            )
+            tree_stopped = result.returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    else:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+            tree_stopped = True
+        except ProcessLookupError:
+            tree_stopped = True
+        except OSError:
+            pass
+    if not tree_stopped:
+        try:
+            process.kill()
+        except OSError:
+            pass
+    try:
+        process.wait(timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return tree_stopped
 
 
 class SkillPackages:
@@ -301,12 +335,14 @@ class SkillPackages:
         private_env=self.local_environment(identity) if row['source']=='user' else {}
         with tempfile.TemporaryFile() as stdout,tempfile.TemporaryFile() as stderr:
             process=subprocess.Popen([interpreter,str(script),*args],cwd=output,stdout=stdout,stderr=stderr,
-                                     start_new_session=os.name!='nt',env=dict(os.environ,**private_env,SJTU_SKILL_ROOT=str(script.parent.parent),SJTU_SKILL_OUTPUT=str(output)))
+                                     start_new_session=os.name!='nt',
+                                     creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0) if os.name=='nt' else 0,
+                                     env=dict(os.environ,**private_env,SJTU_SKILL_ROOT=str(script.parent.parent),SJTU_SKILL_OUTPUT=str(output)))
             try:process.wait(timeout=45)
             except subprocess.TimeoutExpired:
-                if os.name=='nt':subprocess.run(['taskkill','/PID',str(process.pid),'/T','/F'],capture_output=True)
-                else:os.killpg(process.pid,signal.SIGKILL)
-                process.wait();raise SkillPackageError('脚本执行超过45秒，已停止。') from None
+                stopped = _stop_timed_out_script(process)
+                message = '脚本执行超过45秒，已停止。' if stopped else '脚本执行超过45秒，无法确认所有脚本进程已停止，请检查本机任务管理器。'
+                raise SkillPackageError(message) from None
             stdout.seek(0);stderr.seek(0)
             files=[p.relative_to(output).as_posix() for p in output.rglob('*') if p.is_file() and not p.is_symlink()][:100]
             text=stdout.read(16000).decode('utf-8',errors='replace')

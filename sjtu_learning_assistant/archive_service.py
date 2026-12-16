@@ -1826,7 +1826,15 @@ class ArchiveService:
         digest = hashlib.sha256()
         size = 0
         try:
-            with os.fdopen(fd, "wb") as output, self.download_client_factory() as client:
+            try:
+                output = os.fdopen(fd, "wb")
+            except BaseException:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+                raise
+            with output, self.download_client_factory() as client:
                 # 强制移除凭据；每个重定向目标均在发请求之前重新校验。
                 client.headers.pop("Authorization", None)
                 current_url = download_url

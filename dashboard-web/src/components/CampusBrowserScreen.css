@@ -33,3 +33,18 @@
 .campus-browser-presentation { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 12px; min-width: 0; padding: 24px; border: 1px solid var(--v2-line); border-radius: 8px; background: var(--v2-sidebar); align-self: start; }
 .campus-browser-presentation p { margin: 0; overflow-wrap: anywhere; }
 .campus-browser-screen header [role=status] { flex-basis: 240px; }
+
+.campus-browser-guide-disclosure > summary { cursor: pointer; font-size: 14px; line-height: 22px; }
+.campus-browser-guide-disclosure > summary:focus-visible { outline: 2px solid var(--focus-ring, var(--v2-ink)); outline-offset: 2px; }
+.campus-browser-guide-content { display: grid; gap: 12px; margin-top: 12px; }
+@media (max-width: 800px) and (max-height: 650px) {
+  .campus-browser-screen > header { gap: 6px; }
+  .campus-browser-screen > header > [role=status] { order: 1; flex-basis: 100%; }
+  .campus-browser-screen.is-inline .campus-browser-header-content { padding: 4px 10px; }
+  .campus-browser-guide-content { max-height: 90px; overflow: auto; margin-top: 8px; }
+}
+@media (min-width: 600px) and (max-width: 800px) and (max-height: 650px) {
+  .campus-browser-screen.is-inline .campus-browser-workspace.has-guide:has(.campus-browser-guide-disclosure[open]) { grid-template-columns: 224px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+  .campus-browser-workspace.has-guide:has(.campus-browser-guide-disclosure[open]) .campus-browser-header-content { max-height: none; }
+  .campus-browser-workspace.has-guide:has(.campus-browser-guide-disclosure[open]) .campus-browser-guide-content { max-height: none; overflow: visible; }
+}

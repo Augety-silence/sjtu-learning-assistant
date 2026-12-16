@@ -25,7 +25,7 @@ APP = "SJTU Learning Assistant"
 SOURCE_NAME = "FFmpeg-n7.1.3.tar.gz"
 SHARED_NAMES = (SOURCE_NAME, "build_ffmpeg.sh", "verify_ffmpeg.py", "COPYING.LGPLv2.1")
 CODE_PATHS = (
-    "scripts/build_ffmpeg.sh", "scripts/verify_ffmpeg.py",
+    "scripts/build_ffmpeg.sh", "scripts/verify_ffmpeg.py", "scripts/replace_release_assets.py",
     "scripts/prepare_release_evidence.py", "scripts/verify_release_assets.py",
     "scripts/build_macos_app.sh", "scripts/build_macos_dmg.sh",
     "scripts/build_windows_app.ps1", "scripts/verify_macos_bundle.py",
@@ -66,12 +66,14 @@ def project_version():
     raise ValueError("Missing literal __version__")
 
 
-def validate_identity(tag, commit):
+def validate_identity(tag, commit, *, candidate=False):
     version = project_version()
     require(re.fullmatch(r"v" + re.escape(version) + r"(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?", tag), "Tag/version mismatch")
     require(tuple(map(int, version.split("."))) >= (1, 8, 21), "Legacy source-only releases are not eligible")
     require(re.fullmatch(r"[0-9a-f]{40}", commit), "Expected full immutable commit SHA")
-    require(git("rev-parse", "HEAD") == commit == git("rev-parse", f"refs/tags/{tag}^{{commit}}"), "Checkout/tag/release commit mismatch")
+    require(git("rev-parse", "HEAD") == commit, "Checkout/release commit mismatch")
+    if not candidate:
+        require(commit == git("rev-parse", f"refs/tags/{tag}^{{commit}}"), "Checkout/tag/release commit mismatch")
     require(not git("status", "--porcelain", "--untracked-files=all"), "Release checkout has tracked modifications or untracked source files")
     hashes = {}
     for name in CODE_PATHS:
@@ -281,8 +283,8 @@ def write_checksum(path):
     path.with_name(path.name + ".sha256").write_bytes(f"{digest(path)}  {path.name}\n".encode("ascii"))
 
 
-def prepare(tag, commit, platform_name, bundle, stage, artifacts_dir, output):
-    version, code_hashes = validate_identity(tag, commit)
+def prepare(tag, commit, platform_name, bundle, stage, artifacts_dir, output, *, candidate=False):
+    version, code_hashes = validate_identity(tag, commit, candidate=candidate)
     require(sys.platform == {"macos": "darwin", "windows": "win32"}[platform_name], "Evidence requires the native target OS")
     output.mkdir(parents=True, exist_ok=True)
     checks = [execute("ffmpeg_stage", sys.executable, ROOT / "scripts/verify_ffmpeg.py", "--stage", stage),
@@ -340,7 +342,7 @@ def prepare(tag, commit, platform_name, bundle, stage, artifacts_dir, output):
         from verify_release_assets import verify_installer, verify_windows_zip
         verify_installer(output / names[0])
         verify_windows_zip(output / names[1], evidence)
-    require(validate_identity(tag, commit) == (version, code_hashes), "Release code changed during verification")
+    require(validate_identity(tag, commit, candidate=candidate) == (version, code_hashes), "Release code changed during verification")
     require(digest(packaged_binary) == packaged_hash and digest(app_exe) == evidence["application"]["sha256"], "Bundle changed during verification")
     path = output / ("mac-evidence.json" if platform_name == "macos" else "windows-evidence.json")
     path.write_text(json.dumps(evidence, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -351,6 +353,7 @@ def prepare(tag, commit, platform_name, bundle, stage, artifacts_dir, output):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--candidate-commit", action="store_true", help="显式验证替换候选 SHA，保留旧公开 tag 直至全部候选就绪")
     parser.add_argument("--tag", required=True)
     parser.add_argument("--release-commit", required=True)
     parser.add_argument("--platform", choices=("macos", "windows"), required=True)
@@ -360,7 +363,7 @@ def main(argv=None):
     parser.add_argument("--output-dir", type=Path, default=ROOT / "dist/release-evidence")
     args = parser.parse_args(argv)
     try:
-        prepare(args.tag, args.release_commit, args.platform, args.bundle.resolve(), args.stage.resolve(), args.artifacts_dir.resolve(), args.output_dir.resolve())
+        prepare(args.tag, args.release_commit, args.platform, args.bundle.resolve(), args.stage.resolve(), args.artifacts_dir.resolve(), args.output_dir.resolve(), candidate=args.candidate_commit)
     except (OSError, ValueError, KeyError, TypeError, ffmpeg.VerificationError, subprocess.SubprocessError) as exc:
         print(f"Release evidence failed: {exc}", file=sys.stderr)
         return 1

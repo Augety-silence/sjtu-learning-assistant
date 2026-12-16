@@ -3199,6 +3199,52 @@ end run
             pass
 
 
+
+def _bounded_windows_geometry(size, minimum, position, work_area):
+    left, top, width, height = map(int, work_area)
+    if width < 64 or height < 64:
+        raise ValueError('显示器工作区无效')
+    available = (width - 32, height - 32)
+    new_size = tuple(min(max(1, int(value)), limit) for value, limit in zip(size, available))
+    new_minimum = tuple(min(max(1, int(value)), limit) for value, limit in zip(minimum, new_size))
+    bounds = ((left + 16, left + width - 16 - new_size[0]),
+              (top + 16, top + height - 16 - new_size[1]))
+    new_position = tuple(min(max(int(value), low), high) for value, (low, high) in zip(position, bounds))
+    return new_size, new_minimum, new_position
+
+
+def _fit_windows_native_window(native):
+    from System.Drawing import Size, Point
+    from System.Windows.Forms import Screen, FormWindowState
+    if native.IsDisposed or native.WindowState != FormWindowState.Normal:
+        return
+    area = Screen.FromControl(native).WorkingArea
+    size, minimum, position = _bounded_windows_geometry(
+        (native.Width, native.Height), (native.MinimumSize.Width, native.MinimumSize.Height),
+        (native.Left, native.Top), (area.Left, area.Top, area.Width, area.Height),
+    )
+    native.MinimumSize = Size(*minimum)
+    native.Size = Size(*size)
+    native.Location = Point(*position)
+
+
+def _fit_windows_window_to_work_area(window):
+    if sys.platform != 'win32':
+        return
+    try:
+        from System import Action
+        native = getattr(window, 'native', None)
+        if native is None or native.IsDisposed:
+            return
+        def apply():
+            try:
+                _fit_windows_native_window(native)
+            except Exception as error:
+                LOGGER.warning('Windows 工作区适配未完成；exception_type=%s', type(error).__name__)
+        native.BeginInvoke(Action(apply))
+    except Exception as error:
+        LOGGER.warning('Windows 工作区适配未排队；exception_type=%s', type(error).__name__)
+
 def _prepare_desktop_browser_storage() -> Path:
     if sys.platform != 'win32':
         return APP_SUPPORT_DIR / 'webview'
@@ -3372,6 +3418,10 @@ def run_desktop_app() -> int:
                 return instance if sys.platform == 'win32' else instance.webview
             bridge._campus_view_provider = campus_view_provider
             bridge._campus_ui_evaluate = window.evaluate_js
+        if sys.platform == 'win32':
+            shown = getattr(getattr(window, 'events', None), 'shown', None)
+            if shown is not None:
+                shown += lambda *_args: _fit_windows_window_to_work_area(window)
         if windows_frontend:
             windows_frontend.attach(window)
         _install_recording_asr_quit_guard(window, service)

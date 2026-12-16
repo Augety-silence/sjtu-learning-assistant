@@ -7,6 +7,11 @@ on:
         description: Release tag to retry (keep the candidate version; for example v2.0.2)
         required: true
         type: string
+      replace_published:
+        description: Explicitly replace a published release only after both native builds and durable backup pass.
+        required: true
+        type: boolean
+        default: false
       use_local_macos:
         description: Legacy input; must be false. Both native CI builds are required.
         required: true
@@ -39,6 +44,10 @@ jobs:
       version: ${{ steps.identity.outputs.version }}
       use_local_macos: ${{ steps.identity.outputs.use_local_macos }}
       eligible: ${{ steps.draft.outputs.eligible }}
+      replace_published: ${{ steps.identity.outputs.replace_published }}
+      old_tag_object: ${{ steps.draft.outputs.old_tag_object }}
+      old_tag_commit: ${{ steps.draft.outputs.old_tag_commit }}
+      release_lease: ${{ steps.draft.outputs.release_lease }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -51,27 +60,41 @@ jobs:
         id: identity
         env:
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+          REPLACE_PUBLISHED: ${{ github.event_name == 'workflow_dispatch' && inputs.replace_published || false }}
           USE_LOCAL_MACOS: ${{ github.event_name == 'workflow_dispatch' && inputs.use_local_macos }}
         run: |
           set -euo pipefail
           test "$USE_LOCAL_MACOS" = "false" || { printf '%s\n' 'Local proof bypass is disabled; native Mac CI is required.' >&2; exit 1; }
-          COMMIT="$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")"
-          test "$(git rev-parse "$GITHUB_SHA^{commit}")" = "$COMMIT" || { printf '%s\n' 'Dispatch --ref must resolve to the release tag commit.' >&2; exit 1; }
+          CANDIDATE_ARGS=()
+          if test "$REPLACE_PUBLISHED" = "true"; then
+            COMMIT="$(git rev-parse "$GITHUB_SHA^{commit}")"
+            CANDIDATE_ARGS=(--candidate-commit)
+          else
+            COMMIT="$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")"
+            test "$(git rev-parse "$GITHUB_SHA^{commit}")" = "$COMMIT" || { printf '%s\n' 'Dispatch --ref must resolve to the release tag commit.' >&2; exit 1; }
+          fi
           git checkout --detach "$COMMIT"
           VERSION="$(python -c 'from sjtu_learning_assistant import __version__; print(__version__)')"
           printf 'version=%s\n' "$VERSION" >> "$GITHUB_OUTPUT"
-          python scripts/verify_release_assets.py identity --tag "$RELEASE_TAG" --release-commit "$COMMIT"
-          printf 'tag=%s\ncommit=%s\nuse_local_macos=%s\n' "$RELEASE_TAG" "$COMMIT" "$USE_LOCAL_MACOS" >> "$GITHUB_OUTPUT"
+          python scripts/verify_release_assets.py identity --tag "$RELEASE_TAG" --release-commit "$COMMIT" "${CANDIDATE_ARGS[@]}"
+          printf 'tag=%s\ncommit=%s\nuse_local_macos=%s\nreplace_published=%s\n' "$RELEASE_TAG" "$COMMIT" "$USE_LOCAL_MACOS" "$REPLACE_PUBLISHED" >> "$GITHUB_OUTPUT"
       - name: Initialize draft only; leave an existing published release untouched
         id: draft
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.identity.outputs.tag }}
           RELEASE_COMMIT: ${{ steps.identity.outputs.commit }}
+          REPLACE_PUBLISHED: ${{ steps.identity.outputs.replace_published }}
         run: |
+          REPLACE_ARGS=()
+          if test "$REPLACE_PUBLISHED" = "true"; then
+            REPLACE_ARGS=(--replace-published)
+            python scripts/replace_release_assets.py lease --replace-published \
+              --repo "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG" --github-output "$GITHUB_OUTPUT"
+          fi
           python scripts/verify_release_assets.py initialize \
             --repo "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG" --release-commit "$RELEASE_COMMIT" \
-            --github-output "$GITHUB_OUTPUT"
+            --github-output "$GITHUB_OUTPUT" "${REPLACE_ARGS[@]}"
 
   release-checks:
     needs: initialize
@@ -188,6 +211,7 @@ jobs:
     env:
       RELEASE_TAG: ${{ needs.initialize.outputs.tag }}
       RELEASE_COMMIT: ${{ needs.initialize.outputs.commit }}
+      REPLACE_PUBLISHED: ${{ needs.initialize.outputs.replace_published }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Preserve exact recipe bytes across Windows and Mac checkouts
@@ -213,7 +237,9 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           if ((node --version) -ne "v22.22.0") { throw "Node version mismatch" }
           if ((npm --version) -ne "10.9.4") { throw "npm version mismatch" }
-          python scripts/verify_release_assets.py identity --tag $env:RELEASE_TAG --release-commit $env:RELEASE_COMMIT
+          $CandidateArgs = @()
+          if ($env:REPLACE_PUBLISHED -eq "true") { $CandidateArgs += "--candidate-commit" }
+          python scripts/verify_release_assets.py identity --tag $env:RELEASE_TAG --release-commit $env:RELEASE_COMMIT @CandidateArgs
       - uses: msys2/setup-msys2@v2
         with:
           msystem: MINGW64
@@ -253,10 +279,12 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
+          $CandidateArgs = @()
+          if ($env:REPLACE_PUBLISHED -eq "true") { $CandidateArgs += "--candidate-commit" }
           & .venv/Scripts/python.exe scripts/prepare_release_evidence.py --platform windows `
             --tag $env:RELEASE_TAG --release-commit $env:RELEASE_COMMIT `
             --bundle "dist/SJTU Learning Assistant" --stage dist/ffmpeg `
-            --artifacts-dir dist --output-dir dist/release-evidence
+            --artifacts-dir dist --output-dir dist/release-evidence @CandidateArgs
       - name: Preserve native Windows proof internally in this Release run
         uses: actions/upload-artifact@v4
         with:
@@ -265,6 +293,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Upload only Setup EXE and portable ZIP to DRAFT
+        if: needs.initialize.outputs.replace_published != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -284,6 +313,7 @@ jobs:
     env:
       RELEASE_TAG: ${{ needs.initialize.outputs.tag }}
       RELEASE_COMMIT: ${{ needs.initialize.outputs.commit }}
+      REPLACE_PUBLISHED: ${{ needs.initialize.outputs.replace_published }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
@@ -303,7 +333,9 @@ jobs:
         run: |
           test "$(node --version)" = "v22.22.0"
           test "$(npm --version)" = "10.9.4"
-          python scripts/verify_release_assets.py identity --tag "$RELEASE_TAG" --release-commit "$RELEASE_COMMIT"
+          CANDIDATE_ARGS=()
+          if test "$REPLACE_PUBLISHED" = "true"; then CANDIDATE_ARGS=(--candidate-commit); fi
+          python scripts/verify_release_assets.py identity --tag "$RELEASE_TAG" --release-commit "$RELEASE_COMMIT" "${CANDIDATE_ARGS[@]}"
       - name: Build and natively verify app and DMG
         run: |
           scripts/build_macos_app.sh
@@ -311,10 +343,12 @@ jobs:
           .venv/bin/python scripts/check_packaged_mcp.py --bundle "dist/SJTU Learning Assistant.app"
           "dist/SJTU Learning Assistant.app/Contents/MacOS/SJTU Learning Assistant" --office-self-test --output "$GITHUB_WORKSPACE/dist/office-native-check/result.json"
           scripts/build_macos_dmg.sh
+          CANDIDATE_ARGS=()
+          if test "$REPLACE_PUBLISHED" = "true"; then CANDIDATE_ARGS=(--candidate-commit); fi
           .venv/bin/python scripts/prepare_release_evidence.py --platform macos \
             --tag "$RELEASE_TAG" --release-commit "$RELEASE_COMMIT" \
             --bundle "dist/SJTU Learning Assistant.app" --stage dist/ffmpeg \
-            --artifacts-dir dist --output-dir dist/release-evidence
+            --artifacts-dir dist --output-dir dist/release-evidence "${CANDIDATE_ARGS[@]}"
       - name: Package verified native Mac app as ZIP
         run: |
           .venv/bin/python scripts/package_macos_zip.py "dist/SJTU Learning Assistant.app" "dist/SJTU-Learning-Assistant-${{ needs.initialize.outputs.version }}-macOS-arm64.zip"
@@ -334,6 +368,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Upload only the native DMG to DRAFT
+        if: needs.initialize.outputs.replace_published != 'true'
         run: |
           .venv/bin/python scripts/verify_release_assets.py upload \
             --repo "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG" --release-commit "$RELEASE_COMMIT" \
@@ -361,6 +396,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Authenticate same-run native proof, verify all three downloaded binaries, then promote
+        if: needs.initialize.outputs.replace_published != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.initialize.outputs.tag }}
@@ -373,8 +409,55 @@ jobs:
             --release-run "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" --actor "$RELEASE_ACTOR" \
             --assets-dir dist/release-download
 
+
+      - name: Verify every candidate and back up every old published asset
+        if: needs.initialize.outputs.replace_published == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.initialize.outputs.tag }}
+          RELEASE_COMMIT: ${{ needs.initialize.outputs.commit }}
+          OLD_TAG_OBJECT: ${{ needs.initialize.outputs.old_tag_object }}
+          OLD_TAG_COMMIT: ${{ needs.initialize.outputs.old_tag_commit }}
+          RELEASE_LEASE: ${{ needs.initialize.outputs.release_lease }}
+          RELEASE_ACTOR: ${{ github.actor }}
+        run: |
+          python scripts/replace_release_assets.py prepare --replace-published \
+            --repo "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG" --release-commit "$RELEASE_COMMIT" \
+            --release-run "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" --actor "$RELEASE_ACTOR" \
+            --expected-tag-object "$OLD_TAG_OBJECT" --expected-tag-commit "$OLD_TAG_COMMIT" \
+            --expected-release-lease "$RELEASE_LEASE" --directory dist/published-replacement
+      - name: Persist the complete old release backup before any mutation
+        if: needs.initialize.outputs.replace_published == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: SJTU-published-backup-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            dist/published-replacement/backup
+            dist/published-replacement/release-before.json
+            dist/published-replacement/transaction.json
+          if-no-files-found: error
+          retention-days: 90
+          compression-level: 0
+      - name: Apply the tag lease and replace published bytes with rollback
+        if: needs.initialize.outputs.replace_published == 'true'
+        id: replace
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python scripts/replace_release_assets.py apply --replace-published --retarget-tag \
+            --directory dist/published-replacement
+      - name: Preserve replacement or rollback state
+        if: always() && needs.initialize.outputs.replace_published == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: SJTU-published-transaction-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist/published-replacement/transaction.json
+          if-no-files-found: warn
+          retention-days: 90
+
   publish-macos-zip:
     needs: [initialize, macos-release, publish-release]
+    if: needs.initialize.outputs.replace_published != 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -397,6 +480,7 @@ jobs:
 
   publish-source:
     needs: [initialize, publish-release, publish-macos-zip]
+    if: needs.initialize.outputs.replace_published != 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write

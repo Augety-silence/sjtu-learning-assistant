@@ -621,7 +621,7 @@ describe("引导网页布局", () => {
     const viewport = view.container.querySelector(".campus-login-viewport");
     expect(help.parentElement).toBe(viewport?.parentElement);
     expect(viewport?.contains(help)).toBe(false);
-    expect(help.textContent).toBe("复制令牌后返回配置");
+    expect(within(help).getByText("复制令牌后返回配置")).toBeTruthy();
   });
 });
 
@@ -790,4 +790,133 @@ it("未知显式展示模式不当成内嵌能力", async () => {
     "campus_web_mount",
     expect.anything(),
   );
+});
+
+describe("校园网页窄矮窗口操作指引", () => {
+  const setViewport = (width: number, height: number) => {
+    vi.stubGlobal("innerWidth", width);
+    vi.stubGlobal("innerHeight", height);
+    fireEvent(window, new Event("resize"));
+  };
+  const showGuide = () =>
+    render(
+      <CampusBrowserScreen
+        inline
+        site="canvas"
+        headerContent={<p>在官方页面完成账户设置。</p>}
+        onClose={vi.fn()}
+      />,
+    );
+  const disclosure = () =>
+    screen.getByText("操作指引").parentElement as HTMLDetailsElement;
+
+  beforeEach(() => {
+    vi.mocked(invoke).mockResolvedValue({
+      supported: true,
+      presentation: "embedded",
+      states: [],
+    } as never);
+  });
+
+  it.each([
+    [800, 600],
+    [760, 512],
+    [640, 480],
+  ])("%d×%d默认收起，展开后仍可手动检查连接", async (width, height) => {
+    setViewport(width, height);
+    showGuide();
+    await screen.findByLabelText("官方校园网页");
+    expect(disclosure().open).toBe(false);
+    const browser = screen.getByRole("region", { name: "校内网页" });
+    expect(
+      within(browser.querySelector("header") as HTMLElement).queryByRole(
+        "button",
+        { name: "检查连接状态" },
+      ),
+    ).toBeNull();
+    fireEvent.click(screen.getByText("操作指引"));
+    expect(disclosure().open).toBe(true);
+    const checks = vi
+      .mocked(invoke)
+      .mock.calls.filter(([action]) => action === "campus_web_status").length;
+    fireEvent.click(screen.getByRole("button", { name: "检查连接状态" }));
+    await waitFor(() =>
+      expect(
+        vi
+          .mocked(invoke)
+          .mock.calls.filter(([action]) => action === "campus_web_status")
+          .length,
+      ).toBeGreaterThan(checks),
+    );
+  });
+
+  it("960×640默认展开，未手动选择时随窗口尺寸收起和恢复", () => {
+    setViewport(960, 640);
+    showGuide();
+    expect(disclosure().open).toBe(true);
+    setViewport(760, 512);
+    expect(disclosure().open).toBe(false);
+    setViewport(960, 640);
+    expect(disclosure().open).toBe(true);
+  });
+
+  it.each(["Enter", " "])("%s展开后resize保留用户选择，仍可收起", (key) => {
+    setViewport(640, 480);
+    showGuide();
+    const summary = screen.getByText("操作指引");
+    summary.focus();
+    fireEvent.keyDown(summary, { key });
+    expect(disclosure().open).toBe(true);
+    setViewport(960, 640);
+    setViewport(640, 480);
+    expect(disclosure().open).toBe(true);
+    fireEvent.keyDown(summary, { key });
+    expect(disclosure().open).toBe(false);
+    setViewport(960, 640);
+    expect(disclosure().open).toBe(false);
+  });
+
+  it.each(["detached", "external"])(
+    "%s仍在主操作区提供手动检查，收起指引不隐藏恢复操作",
+    async (presentation) => {
+      setViewport(640, 480);
+      vi.mocked(invoke).mockResolvedValue({
+        supported: true,
+        presentation,
+        states: [],
+      } as never);
+      showGuide();
+      await screen.findByText(
+        presentation === "external"
+          ? "官方页面已在系统浏览器打开"
+          : "官方页面已在独立窗口打开",
+      );
+      const browser = screen.getByRole("region", { name: "校内网页" });
+      expect(
+        within(browser.querySelector("header") as HTMLElement).getByRole(
+          "button",
+          { name: "检查连接状态" },
+        ),
+      ).toBeTruthy();
+    },
+  );
+
+  it("收起指引后返回与Escape仍可关闭内嵌网页", async () => {
+    setViewport(640, 480);
+    const close = vi.fn();
+    render(
+      <CampusBrowserScreen
+        inline
+        headerContent={<p>在官方页面完成账户设置。</p>}
+        onClose={close}
+      />,
+    );
+    await screen.findByLabelText("官方校园网页");
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    expect(close).toHaveBeenCalledOnce();
+    fireEvent.keyDown(screen.getByRole("region", { name: "校内网页" }), {
+      key: "Escape",
+    });
+    expect(close).toHaveBeenCalledTimes(2);
+  });
 });

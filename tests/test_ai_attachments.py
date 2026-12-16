@@ -214,6 +214,102 @@ class AIManagedFileServiceTests(unittest.TestCase):
         self.assertTrue(service.resolve_controlled_copy(item["id"]).exists())
         self.assertNotIn(str(self.root), json.dumps(revealed, ensure_ascii=False))
 
+    def test_windows_reveal_preserves_separate_path_argument_when_path_has_spaces(self) -> None:
+        from unittest.mock import patch
+        from sjtu_learning_assistant import ai_attachments
+        source = self.root / "source.txt"
+        source.write_text("synthetic attachment", encoding="utf-8")
+        for folder in ("archive_spaceless", "archive with spaces"):
+            with self.subTest(folder=folder):
+                service = AIManagedFileService(self.engine, archive_root=self.root / folder)
+                item = service.ingest(source)
+                controlled = service.resolve_controlled_copy(item["id"])
+                commands = []
+                with patch.object(ai_attachments, "sys", SimpleNamespace(platform="win32")):
+                    result = service.reveal(item["id"], lambda argv, **kwargs: commands.append(argv) or SimpleNamespace(returncode=1))
+                expected = ["explorer.exe", "/select,", str(controlled)] if any(c.isspace() for c in str(controlled)) else ["explorer.exe", f"/select,{controlled}"]
+                self.assertEqual([expected], commands)
+                self.assertEqual("revealed", result["status"])
+                self.assertNotIn(str(self.root), json.dumps(result, ensure_ascii=False))
+
+
+    def test_ingest_stream_initialization_failures_release_source_and_temporary_descriptors(self) -> None:
+        from unittest.mock import patch
+        from sjtu_learning_assistant import ai_attachments
+        source = self.root / '流初始化失败原件.txt'
+        payload = b'preserve controlled source'
+        source.write_bytes(payload)
+        real_open, real_dup, real_fdopen = os.open, os.dup, os.fdopen
+        real_fstat, real_close = os.fstat, os.close
+        for mode in ('wb', 'rb'):
+            with self.subTest(mode=mode):
+                opened = []
+                def track_open(*args, **kwargs):
+                    descriptor = real_open(*args, **kwargs)
+                    opened.append(descriptor)
+                    return descriptor
+                def track_dup(descriptor):
+                    duplicate = real_dup(descriptor)
+                    opened.append(duplicate)
+                    return duplicate
+                def fail_fdopen(descriptor, selected_mode, *args, **kwargs):
+                    if selected_mode == mode:
+                        raise OSError('合成受控复制流初始化失败')
+                    return real_fdopen(descriptor, selected_mode, *args, **kwargs)
+                with patch.object(ai_attachments.os, 'open', side_effect=track_open), \
+                     patch.object(ai_attachments.os, 'dup', side_effect=track_dup), \
+                     patch.object(ai_attachments.os, 'fdopen', side_effect=fail_fdopen):
+                    with self.assertRaisesRegex(AIFileError, '无法安全读取'):
+                        self.service.ingest(source)
+                leaked = []
+                for descriptor in opened:
+                    try:
+                        real_fstat(descriptor)
+                        leaked.append(descriptor)
+                    except OSError:
+                        pass
+                try:
+                    self.assertTrue(opened)
+                    self.assertFalse(leaked, '受控复制失败后仍占用文件描述符')
+                    self.assertEqual(payload, source.read_bytes())
+                    self.assertFalse(list((self.archive / '.ai_attachments' / 'objects').glob('.ingest-*')))
+                    self.assertEqual(0, self.service.list()['count'])
+                finally:
+                    for descriptor in leaked:
+                        real_close(descriptor)
+
+    def test_ingest_controlled_copy_supports_deep_paths_and_preserves_source(self) -> None:
+        source = self.root / '长路径原件.txt'
+        payload = '合成资料目录内的受控副本'.encode('utf-8')
+        source.write_bytes(payload)
+        archive = self.root
+        for level in range(4):
+            archive = archive / ('资料-' + str(level) + '-' + 'a' * 64)
+        service = AIManagedFileService(self.engine, archive_root=archive)
+        item = service.ingest(source)
+        controlled = service.resolve_controlled_copy(item['id'])
+        self.assertGreater(len(str(controlled)), 260)
+        self.assertEqual(payload, controlled.read_bytes())
+        self.assertEqual(payload, source.read_bytes())
+        self.assertNotIn(str(self.root), json.dumps(item, ensure_ascii=False))
+
+    def test_ingest_windows_path_and_lock_failures_preserve_source_and_clean_temporary_copy(self) -> None:
+        from unittest.mock import patch
+        from sjtu_learning_assistant import ai_attachments
+        source = self.root / '失败后保留原件.txt'
+        payload = b'preserve source on Windows filesystem failure'
+        source.write_bytes(payload)
+        for code in (206, 32):
+            with self.subTest(winerror=code):
+                failure = OSError('合成 Windows 文件系统失败')
+                failure.winerror = code
+                with patch.object(ai_attachments.os, 'replace', side_effect=failure):
+                    with self.assertRaisesRegex(AIFileError, '无法安全读取'):
+                        self.service.ingest(source)
+                self.assertEqual(payload, source.read_bytes())
+                self.assertFalse(list((self.archive / '.ai_attachments' / 'objects').glob('.ingest-*')))
+                self.assertEqual(0, self.service.list()['count'])
+
     def test_backup_keeps_controlled_copy_by_default(self) -> None:
         source = self.root / "source-owned.txt"
         payload = b"backup me safely"

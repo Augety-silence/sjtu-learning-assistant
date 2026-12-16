@@ -233,8 +233,8 @@ def verify_windows_zip(path, evidence):
             require(sorted(ffmpeg.pe_imports(binary)) == sorted(manifest["system_dependencies"]), "ZIP PE imports differ from native dependencies")
 
 
-def verify_directory(directory, tag, commit, metadata, provenance):
-    version, code = proof.validate_identity(tag, commit)
+def verify_directory(directory, tag, commit, metadata, provenance, *, candidate=False):
+    version, code = proof.validate_identity(tag, commit, candidate=candidate)
     require(isinstance(provenance, dict) and provenance.get("source_commit") == commit,
             "Authenticated same-run provenance required")
     names = required_names(version)
@@ -327,10 +327,15 @@ def assert_draft(repo, tag, commit):
     return metadata
 
 
-def initialize(repo, tag, commit):
-    proof.validate_identity(tag, commit)
-    require(remote_commit(repo, tag) == commit, "Remote tag/checkout mismatch")
+def initialize(repo, tag, commit, *, replace_published=False):
+    proof.validate_identity(tag, commit, candidate=replace_published)
+    if not replace_published:
+        require(remote_commit(repo, tag) == commit, "Remote tag/checkout mismatch")
     metadata = release_metadata(repo, tag, missing_ok=True)
+    if replace_published:
+        require(metadata is not None and metadata.get("draft") is False, "显式替换要求已存在公开 Release")
+        print("已放行显式替换候选；公开 Release 与旧 tag 保持原状")
+        return True
     if metadata is not None and not metadata["draft"]:
         print("Published release already exists; left untouched")
         return False
@@ -522,6 +527,8 @@ def publish(repo, tag, commit, directory, actor, run_id, attempt, *, recover_pub
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("identity", "initialize", "upload", "verify", "publish"))
+    parser.add_argument("--candidate-commit", action="store_true")
+    parser.add_argument("--replace-published", action="store_true")
     parser.add_argument("--tag", required=True)
     parser.add_argument("--release-commit", required=True)
     parser.add_argument("--repo")
@@ -536,7 +543,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.action == "identity":
-            version, _ = proof.validate_identity(args.tag, args.release_commit)
+            version, _ = proof.validate_identity(args.tag, args.release_commit, candidate=args.candidate_commit)
             print(f"Validated exact tag/commit for app {version}")
         elif args.action == "verify":
             require(args.metadata and args.provenance, "Metadata and provenance context required")
@@ -544,7 +551,7 @@ def main(argv=None):
         else:
             require(args.repo and re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", args.repo), "Explicit owner/repository required")
             if args.action == "initialize":
-                eligible = initialize(args.repo, args.tag, args.release_commit)
+                eligible = initialize(args.repo, args.tag, args.release_commit, replace_published=args.replace_published)
                 if args.github_output:
                     with args.github_output.open("a", encoding="utf-8") as stream:
                         stream.write("eligible=" + str(eligible).lower() + "\n")

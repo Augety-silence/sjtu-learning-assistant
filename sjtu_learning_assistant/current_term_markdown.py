@@ -38,7 +38,15 @@ def safe_path(root: Path, relative: str = '') -> Path:
 
 def file_fingerprint(path: Path) -> dict:
     fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_BINARY', 0))
-    with os.fdopen(fd, 'rb') as stream:
+    try:
+        stream = os.fdopen(fd, 'rb')
+    except BaseException:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        raise
+    with stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_FILE_BYTES:
             raise ValueError('转换对象不是普通文件或超过上限。')

@@ -216,3 +216,103 @@ def test_running_queue_discovers_new_current_term_file_and_stops_cleanly(setup):
         assert downloader.call_count==2 and len(ready_records(engine,root))==2
     finally: worker.close()
     assert not worker._thread.is_alive()
+
+
+def test_fingerprint_stream_initialization_failure_releases_owned_descriptor(tmp_path, monkeypatch):
+    import os
+    from sjtu_learning_assistant import current_term_markdown
+    source = tmp_path / '合成原件.txt'
+    payload = '原件必须保留'.encode('utf-8')
+    source.write_bytes(payload)
+    opened = []
+    real_open, real_fstat, real_close = os.open, os.fstat, os.close
+    failure = OSError('合成流初始化失败')
+    def track_open(*args, **kwargs):
+        descriptor = real_open(*args, **kwargs)
+        opened.append(descriptor)
+        return descriptor
+    monkeypatch.setattr(current_term_markdown.os, 'open', track_open)
+    monkeypatch.setattr(current_term_markdown.os, 'fdopen', Mock(side_effect=failure))
+    with pytest.raises(OSError) as caught:
+        file_fingerprint(source)
+    assert caught.value is failure
+    leaked = []
+    for descriptor in opened:
+        try:
+            real_fstat(descriptor)
+            leaked.append(descriptor)
+        except OSError:
+            pass
+    try:
+        assert opened and not leaked, '流初始化失败后仍占用原件描述符'
+        assert source.read_bytes() == payload
+    finally:
+        for descriptor in leaked:
+            real_close(descriptor)
+
+
+@pytest.mark.parametrize('phase', ('download', 'conversion'))
+def test_service_close_drains_blocked_local_worker_preserves_checkpoint_and_restart(setup, phase):
+    from threading import Event, Thread
+    from types import SimpleNamespace
+    from sjtu_learning_assistant.dashboard_service import DashboardService
+    engine, root, settings, downloader, make = setup
+    entered, release, closed, client_closed = Event(), Event(), Event(), Event()
+    close_errors = []
+    original = root / '用户自己的原件.txt'
+    original.write_text('永不自动清理', encoding='utf-8')
+    before = file_fingerprint(original)
+    download = downloader.side_effect
+    def block_after_download(*args):
+        result = download(*args)
+        if phase == 'download':
+            entered.set()
+            assert release.wait(5), '测试下载屏障未释放'
+        return result
+    def block_after_conversion(*args):
+        result = convert_local(*args)
+        if phase == 'conversion':
+            entered.set()
+            assert release.wait(5), '测试转换屏障未释放'
+        return result
+    downloader.side_effect = block_after_download
+    worker = make(converter=block_after_conversion)
+    store = SettingsStore(root.parent / 'close-settings.json')
+    store.save(settings)
+    service = DashboardService(engine, settings_store=store, local_projects_path=root.parent / 'projects.json')
+    service._canvas_client = SimpleNamespace(close=client_closed.set)
+    service._current_term_md_instance = worker
+    def close_service():
+        try:
+            service.close()
+        except BaseException as exc:
+            close_errors.append(exc)
+        finally:
+            closed.set()
+    closer = Thread(target=close_service, daemon=True)
+    worker.start()
+    try:
+        assert entered.wait(3), '后台任务未到受控屏障'
+        closer.start()
+        assert worker._stop.wait(3), '服务退出未请求停止队列'
+        assert not closed.wait(.1), '线程尚在写检查点时关闭了服务'
+        assert not client_closed.is_set(), '工作线程退出前关闭了共享客户端'
+        with Session(engine) as session:
+            assert session.get(CourseFile, 2).download_status == 'pending'
+    finally:
+        release.set()
+        if closer.ident is not None:
+            closer.join(4)
+        else:
+            worker.close()
+        if worker._thread is not None:
+            worker._thread.join(4)
+    assert not close_errors and closed.is_set() and client_closed.is_set()
+    assert not closer.is_alive() and not worker._thread.is_alive()
+    assert file_fingerprint(original) == before
+    item = job(engine)
+    assert item['state'] == 'downloaded' and (root / item['temporary_path']).is_file()
+    assert not ready_records(engine, root)
+    assert make().run_once()['completed'] == 1
+    downloader.assert_called_once()
+    assert len(ready_records(engine, root)) == 1 and file_fingerprint(original) == before

@@ -79,6 +79,26 @@ export function CampusBrowserScreen({
     preserveSession ? "" : "正在打开官方网页…",
   );
   const [retry, setRetry] = useState(0);
+  const hasGuide = headerContent != null;
+  const guideChoice = useRef<boolean | null>(null);
+  const [guideOpen, setGuideOpen] = useState(
+    () => !(window.innerWidth <= 800 && window.innerHeight <= 650),
+  );
+  useEffect(() => {
+    if (!hasGuide) return;
+    const updateGuide = () => {
+      if (guideChoice.current == null)
+        setGuideOpen(!(window.innerWidth <= 800 && window.innerHeight <= 650));
+    };
+    updateGuide();
+    window.addEventListener("resize", updateGuide);
+    return () => window.removeEventListener("resize", updateGuide);
+  }, [hasGuide]);
+  const toggleGuide = () => {
+    const next = !guideOpen;
+    guideChoice.current = next;
+    setGuideOpen(next);
+  };
   const complete = useRef(onComplete);
   complete.current = onComplete;
   const authorized = useRef(onAuthorized);
@@ -373,6 +393,8 @@ export function CampusBrowserScreen({
       window.clearInterval(timer);
     };
   }, [started, login, oauth, retry, preserveSession, connectServices]);
+  const guideHasConnectionCheck =
+    hasGuide && !login && started && presentation === "embedded";
   const content = (
     <section
       ref={screen}
@@ -426,15 +448,18 @@ export function CampusBrowserScreen({
                 : "重新打开官方网页"}
           </Button>
         )}
-        {!login && started && presentation !== "unavailable" && (
-          <Button
-            variant="outline"
-            disabled={opening}
-            onClick={() => setRetry((value) => value + 1)}
-          >
-            检查连接状态
-          </Button>
-        )}
+        {!login &&
+          started &&
+          presentation !== "unavailable" &&
+          !guideHasConnectionCheck && (
+            <Button
+              variant="outline"
+              disabled={opening}
+              onClick={() => setRetry((value) => value + 1)}
+            >
+              检查连接状态
+            </Button>
+          )}
         <Button
           ref={close}
           data-campus-browser-back
@@ -456,7 +481,36 @@ export function CampusBrowserScreen({
             className="campus-browser-header-content"
             aria-label="当前操作指引"
           >
-            {headerContent}
+            <details
+              className="campus-browser-guide-disclosure"
+              open={guideOpen}
+            >
+              <summary
+                onClick={(event) => {
+                  event.preventDefault();
+                  toggleGuide();
+                }}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter" && event.key !== " ") return;
+                  event.preventDefault();
+                  toggleGuide();
+                }}
+              >
+                操作指引
+              </summary>
+              <div className="campus-browser-guide-content">
+                {headerContent}
+                {guideHasConnectionCheck && (
+                  <Button
+                    variant="outline"
+                    disabled={opening}
+                    onClick={() => setRetry((value) => value + 1)}
+                  >
+                    检查连接状态
+                  </Button>
+                )}
+              </div>
+            </details>
           </aside>
         )}
         {started && presentation === "embedded" ? (

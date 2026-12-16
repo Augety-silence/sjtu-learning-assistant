@@ -241,6 +241,17 @@ def _vision_part(stream: Any) -> dict[str, Any]:
     return {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{encoded}"}}
 
 
+def _fdopen_owned(descriptor: int, mode: str):
+    try:
+        return os.fdopen(descriptor, mode)
+    except BaseException:
+        try:
+            os.close(descriptor)
+        except OSError:
+            pass
+        raise
+
+
 class AIManagedFileService:
     def __init__(
         self,
@@ -279,7 +290,7 @@ class AIManagedFileService:
             temporary = Path(temp_name)
             digest = hashlib.sha256()
             copied = 0
-            with os.fdopen(temp_fd, "wb") as output, os.fdopen(os.dup(descriptor), "rb") as input_stream:
+            with _fdopen_owned(temp_fd, "wb") as output, _fdopen_owned(os.dup(descriptor), "rb") as input_stream:
                 while True:
                     chunk = input_stream.read(1024 * 1024)
                     if not chunk:
@@ -842,7 +853,9 @@ class AIManagedFileService:
         path = self.resolve_controlled_copy(attachment_id)
         if sys.platform == "win32":
             # explorer.exe returns exit code 1 even on success, so its return code is not checked.
-            command_runner(["explorer.exe", f"/select,{path}"], check=False)
+            value = str(path)
+            arguments = ["explorer.exe", "/select,", value] if any(c.isspace() for c in value) else ["explorer.exe", f"/select,{value}"]
+            command_runner(arguments, check=False)
             return {"id": row_dto["id"], "status": "revealed", "attachment": row_dto}
         completed = command_runner(["/usr/bin/open", "-R", str(path)], check=False)
         if getattr(completed, "returncode", 0) != 0:
