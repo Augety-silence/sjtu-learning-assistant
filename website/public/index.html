@@ -1,4 +1,4 @@
-<!doctype html><html data-site-release="20261216-9" lang="zh-CN" data-ui-release="2"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>学习助手 · 全功能交互演示</title><script data-sjtu-clean-url>(()=>{const u=new URL(location.href);if(["release","check"].some(k=>u.searchParams.has(k))){u.searchParams.delete("release");u.searchParams.delete("check");history.replaceState(history.state,"",u.pathname+u.search+u.hash);}})();</script></head><body><script>(function runtime(resources,excerpts=null,localResources=null,scrollMount=null,scrollModules=null,scrollPlan=null,scrollStyle=null,shuiyuanExcerpts=null){
+<!doctype html><html data-site-release="20261216-10" lang="zh-CN" data-ui-release="2"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>学习助手 · 全功能交互演示</title><script data-sjtu-clean-url>(()=>{const u=new URL(location.href);if(["release","check"].some(k=>u.searchParams.has(k))){u.searchParams.delete("release");u.searchParams.delete("check");history.replaceState(history.state,"",u.pathname+u.search+u.hash);}})();</script></head><body><script>(function runtime(resources,excerpts=null,localResources=null,scrollMount=null,scrollModules=null,scrollPlan=null,scrollStyle=null,shuiyuanExcerpts=null){
  window.__SJTU_SCROLL_SHOWCASE_ENABLED__=Boolean(scrollMount);
  window.__SJTU_LOCAL_EXCERPTS__=excerpts;
  window.__SJTU_LOCAL_RESOURCES__=localResources;
@@ -197,21 +197,21 @@ function resourceUrl(path){
  document.open();document.write(main);document.close();
  if(scrollMount)scrollMount(scrollModules,scrollPlan,scrollStyle);
  /* sjtu-motion-start */
- document.documentElement.dataset.siteRelease='20261216-9';
- document.documentElement.dataset.effectsRelease='20261216-9';
+ document.documentElement.dataset.siteRelease='20261216-10';
+ document.documentElement.dataset.effectsRelease='20261216-10';
  const effectsBase=new URL('./',location.href);
  for(const link of document.querySelectorAll('.story-shell a[href$="components.html"]')){
   link.href=new URL('components.html',effectsBase).href;
  }
  const effectsStyle=document.createElement('link');
- effectsStyle.rel='stylesheet';effectsStyle.href=new URL('motion.css?v=20261216-9',effectsBase).href;
+ effectsStyle.rel='stylesheet';effectsStyle.href=new URL('motion.css?v=20261216-10',effectsBase).href;
  effectsStyle.dataset.sjtuEffects='true';document.head.append(effectsStyle);
  for(const filename of ['survey-preview.css','survey-story.css','chapter-motion.css','responsive.css']){
   const sheet=document.createElement('link');sheet.rel='stylesheet';sheet.href=new URL(filename+'?v='+document.documentElement.dataset.siteRelease,effectsBase).href;document.head.append(sheet);
  }
  for(const filename of ['particles.js','motion.js','survey-data.js','survey-preview.js','survey-story.js','chapter-motion.js']){
   const enhancement=document.createElement('script');
-  enhancement.src=new URL(filename+'?v=20261216-9',effectsBase).href;
+  enhancement.src=new URL(filename+'?v=20261216-10',effectsBase).href;
   enhancement.async=false;enhancement.dataset.sjtuEffects='true';
   document.body.append(enhancement);
  }
@@ -232,13 +232,13 @@ function resourceUrl(path){
  /* sjtu-content-end */
  /* sjtu-identity-start */
  {
-  document.documentElement.dataset.identityRelease="20261216-9";
+  document.documentElement.dataset.identityRelease="20261216-10";
   const identityBase=new URL('./',location.href);
   const identityStyle=document.createElement('link');
-  identityStyle.rel='stylesheet';identityStyle.href=new URL('identity.css?v=20261216-9',identityBase).href;
+  identityStyle.rel='stylesheet';identityStyle.href=new URL('identity.css?v=20261216-10',identityBase).href;
   identityStyle.dataset.sjtuIdentity='true';document.head.append(identityStyle);
   const identityScript=document.createElement('script');
-  identityScript.src=new URL('identity.js?v=20261216-9',identityBase).href;
+  identityScript.src=new URL('identity.js?v=20261216-10',identityBase).href;
   identityScript.async=false;identityScript.dataset.sjtuIdentity='true';document.body.append(identityScript);
  }
  /* sjtu-identity-end */

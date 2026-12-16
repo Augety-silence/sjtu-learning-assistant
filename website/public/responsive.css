@@ -213,3 +213,33 @@ html.story-ready .story-shell[data-sjtu-identity] .download-bottom {
   html.story-ready .story-shell[data-sjtu-identity] .explore-todo-heading { margin: 0; line-height: 22px; }
   html.story-ready .story-shell[data-sjtu-identity] .story-copy:has(.explore-guide) .story-next { margin-top: 0; }
 }
+
+/* 文案与展示窗口在章节内居中，短屏仍允许各自阅读。 */
+html.story-ready .story-shell[data-sjtu-identity] .story-page .story-copy {
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+}
+html.story-ready .story-shell[data-sjtu-identity] .story-page .story-copy > * {
+  flex-shrink: 0;
+}
+@media (min-width: 1024px) {
+  html.story-ready .story-shell[data-sjtu-identity] .story-page {
+    align-items: center;
+  }
+  html.story-ready .story-shell[data-sjtu-identity] .story-page .story-inner {
+    height: min(100%, 820px);
+    max-width: 1800px;
+    margin: auto;
+  }
+  html.story-ready .story-shell[data-sjtu-identity] .download-layout {
+    align-items: center;
+    max-width: 1800px;
+    margin: auto;
+  }
+  html.story-ready .story-shell[data-sjtu-identity] .download-copy,
+  html.story-ready .story-shell[data-sjtu-identity] .download-channels {
+    align-self: center;
+    height: auto;
+  }
+}
