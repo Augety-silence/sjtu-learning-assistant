@@ -30,7 +30,7 @@ class WindowsSetupTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 verify_setup(Path("setup.exe"), Path("bundle"), Path("report.json"))
 
-    def exercise_isolated_setup(self, *, mutate_settings=False):
+    def exercise_isolated_setup(self, *, mutate_settings=False, gui_failure=False, gui_mutates_settings=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             setup = root / "setup.exe"
@@ -40,6 +40,7 @@ class WindowsSetupTests(unittest.TestCase):
             (bundle / "SJTU Learning Assistant.exe").write_bytes(b"synthetic-executable")
             (bundle / "_internal" / ".hidden").write_bytes(b"hidden-resource")
             output = root / "report.json"
+            state = {}
             registry = types.SimpleNamespace(HKEY_CURRENT_USER=1, HKEY_LOCAL_MACHINE=2,
                 KEY_WOW64_32KEY=512, KEY_WOW64_64KEY=256, KEY_READ=1,
                 OpenKey=mock.Mock(side_effect=FileNotFoundError))
@@ -52,22 +53,34 @@ class WindowsSetupTests(unittest.TestCase):
 
             def office(arguments, **kwargs):
                 data_root = Path(kwargs["env"]["SJTU_VERSION_ROOT"])
+                state["data_root"] = data_root
                 if mutate_settings:
                     (data_root / "version-profiles/2.1/settings.json").write_text("{}")
                 Path(arguments[-1]).write_text(json.dumps({"ok": True, "production_writes": 0}))
                 return subprocess.CompletedProcess(arguments, 0)
 
+            def campus(executable):
+                self.assertEqual(executable.name, "SJTU Learning Assistant.exe")
+                self.assertIn("中文安装 目录", str(executable))
+                if gui_failure:
+                    raise ValueError("Windows 原生校园浏览器进程验收失败")
+                if gui_mutates_settings:
+                    (state["data_root"] / "version-profiles/2.1/settings.json").write_text("{}")
+                return {"check": "windows_campus_browser", "returncode": 0, "native": {"result": "passed"}}
+
             with mock.patch("scripts.verify_windows_setup.sys.platform", "win32"), \
                  mock.patch.dict("os.environ", {"GITHUB_ACTIONS": "true"}), \
                  mock.patch.dict("sys.modules", {"winreg": registry}), \
                  mock.patch("scripts.verify_windows_setup.run_setup", side_effect=install) as install_mock, \
-                 mock.patch("scripts.verify_windows_setup.subprocess.run", side_effect=office):
-                if mutate_settings:
-                    with self.assertRaises(RuntimeError):
+                 mock.patch("scripts.verify_windows_setup.subprocess.run", side_effect=office), \
+                 mock.patch("scripts.verify_windows_setup.verify_bundle", side_effect=campus) as campus_mock:
+                if mutate_settings or gui_failure or gui_mutates_settings:
+                    with self.assertRaises(ValueError if gui_failure else RuntimeError):
                         verify_setup(setup, bundle, output)
                 else:
                     verify_setup(setup, bundle, output)
             self.assertEqual(install_mock.call_count, 2)
+            campus_mock.assert_called_once()
             return json.loads(output.read_text())
 
     def test_installed_validation_uses_real_profile_shape_and_preserves_files(self):
@@ -76,6 +89,8 @@ class WindowsSetupTests(unittest.TestCase):
         self.assertTrue(report["data_preserved_after_first_install"])
         self.assertTrue(report["data_preserved_after_second_install"])
         self.assertTrue(report["configuration_preserved"])
+        self.assertTrue(report["data_preserved_after_office"])
+        self.assertTrue(report["installed_campus_check"])
         self.assertTrue(report["non_program_files_preserved"])
         self.assertTrue(report["resources_match"])
         self.assertTrue(report["obsolete_internal_removed"])
@@ -84,3 +99,15 @@ class WindowsSetupTests(unittest.TestCase):
         report = self.exercise_isolated_setup(mutate_settings=True)
         self.assertFalse(report["ok"])
         self.assertFalse(report["configuration_preserved"])
+
+    def test_installed_native_gui_failure_propagates_and_reports_failure(self):
+        report = self.exercise_isolated_setup(gui_failure=True)
+        self.assertFalse(report["ok"])
+        self.assertFalse(report["installed_campus_check"])
+
+    def test_configuration_is_checked_again_after_installed_native_gui(self):
+        report = self.exercise_isolated_setup(gui_mutates_settings=True)
+        self.assertTrue(report["data_preserved_after_office"])
+        self.assertTrue(report["installed_campus_check"])
+        self.assertFalse(report["configuration_preserved"])
+        self.assertFalse(report["ok"])

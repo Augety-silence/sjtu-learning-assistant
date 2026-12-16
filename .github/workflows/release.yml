@@ -216,6 +216,13 @@ jobs:
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
           python -m pytest -q tests/test_local_credential_store.py tests/test_credential_migration.py tests/test_campus_web_session.py tests/test_desktop_app.py tests/test_knowledge_wiki.py tests/test_onboarding.py tests/test_desktop_web_storage.py tests/test_desktop_onboarding_context.py tests/test_campus_web_layout.py
+      - name: Windows runtime installer and setup argument checks
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pytest -vv -o faulthandler_timeout=45 tests/test_webview2_runtime.py tests/test_windows_setup.py tests/test_windows_startup_error.py
       - name: Full Windows tests without packaging
         shell: pwsh
         run: |

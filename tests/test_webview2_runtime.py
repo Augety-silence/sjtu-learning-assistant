@@ -46,7 +46,7 @@ class RuntimePreparationTests(unittest.TestCase):
         with mock.patch.object(runtime.subprocess, "run") as run:
             runtime.verify_signature(Path("中文 空格/bootstrap.exe"), Path("中文 空格/verify.ps1"))
         args, kwargs = run.call_args
-        self.assertIn("中文 空格/bootstrap.exe", args[0])
+        self.assertIn(str(Path("中文 空格/bootstrap.exe")), args[0])
         self.assertEqual(kwargs["timeout"], 35)
         self.assertTrue(kwargs["check"])
 

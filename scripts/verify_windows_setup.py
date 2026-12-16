@@ -10,6 +10,9 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from scripts.verify_windows_campus_bundle import verify_bundle
+
 
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -43,7 +46,8 @@ def verify_setup(setup: Path, bundle: Path, output: Path) -> dict:
               "configuration_preserved": False, "resources_match": False,
               "obsolete_internal_removed": False, "installed_app_check": False,
               "non_program_files_preserved": False, "data_preserved_after_first_install": False,
-              "data_preserved_after_second_install": False}
+              "data_preserved_after_second_install": False, "data_preserved_after_office": False,
+              "installed_campus_check": False, "installed_campus_proof": None}
     with tempfile.TemporaryDirectory(prefix="sjtu-setup-") as temporary:
         root = Path(temporary)
         installed = root / "中文安装 目录" / "学习助手"
@@ -88,11 +92,16 @@ def verify_setup(setup: Path, bundle: Path, output: Path) -> dict:
             office = json.loads(self_test_output.read_text(encoding="utf-8"))
             report["installed_app_check"] = (office.get("ok") is True and
                                              office.get("production_writes") == 0)
+            report["data_preserved_after_office"] = all(digest(path) == expected for path, expected in sentinels.items())
+            # 复用冻结包门禁：检查安装后的 CLR/JS 资源、真实 GUI、15 项导航/Cookie/退出。
+            report["installed_campus_proof"] = verify_bundle(application)
+            report["installed_campus_check"] = True
             report["configuration_preserved"] = all(digest(path) == expected for path, expected in sentinels.items())
             report["ok"] = all(report[name] is True for name in (
                 "unicode_space_path", "configuration_preserved", "resources_match",
                 "obsolete_internal_removed", "installed_app_check", "non_program_files_preserved",
-                "data_preserved_after_first_install", "data_preserved_after_second_install"))
+                "data_preserved_after_first_install", "data_preserved_after_second_install",
+                "data_preserved_after_office", "installed_campus_check"))
             if not report["ok"]:
                 raise RuntimeError("真实 Setup 安装/覆盖/配置保留验证失败。")
         finally:

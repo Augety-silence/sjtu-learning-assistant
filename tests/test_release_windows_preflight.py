@@ -32,5 +32,17 @@ class ReleaseWindowsPreflightTests(unittest.TestCase):
         self.assertNotIn('if:', self.step)
 
 
+    def test_runtime_installer_and_diagnostics_fail_before_full_packaging(self):
+        name = 'Windows runtime installer and setup argument checks'
+        step = self.preflight.split('      - name: ' + name + '\n', 1)[1].split('      - name:', 1)[0]
+        self.assertLess(self.preflight.index(name), self.preflight.index('Full Windows tests without packaging'))
+        self.assertIn('timeout-minutes: 5', step)
+        self.assertIn('$PSNativeCommandUseErrorActionPreference = $true', step)
+        for file in ('tests/test_webview2_runtime.py', 'tests/test_windows_setup.py', 'tests/test_windows_startup_error.py'):
+            self.assertIn(file, step)
+        self.assertNotIn('continue-on-error', step)
+        self.assertNotIn('if:', step)
+
+
 if __name__ == '__main__':
     unittest.main()
