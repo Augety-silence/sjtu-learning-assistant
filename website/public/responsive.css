@@ -1,0 +1,215 @@
+/* 宿主随视口分配空间；章节高度与应用内部的独立滚动保持一致。 */
+:root {
+  --responsive-viewport: 100svh;
+  --responsive-inline: clamp(24px, 4vw, 88px);
+  --responsive-block: clamp(24px, 3.4vh, 44px);
+  --responsive-gap: clamp(24px, 3.4vw, 72px);
+}
+@supports (height: 100dvh) {
+  :root { --responsive-viewport: 100dvh; }
+}
+
+html.story-ready .story-shell[data-sjtu-identity] {
+  --story-title-size: clamp(36px, 3.7vw, 56px);
+  --story-number-size: 28px;
+  --story-heading-size: 18px;
+  --story-body-size: 16px;
+  --story-body-leading: 24px;
+  --story-meta-size: 14px;
+  --story-meta-leading: 20px;
+  --story-todo-circle: 20px;
+  --story-todo-glyph: 16px;
+  --story-todo-row: 42px;
+}
+html.story-ready .story-shell[data-sjtu-identity] .story-header {
+  padding-inline: var(--responsive-inline);
+}
+html.story-ready .story-shell[data-sjtu-identity] .story-page,
+html.story-ready .story-shell[data-sjtu-identity] .story-landing,
+html.story-ready .story-shell[data-sjtu-identity] .story-footer.story-download {
+  box-sizing: border-box;
+  height: calc(var(--responsive-viewport) - var(--story-header)) !important;
+  min-height: 0 !important;
+  max-height: calc(var(--responsive-viewport) - var(--story-header));
+  padding: var(--responsive-block) var(--responsive-inline);
+  overflow: hidden;
+}
+html.story-ready .story-shell[data-sjtu-identity] .story-page {
+  align-items: flex-start;
+}
+html.story-ready .story-shell[data-sjtu-identity] .story-page .story-inner {
+  display: grid;
+  grid-template-columns: minmax(280px, clamp(320px, 28vw, 480px)) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  align-items: start;
+  gap: var(--responsive-gap);
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  max-width: none;
+  margin: 0;
+}
+html.story-ready .story-shell[data-sjtu-identity] .story-page .story-copy {
+  align-self: start;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  max-height: 100%;
+  padding-right: 6px;
+  overflow-x: clip;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+html.story-ready .story-shell[data-sjtu-identity] .story-copy > p,
+html.story-ready .story-shell[data-sjtu-identity] .story-copy > .explore-situation,
+html.story-ready .story-shell[data-sjtu-identity] .explore-guide {
+  max-width: none;
+}
+html.story-ready .story-shell[data-sjtu-identity] .story-page .story-demobox {
+  display: flex;
+  flex-direction: column;
+  align-self: start;
+  justify-self: stretch;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  max-width: none;
+  margin: 0;
+}
+html.story-ready .story-shell[data-sjtu-identity] .story-windowbar {
+  flex: 0 0 34px;
+  height: 34px;
+}
+html.story-ready .story-shell[data-sjtu-identity] .story-page .story-preview {
+  flex: 1 1 0;
+  width: 100%;
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: 100%;
+  aspect-ratio: auto;
+  overscroll-behavior: contain;
+}
+html.story-ready .story-shell[data-sjtu-identity] .download-layout {
+  flex: 1 1 0;
+  grid-template-columns: minmax(280px, .88fr) minmax(0, 1.12fr);
+  align-items: start;
+  gap: var(--responsive-gap);
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  max-width: none;
+  margin: 0;
+}
+html.story-ready .story-shell[data-sjtu-identity] .download-copy,
+html.story-ready .story-shell[data-sjtu-identity] .download-channels {
+  align-self: start;
+  height: 100%;
+  min-height: 0;
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+html.story-ready .story-shell[data-sjtu-identity] .download-bottom {
+  flex: 0 0 auto;
+  margin-top: 16px;
+}
+
+/* 平板与手机上下分配，文案和预览各自约束在本章之内。 */
+@media (max-width: 1023px) {
+  :root {
+    --story-header: 60px;
+    --responsive-inline: 24px;
+    --responsive-block: 18px;
+    --responsive-gap: 14px;
+  }
+  html.story-ready .story-shell[data-sjtu-identity] { --story-title-size: 34px; }
+  html.story-ready .story-shell[data-sjtu-identity] .story-page .story-inner {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1.2fr) minmax(0, .8fr);
+  }
+  html.story-ready .story-shell[data-sjtu-identity] .story-page .story-copy {
+    padding-right: 4px;
+  }
+  html.story-ready .story-shell[data-sjtu-identity] .story-windowbar {
+    flex-basis: 30px;
+    height: 30px;
+  }
+  html.story-ready .story-shell[data-sjtu-identity] .download-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  html.story-ready .story-shell[data-sjtu-identity] .download-copy h1,
+  html.story-ready .story-shell[data-sjtu-identity] .download-copy h2 {
+    font-size: clamp(36px, 5vw, 48px);
+    margin-bottom: 16px;
+  }
+  html.story-ready .story-shell[data-sjtu-identity] .download-description {
+    font-size: 16px;
+    line-height: 1.6;
+  }
+  html.story-ready .story-shell[data-sjtu-identity] .download-platform { padding-block: 16px; }
+}
+@media (max-width: 520px) {
+  :root { --responsive-inline: 18px; --responsive-block: 12px; --responsive-gap: 12px; }
+  html.story-ready .story-shell[data-sjtu-identity] .story-header { gap: 8px; }
+  html.story-ready .story-shell[data-sjtu-identity] .story-copy h1,
+  html.story-ready .story-shell[data-sjtu-identity] .story-copy h2 { margin-bottom: 10px; }
+  html.story-ready .story-shell[data-sjtu-identity] .story-kicker { margin-bottom: 6px; }
+}
+@media (max-width: 360px) {
+  html.story-ready .story-shell[data-sjtu-identity] { --story-title-size: 31px; }
+}
+
+/* 短桌面减少空白，保留正文、20px圆圈和42px操作行。 */
+@media (max-height: 720px) and (min-width: 1024px) {
+  :root { --responsive-block: 18px; --responsive-gap: clamp(24px, 3vw, 48px); }
+  html.story-ready .story-shell[data-sjtu-identity] { --story-title-size: clamp(34px, 3.4vw, 48px); }
+  html.story-ready .story-shell[data-sjtu-identity] .story-copy h1,
+  html.story-ready .story-shell[data-sjtu-identity] .story-copy h2 { margin-bottom: 10px; }
+  html.story-ready .story-shell[data-sjtu-identity] .download-copy h1,
+  html.story-ready .story-shell[data-sjtu-identity] .download-copy h2 { font-size: clamp(40px, 4.2vw, 58px); margin-bottom: 16px; }
+  html.story-ready .story-shell[data-sjtu-identity] .download-platform { padding-block: 18px; }
+}
+/* 横屏短窗口保留并排，避免把预览挤成很薄的一行。 */
+@media (max-height: 560px) and (min-width: 761px) {
+  :root { --responsive-inline: clamp(18px, 2.5vw, 40px); --responsive-block: 10px; --responsive-gap: 20px; }
+  html.story-ready .story-shell[data-sjtu-identity] { --story-title-size: clamp(30px, 3.2vw, 40px); }
+  html.story-ready .story-shell[data-sjtu-identity] .story-page .story-inner {
+    grid-template-columns: minmax(240px, .8fr) minmax(0, 1.2fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  html.story-ready .story-shell[data-sjtu-identity] .download-layout {
+    grid-template-columns: minmax(240px, .9fr) minmax(0, 1.1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  html.story-ready .story-shell[data-sjtu-identity] .download-copy h1,
+  html.story-ready .story-shell[data-sjtu-identity] .download-copy h2 { font-size: 36px; }
+  html.story-ready .story-shell[data-sjtu-identity] .download-explore { margin-top: 12px; }
+  html.story-ready .story-shell[data-sjtu-identity] .download-platform { padding-block: 12px; }
+}
+/* 短手机先保留完整三项清单，次要说明让出空间给预览。 */
+@media (max-width: 760px) and (max-height: 700px) {
+  html.story-ready .story-shell[data-sjtu-identity] { --story-title-size: 31px; }
+  html.story-ready .story-shell[data-sjtu-identity] .story-page .story-inner {
+    grid-template-rows: minmax(0, min(360px, calc(100% - 158px - var(--responsive-gap)))) minmax(0, 1fr);
+  }
+  html.story-ready .story-shell[data-sjtu-identity] .story-copy > .explore-situation { display: none; }
+  html.story-ready .story-shell[data-sjtu-identity] .story-copy > p:not(.explore-situation) {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    max-height: 48px;
+    overflow: hidden;
+  }
+  html.story-ready .story-shell[data-sjtu-identity] .story-kicker { line-height: 28px; margin-bottom: 0; }
+  html.story-ready .story-shell[data-sjtu-identity] .story-copy h1,
+  html.story-ready .story-shell[data-sjtu-identity] .story-copy h2 { line-height: 1.05; margin-bottom: 0; }
+  html.story-ready .story-shell[data-sjtu-identity] .explore-guide { margin-top: 0; }
+  html.story-ready .story-shell[data-sjtu-identity] .explore-todo-heading { margin: 0; line-height: 22px; }
+  html.story-ready .story-shell[data-sjtu-identity] .story-copy:has(.explore-guide) .story-next { margin-top: 0; }
+}
