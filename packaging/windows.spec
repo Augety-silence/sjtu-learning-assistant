@@ -34,6 +34,7 @@ windows_browser_binaries = [
 ]
 
 datas = [
+    *[(str(path), "sjtu_learning_assistant") for path in sorted((ROOT / "sjtu_learning_assistant").glob("*.js"))],
     *collect_data_files("webview", subdir="lib"),
     *collect_data_files("webview", subdir="js"),
     *copy_metadata("pywebview"),

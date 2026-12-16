@@ -6,6 +6,9 @@ from http.client import HTTPConnection
 import json
 import sys
 import tempfile
+import threading
+import time
+from types import SimpleNamespace
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -40,9 +43,64 @@ class WindowsCampusSelfTestTests(unittest.TestCase):
         checks = dict.fromkeys(native_test.CHECK_NAMES, True)
         report = native_test._report(checks, "ok")
         self.assertEqual("passed", report["result"])
-        self.assertEqual({"schema_version", "result", "reason", "renderer", "synthetic_only", "checks"}, set(report))
+        self.assertEqual({"schema_version", "result", "reason", "renderer", "synthetic_only", "checks", "diagnostics"}, set(report))
         checks["private_cookie_roundtrip"] = False
         self.assertEqual("failed", native_test._report(checks, "ok")["result"])
+
+    def test_worker_waits_for_delayed_shown_host_and_main_core(self):
+        shown = threading.Event()
+        host = SimpleNamespace(webview=SimpleNamespace(CoreWebView2=None))
+        window = SimpleNamespace(events=SimpleNamespace(shown=shown))
+        diagnostics = native_test._Diagnostics()
+        present = threading.Event()
+
+        def arrive():
+            time.sleep(0.02)
+            shown.set()
+            time.sleep(0.02)
+            present.set()
+            time.sleep(0.02)
+            host.webview.CoreWebView2 = object()
+
+        def resolve(window):
+            if not present.is_set():
+                raise RuntimeError("host not ready")
+            return host
+
+        thread = threading.Thread(target=arrive)
+        thread.start()
+        with patch.object(native_test, "_native_host", side_effect=resolve), patch.object(native_test, "_on_ui", side_effect=lambda host, operation, diagnostics: operation()):
+            self.assertIs(host, native_test._await_host(window, diagnostics, timeout=1))
+        thread.join()
+        self.assertEqual("host_ready", diagnostics.stage)
+        self.assertTrue(diagnostics.host_resolved)
+
+    def test_missing_shown_fails_with_finite_wait_and_no_host_access(self):
+        window = SimpleNamespace(events=SimpleNamespace(shown=threading.Event()))
+        diagnostics = native_test._Diagnostics()
+        with patch.object(native_test, "_native_host") as resolve, self.assertRaises(TimeoutError):
+            native_test._await_host(window, diagnostics, timeout=0.01)
+        resolve.assert_not_called()
+        self.assertEqual("shown_wait", diagnostics.stage)
+
+    def test_ui_uses_begin_invoke_and_fails_if_callback_never_runs(self):
+        host = SimpleNamespace(InvokeRequired=True, BeginInvoke=lambda callback: None)
+        diagnostics = native_test._Diagnostics()
+        with patch.dict(sys.modules, {"System": SimpleNamespace(Action=lambda callback: callback)}), self.assertRaises(TimeoutError):
+            native_test._on_ui(host, lambda: True, diagnostics, timeout=0.01)
+        self.assertEqual(1, diagnostics.ui_requested)
+        self.assertEqual(0, diagnostics.ui_completed)
+
+    def test_first_failure_stage_survives_shutdown_without_exception_text(self):
+        diagnostics = native_test._Diagnostics()
+        diagnostics.mark("host_core")
+        diagnostics.failed(TimeoutError("private-cookie value"))
+        diagnostics.mark("cleanup")
+        diagnostics.failed(RuntimeError("another private value"))
+        value = diagnostics.snapshot()
+        self.assertEqual("host_core", value["failure_stage"])
+        self.assertEqual("TimeoutError", value["error_type"])
+        self.assertNotIn("private", json.dumps(value))
 
     def test_fixture_performs_real_http_redirect_and_http_only_cookie(self):
         fixture = native_test._Fixture("synthetic-only-nonce")

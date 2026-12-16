@@ -27,7 +27,7 @@ def synthetic_pe(machine=0x8664):
 
 
 def passed_report():
-    return {"schema_version": 1, "result": "passed", "reason": "ok", "renderer": "edgechromium", "synthetic_only": True, "checks": dict.fromkeys(gate.CHECK_NAMES, True)}
+    return {"schema_version": 2, "result": "passed", "reason": "ok", "renderer": "edgechromium", "synthetic_only": True, "checks": dict.fromkeys(gate.CHECK_NAMES, True), "diagnostics": {"stage": "complete", "failure_stage": "none", "error_type": "none", "worker_entered": True, "host_resolved": True, "ui_requested": 20, "ui_completed": 20}}
 
 
 class WindowsCampusBundleTests(unittest.TestCase):
@@ -51,9 +51,24 @@ class WindowsCampusBundleTests(unittest.TestCase):
         script = self.bundle / "_internal/webview/js/api.js"
         script.parent.mkdir(parents=True)
         script.write_text("// synthetic packaged bridge asset", encoding="utf-8")
+        (self.bundle / "_internal/python312.dll").write_bytes(synthetic_pe())
+        (self.bundle / "_internal/base_library.zip").write_bytes(b"synthetic stdlib archive")
+        app = self.bundle / "_internal/sjtu_learning_assistant"
+        app.mkdir()
+        for name in gate.APPLICATION_JS:
+            (app / name).write_text("// synthetic campus transport")
+        frontend = self.bundle / "_internal/dashboard-web/dist"
+        (frontend / "assets").mkdir(parents=True)
+        (frontend / "index.html").write_text('<script src="./assets/index.js"></script><link rel="stylesheet" href="./assets/index.css">')
+        (frontend / "assets/index.js").write_text('import "./lazy.js";')
+        (frontend / "assets/lazy.js").write_text('export default "synthetic";')
+        (frontend / "assets/index.css").write_text("body { color: black }")
 
     def test_missing_each_required_assembly_or_javascript_fails(self):
-        for relative in self.paths + ("webview/js/api.js",):
+        for relative in self.paths + ("webview/js/api.js", "python312.dll", "base_library.zip",
+                                       *("sjtu_learning_assistant/" + name for name in gate.APPLICATION_JS),
+                                       "dashboard-web/dist/index.html", "dashboard-web/dist/assets/index.js",
+                                       "dashboard-web/dist/assets/index.css", "dashboard-web/dist/assets/lazy.js"):
             path = self.bundle / "_internal" / relative
             data = path.read_bytes()
             path.unlink()
@@ -95,6 +110,17 @@ class WindowsCampusBundleTests(unittest.TestCase):
         for report in reports:
             with self.subTest(report=report), self.assertRaises(ValueError):
                 gate.validate_report(report)
+
+    def test_private_or_incomplete_diagnostics_cannot_claim_success(self):
+        for field, value in (("stage", "host_ready"), ("failure_stage", "host_core"), ("error_type", "private-cookie"), ("worker_entered", False), ("host_resolved", False), ("ui_requested", True), ("ui_completed", 19)):
+            report = passed_report()
+            report["diagnostics"][field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                gate.validate_report(report)
+        report = passed_report()
+        report["diagnostics"]["exception_text"] = "private-cookie"
+        with self.assertRaises(ValueError):
+            gate.validate_report_shape(report)
 
     def test_actual_frozen_executable_command_and_isolated_environment(self):
         output = self.bundle.parent / "proof.json"

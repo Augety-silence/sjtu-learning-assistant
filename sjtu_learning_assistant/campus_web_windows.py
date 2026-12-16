@@ -100,6 +100,10 @@ class WindowsCampusBrowser:
     def create_window(self, *, show=False, **_):
         if self.web is not None: return self.web
         if self.host_parent is None: raise RuntimeError('校园网页需要主窗口宿主')
+        identity = store_identifier(self.support_root, self.profile)
+        from .windows_browser_storage import prepare_browser_storage
+        storage = prepare_browser_storage(self.support_root, purpose='campus', profile=self.profile,
+            preferred=self.support_root / 'campus-webview2' / identity)
         self.net = _load_dotnet()
         panel = self.net.forms.Panel()
         panel.Visible = False
@@ -107,12 +111,7 @@ class WindowsCampusBrowser:
         panel.Size = self.net.Size(1040, 720)
         web = self.net.WebView2()
         properties = self.net.CreationProperties()
-        identity = store_identifier(self.support_root, self.profile)
-        directory = self.support_root / 'campus-webview2' / identity
-        from .local_credential_store import validated_local_root
-        validated_local_root(directory)
-        directory.mkdir(parents=True, exist_ok=True)
-        properties.UserDataFolder = str(directory)
+        properties.UserDataFolder = str(storage.path)
         # 独立目录已经隔离账户；正常运行保留 WebView2 原生存储。
         properties.IsInPrivateModeEnabled = False
         properties.AdditionalBrowserArguments = '--disable-features=ElasticOverscroll'

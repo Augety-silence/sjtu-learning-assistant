@@ -10,6 +10,7 @@ import os
 import re
 import stat
 import subprocess
+import sys
 import time
 from uuid import uuid4
 from pathlib import Path
@@ -73,7 +74,9 @@ def _run(arguments: list[str], *, timeout=1800):
         return subprocess.run([ffmpeg_executable(), "-nostdin", "-hide_banner",
                                "-max_alloc", "67108864", *arguments],
                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                              stderr=subprocess.PIPE, timeout=timeout, check=False)
+                              stderr=subprocess.PIPE, timeout=timeout, check=False,
+                              creationflags=(getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                                             if sys.platform == "win32" else 0))
     except (OSError, subprocess.SubprocessError):
         raise RecordingAudioError("ffmpeg_failed_or_timed_out") from None
 

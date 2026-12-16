@@ -229,7 +229,11 @@ def _convert_to_wav(source: Path, destination: Path) -> None:
             command = [executable, "-nostdin", "-hide_banner", "-loglevel", "error",
                        "-i", str(source), "-vn", "-ac", "1", "-ar", "16000",
                        "-c:a", "pcm_s16le", "-f", "wav", "-y", str(destination)]
-        result = subprocess.run(command, capture_output=True, text=True, timeout=600)
+        result = subprocess.run(
+            command, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=600, creationflags=(getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                                        if sys.platform == "win32" else 0),
+        )
     except (OSError, subprocess.SubprocessError):
         raise ASRError("无法调用系统音频转换；请改用 WAV 或安装可用解码器。") from None
     if result.returncode != 0 or not destination.is_file() or destination.stat().st_size == 0:

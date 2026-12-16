@@ -162,16 +162,23 @@ class _OfflineWindowsLoader(WindowsFrontendLoader):
         super().__init__(index, report=lambda text: session.fail("navigation_failed"))
         self._session = session
         self._filter_handler = None
+        self._filter_started = False
 
     def _loaded(self, *args):
-        if self._state != "bootstrap":
-            return
+        with self._lock:
+            if self._state != "bootstrap" or self._filter_started:
+                return
+            self._filter_started = True
+            self._state = "filtering"
         try:
             from System import Action
             from Microsoft.Web.WebView2.Core import CoreWebView2WebResourceContext
             native = self._window.native
 
             def install_filter():
+                with self._lock:
+                    if self._state != "filtering":
+                        return
                 try:
                     core = native.webview.CoreWebView2
                     if core is None:
@@ -187,13 +194,19 @@ class _OfflineWindowsLoader(WindowsFrontendLoader):
                     core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All)
                     core.WebResourceRequested += filter_request
                     self._session.network_blocked = True
+                    with self._lock:
+                        if self._state != "filtering":
+                            return
+                        self._state = "bootstrap"
+                    super(_OfflineWindowsLoader, self)._loaded()
                 except Exception:
+                    self._closed()
                     self._session.fail("network_guard_failed")
 
-            native.Invoke(Action(install_filter))
-            if self._session.network_blocked:
-                super()._loaded()
+            dispatch = getattr(native, "BeginInvoke", None) or native.Invoke
+            dispatch(Action(install_filter))
         except Exception:
+            self._closed()
             self._session.fail("network_guard_failed")
 
 

@@ -3199,6 +3199,15 @@ end run
             pass
 
 
+def _prepare_desktop_browser_storage() -> Path:
+    if sys.platform != 'win32':
+        return APP_SUPPORT_DIR / 'webview'
+    from sjtu_learning_assistant.windows_browser_storage import prepare_browser_storage
+    storage = prepare_browser_storage(APP_SUPPORT_DIR, purpose='desktop', preferred=APP_SUPPORT_DIR / 'webview')
+    LOGGER.info('Windows 浏览器资料检查完成；source=%s recovered=%s', storage.source, storage.recovered)
+    return storage.path
+
+
 def run_desktop_app() -> int:
     """Create the native window. Tests exercise components without calling this."""
     _configure_desktop_logging()
@@ -3214,6 +3223,12 @@ def run_desktop_app() -> int:
         _report_startup_error("错误：缺少 pywebview，请重新安装依赖。")
         return 2
 
+    from sjtu_learning_assistant.windows_browser_storage import BrowserStorageError
+    try:
+        browser_storage_path = _prepare_desktop_browser_storage()
+    except BrowserStorageError as error:
+        _report_startup_error(str(error))
+        return 2
     if sys.platform == "darwin":
         try:
             from sjtu_learning_assistant.desktop_web_storage import install_desktop_web_storage
@@ -3405,8 +3420,10 @@ def run_desktop_app() -> int:
         start_options = {
             "debug": False,
             "private_mode": False,
-            "storage_path": str(APP_SUPPORT_DIR / "webview"),
+            "storage_path": str(browser_storage_path),
         }
+        if sys.platform == 'win32':
+            start_options['gui'] = 'edgechromium'
         try:
             webview.start(_initialize_desktop_window, (window,), **start_options)
         except Exception as exc:  # noqa: BLE001 - surface GUI backend failures in windowed builds

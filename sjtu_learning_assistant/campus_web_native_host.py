@@ -90,7 +90,7 @@ class NativeCampusProcess:
                 return
             # 构建完成后才公开对象，后台状态读取不能拿到半初始化的WebView。
             self.browser=browser
-            pending,self.pending_commands=self.pending_commands,[]
+            pending,self.pending_commands=getattr(self,'pending_commands',[]),[]
             for value in pending:self.handle(value)
         except Exception:
             if sys.platform == 'win32':

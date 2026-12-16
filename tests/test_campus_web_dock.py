@@ -3,6 +3,14 @@ from pathlib import Path
 from sjtu_learning_assistant.campus_web import CampusWebService,CampusWebError
 from sjtu_learning_assistant.local_settings import SettingsStore
 
+
+@pytest.fixture
+def mac_native_host(monkeypatch):
+    from types import SimpleNamespace
+    from sjtu_learning_assistant import campus_web_native_host
+    # 这些 fixture 模拟 PyObjC；只选择被测模块的 Mac 分支。
+    monkeypatch.setattr(campus_web_native_host, 'sys', SimpleNamespace(platform='darwin'))
+
 def test_access_mode_is_persistent_and_independent_of_file_permissions(tmp_path):
     settings=SettingsStore(tmp_path/'settings.json')
     assert settings.load().campus_web_access_mode=='full'
@@ -71,7 +79,7 @@ def test_external_address_status_keeps_query_only_for_application_ui():
 
 
 @pytest.mark.parametrize('fails', [False, True])
-def test_native_host_publishes_only_initialized_browser(monkeypatch, tmp_path, fails):
+def test_native_host_publishes_only_initialized_browser(monkeypatch, tmp_path, fails, mac_native_host):
     import sys, threading
     from types import SimpleNamespace
     from sjtu_learning_assistant.campus_web_native_host import NativeCampusProcess, EventPipe
@@ -92,6 +100,7 @@ def test_native_host_publishes_only_initialized_browser(monkeypatch, tmp_path, f
         assert process.browser is None and instances[0].closed and process.poll()==0
     else:
         assert process.browser.web=='ready' and process.poll() is None
+        assert not instances[0].closed
 
 
 @pytest.mark.parametrize('method', ['terminate', 'kill'])
@@ -115,7 +124,7 @@ def test_native_force_close_finishes_even_without_shutdown_callback(method):
 
 
 @pytest.mark.parametrize('method', ['terminate', 'kill'])
-def test_native_force_close_requests_main_thread_cleanup_even_when_delivery_is_delayed(monkeypatch, method):
+def test_native_force_close_requests_main_thread_cleanup_even_when_delivery_is_delayed(monkeypatch, method, mac_native_host):
     import sys, threading
     from types import SimpleNamespace
     from unittest.mock import Mock
@@ -156,7 +165,7 @@ def test_native_shutdown_failure_still_closes_event_reader():
 
 
 @pytest.mark.parametrize('closing', [False, True])
-def test_native_initialization_cancelled_before_delivery_creates_no_browser(monkeypatch, closing):
+def test_native_initialization_cancelled_before_delivery_creates_no_browser(monkeypatch, closing, mac_native_host):
     import sys
     from types import SimpleNamespace
     from unittest.mock import Mock
@@ -170,7 +179,7 @@ def test_native_initialization_cancelled_before_delivery_creates_no_browser(monk
     assert process.browser is None
 
 
-def test_native_closed_during_initialization_releases_unpublished_browser(monkeypatch,tmp_path):
+def test_native_closed_during_initialization_releases_unpublished_browser(monkeypatch,tmp_path,mac_native_host):
     import sys,threading
     from types import SimpleNamespace
     from unittest.mock import Mock

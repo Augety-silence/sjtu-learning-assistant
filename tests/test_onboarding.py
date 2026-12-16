@@ -328,7 +328,9 @@ def test_empty_live_canvas_session_never_restores_stale_cache(tmp_path, settings
 
 def test_live_canvas_cookie_snapshot_only_uses_existing_process(monkeypatch):
     import sys
+    import sjtu_learning_assistant.onboarding as onboarding_module
     from sjtu_learning_assistant.onboarding import live_canvas_cookies
+    monkeypatch.setattr(onboarding_module, 'sys', SimpleNamespace(platform='darwin'))
     rows = [{'domain': 'oc.sjtu.edu.cn', 'path': '/', 'name': 'session', 'value': 'synthetic-private'}]
     store = SimpleNamespace(getAllCookies_=lambda callback: callback([]))
     browser = SimpleNamespace(stopping=False, session_generation=3,

@@ -207,6 +207,7 @@ class FrontendSelfTestTests(unittest.TestCase):
             loader.attach(window)
             with patch.dict(sys.modules, modules):
                 loader._loaded()
+                loader._closed()
         self.assertEqual(("filter", "mapping", "navigate"), tuple(order))
         session.fail.assert_not_called()
         self.assertTrue(session.network_blocked)
@@ -230,3 +231,46 @@ class FrontendSelfTestTests(unittest.TestCase):
         write.assert_called_once()
         exit.assert_called_once_with(2)
         self.assertLessEqual(gate.HARD_TIMEOUT_SECONDS, 90)
+
+    def test_windows_filter_and_mapping_dispatch_asynchronously_in_order(self):
+        from sjtu_learning_assistant.frontend_startup import UI_HOST
+        for close_before_dispatch in (False, True):
+            with self.subTest(close_before_dispatch=close_before_dispatch):
+                order, queued = [], []
+                core = SimpleNamespace(NavigationCompleted=Event(), WebResourceRequested=Event(),
+                    SetVirtualHostNameToFolderMapping=lambda *args: order.append("mapping"),
+                    Navigate=lambda url: order.append("navigate"),
+                    AddWebResourceRequestedFilter=lambda *args: order.append("filter"))
+                session = SimpleNamespace(network_blocked=False, fail=Mock())
+                native = SimpleNamespace(webview=SimpleNamespace(CoreWebView2=core),
+                    BeginInvoke=queued.append, Invoke=Mock(side_effect=AssertionError("blocking invoke")))
+                modules = dict(System=SimpleNamespace(Action=lambda action: action))
+                modules.update((("Microsoft.Web.WebView2.Core", SimpleNamespace(
+                    CoreWebView2WebResourceContext=SimpleNamespace(All="all"),
+                    CoreWebView2HostResourceAccessKind=SimpleNamespace(DenyCors="deny"))),))
+                with tempfile.TemporaryDirectory() as directory:
+                    index = Path(directory) / "index.html"
+                    index.write_text("<html></html>")
+                    loader = gate._OfflineWindowsLoader(index, session)
+                    loader.attach(SimpleNamespace(native=native, events=SimpleNamespace(loaded=Event())))
+                    try:
+                        with patch.dict(sys.modules, modules):
+                            loader._loaded()
+                            loader._loaded()
+                            self.assertEqual([], order)
+                            self.assertEqual(1, len(queued))
+                            if close_before_dispatch:
+                                loader._closed()
+                            queued[0]()
+                            if close_before_dispatch:
+                                self.assertEqual([], order)
+                                self.assertFalse(session.network_blocked)
+                            else:
+                                self.assertEqual(["filter"], order)
+                                self.assertTrue(session.network_blocked)
+                                queued[1]()
+                                self.assertEqual(["filter", "mapping", "navigate"], order)
+                    finally:
+                        loader._closed()
+                native.Invoke.assert_not_called()
+                session.fail.assert_not_called()

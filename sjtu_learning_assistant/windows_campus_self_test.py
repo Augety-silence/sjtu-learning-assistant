@@ -23,14 +23,51 @@ CHECK_NAMES = (
 )
 
 
-def _report(checks, reason):
+DIAGNOSTIC_STAGES = frozenset((
+    "not_started", "worker_start", "shown_wait", "host_wait", "host_core",
+    "host_ready", "native_launch", "native_core", "navigation", "document",
+    "cookies", "profile_isolation", "mount", "hide", "remount", "history",
+    "native_shutdown", "host_close", "cleanup", "complete",
+))
+ERROR_TYPES = frozenset(("none", "TimeoutError", "RuntimeError", "OSError",
+                         "ValueError", "TypeError", "AttributeError", "unknown"))
+
+
+class _Diagnostics:
+    """有限状态字段；不收集异常正文、文件路径或浏览器内容。"""
+    def __init__(self):
+        self.stage = "not_started"
+        self.failure_stage = "none"
+        self.error_type = "none"
+        self.worker_entered = False
+        self.host_resolved = False
+        self.ui_requested = 0
+        self.ui_completed = 0
+
+    def mark(self, stage):
+        if stage not in DIAGNOSTIC_STAGES:
+            raise ValueError("自检诊断阶段无效")
+        self.stage = stage
+
+    def failed(self, error):
+        if self.failure_stage == "none":
+            self.failure_stage = self.stage
+            name = type(error).__name__
+            self.error_type = name if name in ERROR_TYPES else "unknown"
+
+    def snapshot(self):
+        return dict(vars(self))
+
+
+def _report(checks, reason, diagnostics=None):
+    diagnostics = diagnostics or _Diagnostics()
     passed = reason == "ok" and all(checks.values())
     if reason == "ok" and not passed:
         reason = "check_failed"
     return {
-        "schema_version": 1, "result": "passed" if passed else "failed",
+        "schema_version": 2, "result": "passed" if passed else "failed",
         "reason": reason, "renderer": "edgechromium", "synthetic_only": True,
-        "checks": dict(checks),
+        "checks": dict(checks), "diagnostics": diagnostics.snapshot(),
     }
 
 
@@ -53,21 +90,30 @@ def _wait(predicate, timeout=10.0):
     raise TimeoutError("合成原生验收超时")
 
 
-def _on_ui(host, operation):
+def _on_ui(host, operation, diagnostics=None, timeout=5.0):
     from System import Action
     result = []
     errors = []
+    ready = threading.Event()
+    if diagnostics is not None:
+        diagnostics.ui_requested += 1
 
     def apply():
         try:
             result.append(operation())
         except Exception as error:
             errors.append(error)
+        finally:
+            if diagnostics is not None:
+                diagnostics.ui_completed += 1
+            ready.set()
 
     if host.InvokeRequired:
-        host.Invoke(Action(apply))
+        host.BeginInvoke(Action(apply))
     else:
         apply()
+    if not ready.wait(timeout):
+        raise TimeoutError("合成宿主 UI 操作超时")
     if errors:
         raise errors[0]
     return result[0]
@@ -81,7 +127,38 @@ def _native_host(window):
     return host
 
 
-def _evaluate_main(host, browser, source):
+def _await_host(window, diagnostics, timeout=20.0):
+    """pywebview 先启动 worker，再创建 Form；等待 shown 和主 Core。"""
+    deadline = time.monotonic() + timeout
+    diagnostics.mark("shown_wait")
+    if not window.events.shown.wait(timeout):
+        raise TimeoutError("合成宿主未显示")
+    diagnostics.mark("host_wait")
+    resolved = []
+
+    def ready():
+        try:
+            resolved.append(_native_host(window))
+            return True
+        except RuntimeError:
+            return False
+
+    _wait(ready, timeout=max(0.01, deadline - time.monotonic()))
+    host = resolved[0]
+    diagnostics.host_resolved = True
+    diagnostics.mark("host_core")
+    _wait(lambda: _on_ui(host, lambda: host.webview.CoreWebView2 is not None, diagnostics),
+          timeout=max(0.01, deadline - time.monotonic()))
+    diagnostics.mark("host_ready")
+    return host
+
+
+def _close_host(host, diagnostics):
+    diagnostics.mark("host_close")
+    _on_ui(host, host.Close, diagnostics)
+
+
+def _evaluate_main(host, browser, source, diagnostics=None):
     """在页面主世界检查桥接，避免隔离世界中的假阴性。"""
     from System import Action, String
     from System.Threading.Tasks import Task, TaskScheduler
@@ -102,13 +179,13 @@ def _evaluate_main(host, browser, source):
             Action[Task[String]](finished), scheduler,
         )
 
-    _on_ui(host, start)
+    _on_ui(host, start, diagnostics)
     if not ready.wait(10):
         raise TimeoutError("合成页面未返回结果")
     return values[0]
 
 
-def _native_cookies(host, browser, url):
+def _native_cookies(host, browser, url, diagnostics=None):
     from System import Action
     from System.Collections.Generic import List
     from System.Threading.Tasks import Task, TaskScheduler
@@ -134,7 +211,7 @@ def _native_cookies(host, browser, url):
             Action[Task[List[CoreWebView2Cookie]]](finished), scheduler,
         )
 
-    _on_ui(host, start)
+    _on_ui(host, start, diagnostics)
     if not ready.wait(10) or errors:
         raise TimeoutError("合成 Cookie 未返回")
     return rows
@@ -183,7 +260,7 @@ class _Fixture:
         self.server.server_close()
 
 
-def _exercise(root, window, fixture, checks):
+def _exercise(root, window, fixture, checks, host, diagnostics):
     from .campus_web import CampusWebService
     from .campus_web_native_host import native_launcher
     from Microsoft.Web.WebView2.Core import CoreWebView2WebResourceContext
@@ -192,17 +269,20 @@ def _exercise(root, window, fixture, checks):
     service = CampusWebService(root, launcher=native_launcher(lambda: _native_host(window)))
     process = None
     browser = None
-    host = _native_host(window)
+    run_ui = lambda operation: _on_ui(host, operation, diagnostics)
+    evaluate = lambda source: _evaluate_main(host, browser, source, diagnostics)
     reason = "native_startup_failed"
     try:
+        diagnostics.mark("native_launch")
         process = service.launcher(
             ["--profile", "default", "--site", "web"],
             env={"SJTU_APP_SUPPORT_DIR": str(root)},
         )
         _wait(lambda: process.browser is not None and process.poll() is None)
         browser = process.browser
-        _wait(lambda: _on_ui(host, lambda: browser.web.CoreWebView2 is not None))
-        checks["native_created"] = service.supported is True and _on_ui(host, lambda: Application.OpenForms.Count == 1)
+        diagnostics.mark("native_core")
+        _wait(lambda: run_ui(lambda: browser.web.CoreWebView2 is not None))
+        checks["native_created"] = service.supported is True and run_ui(lambda: Application.OpenForms.Count == 1)
         service.processes["default"] = process
         service.states["default"] = {"phase": "opening", "site": "web", "host": ""}
         threading.Thread(target=service._read_events, args=("default", process), daemon=True).start()
@@ -225,22 +305,25 @@ def _exercise(root, window, fixture, checks):
             browser._synthetic_request_guard = requested
             guard["installed"] = True
 
-        _on_ui(host, install_guard)
+        run_ui(install_guard)
         reason = "navigation_failed"
+        diagnostics.mark("navigation")
         service.navigate("web", "default", "url", fixture.url + "/login")
         _wait(lambda: any(row.get("phase") == "loaded" for row in service.status()["states"]))
         checks["navigation_completed"] = True
+        diagnostics.mark("document")
         marker = json.dumps(fixture.nonce + ":/first")
-        _wait(lambda: _evaluate_main(host, browser, f"document.querySelector('#synthetic-marker')?.textContent === {marker}") is True)
+        _wait(lambda: evaluate(f"document.querySelector('#synthetic-marker')?.textContent === {marker}") is True)
         checks["document_rendered"] = True
-        checks["no_application_bridge"] = _evaluate_main(host, browser, "typeof window.pywebview === 'undefined' && typeof window.__sjtuDesktopBridge === 'undefined'") is True
-        checks["no_application_bridge"] = checks["no_application_bridge"] and _on_ui(host, lambda: not browser.web.CoreWebView2.Settings.IsWebMessageEnabled and not browser.web.CoreWebView2.Settings.AreHostObjectsAllowed)
+        checks["no_application_bridge"] = evaluate("typeof window.pywebview === 'undefined' && typeof window.__sjtuDesktopBridge === 'undefined'") is True
+        checks["no_application_bridge"] = checks["no_application_bridge"] and run_ui(lambda: not browser.web.CoreWebView2.Settings.IsWebMessageEnabled and not browser.web.CoreWebView2.Settings.AreHostObjectsAllowed)
         checks["loopback_navigation_only"] = guard["installed"] and guard["allowed"] > 0 and guard["blocked"] == 0
 
         reason = "cookie_failed"
-        rows = _native_cookies(host, browser, fixture.url)
+        diagnostics.mark("cookies")
+        rows = _native_cookies(host, browser, fixture.url, diagnostics)
         checks["http_only_cookie"] = any(row["name"] == "synthetic_http_only" and row["value"] == fixture.nonce and row["http_only"] for row in rows)
-        checks["http_only_cookie"] = checks["http_only_cookie"] and _evaluate_main(host, browser, "!document.cookie.includes('synthetic_http_only')") is True
+        checks["http_only_cookie"] = checks["http_only_cookie"] and evaluate("!document.cookie.includes('synthetic_http_only')") is True
 
         def inject_campus_cookies():
             manager = browser.web.CoreWebView2.CookieManager
@@ -250,7 +333,7 @@ def _exercise(root, window, fixture, checks):
                 cookie.IsSecure = True
                 manager.AddOrUpdateCookie(cookie)
 
-        _on_ui(host, inject_campus_cookies)
+        run_ui(inject_campus_cookies)
         private = browser.live_cookie_rows(timeout=5.0)
         checks["private_cookie_roundtrip"] = any(row.get("name") == "SYNTHETIC_MODEL_SELF_TEST" and row.get("value") == fixture.nonce and row.get("http_only") is True for row in private)
         model = service.school_model_cookie_snapshot()
@@ -259,42 +342,52 @@ def _exercise(root, window, fixture, checks):
         checks["transcription_cookie_roundtrip"] = any(row.get("name") == "SYNTHETIC_TRANSCRIPTION_SELF_TEST" and row.get("value") == fixture.nonce for row in transcription)
         checks["public_state_redacted"] = fixture.nonce not in json.dumps(service.status())
 
+        diagnostics.mark("profile_isolation")
         secondary = service.launcher(["--profile", "secondary", "--site", "web"], env={"SJTU_APP_SUPPORT_DIR": str(root)})
         service.processes["secondary"] = secondary
         _wait(lambda: secondary.browser is not None)
-        _wait(lambda: _on_ui(host, lambda: secondary.browser.web.CoreWebView2 is not None))
+        _wait(lambda: run_ui(lambda: secondary.browser.web.CoreWebView2 is not None))
         checks["profile_isolation"] = not any(row.get("value") == fixture.nonce for row in secondary.browser.live_cookie_rows(timeout=5.0))
 
         reason = "mount_failed"
+        diagnostics.mark("mount")
         rect = {"x": 20, "y": 60, "width": 700, "height": 440}
         original = browser.web
         def viewport_size():
             client = getattr(host, "webview", host).ClientSize
             return {"width": int(client.Width), "height": int(client.Height)}
-        service.mount("web", "default", rect, viewport=_on_ui(host, viewport_size), fit_content=True)
-        _wait(lambda: _on_ui(host, lambda: browser.host_container.Parent == host and browser.host_container.Visible))
-        checks["mounted_in_host"] = _on_ui(host, lambda: browser.web.Parent == browser.host_container and browser.host_container.Width == 700 and browser.host_container.Height == 440 and Application.OpenForms.Count == 1)
+        service.mount("web", "default", rect, viewport=run_ui(viewport_size), fit_content=True)
+        _wait(lambda: run_ui(lambda: browser.host_container.Parent == host and browser.host_container.Visible))
+        checks["mounted_in_host"] = run_ui(lambda: browser.web.Parent == browser.host_container and browser.host_container.Width == 700 and browser.host_container.Height == 440 and Application.OpenForms.Count == 1)
+        diagnostics.mark("hide")
         service.mount("web", "default", rect, visible=False)
-        _wait(lambda: _on_ui(host, lambda: not browser.host_container.Visible))
+        _wait(lambda: run_ui(lambda: not browser.host_container.Visible))
         checks["hidden_keeps_session"] = process.poll() is None and browser.web is original and bool(browser.live_cookie_rows(timeout=5.0))
+        diagnostics.mark("remount")
         service.mount("web", "default", rect)
-        _wait(lambda: _on_ui(host, lambda: browser.host_container.Visible))
-        checks["remounted_same_page"] = browser.web is original and _evaluate_main(host, browser, f"document.querySelector('#synthetic-marker')?.textContent === {marker}") is True
+        _wait(lambda: run_ui(lambda: browser.host_container.Visible))
+        checks["remounted_same_page"] = browser.web is original and evaluate(f"document.querySelector('#synthetic-marker')?.textContent === {marker}") is True
 
         reason = "navigation_failed"
+        diagnostics.mark("history")
         service.navigate("web", "default", "url", fixture.url + "/second")
         second_marker = json.dumps(fixture.nonce + ":/second")
-        _wait(lambda: _evaluate_main(host, browser, f"document.querySelector('#synthetic-marker')?.textContent === {second_marker}") is True)
+        _wait(lambda: evaluate(f"document.querySelector('#synthetic-marker')?.textContent === {second_marker}") is True)
         service.navigate("web", "default", "back")
-        _wait(lambda: _evaluate_main(host, browser, f"document.querySelector('#synthetic-marker')?.textContent === {marker}") is True)
+        _wait(lambda: evaluate(f"document.querySelector('#synthetic-marker')?.textContent === {marker}") is True)
         checks["navigation_history"] = True
         checks["loopback_navigation_only"] = checks["loopback_navigation_only"] and guard["blocked"] == 0
         reason = "ok"
+    except Exception as error:
+        diagnostics.failed(error)
+        raise
     finally:
+        diagnostics.mark("native_shutdown")
         try:
             service.close()
-            checks["shutdown_completed"] = bool(service.processes) and all(item.poll() == 0 for item in service.processes.values()) and (browser is None or _on_ui(host, lambda: browser.web is None or browser.web.IsDisposed or browser.host_container.IsDisposed))
-        except Exception:
+            checks["shutdown_completed"] = bool(service.processes) and all(item.poll() == 0 for item in service.processes.values()) and (browser is None or run_ui(lambda: browser.web is None or browser.web.IsDisposed or browser.host_container.IsDisposed))
+        except Exception as error:
+            diagnostics.failed(error)
             checks["shutdown_completed"] = False
         if not checks["shutdown_completed"] and reason == "ok":
             reason = "shutdown_failed"
@@ -305,10 +398,11 @@ def run_self_test(output: Path) -> int:
     """固定 CLI 模式调用；结果仅包含有限的布尔检查，不返回正文或 Cookie。"""
     output = Path(output)
     checks = dict.fromkeys(CHECK_NAMES, False)
+    diagnostics = _Diagnostics()
     if output.exists() or not output.parent.is_dir():
         return 2
     if sys.platform != "win32":
-        _write_report(output, _report(checks, "unsupported_platform"))
+        _write_report(output, _report(checks, "unsupported_platform", diagnostics))
         return 2
     root = Path(tempfile.mkdtemp(prefix="sjtu-windows-campus-self-test-", dir=output.parent))
     (root / "campus-web-local-test.json").write_text(json.dumps({"session_cache": "local_test", "web_access": "full"}), encoding="utf-8")
@@ -322,8 +416,9 @@ def run_self_test(output: Path) -> int:
     report_lock = threading.Lock()
 
     def timeout():
+        diagnostics.failed(TimeoutError())
         with report_lock:
-            _write_report(output, _report(checks, "timeout"))
+            _write_report(output, _report(checks, "timeout", diagnostics))
         os._exit(1)
 
     watchdog = threading.Timer(75.0, timeout)
@@ -334,20 +429,46 @@ def run_self_test(output: Path) -> int:
         window = webview.create_window("合成 Windows 校园浏览器验收", html="<!doctype html><title>合成验收容器</title>", width=960, height=640, js_api=None)
 
         def worker():
+            diagnostics.worker_entered = True
+            diagnostics.mark("worker_start")
+            host = None
             try:
-                result["reason"] = _exercise(root, window, fixture, checks)
-            except TimeoutError:
+                host = _await_host(window, diagnostics)
+                result["reason"] = _exercise(root, window, fixture, checks, host, diagnostics)
+            except TimeoutError as error:
+                diagnostics.failed(error)
                 result["reason"] = "timeout"
-            except Exception:
-                result["reason"] = "native_startup_failed"
+            except Exception as error:
+                diagnostics.failed(error)
+                stage = diagnostics.failure_stage
+                result["reason"] = ("navigation_failed" if stage in {"navigation", "document", "history"}
+                                    else "cookie_failed" if stage in {"cookies", "profile_isolation"}
+                                    else "mount_failed" if stage in {"mount", "hide", "remount"}
+                                    else "native_startup_failed")
             finally:
-                window.destroy()
+                if host is None:
+                    # Core readiness can fail after Form creation; close the
+                    # existing host without retrying its initialization wait.
+                    try:
+                        host = _native_host(window)
+                    except Exception:
+                        pass
+                if host is not None:
+                    try:
+                        _close_host(host, diagnostics)
+                    except Exception as error:
+                        diagnostics.failed(error)
+                        result["reason"] = "shutdown_failed"
 
-        webview.start(worker, gui="edgechromium", private_mode=True, storage_path=str(root / "host-profile"), debug=False, http_server=False)
-    except Exception:
+        # This profile is temporary and isolated. Avoid pywebview's private-mode
+        # cookie clearing during an early close before its main Core initializes.
+        webview.start(worker, gui="edgechromium", private_mode=False, storage_path=str(root / "host-profile"), debug=False, http_server=False)
+    except Exception as error:
+        diagnostics.failed(error)
         result["reason"] = "native_startup_failed"
     finally:
         watchdog.cancel()
+        diagnostics.mark("cleanup")
         fixture.close()
         deadline = time.monotonic() + 15
         while True:
@@ -356,6 +477,7 @@ def run_self_test(output: Path) -> int:
                 break
             except OSError:
                 if time.monotonic() >= deadline:
+                    diagnostics.failed(OSError())
                     result["reason"] = "shutdown_failed"
                     break
                 time.sleep(0.1)
@@ -364,7 +486,9 @@ def run_self_test(output: Path) -> int:
                 os.environ.pop(key, None)
             else:
                 os.environ[key] = previous
-    value = _report(checks, result["reason"])
+    if result["reason"] == "ok" and all(checks.values()):
+        diagnostics.mark("complete")
+    value = _report(checks, result["reason"], diagnostics)
     with report_lock:
         written = _write_report(output, value)
     return 0 if written and value["result"] == "passed" else 1

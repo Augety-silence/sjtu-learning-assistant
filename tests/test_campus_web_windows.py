@@ -86,16 +86,33 @@ def test_host_creates_only_child_controls_without_navigation_or_application_brid
     b.web = None
     b.support_root, b.profile = tmp_path, 'default'
     monkeypatch.setattr(windows, '_load_dotnet', net)
-    monkeypatch.setitem(sys.modules, 'sjtu_learning_assistant.local_credential_store',
-        SimpleNamespace(validated_local_root=lambda value: value))
+    prepare = Mock(return_value=SimpleNamespace(path=tmp_path / 'writable-profile'))
+    monkeypatch.setitem(sys.modules, 'sjtu_learning_assistant.windows_browser_storage',
+        SimpleNamespace(prepare_browser_storage=prepare))
     web = b.create_window()
     b.host_parent.Controls.Add.assert_called_once_with(b.host_container)
     b.host_container.Controls.Add.assert_called_once_with(web)
     assert not b.host_container.Visible
     assert web.Source is None and not hasattr(web, 'WebMessageReceived')
     assert str(tmp_path) in web.CreationProperties.UserDataFolder
+    assert web.CreationProperties.UserDataFolder == str(tmp_path / 'writable-profile')
+    assert prepare.call_args.kwargs['purpose'] == 'campus' and prepare.call_args.kwargs['profile'] == 'default'
+    assert prepare.call_args.kwargs['preferred'].parent == tmp_path / 'campus-webview2'
     assert b.create_window() is web
     b.host_parent.Controls.Add.assert_called_once()
+
+
+def test_unwritable_profile_fails_before_creating_native_child_controls(tmp_path, monkeypatch):
+    b = browser()
+    b.web = None
+    b.support_root = tmp_path
+    load = Mock()
+    monkeypatch.setattr(windows, '_load_dotnet', load)
+    monkeypatch.setitem(sys.modules, 'sjtu_learning_assistant.windows_browser_storage',
+        SimpleNamespace(prepare_browser_storage=Mock(side_effect=RuntimeError('unwritable storage'))))
+    with pytest.raises(RuntimeError): b.create_window()
+    load.assert_not_called()
+    b.host_parent.Controls.Add.assert_not_called()
 
 
 def test_initialization_disables_both_bridge_and_host_objects():
