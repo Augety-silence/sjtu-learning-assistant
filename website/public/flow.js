@@ -1,13 +1,14 @@
-/* 同一手势最多切换一个章节；预览内部滚动与外层章节共用锁。 */
+/* 窗口内部滚动始终隔离；窗口外同一手势最多切换一个章节。 */
 (function () {
   'use strict';
   window.__SJTU_FLOW__?.cleanup();
   const docs = new Map(), frames = new Map(), touchResets = new Map();
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
   const IDLE = 260, THRESHOLD = 48, ANIMATION = 450;
-  const counters = { wheelEscapes: 0, touchEscapes: 0, keyboardSteps: 0 };
+  const counters = { wheelEscapes: 0, touchEscapes: 0, keyboardSteps: 0, insideWheelEvents: 0, insideTouchEvents: 0 };
   let dead = false, suspended = false, wheelTimer = 0, correction = 0;
   let wheelLast = 0, wheelSum = 0, wheelDirection = 0, wheelFired = false;
+  let wheelOriginInside = null;
   let touchSum = 0, touchDirection = 0, touchFired = false;
   let pageId = null, targetId = null, transitionUntil = 0, transitionDeadline = 0;
   function api() { return window.__SJTU_SCROLL_SHOWCASE__; }
@@ -52,17 +53,29 @@
     }
     return doc !== document && !!doc.scrollingElement && capacity(doc.scrollingElement, delta);
   }
+  function insideDemo(event, doc) {
+    if (doc !== document) return true;
+    const path = event.composedPath?.() || [event.target];
+    return path.some(node => !!node?.closest?.('.story-demobox,.story-live'));
+  }
+  function isolate(event, doc, delta) {
+    if (!canConsume(event.target, doc, delta) && event.cancelable) event.preventDefault();
+  }
   function amount(event, doc) {
     let line;
     if (event.deltaMode === 1) { line = parseFloat(doc.defaultView.getComputedStyle(doc.body || doc.documentElement).lineHeight); return event.deltaY * (Number.isFinite(line) ? line : 16); }
     return event.deltaY * (event.deltaMode === 2 ? window.innerHeight : 1);
   }
-  function resetWheel() { clearTimeout(wheelTimer); wheelTimer = 0; wheelLast = 0; wheelSum = 0; wheelDirection = 0; wheelFired = false; }
+  function resetWheel() { clearTimeout(wheelTimer); wheelTimer = 0; wheelLast = 0; wheelSum = 0; wheelDirection = 0; wheelFired = false; wheelOriginInside = null; }
   function wheel(event, doc) {
-    const now = performance.now(), delta = amount(event, doc), direction = Math.sign(delta);
-    if (dead || suspended || document.fullscreenElement || doc.fullscreenElement || event.ctrlKey || event.metaKey || event.shiftKey || !delta || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+    const now = performance.now(), delta = amount(event, doc), direction = Math.sign(delta), inside = insideDemo(event, doc);
+    if (dead || suspended || event.ctrlKey || event.metaKey || event.shiftKey || !delta || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
     if (wheelLast && now - wheelLast >= IDLE) resetWheel();
     wheelLast = now; clearTimeout(wheelTimer); wheelTimer = setTimeout(resetWheel, IDLE);
+    if (wheelOriginInside === null) wheelOriginInside = inside;
+    if (inside) { counters.insideWheelEvents++; isolate(event, doc, delta); return; }
+    if (wheelOriginInside) { if (event.cancelable) event.preventDefault(); return; }
+    if (document.fullscreenElement || doc.fullscreenElement) return;
     if (wheelFired || locked()) { if (event.cancelable) event.preventDefault(); return; }
     if (canConsume(event.target, doc, delta)) return;
     if (event.cancelable) event.preventDefault();
@@ -89,14 +102,16 @@
       touch = null;
       if (suspended || document.fullscreenElement || doc.fullscreenElement || event.touches.length !== 1 || event.target.closest?.('input,textarea,select,[contenteditable],.ss-splitter')) return;
       touchSum = 0; touchDirection = 0; touchFired = false;
-      touch = { x: event.touches[0].clientX, y: event.touches[0].clientY };
+      touch = { x: event.touches[0].clientX, y: event.touches[0].clientY, isolated: insideDemo(event, doc) };
     }
     function touchMove(event) {
-      let point, delta, horizontal, direction;
+      let point, delta, horizontal, direction, isolated;
       if (suspended || document.fullscreenElement || doc.fullscreenElement || !touch || event.touches.length !== 1) return;
       point = event.touches[0]; delta = touch.y - point.clientY; horizontal = touch.x - point.clientX;
-      touch = { x: point.clientX, y: point.clientY };
+      isolated = touch.isolated || insideDemo(event, doc);
+      touch = { x: point.clientX, y: point.clientY, isolated };
       if (!delta || Math.abs(horizontal) >= Math.abs(delta)) return;
+      if (isolated) { counters.insideTouchEvents++; isolate(event, doc, delta); return; }
       if (touchFired || locked()) { if (event.cancelable) event.preventDefault(); return; }
       if (canConsume(event.target, doc, delta)) return;
       if (event.cancelable) event.preventDefault();
@@ -153,7 +168,7 @@
   }
   function pageShow(event) { if (!event.persisted || dead) return; suspended = false; frames.forEach(loaded => loaded()); discover(); alignPage(); }
   window.__SJTU_FLOW__ = { cleanup, beginNavigation, snapshot: function () {
-    return { version: '20261216-flow-2', mode: 'chapters', active: !dead && !suspended, suspended, page: pageId, target: targetId, locked: locked(), wheelGestureFired: wheelFired, wheelIdleMs: IDLE, threshold: THRESHOLD, documents: docs.size, frames: frames.size, ...counters, scrollY: window.scrollY };
+    return { version: '20261216-flow-3', mode: 'chapters', demoIsolation: true, active: !dead && !suspended, suspended, page: pageId, target: targetId, locked: locked(), wheelGestureFired: wheelFired, wheelGestureOrigin: wheelOriginInside === null ? null : wheelOriginInside ? 'inside' : 'outside', wheelIdleMs: IDLE, threshold: THRESHOLD, documents: docs.size, frames: frames.size, ...counters, scrollY: window.scrollY };
   } };
   window.addEventListener('pagehide', pageHide); window.addEventListener('pageshow', pageShow); window.addEventListener('scroll', onScroll, { passive: true }); window.addEventListener('resize', onResize, { passive: true }); window.addEventListener('keydown', keydown, true);
 }());

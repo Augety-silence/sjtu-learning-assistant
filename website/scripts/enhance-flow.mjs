@@ -1,10 +1,10 @@
-/** 保留序列化应用资源，章节导航与 iframe 边缘手势共用控制器。 */
+/** 保留序列化应用资源；窗口外控制章节，窗口内部手势隔离。 */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 
-const VERSION = '20261216-flow-2';
+const VERSION = '20261216-flow-3';
 const MARKER = '/* sjtu-natural-flow-v1 */';
 const ASSET_HOOK = `
  /* sjtu-flow-assets */
@@ -61,14 +61,14 @@ function withPageRestore(source) {
 }
 
 function withChapterControl(source) {
-  if (source.includes('/* sjtu-flow-chapter-control */')) return source;
+  if (source.includes('/* sjtu-flow-chapter-control */')) return source.replace('  // touch 与 iframe 边缘手势共用章节锁。', '  // 窗口外 touch 控制章节，窗口内部始终隔离。');
   const start = source.indexOf('function mountScrollShowcase(');
   const end = source.indexOf('})(modules,plan,style,', start);
   if (start < 0 || end < 0) throw new Error('缺少章节导航宿主');
   let host = source.slice(start, end);
   host = once(host, '    if (!target || closed) return;', '    if (!target || closed) return;\n    /* sjtu-flow-chapter-control */\n    window.__SJTU_FLOW__?.beginNavigation(id);');
   host = once(host, '  window.addEventListener("wheel",interruptNavigation,{passive:true});', '  // wheel 手势锁由 flow.js 统一持有，惯性不会解除正在进行的导航。');
-  host = once(host, '  window.addEventListener("touchstart",interruptNavigation,{passive:true});', '  // touch 与 iframe 边缘手势共用章节锁。');
+  host = once(host, '  window.addEventListener("touchstart",interruptNavigation,{passive:true});', '  // 窗口外 touch 控制章节，窗口内部始终隔离。');
   return source.slice(0, start) + host + source.slice(end);
 }
 
