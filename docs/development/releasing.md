@@ -2,7 +2,7 @@
 
 ## 唯一身份
 
-2.1.5 使用固定标签 `v2.1.5`。Python 版本、前端 package 与 lock 根包、Mac plist、Windows 版本资源、文件名均须一致。源码 ZIP 使用 `git archive` 从该标签的精确提交生成，不从工作目录打包。
+2.1.5 使用固定标签 `v2.1.5`。Python 版本、前端 package 与 lock 根包、Mac plist、Windows 版本资源、文件名均须一致。源码 ZIP 使用 `git archive` 从该次发行解析的不可变提交生成（同版本替换准备阶段为候选提交，旧 tag 尚未移动），不从工作目录打包。
 
 失败时修复原因并保持应用版本 2.1.5。默认流程对固定标签重跑，不移动已存在标签；公开版本不覆盖。用户明确授权的同版本替换遵循下述独立事务流程。已发布旧版本保持可追溯。
 
@@ -14,7 +14,7 @@ Windows 真实浏览器目录 ACL 和原生窗口工作区检查在完整测试�
 
 ## 门禁与产物
 
-Release 工作流执行完整后端/前端检查、许可证与秘密扫描、Windows 预检、双端原生构建、冻结包启动和确定性 Office 自检。全部 required jobs 成功后才从 Draft 晋升正式 Latest。
+Release 工作流执行完整后端/前端检查、许可证与秘密扫描、Windows 预检、双端原生构建、冻结包启动和确定性 Office 自检。全部构建与检查 required jobs 成功后，默认发行才从 Draft 晋升正式 Latest；已授权的公开同版本替换执行下述备份与替换事务。
 
 正式产物包括 Mac DMG/ZIP、Windows Setup/portable ZIP、对应 source ZIP。下载回读校验文件大小、GitHub digest、SHA-256、内部版本及同轮原生证据。源码应与全部跟踪文件的提交内容一致。
 
@@ -24,7 +24,7 @@ Release 工作流执行完整后端/前端检查、许可证与秘密扫描、Wi
 
 仅在用户明确要求覆盖已公开版本时，使用 Release workflow_dispatch 的 `replace_published=true`，从已经提交和推送的候选分支执行。`tag=v2.1.5`、源码与双端包仍保持 2.1.5；`use_local_macos=false`。普通发行默认不覆盖公开版本。
 
-候选阶段保留旧 tag 和公开下载：同一提交完成完整检查、Windows 源码预检、Windows/macOS 原生冻结包验收，以及 Mac ZIP 与已验 bundle 的一致性检查。准备三种主安装资产、Mac ZIP、精确源码 ZIP 和各自 SHA256。然后下载全部旧资产，校验元数据、大小和已有 digest，并将旧资产、元数据及事务计划保存为 90 天 Actions artifact。
+候选阶段保留旧 tag 和公开下载：同一提交完成完整检查、Windows 源码预检、Windows/macOS 原生冻结包验收，以及 Mac ZIP 与已验 bundle 的一致性检查。Windows ASR 另用生产源码调用包内 FFmpeg，在中文空格目录做离线 AAC/WAV 验收，报告不宣称冻结应用完整 ASR 或付费请求通过。真实 Setup 验证两次安装与安装后的 GUI；如运行器已具备 WebView2，不能据此宣称在无运行时的干净机器上验证了引导程序实际安装。准备三种主安装资产、Mac ZIP、精确源码 ZIP 和各自 SHA256。然后下载全部旧资产，校验元数据、大小和已有 digest，并将旧资产、元数据及事务计划保存为 90 天 Actions artifact。
 
 仅在备份已持久保存后，以精确旧对象的 `force-with-lease` 更新该单一 tag，并逐个替换资产；不强推分支，不删除 Release，也不把公开版本提前改为 Draft。每个上传回读 digest，保留未涉及资产和原 Release 身份。失败恢复已涉及的旧资产和旧 tag；恢复不完整时保留备份与失败清单，禁止声称发行完成。所有步骤仍认证同一个 Release run、attempt、actor 和源码提交的两端原生证据。
 
