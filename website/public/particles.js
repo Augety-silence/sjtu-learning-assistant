@@ -53,10 +53,6 @@
   }
   function updateControls() {
     fields.forEach(function (field) {
-      field.toggle.setAttribute('aria-pressed', String(!enabled));
-      field.toggle.textContent = supported ? (enabled ? '暂停动效' : '继续动效') : '动效暂不可用';
-      field.toggle.disabled = !supported;
-      field.toggle.setAttribute('aria-label', enabled ? '暂停动效' : '继续动效');
       field.canvas.hidden = !supported;
     });
   }
@@ -414,18 +410,14 @@
     canvas.className = 'particle-canvas ink-flow-canvas'; canvas.setAttribute('aria-hidden', 'true'); canvas.style.pointerEvents = 'none';
     try { ctx = canvas.getContext('2d', { alpha: true }); } catch (_) { /* 保留页面可用性。 */ }
     if (!ctx) supported = false;
-    var toggle = document.createElement('button'); toggle.className = 'ink-motion-toggle'; toggle.type = 'button';
-    var bottom = host.querySelector('.download-bottom');
     host.insertBefore(canvas, host.firstChild);
-    if (bottom) bottom.appendChild(toggle); else host.appendChild(toggle);
     var field = {
-      host: host, index: index, name: index ? 'download' : 'welcome', canvas: canvas, ctx: ctx, toggle: toggle,
+      host: host, index: index, name: index ? 'download' : 'welcome', canvas: canvas, ctx: ctx,
       nodes: new Float32Array(0), count: 0, fibers: 0, visible: false, width: 0, height: 0,
       elapsed: index * 3800, painted: false, obstacles: [],
       pointer: { active: false, dragging: false, x: 0, y: 0, vx: 0, vy: 0 }
     };
     fields.push(field);
-    on(toggle, 'click', function () { interactionCount++; setEnabled(!enabled); });
     on(host, 'pointermove', function (event) {
       if (!enabled || !supported || !field.visible || reducedMotion || document.hidden || event.pointerType === 'touch' || interactiveTarget(event)) { field.pointer.active = false; return; }
       var x = event.pageX - field.pageLeft, y = event.pageY - field.pageTop, pointer = field.pointer;
@@ -454,7 +446,7 @@
     liveHost = document.querySelector('.story-live');
     if (startupObserver) startupObserver.disconnect(); clearTimeout(startupTimer);
     style = document.createElement('style'); style.setAttribute('data-sjtu-particle-style', '');
-    style.textContent = '.story-landing,.story-footer.story-download{isolation:isolate;overflow:hidden}.particle-canvas{position:absolute;inset:0;width:100%;height:100%;z-index:0;pointer-events:none!important}.story-landing>:not(.particle-canvas),.story-footer.story-download>:not(.particle-canvas){position:relative;z-index:1}.download-bottom{align-items:center;flex-wrap:wrap}.ink-motion-toggle{appearance:none;display:inline-flex;align-items:center;gap:7px;min-height:32px;padding:4px 0;border:0;background:transparent;color:#555;font:inherit;font-size:11px;line-height:1.5;cursor:pointer;white-space:nowrap;text-decoration:underline;text-underline-offset:4px;text-decoration-color:#b5b5b5}.ink-motion-toggle:before{content:"";width:6px;height:6px;border-radius:50%;background:#555}.ink-motion-toggle[aria-pressed="true"]:before{background:transparent;box-shadow:inset 0 0 0 1px #777}.ink-motion-toggle:hover{color:#111;text-decoration-color:#111}.ink-motion-toggle:focus-visible{outline:2px solid #555;outline-offset:5px}.ink-motion-toggle:disabled{cursor:default;color:#777}.particle-canvas[hidden]{display:none}@media(pointer:coarse){.ink-motion-toggle{min-height:44px}}';
+    style.textContent = '.story-landing,.story-footer.story-download{isolation:isolate;overflow:hidden}.particle-canvas{position:absolute;inset:0;width:100%;height:100%;z-index:0;pointer-events:none!important}.story-landing>:not(.particle-canvas),.story-footer.story-download>:not(.particle-canvas){position:relative;z-index:1}.download-bottom{align-items:center;flex-wrap:wrap}.particle-canvas[hidden]{display:none}';
     document.head.appendChild(style);
     makeField(welcome, 0); makeField(download, 1); fields.forEach(measure); headerHeight = readHeaderHeight();
     if (liveHost && window.MutationObserver) {
@@ -491,7 +483,7 @@
     if (resizeObserver) resizeObserver.disconnect();
     if (liveObserver) liveObserver.disconnect();
     listeners.forEach(function (remove) { remove(); }); listeners.length = 0;
-    fields.forEach(function (field) { field.canvas.remove(); field.toggle.remove(); }); fields.length = 0; waves.length = 0;
+    fields.forEach(function (field) { field.canvas.remove(); }); fields.length = 0; waves.length = 0;
     if (style) style.remove();
   }
   window.__SJTU_PARTICLES__ = { snapshot: snapshot, setEnabled: setEnabled, setMode: setMode, setDensity: setDensity, cleanup: cleanup };

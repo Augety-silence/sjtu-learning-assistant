@@ -9,8 +9,8 @@ const publicDir = path.join(repo, 'website/public');
 const homepage = path.join(publicDir, 'index.html');
 const html = fs.readFileSync(homepage, 'utf8');
 const release = html.match(/data-site-release="([^"]+)"/)?.[1];
-const assets = ['particles.js', 'motion.js', 'motion.css', 'survey-data.js', 'survey-preview.js', 'survey-preview.css', 'survey-story.js', 'survey-story.css', 'product-theme.css', 'flow.js', 'flow.css', 'identity.js', 'identity.css', 'brand-mark.svg', 'explore.js', 'explore.css', 'chapter-motion.js', 'chapter-motion.css', 'product-brand.css'];
-if (release !== '20261216-3' || !html.includes('sjtu-survey-animation-adapter')) throw new Error('缺少当前 AI 网页动画介绍页');
+const assets = ['particles.js', 'motion.js', 'motion.css', 'survey-data.js', 'survey-preview.js', 'survey-preview.css', 'survey-story.js', 'survey-story.css', 'product-theme.css', 'flow.js', 'flow.css', 'identity.js', 'identity.css', 'explore.js', 'explore.css', 'chapter-motion.js', 'chapter-motion.css'];
+if (release !== '20261216-4' || !html.includes('sjtu-survey-animation-adapter')) throw new Error('缺少当前 AI 网页动画介绍页');
 if (!fs.existsSync(path.join(dist, 'iframe.html'))) throw new Error('原组件展示未构建');
 const assetHashes = {};
 for (const filename of assets) {
@@ -24,6 +24,6 @@ fs.writeFileSync(preview, fs.readFileSync(preview, 'utf8').replace('<head>', '<h
 fs.copyFileSync(homepage, path.join(dist, 'index.html'));
 fs.copyFileSync(homepage, path.join(dist, 'brief.html'));
 for (const filename of assets) fs.copyFileSync(path.join(publicDir, filename), path.join(dist, filename));
-for (const filename of ['local-file-preview.js','local-file-preview.css','recording-demo.js','recording-demo.css','recording-flow.mp4','recording-poster.webp']) fs.rmSync(path.join(dist, filename), { force: true });
+for (const filename of ['local-file-preview.js','local-file-preview.css','recording-demo.js','recording-demo.css','recording-flow.mp4','recording-poster.webp','brand-mark.svg','product-brand.css']) fs.rmSync(path.join(dist, filename), { force: true });
 fs.writeFileSync(path.join(dist, 'site-version.json'), JSON.stringify({ release, sha256: createHash('sha256').update(html).digest('hex'), pages: 14, modules: 12, source: '公开演示与实际问卷流程还原', effects: assetHashes, routes: ['./', 'brief.html', 'components.html', 'iframe.html'] }));
 console.log('14页介绍、粒子互动、组件库与旧入口均已准备');

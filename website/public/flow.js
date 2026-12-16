@@ -1,93 +1,125 @@
-/* 同源演示 iframe：仅在内部没有剩余滚动空间时，释放原始手势到介绍页。 */
+/* 同一手势最多切换一个章节；预览内部滚动与外层章节共用锁。 */
 (function () {
   'use strict';
-  if (window.__SJTU_FLOW__) window.__SJTU_FLOW__.cleanup();
+  window.__SJTU_FLOW__?.cleanup();
   const docs = new Map(), frames = new Map(), touchResets = new Map();
-  let dead = false, suspended = false;
-  const counters = { wheelEscapes: 0, touchEscapes: 0 };
-  function signalInput() {
-    window.__SJTU_SCROLL_SHOWCASE__?.cancelNavigation();
-    window.dispatchEvent(new Event('sjtu-flow-input'));
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const IDLE = 260, THRESHOLD = 48, ANIMATION = 450;
+  const counters = { wheelEscapes: 0, touchEscapes: 0, keyboardSteps: 0 };
+  let dead = false, suspended = false, wheelTimer = 0, correction = 0;
+  let wheelLast = 0, wheelSum = 0, wheelDirection = 0, wheelFired = false;
+  let touchSum = 0, touchDirection = 0, touchFired = false;
+  let pageId = null, targetId = null, transitionUntil = 0, transitionDeadline = 0;
+  function api() { return window.__SJTU_SCROLL_SHOWCASE__; }
+  function ids() { return ['welcome', ...(api()?.modules || []).map(item => item.id), 'story-end'].filter(id => document.getElementById(id)); }
+  function header() { return document.querySelector('.story-header')?.getBoundingClientRect().height || 0; }
+  function destination(id) { const page = document.getElementById(id); return page ? Math.max(0, page.getBoundingClientRect().top + window.scrollY - header()) : window.scrollY; }
+  function nearest() { const list = ids(); return list.reduce((best, id) => Math.abs(destination(id) - window.scrollY) < Math.abs(destination(best) - window.scrollY) ? id : best, list[0]) || null; }
+  function locked() {
+    const now = performance.now();
+    if (!targetId || now >= transitionDeadline) return false;
+    return now < transitionUntil || Math.abs(destination(targetId) - window.scrollY) > 2;
+  }
+  function beginNavigation(id) {
+    if (!ids().includes(id)) return;
+    pageId = id; targetId = id;
+    transitionUntil = performance.now() + (reduced.matches ? 0 : ANIMATION);
+    transitionDeadline = performance.now() + 1400;
+  }
+  function navigate(id) {
+    if (!api()?.navigate || !ids().includes(id)) return false;
+    beginNavigation(id); api().navigate(id); return true;
+  }
+  function step(direction, kind) {
+    const list = ids(), index = list.indexOf(pageId || nearest());
+    const target = list[Math.max(0, Math.min(list.length - 1, index + direction))];
+    if (dead || suspended || locked() || index < 0 || target === list[index]) return false;
+    if (!navigate(target)) return false;
+    if (kind === 'keyboard') counters.keyboardSteps++;
+    else counters[kind + 'Escapes']++;
+    return true;
   }
   function capacity(node, delta) {
     const max = node.scrollHeight - node.clientHeight;
     return max > 1 && (delta > 0 ? node.scrollTop < max - 1 : node.scrollTop > 1);
   }
   function canConsume(target, doc, delta) {
-    let node = target && (target.nodeType === 1 ? target : target.parentElement);
-    let css;
+    let node = target && (target.nodeType === 1 ? target : target.parentElement), css;
     while (node && node !== doc.documentElement && node !== doc.body) {
       css = doc.defaultView.getComputedStyle(node);
       if (/^(auto|scroll|overlay)$/.test(css.overflowY) && capacity(node, delta)) return true;
       node = node.parentElement;
     }
-    return !!doc.scrollingElement && capacity(doc.scrollingElement, delta);
+    return doc !== document && !!doc.scrollingElement && capacity(doc.scrollingElement, delta);
   }
   function amount(event, doc) {
     let line;
-    if (event.deltaMode === 1) {
-      line = parseFloat(doc.defaultView.getComputedStyle(doc.body || doc.documentElement).lineHeight);
-      return event.deltaY * (Number.isFinite(line) ? line : 16);
-    }
+    if (event.deltaMode === 1) { line = parseFloat(doc.defaultView.getComputedStyle(doc.body || doc.documentElement).lineHeight); return event.deltaY * (Number.isFinite(line) ? line : 16); }
     return event.deltaY * (event.deltaMode === 2 ? window.innerHeight : 1);
   }
-  function release(doc, target, delta, event, kind) {
-    if (dead || suspended || !delta || canConsume(target, doc, delta)) return false;
-    const outer = document.scrollingElement;
-    if (!outer || !capacity(outer, delta) || !event.cancelable) return false;
-    event.preventDefault();
-    window.scrollBy({ top: delta, left: 0, behavior: 'instant' });
-    counters[kind + 'Escapes']++;
-    return true;
+  function resetWheel() { clearTimeout(wheelTimer); wheelTimer = 0; wheelLast = 0; wheelSum = 0; wheelDirection = 0; wheelFired = false; }
+  function wheel(event, doc) {
+    const now = performance.now(), delta = amount(event, doc), direction = Math.sign(delta);
+    if (dead || suspended || document.fullscreenElement || doc.fullscreenElement || event.ctrlKey || event.metaKey || event.shiftKey || !delta || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+    if (wheelLast && now - wheelLast >= IDLE) resetWheel();
+    wheelLast = now; clearTimeout(wheelTimer); wheelTimer = setTimeout(resetWheel, IDLE);
+    if (wheelFired || locked()) { if (event.cancelable) event.preventDefault(); return; }
+    if (canConsume(event.target, doc, delta)) return;
+    if (event.cancelable) event.preventDefault();
+    if (direction !== wheelDirection) { wheelDirection = direction; wheelSum = 0; }
+    wheelSum += Math.abs(delta);
+    if (wheelSum >= THRESHOLD) { wheelFired = true; step(direction, 'wheel'); }
+  }
+  function keydown(event) {
+    const editable = event.target.closest?.('input,textarea,select,[contenteditable]');
+    let direction;
+    if (dead || suspended || event.altKey || event.ctrlKey || event.metaKey || editable || event.defaultPrevented) return;
+    if (event.key === 'PageDown' || event.key === 'PageUp' || ([' ', 'ArrowDown', 'ArrowUp'].includes(event.key) && (event.target === document.body || event.target === document.documentElement || event.target.closest?.('.story-pagination')))) {
+      event.preventDefault(); event.stopPropagation(); if (event.repeat) return;
+      direction = event.key === 'PageUp' || event.key === 'ArrowUp' || (event.key === ' ' && event.shiftKey) ? -1 : 1; step(direction, 'keyboard');
+    } else if ((event.key === 'Home' || event.key === 'End') && (event.target === document.body || event.target === document.documentElement)) {
+      event.preventDefault(); event.stopPropagation(); if (!event.repeat) navigate(event.key === 'Home' ? ids()[0] : ids().at(-1));
+    }
   }
   function track(doc) {
     if (dead || docs.has(doc)) return;
     let touch = null;
-    function wheel(event) {
-      if (suspended) return;
-      if (event.ctrlKey || event.metaKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
-      signalInput();
-      release(doc, event.target, amount(event, doc), event, 'wheel');
-    }
+    function onWheel(event) { wheel(event, doc); }
     function touchStart(event) {
-      if (suspended) return;
-      signalInput(); touch = null;
-      if (event.touches.length !== 1 || event.target.closest?.('input,textarea,select,[contenteditable],.ss-splitter')) return;
+      touch = null;
+      if (suspended || document.fullscreenElement || doc.fullscreenElement || event.touches.length !== 1 || event.target.closest?.('input,textarea,select,[contenteditable],.ss-splitter')) return;
+      touchSum = 0; touchDirection = 0; touchFired = false;
       touch = { x: event.touches[0].clientX, y: event.touches[0].clientY };
     }
     function touchMove(event) {
-      if (suspended || !touch || event.touches.length !== 1) return;
-      const point = event.touches[0], delta = touch.y - point.clientY, horizontal = touch.x - point.clientX;
+      let point, delta, horizontal, direction;
+      if (suspended || document.fullscreenElement || doc.fullscreenElement || !touch || event.touches.length !== 1) return;
+      point = event.touches[0]; delta = touch.y - point.clientY; horizontal = touch.x - point.clientX;
       touch = { x: point.clientX, y: point.clientY };
-      if (Math.abs(horizontal) >= Math.abs(delta)) return;
-      release(doc, event.target, delta, event, 'touch');
+      if (!delta || Math.abs(horizontal) >= Math.abs(delta)) return;
+      if (touchFired || locked()) { if (event.cancelable) event.preventDefault(); return; }
+      if (canConsume(event.target, doc, delta)) return;
+      if (event.cancelable) event.preventDefault();
+      direction = Math.sign(delta);
+      if (direction !== touchDirection) { touchDirection = direction; touchSum = 0; }
+      touchSum += Math.abs(delta);
+      if (touchSum >= THRESHOLD) { touchFired = true; step(direction, 'touch'); }
     }
     function touchEnd() { touch = null; }
-    function discover() {
-      let frame;
-      if (dead) return;
-      for (frame of doc.querySelectorAll('iframe')) watch(frame);
-    }
-    const observer = new MutationObserver(discover);
-    observer.observe(doc.documentElement, { childList: true, subtree: true });
-    doc.addEventListener('wheel', wheel, { capture: true, passive: false });
+    function discoverFrames() { let frame; for (frame of doc.querySelectorAll('iframe')) watch(frame); }
+    const observer = doc === document ? null : new MutationObserver(discoverFrames);
+    observer?.observe(doc.documentElement, { childList: true, subtree: true });
+    doc.addEventListener('wheel', onWheel, { capture: true, passive: false });
     doc.addEventListener('touchstart', touchStart, { capture: true, passive: true });
     doc.addEventListener('touchmove', touchMove, { capture: true, passive: false });
-    doc.addEventListener('touchend', touchEnd, { capture: true, passive: true });
-    doc.addEventListener('touchcancel', touchEnd, { capture: true, passive: true });
+    doc.addEventListener('touchend', touchEnd, { capture: true, passive: true }); doc.addEventListener('touchcancel', touchEnd, { capture: true, passive: true });
     function cleanup() {
-      observer.disconnect();
-      doc.removeEventListener('wheel', wheel, true); doc.removeEventListener('touchstart', touchStart, true);
-      doc.removeEventListener('touchmove', touchMove, true); doc.removeEventListener('touchend', touchEnd, true); doc.removeEventListener('touchcancel', touchEnd, true);
-      doc.defaultView.removeEventListener('pagehide', leave);
+      observer?.disconnect();
+      doc.removeEventListener('wheel', onWheel, true); doc.removeEventListener('touchstart', touchStart, true); doc.removeEventListener('touchmove', touchMove, true);
+      doc.removeEventListener('touchend', touchEnd, true); doc.removeEventListener('touchcancel', touchEnd, true); doc.defaultView.removeEventListener('pagehide', leave);
     }
-    function leave(event) {
-      touchEnd();
-      if (event.persisted) return;
-      cleanup(); docs.delete(doc); touchResets.delete(doc);
-    }
-    docs.set(doc, cleanup); touchResets.set(doc, touchEnd);
-    doc.defaultView.addEventListener('pagehide', leave); discover();
+    function leave(event) { touchEnd(); if (event.persisted) return; cleanup(); docs.delete(doc); touchResets.delete(doc); }
+    docs.set(doc, cleanup); touchResets.set(doc, touchEnd); doc.defaultView.addEventListener('pagehide', leave); if (observer) discoverFrames();
   }
   function watch(frame) {
     if (frames.has(frame)) return;
@@ -99,32 +131,29 @@
     if (dead || suspended) return;
     for (frame of document.querySelectorAll('.story-live iframe')) watch(frame);
     for (pair of frames) if (!pair[0].isConnected) { pair[0].removeEventListener('load', pair[1]); frames.delete(pair[0]); }
+    if (!pageId) pageId = ids().includes(window.location?.hash?.slice(1)) ? window.location.hash.slice(1) : nearest();
   }
+  function alignPage() {
+    correction = 0;
+    if (dead || suspended || locked() || !pageId) return;
+    if (Math.abs(window.scrollY - destination(pageId)) > 2) window.scrollTo({ top: destination(pageId), left: window.scrollX, behavior: 'instant' });
+  }
+  function onScroll() { if (!correction && !dead && !suspended) correction = requestAnimationFrame(alignPage); }
+  function onResize() { if (pageId) { transitionUntil = 0; transitionDeadline = 0; alignPage(); } }
   const observer = new MutationObserver(discover);
-  observer.observe(document.documentElement, { childList: true, subtree: true });
-  discover();
+  observer.observe(document.documentElement, { childList: true, subtree: true }); track(document); discover();
   function cleanup() {
-    if (dead) return;
-    dead = true; observer.disconnect();
-    docs.forEach(function (remove) { remove(); }); docs.clear();
-    touchResets.clear();
-    frames.forEach(function (fn, frame) { frame.removeEventListener('load', fn); }); frames.clear();
-    window.removeEventListener('pagehide', pageHide);
-    window.removeEventListener('pageshow', pageShow);
+    if (dead) return; dead = true; observer.disconnect(); resetWheel(); cancelAnimationFrame(correction);
+    docs.forEach(remove => remove()); docs.clear(); touchResets.clear(); frames.forEach((fn, frame) => frame.removeEventListener('load', fn)); frames.clear();
+    window.removeEventListener('pagehide', pageHide); window.removeEventListener('pageshow', pageShow); window.removeEventListener('scroll', onScroll); window.removeEventListener('resize', onResize); window.removeEventListener('keydown', keydown, true);
   }
   function pageHide(event) {
-    if (!event.persisted) { cleanup(); return; }
-    suspended = true;
-    touchResets.forEach(function (reset) { reset(); });
+    if (!event.persisted) { cleanup(); return; } suspended = true; resetWheel(); cancelAnimationFrame(correction); correction = 0;
+    touchResets.forEach(reset => reset()); touchSum = 0; touchFired = false; transitionUntil = 0; transitionDeadline = 0;
   }
-  function pageShow(event) {
-    if (!event.persisted || dead) return;
-    suspended = false;
-    frames.forEach(function (loaded) { loaded(); }); discover();
-  }
-  window.__SJTU_FLOW__ = { cleanup: cleanup, snapshot: function () {
-    return { version: '20261216-flow-1', active: !dead && !suspended, suspended: suspended, documents: docs.size, frames: frames.size, wheelEscapes: counters.wheelEscapes, touchEscapes: counters.touchEscapes, scrollY: window.scrollY, maxScrollY: Math.max(0, document.scrollingElement.scrollHeight - innerHeight), snap: getComputedStyle(document.documentElement).scrollSnapType };
+  function pageShow(event) { if (!event.persisted || dead) return; suspended = false; frames.forEach(loaded => loaded()); discover(); alignPage(); }
+  window.__SJTU_FLOW__ = { cleanup, beginNavigation, snapshot: function () {
+    return { version: '20261216-flow-2', mode: 'chapters', active: !dead && !suspended, suspended, page: pageId, target: targetId, locked: locked(), wheelGestureFired: wheelFired, wheelIdleMs: IDLE, threshold: THRESHOLD, documents: docs.size, frames: frames.size, ...counters, scrollY: window.scrollY };
   } };
-  window.addEventListener('pagehide', pageHide);
-  window.addEventListener('pageshow', pageShow);
+  window.addEventListener('pagehide', pageHide); window.addEventListener('pageshow', pageShow); window.addEventListener('scroll', onScroll, { passive: true }); window.addEventListener('resize', onResize, { passive: true }); window.addEventListener('keydown', keydown, true);
 }());

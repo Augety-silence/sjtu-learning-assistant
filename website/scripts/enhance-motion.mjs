@@ -10,7 +10,7 @@ import { enhanceContent } from './enhance-content.mjs';
 
 const input = path.resolve(process.argv[2] || 'website/public/index.html');
 const output = path.resolve(process.argv[3] || input);
-const release = '20261216-3';
+const release = '20261216-4';
 let html = fs.readFileSync(input, 'utf8');
 if (!html.includes('getDownloadContent') || !html.includes('mountScrollShowcase')) {
   throw new Error('缺少既有15页介绍与下载实现');
@@ -66,7 +66,7 @@ const hook = `
  const effectsStyle=document.createElement('link');
  effectsStyle.rel='stylesheet';effectsStyle.href=new URL('motion.css?v=${release}',effectsBase).href;
  effectsStyle.dataset.sjtuEffects='true';document.head.append(effectsStyle);
- for(const filename of ['survey-preview.css','survey-story.css','chapter-motion.css','product-brand.css']){
+ for(const filename of ['survey-preview.css','survey-story.css','chapter-motion.css']){
   const sheet=document.createElement('link');sheet.rel='stylesheet';sheet.href=new URL(filename+'?v='+document.documentElement.dataset.siteRelease,effectsBase).href;document.head.append(sheet);
  }
  for(const filename of ['particles.js','motion.js','survey-data.js','survey-preview.js','survey-story.js','chapter-motion.js']){

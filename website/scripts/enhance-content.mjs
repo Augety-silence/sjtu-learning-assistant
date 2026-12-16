@@ -4,7 +4,8 @@ export function enhanceContent(input) {
     throw new TypeError('内容增强需要既有学习助手介绍页。');
   }
   let html = input.replace(/\n \/\* sjtu-content-start \*\/[\s\S]*?\/\* sjtu-content-end \*\//g, '');
-  html = html.replace('13 项功能 · 向下探索', '12 个功能模块 · 按任务探索');
+  html = html.replace('<p class="download-eyebrow">上海交通大学学习助手</p>', '');
+  html = html.replace(/<div class="download-bottom"><span>为交大学生的日常学习而做<\/span><span>(?:12 个功能模块 · 按任务探索|13 项功能 · 向下探索)<\/span><\/div>/, '');
   html = html.replace('网页内容与文件均为公开合成演示', '功能使用演示数据 · 问卷内容来自公开填写页');
   // 展开文案会移动预览位置；继续使用原观察器同步绝对定位的演示宿主。
   const observation = 'for (const state of states.values()) {observer.observe(state.slot); resizer.observe(state.slot);}';

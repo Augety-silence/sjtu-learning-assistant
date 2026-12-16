@@ -1,10 +1,10 @@
-/** 保留序列化应用资源，仅修正介绍宿主的自然滚动与 iframe 边缘释放。 */
+/** 保留序列化应用资源，章节导航与 iframe 边缘手势共用控制器。 */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 
-const VERSION = '20261216-flow-1';
+const VERSION = '20261216-flow-2';
 const MARKER = '/* sjtu-natural-flow-v1 */';
 const ASSET_HOOK = `
  /* sjtu-flow-assets */
@@ -18,7 +18,7 @@ const ASSET_HOOK = `
 const ASSET_ANCHOR = 'if(scrollMount)scrollMount(scrollModules,scrollPlan,scrollStyle);';
 
 function withAssets(source) {
-  return source.includes('/* sjtu-flow-assets */') ? source : once(source, ASSET_ANCHOR, ASSET_ANCHOR + ASSET_HOOK);
+  return source.includes('/* sjtu-flow-assets */') ? source.replace(/\n \/\* sjtu-flow-assets \*\/[\s\S]*?\/\* sjtu-flow-assets-end \*\/\n/, ASSET_HOOK) : once(source, ASSET_ANCHOR, ASSET_ANCHOR + ASSET_HOOK);
 }
 function stripAssets(source) {
   return source.replace(/\n \/\* sjtu-flow-assets \*\/[\s\S]*?\/\* sjtu-flow-assets-end \*\/\n/, '');
@@ -60,13 +60,25 @@ function withPageRestore(source) {
   return source.slice(0, start) + host + source.slice(end);
 }
 
+function withChapterControl(source) {
+  if (source.includes('/* sjtu-flow-chapter-control */')) return source;
+  const start = source.indexOf('function mountScrollShowcase(');
+  const end = source.indexOf('})(modules,plan,style,', start);
+  if (start < 0 || end < 0) throw new Error('缺少章节导航宿主');
+  let host = source.slice(start, end);
+  host = once(host, '    if (!target || closed) return;', '    if (!target || closed) return;\n    /* sjtu-flow-chapter-control */\n    window.__SJTU_FLOW__?.beginNavigation(id);');
+  host = once(host, '  window.addEventListener("wheel",interruptNavigation,{passive:true});', '  // wheel 手势锁由 flow.js 统一持有，惯性不会解除正在进行的导航。');
+  host = once(host, '  window.addEventListener("touchstart",interruptNavigation,{passive:true});', '  // touch 与 iframe 边缘手势共用章节锁。');
+  return source.slice(0, start) + host + source.slice(end);
+}
+
 function once(source, before, after) {
   if (source.split(before).length !== 2) throw new Error('无法唯一定位滚动宿主：' + before.slice(0, 100));
   return source.replace(before, after);
 }
 
 export function transformFlowHtml(input) {
-  if (input.includes(MARKER)) return withPageRestore(withAssets(withLayoutStability(input)));
+  if (input.includes(MARKER)) return withChapterControl(withPageRestore(withAssets(withLayoutStability(input))));
   const start = input.indexOf('function mountScrollShowcase(');
   const end = input.indexOf('})(modules,plan,style,', start);
   if (start < 0 || end < 0) throw new Error('缺少序列化滚动宿主');
@@ -99,7 +111,7 @@ export function transformFlowHtml(input) {
   host = once(host, '      navigate, pause:() => halt(),', '      navigate, cancelNavigation:interruptNavigation, pause:() => halt(),');
   tail = once(tail, 'html.story-ready { scroll-snap-type: y mandatory; }', 'html.story-ready { scroll-snap-type: none; }');
   let output = prefix + host + tail;
-  output = withPageRestore(withLayoutStability(withAssets(output)));
+  output = withChapterControl(withPageRestore(withLayoutStability(withAssets(output))));
   // All mutations occur outside the resource dictionary and pageGuard prefix.
   const resultStart = output.indexOf('function mountScrollShowcase(');
   // The only prefix addition is the external flow assets loader.

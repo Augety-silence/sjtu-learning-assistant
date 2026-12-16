@@ -12,13 +12,10 @@ export function enhanceIdentity(html, options = {}) {
   const anchor = 'if(scrollMount)scrollMount(scrollModules,scrollPlan,scrollStyle);';
   const clean = html.replace(marker, '');
   if (clean.split(anchor).length !== 2) throw new Error('无法唯一定位介绍宿主初始化');
-  const svg = fs.readFileSync(path.join(directory, '../public/brand-mark.svg'), 'utf8');
-  if (!svg.includes('viewBox="0 0 112 112"') || !svg.includes('千丝万缕聚合')) throw new Error('品牌标识缺失');
   const hook = `
  /* sjtu-identity-start */
  {
   document.documentElement.dataset.identityRelease=${JSON.stringify(release)};
-  window.__SJTU_IDENTITY_MARK__=${JSON.stringify(svg).replace(/</g, '\\u003c')};
   const identityBase=new URL('./',location.href);
   const identityStyle=document.createElement('link');
   identityStyle.rel='stylesheet';identityStyle.href=new URL('identity.css?v=${release}',identityBase).href;
