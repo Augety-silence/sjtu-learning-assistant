@@ -439,3 +439,97 @@ try { Test-MicrosoftSignature 'SECRET_TOKEN.exe'; exit 9 } catch {
         body = "function Get-WebView2Version { return '' }\nfunction Invoke-OwnedProcess {}\ntry { Install-WebView2Runtime 'missing.exe' 'missing.ps1'; exit 9 } catch { exit 0 }\n"
         result = self.run_powershell(body, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+
+@unittest.skipUnless(sys.platform == "win32", "需要 Windows PowerShell")
+class NativeSignatureProbeTests(unittest.TestCase):
+    def run_probe_powershell(self, body):
+        script = Path(__file__).resolve().parents[1] / "scripts" / "diagnose_webview2_signature.ps1"
+        with tempfile.TemporaryDirectory() as directory:
+            harness = Path(directory) / "中文 诊断.ps1"
+            harness.write_text(". '" + str(script).replace("'", "''") + "'\n" + body, encoding="utf-8-sig")
+            powershell = Path(os.environ["SystemRoot"]) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+            result = subprocess.run([str(powershell), "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(harness)],
+                                    capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.decode("utf-8", errors="replace").lstrip("\ufeff")
+
+    def test_probe_redacts_paths_credentials_urls_and_pem_before_truncation(self):
+        synthetic_pat = "gh" + "p_" + "T" * 32
+        synthetic_jwt = "ey" + "J" + "X" * 15 + "." + "Y" * 15 + "." + "Z" * 15
+        text = (
+            "Native signature API unavailable; controlled=C:\\Temp\\controlled-probe.exe; "
+            "runner=C:\\Temp\\private\\nested.bin; quoted='C:\\Users\\SyntheticUser\\Secret Folder\\credentials.pem'; "
+            "unix='/Users/alice/private/credentials.pem'; unc='\\\\server\\user\\credential'; "
+            "token=SECRET_TOKEN; password='SECRET_PASSWORD'; api_key=SECRET_API; "
+            "Authorization: Bearer SECRET_AUTH; url=https://SECRET_USER:SECRET_PASS@example.invalid/path; "
+            "key=-----BEGIN PRIVATE KEY-----\nSECRET_PEM\n-----END PRIVATE KEY-----; "
+            "pat=" + synthetic_pat + "; jwt=" + synthetic_jwt + "; "
+            "Expected native failure remains."
+        )
+        body = "$value = '" + text.replace("'", "''") + "'\n"
+        body += "Protect-WebView2ProbeText $value @('C:\\Temp\\controlled-probe.exe','C:\\Temp\\private') 512 | ConvertTo-Json -Compress\n"
+        output = json.loads(self.run_probe_powershell(body))
+        self.assertLessEqual(len(output), 512)
+        self.assertIn("Native signature API unavailable", output)
+        self.assertIn("Expected native failure remains", output)
+        for sensitive in ("SECRET", "SyntheticUser", "alice", "credentials.pem", "C:\\", "/Users/", "server", synthetic_pat, synthetic_jwt):
+            self.assertNotIn(sensitive, output)
+
+    def test_probe_text_budget_rejects_out_of_range_and_limits_output(self):
+        body = """$value = 'token=SECRET_TOKEN; ' + ('Native API unavailable. ' * 2000)
+@{
+    message = Protect-WebView2ProbeText $value @() 448
+    error_id = Protect-WebView2ProbeText $value @() 64
+    invalid = $(try { Protect-WebView2ProbeText $value @() 513; 'accepted' } catch { 'rejected' })
+} | ConvertTo-Json -Compress
+"""
+        value = json.loads(self.run_probe_powershell(body))
+        self.assertLessEqual(len(value["message"]), 448)
+        self.assertLessEqual(len(value["error_id"]), 64)
+        self.assertLessEqual(len(value["message"]) + len(value["error_id"]), 512)
+        self.assertNotIn("SECRET", json.dumps(value))
+        self.assertEqual(value["invalid"], "rejected")
+
+    def test_probe_public_exception_chain_is_bounded_and_scrubs_native_messages(self):
+        body = r"""$failure = [System.InvalidOperationException]::new('Native API unavailable; token=SECRET_TOKEN; path=C:\Users\SyntheticUser\credentials.pem')
+for ($index = 0; $index -lt 8; $index++) {
+    $failure = [System.InvalidOperationException]::new(('Native API unavailable. ' * 100) + '; password=SECRET_PASSWORD', $failure)
+}
+$record = [System.Management.Automation.ErrorRecord]::new($failure, 'token=SECRET_ID; NativeFailure', [System.Management.Automation.ErrorCategory]::InvalidOperation, $null)
+Get-WebView2ProbeError $record @('C:\Users\SyntheticUser\credentials.pem') | ConvertTo-Json -Compress -Depth 8
+"""
+        value = json.loads(self.run_probe_powershell(body))
+        self.assertEqual(len(value["exception_chain"]), 6)
+        for item in value["exception_chain"]:
+            self.assertRegex(item["type"], r"^(System|Microsoft)\.")
+            self.assertIs(type(item["hresult"]), int)
+            self.assertGreaterEqual(item["hresult"], -2147483648)
+            self.assertLessEqual(item["hresult"], 2147483647)
+        self.assertLessEqual(len(value["message"]) + len(value["error_id"]), 512)
+        self.assertIn("Native API unavailable", value["message"])
+        self.assertNotIn("SECRET", json.dumps(value))
+        self.assertNotIn("SyntheticUser", json.dumps(value))
+        self.assertNotIn("credentials.pem", json.dumps(value))
+
+    def test_probe_records_hash_and_signature_without_running_executable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "SECRET-probe.exe"
+            target.write_bytes(b"MZ" + b"x" * 64)
+            literal = str(target).replace("'", "''")
+            body = """function Get-AuthenticodeSignature {
+    return [pscustomobject]@{ Status='Valid'; SignerCertificate=[pscustomobject]@{ Subject='CN=SECRET, O=Microsoft Corporation' } }
+}
+"""
+            body += "Get-WebView2ProbeRecord 'bootstrapper' '" + literal + "' @('" + literal + "') | ConvertTo-Json -Compress -Depth 8\n"
+            value = json.loads(self.run_probe_powershell(body))
+            self.assertEqual(value["outcome"], "queried")
+            self.assertTrue(value["file_present"])
+            self.assertEqual(value["size"], 66)
+            self.assertEqual(len(value["sha256"]), 64)
+            self.assertEqual(value["signature_status"], "Valid")
+            self.assertTrue(value["microsoft_publisher"])
+            self.assertEqual(value["exception_chain"], [])
+            self.assertEqual(value["message"], "")
+            self.assertNotIn("SECRET", json.dumps(value))
+            self.assertNotIn(directory, json.dumps(value))

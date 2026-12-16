@@ -9,6 +9,7 @@ on:
       - .github/workflows/windows-runtime-smoke.yml
       - scripts/prepare_webview2_runtime.py
       - scripts/install_webview2_runtime.ps1
+      - scripts/diagnose_webview2_signature.ps1
       - tests/test_webview2_runtime.py
 
 permissions:
@@ -39,6 +40,39 @@ jobs:
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
           python -m unittest tests.test_webview2_runtime -v
+      - name: Probe native signature errors with bounded private processes
+        shell: pwsh
+        timeout-minutes: 3
+        continue-on-error: true
+        run: |
+          $ErrorActionPreference = "Stop"
+          function Invoke-PrivateSignatureProbe($File, $Arguments, $Seconds) {
+            $info = [System.Diagnostics.ProcessStartInfo]::new()
+            $info.FileName = $File
+            $info.UseShellExecute = $false
+            $info.CreateNoWindow = $true
+            $info.RedirectStandardOutput = $true
+            $info.RedirectStandardError = $true
+            foreach ($argument in $Arguments) { $info.ArgumentList.Add($argument) }
+            $process = [System.Diagnostics.Process]::new()
+            $process.StartInfo = $info
+            try {
+              if (-not $process.Start()) { return }
+              $stdout = $process.StandardOutput.ReadToEndAsync()
+              $stderr = $process.StandardError.ReadToEndAsync()
+              if (-not $process.WaitForExit($Seconds * 1000)) {
+                $process.Kill()
+                [void]$process.WaitForExit(5000)
+              }
+            } catch { Write-Output "Private signature probe unavailable." }
+            finally { $process.Dispose() }
+          }
+          $probe = Join-Path $env:RUNNER_TEMP "webview2-signature-probe.exe"
+          $result = Join-Path $env:RUNNER_TEMP "webview2-signature-probe.json"
+          Invoke-PrivateSignatureProbe (Get-Command python).Source @("scripts/prepare_webview2_runtime.py", "--download-only", $probe) 90
+          $powershell = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+          $script = Join-Path $env:GITHUB_WORKSPACE "scripts/diagnose_webview2_signature.ps1"
+          Invoke-PrivateSignatureProbe $powershell @("-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", $script, "-Bootstrapper", $probe, "-Output", $result) 30
       - name: Download official bootstrapper and verify Microsoft Authenticode
         shell: pwsh
         run: |
@@ -50,5 +84,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: windows-runtime-diagnostic-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/webview2-runtime-smoke/webview2-diagnostic.json
+          path: |
+            ${{ runner.temp }}/webview2-runtime-smoke/webview2-diagnostic.json
+            ${{ runner.temp }}/webview2-signature-probe.json
           if-no-files-found: warn
