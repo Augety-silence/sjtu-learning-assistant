@@ -232,3 +232,12 @@ ProductPreview在普通动态模式未证实提前结束，但减少动态效果
 229811d的Windows快速检查Actions49941615828正式成功，完整前端编译及四文件162项通过，无unhandled。最终目录门禁复核发现两个具体误判：正确主进程存在时，一个Job内Edge子进程在命令行读取前退出会让NtQuery失败立即阻断；CPython Windows resolve保留已有长路径前缀，同一路径带前缀仍与无前缀预期不等，旧拒写目录也可能被单独错误判为避开。路径原回归3失败1通过，退出竞态隔离回放拒绝有效main。
 
 仅独立fallback门禁改正，不修改normal脚本或ACL恢复：Windows解析后明确规范化驱动器和UNC长路径前缀，设备/Volume前缀不宽泛剥离；Job内已核Edge观察仅在确证退出时可忽略，活进程权限错误、未知响应仍失败，最终仍要求唯一正确main和全部目录证据。NtQuery失败检查真实exit code，OpenProcess无效PID仅对已观测的Job身份处理，所有句柄关闭。候选本机关联49项通过，覆盖顺序、无main、错误目录、活进程拒绝、驱动器/UNC/拒写/Volume与查询两个阶段。真实Windows冻结EXE及完整双端发行仍待同提交确认；不把门禁修正描述为截图根因已治愈。
+
+## f6e7c94 完整发行验收与本轮收口
+
+用户要求收敛后，候选 f6e7c944c6cfddd0cfacd3620e3c6960e54072a4 执行完整 Release：
+https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/49942703210 。Linux后端3779项/1408子测试、前端174文件1461项、编译、文档与778个历史提交秘密扫描通过；Windows预检3767项/1418子测试通过；macOS原生构建成功，两轮后端各3782项/1408子测试及前端1461项通过。
+
+Windows已成功冻结EXE，清单、内置FFmpeg、中文路径音频时长、Office、知识MCP及校园原生窗口检查通过。真实无参数normal clean场景失败：报告stage=window、reason=timeout，normal_gui_invoked=true，整体期限110秒，supervisor115秒。阶段在每轮窗口/CDP等待开始时重新设为window，因此该报告不能证明始终未出现窗口；normal_gui_invoked仅证明进程对象创建，不能证明GUI就绪。检测已允许同EXE的私有Job子进程，不应误归为只识别PyInstaller父PID。静态核对未证实标题/隐藏选项或Windows校园broker提前创建Edge/STA造成阻断；真实根因尚未确认。
+
+此失败发生在Setup和独立旧EBWebView拒写门禁之前；二者未执行，不能宣称截图问题已在冻结包修复。发布任务全部跳过，旧tag与公开7项资产均未替换。按用户收敛要求结束扩展扫描与无证据重构，保留原期限、身份/目录/后端/关闭门禁；下一次针对同问题的验证应先被动记录首次匹配HWND、Job窗口/端口和CDP target，以及版本初始化到webview.start的固定阶段，避免凭stage=window推断原因。
