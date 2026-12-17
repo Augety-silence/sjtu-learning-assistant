@@ -5,6 +5,8 @@ import importlib.util
 import json
 from pathlib import Path
 import sqlite3
+import socket
+import struct
 import subprocess
 import time
 
@@ -204,6 +206,130 @@ class Function:
         self.function = function
     def __call__(self, *args):
         return self.function(*args)
+
+
+def tcp_flags(**changes):
+    value = dict.fromkeys(diagnostic.LISTENER_FIELDS, 0)
+    value.update(table_available=True, complete=True)
+    value.update(changes)
+    return value
+
+
+def tcp_api(raw, *, first_status=122, second_status=0, reported_size=None):
+    calls = []
+    def api(table, size, ordered, family, table_class, reserved):
+        calls.append((table is None, family, table_class, reserved))
+        assert ordered is False and table_class == 3 and reserved == 0
+        if table is None:
+            size._obj.value = len(raw) if reported_size is None else reported_size
+            return first_status
+        ctypes.memmove(table, raw, min(len(table), len(raw)))
+        return second_status
+    return api, calls
+
+
+@pytest.mark.parametrize('family', [socket.AF_INET, socket.AF_INET6])
+def test_ipv4_ipv6_expected_port_counts_and_private_job_webview_identity(family, tmp_path):
+    port, pids = 49123, [23451, 23452, 23453, 23454, 23455]
+    loopback = b'\x7f\0\0\1' if family == socket.AF_INET else b'\0' * 15 + b'\1'
+    wildcard = b'\0' * len(loopback)
+    other = b'\x0a\x02\x03\x04' if family == socket.AF_INET else b'\x20\x01' + b'\0' * 14
+    rows = []
+    for address, expected_port, pid in [(loopback, port, pids[0]), (wildcard, port, pids[1]),
+            (loopback, port + 1, pids[2]), (other, port, pids[3]), (wildcard, port, pids[4])]:
+        if family == socket.AF_INET:
+            rows.append(struct.pack('<6I', 2, int.from_bytes(address, 'little'), socket.htons(expected_port), 0, 0, pid))
+        else:
+            rows.append(struct.pack('<16sII16sIIII', address, 0, socket.htons(expected_port), b'\0' * 16, 0, 0, 2, pid))
+    raw = struct.pack('<I', len(rows)) + b''.join(rows)
+    api, calls = tcp_api(raw)
+    native = object.__new__(diagnostic.TracedOwnedWindowsProcess)
+    native.job = 900
+    closed = []
+    class Kernel:
+        OpenProcess = Function(lambda access, inherit, pid: pid)
+        IsProcessInJob = Function(lambda handle, job, member: setattr(member._obj, 'value', handle != pids[1]) or 1)
+        QueryFullProcessImageNameW = Function(lambda handle, flags, text, size: setattr(text, 'value', str(tmp_path / ('application.exe' if handle == pids[3] else 'msedgewebview2.exe'))) or 1)
+        CloseHandle = Function(lambda handle: closed.append(handle) or 1)
+    native.kernel = Kernel()
+    flags = native.listener_flags(family, port, time.monotonic() + 1, table_api=api)
+    assert flags == tcp_flags(listeners_on_port=4, owned_webview_listeners=2,
+                             loopback_listeners=1, wildcard_listeners=2, owned_webview_loopback_listeners=1)
+    assert calls == [(True, family, 3, 0), (False, family, 3, 0)]
+    assert closed == [pids[0], pids[1], pids[3], pids[4]]
+    serialized = json.dumps(flags)
+    assert str(tmp_path) not in serialized and '127.' not in serialized and '::' not in serialized
+    assert all(str(pid) not in serialized for pid in pids)
+
+
+@pytest.mark.parametrize('fault', ['unsupported', 'first_status', 'too_small', 'too_large', 'bad_count', 'read_failed'])
+def test_unavailable_or_malformed_tcp_table_is_explicit_without_private_details(fault):
+    raw = struct.pack('<I', 99 if fault == 'bad_count' else 0)
+    api, calls = tcp_api(raw, first_status=50 if fault == 'unsupported' else 0 if fault == 'first_status' else 122,
+                        second_status=5 if fault == 'read_failed' else 0,
+                        reported_size=3 if fault == 'too_small' else 4 * 1024 * 1024 + 1 if fault == 'too_large' else None)
+    native = object.__new__(diagnostic.TracedOwnedWindowsProcess)
+    flags = native.listener_flags(socket.AF_INET6, 49123, time.monotonic() + 1, table_api=api)
+    assert flags == tcp_flags(table_available=False, complete=False)
+    assert len(calls) <= 2
+
+
+def test_tcp_scan_respects_existing_budget_and_marks_partial_observation(monkeypatch):
+    clock, identities = [0.0], []
+    monkeypatch.setattr(diagnostic.time, 'monotonic', lambda: clock[0])
+    port = 49123
+    row = struct.pack('<6I', 2, 0, socket.htons(port), 0, 0, 23451)
+    api, calls = tcp_api(struct.pack('<I', 100) + row * 100)
+    native = object.__new__(diagnostic.TracedOwnedWindowsProcess)
+    def identity(pid):
+        identities.append(pid)
+        clock[0] += .025
+        return Path('/synthetic/msedgewebview2.exe')
+    native._process_identity = identity
+    flags = native.listener_flags(socket.AF_INET, port, .1, table_api=api)
+    assert flags['table_available'] and not flags['complete']
+    assert flags['listeners_on_port'] == len(identities) == 4 and clock[0] == .1
+    expired = native.listener_flags(socket.AF_INET6, port, .1, table_api=api)
+    assert not expired['table_available'] and len(calls) == 2
+
+
+@pytest.mark.parametrize('original', [False, True])
+def test_passive_ipv6_match_or_read_failure_never_changes_original_listener_result(monkeypatch, original):
+    native = object.__new__(diagnostic.TracedOwnedWindowsProcess)
+    native.trace, native.case, native.launch = diagnostic.Trace(), 'clean', 1
+    native.listener_seen, native.expected_port = False, None
+    native.last_listener_snapshot = float('-inf')
+    monkeypatch.setattr(normal.OwnedWindowsProcess, 'owns_listener', lambda self, port: original)
+    observations = []
+    def flags(family, port, deadline):
+        observations.append((family, port, deadline))
+        return tcp_flags(listeners_on_port=1, owned_webview_listeners=1, loopback_listeners=1,
+                         owned_webview_loopback_listeners=1) if family == socket.AF_INET6 else tcp_flags()
+    native.listener_flags = flags
+    started = time.monotonic()
+    assert native.owns_listener(49123) is original
+    assert [item[0] for item in observations] == [socket.AF_INET, socket.AF_INET6]
+    assert observations[0][2] == observations[1][2] and observations[0][2] - started <= .101
+    assert native.listener_seen is original
+    event = next(event for event in native.trace.events if event['event'] == 'tcp_listeners')
+    assert event['ipv6']['owned_webview_listeners'] == 1 and diagnostic.valid_event(event)
+    assert native.owns_listener(49123) is original and len(observations) == 2
+    native.listener_flags = lambda *args: (_ for _ in ()).throw(RuntimeError('private path / credential'))
+    native.listener_snapshot(force=True)
+    assert native.trace.failures == 2
+    event = native.trace.events[-1]
+    assert not event['ipv4']['table_available'] and not event['ipv6']['table_available']
+    assert diagnostic.valid_event(event) and 'credential' not in json.dumps(event)
+
+
+@pytest.mark.parametrize('field,value', [('pid', 23451), ('address', '127.0.0.1'), ('command', 'private command')])
+def test_tcp_trace_schema_rejects_pid_address_or_command_fields(field, value):
+    trace = diagnostic.Trace()
+    trace.record('clean', 1, 'tcp_listeners', {'ipv4': tcp_flags(), 'ipv6': tcp_flags()})
+    event = dict(trace.events[0])
+    assert diagnostic.valid_event(event)
+    event['ipv6'] = {**event['ipv6'], field: value}
+    assert not diagnostic.valid_event(event)
 
 
 def test_windows_are_filtered_to_owned_application_before_reading_titles_or_dialogs(monkeypatch, tmp_path):

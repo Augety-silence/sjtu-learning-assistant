@@ -1045,3 +1045,16 @@ Mac pywebview忽略storage_path且private_mode会清默认store，本轮没有�
 
 
 最终本机2.1.4已重新打包、签名并安装：171前端文件1389项测试、176后端测试和38子测试通过；包内Dock、自动化与启动检查通过。正常安装App四步原生点击、窄窗官方页返回、切步锁定及完成均通过；278安装Web资源与验证构建相同。安装和原生连接验收后297任务、330消息、69会话及5份配置哈希与安装前基线一致。后续Windows实机与新学校申请审批仍不计入已通过范围。
+
+
+## 2026-12-17 2.1.5 发布接续：CI 调试连接修复待原生验证
+
+本轮公开 Release 仍是旧 v2.1.5，未成功替换。远端分支当前为47a0611fef56420d47aaddf679bc4ed2ebb22cd4；诊断run 49952156164确认真实Windows EXE约6秒出现主窗口，profile与SQLite已创建，但CDP端口始终未监听。故不能将其110秒超时概括为主窗口未出现。
+
+微软维护者说明Runtime150+高权限host不再读取WEBVIEW2_*环境覆盖（https://github.com/MicrosoftEdge/WebView2Feedback/issues/5640）。候选为Windows GitHub CI增加精确应用HKLM策略租约，先证实TokenElevation，再传递原随机端口；Job回收后恢复原值和类型，失败仍阻断。没有改产品普通启动、110/115秒期限、所有权、真实桥接、正常关闭或首次资料断言。新依赖纳入发行源码指纹。IPv4/IPv6诊断只输出布尔与计数，不改变门禁。
+
+历史localStorage误报经本机定向Gitleaks验证，为6d501c4c29b05a0e53906c7aa23760febee47076:scripts/product_gallery_experience.mjs:generic-api-key:48。已移除原全局allowlist，改为唯一精确指纹；该提交定向扫描通过。本机完整历史扫描180秒未完成，尚不能宣称全历史通过。普通CI已显式加载.gitleaks.toml。
+
+本机在同步候选前连接中断；PC尚无本次策略源码，仅保留先前.gitleaks.toml/.gitleaksignore的未提交变更。当前独立候选源码基于远端47a0611，在隔离Linux副本通过282项测试、350子测试，含normal、fallback、策略租约、集成回收、发行证据及历史门禁入口；这不替代Windows原生执行。前端未改，不重复上轮1461项证据。
+
+恢复PC后先核对 /Users/bytedance/Projects/sjtu-sso-2.1.0 与 aime/1796044800-sso-210，保留未提交的精确ignore变更，同步本候选并完成本地文档/当前秘密检查。推送候选会触发Windows 真实首次启动诊断。诊断通过后，执行release.yml，同标签v2.1.5，replace_published=true、use_local_macos=false、macos_runner=macos-26。不得删除旧已发布tag或先修改公开说明。全部required jobs和替换事务成功后，独立回读标签提交、下载10项资产及证明，再更新公开说明。

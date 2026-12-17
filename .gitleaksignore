@@ -30,3 +30,6 @@ a04e859b3aef622fca6fb55b6e3d00ccde61e1e4:docs/verification/campus-web-execution-
 002ff644fe03a0af8ed0ce3671e0113567fa1c1f:tests/test_campus_web_automation.py:generic-api-key:18
 a0e0bb19034f4e71d06399f0c12fc88280f66495:tests/test_campus_web_automation.py:generic-api-key:18
 a0e0bb19034f4e71d06399f0c12fc88280f66495:tests/test_campus_web_automation.py:generic-api-key:64
+
+# 已核验的产品 localStorage 键误报，仅放行该历史指纹。
+6d501c4c29b05a0e53906c7aa23760febee47076:scripts/product_gallery_experience.mjs:generic-api-key:48

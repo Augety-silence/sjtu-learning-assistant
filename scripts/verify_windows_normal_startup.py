@@ -296,6 +296,7 @@ class OwnedWindowsProcess:
     """只管理本次创建并加入私有 Job 的进程；从不按名字关闭进程。"""
     def __init__(self, application, env, cwd):
         self.application, self.closed, self.info = application.resolve(), False, PROCESSINFO()
+        self.ci_policy = None
         self.job, self.assigned = None, False
         self.kernel = ctypes.WinDLL('kernel32', use_last_error=True)
         self.user = ctypes.WinDLL('user32', use_last_error=True)
@@ -339,6 +340,9 @@ class OwnedWindowsProcess:
             command = ctypes.create_unicode_buffer(subprocess.list2cmdline([str(self.application)]))
             environment = ctypes.create_unicode_buffer('\0'.join(
                 f'{key}={value}' for key, value in sorted(env.items(), key=lambda item: item[0].casefold())) + '\0\0')
+            # WebView2 150+ 在高权限 host 中忽略环境调试参数；仅临时 CI 策略传递。
+            from scripts.windows_ci_webview2_policy import install_ci_policy
+            self.ci_policy = install_ci_policy(self.application, env)
             if not self.kernel.CreateProcessW(str(self.application), command, None, None, False,
                     0x4 | 0x400, environment, str(cwd), ctypes.byref(startup), ctypes.byref(self.info)):
                 raise GateError('spawn', 'native_failure')
@@ -480,6 +484,13 @@ class OwnedWindowsProcess:
                 if handle:
                     self.kernel.CloseHandle(handle)
             self.info.thread = self.info.process = self.job = None
+            policy = getattr(self, 'ci_policy', None)
+            if policy is not None:
+                try:
+                    policy.close()
+                except Exception:
+                    reaped = False
+                self.ci_policy = None
         return reaped
 
 

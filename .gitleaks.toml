@@ -1,7 +1,2 @@
 [extend]
 useDefault = true
-
-[allowlist]
-description = "product gallery localStorage key, not an API key"
-commits = ["6d501c4c29b05a0e53906c7aa23760febee47076"]
-regexes = ["sjtu-experience-ui-v1"]

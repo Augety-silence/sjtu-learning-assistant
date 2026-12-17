@@ -10,6 +10,8 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
+import struct
 import sys
 import tempfile
 import time
@@ -17,13 +19,16 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts import verify_windows_normal_startup as normal
 
-NORMAL_SHA256 = '1b4ee36b53a369228fcb62f6eef9e2a4a9d994c5c64e1f9e3da8e7fc4da2c2c6'
+NORMAL_SHA256 = '914f086b4c6ccda912f87ad7fd85a6613c3c54f61c6c9e8693f11163718fac9c'
 TRACE_LIMIT = 128
 MAX_DIAGNOSTIC_BYTES = 256 * 1024
 MAX_WINDOWS = 16
 MAX_CHILDREN = 32
 MAX_TEXT = 4096
 SNAPSHOT_BUDGET_SECONDS = .25
+LISTENER_BUDGET_SECONDS = .1
+LISTENER_FIELDS = frozenset({'listeners_on_port', 'owned_webview_listeners', 'loopback_listeners',
+                            'wildcard_listeners', 'owned_webview_loopback_listeners'})
 MISSING_MODULE = re.compile(
     r"(?m)^\s*ModuleNotFoundError: No module named ['\"]([a-zA-Z0-9_.]{1,128})['\"]\s*$"
 )
@@ -87,6 +92,8 @@ class TracedOwnedWindowsProcess(normal.OwnedWindowsProcess):
         self.listener_seen = False
         self.target_seen = False
         self.last_snapshot = float('-inf')
+        self.expected_port = None
+        self.last_listener_snapshot = float('-inf')
         super().__init__(application, env, cwd)
 
     def record(self, event, value, *, force=False):
@@ -114,14 +121,84 @@ class TracedOwnedWindowsProcess(normal.OwnedWindowsProcess):
             self.trace.passive(self.periodic_snapshot)
 
     def owns_listener(self, port):
+        self.expected_port = port
         try:
             result = super().owns_listener(port)
         except Exception as error:
             self.record('listener', {'state': 'error', 'reason': safe_reason(error)})
             raise
-        self.listener_seen = self.listener_seen or bool(result)
-        self.record('listener', {'state': 'owned' if result else 'pending'})
-        return result
+        else:
+            self.listener_seen = self.listener_seen or bool(result)
+            self.record('listener', {'state': 'owned' if result else 'pending'})
+            return result
+        finally:
+            self.trace.passive(self.listener_snapshot)
+
+    def listener_flags(self, family, port, deadline, *, table_api=None):
+        flags = dict.fromkeys(LISTENER_FIELDS, 0)
+        flags.update(table_available=False, complete=False)
+        if time.monotonic() >= deadline:
+            return flags
+        if table_api is None:
+            table_api = ctypes.WinDLL('iphlpapi', use_last_error=True).GetExtendedTcpTable
+            table_api.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD), wintypes.BOOL,
+                                  wintypes.ULONG, ctypes.c_int, wintypes.ULONG]
+            table_api.restype = wintypes.DWORD
+        size = wintypes.DWORD()
+        status = table_api(None, ctypes.byref(size), False, family, 3, 0)
+        if status != 122 or not 4 <= size.value <= 4 * 1024 * 1024 or time.monotonic() >= deadline:
+            return flags
+        table = ctypes.create_string_buffer(size.value)
+        if table_api(table, ctypes.byref(size), False, family, 3, 0):
+            return flags
+        raw = table.raw[:size.value]
+        if len(raw) < 4:
+            return flags
+        count = struct.unpack_from('<I', raw)[0]
+        row_size = 24 if family == socket.AF_INET else 56
+        if 4 + count * row_size > len(raw):
+            return flags
+        flags['table_available'] = True
+        for index in range(count):
+            if time.monotonic() >= deadline:
+                return flags
+            offset = 4 + index * row_size
+            if family == socket.AF_INET:
+                state, address, local_port, _, _, pid = struct.unpack_from('<6I', raw, offset)
+                address = struct.pack('<I', address)
+                loopback, wildcard = address == b'\x7f\0\0\1', address == b'\0' * 4
+            else:
+                address = raw[offset:offset + 16]
+                local_port = struct.unpack_from('<I', raw, offset + 20)[0]
+                state, pid = struct.unpack_from('<2I', raw, offset + 48)
+                loopback, wildcard = address == b'\0' * 15 + b'\1', address == b'\0' * 16
+            if state != 2 or socket.ntohs(local_port & 0xffff) != port:
+                continue
+            flags['listeners_on_port'] += 1
+            flags['loopback_listeners'] += int(loopback)
+            flags['wildcard_listeners'] += int(wildcard)
+            image = self._process_identity(pid)
+            if image is not None and image.name.casefold() == 'msedgewebview2.exe':
+                flags['owned_webview_listeners'] += 1
+                flags['owned_webview_loopback_listeners'] += int(loopback)
+        flags['complete'] = True
+        return flags
+
+    def listener_snapshot(self, *, force=False):
+        if self.expected_port is None:
+            return
+        now = time.monotonic()
+        if not force and now - self.last_listener_snapshot < 1:
+            return
+        self.last_listener_snapshot = now
+        deadline = now + LISTENER_BUDGET_SECONDS
+        unavailable = dict.fromkeys(LISTENER_FIELDS, 0)
+        unavailable.update(table_available=False, complete=False)
+        result = {}
+        for name, family in (('ipv4', socket.AF_INET), ('ipv6', socket.AF_INET6)):
+            value = self.trace.passive(lambda: self.listener_flags(family, self.expected_port, deadline))
+            result[name] = value if value is not None else unavailable.copy()
+        self.record('tcp_listeners', result, force=force)
 
     def profile_flags(self):
         line = '.'.join(normal.__version__.split('.')[:2])
@@ -214,6 +291,7 @@ class TracedOwnedWindowsProcess(normal.OwnedWindowsProcess):
 
     def cleanup(self):
         # 必须在原清理终止私有 Job 之前取样；原 handles/回收结果不变。
+        self.trace.passive(lambda: self.listener_snapshot(force=True))
         self.trace.passive(lambda: self.snapshot('before_cleanup'))
         return super().cleanup()
 
@@ -329,6 +407,20 @@ def valid_event(event):
         return (fields == ({'state', 'reason'} if event.get('state') == 'error' else {'state'})
                 and event.get('state') in states[event['event']]
                 and ('reason' not in event or event['reason'] in normal.REASONS))
+    if event['event'] == 'tcp_listeners':
+        if fields != {'ipv4', 'ipv6'}:
+            return False
+        for family in ('ipv4', 'ipv6'):
+            flags = event[family]
+            if type(flags) is not dict or set(flags) != LISTENER_FIELDS | {'table_available', 'complete'}:
+                return False
+            if any(type(flags[key]) is not bool for key in ('table_available', 'complete')):
+                return False
+            if any(type(flags[key]) is not int or flags[key] < 0 for key in LISTENER_FIELDS):
+                return False
+            if any(flags[key] > flags['listeners_on_port'] for key in LISTENER_FIELDS):
+                return False
+        return True
     if event['event'] not in ('snapshot', 'before_cleanup') or fields != {'active', 'windows', 'profile', 'first_matching_hwnd', 'owned_listener_seen', 'matching_target_seen'}:
         return False
     if (event['active'] is not None and (type(event['active']) is not int or event['active'] < 0)) or type(event['first_matching_hwnd']) is not int or event['first_matching_hwnd'] < 0:

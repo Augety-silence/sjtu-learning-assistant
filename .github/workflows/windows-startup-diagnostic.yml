@@ -9,6 +9,8 @@ on:
       - .github/workflows/windows-startup-diagnostic.yml
       - scripts/diagnose_windows_normal_startup.py
       - scripts/reuse_verified_windows_ffmpeg.py
+      - scripts/windows_ci_webview2_policy.py
+      - scripts/verify_windows_normal_startup.py
       - tests/test_windows_normal_diagnostics.py
       - tests/test_windows_ffmpeg_reuse.py
 
@@ -50,7 +52,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
           npm --prefix dashboard-web run build
           if ($LASTEXITCODE -ne 0) { throw "frontend build failed" }
-          python -m pytest tests/test_windows_normal_diagnostics.py tests/test_windows_ffmpeg_reuse.py -q
+          python -m pytest tests/test_windows_normal_diagnostics.py tests/test_windows_ffmpeg_reuse.py tests/test_windows_ci_webview2_policy.py tests/test_windows_ci_policy_integration.py tests/test_windows_normal_startup.py -q
       - name: 核验固定 FFmpeg 并使用原 spec 冻结完整 EXE
         shell: pwsh
         run: |

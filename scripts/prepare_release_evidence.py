@@ -31,7 +31,7 @@ CODE_PATHS = (
     "scripts/build_windows_app.ps1", "scripts/verify_macos_bundle.py",
     "scripts/package_windows_portable.py", "scripts/verify_knowledge_mcp_bundle.py",
     "scripts/verify_windows_manifest.py", "packaging/desktop.spec",
-    "scripts/verify_windows_normal_startup.py", "scripts/verify_windows_fallback_startup.py",
+    "scripts/verify_windows_normal_startup.py", "scripts/windows_ci_webview2_policy.py", "scripts/verify_windows_fallback_startup.py",
     "scripts/verify_windows_setup.py", "scripts/verify_windows_campus_bundle.py",
     "scripts/verify_windows_asr_duration.py", "sjtu_learning_assistant/desktop_database.py",
     "sjtu_learning_assistant/windows_campus_self_test.py",

@@ -340,7 +340,7 @@ def validate_evidence(evidence, platform_name, tag, commit, version, code, direc
         require(app.get("manifest_verified") is True and app.get("version_scope") == "exact-commit-build", "Missing native Windows app proof")
         require(fm["packaged_binary_sha256"] == fm["stage_binary_sha256"], "Windows stage/package mismatch")
         require({
-            "scripts/verify_windows_normal_startup.py", "scripts/verify_windows_fallback_startup.py",
+            "scripts/verify_windows_normal_startup.py", "scripts/windows_ci_webview2_policy.py", "scripts/verify_windows_fallback_startup.py",
             "scripts/verify_windows_setup.py",
             "scripts/verify_windows_campus_bundle.py", "scripts/verify_windows_asr_duration.py",
             "sjtu_learning_assistant/desktop_database.py"} <= set(code), "Windows native gate source hashes missing")
