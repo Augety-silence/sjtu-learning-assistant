@@ -1,0 +1,143 @@
+name: Recover Windows 2.1.5 local logs publish
+'on':
+  push:
+    branches:
+    - aime/1797486194-wiki-retrieval
+    paths:
+    - .github/workflows/windows-logs-publish-recovery.yml
+permissions:
+  contents: read
+concurrency:
+  group: windows-logs-publish-recovery
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_RUN: '50016905237'
+      SOURCE_COMMIT: d6ad156276216799c1dacc2a6538265c87b8da05
+      RELEASE_TAG: v2.1.5-windows-logs
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ env.SOURCE_COMMIT }}
+        fetch-depth: 0
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Authenticate and verify existing Windows build
+      shell: bash
+      run: |
+        python - <<'PYCODE'
+        import json
+        import os
+        from pathlib import Path
+        import subprocess
+        import sys
+        sys.path.insert(0, 'scripts')
+        import verify_release_assets as assets
+        import prepare_release_evidence as proof
+        repo, run_id, commit, tag = (os.environ[name] for name in ('GITHUB_REPOSITORY', 'SOURCE_RUN', 'SOURCE_COMMIT', 'RELEASE_TAG'))
+        def api(path):
+            return json.loads(subprocess.check_output(['gh', 'api', path]))
+        run = api(f'repos/{repo}/actions/runs/{run_id}')
+        assert run['head_sha'] == commit and run['run_attempt'] == 1
+        assert run['path'] == '.github/workflows/windows-logs-release.yml'
+        assert run['repository']['full_name'] == repo and run['head_repository']['full_name'] == repo
+        assert run['head_branch'] == 'aime/1797486194-wiki-retrieval'
+        assert run['status'] == 'completed' and run['conclusion'] == 'failure'
+        listing = api(f'repos/{repo}/actions/runs/{run_id}/attempts/1/jobs?per_page=100')
+        jobs = listing['jobs']
+        assert len(jobs) == listing['total_count'] == 4
+        for name in ('release-checks', 'windows-preflight', 'windows-release'):
+            matches = [j for j in jobs if j['name'] == name]
+            assert len(matches) == 1 and matches[0]['conclusion'] == 'success' and matches[0]['run_attempt'] == 1
+        failed = [j for j in jobs if j['conclusion'] == 'failure']
+        assert len(failed) == 1 and failed[0]['name'] == 'publish-windows'
+        listing = api(f'repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100')
+        assert len(listing['artifacts']) == listing['total_count'] <= 100
+        version, code = proof.validate_identity(tag, commit, candidate=True)
+        assert version == '2.1.5'
+        Path('dist').mkdir(exist_ok=True)
+        def download(name, destination, names):
+            matches = [a for a in listing['artifacts'] if a['name'] == name]
+            assert len(matches) == 1
+            item = matches[0]
+            origin = item['workflow_run']
+            assert item['expired'] is False and origin['id'] == int(run_id) and origin['head_sha'] == commit
+            assert origin['repository_id'] == origin['head_repository_id'] == run['repository']['id']
+            assets.download_native_artifact(repo, item, destination, names)
+        directory = Path('dist/release-evidence')
+        download(f'SJTU-release-evidence-windows-{run_id}-1', directory, assets.platform_names(version, 'windows'))
+        provenance = dict(repository=repo, run_id=run_id, run_attempt='1', actor=run['actor']['login'], source_commit=commit)
+        evidence = assets.read_json(directory / 'windows-evidence.json')
+        assets.validate_evidence(evidence, 'windows', tag, commit, version, code, directory, provenance)
+        assets.verify_installer(directory / 'SJTU-Learning-Assistant-2.1.5-Windows-x64-Setup.exe')
+        assets.verify_windows_zip(directory / 'SJTU-Learning-Assistant-2.1.5-Windows-x64-portable.zip', evidence)
+        for path in directory.iterdir():
+            if not path.name.endswith('.sha256'):
+                assert path.with_name(path.name + '.sha256').read_bytes() == (proof.digest(path) + '  ' + path.name + '\n').encode('ascii')
+        reports = Path('dist/runtime-native')
+        download(f'windows-campus-frozen-release-{run_id}-1', reports, {
+            'windows-campus-native.json', 'windows-campus-native-report.json', 'windows-setup-native.json',
+            'windows-asr-native.json', 'windows-normal-startup.json', 'credential-storage-native.json',
+            'webview2/webview2-manifest.json', 'webview2/webview2-diagnostic.json', 'runtime-logs-native.json'})
+        logs = assets.read_json(reports / 'runtime-logs-native.json')
+        assert logs['status'] == 'passed' and all(logs[name] is True for name in ('frozen_export', 'chinese_space_path', 'source_logs_preserved', 'private_content_excluded'))
+        credentials = assets.read_json(reports / 'credential-storage-native.json')
+        assert credentials['ok'] is True and credentials['frozen'] is True
+        fallback = Path('dist/fallback-native')
+        download(f'windows-fallback-native-{run_id}-1', fallback, {'windows-fallback-startup.json'})
+        print(json.dumps(dict(status='passed', source_commit=commit, source_run=run_id, archive_digest_verified=True,
+                             native_reports_verified=True, frozen_logs_export=True, version=version)))
+        PYCODE
+    - name: Stage, read back and publish exact Windows assets
+      shell: bash
+      run: |
+        set -euo pipefail
+        cat > "$RUNNER_TEMP/windows-notes.md" <<EOF
+        仅 Windows，版本保持 2.1.5。原稳定版与 Mac 资产保留。
+
+        下载 Setup 安装版，打开应用后进入：设置 → Debug 与反馈 → 打包运行日志，保存 ZIP 后发给开发者。
+        窗口无法打开时可运行："SJTU Learning Assistant.exe" --export-runtime-logs "C:\\Users\\你的用户名\\Desktop\\运行日志.zip"。
+
+        真实 Windows 全量测试、冻结 EXE、安装两次、资料保留、损坏缓存与拒写目录恢复、日志导出均已通过。
+        本包构建源码：$SOURCE_COMMIT
+        构建与原生验收：https://github.com/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN
+        本次仅恢复上传，复用同一批已验收产物。
+        EOF
+        assets=(
+          dist/release-evidence/SJTU-Learning-Assistant-2.1.5-Windows-x64-Setup.exe
+          dist/release-evidence/SJTU-Learning-Assistant-2.1.5-Windows-x64-Setup.exe.sha256
+          dist/release-evidence/SJTU-Learning-Assistant-2.1.5-Windows-x64-portable.zip
+          dist/release-evidence/SJTU-Learning-Assistant-2.1.5-Windows-x64-portable.zip.sha256
+        )
+        gh release create "$RELEASE_TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_COMMIT" --draft --prerelease --title "2.1.5 Windows 本地日志验证版" --notes-file "$RUNNER_TEMP/windows-notes.md"
+        gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir dist/upload-readback
+        python - <<'PYCODE'
+        from pathlib import Path
+        import hashlib
+        import json
+        import os
+        import subprocess
+        prefix = 'SJTU-Learning-Assistant-2.1.5-Windows-x64-'
+        names = {prefix + kind + suffix for kind in ('Setup.exe', 'portable.zip') for suffix in ('', '.sha256')}
+        metadata = json.loads(subprocess.check_output(['gh', 'api', f"repos/{os.environ['GITHUB_REPOSITORY']}/releases/tags/{os.environ['RELEASE_TAG']}"]))
+        assert metadata['draft'] is True and metadata['prerelease'] is True
+        assert metadata['target_commitish'] == os.environ['SOURCE_COMMIT']
+        assert len(metadata['assets']) == 4 and {a['name'] for a in metadata['assets']} == names
+        root = Path('dist/upload-readback')
+        assert {p.name for p in root.iterdir()} == names
+        for name in names:
+            def digest(path):
+        with path.open('rb') as stream:
+            return hashlib.file_digest(stream, 'sha256').hexdigest()
+            assert digest(root / name) == digest(Path('dist/release-evidence') / name)
+        print('Draft upload readback: all four assets match verified Windows build')
+        PYCODE
+        gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
