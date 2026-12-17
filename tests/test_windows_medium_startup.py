@@ -111,6 +111,7 @@ class FakeAPI:
             WaitForSingleObject=self.wait, GetCurrentProcess=lambda: 999)
         self.security = SimpleNamespace(CreateProcessAsUserW=self.spawn)
         self.process_security = lambda _process: security_state()
+        self.grant_private_directory = lambda _token, _private: self.events.append(('grant-private',))
 
     def spawn(self, *args):
         info = args[-1]._obj
@@ -400,3 +401,74 @@ def test_failed_worker_exit_keeps_safe_token_security_readbacks(tmp_path, monkey
     assert caught.value.code == 'report_missing_exit_3221225794'
     assert caught.value.evidence['token_security'] == evidence
     assert caught.value.evidence['parent_security_unchanged'] and caught.value.evidence['controller_policy_unchanged']
+    assert caught.value.evidence['private_directory_user_modify_granted']
+
+
+def directory_api(monkeypatch, sid_text='S-1-5-123', *, conversion_ok=True):
+    api = SecurityAPI(); freed = []
+    def convert(_sid, target):
+        if sid_text is not None: target._obj.value = sid_text
+        return conversion_ok
+    api.security.ConvertSidToStringSidW = convert
+    api.kernel.LocalFree = lambda pointer: freed.append(pointer.value) or None
+    return api, freed
+
+
+def test_grant_only_owned_private_directory_and_future_children_preserving_tokens(tmp_path, monkeypatch):
+    private = tmp_path / '本次 合成目录'; private.mkdir()
+    historical = tmp_path / '保留资料'; historical.mkdir(); marker = historical / '课程.md'; marker.write_bytes(b'original')
+    api, freed = directory_api(monkeypatch); original = deepcopy(api.tokens); calls = []
+    monkeypatch.setattr(medium.subprocess, 'run', lambda command, **kwargs: calls.append((command, kwargs)))
+    api.grant_private_directory(3, private)
+    command, kwargs = calls[0]
+    assert command == ['icacls.exe', str(private), '/grant', '*S-1-5-123:(OI)(CI)M', '/Q']
+    assert kwargs == dict(check=True, timeout=10, stdout=medium.subprocess.DEVNULL, stderr=medium.subprocess.DEVNULL)
+    assert '/T' not in command and '/grant:r' not in command and str(historical) not in command
+    assert len(freed) == 1 and api.tokens == original and marker.read_bytes() == b'original'
+    assert not any(event[0] == 'set' for event in api.events)
+
+
+@pytest.mark.parametrize('failure', ['refused', 'timeout'])
+def test_grant_failure_is_fixed_and_still_releases_sid_text(tmp_path, monkeypatch, failure):
+    api, freed = directory_api(monkeypatch)
+    def run(command, **_kwargs):
+        if failure == 'timeout': raise medium.subprocess.TimeoutExpired(command, 10)
+        raise medium.subprocess.CalledProcessError(5, command, output='private secret')
+    monkeypatch.setattr(medium.subprocess, 'run', run)
+    with pytest.raises(medium.MediumError) as caught: api.grant_private_directory(3, tmp_path)
+    assert caught.value.code == 'private_directory_grant_failed' and len(freed) == 1
+    assert 'S-1-' not in str(caught.value) and str(tmp_path) not in str(caught.value)
+
+
+@pytest.mark.parametrize('sid,ok,code', [(None, False, 'user_sid_text_unavailable'),
+    ('S-1-5-123', False, 'user_sid_text_unavailable'), ('invalid', True, 'user_sid_text_invalid')])
+def test_missing_or_invalid_user_sid_never_runs_icacls(tmp_path, monkeypatch, sid, ok, code):
+    api, freed = directory_api(monkeypatch, sid, conversion_ok=ok); calls = []
+    monkeypatch.setattr(medium.subprocess, 'run', lambda *_args, **_kwargs: calls.append(True))
+    with pytest.raises(medium.MediumError) as caught: api.grant_private_directory(3, tmp_path)
+    assert caught.value.code == code and not calls
+    assert len(freed) == (0 if sid is None else 1)
+
+
+def test_private_directory_reparse_point_is_rejected_before_any_acl_change(tmp_path, monkeypatch):
+    api, _ = directory_api(monkeypatch); calls = []
+    monkeypatch.setattr(type(tmp_path), 'lstat', lambda _path: SimpleNamespace(st_file_attributes=0x400))
+    monkeypatch.setattr(medium.subprocess, 'run', lambda *_args, **_kwargs: calls.append(True))
+    with pytest.raises(medium.MediumError, match='private_directory_invalid'): api.grant_private_directory(3, tmp_path)
+    assert not calls
+
+
+def test_private_grant_failure_stops_worker_and_still_checks_parent_and_policy(tmp_path, monkeypatch):
+    api = FakeAPI(); api.medium_token = lambda: (3, 'restricted', dict(source_unchanged=True))
+    api.grant_private_directory = lambda *_args: (_ for _ in ()).throw(
+        medium.MediumError('environment', 'private_directory_grant_failed'))
+    monkeypatch.setattr(medium, 'WindowsAPI', lambda: api)
+    monkeypatch.setattr(medium, 'policy_snapshot', lambda: {})
+    def forbidden(*_args, **_kwargs): raise AssertionError('ACL失败不得创建worker或后续目录')
+    monkeypatch.setattr(medium, 'OwnedMediumWorker', forbidden)
+    monkeypatch.setattr(medium.normal, 'isolated_environment', forbidden)
+    with pytest.raises(medium.MediumError) as caught: medium.controller(tmp_path / 'bundle', tmp_path, bootstrap_only=True)
+    assert caught.value.code == 'private_directory_grant_failed'
+    assert caught.value.evidence['private_directory_user_modify_granted'] is False
+    assert caught.value.evidence['parent_security_unchanged'] and caught.value.evidence['controller_policy_unchanged']
+    assert ('close', 3) in api.events

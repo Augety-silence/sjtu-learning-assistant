@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -98,6 +99,7 @@ class WindowsAPI:
             'GetTokenInformation': ([wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)], wintypes.BOOL),
             'SetTokenInformation': ([wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD], wintypes.BOOL),
             'ConvertStringSidToSidW': ([wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_void_p)], wintypes.BOOL),
+            'ConvertSidToStringSidW': ([ctypes.c_void_p, ctypes.POINTER(wintypes.LPWSTR)], wintypes.BOOL),
             'GetLengthSid': ([ctypes.c_void_p], wintypes.DWORD),
             'IsValidSid': ([ctypes.c_void_p], wintypes.BOOL),
             'EqualSid': ([ctypes.c_void_p, ctypes.c_void_p], wintypes.BOOL),
@@ -288,6 +290,38 @@ class WindowsAPI:
         finally:
             if new_acl.value and self.kernel.LocalFree(new_acl):
                 raise MediumError('cleanup', 'acl_free_failed')
+
+    def grant_private_directory(self, token, private):
+        # 调用方只传本次 TemporaryDirectory；不递归修改现有资料或其它目录。
+        try:
+            attributes = private.lstat()
+            if (not private.is_absolute() or getattr(attributes, 'st_file_attributes', 0) & 0x400
+                    or private.is_symlink() or not private.is_dir()):
+                raise MediumError('environment', 'private_directory_invalid')
+        except OSError:
+            raise MediumError('environment', 'private_directory_invalid') from None
+        user_buffer = self.info(token, 1)
+        if len(user_buffer) < ctypes.sizeof(SID_POINTER):
+            raise MediumError('token', 'security_information_invalid')
+        user = SID_POINTER.from_buffer(user_buffer).pointer
+        self.sid_bytes(user_buffer, user)
+        text = wintypes.LPWSTR()
+        try:
+            if not self.security.ConvertSidToStringSidW(user, ctypes.byref(text)):
+                raise MediumError('token', 'user_sid_text_unavailable')
+            sid_text = text.value
+            if type(sid_text) is not str or len(sid_text) > 256 or re.fullmatch(r'S-1-(?:[0-9]+-)*[0-9]+', sid_text) is None:
+                raise MediumError('token', 'user_sid_text_invalid')
+            try:
+                # /grant 合并已有 ACE；(OI)(CI) 让随后创建的合成子目录、文件继承 Modify。
+                # 动态 SID 只作为参数，任何输出和原始异常都不会进入报告。
+                subprocess.run(['icacls.exe', str(private), '/grant', f'*{sid_text}:(OI)(CI)M', '/Q'],
+                               check=True, timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except (OSError, subprocess.SubprocessError):
+                raise MediumError('environment', 'private_directory_grant_failed') from None
+        finally:
+            if text and self.kernel.LocalFree(ctypes.cast(text, ctypes.c_void_p)):
+                raise MediumError('cleanup', 'sid_text_free_failed')
 
     def medium_token(self):
         source, token, linked = wintypes.HANDLE(), wintypes.HANDLE(), wintypes.HANDLE()
@@ -604,6 +638,7 @@ def controller(bundle, private, *, bootstrap_only=False):
     api, worker, token = WindowsAPI(), None, None
     token_security, parent_before, parent_after = {}, None, None
     parent_unchanged, policy_unchanged = False, False
+    private_granted = False
     before = policy_snapshot()
     if before:
         raise MediumError('policy', 'existing_debug_policy')
@@ -612,6 +647,8 @@ def controller(bundle, private, *, bootstrap_only=False):
             parent_before = api.process_security(api.kernel.GetCurrentProcess())
             token, method, token_security = api.medium_token()
             report_path = private / 'medium-worker.json'
+            api.grant_private_directory(token, private)
+            private_granted = True
             # 只为本次自有合成资料目录设置 Medium 完整性标签。
             subprocess.run(['icacls.exe', str(private), '/setintegritylevel', '(OI)(CI)M', '/Q'],
                            check=True, timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -663,11 +700,13 @@ def controller(bundle, private, *, bootstrap_only=False):
         error.evidence.setdefault('token_security', token_security)
         error.evidence.update(parent_security_before=parent_before, parent_security_after=parent_after,
                               parent_security_unchanged=parent_unchanged,
-                              controller_policy_unchanged=policy_unchanged)
+                              controller_policy_unchanged=policy_unchanged,
+                              private_directory_user_modify_granted=private_granted)
         raise
     value.update(controller_policy_unchanged=policy_unchanged, owned_worker_tree_reaped=True,
                  token_security=token_security, parent_security_before=parent_before,
-                 parent_security_after=parent_after, parent_security_unchanged=parent_unchanged)
+                 parent_security_after=parent_after, parent_security_unchanged=parent_unchanged,
+                 private_directory_user_modify_granted=private_granted)
     return value
 
 
