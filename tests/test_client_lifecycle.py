@@ -141,6 +141,8 @@ class DashboardClientLifecycleTests(unittest.TestCase):
 
 class DesktopLifecycleTests(unittest.TestCase):
     def test_scheduler_stops_before_service_close(self) -> None:
+        from webview.window import Window
+
         events: list[str] = []
         engine = SimpleNamespace(
             dialect=SimpleNamespace(name="postgresql"),
@@ -155,10 +157,13 @@ class DesktopLifecycleTests(unittest.TestCase):
             start=lambda: events.append("start"),
             stop=lambda: events.append("stop"),
         )
+        # 使用未启动的真实 Window，保持 run_js、窗口事件和 native 接口完整；
+        # webview.start 仍为替身，不创建原生窗口。
+        window = Window("lifecycle", "生命周期测试", None)
         webview = SimpleNamespace(
             windows=[],
             FOLDER_DIALOG=object(),
-            create_window=Mock(return_value=SimpleNamespace(uid="lifecycle", evaluate_js=Mock())),
+            create_window=Mock(return_value=window),
             start=lambda *_args, **_kwargs: events.append("window-exit"),
         )
         static_index = SimpleNamespace(
