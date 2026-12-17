@@ -118,6 +118,21 @@ class CourseMarkdownSyncTests(unittest.TestCase):
         self.assertEqual(2, worker.status()["completed"])
         self.assertEqual(0, worker.status()["failed"])
 
+    def test_continuing_document_slices_refresh_wiki_within_one_interval(self):
+        self.paths.append(build_pdf(self.path.parent / "next.pdf", ("Next",)))
+        worker = CourseMarkdownSync(lambda: self.settings, lambda: self.paths, self.runner,
+            max_documents_per_cycle=1, slice_calls=1, now_provider=lambda: self.now)
+        self.addCleanup(worker.close)
+        wiki = Mock(return_value={"built": 0, "cached": 0, "failed": 0, "issues": []})
+        worker.wiki_rebuilder = wiki
+        worker.run_once()
+        self.assertTrue(worker.status()["has_runnable"])
+        wiki.assert_not_called()
+        self.now += timedelta(seconds=worker.interval + 1)
+        worker.run_once()
+        self.assertTrue(worker.status()["has_runnable"])
+        wiki.assert_called_once()
+
     def test_document_retry_cooldown_does_not_starve_readable_course_wiki(self):
         self.worker.max_documents_per_cycle = 1
         self.runner.side_effect = RuntimeError("model temporarily unavailable")

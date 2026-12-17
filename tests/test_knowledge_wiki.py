@@ -90,6 +90,11 @@ class KnowledgeWikiTests(unittest.TestCase):
                 self.assertTrue((path.parent/unquote(link)).is_file(),link)
         self.assertTrue(all((self.target/p).read_bytes()==data for p,data in old_bytes.items()))
         for identity in old_ids: self.assertTrue(self.knowledge.read(identity)['text'])
+        # 兼容已有迁移记录：老版本仅保存 layout root，原审校证据未移动。
+        state = self.wiki._state()
+        state['courses'][group['id']].pop('review_path', None)
+        self.wiki._persist(state)
+        self.assertTrue(self.wiki.browse(page_id=pages[0]['id'])['text'])
 
     def test_build_cross_document_concept_and_read_full_page_without_exact_query(self):
         before = {str(path): path.read_bytes() for path in (self.target / "Courses").rglob("*.md")}

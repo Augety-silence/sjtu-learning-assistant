@@ -1,5 +1,11 @@
 # 当前产品路线
 
+## 2026-12-17 第二阶段课程问答链路（当前）
+
+版本保持 **2.1.5**。已将课程知识问答改为定位学期/课程、读取 Wiki 地图及概念、按 source_ids 核验原 MD 后引用；关键词只用于可记录原因的降级，原 MD 保持事实核验职责。生产旧 Wiki 的指纹与审校证据须重新核验，历史 217/345 不作为当前成功覆盖。真实回归分析同义问题与PCR/PLS追问均完成地图、概念及原MD核验；覆盖仅1来源，生产盘点有效1/345。两份数据库真实来源隔离构建与原MD读取通过，最终模型响应尚有stream_limit/response_format失败，不能称跨文件问答已通过。全量3934项通过；Mac候选冻结和隔离首屏通过，Windows新冻结/安装原生验收仍未完成。具体实现和验收范围见 [第二阶段记录](docs/development/wiki-retrieval-stage2.md)。
+
+剩余工作依据真实报告逐项关闭：生产失效课程重新构建/审校、完整原文覆盖及失败重试；本轮新 Mac 冻结包与 Windows EXE/Setup 原生验证。源码测试、两份来源的真实模型调用与全库成功必须分别记账。本轮不推送或替换发行。
+
 ## 2026-12-17 Windows PowerShell 模块隔离接续
 
 接续9ba13b8/008e3da。独立run49916772405的33项原生tests通过，目标与系统PE都报CouldNotAutoloadMatchingModule、ObjectSecurity三成员重复；官方PSModulePath与issue18681完全匹配pwsh7→Python→PS5模块继承机制。copy落实runtime三文件子环境隔离，parent/registry/network及Valid+Microsoft条件保持；root整合六文件189passed/385subtests，17原生Windows检查本机跳过。root提前运行库准备至Windows依赖/全量前，98相关项/241subtests通过。下一独立smoke验证真实系统签名、未签名和微软引导器，再用同SHA完整Win/Mac/正常无参数启动/真实Setup发行保持2.1.5。公开tag/7资产未变；此前cba冻结Campus通过但Setup未执行，不能替代最终验收。

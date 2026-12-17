@@ -4637,7 +4637,11 @@ class DashboardService:
 
     def _rebuild_course_wiki(self, runner: Callable, cancelled: Callable, *, on_progress: Callable | None = None) -> dict:
         from sjtu_learning_assistant.knowledge_wiki import CourseWiki
-        return CourseWiki(self._compiled_knowledge_service(), runner, batch_workers=3).refresh(cancelled=cancelled, on_progress=on_progress)
+        wiki = CourseWiki(self._compiled_knowledge_service(), runner, batch_workers=3)
+        recovered = wiki.recover_publications(cancelled=cancelled)
+        result = wiki.refresh(cancelled=cancelled, on_progress=on_progress)
+        result["recovered_publications"] = recovered["recovered"]
+        return result
 
     def _notify_course_markdown_sync(self, *, settings_changed: bool = False) -> None:
         temporary_md = getattr(self, "_current_term_md_instance", None)

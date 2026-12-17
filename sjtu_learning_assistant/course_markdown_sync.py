@@ -54,6 +54,7 @@ class CourseMarkdownSync:
         self._manual_requests = {}
         self._manual_results = {}
         self._wiki_retry_at: datetime | None = None
+        self._wiki_waiting_since: datetime | None = None
         self._status: dict[str, Any] = {"status": "disabled", "total": 0, "completed": 0,
                                       "failed": 0, "pending": 0, "calls_today": 0, "issues": []}
 
@@ -68,6 +69,7 @@ class CourseMarkdownSync:
         if settings_changed:
             self._cancel.set()
             self._wiki_retry_at = None
+            self._wiki_waiting_since = None
             with self._guard:
                 previous = self._status.get("wiki")
                 if previous and previous.get("status") == "running":
@@ -270,6 +272,7 @@ class CourseMarkdownSync:
                 values = {key: result[key] for key in fields if key in result}
                 values["status"] = result.get("status", "partial")
                 self._set(wiki=values)
+                self._wiki_waiting_since = self.now_provider()
                 self._wiki_retry_at = None
                 issues.extend(result.get("issues", []))
             except Exception:
@@ -696,8 +699,11 @@ class CourseMarkdownSync:
                             item['last_recovery']['error'] = item['error']
                         persist()
                     self._set(completed=completed, failed=failed, pending=pending, issues=issues[:20])
-        # 没有可执行的总结时才补 Wiki，不挡首批正文。
-        if not self.max_documents_per_cycle or not has_runnable:
+        # 先给首批正文时间；持续切片最多等待一个同步间隔，避免 Wiki 永久饥饿。
+        if has_runnable and self._wiki_waiting_since is None:
+            self._wiki_waiting_since = self.now_provider()
+        wiki_due = self._wiki_waiting_since is not None and (self.now_provider() - self._wiki_waiting_since).total_seconds() >= self.interval
+        if not self.max_documents_per_cycle or not has_runnable or wiki_due:
             self._set(phase="wiki", current_file=None)
             update_wiki()
         if self._stop.is_set() or self._cancel.is_set():

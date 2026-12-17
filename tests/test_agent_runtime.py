@@ -508,7 +508,7 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertIn("正文证据", json.dumps(client.requests[1][0], ensure_ascii=False))
         self.assertEqual(["get_material_tree", "read_compiled_knowledge"], [run["tool_name"] for run in result.tool_runs])
 
-    def test_wiki_prefetch_routes_semantic_question_to_source_markdown(self) -> None:
+    def test_wiki_directory_does_not_count_as_concept_or_source_evidence(self) -> None:
         identity = "a" * 32
         knowledge = SimpleNamespace(
             wiki=lambda **args: {"items": [{"course": "数据库", "topics": [{"title": "选择运算", "aliases": ["过滤记录"]}], "documents": [{"id": identity, "title": "SQL.md"}]}], "count": 1, "truncated": False},
@@ -518,9 +518,11 @@ class AgentRuntimeTests(unittest.TestCase):
         call = {"content": "", "tool_calls": [{"id": "read-1", "type": "function", "function": {"name": "read_compiled_knowledge", "arguments": json.dumps({"document_id": identity})}}]}
         client = ScriptedClient([call, {"content": "使用 WHERE。", "tool_calls": []}])
         selected = preset("browse_knowledge_wiki", "read_compiled_knowledge")
-        result = AgentLoop(client, registry, selected).run([{"role": "user", "content": "怎么只留下符合要求的记录？"}], user_text="怎么只留下符合要求的记录？", max_tokens=500, temperature=0)
+        result = AgentLoop(client, registry, selected, max_steps=2).run([{"role": "user", "content": "怎么只留下符合要求的记录？"}], user_text="怎么只留下符合要求的记录？", max_tokens=500, temperature=0)
         self.assertIn("过滤记录", json.dumps(client.requests[0][0], ensure_ascii=False))
-        self.assertIn("满足条件", json.dumps(client.requests[1][0], ensure_ascii=False))
+        self.assertEqual("failed", result.status)
+        self.assertIn("尚未读取原始 MD", result.content)
+        self.assertNotIn("满足条件", json.dumps(client.requests[1][0], ensure_ascii=False))
         self.assertEqual(["browse_knowledge_wiki", "read_compiled_knowledge"], [run["tool_name"] for run in result.tool_runs])
 
     def test_unsupported_knowledge_tools_do_not_silently_answer_from_directory(self) -> None:
@@ -544,7 +546,6 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertLessEqual(len(sent), MAX_CHAT_TOOL_DEFINITIONS)
         self.assertIn("browse_knowledge_wiki", names)
         self.assertIn("read_compiled_knowledge", names)
-        self.assertNotIn("list_compiled_knowledge", names)
         self.assertIn("list_compiled_knowledge", {item["function"]["name"] for item in registry.definitions(selected.allowed_tools)})
 
     def test_prefetch_uses_only_system_budget_left_after_caller_context(self) -> None:

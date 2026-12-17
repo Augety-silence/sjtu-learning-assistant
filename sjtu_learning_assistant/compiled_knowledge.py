@@ -515,6 +515,8 @@ class CompiledKnowledge:
                   "course_files": None,
                   "classroom_documents": sum(doc["source_id"] == "automatic-transcripts" for doc in documents)}
         result["current_term_markdown"] = sum(doc["source_id"] == "current-term-md" for doc in documents)
+        from .knowledge_wiki import CourseWiki
+        result["wiki"] = CourseWiki(self).publication_status((sources, documents, issues, truncated))
         try:
             archive = Path(self.settings().archive_root)
             state = _json(_safe(archive / "Knowledge Markdown", "99_System/Course-Sync.json"))

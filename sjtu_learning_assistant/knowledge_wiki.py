@@ -168,6 +168,65 @@ class CourseWiki:
     def snapshot(self) -> list[dict]:
         return self._snapshot(self.knowledge._catalog())
 
+    def publication_status(self, catalog=None) -> dict:
+        """按当前来源核验发布；构建记录与可读发布分别计数。"""
+        catalog = self.knowledge._catalog() if catalog is None else catalog
+        issues = list(catalog[2])
+        groups = self._snapshot((catalog[0], catalog[1], issues, catalog[3]), allow_partial=True)
+        try:
+            state = self._state()
+        except CompiledKnowledgeError:
+            return {"available": False, "reason": "wiki_manifest_unavailable", "catalog_complete": False}
+        result = self._publication_counts(groups, state, not issues and not catalog[3])
+        statuses = dict(completed=0, partial=0, pending=0, failed=0)
+        stale = 0
+        for group in groups:
+            record = state["courses"].get(group["id"], {})
+            if type(record) is not dict:
+                statuses["failed"] += 1
+                continue
+            current = record.get("fingerprint") == group["fingerprint"]
+            stale += bool(record) and not current
+            try:
+                publication = self._verified_publication(group, record)
+                status = publication["status"]
+            except (CompiledKnowledgeError, UnicodeError):
+                status = "failed" if current and record.get("status") == "failed" else "pending"
+            statuses[status] += 1
+        return {"available": True, **result, "courses_by_status": statuses, "stale_courses": stale,
+                "issues": sorted(set(issues)), "counting_note": "发布按当前来源核验，partial不代表构建完成；stale旧页面保留但不用于当前检索。"}
+
+    def recover_publications(self, *, only: str = "", cancelled: Callable = lambda: False) -> dict:
+        """调用方持有输出锁；只从当前指纹下已独立审校的批次恢复发布，不调用模型。"""
+        state = self._state()
+        groups, complete, issues = self._building_snapshot()
+        result = {"recovered": 0, "covered_sources": 0, "issues": list(issues)}
+        for group in groups:
+            if cancelled():
+                break
+            if only and group["id"] != only:
+                continue
+            previous = state["courses"].get(group["id"], {})
+            if type(previous) is not dict or not previous.get("batches"):
+                continue
+            if previous.get("fingerprint") == group["fingerprint"] and previous.get("pages"):
+                # 当前页面变化属于人工编辑/损坏，不用恢复覆盖这条边界。
+                continue
+            record = copy.deepcopy(previous)
+            record.update(fingerprint=group["fingerprint"], batches=self._plan_batches(group, previous))
+            record.pop("pages", None)
+            record.pop("source_ids", None)
+            if not self._publish_approved_subsets(group, record, complete):
+                continue
+            # 新来源尚未构建；逐批的 failed/退避与付费缓存原样保留。
+            record.update(build_status="pending", publication_recovered=True,
+                          previous_build_status=previous.get("build_status", previous.get("status")))
+            state["courses"][group["id"]] = record
+            self._persist(state)
+            result["recovered"] += 1
+            result["covered_sources"] += len(record["source_ids"])
+        return result
+
     def _snapshot(self, catalog: tuple, *, allow_partial: bool = False) -> list[dict]:
         sources, documents, issues, truncated = catalog
         if (truncated or issues) and not allow_partial:
@@ -254,6 +313,7 @@ class CourseWiki:
                 canonical_body = canonical_payload[header.end():] if header else canonical_payload
             else:
                 canonical_body = body
+            group["ready"][-1]["canonical_sha256"] = _hash(canonical_payload)
             group.setdefault("_fingerprint_ready", []).append({**canonical_entry, "text": canonical_body, "sha256": _hash(canonical_payload)})
         for group in groups.values():
             canonical = group.pop("_fingerprint_ready", [])
@@ -328,6 +388,23 @@ class CourseWiki:
                     approved.update(batch["source_ids"])
             if not covered <= approved:
                 raise CompiledKnowledgeError("Wiki 正式来源缺少独立审校证据。")
+        else:
+            # 旧版路径迁移只保存 path_layout_root，审校文件仍位于原发布目录。
+            evidence_root = record.get("path_layout_root") or str(PurePosixPath(pages[0]["relative_path"]).parent)
+            evidence_path = record.get("review_path") or str(PurePosixPath(evidence_root) / "review.json")
+            evidence = _json(_safe(self.root, evidence_path))
+            expected = {item["id"]: {item["sha256"], item.get("canonical_sha256", item["sha256"])}
+                        for item in group["ready"] if item["id"] in covered}
+            source_rows = evidence.get("sources")
+            valid_sources = (type(source_rows) is list and len(source_rows) == len(expected)
+                             and all(type(item) is dict and item.get("id") in expected
+                                     and item.get("sha256") in expected[item["id"]] for item in source_rows)
+                             and {item["id"] for item in source_rows} == set(expected))
+            review = evidence.get("review")
+            if (not valid_sources or type(review) is not dict
+                    or review.get("approved") is not True or review.get("issues") != []
+                    or _ids(review.get("covered_documents"), covered) != covered):
+                raise CompiledKnowledgeError("Wiki 正式来源缺少有效独立审校证据。")
         status = "completed" if covered == allowed and len(covered) == len(group["documents"]) else "partial"
         return {"status": status, "pages": pages, "source_ids": sorted(covered)}
 
@@ -336,6 +413,8 @@ class CourseWiki:
         covered = published = completed = partial = 0
         for group in groups:
             record = state["courses"].get(group["id"], {})
+            if type(record) is not dict:
+                continue
             try:
                 publication = self._verified_publication(group, record)
             except (CompiledKnowledgeError, UnicodeError):
@@ -1307,6 +1386,7 @@ class CourseWiki:
                 record.update(status="partial" if partial else "completed",
                               publication_status="partial" if partial else "completed",
                               build_status="completed", pages=pages, source_ids=sorted(references.values()))
+                record["review_path"] = str(PurePosixPath(pages[0]["relative_path"]).parent / "review.json")
                 counts["built"] += 1
             except Exception as exc:
                 if cancelled():
@@ -1377,6 +1457,7 @@ class CourseWiki:
         if all(render(body, page["relative_path"]) == body for body, page in zip(payloads, pages)):
             return False
         common = posixpath.commonpath([p["relative_path"] for p in pages])
+        record.setdefault("review_path", common + "/review.json")
         base = record.setdefault("path_layout_root", common)
         layout = _hash(json.dumps({key: str(value) for key, value in paths.items()}, ensure_ascii=False, sort_keys=True))[:16]
         prefix = base + "/paths-" + layout
@@ -1407,6 +1488,7 @@ class CourseWiki:
         if not any(re.fullmatch(r"[a-f0-9]{32}\.md", Path(p["relative_path"]).name) for p in pages[1:]):
             return False
         base = posixpath.commonpath([p["relative_path"] for p in pages])
+        record.setdefault("review_path", base + "/review.json")
         prefix = base + "/readable-v1"
         destinations = {self.root / page["relative_path"]: self.root / prefix / (
             "index.md" if i == 0 else "concepts/" + self._concept_name(page["title"], page["id"]))
@@ -1509,9 +1591,10 @@ class CourseWiki:
         return pages
 
     def browse(self, page_id: object = "", offset: object = 0, limit: object = 8,
-               max_chars: object = 4000, term_id: object = "", course_id: object = "") -> dict:
+               max_chars: object = 4000, term_id: object = "", course_id: object = "",
+               topic_offset: object = 0, topic_limit: object = None) -> dict:
         from sjtu_learning_assistant.course_scope import validate_scope
-        if type(page_id) is not str or (page_id and not re.fullmatch(r"[0-9a-f]{32}", page_id)):
+        if type(page_id) is not str or (page_id and not re.fullmatch(r"[0-9a-f]{32}|map|topic:[1-9][0-9]{0,2}", page_id)):
             raise CompiledKnowledgeError("Wiki 页面标识无效。")
         try:
             if type(term_id) is not str or type(course_id) is not str:
@@ -1519,53 +1602,84 @@ class CourseWiki:
             validate_scope(term_id, [course_id] if course_id else None)
         except ValueError:
             raise CompiledKnowledgeError("Wiki 课程范围无效。") from None
+        if page_id and len(page_id) != 32 and not (term_id and course_id):
+            raise CompiledKnowledgeError("Wiki 短引用必须指定准确学期和课程。")
         offset = _integer(offset, "offset", 0, 60_000)
         limit = _integer(limit, "limit", 1, 20)
         max_chars = _integer(max_chars, "max_chars", 500, 12000)
+        topic_offset = _integer(topic_offset, "topic_offset", 0, 20 * MAX_BATCHES)
+        # Dashboard 历史协议返回完整概念目录；Agent/MCP 显式传入分页上限。
+        topic_limit = 20 * MAX_BATCHES if topic_limit is None else _integer(topic_limit, "topic_limit", 1, 20)
         catalog = self.knowledge._catalog()
         issues = list(catalog[2])
-        groups = self._snapshot((catalog[0], catalog[1], issues, catalog[3]), allow_partial=True)
+        documents = [doc for doc in catalog[1] if (not term_id or doc.get("term_id") == term_id)
+                     and (not course_id or doc.get("course_id") == course_id)]
+        groups = self._snapshot((catalog[0], documents, issues, catalog[3]), allow_partial=True)
         catalog_complete = not issues and not catalog[3]
         try:
             state = self._state()
         except CompiledKnowledgeError:
             state = {"courses": {}}
             issues.append("Wiki 清单不可用，请使用可读的原始 MD。")
+        catalog_complete = not issues and not catalog[3]
         items = []
         for group in groups:
             if (term_id and group["term_id"] != term_id) or (course_id and group["course_id"] != course_id):
                 continue
             record = state["courses"].get(group["id"], {})
+            if type(record) is not dict:
+                record = {}
+                issues.append("部分 Wiki 课程记录不可用，请使用原始 MD。")
+                catalog_complete = False
             pages = []
             status = "pending"
+            fallback_reason = "wiki_pending"
+            if record and record.get("fingerprint") != group["fingerprint"]:
+                fallback_reason = "wiki_stale"
+            if not catalog_complete and not record:
+                fallback_reason = "wiki_catalog_unavailable"
             if not catalog[3] and type(record) is dict and record.get("fingerprint") == group["fingerprint"]:
                 try:
                     publication = self._verified_publication(group, record)
                     pages, status = publication["pages"], publication["status"]
+                    fallback_reason = ""
                 except (CompiledKnowledgeError, UnicodeError):
+                    fallback_reason = "wiki_unreadable" if record.get("pages") else "wiki_pending"
                     if record.get("pages"):
                         issues.append("部分 Wiki 页面变化，已保留；请使用原始 MD。")
             if not pages and type(record) is dict and record.get("status") == "failed" and record.get("fingerprint") == group["fingerprint"]:
                 status = "failed"
+                fallback_reason = "wiki_failed"
             published_count = len(set().union(*(set(page["source_ids"]) for page in pages))) if pages else 0
             if page_id:
-                selected = next((page for page in pages if page.get("id") == page_id), None)
+                number = 0 if page_id == "map" else int(page_id[6:]) if page_id.startswith("topic:") else None
+                if number is None:
+                    selected = next((page for page in pages if page.get("id") == page_id), None)
+                else:
+                    selected = pages[number] if number < len(pages) else None
                 if selected:
                     body = _read_bytes(_safe(self.root, selected["relative_path"]), self._formal_page_byte_limit(selected["relative_path"])).decode("utf-8")
                     end = min(offset + max_chars, len(body))
-                    return {"id": page_id, "title": selected["title"], "text": body[offset:end], "offset": offset,
+                    return {"id": selected["id"], "requested_page": page_id, "title": selected["title"], "text": body[offset:end], "offset": offset,
                             "next_offset": end if end < len(body) else None, "total_chars": len(body),
                              "source_ids": selected["source_ids"], "citation": selected["relative_path"],
+                            "source_sha256": {doc["id"]: doc["sha256"] for doc in group["ready"] if doc["id"] in selected["source_ids"]},
                             "content_sha256": selected["sha256"],
                             "term_id": group["term_id"], "course_id": group["course_id"], "status": status,
-                            "topics": [{"id": page["id"], "title": page["title"], "source_ids": page["source_ids"]}
-                                       for page in pages[1:]] if selected is pages[0] else [],
+                            "topics": [{"id": page["id"], "ref": f"topic:{number}", "title": page["title"], "source_ids": page["source_ids"]}
+                                       for number, page in enumerate(pages[1 + topic_offset:1 + topic_offset + topic_limit], 1 + topic_offset)] if selected is pages[0] else [],
+                            "topic_offset": topic_offset, "total_topics": len(pages) - 1 if selected is pages[0] else 0,
+                            "next_topic_offset": topic_offset + topic_limit if selected is pages[0] and topic_offset + topic_limit < len(pages) - 1 else None,
                             "truncated": end < len(body)}
             else:
                 items.append({"id": group["id"], "term": group["term"], "course": group["course"],
                               "term_id": group["term_id"], "course_id": group["course_id"], "status": status,
+                              "build_status": record.get("build_status", record.get("status", "pending")),
+                              "fallback_reason": fallback_reason, "stale": fallback_reason == "wiki_stale",
+                              "error_category": record.get("error_category"), "next_retry_at": record.get("retry_at"),
                               "page_id": pages[0]["id"] if pages else None,
-                              "topics": [{"id": page["id"], "title": page["title"], "aliases": page["aliases"]} for page in pages[1:7]],
+                              "map_ref": "map" if pages else None,
+                              "topics": [{"id": page["id"], "ref": f"topic:{number}", "title": page["title"], "aliases": page["aliases"]} for number, page in enumerate(pages[1:7], 1)],
                               "documents": group["documents"][:6], "document_count": len(group["documents"]),
                               "compiled_count": len(group["ready"]), "published_count": published_count,
                               "error": record.get("error", "") if type(record) is dict else "", "more_documents": len(group["documents"]) > 6,
