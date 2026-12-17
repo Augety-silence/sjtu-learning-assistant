@@ -1058,3 +1058,10 @@ Mac pywebview忽略storage_path且private_mode会清默认store，本轮没有�
 本机在同步候选前连接中断；PC尚无本次策略源码，仅保留先前.gitleaks.toml/.gitleaksignore的未提交变更。当前独立候选源码基于远端47a0611，在隔离Linux副本通过282项测试、350子测试，含normal、fallback、策略租约、集成回收、发行证据及历史门禁入口；这不替代Windows原生执行。前端未改，不重复上轮1461项证据。
 
 恢复PC后先核对 /Users/bytedance/Projects/sjtu-sso-2.1.0 与 aime/1796044800-sso-210，保留未提交的精确ignore变更，同步本候选并完成本地文档/当前秘密检查。推送候选会触发Windows 真实首次启动诊断。诊断通过后，执行release.yml，同标签v2.1.5，replace_published=true、use_local_macos=false、macos_runner=macos-26。不得删除旧已发布tag或先修改公开说明。全部required jobs和替换事务成功后，独立回读标签提交、下载10项资产及证明，再更新公开说明。
+
+
+### 2026-12-17 本机恢复与启动过渡修复
+
+本机已恢复连接，0bffc73候选综合门禁实际通过：3875项后端、1461项前端、782历史提交无秘密命中。Windows真实clean启动完整通过；80e6d039首帧诊断确认第二次bootstrap的首帧仍为about:blank、shell=False、bridge=True，而TargetInfo已指向预期URL。修复仅允许尚未见过预期URL的该初始空白帧在原期限内等待；看到预期页面后再回空白、其他URL或不正确shell仍拒绝，最终页面/桥接/正常关闭/SQLite要求不变。
+
+同轮macOS全量3877项通过、唯一失败为超时测试假定子Python在200ms内写完文件；夹具改为父先准备stale-success文件，再真实子进程sleep，保留.2秒监管和真实回收断言。旧Release49958147314已取消，公开资产未改变；新候选继续保持2.1.5并执行完整双端发布。

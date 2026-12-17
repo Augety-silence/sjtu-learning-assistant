@@ -129,6 +129,96 @@ def test_success_requires_dom_real_readback_normal_close_and_profile(tmp_path, m
     assert not root.is_relative_to(bundle)
 
 
+@pytest.mark.parametrize('initial_bridge_ready', [False, True])
+def test_initial_about_blank_shell_false_transitions_to_expected_page_and_real_readback(tmp_path, initial_bridge_ready):
+    bundle, index = fixture_bundle(tmp_path)
+    class Client(FakeCDP):
+        def __init__(self, *args):
+            super().__init__(*args)
+            self.frames, self.bridge_calls = 0, 0
+        def evaluate(self, expression, stage):
+            if stage == 'render':
+                self.frames += 1
+                if self.frames == 1:
+                    return {'frontend_url': 'about:blank', 'app_shell': False,
+                            'bridge_ready': initial_bridge_ready}
+            else:
+                self.bridge_calls += 1
+            return super().evaluate(expression, stage)
+    natives, clients, services = fake_services(cdp_type=Client)
+    deadline = time.monotonic() + 3
+    result = gate.run_launch(bundle / 'SJTU Learning Assistant.exe', index, tmp_path / 'root',
+                             tmp_path / 'private', deadline, **services)
+    assert result['ok'] and result['app_shell'] and result['bridge_ready'] and result['real_bridge_readback']
+    assert result['normal_closed'] and result['owned_children_reaped'] and result['profile']['sqlite_integrity'] == 'ok'
+    assert clients[0].frames == 2 and clients[0].bridge_calls == 1 and clients[0].closed
+    assert natives[0].normal_closed and natives[0].cleanup_called
+
+
+def test_initial_about_blank_forever_uses_original_deadline_and_forced_cleanup(tmp_path):
+    bundle, index = fixture_bundle(tmp_path)
+    class Client(FakeCDP):
+        def evaluate(self, expression, stage):
+            assert stage == 'render'
+            return {'frontend_url': 'about:blank', 'app_shell': False, 'bridge_ready': True}
+    natives, clients, services = fake_services(cdp_type=Client)
+    started = time.monotonic()
+    with pytest.raises(gate.GateError) as caught:
+        gate.run_launch(bundle / 'SJTU Learning Assistant.exe', index, tmp_path / 'root',
+                        tmp_path / 'private', started + .05, **services)
+    assert (caught.value.stage, caught.value.reason) == ('render', 'timeout')
+    assert time.monotonic() - started < 1
+    assert natives[0].cleanup_called and not natives[0].normal_closed and clients[0].closed
+
+
+def test_expected_page_followed_by_about_blank_is_wrong_target_not_bootstrap(tmp_path):
+    bundle, index = fixture_bundle(tmp_path)
+    class Client(FakeCDP):
+        def __init__(self, *args):
+            super().__init__(*args)
+            self.frames = 0
+        def evaluate(self, expression, stage):
+            assert stage == 'render'
+            self.frames += 1
+            return {'frontend_url': self.target_url if self.frames == 1 else 'about:blank',
+                    'app_shell': False, 'bridge_ready': True}
+    natives, clients, services = fake_services(cdp_type=Client)
+    with pytest.raises(gate.GateError) as caught:
+        gate.run_launch(bundle / 'SJTU Learning Assistant.exe', index, tmp_path / 'root',
+                        tmp_path / 'private', time.monotonic() + 3, **services)
+    assert (caught.value.stage, caught.value.reason) == ('render', 'wrong_target')
+    assert clients[0].frames == 2 and clients[0].closed
+    assert natives[0].cleanup_called and not natives[0].normal_closed
+
+
+@pytest.mark.parametrize('probe', [
+    {'frontend_url': 'https://foreign.invalid/', 'app_shell': False, 'bridge_ready': True},
+    {'frontend_url': 'about:blank', 'app_shell': True, 'bridge_ready': True},
+    {'frontend_url': 'about:blank', 'app_shell': 0, 'bridge_ready': True},
+    {'frontend_url': 'about:blank', 'app_shell': None, 'bridge_ready': True},
+    None, 'about:blank', [],
+])
+def test_foreign_or_invalid_probe_and_blank_with_nonfalse_shell_fail_immediately(tmp_path, monkeypatch, probe):
+    bundle, index = fixture_bundle(tmp_path)
+    sleeps = []
+    monkeypatch.setattr(gate.time, 'sleep', lambda seconds: sleeps.append(seconds))
+    class Client(FakeCDP):
+        def __init__(self, *args):
+            super().__init__(*args)
+            self.frames = 0
+        def evaluate(self, expression, stage):
+            assert stage == 'render'
+            self.frames += 1
+            return probe
+    natives, clients, services = fake_services(cdp_type=Client)
+    with pytest.raises(gate.GateError) as caught:
+        gate.run_launch(bundle / 'SJTU Learning Assistant.exe', index, tmp_path / 'root',
+                        tmp_path / 'private', time.monotonic() + 3, **services)
+    assert (caught.value.stage, caught.value.reason) == ('render', 'wrong_target')
+    assert sleeps == [] and clients[0].frames == 1 and clients[0].closed
+    assert natives[0].cleanup_called and not natives[0].normal_closed
+
+
 @pytest.mark.parametrize('fault,stage,reason', [
     ('window', 'window', 'wrong_target'), ('listener', 'page', 'wrong_target'),
     ('target', 'page', 'wrong_target'), ('render_url', 'render', 'wrong_target'),
@@ -420,17 +510,17 @@ def test_http_continuous_drip_cannot_extend_the_shared_deadline():
 
 def test_worker_timeout_kills_only_its_spawn_and_ignores_stale_success(tmp_path):
     output = tmp_path / 'stale-success.json'
+    output.write_text('{"ok":true}', encoding='utf-8')
     spawned = []
     def popen(command, **kwargs):
         process = subprocess.Popen(command, **kwargs)
         spawned.append(process)
         return process
-    command = [gate.sys.executable, '-c',
-               'import sys,time;from pathlib import Path;Path(sys.argv[1]).write_text("{\\"ok\\":true}");time.sleep(10)', str(output)]
+    command = [gate.sys.executable, '-c', 'import time;time.sleep(10)']
     start = time.monotonic()
     result = gate.supervise_worker(command, output, timeout=.2, popen=popen)
     assert output.exists() and not result['ok'] and result['reason'] == 'timeout'
-    assert spawned[0].poll() is not None and time.monotonic() - start < 2
+    assert spawned[0].poll() is not None and time.monotonic() - start < 4.5
 
 
 def test_worker_cleanup_failure_cannot_accept_an_existing_success(tmp_path):

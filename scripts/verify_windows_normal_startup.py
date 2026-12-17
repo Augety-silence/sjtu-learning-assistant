@@ -592,10 +592,18 @@ def run_launch(application, index, root, private, deadline, *, native_factory=Ow
                 or str(info.get('url', '')).split('#')[0] != url or info.get('type') != 'page'):
             raise GateError('page', 'wrong_target')
         stage = 'render'
+        expected_url_seen = False
         while True:
             probe = client.evaluate(RENDER_PROBE, stage)
+            if (not expected_url_seen and type(probe) is dict
+                    and probe.get('frontend_url') == 'about:blank' and probe.get('app_shell') is False):
+                # TargetInfo 已绑定本页，首帧上下文可能仍是初始空白页。
+                # 只在首次预期页面出现前等待，继续使用原截止时间。
+                time.sleep(min(0.1, remaining(deadline, stage)))
+                continue
             if type(probe) is not dict or probe.get('frontend_url') != url:
                 raise GateError(stage, 'wrong_target')
+            expected_url_seen = True
             if probe.get('app_shell') is True and probe.get('bridge_ready') is True:
                 break
             time.sleep(min(0.1, remaining(deadline, stage)))
