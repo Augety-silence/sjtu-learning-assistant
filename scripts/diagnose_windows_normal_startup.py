@@ -85,6 +85,32 @@ class Trace:
             return None
 
 
+def probe_flags(result, expected_url):
+    if type(result) is not dict:
+        return {'result_type': 'none' if result is None else 'other', 'frontend_url': 'missing',
+                'app_shell': None, 'bridge_ready': None}
+    url = result.get('frontend_url')
+    category = ('missing' if type(url) is not str or not url else 'expected' if url == expected_url
+                else 'bootstrap_about_blank' if url == 'about:blank' else 'other')
+    return {'result_type': 'dict', 'frontend_url': category,
+            'app_shell': result.get('app_shell') if type(result.get('app_shell')) is bool else None,
+            'bridge_ready': result.get('bridge_ready') if type(result.get('bridge_ready')) is bool else None}
+
+
+class TracedCDPClient(normal.CDPClient):
+    def __init__(self, *args, trace, case, launch, expected_url):
+        self.trace, self.case, self.launch, self.expected_url = trace, case, launch, expected_url
+        super().__init__(*args)
+
+    def evaluate(self, expression, stage):
+        result = super().evaluate(expression, stage)
+        def observe():
+            if type(expression) is str and expression == normal.RENDER_PROBE:
+                self.trace.record(self.case, self.launch, 'render_probe', probe_flags(result, self.expected_url))
+        self.trace.passive(observe)
+        return result
+
+
 class TracedOwnedWindowsProcess(normal.OwnedWindowsProcess):
     def __init__(self, application, env, cwd, *, trace, case, launch, root):
         self.trace, self.case, self.launch, self.root = trace, case, launch, root
@@ -315,11 +341,16 @@ def run_diagnostic(bundle, *, require_windows=True, _run_launch=None):
         case = private.name
         launches[case] = launches.get(case, 0) + 1
         number, holder = launches[case], []
+        expected_url = None
         def factory(*args):
             native = TracedOwnedWindowsProcess(*args, trace=trace, case=case, launch=number, root=root)
             holder.append(native)
             return native
+        def client_factory(*args):
+            return TracedCDPClient(*args, trace=trace, case=case, launch=number, expected_url=expected_url)
         def discover(port, url, original_deadline):
+            nonlocal expected_url
+            expected_url = url
             try:
                 result = normal.discover_target(port, url, original_deadline)
             except Exception as error:
@@ -332,7 +363,7 @@ def run_diagnostic(bundle, *, require_windows=True, _run_launch=None):
                 {'state': 'matched' if result is not None else 'pending'}))
             return result
         return launch_impl(application, index, root, private, deadline,
-                           native_factory=factory, discover=discover)
+                           native_factory=factory, cdp_factory=client_factory, discover=discover)
 
     try:
         if hashlib.sha256(Path(normal.__file__).read_bytes()).hexdigest() != NORMAL_SHA256:
@@ -401,6 +432,11 @@ def valid_event(event):
     fields = set(event) - common
     if event['event'] == 'job':
         return fields == {'active'} and type(event['active']) is int and event['active'] >= 0
+    if event['event'] == 'render_probe':
+        return (fields == {'result_type', 'frontend_url', 'app_shell', 'bridge_ready'}
+                and event['result_type'] in ('dict', 'none', 'other')
+                and event['frontend_url'] in ('expected', 'bootstrap_about_blank', 'other', 'missing')
+                and all(event[key] is None or type(event[key]) is bool for key in ('app_shell', 'bridge_ready')))
     if event['event'] in ('window', 'listener', 'target'):
         states = {'window': ('pending', 'matched', 'error'), 'listener': ('pending', 'owned', 'error'),
                   'target': ('pending', 'matched', 'error')}

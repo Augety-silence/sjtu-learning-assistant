@@ -112,9 +112,11 @@ def fake_launch(monkeypatch, *, fault=None):
             return result
         def close(self):
             self.closed = True
+    for method in ('__init__', 'call', 'evaluate', 'close'):
+        monkeypatch.setattr(normal.CDPClient, method, getattr(Client, method))
     def launch(*args, **kwargs):
         deadlines.append(args[-1])
-        return normal.run_launch(*args, **kwargs, cdp_factory=Client)
+        return normal.run_launch(*args, **kwargs)
     return launch, deadlines, calls
 
 
@@ -171,6 +173,123 @@ def test_trace_failures_cannot_block_normal_success_or_precleanup_profile_flags(
     monkeypatch.setattr(diagnostic.Trace, 'record', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('secret')))
     result = diagnostic.run_diagnostic(bundle_fixture(tmp_path / 'second'), require_windows=False, _run_launch=launch)
     assert result['ok'] and result['trace'] == [] and result['trace_failures'] > 0
+
+
+def probe_client(monkeypatch, result):
+    client = object.__new__(diagnostic.TracedCDPClient)
+    client.trace, client.case, client.launch = diagnostic.Trace(), 'clean', 1
+    client.expected_url = 'http://127.0.0.1:49123/synthetic-private-expected'
+    calls = []
+    def call(self, method, params, stage):
+        calls.append((method, params, stage))
+        return {'result': {'value': result}}
+    monkeypatch.setattr(normal.CDPClient, 'call', call)
+    return client, calls
+
+
+@pytest.mark.parametrize('result, kind, url, shell, bridge', [
+    (None, 'none', 'missing', None, None),
+    ('private response body', 'other', 'missing', None, None),
+    ([], 'other', 'missing', None, None),
+    ({}, 'dict', 'missing', None, None),
+    ({'frontend_url': '', 'app_shell': 1, 'bridge_ready': 'true'}, 'dict', 'missing', None, None),
+    ({'frontend_url': None, 'app_shell': False, 'bridge_ready': True}, 'dict', 'missing', False, True),
+    ({'frontend_url': 'about:blank', 'app_shell': False, 'bridge_ready': False}, 'dict', 'bootstrap_about_blank', False, False),
+    ({'frontend_url': 'https://private.invalid/path?token=secret', 'body': 'private body'}, 'dict', 'other', None, None),
+    ({'frontend_url': 'http://127.0.0.1:49123/synthetic-private-expected', 'app_shell': True, 'bridge_ready': True}, 'dict', 'expected', True, True),
+])
+def test_original_cdp_evaluate_result_is_preserved_and_probe_trace_is_private(monkeypatch, result, kind, url, shell, bridge):
+    client, calls = probe_client(monkeypatch, result)
+    assert client.evaluate(normal.RENDER_PROBE, 'render') is result
+    assert calls == [('Runtime.evaluate', {'expression': normal.RENDER_PROBE, 'awaitPromise': True,
+                                         'returnByValue': True}, 'render')]
+    event = client.trace.events[0]
+    assert {key: event[key] for key in ('result_type', 'frontend_url', 'app_shell', 'bridge_ready')} == {
+        'result_type': kind, 'frontend_url': url, 'app_shell': shell, 'bridge_ready': bridge}
+    assert diagnostic.valid_event(event)
+    text = json.dumps(event)
+    assert 'private' not in text and '49123' not in text and 'secret' not in text
+
+
+@pytest.mark.parametrize('fault', ['missing_result', 'exception_details', 'original_error'])
+def test_original_cdp_protocol_error_is_not_reclassified_or_swallowed(monkeypatch, fault):
+    client, _ = probe_client(monkeypatch, None)
+    failure = normal.GateError('render', 'invalid_response')
+    def call(self, *args):
+        if fault == 'original_error':
+            raise failure
+        return {'exceptionDetails': {'text': 'private URL or body'}} if fault == 'exception_details' else {}
+    monkeypatch.setattr(normal.CDPClient, 'call', call)
+    with pytest.raises(normal.GateError) as caught:
+        client.evaluate(normal.RENDER_PROBE, 'render')
+    assert (caught.value.stage, caught.value.reason) == ('render', 'invalid_response')
+    if fault == 'original_error':
+        assert caught.value is failure
+    assert list(client.trace.events) == []
+
+
+def test_probe_logging_failure_and_nonprobe_expressions_do_not_change_evaluation(monkeypatch):
+    result = {'frontend_url': 'about:blank', 'app_shell': False}
+    client, calls = probe_client(monkeypatch, result)
+    client.trace.record = lambda *a, **k: (_ for _ in ()).throw(RuntimeError('private logging failure'))
+    assert client.evaluate(normal.RENDER_PROBE, 'render') is result and client.trace.failures == 1
+    assert client.evaluate('private bridge expression', 'bridge') is result and client.trace.failures == 1
+    assert calls[-1][1]['expression'] == 'private bridge expression' and list(client.trace.events) == []
+
+
+@pytest.mark.parametrize('probe, category', [(None, 'missing'), ({}, 'missing'),
+    ({'frontend_url': 'about:blank'}, 'bootstrap_about_blank'),
+    ({'frontend_url': 'https://private.invalid/?token=secret'}, 'other')])
+def test_bad_first_probe_keeps_original_wrong_target_and_cleans_owned_job(tmp_path, monkeypatch, probe, category):
+    natives, events = fake_native(monkeypatch)
+    launch, _, calls = fake_launch(monkeypatch)
+    original_evaluate = normal.CDPClient.evaluate
+    def evaluate(self, expression, stage):
+        if stage == 'render':
+            calls.append(('bad_first_probe', stage))
+            return probe
+        return original_evaluate(self, expression, stage)
+    monkeypatch.setattr(normal.CDPClient, 'evaluate', evaluate)
+    result = diagnostic.run_diagnostic(bundle_fixture(tmp_path), require_windows=False, _run_launch=launch)
+    assert not result['ok'] and diagnostic.valid_trace(result)
+    assert (result['normal_report']['stage'], result['normal_report']['reason']) == ('render', 'wrong_target')
+    render = [event for event in result['trace'] if event['event'] == 'render_probe']
+    assert len(render) == 1 and render[0]['frontend_url'] == category
+    assert calls.count(('Target.getTargetInfo', 'page')) == 1 and ('evaluate', 'bridge') not in calls
+    assert events[-1][0] == 'cleanup' and not natives[0].closed and natives[0].active == 0
+    assert 'private.invalid' not in json.dumps(result)
+
+
+def test_initial_expected_page_frame_to_ready_frame_is_a_recorded_transition(tmp_path, monkeypatch):
+    fake_native(monkeypatch)
+    launch, deadlines, calls = fake_launch(monkeypatch)
+    original_evaluate = normal.CDPClient.evaluate
+    def evaluate(self, expression, stage):
+        result = original_evaluate(self, expression, stage)
+        if stage == 'render':
+            self.frames = getattr(self, 'frames', 0) + 1
+            if self.frames == 1:
+                result.update(app_shell=False, bridge_ready=False)
+        return result
+    monkeypatch.setattr(normal.CDPClient, 'evaluate', evaluate)
+    result = diagnostic.run_diagnostic(bundle_fixture(tmp_path), require_windows=False, _run_launch=launch)
+    assert result['ok'] and diagnostic.valid_trace(result) and len(set(deadlines)) == 1
+    render = [event for event in result['trace'] if event['event'] == 'render_probe']
+    assert len(render) == 6
+    assert [(event['frontend_url'], event['app_shell'], event['bridge_ready']) for event in render] == [
+        ('expected', False, False), ('expected', True, True)] * 3
+    assert calls.count(('evaluate', 'render')) == 6 and calls.count(('evaluate', 'bridge')) == 3
+
+
+@pytest.mark.parametrize('field,value', [('frontend_url', 'http://private.invalid/secret'), ('result_type', 'object'),
+    ('app_shell', 1), ('bridge_ready', 'true'), ('params', {'secret': True}), ('port', 49123)])
+def test_render_probe_trace_schema_rejects_raw_urls_nonbool_flags_and_extra_fields(field, value):
+    trace = diagnostic.Trace()
+    trace.record('clean', 1, 'render_probe', diagnostic.probe_flags(None, 'expected'))
+    event = dict(trace.events[0])
+    assert diagnostic.valid_event(event)
+    event[field] = value
+    assert not diagnostic.valid_event(event)
 
 
 def test_state_transitions_capacity_and_final_snapshot_are_bounded():
