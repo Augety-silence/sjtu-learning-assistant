@@ -40,7 +40,8 @@ if ($Mode -eq 'deny') {
     $acl.AddAccessRule($rule)
     Set-Acl -LiteralPath $cfg.denied -AclObject $acl
 } elseif ($Mode -eq 'restore') {
-    $saved = @(Get-Content -LiteralPath $cfg.acl_backup -Raw | ConvertFrom-Json)
+    # Windows PowerShell 5.1 输出根 JSON 数组为单个对象；再用 @() 会产生嵌套数组。
+    $saved = Get-Content -LiteralPath $cfg.acl_backup -Raw | ConvertFrom-Json
     foreach ($item in $saved) {
         $acl = Get-Acl -LiteralPath $item.path
         $acl.SetSecurityDescriptorSddlForm($item.sddl,

@@ -20,7 +20,7 @@ def main():
         gate.run_acl(config, "deny")
         denied = gate.verify_denied(Path(value["denied"]))
         source = gate.ACL_SCRIPT.replace("if ($Mode -eq 'deny') {", "$phase='dispatch'\ntry {\nif ($Mode -eq 'deny') {")
-        source = source.replace("    $saved = @(Get-Content", "    $phase='read_backup'\n    $saved = @(Get-Content")
+        source = source.replace("    $saved = Get-Content", "    $phase='read_backup'\n    $saved = Get-Content")
         source = source.replace("        $acl = Get-Acl -LiteralPath $item.path", "        $phase='get_acl'\n        $acl = Get-Acl -LiteralPath $item.path")
         source = source.replace("        $acl.SetSecurityDescriptorSddlForm", "        $phase='parse_sddl'\n        $acl.SetSecurityDescriptorSddlForm")
         source = source.replace("        Set-Acl -LiteralPath $item.path", "        $phase='set_acl'\n        Set-Acl -LiteralPath $item.path")
@@ -30,7 +30,7 @@ def main():
     [ordered]@{ok=$false; phase=$phase; exception_type=$_.Exception.GetType().FullName;
         hresult=$_.Exception.HResult} | ConvertTo-Json -Compress
 }
-$saved = @(Get-Content -LiteralPath $cfg.acl_backup -Raw | ConvertFrom-Json)
+$saved = Get-Content -LiteralPath $cfg.acl_backup -Raw | ConvertFrom-Json
 $comparisons = @()
 foreach ($item in $saved) {
     try {

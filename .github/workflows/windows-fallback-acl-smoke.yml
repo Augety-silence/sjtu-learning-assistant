@@ -24,4 +24,8 @@ jobs:
           python-version: "3.12"
       - name: 复现同一拒写与原 ACL 恢复
         shell: pwsh
-        run: python scripts/diagnose_windows_fallback_acl.py
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m unittest tests.test_windows_fallback_acl_native -v
+          python scripts/diagnose_windows_fallback_acl.py
