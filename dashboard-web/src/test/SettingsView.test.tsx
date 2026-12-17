@@ -1241,12 +1241,16 @@ describe("官方申请返回后连接状态", () => {
     ).toBeTruthy();
     fireEvent.click(within(browser).getByRole("button", { name: "返回配置" }));
     expect(
-      screen.getByText(/已打开申请页。请先阅读申请须知与责任承诺/),
+      screen.getByText(
+        /已切换到申请浏览器。页面加载后，请先阅读申请须知与责任承诺/,
+      ),
     ).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "自动连接" }));
     await screen.findByText("本次模型连接已保存");
     expect(
-      screen.queryByText(/已打开申请页。请先阅读申请须知与责任承诺/),
+      screen.queryByText(
+        /已切换到申请浏览器。页面加载后，请先阅读申请须知与责任承诺/,
+      ),
     ).toBeNull();
     expect(invoke).toHaveBeenCalledWith("school_model_import", {
       account_revision: "application-return-account",

@@ -716,6 +716,12 @@ describe("配置内学校官方网页入口", () => {
       "portal",
       "https://form.sjtu.edu.cn/infoplus/form/net_ai_api_apply/start",
     );
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("button", { name: "查看进度" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
+    );
     fireEvent.click(screen.getByRole("button", { name: "查看进度" }));
     expect(open).toHaveBeenLastCalledWith("portal", undefined);
     expect(open).toHaveBeenCalledTimes(2);

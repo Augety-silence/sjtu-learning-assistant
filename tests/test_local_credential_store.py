@@ -32,6 +32,82 @@ def test_corrupt_ciphertext_does_not_overwrite_credentials(tmp_path):
     with pytest.raises(LocalCredentialError):store.set_password(MCP_SERVICE,'a','replacement')
     assert store.path.read_bytes()==corrupt
 
+
+def test_failed_stream_creation_closes_descriptor_and_preserves_old_file(tmp_path, monkeypatch):
+    store = LocalCredentialStore(tmp_path)
+    store.set_password('service', 'account', 'synthetic-original')
+    original = store.path.read_bytes()
+    fdopen = os.fdopen
+    descriptors = []
+    def fail_write(fd, mode, **kwargs):
+        if mode == 'wb':
+            descriptors.append(fd)
+            raise OSError('synthetic-private-detail')
+        return fdopen(fd, mode, **kwargs)
+    with monkeypatch.context() as patch:
+        patch.setattr(os, 'fdopen', fail_write)
+        with pytest.raises(LocalCredentialError):
+            store.set_password('service', 'account', 'synthetic-new')
+    assert len(descriptors) == 1
+    with pytest.raises(OSError):
+        os.fstat(descriptors[0])
+    assert store.path.read_bytes() == original
+    assert list(store.directory.glob('.credentials-*')) == []
+    store.set_password('service', 'account', 'synthetic-after-retry')
+    assert store.get_password('service', 'account') == 'synthetic-after-retry'
+
+
+@pytest.mark.parametrize('winerror', (32, 33, 5))
+def test_windows_sharing_violation_has_bounded_retry_but_denial_is_immediate(tmp_path, monkeypatch, winerror):
+    store = LocalCredentialStore(tmp_path)
+    store.set_password('service', 'account', 'synthetic-original')
+    original = store.path.read_bytes()
+    replace = os.replace
+    attempts = []
+    def occupied(source, destination):
+        attempts.append(1)
+        if len(attempts) < 3 or winerror == 5:
+            error = PermissionError('synthetic-private-error')
+            error.winerror = winerror
+            raise error
+        return replace(source, destination)
+    monkeypatch.setattr(os, 'replace', occupied)
+    if winerror == 5:
+        with pytest.raises(LocalCredentialError) as error:
+            store.set_password('service', 'account', 'synthetic-new')
+        assert error.value.reason == 'permission_denied'
+        assert attempts == [1]
+        assert store.path.read_bytes() == original
+    else:
+        store.set_password('service', 'account', 'synthetic-new')
+        assert len(attempts) == 3
+        assert store.get_password('service', 'account') == 'synthetic-new'
+
+
+def test_real_external_lock_times_out_and_is_released(tmp_path):
+    from sjtu_learning_assistant.local_file_lock import exclusive_file_lock
+    path = tmp_path / 'synthetic.lock'
+    script = "import os,sys;from sjtu_learning_assistant.local_file_lock import exclusive_file_lock;fd=os.open(sys.argv[1],os.O_CREAT|os.O_RDWR,0o600)\nwith exclusive_file_lock(fd):\n print('ready',flush=True);sys.stdin.readline()\nos.close(fd)"
+    child = subprocess.Popen([sys.executable, '-c', script, str(path)], stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    fd = None
+    try:
+        assert child.stdout.readline().strip() == 'ready'
+        fd = os.open(path, os.O_RDWR)
+        with pytest.raises(TimeoutError):
+            with exclusive_file_lock(fd, timeout=0.1):
+                pytest.fail('occupied lock was acquired')
+        child.communicate('\n', timeout=10)
+        assert child.returncode == 0
+        with exclusive_file_lock(fd, timeout=0.1):
+            pass
+    finally:
+        if fd is not None:
+            os.close(fd)
+        if child.poll() is None:
+            child.kill()
+        child.communicate(timeout=10)
+
 def test_missing_or_changed_key_preserves_encrypted_file(tmp_path):
     store=LocalCredentialStore(tmp_path);store.set_password(MCP_SERVICE,'a','original');before=store.path.read_bytes()
     store.key_path.unlink()

@@ -36,7 +36,7 @@ export function SchoolModelAPI({
   verified?: boolean;
   onBusyChange?: (busy: boolean) => void;
   onManualKey?: () => void;
-  onOpenBrowser?: (site: string, url?: string) => void;
+  onOpenBrowser?: (site: string, url?: string) => void | Promise<void>;
 }) {
   const [status, setStatus] = useState<SchoolStatus | null>(null);
   const [error, setError] = useState("");
@@ -208,14 +208,15 @@ export function SchoolModelAPI({
     setBrowserNotice("");
     try {
       if (onOpenBrowser) {
-        if (guided && kind === "application")
-          setBrowserNotice(
-            "已打开申请页。请先阅读申请须知与责任承诺，由本人确认符合后勾选，再点击“Start（开始）”进入正式表单；填写本人联系邮箱与真实用途，核对后提交并等待审批。",
-          );
-        onOpenBrowser(
+        await onOpenBrowser(
           "portal",
           kind === "application" ? SCHOOL_MODEL_APPLICATION_URL : undefined,
         );
+        if (!alive.current || navigationOperation.current !== operation) return;
+        if (guided && kind === "application")
+          setBrowserNotice(
+            "已切换到申请浏览器。页面加载后，请先阅读申请须知与责任承诺，由本人确认符合后勾选，再点击“Start（开始）”进入正式表单；填写本人联系邮箱与真实用途，核对后提交并等待审批。",
+          );
         return;
       }
       const result =

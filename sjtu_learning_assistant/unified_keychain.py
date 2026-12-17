@@ -87,6 +87,7 @@ class UnifiedKeychain:
         self.lock = threading.RLock()
         self.document = None
         self.blocked = False
+        self.last_error = None
         self.legacy_blocked = set()
         self.migrated = 0
 
@@ -105,14 +106,24 @@ class UnifiedKeychain:
 
     def _load(self, interactive=False):
         if self.blocked:
-            raise UnifiedKeychainError()
+            raise self.last_error or UnifiedKeychainError()
         if self.document is None:
             try:
                 self.document = self._read(interactive)
             except Exception as exc:
                 self.blocked = True
-                raise UnifiedKeychainError(status=getattr(exc, "status", None)) from None
+                self.last_error = self._safe_error(exc)
+                raise self.last_error from None
         return self.document
+
+    def _safe_error(self, exc):
+        from .local_credential_store import LocalCredentialError, local_error
+        if isinstance(exc, UnifiedKeychainError):
+            return exc
+        if isinstance(exc, LocalCredentialError) or (getattr(self.native, 'uses_local_store', False) and isinstance(exc, OSError)):
+            error = local_error(exc)
+            return UnifiedKeychainError(str(error), status=error.reason)
+        return UnifiedKeychainError(status=getattr(exc, 'status', None))
 
     @contextmanager
     def _write_lock(self):
@@ -123,7 +134,7 @@ class UnifiedKeychain:
         self.lock_path.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(self.lock_path, os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
         try:
-            with exclusive_file_lock(fd):
+            with exclusive_file_lock(fd, timeout=5 if getattr(self.native, 'uses_local_store', False) else None):
                 yield
         finally:
             os.close(fd)
@@ -151,11 +162,10 @@ class UnifiedKeychain:
                 if self._read(False) != latest:
                     raise UnifiedKeychainError("统一钥匙串保存后校验失败，未标记保存成功。")
                 self.document = latest
-        except UnifiedKeychainError:
-            raise
         except Exception as exc:
             self.blocked = True
-            raise UnifiedKeychainError(status=getattr(exc, "status", None)) from None
+            self.last_error = self._safe_error(exc)
+            raise self.last_error from None
 
     def get_password(self, service, account):
         with self.lock:
@@ -211,6 +221,7 @@ class UnifiedKeychain:
         with self.lock:
             if retry:
                 self.blocked = False
+                self.last_error = None
                 self.document = None
                 self.legacy_blocked.clear()
             try:
@@ -267,8 +278,9 @@ class UnifiedKeychain:
                 if additions or scanned:
                     self._persist(additions, scanned=scanned)
                     self.migrated += len(additions)
-            except Exception:
+            except Exception as exc:
                 self.blocked = True
+                self.last_error = self._safe_error(exc)
             return self.status()
 
     def status(self):
@@ -288,6 +300,8 @@ class UnifiedKeychain:
             "ready": "本机配置已就绪，后续更新直接复用，不重复要求密码访问。",
         }
         message = messages[state]
+        if state == 'locked' and self.last_error is not None:
+            message = str(self.last_error)
         if migration and migration['state'] == 'authorization_required':
             message = "旧配置绑定原应用签名，需要一次 macOS 读取授权；迁移完成后更新直接复用本机配置。"
         elif migration and migration['state'] == 'conflict':
@@ -295,6 +309,8 @@ class UnifiedKeychain:
         if migration and migration.get('stored_entry_count') and state == 'migration_required':
             message = "可读取的配置已保存并可用。" + message
         result = {"supported": True, "state": state, "message": message, "pending": len(self.legacy_blocked) or int(state == 'migration_required')}
+        if self.last_error is not None and self.last_error.status is not None:
+            result['error_code'] = self.last_error.status
         if migration is not None:
             result['migration'] = migration
             if state == 'migration_required':
@@ -319,11 +335,33 @@ def enabled():
     return sys.platform == "darwin" and os.environ.get("PYTHON_KEYRING_BACKEND", "keyring.backends.macOS.Keyring") == "keyring.backends.macOS.Keyring"
 
 
+def configured_shared_keyring(fallback=None):
+    """识别冻结启动已经安装的后端，不按 OS 猜测，也不新建其他平台存储。"""
+    if fallback is None:
+        import keyring
+        fallback = keyring
+    getter = getattr(fallback, 'get_keyring', None)
+    backend = getter() if callable(getter) else fallback
+    if (getattr(backend, 'uses_local_store', False) is True
+            and isinstance(getattr(backend, 'backend', None), UnifiedKeychain)):
+        return backend
+    return None
+
+
+def active_unified_backend():
+    shared = configured_shared_keyring()
+    return shared.backend if shared is not None else unified_backend() if enabled() else None
+
+
 def platform_keyring(fallback):
-    return unified_backend() if enabled() else fallback
+    shared = configured_shared_keyring(fallback)
+    return shared if shared is not None else unified_backend() if enabled() else fallback
 
 
 def unified_status():
+    shared = configured_shared_keyring()
+    if shared is not None:
+        return shared.status()
     if not enabled():
         return {"supported": False, "state": "platform_store", "message": "使用当前平台的系统安全存储。", "pending": 0}
     if _default is None:
@@ -332,4 +370,6 @@ def unified_status():
 
 
 def cached_presence(service, account):
-    return _default.exists(service, account) if enabled() and _default is not None else None
+    shared = configured_shared_keyring()
+    backend = shared.backend if shared is not None else _default if enabled() else None
+    return backend.exists(service, account) if backend is not None else None

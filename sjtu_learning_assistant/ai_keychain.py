@@ -11,6 +11,7 @@ from sjtu_learning_assistant.credential_store import (
     keychain_item_exists,
     keyring_backend_hint,
     secret_fits_platform_store,
+    prepare_credential_write,
 )
 
 AI_KEYCHAIN_SERVICE = "SJTU Learning Assistant - AI Classification"
@@ -67,6 +68,7 @@ def save_ai_api_key(value: object, *, keyring_module: Any | None = None) -> None
     key = validate_ai_api_key(value)
     if keyring_module is not None:
         try:
+            prepare_credential_write(keyring_module)
             keyring_module.set_password(AI_KEYCHAIN_SERVICE, AI_KEYCHAIN_ACCOUNT, key)
         except Exception:
             raise AIKeychainError(
@@ -77,6 +79,7 @@ def save_ai_api_key(value: object, *, keyring_module: Any | None = None) -> None
     with _credential_cache_lock:
         backend = load_keyring_module()
         try:
+            prepare_credential_write(backend)
             backend.set_password(AI_KEYCHAIN_SERVICE, AI_KEYCHAIN_ACCOUNT, key)
         except Exception as exc:
             raise AIKeychainError(

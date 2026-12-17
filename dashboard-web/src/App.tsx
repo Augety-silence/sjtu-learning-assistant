@@ -37,6 +37,7 @@ import { explainAIReadiness, getAICapabilities } from "@/lib/aiCapabilities";
 import { type AIComposerDraft, AIComposerDraftContext } from "@/lib/aiDrafts";
 import { aiWebsiteEvent, isAIWebsiteRequest } from "@/lib/aiWebsiteNavigation";
 import {
+  authorizeUnifiedKeychain,
   cancelTranscriptJob,
   createVideoScreenshotPdf,
   createVideoSlidesPdf,
@@ -996,6 +997,26 @@ export default function App() {
   const guide = useStartupGuide(acceptSettings, onboarding.verification);
   const guideStep = guide.progress?.step ?? 1;
   const [guideActionBusy, setGuideActionBusy] = useState(false);
+  const [guideCredentialRetryError, setGuideCredentialRetryError] =
+    useState("");
+  const retryGuideCredentials = async () => {
+    if (guideActionBusy || guide.settingsChecking) return;
+    setGuideActionBusy(true);
+    setGuideCredentialRetryError("");
+    try {
+      await authorizeUnifiedKeychain();
+      guide.refresh();
+      await onboarding.refresh();
+    } catch (reason) {
+      setGuideCredentialRetryError(
+        reason instanceof Error
+          ? reason.message
+          : "本机配置重试失败，请稍后重试。",
+      );
+    } finally {
+      setGuideActionBusy(false);
+    }
+  };
   useEffect(() => setGuideActionBusy(false), [guideStep, guide.visible]);
   const returnToGuide = () => {
     guide.open();
@@ -1310,14 +1331,14 @@ export default function App() {
           onVerify={(target) => void onboarding.verify(target)}
           content={
             <>
-              {guide.settingsError && (
+              {(guide.settingsError || guideCredentialRetryError) && (
                 <p role="alert">
-                  {guide.settingsError}
+                  {guideCredentialRetryError || guide.settingsError}
                   <Button
                     type="button"
                     variant="outline"
-                    disabled={guide.settingsChecking}
-                    onClick={() => void guide.refresh()}
+                    disabled={guide.settingsChecking || guideActionBusy}
+                    onClick={() => void retryGuideCredentials()}
                   >
                     重新读取配置
                   </Button>

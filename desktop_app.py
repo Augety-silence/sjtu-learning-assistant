@@ -879,8 +879,10 @@ class DesktopBridge:
                 if browser is not None:browser.session_cache.retry()
         from sjtu_learning_assistant.canvas_sync import clear_canvas_credential_cache
         from sjtu_learning_assistant.mail_sync import clear_mail_credential_cache
+        from sjtu_learning_assistant.ai_keychain import clear_ai_credential_cache
         clear_canvas_credential_cache()
         clear_mail_credential_cache()
+        clear_ai_credential_cache()
         return self._service.settings_status()
 
     def _settings_update(self, payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -3206,14 +3208,14 @@ def _initialize_desktop_window(window: object) -> None:
 
 
 def _initialize_keychain(service, *, retry=False, migrate_interactively=False):
-    from sjtu_learning_assistant.unified_keychain import enabled, unified_backend
-    if not enabled():
+    from sjtu_learning_assistant.unified_keychain import active_unified_backend, enabled
+    backend = active_unified_backend()
+    if backend is None:
         return
     from sjtu_learning_assistant.credential_migration import migrate_credentials, migration_status
-    backend = unified_backend()
     pending = migration_status(backend.native)
     # 老版本首次启动自动尝试无交互迁移；受阻后只在用户点迁移按钮时重试。
-    if migrate_interactively or pending['state'] == 'not_started':
+    if enabled() and (migrate_interactively or pending['state'] == 'not_started'):
         migrate_credentials(store=backend.native, allow_one_time_read=migrate_interactively)
     state = backend.initialize(retry=retry, migrate_interactively=False, interactive=False)
     if state["state"] == "ready":

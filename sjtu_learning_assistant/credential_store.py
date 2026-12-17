@@ -47,6 +47,9 @@ def keyring_backend_hint(exc: BaseException) -> str:
 
 def credential_storage_name() -> str:
     """Return the user-facing name of the platform credential store."""
+    from sjtu_learning_assistant.unified_keychain import configured_shared_keyring
+    if configured_shared_keyring() is not None:
+        return '本机加密配置文件'
     if sys.platform == "win32":
         return "Windows 凭据管理器"
     if sys.platform == "darwin":
@@ -66,6 +69,20 @@ def _keyring() -> Any:
         ) from exc
     from sjtu_learning_assistant.unified_keychain import platform_keyring
     return platform_keyring(keyring)
+
+
+def prepare_credential_write(backend) -> None:
+    """只在用户明确保存时重试失败的本机连接；后台查询保持失败缓存。"""
+    initialize = getattr(backend, 'initialize', None)
+    status = getattr(backend, 'status', None)
+    if callable(initialize) and callable(status) and status().get('state') not in {'ready', 'migration_required'}:
+        state = initialize(retry=True, interactive=True, migrate_interactively=False)
+        if state.get('state') not in {'ready', 'migration_required'}:
+            from sjtu_learning_assistant.unified_keychain import UnifiedKeychain, UnifiedKeychainError
+            # status.message 由应用固定模板生成，不能使用第三方异常正文。
+            if isinstance(backend, UnifiedKeychain) or isinstance(getattr(backend, 'backend', None), UnifiedKeychain):
+                raise UnifiedKeychainError(state.get('message', '本机凭据暂不可用，请重试连接。'))
+            raise CredentialStoreError('本机凭据暂不可用，请重试连接。')
 
 
 def _secret(value: object, label: str) -> str:
@@ -149,7 +166,9 @@ def _save(service: str, account: str, value: object, label: str) -> None:
     clean = _secret(value, label)
     try:
         with _lock:
-            _keyring().set_password(service, account, clean)
+            backend = _keyring()
+            prepare_credential_write(backend)
+            backend.set_password(service, account, clean)
     except Exception as exc:
         raise CredentialStoreError(
             f"无法将{label}保存到 {credential_storage_name()}。{keyring_backend_hint(exc)}"

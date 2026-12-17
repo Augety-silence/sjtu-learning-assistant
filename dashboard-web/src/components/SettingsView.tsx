@@ -1101,7 +1101,7 @@ function ConfigDialog({
   const browserTargetRef = useRef(browserTarget);
   browserTargetRef.current = browserTarget;
   const openConfigurationBrowser = (site: string, url?: string) => {
-    if (busy) return;
+    if (busy) throw new Error("正在保存配置，请等待完成后再打开官方页面。");
     setBrowserFailure("");
     if (site === "canvas") setCanvasConnection("");
     setBrowserTarget({

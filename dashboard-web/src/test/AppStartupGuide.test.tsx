@@ -4,6 +4,7 @@ import { MotionConfig } from "motion/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "@/App";
 import {
+  authorizeUnifiedKeychain,
   getSettings,
   invoke,
   sendAiChatMessage,
@@ -54,6 +55,7 @@ vi.mock("@/components/CourseMaterialsView", () => ({
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   getSettings: vi.fn(),
+  authorizeUnifiedKeychain: vi.fn(),
   invoke: vi.fn(),
   updateSettings: vi.fn(),
   getAiPresets: vi.fn(async () => ({
@@ -272,6 +274,14 @@ describe("App 实际配置引导", () => {
     expect(screen.getByText("配置读取失败")).toBeTruthy();
     expect(screen.getByRole("button", { name: "重新读取配置" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "打开校园登录" })).toBeTruthy();
+    expect(authorizeUnifiedKeychain).not.toHaveBeenCalled();
+    vi.mocked(authorizeUnifiedKeychain).mockResolvedValue(savedSettings);
+    vi.mocked(getSettings).mockResolvedValue(savedSettings);
+    fireEvent.click(screen.getByRole("button", { name: "重新读取配置" }));
+    await waitFor(() =>
+      expect(authorizeUnifiedKeychain).toHaveBeenCalledOnce(),
+    );
+    await waitFor(() => expect(screen.queryByText("配置读取失败")).toBeNull());
   });
   it("登录验证完成后等待用户下一步，配置始终在引导内", async () => {
     renderApp();

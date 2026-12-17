@@ -127,6 +127,8 @@ if ($LASTEXITCODE -ne 0) { throw "Windows ASR 原生时长、中文路径及 WAV
 if ($LASTEXITCODE -ne 0) { throw "Office bundle verification failed" }
 & $Python scripts/verify_knowledge_mcp_bundle.py $Executable --output (Join-Path $Root "build\knowledge-mcp-smoke.json")
 if ($LASTEXITCODE -ne 0) { throw "Knowledge MCP bundle verification failed" }
+& $Python scripts/verify_credential_bundle.py $Executable --output (Join-Path $Root "build\credential-storage-native.json")
+if ($LASTEXITCODE -ne 0) { throw "Windows 冻结凭据保存、重试或原文件保留验证失败。" }
 
 # Test the actual frozen campus browser before producing either distributable.
 & $Python scripts/verify_windows_campus_bundle.py $Executable `

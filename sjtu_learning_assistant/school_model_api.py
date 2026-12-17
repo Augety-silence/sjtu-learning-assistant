@@ -16,17 +16,18 @@ from .school_model_protocol import (
 KEY_ACCOUNT = 'zhiyuan-api-key'
 
 def save_school_key(key):
+    from .ai_keychain import AIKeychainError
+    from .credential_store import credential_storage_name, keyring_backend_hint, prepare_credential_write
+    try:
+        clean = validate_ai_api_key(key)
+    except AIKeychainError:
+        raise SchoolModelError('学校 API Key 格式或长度不正确，密钥没有保存。') from None
     try:
         backend = load_keyring_module()
-        # 明确的一键导入才请求本应用已有统一授权；不逐站点迁移或重复授权。
-        initialize = getattr(backend, 'initialize', None)
-        if callable(initialize) and backend.status().get('state') not in {'ready', 'migration_required'}:
-            state = initialize(retry=True, interactive=True, migrate_interactively=False)
-            if state.get('state') not in {'ready', 'migration_required'}:
-                raise SchoolModelError('本机安全存储尚未授权，密钥没有保存。')
-        backend.set_password(KEY_SERVICE, KEY_ACCOUNT, validate_ai_api_key(key))
-    except Exception:
-        raise SchoolModelError('学校 API Key 未能保存到系统安全存储，请检查本机凭据授权。') from None
+        prepare_credential_write(backend)
+        backend.set_password(KEY_SERVICE, KEY_ACCOUNT, clean)
+    except Exception as exc:
+        raise SchoolModelError(f'学校 API Key 未能保存到 {credential_storage_name()}。{keyring_backend_hint(exc)}') from None
 
 
 def school_key_saved():

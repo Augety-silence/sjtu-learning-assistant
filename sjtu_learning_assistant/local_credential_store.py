@@ -8,14 +8,36 @@ import stat
 import sys
 import tempfile
 import threading
-from cryptography.fernet import Fernet
+import time
+from cryptography.fernet import Fernet, InvalidToken
 
 MAX_BYTES = 4_194_304
 
 
 class LocalCredentialError(RuntimeError):
-    def __init__(self):
-        super().__init__('本机加密配置暂不可用，原文件已保留，请检查配置备份。')
+    def __init__(self, reason='unavailable'):
+        messages = {
+            'unavailable': '本机加密配置暂不可用，原文件已保留，请检查配置备份。',
+            'missing_key': '加密密钥文件缺失，原配置已保留；请恢复同一备份中的密钥与配置文件。',
+            'invalid_data': '本机配置无法解密或校验，原文件已保留；请恢复同一备份中的密钥与配置文件。',
+            'permission_denied': '本机配置目录或文件拒绝访问，原配置已保留；请检查当前用户权限后重试连接。',
+            'file_busy': '本机配置文件被占用，原配置已保留；请关闭其他应用实例后重试连接。',
+        }
+        self.reason = reason if reason in messages else 'unavailable'
+        super().__init__(messages[self.reason])
+
+
+def local_error(exc):
+    """只暴露固定原因，禁止把异常路径、文件内容或凭据传给界面。"""
+    if isinstance(exc, LocalCredentialError):
+        return exc
+    if isinstance(exc, TimeoutError) or getattr(exc, 'winerror', None) in {32, 33}:
+        return LocalCredentialError('file_busy')
+    if isinstance(exc, PermissionError):
+        return LocalCredentialError('permission_denied')
+    if isinstance(exc, (InvalidToken, ValueError, UnicodeError)):
+        return LocalCredentialError('invalid_data')
+    return LocalCredentialError()
 
 
 def validated_local_root(root, error_type=LocalCredentialError):
@@ -39,7 +61,9 @@ def validated_local_root(root, error_type=LocalCredentialError):
             if getattr(info, 'st_reparse_tag', 0) == getattr(stat, 'IO_REPARSE_TAG_MOUNT_POINT', 0xA0000003):
                 raise error_type()
         return path.resolve()
-    except Exception:
+    except Exception as exc:
+        if error_type is LocalCredentialError:
+            raise local_error(exc) from None
         raise error_type() from None
 
 
@@ -63,7 +87,7 @@ class LocalCredentialStore:
         self.lock = threading.RLock()
 
     def _directory(self, create=False):
-        validated_local_root(self.directory.parent)
+        validated_local_root(self.directory)
         if not self.directory.exists():
             if not create:
                 return False
@@ -78,7 +102,7 @@ class LocalCredentialStore:
     def _read(self, path, limit):
         if path.is_symlink():
             raise LocalCredentialError()
-        fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
+        fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_BINARY', 0))
         try:
             info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
@@ -105,7 +129,7 @@ class LocalCredentialStore:
             if hasattr(os, 'getuid') and info.st_uid != os.getuid():
                 raise LocalCredentialError()
             from .local_file_lock import exclusive_file_lock
-            with exclusive_file_lock(fd):
+            with exclusive_file_lock(fd, timeout=5):
                 yield
         finally:
             os.close(fd)
@@ -113,13 +137,16 @@ class LocalCredentialStore:
     def _cipher(self, create=False):
         if not self.key_path.exists():
             if self.path.exists() or not create:
-                raise LocalCredentialError()
+                raise LocalCredentialError('missing_key')
             key = Fernet.generate_key()
-            fd = os.open(self.key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), 0o600)
-            with os.fdopen(fd, 'wb') as stream:
-                stream.write(key)
-                stream.flush()
-                os.fsync(stream.fileno())
+            fd = os.open(self.key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_BINARY', 0), 0o600)
+            try:
+                with os.fdopen(fd, 'wb', closefd=False) as stream:
+                    stream.write(key)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+            finally:
+                os.close(fd)
         return Fernet(self._read(self.key_path, 44))
 
     def _document(self):
@@ -130,14 +157,14 @@ class LocalCredentialStore:
 
     def _validate_document(self, result):
         if not isinstance(result, dict) or set(result) != {'version', 'entries'} or result['version'] != 1:
-            raise LocalCredentialError()
+            raise LocalCredentialError('invalid_data')
         if not isinstance(result['entries'], dict) or len(result['entries']) > 1024:
-            raise LocalCredentialError()
+            raise LocalCredentialError('invalid_data')
         for identity, row in result['entries'].items():
             if not isinstance(row, dict) or set(row) != {'service', 'account', 'value'} or any(not isinstance(v, str) for v in row.values()):
-                raise LocalCredentialError()
+                raise LocalCredentialError('invalid_data')
             if identity != self._id(row['service'], row['account']):
-                raise LocalCredentialError()
+                raise LocalCredentialError('invalid_data')
         return result
 
     @staticmethod
@@ -148,20 +175,32 @@ class LocalCredentialStore:
     def _write(self, document):
         # 写入与回读遵循相同约束，拒绝超限时保留原加密文件。
         self._validate_document(document)
-        raw = json.dumps(document, ensure_ascii=False).encode()
+        # 二进制 UTF-8 写入：Windows 文本换行转换不参与加密和校验。
+        raw = json.dumps(document, ensure_ascii=False).encode('utf-8')
         if len(raw) > MAX_BYTES // 2:
             raise LocalCredentialError()
         encrypted = self._cipher(create=True).encrypt(raw)
         fd, name = tempfile.mkstemp(prefix='.credentials-', dir=self.directory)
         temporary = Path(name)
         try:
-            with os.fdopen(fd, 'wb') as stream:
-                stream.write(encrypted)
-                stream.flush()
-                os.fsync(stream.fileno())
+            try:
+                with os.fdopen(fd, 'wb', closefd=False) as stream:
+                    stream.write(encrypted)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+            finally:
+                os.close(fd)
             if self.path.is_symlink():
                 raise LocalCredentialError()
-            os.replace(temporary, self.path)
+            # Windows 读者短暂持有句柄时不允许替换；拒写不盲目重试。
+            for attempt in range(6):
+                try:
+                    os.replace(temporary, self.path)
+                    break
+                except OSError as exc:
+                    if getattr(exc, 'winerror', None) not in {32, 33} or attempt == 5:
+                        raise
+                    time.sleep(0.05)
             if os.name == 'posix':
                 directory_fd = os.open(self.directory, os.O_RDONLY)
                 try: os.fsync(directory_fd)
@@ -176,8 +215,8 @@ class LocalCredentialStore:
                     return None
                 row = self._document()['entries'].get(self._id(service, account))
                 return row['value'] if row else None
-        except Exception:
-            raise LocalCredentialError() from None
+        except Exception as exc:
+            raise local_error(exc) from None
 
     def set_password(self, service, account, value):
         if any(not isinstance(v, str) for v in (service, account, value)):
@@ -187,8 +226,8 @@ class LocalCredentialStore:
                 document = self._document()
                 document['entries'][self._id(service, account)] = dict(service=service, account=account, value=value)
                 self._write(document)
-        except Exception:
-            raise LocalCredentialError() from None
+        except Exception as exc:
+            raise local_error(exc) from None
 
     def compare_and_set_passwords(self, expected, replacements):
         """在同一文件锁中校验并写入配置和迁移记录；冲突时不写文件。"""
@@ -212,8 +251,8 @@ class LocalCredentialStore:
                     document['entries'][self._id(service, account)] = dict(service=service, account=account, value=value)
                 self._write(document)
                 return True
-        except Exception:
-            raise LocalCredentialError() from None
+        except Exception as exc:
+            raise local_error(exc) from None
 
     def delete_password(self, service, account):
         try:
@@ -221,8 +260,8 @@ class LocalCredentialStore:
                 document = self._document()
                 if document['entries'].pop(self._id(service, account), None) is not None:
                     self._write(document)
-        except Exception:
-            raise LocalCredentialError() from None
+        except Exception as exc:
+            raise local_error(exc) from None
 
     def delete_service_passwords(self, services):
         """在同一文件锁中删除指定服务的条目，保留其他配置。"""
@@ -237,5 +276,5 @@ class LocalCredentialStore:
                 if removed:
                     self._write(document)
                 return len(removed)
-        except Exception:
-            raise LocalCredentialError() from None
+        except Exception as exc:
+            raise local_error(exc) from None

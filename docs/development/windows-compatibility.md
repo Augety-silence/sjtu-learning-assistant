@@ -301,3 +301,30 @@ Mac原生DMG验证、只读挂载、包一致性、FFmpeg与隔离首屏/桥接�
 ### publish-release
 
 [查看本轮任务回执](https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/49971268327/job/154046551934)；状态：success。完整结果已与公开下载资产及原生 JSON 回执交叉核验。
+
+
+## 2026-12-17 学校 API 保存失败：冻结凭据入口和恢复
+
+版本保持 2.1.5。本节对应工作分支接续改造，不表示公开安装包已经替换。
+
+截图中“本机加密配置文件”可来自 Windows：正常冻结启动由 `version_bridge.bootstrap` 安装 `SharedLocalKeyring`，Windows 也使用共享根下 `local-config/credentials-v1.key` 与 `.bin`，版本数据库放在 `version-profiles/2.1`。源码直接启动 Windows 默认走系统凭据管理器；不能按 OS 名称推断冻结包实际后端，也不能把目录拒写或文件损坏统称凭据授权失败。
+
+确证缺陷：`platform_keyring` 在 Windows 返回 keyring 模块，包装后端没有公开 initialize/status；统一存储初次读取失败后缓存 blocked，学校导入无法重置，手动保存不重试，桌面显式“重试连接”又因 Windows 不满足 enabled() 而直接返回。引导“重新读取配置”只查询状态，也不能解除缓存。这可由真实临时加密文件、实际 SharedLocalKeyring 和合成凭据复现；截图机器最初的文件系统错误尚未取得回执，不能称唯一现场根因。
+
+修复按已配置后端识别冻结入口，包装器代理状态和初始化；显式保存及按钮重试才重置失败缓存，后台查询不循环重试。学校 Key 格式错误单独提示；固定错误代码区分 missing_key、invalid_data、permission_denied、file_busy，禁止输出原始异常、路径或密钥。两个本机凭据写锁分别最多等待 5 秒，Windows 共享冲突仅短重试；拒写立即返回。二进制 UTF-8 写入与显式 O_BINARY 避免换行转换；流初始化失败也关闭描述符，替换失败保留旧密文。缺 key、损坏或链接目录不能用创建空配置“恢复”。
+
+学校申请按钮等待宿主异步结果，失败可见，重复操作在途禁用。同步宿主只确认切换浏览器，因此文案不声称官方页已经加载；真实加载失败仍由 CampusBrowserScreen.onUnavailable 返回配置。自动连接只读取本人已办结申请、取签发 Key、保存、测试模型并接入当前配置；不提交申请或发送邮件。
+
+新增冻结诊断（仅新候选包支持）：
+
+```powershell
+& '.\SJTU Learning Assistant.exe' --credential-storage-check "$env:TEMP\sjtu-credential-status.json"
+```
+
+输出文件必须不存在；也可用 `--root` 指定确切共享根。正式凭据只读，隔离自检仅在临时目录写合成配置，输出平台/版本/布尔结果及固定原因，不含密钥、账户、服务、学习资料或原异常。`scripts/verify_credential_bundle.py` 用真实冻结程序验证中文空格路径、显式重试、已有条目保留、缺 key/损坏拒绝覆盖；已接入 Windows 构建并保存回执。Windows 预检增加冻结入口和学校导入测试。
+
+当前可连接设备为 macOS；Linux 的 win32 入口模拟与错误码注入不是 Windows 原生验证。新 Windows 冻结/Setup/普通用户 WebView2/拒写及 junction 场景尚待执行，旧发行回执不替代本候选。安装器未修改。后续发布仍须通过原有真实无参数 normal、安装后启动、fallback、ACL恢复和资料保留门禁，继续同版本备份与事务替换。
+
+本轮验证汇总：Linux 全量 3947 项与 1411 项子测试通过，28 项按平台跳过；追加统一写锁错误分类回归进入最终定向测试。前端 91 项、修改文件 Biome 与 tsc/Vite 构建通过。Mac 原生定向 283 项与 404 项子测试通过；独立实际冻结包凭据自检通过，当前 Mac 正式凭据只读状态 ready，检查前后文件内容一致。当前秘密模式扫描、795 个提交历史 Gitleaks 与文档 2.1.5 检查通过，未扩大误报规则。Windows 新候选 EXE/Setup/普通用户 WebView2 和截图现场初始原因尚未验证；源码、安装包、公开 Release 状态分别记录，不能用旧发行证明替代。
+
+最后一处统一写锁错误分类修正后，Linux 定向 282 项与 404 项子测试通过（2 项平台跳过）；Mac 追加冻结入口 9 项通过。以最终源码重新冻结、签名校验并运行实际 Mac 可执行文件，凭据自检再次通过。候选只在独立临时目录构建，未安装到正式应用目录，未执行新的 Windows 原生发行。

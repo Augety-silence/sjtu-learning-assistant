@@ -16,6 +16,8 @@ from .version_profiles import prepare_profile, version_line, write_json
 
 class SharedLocalKeyring(KeyringBackend):
     priority = 1
+    uses_local_store = True
+    backend_kind = 'encrypted_local_file'
 
     def __init__(self, backend):
         self.backend = backend
@@ -28,6 +30,12 @@ class SharedLocalKeyring(KeyringBackend):
 
     def delete_password(self, service, username):
         self.backend.delete_password(service, username)
+
+    def initialize(self, **kwargs):
+        return self.backend.initialize(**kwargs)
+
+    def status(self):
+        return self.backend.status()
 
 
 def bootstrap(version, root=None, *, migrate_legacy=True):
@@ -82,6 +90,20 @@ def bootstrap(version, root=None, *, migrate_legacy=True):
 
 def runtime_entry():
     from . import __version__
+    if sys.argv[1:2] == ['--credential-storage-check']:
+        import argparse
+        from .credential_diagnostic import credential_storage_report, default_shared_root
+        parser = argparse.ArgumentParser()
+        parser.add_argument('output', type=Path)
+        parser.add_argument('--root', type=Path)
+        args = parser.parse_args(sys.argv[2:])
+        root = args.root if args.root is not None else default_shared_root()
+        if not root.is_absolute() or not args.output.is_absolute() or args.output.exists():
+            raise SystemExit(2)
+        result = credential_storage_report(root)
+        validated_local_root(args.output.parent).mkdir(parents=True, exist_ok=True)
+        write_json(args.output, result)
+        raise SystemExit(0)
     if sys.argv[1:2] in (['--version-profile-export'], ['--version-profile-import']):
         import argparse
         import getpass

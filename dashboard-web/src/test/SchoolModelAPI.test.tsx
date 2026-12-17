@@ -76,11 +76,7 @@ it("申请和进度在现有内联浏览器打开，不改变页面或自动提�
   );
   fireEvent.click(screen.getByRole("button", { name: "打开申请" }));
   expect(browser).toHaveBeenCalledWith("portal", SCHOOL_MODEL_APPLICATION_URL);
-  expect(
-    screen.getByText(
-      "已打开申请页。请先阅读申请须知与责任承诺，由本人确认符合后勾选，再点击“Start（开始）”进入正式表单；填写本人联系邮箱与真实用途，核对后提交并等待审批。",
-    ),
-  ).toBeTruthy();
+  expect(await screen.findByText(/已切换到申请浏览器/)).toBeTruthy();
   expect(invoke).not.toHaveBeenCalledWith(
     "school_model_import",
     expect.anything(),
@@ -90,6 +86,28 @@ it("申请和进度在现有内联浏览器打开，不改变页面或自动提�
   expect(window.location.hash).toBe(hash);
   expect(configured).not.toHaveBeenCalled();
   expect(invoke).not.toHaveBeenCalledWith("school_model_check");
+});
+
+it("异步打开申请失败如实反馈，等待期间不能重复打开", async () => {
+  let rejectOpen!: (reason: Error) => void;
+  const browser = vi.fn(
+    () =>
+      new Promise<void>((_, reject) => {
+        rejectOpen = reject;
+      }),
+  );
+  render(<SchoolModelAPI guided onChange={vi.fn()} onOpenBrowser={browser} />);
+  fireEvent.click(screen.getByRole("button", { name: "打开申请" }));
+  expect(screen.queryByText(/已切换到申请浏览器/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "正在打开申请…" }));
+  expect(browser).toHaveBeenCalledOnce();
+  rejectOpen(new Error("官方浏览器启动失败"));
+  expect(await screen.findByText("官方浏览器启动失败")).toBeTruthy();
+  expect(screen.queryByText(/已切换到申请浏览器/)).toBeNull();
+  expect(
+    (screen.getByRole("button", { name: "打开申请" }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(false);
 });
 
 it("本次学校导入保存后通知一次，刷新状态失败也不漏报", async () => {
