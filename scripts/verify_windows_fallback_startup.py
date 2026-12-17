@@ -130,10 +130,27 @@ def userdata_checks(argv, port, fallback, denied):
     ports = [value for value in argv if value.startswith("--remote-debugging-port=")]
     paths = [value.split("=", 1)[1] for value in argv if value.startswith("--user-data-dir=")]
     require(ports == [f"--remote-debugging-port={port}"] and len(paths) == 1, "page", "wrong_target")
-    actual = Path(paths[0]).resolve()
-    fallback, denied = fallback.resolve(), denied.resolve()
+    actual = userdata_path(paths[0])
+    fallback, denied = userdata_path(fallback), userdata_path(denied)
     return {"actual_userdata_matches_fallback": actual in {fallback, fallback / "EBWebView"},
             "actual_userdata_avoids_denied": actual != denied and not actual.is_relative_to(denied.parent)}
+
+
+def userdata_path(value):
+    path = Path(value).resolve()
+    if sys.platform == "win32":
+        raw = str(path)
+        if raw.casefold().startswith("\\\\?\\unc\\"):
+            raw = "\\\\" + raw[8:]
+        elif (raw.startswith("\\\\?\\") and len(raw) > 6
+              and raw[4].isascii() and raw[4].isalpha() and raw[5:7] == ":\\"):
+            raw = raw[4:]
+        path = Path(raw)
+    return path
+
+
+class ExitedEdgeObservation(Exception):
+    """已核对本次 Job 身份的 Edge 进程在命令行读取前或期间退出。"""
 
 
 class FallbackProcess(normal.OwnedWindowsProcess):
@@ -149,21 +166,30 @@ class FallbackProcess(normal.OwnedWindowsProcess):
         require(0 < count <= 128, "page", "invalid_response")
         return list((ctypes.c_size_t * count).from_buffer(buffer, 8))
 
-    def _command_line(self, pid):
+    def _command_line(self, pid, *, observed_in_job=False):
         handle = self.kernel.OpenProcess(0x1000, False, pid)
+        if not handle and observed_in_job and ctypes.get_last_error() == 87:
+            raise ExitedEdgeObservation()
         require(handle, "page", "native_failure")
         try:
             member = wintypes.BOOL()
             require(self.kernel.IsProcessInJob(handle, self.job, ctypes.byref(member)) and member.value, "page", "wrong_target")
+            def require_live(value, reason):
+                if not value:
+                    code = wintypes.DWORD()
+                    if self.kernel.GetExitCodeProcess(handle, ctypes.byref(code)) and code.value != 259:
+                        raise ExitedEdgeObservation()
+                require(value, "page", reason)
             ntdll = ctypes.WinDLL("ntdll")
             query = ntdll.NtQueryInformationProcess
             query.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.ULONG, ctypes.POINTER(wintypes.ULONG)]
             query.restype = ctypes.c_long
             needed = wintypes.ULONG()
             status = query(handle, 60, None, 0, ctypes.byref(needed)) & 0xffffffff
-            require(status in {0xC0000004, 0xC0000023, 0x80000005} and 0 < needed.value <= MAX_REPORT, "page", "invalid_response")
+            require_live(status in {0xC0000004, 0xC0000023, 0x80000005}, "invalid_response")
+            require(0 < needed.value <= MAX_REPORT, "page", "invalid_response")
             buffer = ctypes.create_string_buffer(needed.value)
-            require(query(handle, 60, buffer, len(buffer), ctypes.byref(needed)) == 0, "page", "native_failure")
+            require_live(query(handle, 60, buffer, len(buffer), ctypes.byref(needed)) == 0, "native_failure")
             class UnicodeString(ctypes.Structure):
                 _fields_ = [("length", wintypes.USHORT), ("maximum", wintypes.USHORT), ("pointer", ctypes.c_void_p)]
             value = UnicodeString.from_buffer(buffer)
@@ -195,7 +221,10 @@ class FallbackProcess(normal.OwnedWindowsProcess):
         for pid in self._job_pids():
             image = self._process_identity(pid)
             if image is not None and image.name.casefold() == "msedgewebview2.exe":
-                argv = self._command_line(pid)
+                try:
+                    argv = self._command_line(pid, observed_in_job=True)
+                except ExitedEdgeObservation:
+                    continue
                 if f"--remote-debugging-port={port}" in argv and not any(arg.startswith("--type=") for arg in argv):
                     matches.append(userdata_checks(argv, port, self.fallback, self.denied))
         require(len(matches) == 1 and all(matches[0].values()), "page", "wrong_target")

@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import subprocess
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -92,7 +94,8 @@ def test_owned_edge_only_is_queried_and_renderer_switches_are_excluded(tmp_path,
     monkeypatch.setattr(process, "_job_pids", lambda: [11, 12, 13])
     monkeypatch.setattr(process, "_process_identity", lambda pid: Path("msedgewebview2.exe") if pid != 13 else None)
     queries = []
-    def arguments(pid):
+    def arguments(pid, *, observed_in_job=False):
+        assert observed_in_job
         queries.append(pid)
         return ["msedgewebview2.exe", "--remote-debugging-port=12345", "--user-data-dir=" + str(fallback),
                 *( ["--type=renderer"] if pid == 12 else [])]
@@ -102,6 +105,91 @@ def test_owned_edge_only_is_queried_and_renderer_switches_are_excluded(tmp_path,
     assert all(process.evidence.values())
     assert process.owns_listener(12345)
     assert queries == [11, 12]
+
+
+@pytest.mark.parametrize("kind", ("drive", "unc", "denied", "volume"))
+def test_windows_extended_path_prefix_preserves_fallback_and_denial_identity(monkeypatch, kind):
+    class ResolvedWindowsPath(PureWindowsPath):
+        def resolve(self): return self
+    monkeypatch.setattr(gate, "Path", ResolvedWindowsPath)
+    monkeypatch.setattr(gate.sys, "platform", "win32")
+    fallback = ResolvedWindowsPath(r"C:\private\fallback")
+    denied = ResolvedWindowsPath(r"C:\old\webview\EBWebView")
+    actual = "\\\\?\\" + str(denied if kind == "denied" else fallback)
+    if kind == "unc":
+        fallback = ResolvedWindowsPath(r"\\server\share\private\fallback")
+        actual = r"\\?\UNC\server\share\private\fallback"
+    elif kind == "volume":
+        actual = r"\\?\Volume{synthetic}\private\fallback"
+    result = gate.userdata_checks(["msedgewebview2.exe", "--remote-debugging-port=12345",
+        "--user-data-dir=" + actual], 12345, fallback, denied)
+    assert result["actual_userdata_matches_fallback"] == (kind in {"drive", "unc"})
+    assert result["actual_userdata_avoids_denied"] == (kind != "denied")
+
+
+@pytest.mark.parametrize("order", ((11, 12), (12, 11)))
+@pytest.mark.parametrize("child", ("exited", "permission", "no-primary", "wrong-path"))
+def test_only_verified_exited_child_is_ignored_with_unique_valid_main(tmp_path, monkeypatch, order, child):
+    process = object.__new__(gate.FallbackProcess)
+    process.fallback, process.denied, process.evidence = tmp_path / "fallback", tmp_path / "old/EBWebView", {}
+    monkeypatch.setattr(gate.normal.OwnedWindowsProcess, "owns_listener", lambda self, port: True)
+    monkeypatch.setattr(process, "_job_pids", lambda: order)
+    monkeypatch.setattr(process, "_process_identity", lambda pid: Path("msedgewebview2.exe"))
+    def arguments(pid, *, observed_in_job=False):
+        assert observed_in_job
+        if pid == 12 or child == "no-primary":
+            if child == "permission": raise gate.normal.GateError("page", "native_failure")
+            raise gate.ExitedEdgeObservation()
+        actual = tmp_path / "unrelated" if child == "wrong-path" else process.fallback
+        return ["msedgewebview2.exe", "--remote-debugging-port=12345", "--user-data-dir=" + str(actual)]
+    monkeypatch.setattr(process, "_command_line", arguments)
+    if child == "exited":
+        assert process.owns_listener(12345)
+        assert all(process.evidence.values())
+    else:
+        with pytest.raises(gate.normal.GateError): process.owns_listener(12345)
+        assert process.evidence == {}
+
+
+@pytest.mark.parametrize("stage", ("size", "read"))
+@pytest.mark.parametrize("exited", (False, True))
+def test_ntquery_failure_checks_exit_code_without_masking_live_access_denial(tmp_path, monkeypatch, stage, exited):
+    process = object.__new__(gate.FallbackProcess)
+    process.job = 7
+    def membership(handle, job, output):
+        output._obj.value = True
+        return True
+    def exit_code(handle, output):
+        output._obj.value = 0 if exited else 259
+        return True
+    kernel = SimpleNamespace(OpenProcess=Mock(return_value=9), IsProcessInJob=Mock(side_effect=membership),
+        GetExitCodeProcess=Mock(side_effect=exit_code), CloseHandle=Mock())
+    process.kernel = kernel
+    queries = []
+    def query(handle, information, buffer, size, needed):
+        queries.append(information)
+        needed._obj.value = 128
+        return 0xC0000004 if buffer is None and stage == "read" else 0xC0000022
+    monkeypatch.setattr(gate.ctypes, "WinDLL", lambda name: SimpleNamespace(NtQueryInformationProcess=query), raising=False)
+    expected = gate.ExitedEdgeObservation if exited else gate.normal.GateError
+    with pytest.raises(expected) as caught: process._command_line(11, observed_in_job=True)
+    if not exited:
+        assert caught.value.stage == "page"
+        assert caught.value.reason == ("invalid_response" if stage == "size" else "native_failure")
+    assert queries == ([60] if stage == "size" else [60, 60])
+    kernel.OpenProcess.assert_called_once_with(0x1000, False, 11)
+    kernel.GetExitCodeProcess.assert_called_once()
+    kernel.CloseHandle.assert_called_once_with(9)
+
+
+@pytest.mark.parametrize("error,observed,exited", ((87, True, True), (87, False, False), (5, True, False)))
+def test_failed_open_is_exited_only_after_verified_job_identity(monkeypatch, error, observed, exited):
+    process = object.__new__(gate.FallbackProcess)
+    process.kernel = SimpleNamespace(OpenProcess=Mock(return_value=0), CloseHandle=Mock())
+    monkeypatch.setattr(gate.ctypes, "get_last_error", lambda: error, raising=False)
+    expected = gate.ExitedEdgeObservation if exited else gate.normal.GateError
+    with pytest.raises(expected): process._command_line(11, observed_in_job=observed)
+    process.kernel.CloseHandle.assert_not_called()
 
 
 @pytest.mark.parametrize("failure", ("denial", "worker", "timeout", "restore", "history", "learning", "hash", "binary-change", "proof"))

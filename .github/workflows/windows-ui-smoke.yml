@@ -36,7 +36,7 @@ jobs:
           if ((node --version) -ne "v22.22.0") { throw "Node version mismatch" }
           if ((npm --version) -ne "10.9.4") { throw "npm version mismatch" }
           npm --prefix dashboard-web ci
-      - name: 验证卸载分离、后台任务恢复和演示完整收尾
+      - name: 编译并验证卸载分离、后台任务恢复和演示完整收尾
         shell: pwsh
         timeout-minutes: 5
         run: |
