@@ -1065,3 +1065,13 @@ Mac pywebview忽略storage_path且private_mode会清默认store，本轮没有�
 本机已恢复连接，0bffc73候选综合门禁实际通过：3875项后端、1461项前端、782历史提交无秘密命中。Windows真实clean启动完整通过；80e6d039首帧诊断确认第二次bootstrap的首帧仍为about:blank、shell=False、bridge=True，而TargetInfo已指向预期URL。修复仅允许尚未见过预期URL的该初始空白帧在原期限内等待；看到预期页面后再回空白、其他URL或不正确shell仍拒绝，最终页面/桥接/正常关闭/SQLite要求不变。
 
 同轮macOS全量3877项通过、唯一失败为超时测试假定子Python在200ms内写完文件；夹具改为父先准备stale-success文件，再真实子进程sleep，保留.2秒监管和真实回收断言。旧Release49958147314已取消，公开资产未改变；新候选继续保持2.1.5并执行完整双端发布。
+
+## 2026-12-17 83c14e0 原生备用目录清理误判及精确修复
+
+完整Release 49964838812的通用、Windows预检及Mac原生任务成功。Windows真实EXE、包内音频、校园、Office、MCP、便携ZIP与Inno编译通过；真实Setup同版本安装两次，安装后main/backend、空白资料和损坏缓存启动、SQLite、正常关闭及学习资料保留全部通过。最后独立fallback的真实EXE也正常启动，Edge实际使用备用目录、桥接回读、正常关闭和自有进程回收通过；失败发生在验收器恢复其合成目录ACL，尚未进入公开资产替换。原始回执的history/learning=false是恢复异常后的未执行状态，不能推断真实资料丢失。
+
+独立Windows诊断确认两个问题：Windows PowerShell5.1的ConvertFrom-Json根数组再次经@()包装后成为嵌套数组，SDDL方法拿到字符串数组而失败；改为直接赋值后，两份原始SDDL均可解析。随后发现Set-Acl会自动增加DiscretionaryAclAutoInherited位1024，原始与恢复后的两个DACL的完整二进制字节都相等，owner/group/protected相等，仅此内核控制位不同；逐字SDDL比较误报。恢复判定现在要求完整ACE二进制（含所有SID、掩码、类型、顺序和继承标志）、owner、group及全部其他控制位一致，只识别内核管理的AutoInherited差异。仍执行原Set-Acl、原期限、严格拒写和所有资料/真实启动断言，不跳过清理。
+
+独立原生运行49971012337于2026-12-17完成：真实拒写和恢复、两个文件哈希保留、权限变化拒绝两项测试成功。访问掩码、ACE标志、owner、group或保护位变化均被拒绝，单独AutoInherited记账差异被接受。首次新增用例中的枚举位运算在Windows PowerShell报InvalidCastException，显式转整数再转回对应枚举后通过。诊断仅在私有合成目录工作，输出阶段、布尔和异常类型，不输出账户、路径或资料正文。
+
+新增真实ACL回归随Windows完整预检自动执行；独立smoke可在约30秒内定位这类验收器问题，避免先重跑半小时打包。接下来保持2.1.5，从最终提交执行完整双端发行；只有同提交原生证据、Setup、fallback及发布替换事务全部成功并独立下载核验，才标记正式完成。
