@@ -138,3 +138,14 @@ def test_release_collection_is_always_read_only_and_keeps_native_gates():
     assert 'build/windows-clr-failures.json' in text[text.index('- name: Preserve isolated Windows'):]
     assert 'scripts/verify_windows_medium_startup.py --bundle' in text
     assert 'SJTU_WINDOWS_JOB_STARTED_UTC=' in text
+
+
+def test_hard_deadline_writes_no_false_absence_or_handle_release_claim(tmp_path, monkeypatch):
+    exits = []
+    monkeypatch.setattr(collector.os, '_exit', lambda code: exits.append(code))
+    output = tmp_path / 'timeout.json'
+    collector.hard_timeout(output)
+    value = json.loads(output.read_bytes())
+    assert exits == [0] and value['error_type'] == 'TimeoutError'
+    assert not value['native_fault_absence_proven'] and not value['event_handles_closed']
+    assert not value['query_completed'] and value['hard_budget_seconds'] == 10

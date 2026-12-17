@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import threading
 import time
 import xml.etree.ElementTree as ET
 
@@ -17,6 +18,7 @@ APPLICATION = 'SJTU Learning Assistant.exe'
 NS = {'e': 'http://schemas.microsoft.com/win/2004/08/events/event'}
 MAX_EVENTS, MAX_XML_BYTES, MAX_TOTAL_BYTES, MAX_OUTPUT_BYTES = 64, 65536, 512 * 1024, 65536
 BUDGET_SECONDS = 8
+HARD_BUDGET_SECONDS = 10
 PROVIDERS = {'Application Error': 1000, '.NET Runtime': 1026}
 EXCEPTIONS = frozenset({'System.InvalidOperationException', 'System.ObjectDisposedException',
     'System.NullReferenceException', 'System.ArgumentException', 'System.AggregateException',
@@ -260,6 +262,21 @@ def collect(since, paths, *, reader_factory=EventReader):
     return report
 
 
+def hard_timeout(output):
+    # 本进程仅持有只读事件句柄；硬退出由系统回收，不触碰任何应用进程。
+    value = dict(schema_version=1, check='windows_clr_failure_diagnostic', release_proof=False,
+        native_fault_absence_proven=False, collection_status='unavailable', query_completed=False,
+        matching_events_found=False, event_handles_closed=False, events=[], error_type='TimeoutError',
+        budget_seconds=BUDGET_SECONDS, hard_budget_seconds=HARD_BUDGET_SECONDS)
+    try:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        with output.open('xb') as stream:
+            stream.write(json.dumps(value, ensure_ascii=True).encode('utf-8') + b'\n')
+    except OSError:
+        pass
+    os._exit(0)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--since', required=True)
@@ -269,17 +286,24 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.output.exists() or args.output.is_symlink():
         return 2
+    watchdog = None
     try:
         since = parse_time(args.since)
         age = (datetime.now(timezone.utc) - since).total_seconds()
         if not 0 <= age <= 2 * 3600 or sys.platform != 'win32':
             raise ValueError('unsupported_context')
         paths = {kind: path for kind, path in (('normal', args.normal_report), ('medium', args.medium_report)) if path is not None}
+        watchdog = threading.Timer(HARD_BUDGET_SECONDS, hard_timeout, (args.output,))
+        watchdog.daemon = True
+        watchdog.start()
         report = collect(since, paths)
     except Exception:
         report = dict(schema_version=1, check='windows_clr_failure_diagnostic', release_proof=False,
             native_fault_absence_proven=False, collection_status='unavailable', query_completed=False, events=[],
             matching_events_found=False, error_type='unsupported_context')
+    finally:
+        if watchdog is not None:
+            watchdog.cancel()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open('xb') as stream:
         stream.write(json.dumps(report, ensure_ascii=True, sort_keys=True).encode('utf-8') + b'\n')
