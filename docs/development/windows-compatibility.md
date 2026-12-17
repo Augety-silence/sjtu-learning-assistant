@@ -8,6 +8,12 @@
 
 d11a6e9 / 50167003944 独立诊断已确认事件查询能完成，但冻结前因 FFmpeg 复用固定旧发行 ZIP 摘要失效而阻断。正式 2.1.5 同版本替换后，应先以官方资产身份、公开 sidecar 和两处匿名独立下载核验新固定摘要，再核六个指定文件和当前配方字节；不得取消摘要检查或动态信任未知包。当前 ZIP 为 82,188,515 字节、c8d6da5b28738adc21278b08d2d54970b04098ac8ec3bc458c02cebe1fe44f6d，完整 CRC 和配方核验通过，原生 FFmpeg 仍须在 Windows 执行。这一失败发生在 EXE 执行前，不算产品 CLR 复测。
 
+97e013d / 50168122113 在独立冷启动的 target 匹配阶段超时，主窗已可见且端口 owned，未进入正常关窗；b833c40 / 50170665874 则记录 about:blank→预期 HTTPS 页面在11.625秒内完成，正文/bridge通过，关窗仍0xE0434352。当前 PID 的1026事件确证 System.NullReferenceException 和 Python.Runtime.Invoke 两帧，未知帧仍需细化，不能将前者超时归因于后者或认定唯一模块。被动目录观测复用原响应、不新增HTTP、不放宽匹配或期限。
+
+另两个已用红例确证的 loader 缺口已最小修复：completion 必须匹配已捕获目标 NavigationId，避免旧空白页抢先推进状态并吞掉目标失败；原错误HTML线程先排队，再调用同步 native report。保留30秒、严格正文/URL/bridge、关闭与线程启动失败保护。105项/83子测试及真实生产报告的受控 MessageBox 验证通过；同步弹窗不可强制撤销，不能声称全部线程已经回收，也不能用这次源码修复宣称 CLR 根因已解决。
+
+下一取证已限定精确 Python.Runtime owner/method、Reflection 和 Control/Form/Application 方法，未知帧只计数；不输出原始事件正文、签名或路径，不改变发布门禁。与 loader 修复联合365项/110子测试通过。测试继承的无效代理曾使旧 Desktop 用例在初始化时失败；同源基线同环境也7失败，子进程隔离代理后通过，产品和真实Windows环境保持。秘密误报仅按准确历史测试行指纹处理并复验。
+
 ## 2026-12-17 Wiki 检索改造验收边界
 
 第二阶段记录见 [Wiki 检索改造](wiki-retrieval-stage2.md)。新路由为 Python 静态依赖；两端冻结规格已有知识资源、技能提示、AGENT.md、迁移文件，Windows 规格保留 WebView2 的架构 loader、pythonnet/CLR。MCP 冻结检查已扩展为合成 Wiki 地图→概念→原 MD，并继续拒绝越权调用；Mac本轮新冻结二进制已实际完成；Windows新冻结EXE仍待原生执行。

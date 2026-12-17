@@ -33,3 +33,6 @@ a0e0bb19034f4e71d06399f0c12fc88280f66495:tests/test_campus_web_automation.py:gen
 
 # 已核验的产品 localStorage 键误报，仅放行该历史指纹。
 6d501c4c29b05a0e53906c7aa23760febee47076:scripts/product_gallery_experience.mjs:generic-api-key:48
+
+# 已核验：target_catalog 脱敏断言中的固定十六进制序列，非凭据；仅排除此历史行。
+b833c404c78509afda43d0e1d4356d4bf847c768:tests/test_windows_normal_diagnostics.py:generic-api-key:362

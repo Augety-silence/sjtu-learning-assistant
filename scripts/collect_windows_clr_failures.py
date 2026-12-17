@@ -25,7 +25,9 @@ EXCEPTIONS = frozenset({'System.InvalidOperationException', 'System.ObjectDispos
     'System.AccessViolationException', 'System.TypeInitializationException', 'System.NotSupportedException',
     'System.Threading.ThreadAbortException', 'System.Runtime.InteropServices.COMException',
     'Python.Runtime.PythonException', 'Python.Runtime.FinalizationException',
-    'Python.Runtime.RuntimeShutdownException'})
+    'Python.Runtime.RuntimeShutdownException', 'System.Reflection.TargetInvocationException',
+    'System.Reflection.TargetException', 'System.Reflection.TargetParameterCountException',
+    'System.Reflection.AmbiguousMatchException'})
 METHODS = {
     'WebView2.Core': {'EnsureCoreWebView2Async', 'CreateAsync', 'Dispose', 'ExecuteScriptAsync',
         'CallDevToolsProtocolMethodAsync', 'add_CoreWebView2InitializationCompleted'},
@@ -35,8 +37,6 @@ METHODS = {
         'OnFormClosed', 'OnFormClosing', 'WmClose', 'Dispose', 'Run', 'RunMessageLoop', 'Exit', 'Post', 'Send'},
     'DotNet': {'Throw', 'ThrowExceptionForHR', 'Execute', 'InnerInvoke', 'ExecuteWithThreadLocal',
         'FinishContinuations', 'Wait', 'GetResultCore', 'Run', 'RunInternal', 'WaitForPendingFinalizers'},
-    'Python.Runtime': {'Dispatch', 'TrueDispatch', 'Invoke', 'ThrowLastAsClrException', 'Dispose',
-                       'Shutdown', 'Finalize', 'Py_Finalize', 'Py_FinalizeEx', 'DisposeAll'},
     'pywebview.winforms': {'on_close', 'on_closing', 'create_window', 'create', '_shutdown'},
     'pywebview.edgechromium': {'on_webview_ready', 'clear_user_data', 'setup_webview2_environment',
                              '_callback', 'evaluate_js'},
@@ -44,8 +44,35 @@ METHODS = {
 PREFIXES = (('Microsoft.Web.WebView2.Core.', 'WebView2.Core'),
     ('Microsoft.Web.WebView2.WinForms.', 'WebView2.WinForms'), ('System.Windows.Forms.', 'WindowsForms'),
     ('System.Threading.', 'DotNet'), ('System.Runtime.ExceptionServices.', 'DotNet'),
-    ('System.Runtime.InteropServices.', 'DotNet'), ('System.GC.', 'DotNet'),
-    ('Python.Runtime.', 'Python.Runtime'))
+    ('System.Runtime.InteropServices.', 'DotNet'), ('System.GC.', 'DotNet'))
+# 按 pythonnet v3.2.1 的固定 vendor class/method 区分绑定、回调及终结；
+# 未知类即使有 Invoke/Shutdown 等同名方法也只计数，不输出原始类名。
+EXACT_CLASSES = {
+    'Python.Runtime.MethodBinder': {'Invoke', 'Bind'},
+    'Python.Runtime.MethodObject': {'Invoke'},
+    'Python.Runtime.MethodBinding': {'tp_call'},
+    'Python.Runtime.Dispatcher': {'Dispatch', 'TrueDispatch'},
+    'Python.Runtime.DelegateManager': {'GetDelegate', 'GetDispatcher', 'BuildDispatcher'},
+    'Python.Runtime.Finalizer': {'Collect', 'DisposeAll', 'Shutdown', 'HandleFinalizationException'},
+    'Python.Runtime.Runtime': {'Shutdown', 'TryCollectingGarbage', 'Py_Finalize'},
+    'Python.Runtime.PyObject': {'Dispose', 'Finalize'},
+    'Python.Runtime.PythonEngine': {'Shutdown', 'BeginAllowThreads', 'EndAllowThreads', 'AcquireLock', 'ReleaseLock'},
+    'Python.Runtime.PythonException': {'ThrowLastAsClrException'},
+    'Python.Runtime.ManagedType': {'GetManagedObject'},
+    'Python.Runtime.Loader': {'Shutdown'},
+    'System.Reflection.RuntimeMethodInfo': {'Invoke', 'UnsafeInvokeInternal'},
+    'System.Reflection.MethodBase': {'Invoke'},
+    'System.RuntimeMethodHandle': {'InvokeMethod'},
+    'System.Windows.Forms.Control': {'Hide', 'SetVisibleCore', 'set_Visible', 'get_Visible', 'get_IsDisposed',
+        'get_IsHandleCreated', 'Invoke', 'BeginInvoke', 'MarshaledInvoke', 'InvokeMarshaledCallbacks',
+        'Dispose', 'OnHandleDestroyed', 'OnHandleCreated', 'WndProc'},
+    'System.Windows.Forms.Form': {'SetVisibleCore', 'OnFormClosed', 'OnFormClosing', 'WmClose', 'Dispose'},
+    'System.Windows.Forms.Application': {'Exit', 'ExitInternal', 'Run'},
+    '__System.EventHandlerDispatcher': {'Invoke'},
+    '__System.Windows.Forms.FormClosedEventHandlerDispatcher': {'Invoke'},
+    '__System.Windows.Forms.FormClosingEventHandlerDispatcher': {'Invoke'},
+}
+METHODS.update(EXACT_CLASSES)
 
 
 def parse_time(value):
@@ -61,8 +88,8 @@ def safe_frames(text):
         match = re.match(r'^\s*(?:at|在)\s+([A-Za-z0-9_.+`<>]+)\s*\(', line)
         if match:
             name = match[1]
-            method = name.rsplit('.', 1)[-1]
-            module = next((group for prefix, group in PREFIXES if name.startswith(prefix)), None)
+            owner, _, method = name.rpartition('.')
+            module = owner if owner in EXACT_CLASSES else next((group for prefix, group in PREFIXES if name.startswith(prefix)), None)
         else:
             match = re.match(r'^\s*File "[^"\r\n]*[/\\]webview[/\\]platforms[/\\](winforms|edgechromium)\.py",'
                              r'\s*line \d+,\s*in ([A-Za-z_]\w*)\s*$', line)
@@ -74,6 +101,8 @@ def safe_frames(text):
                     frames.append(dict(module=module, method=method))
             else:
                 unknown += 1
+        elif re.match(r'^\s*(?:at|在)\s+', line):
+            unknown += 1
     return frames, unknown
 
 

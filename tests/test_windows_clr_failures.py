@@ -236,10 +236,57 @@ def test_finalization_whitelist_keeps_only_exact_modules_methods_and_exception_t
         ' at Private.GC.WaitForPendingFinalizers()')
     result = collector.parse_event(xml, SINCE, {})
     assert result['exception_types'] == ['Python.Runtime.FinalizationException', 'Python.Runtime.RuntimeShutdownException']
-    assert result['frames'][1:4] == [dict(module='Python.Runtime', method='Shutdown'),
-        dict(module='Python.Runtime', method='DisposeAll'), dict(module='DotNet', method='WaitForPendingFinalizers')]
+    assert result['frames'][1:4] == [dict(module='Python.Runtime.Runtime', method='Shutdown'),
+        dict(module='Python.Runtime.Finalizer', method='DisposeAll'), dict(module='DotNet', method='WaitForPendingFinalizers')]
     assert result['unrecognized_frames'] == 2
     assert 'private-account' not in json.dumps(result) and 'PrivateSecret' not in json.dumps(result)
+
+
+def test_managed_binding_callback_and_finalizer_classes_are_distinct_without_signature_or_path():
+    owners = [('Python.Runtime.MethodBinder', 'Invoke'), ('Python.Runtime.MethodObject', 'Invoke'),
+        ('Python.Runtime.MethodBinding', 'tp_call'), ('Python.Runtime.Dispatcher', 'TrueDispatch'),
+        ('Python.Runtime.Dispatcher', 'Dispatch'), ('Python.Runtime.Finalizer', 'DisposeAll'),
+        ('Python.Runtime.PyObject', 'Finalize'), ('Python.Runtime.Runtime', 'TryCollectingGarbage'),
+        ('System.Reflection.RuntimeMethodInfo', 'UnsafeInvokeInternal'), ('System.RuntimeMethodHandle', 'InvokeMethod'),
+        ('System.Windows.Forms.Control', 'Hide'), ('System.Windows.Forms.Control', 'SetVisibleCore'),
+        ('System.Windows.Forms.Control', 'set_Visible'), ('System.Windows.Forms.Control', 'get_IsDisposed'),
+        ('System.Windows.Forms.Control', 'BeginInvoke'), ('System.Windows.Forms.Form', 'OnFormClosed'),
+        ('__System.Windows.Forms.FormClosedEventHandlerDispatcher', 'Invoke')]
+    text = '\n'.join(' at ' + owner + '.' + method + '(System.Type private-secret) in C:\\private-account\\secret'
+                     for owner, method in owners)
+    frames, unknown = collector.safe_frames(text)
+    assert unknown == 0 and frames == [dict(module=owner, method=method) for owner, method in owners]
+    assert all(value not in json.dumps(frames) for value in ('private', 'secret', 'System.Type', 'C:'))
+
+
+@pytest.mark.parametrize('frame', [
+    'Python.Runtime.PrivateSecret.Invoke()', 'Python.Runtime.MethodBinderExtra.Invoke()',
+    'Python.Runtime.MethodBinder.PrivateSecret()', 'Python.Runtime.MethodBinder+PrivateSecret.Invoke()',
+    'Private.Python.Runtime.MethodBinder.Invoke()', 'System.Reflection.PrivateSecret.Invoke()',
+    'System.Reflection.RuntimeMethodInfo.PrivateSecret()',
+    '__System.Windows.Forms.FormClosedEventHandlerDispatcherExtra.Invoke()',
+    '__System.Func`1[[Private.Secret, PrivateAssembly]]Dispatcher.Invoke()',
+])
+def test_unknown_class_method_or_generated_delegate_never_inherits_managed_whitelist(frame):
+    frames, unknown = collector.safe_frames(' at ' + frame)
+    assert frames == [] and unknown == 1
+
+
+def test_reflection_wrapper_and_inner_null_reference_preserve_only_fixed_exception_names():
+    xml = event().replace('Exception Info: System.InvalidOperationException',
+        'Exception Info: System.Reflection.TargetInvocationException\n'
+        'Exception Info: System.NullReferenceException\n'
+        'Exception Info: Private.SecretException').replace(
+        ' at Untrusted.PrivateLearningMethod.Run(api-key-secret)',
+        ' at Python.Runtime.MethodBinder.Invoke(private-secret)\n'
+        ' at Python.Runtime.MethodObject.Invoke(private-secret)\n'
+        ' at System.Reflection.RuntimeMethodInfo.Invoke(private-secret)')
+    result = collector.parse_event(xml, SINCE, {'normal': {42}})
+    assert result['exception_types'] == ['System.NullReferenceException', 'System.Reflection.TargetInvocationException']
+    assert result['unrecognized_exception_types'] == 1 and result['pid_matches_current_startup']
+    assert result['frames'][1:4] == [dict(module='Python.Runtime.MethodBinder', method='Invoke'),
+        dict(module='Python.Runtime.MethodObject', method='Invoke'), dict(module='System.Reflection.RuntimeMethodInfo', method='Invoke')]
+    assert all(value not in json.dumps(result) for value in ('Private.SecretException', 'private-secret', 'private-account'))
 
 
 def test_independent_workflow_keeps_native_recipe_collects_always_and_preserves_real_frozen_directory():

@@ -14,6 +14,14 @@ Windows 已冻结真实 EXE，随包 Office、MCP 和校园浏览器自检通过
 
 当前只读复核未发现可确证的 URL 规范化错误：产品与门禁共享生成器及 index 字节 SHA，独立诊断已使用同一 CI 调试租约。已补充复用原 /json/list 响应的净化 target_catalog，区分空目录、about:blank、路径/构建标识/type 不匹配；不增加 HTTP 请求，不改变匹配、原正文/bridge要求和期限。244 项、3 子测试通过；真实本机 HTTP 验证每次只有一个原目录请求、滴流保持原期限，observer/parser/logger失败不改变结果。超过32条不扫描、精确匹配计数 null，8行输出截断有准确 omitted 计数，normal 原 SHA a521401a… 保持。此被动诊断尚待新 Windows 原生目录分类，不据此猜测或扩展产品修改。Windows 主窗 CLR 异常和此独立 target 超时分别记账。
 
+该观测已推送 b833c40，独立运行 50170665874 最终 failure，原生 FFmpeg、全冻结及 manifest 通过。这轮实际目录为空→10.890秒 about:blank→11.406秒中间页→11.625秒精确 HTTPS/path/query 预期页，正文、bridge 和真实回读通过；没有规范化或截止时间放宽。正常关窗仍 0xE0434352，message=1、Wait=0、active=0、尚余98125ms。匹配本次 PID=824 的 .NET Runtime 1026 记录 System.NullReferenceException，已净化两帧 Python.Runtime.Invoke，另有1异常类型/7帧尚未识别，不能据此确定唯一函数。采集与句柄关闭成功。内部 archive 摘要6d551c98a7cbc399cda9abcbd28c5437ef19597eb6df485c7385eb4218c1b800 已核验，JSON在 `/private/tmp/sjtu-216-20261218/clr-context-b833c40-50170665874/`。本轮转场成功不解释上一轮独立 target 超时，也不替代完整 Release。
+
+另已独立复现并最小修复两个 loader 缺口：旧非目标 completion 在目标 NavigationId 未捕获时推进 rendering，导致目标失败被忽略；同步 native report 阻塞时错误HTML尚未排队。现在 completion 必须匹配已捕获目标 ID，原有错误HTML daemon先排队再报告，关闭检查和线程启动失败独立保留。两红例旧源码失败，35项/18子测试及4文件105项/83子测试通过；真实生产 report 配合受控 MessageBox 验证阻塞时 HTML 已出现。未新增线程，30秒预算和严格正文/URL/bridge保持；已进入同步 MessageBox 的线程不可强制撤销，尚待新 Windows 原生验证，不宣称解决旧 CLR。
+
+历史扫描 b833c40 的一条命中已核验为 target_catalog 脱敏断言中的固定十六进制序列，非凭据；只添加准确提交/文件/规则/行362的指纹例外，828提交复验无命中，没有放宽目录或通用规则。
+
+精确 CLR 观测已补固定 vendor owner/method，区分 MethodBinder/MethodObject/MethodBinding/Dispatcher/Finalizer 与 Control.Hide/SetVisibleCore/Form/Application，以及固定 Reflection 异常；未知 owner/method 和动态泛型类只计数。未修改 desktop 主窗关闭或原正常门禁，normal SHA仍保持；关联255项/3子测试通过。与上述两 loader 修复联合10文件365项/110子测试通过、当前扫描和文档通过，尚待下一次真实冻结。整合初测旧DesktopStartup的7条用例被继承代理的InvalidURL抢先阻断；干净b833基线同环境也7失败（102通过），仅在测试子进程移除代理后当前110项/107子测试通过，确认外部测试环境影响。产品代理配置、trust_env及全部断言保持，原生CI使用其真实环境；两份对照日志在/workspace/ws1/startup-216-*-context.log，自己的临时基线worktree已移除。
+
 同轮日志和 JSON 已在正确 PC 留存：`/private/tmp/sjtu-216-20261218/final-16c7e24-50162470549/`；各内部 artifact 的 Actions archive digest 与 CRC 已核验，原生失败回执在 `individual-16c7e24-50162470549-windows-release/`。稳定 2.1.5、其他 worktree、447 个原 MD/原件及日常 Mac 安装保留。下方“当前”仅为历史过程，以本节和后续新候选完整回执为准。
 
 # 2026-12-18 2.1.6 原生关闭故障接续（历史）

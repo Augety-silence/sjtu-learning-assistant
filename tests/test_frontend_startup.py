@@ -6,7 +6,7 @@ import sys
 import threading
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from sjtu_learning_assistant.frontend_startup import (
     FrontendResourceError, UI_HOST, WindowsFrontendLoader, frontend_url, validate_frontend,
@@ -92,9 +92,12 @@ class FrontendStartupTests(unittest.TestCase):
     def test_mapping_precedes_navigation_and_only_runs_once(self):
         index = self.make_index()
         calls = []
-        core = SimpleNamespace(NavigationCompleted=Event())
+        core = SimpleNamespace(NavigationCompleted=Event(), NavigationStarting=Event())
         core.SetVirtualHostNameToFolderMapping = lambda *args: calls.append(('map', args))
-        core.Navigate = lambda url: calls.append(('navigate', url))
+        def navigate(url):
+            calls.append(('navigate', url))
+            core.NavigationStarting.fire(core, SimpleNamespace(Uri=url, NavigationId=1))
+        core.Navigate = navigate
         window = self.fake_window(core)
         loader = WindowsFrontendLoader(index)
         loader.attach(window)
@@ -111,7 +114,7 @@ class FrontendStartupTests(unittest.TestCase):
         self.assertEqual((UI_HOST, str(index.parent.resolve()), 'deny-cors'), calls[0][1])
         self.assertEqual(loader.url, calls[1][1])
         window.evaluate_js = lambda _script: dict(frontend_url=loader.url, app_shell=True, bridge_ready=True)
-        core.NavigationCompleted.fire(core, SimpleNamespace(IsSuccess=True))
+        core.NavigationCompleted.fire(core, SimpleNamespace(IsSuccess=True, NavigationId=1))
         self.assertTrue(loader._finished.wait(1))
         self.assertEqual('loaded', loader._state)
 
@@ -121,7 +124,8 @@ class FrontendStartupTests(unittest.TestCase):
         loader = WindowsFrontendLoader(index, report=reports.append)
         loader._window = self.fake_window(SimpleNamespace())
         loader._state = 'navigating'
-        loader._navigation_completed(None, SimpleNamespace(IsSuccess=False, WebErrorStatus='FileNotFound'))
+        loader._navigation_starting(None, SimpleNamespace(Uri=loader.url, NavigationId=1))
+        loader._navigation_completed(None, SimpleNamespace(IsSuccess=False, NavigationId=1, WebErrorStatus='FileNotFound'))
         self.assertEqual('failed', loader._state)
         self.assertIn('FileNotFound', reports[0])
         self.assertNotIn(str(self.root), reports[0])
@@ -303,7 +307,8 @@ raise SystemExit(probe.main([sys.argv[1]]))
                 window.evaluate_js = lambda _script: value
                 loader.attach(window)
                 loader._state = 'navigating'
-                loader._navigation_completed(None, SimpleNamespace(IsSuccess=True))
+                loader._navigation_starting(None, SimpleNamespace(Uri=loader.url, NavigationId=1))
+                loader._navigation_completed(None, SimpleNamespace(IsSuccess=True, NavigationId=1))
                 self.assertTrue(reported.wait(1))
                 self.assertEqual('failed', loader._state)
                 self.assertIn('限定时间', reports[0])
@@ -319,7 +324,8 @@ raise SystemExit(probe.main([sys.argv[1]]))
         window.evaluate_js = evaluate
         loader.attach(window)
         loader._state = 'navigating'
-        loader._navigation_completed(None, SimpleNamespace(IsSuccess=True))
+        loader._navigation_starting(None, SimpleNamespace(Uri=loader.url, NavigationId=1))
+        loader._navigation_completed(None, SimpleNamespace(IsSuccess=True, NavigationId=1))
         self.assertTrue(entered.wait(1))
         window.events.closed.fire()
         release.set()
@@ -340,6 +346,94 @@ raise SystemExit(probe.main([sys.argv[1]]))
         self.assertIn('Unknown', reports[0])
         self.assertNotIn('private', reports[0])
 
+    def test_old_completion_before_target_start_cannot_swallow_target_failure(self):
+        reports, errors, threads = [], [], []
+        html_seen = threading.Event()
+        loader = WindowsFrontendLoader(self.make_index(), report=reports.append, error_log=errors.append)
+        window = self.fake_window(None)
+        window.evaluate_js = Mock(return_value={})
+        def load_html(source):
+            window.html.append(source)
+            html_seen.set()
+        window.load_html = load_html
+        loader.attach(window, start_timeout=False)
+        loader._state = 'navigating'
+        original_thread = threading.Thread
+        def create_thread(*args, **kwargs):
+            thread = original_thread(*args, **kwargs)
+            threads.append(thread)
+            return thread
+        try:
+            with patch('sjtu_learning_assistant.frontend_startup.threading.Thread', side_effect=create_thread):
+                loader._navigation_completed(SimpleNamespace(Source='about:blank'),
+                    SimpleNamespace(IsSuccess=True, NavigationId=1))
+                self.assertEqual('navigating', loader._state)
+                self.assertIsNone(loader._navigation_id)
+                window.evaluate_js.assert_not_called()
+                self.assertEqual([], threads)
+                self.assertEqual([], reports)
+                loader._navigation_starting(None, SimpleNamespace(Uri=loader.url, NavigationId=2))
+                loader._navigation_completed(SimpleNamespace(Source=loader.url),
+                    SimpleNamespace(IsSuccess=False, NavigationId=2, WebErrorStatus='ConnectionAborted'))
+                self.assertEqual('failed', loader._state)
+                self.assertTrue(html_seen.wait(1))
+                self.assertEqual(1, len(reports))
+                self.assertIn('ConnectionAborted', reports[0])
+                self.assertEqual(['frontend-startup stage=navigating code=navigation_failure'], errors)
+                loader._navigation_completed(None, SimpleNamespace(IsSuccess=False, NavigationId=2))
+                loader._timed_out()
+                self.assertEqual(1, len(reports))
+                self.assertEqual(1, len(errors))
+                self.assertEqual(1, len(window.html))
+        finally:
+            loader._closed()
+            for thread in threads:
+                thread.join(1)
+                self.assertFalse(thread.is_alive())
+
+    def test_error_html_starts_while_native_report_is_still_blocked(self):
+        entered, release, html_seen = threading.Event(), threading.Event(), threading.Event()
+        reports, errors, threads = [], [], []
+        def report(message):
+            reports.append(message)
+            entered.set()
+            release.wait(2)
+        loader = WindowsFrontendLoader(self.make_index(), report=report, error_log=errors.append)
+        window = self.fake_window(None)
+        def load_html(source):
+            window.html.append(source)
+            html_seen.set()
+        window.load_html = load_html
+        loader.attach(window, start_timeout=False)
+        original_thread = threading.Thread
+        def create_thread(*args, **kwargs):
+            thread = original_thread(*args, **kwargs)
+            threads.append(thread)
+            return thread
+        with patch('sjtu_learning_assistant.frontend_startup.threading.Thread', side_effect=create_thread):
+            failure = original_thread(target=lambda: loader._failed('synthetic', code='timeout'))
+            failure.start()
+            try:
+                self.assertTrue(entered.wait(1))
+                self.assertTrue(html_seen.wait(1))
+                self.assertTrue(failure.is_alive())
+                self.assertEqual('failed', loader._state)
+                self.assertTrue(loader._finished.is_set())
+                self.assertEqual(1, len(window.html))
+                self.assertEqual(1, len(threads))
+                self.assertTrue(threads[0].daemon)
+                loader._failed('duplicate')
+                self.assertEqual(1, len(reports))
+                self.assertEqual(1, len(errors))
+                self.assertEqual(1, len(threads))
+            finally:
+                release.set()
+                failure.join(1)
+            self.assertFalse(failure.is_alive())
+        for thread in threads:
+            thread.join(1)
+            self.assertFalse(thread.is_alive())
+
     def test_report_is_independent_of_failure_html_native_stall(self):
         reports, entered, release = [], threading.Event(), threading.Event()
         loader = WindowsFrontendLoader(self.make_index(), report=reports.append)
@@ -353,6 +447,59 @@ raise SystemExit(probe.main([sys.argv[1]]))
         self.assertTrue(reports)
         self.assertTrue(entered.wait(1))
         release.set()
+
+    def test_queued_failure_html_rejects_closed_window(self):
+        queued, reports, errors = [], [], []
+        loader = WindowsFrontendLoader(self.make_index(), report=reports.append, error_log=errors.append)
+        window = self.fake_window(None)
+        loader.attach(window, start_timeout=False)
+        def create_thread(*, target, daemon):
+            self.assertTrue(daemon)
+            return SimpleNamespace(start=lambda: queued.append(target))
+        with patch('sjtu_learning_assistant.frontend_startup.threading.Thread', side_effect=create_thread):
+            loader._failed('synthetic', code='timeout')
+            self.assertEqual(1, len(queued))
+            loader._closed()
+            queued[0]()
+            loader._failed('late duplicate')
+        self.assertEqual('closed', loader._state)
+        self.assertEqual([], window.html)
+        self.assertEqual(1, len(reports))
+        self.assertEqual(['frontend-startup stage=bootstrap code=timeout'], errors)
+
+    def test_close_before_failure_worker_queue_creates_no_thread(self):
+        reports = []
+        loader = WindowsFrontendLoader(self.make_index(), report=reports.append)
+        window = self.fake_window(None)
+        loader.attach(window, start_timeout=False)
+        # Closing after failure recording but before scheduling must also
+        # reject a new worker, while preserving the first error report.
+        loader.error_log = lambda _message: loader._closed()
+        with patch('sjtu_learning_assistant.frontend_startup.threading.Thread') as thread:
+            loader._failed('synthetic')
+            thread.assert_not_called()
+            loader._failed('late duplicate')
+            thread.assert_not_called()
+        self.assertEqual('closed', loader._state)
+        self.assertEqual([], window.html)
+        self.assertEqual(1, len(reports))
+
+    def test_failure_worker_start_error_keeps_single_report(self):
+        reports, errors = [], []
+        loader = WindowsFrontendLoader(self.make_index(), report=reports.append, error_log=errors.append)
+        window = self.fake_window(None)
+        loader.attach(window, start_timeout=False)
+        with patch('sjtu_learning_assistant.frontend_startup.threading.Thread') as thread:
+            thread.return_value.start.side_effect = RuntimeError('worker-unavailable')
+            loader._failed('synthetic', code='timeout')
+            loader._failed('duplicate')
+            thread.assert_called_once()
+            thread.return_value.start.assert_called_once_with()
+        self.assertEqual('failed', loader._state)
+        self.assertTrue(loader._finished.is_set())
+        self.assertEqual([], window.html)
+        self.assertEqual(1, len(reports))
+        self.assertEqual(['frontend-startup stage=bootstrap code=timeout'], errors)
 
     def test_invalid_url_is_safe_resource_error(self):
         index = self.make_index()

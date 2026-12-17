@@ -202,16 +202,14 @@ class WindowsFrontendLoader:
             "界面启动失败：" + reason
             + "。请确认安装包完整、当前用户的浏览器数据目录可写，并安装或修复 Microsoft Edge WebView2 Runtime。"
         )
-        # Even an unusable native control cannot hold up the independent report.
-        try:
-            self.report(message)
-        except Exception:
-            pass
-
         def show_failure() -> None:
             try:
-                if self._window is not None:
-                    self._window.load_html(
+                with self._lock:
+                    if self._state != "failed":
+                        return
+                    window = self._window
+                if window is not None:
+                    window.load_html(
                         '<!doctype html><html lang="zh-CN"><meta charset="utf-8">'
                         '<meta name="viewport" content="width=device-width,initial-scale=1">'
                         '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">'
@@ -221,7 +219,19 @@ class WindowsFrontendLoader:
             except Exception:
                 pass
 
-        threading.Thread(target=show_failure, daemon=True).start()
+        # Queue the existing HTML worker before a native modal report can wait
+        # for dismissal. Neither a stalled control nor thread-start failure may
+        # prevent the independent report. Closed windows reject queued work.
+        try:
+            with self._lock:
+                if self._state == "failed":
+                    threading.Thread(target=show_failure, daemon=True).start()
+        except Exception:
+            pass
+        try:
+            self.report(message)
+        except Exception:
+            pass
 
     def _loaded(self, *_args) -> None:
         with self._lock:
@@ -277,7 +287,7 @@ class WindowsFrontendLoader:
         with self._lock:
             if self._state != "navigating":
                 return
-            if self._navigation_id is not None and getattr(args, "NavigationId", None) != self._navigation_id:
+            if self._navigation_id is None or getattr(args, "NavigationId", None) != self._navigation_id:
                 return
             if args.IsSuccess:
                 self._state = "rendering"
