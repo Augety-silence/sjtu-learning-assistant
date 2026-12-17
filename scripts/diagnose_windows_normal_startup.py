@@ -19,7 +19,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts import verify_windows_normal_startup as normal
 
-NORMAL_SHA256 = '9b494e39a5a15bc417a3abc9aaa07520d7599e431a657d62ac93d7650609cf5c'
+NORMAL_SHA256 = 'b3dea11cec310691f356582e89426f5b2e399037140b2007060f2fbfa461292f'
 TRACE_LIMIT = 128
 MAX_DIAGNOSTIC_BYTES = 256 * 1024
 MAX_WINDOWS = 16

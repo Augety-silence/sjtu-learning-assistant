@@ -83,9 +83,15 @@ def isolated_environment(private, root, port):
     allowed = {'systemroot', 'windir', 'systemdrive', 'comspec', 'path', 'pathext',
                'processor_architecture', 'number_of_processors'}
     env = {key: value for key, value in os.environ.items() if key.casefold() in allowed}
-    for key, directory in (('HOME', 'home'), ('USERPROFILE', 'home'),
-                           ('APPDATA', 'roaming'), ('LOCALAPPDATA', 'local'),
-                           ('TEMP', 'temp'), ('TMP', 'temp')):
+    directories = (('HOME', 'home'), ('USERPROFILE', 'home'),
+                   ('APPDATA', 'roaming'), ('LOCALAPPDATA', 'local'),
+                   ('TEMP', 'temp'), ('TMP', 'temp'))
+    if sys.platform == 'win32':
+        # Windows KnownFolder 会按 USERPROFILE 展开 AppData；必须与显式环境一致。
+        directories = (('HOME', 'home'), ('USERPROFILE', 'home'),
+                       ('APPDATA', 'home/AppData/Roaming'), ('LOCALAPPDATA', 'home/AppData/Local'),
+                       ('TEMP', 'home/AppData/Local/Temp'), ('TMP', 'home/AppData/Local/Temp'))
+    for key, directory in directories:
         path = private / directory
         path.mkdir(parents=True, exist_ok=True)
         env[key] = str(path)

@@ -394,3 +394,7 @@ af8208b 的完整运行 50115985326 中，通用检查成功：4092 项 Python�
 d81b2c0 的 50135540465 仍为 page/timeout：确切 app 的临时 controller 调试租约实际安装、指纹匹配且恢复，主窗口/Medium/Noop/source/parent 保持，CDP listener 仍 false。临时目录清理和进程树回收均 true；不能只按“已有窗口”宣称前端可用，也不能据调试租约失败认定普通产品必须写策略。新增旧包诊断的 179 项专项通过，补 Edge 进程/精确参数、Chrome 后代控件、只读原生目录权限、IPv6 与 WM_CLOSE 回执；原文、命令行和路径不输出。完整 2.1.6 运行 50137659553 已绑定 d81b2c0，Mac 15 ARM64 已开始实际构建；后续观测提交不改活动标签。
 
 验收器失败应继续收取独立恢复结果：后续 Release 的 fallback 以实际 Windows build 成功且未取消为条件，即使 Medium 实验失败也执行；保留所有失败状态，publish 的全部 required jobs 成功条件不变。源码推送、诊断、冻结、安装和公开发行各自记账。
+
+008b958 的 50139044907 已读到更细证据：Edge 进程从 0 增至 6，精确 debug flag 命中 2 个进程，严格主 HWND 下有 3 个 Chrome 子控件；两种协议均无对应监听。正常关窗消息实际发出、退出码 0、Job 活动数 0、目录清理与原策略恢复均 true，不能再将早期 close=false 当作产品关窗缺陷。worker 原生 LocalAppData 已解析但目录打开报 winerror=3、与显式环境不一致；原生 Profile 本身可列目录/申请添加文件权限，controller 两目录均正常。
+
+Windows 隔离器此前同时设置 `USERPROFILE=private/home` 与独立的 `private/local`、`private/roaming`，未建立 KnownFolder 可按 USERPROFILE 展开的标准 AppData 子目录。本轮只调整测试隔离环境为 home/AppData/Local、Roaming 和 Local/Temp；不动用户真实目录或 ACL，不改变原 DOM、桥接、110 秒条件。原 normal 源码 hash 锁按真实新字节更新，108 项原相关测试通过。KnownFolder 补三项 Windows 词法布尔分类，含盘符/中文空格/UNC/长路径边界，196 项关联测试通过；词法匹配不声称解析 junction。该目录调整是否恢复 WebView2/CDP 必须由下一次同包原生结果确认，尚不作根因归结。

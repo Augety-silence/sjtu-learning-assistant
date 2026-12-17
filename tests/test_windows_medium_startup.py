@@ -745,11 +745,38 @@ def test_job_browser_command_line_reports_only_exact_flag_and_closes_handle(monk
     assert result['query_failures'] == int(failed) and 'private-user' not in json.dumps(result)
 
 
+@pytest.mark.parametrize('profile,path,local,roaming,under', [
+    (r'C:\隔离 用户\home', r'c:\隔离 用户\HOME\AppData\Local', True, False, True),
+    (r'C:\隔离 用户\home', r'C:\隔离 用户\home\AppData\Roaming' + '\\', False, True, True),
+    (r'C:\隔离 用户\home', r'C:\隔离 用户\home\AppData\Local\Temp', False, False, True),
+    (r'C:\隔离 用户\home', r'C:\隔离 用户\home', False, False, True),
+    (r'C:\隔离 用户\home', r'C:\隔离 用户\home-other\AppData\Local', False, False, False),
+    (r'C:\隔离 用户\home', r'D:\隔离 用户\home\AppData\Local', False, False, False),
+    (r'C:\隔离 用户\home', r'C:\隔离 用户\home\..\outside', False, False, False),
+    (r'C:\隔离 用户\home', r'\\?\C:\隔离 用户\home\AppData\Local', True, False, True),
+    (r'\\?\UNC\server\share\home', r'\\server\share\home\AppData\Roaming', False, True, True),
+    (r'\\server\share\home', r'\\server\other\home\AppData\Local', False, False, False),
+    (None, r'C:\home\AppData\Local', False, False, False),
+    ('', r'C:\home\AppData\Local', False, False, False),
+    (r'\home', r'C:\home\AppData\Local', False, False, False),
+    (r'C:home', r'C:\home\AppData\Local', False, False, False),
+    (r'C:\home', r'\home\AppData\Local', False, False, False),
+])
+def test_known_folder_path_flags_use_windows_lexical_boundaries(monkeypatch, profile, path, local, roaming, under):
+    if profile is None:
+        monkeypatch.delenv('USERPROFILE', raising=False)
+    else:
+        monkeypatch.setenv('USERPROFILE', profile)
+    assert medium.known_folder_path_flags(path) == dict(equals_userprofile_local=local,
+        equals_userprofile_roaming=roaming, under_isolated_userprofile=under)
+
+
 def test_native_known_folders_only_probe_open_existing_and_free_paths(monkeypatch):
     freed, closed, calls = [], [], []
+    monkeypatch.setenv('USERPROFILE', r'C:\隔离 用户\home')
     def folder(_guid, flags, token, output):
         assert flags == 0x4000 and token is None
-        output._obj.value = '/physical/private-account/profile'; return 0
+        output._obj.value = r'C:\隔离 用户\home\AppData\Local'; return 0
     def create(path, rights, share, _security, disposition, flags, _template):
         calls.append((rights, share, disposition, flags))
         return 10 if rights == 1 else ctypes.c_void_p(-1).value
@@ -763,7 +790,24 @@ def test_native_known_folders_only_probe_open_existing_and_free_paths(monkeypatc
     assert calls == [(1, 7, 3, 0x02000000), (2, 7, 3, 0x02000000)] * 2
     assert all(item['resolved'] and item['list_directory_ok'] and not item['add_file_access_ok'] for item in result.values())
     assert all(item['add_file_access_ok_winerror'] == 5 for item in result.values())
-    assert 'private-account' not in json.dumps(result)
+    assert all(item['equals_userprofile_local'] and item['under_isolated_userprofile']
+               and not item['equals_userprofile_roaming'] for item in result.values())
+    assert '隔离 用户' not in json.dumps(result, ensure_ascii=False)
+
+
+def test_native_known_folders_resolution_failure_keeps_false_path_flags_and_frees(monkeypatch):
+    freed = []
+    shell = SimpleNamespace(SHGetKnownFolderPath=lambda *_args: -2147024893)
+    ole = SimpleNamespace(CoTaskMemFree=lambda pointer: freed.append(pointer.value))
+    kernel = SimpleNamespace(CreateFileW=lambda *_args: pytest.fail('解析失败不得打开目录'),
+                             CloseHandle=lambda *_args: pytest.fail('解析失败没有目录句柄'))
+    monkeypatch.setattr(medium.ctypes, 'WinDLL', lambda name, **_kwargs:
+        {'shell32': shell, 'ole32': ole, 'kernel32': kernel}[name], raising=False)
+    result = medium.native_known_folder_probes()
+    assert freed == []
+    assert all(not item['resolved'] and item['resolve_hresult'] == -2147024893
+               and not item['equals_userprofile_local'] and not item['equals_userprofile_roaming']
+               and not item['under_isolated_userprofile'] for item in result.values())
 
 
 def test_runtime_evidence_preserves_counts_and_filters_original_text():
@@ -771,10 +815,15 @@ def test_runtime_evidence_preserves_counts_and_filters_original_text():
         command_line='private-account-command'), controls=dict(chrome_children=0, loading_text=True,
         raw_text='private-account-control'), ipv6=dict(table_available=True, owned_webview_listeners=1))],
         native_known_folder_probes=dict(profile=dict(resolved=True, add_file_access_ok=False, add_file_access_ok_winerror=5,
+                                                   equals_userprofile_local=True, equals_userprofile_roaming=False,
+                                                   under_isolated_userprofile=True,
                                                    original_path='/private-account')))
     result = medium.safe_failed_worker_evidence(value)
     assert result['runtime_snapshots'][0]['ipv6']['owned_webview_listeners'] == 1
     assert result['native_known_folder_probes']['profile']['add_file_access_ok_winerror'] == 5
+    assert result['native_known_folder_probes']['profile']['equals_userprofile_local'] is True
+    assert result['native_known_folder_probes']['profile']['equals_userprofile_roaming'] is False
+    assert result['native_known_folder_probes']['profile']['under_isolated_userprofile'] is True
     assert 'private-account' not in json.dumps(result)
 
 

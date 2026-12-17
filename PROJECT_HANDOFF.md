@@ -1155,3 +1155,7 @@ af8208b 的运行50115985326：通用全量和Mac原生成功，Windows全量407
 d81b2c0短程50135540465：旧包确切app的controller调试租约正确安装、worker指纹匹配并恢复，窗口和Medium/Noop保持，但CDP listener仍False，首因page/timeout；临时目录清理和自有进程树回收均True，不能称实验成功。仅旧包诊断继续补Job内Edge进程/精确debug flag、主HWND的Chrome子控件（标注Job外broker）、原生Profile/LocalAppData只读权限、IPv4/IPv6和WM_CLOSE信息；179项专项通过，没有修改产品和正式门禁条件。
 
 空草稿元数据已备份，经精确tag租约将2.1.6绑定d81b2c09fd7e70070b18388b255637f163fa6f85，事务completed。完整运行50137659553已启动，macos-15 ARM64已实际获得host并开始构建，Windows同步构建。此运行将内部保留实际2.1.6 portable，后续短程可复用，尚无公开成功。工作分支后续观测提交不在活动run期间改tag。发布工作流下一候选改为Medium失败后仍执行独立fallback收证，原publish仍要求全部required jobs成功。草稿标签API返回404不代表草稿丢失，专用事务改按授权发行列表精确匹配；失败查询未产生任何修改。
+
+008b958已推工作分支。短程50139044907仍page/timeout，但Edge6/debugflag2/Chrome子控件3均实读，两种协议无监听；normal_close=True、WM_CLOSE实际处理、退出0、活动进程0、temp清理及原policy恢复均True。worker NativeLocalAppData解析后OPEN_EXISTING报路径不存在3且与env不同，Profile根可读写，controller两目录正常。接续仅将normal隔离的Windows AppData改为USERPROFILE/home下标准Local/Roaming/Temp，并补安全路径分类；原DOM/桥接/110秒不变，108项原关联与196项Medium关联通过。需下一轮同包实验证明，尚不能称目录就是唯一原因；活动完整run/tag继续d81b2c0。
+
+d81b2c0完整run的通用结果已成功：4127 Python/27跳过/1414子测试，1496前端，19文档/163链接，当前与818提交历史扫描无命中。Windows全量和Win/Mac冻结仍进行中；完整日志/private/tmp/sjtu-216-20261218/release-checks-d81b2c0.log。短程日志/回执/private/tmp/sjtu-216-20261218/medium-runtime-008b958，嵌套目录结构与此前相同。

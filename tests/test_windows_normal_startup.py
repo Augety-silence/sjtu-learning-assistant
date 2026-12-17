@@ -129,6 +129,22 @@ def test_success_requires_dom_real_readback_normal_close_and_profile(tmp_path, m
     assert not root.is_relative_to(bundle)
 
 
+def test_windows_isolation_matches_native_userprofile_appdata_layout(tmp_path, monkeypatch):
+    monkeypatch.setattr(gate.sys, 'platform', 'win32')
+    monkeypatch.setenv('LOCALAPPDATA', 'foreign-local-data')
+    private = tmp_path / '隔离 中文 空格'
+    env = gate.isolated_environment(private, private / '资料', 12345)
+    home = Path(env['USERPROFILE'])
+    assert Path(env['HOME']) == home
+    assert Path(env['APPDATA']) == home / 'AppData/Roaming'
+    assert Path(env['LOCALAPPDATA']) == home / 'AppData/Local'
+    assert Path(env['TEMP']) == Path(env['TMP']) == home / 'AppData/Local/Temp'
+    for key in ('HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP'):
+        path = Path(env[key])
+        assert path.is_dir() and path.is_relative_to(private)
+    assert 'foreign-local-data' not in env.values()
+
+
 @pytest.mark.parametrize('initial_bridge_ready', [False, True])
 def test_initial_about_blank_shell_false_transitions_to_expected_page_and_real_readback(tmp_path, initial_bridge_ready):
     bundle, index = fixture_bundle(tmp_path)

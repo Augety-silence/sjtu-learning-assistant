@@ -9,6 +9,7 @@ import ctypes
 from ctypes import wintypes
 import hashlib
 import json
+import ntpath
 import os
 from pathlib import Path
 import re
@@ -566,6 +567,34 @@ def browser_process_snapshot(native, port, deadline):
     return result
 
 
+def known_folder_path_flags(path):
+    # 仅按 Windows 词法分类；不解析 junction，也不证明物理目标属于隔离目录。
+    flags = dict(equals_userprofile_local=False, equals_userprofile_roaming=False,
+                 under_isolated_userprofile=False)
+
+    def normalize(value):
+        if not isinstance(value, str) or not value:
+            return None
+        value = ntpath.normcase(value)
+        if value.startswith('\\\\?\\unc\\'):
+            value = '\\\\' + value[8:]
+        elif value.startswith('\\\\?\\'):
+            value = value[4:]
+        value = ntpath.normpath(value)
+        return value if ntpath.splitdrive(value)[0] and ntpath.isabs(value) else None
+
+    profile, candidate = normalize(os.environ.get('USERPROFILE')), normalize(path)
+    if profile is None or candidate is None:
+        return flags
+    flags['equals_userprofile_local'] = candidate == ntpath.join(profile, 'appdata', 'local')
+    flags['equals_userprofile_roaming'] = candidate == ntpath.join(profile, 'appdata', 'roaming')
+    try:
+        flags['under_isolated_userprofile'] = ntpath.commonpath((profile, candidate)) == profile
+    except ValueError:  # 不同盘符或 UNC 共享没有共同根。
+        pass
+    return flags
+
+
 def native_known_folder_probes():
     # 原生目录可能与隔离env不同；只请求打开权限，不创建或枚举内容。
     shell, ole, kernel = (ctypes.WinDLL(name, use_last_error=True) for name in ('shell32', 'ole32', 'kernel32'))
@@ -581,12 +610,14 @@ def native_known_folder_probes():
                                 ('local_appdata', 'f1b32785-6fba-4fcf-9d55-7b8e7f157091', 'LOCALAPPDATA')):
         identifier, path = ctypes.create_string_buffer(uuid.UUID(guid).bytes_le), wintypes.LPWSTR()
         data = dict(resolved=False, matches_isolated_env=False, list_directory_ok=False, add_file_access_ok=False)
+        data.update(known_folder_path_flags(''))
         try:
             status = shell.SHGetKnownFolderPath(identifier, 0x4000, None, ctypes.byref(path))  # DONT_VERIFY，不创建目录。
             if status != 0 or not path.value:
                 data['resolve_hresult'] = int(status)
                 continue
             data['resolved'] = True
+            data.update(known_folder_path_flags(path.value))
             data['matches_isolated_env'] = os.path.normcase(path.value) == os.path.normcase(os.environ.get(env_name, ''))
             for field, rights in (('list_directory_ok', 1), ('add_file_access_ok', 2)):
                 handle = kernel.CreateFileW(path.value, rights, 7, None, 3, 0x02000000, None)
@@ -669,6 +700,7 @@ def safe_failed_worker_evidence(value):
             'failure_text', 'table_available', 'listeners_on_port', 'owned_webview_listeners', 'loopback_listeners',
             'wildcard_listeners', 'owned_webview_loopback_listeners', 'native_known_folder_probes', 'profile',
             'local_appdata', 'resolved', 'matches_isolated_env', 'list_directory_ok', 'add_file_access_ok',
+            'equals_userprofile_local', 'equals_userprofile_roaming', 'under_isolated_userprofile',
             'list_directory_ok_winerror', 'add_file_access_ok_winerror', 'resolve_hresult', 'handle_close_failed',
             'close_stage', 'close_code', 'close_error_type', 'close_winerror', 'close_remaining_ms',
             'close_message_observed', 'close_message_sent', 'close_message_winerror', 'close_active_processes',
