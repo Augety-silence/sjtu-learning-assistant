@@ -1,3 +1,4 @@
+# Windows 启动诊断读取共享目录，桌面日志读取版本资料目录。
 name: Windows local logs 2.1.5
 'on':
   push:

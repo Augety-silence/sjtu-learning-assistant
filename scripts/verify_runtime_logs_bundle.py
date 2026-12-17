@@ -16,7 +16,11 @@ def verify(executable):
         logs.mkdir(parents=True)
         original = b'123 startup_failure stage=version_runtime error_type=PermissionError\nprivate-learning-content api_key=private-secret\n'
         (logs / 'startup.log').write_bytes(original)
-        env = dict(os.environ, SJTU_APP_SUPPORT_DIR=str(profile))
+        local = root / '本机 数据'
+        shared_logs = local / 'SJTU Learning Assistant' / 'logs'
+        shared_logs.mkdir(parents=True)
+        (shared_logs / 'startup.log').write_bytes(original)
+        env = dict(os.environ, SJTU_APP_SUPPORT_DIR=str(profile), LOCALAPPDATA=str(local))
         output = root / '运行日志.zip'
         subprocess.run([str(executable.resolve()), '--export-runtime-logs', str(output)], env=env,
                        check=True, timeout=60, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

@@ -261,7 +261,13 @@ class DiagnosticBundleService:
         self.log_path = Path(log_path or DEFAULT_JSONL_PATH)
         self.desktop_log_path = Path(desktop_log_path or APP_SUPPORT_DIR / "logs" / "desktop.log")
         self.stage_log_path = Path(stage_log_path or DEFAULT_STAGE_LOG_PATH)
-        self.startup_log_path = Path(startup_log_path or APP_SUPPORT_DIR / "logs" / "startup.log")
+        startup_default = APP_SUPPORT_DIR / "logs" / "startup.log"
+        if sys.platform == "win32" and startup_log_path is None:
+            raw = os.environ.get("LOCALAPPDATA", "")
+            local = Path(raw)
+            if local.is_absolute() and not raw.startswith(("\\\\", "//")) and ".." not in local.parts:
+                startup_default = local / "SJTU Learning Assistant" / "logs" / "startup.log"
+        self.startup_log_path = Path(startup_log_path or startup_default)
         self.now_provider = now_provider or (lambda: datetime.now(timezone.utc))
 
     def _database_reachable(self) -> bool:
@@ -306,7 +312,7 @@ class DiagnosticBundleService:
             },
             "config_status_available": config_status_available,
             "credential_storage": {
-                "state": unified.get("state") if isinstance(unified, Mapping) and unified.get("state") in {"ready", "locked", "not_initialized", "migration_required"} else "unknown",
+                "state": unified.get("state") if isinstance(unified, Mapping) and isinstance(unified.get("state"), str) and unified.get("state") in {"ready", "locked", "not_initialized", "migration_required"} else "unknown",
                 "error_code": unified.get("error_code") if isinstance(unified, Mapping) and (type(unified.get("error_code")) is int or (isinstance(unified.get("error_code"), str) and unified.get("error_code") in {"missing_key", "invalid_data", "permission_denied", "file_busy", "unavailable"})) else None,
             },
             "credential_migration": {
@@ -473,7 +479,7 @@ class DiagnosticBundleService:
                 decoded = self._desktop_metadata(decoded)
             elif path == self.startup_log_path:
                 decoded = "\n".join(line for line in decoded.splitlines() if re.fullmatch(
-                    r"[0-9]{1,12} startup_failure stage=version_runtime error_type=(?:ImportError|ModuleNotFoundError|OSError|PermissionError|RuntimeError|ValueError|TypeError|unknown)", line))
+                    r"[0-9]{1,12} startup_failure stage=version_runtime error_type=(?:VersionProfileError|SettingsError|ImportError|ModuleNotFoundError|OSError|PermissionError|RuntimeError|ValueError|unknown)", line))
             elif structured:
                 decoded = self._stage_metadata(decoded)
             sanitized = sanitize_text(
