@@ -27,10 +27,14 @@ def main():
         source = source.replace("        if ((Get-Acl -LiteralPath $item.path).Sddl", "        $phase='compare_sddl'\n        if ((Get-Acl -LiteralPath $item.path).Sddl")
         source += r"""
 } catch {
+    $inner = $_.Exception.InnerException
     [ordered]@{ok=$false; phase=$phase; exception_type=$_.Exception.GetType().FullName;
-        hresult=$_.Exception.HResult} | ConvertTo-Json -Compress
+        hresult=$_.Exception.HResult; inner_type=$(if ($inner) {$inner.GetType().FullName} else {'none'});
+        inner_hresult=$(if ($inner) {$inner.HResult} else {0})} | ConvertTo-Json -Compress
 }
 $saved = Get-Content -LiteralPath $cfg.acl_backup -Raw | ConvertFrom-Json
+[ordered]@{saved_count=@($saved).Count; saved_type=$saved.GetType().FullName;
+    first_sddl_type=$saved[0].sddl.GetType().FullName; first_sddl_length=$saved[0].sddl.Length} | ConvertTo-Json -Compress
 $comparisons = @()
 foreach ($item in $saved) {
     try {
