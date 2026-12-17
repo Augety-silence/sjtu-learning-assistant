@@ -18,6 +18,8 @@ bea3dfd / 50173331407 的独立冻结在11.125秒读到精确预期页面、正�
 
 58828f3 / 50176555443 的instrumented实测中on_closing、on_close、hide、clear_user_data均正常返回，随后仍发生同一CLR退出异常。10条固定记录没有异常、坏记录或错PID；最新8条输出截断明确omitted=2/partial，不能误报日志缺失或回调失败。正文/实际bridge通过、关窗仍余83766ms，PID=2592的事件匹配成功。下一取证转向回调之后的线程和managed调用，不对已正常返回的4回调做未证修复。
 
+24eab87 / 50179652950 的clean正常退出成功，corrupt-cache则在run_desktop_app清理与returned之后崩溃，尚余74077ms。当前CLR事件已精确识别InternalPythonnetException、NRE和ReflectedClrType.GetOrCreate→Exceptions.SetError→MethodBinder链，类型转换失败成为确证；原始触发方法仍未知。最新8记录全为main清理，遮蔽28/32条中的早期快照，不能推断全部后台线程结束。下一读取优先保留2次快照和非main调用；首次通过与后续失败分别记录，instrumented的调度变化不作为产品修复或Release proof。
+
 ## 2026-12-17 Wiki 检索改造验收边界
 
 第二阶段记录见 [Wiki 检索改造](wiki-retrieval-stage2.md)。新路由为 Python 静态依赖；两端冻结规格已有知识资源、技能提示、AGENT.md、迁移文件，Windows 规格保留 WebView2 的架构 loader、pythonnet/CLR。MCP 冻结检查已扩展为合成 Wiki 地图→概念→原 MD，并继续拒绝越权调用；Mac本轮新冻结二进制已实际完成；Windows新冻结EXE仍待原生执行。

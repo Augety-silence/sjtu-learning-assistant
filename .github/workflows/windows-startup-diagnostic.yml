@@ -100,6 +100,7 @@ jobs:
             dist/windows-normal-diagnostic.json
             dist/windows-clr-failures.json
             dist/windows-diagnostic-scope.json
+            dist/windows-python-callback-evidence-*.json
             dist/SJTU Learning Assistant
           if-no-files-found: warn
           retention-days: 7

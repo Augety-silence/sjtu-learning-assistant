@@ -77,13 +77,27 @@ def class_category(kind):
 
 
 class Trace:
-    def __init__(self):
+    def __init__(self, callback_directory=None):
         self.events = deque(maxlen=TRACE_LIMIT)
         self.last = {}
         self.started = time.monotonic()
         self.dropped = 0
         self.failures = 0
         self.sequence = 0
+        self.callback_directory = callback_directory
+
+    def callback_evidence(self, case, launch, value):
+        if self.callback_directory is None:
+            return
+        path = self.callback_directory / ('windows-python-callback-evidence-' + case + '-' + str(launch) + '.json')
+        evidence = dict(schema_version=1, check='windows_python_callback_evidence', release_proof=False,
+                        case=case, launch=launch, data=value)
+        payload = json.dumps(evidence, ensure_ascii=True, sort_keys=True).encode('utf-8') + b'\n'
+        if len(payload) > 65536 or path.exists() or path.is_symlink():
+            raise ValueError('invalid_callback_evidence')
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open('xb') as stream:
+            stream.write(payload)
 
     def record(self, case, launch, event, value, *, force=False):
         key = (case, launch, event)
@@ -263,7 +277,25 @@ def valid_callback_frames(frames):
     return True
 
 
-def read_callback_records(root, pid):
+def callback_context(value):
+    result = dict(value)
+    rows = value['records']
+    snapshots = [row for row in rows if row['event'] == 'snapshot'][-2:]
+    nonmain = [row for row in rows if row['event'] == 'exception' or
+               row['callback'] == 'exit.trace' and row.get('thread_kind') == 'other'][-6:]
+    selected = {row['sequence'] for row in snapshots + nonmain}
+    for row in reversed(rows):
+        if len(selected) == 8:
+            break
+        selected.add(row['sequence'])
+    result['records'] = [row for row in rows if row['sequence'] in selected]
+    result['omitted_records'] += len(rows) - len(result['records'])
+    if result['omitted_records']:
+        result['collection_status'] = 'partial'
+    return result
+
+
+def read_callback_records(root, pid, *, full=False):
     result = dict(collection_status='unavailable', instrumented_records_present=False, pid_known=type(pid) is int and pid > 0,
                   records_examined=0, invalid_records=0, mismatched_pid_records=0, omitted_records=0, records=[])
     path = root / CALLBACK_FILE
@@ -276,6 +308,7 @@ def read_callback_records(root, pid):
             return result
         lines = payload.splitlines()
         result['collection_status'] = 'completed'
+        seen = set()
         for raw in lines[:32]:
             result['records_examined'] += 1
             try:
@@ -287,17 +320,40 @@ def read_callback_records(root, pid):
                 result['invalid_records'] += 1
             elif value['pid'] != pid:
                 result['mismatched_pid_records'] += 1
+            elif value['sequence'] in seen:
+                result['invalid_records'] += 1
             else:
+                seen.add(value['sequence'])
                 result['records'].append(value)
         result['instrumented_records_present'] = bool(result['records'])
-        result['omitted_records'] = (max(0, len(result['records']) - 8) + max(0, len(lines) - 32)
+        result['omitted_records'] = (max(0, len(lines) - 32)
             + max((row.get('omitted_before', 0) for row in result['records']), default=0))
-        result['records'] = result['records'][-8:]
         if result['invalid_records'] or result['omitted_records']:
             result['collection_status'] = 'partial'
     except (OSError, ValueError):
         pass
-    return result
+    return result if full else callback_context(result)
+
+
+def valid_callback_result(value, limit):
+    if (type(value) is not dict or set(value) != {'collection_status', 'instrumented_records_present', 'pid_known',
+            'records_examined', 'invalid_records', 'mismatched_pid_records', 'omitted_records', 'records'}
+            or value['collection_status'] not in ('unavailable', 'completed', 'partial')
+            or any(type(value[key]) is not bool for key in ('instrumented_records_present', 'pid_known'))
+            or any(type(value[key]) is not int or value[key] < 0 for key in (
+                'records_examined', 'invalid_records', 'mismatched_pid_records', 'omitted_records'))
+            or value['records_examined'] > 32 or type(value['records']) is not list or len(value['records']) > limit
+            or value['instrumented_records_present'] is not bool(value['records'])):
+        return False
+    return all(valid_callback_record(record) for record in value['records'])
+
+
+def valid_callback_evidence(value, case, launch):
+    return (type(value) is dict and set(value) == {'schema_version', 'check', 'release_proof', 'case', 'launch', 'data'}
+            and type(value['schema_version']) is int and value['schema_version'] == 1
+            and value['check'] == 'windows_python_callback_evidence' and value['release_proof'] is False
+            and value['case'] == case and type(value['launch']) is int and value['launch'] == launch
+            and valid_callback_result(value['data'], 32))
 
 
 class TracedCDPClient(normal.CDPClient):
@@ -520,8 +576,11 @@ class TracedOwnedWindowsProcess(normal.OwnedWindowsProcess):
 
     def cleanup(self):
         # 必须在原清理终止私有 Job 之前取样；原 handles/回收结果不变。
-        self.trace.passive(lambda: self.record('callback_diagnostic', read_callback_records(
-            self.root, getattr(getattr(self, 'info', None), 'pid', None)), force=True))
+        def callbacks():
+            value = read_callback_records(self.root, getattr(getattr(self, 'info', None), 'pid', None), full=True)
+            self.trace.passive(lambda: self.trace.callback_evidence(self.case, self.launch, value))
+            self.record('callback_diagnostic', callback_context(value), force=True)
+        self.trace.passive(callbacks)
         self.trace.passive(lambda: self.listener_snapshot(force=True))
         self.trace.passive(lambda: self.snapshot('before_cleanup'))
         return super().cleanup()
@@ -538,8 +597,8 @@ def diagnostic_report(report, trace):
             'trace': list(trace.events), 'trace_dropped': trace.dropped, 'trace_failures': trace.failures}
 
 
-def run_diagnostic(bundle, *, require_windows=True, _run_launch=None):
-    trace, launches = Trace(), {}
+def run_diagnostic(bundle, *, require_windows=True, _run_launch=None, callback_directory=None):
+    trace, launches = Trace(callback_directory), {}
     launch_impl = normal.run_launch if _run_launch is None else _run_launch
 
     def launch(application, index, root, private, deadline):
@@ -588,15 +647,33 @@ def write_json(path, value):
         stream.write('\n')
 
 
-def supervise(bundle, *, supervisor=None):
+def supervise(bundle, *, supervisor=None, callback_directory=None):
     # 使用原监管器原样检查 normal 报告、115 秒期限、kill/wait 和返回码。
     supervisor = normal.supervise_worker if supervisor is None else supervisor
     with tempfile.TemporaryDirectory(prefix='sjtu-normal-diagnostic-') as directory:
         private = Path(directory)
         output, normal_output = private / 'diagnostic.json', private / 'normal.json'
+        callback_private = private / 'callbacks'
         command = [sys.executable, str(Path(__file__).resolve()), '--bundle', str(bundle),
-                   '--output', str(output), '--normal-output', str(normal_output), '--worker']
+                   '--output', str(output), '--normal-output', str(normal_output),
+                   '--callback-directory', str(callback_private), '--worker']
         report = supervisor(command, normal_output)
+        if callback_directory is not None:
+            for case, launch in (('clean', 1), ('corrupt-cache', 1), ('corrupt-cache', 2)):
+                name = 'windows-python-callback-evidence-' + case + '-' + str(launch) + '.json'
+                source = callback_private / name
+                try:
+                    if source.is_symlink() or not source.is_file() or not 0 < source.stat().st_size <= 65536:
+                        continue
+                    data = source.read_bytes()
+                    evidence = json.loads(data)
+                    if valid_callback_evidence(evidence, case, launch):
+                        target = callback_directory / name
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        with target.open('xb') as stream:
+                            stream.write(json.dumps(evidence, ensure_ascii=True, sort_keys=True).encode('utf-8') + b'\n')
+                except (OSError, ValueError, TypeError):
+                    pass
         result = diagnostic_report(report, Trace())
         try:
             if output.is_symlink() or not output.is_file() or not 0 < output.stat().st_size <= MAX_DIAGNOSTIC_BYTES:
@@ -667,16 +744,7 @@ def valid_event(event):
                 return False
         return True
     if event['event'] == 'callback_diagnostic':
-        if (fields != {'collection_status', 'instrumented_records_present', 'pid_known', 'records_examined',
-                       'invalid_records', 'mismatched_pid_records', 'omitted_records', 'records'}
-                or event['collection_status'] not in ('unavailable', 'completed', 'partial')
-                or any(type(event[key]) is not bool for key in ('instrumented_records_present', 'pid_known'))
-                or any(type(event[key]) is not int or event[key] < 0 for key in (
-                    'records_examined', 'invalid_records', 'mismatched_pid_records', 'omitted_records'))
-                or event['records_examined'] > 32 or type(event['records']) is not list or len(event['records']) > 8
-                or event['instrumented_records_present'] is not bool(event['records'])):
-            return False
-        return all(valid_callback_record(record) for record in event['records'])
+        return valid_callback_result({key: event[key] for key in fields}, 8)
     if event['event'] in ('window', 'listener', 'target'):
         states = {'window': ('pending', 'matched', 'error'), 'listener': ('pending', 'owned', 'error'),
                   'target': ('pending', 'matched', 'error')}
@@ -731,6 +799,7 @@ def main(argv=None):
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--worker', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--normal-output', type=Path, help=argparse.SUPPRESS)
+    parser.add_argument('--callback-directory', type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     bundle, output = args.bundle.resolve(), args.output.resolve()
     try:
@@ -742,13 +811,16 @@ def main(argv=None):
             normal_output = args.normal_output.resolve()
             if normal_output.exists() or normal_output.is_relative_to(bundle) or normal_output == output:
                 raise normal.GateError('environment', 'invalid_input')
-            result = run_diagnostic(bundle)
+            callback_directory = None if args.callback_directory is None else args.callback_directory.resolve()
+            if callback_directory is not None and (callback_directory.is_relative_to(bundle) or callback_directory.is_symlink()):
+                raise normal.GateError('environment', 'invalid_input')
+            result = run_diagnostic(bundle, callback_directory=callback_directory)
             write_json(output, result)
             write_json(normal_output, result['normal_report'])
         else:
             if sys.platform != 'win32' or os.environ.get('GITHUB_ACTIONS') != 'true':
                 raise normal.GateError('environment', 'unsupported_environment')
-            result = supervise(bundle)
+            result = supervise(bundle, callback_directory=output.parent)
             write_json(output, result)
     except normal.GateError as error:
         result = diagnostic_report(normal.failure_report(error.stage, error.reason), Trace())

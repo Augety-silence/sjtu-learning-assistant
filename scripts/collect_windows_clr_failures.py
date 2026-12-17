@@ -153,12 +153,15 @@ def parse_event(xml, since, known_pids):
     for match in re.finditer(r'\b(?:HRESULT|HResult|exception code)\s*[:=]\s*(?:0x)?([0-9a-fA-F]{8})\b', text, re.I):
         hresults.add(int(match[1], 16))
     frames, unknown = safe_frames(text)
+    conversion_target = ('invalid_asynchronous_state' if re.search(
+        r'Failed to create Python type for System\.ComponentModel\.InvalidAsynchronousStateException(?![\w.])', text)
+        else 'not_observed')
     kinds = sorted(kind for kind, pids in known_pids.items() if pid in pids)
     return dict(provider=provider, event_id=int(event_id), exact_application=True, event_after_job_start=True,
         elapsed_ms=max(0, round((timestamp - since).total_seconds() * 1000)), exception_types=exceptions[:8],
         hresults=sorted(hresults)[:4], pid_present=pid is not None, pid_matches_current_startup=bool(kinds),
         startup_kinds=kinds, frames=frames, unrecognized_frames=unknown,
-        unrecognized_exception_types=unknown_exceptions)
+        unrecognized_exception_types=unknown_exceptions, managed_conversion_target=conversion_target)
 
 
 def startup_pids(paths):

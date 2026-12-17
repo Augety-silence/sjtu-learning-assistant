@@ -307,6 +307,15 @@ def test_shutdown_exception_conversion_keeps_only_fixed_types_and_vendor_methods
     assert 'private-secret' not in json.dumps(result)
 
 
+@pytest.mark.parametrize('name,expected', [('System.ComponentModel.InvalidAsynchronousStateException', 'invalid_asynchronous_state'),
+    ('System.ComponentModel.InvalidAsynchronousStateExceptionExtra', 'not_observed'), ('Private.SecretType', 'not_observed')])
+def test_conversion_marker_recognizes_only_exact_fixed_original_exception_target(name, expected):
+    xml = event().replace('password=private-account-secret', 'Failed to create Python type for ' + name + '\nprivate-secret-message')
+    result = collector.parse_event(xml, SINCE, {'normal': {42}})
+    assert result['managed_conversion_target'] == expected
+    assert 'Private.SecretType' not in json.dumps(result) and 'private-secret-message' not in json.dumps(result)
+
+
 def test_independent_workflow_keeps_native_recipe_collects_always_and_preserves_real_frozen_directory():
     text = (Path(__file__).resolve().parents[1] / '.github/workflows/windows-startup-diagnostic.yml').read_text()
     assert text.index('SJTU_WINDOWS_JOB_STARTED_UTC=') < text.index('actions/checkout@')
@@ -329,3 +338,4 @@ def test_independent_workflow_keeps_native_recipe_collects_always_and_preserves_
     assert 'if: always()' in artifact
     assert 'dist/SJTU Learning Assistant' in artifact and 'dist/windows-clr-failures.json' in artifact
     assert 'dist/windows-diagnostic-scope.json' in artifact and 'actions/upload-artifact@v4' in artifact
+    assert 'dist/windows-python-callback-evidence-*.json' in artifact

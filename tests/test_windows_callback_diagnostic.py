@@ -273,3 +273,53 @@ def test_existing_trace_is_preserved_and_not_replaced(tmp_path, monkeypatch):
     monitor.arm()
     assert installed == [] and not monitor.active and monitor.existing_trace_preserved
     assert diagnostic.valid_callback_record(read(tmp_path)[0])
+
+
+def test_context_keeps_two_snapshots_and_nonmain_positions_while_full_evidence_keeps_32(tmp_path):
+    rows = []
+    for seq in range(1, 33):
+        row = dict(schema_version=1, check='windows_python_callback_diagnostic', release_proof=False,
+                   instrumented=True, pid=42, sequence=seq, omitted_before=0)
+        if seq <= 2:
+            row.update(callback='exit.snapshot', event='snapshot', threads=[], omitted_threads=0,
+                       trace_active=True, existing_trace_preserved=False)
+        else:
+            row.update(callback='exit.trace', event='position', phase='before_call',
+                       thread_kind='other' if seq <= 8 else 'main',
+                       frames=[dict(file='util.py' if seq <= 8 else 'desktop_app.py',
+                                    method='_call' if seq <= 8 else 'run_desktop_app', line=253)])
+        rows.append(row)
+    (tmp_path / hook.FILENAME).write_bytes(b''.join(json.dumps(row).encode() + b'\n' for row in rows))
+    context = diagnostic.read_callback_records(tmp_path, 42)
+    full = diagnostic.read_callback_records(tmp_path, 42, full=True)
+    assert [row['sequence'] for row in context['records']] == list(range(1, 9))
+    assert context['omitted_records'] == 24 and len(full['records']) == 32 and full['omitted_records'] == 0
+    folder = tmp_path / 'independent'
+    diagnostic.Trace(folder).callback_evidence('clean', 1, full)
+    evidence = json.loads((folder / 'windows-python-callback-evidence-clean-1.json').read_bytes())
+    assert diagnostic.valid_callback_evidence(evidence, 'clean', 1) and len(evidence['data']['records']) == 32
+    assert (folder / 'windows-python-callback-evidence-clean-1.json').stat().st_size <= 65536
+
+
+def test_supervisor_preserves_validated_independent_evidence_before_private_directory_cleanup(tmp_path):
+    recorder = hook.Recorder(tmp_path, pid=42)
+    recorder.record('winforms.on_close', 'returned')
+    value = diagnostic.read_callback_records(tmp_path, 42, full=True)
+    folder = tmp_path / 'preserved'
+    def supervisor(command, _normal_output):
+        private = Path(command[command.index('--callback-directory') + 1])
+        diagnostic.Trace(private).callback_evidence('clean', 1, value)
+        return diagnostic.normal.failure_report('close', 'normal_close_failed')
+    result = diagnostic.supervise(tmp_path / 'bundle', supervisor=supervisor, callback_directory=folder)
+    assert not result['ok']
+    evidence = json.loads((folder / 'windows-python-callback-evidence-clean-1.json').read_bytes())
+    assert diagnostic.valid_callback_evidence(evidence, 'clean', 1) and evidence['data']['records'] == value['records']
+
+
+def test_duplicate_sequences_are_rejected_instead_of_exceeding_context_budget(tmp_path):
+    recorder = hook.Recorder(tmp_path, pid=42)
+    recorder.record('winforms.on_close', 'returned')
+    value = (tmp_path / hook.FILENAME).read_bytes()
+    (tmp_path / hook.FILENAME).write_bytes(value * 32)
+    result = diagnostic.read_callback_records(tmp_path, 42)
+    assert len(result['records']) == 1 and result['invalid_records'] == 31

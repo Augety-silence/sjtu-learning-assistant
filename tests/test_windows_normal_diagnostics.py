@@ -347,15 +347,19 @@ EXPECTED_URL = 'https://sjtu-desktop-ui.invalid/index.html?build=0123456789abcde
 def test_callback_evidence_is_collected_by_pid_before_original_cleanup_removes_profile(tmp_path, monkeypatch):
     record = dict(schema_version=1, check='windows_python_callback_diagnostic', release_proof=False,
                   instrumented=True, pid=42, sequence=1, callback='winforms.on_close', event='enter')
-    path = tmp_path / diagnostic.CALLBACK_FILE
+    profile = tmp_path / 'profile'
+    profile.mkdir()
+    path = profile / diagnostic.CALLBACK_FILE
     path.write_bytes(json.dumps(record).encode() + b'\n')
     native = diagnostic.TracedOwnedWindowsProcess.__new__(diagnostic.TracedOwnedWindowsProcess)
-    native.trace, native.case, native.launch, native.root = diagnostic.Trace(), 'clean', 1, tmp_path
+    native.trace, native.case, native.launch, native.root = diagnostic.Trace(tmp_path / 'internal'), 'clean', 1, profile
     native.info = SimpleNamespace(pid=42)
     native.listener_snapshot = lambda **_kwargs: None
     native.snapshot = lambda *_args: None
     def cleanup(_self):
         assert native.trace.events[0]['records'] == [record]
+        evidence = json.loads((tmp_path / 'internal/windows-python-callback-evidence-clean-1.json').read_bytes())
+        assert diagnostic.valid_callback_evidence(evidence, 'clean', 1) and evidence['data']['records'] == [record]
         path.unlink()
         return True
     monkeypatch.setattr(normal.OwnedWindowsProcess, 'cleanup', cleanup)
@@ -762,7 +766,7 @@ def test_safe_stdout_summary_contains_no_trace_path_or_dialog_text(tmp_path, mon
     report = diagnostic.diagnostic_report(normal.failure_report('window', 'timeout'), diagnostic.Trace())
     monkeypatch.setattr(diagnostic.sys, 'platform', 'win32')
     monkeypatch.setenv('GITHUB_ACTIONS', 'true')
-    monkeypatch.setattr(diagnostic, 'supervise', lambda bundle: report)
+    monkeypatch.setattr(diagnostic, 'supervise', lambda bundle, **_kwargs: report)
     output = tmp_path / 'private-path' / 'diagnostic.json'
     assert diagnostic.main(['--bundle', str(tmp_path / 'bundle'), '--output', str(output)]) == 2
     summary = json.loads(capsys.readouterr().out)

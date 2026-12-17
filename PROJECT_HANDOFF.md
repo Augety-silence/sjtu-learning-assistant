@@ -30,6 +30,10 @@ bea3dfd 的独立运行 50173331407 仍为 failure：真实冻结、manifest和�
 
 下一窄取证仅独立hook在on_closing启用3.12全线程trace，on_close返回后记录已确认managed调用前行/return/exception，限定JS桥回复→Window.evaluate_js→EdgeChrome.Invoke、Application.Run/Thread.Join、webview.start及desktop清理/drop关闭。两次固定线程帧快照、零新增观察线程；已有trace则保留并明确跳过，threading.excepthook转发原处理器。32条/64KiB保留最近记录，sequence及omitted同步，输出最新8条；100事件回归正确保留69-100、输出93-100、遗漏92。CLR只另识别InternalPythonnetException、InvalidAsynchronousStateException及3个固定类型转换方法，不保存原异常消息、类型参数、locals或路径。专项7文件284项/3子测试通过，编译/YAML/diff通过；全线程trace有调度扰动，仍为instrumented且release_proof=false，尚待本轮真实取证。
 
+24eab87的独立运行50179652950仍为failure：clean已完成正常退出及空白SQLite核验；corrupt-cache正文和实际bridge通过，message=1、Wait=0、active=0，但退出0xE0434352且剩74077ms。两场景最新8条均main的desktop_app.run_desktop_app清理3815至3828行，最后3828 returned，证明该主函数正常返回后仍发生异常。当前PID=1520的1026精确识别InternalPythonnetException和NRE，帧为ReflectedClrType.GetOrCreate×2、Exceptions.SetError及3层managed绑定，unknown types=0/frames=3。28/32条固定记录均无坏记录或错PID，但最新8策略丢掉早期两次快照和非main调用，omitted=20/24，不能由缺少这些输出推断后台线程已结束。下一读取须优先保留快照和非main位置，仍保持有界净化，不能猜改主清理。归档SHA为fb4f5fb0f435205b7d5c9a6c93fbe1157e46f10d3f122b7355445cf2e807597d，回执/private/tmp/sjtu-216-20261218/exit-trace-24eab87-50179652950/；831历史提交无命中，tag保持，未成为正式发行证明。
+
+下一最小reader仅调整输出优先级：context仍8条，优先2次快照及最近6条非main/异常位置，不足再补main。全部有效、PID匹配、严格序号的≤32条/64KiB记录在原Job清理前保存独立sidecar，监管目录回收前重校验并保留至artifact；不扩大runtime观察。固定原异常marker只识别准确的Failed to create Python type for System.ComponentModel.InvalidAsynchronousStateException字面，近似和动态type不匹配，不输出消息。专项7文件290项/3子测试通过，清理前sidecar存在另有定向验证，编译/YAML/diff通过；本轮尚待Windows执行，普通产品与原期限不变。
+
 同轮日志和 JSON 已在正确 PC 留存：`/private/tmp/sjtu-216-20261218/final-16c7e24-50162470549/`；各内部 artifact 的 Actions archive digest 与 CRC 已核验，原生失败回执在 `individual-16c7e24-50162470549-windows-release/`。稳定 2.1.5、其他 worktree、447 个原 MD/原件及日常 Mac 安装保留。下方“当前”仅为历史过程，以本节和后续新候选完整回执为准。
 
 # 2026-12-18 2.1.6 原生关闭故障接续（历史）
