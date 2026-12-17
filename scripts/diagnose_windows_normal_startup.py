@@ -15,6 +15,8 @@ import struct
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts import verify_windows_normal_startup as normal
@@ -27,6 +29,11 @@ MAX_CHILDREN = 32
 MAX_TEXT = 4096
 SNAPSHOT_BUDGET_SECONDS = .25
 LISTENER_BUDGET_SECONDS = .1
+MAX_CATALOG_ROWS = 8
+CATALOG_SCHEMES = frozenset({'https', 'http', 'about', 'file', 'other', 'missing', 'invalid'})
+CATALOG_TYPES = frozenset({'page', 'iframe', 'webview', 'other', 'missing'})
+CATALOG_PATHS = frozenset({'expected', 'index', 'about_blank', 'other', 'missing', 'invalid'})
+CATALOG_QUERIES = frozenset({'expected', 'different_build', 'other', 'missing', 'invalid'})
 LISTENER_FIELDS = frozenset({'listeners_on_port', 'owned_webview_listeners', 'loopback_listeners',
                             'wildcard_listeners', 'owned_webview_loopback_listeners'})
 MISSING_MODULE = re.compile(
@@ -95,6 +102,102 @@ def probe_flags(result, expected_url):
     return {'result_type': 'dict', 'frontend_url': category,
             'app_shell': result.get('app_shell') if type(result.get('app_shell')) is bool else None,
             'bridge_ready': result.get('bridge_ready') if type(result.get('bridge_ready')) is bool else None}
+
+
+def catalog_row_flags(row, expected_url):
+    """只保留固定 URL 身份类别，不保留 URL、标题、target id 或调试地址。"""
+    row = row if type(row) is dict else {}
+    kind, url = row.get('type'), row.get('url')
+    value = dict(type=kind if type(kind) is str and kind in CATALOG_TYPES else 'missing' if kind is None else 'other',
+                 scheme='missing', same_origin=False, path_identity='missing', query_identity='missing',
+                 exact_expected=False)
+    if type(url) is not str or not url:
+        return value
+    expected = urlsplit(expected_url)
+    try:
+        parts = urlsplit(url)
+        default_ports = {'https': 443, 'http': 80}
+        value['same_origin'] = (parts.scheme, parts.hostname, parts.port or default_ports.get(parts.scheme)) == (
+            expected.scheme, expected.hostname, expected.port or default_ports.get(expected.scheme))
+    except ValueError:
+        value.update(scheme='invalid', path_identity='invalid', query_identity='invalid')
+        return value
+    value.update(scheme=parts.scheme if parts.scheme in CATALOG_SCHEMES else 'other',
+        path_identity='expected' if parts.path == expected.path else 'about_blank' if url == 'about:blank'
+                      else 'index' if parts.path.endswith('/index.html') else 'other' if parts.path else 'missing',
+        query_identity='expected' if parts.query == expected.query else 'different_build'
+                       if re.fullmatch(r'build=[0-9a-f]{16}', parts.query) else 'other' if parts.query else 'missing',
+        exact_expected=url.split('#')[0] == expected_url)
+    return value
+
+
+def catalog_flags(payload, status, expected_url):
+    rows = json.loads(payload)
+    if type(rows) is not list:
+        raise ValueError('invalid_catalog')
+    if len(rows) > 32:
+        # 原门禁会拒绝该目录；不扩大扫描预算，不把未扫描的匹配数说成零。
+        return dict(response_status='ok' if status == 200 else 'other', entry_count=len(rows),
+                    scanned_count=0, dropped_count=len(rows), omitted_count=len(rows),
+                    exact_expected_count=None, truncated=True, entries=[])
+    values = [catalog_row_flags(row, expected_url) for row in rows]
+    return dict(response_status='ok' if status == 200 else 'other', entry_count=len(values),
+                scanned_count=len(values), dropped_count=0, omitted_count=max(0, len(values) - MAX_CATALOG_ROWS),
+                exact_expected_count=sum(row['exact_expected'] for row in values),
+                truncated=len(values) > MAX_CATALOG_ROWS, entries=values[:MAX_CATALOG_ROWS])
+
+
+class _ObservedResponse:
+    """观察原 HTTP 响应的同一 read1 字节；不新增请求、读取或等待。"""
+    def __init__(self, response, observe, trace):
+        self.response, self.observe, self.trace = response, observe, trace
+        self.payload, self.finished = bytearray(), False
+
+    def __getattr__(self, name):
+        return getattr(self.response, name)
+
+    def read1(self, size):
+        block = self.response.read1(size)
+        self.trace.passive(lambda: self._record(block))
+        return block
+
+    def _record(self, block):
+        if not self.finished:
+            if len(self.payload) + len(block) > normal.MAX_MESSAGE:
+                self.finished = True
+                self.payload.clear()
+                raise ValueError('catalog_too_large')
+            elif block:
+                self.payload.extend(block)
+            else:
+                self.finished = True
+                try:
+                    self.observe(bytes(self.payload), self.response.status)
+                finally:
+                    self.payload.clear()
+
+
+def discover_with_catalog(port, url, deadline, *, trace, case, launch):
+    original_http = normal.http
+    def observe(payload, status):
+        def record():
+            flags = catalog_flags(payload, status, url)
+            if flags['dropped_count']:
+                trace.failures += 1
+            trace.record(case, launch, 'target_catalog', flags)
+        trace.passive(record)
+    class ObservedConnection(original_http.client.HTTPConnection):
+        def getresponse(self):
+            response = super().getresponse()
+            observed = trace.passive(lambda: _ObservedResponse(response, observe, trace))
+            return response if observed is None else observed
+    # 仅替换此独立诊断进程中 normal 模块的引用；原函数、socket 和截止时间保持。
+    normal.http = SimpleNamespace(client=SimpleNamespace(
+        HTTPConnection=ObservedConnection, HTTPException=original_http.client.HTTPException))
+    try:
+        return normal.discover_target(port, url, deadline)
+    finally:
+        normal.http = original_http
 
 
 class TracedCDPClient(normal.CDPClient):
@@ -352,7 +455,7 @@ def run_diagnostic(bundle, *, require_windows=True, _run_launch=None):
             nonlocal expected_url
             expected_url = url
             try:
-                result = normal.discover_target(port, url, original_deadline)
+                result = discover_with_catalog(port, url, original_deadline, trace=trace, case=case, launch=number)
             except Exception as error:
                 trace.passive(lambda: trace.record(case, number, 'target',
                     {'state': 'error', 'reason': safe_reason(error)}))
@@ -437,6 +540,30 @@ def valid_event(event):
                 and event['result_type'] in ('dict', 'none', 'other')
                 and event['frontend_url'] in ('expected', 'bootstrap_about_blank', 'other', 'missing')
                 and all(event[key] is None or type(event[key]) is bool for key in ('app_shell', 'bridge_ready')))
+    if event['event'] == 'target_catalog':
+        if (fields != {'response_status', 'entry_count', 'scanned_count', 'dropped_count', 'omitted_count',
+                       'exact_expected_count', 'truncated', 'entries'}
+                or event['response_status'] not in ('ok', 'other') or type(event['entry_count']) is not int
+                or not 0 <= event['entry_count'] <= normal.MAX_MESSAGE
+                or any(type(event[key]) is not int or event[key] < 0 for key in ('scanned_count', 'dropped_count', 'omitted_count'))
+                or event['scanned_count'] != (event['entry_count'] if event['entry_count'] <= 32 else 0)
+                or event['dropped_count'] != event['entry_count'] - event['scanned_count']
+                or event['omitted_count'] != event['entry_count'] - min(event['scanned_count'], MAX_CATALOG_ROWS)
+                or type(event['truncated']) is not bool or event['truncated'] is not (event['entry_count'] > MAX_CATALOG_ROWS)
+                or type(event['entries']) is not list or len(event['entries']) != min(event['scanned_count'], MAX_CATALOG_ROWS)):
+            return False
+        count = event['exact_expected_count']
+        if (event['dropped_count'] and count is not None
+                or not event['dropped_count'] and (type(count) is not int or not 0 <= count <= event['scanned_count'])):
+            return False
+        for row in event['entries']:
+            if (type(row) is not dict or set(row) != {'type', 'scheme', 'same_origin', 'path_identity', 'query_identity', 'exact_expected'}
+                    or any(type(row[key]) is not str for key in ('type', 'scheme', 'path_identity', 'query_identity'))
+                    or row['type'] not in CATALOG_TYPES or row['scheme'] not in CATALOG_SCHEMES
+                    or row['path_identity'] not in CATALOG_PATHS or row['query_identity'] not in CATALOG_QUERIES
+                    or type(row['same_origin']) is not bool or type(row['exact_expected']) is not bool):
+                return False
+        return True
     if event['event'] in ('window', 'listener', 'target'):
         states = {'window': ('pending', 'matched', 'error'), 'listener': ('pending', 'owned', 'error'),
                   'target': ('pending', 'matched', 'error')}

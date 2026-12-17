@@ -1,13 +1,16 @@
 """被动窗口诊断的隐私、归属、原门禁合同和监管期限回归。"""
 import ctypes
+from contextlib import contextmanager
 import hashlib
 import importlib.util
+import http.server
 import json
 from pathlib import Path
 import sqlite3
 import socket
 import struct
 import subprocess
+import threading
 import time
 
 import pytest
@@ -17,6 +20,38 @@ spec = importlib.util.spec_from_file_location('windows_normal_diagnostic_subject
 diagnostic = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(diagnostic)
 normal = diagnostic.normal
+
+
+@contextmanager
+def catalog_server(payload, *, status=200, drip=False):
+    requests = []
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            requests.append(self.path)
+            self.send_response(status)
+            self.end_headers()
+            try:
+                if drip:
+                    for _ in range(100):
+                        self.wfile.write(b' ')
+                        self.wfile.flush()
+                        time.sleep(.005)
+                else:
+                    self.wfile.write(payload)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+        def log_message(self, *args):
+            pass
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    server.daemon_threads = True
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    try:
+        yield server.server_port, requests
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(2)
 
 
 def bundle_fixture(root):
@@ -303,6 +338,134 @@ def test_state_transitions_capacity_and_final_snapshot_are_bounded():
     assert len(trace.events) == 128 and trace.dropped == 74
     trace.record('clean', 1, 'job', {'active': 0}, force=True)
     assert len(trace.events) == 128 and trace.events[-1]['active'] == 0
+
+
+EXPECTED_URL = 'https://sjtu-desktop-ui.invalid/index.html?build=0123456789abcdef'
+
+
+@pytest.mark.parametrize('url, kind, expected', [
+    (EXPECTED_URL + '#private-secret', 'page', ('https', True, 'expected', 'expected', True)),
+    ('about:blank', 'page', ('about', False, 'about_blank', 'missing', False)),
+    ('https://sjtu-desktop-ui.invalid/index.html?build=fedcba9876543210', 'page', ('https', True, 'expected', 'different_build', False)),
+    ('https://sjtu-desktop-ui.invalid:443/index.html?build=0123456789abcdef', 'page', ('https', True, 'expected', 'expected', False)),
+    ('https://private.invalid/index.html?token=private-secret', 'webview', ('https', False, 'expected', 'other', False)),
+    ('file:///private-account/index.html', 'iframe', ('file', False, 'index', 'missing', False)),
+    ('https://sjtu-desktop-ui.invalid/private-account?token=secret', [], ('https', True, 'other', 'other', False)),
+    ('http://[invalid', 'page', ('invalid', False, 'invalid', 'invalid', False)),
+    (None, None, ('missing', False, 'missing', 'missing', False)),
+])
+def test_target_catalog_records_identity_categories_without_raw_urls_ids_or_body(url, kind, expected):
+    row = diagnostic.catalog_row_flags(dict(url=url, type=kind, title='private-secret', id='private-id',
+        webSocketDebuggerUrl='ws://private.invalid/private-secret'), EXPECTED_URL)
+    assert tuple(row[key] for key in ('scheme', 'same_origin', 'path_identity', 'query_identity', 'exact_expected')) == expected
+    assert row['type'] == (kind if type(kind) is str else 'missing' if kind is None else 'other')
+    assert all(value not in json.dumps(row) for value in ('private', 'secret', '0123456789abcdef', '443'))
+    trace = diagnostic.Trace()
+    trace.record('clean', 1, 'target_catalog', diagnostic.catalog_flags(json.dumps([dict(url=url, type=kind)]).encode(), 200, EXPECTED_URL))
+    assert diagnostic.valid_event(trace.events[0])
+
+
+def test_observer_reuses_one_original_http_response_and_keeps_exact_target_result():
+    rows = [dict(type='page', url='about:blank', id='bootstrap-private', title='private title'),
+        dict(type='page', url=EXPECTED_URL + '#private-fragment', id='owned-page',
+             webSocketDebuggerUrl='ws://127.0.0.1:1234/devtools/page/private-id')]
+    trace, original_http = diagnostic.Trace(), normal.http
+    with catalog_server(json.dumps(rows).encode()) as (port, requests):
+        result = diagnostic.discover_with_catalog(port, EXPECTED_URL, time.monotonic() + 1,
+                                                 trace=trace, case='clean', launch=1)
+        assert result == rows[1] and requests == ['/json/list']
+    assert normal.http is original_http and trace.failures == 0
+    event = trace.events[0]
+    assert event['entry_count'] == 2 and event['exact_expected_count'] == 1 and diagnostic.valid_event(event)
+    assert event['entries'][0]['path_identity'] == 'about_blank'
+    assert all(value not in json.dumps(event) for value in ('private', '1234', EXPECTED_URL, 'owned-page'))
+
+
+@pytest.mark.parametrize('failure', ['parser', 'record', 'response_wrapper'])
+def test_passive_catalog_failures_do_not_change_original_target_or_request_count(monkeypatch, failure):
+    row = dict(type='page', url=EXPECTED_URL, id='owned-page', webSocketDebuggerUrl='ws://127.0.0.1:1234/devtools/page/owned-page')
+    trace, original_http = diagnostic.Trace(), normal.http
+    def fail(*_args, **_kwargs):
+        raise RuntimeError('private-observer-secret')
+    if failure == 'parser':
+        monkeypatch.setattr(diagnostic, 'catalog_flags', fail)
+    elif failure == 'record':
+        trace.record = fail
+    else:
+        monkeypatch.setattr(diagnostic, '_ObservedResponse', fail)
+    with catalog_server(json.dumps([row]).encode()) as (port, requests):
+        assert diagnostic.discover_with_catalog(port, EXPECTED_URL, time.monotonic() + 1,
+                                               trace=trace, case='clean', launch=1) == row
+        assert requests == ['/json/list']
+    assert normal.http is original_http and trace.failures == 1 and list(trace.events) == []
+
+
+@pytest.mark.parametrize('payload', [b'private-invalid-json', b'{}',
+    b'[' + b' ' * normal.MAX_MESSAGE + b']'])
+def test_invalid_catalog_preserves_original_invalid_response_and_releases_module_reference(payload):
+    trace, original_http = diagnostic.Trace(), normal.http
+    with catalog_server(payload) as (port, requests):
+        with pytest.raises((normal.GateError, ValueError)) as caught:
+            diagnostic.discover_with_catalog(port, EXPECTED_URL, time.monotonic() + 1,
+                                              trace=trace, case='clean', launch=1)
+        assert requests == ['/json/list']
+    if isinstance(caught.value, normal.GateError):
+        assert (caught.value.stage, caught.value.reason) == ('page', 'invalid_response')
+    assert normal.http is original_http and trace.failures == 1 and list(trace.events) == []
+
+
+def test_target_catalog_is_bounded_and_keeps_exact_match_count_outside_output_rows():
+    rows = [dict(url='https://private.invalid/secret', type='page')] * 31 + [dict(url=EXPECTED_URL, type='page')]
+    result = diagnostic.catalog_flags(json.dumps(rows).encode(), 200, EXPECTED_URL)
+    assert result['entry_count'] == 32 and result['exact_expected_count'] == 1
+    assert (result['scanned_count'], result['dropped_count'], result['omitted_count']) == (32, 0, 24)
+    assert result['truncated'] and len(result['entries']) == diagnostic.MAX_CATALOG_ROWS
+    assert not any(row['exact_expected'] for row in result['entries'])
+    trace = diagnostic.Trace()
+    for case in range(diagnostic.TRACE_LIMIT):
+        trace.record('clean', 1, 'target_catalog', result, force=True)
+    value = diagnostic.diagnostic_report(normal.failure_report('page', 'timeout'), trace)
+    assert diagnostic.valid_trace(value) and len(json.dumps(value).encode()) < diagnostic.MAX_DIAGNOSTIC_BYTES
+    assert 'private' not in json.dumps(value)
+
+
+def test_over_limit_catalog_preserves_original_rejection_and_reports_unscanned_match_count_as_unknown():
+    trace, original_http = diagnostic.Trace(), normal.http
+    with catalog_server(json.dumps([dict(type='page', url=EXPECTED_URL)] * 33).encode()) as (port, requests):
+        with pytest.raises(normal.GateError) as caught:
+            diagnostic.discover_with_catalog(port, EXPECTED_URL, time.monotonic() + 1,
+                                              trace=trace, case='clean', launch=1)
+        assert (caught.value.stage, caught.value.reason) == ('page', 'invalid_response')
+        assert requests == ['/json/list']
+    assert normal.http is original_http and trace.failures == 1
+    event = trace.events[0]
+    assert (event['entry_count'], event['scanned_count'], event['dropped_count'], event['omitted_count']) == (33, 0, 33, 33)
+    assert event['exact_expected_count'] is None and event['entries'] == [] and diagnostic.valid_event(event)
+    event['exact_expected_count'] = 0
+    assert not diagnostic.valid_event(event)
+
+
+def test_catalog_observer_cannot_extend_shared_http_deadline():
+    trace, original_http = diagnostic.Trace(), normal.http
+    with catalog_server(b'', drip=True) as (port, requests):
+        start = time.monotonic()
+        with pytest.raises(normal.GateError) as caught:
+            diagnostic.discover_with_catalog(port, EXPECTED_URL, start + .04, trace=trace, case='clean', launch=1)
+        assert (caught.value.stage, caught.value.reason) == ('page', 'timeout')
+        assert time.monotonic() - start < .3 and requests == ['/json/list']
+    assert normal.http is original_http and not trace.events
+
+
+@pytest.mark.parametrize('field,value', [('scheme', 'https://private.invalid'), ('type', 'secret'), ('type', []),
+    ('path_identity', '/private/secret'), ('query_identity', 'token=private-secret'), ('same_origin', 1),
+    ('exact_expected', 'true'), ('url', EXPECTED_URL), ('id', 'private-id')])
+def test_target_catalog_schema_rejects_raw_identity_and_nonboolean_flags(field, value):
+    trace = diagnostic.Trace()
+    trace.record('clean', 1, 'target_catalog', diagnostic.catalog_flags(b'[{}]', 200, EXPECTED_URL))
+    event = json.loads(json.dumps(trace.events[0]))
+    assert diagnostic.valid_event(event)
+    event['entries'][0][field] = value
+    assert not diagnostic.valid_event(event)
 
 
 @pytest.mark.parametrize('text, modules, imported, bootloader', [

@@ -10,6 +10,10 @@ Windows 已冻结真实 EXE，随包 Office、MCP 和校园浏览器自检通过
 
 该诊断块已推送 d11a6e9，独立运行 50167003944 取得 Windows runner，但在冻结前的 FFmpeg 复用失败：固定旧 ZIP 摘要 3452e595… 与同版本替换后的正式 2.1.5 包不符；原检查正确拒绝未知字节，不能删除摘要校验。实际官方 asset 893993652、公开 ZIP 和 sidecar 及 PC 匿名下载一致为 c8d6da5b28738adc21278b08d2d54970b04098ac8ec3bc458c02cebe1fe44f6d，82,188,515 字节；沙箱另一次匿名独立下载同 SHA、完整 CRC 通过，六个固定文件唯一且两份构建配方与当前源码逐字节一致。已最小更新核验后的固定摘要，继续保持原生 verify_ffmpeg；旧 pin 首次提交在 01:33:51Z，正式资产同版本替换在 04:32:36Z，此后 pin 未更新，构成确证时间线。该轮 CLR 采集已 query_completed=true、时间/平台有效，但 EXE 未生成或执行，normal 报告缺失，空事件不证明产品无故障。内部回执已核 Actions digest，位于 `/private/tmp/sjtu-216-20261218/clr-context-d11a6e9-50167003944/`。
 
+固定归档修复已推送 97e013d，关联 216 项、3 子测试和当前/827 提交历史扫描通过。独立运行 50168122113 真实通过原生 FFmpeg、原 spec 全冻结及 Windows manifest，但正常启动门禁在原 110 秒内未匹配目标页面：trace 9.468 秒已匹配主窗、10 秒真实可见、29.015 秒 owned listener，target 一直 pending；最终 app_shell/bridge/real_readback 均 false，清理后 active=0。报告 stage=window 是循环中的原有错误位置，不代表主窗没有出现。CLR 查询完成、时间与平台有效、已知 PID=1，events=0；该轮没有进入正常关窗，不能证明之前 CLR 异常已解决。真正冻结目录与净化 JSON 已通过 Actions archive digest 验证，留存 `/private/tmp/sjtu-216-20261218/clr-context-97e013d-50168122113/`，archive SHA c31672522ba66a1b7d8233eeccb4cad7ef265dd9cb97ee6c690ebbf99c7cc57e。
+
+当前只读复核未发现可确证的 URL 规范化错误：产品与门禁共享生成器及 index 字节 SHA，独立诊断已使用同一 CI 调试租约。已补充复用原 /json/list 响应的净化 target_catalog，区分空目录、about:blank、路径/构建标识/type 不匹配；不增加 HTTP 请求，不改变匹配、原正文/bridge要求和期限。244 项、3 子测试通过；真实本机 HTTP 验证每次只有一个原目录请求、滴流保持原期限，observer/parser/logger失败不改变结果。超过32条不扫描、精确匹配计数 null，8行输出截断有准确 omitted 计数，normal 原 SHA a521401a… 保持。此被动诊断尚待新 Windows 原生目录分类，不据此猜测或扩展产品修改。Windows 主窗 CLR 异常和此独立 target 超时分别记账。
+
 同轮日志和 JSON 已在正确 PC 留存：`/private/tmp/sjtu-216-20261218/final-16c7e24-50162470549/`；各内部 artifact 的 Actions archive digest 与 CRC 已核验，原生失败回执在 `individual-16c7e24-50162470549-windows-release/`。稳定 2.1.5、其他 worktree、447 个原 MD/原件及日常 Mac 安装保留。下方“当前”仅为历史过程，以本节和后续新候选完整回执为准。
 
 # 2026-12-18 2.1.6 原生关闭故障接续（历史）
