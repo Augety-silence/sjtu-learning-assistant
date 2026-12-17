@@ -31,18 +31,20 @@ def test_oversized_response_stops_reading_at_limit_and_closes_owned_stream():
         client.close()
 
 
-def test_near_deadline_sets_remaining_http_timeout():
+def test_near_deadline_sets_remaining_http_timeout(monkeypatch):
+    # 配置传播使用可精确表示的时间；真实阻塞期限由后面的流式测试验证。
+    monkeypatch.setattr(time, 'monotonic', lambda: 128.0)
     seen = []
     def handle(request):
         seen.append(request.extensions['timeout'])
         return httpx.Response(200, json={'entities': []})
     client = SchoolApplicationClient([], transport=httpx.MockTransport(handle))
     try:
-        client.deadline = time.monotonic() + .2
+        client.deadline = 128.125
         response = client.request('GET', PORTAL + '/')
         assert response.json() == {'entities': []}
-        assert 0 < seen[0]['read'] <= .2
-        assert 0 < seen[0]['connect'] <= .2
+        assert seen[0]['read'] == .125
+        assert seen[0]['connect'] == .125
     finally:
         client.close()
 

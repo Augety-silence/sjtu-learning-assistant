@@ -82,7 +82,16 @@ class BackendTests(unittest.TestCase):
             time.sleep(.01)
         self.fail("worker did not reach expected state")
     def state(self, instance, expected):
-        self.wait(lambda: bool(instance.jobs()) and instance.jobs()[0]["state"] == expected)
+        observed = []
+        def ready():
+            nonlocal observed
+            jobs = instance.jobs()
+            observed = [(job["state"], job.get("error")) for job in jobs]
+            return bool(jobs) and jobs[0]["state"] == expected
+        try:
+            self.wait(ready)
+        except AssertionError:
+            self.fail(f"worker did not reach {expected}; observed states: {observed!r}")
     def disk(self, instance):
         # Match production readers: keep the observation under the writer's
         # companion lock so Windows cannot open a rename-in-progress target.
@@ -134,17 +143,33 @@ class BackendTests(unittest.TestCase):
     def test_scan_and_start_are_background_and_consent_gated(self):
         blocked = threading.Event()
         entered = threading.Event()
+        returned = threading.Event()
+        failures = []
         instance = self.create()
         def discover():
             entered.set()
-            blocked.wait(2)
+            blocked.wait()
             return iter(self.records)
         instance.discover_sources = discover
-        before = time.monotonic()
-        instance.scan()
-        self.assertLess(time.monotonic() - before, .5)
-        self.assertTrue(entered.wait(1))
-        blocked.set()
+        def scan():
+            try:
+                instance.scan()
+            except Exception as error:
+                failures.append(error)
+            finally:
+                returned.set()
+        caller = threading.Thread(target=scan, name="recording-scan-test")
+        caller.start()
+        try:
+            # 以“发现仍被阻塞时调用已返回”证明异步，不把 VM 的启动调度耗时当同步。
+            self.assertTrue(returned.wait(4))
+            self.assertFalse(failures)
+            self.assertTrue(entered.wait(1))
+            self.assertFalse(blocked.is_set())
+        finally:
+            blocked.set()
+            caller.join(4)
+        self.assertFalse(caller.is_alive())
         self.wait(lambda: bool(instance.jobs()))
         self.assertFalse(self.requests)
         with self.assertRaises(service.RecordingASRError):
