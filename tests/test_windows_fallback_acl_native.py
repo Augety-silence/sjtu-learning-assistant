@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+import subprocess
 from unittest import mock
 
 from scripts import verify_windows_fallback_startup as gate
@@ -35,9 +36,12 @@ class WindowsFallbackACLNativeTests(unittest.TestCase):
             config.write_text(json.dumps(gate.prepare_fixture(root)), encoding="utf-8")
             source = gate.ACL_SCRIPT.split("if ($Mode -eq 'deny') {", 1)[0]
             source += r"""
+$phase = 'baseline'
+try {
 $baseline = (Get-Acl -LiteralPath $cfg.denied).Sddl
 if (-not (Test-SyntheticAclRestored $baseline $baseline)) { throw 'Equal ACL rejected' }
 foreach ($change in @('mask', 'flags', 'owner', 'group', 'protected')) {
+    $phase = $change
     $raw = [System.Security.AccessControl.RawSecurityDescriptor]::new($baseline)
     switch ($change) {
         'mask' {$raw.DiscretionaryAcl[0].AccessMask = $raw.DiscretionaryAcl[0].AccessMask -bxor 2}
@@ -49,14 +53,29 @@ foreach ($change in @('mask', 'flags', 'owner', 'group', 'protected')) {
     $changed = $raw.GetSddlForm([System.Security.AccessControl.AccessControlSections]::All)
     if (Test-SyntheticAclRestored $changed $baseline) { throw 'Security change accepted' }
 }
+$phase = 'auto'
 $raw = [System.Security.AccessControl.RawSecurityDescriptor]::new($baseline)
 $raw.SetFlags($raw.ControlFlags -bxor 1024)
 $auto = $raw.GetSddlForm([System.Security.AccessControl.AccessControlSections]::All)
 if (-not (Test-SyntheticAclRestored $auto $baseline)) { throw 'Kernel inheritance bookkeeping rejected' }
 '{"ok":true}'
+} catch {
+    [ordered]@{ok=$false; phase=$phase; exception_type=$_.Exception.GetType().FullName;
+        hresult=$_.Exception.HResult} | ConvertTo-Json -Compress
+    exit 1
+}
 """
-            with mock.patch.object(gate, "ACL_SCRIPT", source):
-                gate.run_acl(config, "restore")
+            receipts = []
+            native_run = subprocess.run
+            def observe(*args, **kwargs):
+                result = native_run(*args, **kwargs)
+                receipts.append(result.stdout.decode("utf-8-sig").strip())
+                return result
+            with mock.patch.object(gate, "ACL_SCRIPT", source), mock.patch.object(gate.subprocess, "run", side_effect=observe):
+                try:
+                    gate.run_acl(config, "restore")
+                except gate.normal.GateError:
+                    self.fail(json.dumps([json.loads(item) for item in receipts], ensure_ascii=False))
 
 
 if __name__ == "__main__":
