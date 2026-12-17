@@ -63,7 +63,7 @@ class KnowledgeWikiTests(unittest.TestCase):
         original=self.archive/old
         original.write_bytes(b'unique source one')
         mirror=self.target/'Courses'/(old+'.md')
-        body='---\nsource: '+json.dumps(old,ensure_ascii=False)+'\nsource_sha256: '+digest(original.read_bytes())+'\n---\n'+mirror.read_text()
+        body='---\nsource: '+json.dumps(old,ensure_ascii=False)+'\nsource_sha256: '+digest(original.read_bytes())+'\n---\n'+mirror.read_text(encoding="utf-8")
         mirror.write_text(body, encoding="utf-8", newline="\n")
         self.state['items'][old].update(source_hash=digest(original.read_bytes()),mirror_hash=digest(body.encode()))
         self.marker.write_text(json.dumps(self.state))
@@ -86,7 +86,7 @@ class KnowledgeWikiTests(unittest.TestCase):
         pages=self.wiki._state()['courses'][group['id']]['pages']
         for page in pages:
             path=self.target/page['relative_path']
-            for link in re.findall(r'\]\(([^)]+)\)',path.read_text()):
+            for link in re.findall(r'\]\(([^)]+)\)',path.read_text(encoding="utf-8")):
                 self.assertTrue((path.parent/unquote(link)).is_file(),link)
         self.assertTrue(all((self.target/p).read_bytes()==data for p,data in old_bytes.items()))
         for identity in old_ids: self.assertTrue(self.knowledge.read(identity)['text'])
@@ -267,7 +267,7 @@ class KnowledgeWikiTests(unittest.TestCase):
             self.assertIn(doc["id"], pages[1]["source_ids"])
             for page in pages:
                 path = self.target / page["relative_path"]
-                for link in re.findall(r"\]\(([^)]+)\)", path.read_text()):
+                for link in re.findall(r"\]\(([^)]+)\)", path.read_text(encoding="utf-8")):
                     self.assertTrue((path.parent / unquote(link)).is_file(), link)
             item = next(x for x in self.wiki.browse()["items"] if x["id"] == self.group["id"])
             self.assertEqual(3, item["published_count"])
@@ -315,7 +315,7 @@ class KnowledgeWikiTests(unittest.TestCase):
         index_path = self.target / index["relative_path"]
         from urllib.parse import quote
         from sjtu_learning_assistant.knowledge_wiki import _hash
-        body = index_path.read_text().replace(quote(readable.name), legacy.name)
+        body = index_path.read_text(encoding="utf-8").replace(quote(readable.name), legacy.name)
         index_path.write_text(body, encoding="utf-8", newline="\n")
         index["sha256"] = _hash(body)
         self.wiki._persist(state)
@@ -358,7 +358,7 @@ class KnowledgeWikiTests(unittest.TestCase):
         state = self.wiki._state()
         page = state["courses"][group["id"]]["pages"][0]
         path = self.target / page["relative_path"]
-        legacy = path.read_text().replace("本版本发布时覆盖：", "当前 Wiki 发布来源：")
+        legacy = path.read_text(encoding="utf-8").replace("本版本发布时覆盖：", "当前 Wiki 发布来源：")
         path.write_text(legacy, encoding="utf-8", newline="\n")
         page["sha256"] = _hash(legacy)
         self.wiki._persist(state)
@@ -370,9 +370,9 @@ class KnowledgeWikiTests(unittest.TestCase):
         self.assertEqual(2, result["total_sources"])
         self.assertEqual("partial", result["status"])
         current = self.wiki._state()["courses"][group["id"]]["pages"][0]
-        self.assertIn("本版本发布时覆盖：", (self.target / current["relative_path"]).read_text())
-        self.assertNotIn("当前 Wiki 发布来源：", (self.target / current["relative_path"]).read_text())
-        self.assertEqual(legacy, path.read_text())
+        self.assertIn("本版本发布时覆盖：", (self.target / current["relative_path"]).read_text(encoding="utf-8"))
+        self.assertNotIn("当前 Wiki 发布来源：", (self.target / current["relative_path"]).read_text(encoding="utf-8"))
+        self.assertEqual(legacy, path.read_text(encoding="utf-8"))
 
 
 

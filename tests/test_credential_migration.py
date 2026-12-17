@@ -251,7 +251,7 @@ def test_desktop_startup_and_explicit_migration_use_distinct_authorization_paths
     from types import SimpleNamespace
     import sjtu_learning_assistant.credential_migration as migration
     import sjtu_learning_assistant.unified_keychain as unified
-    tree=ast.parse((Path(__file__).parents[1]/'desktop_app.py').read_text())
+    tree=ast.parse((Path(__file__).parents[1]/'desktop_app.py').read_text(encoding="utf-8"))
     node=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='_initialize_keychain')
     calls=[];initializations=[];external=[]
     local=object()

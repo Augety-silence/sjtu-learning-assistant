@@ -9,6 +9,9 @@ name: Windows local logs 2.1.5
   workflow_dispatch: {}
 permissions:
   contents: read
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: utf-8
 concurrency:
   group: windows-logs-2.1.5
   cancel-in-progress: false
