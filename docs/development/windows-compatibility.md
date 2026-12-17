@@ -376,3 +376,5 @@ af8208b 的完整运行 50115985326 中，通用检查成功：4092 项 Python�
 新restricted token设置owner为其TokenUser，保留原defaultDACL并为该user追加GENERIC_ALL允许ACE；原NULL DACL保持NULL，linked token不做此修正。父令牌owner/DACL指纹前后相等及Medium/elevated/admin全部继续严格核验，输出只含布尔与摘要。Medium/normal/policy专项147项通过；成功及固定失败均保存安全回读证据，原句柄释放和策略恢复逻辑保留。此代码结果尚须下一短程Windowsbootstrap和完整EXE实验核实。
 
 第三次短程50124110040的111项Windows回归通过。原生回读确认新token的owner=user、user默认允许ACE及Medium/非提升/非管理员组均正确，source和parent保持原指纹；退出码从0xC0000142变为2，但仍无report，不能称完整bootstrap通过。临时目录由提升parent创建，Medium标签本身不授予用户写入权限。追加仅对本次新建private目录的user `(OI)(CI)M` 权限，无递归、无替换ACL，不动外部资料目录；后续合成目录由它继承。155项专项通过，实际worker能否保存回执仍待下一Windows实验。
+
+第四次短程50125117714全部成功。worker自身与controller对worker的原生回读均为Medium、非提升、管理员组禁用，restricted方法与新token用户ACE有效；private目录写入回执成功，提升的source/parent指纹保持、策略缺席且未变化、自有worker树回收均为true。由前后实验确认，诊断器新token默认DACL缺用户ACE及其合成目录缺写权限是两处自身故障；这不等于朋友机器现场EXE失败根因。Mac同范围155项通过。最终提交仍需完整Win/Mac发行，真实EXE、Setup、fallback及公开资产下载不得沿用早期候选冒称成功。
