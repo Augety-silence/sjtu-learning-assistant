@@ -24,7 +24,7 @@ def main():
         source = source.replace("        $acl = Get-Acl -LiteralPath $item.path", "        $phase='get_acl'\n        $acl = Get-Acl -LiteralPath $item.path")
         source = source.replace("        $acl.SetSecurityDescriptorSddlForm", "        $phase='parse_sddl'\n        $acl.SetSecurityDescriptorSddlForm")
         source = source.replace("        Set-Acl -LiteralPath $item.path", "        $phase='set_acl'\n        Set-Acl -LiteralPath $item.path")
-        source = source.replace("        if ((Get-Acl -LiteralPath $item.path).Sddl", "        $phase='compare_sddl'\n        if ((Get-Acl -LiteralPath $item.path).Sddl")
+        source = source.replace("        if (-not (Test-SyntheticAclRestored", "        $phase='compare_sddl'\n        if (-not (Test-SyntheticAclRestored")
         source += r"""
 } catch {
     $inner = $_.Exception.InnerException

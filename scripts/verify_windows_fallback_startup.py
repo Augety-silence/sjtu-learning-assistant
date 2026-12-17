@@ -24,6 +24,23 @@ ACL_SCRIPT = r"""
 param([string]$Config, [string]$Mode)
 $ErrorActionPreference = 'Stop'
 $cfg = Get-Content -LiteralPath $Config -Raw | ConvertFrom-Json
+function Test-SyntheticAclRestored([string]$ActualSddl, [string]$OriginalSddl) {
+    $actual = [System.Security.AccessControl.RawSecurityDescriptor]::new($ActualSddl)
+    $original = [System.Security.AccessControl.RawSecurityDescriptor]::new($OriginalSddl)
+    # Set-Acl 会设置内核管理的 AutoInherited 位，只有此位可不同；实际权限必须完全一致。
+    $delta = [int]$actual.ControlFlags -bxor [int]$original.ControlFlags
+    if (($delta -ne 0) -and ($delta -ne 1024)) { return $false }
+    if (($actual.Owner.Value -cne $original.Owner.Value) -or
+        ($actual.Group.Value -cne $original.Group.Value) -or
+        ($null -eq $actual.DiscretionaryAcl) -or ($null -eq $original.DiscretionaryAcl)) {
+        return $false
+    }
+    $actualBytes = New-Object byte[] $actual.DiscretionaryAcl.BinaryLength
+    $originalBytes = New-Object byte[] $original.DiscretionaryAcl.BinaryLength
+    $actual.DiscretionaryAcl.GetBinaryForm($actualBytes, 0)
+    $original.DiscretionaryAcl.GetBinaryForm($originalBytes, 0)
+    return ([Convert]::ToBase64String($actualBytes) -ceq [Convert]::ToBase64String($originalBytes))
+}
 if ($Mode -eq 'deny') {
     $saved = @($cfg.acl_paths | ForEach-Object {
         @{path=$_; sddl=(Get-Acl -LiteralPath $_).Sddl}
@@ -49,7 +66,7 @@ if ($Mode -eq 'deny') {
         Set-Acl -LiteralPath $item.path -AclObject $acl
     }
     foreach ($item in $saved) {
-        if ((Get-Acl -LiteralPath $item.path).Sddl -cne $item.sddl) {
+        if (-not (Test-SyntheticAclRestored (Get-Acl -LiteralPath $item.path).Sddl $item.sddl)) {
             throw 'Synthetic ACL restoration did not match'
         }
     }
