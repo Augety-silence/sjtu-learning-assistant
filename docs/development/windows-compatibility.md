@@ -6,6 +6,8 @@
 
 采集器本轮未查询事件：windows-release 没有自己的作业时间，windows-preflight 的 GITHUB_ENV 不会传入另一个 job，空 --since 在查询前失败并被误归为 unsupported_context。防复发须在实际采集 job 初始化时间，分别报告缺失时间、无效时间、平台和查询失败；无事件不证明无故障。独立冻结诊断与正式 Release proof 分开，所有退出条件和原期限保持。两端完整验收和公开下载仍待下一候选；Mac 本轮未取得 runner，没有构建结果。
 
+d11a6e9 / 50167003944 独立诊断已确认事件查询能完成，但冻结前因 FFmpeg 复用固定旧发行 ZIP 摘要失效而阻断。正式 2.1.5 同版本替换后，应先以官方资产身份、公开 sidecar 和两处匿名独立下载核验新固定摘要，再核六个指定文件和当前配方字节；不得取消摘要检查或动态信任未知包。当前 ZIP 为 82,188,515 字节、c8d6da5b28738adc21278b08d2d54970b04098ac8ec3bc458c02cebe1fe44f6d，完整 CRC 和配方核验通过，原生 FFmpeg 仍须在 Windows 执行。这一失败发生在 EXE 执行前，不算产品 CLR 复测。
+
 ## 2026-12-17 Wiki 检索改造验收边界
 
 第二阶段记录见 [Wiki 检索改造](wiki-retrieval-stage2.md)。新路由为 Python 静态依赖；两端冻结规格已有知识资源、技能提示、AGENT.md、迁移文件，Windows 规格保留 WebView2 的架构 loader、pythonnet/CLR。MCP 冻结检查已扩展为合成 Wiki 地图→概念→原 MD，并继续拒绝越权调用；Mac本轮新冻结二进制已实际完成；Windows新冻结EXE仍待原生执行。

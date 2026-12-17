@@ -1,5 +1,6 @@
 """验证发行归档完整性、配方一致性和固定提取边界。"""
 import hashlib
+import io
 from pathlib import Path
 import tempfile
 import unittest
@@ -64,6 +65,42 @@ class FFmpegReuseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             reuse.extract_verified(self.archive, self.stage, root=self.root)
         self.assertEqual(sentinel.read_bytes(), b'preserve')
+
+    def test_current_replaced_release_remains_pinned_to_reviewed_archive(self):
+        self.assertEqual(reuse.URL, 'https://github.com/Augety-silence/sjtu-learning-assistant/releases/download/'
+                         'v2.1.5/SJTU-Learning-Assistant-2.1.5-Windows-x64-portable.zip')
+        self.assertEqual(reuse.ARCHIVE_SHA256, 'c8d6da5b28738adc21278b08d2d54970b04098ac8ec3bc458c02cebe1fe44f6d')
+        self.assertEqual(reuse.FILES, ('build-manifest.json', 'bin/ffmpeg.exe', 'licenses/COPYING.LGPLv2.1',
+                                     'source/FFmpeg-n7.1.3.tar.gz', 'source/build_ffmpeg.sh', 'source/verify_ffmpeg.py'))
+
+    def test_main_downloads_fixed_archive_then_runs_original_native_verifier(self):
+        downloaded = b'fixed download bytes'
+        order = []
+        def extract(archive, stage):
+            self.assertEqual(archive.read_bytes(), downloaded)
+            self.assertEqual(stage, self.stage)
+            order.append('extract_verified')
+        def run(command, *, check):
+            self.assertEqual(command, [reuse.sys.executable, str(reuse.ROOT / 'scripts/verify_ffmpeg.py'),
+                                       '--stage', str(self.stage)])
+            self.assertTrue(check)
+            order.append('original_native_verifier')
+        with patch.object(reuse.sys, 'platform', 'win32'), \
+                patch.object(reuse.urllib.request, 'urlopen', return_value=io.BytesIO(downloaded)) as fetch, \
+                patch.object(reuse, 'extract_verified', side_effect=extract), \
+                patch.object(reuse.subprocess, 'run', side_effect=run):
+            self.assertEqual(reuse.main(['--archive', str(self.archive), '--stage', str(self.stage)]), 0)
+        fetch.assert_called_once_with(reuse.URL, timeout=60)
+        self.assertEqual(order, ['extract_verified', 'original_native_verifier'])
+
+    def test_main_digest_rejection_cannot_reach_native_verifier_or_create_stage(self):
+        # 实际 extract_verified 对未知归档的摘要拒绝必须保留，不能自动接受服务器新摘要。
+        with patch.object(reuse.sys, 'platform', 'win32'), \
+                patch.object(reuse.urllib.request, 'urlopen', return_value=io.BytesIO(b'unknown replacement')), \
+                patch.object(reuse.subprocess, 'run') as native, self.assertRaisesRegex(ValueError, '摘要'):
+            reuse.main(['--archive', str(self.archive), '--stage', str(self.stage)])
+        native.assert_not_called()
+        self.assertFalse(self.stage.exists())
 
 
 if __name__ == '__main__':

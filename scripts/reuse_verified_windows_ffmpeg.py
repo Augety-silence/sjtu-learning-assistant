@@ -12,7 +12,10 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 URL = 'https://github.com/Augety-silence/sjtu-learning-assistant/releases/download/v2.1.5/SJTU-Learning-Assistant-2.1.5-Windows-x64-portable.zip'
-ARCHIVE_SHA256 = '3452e59563cd840b9d2d31e6e8303c66c8e2e202e22da5c6b2bbfb8ce021dfca'
+# v2.1.5 同版本替换后重新核验：asset 893993652，82188515 bytes，
+# 2026-12-17T04:32:36Z。官方资产 metadata、公开 sidecar 与两端独立下载一致；
+# 仍固定完整 ZIP 摘要，不能按实时 metadata 动态信任后续替换的资产。
+ARCHIVE_SHA256 = 'c8d6da5b28738adc21278b08d2d54970b04098ac8ec3bc458c02cebe1fe44f6d'
 MAX_ARCHIVE = 100 * 1024 * 1024
 FILES = ('build-manifest.json', 'bin/ffmpeg.exe', 'licenses/COPYING.LGPLv2.1',
          'source/FFmpeg-n7.1.3.tar.gz', 'source/build_ffmpeg.sh', 'source/verify_ffmpeg.py')

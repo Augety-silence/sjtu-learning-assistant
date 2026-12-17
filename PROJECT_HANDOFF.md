@@ -8,6 +8,8 @@ Windows 已冻结真实 EXE，随包 Office、MCP 和校园浏览器自检通过
 
 本轮证明文件拖放改造尚未解决整个主窗关闭异常；具体 CLR 类型和栈仍未知。新增采集器返回 unsupported_context 的确证原因是 windows-release 未初始化自身开始时间，错误地只在 windows-preflight 设置；不同作业的 GITHUB_ENV 不共享，空 --since 在查询前失败。已补齐实际作业时间和五种上下文错误分类，缺上下文仍保留 PID/CLR 退出确证；独立冻结诊断已接入 always 采集、normal_report 包装解析及真正冻结目录保留，范围文件另行写入，不遮蔽已有诊断。关联 213 项、3 子测试通过，编译、YAML 和差异检查通过。独立诊断不作为正式 Release proof，尚待真实执行，tag 在取得证据期间保持。
 
+该诊断块已推送 d11a6e9，独立运行 50167003944 取得 Windows runner，但在冻结前的 FFmpeg 复用失败：固定旧 ZIP 摘要 3452e595… 与同版本替换后的正式 2.1.5 包不符；原检查正确拒绝未知字节，不能删除摘要校验。实际官方 asset 893993652、公开 ZIP 和 sidecar 及 PC 匿名下载一致为 c8d6da5b28738adc21278b08d2d54970b04098ac8ec3bc458c02cebe1fe44f6d，82,188,515 字节；沙箱另一次匿名独立下载同 SHA、完整 CRC 通过，六个固定文件唯一且两份构建配方与当前源码逐字节一致。已最小更新核验后的固定摘要，继续保持原生 verify_ffmpeg；旧 pin 首次提交在 01:33:51Z，正式资产同版本替换在 04:32:36Z，此后 pin 未更新，构成确证时间线。该轮 CLR 采集已 query_completed=true、时间/平台有效，但 EXE 未生成或执行，normal 报告缺失，空事件不证明产品无故障。内部回执已核 Actions digest，位于 `/private/tmp/sjtu-216-20261218/clr-context-d11a6e9-50167003944/`。
+
 同轮日志和 JSON 已在正确 PC 留存：`/private/tmp/sjtu-216-20261218/final-16c7e24-50162470549/`；各内部 artifact 的 Actions archive digest 与 CRC 已核验，原生失败回执在 `individual-16c7e24-50162470549-windows-release/`。稳定 2.1.5、其他 worktree、447 个原 MD/原件及日常 Mac 安装保留。下方“当前”仅为历史过程，以本节和后续新候选完整回执为准。
 
 # 2026-12-18 2.1.6 原生关闭故障接续（历史）
