@@ -3,6 +3,7 @@ from copy import deepcopy
 import ctypes
 from ctypes import wintypes
 import json
+import struct
 from types import SimpleNamespace
 
 import pytest
@@ -12,6 +13,12 @@ from scripts import verify_windows_medium_startup as medium
 
 def token_state():
     return dict(elevated=False, integrity_rid=8192, admin_enabled=False)
+
+
+def security_state():
+    return dict(owner_is_user=True, owner_is_admin=False, default_dacl_null=False,
+                default_dacl_user_allow=True, default_dacl_user_generic_all=True,
+                owner_sha256='a' * 64, default_dacl_sha256='b' * 64)
 
 
 def launch_result():
@@ -103,6 +110,7 @@ class FakeAPI:
             TerminateJobObject=self.terminate_job, TerminateProcess=self.terminate_process,
             WaitForSingleObject=self.wait, GetCurrentProcess=lambda: 999)
         self.security = SimpleNamespace(CreateProcessAsUserW=self.spawn)
+        self.process_security = lambda _process: security_state()
 
     def spawn(self, *args):
         info = args[-1]._obj
@@ -183,6 +191,7 @@ def test_linked_token_cleanup_failure_cannot_leak_untransferred_token():
     api.kernel = SimpleNamespace(GetCurrentProcess=lambda: 999)
     api.security = SimpleNamespace(OpenProcessToken=fill_source, GetTokenInformation=linked, DuplicateTokenEx=duplicate)
     api.close, api.state = close, lambda _token: token_state()
+    api.security_summary = lambda _token: security_state()
     with pytest.raises(medium.MediumError, match='handle_close_failed'): api.medium_token()
     assert closed == [2, 1, 3]
 
@@ -249,3 +258,145 @@ def test_bootstrap_cli_reports_separate_check_name(tmp_path, monkeypatch):
     assert medium.main(['--bootstrap-only', '--bundle', str(tmp_path / 'unused'),
                         '--output', str(output)]) == 2
     assert json.loads(output.read_text(encoding='utf-8'))['check'] == 'windows_medium_bootstrap'
+
+
+class SecurityAPI(medium.WindowsAPI):
+    """只模拟 token 信息与 ACL 原生返回，验证修改目标和内存所有权。"""
+    user = b'\x01\x01' + b'\x00' * 5 + b'\x05' + struct.pack('<I', 123)
+    admin = b'\x01\x02' + b'\x00' * 5 + b'\x05' + struct.pack('<II', 32, 544)
+
+    def __init__(self, *, null=False, failure=None):
+        self.failure, self.events, self.allocations = failure, [], []
+        self.admin_buffer = ctypes.create_string_buffer(self.admin)
+        source = dict(owner=self.admin, dacl=None if null else self.acl([self.ace(self.admin, 0x10000000)]))
+        self.tokens = {1: deepcopy(source), 3: deepcopy(source)}
+        self.kernel = SimpleNamespace(LocalFree=self.free, GetCurrentProcess=lambda: 999,
+                                      CloseHandle=lambda handle: self.events.append(('close', self.value(handle))) or True)
+        self.security = SimpleNamespace(IsValidSid=lambda _sid: True, GetLengthSid=self.length,
+            EqualSid=lambda one, two: self.sid_data(one) == self.sid_data(two),
+            SetTokenInformation=self.set_info, SetEntriesInAclW=self.merge,
+            OpenProcessToken=lambda _p, _a, out: setattr(out._obj, 'value', 1) or True,
+            GetTokenInformation=lambda _t, _k, out, _s, _r: setattr(out._obj, 'value', None) or False,
+            CreateRestrictedToken=lambda *args: setattr(args[-1]._obj, 'value', 3) or True)
+
+    @staticmethod
+    def value(handle): return getattr(handle, 'value', handle)
+
+    def sid(self, _text): return ctypes.c_void_p(ctypes.addressof(self.admin_buffer))
+
+    def length(self, sid): return 8 + 4 * ctypes.c_ubyte.from_address(self.value(sid) + 1).value
+
+    def sid_data(self, sid): return ctypes.string_at(self.value(sid), self.length(sid))
+
+    @staticmethod
+    def ace(sid, mask): return struct.pack('<BBHI', 0, 0, 8 + len(sid), mask) + sid
+
+    @staticmethod
+    def acl(aces): return struct.pack('<BBHHH', 2, 0, 8 + sum(map(len, aces)), len(aces), 0) + b''.join(aces)
+
+    def info(self, token, kind):
+        source = self.tokens[self.value(token)]
+        data = {1: self.user, 4: source['owner'], 6: source['dacl']}[kind]
+        prefix = ctypes.sizeof(medium.SID_POINTER)
+        buffer = ctypes.create_string_buffer(prefix + (len(data) if data is not None else 0))
+        if data is not None:
+            pointer = ctypes.addressof(buffer) + prefix
+            ctypes.c_void_p.from_buffer(buffer).value = pointer
+            ctypes.memmove(pointer, data, len(data))
+        return buffer
+
+    def state(self, token):
+        return token_state() if self.value(token) == 3 else dict(elevated=True, integrity_rid=12288, admin_enabled=True)
+
+    def set_info(self, token, kind, value, _size):
+        self.events.append(('set', self.value(token), kind))
+        if kind == 25: return True
+        if (kind, self.failure) in ((4, 'owner'), (6, 'dacl')): return False
+        pointer = value._obj.pointer
+        if kind == 4: self.tokens[self.value(token)]['owner'] = self.sid_data(pointer)
+        if kind == 6:
+            self.tokens[self.value(token)]['dacl'] = ctypes.string_at(pointer, medium.ACL_HEADER.from_address(pointer).size)
+        return True
+
+    def merge(self, count, entry, original, target):
+        self.events.append(('merge',)); value = entry._obj
+        assert (count, value.permissions, value.mode, value.inheritance) == (1, 0x10000000, 1, 0)
+        assert (value.trustee.form, value.trustee.kind) == (0, 1)
+        header = medium.ACL_HEADER.from_address(original)
+        body = ctypes.string_at(original + 8, header.size - 8)
+        extra = self.ace(self.sid_data(value.trustee.sid), value.permissions)
+        data = struct.pack('<BBHHH', 2, 0, header.size + len(extra), header.count + 1, 0) + body + extra
+        buffer = ctypes.create_string_buffer(data); self.allocations.append(buffer)
+        target._obj.value = ctypes.addressof(buffer)
+        return 5 if self.failure == 'merge' else 0
+
+    def free(self, handle):
+        pointer = self.value(handle)
+        if pointer != ctypes.addressof(self.admin_buffer):
+            self.events.append(('free-acl',))
+            return pointer if self.failure == 'free' else None
+        self.events.append(('free-sid',)); return None
+
+
+def test_new_restricted_token_owner_and_dacl_change_preserves_source_and_native_limits():
+    api = SecurityAPI(); original = deepcopy(api.tokens[1])
+    handle, method, evidence = api.medium_token()
+    assert (handle, method) == (3, 'restricted')
+    assert evidence['source_unchanged'] and api.tokens[1] == original
+    assert evidence['new_before']['owner_is_admin'] and not evidence['new_before']['owner_is_user']
+    assert evidence['new_after']['owner_is_user'] and not evidence['new_after']['owner_is_admin']
+    assert evidence['new_after']['default_dacl_user_generic_all']
+    assert evidence['new_token_after'] == token_state()
+    assert api.tokens[3]['dacl'][8:].startswith(original['dacl'][8:])
+    assert [event for event in api.events if event[0] == 'set'] == [('set', 3, 25), ('set', 3, 4), ('set', 3, 6)]
+    assert ('free-acl',) in api.events
+    assert 'S-1-' not in json.dumps(evidence)
+
+
+def test_null_default_dacl_remains_null_and_only_new_owner_changes():
+    api = SecurityAPI(null=True)
+    _, _, evidence = api.medium_token()
+    assert evidence['new_before']['default_dacl_null'] and evidence['new_after']['default_dacl_null']
+    assert api.tokens[1]['dacl'] is None and api.tokens[3]['dacl'] is None
+    assert ('merge',) not in api.events and ('set', 3, 6) not in api.events
+
+
+@pytest.mark.parametrize('failure,code', [('owner', 'owner_normalization_failed'),
+    ('merge', 'default_dacl_merge_failed'), ('dacl', 'default_dacl_normalization_failed'), ('free', 'acl_free_failed')])
+def test_security_native_failure_never_passes_and_frees_new_acl_and_token(failure, code):
+    api = SecurityAPI(failure=failure); original = deepcopy(api.tokens[1])
+    with pytest.raises(medium.MediumError) as caught: api.medium_token()
+    assert caught.value.code == code
+    assert api.tokens[1] == original and ('close', 1) in api.events and ('close', 3) in api.events
+    assert ('free-acl',) in api.events if failure != 'owner' else ('merge',) not in api.events
+
+
+def test_parent_security_change_fails_and_still_checks_policy(tmp_path, monkeypatch):
+    api = FakeAPI(); queries = []
+    def security(_process):
+        value = security_state(); queries.append(True)
+        if len(queries) > 1: value['owner_sha256'] = 'c' * 64
+        return value
+    api.process_security = security
+    api.medium_token = lambda: (_ for _ in ()).throw(medium.MediumError('token', 'restricted_token_failed'))
+    snapshots = []
+    monkeypatch.setattr(medium, 'WindowsAPI', lambda: api)
+    monkeypatch.setattr(medium, 'policy_snapshot', lambda: snapshots.append(True) or {})
+    with pytest.raises(medium.MediumError) as caught: medium.controller(tmp_path / 'bundle', tmp_path)
+    assert caught.value.code == 'parent_security_changed' and len(snapshots) == 2
+    assert caught.value.evidence['parent_security_unchanged'] is False
+
+
+def test_failed_worker_exit_keeps_safe_token_security_readbacks(tmp_path, monkeypatch):
+    api = FakeAPI(); evidence = dict(source_unchanged=True, new_after=security_state())
+    api.medium_token = lambda: (3, 'restricted', evidence)
+    api.process_state = lambda _process: token_state()
+    worker = SimpleNamespace(info=SimpleNamespace(process=10), wait=lambda: 3221225794, close=lambda: None)
+    monkeypatch.setattr(medium, 'WindowsAPI', lambda: api)
+    monkeypatch.setattr(medium, 'OwnedMediumWorker', lambda *_args: worker)
+    monkeypatch.setattr(medium, 'policy_snapshot', lambda: {})
+    monkeypatch.setattr(medium.subprocess, 'run', lambda *_args, **_kwargs: None)
+    with pytest.raises(medium.MediumError) as caught: medium.controller(tmp_path / 'bundle', tmp_path, bootstrap_only=True)
+    assert caught.value.code == 'report_missing_exit_3221225794'
+    assert caught.value.evidence['token_security'] == evidence
+    assert caught.value.evidence['parent_security_unchanged'] and caught.value.evidence['controller_policy_unchanged']

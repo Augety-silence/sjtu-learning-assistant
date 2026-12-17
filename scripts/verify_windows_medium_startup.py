@@ -29,6 +29,7 @@ MAX_WAIT_MS = 125_000
 class MediumError(RuntimeError):
     def __init__(self, stage, code):
         self.stage, self.code = stage, code
+        self.evidence = {}
         super().__init__(code)
 
 
@@ -38,6 +39,29 @@ class SID_ATTRIBUTES(ctypes.Structure):
 
 class TOKEN_GROUPS(ctypes.Structure):
     _fields_ = [('count', wintypes.DWORD), ('groups', SID_ATTRIBUTES * 1)]
+
+
+class SID_POINTER(ctypes.Structure):
+    _fields_ = [('pointer', ctypes.c_void_p)]
+
+
+class ACL_HEADER(ctypes.Structure):
+    _fields_ = [('revision', ctypes.c_ubyte), ('reserved', ctypes.c_ubyte),
+               ('size', ctypes.c_uint16), ('count', ctypes.c_uint16), ('reserved2', ctypes.c_uint16)]
+
+
+class ACE_HEADER(ctypes.Structure):
+    _fields_ = [('kind', ctypes.c_ubyte), ('flags', ctypes.c_ubyte), ('size', ctypes.c_uint16)]
+
+
+class TRUSTEE(ctypes.Structure):
+    _fields_ = [('multiple', ctypes.c_void_p), ('operation', ctypes.c_int),
+               ('form', ctypes.c_int), ('kind', ctypes.c_int), ('sid', ctypes.c_void_p)]
+
+
+class EXPLICIT_ACCESS(ctypes.Structure):
+    _fields_ = [('permissions', ctypes.c_uint32), ('mode', ctypes.c_int),
+               ('inheritance', ctypes.c_uint32), ('trustee', TRUSTEE)]
 
 
 def require_medium(state):
@@ -75,11 +99,14 @@ class WindowsAPI:
             'SetTokenInformation': ([wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD], wintypes.BOOL),
             'ConvertStringSidToSidW': ([wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_void_p)], wintypes.BOOL),
             'GetLengthSid': ([ctypes.c_void_p], wintypes.DWORD),
+            'IsValidSid': ([ctypes.c_void_p], wintypes.BOOL),
             'EqualSid': ([ctypes.c_void_p, ctypes.c_void_p], wintypes.BOOL),
             'GetSidSubAuthorityCount': ([ctypes.c_void_p], ctypes.POINTER(ctypes.c_ubyte)),
             'GetSidSubAuthority': ([ctypes.c_void_p, wintypes.DWORD], ctypes.POINTER(wintypes.DWORD)),
             'DuplicateTokenEx': ([wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.POINTER(wintypes.HANDLE)], wintypes.BOOL),
             'CreateRestrictedToken': ([wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p, ctypes.POINTER(wintypes.HANDLE)], wintypes.BOOL),
+            'SetEntriesInAclW': ([wintypes.ULONG, ctypes.POINTER(EXPLICIT_ACCESS), ctypes.c_void_p,
+                                 ctypes.POINTER(ctypes.c_void_p)], wintypes.DWORD),
             'CreateProcessAsUserW': ([wintypes.HANDLE, wintypes.LPCWSTR, wintypes.LPWSTR, ctypes.c_void_p, ctypes.c_void_p, wintypes.BOOL, wintypes.DWORD, ctypes.c_void_p, wintypes.LPCWSTR, ctypes.POINTER(normal.STARTUPINFO), ctypes.POINTER(normal.PROCESSINFO)], wintypes.BOOL),
         }
         for name, (args, result) in signatures.items():
@@ -149,11 +176,127 @@ class WindowsAPI:
         finally:
             self.close(token)
 
+    @staticmethod
+    def bounded(buffer, pointer, size):
+        begin = ctypes.addressof(buffer)
+        if (not pointer or size < 0 or pointer < begin or pointer + size > begin + len(buffer)):
+            raise MediumError('token', 'security_information_invalid')
+
+    def sid_bytes(self, buffer, pointer):
+        self.bounded(buffer, pointer, 8)
+        count = ctypes.c_ubyte.from_address(pointer + 1).value
+        if count > 15:
+            raise MediumError('token', 'security_information_invalid')
+        self.bounded(buffer, pointer, 8 + count * 4)
+        if not self.security.IsValidSid(pointer):
+            raise MediumError('token', 'security_information_invalid')
+        size = self.security.GetLengthSid(pointer)
+        if size != 8 + count * 4:
+            raise MediumError('token', 'security_information_invalid')
+        return ctypes.string_at(pointer, size)
+
+    def security_summary(self, token):
+        # 所有 SID/ACL 指针只在持有其 GetTokenInformation 缓冲区时读取。
+        user_buffer, owner_buffer, dacl_buffer = (self.info(token, kind) for kind in (1, 4, 6))
+        if any(len(buffer) < ctypes.sizeof(SID_POINTER) for buffer in (user_buffer, owner_buffer, dacl_buffer)):
+            raise MediumError('token', 'security_information_invalid')
+        user = SID_POINTER.from_buffer(user_buffer).pointer
+        owner = SID_POINTER.from_buffer(owner_buffer).pointer
+        dacl = SID_POINTER.from_buffer(dacl_buffer).pointer
+        self.sid_bytes(user_buffer, user)
+        owner_bytes = self.sid_bytes(owner_buffer, owner)
+        user_allow, user_all = False, False
+        if dacl:
+            self.bounded(dacl_buffer, dacl, ctypes.sizeof(ACL_HEADER))
+            header = ACL_HEADER.from_address(dacl)
+            if header.size < ctypes.sizeof(ACL_HEADER):
+                raise MediumError('token', 'security_information_invalid')
+            self.bounded(dacl_buffer, dacl, header.size)
+            acl_bytes = ctypes.string_at(dacl, header.size)
+            cursor = ctypes.sizeof(ACL_HEADER)
+            for _ in range(header.count):
+                if cursor + ctypes.sizeof(ACE_HEADER) > header.size:
+                    raise MediumError('token', 'security_information_invalid')
+                ace = ACE_HEADER.from_address(dacl + cursor)
+                if ace.size < ctypes.sizeof(ACE_HEADER) or cursor + ace.size > header.size:
+                    raise MediumError('token', 'security_information_invalid')
+                if ace.kind == 0:  # ACCESS_ALLOWED_ACE；原 ACL 的其它 ACE 由系统完整保留。
+                    if ace.size < 16:
+                        raise MediumError('token', 'security_information_invalid')
+                    sid = dacl + cursor + 8
+                    sid_data = self.sid_bytes(dacl_buffer, sid)
+                    if 8 + len(sid_data) > ace.size:
+                        raise MediumError('token', 'security_information_invalid')
+                    mask = ctypes.c_uint32.from_address(dacl + cursor + 4).value
+                    if not ace.flags & 0x08 and self.security.EqualSid(sid, user):
+                        user_allow |= bool(mask)
+                        user_all |= bool(mask & 0x10000000)
+                cursor += ace.size
+        else:
+            acl_bytes = b'NULL_DACL'
+        admin = self.sid('S-1-5-32-544')
+        try:
+            owner_is_admin = bool(self.security.EqualSid(owner, admin))
+        finally:
+            if self.kernel.LocalFree(admin):
+                raise MediumError('cleanup', 'sid_free_failed')
+        return dict(owner_is_user=bool(self.security.EqualSid(owner, user)), owner_is_admin=owner_is_admin,
+                    default_dacl_null=dacl is None, default_dacl_user_allow=user_allow,
+                    default_dacl_user_generic_all=user_all,
+                    owner_sha256=hashlib.sha256(owner_bytes).hexdigest(),
+                    default_dacl_sha256=hashlib.sha256(acl_bytes).hexdigest())
+
+    def process_security(self, process):
+        token = wintypes.HANDLE()
+        if not self.security.OpenProcessToken(process, 0x8, ctypes.byref(token)):
+            raise MediumError('token', 'process_token_unavailable')
+        try:
+            return self.security_summary(token)
+        finally:
+            self.close(token)
+
+    def normalize_restricted_security(self, token):
+        # 只修改新 restricted token；不修改父令牌、文件 ACL 或系统桌面 ACL。
+        user_buffer, dacl_buffer = self.info(token, 1), self.info(token, 6)
+        if min(len(user_buffer), len(dacl_buffer)) < ctypes.sizeof(SID_POINTER):
+            raise MediumError('token', 'security_information_invalid')
+        user = SID_POINTER.from_buffer(user_buffer).pointer
+        self.sid_bytes(user_buffer, user)
+        owner = SID_POINTER(user)
+        if not self.security.SetTokenInformation(token, 4, ctypes.byref(owner), ctypes.sizeof(owner)):
+            raise MediumError('token', 'owner_normalization_failed')
+        dacl = SID_POINTER.from_buffer(dacl_buffer).pointer
+        if not dacl:  # NULL DACL 已允许全部访问，必须保持其原语义。
+            return
+        self.bounded(dacl_buffer, dacl, ctypes.sizeof(ACL_HEADER))
+        size = ACL_HEADER.from_address(dacl).size
+        if size < ctypes.sizeof(ACL_HEADER):
+            raise MediumError('token', 'security_information_invalid')
+        self.bounded(dacl_buffer, dacl, size)
+        entry = EXPLICIT_ACCESS()
+        entry.permissions, entry.mode, entry.inheritance = 0x10000000, 1, 0  # GENERIC_ALL / GRANT_ACCESS / NO_INHERITANCE
+        entry.trustee.form, entry.trustee.kind, entry.trustee.sid = 0, 1, user  # TRUSTEE_IS_SID / TRUSTEE_IS_USER
+        new_acl = ctypes.c_void_p()
+        try:
+            if self.security.SetEntriesInAclW(1, ctypes.byref(entry), dacl, ctypes.byref(new_acl)) != 0:
+                raise MediumError('token', 'default_dacl_merge_failed')
+            if not new_acl.value:
+                raise MediumError('token', 'default_dacl_merge_failed')
+            default = SID_POINTER(new_acl.value)
+            if not self.security.SetTokenInformation(token, 6, ctypes.byref(default), ctypes.sizeof(default)):
+                raise MediumError('token', 'default_dacl_normalization_failed')
+        finally:
+            if new_acl.value and self.kernel.LocalFree(new_acl):
+                raise MediumError('cleanup', 'acl_free_failed')
+
     def medium_token(self):
         source, token, linked = wintypes.HANDLE(), wintypes.HANDLE(), wintypes.HANDLE()
         if not self.security.OpenProcessToken(self.kernel.GetCurrentProcess(), TOKEN_ACCESS, ctypes.byref(source)):
             raise MediumError('token', 'source_token_unavailable')
+        evidence = {}
         try:
+            evidence['source_before'] = self.security_summary(source)
+            evidence['source_token'] = self.state(source)
             returned = wintypes.DWORD()
             available = self.security.GetTokenInformation(source, 19, ctypes.byref(linked), ctypes.sizeof(linked), ctypes.byref(returned))
             method = 'linked'
@@ -178,8 +321,25 @@ class WindowsAPI:
                 finally:
                     if self.kernel.LocalFree(medium):
                         raise MediumError('cleanup', 'sid_free_failed')
-            require_medium(self.state(token))
-        except BaseException:
+            evidence['new_before'] = self.security_summary(token)
+            evidence['new_token_before'] = self.state(token)
+            if method == 'restricted':
+                self.normalize_restricted_security(token)
+            evidence['new_after'] = self.security_summary(token)
+            evidence['new_token_after'] = self.state(token)
+            evidence['source_after'] = self.security_summary(source)
+            evidence['source_unchanged'] = evidence['source_before'] == evidence['source_after']
+            evidence['normalization_applied'] = method == 'restricted'
+            if not evidence['source_unchanged']:
+                raise MediumError('token', 'source_security_changed')
+            current = evidence['new_after']
+            if method == 'restricted' and (current['owner_is_user'] is not True
+                    or not (current['default_dacl_null'] or current['default_dacl_user_generic_all'])):
+                raise MediumError('token', 'security_normalization_unconfirmed')
+            require_medium(evidence['new_token_after'])
+        except BaseException as error:
+            if isinstance(error, MediumError):
+                error.evidence['token_security'] = evidence
             self.close_all(token, linked, source)
             raise
         # 仅在其它句柄全部释放后转移令牌所有权；释放失败仍回收待移交令牌。
@@ -188,7 +348,7 @@ class WindowsAPI:
         except BaseException:
             self.close(token)
             raise
-        return token.value, method
+        return token.value, method, evidence
 
 
 def policy_snapshot():
@@ -289,8 +449,8 @@ class OwnedMediumWorker:
             if not self.job or not api.kernel.SetInformationJobObject(self.job, 9, ctypes.byref(limits), ctypes.sizeof(limits)):
                 raise MediumError('spawn', 'job_creation_failed')
             startup = normal.STARTUPINFO(); startup.cb = ctypes.sizeof(startup)
-            # 由系统选择此令牌可访问的桌面；不能强行指定提升宿主的默认桌面。
-            # 仅用于合成 CI worker，不改交互桌面的 ACL 或产品启动。
+            # NULL 继承父进程的 desktop/window station；它不保证新令牌可访问。
+            # 本次实验只修正新令牌的 owner/default DACL，不改系统桌面 ACL。
             startup.desktop = None
             arguments = ctypes.create_unicode_buffer(subprocess.list2cmdline(command))
             environment = ctypes.create_unicode_buffer('\0'.join(f'{k}={v}' for k, v in sorted(env.items(), key=lambda pair: pair[0].casefold())) + '\0\0')
@@ -442,52 +602,72 @@ def validate_bootstrap_result(value):
 
 def controller(bundle, private, *, bootstrap_only=False):
     api, worker, token = WindowsAPI(), None, None
+    token_security, parent_before, parent_after = {}, None, None
+    parent_unchanged, policy_unchanged = False, False
     before = policy_snapshot()
     if before:
         raise MediumError('policy', 'existing_debug_policy')
     try:
-        token, method = api.medium_token()
-        report_path = private / 'medium-worker.json'
-        # 只为本次自有合成资料目录设置 Medium 完整性标签。
-        subprocess.run(['icacls.exe', str(private), '/setintegritylevel', '(OI)(CI)M', '/Q'],
-                       check=True, timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        env = normal.isolated_environment(private, private / 'unused-profile', normal.reserve_port())
-        env.update(GITHUB_ACTIONS='true', PYTHONUTF8='1', PYTHONIOENCODING='utf-8')
-        command = worker_command(bundle, report_path, bootstrap_only=bootstrap_only)
-        worker = OwnedMediumWorker(api, token, command, env, private)
-        controller_worker_token = require_medium(api.process_state(worker.info.process))
-        code = worker.wait()
-        if report_path.is_symlink() or not report_path.is_file() or not 0 < report_path.stat().st_size <= normal.MAX_MESSAGE:
-            raise MediumError('worker', f'report_missing_exit_{code}')
-        value = json.loads(report_path.read_text(encoding='utf-8'))
-        if code != 0:
-            if type(value) is not dict:
-                raise MediumError('worker', 'invalid_worker_result')
-            stage, reason = value.get('stage'), value.get('code')
-            proof = value.get('native_proof', {})
-            if stage is None and type(proof) is dict:
-                stage, reason = proof.get('stage'), proof.get('reason')
-            if type(stage) is str and type(reason) is str and len(stage) < 40 and len(reason) < 80 and stage.replace('_', '').isalnum() and reason.replace('_', '').isalnum():
-                raise MediumError(stage, reason)
-            raise MediumError('worker', 'worker_failed')
-        if bootstrap_only:
-            validate_bootstrap_result(value)
-        else:
-            validate_worker_result(value)
-        if value['worker_token'] != controller_worker_token:
-            raise MediumError('token', 'worker_token_readback_mismatch')
-        value.update(token_method=method, controller_worker_token=controller_worker_token)
-    finally:
         try:
-            if worker is not None:
-                worker.close()
+            parent_before = api.process_security(api.kernel.GetCurrentProcess())
+            token, method, token_security = api.medium_token()
+            report_path = private / 'medium-worker.json'
+            # 只为本次自有合成资料目录设置 Medium 完整性标签。
+            subprocess.run(['icacls.exe', str(private), '/setintegritylevel', '(OI)(CI)M', '/Q'],
+                           check=True, timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            env = normal.isolated_environment(private, private / 'unused-profile', normal.reserve_port())
+            env.update(GITHUB_ACTIONS='true', PYTHONUTF8='1', PYTHONIOENCODING='utf-8')
+            command = worker_command(bundle, report_path, bootstrap_only=bootstrap_only)
+            worker = OwnedMediumWorker(api, token, command, env, private)
+            controller_worker_token = require_medium(api.process_state(worker.info.process))
+            code = worker.wait()
+            if report_path.is_symlink() or not report_path.is_file() or not 0 < report_path.stat().st_size <= normal.MAX_MESSAGE:
+                raise MediumError('worker', f'report_missing_exit_{code}')
+            value = json.loads(report_path.read_text(encoding='utf-8'))
+            if code != 0:
+                if type(value) is not dict:
+                    raise MediumError('worker', 'invalid_worker_result')
+                stage, reason = value.get('stage'), value.get('code')
+                proof = value.get('native_proof', {})
+                if stage is None and type(proof) is dict:
+                    stage, reason = proof.get('stage'), proof.get('reason')
+                if type(stage) is str and type(reason) is str and len(stage) < 40 and len(reason) < 80 and stage.replace('_', '').isalnum() and reason.replace('_', '').isalnum():
+                    raise MediumError(stage, reason)
+                raise MediumError('worker', 'worker_failed')
+            if bootstrap_only:
+                validate_bootstrap_result(value)
+            else:
+                validate_worker_result(value)
+            if value['worker_token'] != controller_worker_token:
+                raise MediumError('token', 'worker_token_readback_mismatch')
+            value.update(token_method=method, controller_worker_token=controller_worker_token)
         finally:
             try:
-                api.close(token)
+                if worker is not None:
+                    worker.close()
             finally:
-                if before != policy_snapshot():
-                    raise MediumError('policy', 'policy_changed')
-    value.update(controller_policy_unchanged=True, owned_worker_tree_reaped=True)
+                try:
+                    api.close(token)
+                finally:
+                    try:
+                        if parent_before is not None:
+                            parent_after = api.process_security(api.kernel.GetCurrentProcess())
+                            parent_unchanged = parent_before == parent_after
+                            if not parent_unchanged:
+                                raise MediumError('token', 'parent_security_changed')
+                    finally:
+                        policy_unchanged = before == policy_snapshot()
+                        if not policy_unchanged:
+                            raise MediumError('policy', 'policy_changed')
+    except MediumError as error:
+        error.evidence.setdefault('token_security', token_security)
+        error.evidence.update(parent_security_before=parent_before, parent_security_after=parent_after,
+                              parent_security_unchanged=parent_unchanged,
+                              controller_policy_unchanged=policy_unchanged)
+        raise
+    value.update(controller_policy_unchanged=policy_unchanged, owned_worker_tree_reaped=True,
+                 token_security=token_security, parent_security_before=parent_before,
+                 parent_security_after=parent_after, parent_security_unchanged=parent_unchanged)
     return value
 
 
@@ -512,6 +692,7 @@ def main(argv=None):
                 report = controller(bundle, Path(temporary), bootstrap_only=args.bootstrap_only)
     except MediumError as error:
         report = dict(ok=False, stage=error.stage, code=error.code)
+        report.update(error.evidence)
     except Exception:
         report = dict(ok=False, stage='environment', code='unexpected_failure')
     report.update(check='windows_medium_bootstrap' if args.bootstrap_only else 'windows_medium_experiment',
