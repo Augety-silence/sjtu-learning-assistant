@@ -31,6 +31,11 @@ class ReleaseWindowsPreflightTests(unittest.TestCase):
         self.assertIn('$PSNativeCommandUseErrorActionPreference = $true', step)
         self.assertNotIn('continue-on-error', step)
         self.assertIn('build/windows-medium-startup.json', build.split('      - name: Preserve frozen Windows campus native checks', 1)[1])
+        fallback = build.split('      - name: Verify real EXE recovery from an unwritable old WebView2 directory\n', 1)[1].split('      - name:', 1)[0]
+        self.assertIn("if: ${{ !cancelled() && steps.windows_build.conclusion == 'success' }}", fallback)
+        self.assertNotIn('continue-on-error', fallback)
+        self.assertNotIn('medium', fallback)
+        self.assertIn('id: windows_build', build.split('      - name: Preserve frozen candidate', 1)[0])
 
     def test_acl_and_native_checks_run_before_migration_and_full_suite(self):
         position = self.preflight.index(self.name)

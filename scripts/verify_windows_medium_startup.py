@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts import verify_windows_normal_startup as normal
@@ -465,6 +466,159 @@ def owned_window_snapshot(native):
     return counts
 
 
+def fixed_control_flags(text):
+    return dict(loading_text=any(word in text for word in ('正在检查', '正在初始化', '正在加载', '加载中')),
+                failure_text=any(word in text for word in ('界面启动失败', 'WebView2 初始化失败', 'WebView2 初始化超时')))
+
+
+def control_snapshot(native, hwnd, deadline):
+    flags = dict(children=0, unowned_children=0, chrome_children=0, webview_children=0, text_observed=0,
+                 text_timeouts=0, loading_text=False, failure_text=False, complete=False)
+    callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    deadline = min(deadline, time.monotonic() + .25)
+    def inspect(child, _):
+        if flags['children'] >= 32 or time.monotonic() >= deadline:
+            return False
+        flags['children'] += 1
+        kind = ctypes.create_unicode_buffer(256)
+        native.user.GetClassNameW(child, kind, len(kind))
+        flags['chrome_children'] += kind.value.startswith('Chrome_')
+        flags['webview_children'] += 'webview' in kind.value.casefold()
+        pid = wintypes.DWORD()
+        native.user.GetWindowThreadProcessId(child, ctypes.byref(pid))
+        if native._process_identity(pid.value) is None:
+            # 只计严格主窗口的后代类别；Job外broker控件不读取正文。
+            flags['unowned_children'] += 1
+            return True
+        text, result = ctypes.create_unicode_buffer(1025), ctypes.c_size_t()
+        timeout = max(1, min(25, int((deadline - time.monotonic()) * 1000)))
+        if native.user.SendMessageTimeoutW(child, 0xD, len(text), ctypes.addressof(text),
+                                          0x3, timeout, ctypes.byref(result)):
+            flags['text_observed'] += bool(text.value)
+            for key, value in fixed_control_flags(text.value).items():
+                flags[key] |= value
+        else:
+            flags['text_timeouts'] += 1
+        return True
+    native.user.EnumChildWindows.argtypes = [wintypes.HWND, callback_type, wintypes.LPARAM]
+    native.user.EnumChildWindows.restype = wintypes.BOOL
+    native.user.EnumChildWindows(hwnd, callback_type(inspect), 0)
+    flags['complete'] = flags['children'] < 32 and time.monotonic() < deadline
+    return flags
+
+
+def browser_process_snapshot(native, port, deadline):
+    # 只读私有Job的PID列表；不扫描其它进程，不输出映像路径或命令行。
+    result = dict(available=False, browser_processes=0, command_lines_readable=0, debug_flag_processes=0,
+                  query_failures=0, complete=False)
+    buffer = ctypes.create_string_buffer(8 + 512 * ctypes.sizeof(ctypes.c_size_t))
+    if not native.kernel.QueryInformationJobObject(native.job, 3, buffer, len(buffer), None):
+        return result
+    assigned, count = ctypes.c_uint32.from_buffer(buffer).value, ctypes.c_uint32.from_buffer(buffer, 4).value
+    if count > 512 or count > assigned:
+        return result
+    result['available'] = True
+    query = ctypes.WinDLL('ntdll', use_last_error=True).NtQueryInformationProcess
+    query.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.ULONG, ctypes.POINTER(wintypes.ULONG)]
+    query.restype = ctypes.c_int32
+    class UnicodeString(ctypes.Structure):
+        _fields_ = [('length', ctypes.c_uint16), ('maximum', ctypes.c_uint16), ('buffer', ctypes.c_void_p)]
+    for number in range(count):
+        if time.monotonic() >= deadline:
+            return result
+        pid = ctypes.c_size_t.from_buffer(buffer, 8 + number * ctypes.sizeof(ctypes.c_size_t)).value
+        image = native._process_identity(pid)
+        if image is None or image.name.casefold() != 'msedgewebview2.exe':
+            continue
+        result['browser_processes'] += 1
+        handle = native.kernel.OpenProcess(0x1000, False, pid)
+        if not handle:
+            result['query_failures'] += 1
+            continue
+        try:
+            member = wintypes.BOOL()
+            if not native.kernel.IsProcessInJob(handle, native.job, ctypes.byref(member)) or not member.value:
+                result['query_failures'] += 1
+                continue
+            length = wintypes.ULONG()
+            query(handle, 60, None, 0, ctypes.byref(length))
+            if not ctypes.sizeof(UnicodeString) < length.value <= 65536:
+                result['query_failures'] += 1
+                continue
+            command = ctypes.create_string_buffer(length.value)
+            if query(handle, 60, command, len(command), ctypes.byref(length)) != 0:
+                result['query_failures'] += 1
+                continue
+            value = UnicodeString.from_buffer(command)
+            WindowsAPI.bounded(command, value.buffer, value.length)
+            if value.length % 2:
+                result['query_failures'] += 1
+                continue
+            text = ctypes.string_at(value.buffer, value.length).decode('utf-16-le', errors='replace')
+            result['command_lines_readable'] += 1
+            result['debug_flag_processes'] += bool(re.search(r'(?:^|[\s"])--remote-debugging-port=' + str(port) + r'(?:$|[\s"])', text))
+        except MediumError:
+            result['query_failures'] += 1
+        finally:
+            if not native.kernel.CloseHandle(handle):
+                result['query_failures'] += 1
+    result['complete'] = True
+    return result
+
+
+def native_known_folder_probes():
+    # 原生目录可能与隔离env不同；只请求打开权限，不创建或枚举内容。
+    shell, ole, kernel = (ctypes.WinDLL(name, use_last_error=True) for name in ('shell32', 'ole32', 'kernel32'))
+    shell.SHGetKnownFolderPath.argtypes = [ctypes.c_void_p, wintypes.DWORD, wintypes.HANDLE, ctypes.POINTER(wintypes.LPWSTR)]
+    shell.SHGetKnownFolderPath.restype = ctypes.c_int32
+    ole.CoTaskMemFree.argtypes, ole.CoTaskMemFree.restype = [ctypes.c_void_p], None
+    kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                                  wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    kernel.CreateFileW.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes, kernel.CloseHandle.restype = [wintypes.HANDLE], wintypes.BOOL
+    probes = {}
+    for name, guid, env_name in (('profile', '5e6c858f-0e22-4760-9afe-ea3317b67173', 'USERPROFILE'),
+                                ('local_appdata', 'f1b32785-6fba-4fcf-9d55-7b8e7f157091', 'LOCALAPPDATA')):
+        identifier, path = ctypes.create_string_buffer(uuid.UUID(guid).bytes_le), wintypes.LPWSTR()
+        data = dict(resolved=False, matches_isolated_env=False, list_directory_ok=False, add_file_access_ok=False)
+        try:
+            status = shell.SHGetKnownFolderPath(identifier, 0x4000, None, ctypes.byref(path))  # DONT_VERIFY，不创建目录。
+            if status != 0 or not path.value:
+                data['resolve_hresult'] = int(status)
+                continue
+            data['resolved'] = True
+            data['matches_isolated_env'] = os.path.normcase(path.value) == os.path.normcase(os.environ.get(env_name, ''))
+            for field, rights in (('list_directory_ok', 1), ('add_file_access_ok', 2)):
+                handle = kernel.CreateFileW(path.value, rights, 7, None, 3, 0x02000000, None)
+                if handle is None or handle == ctypes.c_void_p(-1).value:
+                    data[field + '_winerror'] = int(ctypes.get_last_error())
+                else:
+                    data[field] = True
+                    if not kernel.CloseHandle(handle):
+                        data['handle_close_failed'] = True
+        finally:
+            probes[name] = data
+            if path:
+                ole.CoTaskMemFree(ctypes.cast(path, ctypes.c_void_p))
+    return probes
+
+
+def passive_runtime_snapshot(native, hwnd, port, deadline):
+    result = {}
+    from scripts.diagnose_windows_normal_startup import TracedOwnedWindowsProcess
+    for name, action in (
+        ('browser', lambda: browser_process_snapshot(native, port, min(deadline, time.monotonic() + .1))),
+        ('controls', lambda: control_snapshot(native, hwnd, deadline)),
+        ('ipv4', lambda: TracedOwnedWindowsProcess.listener_flags(native, normal.socket.AF_INET, port, min(deadline, time.monotonic() + .1))),
+        ('ipv6', lambda: TracedOwnedWindowsProcess.listener_flags(native, normal.socket.AF_INET6, port, min(deadline, time.monotonic() + .1))),
+    ):
+        try:
+            result[name] = action()
+        except Exception as error:
+            result[name] = dict(available=False, **safe_error_info(error))
+    return result
+
+
 def startup_events(root):
     events = []
     pattern = re.compile(r'frontend-startup stage=(bootstrap|mapping|filtering|navigating|rendering) '
@@ -508,7 +662,17 @@ def safe_failed_worker_evidence(value):
             'argv_no_parameters', 'app_shell', 'bridge_ready', 'real_bridge_readback', 'window_and_page_owned',
             'strict_window_seen', 'listener_owned', 'render_ready', 'binary_version_matches',
             'error_type', 'winerror', 'cleanup_error_type', 'cleanup_winerror', 'secondary_error_type',
-            'secondary_winerror', 'temporary_directory_cleaned', 'controller_policy_expected'}
+            'secondary_winerror', 'temporary_directory_cleaned', 'controller_policy_expected',
+            'runtime_snapshots', 'elapsed_ms', 'browser', 'controls', 'ipv4', 'ipv6', 'available', 'complete',
+            'browser_processes', 'command_lines_readable', 'debug_flag_processes', 'query_failures',
+            'children', 'unowned_children', 'chrome_children', 'webview_children', 'text_observed', 'text_timeouts', 'loading_text',
+            'failure_text', 'table_available', 'listeners_on_port', 'owned_webview_listeners', 'loopback_listeners',
+            'wildcard_listeners', 'owned_webview_loopback_listeners', 'native_known_folder_probes', 'profile',
+            'local_appdata', 'resolved', 'matches_isolated_env', 'list_directory_ok', 'add_file_access_ok',
+            'list_directory_ok_winerror', 'add_file_access_ok_winerror', 'resolve_hresult', 'handle_close_failed',
+            'close_stage', 'close_code', 'close_error_type', 'close_winerror', 'close_remaining_ms',
+            'close_message_observed', 'close_message_sent', 'close_message_winerror', 'close_active_processes',
+            'close_process_exit_available', 'close_process_exit_code'}
         if type(data) is dict:
             return {key: cleaned for key, item in data.items() if key in allowed
                     and (cleaned := clean(item, depth + 1)) is not None}
@@ -519,7 +683,10 @@ def safe_failed_worker_evidence(value):
             'native_proof', 'original_policy_noop', 'strict_window_seen', 'listener_owned', 'render_ready',
             'binary_version_matches', 'normal_closed', 'owned_children_reaped', 'error_type', 'winerror',
             'cleanup_error_type', 'cleanup_winerror', 'secondary_error_type', 'secondary_winerror',
-            'temporary_directory_cleaned', 'controller_policy_expected')
+            'temporary_directory_cleaned', 'controller_policy_expected', 'runtime_snapshots', 'native_known_folder_probes',
+            'close_stage', 'close_code', 'close_error_type', 'close_winerror', 'close_remaining_ms',
+            'close_message_observed', 'close_message_sent', 'close_message_winerror', 'close_active_processes',
+            'close_process_exit_available', 'close_process_exit_code')
     return {key: clean(value[key]) for key in keys if key in value}
 
 
@@ -590,9 +757,14 @@ def run_window_diagnostic(api, bundle, expected_version, *, diagnostic_port=None
     report = dict(ok=False, binary_version_matches=True, version=expected_version,
                   executable_sha256=normal.file_hash(application), strict_window_seen=False,
                   listener_owned=False, render_ready=False, normal_closed=False, owned_children_reaped=False,
-                  original_policy_noop=False, exe_tokens=[], window_snapshots=[])
+                  original_policy_noop=False, exe_tokens=[], window_snapshots=[], runtime_snapshots=[])
     native, client, hwnd = None, None, None
     stage, phase = 'spawn', 'observation'
+    try:
+        report['native_known_folder_probes'] = native_known_folder_probes()
+    except Exception as error:
+        report['native_known_folder_probes'] = dict(available=False, **safe_error_info(error))
+    last_runtime_snapshot, started = float('-inf'), time.monotonic()
     try:
         with tempfile.TemporaryDirectory(prefix='sjtu-medium-window-') as temporary:
             private = Path(temporary)
@@ -632,6 +804,10 @@ def run_window_diagnostic(api, bundle, expected_version, *, diagnostic_port=None
                 target = None
                 while target is None:
                     normal.remaining(observation_deadline, stage)
+                    if time.monotonic() - last_runtime_snapshot >= 3:
+                        last_runtime_snapshot = time.monotonic()
+                        report['runtime_snapshots'].append(dict(elapsed_ms=int((time.monotonic() - started) * 1000),
+                            **passive_runtime_snapshot(native, hwnd, port, observation_deadline)))
                     report['listener_owned'] = native.owns_listener(port)
                     if report['listener_owned']:
                         try:
@@ -659,16 +835,39 @@ def run_window_diagnostic(api, bundle, expected_version, *, diagnostic_port=None
                 if client is not None:
                     client.close()
                 if native is not None:
+                    send = getattr(native.user, 'SendMessageTimeoutW', None)
+                    report['close_message_observed'] = False
+                    def observed_send(*args):
+                        outcome = send(*args)
+                        if args[1] == 0x10:
+                            report.update(close_message_observed=True, close_message_sent=bool(outcome))
+                            if not outcome:
+                                report['close_message_winerror'] = int(ctypes.get_last_error())
+                        return outcome
                     try:
                         if hwnd is not None:
+                            report['close_remaining_ms'] = max(0, int((deadline - time.monotonic()) * 1000))
+                            if send is not None:
+                                native.user.SendMessageTimeoutW = observed_send
                             native.normal_close(hwnd, deadline)
                             report['normal_closed'] = True
                     except normal.GateError as error:
+                        report.update(close_stage=error.stage, close_code=error.reason, **safe_error_info(error, 'close_'))
                         if report.get('ok') is True or 'code' not in report:
                             report.update(stage=error.stage, code=error.reason)
                             report.update(safe_error_info(error))
                         report['ok'] = False
                     finally:
+                        if send is not None:
+                            native.user.SendMessageTimeoutW = send
+                        try:
+                            report['close_active_processes'] = native.active_count()
+                            exit_code = wintypes.DWORD()
+                            report['close_process_exit_available'] = bool(native.kernel.GetExitCodeProcess(native.info.process, ctypes.byref(exit_code)))
+                            if report['close_process_exit_available']:
+                                report['close_process_exit_code'] = int(exit_code.value)
+                        except Exception:
+                            report['close_process_exit_available'] = False
                         report['owned_children_reaped'] = native.cleanup()
                         if not report['owned_children_reaped']:
                             report.update(ok=False, stage='cleanup', code='cleanup_failed')
@@ -979,6 +1178,7 @@ def controller(bundle, private, *, bootstrap_only=False, diagnostic_version=None
     parent_unchanged, policy_unchanged = False, False
     private_granted = False
     parent_context, failed_evidence = None, {}
+    parent_known_folders = None
     lease, leased_policy = None, None
     lease_restored, leased_policy_unchanged = False, False
     before = policy_snapshot()
@@ -988,6 +1188,11 @@ def controller(bundle, private, *, bootstrap_only=False, diagnostic_version=None
         try:
             parent_before = api.process_security(api.kernel.GetCurrentProcess())
             parent_context = api.desktop_context()
+            if diagnostic_version is not None:
+                try:
+                    parent_known_folders = native_known_folder_probes()
+                except Exception as error:
+                    parent_known_folders = dict(available=False, **safe_error_info(error))
             token, method, token_security = api.medium_token()
             report_path = private / 'medium-worker.json'
             api.grant_private_directory(token, private)
@@ -1082,14 +1287,15 @@ def controller(bundle, private, *, bootstrap_only=False, diagnostic_version=None
                               private_directory_user_modify_granted=private_granted,
                               controller_desktop_context=parent_context, ci_policy_experiment=diagnostic_ci_policy,
                               controller_policy_lease_restored=lease_restored,
-                              leased_policy_unchanged=leased_policy_unchanged)
+                              leased_policy_unchanged=leased_policy_unchanged,
+                              controller_known_folder_probes=parent_known_folders)
         raise
     value.update(controller_policy_unchanged=policy_unchanged, owned_worker_tree_reaped=True,
                  token_security=token_security, parent_security_before=parent_before,
                  parent_security_after=parent_after, parent_security_unchanged=parent_unchanged,
                  private_directory_user_modify_granted=private_granted, controller_desktop_context=parent_context)
     value.update(ci_policy_experiment=diagnostic_ci_policy, controller_policy_lease_restored=lease_restored,
-                 leased_policy_unchanged=leased_policy_unchanged)
+                 leased_policy_unchanged=leased_policy_unchanged, controller_known_folder_probes=parent_known_folders)
     return value
 
 

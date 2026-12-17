@@ -390,3 +390,7 @@ af8208b 的完整运行 50115985326 中，通用检查成功：4092 项 Python�
 47709be 的短程 50133225569：两组旧 2.1.5 便携包摘要及真实 PE 版本核对通过，继承和显式桌面均实际为 winsta0/default。两组都有正确归属的可见 WindowsForms 主窗口，initial/gui token 为 Medium、非提升、管理员组禁用，elevation_type=1、logon SID enabled；CDP 拥有监听为 false。原 Noop、source/parent/policy 保持与自有进程树回收为 true。不能再按该回执推断主窗口不存在，也没有证据支持继续更换桌面。
 
 两组均未成为诊断成功：观察阶段用完 30 秒后关窗无剩余时间，外层清理异常又覆盖此前 page/timeout。修复仅为诊断预留原期限内的关窗时间，保留首次错误并增加固定异常类型；正式 110/125 秒不变。下一组仅验证 controller 对确切应用借用已有 CI 调试租约能否使 listener 出现，worker 自身仍需真实 Noop，租约关闭后原快照必须相等。此实验不进入普通产品、不以旧包证明新版本发布。Mac 163 项相关测试、Linux 275 项/361 子测试及 Windows 127 项 storage/protocol/Medium 测试通过。
+
+d81b2c0 的 50135540465 仍为 page/timeout：确切 app 的临时 controller 调试租约实际安装、指纹匹配且恢复，主窗口/Medium/Noop/source/parent 保持，CDP listener 仍 false。临时目录清理和进程树回收均 true；不能只按“已有窗口”宣称前端可用，也不能据调试租约失败认定普通产品必须写策略。新增旧包诊断的 179 项专项通过，补 Edge 进程/精确参数、Chrome 后代控件、只读原生目录权限、IPv6 与 WM_CLOSE 回执；原文、命令行和路径不输出。完整 2.1.6 运行 50137659553 已绑定 d81b2c0，Mac 15 ARM64 已开始实际构建；后续观测提交不改活动标签。
+
+验收器失败应继续收取独立恢复结果：后续 Release 的 fallback 以实际 Windows build 成功且未取消为条件，即使 Medium 实验失败也执行；保留所有失败状态，publish 的全部 required jobs 成功条件不变。源码推送、诊断、冻结、安装和公开发行各自记账。

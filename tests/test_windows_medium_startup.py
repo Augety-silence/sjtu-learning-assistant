@@ -689,3 +689,122 @@ def test_unknown_exception_names_and_messages_are_not_reported():
     class PrivateSecretException(Exception): pass
     error = PrivateSecretException('private account secret path'); error.winerror = 5
     assert medium.safe_error_info(error) == dict(error_type='Exception', winerror=5)
+
+
+def test_control_words_report_only_fixed_booleans():
+    assert medium.fixed_control_flags('正在检查本地界面，界面启动失败；private-user-path') == dict(loading_text=True, failure_text=True)
+    assert 'private-user' not in json.dumps(medium.fixed_control_flags('private-user-path'))
+
+
+def test_strict_main_window_broker_children_are_counted_without_reading_unowned_text(monkeypatch):
+    import time
+    monkeypatch.setattr(medium.ctypes, 'WINFUNCTYPE', lambda *_args: lambda function: function, raising=False)
+    def enumerate_children(_hwnd, callback, _data): return callback(123, 0)
+    def kind(_hwnd, buffer, _size): buffer.value = 'Chrome_RenderWidgetHostHWND'; return 1
+    def forbidden(*_args): raise AssertionError('Job外子控件正文不应读取')
+    native = SimpleNamespace(_process_identity=lambda _pid: None,
+        user=SimpleNamespace(EnumChildWindows=enumerate_children, GetClassNameW=kind,
+            GetWindowThreadProcessId=lambda _hwnd, output: setattr(output._obj, 'value', 456), SendMessageTimeoutW=forbidden))
+    result = medium.control_snapshot(native, 99, time.monotonic() + 1)
+    assert result['children'] == result['unowned_children'] == result['chrome_children'] == 1
+    assert result['text_observed'] == 0 and result['complete']
+
+
+@pytest.mark.parametrize('port,failed', [(3030, False), (30301, False), (3030, True)])
+def test_job_browser_command_line_reports_only_exact_flag_and_closes_handle(monkeypatch, port, failed):
+    from pathlib import Path
+    closed = []
+    def job(_job, _kind, buffer, _size, _unused):
+        ctypes.c_uint32.from_buffer(buffer).value = 1
+        ctypes.c_uint32.from_buffer(buffer, 4).value = 1
+        ctypes.c_size_t.from_buffer(buffer, 8).value = 123
+        return True
+    def member(_process, _job, target): target._obj.value = True; return True
+    native = SimpleNamespace(job=9, _process_identity=lambda _pid: Path('msedgewebview2.exe'),
+        kernel=SimpleNamespace(QueryInformationJobObject=job, OpenProcess=lambda *_args: 10,
+                               IsProcessInJob=member, CloseHandle=lambda handle: closed.append(handle) or True))
+    class UnicodeString(ctypes.Structure):
+        _fields_ = [('length', ctypes.c_uint16), ('maximum', ctypes.c_uint16), ('buffer', ctypes.c_void_p)]
+    command = ('msedgewebview2.exe --remote-debugging-port=' + str(port) + ' private-user-path').encode('utf-16-le')
+    class Query:
+        def __call__(self, _handle, kind, buffer, _size, length):
+            assert kind == 60
+            length._obj.value = ctypes.sizeof(UnicodeString) + len(command)
+            if buffer is None: return -1073741820
+            if failed: return -1073741790
+            address = ctypes.addressof(buffer) + ctypes.sizeof(UnicodeString)
+            value = UnicodeString(len(command), len(command), address)
+            ctypes.memmove(buffer, ctypes.byref(value), ctypes.sizeof(value))
+            ctypes.memmove(address, command, len(command)); return 0
+    monkeypatch.setattr(medium.ctypes, 'WinDLL', lambda *_args, **_kwargs: SimpleNamespace(NtQueryInformationProcess=Query()), raising=False)
+    import time
+    result = medium.browser_process_snapshot(native, 3030, time.monotonic() + 2)
+    assert result['available'] and result['browser_processes'] == 1 and closed == [10]
+    assert result['command_lines_readable'] == (0 if failed else 1)
+    assert result['debug_flag_processes'] == int(port == 3030 and not failed)
+    assert result['query_failures'] == int(failed) and 'private-user' not in json.dumps(result)
+
+
+def test_native_known_folders_only_probe_open_existing_and_free_paths(monkeypatch):
+    freed, closed, calls = [], [], []
+    def folder(_guid, flags, token, output):
+        assert flags == 0x4000 and token is None
+        output._obj.value = '/physical/private-account/profile'; return 0
+    def create(path, rights, share, _security, disposition, flags, _template):
+        calls.append((rights, share, disposition, flags))
+        return 10 if rights == 1 else ctypes.c_void_p(-1).value
+    shell = SimpleNamespace(SHGetKnownFolderPath=folder)
+    ole = SimpleNamespace(CoTaskMemFree=lambda pointer: freed.append(pointer.value))
+    kernel = SimpleNamespace(CreateFileW=create, CloseHandle=lambda handle: closed.append(handle) or True)
+    monkeypatch.setattr(medium.ctypes, 'WinDLL', lambda name, **_kwargs: {'shell32': shell, 'ole32': ole, 'kernel32': kernel}[name], raising=False)
+    monkeypatch.setattr(medium.ctypes, 'get_last_error', lambda: 5, raising=False)
+    result = medium.native_known_folder_probes()
+    assert len(freed) == 2 and closed == [10, 10]
+    assert calls == [(1, 7, 3, 0x02000000), (2, 7, 3, 0x02000000)] * 2
+    assert all(item['resolved'] and item['list_directory_ok'] and not item['add_file_access_ok'] for item in result.values())
+    assert all(item['add_file_access_ok_winerror'] == 5 for item in result.values())
+    assert 'private-account' not in json.dumps(result)
+
+
+def test_runtime_evidence_preserves_counts_and_filters_original_text():
+    value = dict(runtime_snapshots=[dict(elapsed_ms=100, browser=dict(available=True, browser_processes=0,
+        command_line='private-account-command'), controls=dict(chrome_children=0, loading_text=True,
+        raw_text='private-account-control'), ipv6=dict(table_available=True, owned_webview_listeners=1))],
+        native_known_folder_probes=dict(profile=dict(resolved=True, add_file_access_ok=False, add_file_access_ok_winerror=5,
+                                                   original_path='/private-account')))
+    result = medium.safe_failed_worker_evidence(value)
+    assert result['runtime_snapshots'][0]['ipv6']['owned_webview_listeners'] == 1
+    assert result['native_known_folder_probes']['profile']['add_file_access_ok_winerror'] == 5
+    assert 'private-account' not in json.dumps(result)
+
+
+def test_original_close_message_failure_observed_without_overwriting_page_timeout(tmp_path, monkeypatch):
+    from scripts import windows_ci_webview2_policy as policy
+    api = FakeAPI(); api.process_state = lambda _process: token_state(); api.kernel.OpenProcess = lambda *_args: 10
+    bundle = tmp_path / 'bundle'; bundle.mkdir(); (bundle / medium.APPLICATION).write_bytes(b'synthetic executable')
+    index = bundle / 'index.html'; index.write_bytes(b'synthetic frontend')
+    class Native(medium.normal.OwnedWindowsProcess):
+        def __init__(self, *_args):
+            self.info = SimpleNamespace(process=10, pid=100); self.ci_policy = policy._NoopLease()
+            self.user = SimpleNamespace(GetWindowThreadProcessId=lambda _hwnd, target: setattr(target._obj, 'value', 100),
+                SendMessageTimeoutW=lambda *_args: False)
+            self.kernel = SimpleNamespace(GetExitCodeProcess=lambda _handle, value: setattr(value._obj, 'value', 259) or True)
+        def active_count(self): return 1
+        def window(self): return 123
+        def cleanup(self): return True
+    def remaining(_deadline, stage, _cap=3):
+        if stage == 'page': raise medium.normal.GateError('page', 'timeout')
+        return 2
+    monkeypatch.setattr(medium, 'native_known_folder_probes', lambda: {})
+    monkeypatch.setattr(medium, 'binary_version', lambda _application: '2.1.5')
+    monkeypatch.setattr(medium.normal, 'frontend_snapshot', lambda _bundle: (index, {}))
+    monkeypatch.setattr(medium.normal, 'OwnedWindowsProcess', Native)
+    monkeypatch.setattr(medium, 'owned_window_snapshot', lambda _native: dict(owned=1, visible=1, winforms=1))
+    monkeypatch.setattr(medium.normal, 'remaining', remaining)
+    monkeypatch.setattr(medium.ctypes, 'get_last_error', lambda: 1460, raising=False)
+    report = medium.run_window_diagnostic(api, bundle, '2.1.5', diagnostic_port=3030)
+    assert (report['stage'], report['code']) == ('page', 'timeout')
+    assert report['close_stage'] == 'close' and report['close_code'] == 'normal_close_failed'
+    assert report['close_message_observed'] and report['close_message_sent'] is False
+    assert report['close_message_winerror'] == 1460 and report['close_remaining_ms'] > 0
+    assert report['close_process_exit_code'] == 259 and report['owned_children_reaped']

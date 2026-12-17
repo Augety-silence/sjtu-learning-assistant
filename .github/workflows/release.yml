@@ -310,6 +310,7 @@ jobs:
       - name: Install Inno Setup
         run: choco install innosetup --yes --no-progress
       - name: Build self-contained Windows app, portable ZIP and installer
+        id: windows_build
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -334,6 +335,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           & .venv/Scripts/python.exe scripts/verify_windows_medium_startup.py --bundle "dist/SJTU Learning Assistant" --output "build/windows-medium-startup.json"
       - name: Verify real EXE recovery from an unwritable old WebView2 directory
+        if: ${{ !cancelled() && steps.windows_build.conclusion == 'success' }}
         timeout-minutes: 3
         shell: pwsh
         run: |
