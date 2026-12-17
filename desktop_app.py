@@ -3610,7 +3610,17 @@ def main() -> int:
         if len(sys.argv) != 3 or not Path(sys.argv[2]).is_absolute():
             return 2
         try:
-            DiagnosticBundleService(None).export(Path(sys.argv[2]))
+            from sjtu_learning_assistant import __version__
+            root = Path(os.environ.get("SJTU_VERSION_ROOT", str(APP_SUPPORT_DIR)))
+            if not root.is_absolute():
+                return 2
+            profile = root / "version-profiles" / ".".join(__version__.split(".")[:2])
+            logs = (profile if profile.is_dir() else root) / "logs"
+            DiagnosticBundleService(
+                None, log_path=logs / "sync.jsonl",
+                stage_log_path=logs / "sync-stages.jsonl",
+                desktop_log_path=logs / "desktop.log",
+            ).export(Path(sys.argv[2]))
             return 0
         except DiagnosticBundleError:
             return 1
