@@ -44,8 +44,8 @@ export function OnboardingWorkspace({
       <section className="onboarding-workspace" aria-label="首次连接结果">
         <h3>核对基础配置</h3>
         <p>
-          上方列出实际登录、Canvas 账户与课程读取、AI 文本回复的检查结果。Canvas
-          没有课程也可以完成连接。
+          上方列出实际登录、Canvas 首批课程读取权限、AI 文本回复的检查结果。
+          完整课程和资料会在同步时读取；真实返回空课程列表也可以完成连接。
         </p>
         <p>
           完成后进入学习工作区。学校 API

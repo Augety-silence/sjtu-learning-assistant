@@ -24,8 +24,14 @@ class OnboardingError(ValueError):
         super().__init__('连接验证未完成，请检查当前配置后重试。')
 
 
-def message(target, status, source=None):
+def message(target, status, source=None, details=None):
     label = LABELS[target]
+    if target == 'canvas' and status == 'verified' and details and 'course_count_complete' in details:
+        prefix = ('Canvas 网页会话已真实读取首批课程；API Token 尚未配置。'
+                  if source == 'web_session' else 'Canvas API 首批课程读取验证通过。')
+        return prefix + f"本次读取 {details['course_count']} 门课程。" + (
+            '当前课程列表无后续页，课程资料可随后同步。' if details['course_count_complete']
+            else '完整课程列表将在同步时读取。')
     if target == 'canvas' and status == 'verified' and source == 'web_session':
         return 'Canvas 网页会话已真实读取课程；API Token 尚未配置。'
     if status == 'verified': return label + '实际连接验证通过。'
@@ -55,7 +61,7 @@ class OnboardingService:
     def _load(self):
         try:
             if self.path.is_symlink() or self.path.stat().st_size > 16384: return {}
-            value = json.loads(self.path.read_text())
+            value = json.loads(self.path.read_text(encoding='utf-8'))
             if value.get('version') != 1: return {}
             result = {}
             for target, record in value.get('checks', {}).items():
@@ -80,14 +86,18 @@ class OnboardingService:
         if validated_local_root(self.root) != self.root: raise OnboardingError('credential_unavailable')
         if self.path.is_symlink(): raise OnboardingError('credential_unavailable')
         self.root.mkdir(parents=True, mode=0o700, exist_ok=True)
+        payload = json.dumps(dict(version=1, checks=self.records), ensure_ascii=False).encode('utf-8')
         fd, temporary = tempfile.mkstemp(prefix='.onboarding-', dir=self.root)
         try:
-            with os.fdopen(fd, 'w') as output:
-                json.dump(dict(version=1, checks=self.records), output, ensure_ascii=False)
+            output = os.fdopen(fd, 'wb')
+            fd = None  # 文件对象接管本次描述符；构造失败仍由 finally 回收。
+            with output:
+                output.write(payload)
                 output.flush(); os.fsync(output.fileno())
             if self.path.is_symlink(): raise OnboardingError('credential_unavailable')
             os.replace(temporary, self.path)
         finally:
+            if fd is not None: os.close(fd)
             Path(temporary).unlink(missing_ok=True)
 
     def _fingerprint(self, target):
@@ -103,7 +113,12 @@ class OnboardingService:
         if target == 'canvas':
             count = details.get('course_count')
             if type(count) is not int or not 0 <= count <= 10000: raise OnboardingError('invalid_response')
-            return {'course_count': count}
+            result = {'course_count': count}
+            if 'course_count_complete' in details:
+                if type(details['course_count_complete']) is not bool:
+                    raise OnboardingError('invalid_response')
+                result['course_count_complete'] = details['course_count_complete']
+            return result
         if target == 'ai':
             model = details.get('model')
             if (details.get('text_verified') is not True or type(model) is not str or not 0 < len(model) <= 200
@@ -134,7 +149,8 @@ class OnboardingService:
                     if record and record['status'] == 'verified':
                         record.update(status=status, details={}); changed = True
                 checks[target] = dict(verified=status == 'verified', status=status,
-                    message=message(target, status, record.get('source') if record else None), checked_at=record['checked_at'] if record else None,
+                    message=message(target, status, record.get('source') if record else None,
+                        record.get('details') if record else None), checked_at=record['checked_at'] if record else None,
                     details=dict(record['details']) if record and status == 'verified' else {})
             if changed: self._save()
         return {'checks': checks, 'all_required_verified': all(row['verified'] for row in checks.values())}
@@ -352,16 +368,10 @@ class OnboardingRuntime:
         from .canvas_client import CanvasError, CanvasNetworkError, CanvasProtocolError
         try:
             with factory as client:
-                courses = client.courses()
-                if type(courses) is not list or any(type(row) is not dict for row in courses):
-                    raise OnboardingError('invalid_response')
-                try:
-                    user = client._get_object('/api/v1/users/self/profile')
-                    if type(user.get('id')) is not int or user['id'] <= 0: raise OnboardingError('invalid_response')
-                except CanvasError as error:
-                    # 已认证课程读取足以证明访问；Token不额外要求profile scope。
-                    if error.status_code not in {401, 403}: raise
-                return {'verified': True, 'details': {'course_count': len(courses)}}
+                # 课程接口真实授权读取已足以确认连接；不附加 profile scope，
+                # 也不在新手验证中遍历最多 100 页课程。
+                details = client.probe_course_access()
+                return {'verified': True, 'details': OnboardingService._details('canvas', details)}
         except CanvasProtocolError: raise OnboardingError('invalid_response') from None
         except CanvasNetworkError: raise OnboardingError('network_error') from None
         except CanvasError as error:
@@ -378,11 +388,9 @@ class OnboardingRuntime:
             # 一次最小无工具请求，不携带历史，也不使用全局生产运行目录。
             client = self.ai_factory(api_key=token, base_url=settings.ai_base_url, model=settings.ai_model,
                 timeout=30, limiter=lambda: None)
-            result = client.chat_completion([{'role': 'user', 'content': '只回复 OK'}],
-                max_tokens=512 if settings.ai_model == 'deepseek-reasoner' else 256,
-                temperature=0, system_prompt=False)
-            content = result.get('content') if type(result) is dict else None
-            if type(content) is not str or not content.strip(): raise OnboardingError('invalid_response')
+            # 与设置页共用当前模型的短文本连通性检查及总期限。
+            if type(client.test_connection()) is not str:
+                raise OnboardingError('invalid_response')
             return {'verified': True, 'details': {'model': settings.ai_model, 'text_verified': True}}
         except AIClassificationError as error:
             raise OnboardingError('forbidden' if error.status_code in {401, 403} else

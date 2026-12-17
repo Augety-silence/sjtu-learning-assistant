@@ -107,18 +107,52 @@ class SchoolApplicationClient:
         self.client.close()
 
     def request(self, method, url, **kwargs):
-        for _ in range(21):
-            parts = urlsplit(str(url))
-            if parts.scheme != 'https' or parts.hostname not in AUTH_HOSTS or parts.port not in (None, 443) or parts.username or parts.password:
-                raise SchoolModelError('学校认证跳转地址不受支持，请使用官方页面重新登录。')
-            if time.monotonic() > self.deadline:
+        from .ai_classifier import _DeltaCallbackAbort, _RequestWatch
+
+        def check_deadline():
+            if time.monotonic() >= self.deadline:
                 raise SchoolModelError('学校接口读取超时，请稍后重试。')
+
+        for _ in range(21):
             try:
-                response = self.client.request(method, url, **kwargs)
+                parts = urlsplit(str(url))
+                allowed = parts.scheme == 'https' and parts.hostname in AUTH_HOSTS and parts.port in (None, 443) and not parts.username and not parts.password
+            except ValueError:
+                allowed = False
+            if not allowed:
+                raise SchoolModelError('学校认证跳转地址不受支持，请使用官方页面重新登录。')
+            check_deadline()
+            try:
+                with _RequestWatch(check_deadline) as watch:
+                    options = dict(kwargs)
+                    options['timeout'] = httpx.Timeout(max(.001, min(20.0, self.deadline - time.monotonic())))
+                    options['extensions'] = {'trace': watch.trace}
+                    with self.client.stream(method, url, **options) as streamed:
+                        watch.response(streamed)
+                        chunks, size = [], 0
+                        # Redirects need only headers. Closing their body also
+                        # prevents an irrelevant large page delaying login.
+                        if not streamed.is_redirect:
+                            for chunk in streamed.iter_bytes():
+                                watch.check()
+                                size += len(chunk)
+                                if size > 8_000_000:
+                                    raise SchoolModelError('学校接口响应超过读取上限。')
+                                chunks.append(chunk)
+                        watch.check()
+                        headers = dict(streamed.headers)
+                        # iter_bytes has already decoded Content-Encoding.
+                        # Avoid decoding again when creating a buffered reply.
+                        headers.pop('content-encoding', None)
+                        headers.pop('content-length', None)
+                        response = httpx.Response(streamed.status_code, headers=headers,
+                            content=b''.join(chunks), request=streamed.request)
+            except _DeltaCallbackAbort as abort:
+                raise abort.original from None
+            except httpx.TimeoutException:
+                raise SchoolModelError('学校接口读取超时，请稍后重试。') from None
             except httpx.HTTPError:
                 raise SchoolModelError('学校接口暂时无法访问，请稍后重试。') from None
-            if len(response.content) > 8_000_000:
-                raise SchoolModelError('学校接口响应超过读取上限。')
             if response.is_redirect:
                 location = response.headers.get('location')
                 if not location:

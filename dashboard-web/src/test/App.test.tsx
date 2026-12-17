@@ -1091,6 +1091,194 @@ describe("交大云盘页面导航", () => {
 });
 
 describe("global operation toast", () => {
+  const previousFailure: SyncStatus = {
+    status: "idle",
+    last_success_at: "2026-10-10T10:00:00+08:00",
+    last_run_status: "failed",
+    last_run_at: "2026-10-09T10:00:00+08:00",
+  };
+
+  function mockOperationStatus(result: Record<string, unknown>) {
+    let started = false;
+    vi.mocked(invoke).mockImplementation(async (action) => {
+      if (action === "capabilities") return new Promise<never>(() => undefined);
+      if (action === "overview") return overview as never;
+      if (action === "settings_status")
+        return { theme_mode: "system" } as never;
+      if (action === "sync_status")
+        return (
+          started ? { ...previousFailure, ...result } : previousFailure
+        ) as never;
+      if (action === "sync_trigger") {
+        started = true;
+        return {
+          status: "accepted",
+          operation_id: "current-operation",
+        } as never;
+      }
+      throw new Error(`Unexpected action: ${action}`);
+    });
+  }
+
+  async function beginSync() {
+    fireEvent.click(await screen.findByRole("button", { name: "同步模块" }));
+    fireEvent.click(screen.getByRole("button", { name: "立即同步学习数据" }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await Promise.resolve();
+    });
+  }
+
+  it("本轮成功覆盖旧数据库失败，不再显示同步失败", async () => {
+    mockOperationStatus({
+      operation_id: "current-operation",
+      operation_status: "success",
+    });
+    render(<App />);
+    await beginSync();
+    expect(await screen.findByText("同步完成，数据已更新。")).toBeTruthy();
+    expect(screen.queryByText(/同步失败，请查看/)).toBeNull();
+  });
+
+  it("本轮部分成功显示已更新与未完成，不报整体失败", async () => {
+    mockOperationStatus({
+      operation_id: "current-operation",
+      operation_status: "partial",
+    });
+    render(<App />);
+    await beginSync();
+    expect(
+      await screen.findByText(
+        "同步部分完成，已更新可用数据；部分项目未完成，请查看最近运行状态。",
+      ),
+    ).toBeTruthy();
+    expect(document.querySelector('.toast-viewport [role="alert"]')).toBeNull();
+  });
+
+  it("没有本轮完成回执时说明结果待确认，不冒称失败或成功", async () => {
+    mockOperationStatus({
+      operation_id: "current-operation",
+      operation_status: "unknown",
+    });
+    render(<App />);
+    await beginSync();
+    expect(
+      await screen.findByText(
+        "同步进程已结束，暂未取得本轮完整结果；请查看最近运行状态。",
+      ),
+    ).toBeTruthy();
+    expect(document.querySelector('.toast-viewport [role="alert"]')).toBeNull();
+    expect(screen.queryByText("同步完成，数据已更新。")).toBeNull();
+  });
+
+  it("本轮明确失败仍保留错误通知", async () => {
+    mockOperationStatus({
+      operation_id: "current-operation",
+      operation_status: "failed",
+    });
+    render(<App />);
+    await beginSync();
+    expect(
+      await screen.findByText("同步失败，请查看最近运行状态。"),
+    ).toBeTruthy();
+    expect(
+      document.querySelector('.toast-viewport [role="alert"]'),
+    ).toBeTruthy();
+  });
+
+  it("旧轮失败回执不能结束本轮已受理同步", async () => {
+    const timers = controlIntervals();
+    mockOperationStatus({
+      operation_id: "old-operation",
+      operation_status: "failed",
+    });
+    render(<App />);
+    await beginSync();
+    await act(async () => {
+      timers.latest(1200)?.tick();
+      await Promise.resolve();
+    });
+    expect(screen.queryByText(/同步失败，请查看/)).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "同步模块" }).textContent,
+    ).toContain("同步中");
+  });
+
+  it("本轮仍运行时等待最终回执，再以成功原位替换通知", async () => {
+    const status = {
+      operation_id: "current-operation",
+      operation_status: "running",
+    };
+    mockOperationStatus(status);
+    render(<App />);
+    await beginSync();
+    expect(
+      screen.getByRole("button", { name: "同步模块" }).textContent,
+    ).toContain("同步中");
+    expect(screen.queryByText(/同步失败，请查看/)).toBeNull();
+    status.operation_status = "success";
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await Promise.resolve();
+    });
+    expect(await screen.findByText("同步完成，数据已更新。")).toBeTruthy();
+    expect(document.querySelectorAll(".toast-viewport .toast").length).toBe(1);
+  });
+
+  it("同步开始前的迟到读取不会覆盖本轮，下一次读取仍能完成", async () => {
+    const timers = controlIntervals();
+    const pending = deferred<SyncStatus>();
+    let statusCalls = 0;
+    let started = false;
+    vi.mocked(invoke).mockImplementation(async (action) => {
+      if (action === "capabilities") return new Promise<never>(() => undefined);
+      if (action === "overview") return overview as never;
+      if (action === "settings_status")
+        return { theme_mode: "system" } as never;
+      if (action === "sync_trigger") {
+        started = true;
+        return {
+          status: "accepted",
+          operation_id: "current-operation",
+        } as never;
+      }
+      if (action === "sync_status") {
+        statusCalls += 1;
+        if (statusCalls === 2) return pending.promise as never;
+        return {
+          ...previousFailure,
+          ...(started
+            ? { operation_id: "current-operation", operation_status: "success" }
+            : {}),
+        } as never;
+      }
+      throw new Error(`Unexpected action: ${action}`);
+    });
+    render(<App />);
+    await screen.findByRole("button", { name: "同步模块" });
+    await act(async () => {
+      timers.latest(5000)?.tick();
+      await Promise.resolve();
+    });
+    await beginSync();
+    await act(async () => {
+      pending.resolve(previousFailure);
+      await Promise.resolve();
+    });
+    expect(screen.queryByText(/同步失败，请查看/)).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "同步模块" }).textContent,
+    ).toContain("同步中");
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await Promise.resolve();
+    });
+    expect(await screen.findByText("同步完成，数据已更新。")).toBeTruthy();
+  });
+
   it("同步操作显示在全局右上角 Toast，页面内静态通知不再出现", async () => {
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "同步模块" }));

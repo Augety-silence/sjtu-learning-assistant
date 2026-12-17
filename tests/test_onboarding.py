@@ -165,7 +165,7 @@ def test_corrupt_or_unfinished_persisted_result_is_not_success(tmp_path):
 
 
 @pytest.mark.parametrize('course_count', [0, 2])
-def test_canvas_reads_real_profile_and_courses_zero_is_valid(tmp_path, settings, course_count):
+def test_canvas_reads_real_course_scope_and_zero_is_valid(tmp_path, settings, course_count):
     paths = []
     def transport(request):
         paths.append(request.url.path)
@@ -179,8 +179,8 @@ def test_canvas_reads_real_profile_and_courses_zero_is_valid(tmp_path, settings,
     save_key(runtime, 'canvas')
     result = service.verify({'target': 'canvas'})
     assert result['checks']['canvas']['verified']
-    assert result['checks']['canvas']['details'] == {'course_count': course_count}
-    assert paths == ['/api/v1/courses', '/api/v1/users/self/profile']
+    assert result['checks']['canvas']['details'] == {'course_count': course_count, 'course_count_complete': True}
+    assert paths == ['/api/v1/courses']
     assert 'private-course' not in json.dumps(result)
     runtime.close()
 
@@ -222,7 +222,7 @@ def test_ai_uses_minimal_real_text_reply_and_discards_body(tmp_path, settings, c
     ('ai_key_saved', False)])
 def test_ai_configuration_change_invalidates_verified_result(tmp_path, settings, field, value):
     client = Mock()
-    client.chat_completion.return_value = {'content': 'OK'}
+    client.test_connection.return_value = 'other'
     runtime, service = checker(tmp_path, settings, ai_factory=lambda **kwargs: client)
     save_key(runtime, 'ai')
     assert service.verify({'target': 'ai'})['checks']['ai']['verified']
@@ -287,9 +287,10 @@ def test_canvas_cookie_session_works_without_token_and_with_profile_scope_restri
     runtime, service = checker(tmp_path, settings, canvas_session_loader=lambda: rows, canvas_session_factory=factory)
     assert runtime._credential('canvas') is None
     result = service.verify({'target': 'canvas'})
-    assert result['checks']['canvas']['verified'] and result['checks']['canvas']['details'] == {'course_count': 0}
+    assert result['checks']['canvas']['verified'] and result['checks']['canvas']['details'] == {
+        'course_count': 0, 'course_count_complete': True}
     assert '网页会话' in result['checks']['canvas']['message'] and 'Token 尚未配置' in result['checks']['canvas']['message']
-    assert paths == ['/api/v1/courses', '/api/v1/users/self/profile']
+    assert paths == ['/api/v1/courses']
     assert 'synthetic-session-cookie' not in json.dumps(result)
     rows.clear()
     assert not service.status()['checks']['canvas']['verified']
@@ -301,7 +302,7 @@ def test_canvas_same_root_encrypted_session_cache_works_without_global_keys(tmp_
     from sjtu_learning_assistant.campus_web_session import CampusSessionCache, SESSION_SERVICE
     client = Mock()
     client.__enter__ = Mock(return_value=client); client.__exit__ = Mock(return_value=False)
-    client.courses.return_value = []; client._get_object.return_value = {'id': 7}
+    client.probe_course_access.return_value = {'course_count': 0, 'course_count_complete': True}
     runtime, service = checker(tmp_path, settings, canvas_session_factory=lambda _: client)
     key = Fernet.generate_key()
     cache = CampusSessionCache(tmp_path, 'default', key_provider=lambda _: key)
@@ -372,7 +373,7 @@ def test_invalid_saved_canvas_token_is_not_masked_by_valid_web_cookie(tmp_path, 
 def test_onboarding_records_actual_custom_model_without_claiming_client_support(tmp_path, settings):
     settings.ai_model = 'provider/custom-model-v1'
     client = Mock()
-    client.chat_completion.return_value = {'content': 'OK'}
+    client.test_connection.return_value = 'other'
     runtime, service = checker(tmp_path, settings, ai_factory=lambda **kwargs: client)
     save_key(runtime, 'ai')
     result = service.verify({'target': 'ai'})
@@ -468,7 +469,7 @@ def test_active_canvas_cache_decrypts_only_with_explicit_shared_credential_key(t
     monkeypatch.setenv('SJTU_VERSION_ROOT', str(shared))
     client = Mock()
     client.__enter__ = Mock(return_value=client); client.__exit__ = Mock(return_value=False)
-    client.courses.return_value = []; client._get_object.return_value = {'id': 7}
+    client.probe_course_access.return_value = {'course_count': 0, 'course_count_complete': True}
     runtime = OnboardingRuntime(active, credential_root=shared, settings=lambda: settings,
         canvas_session_factory=lambda rows: client)
     key = Fernet.generate_key()

@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AIChatSession, AITaskSnapshot, MessageDetail } from "@/lib/types";
+import type {
+  AIChatSession,
+  AITaskSnapshot,
+  MessageDetail,
+  UpdateCheckResult,
+} from "@/lib/types";
 import { createPreviewBridge } from "@/ui/product/PreviewBridge";
 import { installPreviewEnvironment } from "@/ui/product/PreviewEnvironment";
 import { version } from "../../package.json";
@@ -32,6 +37,59 @@ describe("产品展示与生产接口一致性", () => {
       "update_status",
     );
     expect(response.data!.version).toBe(version);
+  });
+  it("各展示状态支持只读版本发现，不联网、安装或改写演示资料", async () => {
+    const network = vi.spyOn(globalThis, "fetch");
+    try {
+      for (const scenario of ["ready", "empty", "error"] as const) {
+        const bridge = createPreviewBridge("light", scenario);
+        const before = JSON.stringify(bridge.data);
+        const response = await bridge.invoke<UpdateCheckResult>(
+          "update_discover",
+          {},
+        );
+        expect(response.ok).toBe(true);
+        expect(response.data).toMatchObject({
+          current_version: version,
+          latest_version: version,
+          update_available: false,
+          automatic_install: false,
+          download_plan: null,
+          preview: true,
+          discovery: { cached: false, stale: false, error: null },
+        });
+        const metadata = response.data!.discovery!;
+        expect(metadata.checked_at).toBe(metadata.last_success_at);
+        expect(
+          Date.parse(metadata.next_check_at!) -
+            Date.parse(metadata.checked_at!),
+        ).toBe(4 * 60 * 60 * 1000);
+        expect(response.data!.installation).toBeUndefined();
+        expect(response.data!.release).toBeUndefined();
+        metadata.error = {
+          code: "mutated",
+          message: "不能改写后续响应",
+          retryable: false,
+        };
+        expect(
+          (await bridge.invoke<UpdateCheckResult>("update_discover", {})).data!
+            .discovery!.error,
+        ).toBeNull();
+        expect(JSON.stringify(bridge.data)).toBe(before);
+        expect(bridge.calls).toEqual(["update_discover", "update_discover"]);
+        expect(bridge.unsupported.size).toBe(0);
+      }
+      expect(network).not.toHaveBeenCalled();
+    } finally {
+      network.mockRestore();
+    }
+  });
+  it("版本发现拒绝额外参数，不把已支持动作计为未模拟", async () => {
+    const bridge = createPreviewBridge();
+    const response = await bridge.invoke("update_discover", { force: true });
+    expect(response.ok).toBe(false);
+    expect(response.error!.message).toMatch(/不接受参数/);
+    expect(bridge.unsupported.size).toBe(0);
   });
   it("同类型消息详情按source_id定位，不回读另一封邮件", async () => {
     const bridge = createPreviewBridge();

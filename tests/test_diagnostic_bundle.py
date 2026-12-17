@@ -46,6 +46,20 @@ class DiagnosticBundleTests(unittest.TestCase):
         self.assertEqual(dict(state='unknown', stored_entry_count=0, pending_entry_count=0),
                          service._app_info()['credential_migration'])
 
+    def test_frontend_failure_metadata_is_exact_and_contains_no_private_text(self) -> None:
+        header = '2026-12-18 01:02:03,004 WARNING desktop_app: '
+        output = DiagnosticBundleService._desktop_metadata('\n'.join((
+            header + 'frontend-startup stage=mapping code=timeout',
+            header + 'frontend-startup stage=mapping code=timeout private-content',
+            header + 'frontend-startup stage=private-content code=timeout',
+            header + 'frontend-startup stage=rendering code=private-content',
+        )))
+        rows = [json.loads(line) for line in output.splitlines()]
+        self.assertEqual('mapping', rows[0]['startup_stage'])
+        self.assertEqual('timeout', rows[0]['startup_code'])
+        self.assertTrue(all('startup_stage' not in row for row in rows[1:]))
+        self.assertNotIn('private-content', output)
+
     def test_image_stage_export_keeps_only_fixed_failure_metadata(self) -> None:
         rows = [
             {"source": "mail_image", "stage": "inline_cache", "event": "succeeded",

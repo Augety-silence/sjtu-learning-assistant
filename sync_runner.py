@@ -6,6 +6,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -84,6 +85,7 @@ class SyncRunner:
         sleeper: Callable[[float], None] = time.sleep,
         popen_factory: Callable[..., subprocess.Popen] = subprocess.Popen,
         clock: Callable[[], float] = time.monotonic,
+        operation_id: str | None = None,
     ) -> None:
         self.command = tuple(str(part) for part in command)
         self.lock_path = Path(lock_path)
@@ -94,6 +96,7 @@ class SyncRunner:
         self._child: subprocess.Popen | None = None
         self._received_signal: int | None = None
         self._stop_event = threading.Event()
+        self._operation_id = operation_id
 
     @staticmethod
     def _elapsed_ms(started_at: float, clock: Callable[[], float]) -> int:
@@ -183,7 +186,8 @@ class SyncRunner:
             self.sleeper(delay)
 
     def run(self) -> int:
-        run_id = str(uuid.uuid4())
+        operation_id = self._operation_id or os.environ.get("SJTU_SYNC_OPERATION_ID", "")
+        run_id = operation_id if re.fullmatch(r"[a-f0-9]{32}", operation_id) else str(uuid.uuid4())
         run_started_at = self.clock()
         lock_fd = self._acquire_lock()
         if lock_fd is None:

@@ -1,6 +1,6 @@
 # 发行索引
 
-当前发行：[2.1.5](v2.1.5.md) · [GitHub Latest](https://github.com/Augety-silence/sjtu-learning-assistant/releases/latest)。
+本轮候选：[2.1.6](v2.1.6.md)；既有发行：[2.1.5](v2.1.5.md) · [GitHub Latest](https://github.com/Augety-silence/sjtu-learning-assistant/releases/latest)。
 
 文档存在不代表该版本正式发布；实际状态以 GitHub Release 为准。旧误编号[2.0.3 重发](v2.0.3-build-20261206.md)由 2.1.4 替代。历史记录中的本机状态和授权不覆盖当前要求。
 

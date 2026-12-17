@@ -182,11 +182,15 @@ class DesktopLifecycleTests(unittest.TestCase):
             patch("desktop_app.DashboardService", return_value=service),
             patch("desktop_app.DesktopScheduler", return_value=scheduler),
         ):
+            loader.return_value.arm_timeout.side_effect = lambda: events.append("frontend-arm")
             self.assertEqual(0, run_desktop_app())
         if __import__("desktop_app").sys.platform == "win32":
             loader.assert_called_once()
             self.assertIs(static_index, loader.call_args.args.__getitem__(0))
-            loader.return_value.attach.assert_called_once_with(webview.create_window.return_value)
+            loader.return_value.attach.assert_called_once_with(webview.create_window.return_value, start_timeout=False)
+            loader.return_value.arm_timeout.assert_called_once_with()
+            self.assertLess(events.index("start"), events.index("frontend-arm"))
+            self.assertLess(events.index("frontend-arm"), events.index("window-exit"))
         else:
             loader.assert_not_called()
         self.assertLess(events.index("stop"), events.index("close"))

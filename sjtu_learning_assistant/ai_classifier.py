@@ -1253,13 +1253,100 @@ class OpenAIClassificationClient:
         result = self.chat_completion(messages, context=context)
         return str(result["content"])
 
-    def test_connection(self) -> str:
-        sample = ClassificationInput(
-            source_id="connection-test",
-            course_name="测试课程",
-            filename="lecture-01.pdf",
-            folder_names=("课程资料",),
-            module_names=("第一周",),
-            module_item_names=("第一讲",),
-        )
-        return self.classify_many((sample,))[sample.source_id]
+    def test_connection(self, *, timeout_seconds: float = 30.0) -> str:
+        """Check this model's first visible text within a separate 30s budget.
+
+        ``other`` preserves the old bridge's category field; this is a text
+        connectivity check, not a file classification. Reasoning alone does
+        not pass. Closing the request at its first text also avoids waiting
+        for a long answer or a trailing usage frame.
+        """
+        if not 0 < timeout_seconds <= 30:
+            raise AIClassificationError("AI 连接检查时限无效。")
+        started = time.monotonic()
+        deadline = started + timeout_seconds
+
+        def check():
+            if self._client.is_closed:
+                raise AIClassificationError("AI 连接检查已停止。", category="cancelled")
+            if time.monotonic() >= deadline:
+                raise AIClassificationError(
+                    "AI 连通性检查在限定时间内未收到正文；服务可能正在排队，请稍后重试。",
+                    category="timeout", error_code="connection_test_timeout",
+                )
+
+        body = {
+            "model": self.model, "stream": True,
+            "stream_options": {"include_usage": True},
+            "max_tokens": 512 if self.model == "deepseek-reasoner" else 16,
+            "messages": [{"role": "user", "content": "只回复 OK"}],
+        }
+
+        def consume(request_body):
+            from contextlib import nullcontext
+            usage = {}
+            try:
+                with _RequestWatch(check) as watch:
+                    runtime = self._runtime.request(dict(request_body), usage,
+                        cancelled=watch.cancelled) if self._runtime else nullcontext()
+                    with runtime:
+                        check()
+                        remaining = max(0.1, deadline - time.monotonic())
+                        timeout = httpx.Timeout(remaining, connect=min(5.0, remaining))
+                        with self._client.stream("POST", "chat/completions", json=request_body,
+                                timeout=timeout, extensions={"trace": watch.trace}) as response:
+                            watch.response(response)
+                            response.raise_for_status()
+                            if "application/json" in response.headers.get("content-type", ""):
+                                # Some compatible gateways ignore stream=True.
+                                chunks, size = [], 0
+                                for chunk in response.iter_bytes():
+                                    check()
+                                    size += len(chunk)
+                                    if size > 96 * 1024:
+                                        raise AIClassificationError("AI 连接检查响应超出限制。", category="response_format")
+                                    chunks.append(chunk)
+                                payload = json.loads(b"".join(chunks))
+                                choices = payload.get("choices", []) if isinstance(payload, Mapping) else []
+                                choice = choices[0] if isinstance(choices, list) and choices else {}
+                                message = choice.get("message", {}) if isinstance(choice, Mapping) else {}
+                                content = message.get("content") if isinstance(message, Mapping) else None
+                                usage.update(normalize_token_usage(payload.get("usage")) if isinstance(payload, Mapping) else {})
+                                if isinstance(content, str) and content.strip():
+                                    return {}
+                            else:
+                                for line in _iter_sse_lines(response.iter_bytes(),
+                                        started_at=started, max_bytes=96 * 1024, max_seconds=timeout_seconds):
+                                    check()
+                                    if not line.startswith("data:"):
+                                        continue
+                                    data = line[5:].strip()
+                                    if not data:
+                                        continue
+                                    if data == "[DONE]":
+                                        break
+                                    payload = json.loads(data)
+                                    if not isinstance(payload, Mapping):
+                                        continue
+                                    if payload.get("error") is not None:
+                                        raise AIClassificationError("AI 上游返回流式错误。", category="upstream_stream_error")
+                                    usage.update(normalize_token_usage(payload.get("usage")))
+                                    choices = payload.get("choices", [])
+                                    choice = choices[0] if isinstance(choices, list) and choices else {}
+                                    delta = choice.get("delta", {}) if isinstance(choice, Mapping) else {}
+                                    content = delta.get("content") if isinstance(delta, Mapping) else None
+                                    if isinstance(content, str) and content.strip():
+                                        return {}
+                            raise AIClassificationError("模型没有返回正文，连接尚未验证。", category="response_format")
+            finally:
+                self._record_usage(usage)
+
+        try:
+            self._run_stream(consume, body, None)
+        except AIClassificationError:
+            # The owner may close a shared client before the observer's next
+            # tick; that read failure is cancellation, not a network outage.
+            if self._client.is_closed:
+                raise AIClassificationError("AI 连接检查已停止。", category="cancelled") from None
+            raise
+        return "other"

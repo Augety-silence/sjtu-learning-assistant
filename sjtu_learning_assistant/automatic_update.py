@@ -178,7 +178,11 @@ class AutomaticUpdater:
             manifest = job / 'install.json'
             write_state(manifest, dict(target=str(self.target), staged=str(staged), parent_pid=os.getpid(),
                                       version=plan.version, status=str(self.state_path)))
-            self._state(phase='waiting', message='新版已就绪，正在保存任务并等待应用安全退出…')
+            # 与 cancel() 共用锁；已接受的取消不能跨越不可取消的安装交接边界。
+            with self.lock:
+                if self.cancelled.is_set():
+                    raise UpdateServiceError('更新已取消。')
+                self._state(phase='waiting', message='新版已就绪，正在保存任务并等待应用安全退出…')
             # Windows helper must run from a separate onedir so it never locks the installation.
             if sys.platform == 'win32':
                 helper = job / 'helper'

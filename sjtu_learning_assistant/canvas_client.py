@@ -273,6 +273,35 @@ class CanvasClient:
             params=[("enrollment_state", "active"), ("per_page", str(DEFAULT_PAGE_SIZE)), ("include[]", "term")],
         )
 
+    def probe_course_access(self) -> dict[str, int | bool]:
+        """Read one authenticated course batch without traversing the course library.
+
+        ``course_count`` is the number read by this probe. It is a complete
+        active-course count only when the response has no next-page relation.
+        Full synchronization continues to use ``courses`` and its pagination.
+        """
+        response = self._request("GET", "/api/v1/courses", params=[
+            ("enrollment_state", "active"), ("per_page", "1"),
+        ])
+        page = self._json(response, list)
+        if any(type(row) is not dict or type(row.get("id")) is not int
+               or row["id"] <= 0 for row in page):
+            raise CanvasProtocolError("Canvas 课程列表包含无法识别的数据。")
+        links = response.links
+        if response.headers.get("Link") and not links:
+            raise CanvasProtocolError("Canvas 返回了无法识别的分页信息。")
+        has_next = False
+        for relation, link in links.items():
+            relations = set(relation.split())
+            url = link.get("url")
+            if (not relations or not relations <= {"next", "prev", "first", "last", "current"}
+                    or not isinstance(url, str) or not url):
+                raise CanvasProtocolError("Canvas 返回了无法识别的分页信息。")
+            self._assert_same_origin(url)
+            has_next = has_next or "next" in relations
+        return {"course_count": len({row["id"] for row in page}),
+                "course_count_complete": not has_next}
+
     list_courses = courses
     get_courses = courses
 

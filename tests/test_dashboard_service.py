@@ -393,7 +393,9 @@ class DashboardActionTests(unittest.TestCase):
             SimpleNamespace(), settings_store=settings, process_launcher=launcher
         )
         result = service.trigger_sync()
-        self.assertEqual({"status": "accepted", "mode": "sync_runner"}, result)
+        self.assertEqual("accepted", result["status"])
+        self.assertEqual("sync_runner", result["mode"])
+        self.assertRegex(result["operation_id"], r"^[a-f0-9]{32}$")
         self.assertEqual(1, len(launches))
         self.assertIn("run-once", launches[0][0])
         self.assertIn("--canvas-only", launches[0][0])

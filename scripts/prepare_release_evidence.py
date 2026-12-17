@@ -46,6 +46,12 @@ CODE_PATHS = (
     "packaging/runtime_hooks/ffmpeg.py", "sjtu_learning_assistant/__init__.py",
     ".github/workflows/release.yml",
     "desktop_app.py", "sjtu_learning_assistant/frontend_startup.py",
+    "scripts/verify_windows_medium_startup.py",
+    "sjtu_learning_assistant/automatic_update.py", "sjtu_learning_assistant/update_shutdown.py",
+    "sjtu_learning_assistant/update_service.py", "sjtu_learning_assistant/update_discovery.py",
+    "sjtu_learning_assistant/school_model_protocol.py", "sjtu_learning_assistant/ai_classifier.py",
+    "sjtu_learning_assistant/onboarding.py", "sjtu_learning_assistant/canvas_client.py",
+    "sjtu_learning_assistant/dashboard_service.py",
     "sjtu_learning_assistant/frontend_self_test.py",
     "sjtu_learning_assistant/helper_stdio.py", "scripts/check_packaged_mcp.py",
 )

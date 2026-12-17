@@ -193,6 +193,53 @@ raise SystemExit(probe.main([sys.argv[1]]))
             validate_frontend(index)
         self.assertNotIn(str(self.root), str(caught.exception))
 
+    def test_deferred_attach_does_not_spend_native_startup_budget(self):
+        loader = WindowsFrontendLoader(self.make_index())
+        window = self.fake_window(None)
+        with patch('sjtu_learning_assistant.frontend_startup.threading.Timer') as timer:
+            loader.attach(window, start_timeout=False)
+            timer.assert_not_called()
+            self.assertEqual('bootstrap', loader._state)
+            loader.arm_timeout()
+            timer.assert_called_once_with(30, loader._timed_out)
+            timer.return_value.start.assert_called_once_with()
+            loader.arm_timeout()
+            timer.assert_called_once()
+
+    def test_deferred_loader_cannot_arm_after_close(self):
+        loader = WindowsFrontendLoader(self.make_index())
+        window = self.fake_window(None)
+        with patch('sjtu_learning_assistant.frontend_startup.threading.Timer') as timer:
+            loader.attach(window, start_timeout=False)
+            window.events.closed.fire()
+            loader.arm_timeout()
+            timer.assert_not_called()
+            window.events.loaded.fire()
+            self.assertEqual('closed', loader._state)
+
+    def test_terminal_state_cannot_arm_even_before_finish_event(self):
+        for state in ('failed', 'closed', 'loaded'):
+            with self.subTest(state=state):
+                loader = WindowsFrontendLoader(self.make_index())
+                loader._window = self.fake_window(None)
+                loader._state = state
+                with patch('sjtu_learning_assistant.frontend_startup.threading.Timer') as timer:
+                    loader.arm_timeout()
+                    timer.assert_not_called()
+
+    def test_failure_uses_independent_fixed_metadata_log(self):
+        success, failures, reports = [], [], []
+        loader = WindowsFrontendLoader(self.make_index(), log=success.append,
+                                       error_log=failures.append, report=reports.append)
+        loader._window = self.fake_window(None)
+        loader._state = 'mapping'
+        loader._timed_out()
+        self.assertEqual([], success)
+        self.assertEqual(['frontend-startup stage=mapping code=timeout'], failures)
+        self.assertEqual(1, len(reports))
+        loader._timed_out()
+        self.assertEqual(1, len(failures))
+
     def test_initialization_without_loaded_event_has_bounded_failure(self):
         reports, reported = [], threading.Event()
         def report(message):

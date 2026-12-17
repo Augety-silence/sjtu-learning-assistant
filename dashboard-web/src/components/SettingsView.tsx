@@ -317,8 +317,17 @@ export function SettingsView({
 
   const saveConfig = async (event: FormEvent) => {
     event.preventDefault();
-    if (!editing) return;
+    if (!editing || busy) return;
     const kind = editing;
+    if (guidedConfiguration && kind === "canvas" && !secret.trim()) {
+      if (!status?.canvas_token_saved) return;
+      setConfigurationError("");
+      setConfigurationNotice(
+        "使用已保存的 Canvas 令牌。连接验证结果显示在本步骤上方。",
+      );
+      onConfigured?.("canvas");
+      return;
+    }
     startBusy(`save-${kind}`);
     setConfigurationNotice("");
     setConfigurationError("");
@@ -1209,11 +1218,12 @@ function ConfigDialog({
     setBrowserTarget(null);
   };
   const schoolMode = kind === "ai" && aiSource === "school";
+  const reusingCanvas = inline && kind === "canvas" && saved && !secret.trim();
   const canSave =
     kind === "ai"
       ? !inline ||
         Boolean(aiBaseUrl.trim() && aiModel.trim() && (saved || secret.trim()))
-      : Boolean(secret.trim());
+      : Boolean(secret.trim()) || (inline && saved);
   useEffect(() => {
     if (!manualKeyFocus || schoolMode || !isPresent) return;
     dialogRef.current
@@ -1490,7 +1500,7 @@ function ConfigDialog({
                   saved
                     ? kind === "ai"
                       ? "（留空则保持不变）"
-                      : "（已保存）"
+                      : "（已保存，留空可直接验证）"
                     : ""
                 }`}
                 value={secret}
@@ -1548,7 +1558,11 @@ function ConfigDialog({
                     type="submit"
                     disabled={busy || canvasConnecting || !canSave}
                   >
-                    {busyAction === "save" ? "保存中…" : "保存配置"}
+                    {busyAction === "save"
+                      ? "保存中…"
+                      : reusingCanvas
+                        ? "使用已保存配置并验证"
+                        : "保存配置"}
                   </Button>
                 )}
               </footer>

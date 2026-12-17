@@ -258,7 +258,9 @@ jobs:
           python -m pytest -vv -o faulthandler_timeout=120 tests
 
   windows-release:
-    needs: [initialize, windows-preflight]
+    # Build and full native tests share one immutable commit and run in parallel.
+    # Publication requires both, including the independent preflight result.
+    needs: initialize
     if: needs.initialize.outputs.eligible == 'true'
     runs-on: windows-latest
     timeout-minutes: 90
@@ -314,6 +316,13 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           if (-not (Test-Path -LiteralPath $env:SJTU_MSYS2_BASH)) { throw "setup-msys2 Bash not found" }
           ./scripts/build_windows_app.ps1
+      - name: Verify no-argument EXE under a restricted Medium token
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          & .venv/Scripts/python.exe scripts/verify_windows_medium_startup.py --bundle "dist/SJTU Learning Assistant" --output "build/windows-medium-startup.json"
       - name: Verify real EXE recovery from an unwritable old WebView2 directory
         timeout-minutes: 3
         shell: pwsh
@@ -340,7 +349,9 @@ jobs:
             build/windows-setup-native.json
             build/windows-asr-native.json
             build/windows-normal-startup.json
+            build/windows-medium-startup.json
             build/credential-storage-native.json
+            build/runtime-logs-native.json
             build/webview2/webview2-manifest.json
             build/webview2/webview2-diagnostic.json
           if-no-files-found: warn
@@ -349,8 +360,8 @@ jobs:
       - name: Verify frozen Office generation and financial spreadsheet styles
         shell: pwsh
         run: '& "dist/SJTU Learning Assistant/SJTU Learning Assistant.exe" --office-self-test --output "$env:GITHUB_WORKSPACE/dist/office-native-check/result.json"'
-      # The identical full suite already ran on this same immutable commit in
-      # windows-preflight; do not duplicate a ~10 minute run after packaging.
+      # The full suite runs independently on this immutable commit in
+      # windows-preflight and remains mandatory for publication.
       - name: Execute native evidence gates and produce all checksum sidecars
         shell: pwsh
         run: |
@@ -452,12 +463,13 @@ jobs:
             --assets-dir dist/release-evidence
 
   publish-release:
-    needs: [initialize, release-checks, windows-release, macos-release]
+    needs: [initialize, release-checks, windows-preflight, windows-release, macos-release]
     # No skipped, failed or local-only native build is eligible for promotion.
     if: >-
       always() &&
       needs.initialize.result == 'success' && needs.initialize.outputs.eligible == 'true' &&
-      needs.release-checks.result == 'success' && needs.windows-release.result == 'success' &&
+      needs.release-checks.result == 'success' && needs.windows-preflight.result == 'success' &&
+      needs.windows-release.result == 'success' &&
       needs.macos-release.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 45

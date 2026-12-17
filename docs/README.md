@@ -1,11 +1,11 @@
 # 文档中心
 
-当前版本：**2.1.5**。下载与发布状态统一以 [GitHub Latest](https://github.com/Augety-silence/sjtu-learning-assistant/releases/latest) 为准。
+当前版本：**2.1.6**。下载与发布状态统一以 [GitHub Latest](https://github.com/Augety-silence/sjtu-learning-assistant/releases/latest) 为准。
 
 | 需要做什么 | 入口 |
 | --- | --- |
 | 安装、配置、同步和排障 | [使用指南](user-guide/README.md) |
-| 了解本次变更和验收范围 | [2.1.5](releases/v2.1.5.md) |
+| 了解本次变更和验收范围 | [2.1.6](releases/v2.1.6.md) |
 | 升级、回退和迁移旧凭据 | [版本与数据迁移](user-guide/version-migration.md) |
 | 使用 MCP、AI 和 Office 输出 | [AI 与扩展](user-guide/ai-and-extensions.md) |
 | 开发、测试和打包 | [开发指南](development/README.md) |

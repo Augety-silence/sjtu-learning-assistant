@@ -18,6 +18,7 @@ import threading
 import time
 import uuid
 from contextlib import contextmanager
+from concurrent.futures import Future, TimeoutError as FutureTimeoutError
 from dataclasses import asdict, replace
 from math import isfinite
 from urllib.parse import urljoin, urlparse, urlsplit
@@ -168,7 +169,7 @@ from sjtu_learning_assistant.text_content import (
     sanitize_html_with_resources,
 )
 from sjtu_learning_assistant.mail_images import fetch_mail_image, raster_image_type, trusted_mail_image_url
-from sync_runner import DEFAULT_LOCK_PATH
+from sync_runner import DEFAULT_JSONL_PATH, DEFAULT_LOCK_PATH
 
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -495,10 +496,14 @@ class DashboardService:
         self._material_temp = tempfile.TemporaryDirectory(prefix="sjtu-learning-material-")
         self._academic_temp = tempfile.TemporaryDirectory(prefix="sjtu-learning-academic-")
         self._sync_lock = threading.Lock()
+        self._sync_state_lock = threading.Lock()
+        self._sync_operation: dict[str, Any] | None = None
         self._client_lock = threading.RLock()
         self._canvas_client: Any | None = None
         self._ai_client: OpenAIClassificationClient | None = None
         self._ai_client_config: tuple[str, str] | None = None
+        self._ai_test_lock = threading.Lock()
+        self._ai_test_pending: dict[tuple[str, str, int], Future] = {}
         self._closed = False
         self._last_sync_failed_at: datetime | None = None
 
@@ -1503,6 +1508,19 @@ class DashboardService:
         mime_type = "image/png" if image.startswith(b"\x89PNG\r\n\x1a\n") else "image/jpeg"
         encoded = base64.b64encode(image).decode("ascii")
         return {"data_url": f"data:{mime_type};base64,{encoded}"}
+
+    def update_discover(self) -> dict[str, Any]:
+        """只读发现官方新版本，自动扫描不会触发下载、安装或重启。"""
+        from sjtu_learning_assistant.update_discovery import UpdateDiscovery
+        with self._client_lock:
+            if self._closed or getattr(self, "_update_discovery_closing", False):
+                raise DashboardError("应用正在关闭，已停止版本检查。")
+            discovery = getattr(self, "_update_discovery_instance", None)
+            if discovery is None:
+                discovery = self._update_discovery_instance = UpdateDiscovery(self.update_service)
+        payload = discovery.read()
+        payload["automatic_install"] = bool(getattr(self, "automatic_updater", None))
+        return payload
 
     def update_check(self) -> dict[str, Any]:
         """正式桌面版本检查到新版后立即启动唯一后台下载。"""
@@ -4396,16 +4414,43 @@ class DashboardService:
         return {"reply": reply, "model": settings.ai_model}
 
     def test_ai_connection(self) -> dict[str, Any]:
-        settings = self._effective_settings()
+        with self._client_lock:
+            settings = self._effective_settings()
+            revision = self._config_revision("ai")
+        identity = (settings.ai_base_url, settings.ai_model, revision)
+        # Repeated clicks or concurrent callers share only the in-flight test.
+        # A later explicit retry performs a new request, with no cached success.
+        with self._ai_test_lock:
+            pending = self._ai_test_pending.get(identity)
+            owner = pending is None
+            if owner:
+                pending = Future()
+                self._ai_test_pending[identity] = pending
+        if not owner:
+            try:
+                return dict(pending.result(timeout=35))
+            except FutureTimeoutError:
+                raise DashboardError("AI 连接检查仍未完成，请稍后重试。", category="timeout", retryable=True) from None
         try:
-            client = self._get_ai_client(settings, required=True)
-            assert client is not None
-            category = client.test_connection()
-        except DashboardError:
+            try:
+                client = self._get_ai_client(settings, required=True)
+                assert client is not None
+                category = client.test_connection()
+            except AIClassificationError as exc:
+                raise DashboardError(str(exc), category=exc.category,
+                    retryable=exc.category in {"timeout", "network", "upstream_service", "rate_limit_or_quota"}) from None
+            if self._config_revision("ai") != revision:
+                raise DashboardError("AI 配置在测试期间已改变，请测试当前连接。", category="configuration", retryable=True)
+            result = {"ok": True, "model": settings.ai_model, "category": category, "text_verified": True}
+            pending.set_result(result)
+            return dict(result)
+        except BaseException as exc:
+            pending.set_exception(exc)
             raise
-        except AIClassificationError as exc:
-            raise DashboardError("AI 归档连接测试失败。") from exc
-        return {"ok": True, "model": settings.ai_model, "category": category}
+        finally:
+            with self._ai_test_lock:
+                if self._ai_test_pending.get(identity) is pending:
+                    self._ai_test_pending.pop(identity, None)
 
     def school_model_configuration(self):
         with self._client_lock:
@@ -4886,6 +4931,10 @@ class DashboardService:
         with self._client_lock:
             if self._closed:
                 return
+            self._update_discovery_closing = True
+            discovery = getattr(self, "_update_discovery_instance", None)
+        if discovery is not None:
+            discovery.close()
         if getattr(self, "_dictation", None) is not None:
             self._dictation.cancel()
         if getattr(self, '_config_vault_instance', None) is not None:
@@ -5224,6 +5273,7 @@ class DashboardService:
 
     def _release_sync_when_done(self, process: Any) -> None:
         reaped = False
+        outcome = "unknown"
         try:
             waiter = getattr(process, "wait", None)
             if waiter is not None:
@@ -5249,26 +5299,112 @@ class DashboardService:
                 # 记住进程失败，避免未落库的异常退出沿用旧成功状态。
                 if timed_out or (isinstance(exit_code, int) and exit_code != 0):
                     self._last_sync_failed_at = self.now()
+                    outcome = "failed"
                 elif exit_code == 0:
                     self._last_sync_failed_at = None
+                with self._sync_state_lock:
+                    operation = dict(self._sync_operation or {})
+                if operation:
+                    outcome, sources = self._sync_operation_result(operation, exit_code, timed_out=timed_out)
+                    with self._sync_state_lock:
+                        if self._sync_operation and self._sync_operation["id"] == operation["id"]:
+                            self._sync_operation["sources"] = sources
                 if not timed_out:
                     self._notify_course_markdown_sync()
             else:
                 reaped = True
         except Exception:
             self._last_sync_failed_at = self.now()
+            outcome = "failed"
             # 回收失败时保留互斥，不能允许另一个任务与存活的旧进程同时写库。
             reaped = reaped or process.poll() is not None
         finally:
             if reaped:
+                with self._sync_state_lock:
+                    if self._sync_operation is not None:
+                        self._sync_operation["status"] = outcome
                 self._sync_lock.release()
 
-    def trigger_sync(self) -> dict[str, str]:
+    def _sync_runner_skipped(self, identity: str) -> bool:
+        """Match this launch's fixed runner event without exposing log text."""
+        path = Path(DEFAULT_JSONL_PATH)
+        try:
+            if path.is_symlink():
+                return False
+            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
+            try:
+                with os.fdopen(fd, "rb", closefd=False) as stream:
+                    info = os.fstat(stream.fileno())
+                    if not stat.S_ISREG(info.st_mode):
+                        return False
+                    stream.seek(max(0, info.st_size - 256 * 1024))
+                    payload = stream.read(256 * 1024)
+            finally:
+                os.close(fd)
+            for line in payload.splitlines():
+                try:
+                    row = json.loads(line)
+                except (ValueError, UnicodeError, RecursionError):
+                    continue
+                if isinstance(row, dict) and row.get("run_id") == identity and row.get("event") == "skip_locked":
+                    return True
+        except OSError:
+            pass
+        return False
+
+    def _sync_operation_result(self, operation, exit_code, *, timed_out=False):
+        # Skip-locked is not our sync even if an external process committed new
+        # resources after the baseline. Never borrow that process's success.
+        if self._sync_runner_skipped(operation["id"]):
+            return "unknown", {}
+        with Session(self.engine) as session:
+            query = select(SyncRun)
+            if operation.get("baseline_id") is not None:
+                query = query.where(SyncRun.id > operation["baseline_id"])
+            else:
+                query = query.where(SyncRun.started_at >= operation["started_at"])
+            rows = session.scalars(query.order_by(SyncRun.id)).all()
+        latest = {(row.source, row.resource): row for row in rows}
+        sources = {}
+        completion_resources = {"canvas": "courses", "email": "inbox", "sync": "run"}
+        for source in sorted({source for source, _ in latest}):
+            records = [row for (name, _), row in latest.items() if name == source]
+            successes = [row for row in records if row.status == "success"]
+            failures = [row for row in records if row.status == "failed"]
+            complete = latest.get((source, completion_resources.get(source)))
+            # A later full-channel completion proves a previous retry failure
+            # recovered. A success from another channel cannot clear it.
+            if complete is not None and complete.status == "success":
+                failures = [row for row in failures if row.id > complete.id]
+            partial = any(row.status == "partial" for row in records)
+            unresolved = any(row.status not in {"success", "failed", "partial"} for row in records)
+            sources[source] = ("partial" if partial or (successes and (failures or unresolved))
+                else "failed" if failures else "unknown" if unresolved else "success" if successes else "unknown")
+        failed_exit = timed_out or (isinstance(exit_code, int) and exit_code != 0)
+        values = set(sources.values())
+        has_success = any(row.status == "success" for row in latest.values())
+        if "partial" in values or (has_success and (failed_exit or values != {"success"})):
+            return "partial", sources
+        if failed_exit or "failed" in values:
+            return "failed", sources
+        return ("success" if values == {"success"} else "unknown"), sources
+
+    def trigger_sync(self) -> dict[str, Any]:
         if getattr(self, "_updating", False):
             raise DashboardError("正在准备应用更新，请稍后同步。")
         if not self._sync_lock.acquire(blocking=False):
-            return {"status": "already_running", "mode": "in_app"}
+            with self._sync_state_lock:
+                identity = (self._sync_operation or {}).get("id")
+            return {"status": "already_running", "mode": "in_app", "operation_id": identity}
         try:
+            identity = uuid.uuid4().hex
+            baseline_id = None
+            if isinstance(self.engine, Engine):
+                with Session(self.engine) as session:
+                    baseline_id = session.scalar(select(func.max(SyncRun.id))) or 0
+            with self._sync_state_lock:
+                self._sync_operation = {"id": identity, "status": "accepted", "started_at": self.now(),
+                    "baseline_id": baseline_id, "sources": {}}
             with diagnostic_run(), diagnostic_stage("sync", "launch"):
                 process = self.process_launcher(
                     self._fallback_sync_command(),
@@ -5279,16 +5415,22 @@ class DashboardService:
                     close_fds=True,
                     start_new_session=True,
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    env={**os.environ, "SJTU_SYNC_OPERATION_ID": identity},
                 )
+            with self._sync_state_lock:
+                self._sync_operation["status"] = "running"
             threading.Thread(
                 target=self._release_sync_when_done,
                 args=(process,),
                 name="sjtu-sync-waiter",
                 daemon=True,
             ).start()
-            return {"status": "accepted", "mode": "sync_runner"}
+            return {"status": "accepted", "mode": "sync_runner", "operation_id": identity}
         except Exception:
             self._last_sync_failed_at = self.now()
+            with self._sync_state_lock:
+                if self._sync_operation is not None:
+                    self._sync_operation["status"] = "failed"
             if self._sync_lock.locked():
                 self._sync_lock.release()
             raise DashboardError("无法启动同步，请稍后重试。")
@@ -5349,7 +5491,7 @@ class DashboardService:
                 )
             )
             latest_run = session.scalars(
-                select(SyncRun).order_by(SyncRun.started_at.desc()).limit(1)
+                select(SyncRun).order_by(SyncRun.started_at.desc(), SyncRun.id.desc()).limit(1)
             ).first()
         last_run_status = getattr(latest_run, "status", None)
         last_run_at = getattr(latest_run, "started_at", None)
@@ -5360,10 +5502,18 @@ class DashboardService:
                 run_at = run_at.replace(tzinfo=timezone.utc)
             if run_at is None or run_at < failed_at:
                 last_run_status, last_run_at = "failed", failed_at
+        with self._sync_state_lock:
+            operation = dict(self._sync_operation or {})
+        if operation.get("status") in {"success", "partial", "failed", "unknown"}:
+            last_run_status, last_run_at = operation["status"], operation["started_at"]
         return {
             "status": "syncing" if running else "idle",
             "last_success_at": to_shanghai(last_success),
             "last_canvas_success_at": to_shanghai(last_canvas_success),
             "last_run_status": last_run_status,
             "last_run_at": to_shanghai(last_run_at),
+            "last_run_id": getattr(latest_run, "id", None),
+            "operation_id": operation.get("id"),
+            "operation_status": operation.get("status"),
+            "operation_sources": dict(operation.get("sources", {})),
         }

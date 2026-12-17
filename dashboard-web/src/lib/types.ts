@@ -554,6 +554,16 @@ export interface SyncStatus {
   last_canvas_success_at?: string | null;
   last_run_status: string | null;
   last_run_at: string | null;
+  last_run_id?: number | null;
+  operation_id?: string | null;
+  operation_status?:
+    | "accepted"
+    | "running"
+    | "success"
+    | "partial"
+    | "failed"
+    | "unknown"
+    | null;
 }
 
 export interface SettingsStatus {
@@ -1524,6 +1534,14 @@ export interface AppInstallationStatus {
 }
 
 export interface UpdateCheckResult extends Record<string, unknown> {
+  discovery?: {
+    checked_at: string | null;
+    last_success_at: string | null;
+    next_check_at: string | null;
+    cached: boolean;
+    stale: boolean;
+    error: { code: string; message: string; retryable: boolean } | null;
+  };
   installation?: AppInstallationStatus;
   current_version: string;
   latest_version: string;

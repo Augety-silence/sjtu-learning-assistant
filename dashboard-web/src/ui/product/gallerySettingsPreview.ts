@@ -1,4 +1,8 @@
-import type { AIWorkspaceStatus, SettingsStatus } from "@/lib/types";
+import type {
+  AIWorkspaceStatus,
+  SettingsStatus,
+  UpdateCheckResult,
+} from "@/lib/types";
 import { version } from "../../../package.json";
 import type { ProductData } from "./fixtures";
 
@@ -251,6 +255,29 @@ export function createGallerySettingsPreview(data: ProductData) {
       case "update_status":
       case "update_cancel":
         return idleUpdate();
+      case "update_discover": {
+        if (Object.keys(payload).length)
+          throw new Error("演示版本发现不接受参数");
+        const checked = Date.now();
+        return {
+          current_version: version,
+          latest_version: version,
+          update_available: false,
+          automatic_install: false,
+          download_plan: null,
+          discovery: {
+            checked_at: new Date(checked).toISOString(),
+            last_success_at: new Date(checked).toISOString(),
+            next_check_at: new Date(checked + 4 * 60 * 60 * 1000).toISOString(),
+            cached: false,
+            stale: false,
+            error: null,
+          },
+          preview: true,
+          message:
+            "演示只读版本发现；时间元数据仅存在于本次响应，未联网或安装。",
+        } satisfies UpdateCheckResult;
+      }
       case "update":
         return {
           current_version: version,

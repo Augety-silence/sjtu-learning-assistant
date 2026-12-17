@@ -2,9 +2,9 @@
 
 面向上海交通大学学生的本地桌面学习助手，集中管理 Canvas 课程、消息、作业、资料、交大云盘和 AI 学习工作流。
 
-本次发行版本为 2.1.5，归并最新应用改进与网站更新，提供 Windows x64、macOS arm64 安装包及对应源码。实际发行状态以 GitHub 为准。
+本次发行版本为 2.1.6，归并最新应用改进与网站更新，提供 Windows x64、macOS arm64 安装包及对应源码。实际发行状态以 GitHub 为准。
 
-[下载最新正式版](https://github.com/Augety-silence/sjtu-learning-assistant/releases/latest) · [2.1.5 发行说明](docs/releases/v2.1.5.md) · [文档中心](docs/README.md)
+[下载最新正式版](https://github.com/Augety-silence/sjtu-learning-assistant/releases/latest) · [2.1.6 发行说明](docs/releases/v2.1.6.md) · [文档中心](docs/README.md)
 
 ## 产品展示与组件库
 
@@ -39,7 +39,7 @@
 
 ## 下载与源码
 
-正式发行包含 macOS DMG/ZIP、Windows 安装器/便携 ZIP，以及 `SJTU-Learning-Assistant-2.1.5-source.zip`。源码附件从发行标签的精确提交生成，不包含本机配置、凭据、课程资料或构建缓存。
+正式发行包含 macOS DMG/ZIP、Windows 安装器/便携 ZIP，以及 `SJTU-Learning-Assistant-2.1.6-source.zip`。源码附件从发行标签的精确提交生成，不包含本机配置、凭据、课程资料或构建缓存。
 
 源码开发见[开发指南](docs/development/README.md)，仓库结构见[架构索引](docs/development/architecture.md)。当前说明、历史发行和测试证据分别在 `docs/user-guide/`、`docs/releases/`、`docs/verification/`；历史工作日志归入 `docs/archive/`。
 

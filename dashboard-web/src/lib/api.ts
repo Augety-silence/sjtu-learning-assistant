@@ -1769,6 +1769,14 @@ export function checkForUpdates() {
   return invoke<import("@/lib/types").UpdateCheckResult>("update");
 }
 
+export function discoverUpdates(signal?: AbortSignal) {
+  return invokeWithSignal<import("@/lib/types").UpdateCheckResult>(
+    "update_discover",
+    {},
+    signal,
+  );
+}
+
 export function startTranscriptBatch(courseId: number, sourceIds: string[]) {
   return invoke<import("@/lib/types").TranscriptBatch>(
     "transcript_batch_start",

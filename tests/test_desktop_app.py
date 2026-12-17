@@ -878,7 +878,8 @@ class DesktopStartupLifecycleTests(unittest.TestCase):
         dashboard.settings_store.load.side_effect = settings_error
         loader = Mock()
         window = SimpleNamespace(uid='windows-startup', evaluate_js=Mock())
-        loader.attach.side_effect = lambda value: order.append("attach")
+        loader.attach.side_effect = lambda value, **kwargs: order.append("attach")
+        loader.arm_timeout.side_effect = lambda: order.append("arm")
         scheduler.start.side_effect = lambda: order.append("scheduler")
         dashboard.start_current_term_markdown.side_effect = lambda: order.append("current_term")
         dashboard.start_course_markdown_sync.side_effect = lambda: order.append("course_md")
@@ -948,11 +949,12 @@ class DesktopStartupLifecycleTests(unittest.TestCase):
         fixture = self._run_windows_frontend_fixture()
         self.assertEqual(0, fixture.code)
         self.assertEqual(
-            ("attach", "quit_guard", "scheduler", "current_term", "course_md", "transcript_md", "asr", "webview"),
+            ("attach", "quit_guard", "scheduler", "current_term", "course_md", "transcript_md", "asr", "arm", "webview"),
             tuple(fixture.order),
         )
         fixture.loader_factory.assert_called_once()
-        fixture.loader.attach.assert_called_once_with(fixture.window)
+        fixture.loader.attach.assert_called_once_with(fixture.window, start_timeout=False)
+        fixture.loader.arm_timeout.assert_called_once_with()
         self.assertEqual(("SJTU 学习助手", None), fixture.webview.create_window.call_args.args)
         self.assertEqual(BOOTSTRAP_HTML, fixture.webview.create_window.call_args.kwargs.get("html"))
         self.assertFalse(fixture.webview.create_window.call_args.kwargs.get("transparent"))
@@ -1136,7 +1138,8 @@ class DesktopStartupLifecycleTests(unittest.TestCase):
                 self.assertNotIn("fixture-password", message)
                 if expected == "本机诊断日志":
                     self.assertNotIn("WebView2 Runtime", message)
-                fixture.loader.attach.assert_called_once_with(fixture.window)
+                fixture.loader.attach.assert_called_once_with(fixture.window, start_timeout=False)
+                fixture.loader.arm_timeout.assert_called_once_with()
                 fixture.scheduler.stop.assert_called_once_with()
                 fixture.backup.close.assert_called_once_with()
                 fixture.dashboard.close.assert_called_once_with()

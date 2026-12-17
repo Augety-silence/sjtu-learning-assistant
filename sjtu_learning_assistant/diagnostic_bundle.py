@@ -500,7 +500,15 @@ class DiagnosticBundleService:
             frame = re.match(r'^\s+File "([^"\r\n]+)", line (\d+), in ([a-zA-Z_][a-zA-Z0-9_<>]{0,100})', line)
             exception = re.match(r"^([a-zA-Z_][a-zA-Z0-9_.]{0,100}(?:Error|Exception|Interrupt|Exit))(?::|$)", line)
             if header:
-                lines.append(json.dumps({"time": header[1], "level": header[2], "logger": header[3], "message": "[omitted_for_privacy]"}))
+                safe = {"time": header[1], "level": header[2], "logger": header[3], "message": "[omitted_for_privacy]"}
+                startup = re.fullmatch(
+                    r"frontend-startup stage=(bootstrap|mapping|filtering|navigating|rendering) "
+                    r"code=(timeout|mapping_failure|initialization_failure|navigation_failure|native_failure)",
+                    line[header.end():].strip(),
+                )
+                if startup:
+                    safe.update(startup_stage=startup[1], startup_code=startup[2])
+                lines.append(json.dumps(safe))
             elif frame:
                 name = frame[1].replace("\\", "/").rsplit("/", 1)[-1]
                 # 只保留工程代码文件名，不保留用户附件路径/文件名。

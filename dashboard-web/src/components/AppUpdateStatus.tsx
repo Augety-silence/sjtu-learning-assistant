@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { invoke } from "@/lib/api";
 import type { AppInstallationStatus } from "@/lib/types";
@@ -12,43 +12,81 @@ const active = new Set([
 ]);
 export function AppUpdateStatus({
   initial,
+  onChange,
 }: {
   initial?: AppInstallationStatus;
+  onChange?: (state: AppInstallationStatus) => void;
 }) {
   const [state, setState] = useState(initial);
   const [error, setError] = useState("");
   const [cancelling, setCancelling] = useState(false);
+  const [pollRevision, setPollRevision] = useState(0);
+  const pollGeneration = useRef(0);
+  const cancellation = useRef<AppInstallationStatus | null>(null);
+  const cancellationPending = useRef(false);
+  const mounted = useRef(false);
   useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    cancellation.current = null;
     if (initial) setState(initial);
   }, [initial]);
   useEffect(() => {
+    if (state) onChange?.(state);
+  }, [state, onChange]);
+  useEffect(() => {
+    const epoch = ++pollGeneration.current;
+    if (cancellation.current && !active.has(cancellation.current.phase)) return;
     let disposed = false;
+    let observedPhase = cancellation.current?.phase ?? initial?.phase;
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       try {
         const next = await invoke<AppInstallationStatus>("update_status", {});
-        if (disposed) return;
+        if (disposed || epoch !== pollGeneration.current) return;
+        observedPhase = next.phase;
         setState(next);
         if (active.has(next.phase)) timer = setTimeout(() => void poll(), 1000);
       } catch {
-        /* 旧桥接或开发环境仍可检查版本。 */
+        if (
+          !disposed &&
+          epoch === pollGeneration.current &&
+          active.has(observedPhase ?? "")
+        )
+          timer = setTimeout(() => void poll(), 1000);
       }
     };
     void poll();
     return () => {
       disposed = true;
+      if (epoch === pollGeneration.current) pollGeneration.current += 1;
       clearTimeout(timer);
     };
-  }, [initial]);
+  }, [initial, pollRevision]);
   const cancel = async () => {
+    if (cancellationPending.current) return;
+    cancellationPending.current = true;
+    const epoch = pollGeneration.current;
     setCancelling(true);
     setError("");
     try {
-      setState(await invoke<AppInstallationStatus>("update_cancel", {}));
+      const next = await invoke<AppInstallationStatus>("update_cancel", {});
+      if (epoch !== pollGeneration.current) return;
+      // 取消回执生效后废弃之前的轮询，仍在取消中的任务从新状态继续观察。
+      pollGeneration.current += 1;
+      cancellation.current = next;
+      setState(next);
+      setPollRevision((value) => value + 1);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "取消更新失败");
+      if (epoch === pollGeneration.current)
+        setError(reason instanceof Error ? reason.message : "取消更新失败");
     } finally {
-      setCancelling(false);
+      cancellationPending.current = false;
+      if (mounted.current) setCancelling(false);
     }
   };
   if (!state || state.phase === "idle") return null;

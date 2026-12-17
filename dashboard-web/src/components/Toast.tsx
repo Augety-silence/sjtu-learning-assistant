@@ -33,6 +33,8 @@ export interface ToastInput {
   kind: ToastKind;
   message: string;
   duration?: number;
+  // 只为等待用户决策的操作入口保留；普通通知仍有明确时长上限。
+  persistent?: boolean;
   action?: ToastAction;
 }
 
@@ -254,13 +256,15 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       }
       timers.current.delete(id);
       const durationMs =
-        input.duration !== undefined &&
-        Number.isFinite(input.duration) &&
-        input.duration > 0
-          ? Math.min(input.duration, MAX_TOAST_DURATION_MS)
-          : input.kind === "error"
-            ? 6500
-            : 4500;
+        input.persistent === true && input.action
+          ? 0
+          : input.duration !== undefined &&
+              Number.isFinite(input.duration) &&
+              input.duration > 0
+            ? Math.min(input.duration, MAX_TOAST_DURATION_MS)
+            : input.kind === "error"
+              ? 6500
+              : 4500;
       setToasts((current) => {
         const next = { ...input, id, revision, durationMs };
         if (current.some((toast) => toast.id === id)) {

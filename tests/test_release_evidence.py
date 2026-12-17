@@ -1224,7 +1224,10 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("python -m pytest", preflight)
         self.assertIn("requirements-windows.txt", preflight)
         windows = text.split("  windows-release:\n", 1)[1].split("  macos-release:\n", 1)[0]
-        self.assertIn("needs: [initialize, windows-preflight]", windows)
+        self.assertIn("needs: initialize", windows)
+        publish = text.split("  publish-release:\n", 1)[1].split("  publish-macos-zip:\n", 1)[0]
+        self.assertIn("needs: [initialize, release-checks, windows-preflight, windows-release, macos-release]", publish)
+        self.assertIn("needs.windows-preflight.result == 'success'", publish)
         self.assertNotIn("needs: macos-release", windows)
         # The full suite runs once on this same immutable commit, before packaging.
         self.assertNotIn("-m pytest", windows)

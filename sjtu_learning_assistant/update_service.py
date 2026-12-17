@@ -9,6 +9,10 @@ import platform
 import re
 import ssl
 import sys
+import threading
+import time
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
@@ -34,6 +38,8 @@ ALLOWED_UPDATE_HOSTS = frozenset(
     }
 )
 DEFAULT_TIMEOUT = httpx.Timeout(connect=10.0, read=15.0, write=10.0, pool=5.0)
+_METADATA_DEADLINE: ContextVar[float | None] = ContextVar("update_metadata_deadline", default=None)
+_METADATA_CANCEL: ContextVar[threading.Event | None] = ContextVar("update_metadata_cancel", default=None)
 MAX_METADATA_BYTES = 2 * 1024 * 1024
 MAX_CHECKSUM_BYTES = 64 * 1024
 _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
@@ -66,6 +72,24 @@ class UnsafeUpdateURLError(UpdateServiceError, ValueError):
 
 class ChecksumMismatchError(UpdateServiceError):
     pass
+
+
+class UpdateCheckCancelledError(UpdateServiceError):
+    """当前只读检查因关窗停止，不表示安装失败。"""
+
+
+@contextmanager
+def update_metadata_budget(*, cancel_event: threading.Event | None = None):
+    """一次自动发现的 API、网页回退和 SHA 元数据共用 30 秒预算。"""
+    deadline = time.monotonic() + 30
+    inherited = _METADATA_DEADLINE.get()
+    token = _METADATA_DEADLINE.set(min(deadline, inherited) if inherited is not None else deadline)
+    cancellation = _METADATA_CANCEL.set(cancel_event or _METADATA_CANCEL.get())
+    try:
+        yield
+    finally:
+        _METADATA_CANCEL.reset(cancellation)
+        _METADATA_DEADLINE.reset(token)
 
 
 @dataclass(frozen=True)
@@ -604,13 +628,27 @@ class UpdateService:
         self.timeout = timeout
 
     def _get(self, url: str, *, purpose: str, maximum: int) -> httpx.Response:
+        from sjtu_learning_assistant.ai_classifier import _DeltaCallbackAbort, _RequestWatch
+
         validate_update_url(url, purpose=purpose)
         current_url = url
+        deadline = time.monotonic() + 30
+        inherited = _METADATA_DEADLINE.get()
+        if inherited is not None:
+            deadline = min(deadline, inherited)
+        cancel_event = _METADATA_CANCEL.get()
+        def request_check():
+            if cancel_event is not None and cancel_event.is_set():
+                raise UpdateCheckCancelledError("应用正在关闭，官方版本检查已停止。")
+            if time.monotonic() >= deadline:
+                raise httpx.ReadTimeout("Official version metadata deadline exceeded")
         try:
+            request_check()
             # 打包后不依赖构建机证书目录，同时保留当前机器的系统信任。
             tls_context = ssl.create_default_context()
             tls_context.load_verify_locations(cafile=certifi.where())
-            with httpx.Client(
+            request_watch = _RequestWatch(request_check) if cancel_event is not None else nullcontext(None)
+            with request_watch as watch, httpx.Client(
                 transport=self.transport,
                 timeout=self.timeout,
                 follow_redirects=False,
@@ -624,7 +662,21 @@ class UpdateService:
                 },
             ) as client:
                 for _ in range(4):
-                    with client.stream("GET", current_url) as response:
+                    request_check()
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise httpx.ReadTimeout("Official version metadata deadline exceeded")
+                    request_timeout = httpx.Timeout(
+                        connect=min(self.timeout.connect, remaining),
+                        read=min(self.timeout.read, remaining),
+                        write=min(self.timeout.write, remaining),
+                        pool=min(self.timeout.pool, remaining),
+                    )
+                    trace = {"trace": watch.trace} if watch is not None else {}
+                    with client.stream("GET", current_url, timeout=request_timeout, extensions=trace) as response:
+                        if watch is not None:
+                            watch.response(response)
+                        request_check()
                         if response.is_redirect:
                             location = response.headers.get("location")
                             if not location:
@@ -649,12 +701,14 @@ class UpdateService:
                         chunks: list[bytes] = []
                         total = 0
                         for chunk in response.iter_bytes():
+                            request_check()
                             total += len(chunk)
                             if total > maximum:
                                 raise InvalidUpdateMetadataError(
                                     "远端更新元数据超过大小限制。"
                                 )
                             chunks.append(chunk)
+                        request_check()
                         content = b"".join(chunks)
                         # iter_bytes() 已按 Content-Encoding 解压；若原样保留该头，
                         # 新 Response 会对明文再次 gzip 解码并抛 DecodingError。
@@ -671,6 +725,10 @@ class UpdateService:
                             request=response.request,
                         )
                 raise UpdateServiceError("更新服务重定向次数过多。")
+        except _DeltaCallbackAbort as abort:
+            if isinstance(abort.original, httpx.TimeoutException):
+                raise UpdateServiceError("GitHub 更新检查超时，请稍后重试，或打开官方发布页。") from abort.original
+            raise abort.original from None
         except UpdateServiceError:
             raise
         except httpx.TimeoutException as exc:

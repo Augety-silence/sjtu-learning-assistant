@@ -126,13 +126,14 @@ RENDER_PROBE = r"""(() => {
 class WindowsFrontendLoader:
     """Map bundled UI on the UI thread and bound native/render initialization."""
 
-    def __init__(self, index: Path, *, report=None, log=None, timeout_seconds=30) -> None:
+    def __init__(self, index: Path, *, report=None, log=None, error_log=None, timeout_seconds=30) -> None:
         self.index = Path(index)
         self.url = frontend_url(validate_frontend(self.index))
         if not 0 < timeout_seconds <= 30:
             raise ValueError("Frontend startup timeout must be within 30 seconds")
         self.report = report or (lambda text: None)
         self.log = log or (lambda text: None)
+        self.error_log = error_log or self.log
         self._state = "bootstrap"
         self._lock = threading.Lock()
         self._window = None
@@ -143,7 +144,7 @@ class WindowsFrontendLoader:
         self._timer = None
         self._finished = threading.Event()
 
-    def attach(self, window) -> None:
+    def attach(self, window, *, start_timeout=True) -> None:
         with self._lock:
             if self._window is not None:
                 return
@@ -151,9 +152,18 @@ class WindowsFrontendLoader:
         window.events.loaded += self._loaded
         if getattr(window.events, "closed", None) is not None:
             window.events.closed += self._closed
-        self._timer = threading.Timer(self._timeout_seconds, self._timed_out)
-        self._timer.daemon = True
-        self._timer.start()
+        if start_timeout:
+            self.arm_timeout()
+
+    def arm_timeout(self) -> None:
+        """Start the native budget once, immediately before webview.start."""
+        with self._lock:
+            if (self._window is None or self._timer is not None or self._finished.is_set()
+                    or self._state in {"failed", "closed", "loaded"}):
+                return
+            self._timer = threading.Timer(self._timeout_seconds, self._timed_out)
+            self._timer.daemon = True
+            self._timer.start()
 
     def _finish(self) -> None:
         self._finished.set()
@@ -169,18 +179,23 @@ class WindowsFrontendLoader:
         with self._lock:
             state = self._state
         if state in {"bootstrap", "mapping", "filtering"}:
-            self._failed("WebView2 初始化超时，请检查浏览器数据目录写入权限")
+            self._failed("WebView2 初始化超时，请检查浏览器数据目录写入权限", code="timeout")
         elif state in {"navigating", "rendering"}:
-            self._failed("本地界面或应用连接未在限定时间内就绪")
+            self._failed("本地界面或应用连接未在限定时间内就绪", code="timeout")
 
-    def _failed(self, reason: str) -> None:
+    def _failed(self, reason: str, *, code="native_failure") -> None:
         with self._lock:
             if self._state in {"failed", "closed", "loaded"}:
                 return
+            stage = self._state
             self._state = "failed"
         self._finish()
         try:
-            self.log(reason)
+            if stage not in {"bootstrap", "mapping", "filtering", "navigating", "rendering"}:
+                stage = "bootstrap"
+            if code not in {"timeout", "mapping_failure", "initialization_failure", "navigation_failure", "native_failure"}:
+                code = "native_failure"
+            self.error_log("frontend-startup stage=" + stage + " code=" + code)
         except Exception:
             pass
         message = (
@@ -244,12 +259,12 @@ class WindowsFrontendLoader:
                         self._state = "navigating"
                     core.Navigate(self.url)
                 except Exception as exc:
-                    self._failed("WebView2 本地映射失败（" + type(exc).__name__ + "）")
+                    self._failed("WebView2 本地映射失败（" + type(exc).__name__ + "）", code="mapping_failure")
 
             dispatch = getattr(native, "BeginInvoke", None) or native.Invoke
             dispatch(Action(install_mapping))
         except Exception as exc:
-            self._failed("WebView2 初始化失败（" + type(exc).__name__ + "）")
+            self._failed("WebView2 初始化失败（" + type(exc).__name__ + "）", code="initialization_failure")
 
     def _navigation_starting(self, _sender, args) -> None:
         if str(getattr(args, "Uri", "")).split("#", 1)[0] != self.url:
@@ -272,7 +287,7 @@ class WindowsFrontendLoader:
             status = str(getattr(args, "WebErrorStatus", "Unknown"))
             if not status.isascii() or not status.replace("_", "").isalnum():
                 status = "Unknown"
-            self._failed("WebView2 导航失败（" + status[:80] + "）")
+            self._failed("WebView2 导航失败（" + status[:80] + "）", code="navigation_failure")
 
     def _probe_render(self) -> None:
         # evaluate_js can wait on the native UI; this daemon never blocks it.

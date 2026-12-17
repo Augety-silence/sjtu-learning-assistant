@@ -694,6 +694,7 @@ class DesktopBridge:
             "transcript_artifact_reveal": self._transcript_artifact_reveal,
             "update": self._update_check,
             "update_check": self._update_check,
+            "update_discover": self._update_discover,
             "update_status": self._update_status,
             "update_cancel": self._update_cancel,
             "mcp": self._mcp_config,
@@ -2555,6 +2556,10 @@ class DesktopBridge:
             return dict(status="cancelled")
         return self._diagnostic_bundle.export(destination)
 
+    def _update_discover(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        _empty_payload(payload)
+        return self._service.update_discover()
+
     def _update_check(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         # No URL, path, asset or install flag is accepted from the renderer.
         _empty_payload(payload)
@@ -3449,7 +3454,7 @@ def run_desktop_app() -> int:
         if sys.platform == "win32":
             try:
                 windows_frontend = WindowsFrontendLoader(
-                    STATIC_INDEX, report=_report_startup_error, log=LOGGER.info
+                    STATIC_INDEX, report=_report_startup_error, log=LOGGER.info, error_log=LOGGER.warning
                 )
             except FrontendResourceError as exc:
                 _report_startup_error(str(exc))
@@ -3483,7 +3488,7 @@ def run_desktop_app() -> int:
             if shown is not None:
                 shown += lambda *_args: _fit_windows_window_to_work_area(window)
         if windows_frontend:
-            windows_frontend.attach(window)
+            windows_frontend.attach(window, start_timeout=False)
         _install_recording_asr_quit_guard(window, service)
         from sjtu_learning_assistant.automatic_update import AutomaticUpdater, installed_target
         from sjtu_learning_assistant.update_shutdown import prepare_update_shutdown
@@ -3501,8 +3506,10 @@ def run_desktop_app() -> int:
                     else:
                         window.destroy()
                 except Exception:
-                    restore()
-                    service._updating = False
+                    try:
+                        restore(resume=True)
+                    except Exception as error:
+                        LOGGER.warning("更新退出恢复未全部完成；exception_type=%s", type(error).__name__)
                     raise
             service.automatic_updater = AutomaticUpdater(service.update_service, APP_SUPPORT_DIR / "updates", target, shutdown_for_update)
         if sys.platform == "darwin" and getattr(sys, "frozen", False):
@@ -3535,6 +3542,8 @@ def run_desktop_app() -> int:
         if sys.platform == 'win32':
             start_options['gui'] = 'edgechromium'
         try:
+            if windows_frontend:
+                windows_frontend.arm_timeout()
             webview.start(_initialize_desktop_window, (window,), **start_options)
         except Exception as exc:  # noqa: BLE001 - surface GUI backend failures in windowed builds
             if sys.platform == "win32":

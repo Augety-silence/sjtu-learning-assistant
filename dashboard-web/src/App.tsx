@@ -10,6 +10,7 @@ import {
 import { AIChatView } from "@/components/AIChatView";
 import { AITaskNotifications } from "@/components/AITaskNotifications";
 import { AppShell } from "@/components/AppShell";
+import { AppUpdateNotice } from "@/components/AppUpdateNotice";
 import {
   AssignmentsView,
   type AssignmentTarget,
@@ -83,6 +84,7 @@ import type {
   ViewName,
 } from "@/lib/types";
 import { useAIBackgroundTasks } from "@/lib/useAIBackgroundTasks";
+import { useAppUpdateDiscovery } from "@/lib/useAppUpdateDiscovery";
 import { useStartupGuide } from "@/lib/useStartupGuide";
 
 const views: ViewName[] = [
@@ -994,6 +996,7 @@ export default function App() {
     applyMailResourcePolicy(settings);
   }, []);
   const onboarding = useOnboarding();
+  const updates = useAppUpdateDiscovery();
   const guide = useStartupGuide(acceptSettings, onboarding.verification);
   const guideStep = guide.progress?.step ?? 1;
   const [guideActionBusy, setGuideActionBusy] = useState(false);
@@ -1028,6 +1031,7 @@ export default function App() {
   };
   const headerActions: ReactNode = (
     <>
+      <AppUpdateNotice discovery={updates} />
       <Button type="button" variant="ghost" onClick={returnToGuide}>
         {guide.progress && guide.progress.status !== "completed"
           ? "继续使用引导"
@@ -1151,6 +1155,22 @@ export default function App() {
   );
   const statusRequestPending = useRef(false);
   const syncAccepted = useRef(false);
+  const syncGeneration = useRef(0);
+  const syncOperation = useRef<{
+    id: string | null;
+    baseline: string;
+    startedAt: number;
+    observedRunning: boolean;
+  } | null>(null);
+  const latestSyncStatus = useRef<SyncStatus | null>(null);
+  useEffect(
+    () => () => {
+      syncGeneration.current += 1;
+      syncAccepted.current = false;
+      syncOperation.current = null;
+    },
+    [],
+  );
   // 已受理的同步期间 sync_status 连续失败次数；达到上限即结束“同步中”，避免按钮永久禁用。
   const statusFailures = useRef(0);
   // 因状态不可读而提前结束“同步中”后，状态恢复时仍补报结果并刷新数据。
@@ -1177,10 +1197,16 @@ export default function App() {
   const loadStatus = useCallback(async () => {
     if (statusRequestPending.current) return;
     statusRequestPending.current = true;
+    const generation = syncGeneration.current;
     try {
       const accepted = syncAccepted.current;
       const next = await invoke<SyncStatus>("sync_status");
+      // 新同步开始前发出的读取不能更新新操作的状态或结果。
+      if (generation !== syncGeneration.current) return;
+      latestSyncStatus.current = next;
       observedSyncing.current = next.status === "syncing";
+      if (next.status === "syncing" && syncOperation.current)
+        syncOperation.current.observedRunning = true;
       statusFailures.current = 0;
       setSyncStatus((current) =>
         JSON.stringify(current) === JSON.stringify(next) ? current : next,
@@ -1191,26 +1217,61 @@ export default function App() {
         ((syncRequested && accepted) || recovering) &&
         next.status === "idle"
       ) {
+        const operation = syncOperation.current;
+        let result: string | null = null;
+        if (operation?.id) {
+          if (next.operation_id !== operation.id) return;
+          if (
+            next.operation_status === "accepted" ||
+            next.operation_status === "running"
+          )
+            return;
+          result = next.operation_status ?? "unknown";
+        } else {
+          const runKey = JSON.stringify([
+            next.last_run_id ?? null,
+            next.last_run_at,
+          ]);
+          if (
+            operation &&
+            runKey === operation.baseline &&
+            !operation.observedRunning &&
+            Date.now() - operation.startedAt < 30_000
+          )
+            return;
+          result =
+            operation && runKey === operation.baseline
+              ? "unknown"
+              : (next.operation_status ?? next.last_run_status);
+        }
         statusLost.current = false;
         syncAccepted.current = false;
+        syncOperation.current = null;
         setSyncRequested(false);
         // 作业/评分页可能有未提交草稿，key 重挂会清空；改为由用户点击刷新。
         const keepDrafts = draftViews.includes(currentView.current);
-        const succeeded = next.last_run_status === "success";
+        const succeeded = result === "success";
+        const partial = result === "partial";
+        const failed = result === "failed";
         // 失败时只报错不提供刷新按钮；推迟的刷新仍会在离开草稿页时补上。
-        const offerRefresh = keepDrafts && succeeded;
+        const offerRefresh = keepDrafts && (succeeded || partial);
         deferredRefreshToast.current = offerRefresh;
         showToast({
           id: "sync-operation",
-          kind: succeeded ? "success" : "error",
+          kind: succeeded ? "success" : failed ? "error" : "info",
           message: `${
             succeeded
               ? "同步完成，数据已更新。"
-              : "同步失败，请查看最近运行状态。"
+              : partial
+                ? "同步部分完成，已更新可用数据；部分项目未完成，请查看最近运行状态。"
+                : failed
+                  ? "同步失败，请查看最近运行状态。"
+                  : "同步进程已结束，暂未取得本轮完整结果；请查看最近运行状态。"
           }${offerRefresh ? "为保留未提交内容，当前页面未自动刷新。" : ""}`,
           ...(offerRefresh
             ? {
                 duration: 0,
+                persistent: true,
                 action: {
                   label: "刷新当前页",
                   onClick: () => {
@@ -1226,6 +1287,7 @@ export default function App() {
         if (!keepDrafts) setDataVersion((value) => value + 1);
       }
     } catch {
+      if (generation !== syncGeneration.current) return;
       // 瞬时读取失败保留上次状态，避免“上次同步”时间戳与同步指示闪烁；
       // 连续失败达到上限时再以 idle 占位解除按钮禁用，时间戳仍保留。
       if (observedSyncing.current || (syncRequested && syncAccepted.current)) {
@@ -1247,7 +1309,7 @@ export default function App() {
           setSyncRequested(false);
           showToast({
             id: "sync-operation",
-            kind: "error",
+            kind: "info",
             message:
               "暂时无法读取同步状态，后台可能仍在运行；状态恢复后会自动提示结果，也可稍后重新同步。",
           });
@@ -1282,6 +1344,17 @@ export default function App() {
     };
   }, [loadStatus, syncRequested, syncStatus?.status]);
   const triggerSync = async () => {
+    const generation = ++syncGeneration.current;
+    const baseline = latestSyncStatus.current;
+    syncOperation.current = {
+      id: null,
+      baseline: JSON.stringify([
+        baseline?.last_run_id ?? null,
+        baseline?.last_run_at ?? null,
+      ]),
+      startedAt: Date.now(),
+      observedRunning: false,
+    };
     syncAccepted.current = false;
     statusFailures.current = 0;
     statusLost.current = false;
@@ -1297,7 +1370,11 @@ export default function App() {
     try {
       const result = await invoke<{
         status: string;
+        operation_id?: string | null;
       }>("sync_trigger");
+      if (generation !== syncGeneration.current) return;
+      if (syncOperation.current)
+        syncOperation.current.id = result.operation_id ?? null;
       syncAccepted.current = true;
       showToast({
         id: "sync-operation",
@@ -1309,6 +1386,8 @@ export default function App() {
         duration: 0,
       });
     } catch (reason) {
+      if (generation !== syncGeneration.current) return;
+      syncOperation.current = null;
       setSyncRequested(false);
       showToast({
         id: "sync-operation",

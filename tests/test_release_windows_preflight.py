@@ -12,6 +12,26 @@ class ReleaseWindowsPreflightTests(unittest.TestCase):
         self.name = 'Windows browser ACL recovery and native working-area checks'
         self.step = self.preflight.split('      - name: ' + self.name + '\n', 1)[1].split('      - name:', 1)[0]
 
+    def test_parallel_packaging_cannot_publish_without_native_preflight(self):
+        source = (ROOT / '.github/workflows/release.yml').read_text()
+        build = source.split('  windows-release:\n', 1)[1].split('  macos-release:\n', 1)[0]
+        publish = source.split('  publish-release:\n', 1)[1].split('  publish-macos-zip:\n', 1)[0]
+        self.assertIn('needs: initialize', build)
+        self.assertIn('needs: [initialize, release-checks, windows-preflight, windows-release, macos-release]', publish)
+        for job in ('release-checks', 'windows-preflight', 'windows-release', 'macos-release'):
+            self.assertIn("needs." + job + ".result == 'success'", publish)
+        self.assertNotIn('continue-on-error', publish)
+
+    def test_medium_token_is_a_bounded_native_gate_with_preserved_report(self):
+        source = (ROOT / '.github/workflows/release.yml').read_text()
+        build = source.split('  windows-release:\n', 1)[1].split('  macos-release:\n', 1)[0]
+        step = build.split('      - name: Verify no-argument EXE under a restricted Medium token\n', 1)[1].split('      - name:', 1)[0]
+        self.assertIn('timeout-minutes: 5', step)
+        self.assertIn('scripts/verify_windows_medium_startup.py', step)
+        self.assertIn('$PSNativeCommandUseErrorActionPreference = $true', step)
+        self.assertNotIn('continue-on-error', step)
+        self.assertIn('build/windows-medium-startup.json', build.split('      - name: Preserve frozen Windows campus native checks', 1)[1])
+
     def test_acl_and_native_checks_run_before_migration_and_full_suite(self):
         position = self.preflight.index(self.name)
         self.assertLess(position, self.preflight.index('Check local credentials, startup and Wiki path migration first'))

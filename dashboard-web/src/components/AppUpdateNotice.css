@@ -1,0 +1,17 @@
+.app-update-badge.v2-button {
+  border-radius: 999px;
+  border-color: color-mix(in srgb, var(--status-success) 35%, transparent);
+  background: color-mix(in srgb, var(--status-success) 9%, var(--v2-bg));
+  color: var(--status-success);
+  font-size: 12px;
+  padding: 6px 10px;
+  gap: 5px;
+}
+.app-update-card { display: grid; gap: 14px; padding: 16px; }
+.app-update-card header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.app-update-card h2 { font-size: 17px; line-height: 1.4; margin: 0 0 5px; }
+.app-update-card header p { font-size: 12px; color: var(--v2-muted); margin: 0; }
+.app-update-notes { font-size: 13px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto; margin: 0; }
+.app-update-error { color: var(--status-danger); font-size: 12px; line-height: 1.6; margin: 0; }
+.app-update-card footer { display: flex; justify-content: flex-end; align-items: center; gap: 6px; }
+@media (max-width: 640px) { .app-update-badge > span { display: none; } }

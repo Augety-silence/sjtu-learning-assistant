@@ -35,6 +35,49 @@ afterEach(() => {
 });
 
 describe("ToastProvider", () => {
+  it("带操作的显式常驻提示保留刷新入口，替换后恢复有界计时", () => {
+    vi.useFakeTimers();
+    const refresh = vi.fn();
+    const result = render(
+      <ToastProvider>
+        <Trigger
+          toast={{
+            id: "sync",
+            kind: "success",
+            message: "保留草稿",
+            persistent: true,
+            action: { label: "刷新当前页", onClick: refresh },
+          }}
+        />
+      </ToastProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "触发通知" }));
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(screen.getByRole("button", { name: "刷新当前页" })).toBeTruthy();
+    result.rerender(
+      <ToastProvider>
+        <Trigger toast={{ id: "sync", kind: "info", message: "重新同步" }} />
+      </ToastProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "触发通知" }));
+    act(() => vi.advanceTimersByTime(4500));
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it("没有操作入口的 persistent 参数不能产生无期限通知", () => {
+    vi.useFakeTimers();
+    render(
+      <ToastProvider>
+        <Trigger
+          toast={{ kind: "info", message: "普通提示", persistent: true }}
+        />
+      </ToastProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "触发通知" }));
+    act(() => vi.advanceTimersByTime(4500));
+    expect(screen.queryByRole("status")).toBeNull();
+  });
   it("同一条通知的重试在快速双击和退场期间只执行一次", () => {
     vi.useFakeTimers();
     const retry = vi.fn();
