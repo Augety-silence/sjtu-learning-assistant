@@ -44,8 +44,17 @@ foreach ($item in $saved) {
         } else { $original = [System.Security.AccessControl.FileSecurity]::new() }
         $original.SetSecurityDescriptorSddlForm($item.sddl)
         $access = [System.Security.AccessControl.AccessControlSections]::Access
+        $actualRaw = [System.Security.AccessControl.RawSecurityDescriptor]::new($actual.Sddl)
+        $originalRaw = [System.Security.AccessControl.RawSecurityDescriptor]::new($item.sddl)
+        $actualBytes = New-Object byte[] $actualRaw.DiscretionaryAcl.BinaryLength
+        $originalBytes = New-Object byte[] $originalRaw.DiscretionaryAcl.BinaryLength
+        $actualRaw.DiscretionaryAcl.GetBinaryForm($actualBytes, 0)
+        $originalRaw.DiscretionaryAcl.GetBinaryForm($originalBytes, 0)
         $comparisons += [ordered]@{readable=$true; full_sddl_equal=($actual.Sddl -ceq $item.sddl);
             dacl_equal=($actual.GetSecurityDescriptorSddlForm($access) -ceq $original.GetSecurityDescriptorSddlForm($access));
+            dacl_binary_equal=([Convert]::ToBase64String($actualBytes) -ceq [Convert]::ToBase64String($originalBytes));
+            actual_control_flags=$actualRaw.ControlFlags.ToString(); original_control_flags=$originalRaw.ControlFlags.ToString();
+            control_flags_delta=([int]$actualRaw.ControlFlags -bxor [int]$originalRaw.ControlFlags);
             protected_equal=($actual.AreAccessRulesProtected -eq $original.AreAccessRulesProtected);
             owner_equal=($actual.GetOwner([System.Security.Principal.SecurityIdentifier]).Value -ceq $original.GetOwner([System.Security.Principal.SecurityIdentifier]).Value);
             group_equal=($actual.GetGroup([System.Security.Principal.SecurityIdentifier]).Value -ceq $original.GetGroup([System.Security.Principal.SecurityIdentifier]).Value)}
