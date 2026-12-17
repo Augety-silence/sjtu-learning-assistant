@@ -418,6 +418,7 @@ export function AIChatView({
       depth,
     });
   const resumeTimersRef = useRef(new Map<string, number>());
+  const lifecycleRef = useRef({ mounted: false, epoch: 0 });
   const consumePendingRef = useRef<(() => void) | null>(null);
   const handledWorkspaceRequestRef = useRef<string | null>(null);
   const handledSessionRequestRef = useRef<number | null>(null);
@@ -437,23 +438,32 @@ export function AIChatView({
       isPresentRef.current = false;
     };
   }, [isPresent]);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    const lifecycle = lifecycleRef.current;
+    const tasks = sessionTasks.tasks.current;
+    const timers = resumeTimersRef.current;
+    const flushing = steeringFlushingRef.current;
+    const inFlight = steeringInFlightRef.current;
+    lifecycle.mounted = true;
+    lifecycle.epoch += 1;
+    return () => {
+      lifecycle.mounted = false;
+      lifecycle.epoch += 1;
+      flushing.clear();
+      inFlight.clear();
       // Leaving the workspace must not cancel the in-flight Agent task: after
       // unmount there is no composer to restore the prompt or show the stop
       // notice, so aborting here would silently drop the user's question.
       // The backend task finishes and persists; only explicit "停止" cancels.
       // Stop only this component's poller. The backend task remains active and
       // the next AIChatView instance resumes it from the persisted task id.
-      for (const task of sessionTasks.tasks.current.values()) {
+      for (const task of tasks.values()) {
         task.pollController.abort();
       }
-      for (const timer of resumeTimersRef.current.values())
-        window.clearTimeout(timer);
-      resumeTimersRef.current.clear();
-    },
-    [],
-  );
+      for (const timer of timers.values()) window.clearTimeout(timer);
+      timers.clear();
+    };
+  }, [sessionTasks.tasks]);
   useEffect(() => {
     const consume = () => {
       const pendingPrompt = window.localStorage.getItem(
@@ -795,8 +805,10 @@ export function AIChatView({
     return () => window.removeEventListener("sjtu-open-ai-browser", open);
   }, []);
   const refreshSessions = useCallback(async () => {
+    const epoch = lifecycleRef.current.epoch;
     const result = await getAiChatSessions();
-    setSessions(result.items);
+    if (lifecycleRef.current.mounted && lifecycleRef.current.epoch === epoch)
+      setSessions(result.items);
     return result.items;
   }, []);
   const restoreFailedRequest = useCallback((failed: FailedChatRequest) => {
@@ -880,10 +892,15 @@ export function AIChatView({
     }
   }
   async function flushSteering(sessionId: string, taskId: string) {
+    if (!lifecycleRef.current.mounted) return;
+    const epoch = lifecycleRef.current.epoch;
+    const ownsUi = () =>
+      lifecycleRef.current.mounted && lifecycleRef.current.epoch === epoch;
     if (steeringFlushingRef.current.has(sessionId)) return;
     steeringFlushingRef.current.add(sessionId);
     try {
       for (;;) {
+        if (!ownsUi()) return;
         const request = pendingQueueRef.current.find(
           (item) => item.sessionId === sessionId,
         );
@@ -911,6 +928,7 @@ export function AIChatView({
             request.optimisticId,
             request.attachments.map((item) => item.id),
           );
+          if (!ownsUi()) return;
           pendingQueueRef.current = pendingQueueRef.current.filter(
             (item) => item !== request,
           );
@@ -945,6 +963,7 @@ export function AIChatView({
             return { ...current, messages };
           });
         } catch (reason) {
+          if (!ownsUi()) return;
           if (
             (
               reason as {
@@ -978,11 +997,12 @@ export function AIChatView({
               : "补充指令未被接受，草稿已保留。",
           );
         } finally {
-          steeringInFlightRef.current.delete(request.optimisticId);
+          if (ownsUi())
+            steeringInFlightRef.current.delete(request.optimisticId);
         }
       }
     } finally {
-      steeringFlushingRef.current.delete(sessionId);
+      if (ownsUi()) steeringFlushingRef.current.delete(sessionId);
     }
   }
   const applySession = useCallback(
@@ -1565,6 +1585,8 @@ export function AIChatView({
     request: PendingChatRequest,
     resumeTaskId: string | null = null,
   ) {
+    if (!lifecycleRef.current.mounted) return;
+    const epoch = lifecycleRef.current.epoch;
     const readingCompletedResult = Boolean(
       resumeTaskId &&
         completedResultIssuesRef.current.get(request.sessionId)?.taskId ===
@@ -1581,6 +1603,10 @@ export function AIChatView({
         : current,
     );
     const { controller, pollController } = task;
+    const ownsUi = () =>
+      lifecycleRef.current.mounted &&
+      lifecycleRef.current.epoch === epoch &&
+      !pollController.signal.aborted;
     let trackedTaskId = resumeTaskId;
     let retryScheduled = false;
     if (activeSessionIdRef.current === request.sessionId) setCanRetry(false);
@@ -1634,9 +1660,11 @@ export function AIChatView({
                   skillIds: request.skillIds,
                   onTaskStart: (taskId) => {
                     trackedTaskId = taskId;
-                    sessionTasks.update(request.sessionId, { taskId });
-                    persistChatTask(taskId, request);
-                    void flushSteering(request.sessionId, taskId);
+                    if (ownsUi())
+                      sessionTasks.update(request.sessionId, { taskId });
+                    if (typeof window !== "undefined")
+                      persistChatTask(taskId, request);
+                    if (ownsUi()) void flushSteering(request.sessionId, taskId);
                   },
                 },
               )
@@ -1653,9 +1681,11 @@ export function AIChatView({
                   skillIds: request.skillIds,
                   onTaskStart: (taskId) => {
                     trackedTaskId = taskId;
-                    sessionTasks.update(request.sessionId, { taskId });
-                    persistChatTask(taskId, request);
-                    void flushSteering(request.sessionId, taskId);
+                    if (ownsUi())
+                      sessionTasks.update(request.sessionId, { taskId });
+                    if (typeof window !== "undefined")
+                      persistChatTask(taskId, request);
+                    if (ownsUi()) void flushSteering(request.sessionId, taskId);
                   },
                 },
               );
@@ -1669,6 +1699,7 @@ export function AIChatView({
         if (typeof completedError.task_id === "string")
           trackedTaskId = completedError.task_id;
       }
+      if (!ownsUi()) return;
       // 任务已完成。异常结果只能读取同一任务，不能恢复成待重发请求。
       const completion = result as Partial<AIChatSendResult> | undefined;
       const assistant = completion?.assistant_message;
@@ -1826,7 +1857,7 @@ export function AIChatView({
       try {
         await refreshSessions();
       } catch (reason) {
-        if (activeSessionIdRef.current === request.sessionId) {
+        if (ownsUi() && activeSessionIdRef.current === request.sessionId) {
           setCanRetry(false);
           setError(
             `回复已完成，但对话列表刷新失败：${
@@ -1836,15 +1867,6 @@ export function AIChatView({
         }
       }
     } catch (reason) {
-      if (readingCompletedResult) {
-        if (activeSessionIdRef.current === request.sessionId) {
-          setCanRetry(false);
-          setError(
-            `完成结果读取失败：${reason instanceof Error ? reason.message : "请稍后读取。"}`,
-          );
-        }
-        return;
-      }
       const category =
         reason instanceof Error
           ? (
@@ -1853,9 +1875,18 @@ export function AIChatView({
               }
             ).category
           : undefined;
-      if (category === "detached") {
+      if (!ownsUi() || category === "detached") {
         // The backend may still own and complete this task. Keep its persisted
         // identity and optimistic message so the view can resume polling it.
+        return;
+      }
+      if (readingCompletedResult) {
+        if (activeSessionIdRef.current === request.sessionId) {
+          setCanRetry(false);
+          setError(
+            `完成结果读取失败：${reason instanceof Error ? reason.message : "请稍后读取。"}`,
+          );
+        }
         return;
       }
       if (
@@ -1889,6 +1920,7 @@ export function AIChatView({
             () => {
               resumeTimersRef.current.delete(request.sessionId);
               if (
+                !ownsUi() ||
                 resumeRetryRef.current.get(request.sessionId) !== retry ||
                 sessionTasks.tasks.current.has(request.sessionId)
               )
@@ -1959,7 +1991,11 @@ export function AIChatView({
       }
     } finally {
       sessionTasks.finish(request.sessionId, task);
-      if (!retryScheduled && !readPersistedChatTask(request.sessionId)) {
+      if (
+        ownsUi() &&
+        !retryScheduled &&
+        !readPersistedChatTask(request.sessionId)
+      ) {
         const unsent = pendingQueueRef.current.filter(
           (item) =>
             item.sessionId === request.sessionId &&
@@ -1977,8 +2013,18 @@ export function AIChatView({
         );
         persistPendingSteering(request.sessionId);
       }
-      if (activeSessionIdRef.current === request.sessionId) {
+      if (
+        ownsUi() &&
+        isPresentRef.current &&
+        activeSessionIdRef.current === request.sessionId
+      ) {
         window.setTimeout(() => {
+          if (
+            !ownsUi() ||
+            !isPresentRef.current ||
+            activeSessionIdRef.current !== request.sessionId
+          )
+            return;
           // Background reconnect attempts must not pull focus back every few
           // seconds; only recover focus that was lost with the stop button.
           const focused = document.activeElement;

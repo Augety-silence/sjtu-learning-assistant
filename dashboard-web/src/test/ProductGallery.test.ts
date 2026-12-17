@@ -541,6 +541,14 @@ describe("逐页实际交互 Gallery", () => {
         { timeout: 4000 },
       ),
     ).toBeTruthy();
+    expect(
+      await screen.findByRole(
+        "button",
+        { name: "发送消息" },
+        { timeout: 4000 },
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "停止本次任务" })).toBeNull();
   });
   it("滚动仿真用实际ScheduleGrid周视图及GMT+8核验，不猜role=grid", async () => {
     const day = new Date(2026, 11, 9);

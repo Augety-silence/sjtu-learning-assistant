@@ -211,3 +211,18 @@ SQLiteIntegrationTests 的 read_alembic_revision 同样只使用提交上下文�
 现有 clean/corrupt-cache 正常启动两场景不制造旧 WebView2 拒写；即使通过，也不能单独证明截图的目录失败已恢复。新增独立冻结 EXE 检查，不改原两场景和22文件证据合同：私有中文资料根预建有效版本 metadata、历史与学习资料标记，仅对旧 EBWebView 施加当前用户拒写 ACL；确认真实拒写后，复用原 Job、窗口/端口/CDP归属、main/backend回读和正常 WM_CLOSE。仅查询本次私有 Job 中已核身份的 Edge 主进程，读取实际 user-data-dir，必须匹配备用路径并避开旧目录。
 
 控制进程在成功、失败或 worker 超时后恢复精确原 ACL，并核历史与学习标记字节；报告绑定实际 EXE/index 哈希，不记录私人路径。worker115秒/回收4秒、每次ACL操作15秒，发行独立步骤3分钟，失败不能发布。系统PS5子进程移除继承模块变量后固定自身内置Modules，父环境保持。独立30项及发行110项/361子测试通过；NtQuery与真实ACL、最终冻结/安装路径仍由下一同提交完整Windows发行确认。有效TLS与代理8场景及MemoryBIO无网络握手另证行为保持，默认不受信CA与错误主机名继续拒绝。
+
+
+## a1f59c8：断言通过仍可能被异步收尾阻断发行
+
+完整候选 Actions49932323896 的 Linux 3760项/1408子测试、前端1438项、776个历史提交秘密扫描通过；Windows预检3748项/1418子测试通过，macOS原生构建成功。Windows打包前的前端173文件1438项断言全部通过，但Vitest另外记录1个未处理 ReferenceError：测试环境销毁后 runSubmission.finally 调 useChatSessionTasks.finish，React状态派发访问已不存在的window；命令非零退出，后续冻结EXE、安装器和旧目录拒写验收未执行，公开tag与7项旧资产保持。不能只引用passed数量宣称构建成功。
+
+原ProductGallery AI用例在500ms首片段出现时便结束，合成任务在1500ms才完成；诊断确认旧断言结束时仍有停止按钮。用例改为等精确发送入口恢复与停止按钮消失，不加固定sleep。任务hook补卸载标记、清本地map与晚到API无操作；仅停止pollController。后端controller的abort会触发真正取消，必须保留给显式停止，后台任务与持久ID不因页面离开丢失。6项hook红例原4失败2通过，修后全部通过；本机整合hook与Gallery27项通过。组件其余success/catch/finally/refresh与焦点收尾仍须一并回归后再发布。
+
+增加独立Windows对话生命周期快速检查，复用发行Node/npm/依赖，先核任务分离、后台恢复与演示完整收尾，再重跑同提交完整双端发行。该快速检查不取代全量、真实EXE或Setup；版本仍为2.1.5。教训是平台速度和调度差异会暴露未等待的异步任务，UI卸载和后台取消必须分别建合同，测试需要等待真实完成且不能忽略unhandled错误。
+
+本轮组件修复及本机回归完成：卸载、Activity/StrictMode重建、迟到完成/失败、列表刷新和焦点/定时器收尾均检查生命周期所有权；迟到task ID仍保留，显式停止才取消后端。额外实证旧flushSteering接受/失败/不确认响应会删除新实例的待提交缓存，补充请求现在在await前后核同一epoch，清理仅针对本地执行标记，保留未确认队列与幂等request ID；隐藏但仍挂载的页面继续串行处理。新5项回归通过，本机整合hook6、AIChatView118、Gallery21、Preview17共162项通过，无未处理异步异常。
+
+ProductPreview在普通动态模式未证实提前结束，但减少动态效果下原正文断言通过时停止按钮仍存在；同样补真实idle等待与停止入口消失检查，不改变产品动画或添加固定sleep。两处Gallery测试删除ByRoleOptions不支持的exact字段，字符串name仍精确匹配；完整TypeScript/Vite编译及项目Biome检查在最终整合后再确认。快速Windows门禁同步覆盖四文件并执行完整前端编译，之后仍需同提交双端原生发行验收。
+
+最终前端六文件Biome检查及TypeScript/Vite完整编译通过；本机162项关联测试通过。动态导入与大chunk为现有构建提示，不影响编译成功；目标Windows仍必须以快速检查和完整发布的退出码及unhandled记录为准。

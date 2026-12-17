@@ -1,0 +1,46 @@
+name: Windows 对话生命周期快速检查
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - aime/1796044800-sso-210
+    paths:
+      - .github/workflows/windows-ui-smoke.yml
+      - dashboard-web/src/lib/useChatSessionTasks.ts
+      - dashboard-web/src/components/AIChatView.tsx
+      - dashboard-web/src/test/useChatSessionTasks.test.tsx
+      - dashboard-web/src/test/AIChatView.test.tsx
+      - dashboard-web/src/test/ProductGallery.test.ts
+      - dashboard-web/src/test/ProductPreview.test.tsx
+
+permissions:
+  contents: read
+
+jobs:
+  verify-detached-chat:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.22.0"
+          cache: npm
+          cache-dependency-path: dashboard-web/package-lock.json
+      - name: 安装与发行相同的前端依赖
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ((node --version) -ne "v22.22.0") { throw "Node version mismatch" }
+          if ((npm --version) -ne "10.9.4") { throw "npm version mismatch" }
+          npm --prefix dashboard-web ci
+      - name: 验证卸载分离、后台任务恢复和演示完整收尾
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm --prefix dashboard-web run build
+          npm --prefix dashboard-web run test -- src/test/useChatSessionTasks.test.tsx src/test/AIChatView.test.tsx src/test/ProductGallery.test.ts src/test/ProductPreview.test.tsx

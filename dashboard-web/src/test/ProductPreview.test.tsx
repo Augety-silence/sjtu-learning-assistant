@@ -100,6 +100,14 @@ describe("真实产品组件库", () => {
     expect(
       await screen.findByText(/这是组件库中的演示回复/, {}, { timeout: 5000 }),
     ).toBeTruthy();
+    expect(
+      await screen.findByRole(
+        "button",
+        { name: "发送消息" },
+        { timeout: 4000 },
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "停止本次任务" })).toBeNull();
   });
 
   it.each([

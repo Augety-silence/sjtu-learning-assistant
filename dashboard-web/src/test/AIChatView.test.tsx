@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { Component, type ReactNode } from "react";
+import { Activity, Component, type ReactNode, StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AIChatView } from "@/components/AIChatView";
 import {
@@ -289,6 +289,459 @@ function completedResponse(content: string) {
 }
 
 describe("AIChatView", () => {
+  it.each(["accepted", "failed", "steering_unconfirmed"])(
+    "卸载后迟到的%s补充响应保留新实例的待提交缓存",
+    async (outcome) => {
+      vi.mocked(sendAiChatMessage).mockImplementationOnce(
+        (_s, _t, _m, _d, _p, _a, options) => {
+          options?.onTaskStart?.("task-steer-detached");
+          return new Promise(() => undefined);
+        },
+      );
+      let accept!: (
+        result: Awaited<ReturnType<typeof steerAiChatTask>>,
+      ) => void;
+      let fail!: (reason: Error) => void;
+      vi.mocked(steerAiChatTask).mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            accept = resolve;
+            fail = reject;
+          }),
+      );
+      const view = render(<AIChatView onBack={vi.fn()} />);
+      const input = await screen.findByRole("textbox", { name: "输入问题" });
+      fireEvent.change(input, { target: { value: "筛选本周课程" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      await waitFor(() => expect(sendAiChatMessage).toHaveBeenCalledOnce());
+      fireEvent.change(input, { target: { value: "只看安泰课程" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      await waitFor(() => expect(accept).toBeDefined());
+      view.unmount();
+      const key = "ai-chat-pending-steering:session-1";
+      const pending = JSON.parse(window.localStorage.getItem(key)!);
+      const nextPending = JSON.stringify([
+        ...pending,
+        {
+          ...pending[0],
+          optimisticId: "pending-new-instance",
+          text: "新实例追加的筛选条件",
+        },
+      ]);
+      window.localStorage.setItem(key, nextPending);
+      const storage = vi.spyOn(Storage.prototype, "removeItem");
+      const timers = vi.spyOn(window, "setTimeout");
+      try {
+        await act(async () => {
+          if (outcome === "accepted")
+            accept({
+              task_id: "task-steer-detached",
+              user_message: {
+                id: "ack-detached",
+                role: "user",
+                content: "只看安泰课程",
+              },
+            });
+          else
+            fail(
+              Object.assign(new Error("补充响应迟到"), {
+                category: outcome === "failed" ? undefined : outcome,
+              }),
+            );
+        });
+        expect(window.localStorage.getItem(key)).toBe(nextPending);
+        expect(storage).not.toHaveBeenCalled();
+        expect(timers).not.toHaveBeenCalled();
+        expect(steerAiChatTask).toHaveBeenCalledOnce();
+      } finally {
+        storage.mockRestore();
+        timers.mockRestore();
+      }
+    },
+  );
+
+  it("Activity重建后接管同一补充请求，旧ACK不能清新生命周期的执行标记", async () => {
+    vi.mocked(sendAiChatMessage).mockImplementationOnce(
+      (_s, _t, _m, _d, _p, _a, options) => {
+        options?.onTaskStart?.("task-steer-replay");
+        return new Promise(() => undefined);
+      },
+    );
+    vi.mocked(resumeAiChatMessageTask).mockImplementation(
+      () => new Promise(() => undefined),
+    );
+    const accepts: Array<
+      (result: Awaited<ReturnType<typeof steerAiChatTask>>) => void
+    > = [];
+    vi.mocked(steerAiChatTask).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          accepts.push(resolve);
+        }),
+    );
+    const ui = (mode: "visible" | "hidden") => (
+      <StrictMode>
+        <Activity mode={mode}>
+          <AIChatView onBack={vi.fn()} />
+        </Activity>
+      </StrictMode>
+    );
+    const view = render(ui("visible"));
+    let input = await screen.findByRole("textbox", { name: "输入问题" });
+    fireEvent.change(input, { target: { value: "筛选本周课程" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(sendAiChatMessage).toHaveBeenCalledOnce());
+    fireEvent.change(input, { target: { value: "只看安泰课程" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(accepts).toHaveLength(1));
+    const session = completedResponse("").session;
+    vi.mocked(getAiChatSessions).mockResolvedValue({ items: [session] });
+    vi.mocked(getAiChatSession).mockResolvedValue({
+      ...session,
+      active_task: {
+        id: "task-steer-replay",
+        status: "running",
+        user_message_id: "running-user",
+        cancel_requested: false,
+      },
+      messages: [{ id: "running-user", role: "user", content: "筛选本周课程" }],
+      traces: [],
+    });
+    view.rerender(ui("hidden"));
+    view.rerender(ui("visible"));
+    await waitFor(() => expect(accepts).toHaveLength(3));
+    await waitFor(() => expect(resumeAiChatMessageTask).toHaveBeenCalled());
+    expect(vi.mocked(steerAiChatTask).mock.calls[1]).toEqual(
+      vi.mocked(steerAiChatTask).mock.calls[0],
+    );
+    expect(vi.mocked(steerAiChatTask).mock.calls[2]).toEqual(
+      vi.mocked(steerAiChatTask).mock.calls[0],
+    );
+    input = await screen.findByRole("textbox", { name: "输入问题" });
+    fireEvent.change(input, { target: { value: "排除已截止课程" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    const key = "ai-chat-pending-steering:session-1";
+    const beforeOldAck = window.localStorage.getItem(key);
+    await act(async () => {
+      accepts[0]({
+        task_id: "task-steer-replay",
+        user_message: {
+          id: "ack-first",
+          role: "user",
+          content: "只看安泰课程",
+        },
+      });
+      accepts[1]({
+        task_id: "task-steer-replay",
+        user_message: {
+          id: "ack-first",
+          role: "user",
+          content: "只看安泰课程",
+        },
+      });
+    });
+    expect(window.localStorage.getItem(key)).toBe(beforeOldAck);
+    fireEvent.change(input, { target: { value: "按时间排序" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(steerAiChatTask).toHaveBeenCalledTimes(3);
+    await act(async () => {
+      accepts[2]({
+        task_id: "task-steer-replay",
+        user_message: {
+          id: "ack-first",
+          role: "user",
+          content: "只看安泰课程",
+        },
+      });
+    });
+    expect(steerAiChatTask).toHaveBeenCalledTimes(4);
+    expect(vi.mocked(steerAiChatTask).mock.calls[3][2]).toBe("排除已截止课程");
+    const remaining = JSON.parse(window.localStorage.getItem(key)!);
+    expect(remaining.map((request: { text: string }) => request.text)).toEqual([
+      "排除已截止课程",
+      "按时间排序",
+    ]);
+    expect(sendAiChatMessage).toHaveBeenCalledOnce();
+  });
+
+  it("隐藏但仍挂载时处理补充ACK，不丢消息且继续提交下一条", async () => {
+    vi.mocked(sendAiChatMessage).mockImplementationOnce(
+      (_s, _t, _m, _d, _p, _a, options) => {
+        options?.onTaskStart?.("task-steer-hidden");
+        return new Promise(() => undefined);
+      },
+    );
+    let accept!: (result: Awaited<ReturnType<typeof steerAiChatTask>>) => void;
+    vi.mocked(steerAiChatTask).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          accept = resolve;
+        }),
+    );
+    const view = render(<AIChatView onBack={vi.fn()} />);
+    const input = await screen.findByRole("textbox", { name: "输入问题" });
+    fireEvent.change(input, { target: { value: "筛选本周课程" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(sendAiChatMessage).toHaveBeenCalledOnce());
+    fireEvent.change(input, { target: { value: "只看安泰课程" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(accept).toBeDefined());
+    fireEvent.change(input, { target: { value: "排除已截止课程" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    view.rerender(<AIChatView onBack={vi.fn()} visible={false} />);
+    await act(async () => {
+      accept({
+        task_id: "task-steer-hidden",
+        user_message: {
+          id: "ack-first",
+          role: "user",
+          content: "只看安泰课程",
+        },
+      });
+    });
+    expect(steerAiChatTask).toHaveBeenCalledTimes(2);
+    expect(
+      window.localStorage.getItem("ai-chat-pending-steering:session-1"),
+    ).toBeNull();
+    view.rerender(<AIChatView onBack={vi.fn()} visible />);
+    expect(screen.getByText("只看安泰课程")).toBeTruthy();
+    expect(screen.getByText("排除已截止课程")).toBeTruthy();
+    expect(sendAiChatMessage).toHaveBeenCalledOnce();
+  });
+
+  it.each(["completed", "failed", "detached", "resume_unconfirmed"])(
+    "卸载后迟到的%s响应保留后台任务，不再刷新、读取存储或排队焦点",
+    async (outcome) => {
+      let settle!: (result: ReturnType<typeof completedResponse>) => void;
+      let fail!: (reason: Error) => void;
+      let stopSignal: AbortSignal | undefined;
+      let pollSignal: AbortSignal | undefined;
+      vi.mocked(sendAiChatMessage).mockImplementationOnce(
+        (_s, _t, _m, _d, _p, _a, options) => {
+          stopSignal = options?.signal;
+          pollSignal = options?.pollSignal;
+          options?.onTaskStart?.("task-late-response");
+          return new Promise((resolve, reject) => {
+            settle = resolve;
+            fail = reject;
+          });
+        },
+      );
+      const view = render(<AIChatView onBack={vi.fn()} />);
+      const input = await screen.findByRole("textbox", { name: "输入问题" });
+      fireEvent.change(input, { target: { value: "分析这份课程资料" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      await waitFor(() => expect(settle).toBeDefined());
+      const refreshCount = vi.mocked(getAiChatSessions).mock.calls.length;
+      view.unmount();
+      expect(pollSignal?.aborted).toBe(true);
+      expect(stopSignal?.aborted).toBe(false);
+      const storage = vi.spyOn(Storage.prototype, "getItem");
+      const timers = vi.spyOn(window, "setTimeout");
+      try {
+        await act(async () => {
+          if (outcome === "completed") settle(completedResponse("迟到的答案"));
+          else
+            fail(
+              Object.assign(new Error("迟到的响应"), {
+                category: outcome === "failed" ? undefined : outcome,
+              }),
+            );
+        });
+        expect(getAiChatSessions).toHaveBeenCalledTimes(refreshCount);
+        expect(storage).not.toHaveBeenCalled();
+        expect(timers).not.toHaveBeenCalled();
+      } finally {
+        storage.mockRestore();
+        timers.mockRestore();
+      }
+      expect(
+        window.localStorage.getItem("ai-chat-running-task:session-1"),
+      ).toContain("task-late-response");
+      expect(resumeAiChatMessageTask).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["completed", "failed", "detached"])(
+    "读取完成结果时卸载，迟到的%s响应保持同任务读取记录",
+    async (outcome) => {
+      vi.mocked(sendAiChatMessage).mockImplementationOnce(
+        async (_s, _t, _m, _d, _p, _a, options) => {
+          options?.onTaskStart?.("task-late-read");
+          return completedResponse("");
+        },
+      );
+      let settle!: (result: ReturnType<typeof completedResponse>) => void;
+      let fail!: (reason: Error) => void;
+      vi.mocked(resumeAiChatMessageTask).mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            settle = resolve;
+            fail = reject;
+          }),
+      );
+      const view = render(<AIChatView onBack={vi.fn()} />);
+      const input = await screen.findByRole("textbox", { name: "输入问题" });
+      fireEvent.change(input, { target: { value: "分析这份课程资料" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      const read = await screen.findByRole("button", { name: "读取结果" });
+      await waitFor(() => expect(read).toHaveProperty("disabled", false));
+      fireEvent.click(read);
+      await waitFor(() => expect(settle).toBeDefined());
+      view.unmount();
+      const retained = window.localStorage.getItem("ai-chat-completed-results");
+      const refreshCount = vi.mocked(getAiChatSessions).mock.calls.length;
+      const storage = vi.spyOn(Storage.prototype, "getItem");
+      const timers = vi.spyOn(window, "setTimeout");
+      try {
+        await act(async () => {
+          if (outcome === "completed")
+            settle(completedResponse("读取到的答案"));
+          else
+            fail(
+              Object.assign(new Error("读取响应迟到"), {
+                category: outcome === "detached" ? outcome : undefined,
+              }),
+            );
+        });
+        expect(storage).not.toHaveBeenCalled();
+        expect(timers).not.toHaveBeenCalled();
+        expect(getAiChatSessions).toHaveBeenCalledTimes(refreshCount);
+      } finally {
+        storage.mockRestore();
+        timers.mockRestore();
+      }
+      expect(window.localStorage.getItem("ai-chat-completed-results")).toBe(
+        retained,
+      );
+      expect(sendAiChatMessage).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each([false, true])(
+    "回复后列表刷新尚未结束时卸载，刷新失败=%s不再访问旧界面",
+    async (fails) => {
+      const view = render(<AIChatView onBack={vi.fn()} />);
+      const input = await screen.findByRole("textbox", { name: "输入问题" });
+      let settle!: (result: { items: [] }) => void;
+      let fail!: (reason: Error) => void;
+      vi.mocked(getAiChatSessions).mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            settle = resolve;
+            fail = reject;
+          }),
+      );
+      fireEvent.change(input, { target: { value: "分析这份课程资料" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      await screen.findByText("优先事项");
+      await waitFor(() => expect(settle).toBeDefined());
+      view.unmount();
+      const storage = vi.spyOn(Storage.prototype, "getItem");
+      const timers = vi.spyOn(window, "setTimeout");
+      try {
+        await act(async () => {
+          if (fails) fail(new Error("列表刷新迟到"));
+          else settle({ items: [] });
+        });
+        expect(storage).not.toHaveBeenCalled();
+        expect(timers).not.toHaveBeenCalled();
+      } finally {
+        storage.mockRestore();
+        timers.mockRestore();
+      }
+    },
+  );
+
+  it("StrictMode复用实例恢复effect后，旧生命周期的列表刷新不能覆盖新列表", async () => {
+    const ui = (mode: "visible" | "hidden") => (
+      <StrictMode>
+        <Activity mode={mode}>
+          <AIChatView onBack={vi.fn()} />
+        </Activity>
+      </StrictMode>
+    );
+    const view = render(ui("visible"));
+    const input = await screen.findByRole("textbox", { name: "输入问题" });
+    let settle!: (result: {
+      items: ReturnType<typeof completedResponse>["session"][];
+    }) => void;
+    vi.mocked(getAiChatSessions).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          settle = resolve;
+        }),
+    );
+    fireEvent.change(input, { target: { value: "分析这份课程资料" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(settle).toBeDefined());
+    view.rerender(ui("hidden"));
+    view.rerender(ui("visible"));
+    await screen.findByRole("textbox", { name: "输入问题" });
+    await act(async () => {});
+    await act(async () => {
+      settle({
+        items: [
+          { ...completedResponse("").session, title: "过期生命周期的对话" },
+        ],
+      });
+    });
+    expect(
+      screen.queryByRole("button", { name: "过期生命周期的对话" }),
+    ).toBeNull();
+  });
+
+  it("完成后的焦点回调在卸载后不再读取document或抢回焦点", async () => {
+    const view = render(<AIChatView onBack={vi.fn()} />);
+    const input = await screen.findByRole("textbox", { name: "输入问题" });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      fireEvent.change(input, { target: { value: "分析这份课程资料" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      await act(async () => {});
+      expect(vi.getTimerCount()).toBeGreaterThan(0);
+      view.unmount();
+      const focused = vi.spyOn(document, "activeElement", "get");
+      try {
+        await vi.advanceTimersByTimeAsync(0);
+        expect(focused).not.toHaveBeenCalled();
+      } finally {
+        focused.mockRestore();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("隐藏但仍挂载的问卷任务继续完成，返回时保留答案且不重新发送", async () => {
+    let settle!: (result: ReturnType<typeof completedResponse>) => void;
+    let pollSignal: AbortSignal | undefined;
+    vi.mocked(sendAiChatMessage).mockImplementationOnce(
+      (_s, _t, _m, _d, _p, _a, options) => {
+        options?.onTaskStart?.("task-hidden-completion");
+        pollSignal = options?.pollSignal;
+        return new Promise((resolve) => {
+          settle = resolve;
+        });
+      },
+    );
+    const view = render(<AIChatView onBack={vi.fn()} />);
+    const input = await screen.findByRole("textbox", { name: "输入问题" });
+    fireEvent.change(input, { target: { value: "分析这份课程资料" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(settle).toBeDefined());
+    view.rerender(<AIChatView onBack={vi.fn()} visible={false} />);
+    await act(async () => settle(completedResponse("隐藏期间完成的问卷结果")));
+    expect(pollSignal?.aborted).toBe(false);
+    expect(
+      window.localStorage.getItem("ai-chat-running-task:session-1"),
+    ).toBeNull();
+    view.rerender(<AIChatView onBack={vi.fn()} visible />);
+    expect(await screen.findByText("隐藏期间完成的问卷结果")).toBeTruthy();
+    expect(sendAiChatMessage).toHaveBeenCalledOnce();
+    expect(resumeAiChatMessageTask).not.toHaveBeenCalled();
+  });
+
   it("离开页面只结束订阅，不中止任务状态读取或取消后台任务", async () => {
     let pollSignal: AbortSignal | undefined;
     let stopSignal: AbortSignal | undefined;

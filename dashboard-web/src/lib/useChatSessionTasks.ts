@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { AIAgentLiveStatus } from "@/lib/types";
 
 export interface ChatSessionTask {
@@ -14,9 +14,20 @@ export interface ChatSessionTask {
 // The ref is updated synchronously so two submissions cannot race a React render.
 export function useChatSessionTasks() {
   const tasks = useRef(new Map<string, ChatSessionTask>());
+  const mounted = useRef(true);
   const [, setRevision] = useState(0);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      const detached = [...tasks.current.values()];
+      tasks.current.clear();
+      for (const task of detached) task.pollController.abort();
+    };
+  }, []);
   const update = useCallback(
     (sessionId: string, change: Partial<ChatSessionTask>) => {
+      if (!mounted.current) return;
       const task = tasks.current.get(sessionId);
       if (!task) return;
       Object.assign(task, change);
@@ -25,7 +36,7 @@ export function useChatSessionTasks() {
     [],
   );
   const begin = useCallback((sessionId: string, taskId: string | null) => {
-    if (tasks.current.has(sessionId)) return null;
+    if (!mounted.current || tasks.current.has(sessionId)) return null;
     const task: ChatSessionTask = {
       taskId,
       startedAt: null,
@@ -39,7 +50,7 @@ export function useChatSessionTasks() {
     return task;
   }, []);
   const finish = useCallback((sessionId: string, task: ChatSessionTask) => {
-    if (tasks.current.get(sessionId) !== task) return;
+    if (!mounted.current || tasks.current.get(sessionId) !== task) return;
     tasks.current.delete(sessionId);
     setRevision((value) => value + 1);
   }, []);
