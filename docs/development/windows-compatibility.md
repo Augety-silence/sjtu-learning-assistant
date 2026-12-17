@@ -378,3 +378,11 @@ af8208b 的完整运行 50115985326 中，通用检查成功：4092 项 Python�
 第三次短程50124110040的111项Windows回归通过。原生回读确认新token的owner=user、user默认允许ACE及Medium/非提升/非管理员组均正确，source和parent保持原指纹；退出码从0xC0000142变为2，但仍无report，不能称完整bootstrap通过。临时目录由提升parent创建，Medium标签本身不授予用户写入权限。追加仅对本次新建private目录的user `(OI)(CI)M` 权限，无递归、无替换ACL，不动外部资料目录；后续合成目录由它继承。155项专项通过，实际worker能否保存回执仍待下一Windows实验。
 
 第四次短程50125117714全部成功。worker自身与controller对worker的原生回读均为Medium、非提升、管理员组禁用，restricted方法与新token用户ACE有效；private目录写入回执成功，提升的source/parent指纹保持、策略缺席且未变化、自有worker树回收均为true。由前后实验确认，诊断器新token默认DACL缺用户ACE及其合成目录缺写权限是两处自身故障；这不等于朋友机器现场EXE失败根因。Mac同范围155项通过。最终提交仍需完整Win/Mac发行，真实EXE、Setup、fallback及公开资产下载不得沿用早期候选冒称成功。
+
+### 37e3612 完整发行与 Medium 窗口诊断
+
+运行 50125735671 的通用检查为 4111 项 Python、1496 项前端通过；当前秘密检查和 816 个历史提交扫描无命中。Windows 全量为 4101 项通过、37 项跳过、1424 项子测试。Windows 冻结构建、真实无参数 EXE、两次 Setup、安装后正常和损坏更新缓存启动通过，中文空格路径、原配置和合成资料保留均为 true。
+
+新增 Medium 完整 EXE 实验在原 110 秒期限内返回 `window/timeout`，失败阻止发布，后续 fallback 未执行。worker 已实际写出回执，new token 的 Medium/非提升/管理员组禁用、用户默认 ACE、private 目录授权以及 source/parent/policy 保持均已确认。控制器在失败分支只保留 native_proof 的 stage/reason，丢弃窗口与 EXE 令牌轨迹；而原窗口循环每轮重设 window 阶段，CDP 未就绪也可能最终记为 window/timeout。因此不能由此推断“GUI 完全没出现”，也不能断言朋友现场根因。
+
+补充诊断保存安全的内部轨迹，并以已公开 2.1.5 便携包进行继承桌面/显式交互桌面对照；下载必须核对固定 SHA256、公开资产 digest、sidecar 和 ZIP CRC。诊断使用不同 check 名，不作为 2.1.6 完整发行证据。后续完整构建在启动门禁前内部保留冻结 portable ZIP 与 sidecar，避免每个诊断重复冻结。Mac 同轮因 hosted ARM64 容量不足排队取消，未进入构建；改选已有准入的 macos-15 资源池重跑完整同提交流程，不递增版本。

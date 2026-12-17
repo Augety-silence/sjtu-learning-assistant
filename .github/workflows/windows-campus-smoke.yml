@@ -2,6 +2,12 @@ name: Windows campus source smoke
 
 on:
   workflow_dispatch:
+    inputs:
+      medium_diagnostic:
+        description: 只用已发布 2.1.5 便携包定位 Medium 窗口和 CDP；不作为 2.1.6 发布证据。
+        required: true
+        type: boolean
+        default: false
   push:
     branches:
       - aime/1796044800-sso-210
@@ -39,6 +45,63 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           python -m pip install -r requirements-dev.txt
           python -m pip install -r requirements-windows.txt
+      - name: Download and authenticate the prior stable Windows diagnostic bundle
+        id: medium_bundle
+        if: inputs.medium_diagnostic == true
+        shell: pwsh
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          gh release download v2.1.5 --repo $env:GITHUB_REPOSITORY --pattern "SJTU-Learning-Assistant-2.1.5-Windows-x64-portable.zip*" --dir build/medium-diagnostic-download
+          @'
+          import hashlib, json, subprocess, zipfile
+          from pathlib import Path, PurePosixPath
+          name = 'SJTU-Learning-Assistant-2.1.5-Windows-x64-portable.zip'
+          source = Path('build/medium-diagnostic-download') / name
+          with source.open('rb') as stream:
+              digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+          assert digest == 'c8d6da5b28738adc21278b08d2d54970b04098ac8ec3bc458c02cebe1fe44f6d'
+          assert source.with_name(name + '.sha256').read_text(encoding='ascii').split() == [digest, name]
+          metadata = json.loads(subprocess.check_output(['gh', 'api', 'repos/Augety-silence/sjtu-learning-assistant/releases/tags/v2.1.5'], text=True))
+          matches = [asset for asset in metadata['assets'] if asset['name'] == name]
+          assert metadata['draft'] is False and len(matches) == 1
+          assert matches[0]['size'] == source.stat().st_size and matches[0]['digest'] == 'sha256:' + digest
+          target = Path('dist/medium-diagnostic-215')
+          assert not target.exists()
+          with zipfile.ZipFile(source) as archive:
+              entries = archive.infolist()
+              assert len(entries) <= 10000 and sum(entry.file_size for entry in entries) <= 1024 ** 3
+              names = [entry.filename.casefold() for entry in entries]
+              assert len(set(names)) == len(names) and archive.testzip() is None
+              for entry in entries:
+                  path = PurePosixPath(entry.filename)
+                  assert not path.is_absolute() and '..' not in path.parts
+                  assert '\\' not in entry.filename and ':' not in entry.filename
+                  assert (entry.external_attr >> 16) & 0o170000 != 0o120000
+              archive.extractall(target)
+          assert (target / 'SJTU Learning Assistant.exe').is_file()
+          Path('build/medium-diagnostic-download/identity.json').write_text(json.dumps(dict(version='2.1.5', sha256=digest, scope='prior_stable_diagnostic_only', release_proof=False)), encoding='utf-8')
+          print(json.dumps(dict(ok=True, scope='prior_stable_diagnostic_only', release_proof=False)))
+          '@ | python -
+      - name: Diagnose prior stable EXE on the inherited Medium desktop
+        if: ${{ !cancelled() && inputs.medium_diagnostic == true && steps.medium_bundle.conclusion == 'success' }}
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          python scripts/verify_windows_medium_startup.py --bundle "dist/medium-diagnostic-215" --output "build/windows-medium-diagnostic-inherited.json" --diagnostic-only --diagnostic-version 2.1.5
+      - name: Diagnose prior stable EXE on the explicit interactive Medium desktop
+        if: ${{ !cancelled() && inputs.medium_diagnostic == true && steps.medium_bundle.conclusion == 'success' }}
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          python scripts/verify_windows_medium_startup.py --bundle "dist/medium-diagnostic-215" --output "build/windows-medium-diagnostic-interactive.json" --diagnostic-only --diagnostic-version 2.1.5 --worker-desktop interactive
       - name: Verify source-host regression contracts
         shell: pwsh
         timeout-minutes: 2
@@ -76,5 +139,7 @@ jobs:
           path: |
             ${{ runner.temp }}/windows-campus-source-result.json
             build/windows-medium-bootstrap.json
+            build/windows-medium-diagnostic-*.json
+            build/medium-diagnostic-download/identity.json
           if-no-files-found: warn
           retention-days: 30

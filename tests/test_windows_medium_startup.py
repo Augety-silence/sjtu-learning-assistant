@@ -111,6 +111,8 @@ class FakeAPI:
             WaitForSingleObject=self.wait, GetCurrentProcess=lambda: 999)
         self.security = SimpleNamespace(CreateProcessAsUserW=self.spawn)
         self.process_security = lambda _process: security_state()
+        self.desktop_context = lambda: dict(interactive_winsta0=True, default_desktop=True,
+                                            station_sha256='a' * 64, desktop_sha256='b' * 64)
         self.grant_private_directory = lambda _token, _private: self.events.append(('grant-private',))
 
     def spawn(self, *args):
@@ -472,3 +474,102 @@ def test_private_grant_failure_stops_worker_and_still_checks_parent_and_policy(t
     assert caught.value.evidence['private_directory_user_modify_granted'] is False
     assert caught.value.evidence['parent_security_unchanged'] and caught.value.evidence['controller_policy_unchanged']
     assert ('close', 3) in api.events
+
+
+def test_failed_native_proof_observations_are_preserved_and_raw_fields_filtered(tmp_path, monkeypatch):
+    api = FakeAPI(); api.medium_token = lambda: (3, 'restricted', dict(source_unchanged=True))
+    api.process_state = lambda _process: token_state()
+    value = worker_result(); value['ok'] = False; value['exe_tokens'] = value['exe_tokens'][:1]
+    value['native_proof'].update(ok=False, stage='window', reason='timeout')
+    value['native_proof']['cases'] = {'clean': dict(ok=False, stage='window', reason='timeout', normal_gui_invoked=True,
+                                                 unexpected_account='private-account-value')}
+    value['desktop_context'] = dict(interactive_winsta0=False, default_desktop=True, station_sha256='a' * 64,
+                                    unexpected_station_name='private-station-name')
+    def worker(_api, _token, command, _env, _cwd):
+        from pathlib import Path
+        Path(command[command.index('--output') + 1]).write_text(json.dumps(value), encoding='utf-8')
+        return SimpleNamespace(info=SimpleNamespace(process=10), wait=lambda: 2, close=lambda: None)
+    monkeypatch.setattr(medium, 'WindowsAPI', lambda: api); monkeypatch.setattr(medium, 'OwnedMediumWorker', worker)
+    monkeypatch.setattr(medium, 'policy_snapshot', lambda: {})
+    monkeypatch.setattr(medium.subprocess, 'run', lambda *_args, **_kwargs: None)
+    with pytest.raises(medium.MediumError) as caught: medium.controller(tmp_path / 'bundle', tmp_path)
+    assert (caught.value.stage, caught.value.code) == ('window', 'timeout')
+    proof = caught.value.evidence['native_proof']
+    assert proof['cases']['clean']['normal_gui_invoked'] and proof['reason'] == 'timeout'
+    assert caught.value.evidence['exe_tokens'][0]['role'] == 'initial'
+    assert caught.value.evidence['desktop_context']['interactive_winsta0'] is False
+    assert 'private-account' not in json.dumps(caught.value.evidence) and 'private-station' not in json.dumps(caught.value.evidence)
+
+
+def test_desktop_names_are_classified_hashed_and_borrowed_handles_not_closed():
+    api = medium.WindowsAPI.__new__(medium.WindowsAPI)
+    names = {10: 'private-noninteractive-station', 20: 'Default'}
+    def information(handle, _kind, buffer, _size, returned):
+        returned._obj.value = (len(names[handle]) + 1) * ctypes.sizeof(ctypes.c_wchar)
+        if buffer is None: return False
+        buffer.value = names[handle]; return True
+    api.kernel = SimpleNamespace(GetCurrentThreadId=lambda: 99)
+    api.user = SimpleNamespace(GetProcessWindowStation=lambda: 10, GetThreadDesktop=lambda _tid: 20,
+                               GetUserObjectInformationW=information)
+    context = api.desktop_context()
+    assert not context['interactive_winsta0'] and context['default_desktop']
+    assert 'private-noninteractive' not in json.dumps(context) and len(context['station_sha256']) == 64
+
+
+def test_native_elevation_type_session_logon_metadata_do_not_relax_medium_checks():
+    api = medium.WindowsAPI.__new__(medium.WindowsAPI)
+    def info(_token, kind):
+        if kind in (20, 18, 12):
+            return ctypes.create_string_buffer(bytes(wintypes.DWORD({20: 0, 18: 2, 12: 1}[kind])))
+        if kind == 10: return ctypes.create_string_buffer(b'abcdefgh' + b'ijklmnop')
+        if kind == 25: return ctypes.create_string_buffer(bytes(medium.SID_ATTRIBUTES(1, 0x20)))
+        if kind == 2:
+            groups = ctypes.create_string_buffer(medium.TOKEN_GROUPS.groups.offset + ctypes.sizeof(medium.SID_ATTRIBUTES))
+            wintypes.DWORD.from_buffer(groups).value = 1
+            group = medium.SID_ATTRIBUTES.from_buffer(groups, medium.TOKEN_GROUPS.groups.offset)
+            group.sid, group.attributes = 1, 0xC0000004
+            return groups
+        raise AssertionError(kind)
+    api.info, api.sid = info, lambda _value: ctypes.c_void_p(2)
+    api.kernel = SimpleNamespace(LocalFree=lambda _sid: None)
+    api.security = SimpleNamespace(GetSidSubAuthorityCount=lambda _sid: (ctypes.c_ubyte * 1)(1),
+        GetSidSubAuthority=lambda _sid, _n: (wintypes.DWORD * 1)(8192), EqualSid=lambda *_args: False)
+    state = api.state(1)
+    assert state['elevation_type'] == 2 and state['session_id'] == 1 and state['logon_sid_enabled']
+    assert len(state['authentication_sha256']) == 64 and medium.require_medium(state) is state
+    state['admin_enabled'] = True
+    with pytest.raises(medium.MediumError): medium.require_medium(state)
+
+
+def test_diagnostic_mode_is_distinct_and_cannot_supply_full_gate_proof(tmp_path, monkeypatch):
+    monkeypatch.setattr(medium.sys, 'platform', 'linux')
+    output = tmp_path / 'diagnostic.json'
+    assert medium.main(['--bundle', str(tmp_path / 'bundle'), '--output', str(output),
+                        '--diagnostic-only', '--diagnostic-version', '2.1.5']) == 2
+    assert json.loads(output.read_text())['check'] == 'windows_medium_window_diagnostic'
+    value = dict(ok=True, check='windows_medium_window_diagnostic', real_user_account=False)
+    with pytest.raises(medium.MediumError): medium.validate_worker_result(value)
+    command = medium.worker_command(tmp_path / 'bundle', output, diagnostic_version='2.1.5')
+    assert command[-3:] == ['--diagnostic-only', '--diagnostic-version', '2.1.5']
+
+
+@pytest.mark.parametrize('flags', [('--worker-desktop', 'interactive'), ('--diagnostic-version', '2.1.5')])
+def test_diagnostic_options_cannot_change_full_gate(tmp_path, monkeypatch, flags):
+    monkeypatch.setattr(medium.sys, 'platform', 'win32'); monkeypatch.setenv('GITHUB_ACTIONS', 'true')
+    output = tmp_path / 'result.json'
+    assert medium.main(['--bundle', str(tmp_path / 'bundle'), '--output', str(output), *flags]) == 2
+    assert json.loads(output.read_text())['code'] == 'invalid_diagnostic_input'
+
+
+def test_startup_event_extraction_keeps_only_fixed_stage_code(tmp_path):
+    directory = tmp_path / 'logs'; directory.mkdir()
+    (directory / 'desktop.log').write_text('private-account ERROR frontend-startup stage=bootstrap code=timeout\n'
+        'frontend-startup stage=bootstrap code=native_failure private-secret\n', encoding='utf-8')
+    assert medium.startup_events(tmp_path) == [dict(stage='bootstrap', code='timeout')]
+
+
+def test_diagnostic_rejects_wrong_binary_version_before_any_launch(tmp_path, monkeypatch):
+    (tmp_path / medium.APPLICATION).write_bytes(b'synthetic executable')
+    monkeypatch.setattr(medium, 'binary_version', lambda _application: '2.1.6')
+    with pytest.raises(medium.MediumError, match='diagnostic_binary_version_mismatch'):
+        medium.run_window_diagnostic(FakeAPI(), tmp_path, '2.1.5')

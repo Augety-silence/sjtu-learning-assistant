@@ -316,6 +316,16 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           if (-not (Test-Path -LiteralPath $env:SJTU_MSYS2_BASH)) { throw "setup-msys2 Bash not found" }
           ./scripts/build_windows_app.ps1
+      - name: Preserve frozen candidate for isolated diagnostics before startup gates
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-frozen-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            dist/SJTU-Learning-Assistant-${{ needs.initialize.outputs.version }}-Windows-x64-portable.zip
+            dist/SJTU-Learning-Assistant-${{ needs.initialize.outputs.version }}-Windows-x64-portable.zip.sha256
+          if-no-files-found: warn
+          retention-days: 30
       - name: Verify no-argument EXE under a restricted Medium token
         timeout-minutes: 5
         shell: pwsh

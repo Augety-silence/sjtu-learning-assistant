@@ -77,8 +77,10 @@ class WindowsAPI:
     def __init__(self):
         self.kernel = ctypes.WinDLL('kernel32', use_last_error=True)
         self.security = ctypes.WinDLL('advapi32', use_last_error=True)
+        self.user = ctypes.WinDLL('user32', use_last_error=True)
         signatures = {
             'GetCurrentProcess': ([], wintypes.HANDLE),
+            'GetCurrentThreadId': ([], wintypes.DWORD),
             'CloseHandle': ([wintypes.HANDLE], wintypes.BOOL),
             'LocalFree': ([ctypes.c_void_p], ctypes.c_void_p),
             'CreateJobObjectW': ([ctypes.c_void_p, wintypes.LPCWSTR], wintypes.HANDLE),
@@ -113,6 +115,29 @@ class WindowsAPI:
         }
         for name, (args, result) in signatures.items():
             fn = getattr(self.security, name); fn.argtypes, fn.restype = args, result
+        for name, (args, result) in {
+            'GetProcessWindowStation': ([], wintypes.HANDLE),
+            'GetThreadDesktop': ([wintypes.DWORD], wintypes.HANDLE),
+            'GetUserObjectInformationW': ([wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p,
+                                          wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)], wintypes.BOOL),
+        }.items():
+            fn = getattr(self.user, name); fn.argtypes, fn.restype = args, result
+
+    def desktop_context(self):
+        names = []
+        for handle in (self.user.GetProcessWindowStation(), self.user.GetThreadDesktop(self.kernel.GetCurrentThreadId())):
+            length = wintypes.DWORD()
+            self.user.GetUserObjectInformationW(handle, 2, None, 0, ctypes.byref(length))
+            if not 0 < length.value <= 4096:
+                raise MediumError('window', 'desktop_context_unavailable')
+            buffer = ctypes.create_unicode_buffer(length.value // ctypes.sizeof(ctypes.c_wchar) + 1)
+            if not self.user.GetUserObjectInformationW(handle, 2, buffer, ctypes.sizeof(buffer), ctypes.byref(length)):
+                raise MediumError('window', 'desktop_context_unavailable')
+            names.append(buffer.value.casefold())
+        # GetProcessWindowStation/GetThreadDesktop 返回借用句柄，不应关闭。
+        return dict(interactive_winsta0=names[0] == 'winsta0', default_desktop=names[1] == 'default',
+                    station_sha256=hashlib.sha256(names[0].encode('utf-8')).hexdigest(),
+                    desktop_sha256=hashlib.sha256(names[1].encode('utf-8')).hexdigest())
 
     def close(self, handle):
         if handle and not self.kernel.CloseHandle(handle):
@@ -146,6 +171,11 @@ class WindowsAPI:
 
     def state(self, token):
         elevation = wintypes.DWORD.from_buffer(self.info(token, 20)).value
+        elevation_type = wintypes.DWORD.from_buffer(self.info(token, 18)).value
+        session = wintypes.DWORD.from_buffer(self.info(token, 12)).value
+        statistics = self.info(token, 10)
+        if elevation_type not in (1, 2, 3) or len(statistics) < 16:
+            raise MediumError('token', 'information_invalid')
         label = SID_ATTRIBUTES.from_buffer(self.info(token, 25))
         count = self.security.GetSidSubAuthorityCount(label.sid)[0]
         if not 0 < count <= 15:
@@ -162,12 +192,17 @@ class WindowsAPI:
             enabled = any(self.security.EqualSid(entries[i].sid, admin)
                           and bool(entries[i].attributes & 0x4)
                           and not bool(entries[i].attributes & 0x10) for i in range(count))
+            logon_enabled = any(entries[i].attributes & 0xC0000000 == 0xC0000000
+                                and entries[i].attributes & 0x4 and not entries[i].attributes & 0x10
+                                for i in range(count))
         finally:
             if self.kernel.LocalFree(admin):
                 raise MediumError('cleanup', 'sid_free_failed')
         if elevation not in (0, 1):
             raise MediumError('token', 'elevation_invalid')
-        return dict(elevated=bool(elevation), integrity_rid=int(integrity), admin_enabled=bool(enabled))
+        return dict(elevated=bool(elevation), integrity_rid=int(integrity), admin_enabled=bool(enabled),
+                    elevation_type=int(elevation_type), session_id=int(session), logon_sid_enabled=bool(logon_enabled),
+                    authentication_sha256=hashlib.sha256(statistics.raw[8:16]).hexdigest())
 
     def process_state(self, process):
         token = wintypes.HANDLE()
@@ -404,24 +439,234 @@ def policy_snapshot():
     return state
 
 
-def run_medium_worker(bundle, *, bootstrap_only=False):
+def owned_window_snapshot(native):
+    counts = dict(owned=0, visible=0, expected_title=0, expected_application=0, winforms=0, dialogs=0)
+    callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def inspect(hwnd, _):
+        pid = wintypes.DWORD()
+        native.user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        image = native._process_identity(pid.value)
+        if image is None:
+            return True
+        counts['owned'] += 1
+        counts['visible'] += bool(native.user.IsWindowVisible(hwnd))
+        counts['expected_application'] += os.path.normcase(str(image)) == os.path.normcase(str(native.application))
+        title, kind = ctypes.create_unicode_buffer(256), ctypes.create_unicode_buffer(256)
+        native.user.GetWindowTextW(hwnd, title, len(title))
+        native.user.GetClassNameW(hwnd, kind, len(kind))
+        counts['expected_title'] += title.value == 'SJTU 学习助手'
+        counts['winforms'] += kind.value.startswith('WindowsForms')
+        counts['dialogs'] += kind.value == '#32770'
+        return True
+    callback = callback_type(inspect)
+    native.user.EnumWindows.argtypes = [callback_type, wintypes.LPARAM]
+    if not native.user.EnumWindows(callback, 0):
+        raise MediumError('window', 'owned_window_snapshot_failed')
+    return counts
+
+
+def startup_events(root):
+    events = []
+    pattern = re.compile(r'frontend-startup stage=(bootstrap|mapping|filtering|navigating|rendering) '
+                         r'code=(timeout|mapping_failure|initialization_failure|navigation_failure|native_failure)\s*$')
+    for path in (root / 'logs/desktop.log', root / 'version-profiles/2.1/logs/desktop.log'):
+        try:
+            if path.is_symlink() or not path.is_file() or path.stat().st_size > 512 * 1024:
+                continue
+            lines = path.read_text(encoding='utf-8', errors='replace').splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            match = pattern.search(line)
+            if match and len(events) < 16:
+                events.append(dict(stage=match[1], code=match[2]))
+    return events
+
+
+def safe_failed_worker_evidence(value):
+    # 回执仅来自本次 worker；仍只保留固定字段、枚举、布尔、整数和摘要。
+    def clean(data, depth=0):
+        if depth > 6:
+            return None
+        if type(data) is bool or type(data) is int:
+            return data
+        if type(data) is str and (data in normal.STAGES | normal.REASONS
+                or data in {'windows_normal_startup', 'initial', 'gui', 'clean', 'corrupt-cache',
+                            'mapping_failure', 'initialization_failure', 'navigation_failure'}
+                or re.fullmatch(r'[0-9a-f]{64}|[0-9]+\.[0-9]+\.[0-9]+', data)):
+            return data
+        allowed = {'schema_version', 'check', 'ok', 'stage', 'reason', 'version', 'cases', 'clean', 'corrupt-cache',
+            'executable_sha256', 'frontend_sha256', 'normal_gui_invoked', 'synthetic_only', 'scope',
+            'real_school_accounts_used', 'paid_operations_requested', 'debug_port_ci_only', 'worker_token',
+            'exe_tokens', 'launch', 'role', 'pid', 'token', 'elevated', 'integrity_rid', 'admin_enabled',
+            'elevation_type', 'session_id', 'logon_sid_enabled', 'authentication_sha256', 'desktop_context',
+            'interactive_winsta0', 'default_desktop', 'station_sha256', 'desktop_sha256', 'window_snapshots',
+            'owned', 'visible', 'expected_title', 'expected_application', 'winforms', 'dialogs', 'startup_events',
+            'code', 'native_proof', 'original_policy_noop', 'normal_closed', 'owned_children_reaped',
+            'argv_no_parameters', 'app_shell', 'bridge_ready', 'real_bridge_readback', 'window_and_page_owned',
+            'strict_window_seen', 'listener_owned', 'render_ready', 'binary_version_matches'}
+        if type(data) is dict:
+            return {key: cleaned for key, item in data.items() if key in allowed
+                    and (cleaned := clean(item, depth + 1)) is not None}
+        if type(data) is list:
+            return [cleaned for item in data[:32] if (cleaned := clean(item, depth + 1)) is not None]
+        return None
+    keys = ('worker_token', 'exe_tokens', 'desktop_context', 'window_snapshots', 'startup_events',
+            'native_proof', 'original_policy_noop', 'strict_window_seen', 'listener_owned', 'render_ready',
+            'binary_version_matches', 'normal_closed', 'owned_children_reaped')
+    return {key: clean(value[key]) for key in keys if key in value}
+
+
+def binary_version(application):
+    version = ctypes.WinDLL('version', use_last_error=True)
+    version.GetFileVersionInfoSizeW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(wintypes.DWORD)]
+    version.GetFileVersionInfoSizeW.restype = wintypes.DWORD
+    version.GetFileVersionInfoW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p]
+    version.GetFileVersionInfoW.restype = wintypes.BOOL
+    version.VerQueryValueW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_void_p),
+                                     ctypes.POINTER(wintypes.UINT)]
+    version.VerQueryValueW.restype = wintypes.BOOL
+    ignored = wintypes.DWORD()
+    size = version.GetFileVersionInfoSizeW(str(application), ctypes.byref(ignored))
+    if not 0 < size <= 1024 * 1024:
+        raise MediumError('resources', 'binary_version_unavailable')
+    buffer = ctypes.create_string_buffer(size)
+    if not version.GetFileVersionInfoW(str(application), 0, size, buffer):
+        raise MediumError('resources', 'binary_version_unavailable')
+    pointer, length = ctypes.c_void_p(), wintypes.UINT()
+    if not version.VerQueryValueW(buffer, '\\', ctypes.byref(pointer), ctypes.byref(length)) or length.value < 52:
+        raise MediumError('resources', 'binary_version_unavailable')
+    WindowsAPI.bounded(buffer, pointer.value, length.value)
+    fields = ctypes.cast(pointer, ctypes.POINTER(ctypes.c_uint32))
+    if fields[0] != 0xFEEF04BD:
+        raise MediumError('resources', 'binary_version_unavailable')
+    return f'{fields[2] >> 16}.{fields[2] & 0xFFFF}.{fields[3] >> 16}'
+
+
+def run_window_diagnostic(api, bundle, expected_version):
+    # 2.1.5 只用于窗口/调试端口诊断；不修改正式版本或尝试绕过 profile 验收。
+    application = bundle / APPLICATION
+    if expected_version != '2.1.5' or application.is_symlink() or not application.is_file():
+        raise MediumError('resources', 'invalid_diagnostic_binary')
+    if binary_version(application) != expected_version:
+        raise MediumError('resources', 'diagnostic_binary_version_mismatch')
+    index, _ = normal.frontend_snapshot(bundle)
+    deadline = time.monotonic() + 30
+    report = dict(ok=False, binary_version_matches=True, version=expected_version,
+                  executable_sha256=normal.file_hash(application), strict_window_seen=False,
+                  listener_owned=False, render_ready=False, normal_closed=False, owned_children_reaped=False,
+                  original_policy_noop=False, exe_tokens=[], window_snapshots=[])
+    native, client, hwnd = None, None, None
+    stage = 'spawn'
+    try:
+        with tempfile.TemporaryDirectory(prefix='sjtu-medium-window-') as temporary:
+            private = Path(temporary)
+            env = normal.isolated_environment(private, private / '首次 合成资料', normal.reserve_port())
+            port = int(env['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'].rsplit('=', 1)[1])
+            try:
+                native = normal.OwnedWindowsProcess(application, env, private)
+                from scripts.windows_ci_webview2_policy import _NoopLease
+                if type(native.ci_policy) is not _NoopLease:
+                    raise MediumError('policy', 'non_noop_policy_lease')
+                report['original_policy_noop'] = True
+                state = require_medium(api.process_state(native.info.process))
+                report['exe_tokens'].append(dict(launch=0, role='initial', pid=native.info.pid, token=state))
+                stage = 'window'
+                while hwnd is None:
+                    normal.remaining(deadline, stage)
+                    if native.active_count() == 0:
+                        raise MediumError(stage, 'process_exited')
+                    hwnd = native.window()
+                    report['window_snapshots'] = [dict(launch=0, **owned_window_snapshot(native))]
+                    if hwnd is None:
+                        time.sleep(min(.1, normal.remaining(deadline, stage)))
+                report['strict_window_seen'] = True
+                pid = wintypes.DWORD()
+                native.user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                process = api.kernel.OpenProcess(0x1000, False, pid.value)
+                if not process:
+                    raise MediumError('token', 'gui_process_unavailable')
+                try:
+                    report['exe_tokens'].append(dict(launch=0, role='gui', pid=pid.value,
+                        token=require_medium(api.process_state(process))))
+                finally:
+                    api.close(process)
+                stage = 'page'
+                url = normal.frontend_url(normal.file_hash(index)[:16])
+                target = None
+                while target is None:
+                    normal.remaining(deadline, stage)
+                    report['listener_owned'] = native.owns_listener(port)
+                    if report['listener_owned']:
+                        try:
+                            target = normal.discover_target(port, url, deadline)
+                        except (ConnectionError, OSError):
+                            pass
+                    if target is None:
+                        time.sleep(min(.1, normal.remaining(deadline, stage)))
+                client = normal.CDPClient(target['webSocketDebuggerUrl'], port, deadline)
+                stage = 'render'
+                while not report['render_ready']:
+                    normal.remaining(deadline, stage)
+                    probe = client.evaluate(normal.RENDER_PROBE, stage)
+                    report['render_ready'] = (type(probe) is dict and probe.get('frontend_url') == url
+                                             and probe.get('app_shell') is True and probe.get('bridge_ready') is True)
+                    if not report['render_ready']:
+                        time.sleep(min(.1, normal.remaining(deadline, stage)))
+                report.update(ok=True, stage='complete', code='ok')
+            except (MediumError, normal.GateError) as error:
+                report.update(ok=False, stage=error.stage, code=getattr(error, 'code', getattr(error, 'reason', 'unexpected_failure')))
+            finally:
+                if client is not None:
+                    client.close()
+                if native is not None:
+                    try:
+                        if hwnd is not None:
+                            native.normal_close(hwnd, deadline)
+                            report['normal_closed'] = True
+                    except normal.GateError as error:
+                        if report.get('ok') is True or 'code' not in report:
+                            report.update(stage=error.stage, code=error.reason)
+                        report['ok'] = False
+                    finally:
+                        report['owned_children_reaped'] = native.cleanup()
+                        if not report['owned_children_reaped']:
+                            report.update(ok=False, stage='cleanup', code='cleanup_failed')
+                report['startup_events'] = startup_events(private / '首次 合成资料')
+    except Exception:
+        report.update(ok=False, stage=stage, code='unexpected_failure')
+    return report
+
+
+def run_medium_worker(bundle, *, bootstrap_only=False, diagnostic_version=None):
     api = WindowsAPI()
     worker = require_medium(api.process_state(api.kernel.GetCurrentProcess()))
     before = policy_snapshot()
     if before:
         raise MediumError('policy', 'existing_debug_policy')
+    context = api.desktop_context()
     if bootstrap_only:
         after = policy_snapshot()
         return dict(ok=before == after, worker_token=worker,
-                    policy_unchanged=before == after, policy_absent=not before and not after)
+                    policy_unchanged=before == after, policy_absent=not before and not after, desktop_context=context)
+    if diagnostic_version is not None:
+        report = run_window_diagnostic(api, bundle, diagnostic_version)
+        after = policy_snapshot()
+        report.update(worker_token=worker, desktop_context=context, policy_unchanged=before == after,
+                      policy_absent=not before and not after)
+        if before != after:
+            raise MediumError('policy', 'policy_changed')
+        return report
     observations = []
     failures = []
     launches = []
+    snapshots, events = [], []
 
     class ObservedProcess(normal.OwnedWindowsProcess):
         def __init__(self, application, env, cwd):
             super().__init__(application, env, cwd)
             self.observed_gui, self.launch = False, len(launches)
+            self.snapshot_time = 0
             launches.append(self)
             try:
                 # 原策略函数须因真实非提升令牌返回 Noop，不能靠 mock 或写入策略通过。
@@ -438,6 +683,16 @@ def run_medium_worker(bundle, *, bootstrap_only=False):
 
         def window(self):
             hwnd = super().window()
+            if time.monotonic() - self.snapshot_time >= 1:
+                self.snapshot_time = time.monotonic()
+                try:
+                    current = dict(launch=self.launch, **owned_window_snapshot(self))
+                    if len(snapshots) < self.launch + 1:
+                        snapshots.append(current)
+                    else:
+                        snapshots[self.launch] = current
+                except MediumError:
+                    pass
             if hwnd is not None and not self.observed_gui:
                 pid = wintypes.DWORD()
                 self.user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
@@ -458,7 +713,10 @@ def run_medium_worker(bundle, *, bootstrap_only=False):
             return hwnd
 
     def launch(*args, **kwargs):
-        return normal.run_launch(*args, native_factory=ObservedProcess, **kwargs)
+        try:
+            return normal.run_launch(*args, native_factory=ObservedProcess, **kwargs)
+        finally:
+            events.extend(startup_events(args[2]))
 
     try:
         proof = normal.run_gate(bundle, launcher=launch)
@@ -470,11 +728,12 @@ def run_medium_worker(bundle, *, bootstrap_only=False):
     after = policy_snapshot()
     return dict(ok=proof.get('ok') is True and len(observations) == 6 and before == after,
                 worker_token=worker, exe_tokens=observations, policy_unchanged=before == after,
-                policy_absent=not before and not after, original_policy_noop=True, native_proof=proof)
+                policy_absent=not before and not after, original_policy_noop=True, native_proof=proof,
+                desktop_context=context, window_snapshots=snapshots, startup_events=events[:16])
 
 
 class OwnedMediumWorker:
-    def __init__(self, api, token, command, env, cwd):
+    def __init__(self, api, token, command, env, cwd, *, desktop='inherited'):
         self.api, self.job, self.info = api, None, normal.PROCESSINFO()
         self.assigned, self.closed, self.close_failure = False, False, None
         try:
@@ -485,7 +744,9 @@ class OwnedMediumWorker:
             startup = normal.STARTUPINFO(); startup.cb = ctypes.sizeof(startup)
             # NULL 继承父进程的 desktop/window station；它不保证新令牌可访问。
             # 本次实验只修正新令牌的 owner/default DACL，不改系统桌面 ACL。
-            startup.desktop = None
+            if desktop not in ('inherited', 'interactive'):
+                raise MediumError('environment', 'invalid_worker_desktop')
+            startup.desktop = 'winsta0\\default' if desktop == 'interactive' else None
             arguments = ctypes.create_unicode_buffer(subprocess.list2cmdline(command))
             environment = ctypes.create_unicode_buffer('\0'.join(f'{k}={v}' for k, v in sorted(env.items(), key=lambda pair: pair[0].casefold())) + '\0\0')
             if not api.security.CreateProcessAsUserW(token, command[0], arguments, None, None, False,
@@ -607,7 +868,7 @@ def validate_worker_result(value):
     return value
 
 
-def worker_command(bundle, output, *, bootstrap_only=False):
+def worker_command(bundle, output, *, bootstrap_only=False, diagnostic_version=None):
     # 在运行本模块前留下固定异常类型；不输出 traceback、路径或原始异常。
     wrapper = '''import json, runpy, sys
 script = sys.argv.pop(1)
@@ -623,7 +884,22 @@ except Exception as error:
                '--bundle', str(bundle), '--output', str(output), '--worker']
     if bootstrap_only:
         command.append('--bootstrap-only')
+    if diagnostic_version is not None:
+        command.extend(['--diagnostic-only', '--diagnostic-version', diagnostic_version])
     return command
+
+
+def validate_diagnostic_result(value, expected_version):
+    if (type(value) is not dict or value.get('check') != 'windows_medium_window_diagnostic'
+            or value.get('real_user_account') is not False or value.get('version') != expected_version
+            or any(value.get(key) is not True for key in ('ok', 'binary_version_matches', 'strict_window_seen',
+                'listener_owned', 'render_ready', 'normal_closed', 'owned_children_reaped', 'original_policy_noop',
+                'policy_unchanged', 'policy_absent')) or type(value.get('exe_tokens')) is not list
+            or len(value['exe_tokens']) != 2 or {item.get('role') for item in value['exe_tokens'] if type(item) is dict} != {'initial', 'gui'}):
+        raise MediumError('window', 'invalid_diagnostic_result')
+    require_medium(value.get('worker_token'))
+    for item in value['exe_tokens']:
+        require_medium(item.get('token'))
 
 
 def validate_bootstrap_result(value):
@@ -634,17 +910,19 @@ def validate_bootstrap_result(value):
     require_medium(value.get('worker_token'))
 
 
-def controller(bundle, private, *, bootstrap_only=False):
+def controller(bundle, private, *, bootstrap_only=False, diagnostic_version=None, worker_desktop='inherited'):
     api, worker, token = WindowsAPI(), None, None
     token_security, parent_before, parent_after = {}, None, None
     parent_unchanged, policy_unchanged = False, False
     private_granted = False
+    parent_context, failed_evidence = None, {}
     before = policy_snapshot()
     if before:
         raise MediumError('policy', 'existing_debug_policy')
     try:
         try:
             parent_before = api.process_security(api.kernel.GetCurrentProcess())
+            parent_context = api.desktop_context()
             token, method, token_security = api.medium_token()
             report_path = private / 'medium-worker.json'
             api.grant_private_directory(token, private)
@@ -654,8 +932,13 @@ def controller(bundle, private, *, bootstrap_only=False):
                            check=True, timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             env = normal.isolated_environment(private, private / 'unused-profile', normal.reserve_port())
             env.update(GITHUB_ACTIONS='true', PYTHONUTF8='1', PYTHONIOENCODING='utf-8')
-            command = worker_command(bundle, report_path, bootstrap_only=bootstrap_only)
-            worker = OwnedMediumWorker(api, token, command, env, private)
+            command = worker_command(bundle, report_path, bootstrap_only=bootstrap_only, diagnostic_version=diagnostic_version)
+            if worker_desktop == 'inherited':
+                worker = OwnedMediumWorker(api, token, command, env, private)
+            else:
+                if diagnostic_version is None or worker_desktop != 'interactive':
+                    raise MediumError('environment', 'invalid_worker_desktop')
+                worker = OwnedMediumWorker(api, token, command, env, private, desktop=worker_desktop)
             controller_worker_token = require_medium(api.process_state(worker.info.process))
             code = worker.wait()
             if report_path.is_symlink() or not report_path.is_file() or not 0 < report_path.stat().st_size <= normal.MAX_MESSAGE:
@@ -664,6 +947,7 @@ def controller(bundle, private, *, bootstrap_only=False):
             if code != 0:
                 if type(value) is not dict:
                     raise MediumError('worker', 'invalid_worker_result')
+                failed_evidence = safe_failed_worker_evidence(value)
                 stage, reason = value.get('stage'), value.get('code')
                 proof = value.get('native_proof', {})
                 if stage is None and type(proof) is dict:
@@ -671,7 +955,9 @@ def controller(bundle, private, *, bootstrap_only=False):
                 if type(stage) is str and type(reason) is str and len(stage) < 40 and len(reason) < 80 and stage.replace('_', '').isalnum() and reason.replace('_', '').isalnum():
                     raise MediumError(stage, reason)
                 raise MediumError('worker', 'worker_failed')
-            if bootstrap_only:
+            if diagnostic_version is not None:
+                validate_diagnostic_result(value, diagnostic_version)
+            elif bootstrap_only:
                 validate_bootstrap_result(value)
             else:
                 validate_worker_result(value)
@@ -697,16 +983,18 @@ def controller(bundle, private, *, bootstrap_only=False):
                         if not policy_unchanged:
                             raise MediumError('policy', 'policy_changed')
     except MediumError as error:
+        error.evidence.update(failed_evidence)
         error.evidence.setdefault('token_security', token_security)
         error.evidence.update(parent_security_before=parent_before, parent_security_after=parent_after,
                               parent_security_unchanged=parent_unchanged,
                               controller_policy_unchanged=policy_unchanged,
-                              private_directory_user_modify_granted=private_granted)
+                              private_directory_user_modify_granted=private_granted,
+                              controller_desktop_context=parent_context)
         raise
     value.update(controller_policy_unchanged=policy_unchanged, owned_worker_tree_reaped=True,
                  token_security=token_security, parent_security_before=parent_before,
                  parent_security_after=parent_after, parent_security_unchanged=parent_unchanged,
-                 private_directory_user_modify_granted=private_granted)
+                 private_directory_user_modify_granted=private_granted, controller_desktop_context=parent_context)
     return value
 
 
@@ -715,8 +1003,13 @@ def main(argv=None):
     parser.add_argument('--bundle', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--worker', action='store_true', help=argparse.SUPPRESS)
-    parser.add_argument('--bootstrap-only', action='store_true',
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--bootstrap-only', action='store_true',
                         help='仅诊断 Medium Python worker；结果不能代替 EXE 原生验收')
+    modes.add_argument('--diagnostic-only', action='store_true', help='仅诊断固定旧版本的窗口与调试端口')
+    parser.add_argument('--diagnostic-version', choices=['2.1.5'])
+    parser.add_argument('--worker-desktop', choices=['inherited', 'interactive'], default='inherited',
+                        help='显式 interactive 仅允许独立窗口诊断，不改变正式门禁')
     args = parser.parse_args(argv)
     bundle, output = args.bundle.resolve(), args.output.resolve()
     if output.exists() or output.is_relative_to(bundle):
@@ -724,17 +1017,22 @@ def main(argv=None):
     try:
         if sys.platform != 'win32' or os.environ.get('GITHUB_ACTIONS') != 'true':
             raise MediumError('environment', 'unsupported_environment')
+        if (args.diagnostic_only != (args.diagnostic_version is not None)
+                or args.worker_desktop == 'interactive' and not args.diagnostic_only):
+            raise MediumError('environment', 'invalid_diagnostic_input')
         if args.worker:
-            report = run_medium_worker(bundle, bootstrap_only=args.bootstrap_only)
+            report = run_medium_worker(bundle, bootstrap_only=args.bootstrap_only, diagnostic_version=args.diagnostic_version)
         else:
             with tempfile.TemporaryDirectory(prefix='sjtu-medium-experiment-') as temporary:
-                report = controller(bundle, Path(temporary), bootstrap_only=args.bootstrap_only)
+                report = controller(bundle, Path(temporary), bootstrap_only=args.bootstrap_only,
+                                    diagnostic_version=args.diagnostic_version, worker_desktop=args.worker_desktop)
     except MediumError as error:
         report = dict(ok=False, stage=error.stage, code=error.code)
         report.update(error.evidence)
     except Exception:
         report = dict(ok=False, stage='environment', code='unexpected_failure')
-    report.update(check='windows_medium_bootstrap' if args.bootstrap_only else 'windows_medium_experiment',
+    report.update(check='windows_medium_window_diagnostic' if args.diagnostic_only else
+                  'windows_medium_bootstrap' if args.bootstrap_only else 'windows_medium_experiment',
                   real_user_account=False)
     try:
         output.parent.mkdir(parents=True, exist_ok=True)

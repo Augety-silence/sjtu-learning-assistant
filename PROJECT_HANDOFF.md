@@ -1145,3 +1145,7 @@ Windows 单端发布拆分为独立 job 时，未检出仓库的 `gh` 命令必�
 af8208b 的运行50115985326：通用全量和Mac原生成功，Windows全量4079通过但三项失败，草稿尚未公开。scan耗时断言改异步屏障，HTTP剩余期限改精确0.125秒；ASR状态观察每轮一次读取并记录实际状态，四秒期限保持。两文件Linux/Mac各61项通过，ASR状态是否解决仍需新Windows结果。等待当前Windows原生任务完成再收集Medium/Setup结果，失败继续同版本修复；草稿已上传Mac DMG，换提交前必须下载核SHA并备份现有候选资产及元数据，不能再假设零资产。
 
 该轮Windows真实冻结、两次Setup及安装后normal/损坏缓存/资料保留成功，新增Medium因诊断器无回执失败，fallback未执行。短程三次拆分确认0xC0000142在新token追加用户默认ACE后消失，随后private目录写权限缺失导致退出2。fd30cd3的第四次50125117714完整source smoke成功，Medium bootstrap真实回读及source/parent保持、无策略、自有进程回收通过；155项Linux/Mac专项通过。这是诊断器修复，不冒称朋友现场唯一根因。原af8208b草稿唯一DMG已下载并核SHA，元数据和资产保存在/private/tmp/sjtu-216-20261218/draft-af8208-backup；下一步仅对本轮未公开草稿租约重绑最终提交，完整双端发行与公开十资产独立下载仍必须完成。
+
+37e3612 的完整运行 50125735671：通用 Python 4111 项、前端1496项、Windows Python4101项和1424子测试通过；当前与816提交历史秘密扫描无命中。冻结EXE、两次Setup、安装后normal/损坏缓存/资料保留通过。Medium完整EXE在110秒返回window/timeout，token/private/source/parent/policy检查均通过，但控制器丢弃worker的内部轨迹，不能确认有无GUI或CDP。fallback未执行，公开发布被阻止。Mac因hosted ARM64容量不足15分钟排队取消，没有开始构建；不是产品失败。
+
+草稿2.1.6仍空，tag/两端HEAD/远端工作分支均37e3612186788cc19f460b422c36d37a61252d8a，main与稳定2.1.5保持。现补独立Medium窗口诊断及失败proof保留，使用已公开2.1.5固定摘要portable做桌面A/B，结果不能替代最终2.1.6。Release在启动门禁前内部保存候选portable+sidecar；后续换macos-15完整同提交发行，仍须fallback、双端冻结、Setup、公开十资产匿名下载及正式Mac包隔离安装。PC证据在/private/tmp/sjtu-216-20261218/windows-frozen-37e3612与windows-release-37e3612.log；不要重新使用af8208b专用事务脚本处理当前空草稿。
