@@ -109,7 +109,7 @@ class FakeAPI:
         info.process, info.thread, info.pid, info.tid = 10, 20, 123, 124
         self.events.append(('spawn',))
         assert args[2].value.startswith('python.exe')
-        assert args[-2]._obj.desktop == 'winsta0\\default'
+        assert args[-2]._obj.desktop is None
         return True
 
     def query(self, *args):

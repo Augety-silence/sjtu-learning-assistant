@@ -370,3 +370,5 @@ af8208b 的完整运行 50115985326 中，通用检查成功：4092 项 Python�
 增加独立手动Windows storage/protocol smoke，在真实Windows文件系统先运行三文件回归及Medium证据结构检查，便于在长时间冻结前复核失败；它不替代Release全量或EXE、Setup、Medium原生启动。
 
 同轮Windows真实冻结、无参数EXE、两次Setup安装、安装后启动及损坏缓存恢复已成功，资料保留为true；新增Medium实验因worker无回执失败，后续fallback及发布未执行。追加启动前的固定异常类型和退出码诊断，单独的bootstrap-only结果具有不同check名且不能通过完整EXE证据校验。短程诊断复用已注册的windows-campus-smoke工作流，先核对Medium Python worker，再独立执行ASR/协议回归，避免把验证子进程缺失回执断言为产品打不开。
+
+短程50121638787的三文件103项Windows回归通过，原ASR状态失败未复现；Medium bootstrap实际退出3221225794（0xC0000142），还未执行Python入口。Microsoft将此码定义为DLL初始化失败，并说明跨令牌桌面访问权限是可能原因（[原生说明](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessasuserw)、[错误背景](https://learn.microsoft.com/en-us/archive/blogs/winsdk/what-is-up-with-the-application-failed-to-initialize-properly-0xc0000142-error)）。验证器原先强制指定提升宿主的winsta0默认桌面，下一实验改由系统选择令牌可访问的桌面；不改系统桌面ACL、产品、令牌限制或EXE门禁，结果尚待真实回执。

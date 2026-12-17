@@ -289,7 +289,9 @@ class OwnedMediumWorker:
             if not self.job or not api.kernel.SetInformationJobObject(self.job, 9, ctypes.byref(limits), ctypes.sizeof(limits)):
                 raise MediumError('spawn', 'job_creation_failed')
             startup = normal.STARTUPINFO(); startup.cb = ctypes.sizeof(startup)
-            startup.desktop = 'winsta0\\default'
+            # 由系统选择此令牌可访问的桌面；不能强行指定提升宿主的默认桌面。
+            # 仅用于合成 CI worker，不改交互桌面的 ACL 或产品启动。
+            startup.desktop = None
             arguments = ctypes.create_unicode_buffer(subprocess.list2cmdline(command))
             environment = ctypes.create_unicode_buffer('\0'.join(f'{k}={v}' for k, v in sorted(env.items(), key=lambda pair: pair[0].casefold())) + '\0\0')
             if not api.security.CreateProcessAsUserW(token, command[0], arguments, None, None, False,
