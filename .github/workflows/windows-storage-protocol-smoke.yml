@@ -1,0 +1,27 @@
+name: Windows storage and protocol regressions
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: utf-8
+
+jobs:
+  recording-and-protocol:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install native test dependencies
+        run: python -m pip install -r requirements-dev.txt -r requirements-windows.txt
+      - name: Verify real Windows file locks and background recording lifecycle
+        # This source check does not replace the Release EXE, Setup or Medium gates.
+        run: python -m pytest -vv -o faulthandler_timeout=45 tests/test_recording_asr_backend.py tests/test_school_model_protocol.py tests/test_windows_medium_startup.py
