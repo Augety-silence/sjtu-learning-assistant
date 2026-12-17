@@ -6,12 +6,22 @@ import shutil
 import tempfile
 import types
 import unittest
+import re
 from unittest import mock
 from contextlib import closing
 import sqlite3
 
 from scripts.verify_windows_setup import (run_setup, verify_setup, verify_installed_bootstrap,
                                          verify_installed_normal_startup, normal_startup, __version__)
+
+
+class InstallerPreprocessorTests(unittest.TestCase):
+    def test_pascal_character_literals_do_not_start_preprocessor_lines(self):
+        # Inno 在 Pascal 编译前预处理全部节，续行行首的 #13 会被当成未知指令。
+        script = Path(__file__).resolve().parents[1] / "packaging/windows-installer.iss"
+        source = script.read_text(encoding="utf-8-sig")
+        code = source.split("[Code]", 1)[1]
+        self.assertEqual(re.findall(r"(?m)^\s*#\d[^\r\n]*", code), [])
 
 
 def normal_proof(executable_sha="a" * 64, frontend_sha="b" * 64):

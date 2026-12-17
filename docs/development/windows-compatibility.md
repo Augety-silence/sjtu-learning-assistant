@@ -241,3 +241,11 @@ https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/499427032
 Windows已成功冻结EXE，清单、内置FFmpeg、中文路径音频时长、Office、知识MCP及校园原生窗口检查通过。真实无参数normal clean场景失败：报告stage=window、reason=timeout，normal_gui_invoked=true，整体期限110秒，supervisor115秒。阶段在每轮窗口/CDP等待开始时重新设为window，因此该报告不能证明始终未出现窗口；normal_gui_invoked仅证明进程对象创建，不能证明GUI就绪。检测已允许同EXE的私有Job子进程，不应误归为只识别PyInstaller父PID。静态核对未证实标题/隐藏选项或Windows校园broker提前创建Edge/STA造成阻断；真实根因尚未确认。
 
 此失败发生在Setup和独立旧EBWebView拒写门禁之前；二者未执行，不能宣称截图问题已在冻结包修复。发布任务全部跳过，旧tag与公开7项资产均未替换。按用户收敛要求结束扩展扫描与无证据重构，保留原期限、身份/目录/后端/关闭门禁；下一次针对同问题的验证应先被动记录首次匹配HWND、Job窗口/端口和CDP target，以及版本初始化到webview.start的固定阶段，避免凭stage=window推断原因。
+
+## 2026-12-17 cd8bde6 Setup 编译阻断与修复
+
+完整Release 49960472508中通用检查3910项/1411子测试、前端1461项、784历史提交秘密扫描通过；Windows完整3898项/1421子测试通过，真实冻结EXE的normal两场景、校园、Office、MCP、包内FFmpeg与ASR、1516文件便携ZIP均通过。Mac完整原生任务成功。Windows随后在Inno Setup 6.7.1编译第180行报Unknown preprocessor directive；真实Setup安装和独立fallback尚未执行，发布任务跳过，旧公开tag与资产未变。
+
+确证根因是Pascal的#13#10换行字面量出现在续行行首，Inno会先将该行按预处理指令解析。仅将换行字面量移至上一行末尾，提示内容、实际换行、许可链接及运行库安装逻辑不变。新增回归在旧源码识别4个非法续行并失败，修后通过；该回归进入Windows运行库前置检查，不再等全量测试和打包之后才发现。实际ISCC编译与安装依然必须通过，不以静态检查替代。
+
+本机正确测试环境确认45项与124子测试通过，17项真正Windows原生检查按平台跳过；文档、当前秘密与diff检查通过。候选保持2.1.5，下一完整Release从同一新提交重新执行双端与全部安装发布门禁。

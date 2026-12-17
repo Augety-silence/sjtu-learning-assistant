@@ -176,11 +176,11 @@ begin
   RuntimeAttempted := True;
   RuntimeFailure := '未能安装并验证 Microsoft Edge WebView2 运行时。安装已停止，请检查网络连接后重新运行安装器。';
   if not WizardSilent then begin
-    if MsgBox('本应用需要 Microsoft Edge WebView2 显示界面，目前未检测到运行时。是否安装微软运行时并继续？' +
-      #13#10 + #13#10 + '运行时会自动更新；SmartScreen 可能向微软发送安全检查信息。' +
-      #13#10 + '微软许可：https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download' +
-      #13#10 + '隐私声明：https://aka.ms/privacy' +
-      #13#10 + 'SmartScreen：https://learn.microsoft.com/en-us/microsoft-edge/privacy-whitepaper#smartscreen',
+    if MsgBox('本应用需要 Microsoft Edge WebView2 显示界面，目前未检测到运行时。是否安装微软运行时并继续？' + #13#10 + #13#10 +
+      '运行时会自动更新；SmartScreen 可能向微软发送安全检查信息。' + #13#10 +
+      '微软许可：https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download' + #13#10 +
+      '隐私声明：https://aka.ms/privacy' + #13#10 +
+      'SmartScreen：https://learn.microsoft.com/en-us/microsoft-edge/privacy-whitepaper#smartscreen',
       mbConfirmation, MB_YESNO) <> IDYES then begin
       RuntimeFailure := '未同意安装 Microsoft Edge WebView2，应用安装已停止。';
       Result := RuntimeFailure;
