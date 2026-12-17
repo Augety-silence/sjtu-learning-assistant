@@ -21,6 +21,8 @@ on:
       - sjtu_learning_assistant/windows_campus_self_test.py
       - tests/test_windows_campus_self_test.py
       - tests/test_windows_normal_startup.py
+      - scripts/verify_windows_source_medium.py
+      - tests/test_windows_source_medium.py
 
 permissions:
   contents: read
@@ -121,7 +123,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
-          python -m pytest -q tests/test_windows_campus_self_test.py tests/test_windows_normal_startup.py
+          python -m pytest -q tests/test_windows_campus_self_test.py tests/test_windows_normal_startup.py tests/test_windows_source_medium.py
       - name: Diagnose the restricted Medium Python worker independently
         shell: pwsh
         timeout-minutes: 3
@@ -137,7 +139,16 @@ jobs:
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
           python -m pytest -vv -o faulthandler_timeout=45 tests/test_recording_asr_backend.py tests/test_school_model_protocol.py tests/test_windows_medium_startup.py
+      - name: Diagnose the same source-host checks under a native Medium token
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          python scripts/verify_windows_source_medium.py --output "build/windows-source-medium.json"
       - name: Run the real Windows host and campus navigation
+        if: ${{ !cancelled() }}
         shell: pwsh
         timeout-minutes: 3
         run: |
@@ -152,6 +163,7 @@ jobs:
           path: |
             ${{ runner.temp }}/windows-campus-source-result.json
             build/windows-medium-bootstrap.json
+            build/windows-source-medium.json
             build/windows-medium-diagnostic-*.json
             build/medium-diagnostic-download/identity.json
           if-no-files-found: warn
