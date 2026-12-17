@@ -46,6 +46,7 @@ ZIP_ENTRY_ALLOWLIST = frozenset(
         "logs/sync-stages.jsonl.1",
         "logs/desktop.log",
         "logs/desktop.log.1",
+        "logs/startup.log",
     }
 )
 REQUIRED_ENTRIES = frozenset(
@@ -251,6 +252,7 @@ class DiagnosticBundleService:
         log_path: Path | None = None,
         desktop_log_path: Path | None = None,
         stage_log_path: Path | None = None,
+        startup_log_path: Path | None = None,
         now_provider: Callable[[], datetime] | None = None,
     ) -> None:
         self.engine = engine
@@ -259,6 +261,7 @@ class DiagnosticBundleService:
         self.log_path = Path(log_path or DEFAULT_JSONL_PATH)
         self.desktop_log_path = Path(desktop_log_path or APP_SUPPORT_DIR / "logs" / "desktop.log")
         self.stage_log_path = Path(stage_log_path or DEFAULT_STAGE_LOG_PATH)
+        self.startup_log_path = Path(startup_log_path or APP_SUPPORT_DIR / "logs" / "startup.log")
         self.now_provider = now_provider or (lambda: datetime.now(timezone.utc))
 
     def _database_reachable(self) -> bool:
@@ -302,6 +305,10 @@ class DiagnosticBundleService:
                 "reachable": self._database_reachable(),
             },
             "config_status_available": config_status_available,
+            "credential_storage": {
+                "state": unified.get("state") if isinstance(unified, Mapping) and unified.get("state") in {"ready", "locked", "not_initialized", "migration_required"} else "unknown",
+                "error_code": unified.get("error_code") if isinstance(unified, Mapping) and (type(unified.get("error_code")) is int or (isinstance(unified.get("error_code"), str) and unified.get("error_code") in {"missing_key", "invalid_data", "permission_denied", "file_busy", "unavailable"})) else None,
+            },
             "credential_migration": {
                 "state": migration_state if isinstance(migration_state, str) and migration_state in allowed_states else "unknown",
                 "stored_entry_count": count('stored_entry_count'),
@@ -464,6 +471,9 @@ class DiagnosticBundleService:
             decoded = payload.decode("utf-8", errors="replace")
             if desktop:
                 decoded = self._desktop_metadata(decoded)
+            elif path == self.startup_log_path:
+                decoded = "\n".join(line for line in decoded.splitlines() if re.fullmatch(
+                    r"[0-9]{1,12} startup_failure stage=version_runtime error_type=(?:ImportError|ModuleNotFoundError|OSError|PermissionError|RuntimeError|ValueError|TypeError|unknown)", line))
             elif structured:
                 decoded = self._stage_metadata(decoded)
             sanitized = sanitize_text(
@@ -571,6 +581,10 @@ class DiagnosticBundleService:
             "status/sync_details.json": self._json_bytes(self._sync_details()),
         }
         log_status = {}
+        startup, startup_status = self._read_log(self.startup_log_path)
+        log_status["logs/startup.log"] = startup_status
+        if startup:
+            entries["logs/startup.log"] = startup.encode("utf-8")
         for name, path, structured, desktop in (
             ("logs/sync.jsonl", self.log_path, True, False),
             ("logs/sync-stages.jsonl", self.stage_log_path, True, False),

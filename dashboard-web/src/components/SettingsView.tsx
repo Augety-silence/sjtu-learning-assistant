@@ -940,7 +940,7 @@ export function SettingsView({
           <div className="heading-with-info">
             <h3 id="debug-feedback-title">Debug 与反馈</h3>
             <InfoTooltip label="诊断包内容">
-              导出脱敏后的运行与同步诊断信息，不包含账号凭据或学习内容。
+              导出脱敏后的运行、启动与同步诊断信息，保存 ZIP 后可直接发给开发者；不包含账号凭据或学习内容。
             </InfoTooltip>
           </div>
           <Button

@@ -3606,6 +3606,14 @@ def run_desktop_app() -> int:
 
 
 def main() -> int:
+    if sys.argv[1:2] == ["--export-runtime-logs"]:
+        if len(sys.argv) != 3 or not Path(sys.argv[2]).is_absolute():
+            return 2
+        try:
+            DiagnosticBundleService(None).export(Path(sys.argv[2]))
+            return 0
+        except DiagnosticBundleError:
+            return 1
     if tuple(sys.argv[1:2]) == ('--windows-campus-self-test',):
         if len(sys.argv) != 4 or sys.argv[2] != '--output' or not Path(sys.argv[3]).is_absolute():
             return 2

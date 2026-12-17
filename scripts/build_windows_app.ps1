@@ -130,6 +130,9 @@ if ($LASTEXITCODE -ne 0) { throw "Knowledge MCP bundle verification failed" }
 & $Python scripts/verify_credential_bundle.py $Executable --output (Join-Path $Root "build\credential-storage-native.json")
 if ($LASTEXITCODE -ne 0) { throw "Windows 冻结凭据保存、重试或原文件保留验证失败。" }
 
+& $Python scripts/verify_runtime_logs_bundle.py $Executable --output (Join-Path $Root "build\runtime-logs-native.json")
+if ($LASTEXITCODE -ne 0) { throw "Windows 冻结日志导出验证失败。" }
+
 # Test the actual frozen campus browser before producing either distributable.
 & $Python scripts/verify_windows_campus_bundle.py $Executable `
     --output (Join-Path $Root "build\windows-campus-native.json") `

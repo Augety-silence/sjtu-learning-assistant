@@ -30,6 +30,8 @@ CODE_PATHS = (
     "scripts/build_macos_app.sh", "scripts/build_macos_dmg.sh",
     "scripts/build_windows_app.ps1", "scripts/verify_macos_bundle.py",
     "scripts/package_windows_portable.py", "scripts/verify_knowledge_mcp_bundle.py",
+    "scripts/verify_runtime_logs_bundle.py", "sjtu_learning_assistant/diagnostic_bundle.py",
+    ".github/workflows/windows-logs-release.yml",
     "scripts/verify_credential_bundle.py", "sjtu_learning_assistant/credential_diagnostic.py",
     "sjtu_learning_assistant/version_bridge.py", "sjtu_learning_assistant/unified_keychain.py",
     "sjtu_learning_assistant/local_credential_store.py", "sjtu_learning_assistant/local_file_lock.py",

@@ -22,6 +22,19 @@ from sjtu_learning_assistant.diagnostic_bundle import (
 
 
 class DiagnosticBundleTests(unittest.TestCase):
+    def test_startup_export_filters_raw_content_and_preserves_source(self):
+        temporary = tempfile.TemporaryDirectory(prefix="sjtu-startup-test-")
+        self.addCleanup(temporary.cleanup)
+        path = Path(temporary.name) / "startup.log"
+        original = b"123 startup_failure stage=version_runtime error_type=PermissionError\nprivate-content api_key=private-secret\n"
+        path.write_bytes(original)
+        service = DiagnosticBundleService(self.engine, startup_log_path=path)
+        entries = service._build_entries()
+        self.assertEqual(b"123 startup_failure stage=version_runtime error_type=PermissionError", entries["logs/startup.log"])
+        self.assertNotIn(b"private-", b"".join(entries.values()))
+        self.assertEqual(original, path.read_bytes())
+        path.unlink()
+
     def test_migration_diagnostics_export_only_states_and_counts(self):
         migration = dict(state='authorization_required', stored_entry_count=2, pending_entry_count=1,
                          value='private-secret', account='private-account', system_status=-25293)
