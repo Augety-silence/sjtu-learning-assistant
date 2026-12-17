@@ -133,10 +133,10 @@ jobs:
         assert len(metadata['assets']) == 4 and {a['name'] for a in metadata['assets']} == names
         root = Path('dist/upload-readback')
         assert {p.name for p in root.iterdir()} == names
+        def digest(path):
+            with path.open('rb') as stream:
+                return hashlib.file_digest(stream, 'sha256').hexdigest()
         for name in names:
-            def digest(path):
-        with path.open('rb') as stream:
-            return hashlib.file_digest(stream, 'sha256').hexdigest()
             assert digest(root / name) == digest(Path('dist/release-evidence') / name)
         print('Draft upload readback: all four assets match verified Windows build')
         PYCODE
