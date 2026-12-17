@@ -1,4 +1,16 @@
-# 2026-12-18 2.1.6 原生关闭故障接续（当前）
+# 2026-12-18 2.1.6 候选 16c7e24 的完整回执（当前）
+
+本轮发行候选和未公开 `v2.1.6` 标签绑定 `16c7e247d80478260cae9f4cfe7cdf3e848889f3`，后续诊断沿用原工作分支，main 保持 `735f6d4`。完整运行 [50162470549](https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/50162470549)，attempt 1，最终 failure；三个发布作业全部 skipped，2.1.6 继续为草稿。
+
+本轮通用检查全部成功：Linux 4243 passed / 27 skipped / 1416 subtests，前端 177 文件 / 1496 项，生产构建、文档、许可证、当前秘密扫描通过，825 个历史提交扫描无命中。Windows 预检全部成功，全量 4232 passed / 38 skipped / 1426 subtests，855.10 秒；源码校园宿主 15 项检查通过，UI 392/392、shutdown_completed=true。Mac 作业 runner_id=0，未取得 macos-26 runner 而 cancelled，没有本轮 Mac 构建或测试结果。
+
+Windows 已冻结真实 EXE，随包 Office、MCP 和校园浏览器自检通过；MCP 实际完成合成地图→概念→原 MD 及越权拒绝。普通无参数 clean 场景首屏、正文、bridge 通过，关窗再次 `normal_close_failed`：message=1、Wait=0、active_processes=0、退出码读取成功但为 3762504530（0xE0434352），尚余 104406ms，自有进程已回收。Setup、Medium 和拒写目录恢复均未执行；不能称本候选 Windows 包通过或拼接旧轮成功。
+
+本轮证明文件拖放改造尚未解决整个主窗关闭异常；具体 CLR 类型和栈仍未知。新增采集器返回 unsupported_context 的确证原因是 windows-release 未初始化自身开始时间，错误地只在 windows-preflight 设置；不同作业的 GITHUB_ENV 不共享，空 --since 在查询前失败。已补齐实际作业时间和五种上下文错误分类，缺上下文仍保留 PID/CLR 退出确证；独立冻结诊断已接入 always 采集、normal_report 包装解析及真正冻结目录保留，范围文件另行写入，不遮蔽已有诊断。关联 213 项、3 子测试通过，编译、YAML 和差异检查通过。独立诊断不作为正式 Release proof，尚待真实执行，tag 在取得证据期间保持。
+
+同轮日志和 JSON 已在正确 PC 留存：`/private/tmp/sjtu-216-20261218/final-16c7e24-50162470549/`；各内部 artifact 的 Actions archive digest 与 CRC 已核验，原生失败回执在 `individual-16c7e24-50162470549-windows-release/`。稳定 2.1.5、其他 worktree、447 个原 MD/原件及日常 Mac 安装保留。下方“当前”仅为历史过程，以本节和后续新候选完整回执为准。
+
+# 2026-12-18 2.1.6 原生关闭故障接续（历史）
 
 工作分支已推送至170c242，main仍735f6d4，版本固定2.1.6、发行仍草稿。标签5d703ac完整运行50155324810最终failure：Linux4170 passed/27 skipped/1414 subtests、前端177文件/1496项、文档/许可证/当前扫描及822提交历史扫描成功；Mac冻结前后均4173 passed/24 skipped/1414 subtests，App/DMG原生门禁成功。Windows源码宿主在host_core原20秒失败，后续全量未执行；Windows冻结后clean主窗/正文/bridge已通过，但正常关闭CLR异常，未进入Setup/Medium/fallback，不得冒用旧轮原生结果作为本候选成功。
 

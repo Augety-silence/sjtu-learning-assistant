@@ -276,7 +276,9 @@ jobs:
     steps:
       - name: Preserve exact recipe bytes across Windows and Mac checkouts
         shell: pwsh
-        run: git config --global core.autocrlf false
+        run: |
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value ("SJTU_WINDOWS_JOB_STARTED_UTC=" + [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ"))
+          git config --global core.autocrlf false
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.initialize.outputs.commit }}

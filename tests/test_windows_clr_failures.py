@@ -1,5 +1,5 @@
 """事件采集的精确归属、字节预算和净化契约；模拟不代表原生事件证据。"""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -137,7 +137,11 @@ def test_release_collection_is_always_read_only_and_keeps_native_gates():
     assert 'if: always()' in text[start:text.index('- name:', start + 8)]
     assert 'build/windows-clr-failures.json' in text[text.index('- name: Preserve isolated Windows'):]
     assert 'scripts/verify_windows_medium_startup.py --bundle' in text
-    assert 'SJTU_WINDOWS_JOB_STARTED_UTC=' in text
+    # 作业的 GITHUB_ENV 不共享：必须在 windows-release 自己初始化，而非前置作业。
+    release = text[text.index('\n  windows-release:'):text.index('\n  macos-release:')]
+    assert release.index('SJTU_WINDOWS_JOB_STARTED_UTC=') < release.index('actions/checkout@')
+    assert release.index('SJTU_WINDOWS_JOB_STARTED_UTC=') < release.index('Build self-contained Windows')
+    assert '--since "$env:SJTU_WINDOWS_JOB_STARTED_UTC"' in release
 
 
 def test_hard_deadline_writes_no_false_absence_or_handle_release_claim(tmp_path, monkeypatch):
@@ -149,3 +153,110 @@ def test_hard_deadline_writes_no_false_absence_or_handle_release_claim(tmp_path,
     assert exits == [0] and value['error_type'] == 'TimeoutError'
     assert not value['native_fault_absence_proven'] and not value['event_handles_closed']
     assert not value['query_completed'] and value['hard_budget_seconds'] == 10
+
+
+@pytest.mark.parametrize('value, platform, reason, present, valid, supported', [
+    ('', 'win32', 'missing_job_start', False, False, True),
+    (None, 'win32', 'missing_job_start', False, False, True),
+    ('private-account-invalid', 'win32', 'invalid_job_start', True, False, True),
+    ('2026-12-18T01:00:01Z', 'win32', 'job_start_in_future', True, True, True),
+    ('2026-12-17T22:59:59Z', 'win32', 'job_start_too_old', True, True, True),
+    ('2026-12-18T00:00:00Z', 'darwin', 'unsupported_platform', True, True, False),
+])
+def test_invalid_context_has_fixed_reason_and_boolean_evidence(value, platform, reason, present, valid, supported):
+    with pytest.raises(collector.ContextError) as caught:
+        collector.validate_context(value, now=SINCE + timedelta(hours=1), platform=platform)
+    assert caught.value.reason == reason
+    assert caught.value.flags == dict(job_start_present=present, job_start_valid=valid,
+                                     platform_supported=supported, job_window_valid=False)
+    assert 'private-account' not in str(caught.value)
+
+
+@pytest.mark.parametrize('age', [0, 1, 2 * 3600])
+def test_valid_job_window_includes_exact_boundaries(age):
+    since, flags = collector.validate_context('2026-12-18T00:00:00Z',
+                                             now=SINCE + timedelta(seconds=age), platform='win32')
+    assert since == SINCE and all(flags.values())
+
+
+def test_missing_context_skips_event_reader_but_retains_known_clr_failure(tmp_path, monkeypatch, capsys):
+    normal = tmp_path / 'normal.json'
+    normal.write_bytes(json.dumps(dict(check='windows_normal_startup', cases={'clean': dict(
+        executable_pid=42, close_process_exit_code=0xE0434352, raw_exception='private-account')})).encode('utf-8'))
+    monkeypatch.setattr(collector, 'collect', lambda *_args: pytest.fail('invalid context must not query EventLog'))
+    monkeypatch.setattr(collector.sys, 'platform', 'win32')
+    output = tmp_path / 'nested/report.json'
+    assert collector.main(['--since', '', '--normal-report', str(normal), '--output', str(output)]) == 0
+    value = json.loads(output.read_bytes())
+    assert value['failure_reason'] == 'missing_job_start' and value['error_type'] == 'ContextError'
+    assert not value['job_start_present'] and not value['job_start_valid']
+    assert value['known_pid_count'] == 1 and value['startup_clr_failure_found']
+    assert value['collection_status'] == 'unavailable' and not value['query_completed']
+    assert not value['release_proof'] and not value['native_fault_absence_proven']
+    assert 'private-account' not in json.dumps(value) + capsys.readouterr().out
+
+
+@pytest.mark.parametrize('error, kind', [(OSError('private-account-secret'), 'OSError'),
+    (ValueError('private-account-secret'), 'ValueError'), (RuntimeError('private-account-secret'), 'Exception')])
+def test_unexpected_collection_failure_is_distinct_from_context_and_remains_safe(tmp_path, monkeypatch, capsys, error, kind):
+    monkeypatch.setattr(collector, 'validate_context', lambda _value: (SINCE, {}))
+    def fail(*_args):
+        raise error
+    monkeypatch.setattr(collector, 'collect', fail)
+    output = tmp_path / 'report.json'
+    assert collector.main(['--since', '2026-12-18T00:00:00Z', '--output', str(output)]) == 0
+    value = json.loads(output.read_bytes())
+    assert value['failure_reason'] == 'collection_failed' and value['error_type'] == kind
+    assert value['collection_status'] == 'unavailable' and not value['query_completed']
+    assert 'private-account' not in json.dumps(value) + capsys.readouterr().out
+    assert 'unsupported_context' not in json.dumps(value)
+
+
+def test_independent_diagnostic_wrapper_associates_only_known_startup_fields(tmp_path):
+    normal = tmp_path / 'normal.json'
+    normal.write_bytes(json.dumps(dict(check='windows_normal_startup_diagnostic',
+        trace=[dict(pid=99, raw_exception='private-account')], normal_report=dict(
+        check='windows_normal_startup', cases={'clean': dict(executable_pid=42,
+            close_process_exit_code=0xE0434352), 'corrupt-cache': dict(bootstrap=dict(executable_pid=43))}))).encode('utf-8'))
+    reader = Reader([event(pid='42'), event(pid='43'), event(pid='99')])
+    result = collector.collect(SINCE, {'normal': normal}, reader_factory=lambda _since: reader)
+    assert result['known_pid_count'] == 2 and result['startup_clr_failure_found']
+    assert [value['pid_matches_current_startup'] for value in result['events']] == [True, True, False]
+    assert 'private-account' not in json.dumps(result)
+
+
+def test_finalization_whitelist_keeps_only_exact_modules_methods_and_exception_types():
+    xml = event().replace('System.InvalidOperationException', 'Python.Runtime.RuntimeShutdownException').replace(
+        ' at Untrusted.PrivateLearningMethod.Run(api-key-secret)',
+        'Exception Info: Python.Runtime.FinalizationException\n'
+        ' at Python.Runtime.Runtime.Shutdown() in private-account\n'
+        ' at Python.Runtime.Finalizer.DisposeAll()\n'
+        ' at System.GC.WaitForPendingFinalizers()\n'
+        ' at System.GC.PrivateSecret()\n'
+        ' at Private.GC.WaitForPendingFinalizers()')
+    result = collector.parse_event(xml, SINCE, {})
+    assert result['exception_types'] == ['Python.Runtime.FinalizationException', 'Python.Runtime.RuntimeShutdownException']
+    assert result['frames'][1:4] == [dict(module='Python.Runtime', method='Shutdown'),
+        dict(module='Python.Runtime', method='DisposeAll'), dict(module='DotNet', method='WaitForPendingFinalizers')]
+    assert result['unrecognized_frames'] == 2
+    assert 'private-account' not in json.dumps(result) and 'PrivateSecret' not in json.dumps(result)
+
+
+def test_independent_workflow_keeps_native_recipe_collects_always_and_preserves_real_frozen_directory():
+    text = (Path(__file__).resolve().parents[1] / '.github/workflows/windows-startup-diagnostic.yml').read_text()
+    assert text.index('SJTU_WINDOWS_JOB_STARTED_UTC=') < text.index('actions/checkout@')
+    assert 'PyInstaller --noconfirm --clean packaging/windows.spec' in text
+    assert 'scripts/diagnose_windows_normal_startup.py --bundle "dist/SJTU Learning Assistant"' in text
+    start, end = text.index('- name: 只读采集本次冻结进程的 CLR 事件'), text.index('- name: 标明独立冻结诊断范围')
+    collect_step = text[start:end]
+    assert 'if: always()' in collect_step and 'timeout-minutes: 1' in collect_step
+    assert '--since "$env:SJTU_WINDOWS_JOB_STARTED_UTC"' in collect_step
+    assert '--normal-report "dist/windows-normal-diagnostic.json"' in collect_step
+    assert '--output "dist/windows-clr-failures.json"' in collect_step
+    scope = text[end:text.index('- name: 保存独立诊断回执')]
+    assert 'if: always()' in scope and 'New-Item -ItemType Directory -Path "dist" -Force' in scope
+    assert '"release_proof":false' in scope and '"real_user_account":false' in scope
+    artifact = text[text.index('- name: 保存独立诊断回执'):]
+    assert 'if: always()' in artifact
+    assert 'dist/SJTU Learning Assistant' in artifact and 'dist/windows-clr-failures.json' in artifact
+    assert 'dist/windows-diagnostic-scope.json' in artifact and 'actions/upload-artifact@v4' in artifact

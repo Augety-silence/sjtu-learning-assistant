@@ -24,7 +24,8 @@ EXCEPTIONS = frozenset({'System.InvalidOperationException', 'System.ObjectDispos
     'System.NullReferenceException', 'System.ArgumentException', 'System.AggregateException',
     'System.AccessViolationException', 'System.TypeInitializationException', 'System.NotSupportedException',
     'System.Threading.ThreadAbortException', 'System.Runtime.InteropServices.COMException',
-    'Python.Runtime.PythonException'})
+    'Python.Runtime.PythonException', 'Python.Runtime.FinalizationException',
+    'Python.Runtime.RuntimeShutdownException'})
 METHODS = {
     'WebView2.Core': {'EnsureCoreWebView2Async', 'CreateAsync', 'Dispose', 'ExecuteScriptAsync',
         'CallDevToolsProtocolMethodAsync', 'add_CoreWebView2InitializationCompleted'},
@@ -33,8 +34,9 @@ METHODS = {
     'WindowsForms': {'Invoke', 'BeginInvoke', 'MarshaledInvoke', 'InvokeMarshaledCallbacks', 'WndProc',
         'OnFormClosed', 'OnFormClosing', 'WmClose', 'Dispose', 'Run', 'RunMessageLoop', 'Exit', 'Post', 'Send'},
     'DotNet': {'Throw', 'ThrowExceptionForHR', 'Execute', 'InnerInvoke', 'ExecuteWithThreadLocal',
-        'FinishContinuations', 'Wait', 'GetResultCore', 'Run', 'RunInternal'},
-    'Python.Runtime': {'Dispatch', 'TrueDispatch', 'Invoke', 'ThrowLastAsClrException', 'Dispose'},
+        'FinishContinuations', 'Wait', 'GetResultCore', 'Run', 'RunInternal', 'WaitForPendingFinalizers'},
+    'Python.Runtime': {'Dispatch', 'TrueDispatch', 'Invoke', 'ThrowLastAsClrException', 'Dispose',
+                       'Shutdown', 'Finalize', 'Py_Finalize', 'Py_FinalizeEx', 'DisposeAll'},
     'pywebview.winforms': {'on_close', 'on_closing', 'create_window', 'create', '_shutdown'},
     'pywebview.edgechromium': {'on_webview_ready', 'clear_user_data', 'setup_webview2_environment',
                              '_callback', 'evaluate_js'},
@@ -42,7 +44,8 @@ METHODS = {
 PREFIXES = (('Microsoft.Web.WebView2.Core.', 'WebView2.Core'),
     ('Microsoft.Web.WebView2.WinForms.', 'WebView2.WinForms'), ('System.Windows.Forms.', 'WindowsForms'),
     ('System.Threading.', 'DotNet'), ('System.Runtime.ExceptionServices.', 'DotNet'),
-    ('System.Runtime.InteropServices.', 'DotNet'), ('Python.Runtime.', 'Python.Runtime'))
+    ('System.Runtime.InteropServices.', 'DotNet'), ('System.GC.', 'DotNet'),
+    ('Python.Runtime.', 'Python.Runtime'))
 
 
 def parse_time(value):
@@ -135,6 +138,8 @@ def startup_pids(paths):
             value = json.loads(path.read_bytes().decode('utf-8'))
             if type(value) is not dict:
                 continue
+            if kind == 'normal' and value.get('check') == 'windows_normal_startup_diagnostic':
+                value = value.get('normal_report', {})
             if kind == 'medium' and value.get('check') == 'windows_medium_experiment':
                 for item in value.get('exe_tokens', [])[:6]:
                     if type(item) is dict and type(item.get('pid')) is int and 0 < item['pid'] <= 0xFFFFFFFF:
@@ -277,6 +282,42 @@ def hard_timeout(output):
     os._exit(0)
 
 
+class ContextError(ValueError):
+    def __init__(self, reason, flags):
+        self.reason, self.flags = reason, flags
+        super().__init__(reason)
+
+
+def validate_context(value, *, now=None, platform=None):
+    flags = dict(job_start_present=isinstance(value, str) and bool(value.strip()), job_start_valid=False,
+                 platform_supported=(sys.platform if platform is None else platform) == 'win32', job_window_valid=False)
+    if not flags['job_start_present']:
+        raise ContextError('missing_job_start', flags)
+    try:
+        since = parse_time(value)
+    except ValueError:
+        raise ContextError('invalid_job_start', flags) from None
+    flags['job_start_valid'] = True
+    if not flags['platform_supported']:
+        raise ContextError('unsupported_platform', flags)
+    age = ((datetime.now(timezone.utc) if now is None else now) - since).total_seconds()
+    if age < 0:
+        raise ContextError('job_start_in_future', flags)
+    if age > 2 * 3600:
+        raise ContextError('job_start_too_old', flags)
+    flags['job_window_valid'] = True
+    return since, flags
+
+
+def unavailable_report(reason, paths):
+    known, clr_found = startup_pids(paths)
+    return dict(schema_version=1, check='windows_clr_failure_diagnostic', release_proof=False,
+        native_fault_absence_proven=False, collection_status='unavailable', query_completed=False, events=[],
+        matching_events_found=False, failure_reason=reason,
+        known_pids_available=any(known.values()), known_pid_count=len(set().union(*known.values())) if known else 0,
+        startup_clr_failure_found=clr_found)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--since', required=True)
@@ -287,20 +328,20 @@ def main(argv=None):
     if args.output.exists() or args.output.is_symlink():
         return 2
     watchdog = None
+    paths = {kind: path for kind, path in (('normal', args.normal_report), ('medium', args.medium_report)) if path is not None}
     try:
-        since = parse_time(args.since)
-        age = (datetime.now(timezone.utc) - since).total_seconds()
-        if not 0 <= age <= 2 * 3600 or sys.platform != 'win32':
-            raise ValueError('unsupported_context')
-        paths = {kind: path for kind, path in (('normal', args.normal_report), ('medium', args.medium_report)) if path is not None}
+        since, context = validate_context(args.since)
         watchdog = threading.Timer(HARD_BUDGET_SECONDS, hard_timeout, (args.output,))
         watchdog.daemon = True
         watchdog.start()
         report = collect(since, paths)
-    except Exception:
-        report = dict(schema_version=1, check='windows_clr_failure_diagnostic', release_proof=False,
-            native_fault_absence_proven=False, collection_status='unavailable', query_completed=False, events=[],
-            matching_events_found=False, error_type='unsupported_context')
+        report.update(context)
+    except ContextError as error:
+        report = unavailable_report(error.reason, paths)
+        report.update(error.flags, error_type='ContextError')
+    except Exception as error:
+        report = unavailable_report('collection_failed', paths)
+        report['error_type'] = type(error).__name__ if type(error).__name__ in {'OSError', 'ValueError'} else 'Exception'
     finally:
         if watchdog is not None:
             watchdog.cancel()

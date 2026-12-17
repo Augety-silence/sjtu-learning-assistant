@@ -1,5 +1,11 @@
 # Windows 兼容性与启动排障
 
+## 2026-12-18 2.1.6 当前候选的关闭异常
+
+同提交 16c7e24 的完整运行 50162470549 最终 failure。Windows 源码宿主全部 15 项、完整测试 4232 项与 1426 子测试通过；冻结 EXE 的校园浏览器、Office、MCP 通过。正常无参数 clean 主窗已读到正文与 bridge，但关窗退出 0xE0434352；message=1、Wait=0、active_processes=0、退出码可读且仍余 104406ms，排除本次消息失败或期限不足。Setup、Medium、拒写目录检查尚未执行，具体 CLR 栈仍未知，文件拖放专项修复不能视为整个退出问题已解决。
+
+采集器本轮未查询事件：windows-release 没有自己的作业时间，windows-preflight 的 GITHUB_ENV 不会传入另一个 job，空 --since 在查询前失败并被误归为 unsupported_context。防复发须在实际采集 job 初始化时间，分别报告缺失时间、无效时间、平台和查询失败；无事件不证明无故障。独立冻结诊断与正式 Release proof 分开，所有退出条件和原期限保持。两端完整验收和公开下载仍待下一候选；Mac 本轮未取得 runner，没有构建结果。
+
 ## 2026-12-17 Wiki 检索改造验收边界
 
 第二阶段记录见 [Wiki 检索改造](wiki-retrieval-stage2.md)。新路由为 Python 静态依赖；两端冻结规格已有知识资源、技能提示、AGENT.md、迁移文件，Windows 规格保留 WebView2 的架构 loader、pythonnet/CLR。MCP 冻结检查已扩展为合成 Wiki 地图→概念→原 MD，并继续拒绝越权调用；Mac本轮新冻结二进制已实际完成；Windows新冻结EXE仍待原生执行。
