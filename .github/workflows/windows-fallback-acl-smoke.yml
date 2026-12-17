@@ -1,0 +1,27 @@
+name: Windows 合成 ACL 恢复诊断
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - aime/1796044800-sso-210
+    paths:
+      - .github/workflows/windows-fallback-acl-smoke.yml
+      - scripts/diagnose_windows_fallback_acl.py
+      - scripts/verify_windows_fallback_startup.py
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose-acl:
+    runs-on: windows-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 复现同一拒写与原 ACL 恢复
+        shell: pwsh
+        run: python scripts/diagnose_windows_fallback_acl.py
