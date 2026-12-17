@@ -106,7 +106,9 @@ def prepare_fixture(root):
     private = root / "runtime"
     private.mkdir()
     identity = hashlib.sha256(os.path.normcase(str(profile.resolve())).encode()).hexdigest()[:20]
-    fallback = private / "local" / "SJTU-Learning-Assistant" / "browser-data" / identity / "desktop" / "default"
+    # 预期目录与真实无参数启动共用隔离环境，避免 Windows KnownFolder 布局调整后误报。
+    env = normal.isolated_environment(private, root / "资料 根", 0)
+    fallback = Path(env["LOCALAPPDATA"]) / "SJTU-Learning-Assistant" / "browser-data" / identity / "desktop" / "default"
     return {"data_root": str(root / "资料 根"), "private": str(private), "denied": str(denied),
         "fallback": str(fallback), "history": str(history), "learning": str(learning),
         "history_sha256": normal.file_hash(history), "learning_sha256": normal.file_hash(learning),

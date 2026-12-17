@@ -43,7 +43,13 @@ def native_fixture(application, index):
     return report
 
 
-def test_fixture_has_valid_existing_profile_and_preserves_empty_database_contract(tmp_path):
+@pytest.mark.parametrize(("platform", "local_directory"), [
+    ("win32", "home/AppData/Local"), ("linux", "local"), ("darwin", "local"),
+])
+def test_fixture_has_valid_existing_profile_and_preserves_empty_database_contract(
+    tmp_path, monkeypatch, platform, local_directory,
+):
+    monkeypatch.setattr(gate.sys, "platform", platform)
     value = gate.prepare_fixture(tmp_path)
     profile = Path(value["denied"]).parent.parent
     metadata = json.loads((profile / "profile.json").read_text())
@@ -52,7 +58,14 @@ def test_fixture_has_valid_existing_profile_and_preserves_empty_database_contrac
     assert not (profile / "data/app.db").exists()
     assert gate.normal.file_hash(Path(value["history"])) == value["history_sha256"]
     assert gate.normal.file_hash(Path(value["learning"])) == value["learning_sha256"]
-    assert Path(value["fallback"]).is_relative_to(tmp_path / "runtime/local")
+    private = tmp_path / "runtime"
+    expected_local = private / local_directory
+    assert Path(value["fallback"]).is_relative_to(expected_local)
+    env = gate.normal.isolated_environment(private, Path(value["data_root"]), 12345)
+    assert Path(env["LOCALAPPDATA"]) == expected_local
+    assert Path(value["fallback"]).relative_to(expected_local).parts[:2] == (
+        "SJTU-Learning-Assistant", "browser-data",
+    )
 
 
 @pytest.mark.parametrize("kind", ("folder", "ebwebview", "denied", "outside", "duplicate", "wrong-port"))
