@@ -26,6 +26,10 @@ bea3dfd 的独立运行 50173331407 仍为 failure：真实冻结、manifest和�
 
 下一独立instrumented诊断只在同目录临时spec增加runtime hook，canonical spec及normal原SHA保持。正常vendor模块exec后、事件订阅前包装4个固定关闭回调，不提前导入或改变CLR初始化；记录进入/返回/异常和固定Python帧，异常对象裸raise。固定32条/64KiB/8帧，按PID在原清理前读取最新8条，坏记录/错PID/截断分别计数，无hook明确unavailable。scope明确instrumented_frozen_diagnostic和release_proof=false，不进入普通产品。专项7文件279项/3子测试通过，编译/YAML/diff检查通过；尚待真实Windows取证。
 
+58828f3 的独立instrumented运行50176555443已完成，仍为failure。当前PID=2592：on_closing进入/返回，on_close进入，hide进入/返回，clear_user_data进入/返回，最后on_close正常返回；10条记录无异常、无坏记录或错PID，保留最新8条故omitted=2和partial。本轮否证这4回调直接抛出Python可捕获异常的假设，不能据此修改它们或声称整个CLR生命周期正常。正文/真实bridge回读通过，关窗message=1、Wait=0、active=0，退出0xE0434352且剩83766ms；当前1026仍NRE及3层managed绑定入口。下一取证转向回调返回后的线程和调用。归档SHA256为4f527c0d6003d261171440b57b5b80c60c81c1bea78c6154e1a8e346a6731bb9，净化回执在/private/tmp/sjtu-216-20261218/callback-58828f3-50176555443/；830个历史提交扫描无命中，tag保持16c7e24，不能将instrumented包作为发行证明。
+
+下一窄取证仅独立hook在on_closing启用3.12全线程trace，on_close返回后记录已确认managed调用前行/return/exception，限定JS桥回复→Window.evaluate_js→EdgeChrome.Invoke、Application.Run/Thread.Join、webview.start及desktop清理/drop关闭。两次固定线程帧快照、零新增观察线程；已有trace则保留并明确跳过，threading.excepthook转发原处理器。32条/64KiB保留最近记录，sequence及omitted同步，输出最新8条；100事件回归正确保留69-100、输出93-100、遗漏92。CLR只另识别InternalPythonnetException、InvalidAsynchronousStateException及3个固定类型转换方法，不保存原异常消息、类型参数、locals或路径。专项7文件284项/3子测试通过，编译/YAML/diff通过；全线程trace有调度扰动，仍为instrumented且release_proof=false，尚待本轮真实取证。
+
 同轮日志和 JSON 已在正确 PC 留存：`/private/tmp/sjtu-216-20261218/final-16c7e24-50162470549/`；各内部 artifact 的 Actions archive digest 与 CRC 已核验，原生失败回执在 `individual-16c7e24-50162470549-windows-release/`。稳定 2.1.5、其他 worktree、447 个原 MD/原件及日常 Mac 安装保留。下方“当前”仅为历史过程，以本节和后续新候选完整回执为准。
 
 # 2026-12-18 2.1.6 原生关闭故障接续（历史）

@@ -16,6 +16,8 @@ d11a6e9 / 50167003944 独立诊断已确认事件查询能完成，但冻结前�
 
 bea3dfd / 50173331407 的独立冻结在11.125秒读到精确预期页面、正文及真实bridge回读，关窗仍退出0xE0434352且尚余98500ms。当前PID=7440的1026事件已识别System.NullReferenceException与MethodBinder.Invoke、MethodObject.Invoke、MethodBinding.tp_call；没有Control、Hide、Finalizer确证帧。这些帧只能证明managed绑定入口，不能确定被调用方法或卸载是唯一根因。下一取证限于独立instrumented冻结包的固定回调进入/返回/异常及Python帧，原样重抛、原清理前收取；普通spec、启动顺序、期限和退出0门禁保持。诊断不算Release proof。
 
+58828f3 / 50176555443 的instrumented实测中on_closing、on_close、hide、clear_user_data均正常返回，随后仍发生同一CLR退出异常。10条固定记录没有异常、坏记录或错PID；最新8条输出截断明确omitted=2/partial，不能误报日志缺失或回调失败。正文/实际bridge通过、关窗仍余83766ms，PID=2592的事件匹配成功。下一取证转向回调之后的线程和managed调用，不对已正常返回的4回调做未证修复。
+
 ## 2026-12-17 Wiki 检索改造验收边界
 
 第二阶段记录见 [Wiki 检索改造](wiki-retrieval-stage2.md)。新路由为 Python 静态依赖；两端冻结规格已有知识资源、技能提示、AGENT.md、迁移文件，Windows 规格保留 WebView2 的架构 loader、pythonnet/CLR。MCP 冻结检查已扩展为合成 Wiki 地图→概念→原 MD，并继续拒绝越权调用；Mac本轮新冻结二进制已实际完成；Windows新冻结EXE仍待原生执行。

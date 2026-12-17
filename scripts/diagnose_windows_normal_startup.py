@@ -36,14 +36,18 @@ CATALOG_PATHS = frozenset({'expected', 'index', 'about_blank', 'other', 'missing
 CATALOG_QUERIES = frozenset({'expected', 'different_build', 'other', 'missing', 'invalid'})
 CALLBACK_FILE = 'windows-python-callbacks.ndjson'
 CALLBACK_NAMES = frozenset({'winforms', 'edgechromium', 'winforms.on_close', 'winforms.on_closing',
-                          'winforms.hide', 'edgechromium.clear_user_data'})
+                          'winforms.hide', 'edgechromium.clear_user_data', 'exit.trace', 'exit.snapshot', 'exit.thread_exception'})
 CALLBACK_ERROR_TYPES = frozenset({'unknown', 'builtins.RuntimeError', 'builtins.ValueError', 'builtins.TypeError',
     'builtins.KeyError', 'builtins.AttributeError', 'builtins.OSError', 'builtins.SystemExit',
     'builtins.KeyboardInterrupt', 'System.NullReferenceException', 'System.InvalidOperationException',
     'System.ObjectDisposedException', 'System.Reflection.TargetInvocationException',
-    'Python.Runtime.PythonException', 'Python.Runtime.FinalizationException', 'Python.Runtime.RuntimeShutdownException'})
+    'Python.Runtime.PythonException', 'Python.Runtime.FinalizationException', 'Python.Runtime.RuntimeShutdownException',
+    'Python.Runtime.InternalPythonnetException', 'System.ComponentModel.InvalidAsynchronousStateException'})
 CALLBACK_FRAMES = {'winforms.py': {'on_close', 'on_closing', '_shutdown', 'hide'},
-                   'edgechromium.py': {'clear_user_data'}, 'windows_callback_diagnostic.py': {'invoke'}}
+                   'edgechromium.py': {'clear_user_data', 'evaluate_js'}, 'windows_callback_diagnostic.py': {'invoke'},
+                   'util.py': {'_call'}, 'window.py': {'evaluate_js'}, '__init__.py': {'start'},
+                   'desktop_app.py': {'run_desktop_app', '_close_quietly', 'close'}}
+CALLBACK_FRAMES['winforms.py'] |= {'create', 'create_window'}
 LISTENER_FIELDS = frozenset({'listeners_on_port', 'owned_webview_listeners', 'loopback_listeners',
                             'wildcard_listeners', 'owned_webview_loopback_listeners'})
 MISSING_MODULE = re.compile(
@@ -213,13 +217,29 @@ def discover_with_catalog(port, url, deadline, *, trace, case, launch):
 def valid_callback_record(value):
     common = {'schema_version', 'check', 'release_proof', 'instrumented', 'pid', 'sequence', 'callback', 'event'}
     error_fields = {'error_type', 'unknown_error_type', 'frames', 'unknown_frames', 'frames_truncated'}
+    if type(value) is dict and 'omitted_before' in value:
+        common |= {'omitted_before'}
+        if type(value['omitted_before']) is not int or value['omitted_before'] < 0:
+            return False
     if (type(value) is not dict or not common <= set(value) or type(value['schema_version']) is not int or value['schema_version'] != 1
             or value['check'] != 'windows_python_callback_diagnostic' or value['release_proof'] is not False
             or value['instrumented'] is not True or type(value['pid']) is not int or not 0 < value['pid'] <= 0xffffffff
-            or type(value['sequence']) is not int or not 1 <= value['sequence'] <= 32
+            or type(value['sequence']) is not int or not 1 <= value['sequence'] <= 1000000
             or type(value['callback']) is not str or value['callback'] not in CALLBACK_NAMES
-            or value['event'] not in ('module_wrapped', 'enter', 'returned', 'exception')):
+            or value['event'] not in ('module_wrapped', 'enter', 'returned', 'exception', 'position', 'snapshot')):
         return False
+    if value['event'] == 'position':
+        return (set(value) == common | {'phase', 'thread_kind', 'frames'} and value['callback'] == 'exit.trace'
+                and value['phase'] in ('before_call', 'returned') and value['thread_kind'] in ('main', 'other')
+                and valid_callback_frames(value['frames']) and len(value['frames']) == 1)
+    if value['event'] == 'snapshot':
+        if (set(value) != common | {'threads', 'omitted_threads', 'trace_active', 'existing_trace_preserved'}
+                or value['callback'] != 'exit.snapshot' or type(value['threads']) is not list or len(value['threads']) > 4
+                or type(value['omitted_threads']) is not int or value['omitted_threads'] < 0
+                or any(type(value[key]) is not bool for key in ('trace_active', 'existing_trace_preserved'))):
+            return False
+        return all(type(row) is dict and set(row) == {'kind', 'frames'} and row['kind'] in ('main', 'other')
+                   and valid_callback_frames(row['frames']) for row in value['threads'])
     if value['event'] != 'exception':
         return set(value) == common
     if (set(value) != common | error_fields or type(value['error_type']) is not str
@@ -228,7 +248,13 @@ def valid_callback_record(value):
             or type(value['unknown_frames']) is not int or not 0 <= value['unknown_frames'] <= 64
             or type(value['frames_truncated']) is not bool or type(value['frames']) is not list or len(value['frames']) > 8):
         return False
-    for frame in value['frames']:
+    return valid_callback_frames(value['frames'])
+
+
+def valid_callback_frames(frames):
+    if type(frames) is not list or len(frames) > 8:
+        return False
+    for frame in frames:
         if (type(frame) is not dict or set(frame) != {'file', 'method', 'line'} or type(frame['file']) is not str
                 or frame['file'] not in CALLBACK_FRAMES or type(frame['method']) is not str
                 or frame['method'] not in CALLBACK_FRAMES[frame['file']]
@@ -264,7 +290,8 @@ def read_callback_records(root, pid):
             else:
                 result['records'].append(value)
         result['instrumented_records_present'] = bool(result['records'])
-        result['omitted_records'] = max(0, len(result['records']) - 8) + max(0, len(lines) - 32)
+        result['omitted_records'] = (max(0, len(result['records']) - 8) + max(0, len(lines) - 32)
+            + max((row.get('omitted_before', 0) for row in result['records']), default=0))
         result['records'] = result['records'][-8:]
         if result['invalid_records'] or result['omitted_records']:
             result['collection_status'] = 'partial'

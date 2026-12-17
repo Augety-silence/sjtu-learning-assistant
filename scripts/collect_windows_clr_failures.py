@@ -27,7 +27,8 @@ EXCEPTIONS = frozenset({'System.InvalidOperationException', 'System.ObjectDispos
     'Python.Runtime.PythonException', 'Python.Runtime.FinalizationException',
     'Python.Runtime.RuntimeShutdownException', 'System.Reflection.TargetInvocationException',
     'System.Reflection.TargetException', 'System.Reflection.TargetParameterCountException',
-    'System.Reflection.AmbiguousMatchException'})
+    'System.Reflection.AmbiguousMatchException', 'Python.Runtime.InternalPythonnetException',
+    'System.ComponentModel.InvalidAsynchronousStateException'})
 METHODS = {
     'WebView2.Core': {'EnsureCoreWebView2Async', 'CreateAsync', 'Dispose', 'ExecuteScriptAsync',
         'CallDevToolsProtocolMethodAsync', 'add_CoreWebView2InitializationCompleted'},
@@ -60,6 +61,9 @@ EXACT_CLASSES = {
     'Python.Runtime.PythonException': {'ThrowLastAsClrException'},
     'Python.Runtime.ManagedType': {'GetManagedObject'},
     'Python.Runtime.Loader': {'Shutdown'},
+    'Python.Runtime.Exceptions': {'SetError'},
+    'Python.Runtime.TypeManager': {'CreateType'},
+    'Python.Runtime.ReflectedClrType': {'GetOrCreate'},
     'System.Reflection.RuntimeMethodInfo': {'Invoke', 'UnsafeInvokeInternal'},
     'System.Reflection.MethodBase': {'Invoke'},
     'System.RuntimeMethodHandle': {'InvokeMethod'},

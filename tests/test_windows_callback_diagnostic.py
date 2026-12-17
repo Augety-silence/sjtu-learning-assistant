@@ -138,6 +138,10 @@ def test_record_budget_and_symlink_do_not_touch_other_files(tmp_path):
         recorder.record('winforms.hide', 'enter')
     rows = read(tmp_path)
     assert len(rows) == hook.MAX_RECORDS and (tmp_path / hook.FILENAME).stat().st_size <= hook.MAX_BYTES
+    assert [row['sequence'] for row in rows] == list(range(69, 101))
+    assert all(row['omitted_before'] == 68 and diagnostic.valid_callback_record(row) for row in rows)
+    collected = diagnostic.read_callback_records(tmp_path, 42)
+    assert collected['omitted_records'] == 92 and [row['sequence'] for row in collected['records']] == list(range(93, 101))
     (tmp_path / hook.FILENAME).unlink()
     sentinel = tmp_path / 'preserved'
     sentinel.write_bytes(b'preserve')
@@ -198,3 +202,74 @@ def test_canonical_spec_has_no_callback_hook_and_diagnostic_copy_only_appends_ru
     temporary = original.replace(marker, marker + addition, 1)
     assert temporary.replace(marker + addition, marker, 1) == original
     assert b'ROOT = Path(SPECPATH).parent' in temporary
+
+
+def exit_code():
+    namespace = {}
+    exec(compile('def create_window():\n    thread.Join()\n    return None\n',
+                 'webview/platforms/winforms.py', 'exec'), namespace)
+    return namespace['create_window'].__code__
+
+
+def test_exit_trace_records_only_confirmed_call_lines_after_close_and_no_values(tmp_path):
+    monitor = hook.ExitMonitor(hook.Recorder(tmp_path, pid=42))
+    frame = SimpleNamespace(f_code=exit_code(), f_lineno=2)
+    monitor.trace(frame, 'line', None)
+    assert not (tmp_path / hook.FILENAME).exists()
+    monitor.after = True
+    monitor.trace(frame, 'line', None)
+    monitor.trace(frame, 'line', None)
+    frame.f_lineno = 3
+    monitor.trace(frame, 'line', None)
+    monitor.trace(frame, 'return', 'private-return-value')
+    rows = read(tmp_path)
+    assert len(rows) == 2 and [row['phase'] for row in rows] == ['before_call', 'returned']
+    assert rows[0]['frames'] == [dict(file='winforms.py', method='create_window', line=2)]
+    assert all(diagnostic.valid_callback_record(row) for row in rows)
+    assert 'private-return-value' not in json.dumps(rows)
+
+
+def test_exit_snapshot_has_only_fixed_frames_and_no_thread_names(tmp_path, monkeypatch):
+    monitor = hook.ExitMonitor(hook.Recorder(tmp_path, pid=42))
+    approved = SimpleNamespace(f_code=exit_code(), f_lineno=2, f_back=None)
+    private = SimpleNamespace(f_code=SimpleNamespace(co_filename='/private/secret.py', co_qualname='private_method'),
+                              f_lineno=9, f_back=approved)
+    monkeypatch.setattr(sys, '_current_frames', lambda: {1234: private})
+    monitor.snapshot()
+    row = read(tmp_path)[0]
+    assert row['threads'] == [dict(kind='other', frames=[dict(file='winforms.py', method='create_window', line=2)])]
+    assert diagnostic.valid_callback_record(row) and 'private' not in json.dumps(row) and '1234' not in json.dumps(row)
+
+
+def test_exit_arm_uses_all_thread_trace_without_observer_thread_and_forwards_exception_handler(tmp_path, monkeypatch):
+    forwarded, installed = [], []
+    monkeypatch.setattr(sys, 'gettrace', lambda: None)
+    monkeypatch.setattr(hook.threading, 'gettrace', lambda: None)
+    monkeypatch.setattr(sys, '_current_frames', lambda: {})
+    monkeypatch.setattr(hook.threading, 'settrace_all_threads', lambda trace: installed.append(trace), raising=False)
+    monkeypatch.setattr(hook.threading, 'excepthook', lambda args: forwarded.append(args))
+    monitor = hook.ExitMonitor(hook.Recorder(tmp_path, pid=42))
+    monitor.arm()
+    monitor.arm()
+    assert installed == [monitor.trace] and monitor.active
+    args = SimpleNamespace(exc_value=RuntimeError('private-exception'))
+    hook.threading.excepthook(args)
+    assert forwarded == [args]
+    monitor.completed_close()
+    rows = read(tmp_path)
+    assert sum(row['event'] == 'snapshot' for row in rows) == 2
+    assert all(diagnostic.valid_callback_record(row) for row in rows)
+    assert 'private-exception' not in json.dumps(rows)
+
+
+def test_existing_trace_is_preserved_and_not_replaced(tmp_path, monkeypatch):
+    existing, installed = object(), []
+    monkeypatch.setattr(sys, 'gettrace', lambda: existing)
+    monkeypatch.setattr(hook.threading, 'gettrace', lambda: None)
+    monkeypatch.setattr(sys, '_current_frames', lambda: {})
+    monkeypatch.setattr(hook.threading, 'settrace_all_threads', lambda trace: installed.append(trace), raising=False)
+    monkeypatch.setattr(hook.threading, 'excepthook', lambda args: None)
+    monitor = hook.ExitMonitor(hook.Recorder(tmp_path, pid=42))
+    monitor.arm()
+    assert installed == [] and not monitor.active and monitor.existing_trace_preserved
+    assert diagnostic.valid_callback_record(read(tmp_path)[0])

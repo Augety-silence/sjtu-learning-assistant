@@ -289,6 +289,24 @@ def test_reflection_wrapper_and_inner_null_reference_preserve_only_fixed_excepti
     assert all(value not in json.dumps(result) for value in ('Private.SecretException', 'private-secret', 'private-account'))
 
 
+def test_shutdown_exception_conversion_keeps_only_fixed_types_and_vendor_methods():
+    xml = event().replace('Exception Info: System.InvalidOperationException',
+        'Exception Info: Python.Runtime.InternalPythonnetException\n'
+        'Exception Info: System.ComponentModel.InvalidAsynchronousStateException\n'
+        'Exception Info: System.NullReferenceException').replace(
+        ' at Untrusted.PrivateLearningMethod.Run(api-key-secret)',
+        ' at Python.Runtime.Exceptions.SetError(private-secret)\n'
+        ' at Python.Runtime.TypeManager.CreateType(private-secret)\n'
+        ' at Python.Runtime.ReflectedClrType.GetOrCreate(private-secret)')
+    result = collector.parse_event(xml, SINCE, {'normal': {42}})
+    assert result['exception_types'] == ['Python.Runtime.InternalPythonnetException',
+        'System.ComponentModel.InvalidAsynchronousStateException', 'System.NullReferenceException']
+    assert result['unrecognized_exception_types'] == 0
+    assert result['frames'][1:4] == [dict(module='Python.Runtime.Exceptions', method='SetError'),
+        dict(module='Python.Runtime.TypeManager', method='CreateType'), dict(module='Python.Runtime.ReflectedClrType', method='GetOrCreate')]
+    assert 'private-secret' not in json.dumps(result)
+
+
 def test_independent_workflow_keeps_native_recipe_collects_always_and_preserves_real_frozen_directory():
     text = (Path(__file__).resolve().parents[1] / '.github/workflows/windows-startup-diagnostic.yml').read_text()
     assert text.index('SJTU_WINDOWS_JOB_STARTED_UTC=') < text.index('actions/checkout@')

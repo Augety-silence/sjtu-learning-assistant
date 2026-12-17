@@ -89,7 +89,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Path "dist" -Force | Out-Null
           @'
-          {"schema_version":1,"scope":"instrumented_frozen_diagnostic","instrumented_diagnostic":true,"release_proof":false,"real_user_account":false}
+          {"schema_version":1,"scope":"instrumented_frozen_diagnostic","instrumented_diagnostic":true,"exit_thread_trace":true,"release_proof":false,"real_user_account":false}
           '@ | Set-Content -LiteralPath "dist/windows-diagnostic-scope.json" -Encoding utf8
       - name: 保存独立诊断回执
         if: always()
