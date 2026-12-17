@@ -333,3 +333,6 @@ Mac原生DMG验证、只读挂载、包一致性、FFmpeg与隔离首屏/桥接�
 ### 2.1.5 Windows 本地日志验证迭代
 
 本轮只构建 Windows，保留原稳定版与 Mac 资产。设置中的“打包运行日志”保存脱敏 ZIP，用户自行转交；不增加远程上报。导出包含固定格式启动失败和本机凭据状态/错误码，过滤原异常正文与学习内容。窗口无法打开时可运行 `"SJTU Learning Assistant.exe" --export-runtime-logs "C:\Users\用户\Desktop\运行日志.zip"`。冻结 EXE 日志导出门禁使用中文空格临时路径，核验 ZIP 可读、脱敏和原文件保留；公开验证版仅在 Windows 全量测试、真实启动、安装及恢复门禁通过后上传。CI 结果以本轮运行记录为准。
+
+
+Windows 单端发布拆分为独立 job 时，未检出仓库的 `gh` 命令必须显式传 `--repo`，不能依赖工作目录。上传失败不递增版本、不重建已验收二进制；恢复时绑定原 run/attempt/source SHA，验证三项源码/Windows 检查 job 全部成功以及 Actions archive digest、产物 SHA256 和原生报告，再从草稿公开同一批 Windows 资产。仅发布失败可以进入恢复流程。

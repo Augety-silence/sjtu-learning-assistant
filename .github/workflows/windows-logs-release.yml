@@ -277,4 +277,4 @@ jobs:
           "dist/release-evidence/SJTU-Learning-Assistant-2.1.5-Windows-x64-portable.zip",
           "dist/release-evidence/SJTU-Learning-Assistant-2.1.5-Windows-x64-portable.zip.sha256"
         )
-        gh release create $env:RELEASE_TAG @Assets --target $env:RELEASE_COMMIT --prerelease --title "2.1.5 Windows 本地日志验证版" --notes "仅 Windows。设置 → Debug 与反馈 → 打包运行日志，保存 ZIP 后发给开发者。无法打开窗口时可运行 EXE --export-runtime-logs 绝对路径.zip。版本保持 2.1.5；原稳定版与 Mac 资产保留。真实冻结、安装、恢复及日志导出结果见本次 Actions。"
+        gh release create $env:RELEASE_TAG @Assets --repo $env:GITHUB_REPOSITORY --target $env:RELEASE_COMMIT --prerelease --title "2.1.5 Windows 本地日志验证版" --notes "仅 Windows。设置 → Debug 与反馈 → 打包运行日志，保存 ZIP 后发给开发者。无法打开窗口时可运行 EXE --export-runtime-logs 绝对路径.zip。版本保持 2.1.5；原稳定版与 Mac 资产保留。真实冻结、安装、恢复及日志导出结果见本次 Actions。"
