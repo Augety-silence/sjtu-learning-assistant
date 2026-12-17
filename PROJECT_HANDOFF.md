@@ -1075,3 +1075,17 @@ Mac pywebview忽略storage_path且private_mode会清默认store，本轮没有�
 独立原生运行49971012337于2026-12-17完成：真实拒写和恢复、两个文件哈希保留、权限变化拒绝两项测试成功。访问掩码、ACE标志、owner、group或保护位变化均被拒绝，单独AutoInherited记账差异被接受。首次新增用例中的枚举位运算在Windows PowerShell报InvalidCastException，显式转整数再转回对应枚举后通过。诊断仅在私有合成目录工作，输出阶段、布尔和异常类型，不输出账户、路径或资料正文。
 
 新增真实ACL回归随Windows完整预检自动执行；独立smoke可在约30秒内定位这类验收器问题，避免先重跑半小时打包。接下来保持2.1.5，从最终提交执行完整双端发行；只有同提交原生证据、Setup、fallback及发布替换事务全部成功并独立下载核验，才标记正式完成。
+
+## 2026-12-17 v2.1.5 双端替换发布完成
+
+此前待发布记录已由本节的最终回执替代。正式发行仍为 **2.1.5**，未增加版本号。完整运行 [49971268327](https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/49971268327) 的必需任务全部成功，备份旧资产、标签租约替换和资产回读事务为 `completed`。发行源码提交为 `a0d4a3c8e26398296b0565ec16817ef034cee919`；[正式 Release](https://github.com/Augety-silence/sjtu-learning-assistant/releases/tag/v2.1.5) 包含 Windows x64 Setup/便携 ZIP、macOS arm64 DMG/ZIP、源码 ZIP 及各自 SHA256，共10个资产。
+
+公开发布后另行下载全部10项资产，大小、GitHub资产摘要、SHA256 sidecar、标签提交和事务记录逐项一致。Windows便携与安装后的无参数EXE均通过首次启动和损坏缓存恢复，实际主窗口/页面归属、真实桥接回读、空白SQLite和正常关闭均通过；真实旧目录ACL拒写时核对Edge实际备用目录、原学习资料与历史标记保留、ACL恢复和自有进程回收。真实Setup同版本安装两次，中文安装目录与既有配置/资料保留通过。包内FFmpeg的合成离线音频验证及微软运行库签名也通过。
+
+Mac原生DMG验证、只读挂载、包一致性、FFmpeg与隔离首屏/桥接自检通过；公开Mac ZIP的版本plist、主可执行文件、FFmpeg和前端字节另与同run的Mac原生证据一致。Mac首屏自检使用拒绝业务请求的隔离后端，不能称为真实校园账户或付费模型端到端验收。用户电脑企业策略和学校新申请审批仍属于用户环境验证。
+
+本轮normal超时的确证原因是高权限GitHub Windows host下WebView2 Runtime150+忽略环境调试参数，已用CI限定、确切应用名的临时HKLM租约解决并恢复；产品普通启动未改。首次bootstrap可在TargetInfo更新后暂留about:blank，只容许尚未见过正式URL、shell严格False的初始过渡，在原期限内继续等待。Mac超时夹具由父进程预写陈旧回执，再真实启动/终止子进程，避免200ms内落盘的环境假设。全量测试与最终原生证据确认通过，未跳过启动、安装、目录恢复或发布门禁。
+
+防复发：先确认正确仓库、分支、版本和未提交修改；文档、当前秘密与历史精确规则先查；目标OS分别测试平台语义、原生模块和目录权限。推送源码不代表发布，双端冻结包/Setup/normal/fallback及同提交证明全部通过后才替换；发布失败沿用同版本处理，旧tag与资产先备份并由租约事务回滚。最终必须独立下载核验。历史密钥误报只放行唯一已核对指纹，不扩大规则。发布事务的attempt按其JSON字符串格式与GitHub数字run_attempt严格对应，独立核验不假设两个字段类型相同；断点继续核验时重新计算已下载文件摘要。
+
+独立验证记录：`/var/folders/3b/m859bddd53g21y_0xp76w6vh0000gn/T/sjtu-release-215-verified-a8x857ls/independent-verification.json`。关闭记录后如有单独文档提交，保持已验证的发行tag与源码提交不变，不因此重建或递增版本。
