@@ -45,17 +45,17 @@ foreach ($change in @('mask', 'flags', 'owner', 'group', 'protected')) {
     $raw = [System.Security.AccessControl.RawSecurityDescriptor]::new($baseline)
     switch ($change) {
         'mask' {$raw.DiscretionaryAcl[0].AccessMask = $raw.DiscretionaryAcl[0].AccessMask -bxor 2}
-        'flags' {$raw.DiscretionaryAcl[0].AceFlags = $raw.DiscretionaryAcl[0].AceFlags -bxor 1}
+        'flags' {$raw.DiscretionaryAcl[0].AceFlags = [System.Security.AccessControl.AceFlags]([int]$raw.DiscretionaryAcl[0].AceFlags -bxor 1)}
         'owner' {$raw.Owner = [System.Security.Principal.SecurityIdentifier]::new('S-1-0-0')}
         'group' {$raw.Group = [System.Security.Principal.SecurityIdentifier]::new('S-1-0-0')}
-        'protected' {$raw.SetFlags($raw.ControlFlags -bxor 4096)}
+        'protected' {$raw.SetFlags([System.Security.AccessControl.ControlFlags]([int]$raw.ControlFlags -bxor 4096))}
     }
     $changed = $raw.GetSddlForm([System.Security.AccessControl.AccessControlSections]::All)
     if (Test-SyntheticAclRestored $changed $baseline) { throw 'Security change accepted' }
 }
 $phase = 'auto'
 $raw = [System.Security.AccessControl.RawSecurityDescriptor]::new($baseline)
-$raw.SetFlags($raw.ControlFlags -bxor 1024)
+$raw.SetFlags([System.Security.AccessControl.ControlFlags]([int]$raw.ControlFlags -bxor 1024))
 $auto = $raw.GetSddlForm([System.Security.AccessControl.AccessControlSections]::All)
 if (-not (Test-SyntheticAclRestored $auto $baseline)) { throw 'Kernel inheritance bookkeeping rejected' }
 '{"ok":true}'

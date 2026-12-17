@@ -9,6 +9,7 @@ on:
       - .github/workflows/windows-fallback-acl-smoke.yml
       - scripts/diagnose_windows_fallback_acl.py
       - scripts/verify_windows_fallback_startup.py
+      - tests/test_windows_fallback_acl_native.py
 
 permissions:
   contents: read
