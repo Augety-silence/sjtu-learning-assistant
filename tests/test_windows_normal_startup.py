@@ -11,6 +11,7 @@ import struct
 import subprocess
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -284,6 +285,136 @@ def test_failed_proof_never_becomes_success_and_owned_processes_are_cleaned(tmp_
     assert not clients or clients[0].closed
 
 
+@pytest.mark.parametrize('fault,phase,reason', [
+    ('identity', 'identity', 'wrong_target'), ('message', 'message', 'normal_close_failed'),
+    ('wait_timeout', 'exit_wait', 'normal_close_failed'), ('wait_failed', 'exit_wait', 'normal_close_failed'),
+    ('exit_read', 'exit_code', 'normal_close_failed'), ('nonzero', 'exit_code', 'normal_close_failed'),
+    ('drain_timeout', 'drain', 'timeout'), ('success', None, None),
+])
+def test_native_close_records_original_api_results_without_relaxing_gate(monkeypatch, fault, phase, reason):
+    native = object.__new__(gate.OwnedWindowsProcess)
+    native.info, native.closed = SimpleNamespace(process=10), False
+    native.window = lambda: 456 if fault == 'identity' else 123
+    native.active_count = lambda: 1 if fault == 'drain_timeout' else 0
+    calls, elapsed = [], [0.0]
+    monkeypatch.setattr(gate.time, 'monotonic', lambda: elapsed[0])
+    monkeypatch.setattr(gate.time, 'sleep', lambda duration: elapsed.__setitem__(0, elapsed[0] + duration))
+    # 首次 Winerror 后立刻变化，确保诊断未在后续回读后再取旧首因。
+    last_errors = iter((5, 999))
+    monkeypatch.setattr(gate.ctypes, 'get_last_error', lambda: next(last_errors), raising=False)
+    def send(hwnd, message, _wparam, _lparam, flags, timeout, _result):
+        calls.append(('message', timeout))
+        assert (hwnd, message, flags) == (123, 0x10, 0x3) and timeout == 2000
+        return 0 if fault == 'message' else 1
+    def wait(handle, timeout):
+        calls.append(('wait', timeout))
+        assert handle == 10 and timeout == 0
+        return 258 if fault == 'wait_timeout' else 0xFFFFFFFF if fault == 'wait_failed' else 0
+    def exit_code(handle, output):
+        calls.append(('exit', handle))
+        output._obj.value = 0xE0434352 if fault == 'nonzero' else 0
+        return fault != 'exit_read'
+    native.user = SimpleNamespace(SendMessageTimeoutW=send)
+    native.kernel = SimpleNamespace(WaitForSingleObject=wait, GetExitCodeProcess=exit_code)
+    if fault == 'success':
+        native.normal_close(123, 110)
+        assert native.closed and calls == [('message', 2000), ('wait', 0), ('exit', 10)]
+        return
+    with pytest.raises(gate.GateError) as caught:
+        native.normal_close(123, 110)
+    evidence = caught.value.evidence
+    assert (caught.value.stage, caught.value.reason, evidence['close_phase']) == ('close', reason, phase)
+    assert not native.closed
+    if fault == 'identity':
+        assert calls == []
+    else:
+        assert evidence['close_message_return'] == int(fault != 'message')
+        assert evidence['close_remaining_ms'] == 110000
+    if fault == 'message':
+        assert evidence['close_message_winerror'] == 5 and calls == [('message', 2000)]
+    if fault.startswith('wait_'):
+        assert evidence['close_wait_result'] == (258 if fault == 'wait_timeout' else 0xFFFFFFFF)
+        assert calls == [('message', 2000), ('wait', 0)]
+        assert evidence.get('close_wait_winerror') == (5 if fault == 'wait_failed' else None)
+    if fault == 'exit_read':
+        assert evidence['close_process_exit_available'] is False and evidence['close_process_exit_winerror'] == 5
+        assert 'close_process_exit_code' not in evidence
+    if fault == 'nonzero':
+        assert evidence['close_process_exit_available'] is True and evidence['close_process_exit_code'] == 0xE0434352
+    if fault == 'drain_timeout':
+        assert evidence['close_active_processes'] == 1 and 8 <= elapsed[0] < 8.2
+        assert calls == [('message', 2000)]
+
+
+@pytest.mark.parametrize('cleanup', ['ok', 'false', 'raises'])
+def test_close_first_failure_and_partial_readback_survive_cleanup(tmp_path, cleanup):
+    bundle, index = fixture_bundle(tmp_path)
+    class Native(FakeNative):
+        def normal_close(self, *_args):
+            error = gate.GateError('close', 'normal_close_failed')
+            error.evidence = dict(close_phase='exit_code', close_process_exit_code=0xE0434352,
+                                  raw_path='/synthetic-private-account', close_message_return='private-text')
+            raise error
+        def cleanup(self):
+            super().cleanup()
+            if cleanup == 'raises':
+                raise RuntimeError('/synthetic-private-account')
+            return cleanup == 'ok'
+    natives, clients, services = fake_services(Native)
+    with pytest.raises(gate.GateError) as caught:
+        gate.run_launch(bundle / 'SJTU Learning Assistant.exe', index, tmp_path / 'root',
+                        tmp_path / 'private', time.monotonic() + 3, **services)
+    error = caught.value
+    assert (error.stage, error.reason) == ('close', 'normal_close_failed')
+    assert error.evidence['app_shell'] and error.evidence['bridge_ready'] and error.evidence['real_bridge_readback']
+    assert error.evidence['window_and_page_owned'] and error.evidence['client_closed']
+    assert error.evidence['normal_closed'] is False
+    assert error.evidence['owned_children_reaped'] == (cleanup == 'ok')
+    assert error.evidence['close_phase'] == 'exit_code' and error.evidence['close_process_exit_code'] == 0xE0434352
+    if cleanup != 'ok':
+        assert error.evidence['cleanup_reason'] == 'cleanup_failed'
+    assert natives[0].cleanup_called and clients[0].closed
+    assert 'private' not in json.dumps(error.evidence) and 'close_message_return' not in error.evidence
+
+
+def test_failed_bridge_never_claims_complete_readback_despite_successful_cleanup(tmp_path):
+    bundle, index = fixture_bundle(tmp_path)
+    class Client(FakeCDP):
+        def evaluate(self, expression, stage):
+            result = super().evaluate(expression, stage)
+            if stage == 'bridge':
+                result['overview_ok'] = False
+            return result
+    _, _, services = fake_services(cdp_type=Client)
+    with pytest.raises(gate.GateError) as caught:
+        gate.run_launch(bundle / 'SJTU Learning Assistant.exe', index, tmp_path / 'root',
+                        tmp_path / 'private', time.monotonic() + 3, **services)
+    assert caught.value.evidence['app_shell'] and caught.value.evidence['bridge_ready']
+    assert caught.value.evidence['real_bridge_readback'] is False
+    assert caught.value.evidence['normal_closed'] is False and caught.value.evidence['owned_children_reaped']
+
+
+def test_client_cleanup_failure_still_reaps_native_and_preserves_first_failure(tmp_path):
+    bundle, index = fixture_bundle(tmp_path)
+    class Client(FakeCDP):
+        def evaluate(self, expression, stage):
+            return dict(frontend_url='https://unrelated.invalid/')
+        def close(self):
+            error = OSError('/synthetic-private-account')
+            error.winerror = 32
+            raise error
+    natives, _, services = fake_services(cdp_type=Client)
+    with pytest.raises(gate.GateError) as caught:
+        gate.run_launch(bundle / 'SJTU Learning Assistant.exe', index, tmp_path / 'root',
+                        tmp_path / 'private', time.monotonic() + 3, **services)
+    assert (caught.value.stage, caught.value.reason) == ('render', 'wrong_target')
+    evidence = caught.value.evidence
+    assert natives[0].cleanup_called and evidence['owned_children_reaped']
+    assert not evidence['client_closed'] and not evidence['normal_closed'] and not evidence['real_bridge_readback']
+    assert evidence['cleanup_error_type'] == 'OSError' and evidence['cleanup_winerror'] == 32
+    assert evidence['cleanup_reason'] == 'cleanup_failed' and 'private-account' not in json.dumps(evidence)
+
+
 @pytest.mark.parametrize('phase', ['window', 'render'])
 def test_timeout_is_bounded_and_forced_cleanup_does_not_count_as_normal_close(tmp_path, phase):
     bundle, index = fixture_bundle(tmp_path)
@@ -354,6 +485,41 @@ def test_both_cases_have_independent_roots_and_corrupt_cache_is_seeded_after_nor
     assert result['cases']['corrupt-cache']['bootstrap']['normal_gui_invoked']
     assert result['cases']['corrupt-cache']['cache_seed'] == 'null_after_normal_bootstrap'
     assert result['cases']['corrupt-cache']['cache_preserved']
+
+
+def test_third_launch_failure_retains_verified_bootstrap_and_original_close_evidence(tmp_path):
+    bundle, _ = fixture_bundle(tmp_path)
+    class Native(FakeNative):
+        def normal_close(self, hwnd, deadline):
+            if len(natives) == 3:
+                error = gate.GateError('close', 'normal_close_failed')
+                error.evidence = dict(close_phase='message', close_message_return=0, close_message_winerror=5,
+                                      raw_path='/synthetic-private-account')
+                raise error
+            return super().normal_close(hwnd, deadline)
+    natives, _, services = fake_services(Native)
+    deadlines = []
+    def launch(application, index, root, private, deadline):
+        deadlines.append(deadline)
+        return gate.run_launch(application, index, root, private, deadline, **services)
+    report = gate.run_gate(bundle, launcher=launch, require_windows=False)
+    assert not report['ok'] and (report['stage'], report['reason']) == ('close', 'normal_close_failed')
+    failed = report['cases']['corrupt-cache']
+    assert len(natives) == 3 and len(set(deadlines)) == 1
+    assert report['cases']['clean']['ok'] and failed['bootstrap']['ok']
+    gate.validate_launch_result(failed['bootstrap'])
+    assert failed['app_shell'] and failed['bridge_ready'] and failed['real_bridge_readback']
+    assert failed['owned_children_reaped'] and not failed['normal_closed']
+    assert (failed['close_phase'], failed['close_message_return'], failed['close_message_winerror']) == ('message', 0, 5)
+    assert 'cache_preserved' not in failed and 'private-account' not in json.dumps(report)
+
+
+def test_launch_evidence_filters_types_unknown_fields_and_exception_text():
+    evidence = gate.safe_launch_evidence(dict(close_phase='private-account', close_message_return='private-account',
+        close_process_exit_available=1, close_process_exit_code=True, raw_path='/private-account',
+        cleanup_error_type='private-account', cleanup_reason='private-account',
+        app_shell=True, normal_closed=False, close_wait_result=258, cleanup_stage='cleanup'))
+    assert evidence == dict(app_shell=True, normal_closed=False, close_wait_result=258, cleanup_stage='cleanup')
 
 
 def test_process_liveness_or_single_ok_flag_is_not_a_gate_proof(tmp_path):

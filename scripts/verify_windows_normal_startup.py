@@ -34,6 +34,29 @@ REASONS = frozenset({'unsupported_environment', 'invalid_input', 'resources_chan
                      'invalid_response', 'render_not_ready', 'bridge_failed',
                      'credentials_present', 'normal_close_failed', 'cleanup_failed',
                      'profile_invalid', 'sqlite_invalid', 'unexpected_failure'})
+CLOSE_PHASES = frozenset({'identity', 'message', 'drain', 'exit_wait', 'exit_code', 'complete'})
+LAUNCH_BOOL_FIELDS = frozenset({'argv_no_parameters', 'app_shell', 'bridge_ready', 'real_bridge_readback',
+                               'window_and_page_owned', 'normal_closed', 'owned_children_reaped',
+                               'client_closed', 'close_process_exit_available'})
+LAUNCH_INT_FIELDS = frozenset({'close_remaining_ms', 'close_message_return', 'close_message_winerror',
+                              'close_active_processes', 'close_wait_result', 'close_wait_winerror',
+                              'close_process_exit_winerror', 'close_process_exit_code', 'cleanup_winerror'})
+ERROR_TYPES = frozenset({'PermissionError', 'OSError', 'TimeoutError', 'RuntimeError', 'ValueError',
+                        'TypeError', 'KeyError', 'FileNotFoundError', 'GateError', 'Exception'})
+
+
+def safe_launch_evidence(value):
+    """仅保留原调用点产生的固定状态；不保留异常正文或任何路径。"""
+    if type(value) is not dict:
+        return {}
+    result = {key: item for key, item in value.items()
+              if key in LAUNCH_BOOL_FIELDS and type(item) is bool
+              or key in LAUNCH_INT_FIELDS and type(item) is int}
+    for key, allowed in (('close_phase', CLOSE_PHASES), ('cleanup_stage', STAGES),
+                         ('cleanup_reason', REASONS), ('cleanup_error_type', ERROR_TYPES)):
+        if type(value.get(key)) is str and value[key] in allowed:
+            result[key] = value[key]
+    return result
 
 
 class GateError(RuntimeError):
@@ -41,6 +64,7 @@ class GateError(RuntimeError):
         self.stage = stage if stage in STAGES else 'environment'
         self.reason = reason if reason in REASONS else 'unexpected_failure'
         self.normal_gui_invoked = False
+        self.evidence = {}
         super().__init__(self.reason)
 
 
@@ -446,22 +470,52 @@ class OwnedWindowsProcess:
         return False
 
     def normal_close(self, hwnd, deadline):
-        if self.window() != hwnd:
-            raise GateError('close', 'wrong_target')
-        result = ctypes.c_size_t()
-        if not self.user.SendMessageTimeoutW(hwnd, 0x10, 0, 0, 0x3,
-                int(remaining(deadline, 'close', 2) * 1000), ctypes.byref(result)):
-            raise GateError('close', 'normal_close_failed')
-        close_deadline = min(deadline, time.monotonic() + 8)
-        while self.active_count():
-            remaining(close_deadline, 'close')
-            time.sleep(0.1)
-        exit_code = wintypes.DWORD()
-        if (self.kernel.WaitForSingleObject(self.info.process, 0) != 0
-                or not self.kernel.GetExitCodeProcess(self.info.process, ctypes.byref(exit_code))
-                or exit_code.value != 0):
-            raise GateError('close', 'normal_close_failed')
-        self.closed = True
+        evidence = dict(close_phase='identity')
+        try:
+            if self.window() != hwnd:
+                raise GateError('close', 'wrong_target')
+            evidence['close_phase'] = 'message'
+            result = ctypes.c_size_t()
+            timeout = int(remaining(deadline, 'close', 2) * 1000)
+            evidence['close_remaining_ms'] = max(0, int((deadline - time.monotonic()) * 1000))
+            sent = self.user.SendMessageTimeoutW(hwnd, 0x10, 0, 0, 0x3, timeout, ctypes.byref(result))
+            if not sent:
+                # 必须先读取本次失败的 last_error；后续回读或强杀不能替代它。
+                evidence['close_message_winerror'] = int(ctypes.get_last_error())
+            evidence['close_message_return'] = int(sent)
+            if not sent:
+                raise GateError('close', 'normal_close_failed')
+            close_deadline = min(deadline, time.monotonic() + 8)
+            evidence['close_phase'] = 'drain'
+            while True:
+                active = self.active_count()
+                evidence['close_active_processes'] = int(active)
+                if not active:
+                    break
+                remaining(close_deadline, 'close')
+                time.sleep(0.1)
+            evidence['close_phase'] = 'exit_wait'
+            waited = self.kernel.WaitForSingleObject(self.info.process, 0)
+            if waited == 0xFFFFFFFF:
+                evidence['close_wait_winerror'] = int(ctypes.get_last_error())
+            evidence['close_wait_result'] = int(waited)
+            if waited != 0:
+                raise GateError('close', 'normal_close_failed')
+            evidence['close_phase'] = 'exit_code'
+            exit_code = wintypes.DWORD()
+            available = self.kernel.GetExitCodeProcess(self.info.process, ctypes.byref(exit_code))
+            if not available:
+                evidence['close_process_exit_winerror'] = int(ctypes.get_last_error())
+            evidence['close_process_exit_available'] = bool(available)
+            if not available:
+                raise GateError('close', 'normal_close_failed')
+            evidence['close_process_exit_code'] = int(exit_code.value)
+            if exit_code.value != 0:
+                raise GateError('close', 'normal_close_failed')
+            self.closed = True
+        except GateError as error:
+            error.evidence.update(safe_launch_evidence(evidence))
+            raise
 
     def cleanup(self):
         reaped = True
@@ -573,9 +627,24 @@ def run_launch(application, index, root, private, deadline, *, native_factory=Ow
     env = isolated_environment(private, root, port)
     url = frontend_url(file_hash(index)[:16])
     native, client, stage, normal_closed = None, None, 'spawn', False
+    failure = None
+    progress = dict(argv_no_parameters=False, app_shell=False, bridge_ready=False,
+                    real_bridge_readback=False, window_and_page_owned=False, normal_closed=False,
+                    owned_children_reaped=False, client_closed=True)
+
+    def cleanup_error(error):
+        # 次级清理失败仍使门禁失败，但不能覆盖较早的原生关闭首因。
+        if 'cleanup_error_type' not in progress:
+            name = type(error).__name__
+            progress['cleanup_error_type'] = name if name in ERROR_TYPES else 'Exception'
+            progress.update(cleanup_stage='cleanup', cleanup_reason='cleanup_failed')
+            if type(getattr(error, 'winerror', None)) is int:
+                progress['cleanup_winerror'] = error.winerror
+
     try:
         remaining(deadline, stage)
         native = native_factory(application, env, private)
+        progress['argv_no_parameters'] = True
         hwnd, target = None, None
         while target is None:
             stage = 'window'
@@ -593,10 +662,12 @@ def run_launch(application, index, root, private, deadline, *, native_factory=Ow
             if target is None:
                 time.sleep(min(0.1, remaining(deadline, stage)))
         client = cdp_factory(target['webSocketDebuggerUrl'], port, deadline)
+        progress['client_closed'] = False
         info = client.call('Target.getTargetInfo', {}, 'page').get('targetInfo')
         if (type(info) is not dict or info.get('targetId') != target['id']
                 or str(info.get('url', '')).split('#')[0] != url or info.get('type') != 'page'):
             raise GateError('page', 'wrong_target')
+        progress['window_and_page_owned'] = True
         stage = 'render'
         expected_url_seen = False
         while True:
@@ -611,6 +682,7 @@ def run_launch(application, index, root, private, deadline, *, native_factory=Ow
                 raise GateError(stage, 'wrong_target')
             expected_url_seen = True
             if probe.get('app_shell') is True and probe.get('bridge_ready') is True:
+                progress.update(app_shell=True, bridge_ready=True)
                 break
             time.sleep(min(0.1, remaining(deadline, stage)))
         stage = 'bridge'
@@ -623,35 +695,48 @@ def run_launch(application, index, root, private, deadline, *, native_factory=Ow
             raise GateError(stage, 'credentials_present')
         if any(value is not True for value in bridge.values()):
             raise GateError(stage, 'bridge_failed')
+        progress['real_bridge_readback'] = True
         client.close()
         client = None
+        progress['client_closed'] = True
         stage = 'close'
         native.normal_close(hwnd, deadline)
         normal_closed = True
+        progress['normal_closed'] = True
     except GateError as error:
-        error.normal_gui_invoked = native is not None
-        raise
+        failure = error
     except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
-        error = GateError(stage, 'invalid_response')
-        error.normal_gui_invoked = native is not None
-        raise error from None
+        failure = GateError(stage, 'invalid_response')
     except Exception:
-        error = GateError(stage, 'unexpected_failure')
-        error.normal_gui_invoked = native is not None
-        raise error from None
+        failure = GateError(stage, 'unexpected_failure')
     finally:
         if client is not None:
-            client.close()
-        if native is not None and not native.cleanup():
-            error = GateError('cleanup', 'cleanup_failed')
-            error.normal_gui_invoked = True
-            raise error
+            try:
+                client.close()
+                progress['client_closed'] = True
+            except Exception as error:
+                cleanup_error(error)
+        if native is not None:
+            try:
+                progress['owned_children_reaped'] = bool(native.cleanup())
+                if not progress['owned_children_reaped']:
+                    cleanup_error(GateError('cleanup', 'cleanup_failed'))
+            except Exception as error:
+                cleanup_error(error)
+        if 'cleanup_error_type' in progress and failure is None:
+            failure = GateError('cleanup', 'cleanup_failed')
+    if failure is not None:
+        failure.normal_gui_invoked = native is not None
+        failure.evidence = safe_launch_evidence(failure.evidence)
+        failure.evidence.update(safe_launch_evidence(progress))
+        raise failure from None
     if not normal_closed:
         raise GateError('close', 'normal_close_failed')
     try:
         profile = verify_profile(root)
     except GateError as error:
         error.normal_gui_invoked = True
+        error.evidence.update(safe_launch_evidence(progress))
         raise
     return {'ok': True, 'stage': 'complete', 'reason': 'ok', 'normal_gui_invoked': True,
             'argv_no_parameters': True, 'app_shell': True, 'bridge_ready': True,
@@ -702,6 +787,7 @@ def run_gate(bundle, *, launcher=run_launch, require_windows=True):
             case_private = private / name
             case_private.mkdir()
             root = case_private / '首次资料 根'
+            bootstrap = None
             try:
                 if name == 'corrupt-cache':
                     bootstrap = validate_launch_result(launcher(application, index, root, case_private, deadline))
@@ -724,10 +810,15 @@ def run_gate(bundle, *, launcher=run_launch, require_windows=True):
                                          'normal_gui_invoked': error.normal_gui_invoked, 'synthetic_only': True,
                                          'executable_sha256': executable_sha,
                                          'frontend_sha256': report['frontend_sha256']}
+                report['cases'][name].update(safe_launch_evidence(error.evidence))
+                if bootstrap is not None:
+                    report['cases'][name]['bootstrap'] = bootstrap
                 break
             except Exception:
                 report['cases'][name] = {'ok': False, 'stage': 'environment', 'reason': 'unexpected_failure',
                                          'normal_gui_invoked': False, 'synthetic_only': True}
+                if bootstrap is not None:
+                    report['cases'][name]['bootstrap'] = bootstrap
                 break
     report['ok'] = (set(report['cases']) == {'clean', 'corrupt-cache'}
                     and all(case.get('ok') is True for case in report['cases'].values()))

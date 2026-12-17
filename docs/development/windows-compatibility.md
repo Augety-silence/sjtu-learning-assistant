@@ -398,3 +398,10 @@ d81b2c0 的 50135540465 仍为 page/timeout：确切 app 的临时 controller �
 008b958 的 50139044907 已读到更细证据：Edge 进程从 0 增至 6，精确 debug flag 命中 2 个进程，严格主 HWND 下有 3 个 Chrome 子控件；两种协议均无对应监听。正常关窗消息实际发出、退出码 0、Job 活动数 0、目录清理与原策略恢复均 true，不能再将早期 close=false 当作产品关窗缺陷。worker 原生 LocalAppData 已解析但目录打开报 winerror=3、与显式环境不一致；原生 Profile 本身可列目录/申请添加文件权限，controller 两目录均正常。
 
 Windows 隔离器此前同时设置 `USERPROFILE=private/home` 与独立的 `private/local`、`private/roaming`，未建立 KnownFolder 可按 USERPROFILE 展开的标准 AppData 子目录。本轮只调整测试隔离环境为 home/AppData/Local、Roaming 和 Local/Temp；不动用户真实目录或 ACL，不改变原 DOM、桥接、110 秒条件。原 normal 源码 hash 锁按真实新字节更新，108 项原相关测试通过。KnownFolder 补三项 Windows 词法布尔分类，含盘符/中文空格/UNC/长路径边界，196 项关联测试通过；词法匹配不声称解析 junction。该目录调整是否恢复 WebView2/CDP 必须由下一次同包原生结果确认，尚不作根因归结。
+
+
+### 021daeb 同轮最终门禁的新关闭失败
+
+完整运行50149969160实际取得macos-26 ARM64 runner，Mac冻结前后两轮4157项通过，App/DMG原生门禁通过；Windows全量4144项通过。Windows Medium实验clean启动完整成功，corrupt-cache第三次启动拥有Medium/非提升/非管理员initial/gui回读且到达close，最终normal_close_failed，发布被阻止。独立fallback成功。上一同源码50143984419的Windows完整成功不能替代本轮失败，也不能与本轮Mac拼接称最终发行通过。
+
+normal_close_failed当前合并SendMessageTimeoutW返回0、WaitForSingleObject零时等待失败、GetExitCodeProcess失败和非零退出；8秒排空和110秒耗尽会报timeout，不能由本次错误推断预算不足。增加原调用点固定枚举/数字/布尔证据，保留已有bootstrap和真实DOM/bridge进度、即时错误及退出码，清理强杀不能覆盖首因或算正常退出。保持原2秒/8秒/110秒及所有权限、目录、资料与退出0条件。下一候选结果尚待原生核验。

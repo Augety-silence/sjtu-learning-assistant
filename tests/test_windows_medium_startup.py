@@ -501,6 +501,26 @@ def test_failed_native_proof_observations_are_preserved_and_raw_fields_filtered(
     assert 'private-account' not in json.dumps(caught.value.evidence) and 'private-station' not in json.dumps(caught.value.evidence)
 
 
+def test_failed_worker_keeps_bootstrap_partial_readback_and_original_close_diagnostics():
+    original = dict(native_proof=dict(cases={'corrupt-cache': dict(ok=False, stage='close',
+        reason='normal_close_failed', bootstrap=dict(ok=True, normal_closed=True, owned_children_reaped=True,
+        real_bridge_readback=True, private_path='/private-account'), app_shell=True, bridge_ready=True,
+        real_bridge_readback=True, normal_closed=False, owned_children_reaped=False, client_closed=True,
+        close_phase='exit_code', close_message_return=1, close_wait_result=0,
+        close_process_exit_available=True, close_process_exit_code=0xE0434352,
+        cleanup_stage='cleanup', cleanup_reason='cleanup_failed', cleanup_error_type='OSError',
+        cleanup_winerror=5, raw_exception='/private-account')}))
+    result = medium.safe_failed_worker_evidence(original)
+    failed = result['native_proof']['cases']['corrupt-cache']
+    assert failed['bootstrap']['normal_closed'] and failed['bootstrap']['real_bridge_readback']
+    assert failed['app_shell'] and failed['bridge_ready'] and failed['real_bridge_readback'] and failed['client_closed']
+    assert not failed['normal_closed'] and not failed['owned_children_reaped']
+    assert failed['close_phase'] == 'exit_code' and failed['close_process_exit_code'] == 0xE0434352
+    assert failed['close_message_return'] == 1 and failed['close_wait_result'] == 0
+    assert failed['cleanup_reason'] == 'cleanup_failed' and failed['cleanup_winerror'] == 5
+    assert 'private-account' not in json.dumps(result)
+
+
 def test_desktop_names_are_classified_hashed_and_borrowed_handles_not_closed():
     api = medium.WindowsAPI.__new__(medium.WindowsAPI)
     names = {10: 'private-noninteractive-station', 20: 'Default'}

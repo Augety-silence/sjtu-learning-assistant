@@ -1,4 +1,16 @@
-# 2026-12-18 2.1.6 深度迭代（进行中）
+# 2026-12-18 2.1.6 最终门禁接续（当前）
+
+版本固定 2.1.6，工作分支 `aime/1797486194-wiki-retrieval`。产品与验收器候选 `021daeb520230324367f6cb07a0d4384a31fab0b` 已推送，main 未合并。正式 2.1.6 仍为草稿，稳定 2.1.5、其他 worktree、447 个原 MD/原件及日常 Mac 安装保留。下面历史过程的“本轮未推送”等描述仅对应当时阶段。
+
+完整运行 [50149969160](https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/50149969160)，attempt 1、同 SHA：通用检查成功（Linux 4154 passed / 27 skipped / 1414 subtests，前端 177 文件 / 1496 项，文档与许可证检查、当前秘密检查及 821 提交历史扫描无命中）；Windows 全量 4144 passed / 37 skipped / 1424 subtests。Mac 实际获得 macos-26 ARM64 runner，冻结前后两轮分别 4157 passed / 24 skipped / 1414 subtests，279.26 秒与 242.92 秒，冻结 App 与 DMG 原生门禁成功。
+
+该轮 Windows 冻结和 Setup 构建通过，新增 Medium 实验失败，整个运行保持 failure、发布跳过。真实六条 initial/gui 令牌回读均 Medium/非提升/非管理员；clean 首屏、桥接及正常退出通过，corrupt-cache 第三次启动已到 close，最终 `normal_close_failed`。消息失败与非零退出当前被合并，尚不能认定产品崩溃或验收器误判。拒写 WebView2 目录恢复独立通过。上一同源码运行 50143984419 的 Windows 全部门禁成功、Mac 未取得 runner；不得拼接两轮作为最终完整发行。
+
+当前候选 Mac ZIP 已经按 Actions archive digest、内层 sidecar、CRC 及同源码 job 身份下载核验，SHA256 `50a96f18d6ce2b1d4e334905e358fdcafd9a3aa1beb2c01d361875220e071cda`。隔离中文空格路径原子安装、真实无参数首屏、损坏更新缓存及损坏设置恢复均通过：AXWebArea/概览可见，正常 Cmd-Q 退出0，主进程回收、合成历史保留，原安装未替换；红色关窗保持后台按既有产品行为验证。证据 `/private/tmp/sjtu-216-20261218/ordinary-final-021daeb-50149969160/verification.json`，此包尚未公开，不声称公开资产验收。
+
+关闭诊断已补齐，专项323项通过、关联发行177项/388子测试通过：在原生调用点留存固定阶段、即时返回/Winerror、真实退出码和已完成 bootstrap/DOM/bridge；保留2秒消息、8秒排空、110秒总预算及退出0条件。下一候选仍须完整同轮双端验证。实际工作流公开资产契约为五个原包加 Mac ZIP/source ZIP 两份 sidecar，共7项；原生三包摘要另受公开 digest 和同轮内部 sidecar 核验。独立公开下载验证器已按当前代码校正，不沿用十资产假设。
+
+# 2026-12-18 2.1.6 深度迭代（历史过程）
 
 本轮整合提交 b6656e3 已推送工作分支；最终后端 4091 passed、28 skipped、1414 subtests，前端 177 文件/1493 项，构建、文档、许可证、当前秘密检查与 807 提交历史扫描通过。Mac 原生专项 76 passed、18 subtests；复用正式配置两次 deepseek-reasoner 首正文验证约 4.9/4.3 秒，Canvas 单次首批验证约 218 毫秒、1 门、仍有后续页，设置与凭据 SHA 保持。只读验证未同步课程资料。
 

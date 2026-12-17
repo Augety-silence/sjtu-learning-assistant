@@ -675,7 +675,7 @@ def safe_failed_worker_evidence(value):
             return None
         if type(data) is bool or type(data) is int:
             return data
-        if type(data) is str and (data in normal.STAGES | normal.REASONS
+        if type(data) is str and (data in normal.STAGES | normal.REASONS | normal.CLOSE_PHASES
                 or data in {'windows_normal_startup', 'initial', 'gui', 'clean', 'corrupt-cache',
                             'mapping_failure', 'initialization_failure', 'navigation_failure',
                             'PermissionError', 'OSError', 'TimeoutError', 'RuntimeError', 'ValueError',
@@ -704,7 +704,9 @@ def safe_failed_worker_evidence(value):
             'list_directory_ok_winerror', 'add_file_access_ok_winerror', 'resolve_hresult', 'handle_close_failed',
             'close_stage', 'close_code', 'close_error_type', 'close_winerror', 'close_remaining_ms',
             'close_message_observed', 'close_message_sent', 'close_message_winerror', 'close_active_processes',
-            'close_process_exit_available', 'close_process_exit_code'}
+            'close_process_exit_available', 'close_process_exit_code', 'bootstrap', 'client_closed',
+            'close_phase', 'close_message_return', 'close_wait_result', 'close_wait_winerror',
+            'close_process_exit_winerror', 'cleanup_stage', 'cleanup_reason'}
         if type(data) is dict:
             return {key: cleaned for key, item in data.items() if key in allowed
                     and (cleaned := clean(item, depth + 1)) is not None}
@@ -718,7 +720,9 @@ def safe_failed_worker_evidence(value):
             'temporary_directory_cleaned', 'controller_policy_expected', 'runtime_snapshots', 'native_known_folder_probes',
             'close_stage', 'close_code', 'close_error_type', 'close_winerror', 'close_remaining_ms',
             'close_message_observed', 'close_message_sent', 'close_message_winerror', 'close_active_processes',
-            'close_process_exit_available', 'close_process_exit_code')
+            'close_process_exit_available', 'close_process_exit_code', 'close_phase', 'close_message_return',
+            'close_wait_result', 'close_wait_winerror', 'close_process_exit_winerror', 'client_closed',
+            'cleanup_stage', 'cleanup_reason')
     return {key: clean(value[key]) for key in keys if key in value}
 
 
