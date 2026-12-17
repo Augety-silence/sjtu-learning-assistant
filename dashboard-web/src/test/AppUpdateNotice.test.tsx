@@ -98,9 +98,11 @@ describe("应用更新徽标与说明", () => {
     });
     fireEvent.click(await screen.findByRole("button", { name: "取消更新" }));
     await screen.findByText("更新已取消");
-    expect(screen.getByRole("button", { name: "更新并重启" })).toHaveProperty(
-      "disabled",
-      false,
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "更新并重启" })).toHaveProperty(
+        "disabled",
+        false,
+      ),
     );
     expect(invoke).toHaveBeenCalledWith("update_cancel", {});
   });
