@@ -8,6 +8,11 @@ on:
         required: true
         type: boolean
         default: false
+      medium_ci_policy:
+        description: 仅诊断确切应用的 CI 调试租约；完成后恢复，不作为正式发行证据。
+        required: true
+        type: boolean
+        default: false
   push:
     branches:
       - aime/1796044800-sso-210
@@ -87,7 +92,7 @@ jobs:
           print(json.dumps(dict(ok=True, scope='prior_stable_diagnostic_only', release_proof=False)))
           '@ | python -
       - name: Diagnose prior stable EXE on the inherited Medium desktop
-        if: ${{ !cancelled() && inputs.medium_diagnostic == true && steps.medium_bundle.conclusion == 'success' }}
+        if: ${{ !cancelled() && inputs.medium_diagnostic == true && inputs.medium_ci_policy != true && steps.medium_bundle.conclusion == 'success' }}
         shell: pwsh
         timeout-minutes: 3
         run: |
@@ -95,13 +100,21 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           python scripts/verify_windows_medium_startup.py --bundle "dist/medium-diagnostic-215" --output "build/windows-medium-diagnostic-inherited.json" --diagnostic-only --diagnostic-version 2.1.5
       - name: Diagnose prior stable EXE on the explicit interactive Medium desktop
-        if: ${{ !cancelled() && inputs.medium_diagnostic == true && steps.medium_bundle.conclusion == 'success' }}
+        if: ${{ !cancelled() && inputs.medium_diagnostic == true && inputs.medium_ci_policy != true && steps.medium_bundle.conclusion == 'success' }}
         shell: pwsh
         timeout-minutes: 3
         run: |
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
           python scripts/verify_windows_medium_startup.py --bundle "dist/medium-diagnostic-215" --output "build/windows-medium-diagnostic-interactive.json" --diagnostic-only --diagnostic-version 2.1.5 --worker-desktop interactive
+      - name: Diagnose prior stable EXE with an exact-app controller CI debug lease
+        if: ${{ !cancelled() && inputs.medium_diagnostic == true && inputs.medium_ci_policy == true && steps.medium_bundle.conclusion == 'success' }}
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          python scripts/verify_windows_medium_startup.py --bundle "dist/medium-diagnostic-215" --output "build/windows-medium-diagnostic-policy.json" --diagnostic-only --diagnostic-version 2.1.5 --diagnostic-ci-policy
       - name: Verify source-host regression contracts
         shell: pwsh
         timeout-minutes: 2

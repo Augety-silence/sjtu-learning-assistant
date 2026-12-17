@@ -492,7 +492,9 @@ def safe_failed_worker_evidence(value):
             return data
         if type(data) is str and (data in normal.STAGES | normal.REASONS
                 or data in {'windows_normal_startup', 'initial', 'gui', 'clean', 'corrupt-cache',
-                            'mapping_failure', 'initialization_failure', 'navigation_failure'}
+                            'mapping_failure', 'initialization_failure', 'navigation_failure',
+                            'PermissionError', 'OSError', 'TimeoutError', 'RuntimeError', 'ValueError',
+                            'TypeError', 'KeyError', 'FileNotFoundError', 'GateError', 'MediumError', 'Exception'}
                 or re.fullmatch(r'[0-9a-f]{64}|[0-9]+\.[0-9]+\.[0-9]+', data)):
             return data
         allowed = {'schema_version', 'check', 'ok', 'stage', 'reason', 'version', 'cases', 'clean', 'corrupt-cache',
@@ -504,7 +506,9 @@ def safe_failed_worker_evidence(value):
             'owned', 'visible', 'expected_title', 'expected_application', 'winforms', 'dialogs', 'startup_events',
             'code', 'native_proof', 'original_policy_noop', 'normal_closed', 'owned_children_reaped',
             'argv_no_parameters', 'app_shell', 'bridge_ready', 'real_bridge_readback', 'window_and_page_owned',
-            'strict_window_seen', 'listener_owned', 'render_ready', 'binary_version_matches'}
+            'strict_window_seen', 'listener_owned', 'render_ready', 'binary_version_matches',
+            'error_type', 'winerror', 'cleanup_error_type', 'cleanup_winerror', 'secondary_error_type',
+            'secondary_winerror', 'temporary_directory_cleaned', 'controller_policy_expected'}
         if type(data) is dict:
             return {key: cleaned for key, item in data.items() if key in allowed
                     and (cleaned := clean(item, depth + 1)) is not None}
@@ -513,7 +517,9 @@ def safe_failed_worker_evidence(value):
         return None
     keys = ('worker_token', 'exe_tokens', 'desktop_context', 'window_snapshots', 'startup_events',
             'native_proof', 'original_policy_noop', 'strict_window_seen', 'listener_owned', 'render_ready',
-            'binary_version_matches', 'normal_closed', 'owned_children_reaped')
+            'binary_version_matches', 'normal_closed', 'owned_children_reaped', 'error_type', 'winerror',
+            'cleanup_error_type', 'cleanup_winerror', 'secondary_error_type', 'secondary_winerror',
+            'temporary_directory_cleaned', 'controller_policy_expected')
     return {key: clean(value[key]) for key in keys if key in value}
 
 
@@ -543,7 +549,35 @@ def binary_version(application):
     return f'{fields[2] >> 16}.{fields[2] & 0xFFFF}.{fields[3] >> 16}'
 
 
-def run_window_diagnostic(api, bundle, expected_version):
+def safe_error_info(error, prefix=''):
+    allowed = {'PermissionError', 'OSError', 'TimeoutError', 'RuntimeError', 'ValueError', 'TypeError',
+               'KeyError', 'FileNotFoundError', 'GateError', 'MediumError'}
+    name = type(error).__name__
+    result = {prefix + 'error_type': name if name in allowed else 'Exception'}
+    winerror = getattr(error, 'winerror', None)
+    if type(winerror) is int and 0 <= winerror <= 0xFFFFFFFF:
+        result[prefix + 'winerror'] = winerror
+    return result
+
+
+def expected_debug_policy(port):
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise MediumError('environment', 'invalid_diagnostic_input')
+    # REG_SZ=1，与 policy_snapshot 的带类型编码完全一致。
+    payload = json.dumps([1, f'--remote-debugging-port={port}'], ensure_ascii=True, sort_keys=True).encode('utf-8')
+    return hashlib.sha256(payload).hexdigest()
+
+
+def check_worker_policy(snapshot, *, enabled=False, port=None, fingerprint=None):
+    if enabled:
+        expected = expected_debug_policy(port)
+        if fingerprint != expected or snapshot != {'machine:' + APPLICATION: expected}:
+            raise MediumError('policy', 'unexpected_controller_policy')
+    elif snapshot:
+        raise MediumError('policy', 'existing_debug_policy')
+
+
+def run_window_diagnostic(api, bundle, expected_version, *, diagnostic_port=None):
     # 2.1.5 只用于窗口/调试端口诊断；不修改正式版本或尝试绕过 profile 验收。
     application = bundle / APPLICATION
     if expected_version != '2.1.5' or application.is_symlink() or not application.is_file():
@@ -552,16 +586,18 @@ def run_window_diagnostic(api, bundle, expected_version):
         raise MediumError('resources', 'diagnostic_binary_version_mismatch')
     index, _ = normal.frontend_snapshot(bundle)
     deadline = time.monotonic() + 30
+    observation_deadline = deadline - 4  # 同一30秒内给正常关窗预留时间。
     report = dict(ok=False, binary_version_matches=True, version=expected_version,
                   executable_sha256=normal.file_hash(application), strict_window_seen=False,
                   listener_owned=False, render_ready=False, normal_closed=False, owned_children_reaped=False,
                   original_policy_noop=False, exe_tokens=[], window_snapshots=[])
     native, client, hwnd = None, None, None
-    stage = 'spawn'
+    stage, phase = 'spawn', 'observation'
     try:
         with tempfile.TemporaryDirectory(prefix='sjtu-medium-window-') as temporary:
             private = Path(temporary)
-            env = normal.isolated_environment(private, private / '首次 合成资料', normal.reserve_port())
+            env = normal.isolated_environment(private, private / '首次 合成资料',
+                normal.reserve_port() if diagnostic_port is None else diagnostic_port)
             port = int(env['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'].rsplit('=', 1)[1])
             try:
                 native = normal.OwnedWindowsProcess(application, env, private)
@@ -573,13 +609,13 @@ def run_window_diagnostic(api, bundle, expected_version):
                 report['exe_tokens'].append(dict(launch=0, role='initial', pid=native.info.pid, token=state))
                 stage = 'window'
                 while hwnd is None:
-                    normal.remaining(deadline, stage)
+                    normal.remaining(observation_deadline, stage)
                     if native.active_count() == 0:
                         raise MediumError(stage, 'process_exited')
                     hwnd = native.window()
                     report['window_snapshots'] = [dict(launch=0, **owned_window_snapshot(native))]
                     if hwnd is None:
-                        time.sleep(min(.1, normal.remaining(deadline, stage)))
+                        time.sleep(min(.1, normal.remaining(observation_deadline, stage)))
                 report['strict_window_seen'] = True
                 pid = wintypes.DWORD()
                 native.user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
@@ -595,27 +631,30 @@ def run_window_diagnostic(api, bundle, expected_version):
                 url = normal.frontend_url(normal.file_hash(index)[:16])
                 target = None
                 while target is None:
-                    normal.remaining(deadline, stage)
+                    normal.remaining(observation_deadline, stage)
                     report['listener_owned'] = native.owns_listener(port)
                     if report['listener_owned']:
                         try:
-                            target = normal.discover_target(port, url, deadline)
+                            target = normal.discover_target(port, url, observation_deadline)
                         except (ConnectionError, OSError):
                             pass
                     if target is None:
-                        time.sleep(min(.1, normal.remaining(deadline, stage)))
-                client = normal.CDPClient(target['webSocketDebuggerUrl'], port, deadline)
+                        time.sleep(min(.1, normal.remaining(observation_deadline, stage)))
+                client = normal.CDPClient(target['webSocketDebuggerUrl'], port, observation_deadline)
                 stage = 'render'
                 while not report['render_ready']:
-                    normal.remaining(deadline, stage)
+                    normal.remaining(observation_deadline, stage)
                     probe = client.evaluate(normal.RENDER_PROBE, stage)
                     report['render_ready'] = (type(probe) is dict and probe.get('frontend_url') == url
                                              and probe.get('app_shell') is True and probe.get('bridge_ready') is True)
                     if not report['render_ready']:
-                        time.sleep(min(.1, normal.remaining(deadline, stage)))
+                        time.sleep(min(.1, normal.remaining(observation_deadline, stage)))
                 report.update(ok=True, stage='complete', code='ok')
             except (MediumError, normal.GateError) as error:
                 report.update(ok=False, stage=error.stage, code=getattr(error, 'code', getattr(error, 'reason', 'unexpected_failure')))
+                report.update(safe_error_info(error))
+            except Exception as error:
+                report.update(ok=False, stage=stage, code='unexpected_failure', **safe_error_info(error))
             finally:
                 if client is not None:
                     client.close()
@@ -627,33 +666,46 @@ def run_window_diagnostic(api, bundle, expected_version):
                     except normal.GateError as error:
                         if report.get('ok') is True or 'code' not in report:
                             report.update(stage=error.stage, code=error.reason)
+                            report.update(safe_error_info(error))
                         report['ok'] = False
                     finally:
                         report['owned_children_reaped'] = native.cleanup()
                         if not report['owned_children_reaped']:
                             report.update(ok=False, stage='cleanup', code='cleanup_failed')
                 report['startup_events'] = startup_events(private / '首次 合成资料')
-    except Exception:
-        report.update(ok=False, stage=stage, code='unexpected_failure')
+                phase = 'temporary_cleanup'
+        report['temporary_directory_cleaned'] = True
+    except Exception as error:
+        if phase == 'temporary_cleanup':
+            report.update(temporary_directory_cleaned=False, **safe_error_info(error, 'cleanup_'))
+            if report.get('ok') is True or 'code' not in report:
+                report.update(stage='cleanup', code='temporary_cleanup_failed')
+        elif 'code' not in report:
+            report.update(stage=stage, code='unexpected_failure', **safe_error_info(error))
+        else:
+            report.update(safe_error_info(error, 'secondary_'))
+        report['ok'] = False
     return report
 
 
-def run_medium_worker(bundle, *, bootstrap_only=False, diagnostic_version=None):
+def run_medium_worker(bundle, *, bootstrap_only=False, diagnostic_version=None, diagnostic_ci_policy=False,
+                      diagnostic_port=None, expected_policy_sha256=None):
+    if diagnostic_ci_policy and diagnostic_version != '2.1.5':
+        raise MediumError('environment', 'invalid_diagnostic_input')
     api = WindowsAPI()
     worker = require_medium(api.process_state(api.kernel.GetCurrentProcess()))
     before = policy_snapshot()
-    if before:
-        raise MediumError('policy', 'existing_debug_policy')
+    check_worker_policy(before, enabled=diagnostic_ci_policy, port=diagnostic_port, fingerprint=expected_policy_sha256)
     context = api.desktop_context()
     if bootstrap_only:
         after = policy_snapshot()
         return dict(ok=before == after, worker_token=worker,
                     policy_unchanged=before == after, policy_absent=not before and not after, desktop_context=context)
     if diagnostic_version is not None:
-        report = run_window_diagnostic(api, bundle, diagnostic_version)
+        report = run_window_diagnostic(api, bundle, diagnostic_version, diagnostic_port=diagnostic_port)
         after = policy_snapshot()
         report.update(worker_token=worker, desktop_context=context, policy_unchanged=before == after,
-                      policy_absent=not before and not after)
+                      policy_absent=not before and not after, controller_policy_expected=diagnostic_ci_policy)
         if before != after:
             raise MediumError('policy', 'policy_changed')
         return report
@@ -868,7 +920,8 @@ def validate_worker_result(value):
     return value
 
 
-def worker_command(bundle, output, *, bootstrap_only=False, diagnostic_version=None):
+def worker_command(bundle, output, *, bootstrap_only=False, diagnostic_version=None,
+                   diagnostic_ci_policy=False, diagnostic_port=None, expected_policy_sha256=None):
     # 在运行本模块前留下固定异常类型；不输出 traceback、路径或原始异常。
     wrapper = '''import json, runpy, sys
 script = sys.argv.pop(1)
@@ -886,17 +939,24 @@ except Exception as error:
         command.append('--bootstrap-only')
     if diagnostic_version is not None:
         command.extend(['--diagnostic-only', '--diagnostic-version', diagnostic_version])
+    if diagnostic_ci_policy:
+        command.extend(['--diagnostic-ci-policy', '--diagnostic-port', str(diagnostic_port),
+                        '--expected-policy-sha256', expected_policy_sha256])
     return command
 
 
-def validate_diagnostic_result(value, expected_version):
-    if (type(value) is not dict or value.get('check') != 'windows_medium_window_diagnostic'
+def validate_diagnostic_result(value, expected_version, *, ci_policy=False):
+    check = 'windows_medium_policy_diagnostic' if ci_policy else 'windows_medium_window_diagnostic'
+    if (type(value) is not dict or value.get('check') != check
             or value.get('real_user_account') is not False or value.get('version') != expected_version
             or any(value.get(key) is not True for key in ('ok', 'binary_version_matches', 'strict_window_seen',
                 'listener_owned', 'render_ready', 'normal_closed', 'owned_children_reaped', 'original_policy_noop',
-                'policy_unchanged', 'policy_absent')) or type(value.get('exe_tokens')) is not list
+                'policy_unchanged')) or type(value.get('exe_tokens')) is not list
             or len(value['exe_tokens']) != 2 or {item.get('role') for item in value['exe_tokens'] if type(item) is dict} != {'initial', 'gui'}):
         raise MediumError('window', 'invalid_diagnostic_result')
+    if (value.get('policy_absent') is not (not ci_policy)
+            or ci_policy and value.get('controller_policy_expected') is not True):
+        raise MediumError('policy', 'invalid_diagnostic_policy_result')
     require_medium(value.get('worker_token'))
     for item in value['exe_tokens']:
         require_medium(item.get('token'))
@@ -910,14 +970,19 @@ def validate_bootstrap_result(value):
     require_medium(value.get('worker_token'))
 
 
-def controller(bundle, private, *, bootstrap_only=False, diagnostic_version=None, worker_desktop='inherited'):
+def controller(bundle, private, *, bootstrap_only=False, diagnostic_version=None, worker_desktop='inherited',
+               diagnostic_ci_policy=False):
+    if diagnostic_ci_policy and diagnostic_version != '2.1.5':
+        raise MediumError('environment', 'invalid_diagnostic_input')
     api, worker, token = WindowsAPI(), None, None
     token_security, parent_before, parent_after = {}, None, None
     parent_unchanged, policy_unchanged = False, False
     private_granted = False
     parent_context, failed_evidence = None, {}
+    lease, leased_policy = None, None
+    lease_restored, leased_policy_unchanged = False, False
     before = policy_snapshot()
-    if before:
+    if before and not (diagnostic_ci_policy and set(before) == {'machine:' + APPLICATION}):
         raise MediumError('policy', 'existing_debug_policy')
     try:
         try:
@@ -930,9 +995,21 @@ def controller(bundle, private, *, bootstrap_only=False, diagnostic_version=None
             # 只为本次自有合成资料目录设置 Medium 完整性标签。
             subprocess.run(['icacls.exe', str(private), '/setintegritylevel', '(OI)(CI)M', '/Q'],
                            check=True, timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            env = normal.isolated_environment(private, private / 'unused-profile', normal.reserve_port())
+            port = normal.reserve_port()
+            env = normal.isolated_environment(private, private / 'unused-profile', port)
             env.update(GITHUB_ACTIONS='true', PYTHONUTF8='1', PYTHONIOENCODING='utf-8')
-            command = worker_command(bundle, report_path, bootstrap_only=bootstrap_only, diagnostic_version=diagnostic_version)
+            if diagnostic_ci_policy:
+                from scripts.windows_ci_webview2_policy import install_ci_policy, _PolicyLease, PolicyError
+                try:
+                    lease = install_ci_policy(bundle / APPLICATION, env)
+                except PolicyError:
+                    raise MediumError('policy', 'controller_policy_install_failed') from None
+                leased_policy = {'machine:' + APPLICATION: expected_debug_policy(port)}
+                if type(lease) is not _PolicyLease or policy_snapshot() != leased_policy:
+                    raise MediumError('policy', 'controller_policy_not_installed')
+            command = worker_command(bundle, report_path, bootstrap_only=bootstrap_only, diagnostic_version=diagnostic_version,
+                diagnostic_ci_policy=diagnostic_ci_policy, diagnostic_port=port if diagnostic_ci_policy else None,
+                expected_policy_sha256=leased_policy['machine:' + APPLICATION] if leased_policy is not None else None)
             if worker_desktop == 'inherited':
                 worker = OwnedMediumWorker(api, token, command, env, private)
             else:
@@ -941,6 +1018,10 @@ def controller(bundle, private, *, bootstrap_only=False, diagnostic_version=None
                 worker = OwnedMediumWorker(api, token, command, env, private, desktop=worker_desktop)
             controller_worker_token = require_medium(api.process_state(worker.info.process))
             code = worker.wait()
+            if diagnostic_ci_policy:
+                leased_policy_unchanged = policy_snapshot() == leased_policy
+                if not leased_policy_unchanged:
+                    raise MediumError('policy', 'leased_policy_changed')
             if report_path.is_symlink() or not report_path.is_file() or not 0 < report_path.stat().st_size <= normal.MAX_MESSAGE:
                 raise MediumError('worker', f'report_missing_exit_{code}')
             value = json.loads(report_path.read_text(encoding='utf-8'))
@@ -956,7 +1037,7 @@ def controller(bundle, private, *, bootstrap_only=False, diagnostic_version=None
                     raise MediumError(stage, reason)
                 raise MediumError('worker', 'worker_failed')
             if diagnostic_version is not None:
-                validate_diagnostic_result(value, diagnostic_version)
+                validate_diagnostic_result(value, diagnostic_version, ci_policy=diagnostic_ci_policy)
             elif bootstrap_only:
                 validate_bootstrap_result(value)
             else:
@@ -979,9 +1060,19 @@ def controller(bundle, private, *, bootstrap_only=False, diagnostic_version=None
                             if not parent_unchanged:
                                 raise MediumError('token', 'parent_security_changed')
                     finally:
-                        policy_unchanged = before == policy_snapshot()
-                        if not policy_unchanged:
-                            raise MediumError('policy', 'policy_changed')
+                        try:
+                            if lease is not None:
+                                from scripts.windows_ci_webview2_policy import PolicyError
+                                try:
+                                    lease.close()
+                                    lease_restored = True
+                                except PolicyError:
+                                    raise MediumError('policy', 'controller_policy_lease_close_failed') from None
+                        finally:
+                            policy_unchanged = before == policy_snapshot()
+                            lease_restored = lease_restored and policy_unchanged
+                            if not policy_unchanged:
+                                raise MediumError('policy', 'policy_changed')
     except MediumError as error:
         error.evidence.update(failed_evidence)
         error.evidence.setdefault('token_security', token_security)
@@ -989,12 +1080,16 @@ def controller(bundle, private, *, bootstrap_only=False, diagnostic_version=None
                               parent_security_unchanged=parent_unchanged,
                               controller_policy_unchanged=policy_unchanged,
                               private_directory_user_modify_granted=private_granted,
-                              controller_desktop_context=parent_context)
+                              controller_desktop_context=parent_context, ci_policy_experiment=diagnostic_ci_policy,
+                              controller_policy_lease_restored=lease_restored,
+                              leased_policy_unchanged=leased_policy_unchanged)
         raise
     value.update(controller_policy_unchanged=policy_unchanged, owned_worker_tree_reaped=True,
                  token_security=token_security, parent_security_before=parent_before,
                  parent_security_after=parent_after, parent_security_unchanged=parent_unchanged,
                  private_directory_user_modify_granted=private_granted, controller_desktop_context=parent_context)
+    value.update(ci_policy_experiment=diagnostic_ci_policy, controller_policy_lease_restored=lease_restored,
+                 leased_policy_unchanged=leased_policy_unchanged)
     return value
 
 
@@ -1008,6 +1103,9 @@ def main(argv=None):
                         help='仅诊断 Medium Python worker；结果不能代替 EXE 原生验收')
     modes.add_argument('--diagnostic-only', action='store_true', help='仅诊断固定旧版本的窗口与调试端口')
     parser.add_argument('--diagnostic-version', choices=['2.1.5'])
+    parser.add_argument('--diagnostic-ci-policy', action='store_true', help='仅旧版本诊断借用确切应用的临时CI调试策略')
+    parser.add_argument('--diagnostic-port', type=int, help=argparse.SUPPRESS)
+    parser.add_argument('--expected-policy-sha256', help=argparse.SUPPRESS)
     parser.add_argument('--worker-desktop', choices=['inherited', 'interactive'], default='inherited',
                         help='显式 interactive 仅允许独立窗口诊断，不改变正式门禁')
     args = parser.parse_args(argv)
@@ -1018,20 +1116,32 @@ def main(argv=None):
         if sys.platform != 'win32' or os.environ.get('GITHUB_ACTIONS') != 'true':
             raise MediumError('environment', 'unsupported_environment')
         if (args.diagnostic_only != (args.diagnostic_version is not None)
-                or args.worker_desktop == 'interactive' and not args.diagnostic_only):
+                or args.worker_desktop == 'interactive' and not args.diagnostic_only
+                or args.diagnostic_ci_policy and not args.diagnostic_only
+                or (args.diagnostic_port is not None or args.expected_policy_sha256 is not None)
+                    and not (args.worker and args.diagnostic_ci_policy)):
             raise MediumError('environment', 'invalid_diagnostic_input')
         if args.worker:
-            report = run_medium_worker(bundle, bootstrap_only=args.bootstrap_only, diagnostic_version=args.diagnostic_version)
+            report = run_medium_worker(bundle, bootstrap_only=args.bootstrap_only, diagnostic_version=args.diagnostic_version,
+                diagnostic_ci_policy=args.diagnostic_ci_policy, diagnostic_port=args.diagnostic_port,
+                expected_policy_sha256=args.expected_policy_sha256)
         else:
             with tempfile.TemporaryDirectory(prefix='sjtu-medium-experiment-') as temporary:
                 report = controller(bundle, Path(temporary), bootstrap_only=args.bootstrap_only,
-                                    diagnostic_version=args.diagnostic_version, worker_desktop=args.worker_desktop)
+                    diagnostic_version=args.diagnostic_version, worker_desktop=args.worker_desktop,
+                    diagnostic_ci_policy=args.diagnostic_ci_policy)
     except MediumError as error:
         report = dict(ok=False, stage=error.stage, code=error.code)
         report.update(error.evidence)
-    except Exception:
-        report = dict(ok=False, stage='environment', code='unexpected_failure')
-    report.update(check='windows_medium_window_diagnostic' if args.diagnostic_only else
+    except Exception as error:
+        previous = error.__context__
+        if isinstance(previous, MediumError):
+            report = dict(ok=False, stage=previous.stage, code=previous.code, **previous.evidence)
+            report.update(safe_error_info(error, 'cleanup_'))
+        else:
+            report = dict(ok=False, stage='environment', code='unexpected_failure', **safe_error_info(error))
+    report.update(check='windows_medium_policy_diagnostic' if args.diagnostic_ci_policy else
+                  'windows_medium_window_diagnostic' if args.diagnostic_only else
                   'windows_medium_bootstrap' if args.bootstrap_only else 'windows_medium_experiment',
                   real_user_account=False)
     try:

@@ -386,3 +386,7 @@ af8208b 的完整运行 50115985326 中，通用检查成功：4092 项 Python�
 新增 Medium 完整 EXE 实验在原 110 秒期限内返回 `window/timeout`，失败阻止发布，后续 fallback 未执行。worker 已实际写出回执，new token 的 Medium/非提升/管理员组禁用、用户默认 ACE、private 目录授权以及 source/parent/policy 保持均已确认。控制器在失败分支只保留 native_proof 的 stage/reason，丢弃窗口与 EXE 令牌轨迹；而原窗口循环每轮重设 window 阶段，CDP 未就绪也可能最终记为 window/timeout。因此不能由此推断“GUI 完全没出现”，也不能断言朋友现场根因。
 
 补充诊断保存安全的内部轨迹，并以已公开 2.1.5 便携包进行继承桌面/显式交互桌面对照；下载必须核对固定 SHA256、公开资产 digest、sidecar 和 ZIP CRC。诊断使用不同 check 名，不作为 2.1.6 完整发行证据。后续完整构建在启动门禁前内部保留冻结 portable ZIP 与 sidecar，避免每个诊断重复冻结。Mac 同轮因 hosted ARM64 容量不足排队取消，未进入构建；改选已有准入的 macos-15 资源池重跑完整同提交流程，不递增版本。
+
+47709be 的短程 50133225569：两组旧 2.1.5 便携包摘要及真实 PE 版本核对通过，继承和显式桌面均实际为 winsta0/default。两组都有正确归属的可见 WindowsForms 主窗口，initial/gui token 为 Medium、非提升、管理员组禁用，elevation_type=1、logon SID enabled；CDP 拥有监听为 false。原 Noop、source/parent/policy 保持与自有进程树回收为 true。不能再按该回执推断主窗口不存在，也没有证据支持继续更换桌面。
+
+两组均未成为诊断成功：观察阶段用完 30 秒后关窗无剩余时间，外层清理异常又覆盖此前 page/timeout。修复仅为诊断预留原期限内的关窗时间，保留首次错误并增加固定异常类型；正式 110/125 秒不变。下一组仅验证 controller 对确切应用借用已有 CI 调试租约能否使 listener 出现，worker 自身仍需真实 Noop，租约关闭后原快照必须相等。此实验不进入普通产品、不以旧包证明新版本发布。Mac 163 项相关测试、Linux 275 项/361 子测试及 Windows 127 项 storage/protocol/Medium 测试通过。

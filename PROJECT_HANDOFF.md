@@ -1149,3 +1149,5 @@ af8208b 的运行50115985326：通用全量和Mac原生成功，Windows全量407
 37e3612 的完整运行 50125735671：通用 Python 4111 项、前端1496项、Windows Python4101项和1424子测试通过；当前与816提交历史秘密扫描无命中。冻结EXE、两次Setup、安装后normal/损坏缓存/资料保留通过。Medium完整EXE在110秒返回window/timeout，token/private/source/parent/policy检查均通过，但控制器丢弃worker的内部轨迹，不能确认有无GUI或CDP。fallback未执行，公开发布被阻止。Mac因hosted ARM64容量不足15分钟排队取消，没有开始构建；不是产品失败。
 
 草稿2.1.6仍空，tag/两端HEAD/远端工作分支均37e3612186788cc19f460b422c36d37a61252d8a，main与稳定2.1.5保持。现补独立Medium窗口诊断及失败proof保留，使用已公开2.1.5固定摘要portable做桌面A/B，结果不能替代最终2.1.6。Release在启动门禁前内部保存候选portable+sidecar；后续换macos-15完整同提交发行，仍须fallback、双端冻结、Setup、公开十资产匿名下载及正式Mac包隔离安装。PC证据在/private/tmp/sjtu-216-20261218/windows-frozen-37e3612与windows-release-37e3612.log；不要重新使用af8208b专用事务脚本处理当前空草稿。
+
+47709be已同步并推送工作分支，tag仍37e3612。短程50133225569旧2.1.5桌面A/B均确认正确WindowsForms窗口、initial/gui Medium token、winsta0/default、原Noop及source/parent/policy保持；CDP listener均False。观察耗尽期限及外层清理覆盖错误是诊断器缺陷，不计产品关窗失败。下一组仅controller租借确切app的CI调试策略，worker自身仍Noop、原策略须恢复，仍不替代最终2.1.6。证据/private/tmp/sjtu-216-20261218/medium-window-ab-47709be下嵌套sjtu-learning-assistant/sjtu-learning-assistant/build目录；Mac专项163、Linux关联275/361子测试、Windows专项127通过。

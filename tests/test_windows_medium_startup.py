@@ -573,3 +573,119 @@ def test_diagnostic_rejects_wrong_binary_version_before_any_launch(tmp_path, mon
     monkeypatch.setattr(medium, 'binary_version', lambda _application: '2.1.6')
     with pytest.raises(medium.MediumError, match='diagnostic_binary_version_mismatch'):
         medium.run_window_diagnostic(FakeAPI(), tmp_path, '2.1.5')
+
+
+def test_worker_allows_only_controller_exact_typed_policy_fingerprint():
+    fingerprint = medium.expected_debug_policy(3030)
+    medium.check_worker_policy({'machine:' + medium.APPLICATION: fingerprint}, enabled=True, port=3030, fingerprint=fingerprint)
+    for snapshot, port, expected in (({'machine:' + medium.APPLICATION: fingerprint}, 3030, 'a' * 64),
+        ({'machine:' + medium.APPLICATION: fingerprint, 'machine:*': fingerprint}, 3030, fingerprint),
+        ({'user:' + medium.APPLICATION: fingerprint}, 3030, fingerprint),
+        ({'machine:' + medium.APPLICATION: fingerprint}, 3031, fingerprint)):
+        with pytest.raises(medium.MediumError, match='unexpected_controller_policy'):
+            medium.check_worker_policy(snapshot, enabled=True, port=port, fingerprint=expected)
+    with pytest.raises(medium.MediumError, match='existing_debug_policy'):
+        medium.check_worker_policy({'machine:' + medium.APPLICATION: fingerprint})
+    with pytest.raises(medium.MediumError, match='invalid_diagnostic_input'):
+        medium.run_medium_worker(None, diagnostic_ci_policy=True)
+
+
+@pytest.mark.parametrize('prior', [False, True])
+@pytest.mark.parametrize('worker_failure', [False, True])
+def test_controller_policy_lease_shared_port_restores_original_after_worker_tree(tmp_path, monkeypatch, prior, worker_failure):
+    from scripts import windows_ci_webview2_policy as policy
+    api = FakeAPI(); api.medium_token = lambda: (3, 'restricted', dict(source_unchanged=True))
+    api.process_state = lambda _process: token_state()
+    original = {'machine:' + medium.APPLICATION: medium.expected_debug_policy(9000)} if prior else {}
+    registry_state, events = original.copy(), []
+    class Registry:
+        def DeleteValue(self, _key, name):
+            assert name == medium.APPLICATION; registry_state.clear(); events.append('restore')
+        def SetValueEx(self, _key, name, _zero, kind, data):
+            assert name == medium.APPLICATION and kind == 1 and data == '--remote-debugging-port=9000'
+            registry_state.clear(); registry_state.update(original); events.append('restore')
+        def CloseKey(self, _key): events.append('close-key')
+    def install(application, env):
+        assert application == tmp_path / 'bundle' / medium.APPLICATION
+        assert env['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] == '--remote-debugging-port=3030'
+        registry_state.clear(); registry_state['machine:' + medium.APPLICATION] = medium.expected_debug_policy(3030)
+        return policy._PolicyLease(Registry(), 1, ('--remote-debugging-port=9000', 1) if prior else policy._MISSING)
+    def worker(_api, _token, command, _env, _cwd):
+        from pathlib import Path
+        assert '--diagnostic-ci-policy' in command and command[command.index('--diagnostic-port') + 1] == '3030'
+        assert command[command.index('--expected-policy-sha256') + 1] == medium.expected_debug_policy(3030)
+        value = worker_result()
+        value.update(check='windows_medium_policy_diagnostic', version='2.1.5', binary_version_matches=True,
+            strict_window_seen=True, listener_owned=True, render_ready=True, normal_closed=True,
+            owned_children_reaped=True, policy_absent=False, controller_policy_expected=True, exe_tokens=value['exe_tokens'][:2])
+        if worker_failure: value.update(ok=False, stage='page', code='timeout')
+        Path(command[command.index('--output') + 1]).write_text(json.dumps(value), encoding='utf-8')
+        return SimpleNamespace(info=SimpleNamespace(process=10), wait=lambda: 2 if worker_failure else 0,
+                               close=lambda: events.append('reap-worker'))
+    monkeypatch.setattr(medium, 'WindowsAPI', lambda: api); monkeypatch.setattr(medium, 'OwnedMediumWorker', worker)
+    monkeypatch.setattr(medium, 'policy_snapshot', lambda: registry_state.copy())
+    monkeypatch.setattr(policy, 'install_ci_policy', install)
+    monkeypatch.setattr(medium.normal, 'reserve_port', lambda: 3030)
+    monkeypatch.setattr(medium.subprocess, 'run', lambda *_args, **_kwargs: None)
+    if worker_failure:
+        with pytest.raises(medium.MediumError, match='timeout') as caught:
+            medium.controller(tmp_path / 'bundle', tmp_path, diagnostic_version='2.1.5', diagnostic_ci_policy=True)
+        report = caught.value.evidence
+    else:
+        report = medium.controller(tmp_path / 'bundle', tmp_path, diagnostic_version='2.1.5', diagnostic_ci_policy=True)
+    assert registry_state == original and events.index('reap-worker') < events.index('restore') < events.index('close-key')
+    assert report['controller_policy_lease_restored'] and report['controller_policy_unchanged']
+    assert report['leased_policy_unchanged'] and report['parent_security_unchanged'] and report['original_policy_noop']
+
+
+def test_diagnostic_policy_option_never_changes_full_gate(tmp_path, monkeypatch):
+    monkeypatch.setattr(medium.sys, 'platform', 'win32'); monkeypatch.setenv('GITHUB_ACTIONS', 'true')
+    output = tmp_path / 'result.json'
+    assert medium.main(['--bundle', str(tmp_path / 'bundle'), '--output', str(output), '--diagnostic-ci-policy']) == 2
+    assert json.loads(output.read_text())['code'] == 'invalid_diagnostic_input'
+
+
+def test_page_timeout_survives_temporary_cleanup_failure_with_fixed_winerror(tmp_path, monkeypatch):
+    from scripts import windows_ci_webview2_policy as policy
+    from pathlib import Path
+    api = FakeAPI(); api.process_state = lambda _process: token_state()
+    api.kernel.OpenProcess = lambda *_args: 10
+    bundle = tmp_path / 'bundle'; bundle.mkdir(); (bundle / medium.APPLICATION).write_bytes(b'synthetic executable')
+    index = bundle / 'index.html'; index.write_bytes(b'synthetic frontend')
+    private = tmp_path / 'temporary'; private.mkdir(); closes = []
+    class Temporary:
+        def __init__(self, **_kwargs): pass
+        def __enter__(self): return str(private)
+        def __exit__(self, *_args):
+            error = PermissionError('private path must stay hidden'); error.winerror = 32; raise error
+    class Native:
+        def __init__(self, *_args):
+            self.info = SimpleNamespace(process=10, pid=100); self.ci_policy = policy._NoopLease()
+            self.user = SimpleNamespace(GetWindowThreadProcessId=lambda _hwnd, target: setattr(target._obj, 'value', 100))
+        def active_count(self): return 1
+        def window(self): return 123
+        def owns_listener(self, _port): return False
+        def normal_close(self, _hwnd, deadline):
+            import time
+            assert deadline > time.monotonic(); closes.append(True)
+        def cleanup(self): return True
+    def remaining(_deadline, stage):
+        if stage == 'page': raise medium.normal.GateError('page', 'timeout')
+        return .01
+    monkeypatch.setattr(medium, 'binary_version', lambda _application: '2.1.5')
+    monkeypatch.setattr(medium.normal, 'frontend_snapshot', lambda _bundle: (index, {}))
+    monkeypatch.setattr(medium.normal, 'OwnedWindowsProcess', Native)
+    monkeypatch.setattr(medium, 'owned_window_snapshot', lambda _native: dict(owned=1, visible=1, winforms=1))
+    monkeypatch.setattr(medium.normal, 'remaining', remaining)
+    monkeypatch.setattr(medium.tempfile, 'TemporaryDirectory', Temporary)
+    report = medium.run_window_diagnostic(api, bundle, '2.1.5', diagnostic_port=3030)
+    assert (report['stage'], report['code']) == ('page', 'timeout')
+    assert report['error_type'] == 'GateError' and report['cleanup_error_type'] == 'PermissionError' and report['cleanup_winerror'] == 32
+    assert report['normal_closed'] and report['owned_children_reaped'] and closes and not report['temporary_directory_cleaned']
+    assert 'private path' not in json.dumps(report)
+
+
+def test_unknown_exception_names_and_messages_are_not_reported():
+    class PrivateSecretException(Exception): pass
+    error = PrivateSecretException('private account secret path'); error.winerror = 5
+    assert medium.safe_error_info(error) == dict(error_type='Exception', winerror=5)
