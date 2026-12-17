@@ -34,6 +34,16 @@ CATALOG_SCHEMES = frozenset({'https', 'http', 'about', 'file', 'other', 'missing
 CATALOG_TYPES = frozenset({'page', 'iframe', 'webview', 'other', 'missing'})
 CATALOG_PATHS = frozenset({'expected', 'index', 'about_blank', 'other', 'missing', 'invalid'})
 CATALOG_QUERIES = frozenset({'expected', 'different_build', 'other', 'missing', 'invalid'})
+CALLBACK_FILE = 'windows-python-callbacks.ndjson'
+CALLBACK_NAMES = frozenset({'winforms', 'edgechromium', 'winforms.on_close', 'winforms.on_closing',
+                          'winforms.hide', 'edgechromium.clear_user_data'})
+CALLBACK_ERROR_TYPES = frozenset({'unknown', 'builtins.RuntimeError', 'builtins.ValueError', 'builtins.TypeError',
+    'builtins.KeyError', 'builtins.AttributeError', 'builtins.OSError', 'builtins.SystemExit',
+    'builtins.KeyboardInterrupt', 'System.NullReferenceException', 'System.InvalidOperationException',
+    'System.ObjectDisposedException', 'System.Reflection.TargetInvocationException',
+    'Python.Runtime.PythonException', 'Python.Runtime.FinalizationException', 'Python.Runtime.RuntimeShutdownException'})
+CALLBACK_FRAMES = {'winforms.py': {'on_close', 'on_closing', '_shutdown', 'hide'},
+                   'edgechromium.py': {'clear_user_data'}, 'windows_callback_diagnostic.py': {'invoke'}}
 LISTENER_FIELDS = frozenset({'listeners_on_port', 'owned_webview_listeners', 'loopback_listeners',
                             'wildcard_listeners', 'owned_webview_loopback_listeners'})
 MISSING_MODULE = re.compile(
@@ -198,6 +208,69 @@ def discover_with_catalog(port, url, deadline, *, trace, case, launch):
         return normal.discover_target(port, url, deadline)
     finally:
         normal.http = original_http
+
+
+def valid_callback_record(value):
+    common = {'schema_version', 'check', 'release_proof', 'instrumented', 'pid', 'sequence', 'callback', 'event'}
+    error_fields = {'error_type', 'unknown_error_type', 'frames', 'unknown_frames', 'frames_truncated'}
+    if (type(value) is not dict or not common <= set(value) or type(value['schema_version']) is not int or value['schema_version'] != 1
+            or value['check'] != 'windows_python_callback_diagnostic' or value['release_proof'] is not False
+            or value['instrumented'] is not True or type(value['pid']) is not int or not 0 < value['pid'] <= 0xffffffff
+            or type(value['sequence']) is not int or not 1 <= value['sequence'] <= 32
+            or type(value['callback']) is not str or value['callback'] not in CALLBACK_NAMES
+            or value['event'] not in ('module_wrapped', 'enter', 'returned', 'exception')):
+        return False
+    if value['event'] != 'exception':
+        return set(value) == common
+    if (set(value) != common | error_fields or type(value['error_type']) is not str
+            or value['error_type'] not in CALLBACK_ERROR_TYPES or type(value['unknown_error_type']) is not bool
+            or value['unknown_error_type'] is not (value['error_type'] == 'unknown')
+            or type(value['unknown_frames']) is not int or not 0 <= value['unknown_frames'] <= 64
+            or type(value['frames_truncated']) is not bool or type(value['frames']) is not list or len(value['frames']) > 8):
+        return False
+    for frame in value['frames']:
+        if (type(frame) is not dict or set(frame) != {'file', 'method', 'line'} or type(frame['file']) is not str
+                or frame['file'] not in CALLBACK_FRAMES or type(frame['method']) is not str
+                or frame['method'] not in CALLBACK_FRAMES[frame['file']]
+                or type(frame['line']) is not int or not 0 < frame['line'] <= 10000000):
+            return False
+    return True
+
+
+def read_callback_records(root, pid):
+    result = dict(collection_status='unavailable', instrumented_records_present=False, pid_known=type(pid) is int and pid > 0,
+                  records_examined=0, invalid_records=0, mismatched_pid_records=0, omitted_records=0, records=[])
+    path = root / CALLBACK_FILE
+    try:
+        if not result['pid_known'] or root.is_symlink() or path.is_symlink() or not path.is_file() or path.stat().st_size > 65536:
+            return result
+        with path.open('rb') as stream:
+            payload = stream.read(65537)
+        if len(payload) > 65536:
+            return result
+        lines = payload.splitlines()
+        result['collection_status'] = 'completed'
+        for raw in lines[:32]:
+            result['records_examined'] += 1
+            try:
+                value = json.loads(raw)
+            except (ValueError, UnicodeError):
+                result['invalid_records'] += 1
+                continue
+            if not valid_callback_record(value):
+                result['invalid_records'] += 1
+            elif value['pid'] != pid:
+                result['mismatched_pid_records'] += 1
+            else:
+                result['records'].append(value)
+        result['instrumented_records_present'] = bool(result['records'])
+        result['omitted_records'] = max(0, len(result['records']) - 8) + max(0, len(lines) - 32)
+        result['records'] = result['records'][-8:]
+        if result['invalid_records'] or result['omitted_records']:
+            result['collection_status'] = 'partial'
+    except (OSError, ValueError):
+        pass
+    return result
 
 
 class TracedCDPClient(normal.CDPClient):
@@ -420,6 +493,8 @@ class TracedOwnedWindowsProcess(normal.OwnedWindowsProcess):
 
     def cleanup(self):
         # 必须在原清理终止私有 Job 之前取样；原 handles/回收结果不变。
+        self.trace.passive(lambda: self.record('callback_diagnostic', read_callback_records(
+            self.root, getattr(getattr(self, 'info', None), 'pid', None)), force=True))
         self.trace.passive(lambda: self.listener_snapshot(force=True))
         self.trace.passive(lambda: self.snapshot('before_cleanup'))
         return super().cleanup()
@@ -564,6 +639,17 @@ def valid_event(event):
                     or type(row['same_origin']) is not bool or type(row['exact_expected']) is not bool):
                 return False
         return True
+    if event['event'] == 'callback_diagnostic':
+        if (fields != {'collection_status', 'instrumented_records_present', 'pid_known', 'records_examined',
+                       'invalid_records', 'mismatched_pid_records', 'omitted_records', 'records'}
+                or event['collection_status'] not in ('unavailable', 'completed', 'partial')
+                or any(type(event[key]) is not bool for key in ('instrumented_records_present', 'pid_known'))
+                or any(type(event[key]) is not int or event[key] < 0 for key in (
+                    'records_examined', 'invalid_records', 'mismatched_pid_records', 'omitted_records'))
+                or event['records_examined'] > 32 or type(event['records']) is not list or len(event['records']) > 8
+                or event['instrumented_records_present'] is not bool(event['records'])):
+            return False
+        return all(valid_callback_record(record) for record in event['records'])
     if event['event'] in ('window', 'listener', 'target'):
         states = {'window': ('pending', 'matched', 'error'), 'listener': ('pending', 'owned', 'error'),
                   'target': ('pending', 'matched', 'error')}

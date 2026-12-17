@@ -22,6 +22,10 @@ Windows 已冻结真实 EXE，随包 Office、MCP 和校园浏览器自检通过
 
 精确 CLR 观测已补固定 vendor owner/method，区分 MethodBinder/MethodObject/MethodBinding/Dispatcher/Finalizer 与 Control.Hide/SetVisibleCore/Form/Application，以及固定 Reflection 异常；未知 owner/method 和动态泛型类只计数。未修改 desktop 主窗关闭或原正常门禁，normal SHA仍保持；关联255项/3子测试通过。与上述两 loader 修复联合10文件365项/110子测试通过、当前扫描和文档通过，尚待下一次真实冻结。整合初测旧DesktopStartup的7条用例被继承代理的InvalidURL抢先阻断；干净b833基线同环境也7失败（102通过），仅在测试子进程移除代理后当前110项/107子测试通过，确认外部测试环境影响。产品代理配置、trust_env及全部断言保持，原生CI使用其真实环境；两份对照日志在/workspace/ws1/startup-216-*-context.log，自己的临时基线worktree已移除。
 
+bea3dfd 的独立运行 50173331407 仍为 failure：真实冻结、manifest和原生FFmpeg通过，11.125秒内到达精确HTTPS/path/query页面，正文、bridge及实际回读通过；正常关窗message=1、Wait=0、active=0，但退出仍为3762504530（0xE0434352），尚余98500ms。匹配PID=7440的1026事件确证System.NullReferenceException，已识别Python.Runtime.MethodBinder.Invoke、MethodObject.Invoke、MethodBinding.tp_call，另1异常类型与6帧未知。三帧仅证明Python进入managed绑定，不能据此确认NRE来自反射调用的方法、Dispatcher或最终卸载；没有Control/Hide/Finalizer确证帧。内部归档SHA256为0b5fcc2ca0b6201e1b96ee2333b6c315192e2e24f7d4bd54582c40094889a1b5，净化回执在/private/tmp/sjtu-216-20261218/clr-context-bea3dfd-50173331407/。本轮为release_proof=false，不替代完整发行，tag保持16c7e24。
+
+下一独立instrumented诊断只在同目录临时spec增加runtime hook，canonical spec及normal原SHA保持。正常vendor模块exec后、事件订阅前包装4个固定关闭回调，不提前导入或改变CLR初始化；记录进入/返回/异常和固定Python帧，异常对象裸raise。固定32条/64KiB/8帧，按PID在原清理前读取最新8条，坏记录/错PID/截断分别计数，无hook明确unavailable。scope明确instrumented_frozen_diagnostic和release_proof=false，不进入普通产品。专项7文件279项/3子测试通过，编译/YAML/diff检查通过；尚待真实Windows取证。
+
 同轮日志和 JSON 已在正确 PC 留存：`/private/tmp/sjtu-216-20261218/final-16c7e24-50162470549/`；各内部 artifact 的 Actions archive digest 与 CRC 已核验，原生失败回执在 `individual-16c7e24-50162470549-windows-release/`。稳定 2.1.5、其他 worktree、447 个原 MD/原件及日常 Mac 安装保留。下方“当前”仅为历史过程，以本节和后续新候选完整回执为准。
 
 # 2026-12-18 2.1.6 原生关闭故障接续（历史）

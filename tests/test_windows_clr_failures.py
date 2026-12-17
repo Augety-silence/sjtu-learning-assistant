@@ -292,7 +292,10 @@ def test_reflection_wrapper_and_inner_null_reference_preserve_only_fixed_excepti
 def test_independent_workflow_keeps_native_recipe_collects_always_and_preserves_real_frozen_directory():
     text = (Path(__file__).resolve().parents[1] / '.github/workflows/windows-startup-diagnostic.yml').read_text()
     assert text.index('SJTU_WINDOWS_JOB_STARTED_UTC=') < text.index('actions/checkout@')
-    assert 'PyInstaller --noconfirm --clean packaging/windows.spec' in text
+    assert "Path('packaging/windows.spec').read_bytes()" in text
+    assert 'PyInstaller --noconfirm --clean packaging/windows-callback-diagnostic.spec' in text
+    assert 'original.count(marker)==1' in text and 'original.replace(marker' in text
+    assert 'packaging/runtime_hooks/windows_callback_diagnostic.py' in text
     assert 'scripts/diagnose_windows_normal_startup.py --bundle "dist/SJTU Learning Assistant"' in text
     start, end = text.index('- name: 只读采集本次冻结进程的 CLR 事件'), text.index('- name: 标明独立冻结诊断范围')
     collect_step = text[start:end]
@@ -303,6 +306,7 @@ def test_independent_workflow_keeps_native_recipe_collects_always_and_preserves_
     scope = text[end:text.index('- name: 保存独立诊断回执')]
     assert 'if: always()' in scope and 'New-Item -ItemType Directory -Path "dist" -Force' in scope
     assert '"release_proof":false' in scope and '"real_user_account":false' in scope
+    assert '"instrumented_diagnostic":true' in scope and 'instrumented_frozen_diagnostic' in scope
     artifact = text[text.index('- name: 保存独立诊断回执'):]
     assert 'if: always()' in artifact
     assert 'dist/SJTU Learning Assistant' in artifact and 'dist/windows-clr-failures.json' in artifact

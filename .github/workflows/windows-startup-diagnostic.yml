@@ -15,6 +15,8 @@ on:
       - tests/test_windows_ffmpeg_reuse.py
       - scripts/collect_windows_clr_failures.py
       - tests/test_windows_clr_failures.py
+      - packaging/runtime_hooks/windows_callback_diagnostic.py
+      - tests/test_windows_callback_diagnostic.py
 
 permissions:
   contents: read
@@ -55,7 +57,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
           npm --prefix dashboard-web run build
           if ($LASTEXITCODE -ne 0) { throw "frontend build failed" }
-          python -m pytest tests/test_windows_normal_diagnostics.py tests/test_windows_ffmpeg_reuse.py tests/test_windows_ci_webview2_policy.py tests/test_windows_ci_policy_integration.py tests/test_windows_normal_startup.py tests/test_windows_clr_failures.py -q
+          python -m pytest tests/test_windows_normal_diagnostics.py tests/test_windows_callback_diagnostic.py tests/test_windows_ffmpeg_reuse.py tests/test_windows_ci_webview2_policy.py tests/test_windows_ci_policy_integration.py tests/test_windows_normal_startup.py tests/test_windows_clr_failures.py -q
       - name: 核验固定 FFmpeg 并使用原 spec 冻结完整 EXE
         shell: pwsh
         run: |
@@ -64,7 +66,8 @@ jobs:
           $env:SJTU_FFMPEG_STAGE = Join-Path $env:RUNNER_TEMP "verified-ffmpeg/ffmpeg"
           python scripts/reuse_verified_windows_ffmpeg.py --stage $env:SJTU_FFMPEG_STAGE --archive (Join-Path $env:RUNNER_TEMP "ffmpeg-source-release.zip")
           python scripts/generate_windows_icon.py
-          python -m PyInstaller --noconfirm --clean packaging/windows.spec
+          python -c "from pathlib import Path; original=Path('packaging/windows.spec').read_bytes(); marker=b'runtime_hooks=['; assert original.count(marker)==1; hook=Path('packaging/runtime_hooks/windows_callback_diagnostic.py').resolve().as_posix(); Path('packaging/windows-callback-diagnostic.spec').write_bytes(original.replace(marker, marker+repr(hook).encode('utf-8')+b',', 1))"
+          python -m PyInstaller --noconfirm --clean packaging/windows-callback-diagnostic.spec
           python scripts/verify_windows_manifest.py "dist/SJTU Learning Assistant/SJTU Learning Assistant.exe"
       - name: 真实无参数启动与原门禁被动诊断
         shell: pwsh
@@ -86,7 +89,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Path "dist" -Force | Out-Null
           @'
-          {"schema_version":1,"scope":"isolated_frozen_diagnostic","release_proof":false,"real_user_account":false}
+          {"schema_version":1,"scope":"instrumented_frozen_diagnostic","instrumented_diagnostic":true,"release_proof":false,"real_user_account":false}
           '@ | Set-Content -LiteralPath "dist/windows-diagnostic-scope.json" -Encoding utf8
       - name: 保存独立诊断回执
         if: always()

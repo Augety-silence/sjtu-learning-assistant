@@ -6,6 +6,7 @@ import importlib.util
 import http.server
 import json
 from pathlib import Path
+from types import SimpleNamespace
 import sqlite3
 import socket
 import struct
@@ -341,6 +342,25 @@ def test_state_transitions_capacity_and_final_snapshot_are_bounded():
 
 
 EXPECTED_URL = 'https://sjtu-desktop-ui.invalid/index.html?build=0123456789abcdef'
+
+
+def test_callback_evidence_is_collected_by_pid_before_original_cleanup_removes_profile(tmp_path, monkeypatch):
+    record = dict(schema_version=1, check='windows_python_callback_diagnostic', release_proof=False,
+                  instrumented=True, pid=42, sequence=1, callback='winforms.on_close', event='enter')
+    path = tmp_path / diagnostic.CALLBACK_FILE
+    path.write_bytes(json.dumps(record).encode() + b'\n')
+    native = diagnostic.TracedOwnedWindowsProcess.__new__(diagnostic.TracedOwnedWindowsProcess)
+    native.trace, native.case, native.launch, native.root = diagnostic.Trace(), 'clean', 1, tmp_path
+    native.info = SimpleNamespace(pid=42)
+    native.listener_snapshot = lambda **_kwargs: None
+    native.snapshot = lambda *_args: None
+    def cleanup(_self):
+        assert native.trace.events[0]['records'] == [record]
+        path.unlink()
+        return True
+    monkeypatch.setattr(normal.OwnedWindowsProcess, 'cleanup', cleanup)
+    assert native.cleanup() is True and not path.exists()
+    assert diagnostic.valid_event(native.trace.events[0])
 
 
 @pytest.mark.parametrize('url, kind, expected', [
