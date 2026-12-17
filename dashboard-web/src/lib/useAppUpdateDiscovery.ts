@@ -3,6 +3,7 @@ import { discoverUpdates } from "@/lib/api";
 import type { UpdateCheckResult } from "@/lib/types";
 
 export const UPDATE_DISCOVERY_INTERVAL_MS = 4 * 60 * 60 * 1000;
+export const UPDATE_DISCOVERY_RETRY_MS = 5 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 45_000;
 
 function validResult(value: UpdateCheckResult) {
@@ -28,6 +29,7 @@ export function useAppUpdateDiscovery() {
   const pending = useRef(false);
   const nextCheck = useRef(0);
   const request = useRef<AbortController | null>(null);
+  const reschedule = useRef<(() => void) | null>(null);
   const run = useCallback(async (force = false) => {
     if (
       !mounted.current ||
@@ -51,12 +53,13 @@ export function useAppUpdateDiscovery() {
       setResult(next);
       setError(next.discovery?.error?.message ?? "");
       const scheduled = Date.parse(next.discovery?.next_check_at ?? "");
+      const interval = next.discovery?.error
+        ? UPDATE_DISCOVERY_RETRY_MS
+        : UPDATE_DISCOVERY_INTERVAL_MS;
       nextCheck.current =
-        !next.discovery?.error &&
-        Number.isFinite(scheduled) &&
-        scheduled > Date.now()
-          ? Math.min(scheduled, Date.now() + UPDATE_DISCOVERY_INTERVAL_MS)
-          : Date.now() + UPDATE_DISCOVERY_INTERVAL_MS;
+        Number.isFinite(scheduled) && scheduled > Date.now()
+          ? Math.min(scheduled, Date.now() + interval)
+          : Date.now() + interval;
     } catch (reason) {
       if (mounted.current && epoch === generation.current) {
         setError(
@@ -66,13 +69,16 @@ export function useAppUpdateDiscovery() {
               ? reason.message
               : "暂时无法检查新版本。",
         );
-        nextCheck.current = Date.now() + UPDATE_DISCOVERY_INTERVAL_MS;
+        nextCheck.current = Date.now() + UPDATE_DISCOVERY_RETRY_MS;
       }
     } finally {
       window.clearTimeout(timeout);
       if (request.current === controller) request.current = null;
       pending.current = false;
-      if (mounted.current && epoch === generation.current) setChecking(false);
+      if (mounted.current && epoch === generation.current) {
+        setChecking(false);
+        reschedule.current?.();
+      }
     }
   }, []);
   const refresh = useCallback(() => run(true), [run]);
@@ -99,12 +105,14 @@ export function useAppUpdateDiscovery() {
     const foreground = () => {
       if (!document.hidden && Date.now() >= nextCheck.current) check();
     };
+    reschedule.current = schedule;
     // 在 effect 完成后开始，StrictMode 的重复装卸不会重复发起请求。
     timer = setTimeout(check, 0);
     window.addEventListener("focus", foreground);
     document.addEventListener("visibilitychange", foreground);
     return () => {
       disposed = true;
+      if (reschedule.current === schedule) reschedule.current = null;
       mounted.current = false;
       generation.current += 1;
       clearTimeout(timer);

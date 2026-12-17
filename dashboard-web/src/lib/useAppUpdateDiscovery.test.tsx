@@ -7,6 +7,7 @@ import { discoverUpdates } from "@/lib/api";
 import type { UpdateCheckResult } from "@/lib/types";
 import {
   UPDATE_DISCOVERY_INTERVAL_MS,
+  UPDATE_DISCOVERY_RETRY_MS,
   useAppUpdateDiscovery,
 } from "./useAppUpdateDiscovery";
 
@@ -170,6 +171,75 @@ describe("定期发现应用更新", () => {
     await start();
     expect(result.current.result?.latest_version).toBe("2.1.7");
     expect(result.current.error).toBe("暂时无法确认最新版本");
+  });
+
+  it("临时断网按五分钟冷却自动恢复检查，无须切换窗口", async () => {
+    vi.mocked(discoverUpdates).mockRejectedValueOnce(
+      new Error("网络暂时不可用"),
+    );
+    const { result } = renderHook(useAppUpdateDiscovery);
+    await start();
+    expect(result.current.error).toBe("网络暂时不可用");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(UPDATE_DISCOVERY_RETRY_MS - 1);
+    });
+    expect(discoverUpdates).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(discoverUpdates).toHaveBeenCalledTimes(2);
+    expect(result.current.error).toBe("");
+    expect(result.current.result?.latest_version).toBe("2.1.7");
+  });
+
+  it("手动检查失败后重新安排自动恢复，保留已发现版本", async () => {
+    const { result } = renderHook(useAppUpdateDiscovery);
+    await start();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    vi.mocked(discoverUpdates).mockRejectedValueOnce(
+      new Error("网络暂时不可用"),
+    );
+    await act(async () => {
+      await result.current.refresh();
+    });
+    expect(result.current.result).toEqual(available);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(UPDATE_DISCOVERY_RETRY_MS);
+    });
+    expect(discoverUpdates).toHaveBeenCalledTimes(3);
+    expect(result.current.error).toBe("");
+  });
+
+  it("缓存失败遵守服务端剩余冷却时间，恢复后回到四小时周期", async () => {
+    vi.mocked(discoverUpdates).mockResolvedValueOnce({
+      ...available,
+      discovery: {
+        checked_at: null,
+        last_success_at: null,
+        next_check_at: "2026-12-18T00:02:00Z",
+        cached: true,
+        stale: true,
+        error: { code: "network", message: "网络暂时不可用", retryable: true },
+      },
+    });
+    renderHook(useAppUpdateDiscovery);
+    await start();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120_000);
+    });
+    expect(discoverUpdates).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(UPDATE_DISCOVERY_RETRY_MS);
+    });
+    expect(discoverUpdates).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(
+        UPDATE_DISCOVERY_INTERVAL_MS - UPDATE_DISCOVERY_RETRY_MS,
+      );
+    });
+    expect(discoverUpdates).toHaveBeenCalledTimes(3);
   });
 
   it("卸载取消本地等待并释放周期与超时计时器", async () => {
