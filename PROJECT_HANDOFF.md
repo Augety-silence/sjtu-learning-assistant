@@ -34,6 +34,12 @@ bea3dfd 的独立运行 50173331407 仍为 failure：真实冻结、manifest和�
 
 下一最小reader仅调整输出优先级：context仍8条，优先2次快照及最近6条非main/异常位置，不足再补main。全部有效、PID匹配、严格序号的≤32条/64KiB记录在原Job清理前保存独立sidecar，监管目录回收前重校验并保留至artifact；不扩大runtime观察。固定原异常marker只识别准确的Failed to create Python type for System.ComponentModel.InvalidAsynchronousStateException字面，近似和动态type不匹配，不输出消息。专项7文件290项/3子测试通过，清理前sidecar存在另有定向验证，编译/YAML/diff通过；本轮尚待Windows执行，普通产品与原期限不变。
 
+a1e64fc的独立运行50181973357仍在clean关窗failure，PID2664，正文/实际bridge通过，message=1、Wait=0、active=0，退出0xE0434352且余94827ms。完整净化sidecar已保存32条、遗漏4、坏记录与错PID均0：snapshot12中两条业务线程位于util._call:241，一条原生JS调用位于edgechromium.evaluate_js:126→Window.evaluate_js:483→util._call:250，STA为winforms.create:669。之后仍有非main的util250→Window483调用/489返回；主清理期间seq30-34又有一轮JS回复，最后main的desktop3828 returned。由此确证关闭阶段业务/JS回复仍活跃，不能把晚回的Window调用正常返回当全部native continuation结束。CLR仍InternalPythonnetException/NRE及6个已识别转换/绑定帧；准确InvalidAsynchronousStateException marker为not_observed，原异常类型未确定，不可反推无原异常。归档SHA7127e493f2b7a344fd4b5b86f2ab5b1c7b7d9bb35d4dc42e3841f5c04d6e3ff3，回执/private/tmp/sjtu-216-20261218/exit-evidence-a1e64fc-50181973357/；832历史扫描无命中，tag保持16c7e24。本轮开始仅Windows窗口级调用生命周期和有界Task路径修复，仍待源码/真实冻结验证，不宣称唯一朋友现场根因。
+
+产品修复已冻结：WindowsWindowLifecycle在create_window后安装本窗口公开调用guard，同步before_show安装native.browser.evaluate_js适配器；保留原Window JSON/Promise/JS错误包装正文。接受FormClosing后拒新调用、唤醒在途，取消退出保持使用；UI BeginInvoke→有界Task状态轮询，不注册Python CLR continuation，fault/cancel不读Result，未ready的公开方法等待也可取消。main finally优先收回本窗口调用；已提交WebView2 Task没有取消API，不声称物理撤销。29项新行为回归与桌面关联共116项/77子测试通过，涵盖5并发、迟到回复、未ready取消、JS语义和失败恢复。直接执行当前5.4旧函数的红例确证无限semaphore、失败Result读取、释放前callback异常；原Window closed后仍进入GUI一次，新路径同场景通过。两处发行源码指纹与缺失新模块拒绝回归已补齐，发行关联107项/356子测试通过。编译/diff/当前扫描/文档通过；尚待独立审阅、真实未插桩冻结包及完整同轮Win/Mac验收，tag未动。
+
+10个修改文件已独立并行审阅；两条P2均修复：Task先确认IsCompleted，再检查IsCanceled/IsFaulted，最后读成功Result，避免转态间隙误读；测试夹具嵌套finally保证close断言/flush失败仍发sentinel并join UI。两条原实现确定性红例分别误读失败Result和泄漏非daemon UI线程；4条补充回归绿，最后关联120项/77子测试通过，Task fault/cancel的Result读取数为0。发行证明和文档组无其他明确findings；原生冻结、同轮双端安装/恢复/公开下载仍待执行，未用源码测试宣称退出问题已原生解决。
+
 同轮日志和 JSON 已在正确 PC 留存：`/private/tmp/sjtu-216-20261218/final-16c7e24-50162470549/`；各内部 artifact 的 Actions archive digest 与 CRC 已核验，原生失败回执在 `individual-16c7e24-50162470549-windows-release/`。稳定 2.1.5、其他 worktree、447 个原 MD/原件及日常 Mac 安装保留。下方“当前”仅为历史过程，以本节和后续新候选完整回执为准。
 
 # 2026-12-18 2.1.6 原生关闭故障接续（历史）

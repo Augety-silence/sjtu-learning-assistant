@@ -878,6 +878,7 @@ class DesktopStartupLifecycleTests(unittest.TestCase):
         dashboard.settings_store.load.return_value = SimpleNamespace(mail_account="synthetic")
         dashboard.settings_store.load.side_effect = settings_error
         loader = Mock()
+        scripts = Mock()
         window = SimpleNamespace(uid='windows-startup', evaluate_js=Mock())
         loader.attach.side_effect = lambda value, **kwargs: order.append("attach")
         loader.arm_timeout.side_effect = lambda: order.append("arm")
@@ -908,6 +909,7 @@ class DesktopStartupLifecycleTests(unittest.TestCase):
             patch("desktop_app.TimetableService"),
             patch("desktop_app.DesktopScheduler", return_value=scheduler),
             patch("desktop_app.WindowsFrontendLoader", return_value=loader) as loader_factory,
+            patch("desktop_app.WindowsWindowLifecycle", return_value=scripts) as scripts_factory,
             patch("desktop_app._report_startup_error") as report,
         ):
             if invalid_resources:
@@ -917,6 +919,7 @@ class DesktopStartupLifecycleTests(unittest.TestCase):
             code=code, order=order, engine=engine, dashboard=dashboard, learning=learning,
             scheduler=scheduler, backup=backup_manager, loader=loader,
             loader_factory=loader_factory, webview=webview, window=window, report=report,
+            scripts=scripts, scripts_factory=scripts_factory,
         )
 
     def test_windows_unreadable_settings_report_preserves_cleanup_before_gui(self):
@@ -954,6 +957,8 @@ class DesktopStartupLifecycleTests(unittest.TestCase):
             tuple(fixture.order),
         )
         fixture.loader_factory.assert_called_once()
+        fixture.scripts_factory.assert_called_once_with(fixture.window)
+        fixture.scripts.close.assert_called_once_with()
         fixture.loader.attach.assert_called_once_with(fixture.window, start_timeout=False)
         fixture.loader.arm_timeout.assert_called_once_with()
         self.assertEqual(("SJTU 学习助手", None), fixture.webview.create_window.call_args.args)
@@ -1141,6 +1146,7 @@ class DesktopStartupLifecycleTests(unittest.TestCase):
                     self.assertNotIn("WebView2 Runtime", message)
                 fixture.loader.attach.assert_called_once_with(fixture.window, start_timeout=False)
                 fixture.loader.arm_timeout.assert_called_once_with()
+                fixture.scripts.close.assert_called_once_with()
                 fixture.scheduler.stop.assert_called_once_with()
                 fixture.backup.close.assert_called_once_with()
                 fixture.dashboard.close.assert_called_once_with()

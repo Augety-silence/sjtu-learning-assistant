@@ -722,7 +722,8 @@ class ReleaseAssetTests(unittest.TestCase):
                 self.verify(metadata)
 
     def test_frontend_startup_source_files_must_be_commit_hashed(self):
-        for name in ("desktop_app.py", "sjtu_learning_assistant/frontend_startup.py", "sjtu_learning_assistant/frontend_self_test.py"):
+        for name in ("desktop_app.py", "sjtu_learning_assistant/frontend_startup.py", "sjtu_learning_assistant/frontend_self_test.py",
+                     "sjtu_learning_assistant/windows_window_lifecycle.py"):
             code = dict(self.code)
             code.pop(name)
             evidence = copy.deepcopy(self.evidence["macos"])

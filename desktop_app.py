@@ -112,6 +112,7 @@ from sjtu_learning_assistant.frontend_startup import (
     FrontendResourceError,
     WindowsFrontendLoader,
 )
+from sjtu_learning_assistant.windows_window_lifecycle import WindowsWindowLifecycle
 
 PROJECT_ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 STATIC_INDEX = PROJECT_ROOT / "dashboard-web" / "dist" / "index.html"
@@ -3574,6 +3575,7 @@ def run_desktop_app() -> int:
     backup_manager: BackupManager | None = None
     bridge: DesktopBridge | None = None
     campus_broker = None
+    windows_scripts: WindowsWindowLifecycle | None = None
     try:
         if engine.dialect.name == "sqlite":
             # Desktop startup must never migrate/import a real legacy database implicitly.
@@ -3686,6 +3688,8 @@ def run_desktop_app() -> int:
             vibrancy=native_vibrancy,
             text_select=True,
         )
+        if sys.platform == "win32":
+            windows_scripts = WindowsWindowLifecycle(window)
         if sys.platform in ('darwin', 'win32'):
             def campus_view_provider():
                 if sys.platform == 'win32':
@@ -3806,6 +3810,11 @@ def run_desktop_app() -> int:
                 # dispose the engine) even if one component fails to close.
                 LOGGER.exception("应用退出时关闭 %s 失败", name)
 
+        if windows_scripts is not None:
+            def close_windows_scripts():
+                if not windows_scripts.close():
+                    LOGGER.warning("窗口脚本调用在退出期限内未全部返还。")
+            _close_quietly("窗口脚本", close_windows_scripts)
         if campus_broker is not None:
             _close_quietly("校内网页执行", campus_broker.close)
         if bridge is not None and bridge._campus_browser is not None:

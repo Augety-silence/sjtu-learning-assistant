@@ -293,7 +293,8 @@ def validate_evidence(evidence, platform_name, tag, commit, version, code, direc
     expected = {"schema_version": 1, "platform": platform_name, "architecture": "arm64" if platform_name == "macos" else "x64",
                 "tag": tag, "app_version": version, "release_commit": commit, "code_sha256": code}
     require(all(evidence.get(k) == v for k, v in expected.items()), "Evidence identity/code/version mismatch")
-    require({"desktop_app.py", "sjtu_learning_assistant/frontend_startup.py", "sjtu_learning_assistant/frontend_self_test.py"} <= set(code),
+    require({"desktop_app.py", "sjtu_learning_assistant/frontend_startup.py", "sjtu_learning_assistant/frontend_self_test.py",
+             "sjtu_learning_assistant/windows_window_lifecycle.py"} <= set(code),
             "Native frontend startup source hashes missing")
     if provenance is not None:
         require(evidence.get("workflow_provenance") == provenance, "Native evidence run/actor provenance mismatch")
