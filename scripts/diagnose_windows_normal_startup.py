@@ -1,0 +1,397 @@
+"""复用原正常启动门禁，附加不含正文、路径和凭据的有界被动诊断。"""
+from __future__ import annotations
+
+import argparse
+from collections import deque
+import ctypes
+from ctypes import wintypes
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from scripts import verify_windows_normal_startup as normal
+
+NORMAL_SHA256 = '1b4ee36b53a369228fcb62f6eef9e2a4a9d994c5c64e1f9e3da8e7fc4da2c2c6'
+TRACE_LIMIT = 128
+MAX_DIAGNOSTIC_BYTES = 256 * 1024
+MAX_WINDOWS = 16
+MAX_CHILDREN = 32
+MAX_TEXT = 4096
+SNAPSHOT_BUDGET_SECONDS = .25
+MISSING_MODULE = re.compile(
+    r"(?m)^\s*ModuleNotFoundError: No module named ['\"]([a-zA-Z0-9_.]{1,128})['\"]\s*$"
+)
+
+
+def dialog_flags(text):
+    """只返回白名单异常标识；调用方永不保留或输出原始正文。"""
+    return {
+        'missing_modules': sorted(set(MISSING_MODULE.findall(text[:MAX_TEXT])))[:8],
+        'import_error': bool(re.search(r'(?m)^\s*ImportError(?:\s*:|\s*$)', text[:MAX_TEXT])),
+        'bootloader_failed_script': 'failed to execute script' in text[:MAX_TEXT].casefold(),
+    }
+
+
+def title_category(title):
+    if title == 'SJTU 学习助手':
+        return 'sjtu'
+    if title.casefold().startswith(('error', 'unhandled exception', '错误')):
+        return 'error'
+    return 'other'
+
+
+def class_category(kind):
+    return 'dialog' if kind == '#32770' else 'windows_forms' if kind.startswith('WindowsForms') else 'other'
+
+
+class Trace:
+    def __init__(self):
+        self.events = deque(maxlen=TRACE_LIMIT)
+        self.last = {}
+        self.started = time.monotonic()
+        self.dropped = 0
+        self.failures = 0
+        self.sequence = 0
+
+    def record(self, case, launch, event, value, *, force=False):
+        key = (case, launch, event)
+        if not force and self.last.get(key) == value:
+            return
+        self.last[key] = value
+        if len(self.events) == TRACE_LIMIT:
+            self.dropped += 1
+        self.sequence += 1
+        self.events.append(dict(sequence=self.sequence,
+                                elapsed_ms=max(0, int((time.monotonic() - self.started) * 1000)),
+                                case=case, launch=launch, event=event, **value))
+
+    def passive(self, action):
+        try:
+            return action()
+        except Exception:
+            # 诊断失败不能改变原门禁结果，也不记录异常文本。
+            self.failures += 1
+            return None
+
+
+class TracedOwnedWindowsProcess(normal.OwnedWindowsProcess):
+    def __init__(self, application, env, cwd, *, trace, case, launch, root):
+        self.trace, self.case, self.launch, self.root = trace, case, launch, root
+        self.first_hwnd = 0
+        self.listener_seen = False
+        self.target_seen = False
+        self.last_snapshot = float('-inf')
+        super().__init__(application, env, cwd)
+
+    def record(self, event, value, *, force=False):
+        self.trace.passive(lambda: self.trace.record(self.case, self.launch, event, value, force=force))
+
+    def active_count(self):
+        result = super().active_count()
+        self.record('job', {'active': result})
+        return result
+
+    def window(self):
+        try:
+            result = super().window()
+        except Exception as error:
+            self.record('window', {'state': 'error', 'reason': safe_reason(error)})
+            raise
+        else:
+            def observe():
+                if result is not None and not self.first_hwnd:
+                    self.first_hwnd = int(result)
+            self.trace.passive(observe)
+            self.record('window', {'state': 'matched' if result is not None else 'pending'})
+            return result
+        finally:
+            self.trace.passive(self.periodic_snapshot)
+
+    def owns_listener(self, port):
+        try:
+            result = super().owns_listener(port)
+        except Exception as error:
+            self.record('listener', {'state': 'error', 'reason': safe_reason(error)})
+            raise
+        self.listener_seen = self.listener_seen or bool(result)
+        self.record('listener', {'state': 'owned' if result else 'pending'})
+        return result
+
+    def profile_flags(self):
+        line = '.'.join(normal.__version__.split('.')[:2])
+        profile = self.root / 'version-profiles' / line
+        return {'profile_json': (profile / 'profile.json').is_file(),
+                'active_json': (self.root / 'version-profiles/active.json').is_file(),
+                'app_db': (profile / 'data/app.db').is_file()}
+
+    def dialog(self, hwnd, deadline):
+        modules, import_error, bootloader = set(), False, False
+        count = 0
+        callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+        def inspect(child, _):
+            nonlocal count, import_error, bootloader
+            if count >= MAX_CHILDREN or time.monotonic() >= deadline:
+                return False
+            count += 1
+            def read():
+                nonlocal import_error, bootloader
+                pid = wintypes.DWORD()
+                self.user.GetWindowThreadProcessId(child, ctypes.byref(pid))
+                image = self._process_identity(pid.value)
+                if image is None or os.path.normcase(str(image)) != os.path.normcase(str(self.application)):
+                    return
+                text = ctypes.create_unicode_buffer(MAX_TEXT + 1)
+                result = ctypes.c_size_t()
+                # 跨进程子控件不能依赖 GetWindowTextW；只读 WM_GETTEXT，
+                # 挂起控件最多等待25ms，整次快照也有独立250ms预算。
+                timeout = max(1, min(25, int((deadline - time.monotonic()) * 1000)))
+                if not self.user.SendMessageTimeoutW(child, 0xD, len(text), ctypes.addressof(text),
+                                                     0x3, timeout, ctypes.byref(result)):
+                    return
+                flags = dialog_flags(text.value)
+                modules.update(flags['missing_modules'])
+                import_error = import_error or flags['import_error']
+                bootloader = bootloader or flags['bootloader_failed_script']
+            self.trace.passive(read)
+            return True
+        self.user.EnumChildWindows.argtypes = [wintypes.HWND, callback_type, wintypes.LPARAM]
+        self.user.EnumChildWindows.restype = wintypes.BOOL
+        self.user.EnumChildWindows(hwnd, callback_type(inspect), 0)
+        return {'missing_modules': sorted(modules)[:8], 'import_error': import_error,
+                'bootloader_failed_script': bootloader}
+
+    def owned_windows(self):
+        result = []
+        deadline = time.monotonic() + SNAPSHOT_BUDGET_SECONDS
+        callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+        def inspect(hwnd, _):
+            if len(result) >= MAX_WINDOWS or time.monotonic() >= deadline:
+                return False
+            def read():
+                pid = wintypes.DWORD()
+                self.user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                image = self._process_identity(pid.value)
+                if image is None or os.path.normcase(str(image)) != os.path.normcase(str(self.application)):
+                    return
+                title, kind = ctypes.create_unicode_buffer(256), ctypes.create_unicode_buffer(256)
+                self.user.GetWindowTextW(hwnd, title, len(title))
+                self.user.GetClassNameW(hwnd, kind, len(kind))
+                item = {'visible': bool(self.user.IsWindowVisible(hwnd)),
+                        'title': title_category(title.value), 'class': class_category(kind.value)}
+                if kind.value == '#32770':
+                    item['error'] = self.dialog(hwnd, deadline)
+                result.append(item)
+            self.trace.passive(read)
+            return True
+        self.user.EnumWindows.argtypes = [callback_type, wintypes.LPARAM]
+        if not self.user.EnumWindows(callback_type(inspect), 0) and len(result) < MAX_WINDOWS and time.monotonic() < deadline:
+            raise RuntimeError('window_snapshot_failed')
+        return result
+
+    def snapshot(self, event):
+        active = self.trace.passive(self.active_count)
+        windows = self.trace.passive(self.owned_windows)
+        profile = self.trace.passive(self.profile_flags)
+        self.record(event, {'active': active, 'windows': windows or [],
+                            'profile': profile or dict(profile_json=None, active_json=None, app_db=None),
+                            'first_matching_hwnd': self.first_hwnd,
+                            'owned_listener_seen': self.listener_seen, 'matching_target_seen': self.target_seen},
+                    force=event == 'before_cleanup')
+
+    def periodic_snapshot(self):
+        now = time.monotonic()
+        if now - self.last_snapshot >= 1:
+            self.last_snapshot = now
+            self.snapshot('snapshot')
+
+    def cleanup(self):
+        # 必须在原清理终止私有 Job 之前取样；原 handles/回收结果不变。
+        self.trace.passive(lambda: self.snapshot('before_cleanup'))
+        return super().cleanup()
+
+
+def safe_reason(error):
+    reason = getattr(error, 'reason', None)
+    return reason if type(reason) is str and reason in normal.REASONS else 'unexpected_failure'
+
+
+def diagnostic_report(report, trace):
+    return {'schema_version': 1, 'check': 'windows_normal_startup_diagnostic', 'ok': report['ok'],
+            'synthetic_only': True, 'normal_script_sha256': NORMAL_SHA256, 'normal_report': report,
+            'trace': list(trace.events), 'trace_dropped': trace.dropped, 'trace_failures': trace.failures}
+
+
+def run_diagnostic(bundle, *, require_windows=True, _run_launch=None):
+    trace, launches = Trace(), {}
+    launch_impl = normal.run_launch if _run_launch is None else _run_launch
+
+    def launch(application, index, root, private, deadline):
+        case = private.name
+        launches[case] = launches.get(case, 0) + 1
+        number, holder = launches[case], []
+        def factory(*args):
+            native = TracedOwnedWindowsProcess(*args, trace=trace, case=case, launch=number, root=root)
+            holder.append(native)
+            return native
+        def discover(port, url, original_deadline):
+            try:
+                result = normal.discover_target(port, url, original_deadline)
+            except Exception as error:
+                trace.passive(lambda: trace.record(case, number, 'target',
+                    {'state': 'error', 'reason': safe_reason(error)}))
+                raise
+            if result is not None:
+                holder[0].target_seen = True
+            trace.passive(lambda: trace.record(case, number, 'target',
+                {'state': 'matched' if result is not None else 'pending'}))
+            return result
+        return launch_impl(application, index, root, private, deadline,
+                           native_factory=factory, discover=discover)
+
+    try:
+        if hashlib.sha256(Path(normal.__file__).read_bytes()).hexdigest() != NORMAL_SHA256:
+            raise normal.GateError('resources', 'resources_changed')
+        report = normal.run_gate(bundle, launcher=launch, require_windows=require_windows)
+    except normal.GateError as error:
+        report = normal.failure_report(error.stage, error.reason)
+    except Exception:
+        report = normal.failure_report('environment', 'unexpected_failure')
+    return diagnostic_report(report, trace)
+
+
+def write_json(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('x', encoding='utf-8') as stream:
+        json.dump(value, stream, ensure_ascii=False, sort_keys=True)
+        stream.write('\n')
+
+
+def supervise(bundle, *, supervisor=None):
+    # 使用原监管器原样检查 normal 报告、115 秒期限、kill/wait 和返回码。
+    supervisor = normal.supervise_worker if supervisor is None else supervisor
+    with tempfile.TemporaryDirectory(prefix='sjtu-normal-diagnostic-') as directory:
+        private = Path(directory)
+        output, normal_output = private / 'diagnostic.json', private / 'normal.json'
+        command = [sys.executable, str(Path(__file__).resolve()), '--bundle', str(bundle),
+                   '--output', str(output), '--normal-output', str(normal_output), '--worker']
+        report = supervisor(command, normal_output)
+        result = diagnostic_report(report, Trace())
+        try:
+            if output.is_symlink() or not output.is_file() or not 0 < output.stat().st_size <= MAX_DIAGNOSTIC_BYTES:
+                return result
+            worker = json.loads(output.read_text(encoding='utf-8'))
+            if type(worker) is dict and worker.get('normal_report') == report and valid_trace(worker):
+                result = worker
+        except (OSError, ValueError, TypeError, RecursionError):
+            pass
+        return result
+
+
+def valid_trace(value):
+    # 最终诊断只接受本脚本产生的固定 schema，拒绝任意文字字段。
+    if type(value) is not dict or set(value) != {'schema_version', 'check', 'ok', 'synthetic_only',
+            'normal_script_sha256', 'normal_report', 'trace', 'trace_dropped', 'trace_failures'}:
+        return False
+    if value['schema_version'] != 1 or value['check'] != 'windows_normal_startup_diagnostic' or value['synthetic_only'] is not True:
+        return False
+    if value['normal_script_sha256'] != NORMAL_SHA256 or type(value['trace']) is not list or len(value['trace']) > TRACE_LIMIT:
+        return False
+    if type(value['normal_report']) is not dict:
+        return False
+    if any(type(value[key]) is not int or value[key] < 0 for key in ('trace_dropped', 'trace_failures')):
+        return False
+    for event in value['trace']:
+        if not valid_event(event):
+            return False
+    return type(value['ok']) is bool and value['ok'] is value['normal_report'].get('ok')
+
+
+def valid_event(event):
+    common = {'sequence', 'elapsed_ms', 'case', 'launch', 'event'}
+    if type(event) is not dict or not common <= set(event):
+        return False
+    if any(type(event[key]) is not int or event[key] < 0 for key in ('sequence', 'elapsed_ms', 'launch')) or event['case'] not in ('clean', 'corrupt-cache'):
+        return False
+    fields = set(event) - common
+    if event['event'] == 'job':
+        return fields == {'active'} and type(event['active']) is int and event['active'] >= 0
+    if event['event'] in ('window', 'listener', 'target'):
+        states = {'window': ('pending', 'matched', 'error'), 'listener': ('pending', 'owned', 'error'),
+                  'target': ('pending', 'matched', 'error')}
+        return (fields == ({'state', 'reason'} if event.get('state') == 'error' else {'state'})
+                and event.get('state') in states[event['event']]
+                and ('reason' not in event or event['reason'] in normal.REASONS))
+    if event['event'] not in ('snapshot', 'before_cleanup') or fields != {'active', 'windows', 'profile', 'first_matching_hwnd', 'owned_listener_seen', 'matching_target_seen'}:
+        return False
+    if (event['active'] is not None and (type(event['active']) is not int or event['active'] < 0)) or type(event['first_matching_hwnd']) is not int or event['first_matching_hwnd'] < 0:
+        return False
+    if any(type(event[key]) is not bool for key in ('owned_listener_seen', 'matching_target_seen')):
+        return False
+    profile = event['profile']
+    if type(profile) is not dict or set(profile) != {'profile_json', 'active_json', 'app_db'} or any(flag is not None and type(flag) is not bool for flag in profile.values()):
+        return False
+    windows = event['windows']
+    if type(windows) is not list or len(windows) > MAX_WINDOWS:
+        return False
+    for window in windows:
+        if type(window) is not dict or set(window) not in ({'visible', 'title', 'class'}, {'visible', 'title', 'class', 'error'}):
+            return False
+        if type(window['visible']) is not bool or window['title'] not in ('sjtu', 'error', 'other') or window['class'] not in ('dialog', 'windows_forms', 'other'):
+            return False
+        if 'error' in window:
+            flags = window['error']
+            if window['class'] != 'dialog' or type(flags) is not dict or set(flags) != {'missing_modules', 'import_error', 'bootloader_failed_script'}:
+                return False
+            if any(type(flags[key]) is not bool for key in ('import_error', 'bootloader_failed_script')):
+                return False
+            if type(flags['missing_modules']) is not list or len(flags['missing_modules']) > 8 or any(type(module) is not str or not re.fullmatch(r'[a-zA-Z0-9_.]{1,128}', module) for module in flags['missing_modules']):
+                return False
+    return True
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--bundle', required=True, type=Path)
+    parser.add_argument('--output', required=True, type=Path)
+    parser.add_argument('--worker', action='store_true', help=argparse.SUPPRESS)
+    parser.add_argument('--normal-output', type=Path, help=argparse.SUPPRESS)
+    args = parser.parse_args(argv)
+    bundle, output = args.bundle.resolve(), args.output.resolve()
+    try:
+        if output.exists() or output.is_relative_to(bundle):
+            raise normal.GateError('environment', 'invalid_input')
+        if args.worker:
+            if args.normal_output is None:
+                raise normal.GateError('environment', 'invalid_input')
+            normal_output = args.normal_output.resolve()
+            if normal_output.exists() or normal_output.is_relative_to(bundle) or normal_output == output:
+                raise normal.GateError('environment', 'invalid_input')
+            result = run_diagnostic(bundle)
+            write_json(output, result)
+            write_json(normal_output, result['normal_report'])
+        else:
+            if sys.platform != 'win32' or os.environ.get('GITHUB_ACTIONS') != 'true':
+                raise normal.GateError('environment', 'unsupported_environment')
+            result = supervise(bundle)
+            write_json(output, result)
+    except normal.GateError as error:
+        result = diagnostic_report(normal.failure_report(error.stage, error.reason), Trace())
+        if not output.exists() and not output.is_relative_to(bundle):
+            write_json(output, result)
+    except (OSError, ValueError):
+        return 2
+    print(json.dumps({'ok': result['ok'], 'check': result['check'], 'stage': result['normal_report'].get('stage'),
+                      'reason': result['normal_report'].get('reason'), 'trace_count': len(result['trace'])}))
+    return 0 if result['ok'] else 2
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

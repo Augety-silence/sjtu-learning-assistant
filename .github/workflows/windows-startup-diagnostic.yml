@@ -1,0 +1,78 @@
+name: Windows 真实首次启动诊断
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - aime/1796044800-sso-210
+    paths:
+      - .github/workflows/windows-startup-diagnostic.yml
+      - scripts/diagnose_windows_normal_startup.py
+      - scripts/reuse_verified_windows_ffmpeg.py
+      - tests/test_windows_normal_diagnostics.py
+      - tests/test_windows_ffmpeg_reuse.py
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: utf-8
+
+jobs:
+  diagnose:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: 保持发行配方 LF 字节
+        shell: pwsh
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.22.0"
+          cache: npm
+          cache-dependency-path: dashboard-web/package-lock.json
+      - name: 安装发行依赖并编译真实前端
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ((node --version) -ne "v22.22.0") { throw "Node version mismatch" }
+          if ((npm --version) -ne "10.9.4") { throw "npm version mismatch" }
+          python -m pip install -r requirements-dev.txt -r requirements-windows.txt
+          npm --prefix dashboard-web ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
+          npm --prefix dashboard-web run build
+          if ($LASTEXITCODE -ne 0) { throw "frontend build failed" }
+          python -m pytest tests/test_windows_normal_diagnostics.py tests/test_windows_ffmpeg_reuse.py -q
+      - name: 核验固定 FFmpeg 并使用原 spec 冻结完整 EXE
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:SJTU_FFMPEG_STAGE = Join-Path $env:RUNNER_TEMP "verified-ffmpeg"
+          python scripts/reuse_verified_windows_ffmpeg.py --stage $env:SJTU_FFMPEG_STAGE --archive (Join-Path $env:RUNNER_TEMP "ffmpeg-source-release.zip")
+          python scripts/generate_windows_icon.py
+          python -m PyInstaller --noconfirm --clean packaging/windows.spec
+          python scripts/verify_windows_manifest.py "dist/SJTU Learning Assistant/SJTU Learning Assistant.exe"
+      - name: 真实无参数启动与原门禁被动诊断
+        shell: pwsh
+        timeout-minutes: 4
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          python scripts/diagnose_windows_normal_startup.py --bundle "dist/SJTU Learning Assistant" --output "dist/windows-normal-diagnostic.json"
+      - name: 保存独立诊断回执
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-normal-diagnostic
+          path: dist/windows-normal-diagnostic.json
+          if-no-files-found: warn
+          retention-days: 7
