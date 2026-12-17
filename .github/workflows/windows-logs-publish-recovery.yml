@@ -117,7 +117,16 @@ jobs:
           dist/release-evidence/SJTU-Learning-Assistant-2.1.5-Windows-x64-portable.zip
           dist/release-evidence/SJTU-Learning-Assistant-2.1.5-Windows-x64-portable.zip.sha256
         )
-        gh release create "$RELEASE_TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_COMMIT" --draft --prerelease --title "2.1.5 Windows 本地日志验证版" --notes-file "$RUNNER_TEMP/windows-notes.md"
+        python - <<'PYCHECK'
+        import json,os,subprocess,sys
+        sys.path.insert(0, 'scripts')
+        import verify_release_assets as assets
+        repo=os.environ['GITHUB_REPOSITORY'];tag=os.environ['RELEASE_TAG']
+        value=assets.release_metadata(repo,tag)
+        assert value['draft'] is True and value['prerelease'] is True and not value['assets']
+        assert value['target_commitish']==os.environ['SOURCE_COMMIT']
+        PYCHECK
+        gh release upload "$RELEASE_TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY"
         gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir dist/upload-readback
         python - <<'PYCODE'
         from pathlib import Path
@@ -125,9 +134,12 @@ jobs:
         import json
         import os
         import subprocess
+        import sys
+        sys.path.insert(0, 'scripts')
+        import verify_release_assets as assets
         prefix = 'SJTU-Learning-Assistant-2.1.5-Windows-x64-'
         names = {prefix + kind + suffix for kind in ('Setup.exe', 'portable.zip') for suffix in ('', '.sha256')}
-        metadata = json.loads(subprocess.check_output(['gh', 'api', f"repos/{os.environ['GITHUB_REPOSITORY']}/releases/tags/{os.environ['RELEASE_TAG']}"]))
+        metadata = assets.release_metadata(os.environ['GITHUB_REPOSITORY'],os.environ['RELEASE_TAG'])
         assert metadata['draft'] is True and metadata['prerelease'] is True
         assert metadata['target_commitish'] == os.environ['SOURCE_COMMIT']
         assert len(metadata['assets']) == 4 and {a['name'] for a in metadata['assets']} == names
