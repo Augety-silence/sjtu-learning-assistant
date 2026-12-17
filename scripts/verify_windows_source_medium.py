@@ -25,11 +25,13 @@ SOURCE_FILE = 'source-result.json'
 WORKER_FILE = 'source-worker-result.json'
 REASONS = frozenset({'ok', 'check_failed', 'unsupported_platform', 'native_startup_failed',
     'navigation_failed', 'cookie_failed', 'mount_failed', 'shutdown_failed', 'timeout'})
-STAGES = source.DIAGNOSTIC_STAGES | {'environment', 'token', 'spawn', 'worker', 'policy', 'source'}
+STAGES = source.DIAGNOSTIC_STAGES | {'environment', 'token', 'spawn', 'worker', 'policy', 'source', 'bootstrap'}
 CODES = REASONS | {'unsupported_environment', 'invalid_output', 'invalid_report', 'report_unavailable',
     'existing_debug_policy', 'policy_changed', 'worker_token_readback_mismatch', 'worker_failed',
     'children_still_active', 'parent_security_changed', 'cleanup_failed', 'unexpected_failure',
-    'not_started', 'not_medium_non_admin'}
+    'not_started', 'not_medium_non_admin', 'bootstrap_failed', 'early_exit_without_report'}
+BOOTSTRAP_ERRORS = {'ImportError', 'ModuleNotFoundError', 'SyntaxError', 'FileNotFoundError', 'OSError',
+    'RuntimeError', 'ValueError', 'TypeError', 'AttributeError', 'KeyError', 'SystemExit', 'MediumError', 'Exception'}
 TOKEN_FIELDS = {'elevated', 'integrity_rid', 'admin_enabled', 'elevation_type', 'session_id',
                 'logon_sid_enabled', 'authentication_sha256'}
 
@@ -211,8 +213,61 @@ def run_worker(output, *, api=None, source_runner=None):
     return 0 if report['ok'] else 2
 
 
+def same_directory(left, right):
+    try:
+        return left.is_dir() and right.is_dir() and os.path.samefile(left, right)
+    except OSError:
+        return False
+
+
+def failed_final(value):
+    allowed = set(base_report()) | {'error_type', 'winerror', 'policy_absent', 'policy_unchanged',
+                                   'worker_token', 'worker_token_after', 'source_returncode'}
+    require(type(value) is dict and not set(value) - allowed and set(base_report()) <= set(value)
+        and value['ok'] is False and value['check'] == CHECK and type(value['schema_version']) is int and value['schema_version'] == 1
+        and value['release_proof'] is False and value['real_user_account'] is False
+        and value['synthetic_only'] is True and type(value['stage']) is str and value['stage'] in STAGES
+        and type(value['code']) is str and value['code'] in CODES)
+    result = dict(stage=value['stage'], code=value['code'])
+    if 'error_type' in value:
+        require(type(value['error_type']) is str and value['error_type'] in BOOTSTRAP_ERRORS)
+        result['error_type'] = value['error_type']
+    if 'winerror' in value:
+        require(type(value['winerror']) is int)
+        result['winerror'] = value['winerror']
+    return result
+
+
 def worker_command(output):
-    return [sys.executable, str(Path(__file__).resolve()), '--worker', '--output', str(output)]
+    require(output.parent.is_dir(), 'environment', 'invalid_output')
+    wrapper = '''import json, os, runpy, sys
+script = sys.argv.pop(1)
+output = sys.argv[sys.argv.index('--output') + 1]
+def failure(error, code):
+    allowed = {'ImportError','ModuleNotFoundError','SyntaxError','FileNotFoundError','OSError','RuntimeError',
+               'ValueError','TypeError','AttributeError','KeyError','SystemExit','Exception'}
+    name = type(error).__name__
+    value = dict(schema_version=1, check='windows_source_medium_diagnostic', ok=False,
+        real_user_account=False, release_proof=False, synthetic_only=True, stage='bootstrap', code=code,
+        error_type=name if name in allowed else 'Exception')
+    try:
+        with open(output, 'x', encoding='utf-8', newline='\\n') as stream:
+            json.dump(value, stream, ensure_ascii=True, sort_keys=True)
+            stream.write('\\n')
+    except OSError:
+        pass
+try:
+    runpy.run_path(script, run_name='__main__')
+except SystemExit as error:
+    if not os.path.isfile(output):
+        failure(error, 'early_exit_without_report')
+        raise SystemExit(2)
+    raise
+except BaseException as error:
+    failure(error, 'bootstrap_failed')
+    raise SystemExit(2)
+'''
+    return [sys.executable, '-c', wrapper, str(Path(__file__).resolve()), '--worker', '--output', str(output)]
 
 
 def controller(private):
@@ -255,11 +310,14 @@ def controller(private):
                 'cleanup', 'cleanup_failed')
         report['active_processes_before_cleanup'] = int(count.active)
         report['children_exited_before_cleanup'] = count.active == 0
+        final, _ = read_private_json(private / WORKER_FILE, private)
+        if type(final) is dict and final.get('ok') is False:
+            report['worker_failure'] = failed_final(final)
+            set_failure(report, medium.MediumError(report['worker_failure']['stage'], report['worker_failure']['code']))
         early, _ = read_private_json(private / TOKEN_FILE, private)
         validate_attestation(early)
         report['worker_token'] = early['worker_token']
         require(report['worker_token'] == report['controller_worker_token'], 'token', 'worker_token_readback_mismatch')
-        final, _ = read_private_json(private / WORKER_FILE, private)
         validate_attestation(final, final=True)
         report['worker_token_after'] = final['worker_token_after']
         require(final['worker_token'] == report['worker_token'] == final['worker_token_after'],
@@ -330,8 +388,10 @@ def main(argv=None):
         require(sys.platform == 'win32' and os.environ.get('GITHUB_ACTIONS') == 'true',
                 'environment', 'unsupported_environment')
         if args.worker:
-            require(output.parent == Path.cwd().resolve() and output.name == WORKER_FILE,
+            private = Path.cwd().resolve()
+            require(same_directory(output.parent, private) and output.name == WORKER_FILE,
                     'environment', 'invalid_output')
+            output = private / output.name
             return run_worker(output)
         with tempfile.TemporaryDirectory(prefix='sjtu-source-medium-') as temporary:
             report = controller(Path(temporary))

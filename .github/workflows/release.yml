@@ -169,7 +169,9 @@ jobs:
     steps:
       - name: Preserve exact recipe bytes across Windows and Mac checkouts
         shell: pwsh
-        run: git config --global core.autocrlf false
+        run: |
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value ("SJTU_WINDOWS_JOB_STARTED_UTC=" + [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ"))
+          git config --global core.autocrlf false
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.initialize.outputs.commit }}
@@ -342,6 +344,12 @@ jobs:
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
           & .venv/Scripts/python.exe scripts/verify_windows_fallback_startup.py --bundle "dist/SJTU Learning Assistant" --output "build/windows-fallback-startup.json"
+      - name: Collect bounded exact-app CLR failures from this Windows job
+        if: always()
+        timeout-minutes: 1
+        shell: pwsh
+        run: |
+          python scripts/collect_windows_clr_failures.py --since "$env:SJTU_WINDOWS_JOB_STARTED_UTC" --normal-report "build/windows-normal-startup.json" --medium-report "build/windows-medium-startup.json" --output "build/windows-clr-failures.json"
       - name: Preserve isolated Windows fallback startup proof
         if: always()
         uses: actions/upload-artifact@v4
@@ -362,6 +370,7 @@ jobs:
             build/windows-asr-native.json
             build/windows-normal-startup.json
             build/windows-medium-startup.json
+            build/windows-clr-failures.json
             build/credential-storage-native.json
             build/runtime-logs-native.json
             build/webview2/webview2-manifest.json

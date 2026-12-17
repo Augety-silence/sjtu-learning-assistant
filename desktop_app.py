@@ -3001,70 +3001,266 @@ def _native_file_drop_paths(
     return tuple(result)
 
 
+def _windows_drop_script_host(window: object):
+    from System import Action
+    from webview.platforms.winforms import BrowserView
+
+    form = BrowserView.instances.get(window.uid)
+    if form is None:
+        raise RuntimeError("文件拖放窗口已关闭")
+    return form, Action
+
+
+class _WindowsDropScriptBridge:
+    """仅供文件拖放使用；不进入 pywebview 5.4 的同步 JS semaphore。"""
+    def __init__(self, window, stopped, on_close, *, timeout=5.0):
+        self.window, self.stopped, self.on_close = window, stopped, on_close
+        self.timeout = timeout
+        self.lock = threading.RLock()
+        self.current = None
+        self.form = None
+        self.closing_handler = None
+
+    def _native_closing(self, _sender, args):
+        # pywebview 的退出保护先执行；被拒绝的退出不能停掉仍可用的拖放。
+        try:
+            if not args.Cancel:
+                self.on_close()
+        except Exception:
+            LOGGER.warning("文件拖放关闭回调未完成。")
+
+    def close(self):
+        self.stopped.set()
+        with self.lock:
+            if self.current is not None:
+                self.current["submitted"].set()
+            form, handler = self.form, self.closing_handler
+            self.form = self.closing_handler = None
+        if form is not None and handler is not None:
+            try:
+                form.FormClosing -= handler
+            except Exception:
+                pass
+
+    def evaluate_js(self, script):
+        if self.stopped.is_set():
+            raise RuntimeError("文件拖放已停止")
+        request = {"submitted": threading.Event(), "task": None, "error": None}
+        deadline = time.monotonic() + self.timeout
+        with self.lock:
+            if self.stopped.is_set():
+                raise RuntimeError("文件拖放已停止")
+            form, action = _windows_drop_script_host(self.window)
+            if self.form is None:
+                self.form = form
+                self.closing_handler = self._native_closing
+                form.FormClosing += self.closing_handler
+            self.current = request
+        wrapped = (
+            "(function(){var value;try{value=eval(" + json.dumps(script) + ");}"
+            "catch(error){value={__sjtuDropError:true};}"
+            "return window.pywebview.stringify(value);})()"
+        )
+
+        def dispatch():
+            # CLR/UI 委托中的所有异常必须留在此边界内；没有 Task Python continuation。
+            try:
+                with self.lock:
+                    if self.stopped.is_set():
+                        return
+                    if form.IsDisposed or form.Disposing:
+                        raise RuntimeError("文件拖放窗口已关闭")
+                    control = form.browser.webview
+                    if control.IsDisposed or control.Disposing:
+                        raise RuntimeError("文件拖放浏览器已关闭")
+                    request["task"] = control.ExecuteScriptAsync(wrapped)
+            except Exception:
+                request["error"] = RuntimeError("文件拖放脚本提交失败")
+            finally:
+                request["submitted"].set()
+
+        try:
+            form.BeginInvoke(action(dispatch))
+            while not self.stopped.is_set():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    self.close()
+                    raise RuntimeError("文件拖放脚本等待超时")
+                if not request["submitted"].is_set():
+                    request["submitted"].wait(min(0.05, remaining))
+                    continue
+                if request["error"] is not None:
+                    raise request["error"]
+                task = request["task"]
+                if task is None:
+                    raise RuntimeError("文件拖放脚本未提交")
+                if task.IsCompleted:
+                    if task.IsCanceled:
+                        raise RuntimeError("文件拖放脚本已取消")
+                    if task.IsFaulted:
+                        _ = task.Exception  # 观察 managed fault；绝不读取 faulted Task.Result。
+                        raise RuntimeError("文件拖放脚本执行失败")
+                    value = json.loads(str(task.Result))
+                    if isinstance(value, str):
+                        value = json.loads(value)
+                    if isinstance(value, dict) and value.get("__sjtuDropError"):
+                        raise RuntimeError("文件拖放脚本执行失败")
+                    if self.stopped.is_set():
+                        raise RuntimeError("文件拖放已停止")
+                    return value
+                self.stopped.wait(min(0.05, remaining))
+            raise RuntimeError("文件拖放已停止")
+        finally:
+            with self.lock:
+                if self.current is request:
+                    self.current = None
+
+
+class _WindowsDropWindow:
+    def __init__(self, window, scripts):
+        self.window, self.scripts = window, scripts
+
+    def __getattr__(self, name):
+        return getattr(self.window, name)
+
+    def evaluate_js(self, script):
+        return self.scripts.evaluate_js(script)
+
+
 class _WindowsNativeDropWorker:
     """单窗口可选拖放队列；原生 JS 等待不占用 pywebview 的非 daemon 回调。"""
     def __init__(self, window: object) -> None:
         self.window = window
         self.closed = threading.Event()
+        self.lock = threading.RLock()
         self.pending = thread_queue.Queue(maxsize=8)
+        self.scripts = _WindowsDropScriptBridge(window, self.closed, self.close)
         self.thread = threading.Thread(target=self._run, name="sjtu-native-drop", daemon=True)
         closed = getattr(getattr(window, "events", None), "closed", None)
         if closed is not None:
             closed += self.close
 
     def start(self) -> None:
-        self.thread.start()
+        if not self.closed.is_set():
+            self.thread.start()
 
     def close(self, *_args) -> None:
         self.closed.set()
+        self.scripts.close()
+        with self.lock:
+            while True:
+                try:
+                    self.pending.get_nowait()
+                except thread_queue.Empty:
+                    break
+            document = getattr(self.window, "_sjtu_drop_document", None)
+            handler = getattr(self.window, "_sjtu_drop_handler", None)
+            if document is not None and handler is not None:
+                callbacks = getattr(document, "_event_handlers", {}).get("drop", [])
+                if handler in callbacks:
+                    callbacks.remove(handler)
+                    from webview.dom import _dnd_state
+                    _dnd_state["num_listeners"] = max(0, _dnd_state["num_listeners"] - 1)
+                getattr(document, "_event_handler_ids", {}).pop(handler, None)
+                items = getattr(getattr(document.events, "drop", None), "_items", [])
+                if handler in items:
+                    items.remove(handler)
+                elements = getattr(getattr(self.window, "dom", None), "_elements", {})
+                if elements.get("document") is document and not any(
+                    getattr(document, "_event_handlers", {}).values()
+                ):
+                    elements.pop("document", None)
+            for name in ("_sjtu_drop_document", "_sjtu_drop_handler"):
+                if hasattr(self.window, name):
+                    delattr(self.window, name)
+        if self.thread.is_alive() and threading.current_thread() is not self.thread:
+            self.thread.join(timeout=1.0)
 
     def submit(self, script: str) -> bool:
-        if self.closed.is_set():
-            return False
-        try:
-            self.pending.put_nowait(script)
-            return True
-        except thread_queue.Full:
-            return False
+        with self.lock:
+            if _native_drop_cancelled(self.window):
+                return False
+            try:
+                self.pending.put_nowait(script)
+                return True
+            except thread_queue.Full:
+                return False
+
+    def document(self):
+        from webview.dom.element import Element
+        return Element(_WindowsDropWindow(self.window, self.scripts), "document")
 
     def _run(self) -> None:
-        if self.closed.is_set():
-            return
         try:
-            _install_native_file_drop_bridge(self.window)
-        except Exception:
-            LOGGER.warning("Windows 文件拖放初始化未完成；可使用文件选择按钮。")
-        while not self.closed.is_set():
-            try:
-                script = self.pending.get(timeout=0.2)
-            except thread_queue.Empty:
-                continue
-            if self.closed.is_set():
+            if _native_drop_cancelled(self.window):
                 return
             try:
-                self.window.evaluate_js(script)
+                _install_native_file_drop_bridge(self.window)
             except Exception:
-                LOGGER.warning("文件拖放事件转发失败。")
+                LOGGER.warning("Windows 文件拖放初始化未完成；可使用文件选择按钮。")
+            while not _native_drop_cancelled(self.window):
+                try:
+                    script = self.pending.get(timeout=0.1)
+                except thread_queue.Empty:
+                    continue
+                if _native_drop_cancelled(self.window):
+                    return
+                try:
+                    self.scripts.evaluate_js(script)
+                except Exception:
+                    LOGGER.warning("文件拖放事件转发失败。")
+        finally:
+            self.scripts.close()
+
+
+def _native_drop_cancelled(window: object) -> bool:
+    worker = getattr(window, "_sjtu_native_drop_worker", None)
+    if worker is not None and worker.closed.is_set():
+        return True
+    closed = getattr(getattr(window, "events", None), "closed", None)
+    is_set = getattr(closed, "is_set", None)
+    return callable(is_set) and is_set()
 
 
 def _install_native_file_drop_bridge(window: object) -> None:
     """Forward native file paths from pywebview DOM events to the React app."""
     try:
         loaded = getattr(getattr(window, "events", None), "loaded", None)
-        if loaded is None or not loaded.wait(60):
+        worker = getattr(window, "_sjtu_native_drop_worker", None)
+        ready = False
+        if worker is None:
+            ready = loaded is not None and loaded.wait(60)
+        else:
+            deadline = time.monotonic() + 60
+            while loaded is not None and not _native_drop_cancelled(window):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                if loaded.wait(min(0.1, remaining)):
+                    ready = True
+                    break
+        if _native_drop_cancelled(window):
+            return
+        if not ready:
             LOGGER.warning("文件拖放桥接等待页面加载超时；本次启动不启用拖放。")
             return
-        document = window.dom.document
+        evaluate = worker.scripts.evaluate_js if worker is not None else window.evaluate_js
+        document = worker.document() if worker is not None else window.dom.document
+        if _native_drop_cancelled(window):
+            return
     except (AttributeError, RuntimeError):
         return
 
     try:
-        window.evaluate_js(
+        evaluate(
             "document.addEventListener('dragover', event => event.preventDefault(), {capture: true});"
             "document.addEventListener('drop', event => event.preventDefault(), {capture: true});"
         )
     except Exception:
         LOGGER.warning("文件拖放默认导航保护安装失败。")
+        return
+
+    if _native_drop_cancelled(window):
         return
 
     # Install before registering the listener: pywebview backends only queue
@@ -3078,7 +3274,7 @@ def _install_native_file_drop_bridge(window: object) -> None:
 
     def forward_drop(event: object) -> None:
         worker = getattr(window, "_sjtu_native_drop_worker", None)
-        if worker is not None and worker.closed.is_set():
+        if _native_drop_cancelled(window):
             return
         pending_native_paths: object = ()
         if dnd_state is not None:
@@ -3112,13 +3308,27 @@ def _install_native_file_drop_bridge(window: object) -> None:
             return
 
     try:
-        document.events.drop += forward_drop
-        # Keep both objects alive for the lifetime of the native window.
-        setattr(window, "_sjtu_drop_document", document)
-        setattr(window, "_sjtu_drop_handler", forward_drop)
+        if _native_drop_cancelled(window):
+            return
+        if worker is not None:
+            # 关闭先取消 JS 等待，再取得此锁；不会在 UI 线程等待一个依赖 UI 的调用。
+            with worker.lock:
+                if _native_drop_cancelled(window):
+                    return
+                setattr(window, "_sjtu_drop_document", document)
+                setattr(window, "_sjtu_drop_handler", forward_drop)
+                document.events.drop += forward_drop
+        else:
+            document.events.drop += forward_drop
+            # Keep both objects alive for the lifetime of the native window.
+            setattr(window, "_sjtu_drop_document", document)
+            setattr(window, "_sjtu_drop_handler", forward_drop)
+        if _native_drop_cancelled(window):
+            return
     except (AttributeError, RuntimeError):
         return
-    _promote_drop_listener_to_capture(window, document, forward_drop)
+    if not _native_drop_cancelled(window):
+        _promote_drop_listener_to_capture(window, document, forward_drop)
 
 
 def _promote_drop_listener_to_capture(window: object, document: object, handler: object) -> None:
@@ -3135,7 +3345,11 @@ def _promote_drop_listener_to_capture(window: object, document: object, handler:
         return
     key = json.dumps(handler_id)
     try:
-        window.evaluate_js(
+        if _native_drop_cancelled(window):
+            return
+        worker = getattr(window, "_sjtu_native_drop_worker", None)
+        evaluate = worker.scripts.evaluate_js if worker is not None else window.evaluate_js
+        evaluate(
             "(function(){var p=window.pywebview,h=p&&p._eventHandlers&&"
             f"p._eventHandlers[{key}];if(!h)return;"
             "document.removeEventListener('drop',h);"

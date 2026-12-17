@@ -38,7 +38,7 @@ CLOSE_PHASES = frozenset({'identity', 'message', 'drain', 'exit_wait', 'exit_cod
 LAUNCH_BOOL_FIELDS = frozenset({'argv_no_parameters', 'app_shell', 'bridge_ready', 'real_bridge_readback',
                                'window_and_page_owned', 'normal_closed', 'owned_children_reaped',
                                'client_closed', 'close_process_exit_available'})
-LAUNCH_INT_FIELDS = frozenset({'close_remaining_ms', 'close_message_return', 'close_message_winerror',
+LAUNCH_INT_FIELDS = frozenset({'executable_pid', 'close_remaining_ms', 'close_message_return', 'close_message_winerror',
                               'close_active_processes', 'close_wait_result', 'close_wait_winerror',
                               'close_process_exit_winerror', 'close_process_exit_code', 'cleanup_winerror'})
 ERROR_TYPES = frozenset({'PermissionError', 'OSError', 'TimeoutError', 'RuntimeError', 'ValueError',
@@ -644,6 +644,9 @@ def run_launch(application, index, root, private, deadline, *, native_factory=Ow
     try:
         remaining(deadline, stage)
         native = native_factory(application, env, private)
+        pid = getattr(getattr(native, 'info', None), 'pid', None)
+        if type(pid) is int and 0 < pid <= 0xFFFFFFFF:
+            progress['executable_pid'] = pid
         progress['argv_no_parameters'] = True
         hwnd, target = None, None
         while target is None:

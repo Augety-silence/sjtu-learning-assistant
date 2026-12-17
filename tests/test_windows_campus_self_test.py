@@ -382,6 +382,24 @@ class WindowsCampusSelfTestTests(unittest.TestCase):
         trace.detach()
         self.assertEqual("not_started", diagnostics.stage)
 
+    def test_limited_shown_and_before_close_snapshots_are_boolean_and_precede_close(self):
+        diagnostics = native_test._Diagnostics()
+        trace = native_test._HostTrace()
+        trace.expected_profile = Path('/private-account')
+        calls = []
+        trace.snapshot_host = lambda host, state, profile: calls.append((state.stage, trace.after_close, profile))
+        host = SimpleNamespace(Close=lambda: calls.append(('closed', trace.after_close)))
+        diagnostics.mark('host_core')
+        trace.snapshot_once('shown', host, diagnostics)
+        trace.snapshot_once('shown', host, diagnostics)
+        with patch.object(native_test, '_on_ui', side_effect=lambda host, operation, diagnostics: operation()), \
+             patch.object(sys, 'stdout', io.StringIO()):
+            native_test._close_host(host, diagnostics, trace)
+        self.assertEqual([('host_core', False, trace.expected_profile),
+                          ('host_close', False, trace.expected_profile), ('closed', True)], calls)
+        self.assertEqual({'shown', 'before_close'}, trace.snapshot_phases)
+        self.assertNotIn('snapshot_phases', diagnostics.snapshot())
+
     def test_fixture_performs_real_http_redirect_and_http_only_cookie(self):
         fixture = native_test._Fixture("synthetic-only-nonce")
         fixture.start()

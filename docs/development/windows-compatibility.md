@@ -405,3 +405,10 @@ Windows 隔离器此前同时设置 `USERPROFILE=private/home` 与独立的 `pri
 完整运行50149969160实际取得macos-26 ARM64 runner，Mac冻结前后两轮4157项通过，App/DMG原生门禁通过；Windows全量4144项通过。Windows Medium实验clean启动完整成功，corrupt-cache第三次启动拥有Medium/非提升/非管理员initial/gui回读且到达close，最终normal_close_failed，发布被阻止。独立fallback成功。上一同源码50143984419的Windows完整成功不能替代本轮失败，也不能与本轮Mac拼接称最终发行通过。
 
 normal_close_failed当前合并SendMessageTimeoutW返回0、WaitForSingleObject零时等待失败、GetExitCodeProcess失败和非零退出；8秒排空和110秒耗尽会报timeout，不能由本次错误推断预算不足。增加原调用点固定枚举/数字/布尔证据，保留已有bootstrap和真实DOM/bridge进度、即时错误及退出码，清理强杀不能覆盖首因或算正常退出。保持原2秒/8秒/110秒及所有权限、目录、资料与退出0条件。下一候选结果尚待原生核验。
+
+
+### 5d703ac 的确证 CLR 退出与独立源码对照
+
+50155324810 Windows冻结clean正常启动已经实际显示正文并完成bridge，close消息返回1、进程等待返回0、Job为空，但退出3762504530（0xE0434352），剩余103780ms。由此排除本次消息发送/期限/零时等待误判；CLR具体异常与栈仍待只读事件采集。Mac同轮App/DMG及4173项前后两轮测试通过，整轮仍failure，不可拼接旧Windows绿灯发布。
+
+高权限源码宿主在50155324810和50156304551失败，170c242的50158512093旧检查15项全部通过；不得称始终失败或简单归因权限。Medium独立诊断只验证了token/Job/父权限和policy保持，启动回执缺失，尚无页面成功。修正诊断器的bootstrap与真实目录身份，并保留缺回执和首因。file-drop专用有界Script桥消除原同步局部semaphore等待及关窗后继续初始化的代码缺口，89项/77子测试通过；原生新包及唯一CLR根因仍须确认。

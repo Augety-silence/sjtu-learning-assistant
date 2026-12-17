@@ -1,3 +1,15 @@
+# 2026-12-18 2.1.6 原生关闭故障接续（当前）
+
+工作分支已推送至170c242，main仍735f6d4，版本固定2.1.6、发行仍草稿。标签5d703ac完整运行50155324810最终failure：Linux4170 passed/27 skipped/1414 subtests、前端177文件/1496项、文档/许可证/当前扫描及822提交历史扫描成功；Mac冻结前后均4173 passed/24 skipped/1414 subtests，App/DMG原生门禁成功。Windows源码宿主在host_core原20秒失败，后续全量未执行；Windows冻结后clean主窗/正文/bridge已通过，但正常关闭CLR异常，未进入Setup/Medium/fallback，不得冒用旧轮原生结果作为本候选成功。
+
+关闭诊断已取得确证：SendMessageTimeout返回1、Wait返回0、Job active_count=0、退出码读取成功，但主程序3762504530（0xE0434352）；尚余103780毫秒，说明本次不是期限不足、窗口消息发送失败或零时等待误判。真实回执位于/private/tmp/sjtu-216-20261218/native-5d703ac-run50155324810/windows-normal-startup.json。CLR异常类型和栈尚未取得，不能据退出码断言唯一模块。
+
+源码宿主高权限检查两次失败（50155324810、50156304551），第三次170c242短程50158512093的旧高权限检查全部15项通过。新增Medium源码诊断真实token正确、父权限/策略保持、Job回收，但在TOKEN/FINAL回读阶段report_unavailable、退出2，尚无有效Medium页面结果。正在修复诊断器自己的安全bootstrap及Windows短名/真实目录身份核验，缺回执不能算通过，也不能据此归因产品目录权限。
+
+代码审阅确证Windows file-drop初始化在关窗后仍可能继续、pywebview5.4每次同步JS调用的局部semaphore未被原窗口关闭信号解除。已实现仅供file-drop的UI BeginInvoke→ExecuteScriptAsync→有界Task状态轮询替代此路径，关闭拒绝新提交和late注册，fault/cancel先判断而不读Result；拒绝退出保留功能。关联89项/77子测试通过，实际新冻结包未验。已提交的ExecuteScriptAsync没有撤销API，不能据源码测试宣称全部CLR资源已释放或worker就是唯一故障根因。另已实现只读本job时段、精确应用1000/1026 CLR事件采集，不存原日志正文，不改变发布条件。完整诊断专项303项通过，文件固定后复验仍303项通过；整合前全量因旧指纹已加载而出现14项resources_changed，4206项通过，原失败日志保留，不计为最终完整成功。全部修复与诊断合并后需同版本完整双端验收。
+
+稳定2.1.5、其他worktree、447原MD/原件、日常Mac安装保留。下面各阶段“当前”指当时历史过程；当前结论以本节及后续同轮结果为准。
+
 # 2026-12-18 2.1.6 最终门禁接续（当前）
 
 版本固定 2.1.6，工作分支 `aime/1797486194-wiki-retrieval`。产品与验收器候选 `021daeb520230324367f6cb07a0d4384a31fab0b` 已推送，main 未合并。正式 2.1.6 仍为草稿，稳定 2.1.5、其他 worktree、447 个原 MD/原件及日常 Mac 安装保留。下面历史过程的“本轮未推送”等描述仅对应当时阶段。

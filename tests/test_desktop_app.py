@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -1258,6 +1259,8 @@ class WindowsNativeDropLifecycleTests(unittest.TestCase):
                  patch("desktop_app._enable_macos_window_material"), \
                  patch("desktop_app._MACOS_NATIVE_DROP_HOOK_INSTALLED", False), \
                  patch("desktop_app._REQUIRE_NATIVE_DROP_RECORD", True), \
+                 patch("desktop_app._WindowsNativeDropWorker.document", return_value=document), \
+                 patch("desktop_app._WindowsDropScriptBridge.evaluate_js", side_effect=evaluate), \
                  patch("desktop_app._install_trusted_native_drop_queue", return_value=native):
                 _initialize_desktop_window(window)
                 worker = window._sjtu_native_drop_worker
@@ -1328,9 +1331,9 @@ class WindowsNativeDropLifecycleTests(unittest.TestCase):
                 self.assertEqual(callers, [threading.current_thread()])
                 self.assertFalse(hasattr(window, "_sjtu_native_drop_worker"))
 
-    def test_faulted_native_continuation_does_not_hold_initializer_or_dom_threads(self):
-        # 编译依赖包的原 evaluate_js，只替换 native Task；无需 Windows/账户。
-        # 子进程必须正常退出，不能通过 test 自行释放故障 semaphore 来伪造通过。
+    def test_faulted_native_tasks_do_not_hold_initializer_or_dom_threads(self):
+        # 使用相同的 native Task 故障边界；专用桥不能调用有问题的同步 evaluate_js。
+        # 子进程正常退出，并明确验证 owned worker 已释放；不人为释放 semaphore。
         script = r'''
 import ast, json, logging, threading, sys, tempfile
 from pathlib import Path
@@ -1347,11 +1350,18 @@ faulted, ready = threading.Event(), threading.Event()
 class Generic:
     def __class_getitem__(cls, _): return lambda callback: callback
 class NativeTask:
-    def __init__(self, fail): self.fail = fail
+    def __init__(self, code): self.code = code; self.fail = scenario == 'init' or 'sjtu-native-file-drop' in code
+    IsCompleted = True
+    IsCanceled = False
+    @property
+    def IsFaulted(self): return self.fail
+    @property
+    def Exception(self): faulted.set(); return RuntimeError('synthetic native Task fault')
     @property
     def Result(self):
-        if self.fail: raise RuntimeError('synthetic native Task fault')
-        return 'null'
+        assert not self.fail, 'faulted Task.Result must never be read'
+        value = ['drop'] if 'getOwnPropertyNames' in self.code else 'synthetichandler' if 'var handlerId' in self.code else None
+        return json.dumps(json.dumps(value))
     def ContinueWith(self, callback, scheduler):
         def continuation():
             try: callback(self)
@@ -1361,11 +1371,12 @@ namespace = dict(json=json, Semaphore=threading.Semaphore, Func=Generic, Object=
     Action=Generic, Task=Generic, String=str, logger=logging.getLogger('synthetic'))
 exec(compile(ast.Module(body=[method], type_ignores=[]), '<unmodified EdgeChrome>', 'exec'), namespace)
 backend = SimpleNamespace(webview=SimpleNamespace(Invoke=lambda action:action(),
-    ExecuteScriptAsync=lambda code:NativeTask(scenario == 'init' or 'sjtu-native-file-drop' in code)),
+    ExecuteScriptAsync=lambda code:NativeTask(code)),
     syncContextTaskScheduler=object(), js_result_semaphore=threading.Semaphore(0))
 class Closed:
     def __init__(self): self.handlers=[]
     def __iadd__(self, handler): self.handlers.append(handler); return self
+    def __isub__(self, handler): self.handlers.remove(handler); return self
     def fire(self):
         for handler in self.handlers: handler()
 closed = Closed()
@@ -1374,8 +1385,14 @@ class Drop:
     def __iadd__(self, handler): document._event_handlers['drop'].append(handler); ready.set(); return self
 document.events = SimpleNamespace(drop=Drop())
 window = SimpleNamespace(events=SimpleNamespace(closed=closed, loaded=SimpleNamespace(wait=lambda timeout:True)),
-    dom=SimpleNamespace(document=document, _elements={'document':document}),
-    evaluate_js=lambda code:namespace['evaluate_js'](backend, code, parse_json))
+    dom=SimpleNamespace(document=document, _elements={}),
+    evaluate_js=lambda code:(_ for _ in ()).throw(AssertionError('unbounded pywebview evaluate_js invoked')))
+def native_script(code):
+    if 'removeEventListener' in code: ready.set()
+    return NativeTask(code)
+form = SimpleNamespace(FormClosing=Closed(), IsDisposed=False, Disposing=False,
+    browser=SimpleNamespace(webview=SimpleNamespace(IsDisposed=False, Disposing=False, ExecuteScriptAsync=native_script)),
+    BeginInvoke=lambda action:action())
 event_threads=[]
 class RecordedThread(threading.Thread):
     def __init__(self, *args, **kwargs): super().__init__(*args, **kwargs); event_threads.append(self)
@@ -1383,7 +1400,8 @@ with tempfile.TemporaryDirectory() as directory:
     source=Path(directory)/'drop.txt'; source.write_text('synthetic')
     with patch.object(app.sys,'platform','win32'), patch.object(app,'_enable_macos_window_material'), \
          patch.object(app,'_MACOS_NATIVE_DROP_HOOK_INSTALLED',False), \
-         patch.object(app,'_REQUIRE_NATIVE_DROP_RECORD',False), patch.object(util,'Thread',RecordedThread):
+         patch.object(app,'_REQUIRE_NATIVE_DROP_RECORD',False), patch.object(util,'Thread',RecordedThread), \
+         patch.object(app,'_windows_drop_script_host',return_value=(form, lambda callback:callback)):
         initializer=threading.Thread(target=app._initialize_desktop_window,args=(window,))
         initializer.start(); initializer.join(2)
         assert not initializer.is_alive()
@@ -1396,11 +1414,12 @@ with tempfile.TemporaryDirectory() as directory:
                 event_threads[-1].join(2)
                 assert not event_threads[-1].is_alive() and not event_threads[-1].daemon
         assert faulted.wait(2)
-        backend.js_result_semaphore.release()
         assert worker.thread.is_alive() and worker.thread.daemon and worker.pending.qsize() <= 8
         app._initialize_desktop_window(window)
         assert window._sjtu_native_drop_worker is worker
         closed.fire()
+        worker.thread.join(2)
+        assert not worker.thread.is_alive()
         assert worker.closed.is_set() and not worker.submit('after-close')
         if scenario == 'drop':
             count=worker.pending.qsize()
@@ -1414,6 +1433,240 @@ with tempfile.TemporaryDirectory() as directory:
                 result = subprocess.run([sys.executable, "-c", script, scenario, parse_json],
                     check=True, capture_output=True, text=True, timeout=12)
                 self.assertEqual(json.loads(result.stdout), {"ok": True, "owned_daemon_only": True, "synthetic_only": True})
+
+
+class WindowsDropScriptSafetyTests(unittest.TestCase):
+    class Event(WindowsNativeDropLifecycleTests.Event):
+        def __init__(self):
+            super().__init__()
+            self.value = threading.Event()
+
+        def __isub__(self, handler):
+            self.handlers.remove(handler)
+            return self
+
+        def is_set(self):
+            return self.value.is_set()
+
+        def fire(self):
+            self.value.set()
+            for handler in list(self.handlers):
+                handler()
+
+    @contextmanager
+    def native(self, *, mode="success", loaded=True, deferred=False, timeout=5):
+        import queue
+        import desktop_app as app
+
+        actions, errors = queue.Queue(), []
+        closed, closing = self.Event(), self.Event()
+        ready, queued, listener_ready = threading.Event(), threading.Event(), threading.Event()
+        scripts, tasks, deferred_actions, script_threads = [], [], [], []
+        window = SimpleNamespace(events=SimpleNamespace(closed=closed, loaded=threading.Event()),
+            dom=SimpleNamespace(_elements={}), evaluate_js=Mock(side_effect=AssertionError("同步桥不应被调用")))
+        if loaded:
+            window.events.loaded.set()
+
+        class Task:
+            def __init__(self, script):
+                self.script, self.reads, self.observed = script, 0, threading.Event()
+                self.complete = threading.Event()
+                if mode != "pending" and not (mode == "listener-pending" and "var handlerId" in script):
+                    self.complete.set()
+
+            @property
+            def IsCompleted(self): return self.complete.is_set()
+
+            @property
+            def IsFaulted(self): return mode == "fault"
+
+            @property
+            def IsCanceled(self):
+                if mode == "cancel": self.observed.set()
+                return mode == "cancel"
+
+            @property
+            def Exception(self):
+                self.observed.set()
+                return RuntimeError("synthetic managed fault")
+
+            @property
+            def Result(self):
+                self.reads += 1
+                if mode in {"fault", "cancel"}: raise RuntimeError("不能读取失败 Task.Result")
+                value = ["drop"] if "getOwnPropertyNames" in self.script else "synthetichandler" if "var handlerId" in self.script else None
+                return json.dumps(json.dumps(value))
+
+        form = SimpleNamespace(FormClosing=closing, IsDisposed=False, Disposing=False)
+
+        def execute(script):
+            if form.IsDisposed: raise RuntimeError("已销毁 native control")
+            scripts.append(script)
+            script_threads.append(threading.current_thread())
+            if mode == "submit-fault":
+                ready.set()
+                raise RuntimeError("synthetic native submission fault")
+            task = Task(script)
+            tasks.append(task)
+            ready.set()
+            if "var handlerId" in script: listener_ready.set()
+            return task
+
+        def begin(action):
+            queued.set()
+            if deferred: deferred_actions.append(action)
+            else: actions.put(action)
+
+        form.browser = SimpleNamespace(webview=SimpleNamespace(IsDisposed=False, Disposing=False, ExecuteScriptAsync=execute))
+        form.BeginInvoke = begin
+
+        def pump():
+            while True:
+                action = actions.get()
+                if action is None: return
+                try: action()
+                except BaseException as error: errors.append(error)
+
+        ui = threading.Thread(target=pump, name="synthetic-winforms-ui")
+        ui.start()
+        worker = app._WindowsNativeDropWorker(window)
+        window._sjtu_native_drop_worker = worker
+        worker.scripts.timeout = timeout
+
+        def request_close(cancel=False):
+            done = threading.Event()
+            def close_on_ui():
+                try:
+                    args = SimpleNamespace(Cancel=cancel)
+                    for handler in list(closing.handlers): handler(form, args)
+                    if not args.Cancel:
+                        form.IsDisposed = True
+                        closed.fire()
+                finally: done.set()
+            actions.put(close_on_ui)
+            if not done.wait(2): raise AssertionError("native close 未返还")
+
+        def flush():
+            done = threading.Event()
+            for action in deferred_actions: actions.put(action)
+            deferred_actions.clear()
+            actions.put(done.set)
+            if not done.wait(2): raise AssertionError("late delegate 未返还")
+
+        try:
+            with patch.object(app, "_windows_drop_script_host", return_value=(form, lambda action: action)), \
+                 patch.object(app, "_REQUIRE_NATIVE_DROP_RECORD", False):
+                worker.start()
+                yield SimpleNamespace(window=window, worker=worker, form=form, ready=ready, queued=queued,
+                    listener_ready=listener_ready,
+                    scripts=scripts, tasks=tasks, ui=ui, script_threads=script_threads,
+                    close=request_close, flush=flush, errors=errors)
+        finally:
+            worker.close()
+            actions.put(None)
+            ui.join(2)
+            self.assertFalse(worker.thread.is_alive())
+            self.assertFalse(ui.is_alive())
+            self.assertEqual(errors, [])
+            window.evaluate_js.assert_not_called()
+
+    def test_close_during_loaded_wait_releases_worker_without_native_submission(self):
+        with self.native(loaded=False) as state:
+            state.close()
+            state.worker.thread.join(2)
+            self.assertFalse(state.worker.thread.is_alive())
+            self.assertEqual(state.scripts, [])
+            state.window.events.loaded.set()
+            self.assertFalse(state.worker.submit("late"))
+            self.assertEqual(state.window.dom._elements, {})
+
+    def test_close_during_script_wait_returns_and_late_task_cannot_register_listener(self):
+        with self.native(mode="pending") as state:
+            self.assertTrue(state.ready.wait(2))
+            state.close()
+            self.assertFalse(state.worker.thread.is_alive())
+            self.assertEqual(state.worker.pending.qsize(), 0)
+            state.tasks[0].complete.set()
+            state.flush()
+            self.assertEqual(len(state.scripts), 1)
+            self.assertEqual(state.tasks[0].reads, 0)
+            self.assertEqual(state.window.dom._elements, {})
+            self.assertIsNone(state.worker.scripts.current)
+            self.assertIsNone(state.worker.scripts.form)
+
+    def test_queued_ui_delegate_after_close_does_not_touch_disposed_control(self):
+        with self.native(deferred=True) as state:
+            self.assertTrue(state.queued.wait(2))
+            state.close()
+            self.assertFalse(state.worker.thread.is_alive())
+            state.flush()
+            self.assertEqual(state.scripts, [])
+            self.assertFalse(state.worker.submit("after-close"))
+
+    def test_close_during_listener_registration_prevents_late_capture_and_cleans_python_listener(self):
+        with self.native(mode="listener-pending") as state:
+            self.assertTrue(state.listener_ready.wait(2))
+            state.close()
+            self.assertFalse(state.worker.thread.is_alive())
+            state.tasks[-1].complete.set()
+            state.flush()
+            self.assertEqual(state.window.dom._elements, {})
+            self.assertFalse(hasattr(state.window, "_sjtu_drop_handler"))
+            self.assertFalse(any("removeEventListener" in script for script in state.scripts))
+
+    def test_native_submission_exception_stays_inside_ui_delegate_and_worker_can_close(self):
+        with self.native(mode="submit-fault") as state:
+            self.assertTrue(state.ready.wait(2))
+            state.close()
+            self.assertFalse(state.worker.thread.is_alive())
+            self.assertEqual(state.tasks, [])
+            self.assertEqual(state.errors, [])
+
+    def test_native_fault_and_cancellation_are_observed_without_result_or_continuation(self):
+        for mode in ("fault", "cancel"):
+            with self.subTest(mode=mode), self.native(mode=mode) as state:
+                self.assertTrue(state.ready.wait(2))
+                self.assertTrue(state.tasks[0].observed.wait(2))
+                state.close()
+                self.assertFalse(state.worker.thread.is_alive())
+                self.assertEqual(state.tasks[0].reads, 0)
+                self.assertEqual(state.window.dom._elements, {})
+                self.assertEqual(state.script_threads, [state.ui])
+
+    def test_never_completed_native_task_has_bounded_wait_and_releases_worker(self):
+        with self.native(mode="pending", timeout=0.08) as state:
+            self.assertTrue(state.ready.wait(2))
+            state.worker.thread.join(2)
+            self.assertFalse(state.worker.thread.is_alive())
+            self.assertTrue(state.worker.closed.is_set())
+            self.assertIsNone(state.worker.scripts.current)
+            self.assertEqual(state.tasks[0].reads, 0)
+
+    def test_rejected_exit_keeps_successful_drop_bridge_usable_and_accepted_exit_cleans_it(self):
+        with self.native() as state:
+            # 完整使用依赖包的 Element 生成事件/注册监听，不用 mock 替换这些步骤。
+            completed = threading.Event()
+            original = state.form.browser.webview.ExecuteScriptAsync
+            def execute(script):
+                task = original(script)
+                if "synthetic-ready" in script: completed.set()
+                return task
+            state.form.browser.webview.ExecuteScriptAsync = execute
+            state.worker.submit("window.dispatchEvent(new CustomEvent('synthetic-ready'))")
+            self.assertTrue(completed.wait(2))
+            self.assertTrue(hasattr(state.window, "_sjtu_drop_handler"))
+            state.close(cancel=True)
+            self.assertFalse(state.worker.closed.is_set())
+            self.assertTrue(state.worker.thread.is_alive())
+            completed.clear()
+            self.assertTrue(state.worker.submit("window.dispatchEvent(new CustomEvent('synthetic-ready'))"))
+            self.assertTrue(completed.wait(2))
+            self.assertTrue(all(thread is state.ui for thread in state.script_threads))
+            state.close()
+            self.assertFalse(state.worker.thread.is_alive())
+            self.assertFalse(hasattr(state.window, "_sjtu_drop_handler"))
+            self.assertEqual(state.window.dom._elements, {})
+            self.assertEqual(state.form.FormClosing.handlers, [])
 
 
 class DesktopMcpStdioTests(unittest.TestCase):

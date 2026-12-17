@@ -3,6 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 import sys
+import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -131,13 +132,17 @@ def setup_controller(monkeypatch, tmp_path, *, fault=None):
             if fault == 'unknown': final['exception'] = '/private-account'
             if fault == 'mismatch': early['worker_token']['session_id'] = 3
             if fault == 'watchdog': final = None; original = source_result(False)
+            if fault == 'bootstrap':
+                early, original = None, None
+                final = diagnostic.base_report()
+                final.update(stage='bootstrap', code='bootstrap_failed', error_type='ModuleNotFoundError')
             if fault == 'source': final.update(ok=False, stage='host_core', code='timeout', source_returncode=1)
-            diagnostic.write_json(cwd / diagnostic.TOKEN_FILE, early)
+            if early is not None: diagnostic.write_json(cwd / diagnostic.TOKEN_FILE, early)
             if final is not None: diagnostic.write_json(cwd / diagnostic.WORKER_FILE, final)
-            diagnostic.write_json(cwd / diagnostic.SOURCE_FILE, original)
+            if original is not None: diagnostic.write_json(cwd / diagnostic.SOURCE_FILE, original)
         def wait(self):
             if fault == 'wait': raise diagnostic.medium.MediumError('worker', 'deadline_or_wait_failure')
-            return 2 if fault in ('source', 'watchdog', 'exit') else 0
+            return 2 if fault in ('source', 'watchdog', 'exit', 'bootstrap') else 0
         def close(self):
             self.closed = True
             if fault == 'cleanup': raise RuntimeError('/private-account')
@@ -183,6 +188,45 @@ def test_existing_policy_rejected_without_launch_or_policy_writes(tmp_path, monk
     assert not result['ok'] and result['code'] == 'existing_debug_policy'
     assert result['controller_policy_unchanged'] and result['parent_security_unchanged']
     assert not workers and not calls and not api.events
+
+
+@pytest.mark.parametrize('quiet', [False, True])
+def test_bootstrap_writes_fixed_failure_for_import_or_quiet_exit(tmp_path, quiet):
+    script, output = tmp_path / 'script.py', tmp_path / diagnostic.WORKER_FILE
+    script.write_text("raise SystemExit(2)" if quiet else "raise ModuleNotFoundError('/private-account-secret')")
+    command = diagnostic.worker_command(output)
+    assert command[1] == '-c'
+    command[3] = str(script)
+    process = subprocess.run(command, capture_output=True, timeout=5)
+    value = json.loads(output.read_bytes())
+    assert process.returncode == 2 and process.stdout == process.stderr == b''
+    assert value['error_type'] == ('SystemExit' if quiet else 'ModuleNotFoundError')
+    assert value['code'] == ('early_exit_without_report' if quiet else 'bootstrap_failed')
+    assert not value['ok'] and not value['release_proof'] and 'private-account' not in json.dumps(value)
+
+
+def test_missing_early_receipt_keeps_explicit_final_bootstrap_failure(tmp_path, monkeypatch):
+    api, workers, _ = setup_controller(monkeypatch, tmp_path, fault='bootstrap')
+    value = diagnostic.controller(tmp_path)
+    assert not value['ok'] and (value['stage'], value['code']) == ('bootstrap', 'bootstrap_failed')
+    assert value['worker_failure']['error_type'] == 'ModuleNotFoundError'
+    assert workers[0].closed and ('close-token', 777) in api.events
+    assert 'worker_token' not in value
+
+
+def test_worker_accepts_same_real_directory_alias_and_uses_canonical_output(tmp_path, monkeypatch):
+    private, alias = tmp_path / 'canonical directory', tmp_path / 'short-alias'
+    private.mkdir(); alias.symlink_to(private, target_is_directory=True)
+    assert diagnostic.same_directory(alias, private)
+    other = tmp_path / 'other'; other.mkdir()
+    assert not diagnostic.same_directory(other, private)
+    monkeypatch.chdir(private)
+    monkeypatch.setattr(diagnostic.sys, 'platform', 'win32')
+    monkeypatch.setenv('GITHUB_ACTIONS', 'true')
+    calls = []
+    monkeypatch.setattr(diagnostic, 'run_worker', lambda output: calls.append(output) or 0)
+    assert diagnostic.main(['--worker', '--output', str(alias / diagnostic.WORKER_FILE)]) == 0
+    assert calls == [private.resolve() / diagnostic.WORKER_FILE]
 
 
 @pytest.mark.parametrize('fault', ['parent', 'policy', 'token_close'])

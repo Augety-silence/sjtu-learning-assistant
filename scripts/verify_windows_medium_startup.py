@@ -683,7 +683,7 @@ def safe_failed_worker_evidence(value):
                 or re.fullmatch(r'[0-9a-f]{64}|[0-9]+\.[0-9]+\.[0-9]+', data)):
             return data
         allowed = {'schema_version', 'check', 'ok', 'stage', 'reason', 'version', 'cases', 'clean', 'corrupt-cache',
-            'executable_sha256', 'frontend_sha256', 'normal_gui_invoked', 'synthetic_only', 'scope',
+            'executable_sha256', 'executable_pid', 'frontend_sha256', 'normal_gui_invoked', 'synthetic_only', 'scope',
             'real_school_accounts_used', 'paid_operations_requested', 'debug_port_ci_only', 'worker_token',
             'exe_tokens', 'launch', 'role', 'pid', 'token', 'elevated', 'integrity_rid', 'admin_enabled',
             'elevation_type', 'session_id', 'logon_sid_enabled', 'authentication_sha256', 'desktop_context',

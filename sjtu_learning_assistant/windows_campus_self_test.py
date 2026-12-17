@@ -75,7 +75,8 @@ class _HostTrace:
     BOOL_FIELDS = frozenset(("trace_available", "task_completed", "task_faulted",
         "task_canceled", "task_state_readable", "host_handle_created", "host_disposed",
         "control_handle_created", "control_disposed", "core_present", "invoke_required", "profile_matches",
-        "profile_exists", "profile_access_writable", "profile_not_symlink", "private_mode_disabled"))
+        "profile_exists", "profile_access_writable", "profile_not_symlink", "private_mode_disabled",
+        "host_visible", "control_visible"))
 
     def __init__(self):
         self.started = time.monotonic()
@@ -84,6 +85,15 @@ class _HostTrace:
         self.after_close = False
         self.callback_code = self.callback_browser = self.python_probe = None
         self.previous_trace = self.trace_thread = None
+        self.expected_profile = None
+        self.snapshot_phases = set()
+
+    def snapshot_once(self, phase, host, diagnostics):
+        if phase not in {"shown", "before_close"} or phase in self.snapshot_phases:
+            return
+        self.snapshot_phases.add(phase)
+        if self.expected_profile is not None:
+            self.snapshot_host(host, diagnostics, self.expected_profile)
 
     def emit(self, stage, diagnostics, *, success=True, error=None, state=None):
         if stage not in self.STAGES:
@@ -133,6 +143,10 @@ class _HostTrace:
             state.update(host_handle_created=bool(host.IsHandleCreated), host_disposed=bool(host.IsDisposed),
                          control_handle_created=bool(control.IsHandleCreated), control_disposed=bool(control.IsDisposed),
                          core_present=control.CoreWebView2 is not None, invoke_required=bool(host.InvokeRequired))
+            for key, obj in (("host_visible", host), ("control_visible", control)):
+                value = getattr(obj, "Visible", None)
+                if type(value) is bool:
+                    state[key] = value
         except Exception:
             pass
         self.emit("host_snapshot", diagnostics, state=state)
@@ -216,6 +230,7 @@ class _HostTrace:
     def before_show(self, window, diagnostics, expected_profile):
         """5.4 before_show 同步运行于 Form 所在 STA，早于 Show/Application.Run。"""
         try:
+            self.expected_profile = expected_profile
             host = _native_host(window)
             self.emit("before_show", diagnostics)
             self.snapshot_host(host, diagnostics, expected_profile)
@@ -352,7 +367,10 @@ def _await_host(window, diagnostics, timeout=20.0, *, trace=None):
         trace.emit("host_resolved", diagnostics)
     diagnostics.mark("host_core")
     if trace is not None:
-        _on_ui(host, lambda: trace.observe(host, diagnostics), diagnostics)
+        def observe():
+            trace.snapshot_once("shown", host, diagnostics)
+            trace.observe(host, diagnostics)
+        _on_ui(host, observe, diagnostics)
     _wait(lambda: _on_ui(host, lambda: host.webview.CoreWebView2 is not None, diagnostics),
           timeout=max(0.01, deadline - time.monotonic()))
     diagnostics.mark("host_ready")
@@ -363,11 +381,12 @@ def _await_host(window, diagnostics, timeout=20.0, *, trace=None):
 
 def _close_host(host, diagnostics, trace=None):
     diagnostics.mark("host_close")
-    if trace is not None:
-        trace.after_close = True
-        trace.emit("host_close", diagnostics)
     def close():
         try:
+            if trace is not None:
+                trace.snapshot_once("before_close", host, diagnostics)
+                trace.after_close = True
+                trace.emit("host_close", diagnostics)
             host.Close()
         finally:
             if trace is not None:

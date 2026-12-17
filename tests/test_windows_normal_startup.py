@@ -522,6 +522,20 @@ def test_launch_evidence_filters_types_unknown_fields_and_exception_text():
     assert evidence == dict(app_shell=True, normal_closed=False, close_wait_result=258, cleanup_stage='cleanup')
 
 
+def test_failed_launch_preserves_native_executable_pid_for_event_correlation(tmp_path):
+    bundle, _ = fixture_bundle(tmp_path)
+    class Native(FakeNative):
+        def __init__(self, *args):
+            super().__init__(*args)
+            self.info = SimpleNamespace(pid=42)
+        def normal_close(self, *_args):
+            raise gate.GateError('close', 'normal_close_failed')
+    _, _, services = fake_services(Native)
+    def launch(*args): return gate.run_launch(*args, **services)
+    value = gate.run_gate(bundle, launcher=launch, require_windows=False)
+    assert not value['ok'] and value['cases']['clean']['executable_pid'] == 42
+
+
 def test_process_liveness_or_single_ok_flag_is_not_a_gate_proof(tmp_path):
     bundle, _ = fixture_bundle(tmp_path)
     result = gate.run_gate(bundle, launcher=lambda *args: {'ok': True}, require_windows=False)
