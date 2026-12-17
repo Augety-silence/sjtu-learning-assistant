@@ -210,12 +210,16 @@ def policy_snapshot():
     return state
 
 
-def run_medium_worker(bundle):
+def run_medium_worker(bundle, *, bootstrap_only=False):
     api = WindowsAPI()
     worker = require_medium(api.process_state(api.kernel.GetCurrentProcess()))
     before = policy_snapshot()
     if before:
         raise MediumError('policy', 'existing_debug_policy')
+    if bootstrap_only:
+        after = policy_snapshot()
+        return dict(ok=before == after, worker_token=worker,
+                    policy_unchanged=before == after, policy_absent=not before and not after)
     observations = []
     failures = []
     launches = []
@@ -407,7 +411,34 @@ def validate_worker_result(value):
     return value
 
 
-def controller(bundle, private):
+def worker_command(bundle, output, *, bootstrap_only=False):
+    # 在运行本模块前留下固定异常类型；不输出 traceback、路径或原始异常。
+    wrapper = '''import json, runpy, sys
+script = sys.argv.pop(1)
+output = sys.argv[sys.argv.index('--output') + 1]
+try:
+    runpy.run_path(script, run_name='__main__')
+except Exception as error:
+    with open(output, 'x', encoding='utf-8') as stream:
+        json.dump(dict(ok=False, stage='bootstrap', code=type(error).__name__), stream)
+    raise SystemExit(2)
+'''
+    command = [sys.executable, '-c', wrapper, str(Path(__file__).resolve()),
+               '--bundle', str(bundle), '--output', str(output), '--worker']
+    if bootstrap_only:
+        command.append('--bootstrap-only')
+    return command
+
+
+def validate_bootstrap_result(value):
+    if (type(value) is not dict or value.get('check') != 'windows_medium_bootstrap'
+            or value.get('real_user_account') is not False or value.get('ok') is not True
+            or value.get('policy_unchanged') is not True or value.get('policy_absent') is not True):
+        raise MediumError('bootstrap', 'invalid_bootstrap_result')
+    require_medium(value.get('worker_token'))
+
+
+def controller(bundle, private, *, bootstrap_only=False):
     api, worker, token = WindowsAPI(), None, None
     before = policy_snapshot()
     if before:
@@ -420,13 +451,12 @@ def controller(bundle, private):
                        check=True, timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         env = normal.isolated_environment(private, private / 'unused-profile', normal.reserve_port())
         env.update(GITHUB_ACTIONS='true', PYTHONUTF8='1', PYTHONIOENCODING='utf-8')
-        command = [sys.executable, str(Path(__file__).resolve()), '--bundle', str(bundle),
-                   '--output', str(report_path), '--worker']
+        command = worker_command(bundle, report_path, bootstrap_only=bootstrap_only)
         worker = OwnedMediumWorker(api, token, command, env, private)
         controller_worker_token = require_medium(api.process_state(worker.info.process))
         code = worker.wait()
         if report_path.is_symlink() or not report_path.is_file() or not 0 < report_path.stat().st_size <= normal.MAX_MESSAGE:
-            raise MediumError('worker', 'report_missing')
+            raise MediumError('worker', f'report_missing_exit_{code}')
         value = json.loads(report_path.read_text(encoding='utf-8'))
         if code != 0:
             if type(value) is not dict:
@@ -438,7 +468,10 @@ def controller(bundle, private):
             if type(stage) is str and type(reason) is str and len(stage) < 40 and len(reason) < 80 and stage.replace('_', '').isalnum() and reason.replace('_', '').isalnum():
                 raise MediumError(stage, reason)
             raise MediumError('worker', 'worker_failed')
-        validate_worker_result(value)
+        if bootstrap_only:
+            validate_bootstrap_result(value)
+        else:
+            validate_worker_result(value)
         if value['worker_token'] != controller_worker_token:
             raise MediumError('token', 'worker_token_readback_mismatch')
         value.update(token_method=method, controller_worker_token=controller_worker_token)
@@ -461,6 +494,8 @@ def main(argv=None):
     parser.add_argument('--bundle', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--worker', action='store_true', help=argparse.SUPPRESS)
+    parser.add_argument('--bootstrap-only', action='store_true',
+                        help='仅诊断 Medium Python worker；结果不能代替 EXE 原生验收')
     args = parser.parse_args(argv)
     bundle, output = args.bundle.resolve(), args.output.resolve()
     if output.exists() or output.is_relative_to(bundle):
@@ -469,15 +504,16 @@ def main(argv=None):
         if sys.platform != 'win32' or os.environ.get('GITHUB_ACTIONS') != 'true':
             raise MediumError('environment', 'unsupported_environment')
         if args.worker:
-            report = run_medium_worker(bundle)
+            report = run_medium_worker(bundle, bootstrap_only=args.bootstrap_only)
         else:
             with tempfile.TemporaryDirectory(prefix='sjtu-medium-experiment-') as temporary:
-                report = controller(bundle, Path(temporary))
+                report = controller(bundle, Path(temporary), bootstrap_only=args.bootstrap_only)
     except MediumError as error:
         report = dict(ok=False, stage=error.stage, code=error.code)
     except Exception:
         report = dict(ok=False, stage='environment', code='unexpected_failure')
-    report.update(check='windows_medium_experiment', real_user_account=False)
+    report.update(check='windows_medium_bootstrap' if args.bootstrap_only else 'windows_medium_experiment',
+                  real_user_account=False)
     try:
         output.parent.mkdir(parents=True, exist_ok=True)
         with output.open('x', encoding='utf-8') as stream:

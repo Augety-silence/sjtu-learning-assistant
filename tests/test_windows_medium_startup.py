@@ -216,3 +216,36 @@ def test_existing_output_is_preserved(tmp_path):
     output = tmp_path / 'result.json'; output.write_bytes(b'original')
     assert medium.main(['--bundle', str(tmp_path / 'bundle'), '--output', str(output)]) == 2
     assert output.read_bytes() == b'original'
+
+
+def test_bootstrap_proof_cannot_be_used_as_full_exe_proof():
+    value = dict(ok=True, check='windows_medium_bootstrap', real_user_account=False,
+                 worker_token=token_state(), policy_absent=True, policy_unchanged=True)
+    medium.validate_bootstrap_result(value)
+    with pytest.raises(medium.MediumError):
+        medium.validate_worker_result(value)
+    value['worker_token']['admin_enabled'] = True
+    with pytest.raises(medium.MediumError):
+        medium.validate_bootstrap_result(value)
+
+
+def test_worker_wrapper_preserves_safe_import_failure(tmp_path):
+    import subprocess
+    script = tmp_path / 'bad-import.py'
+    script.write_text("raise ModuleNotFoundError('private path and secret')", encoding='utf-8')
+    output = tmp_path / 'result.json'
+    command = medium.worker_command(tmp_path / 'unused', output, bootstrap_only=True)
+    command[3] = str(script)
+    result = subprocess.run(command, capture_output=True, timeout=10)
+    assert result.returncode == 2
+    assert result.stdout == b'' and result.stderr == b''
+    assert json.loads(output.read_text(encoding='utf-8')) == dict(
+        ok=False, stage='bootstrap', code='ModuleNotFoundError')
+
+
+def test_bootstrap_cli_reports_separate_check_name(tmp_path, monkeypatch):
+    monkeypatch.setattr(medium.sys, 'platform', 'linux')
+    output = tmp_path / 'result.json'
+    assert medium.main(['--bootstrap-only', '--bundle', str(tmp_path / 'unused'),
+                        '--output', str(output)]) == 2
+    assert json.loads(output.read_text(encoding='utf-8'))['check'] == 'windows_medium_bootstrap'

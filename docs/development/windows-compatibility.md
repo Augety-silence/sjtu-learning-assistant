@@ -368,3 +368,5 @@ af8208b 的完整运行 50115985326 中，通用检查成功：4092 项 Python�
 第三项在后台任务尚未达到completed时超时，旧回执未记录实际状态。观察器每轮只读取一次jobs，减少双重锁和磁盘读取，并在失败时记录实际状态及固定错误码；四秒期限保持。Linux与Mac的两文件专项均61项通过，但第三项是否解决必须以新的Windows全量回执确认，不能只据Mac通过宣布修复。产品ASR流程、fsync、检查点及原始资料未改。
 
 增加独立手动Windows storage/protocol smoke，在真实Windows文件系统先运行三文件回归及Medium证据结构检查，便于在长时间冻结前复核失败；它不替代Release全量或EXE、Setup、Medium原生启动。
+
+同轮Windows真实冻结、无参数EXE、两次Setup安装、安装后启动及损坏缓存恢复已成功，资料保留为true；新增Medium实验因worker无回执失败，后续fallback及发布未执行。追加启动前的固定异常类型和退出码诊断，单独的bootstrap-only结果具有不同check名且不能通过完整EXE证据校验。短程诊断复用已注册的windows-campus-smoke工作流，先核对Medium Python worker，再独立执行ASR/协议回归，避免把验证子进程缺失回执断言为产品打不开。
