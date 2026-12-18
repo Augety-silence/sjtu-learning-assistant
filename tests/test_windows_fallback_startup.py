@@ -28,7 +28,7 @@ def fixture_bundle(tmp_path, monkeypatch):
 def launch_proof():
     value = {key: True for key in ("ok", "normal_gui_invoked", "argv_no_parameters", "app_shell", "bridge_ready",
         "real_bridge_readback", "window_and_page_owned", "normal_closed", "owned_children_reaped")}
-    value.update(stage="complete", reason="ok", profile={"version": gate.__version__,
+    value.update(stage="complete", reason="ok", target_info_initial_blank=False, profile={"version": gate.__version__,
         "line": ".".join(gate.__version__.split(".")[:2]), "database_seed": "empty", "sqlite_integrity": "ok",
         "sqlite_revision": gate.normal.expected_schema_version(), "empty_learning_tables": True,
         "settings_json_present": False})
@@ -161,7 +161,7 @@ def test_only_verified_exited_child_is_ignored_with_unique_valid_main(tmp_path, 
         assert all(process.evidence.values())
     else:
         with pytest.raises(gate.normal.GateError): process.owns_listener(12345)
-        assert process.evidence == {}
+        assert process.evidence == {"failure_entry": "command_line" if child == "permission" else "userdata_selection"}
 
 
 @pytest.mark.parametrize("stage", ("size", "read"))
@@ -241,7 +241,8 @@ def test_controller_restores_owned_acl_and_rejects_incomplete_success(tmp_path, 
     assert "synthetic SDDL" not in output.read_text()
 
 
-def test_controller_accepts_only_real_main_proof_and_all_preservation_flags(tmp_path, monkeypatch):
+@pytest.mark.parametrize("initial_blank", (False, True))
+def test_controller_accepts_only_real_main_proof_and_all_preservation_flags(tmp_path, monkeypatch, initial_blank):
     bundle, application, index = fixture_bundle(tmp_path, monkeypatch)
     phases = []
     def acl(config, mode):
@@ -251,14 +252,36 @@ def test_controller_accepts_only_real_main_proof_and_all_preservation_flags(tmp_
             Path(value["acl_backup"]).write_text("synthetic SDDL")
     monkeypatch.setattr(gate, "run_acl", acl)
     monkeypatch.setattr(gate, "verify_denied", lambda path: True)
-    monkeypatch.setattr(gate, "supervise", lambda *args: native_fixture(application, index))
+    def supervise(*args):
+        value = native_fixture(application, index)
+        value["proof"]["target_info_initial_blank"] = initial_blank
+        return value
+    monkeypatch.setattr(gate, "supervise", supervise)
     output = tmp_path / "evidence/result.json"
     report = gate.verify(bundle, output)
     assert report["ok"] and phases == ["deny", "restore"]
     assert report["proof"]["normal_closed"] and report["proof"]["owned_children_reaped"]
+    assert report["proof"]["target_info_initial_blank"] is initial_blank
     assert report["scope"]["frozen_application_invoked"] is True
     assert set(report) == set(gate.report_base(application, index))
     assert list(output.parent.iterdir()) == [output]
+
+
+@pytest.mark.parametrize("kind,replacement", [("wrong-type", value) for value in (0, 1, "false", None, [], {})] +
+    [("missing", None), ("unknown", {"arbitrary_extra": True}), ("unknown", {"target_info_mismatch": "url"})])
+def test_native_proof_requires_current_boolean_metadata_and_exact_fields(tmp_path, monkeypatch, kind, replacement):
+    _, application, index = fixture_bundle(tmp_path, monkeypatch)
+    expected = gate.report_base(application, index)
+    value = native_fixture(application, index)
+    if kind == "missing":
+        value["proof"].pop("target_info_initial_blank")
+    elif kind == "unknown":
+        value["proof"].update(replacement)
+    else:
+        value["proof"]["target_info_initial_blank"] = replacement
+    with pytest.raises(gate.normal.GateError) as caught:
+        gate.validate_native(value, expected)
+    assert (caught.value.stage, caught.value.reason) == ("environment", "invalid_response")
 
 
 @pytest.mark.parametrize("field,replacement", (("schema_version", True), ("version", "old"),
@@ -325,6 +348,89 @@ def test_worker_reuses_single_normal_launch_with_original_deadline_and_safe_repo
     assert len(calls) == 1 and report["proof"]["normal_gui_invoked"]
     assert report["scope"]["frozen_application_invoked"]
     assert value["data_root"] not in output.read_text()
+
+
+@pytest.mark.parametrize("entry", (None, "userdata_selection"))
+def test_worker_preserves_original_failure_metadata_and_verified_userdata(tmp_path, monkeypatch, entry):
+    bundle, application, index = fixture_bundle(tmp_path, monkeypatch)
+    private = tmp_path / "fixture"
+    private.mkdir()
+    config = private / "config.json"
+    value = gate.prepare_fixture(private)
+    config.write_text(json.dumps(value))
+    error = gate.normal.GateError("page", "wrong_target")
+    error.evidence = {"target_info_initial_blank": True, "target_info_mismatch": "url",
+                      "raw_url": "https://private.invalid/", "targetId": "private-target"}
+    calls = []
+    def process(app, env, cwd, **options):
+        calls.append("factory")
+        options["evidence"].update(actual_userdata_matches_fallback=True, actual_userdata_avoids_denied=True)
+        if entry:
+            options["evidence"]["failure_entry"] = entry
+    def launch(app, frontend, root, runtime, deadline, *, native_factory):
+        assert deadline == 210
+        native_factory(app, {}, runtime)
+        raise error
+    monkeypatch.setattr(gate, "FallbackProcess", process)
+    monkeypatch.setattr(gate.normal, "run_launch", launch)
+    monkeypatch.setattr(gate.time, "monotonic", lambda: 100)
+    output = private / "worker.json"
+    assert gate.worker(bundle, config, output) == 1
+    report = json.loads(output.read_text())
+    expected = {"target_info_initial_blank": True, "target_info_mismatch": "url"}
+    if entry:
+        expected["failure_entry"] = entry
+    assert report["failure_evidence"] == expected
+    assert (report["stage"], report["reason"], report["proof"]) == ("page", "wrong_target", None)
+    assert report["actual_userdata_matches_fallback"] and report["actual_userdata_avoids_denied"]
+    assert calls == ["factory"] and "private-" not in output.read_text()
+    gate.validate_native(report, gate.report_base(application, index))
+
+
+def test_controller_preserves_failed_worker_metadata_without_changing_failure(tmp_path, monkeypatch):
+    bundle, application, index = fixture_bundle(tmp_path, monkeypatch)
+    phases = []
+    def acl(config, mode):
+        phases.append(mode)
+        if mode == "deny":
+            value = json.loads(config.read_text())
+            Path(value["acl_backup"]).write_text("synthetic SDDL")
+    native = native_fixture(application, index)
+    native.update(ok=False, stage="page", reason="wrong_target", proof=None,
+                  failure_evidence={"target_info_initial_blank": False, "failure_entry": "userdata_selection"})
+    monkeypatch.setattr(gate, "run_acl", acl)
+    monkeypatch.setattr(gate, "verify_denied", lambda path: True)
+    monkeypatch.setattr(gate, "supervise", lambda *args: native)
+    report = gate.verify(bundle, tmp_path / "evidence/result.json")
+    assert not report["ok"] and (report["stage"], report["reason"]) == ("page", "wrong_target")
+    assert report["failure_evidence"] == native["failure_evidence"]
+    assert phases == ["deny", "restore"] and report["acl_restored"]
+    assert report["history_preserved"] and report["learning_preserved"]
+
+
+@pytest.mark.parametrize("metadata", [{"target_info_initial_blank": 1}, {"target_info_mismatch": "https://private.invalid/"},
+    {"failure_entry": "private-value"}, {"failure_entry": True}, {"unknown": True}, "private-text", []])
+def test_failure_metadata_rejects_wrong_types_and_unknown_fields(tmp_path, monkeypatch, metadata):
+    _, application, index = fixture_bundle(tmp_path, monkeypatch)
+    native = native_fixture(application, index)
+    native.update(ok=False, stage="page", reason="wrong_target", proof=None, failure_evidence=metadata)
+    with pytest.raises(gate.normal.GateError, match="invalid_response"):
+        gate.validate_native(native, gate.report_base(application, index))
+
+
+def test_listener_failure_records_fixed_boundary_and_reraises_same_error(monkeypatch):
+    process = object.__new__(gate.FallbackProcess)
+    process.evidence = {}
+    error = gate.normal.GateError("page", "wrong_target")
+    calls = []
+    def original(self, port):
+        calls.append(port)
+        raise error
+    monkeypatch.setattr(gate.normal.OwnedWindowsProcess, "owns_listener", original)
+    with pytest.raises(gate.normal.GateError) as caught:
+        process.owns_listener(12345)
+    assert caught.value is error
+    assert calls == [12345] and process.evidence == {"failure_entry": "listener"}
 
 
 def test_acl_command_uses_clean_system_powershell_and_no_private_output(tmp_path, monkeypatch):

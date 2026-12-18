@@ -1,4 +1,22 @@
-# 2026-12-18 2.1.6 当前接续：571e119 原生回执与待验收修复
+# 2026-12-18 2.1.6 收敛交接
+
+用户已要求“收敛”。停止扩展功能、真实模型请求和新发行流水线，只保存当前修复与已核结果。版本保持 2.1.6，稳定 2.1.5 不动，main 仍为 `735f6d44181b1554add30e1a7484da5f864983b3`、尚未合并。最后已核远端工作分支 `aime/1797486194-wiki-retrieval` 与未公开 `v2.1.6` 标签均为 `2eb1448bfcea70a962822ebf71783f7ed42ec787`。Release id `486752485` 仍为草稿，已核资产仅一个 Mac DMG，不能称完整发行。
+
+最后完整运行 [50190985058](https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/50190985058)，attempt 1、SHA `2eb1448`，已结束且整体 failure。Linux 4397 passed / 27 skipped / 1453 subtests；前端 177 文件 / 1496 项。当前秘密扫描及 835 commits 历史扫描通过。Windows 预检为 1 failed / 4385 passed / 38 skipped / 1463 subtests，唯一失败为配置确认拒绝后 SQLite `database is locked`。Windows 真冻结构建、无参数 normal 的 clean/corrupt-cache、真实 Setup 编译与安装后启动、Medium 均通过；独立拒写目录 fallback 仍为 `page/wrong_target`，没有正文或 bridge，ACL 恢复、历史与学习资料保留通过。不能把其默认 false 的目录字段认作实际路径证据，也不能把其他场景通过扩大为整个包通过。
+
+收尾只修改三个代码/测试文件，另更新交接文档：
+
+- `tests/test_config_confirmation_continuation.py` 对齐生产 SQLite 工厂的 WAL/foreign_keys/busy_timeout，并在 dispose 前有界等待本服务 worker。不是修改产品或仅增加超时。三个新回归在旧夹具全部失败；修复后本文件 8 passed，关联 146 passed / 66 subtests。
+- fallback 成功消费器严格接纳 `target_info_initial_blank` bool；失败保留已验证目录布尔值、固定 TargetInfo 状态和固定 `failure_entry`，原 GateError 原样抛出。2 个完整成功红例与 3 个丢证红例转绿，关联 421 passed / 2 skipped / 384 subtests；两个 skipped 为 Windows 原生 ACL 项。
+- 没有改变 normal SHA `2fec058104b33eaeb748fbe2efc35cd3dfe7f708fd30d3e726938b651aae016b`、canonical spec、权限、查询次数或期限。消费器缺口独立存在，不能解释本轮 `page/wrong_target`；现场究竟来自 listener、job、命令行、userdata 或 TargetInfo 仍未知。收尾修复尚无新同提交 Windows 验收。
+
+最后只读盘点仍为 346 可导航文档、345 分组文档/11组，有效 Wiki 发布 1/345；当前 publication 为 1 completed / 10 pending，build 为 1 completed / 8 failed / 2 pending，另 10 组来源指纹不符。目录未截断，447 个原 MD/原件及生产 Wiki 清单前后字节一致。真实问答闭环只覆盖 2025-2026 Spring / 回归分析 / term27 / 89989，来源 `Question-7 课堂.pptx.md`（`9fce4012b0707a95e2894c6098cd9e75`）；两问各2模型轮，地图→概念→原 MD 1456字符→准确引用，追问 p.2，无关键词调用。项目采用 Wiki 导航、原 MD 核验和明确关键词降级，没有 embedding 向量 RAG。数据库两来源隔离构建与读取通过，跨文件最终回答仍未闭环。
+
+最后仅重放一次原第4次模型请求：20消息/47719字符/4096 tokens，HTTP200、SSE183.613秒、DONE及JSON有效，未复现旧 stream_limit/response_format，但 finish_reason=tool_calls；按授权停止，没有新最终引用答案。已 close/dispose 且进程退出0；错误线程名称过滤不计回收证据。不再发起模型请求。
+
+已核完整日志位于正确 PC 的 `/private/tmp/sjtu-216-20261218/final-2eb1448-50190985058/`，Windows 内部 JSON 归档已核 digest 与 CRC。收尾阶段本机连接连续超时；最后修复保存在沙箱同名工作分支及交付源码快照，未确认同步到 PC 或推送。Mac 最终作业回执另行按公开元数据核验；草稿 DMG 上传不等于 ZIP、双端发布或公开下载通过。下一接手者应先核对工程与源码快照，再做同提交 Windows 复验及完整发行，不移动现有标签、不递增版本。下方均为历史过程，以本节为最新边界。
+
+# 2026-12-18 2.1.6 接续：571e119 原生回执与待验收修复（历史）
 
 当前工作分支为 `aime/1797486194-wiki-retrieval`，已推送 `b6954872323e022b147df22e33d72c11c6a8ea4b`；该提交仅补齐测试中的真实未启动 Window，产品修复仍为 `571e119`。main 仍为 `735f6d44181b1554add30e1a7484da5f864983b3`，尚未合并。`v2.1.6` 标签仍指向 `571e119`，Release 为无资产草稿（id `486752485`）；稳定 2.1.5 未改。后续验收器源码修复与关联验证已完成并冻结，尚无已核最终候选 commit 或新 run，不预填身份，不递增版本。
 

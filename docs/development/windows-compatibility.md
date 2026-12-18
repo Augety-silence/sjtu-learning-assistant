@@ -1,6 +1,18 @@
 # Windows 兼容性与启动排障
 
-## 2026-12-18 2.1.6 当前回执与待验收边界
+## 2026-12-18 收敛后的最终边界
+
+最后完整候选为 `2eb1448bfcea70a962822ebf71783f7ed42ec787`，运行 [50190985058](https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/50190985058)，attempt 1、最终 failure。main 和稳定 2.1.5 保留，2.1.6 仍为草稿（id `486752485`），已核仅一项 Mac DMG。停止新增流水线，最后源码修复不计入本候选已核原生结果。
+
+Windows 全量为 1 failed / 4385 passed / 38 skipped / 1463 subtests，899.66秒。唯一失败为配置确认拒绝后的 SQLite 状态读取锁冲突。原夹具使用 DELETE journal 且 close 后未 join；生产工厂每次 connect 已配置 WAL、foreign_keys、5000ms busy_timeout，默认 SQLite 也通常有5000ms timeout，不能归因于单纯缺超时。夹具改用生产工厂并在 dispose 前有界回收 worker，保留全部业务断言；旧夹具三条新回归全红，新文件8项、关联146项/66子测试通过，尚无新 Windows 复验。
+
+同轮真实冻结 EXE 的 normal clean/corrupt-cache、Inno 实际编译与中文空格路径安装及安装后启动通过；Medium 已真实通过（26.7秒）。原生 fallback 约6秒失败于 `page/wrong_target`，proof=null，未拿到正文/bridge。ACL denial、真实 ACL 恢复、history 与 learning 保留为 true；目录字段默认 false 不证明实际目录选择。未匹配 CLR 事件不能证明不存在所有原生故障。
+
+收尾独立修复 fallback 消费器未接纳新成功 bool 的缺口，以及失败时丢失已有净化状态的缺口。成功严格校验 `target_info_initial_blank`；失败仅保存固定 target bool/enum、已验证 userdata bool 和 `listener/job/command_line/userdata_switches/userdata_selection` 调用边界，原异常原样抛出，不增加查询、权限或时间预算。2个成功消费旧红例和3个丢证旧红例转绿；最终关联421项/384子测试通过，2项原生ACL跳过。消费器应产生 invalid_response，不能解释已经报告的 page/wrong_target；新证据代码尚未在 Windows 实际运行，具体现场原因仍未知。
+
+normal SHA `2fec058104b33eaeb748fbe2efc35cd3dfe7f708fd30d3e726938b651aae016b` 与 canonical spec SHA `4083dfde71403f00bb4966cb3ce1870c096bdb6c11005e7c51e0c73a0cc00d94` 保持；产品普通启动不引入 CI 调试策略。当前源码仅在沙箱保存，本机连接超时，未确认收尾推送或完整 Mac 最终回执。发行仍须同提交通过 Windows 全量、fallback、双端封装与独立公开下载。下方为各历史轮回执，不能拼接成新候选完整通过。
+
+## 2026-12-18 2.1.6 回执与待验收边界（历史）
 
 工作分支 `aime/1797486194-wiki-retrieval` 已推送 `b6954872323e022b147df22e33d72c11c6a8ea4b`，仅补测试中的真实未启动 Window；产品修复及 `v2.1.6` 标签仍为 `571e119`。main 保持 `735f6d4`、尚未合并，2.1.6 为无资产草稿（id `486752485`），稳定 2.1.5 未改。后续候选的最终 SHA 和新 run 尚未核定，不以旧 `16c7e24` 代称当前候选。
 

@@ -20,6 +20,7 @@ from sjtu_learning_assistant import __version__
 
 CHECK = "windows_fallback_startup"
 MAX_REPORT = 64 * 1024
+FAILURE_ENTRIES = frozenset({"listener", "job", "command_line", "userdata_switches", "userdata_selection"})
 ACL_SCRIPT = r"""
 param([string]$Config, [string]$Mode)
 $ErrorActionPreference = 'Stop'
@@ -86,9 +87,18 @@ def report_base(application, index):
         "scope": {"synthetic_only": True, "frozen_application_invoked": False,
                   "real_school_accounts_used": False, "paid_operations_requested": False},
         "stage": "environment", "reason": "invalid_input", "proof": None,
+        "failure_evidence": {},
         "acl_denial_verified": False, "acl_restored": False,
         "history_preserved": False, "learning_preserved": False,
         "actual_userdata_matches_fallback": False, "actual_userdata_avoids_denied": False}
+
+
+def safe_failure_evidence(value):
+    cleaned = normal.safe_launch_evidence(value)
+    result = {key: cleaned[key] for key in ("target_info_initial_blank", "target_info_mismatch") if key in cleaned}
+    if type(value) is dict and type(value.get("failure_entry")) is str and value["failure_entry"] in FAILURE_ENTRIES:
+        result["failure_entry"] = value["failure_entry"]
+    return result
 
 
 def prepare_fixture(root):
@@ -233,23 +243,34 @@ class FallbackProcess(normal.OwnedWindowsProcess):
             self.kernel.CloseHandle(handle)
 
     def owns_listener(self, port):
-        if not super().owns_listener(port):
-            return False
-        if self.evidence:
+        entry = "listener"
+        try:
+            if not super().owns_listener(port):
+                return False
+            if self.evidence:
+                return True
+            matches = []
+            entry = "job"
+            for pid in self._job_pids():
+                entry = "job"
+                image = self._process_identity(pid)
+                if image is not None and image.name.casefold() == "msedgewebview2.exe":
+                    try:
+                        entry = "command_line"
+                        argv = self._command_line(pid, observed_in_job=True)
+                    except ExitedEdgeObservation:
+                        continue
+                    if f"--remote-debugging-port={port}" in argv and not any(arg.startswith("--type=") for arg in argv):
+                        entry = "userdata_switches"
+                        matches.append(userdata_checks(argv, port, self.fallback, self.denied))
+            entry = "userdata_selection"
+            require(len(matches) == 1 and all(matches[0].values()), "page", "wrong_target")
+            self.evidence.update(matches[0])
             return True
-        matches = []
-        for pid in self._job_pids():
-            image = self._process_identity(pid)
-            if image is not None and image.name.casefold() == "msedgewebview2.exe":
-                try:
-                    argv = self._command_line(pid, observed_in_job=True)
-                except ExitedEdgeObservation:
-                    continue
-                if f"--remote-debugging-port={port}" in argv and not any(arg.startswith("--type=") for arg in argv):
-                    matches.append(userdata_checks(argv, port, self.fallback, self.denied))
-        require(len(matches) == 1 and all(matches[0].values()), "page", "wrong_target")
-        self.evidence.update(matches[0])
-        return True
+        except normal.GateError:
+            # 只记录原失败调用边界，不吞异常，也不追加原生查询。
+            self.evidence["failure_entry"] = entry
+            raise
 
 
 def worker(bundle, config, output):
@@ -270,6 +291,10 @@ def worker(bundle, config, output):
         report.update(ok=True, stage="complete", reason="ok")
     except normal.GateError as error:
         report.update(stage=error.stage, reason=error.reason)
+        report["failure_evidence"] = safe_failure_evidence({**error.evidence, **evidence})
+        for key in ("actual_userdata_matches_fallback", "actual_userdata_avoids_denied"):
+            if type(evidence.get(key)) is bool:
+                report[key] = evidence[key]
     except Exception:
         report.update(stage="environment", reason="unexpected_failure")
     with output.open("x", encoding="utf-8") as stream:
@@ -313,14 +338,18 @@ def validate_native(value, expected):
     for key in ("acl_denial_verified", "acl_restored", "history_preserved", "learning_preserved",
                 "actual_userdata_matches_fallback", "actual_userdata_avoids_denied"):
         require(type(value[key]) is bool, "environment", "invalid_response")
+    require(type(value["failure_evidence"]) is dict and value["failure_evidence"] == safe_failure_evidence(value["failure_evidence"]),
+            "environment", "invalid_response")
     if value["ok"]:
         require(value["stage"] == "complete" and value["reason"] == "ok"
                 and scope["frozen_application_invoked"] is True and value["actual_userdata_matches_fallback"] is True
-                and value["actual_userdata_avoids_denied"] is True, "environment", "invalid_response")
+                and value["actual_userdata_avoids_denied"] is True and value["failure_evidence"] == {},
+                "environment", "invalid_response")
         proof = value["proof"]
         require(type(proof) is dict and set(proof) == {"ok", "stage", "reason", "normal_gui_invoked",
             "argv_no_parameters", "app_shell", "bridge_ready", "real_bridge_readback", "window_and_page_owned",
-            "normal_closed", "owned_children_reaped", "profile"}, "environment", "invalid_response")
+            "normal_closed", "owned_children_reaped", "profile", "target_info_initial_blank"}
+            and type(proof["target_info_initial_blank"]) is bool, "environment", "invalid_response")
         normal.validate_launch_result(proof)
     else:
         require(value["proof"] is None, "environment", "invalid_response")
@@ -347,7 +376,7 @@ def verify(bundle, output):
         native = supervise([sys.executable, str(Path(__file__).resolve()), "--bundle", str(bundle),
             "--output", str(worker_output), "--config", str(config), "--worker"], worker_output)
         validate_native(native, report)
-        for key in ("proof", "scope", "actual_userdata_matches_fallback", "actual_userdata_avoids_denied", "stage", "reason"):
+        for key in ("proof", "scope", "actual_userdata_matches_fallback", "actual_userdata_avoids_denied", "stage", "reason", "failure_evidence"):
             report[key] = native[key]
         require(native["executable_sha256"] == report["executable_sha256"]
                 and native["frontend_sha256"] == report["frontend_sha256"], "resources", "resources_changed")
