@@ -344,6 +344,121 @@ def test_state_transitions_capacity_and_final_snapshot_are_bounded():
 EXPECTED_URL = 'https://sjtu-desktop-ui.invalid/index.html?build=0123456789abcdef'
 
 
+@pytest.mark.parametrize('url, expected', [
+    (EXPECTED_URL + '#private-secret', ('https', True, True, 'expected', 'expected', True)),
+    ('about:blank', ('about', False, False, 'about_blank', 'missing', False)),
+    ('https://sjtu-desktop-ui.invalid/index.html?build=fedcba9876543210',
+     ('https', True, True, 'expected', 'different_build', False)),
+    ('https://private.invalid/index.html?build=0123456789abcdef',
+     ('https', False, False, 'expected', 'expected', False)),
+    ('https://sjtu-desktop-ui.invalid:444/index.html?token=private-secret',
+     ('https', True, False, 'expected', 'other', False)),
+    ('file:///private-account/index.html', ('file', False, False, 'index', 'missing', False)),
+    ('http://[invalid', ('invalid', False, False, 'invalid', 'invalid', False)),
+    (None, ('missing', False, False, 'missing', 'missing', False)),
+])
+def test_target_info_observer_preserves_original_result_call_and_deadline_without_raw_identity(monkeypatch, url, expected):
+    result = {'targetInfo': {'targetId': 'private-id', 'type': 'page', 'url': url,
+                             'title': 'private-secret', 'private-body': 'secret'}}
+    client, calls = probe_client(monkeypatch, None)
+    client.expected_url, client.deadline = EXPECTED_URL, time.monotonic() + 1
+    deadline = client.deadline
+    def call(self, method, params, stage):
+        calls.append((method, params, stage, self.deadline))
+        return result
+    monkeypatch.setattr(normal.CDPClient, 'call', call)
+    assert client.call('Target.getTargetInfo', {}, 'page') is result
+    assert calls == [('Target.getTargetInfo', {}, 'page', deadline)] and client.deadline == deadline
+    event = client.trace.events[0]
+    assert event['event'] == 'target_info' and diagnostic.valid_event(event)
+    assert event['result_type'] == 'dict' and event['target_info_type'] == 'dict' and event['type'] == 'page'
+    assert tuple(event[key] for key in ('scheme', 'same_host', 'same_origin', 'path_identity',
+                                       'query_identity', 'exact_expected')) == expected
+    assert all(value not in json.dumps(event) for value in ('private', 'secret', '0123456789abcdef', '444'))
+
+
+@pytest.mark.parametrize('result, result_type, info_type', [
+    (None, 'none', 'missing'), ('private-secret', 'other', 'missing'),
+    ({}, 'dict', 'missing'), ({'targetInfo': None}, 'dict', 'missing'),
+    ({'targetInfo': 'private-secret'}, 'dict', 'other'), ({'targetInfo': {}}, 'dict', 'dict'),
+])
+def test_target_info_shape_is_sanitized_and_original_response_is_preserved(monkeypatch, result, result_type, info_type):
+    client, _ = probe_client(monkeypatch, None)
+    monkeypatch.setattr(normal.CDPClient, 'call', lambda *_args: result)
+    assert client.call('Target.getTargetInfo', {}, 'page') is result
+    event = client.trace.events[0]
+    assert (event['result_type'], event['target_info_type']) == (result_type, info_type)
+    assert diagnostic.valid_event(event) and 'private' not in json.dumps(event)
+
+
+@pytest.mark.parametrize('fault', ['classification', 'record', 'original_error', 'other_method'])
+def test_target_info_observation_failure_does_not_change_original_response_or_exception(monkeypatch, fault):
+    result, failure = {'targetInfo': {'url': EXPECTED_URL, 'type': 'page'}}, normal.GateError('page', 'timeout')
+    client, calls = probe_client(monkeypatch, None)
+    def call(self, method, params, stage):
+        calls.append((method, params, stage))
+        if fault == 'original_error':
+            raise failure
+        return result
+    def fail(*_args, **_kwargs):
+        raise RuntimeError('private-secret')
+    monkeypatch.setattr(normal.CDPClient, 'call', call)
+    if fault == 'classification':
+        monkeypatch.setattr(diagnostic, 'target_info_flags', fail)
+    elif fault == 'record':
+        client.trace.record = fail
+    method = 'Runtime.evaluate' if fault == 'other_method' else 'Target.getTargetInfo'
+    if fault == 'original_error':
+        with pytest.raises(normal.GateError) as caught:
+            client.call(method, {}, 'page')
+        assert caught.value is failure
+    else:
+        assert client.call(method, {}, 'page') is result
+    assert calls == [(method, {}, 'page')] and not client.trace.events
+    assert client.trace.failures == (1 if fault in ('classification', 'record') else 0)
+
+
+@pytest.mark.parametrize('url, query, host', [
+    ('https://sjtu-desktop-ui.invalid/index.html?build=fedcba9876543210', 'different_build', True),
+    ('https://private.invalid/index.html?token=private-secret', 'other', False),
+    ('file:///private-account/index.html', 'missing', False),
+])
+def test_target_info_url_mismatch_keeps_original_rejection_and_cleanup_before_render(tmp_path, monkeypatch, url, query, host):
+    natives, events = fake_native(monkeypatch)
+    launch, deadlines, calls = fake_launch(monkeypatch)
+    def call(self, method, params, stage):
+        calls.append((method, stage))
+        return {'targetInfo': {'targetId': 'owned-page', 'type': 'page', 'url': url}}
+    monkeypatch.setattr(normal.CDPClient, 'call', call)
+    result = diagnostic.run_diagnostic(bundle_fixture(tmp_path), require_windows=False, _run_launch=launch)
+    assert not result['ok'] and diagnostic.valid_trace(result)
+    report = result['normal_report']
+    assert (report['stage'], report['reason']) == ('page', 'wrong_target')
+    assert report['cases']['clean']['target_info_mismatch'] == 'url'
+    assert report['cases']['clean']['target_info_initial_blank'] is False
+    assert calls == [('Target.getTargetInfo', 'page')] and len(set(deadlines)) == 1
+    event = next(event for event in result['trace'] if event['event'] == 'target_info')
+    assert event['query_identity'] == query and event['same_host'] is host and not event['exact_expected']
+    assert events[-1][0] == 'cleanup' and natives[0].active == 0 and not natives[0].closed
+    assert all(value not in json.dumps(result) for value in ('private', 'secret', 'fedcba9876543210'))
+
+
+@pytest.mark.parametrize('field, value', [
+    ('scheme', 'https://private.invalid'), ('type', 'private-secret'), ('type', []),
+    ('path_identity', '/private/secret'), ('query_identity', 'token=private-secret'),
+    ('same_origin', 1), ('same_host', 'true'), ('exact_expected', 1),
+    ('result_type', 'private-secret'), ('target_info_type', {}), ('url', EXPECTED_URL), ('id', 'private-id'),
+])
+def test_target_info_schema_rejects_raw_identity_and_nonboolean_flags(monkeypatch, field, value):
+    client, _ = probe_client(monkeypatch, None)
+    monkeypatch.setattr(normal.CDPClient, 'call', lambda *_args: {'targetInfo': {}})
+    client.call('Target.getTargetInfo', {}, 'page')
+    event = dict(client.trace.events[0])
+    assert diagnostic.valid_event(event)
+    event[field] = value
+    assert not diagnostic.valid_event(event)
+
+
 def test_callback_evidence_is_collected_by_pid_before_original_cleanup_removes_profile(tmp_path, monkeypatch):
     record = dict(schema_version=1, check='windows_python_callback_diagnostic', release_proof=False,
                   instrumented=True, pid=42, sequence=1, callback='winforms.on_close', event='enter')

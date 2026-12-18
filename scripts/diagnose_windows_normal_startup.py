@@ -159,6 +159,23 @@ def catalog_row_flags(row, expected_url):
     return value
 
 
+def target_info_flags(result, expected_url):
+    """分类原 TargetInfo 响应，不保留原 URL、target id、查询值或正文。"""
+    info = result.get('targetInfo') if type(result) is dict else None
+    flags = catalog_row_flags(info, expected_url)
+    flags.update(result_type='dict' if type(result) is dict else 'none' if result is None else 'other',
+                 target_info_type='dict' if type(info) is dict else 'missing' if info is None else 'other',
+                 same_host=False)
+    url = info.get('url') if type(info) is dict else None
+    if type(url) is str and url:
+        try:
+            hostname = urlsplit(url).hostname
+            flags['same_host'] = hostname is not None and hostname == urlsplit(expected_url).hostname
+        except ValueError:
+            pass
+    return flags
+
+
 def catalog_flags(payload, status, expected_url):
     rows = json.loads(payload)
     if type(rows) is not list:
@@ -360,6 +377,13 @@ class TracedCDPClient(normal.CDPClient):
     def __init__(self, *args, trace, case, launch, expected_url):
         self.trace, self.case, self.launch, self.expected_url = trace, case, launch, expected_url
         super().__init__(*args)
+
+    def call(self, method, params, stage):
+        result = super().call(method, params, stage)
+        if type(method) is str and method == 'Target.getTargetInfo':
+            self.trace.passive(lambda: self.trace.record(self.case, self.launch, 'target_info',
+                target_info_flags(result, self.expected_url)))
+        return result
 
     def evaluate(self, expression, stage):
         result = super().evaluate(expression, stage)
@@ -719,6 +743,16 @@ def valid_event(event):
                 and event['result_type'] in ('dict', 'none', 'other')
                 and event['frontend_url'] in ('expected', 'bootstrap_about_blank', 'other', 'missing')
                 and all(event[key] is None or type(event[key]) is bool for key in ('app_shell', 'bridge_ready')))
+    if event['event'] == 'target_info':
+        return (fields == {'result_type', 'target_info_type', 'type', 'scheme', 'same_host', 'same_origin',
+                           'path_identity', 'query_identity', 'exact_expected'}
+                and all(type(event[key]) is str for key in ('result_type', 'target_info_type', 'type',
+                    'scheme', 'path_identity', 'query_identity'))
+                and event['result_type'] in ('dict', 'none', 'other')
+                and event['target_info_type'] in ('dict', 'missing', 'other')
+                and event['type'] in CATALOG_TYPES and event['scheme'] in CATALOG_SCHEMES
+                and event['path_identity'] in CATALOG_PATHS and event['query_identity'] in CATALOG_QUERIES
+                and all(type(event[key]) is bool for key in ('same_host', 'same_origin', 'exact_expected')))
     if event['event'] == 'target_catalog':
         if (fields != {'response_status', 'entry_count', 'scanned_count', 'dropped_count', 'omitted_count',
                        'exact_expected_count', 'truncated', 'entries'}
