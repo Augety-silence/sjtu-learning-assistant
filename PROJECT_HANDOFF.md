@@ -1,4 +1,20 @@
-# 2026-12-18 本地封装通过，完整发行仍需新同轮回执
+# 2026-12-18 本地验收与2.1.6公开发行完成
+
+发行源码/标签固定为 `0de677e04217bd4a734a054296fbf6e6e0de9afa`，完整运行[50202618252](https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/50202618252)、attempt1全部8个作业success。Release486752485已公开，7资产均uploaded，独立匿名下载全部通过；稳定2.1.5保持，main仍735f6d4、尚未合并，工作分支已推送。文档收尾提交不移动公开标签、不替换发行资产。下面旧记录的“当前”“待验收”只指其当时，不是本轮最终状态。
+
+Linux4460 passed/27 skipped/1453 subtests、前端177文件/1496项、Windows4449 passed/38 skipped/1463 subtests、Mac4463 passed/24 skipped/1453 subtests。19份文档/168本地链接、版本、生产构建、许可证、当前及840个历史提交秘密扫描通过。新TargetInfo测试两项固定指纹误报，仅按7c840cc完整提交/文件/规则/行377与443精确排除；其余规则保持。
+
+Windows真正冻结EXE无参数normal clean、corrupt-cache及bootstrap全部成功，正文、真实bridge、正常退出、自有进程回收通过。Inno实际编译、中文空格路径2次同版本安装、安装后campus/bootstrap/normal启动通过，旧配置、资料和非程序文件保留。Medium三次实际启动成功，父权限/策略保持；controller_policy_lease_restored=false等未使用lease的默认值不代表恢复失败，original_policy_noop=true、policy_unchanged=true按真实范围解释。拒写旧WebView2目录fallback实际匹配可写目录，正文/bridge/历史/学习/真实ACL恢复和回收全部true。FFmpeg、ASR、Office、Wiki MCP、凭据、日志均通过。normal仍2fec0581…、canonical spec仍4083dfde…，旧URL mismatch本轮未复现，未宣称唯一根因确定。
+
+本轮Windows同提交主EXE SHA256 `3d4b822cbd2b5f8ceb96896667bdfc62abaa68c38ddbe0414f2d94b030f59662`、前端 `c70e85f27d0d59d801ce31c65d6ca73a11d1a7d827da300a79e03a3839c9a592`；公开portable回读一致。Windows内部归档17186044569的SHA256 `f401068d70be88d68f49670de74396ee66d1e7be027e5885204afe2187aa57c7`，fallback17186034678的SHA256 `b6c2b83bf504957f82a8bb3b6a0a33714543b58ee8dba45e4ad6d3899028b0f5`，均核digest/CRC。实际归档有build路径前缀，collector按安全相对路径解析；失败的平铺假设只是私有收集器错误，不修改产品或门禁。完整JSON和logs在正确PC `final-0de677e-50202618252`。
+
+Mac本轮自动冻结、签名、DMG/ZIP与原生检查通过，DMG仅一次创建。一次Actions大归档下载调用device_call_timeout、状态未知；只读恢复核对时native-artifact.zip不存在，未计作下载或启动通过，未重复该旧命令。随后在本机独立匿名下载公开Mac ZIP，80,665,667 bytes、SHA256 `d5bb5cef6e5f40878d23913cb028a1d9d33b4538ca11d15dce25479d6c41cceb`，CRC/签名通过。中文空格隔离安装副本的installed-clean、corrupt-update-cache、corrupt-settings三场景AX WebArea/overview均true，退出0、进程回收、合成历史和损坏配置保留；日常安装未替换，production_data_used=false。安装EXE SHA256 `00e252139873d7786bbb0afae7cd7ee0a5902e9de8885e16c91c24a4aecfadd4`。同一公开发行提交的本地回执在 `/private/tmp/sjtu-216-20261218/public-mac-0de677e-50202618252/ordinary/verification.json`。
+
+独立沙箱匿名下载7公开资产，5个主包与2sidecar的字节数/摘要全部匹配GitHub metadata，4个ZIP CRC与2sidecar逐字节核验通过，Setup有有效MZ头，源码ZIP注释精确为0de677e完整SHA、2005成员。回执 `/tmp/sjtu-public-216-0de677e/verification.json`。资产完整数字见[2.1.6说明](docs/releases/v2.1.6.md)，发行链接为 https://github.com/Augety-silence/sjtu-learning-assistant/releases/tag/v2.1.6 。
+
+本地自动Wiki仍只验2025-2026 Spring/回归分析/89989和来源9fce4012b0707a95e2894c6098cd9e75；两次真实模型请求、10页面、cached/worker回收以及全新根缓存重建454字节核验通过，首轮无差异明细的失败回执保持。有效生产覆盖1/345、跨文件最终回答未闭环；447原MD/原件已核保留，两个共享状态文件的并发变化未归因或覆盖。Windows朋友机器的真实学校账户和凭据授权尚未实测。这些边界不因发行成功而扩大。
+
+# 2026-12-18 本地封装通过，完整发行仍需新同轮回执（历史）
 
 本记录时点，正确PC、沙箱和远端工作分支已同步至 `79fe712ae8ffbeca0802c98511852962202206f8`；main未合并。版本仍2.1.6，稳定2.1.5不动，草稿id486752485、资产为空，未公开标签仍绑定5119a99。后续诊断和DMG构建改动不覆盖该候选已有回执。
 

@@ -1,5 +1,13 @@
 # Windows 兼容性与启动排障
 
+## 2026-12-18 最终同提交发行通过
+
+发行源码/公开标签0de677e、完整运行[50202618252](https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/50202618252)、attempt1全部8作业success。Windows全量4449项/1463子测试通过、38跳过；Linux4460项/1453子测试、前端1496项、Mac4463项/1453子测试通过。当前及840 commits历史扫描通过；两项新固定build指纹误报仅按完整提交/文件/规则/行精确排除。
+
+真正冻结EXE的无参数normal clean/corrupt-cache/bootstrap、Inno实际编译与2次中文空格路径安装、安装后浏览器/bootstrap/normal启动全部通过。Medium三次实际启动成功，父权限/策略保持；fallback对旧WebView2目录制造真实拒写，实际userdata匹配可写目录，正文/bridge、历史/学习保留、真实ACL恢复、子进程回收全部true。旧轮URL mismatch本轮未复现，未证明唯一机理；normal和canonical spec指纹保持，未采用备用失败分支改造。两个Windows原生归档已核digest/CRC，公开ZIP中EXE/前端摘要与同轮报告一致，具体摘要和完整范围见[交接](../../PROJECT_HANDOFF.md)。
+
+Mac本轮DMG一次创建并完成原生核验；公开ZIP在正确PC匿名下载后，CRC/签名及隔离中文空格安装的三种无参数启动均通过，AX正文可读、退出0、进程和历史保留。7公开资产独立匿名下载的摘要/字节数、4ZIP CRC及2sidecar均通过；Release2.1.6已公开，稳定2.1.5不动，工作分支已推送、main尚未合并。Windows此轮是CI原生验收，朋友机器的真实校园账户及凭据授权仍需其实际验证；下方为历史失败和修复，不能当作最终仍未通过。
+
 ## 2026-12-18 新同轮封装阻断与被动诊断
 
 完整运行[50198412175](https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/50198412175)、SHA5119a99/attempt1最终failure。Windows全量4410项/1463子测试通过、38项跳过；之前配置确认SQLite夹具失败本轮已通过。真冻结EXE的manifest、资源、ASR、Office、Wiki MCP、凭据、日志、校园浏览器通过。normal clean及corrupt-cache bootstrap成功，正式corrupt-cache在page/wrong_target停止：TargetInfo mismatch=url、initial_blank=false，正文与bridge均未读，自有进程回收。便携ZIP、Setup、Medium及fallback位于阻断之后，均未执行，不拼接旧轮成功。
