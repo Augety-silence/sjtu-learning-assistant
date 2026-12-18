@@ -34,13 +34,10 @@ trap cleanup EXIT
 
 /usr/bin/ditto "$APP_PATH" "$STAGE_DIR/SJTU Learning Assistant.app"
 /bin/ln -s /Applications "$STAGE_DIR/Applications"
-rm -f "$DMG_PATH"
-/usr/bin/hdiutil create \
-  -volname "SJTU Learning Assistant ${VERSION}" \
-  -srcfolder "$STAGE_DIR" \
-  -ov \
-  -format UDZO \
-  "$DMG_PATH"
+"$PYTHON_BIN" scripts/create_macos_dmg.py \
+  --volume "SJTU Learning Assistant ${VERSION}" \
+  --source "$STAGE_DIR" \
+  --output "$DMG_PATH"
 
 (
   cd "$DIST_DIR"
