@@ -1,5 +1,16 @@
 # Windows 兼容性与启动排障
 
+## 2026-12-18 最新2.1.6全量签发完成
+
+发行源码与tag为 `0ee436852169123c49458e501b6d45d89e5f9f36`，[完整运行50274115429](https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/50274115429)成功，全部同提交必需任务通过，旧7资产备份后transaction completed，公开新10资产。文档收尾不移动标签。下面旧0de677e及待验状态只指当时。
+
+Windows全量4484项/1463子测试、38平台跳过，前端1496项通过。新frozen EXE无参数normal clean/corrupt-cache/bootstrap实际主屏/bridge、退出与回收通过；Inno实际编译、中文空格路径两次同版本安装、安装后启动、资料及配置保留通过；Medium三次启动与source/parent/policy保持通过。真实旧WebView2目录ACL拒写恢复、actual userdata匹配fallback、历史/学习保留、真实ACL恢复及自有进程回收通过。包内CLR/pythonnet/加载器、FFmpeg、ASR、Office、Wiki MCP、凭据和日志导出通过。
+
+独立下载10公开资产，摘要/大小、4ZIP CRC、5sidecar、源码commit均通过；Win主EXE2c008c58a7508a0f46ed31fa11c8962a65109244cec0cfcce687c3a6d230b4c4和前端c70e85f27d0d59d801ce31c65d6ca73a11d1a7d827da300a79e03a3839c9a592与本轮原生报告一致，PYZ含新知识模块。Mac4498项/1453子测试、24跳过，公开ZIP/DMG在用户PC实际复核及中文空格隔离安装三次启动成功。准确课程覆盖3/345及复杂问答失败边界见[Wiki记录](wiki-retrieval-stage2.md)，真实学校账户不在CI合成范围。
+
+旧/var临时路径别名和Windows ZIP根路径导致的私有复验误报已定位并复核，原链接边界与产品不变；当前/843发行历史及846本机合并历史秘密扫描通过，未扩大规则。最终公开摘要和回执见[发行说明](../releases/v2.1.6.md)及[交接](../../PROJECT_HANDOFF.md)。
+
+
 ## 2026-12-18 Wiki跨文件修复的封装边界
 
 本轮版本仍2.1.6，知识证据模块经loop/knowledge_route静态导入。实现纯Python分页/引用核验，夹具使用UTF-8明确字节写入，覆盖LF/CRLF；无新增mkfifo或POSIX 0600断言，未修改Inno/CLR/WebView2/ACL/CI策略。真实本地HTTP停滞的期限与资源回收回归通过；这不是Windows原生验收。最终Mac源码重新冻结，PYZ已核对新模块，签名/包体/冻结MCP/隔离WKWebView全部通过，Mac最终相关120项通过。

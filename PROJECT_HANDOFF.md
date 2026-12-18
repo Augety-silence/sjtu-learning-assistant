@@ -1,4 +1,22 @@
-# 2026-12-18 本地验收与2.1.6公开发行完成
+# 2026-12-18 全量2.1.6同版本替换完成（最新）
+
+正式发行源码/标签为 `0ee436852169123c49458e501b6d45d89e5f9f36`，[运行50274115429](https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/50274115429)、attempt1全部必需任务success。[公开Release](https://github.com/Augety-silence/sjtu-learning-assistant/releases/tag/v2.1.6)包含Win Setup/portable、Mac DMG/ZIP、源码ZIP及5份摘要，共10资产。备份旧7资产后租约替换，transaction=completed、restored=false，tag精确新提交；稳定2.1.5仍a0d4a3c，main仍735f6d4未合并。工作分支正常推送，PC工作区干净；随后仅文档收尾，不移动已验标签。
+
+Linux4495/27 skipped/1453子测试，Windows4484/38 skipped/1463子测试，Mac4498/24 skipped/1453子测试，前端177文件/1496项。文档19份/175链接/2.1.6、生产构建、许可证、当前和发行843提交历史秘密扫描通过；PC/沙箱合并可见846历史另通过。规则未扩大。
+
+新Windows frozen normal clean、corrupt-cache及bootstrap实际主屏/bridge/正常关闭/回收通过；Inno编译及中文空格2次同版本安装、安装后启动、旧配置/学习/非程序文件保留通过。Medium三次初始和GUI为8192非elevated，source/parent/policy不变；未使用lease的false字段不能误判恢复失败。旧WebView2目录真实拒写后actual_userdata匹配可写fallback，history/learning/ACL restored与回收均true。运行库/FFmpeg/ASR/Office/MCP/凭据/本地日志均通过；CI合成账户不能代替朋友学校账户验证。
+
+公开资产匿名下载全部10项，字节数/GitHub digest、4ZIP CRC、5sidecar、源码ZIP提交通过。公开Win主EXE为2c008c58a7508a0f46ed31fa11c8962a65109244cec0cfcce687c3a6d230b4c4，前端c70e85f27d0d59d801ce31c65d6ca73a11d1a7d827da300a79e03a3839c9a592，Mac主程序8745a96c496843b50607a7ea171930e8e4f9803490973a508beb9da16c755d54，与本轮原生报告一致。双端公开PYZ具备loop/knowledge_route/knowledge_evidence/knowledge_wiki/wiki_publication_import。
+
+Mac公开ZIP/DMG另在用户电脑匿名下载，签名、CRC、只读DMG挂载/包树与原生一致；中文空格隔离安装后installed-clean、corrupt-update-cache、corrupt-settings三次AX WebArea/overview可读、退出0、进程/历史/损坏配置保留。未替换日常App或使用生产账户。没有追加Mac拒写数据根或公证验收，不能扩大实际范围。
+
+本轮独立复验的失败留档：匿名GitHub API限流403后使用已认证回读的公开资产清单，资产仍匿名下载且独立git回读tag；Windows ZIP主EXE在根，首脚本只匹配带斜杠路径而漏检，精确根路径复核通过。Mac默认tempdir经/var别名解析为/private/var，私有验证器先以非规范app根比较而误报符号链接越界；114链接全部经规范路径检查在app内，固定规范tempdir后原verify_macos_zip成功。没有改产品或放宽链接边界。日志收集曾对skipped作业请求不存在日志404，改为只收执行过的任务；发布作业本身success。
+
+原生/事务回执在PC `/private/tmp/sjtu-release-216-20261218-final/receipts`；Mac公开包复验在同根 `public-mac/verification.json`；独立匿名下载在沙箱 `/tmp/sjtu-public-216-0ee4368/verification.json`。完整数字见[发行说明](docs/releases/v2.1.6.md)。
+
+同步能增量推进、复用已通过批次，但额度/来源变化/审校失败可阻塞，不承诺等待必然全库完成。生产实测有效覆盖3/345、1 completed/1 partial/9 pending；数据库partial2/59。原MD447项保留。新生产复杂跨文件题failed/300.033秒timeout仍未稳定闭环，简单SQL题completed但173.696秒。双端发行成功不改变这些已核边界。以下全部早期状态/旧版本/SHA只为历史。
+
+# 2026-12-18 旧2.1.6发行记录（历史0de677e）
 
 发行源码/标签固定为 `0de677e04217bd4a734a054296fbf6e6e0de9afa`，完整运行[50202618252](https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/50202618252)、attempt1全部8个作业success。Release486752485已公开，7资产均uploaded，独立匿名下载全部通过；稳定2.1.5保持，main仍735f6d4、尚未合并，工作分支已推送。文档收尾提交不移动公开标签、不替换发行资产。下面旧记录的“当前”“待验收”只指其当时，不是本轮最终状态。
 
