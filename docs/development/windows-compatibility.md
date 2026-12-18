@@ -1,5 +1,11 @@
 # Windows 兼容性与启动排障
 
+## 2026-12-18 Wiki跨文件修复的封装边界
+
+本轮版本仍2.1.6，知识证据模块经loop/knowledge_route静态导入。实现纯Python分页/引用核验，夹具使用UTF-8明确字节写入，覆盖LF/CRLF；无新增mkfifo或POSIX 0600断言，未修改Inno/CLR/WebView2/ACL/CI策略。真实本地HTTP停滞的期限与资源回收回归通过；这不是Windows原生验收。最终Mac源码重新冻结，PYZ已核对新模块，签名/包体/冻结MCP/隔离WKWebView全部通过，Mac最终相关120项通过。
+
+公开2.1.6的0de677e及下节完整Windows发行证据继续有效，但未含这轮修复。新Windows EXE/Setup、普通用户与拒写目录恢复须在本轮最终提交另验，不复用旧包证明。完整检索范围与生产1/345边界见[Wiki记录](wiki-retrieval-stage2.md)。
+
 ## 2026-12-18 最终同提交发行通过
 
 发行源码/公开标签0de677e、完整运行[50202618252](https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/50202618252)、attempt1全部8作业success。Windows全量4449项/1463子测试通过、38跳过；Linux4460项/1453子测试、前端1496项、Mac4463项/1453子测试通过。当前及840 commits历史扫描通过；两项新固定build指纹误报仅按完整提交/文件/规则/行精确排除。

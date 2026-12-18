@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from .tools import AgentToolError
+from .knowledge_evidence import KnowledgeEvidence
 
 SEARCH_FALLBACKS = frozenset({
     "wiki_pending", "wiki_failed", "wiki_stale", "wiki_unreadable",
@@ -25,6 +26,7 @@ class KnowledgeRoute:
         self.failures = {}
         self.engaged = False
         self.fallbacks = set()
+        self.evidence = KnowledgeEvidence()
 
     def observe(self, name, args, result):
         if not self.enabled:
@@ -70,6 +72,7 @@ class KnowledgeRoute:
             self.engaged = True
             if result.get("read_status") == "ready" and result.get("text", "").strip():
                 self.reads[result.get("id")] = result
+                self.evidence.record(result)
         elif name == "search_compiled_knowledge" and args.get("query"):
             self.engaged = True
             reason = result.get("fallback_reason") or args.get("fallback_reason", "wiki_tool_unavailable")
@@ -169,6 +172,8 @@ class KnowledgeRoute:
             return "当前助手没有原始 MD 读取权限，不能以 Wiki 目录或综合页声称已核验；请启用课程正文读取工具。"
         if not self.reads:
             return "本轮尚未读取原始 MD 正文，不能以 Wiki 综合页或目录声称查证。"
+        if self.evidence.invalid:
+            return "同一来源的原 MD 分页内容或指纹不一致，不能拼接为已核验的证据。"
         for identity, (scope, expected) in self.sources.items():
             read = self.reads.get(identity)
             if not read:
@@ -190,5 +195,17 @@ class KnowledgeRoute:
         return ""
 
     def citations(self):
-        return [{key: item.get(key) for key in ("id", "citation", "section", "term_name", "course_name", "offset", "next_offset")}
-                for item in self.reads.values() if item.get("citation")]
+        return self.evidence.citations()
+
+    def complete_for_answer(self):
+        if not self.enabled or not self.engaged or not self.sources or self.missing():
+            return False
+        scopes = {scope for scope, _ in self.sources.values()}
+        for scope in scopes:
+            catalog = self.catalogs.get(scope, {})
+            page = self.pages.get(catalog.get('page_id'), {})
+            identities = set(page.get('source_ids', ()))
+            if (not identities or not self.map_complete(page.get('id')) or not identities <= self.sources.keys()
+                    or not all(self.evidence.complete(identity) for identity in identities)):
+                return False
+        return True

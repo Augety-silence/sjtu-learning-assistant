@@ -1311,3 +1311,17 @@ d81b2c0短程50135540465：旧包确切app的controller调试租约正确安装�
 008b958已推工作分支。短程50139044907仍page/timeout，但Edge6/debugflag2/Chrome子控件3均实读，两种协议无监听；normal_close=True、WM_CLOSE实际处理、退出0、活动进程0、temp清理及原policy恢复均True。worker NativeLocalAppData解析后OPEN_EXISTING报路径不存在3且与env不同，Profile根可读写，controller两目录正常。接续仅将normal隔离的Windows AppData改为USERPROFILE/home下标准Local/Roaming/Temp，并补安全路径分类；原DOM/桥接/110秒不变，108项原关联与196项Medium关联通过。需下一轮同包实验证明，尚不能称目录就是唯一原因；活动完整run/tag继续d81b2c0。
 
 d81b2c0完整run的通用结果已成功：4127 Python/27跳过/1414子测试，1496前端，19文档/163链接，当前与818提交历史扫描无命中。Windows全量和Win/Mac冻结仍进行中；完整日志/private/tmp/sjtu-216-20261218/release-checks-d81b2c0.log。短程日志/回执/private/tmp/sjtu-216-20261218/medium-runtime-008b958，嵌套目录结构与此前相同。
+
+## 2026-12-18 用户本机跨文件问答修复
+
+保持2.1.6和 `aime/1797486194-wiki-retrieval`，两端起始HEAD为1ce000f。公开2.1.6绑定0de677e，不含这轮修复；不要以本地源码/候选验收宣称已替换公开包。旧双端发行最终结果见[Windows兼容记录](docs/development/windows-compatibility.md)，本轮轨迹及覆盖见[Wiki第二阶段记录](docs/development/wiki-retrieval-stage2.md)。
+
+KnowledgeEvidence合并本轮实际MD分页、检查指纹/间隙/冲突、定位直接引文，来源不再错指末块第46页。概念来源在原预算内自动续读，全部发布来源经概念准入及原文完整核验后收敛；不干预校园网页/联网。整轮期限接入真实HTTP观察器，无steering也能中断停滞，迟到完成被拒绝，付费响应保留。规范化保留数字/运算符/ASCII词项边界，解释符号不当作原始证据。
+
+本机真实验收仅2026-2027 Fall/数据库原理与系统的关系模型MD15863字符及SQL MD3199字符：原题completed/2请求，追问completed/3请求；5次HTTP200、JSON/DONE有效，281.355秒退出0、自有进程回收。课程分页→scoped Wiki→地图/概念→source_ids原MD，无关键词降级；复用隔离Wiki，built0/cached1。原始SSE离线复核新增请求0，无未核验引文，σ说明为解释性补充。原题最后生成仍196.492秒，不宣称模型速度或全库稳定。
+
+447个原MD/原件字节保留。真实问答中另一pending生产清单记录并发变化，保留回执、不归因/回滚；验证器未写生产Wiki。最后只读盘点仍1/345：publication 1 completed/10 pending，build 1 completed/8 failed/2 pending，10组指纹过期。隔离12页/两来源不计入生产全课或全库，过期来源需重建独立审校。
+
+Linux扩大回归324项/37子测试通过，1平台跳过；最后数字/公式保护后定向46项、Mac最终120项通过，原始SSE再次离线核验通过。真实本地HTTP响应头/首token停滞在一秒期限中断，无重试、观察线程退出、原客户端随后可用。退出顺序纯单测mock JAccount避免沙箱代理依赖，不改产品代理；Mac先预加载PyObjC，隔离HOME/凭据/外网。当前秘密、841提交历史扫描通过，精确误报规则未扩大；文档版本2.1.6与174本地链接检查通过。
+
+最终源码已在 `/private/tmp/sjtu-wiki-fix-native-20261218-final` 重新冻结，签名、包体、FFmpeg、Office、冻结MCP地图/概念/原MD、隔离WKWebView首屏全部退出0，PYZ含loop/knowledge_route/knowledge_evidence。未安装到正式目录、公证或发布。Windows本轮无新的EXE/Setup/普通用户启动及恢复原生回执，不能用旧包结果代替。后续发布仍需同提交完整双端/备份事务，不递增版本或直接移动公开tag。

@@ -81,17 +81,21 @@ def main():
     parser.add_argument('--recover-course-id', default='', help='只从当前有效的已独立审校批次恢复指定课程发布，不调用模型。')
     parser.add_argument('--max-steps', type=int, default=6)
     parser.add_argument('--max-tokens', type=int, default=4096)
+    parser.add_argument('--timeout-seconds', type=int, default=300)
     args = parser.parse_args()
     if len(args.question) > 3 or args.real and not args.question:
         parser.error('真实验证需要1到3个明确问题。')
     if not 512 <= args.max_tokens <= 8192 or not 1 <= args.max_steps <= 6:
         parser.error('max-tokens 需为512到8192，max-steps需为1到6。')
+    if not 1 <= args.timeout_seconds <= 600:
+        parser.error('timeout-seconds 需为1到600。')
     settings = SettingsStore().load()
     engine = create_engine('sqlite+pysqlite:///file:' + quote(str(DEFAULT_SQLITE_PATH)) + '?mode=ro&uri=true')
     knowledge = CompiledKnowledge(lambda: settings, APP_SUPPORT_DIR / 'local-projects.json', engine=engine)
     wiki = CourseWiki(knowledge)
     report = dict(inventory=inventory(knowledge, wiki), real_model=args.real, production_wiki_written=False,
-                  chat_transport='streaming', max_steps=args.max_steps, max_tokens=args.max_tokens, questions=[])
+                  chat_transport='streaming', max_steps=args.max_steps, max_tokens=args.max_tokens,
+                  timeout_seconds=args.timeout_seconds, questions=[])
     clients = []
     args.output.parent.mkdir(parents=True, exist_ok=True)
     def save():
@@ -159,7 +163,10 @@ def main():
             for question in args.question:
                 recording = RecordingClient(client)
                 observed_runs = []
+                observed_status = []
                 def on_event(kind, payload):
+                    if kind == 'status' and payload.get('state') == 'citation_corrected':
+                        observed_status.append(payload)
                     if kind == 'tool':
                         observed_runs.append(payload)
                         report['active_question'] = dict(question=question, status='executing',
@@ -175,10 +182,11 @@ def main():
                 registry = ReadOnlyToolRegistry(engine, compiled_knowledge=knowledge)
                 history.append(dict(role='user', content=question))
                 try:
-                    result = AgentLoop(recording, registry, selected, max_steps=args.max_steps, timeout_seconds=240).run(
+                    result = AgentLoop(recording, registry, selected, max_steps=args.max_steps, timeout_seconds=args.timeout_seconds).run(
                         history, user_text=question, max_tokens=args.max_tokens, temperature=0, event_callback=on_event)
                     report['questions'].append(dict(question=question, status=result.status, content=result.content,
-                                                    steps=result.steps, tool_runs=result.tool_runs, model_requests=recording.requests))
+                                                    steps=result.steps, tool_runs=result.tool_runs, model_requests=recording.requests,
+                                                    citation_corrections=observed_status))
                     if args.follow_up:
                         history.append(dict(role='assistant', content=result.content))
                     else:

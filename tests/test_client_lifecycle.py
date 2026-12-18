@@ -186,6 +186,8 @@ class DesktopLifecycleTests(unittest.TestCase):
             patch("desktop_app.create_database_engine", return_value=engine),
             patch("desktop_app.DashboardService", return_value=service),
             patch("desktop_app.DesktopScheduler", return_value=scheduler),
+            # 本例只验退出顺序，不构造真实校园客户端或读取主机代理/凭据配置。
+            patch("desktop_app.JAccountService", return_value=Mock()),
         ):
             loader.return_value.arm_timeout.side_effect = lambda: events.append("frontend-arm")
             self.assertEqual(0, run_desktop_app())

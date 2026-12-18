@@ -172,6 +172,10 @@ class AgentResult:
     tool_runs: tuple[dict[str, Any], ...]
 
 
+class AgentDeadlineExceeded(Exception):
+    """整轮期限已到；在途请求终止，不作为可重试的上游故障。"""
+
+
 class AgentLoop:
     def __init__(
         self,
@@ -389,6 +393,7 @@ class AgentLoop:
         event_callback: Callable[[str, dict[str, Any]], None] | None,
         steering_control: Any = None,
         tools_enabled: bool = True,
+        request_check: Callable[[], None] | None = None,
     ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         """发起一次模型请求；返回 (completion, 之后仍可用的工具定义)。"""
         self.reply_language = normalize_reply_language(
@@ -399,12 +404,17 @@ class AgentLoop:
             event_callback('reply_language_request', {'language': self.reply_language, 'system_policy_present': conversation[0]['content'].startswith(reply_language_header(self.reply_language)), 'user_hint_present': self.reply_language in {'en', 'zh'} and any('Default reply language: English.' in str(item.get('content')) or '本轮已保存的默认回复语言是简体中文' in str(item.get('content')) for item in conversation if item.get('role') == 'user')})
         streamed_parts: dict[str, list[str]] = {'content': [], 'reasoning': []}
         next_loop_check = 700
+        def check_request():
+            if request_check is not None:
+                request_check()
+            if steering_control is not None:
+                steering_control.check_request()
         def on_delta(kind, value):
             nonlocal next_loop_check
             streamed_parts.setdefault(kind, []).append(value)
-            if steering_control is not None:
+            if request_check is not None or steering_control is not None:
                 try:
-                    steering_control.check_request()
+                    check_request()
                 except Exception as exc:
                     exc.partial_response = dict(content=''.join(streamed_parts['content']),
                                                 reasoning_content=''.join(streamed_parts['reasoning']),
@@ -421,9 +431,11 @@ class AgentLoop:
             if event_callback is not None:
                 event_callback(("progress_delta" if definitions else "content_delta") if kind == "content" else "reasoning_delta",
                                {"delta": value})
-        request_options = ({'request_check': steering_control.check_request}
-                           if steering_control is not None and getattr(self.client, 'supports_request_checks', False) else {})
+        request_options = ({'request_check': check_request}
+                           if (request_check is not None or steering_control is not None)
+                           and getattr(self.client, 'supports_request_checks', False) else {})
         try:
+            check_request()
             stream_method = getattr(self.client, "chat_completion_stream", None)
             if (
                 not _has_image_content(conversation)
@@ -450,6 +462,11 @@ class AgentLoop:
                     system_prompt=False,
                     **request_options,
                 )
+            try:
+                check_request()
+            except Exception as exc:
+                exc.partial_response = completion
+                raise
             if has_output_loop(str(completion.get('content') or '')):
                 exc = ModelOutputLoopInterrupt('检测到模型重复输出，已中止本次回复。')
                 exc.partial_response = completion
@@ -666,8 +683,17 @@ class AgentLoop:
                             perform("browse_knowledge_wiki", dict(term_id=item["term_id"], course_id=item["course_id"], page_id="map", max_chars=8000))
                 if route and route.enabled and result.get("id") in route.pages:
                     for identity in result.get("source_ids", []):
-                        if identity in route.sources and identity not in route.reads:
-                            perform("read_compiled_knowledge", {"document_id": identity, "max_chars": 12000})
+                        if identity not in route.sources or route.evidence.complete(identity):
+                            continue
+                        offset = route.evidence.next_offset(identity) if identity in route.reads else 0
+                        while type(offset) is int:
+                            page = perform("read_compiled_knowledge", {"document_id": identity, "offset": offset, "max_chars": 12000})
+                            if not page or page.get('error') or page.get('read_status') != 'ready':
+                                break
+                            following = route.evidence.next_offset(identity)
+                            if following == offset:
+                                break
+                            offset = following
                 continue
             query, course = arguments.get("query"), arguments.get("course_id")
             if not isinstance(query, str) or not query.strip() or not isinstance(course, str) or not course:
@@ -904,6 +930,9 @@ class AgentLoop:
         base_step_limit = 64 if scope.kind in {"campus_web", "campus_survey"} and self.max_steps == MAX_STEPS else self.max_steps
         step_limit = base_step_limit
         timeout_limit = min(1200.0, self.timeout_seconds * 4) if scope.kind in {"campus_web", "campus_survey"} else self.timeout_seconds
+        def check_deadline():
+            if self.clock() - started >= timeout_limit:
+                raise AgentDeadlineExceeded('本轮已达到时间上限。')
         finalizing = False
         tool_definitions = deepcopy(definitions)
         web_sources = []
@@ -935,7 +964,8 @@ class AgentLoop:
                 content = knowledge_route.missing()
                 if fallback_state.get("stop_reason"):
                     content += "本轮正文核验达到读取预算或时间上限，未核验的来源没有纳入回答。"
-                status = "failed"
+                if status != 'timeout':
+                    status = "failed"
             if scope.kind == 'shuiyuan_read':
                 content = community_answer(content)
             if scope.web_only and status == 'completed':
@@ -1021,9 +1051,22 @@ class AgentLoop:
                 # 最后一轮保留给有来源的回答，避免无限 next_offset 续读后丢掉已读证据。
                 finalizing = True
                 definitions = []
+            knowledge_ready = (scope.kind not in {'campus_web', 'campus_survey'} and not scope.web_only
+                               and knowledge_route.complete_for_answer())
+            if knowledge_ready:
+                # 只在地图发布来源全部经概念准入、原 MD 无间隙读完后收敛。
+                # 大课程或未完整读取的范围继续保留工具，不能凭目录强行作答。
+                finalizing = True
+                definitions = []
             request_conversation = conversation
             if finalizing:
                 request_conversation = [*conversation, {"role": "user", "content": "本轮最后一次请求用于整理结果，不再调用工具。直接回答原问题，仅依据已取得的真实数据和已读正文；没有查证、未取得、不完整或冲突的范围明确说明，不声称全库完成，不输出规划过程。"}]
+                if knowledge_ready:
+                    request_conversation[-1]['content'] += (
+                        '当前 Wiki 发布来源已通过概念 source_ids 准入并完整读取原 MD。'
+                        '直接给出有来源的答案，不重复寻找已读文件。页码严格复制原 MD 页标记；'
+                        '直接引文必须与该页原文一致。原 MD 没有定义的规则明确说明，'
+                        '不要把教材常识或 Wiki 综合内容说成原 MD 已证明的事实。')
             if self.clock() - started > timeout_limit:
                 if answer_parts:
                     partial = "".join(answer_parts).strip() + "\n\n（回复较长，已达到本轮时间上限，后续内容未完成。）"
@@ -1062,7 +1105,27 @@ class AgentLoop:
                     completion, definitions = self._call_model(
                         request_conversation, definitions, max_tokens, temperature, event_callback, steering_control,
                         tools_enabled=not (scope.web_only and definitions and all(d['function']['name'] in failed_web_tools for d in definitions)),
+                        request_check=check_deadline,
                     )
+                    check_deadline()
+                except AgentDeadlineExceeded as exc:
+                    partial = getattr(exc, 'partial_response', None)
+                    if partial and steering_control is not None:
+                        steering_control.record_response(partial)
+                    for call in partial.get('tool_calls', ()) if isinstance(partial, dict) else ():
+                        if not isinstance(call, dict):
+                            continue
+                        function = call.get('function') or {}
+                        skipped = dict(tool_name=str(function.get('name') or 'unknown')[:80], phase='model',
+                            status='rejected', arguments_summary={}, duration_ms=0,
+                            result_summary=dict(status='error', error='本轮已达到时间上限，此工具调用尚未执行。',
+                                                category='timeout', retryable=False, executed=False))
+                        runs.append(skipped)
+                        if event_callback is not None:
+                            event_callback('tool', dict(skipped))
+                    if event_callback is not None:
+                        event_callback('response_reset', {})
+                    return finish('本轮已达到时间上限。已读资料保留，尚未形成可核验的完整答案。', None, 'timeout', step)
                 except ChatSteeringInterrupt as exc:
                     partial = getattr(exc, 'partial_response', None)
                     if partial:
@@ -1236,6 +1299,25 @@ class AgentLoop:
                             event_callback("response_reset", {})
                         continue
                     return finish(missing, None, "failed", step)
+                if knowledge_route.engaged:
+                    checked, corrections, issues = knowledge_route.evidence.verify_answer(segment)
+                    if issues:
+                        if knowledge_repairs == 0 and step < step_limit:
+                            knowledge_repairs += 1
+                            conversation.extend([{'role': 'assistant', 'content': segment[:12000]},
+                                {'role': 'user', 'content': '上一回答的直接引文页码无法在本轮已读原 MD 中唯一核验。'
+                                 '仅使用已读原文中可逐字核验的引文和页标记；不能核验时去掉该引文，明确说明证据不足。'
+                                 '不要猜页码或重读相同文件，直接整理准确答案。'}])
+                            if event_callback is not None:
+                                event_callback('response_reset', {})
+                            continue
+                        return finish('已读取原 MD，但本轮回答中的部分引文无法核验，未将该回答作为查证结果。', None, 'failed', step)
+                    if corrections and event_callback is not None:
+                        event_callback('response_reset', {})
+                        event_callback('status', {'state': 'citation_corrected', 'count': len(corrections),
+                                                  'corrections': corrections})
+                        event_callback('content_delta', {'delta': checked})
+                    segment = checked
                 if (office_request(effective_question) and 'propose_office_document' in allowed_tools
                     and 'propose_office_document' in self.tools.names
                     and not any(run.get('tool_name') == 'propose_office_document' for run in runs)):
@@ -1251,6 +1333,9 @@ class AgentLoop:
                 joined = "".join(answer_parts).strip()
                 visible = joined if joined else "模型未返回可显示内容。"
                 if knowledge_route.engaged:
+                    note = knowledge_route.evidence.explanatory_notes(visible)
+                    if note:
+                        visible += '\n\n' + note
                     for source in knowledge_route.citations():
                         citation = source["citation"]
                         if citation not in visible:
