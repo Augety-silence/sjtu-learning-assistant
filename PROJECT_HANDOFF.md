@@ -1,3 +1,17 @@
+# 2026-12-18 本地封装通过，完整发行仍需新同轮回执
+
+本记录时点，正确PC、沙箱和远端工作分支已同步至 `79fe712ae8ffbeca0802c98511852962202206f8`；main未合并。版本仍2.1.6，稳定2.1.5不动，草稿id486752485、资产为空，未公开标签仍绑定5119a99。后续诊断和DMG构建改动不覆盖该候选已有回执。
+
+Mac本地原自动冻结脚本完整通过：前端177文件/1496项、Python4424 passed/24 skipped/1453 subtests，ad-hoc代码签名与资源、Office、FFmpeg、MCP Wiki地图→概念→原MD、凭据及本地日志导出均已核。原本地包应用提交为5119a99；隔离中文空格安装副本三次无参数启动覆盖clean、损坏更新缓存、损坏配置，AX WebArea/概览可读，正常退出0、进程回收、合成历史保留。没有替换日常/Applications安装。
+
+本地包在 `/private/tmp/sjtu-216-20261218/local-package-5119a99/`。ZIP为81,390,267 bytes、SHA256 `a9541ff01de085b07ef010e09c9a8fdd6ae336769b480e35f283994bbe920787`。首次DMG为89,419,099 bytes、SHA256 `1bef55fd415609884b04f603bbdecad2dd11812559d878815b1ff93ed28f2c83`，后因本轮构建器复验已由验证后的新DMG替换，不能继续将首次摘要当作现有文件摘要。79fe712仅修改DMG构建：明确hdiutil Resource busy最多3次重试，每次120秒，其他失败立即拒绝，验证通过后原子替换；未卸载外部磁盘。双环境100项/390子测试通过，本机实际一次创建成功，新DMG SHA256 `54599f247c83a3296ab8beb655451b63433434397d531f56ea1c3ce19485d044`。只读挂载、plist/树摘要一致、包资源、FFmpeg和卸载全部通过，树摘要 `3d02889f914c47d60c2fe18388876bf129060d9007ca286023e20433151b5136`。新DMG里的应用仍为5119a99，不能以构建器79fe712伪称全新同提交冻结。
+
+完整运行[50198412175](https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/50198412175)，attempt1/SHA5119a99，最终failure。release-checks与windows-preflight成功；Windows全量4410 passed/38 skipped/1463 subtests。Mac全量4424 passed/24 skipped/1453 subtests，冻结、Office及MCP通过，但hdiutil create Resource busy阻断DMG，没有本轮Mac上传。Windows真正冻结EXE及包内资源、ASR、Office、Wiki MCP、凭据、日志和校园WebView2通过；normal clean和corrupt-cache bootstrap通过，正式corrupt-cache失败于page/wrong_target、TargetInfo mismatch=url、initial_blank=false，未读到正文或bridge。自有进程回收。失败在便携ZIP及Inno之前，本轮Setup、Medium和fallback均未执行，不能拼接旧成功。内部Windows归档17182984264的digest/CRC通过，证据在 `final-5119a99-50198412175`。
+
+随后只补被动TargetInfo分类，没有改变normal SHA `2fec058104b33eaeb748fbe2efc35cd3dfe7f708fd30d3e726938b651aae016b` 或canonical spec SHA `4083dfde71403f00bb4966cb3ce1870c096bdb6c11005e7c51e0c73a0cc00d94`、权限、请求次数及期限。33定向/196关联通过，旧定向31 failed/2 passed。独立instrumented诊断[50201439717](https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/50201439717)、SHA7c840cc实际三次启动均成功；三次TargetInfo均预期https、同源、路径/查询精确匹配，正文、真实bridge、正常退出与回收通过，trace dropped/failures=0。其中bootstrap渲染首次about:blank按原期限等待后通过。未复现先前URL mismatch，不能据此宣布其唯一根因解决。回调证据仍partial，第三次错PID过滤32项；成功门禁不证明完整回调记录。诊断不算Release proof。归档17183767322、SHA256 `469a1de2027cb552810c08457ce56695d53550202283e36a5f8a14f410931f01` 已核digest/CRC，回执在 `targetinfo-7c840cc-50201439717`。
+
+最终新根复核447原MD/原件保留，但两个共享状态文件credentials-v1.bin与99_System/Course-Wiki.json变动；原日常App当时仍运行，无法仅据并发存在归因，未恢复或覆盖这两文件。不能宣称全部凭据/Wiki字节未变。生产有效覆盖仍1/345，真实自动编译只验回归分析一来源；下节为本地自动Wiki详细回执。
+
 # 2026-12-18 本地自动编译验收与重新打包授权
 
 用户在收敛后重新要求“本地自动编译：Mac 验收、Windows 原理测试，通过后再打包”。本轮恢复正确 PC 连接，工作区干净，已将 `87f0429111bcab0986bbb67c0c0c1b0cf12f68fe` 从沙箱同步到 `/Users/bytedance/Projects/sjtu-sso-2.1.0`，其他 worktree 保留。以下验收基于 87f0429；后续记录变更仅为文档，版本仍为2.1.6。

@@ -1,5 +1,13 @@
 # Windows 兼容性与启动排障
 
+## 2026-12-18 新同轮封装阻断与被动诊断
+
+完整运行[50198412175](https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/50198412175)、SHA5119a99/attempt1最终failure。Windows全量4410项/1463子测试通过、38项跳过；之前配置确认SQLite夹具失败本轮已通过。真冻结EXE的manifest、资源、ASR、Office、Wiki MCP、凭据、日志、校园浏览器通过。normal clean及corrupt-cache bootstrap成功，正式corrupt-cache在page/wrong_target停止：TargetInfo mismatch=url、initial_blank=false，正文与bridge均未读，自有进程回收。便携ZIP、Setup、Medium及fallback位于阻断之后，均未执行，不拼接旧轮成功。
+
+独立被动TargetInfo分类新增响应形状、协议、同主机/同源、路径/查询类别，不保留原URL或查询值，不增加请求或修改门禁。33定向、196关联通过，旧33定向31失败/2通过。normal SHA仍 `2fec058104b33eaeb748fbe2efc35cd3dfe7f708fd30d3e726938b651aae016b`，canonical spec SHA仍 `4083dfde71403f00bb4966cb3ce1870c096bdb6c11005e7c51e0c73a0cc00d94`。独立instrumented运行[50201439717](https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/50201439717)、SHA7c840cc三次真正冻结启动均成功，TargetInfo均精确预期https同源，正文、bridge、正常退出与进程回收通过，trace未丢失/未失败。渲染首次空白过渡在原期限内恢复。回调记录partial，第三次错PID过滤32项，不能声称全量回调证据完整。没有复现旧URL mismatch，根因仍未确定，instrumented成功不替代正式Release。
+
+同轮Mac全量4424项/1453子测试通过、24项跳过，DMG因hdiutil Resource busy阻断。最小构建修复仅对该精确错误最多3次重试、每次120秒，校验成功后原子替换旧包。双环境100项/390子测试通过，Mac实际创建、完整性、只读挂载与应用树比对、FFmpeg和卸载成功；本地包应用仍5119a99。当前无公开2.1.6资产，完整双端发行仍需新同提交原生结果，稳定2.1.5不动。详细本地目录、摘要与资料边界见[交接](../../PROJECT_HANDOFF.md)，下方为先前记录。
+
 ## 2026-12-18 重新授权的本地验收
 
 用户要求自动编译先做Mac验收和Windows原理测试，再打包。正确PC已同步87f0429；Mac178项/9子测试通过，原Dashboard后台在隔离回归分析课程中完成Wiki生成、独立审校、10页面发布与重启缓存。首次两次真实请求完成构建，但总体保留夹具返回false且未保存差异，因此保留失败回执；随后缓存自动复验和全新根完整构建逐项核454文件全部保留，无新增HTTP，worker回收。实际课程、来源及限制见[交接](../../PROJECT_HANDOFF.md)。
