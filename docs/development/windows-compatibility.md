@@ -1,6 +1,12 @@
 # Windows 兼容性与启动排障
 
-## 2026-12-18 收敛后的最终边界
+## 2026-12-18 重新授权的本地验收
+
+用户要求自动编译先做Mac验收和Windows原理测试，再打包。正确PC已同步87f0429；Mac178项/9子测试通过，原Dashboard后台在隔离回归分析课程中完成Wiki生成、独立审校、10页面发布与重启缓存。首次两次真实请求完成构建，但总体保留夹具返回false且未保存差异，因此保留失败回执；随后缓存自动复验和全新根完整构建逐项核454文件全部保留，无新增HTTP，worker回收。实际课程、来源及限制见[交接](../../PROJECT_HANDOFF.md)。
+
+本轮Windows原理集356 passed/6 skipped/100 subtests，另6项字节/长路径/盘符/锁重试/取消/msvcrt/Wiki指纹探针通过，禁止真实外网请求。测试执行于Linux；5项真WindowsACL/junction/PowerShell和1项Mac目录专项跳过。已满足本轮进入打包条件，不替代新的Windows冻结包和安装验收；旧fallback page/wrong_target根因仍待新证据。版本保持2.1.6，稳定2.1.5及其他worktree保留。
+
+## 2026-12-18 收敛后的边界（历史）
 
 最后完整候选为 `2eb1448bfcea70a962822ebf71783f7ed42ec787`，运行 [50190985058](https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/50190985058)，attempt 1、最终 failure。main 和稳定 2.1.5 保留，2.1.6 仍为草稿（id `486752485`），已核仅一项 Mac DMG。停止新增流水线，最后源码修复不计入本候选已核原生结果。
 

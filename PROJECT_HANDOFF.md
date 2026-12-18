@@ -1,4 +1,16 @@
-# 2026-12-18 2.1.6 收敛交接
+# 2026-12-18 本地自动编译验收与重新打包授权
+
+用户在收敛后重新要求“本地自动编译：Mac 验收、Windows 原理测试，通过后再打包”。本轮恢复正确 PC 连接，工作区干净，已将 `87f0429111bcab0986bbb67c0c0c1b0cf12f68fe` 从沙箱同步到 `/Users/bytedance/Projects/sjtu-sso-2.1.0`，其他 worktree 保留。以下验收基于 87f0429；后续记录变更仅为文档，版本仍为2.1.6。
+
+Mac 本地关联六文件178 passed/9 subtests。生产设置已开启自动编译与AI。真实后台验收使用原 `DashboardService.start_course_markdown_sync → CourseMarkdownSync → _rebuild_course_wiki`，在隔离副本中复用已就绪的原 MD，不重复生成课件总结。范围严格为2025-2026 Spring/回归分析/89989、`Question-7 课堂.pptx.md`、来源 `9fce4012b0707a95e2894c6098cd9e75`。DeepSeek生成146.151秒、Qwen独立审校10.934秒，两次真实请求；状态 running/wiki → completed，built=1、completed_courses=1、covered_sources=1、pending_sources=0，10页面经当前来源和审校证据核验。重启cached=1、零新增模型调用；自动worker已join回收。
+
+首轮总体字节核对返回false，但私有夹具未保存逐文件差异，无法归因，原退出1回执保留，不能算资料保留通过。随后无API的同目录自动缓存复验454项字节全部保留；再在全新隔离根中复制已验证真实响应缓存，拦截所有HTTP，完整自动构建built=1、发布completed、重启cached=1、454项逐文件核对全部相同、changed_files为空、线程回收。后一完整复验没有新增HTTP或生产Wiki写入，不伪称第二次实时模型调用。私有回执在正确PC的 `local-auto-real-87f0429`、`local-auto-real-87f0429-recheck` 与 `mac-auto-related-87f0429.log`，均位于 `/private/tmp/sjtu-216-20261218/`。
+
+Windows原理验证在Linux沙箱执行：18文件356 passed/6 skipped/100 subtests，非本机socket已禁止；6项独立探针通过，覆盖UTF-8 LF/CRLF、中文空格和长路径、Windows sharing violation有界重试、msvcrt取消解锁/句柄回收、盘符词法、Wiki换行变更失效。隔离秋/数据库2可读来源+1pending仅partial，原MD/PDF字节保留。5项Windows原生ACL/reparse/PowerShell与1项Mac目录专项跳过，不能当作EXE、CLR/WebView2或NTFS实机验收。证据在沙箱 `/tmp/sjtu-windows-principle-87f0429.*`。
+
+上述本地验收已满足进入打包的本轮条件，接着执行Mac本地自动冻结与原有双端发行门禁。原50190985058的Windows fallback失败仍单独记录，未由原理测试消除；2.1.6仍为草稿，2.1.5保持。后续只有取得新同提交原生结果才更新发行结论。下节为收敛时的历史边界。
+
+# 2026-12-18 2.1.6 收敛交接（历史）
 
 用户已要求“收敛”。停止扩展功能、真实模型请求和新发行流水线，只保存当前修复与已核结果。版本保持 2.1.6，稳定 2.1.5 不动，main 仍为 `735f6d44181b1554add30e1a7484da5f864983b3`、尚未合并。最后已核远端工作分支 `aime/1797486194-wiki-retrieval` 与未公开 `v2.1.6` 标签均为 `2eb1448bfcea70a962822ebf71783f7ed42ec787`。Release id `486752485` 仍为草稿，已核资产仅一个 Mac DMG，不能称完整发行。
 
