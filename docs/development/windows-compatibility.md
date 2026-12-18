@@ -1,6 +1,24 @@
 # Windows 兼容性与启动排障
 
-## 2026-12-18 2.1.6 当前候选的关闭异常
+## 2026-12-18 2.1.6 当前回执与待验收边界
+
+工作分支 `aime/1797486194-wiki-retrieval` 已推送 `b6954872323e022b147df22e33d72c11c6a8ea4b`，仅补测试中的真实未启动 Window；产品修复及 `v2.1.6` 标签仍为 `571e119`。main 保持 `735f6d4`、尚未合并，2.1.6 为无资产草稿（id `486752485`），稳定 2.1.5 未改。后续候选的最终 SHA 和新 run 尚未核定，不以旧 `16c7e24` 代称当前候选。
+
+完整运行 [50185979746](https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/50185979746)，attempt 1、SHA `571e119`，最终 failure，三个发布作业 skipped。三端完整测试的失败均为旧 `test_client_lifecycle` 替身缺少 `run_js`：Linux 1 failed / 4373 passed / 27 skipped / 1417 subtests，Mac 1 failed / 4376 passed / 24 skipped / 1417 subtests，Windows 2 failed / 4361 passed / 38 skipped / 1427 subtests。补齐后本地完整 4373 passed / 28 skipped / 1417 subtests，309.79 秒，关联 92 项 / 59 子测试通过；最终三端仍须重跑。当前扫描通过，834 个历史提交无秘密命中，文档 19 份 / 164 链接通过，均不代替后续候选的检查。
+
+同轮 Windows 构建成功：原 canonical spec 与 `normal` 门禁指纹保持，真实冻结 EXE 无参数 clean、corrupt-cache 均读到主屏正文与真实 bridge，正常关窗退出 0、自有子进程回收。Inno Setup 实际编译 19.891 秒，中文空格路径首装与同版本覆盖共两次安装，安装后 `normal` 两场景通过；旧资料、配置和资源匹配保留。包内 Office、MCP、credential、runtime_logs、campus 检查及独立拒写目录 fallback 恢复通过。这些结果证明本轮的对应路径，不代表全部原生门禁通过。
+
+唯一原生失败为 Medium：clean 和 corrupt-cache 的 bootstrap 通过，第三次 corrupt-cache 在 `page/wrong_target` 退出，正文和 bridge 未读到。三个 EXE 真实 token=8192、非管理员/非提升，主窗可见，未匹配 CLR 事件；空事件不能证明不存在所有故障。自有进程已回收，父权限和策略保持，不把 CI 专用权限策略带入产品。该轮失败目录内容未保存，不能据退出分类推断原 URL 或唯一现场根因。
+
+另已独立确证验证器首次目标回读的竞态：目录精确发现预期 URL 后，`Target.getTargetInfo` 的同 ID/type 首次 `about:blank` 被立即报为 `wrong_target`，只一次调用且仍余 2999ms。已有渲染期等待未覆盖该前置分支。最小源码修复与关联验证已完成并冻结：仅在原 deadline 内等待同 ID、`page` 类型的首次空白过渡，补固定布尔/枚举净化状态，严格 identity/type、foreign URL、正文/bridge 条件及预算保持。Medium 只保存精确白名单，发行消费器严格核新增布尔证据，缺字段、错误类型和 unknown 继续拒绝。
+
+最后关联 349 passed / 384 subtests，10.02 秒，保留一条旧 ZIP warning；11 项定向用例旧红新绿。真实本机 WebSocket/CDP 已按空白→精确 TargetInfo→正文→bridge→正常关闭与回收完成，但不等于新同轮 Windows 原生结果。新 `normal` SHA256 为 `2fec058104b33eaeb748fbe2efc35cd3dfe7f708fd30d3e726938b651aae016b`，诊断 pin 同步，canonical spec 未改；`571e119` 旧轮原指纹保持历史事实。新候选仍待同轮原生验收；独立红例不能证明旧 Medium 失败必由空白过渡引起，也不能宣称朋友机器已修复。
+
+正确 PC 已保留完整日志 `/private/tmp/sjtu-216-20261218/final-571e119-50185979746/` 和 Windows 内部归档 `/private/tmp/sjtu-216-20261218/individual-571e119-50185979746-windows-release/`。`windows-campus-frozen-release` 已核 Actions digest、CRC，SHA256 为 `54c5cab59378e7e72d5d9b278cdbd53924446c912ad64b5515ae149c685f374a`；内部归档不等于公开资产。447 原 MD/原件保留，Wiki 实际覆盖仅 1/345，跨文件最终模型回答仍 failed。最终同提交 Win/Mac、安装与恢复、资料保留及公开资产独立下载全部通过后才发布，同版本失败重试不递增版本。
+
+下面均为历史记录，旧“当前”或“下一候选”只对应记录当时状态。
+
+## 2026-12-18 2.1.6 候选 16c7e24 的关闭异常（历史）
 
 同提交 16c7e24 的完整运行 50162470549 最终 failure。Windows 源码宿主全部 15 项、完整测试 4232 项与 1426 子测试通过；冻结 EXE 的校园浏览器、Office、MCP 通过。正常无参数 clean 主窗已读到正文与 bridge，但关窗退出 0xE0434352；message=1、Wait=0、active_processes=0、退出码可读且仍余 104406ms，排除本次消息失败或期限不足。Setup、Medium、拒写目录检查尚未执行，具体 CLR 栈仍未知，文件拖放专项修复不能视为整个退出问题已解决。
 

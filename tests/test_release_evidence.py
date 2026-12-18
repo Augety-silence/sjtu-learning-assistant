@@ -61,7 +61,7 @@ def synthetic_windows_reports(version, application_sha, frontend_sha, ffmpeg_sha
                "empty_learning_tables": True, "settings_json_present": False}
     launch = {key: True for key in ("ok", "normal_gui_invoked", "argv_no_parameters", "app_shell",
               "bridge_ready", "real_bridge_readback", "window_and_page_owned", "normal_closed", "owned_children_reaped")}
-    launch.update(stage="complete", reason="ok", profile=profile)
+    launch.update(stage="complete", reason="ok", profile=profile, target_info_initial_blank=False)
     clean = dict(copy.deepcopy(launch), executable_sha256=application_sha, frontend_sha256=frontend_sha,
                  synthetic_only=True, cache_seed="none")
     corrupt = dict(copy.deepcopy(clean), cache_seed="null_after_normal_bootstrap",
@@ -620,6 +620,41 @@ class ReleaseAssetTests(unittest.TestCase):
             with self.subTest(missing=field), self.assertRaises(ValueError):
                 assets.validate_normal_startup(value, *arguments)
         with self.assertRaises(ValueError): assets.validate_normal_startup({"ok": True}, *arguments)
+
+    def test_normal_reports_accept_current_exact_boolean_initial_blank_metadata(self):
+        valid = self.native_fixtures["normal_startup"]
+        arguments = (self.version, valid["executable_sha256"], valid["frontend_sha256"])
+        for path in (("clean",), ("corrupt-cache",), ("corrupt-cache", "bootstrap")):
+            for observed in (False, True):
+                value = copy.deepcopy(valid)
+                case = value["cases"][path[0]]
+                if len(path) == 2:
+                    case = case[path[1]]
+                case["target_info_initial_blank"] = observed
+                with self.subTest(path=path, observed=observed):
+                    assets.validate_normal_startup(value, *arguments)
+
+    def test_normal_reports_reject_initial_blank_wrong_types_missing_and_unknown_fields(self):
+        valid = self.native_fixtures["normal_startup"]
+        arguments = (self.version, valid["executable_sha256"], valid["frontend_sha256"])
+        mutations = [("wrong-type", replacement) for replacement in (0, 1, "false", None, [], {})]
+        mutations += [("missing", None), ("unknown", {"arbitrary_extra": True}),
+                      ("unknown", {"target_info_mismatch": "url"}),
+                      ("unknown", {"target_url": "https://private.invalid/"})]
+        for path in (("clean",), ("corrupt-cache",), ("corrupt-cache", "bootstrap")):
+            for kind, replacement in mutations:
+                value = copy.deepcopy(valid)
+                case = value["cases"][path[0]]
+                if len(path) == 2:
+                    case = case[path[1]]
+                if kind == "missing":
+                    case.pop("target_info_initial_blank")
+                elif kind == "unknown":
+                    case.update(replacement)
+                else:
+                    case["target_info_initial_blank"] = replacement
+                with self.subTest(path=path, kind=kind, replacement=replacement), self.assertRaises(ValueError):
+                    assets.validate_normal_startup(value, *arguments)
 
     def test_setup_reports_require_installed_main_backend_and_preservation(self):
         valid = self.native_fixtures["setup"]

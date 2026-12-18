@@ -711,6 +711,25 @@ def test_unknown_exception_names_and_messages_are_not_reported():
     assert medium.safe_error_info(error) == dict(error_type='Exception', winerror=5)
 
 
+@pytest.mark.parametrize('mismatch', ['shape', 'identity', 'type', 'url'])
+def test_failed_worker_preserves_only_fixed_target_info_states(mismatch):
+    state = dict(target_info_initial_blank=True, target_info_mismatch=mismatch,
+                 target_url='https://private.invalid/', target_id='private-target')
+    value = dict(**state, native_proof=dict(cases={'corrupt-cache': state}))
+    result = medium.safe_failed_worker_evidence(value)
+    expected = dict(target_info_initial_blank=True, target_info_mismatch=mismatch)
+    assert result == dict(**expected, native_proof=dict(cases={'corrupt-cache': expected}))
+    assert 'private' not in json.dumps(result)
+
+
+@pytest.mark.parametrize('blank,mismatch', [(1, 'https://private.invalid/'), ('true', True),
+    (None, {'url': 'private'}), ([], 'private-target')])
+def test_failed_worker_rejects_target_info_wrong_types_or_arbitrary_values(blank, mismatch):
+    state = dict(target_info_initial_blank=blank, target_info_mismatch=mismatch)
+    value = dict(**state, native_proof=dict(cases={'corrupt-cache': state}))
+    assert medium.safe_failed_worker_evidence(value) == dict(native_proof=dict(cases={'corrupt-cache': {}}))
+
+
 def test_control_words_report_only_fixed_booleans():
     assert medium.fixed_control_flags('正在检查本地界面，界面启动失败；private-user-path') == dict(loading_text=True, failure_text=True)
     assert 'private-user' not in json.dumps(medium.fixed_control_flags('private-user-path'))

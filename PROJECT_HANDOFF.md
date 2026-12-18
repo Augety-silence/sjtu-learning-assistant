@@ -1,4 +1,28 @@
-# 2026-12-18 2.1.6 候选 16c7e24 的完整回执（当前）
+# 2026-12-18 2.1.6 当前接续：571e119 原生回执与待验收修复
+
+当前工作分支为 `aime/1797486194-wiki-retrieval`，已推送 `b6954872323e022b147df22e33d72c11c6a8ea4b`；该提交仅补齐测试中的真实未启动 Window，产品修复仍为 `571e119`。main 仍为 `735f6d44181b1554add30e1a7484da5f864983b3`，尚未合并。`v2.1.6` 标签仍指向 `571e119`，Release 为无资产草稿（id `486752485`）；稳定 2.1.5 未改。后续验收器源码修复与关联验证已完成并冻结，尚无已核最终候选 commit 或新 run，不预填身份，不递增版本。
+
+完整运行 [50185979746](https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/50185979746)，attempt 1、SHA `571e119`，最终 `failure`，三个发布作业均 `skipped`。Linux 为 1 failed / 4373 passed / 27 skipped / 1417 subtests，Mac 为 1 failed / 4376 passed / 24 skipped / 1417 subtests，Windows 为 2 failed / 4361 passed / 38 skipped / 1427 subtests；失败均来自旧 `test_client_lifecycle` 测试替身缺少 `run_js`，不能把三端完整测试记为通过。补齐真实 Window 后，本地完整结果为 4373 passed / 28 skipped / 1417 subtests，309.79 秒，关联 92 项 / 59 子测试通过；这不替代新的三端 CI。当前秘密扫描通过，834 个历史提交扫描无命中，文档 19 份 / 164 个链接检查通过；最终候选仍须重验。
+
+该轮 Windows 构建成功，以下均属于同一 `571e119` 冻结包的实际结果：
+
+- 真冻结 EXE 无参数 `normal` 的 clean、corrupt-cache 两场景均读到主屏正文、真实 bridge，正常关窗退出 0，自有子进程回收。
+- Inno Setup 实际编译用时 19.891 秒；中文空格安装路径完成首装及同版本覆盖（两次安装），安装后 `normal` 的两场景均通过，旧学习资料、配置及资源匹配保留。
+- 包内 Office、MCP、credential、runtime_logs、campus 检查通过；独立拒写目录 fallback 恢复通过。原 `normal` 门禁指纹 `a521…` 与 canonical spec 指纹 `4083…` 保持。
+
+唯一原生失败来自 Medium 流程：clean 与 corrupt-cache 的 bootstrap 已通过，第三次 corrupt-cache 停在 `page/wrong_target`，未读到正文或 bridge。三个 EXE 的实际 token 均为 8192、非管理员、非提升，主窗可见；未采到匹配 CLR 事件不证明所有故障均不存在。自有进程已回收，父权限和策略保持。不能由 `normal`、Setup 或 fallback 的通过扩大成整个 Windows 包通过，也不能把缺少页面结果当作 CLR 故障已复发的证据。
+
+当前另已确证 `normal` 验证器的一条独立竞态：目录发现精确目标 URL 后，首次 `Target.getTargetInfo` 返回同 ID、同 `page` 类型的 `about:blank` 即报 `wrong_target`，仅调用一次且仍余 2999ms；原渲染期空白页等待未覆盖这个更早分支。最小源码修复与关联验证现已完成并冻结：在原 deadline 内等待首次同 ID/type 的空白过渡，严格 identity、type 和 foreign URL 失败条件保持，补固定布尔/枚举净化状态，不放宽正文、bridge 或总预算。Medium 只保存精确白名单；发行消费器严格校验新增布尔证据，缺字段、错误类型或 unknown 均拒绝。
+
+最后关联验证为 349 passed / 384 subtests，10.02 秒，仅保留一条旧 ZIP warning；11 项定向用例已完成旧红新绿。真实本机 WebSocket/CDP 验证按空白→精确 TargetInfo→正文→bridge→正常关闭与自有进程回收完成；这是本机协议链路验证，尚待新候选同轮 Windows 原生验收。新 `normal` 文件完整 SHA256 为 `2fec058104b33eaeb748fbe2efc35cd3dfe7f708fd30d3e726938b651aae016b`，诊断 pin 已同步，canonical spec 未改；上方 `571e119` 原生回执中的 `a521…` 仍是该旧轮指纹。失败那轮的目录内容没有保存，不能断言该次 Medium 就是空白过渡，也不能声称朋友现场的唯一根因已解决。
+
+原始完整日志在正确 PC 的 `/private/tmp/sjtu-216-20261218/final-571e119-50185979746/`；已核 Actions digest 和 CRC 的 Windows 内部归档在 `/private/tmp/sjtu-216-20261218/individual-571e119-50185979746-windows-release/`。`windows-campus-frozen-release` 归档 SHA256 为 `54c5cab59378e7e72d5d9b278cdbd53924446c912ad64b5515ae149c685f374a`。这些是内部回执，尚无 2.1.6 公开资产或独立公开下载结果。
+
+447 个原 MD/原件、其他 worktree 和日常 Mac 安装保留。生产 Wiki 的已核覆盖仍仅 1/345，回归分析两问的实际来源读取通过；两份数据库来源的 Wiki 构建、独立审校与读取通过，跨文件最终模型回答仍 `failed`，不能扩大成全库问答成功。下一最终候选须同提交完成 Win/Mac 冻结、普通及 Medium 启动、安装与拒写/损坏缓存恢复、资料保留、当前和历史秘密检查，再核公开资产独立下载；源码推送、原生验收及 Release 成功分别确认。
+
+下方全部为历史过程，旧“当前”“下一轮”“尚待”等仅指各自记录时点；最新状态以本节及后续新增的已核同轮回执为准。
+
+# 2026-12-18 2.1.6 候选 16c7e24 的完整回执（历史）
 
 本轮发行候选和未公开 `v2.1.6` 标签绑定 `16c7e247d80478260cae9f4cfe7cdf3e848889f3`，后续诊断沿用原工作分支，main 保持 `735f6d4`。完整运行 [50162470549](https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/50162470549)，attempt 1，最终 failure；三个发布作业全部 skipped，2.1.6 继续为草稿。
 
@@ -54,7 +78,7 @@ a1e64fc的独立运行50181973357仍在clean关窗failure，PID2664，正文/实
 
 稳定2.1.5、其他worktree、447原MD/原件、日常Mac安装保留。下面各阶段“当前”指当时历史过程；当前结论以本节及后续同轮结果为准。
 
-# 2026-12-18 2.1.6 最终门禁接续（当前）
+# 2026-12-18 2.1.6 最终门禁接续（历史）
 
 版本固定 2.1.6，工作分支 `aime/1797486194-wiki-retrieval`。产品与验收器候选 `021daeb520230324367f6cb07a0d4384a31fab0b` 已推送，main 未合并。正式 2.1.6 仍为草稿，稳定 2.1.5、其他 worktree、447 个原 MD/原件及日常 Mac 安装保留。下面历史过程的“本轮未推送”等描述仅对应当时阶段。
 
@@ -78,9 +102,9 @@ fb20867 的 run 50113440037 中 release-checks 成功；Mac 全量前端为 1495
 
 用户确认 Windows Setup 安装正常，直接 EXE/便携方式启动存在现场问题。本轮沿用工作分支并行审阅同步通知、Canvas 已配置引导、AI 连通性和 Windows 启动。版本只升一次到 2.1.6；源码、原生验收、公开发布分别记录，失败不增加版本。所有其他 worktree 和生产资料保留。
 
-# 当前开发与发行交接
+# 历史开发与发行交接
 
-## 2026-12-17 第二阶段 Wiki 检索接续（当前）
+## 2026-12-17 第二阶段 Wiki 检索接续（历史）
 
 当前公开版本仍为 **2.1.5**，main 起点为 `735f6d44181b1554add30e1a7484da5f864983b3`。本轮工作分支 `aime/1797486194-wiki-retrieval`，正确本机工程 `/Users/bytedance/Projects/sjtu-sso-2.1.0`；原工作区干净，其他工作区保留。完整变更、来源范围、真实轨迹和剩余验收见 [第二阶段记录](docs/development/wiki-retrieval-stage2.md)。本节覆盖历史 217/345 的当前覆盖假设，不覆盖 v2.1.5 已完成发行的历史证据。
 
@@ -132,7 +156,7 @@ fb20867 的 run 50113440037 中 release-checks 成功；Mac 全量前端为 1495
 
 已更新正常/Applications安装版，严格签名、ZIP解包比对与隔离启动自检通过；278前端文件与构建一致，11配置SHA不变。真实安装窗口1280×820与960×673验证执行记录按钮，实际高度29px，点击可打开侧栏，完成后恢复常用窗口。第一次坐标点击落到另一已有运行会话，改用原生AXPress准确选择短历史；未发送新任务或停止已有任务。截图/回执在/private/tmp/sjtu-notice-align-20261214。临时安装副本与限时防休眠作业结束后清理；未推送或云端部署。本轮未另跑HTTP/直接file，Windows/触控仍待。
 
-## 2026-12-14 长输入与缺失回复修复（当前）
+## 2026-12-14 长输入与缺失回复修复（历史）
 
 接续干净 HEAD a19e245adc32279b270eac8b879365071bf61578，分支/origin保持。源码本地提交01217dfe07222bead0482afe934dbebda3d6f865与41e7285d44f0edb54ecb08534d8b7995c36396e5，版本保持2.1.4；未推送、未云端部署。交互Agent独占View/API及对应测试，界面Agent独占Markdown/Bubble及对应测试，主Agent独占Composer及其测试、整合、Git、安装和四份维护文档。所有协作者已冻结，不覆盖其他工作。
 
@@ -144,7 +168,7 @@ fb20867 的 run 50113440037 中 release-checks 成功；Mac 全量前端为 1495
 
 回执：/private/tmp/sjtu-long-input-20261214/verification-final.json、native-final.json、full-test-final.log及install-final/mainline-installation.json。正常软件验收与合成回归分别记录；本轮未另跑HTTP/直接file。现场日志/当前内存样本不足以证明原始峰值内存耗尽，原始空结果上游成因仍未确定；修复不宣称恢复历史未保存的回答。Windows与触控未验。限时防休眠作业结束后移除，不永久修改节能设置。
 
-## 2026-12-13 安装版引导与历史备份清理（当前）
+## 2026-12-13 安装版引导与历史备份清理（历史）
 
 用户本轮明确要求在 App 内使用引导、部署到本机并删除 App 历史备份，覆盖上一节“不替换安装版”的边界。接续实际 HEAD `9aefe10f55ba0f43327cdf771e6373b124221441`，分支/origin保持，起点工作区与索引为空。源码本地提交 `fb67d7a64e0d4ae23c1be25cb23a21d0d16a76a3`，版本保持 2.1.4；没有推送、云端部署或真实申请提交。
 
@@ -188,7 +212,7 @@ Canvas 经交大托管官方 OAuth 与 Developer Keys 文档核证：多用户�
 
 
 
-## 2026-12-08 本机下一轮多Agent消融（当前）
+## 2026-12-08 本机下一轮多Agent消融（历史）
 
 用户明确要求“本地多开agent进行下一次消融测试”。主Agent及三个实际启动的worker均先在本机执行五项Git检查并阅读指定五份交接文件；固定路径/顶层为/Users/bytedance/Projects/sjtu-sso-2.1.0，origin为https://github.com/Augety-silence/sjtu-learning-assistant.git，沿用aime/1796044800-sso-210。起点655bfffbf9c66b4c50c684e5579cdfdc2db0e2bc，初始工作区干净；保留此前全部工作。11个源码/测试文件已仅本机提交为 **7acbc167867bcdffcaeb0172954ef70f3c65a17c**，源码保持2.1.4。
 
@@ -239,7 +263,7 @@ Canvas 经交大托管官方 OAuth 与 Developer Keys 文档核证：多用户�
 
 本机基线生产源码为2795f4b749f44102ad7f7346044ef0e273c432e8，测试修复为b42f7b3b93835e61f9448c538a184eab6038e1d4；两提交差异重新核对仅tests/test_video_slide_cache.py。完整本机测试、构建、实际正常软件读取/原文/焦点/生命周期已完成，详见下节，不将此前计数当作本次新测试。本次收尾仅提交五份现有维护文档；最终本机维护HEAD由包含本节的提交和git rev-parse HEAD定位，工作区在提交后回读。最近已完成的远端回读仍为b42f7b3（当时0/0），此后按用户要求暂停联网核对和推送，维护提交仅在本机；云端恢复另按后续用户要求执行。
 
-## 2026-12-08 截图反馈修复：复合输入、原文与全局图标（当前）
+## 2026-12-08 截图反馈修复：复合输入、原文与全局图标（历史）
 
 用户实际截图补充：搜索框内又套一圈输入框、社区原始来源点击出现“请求包含不支持的参数”、全局同类分享图标需换小箭头。已在唯一固定主仓库完成源码 **2795f4b749f44102ad7f7346044ef0e273c432e8**，原origin/分支正常fetch/merge/push，无并发新增远端提交，无强推。保留此前5ed8700及其他工作，版本仍2.1.4。
 
@@ -646,7 +670,7 @@ file宿主及嵌套页面改用继承宿主来源的srcdoc；HTTP保留已验证
 另核对旧GitHub run48039235293，SHA仍b42f7b3：已completed/failure，6jobs success，macos-app completed/cancelled且steps为空；Windows App已成功，旧“Mac queued/Windows in_progress”记录仅是暂停前历史状态。未重跑旧CI，不将该CI归到本轮源码；本轮无fetch/push、新CI、安装或部署。云端读取回执留仓库外，任务状态核对不等于报告全部结论已复核。正常软件仍2.1.4及此前2795f4b安装基线。临时服务已停止、会话收尾归还；源码与维护只在本机提交，维护HEAD由最终git回读定位，最终未提交变更为0。
 
 
-## 2026-12-09 本机真实节选与完整交互演示（当前接续）
+## 2026-12-09 本机真实节选与完整交互演示（历史接续）
 
 本轮基于维护 `1ea06170e3bc32ae49f6d34248a6f857f4c7a92b` 和源码 `4be61c6e2b5c113ae2212d593c4435517002a5e2`，固定 `/Users/bytedance/Projects/sjtu-sso-2.1.0`、origin `https://github.com/Augety-silence/sjtu-learning-assistant.git` 和分支 `aime/1796044800-sso-210`。开始与提交前重新核对 HEAD/origin/分支/状态；初始工作区干净。已阅读指定五份接续文档。源码提交 **980c12af357315ab2db69ff023d4ac7d146114b7**，21个源码/测试文件仅本机提交；四份既有维护文档由本节所在维护提交接续，最终HEAD用本机Git回读定位。
 
@@ -1117,7 +1141,7 @@ InfoTooltip仅打开时创建portal；AI浮层在入口移出DOM或祖先隐藏�
 安装前后296任务、328消息、68会话完整记录哈希及5份配置哈希一致，数据库quick_check=ok。原有11月21日running历史记录保留；当前模型在途/排队请求均为0。版本2.1.4不变，本轮未push或云发布。证据目录/private/tmp/aime-ui-cleanup-20261215。
 
 
-## 2026-12-16 新手实际配置引导（当前）
+## 2026-12-16 新手实际配置引导（历史）
 
 以校园登录、Canvas课程连接、AI API和首次连接确认四步替换旧七步巡览。官方网页在引导内打开；步骤、来源、URL、模型和密钥草稿在返回时保留；返回配置定位密钥输入。保存后执行真实验证，验证成功只解锁手动下一步；打开网页、保存和验证时锁定切步，暂存退出保留进度。仅保存非敏感界面进度。旧completed碰到明确双空白配置或首次读取失败时回到第1步，主动later仍保留。
 

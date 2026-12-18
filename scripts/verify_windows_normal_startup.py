@@ -35,9 +35,10 @@ REASONS = frozenset({'unsupported_environment', 'invalid_input', 'resources_chan
                      'credentials_present', 'normal_close_failed', 'cleanup_failed',
                      'profile_invalid', 'sqlite_invalid', 'unexpected_failure'})
 CLOSE_PHASES = frozenset({'identity', 'message', 'drain', 'exit_wait', 'exit_code', 'complete'})
+TARGET_INFO_MISMATCHES = frozenset({'shape', 'identity', 'type', 'url'})
 LAUNCH_BOOL_FIELDS = frozenset({'argv_no_parameters', 'app_shell', 'bridge_ready', 'real_bridge_readback',
                                'window_and_page_owned', 'normal_closed', 'owned_children_reaped',
-                               'client_closed', 'close_process_exit_available'})
+                               'client_closed', 'close_process_exit_available', 'target_info_initial_blank'})
 LAUNCH_INT_FIELDS = frozenset({'executable_pid', 'close_remaining_ms', 'close_message_return', 'close_message_winerror',
                               'close_active_processes', 'close_wait_result', 'close_wait_winerror',
                               'close_process_exit_winerror', 'close_process_exit_code', 'cleanup_winerror'})
@@ -53,7 +54,8 @@ def safe_launch_evidence(value):
               if key in LAUNCH_BOOL_FIELDS and type(item) is bool
               or key in LAUNCH_INT_FIELDS and type(item) is int}
     for key, allowed in (('close_phase', CLOSE_PHASES), ('cleanup_stage', STAGES),
-                         ('cleanup_reason', REASONS), ('cleanup_error_type', ERROR_TYPES)):
+                         ('cleanup_reason', REASONS), ('cleanup_error_type', ERROR_TYPES),
+                         ('target_info_mismatch', TARGET_INFO_MISMATCHES)):
         if type(value.get(key)) is str and value[key] in allowed:
             result[key] = value[key]
     return result
@@ -630,7 +632,7 @@ def run_launch(application, index, root, private, deadline, *, native_factory=Ow
     failure = None
     progress = dict(argv_no_parameters=False, app_shell=False, bridge_ready=False,
                     real_bridge_readback=False, window_and_page_owned=False, normal_closed=False,
-                    owned_children_reaped=False, client_closed=True)
+                    owned_children_reaped=False, client_closed=True, target_info_initial_blank=False)
 
     def cleanup_error(error):
         # 次级清理失败仍使门禁失败，但不能覆盖较早的原生关闭首因。
@@ -666,10 +668,24 @@ def run_launch(application, index, root, private, deadline, *, native_factory=Ow
                 time.sleep(min(0.1, remaining(deadline, stage)))
         client = cdp_factory(target['webSocketDebuggerUrl'], port, deadline)
         progress['client_closed'] = False
-        info = client.call('Target.getTargetInfo', {}, 'page').get('targetInfo')
-        if (type(info) is not dict or info.get('targetId') != target['id']
-                or str(info.get('url', '')).split('#')[0] != url or info.get('type') != 'page'):
-            raise GateError('page', 'wrong_target')
+        while True:
+            remaining(deadline, 'page')
+            info = client.call('Target.getTargetInfo', {}, 'page').get('targetInfo')
+            mismatch = ('shape' if type(info) is not dict else
+                        'identity' if info.get('targetId') != target['id'] else
+                        'type' if info.get('type') != 'page' else None)
+            if mismatch is not None:
+                progress['target_info_mismatch'] = mismatch
+                raise GateError('page', 'wrong_target')
+            info_url = str(info.get('url', '')).split('#')[0]
+            if info_url == url:
+                break
+            if info_url != 'about:blank':
+                progress['target_info_mismatch'] = 'url'
+                raise GateError('page', 'wrong_target')
+            # 只等待同 ID、同 page 类型的初始空白过渡，不增加原共享期限。
+            progress['target_info_initial_blank'] = True
+            time.sleep(min(.1, remaining(deadline, 'page')))
         progress['window_and_page_owned'] = True
         stage = 'render'
         expected_url_seen = False
@@ -744,17 +760,19 @@ def run_launch(application, index, root, private, deadline, *, native_factory=Ow
     return {'ok': True, 'stage': 'complete', 'reason': 'ok', 'normal_gui_invoked': True,
             'argv_no_parameters': True, 'app_shell': True, 'bridge_ready': True,
             'real_bridge_readback': True, 'window_and_page_owned': True,
-            'normal_closed': True, 'owned_children_reaped': True, 'profile': profile}
+            'normal_closed': True, 'owned_children_reaped': True, 'profile': profile,
+            'target_info_initial_blank': progress['target_info_initial_blank']}
 
 
 def validate_launch_result(value):
     flags = {'ok', 'normal_gui_invoked', 'argv_no_parameters', 'app_shell', 'bridge_ready',
              'real_bridge_readback', 'window_and_page_owned', 'normal_closed', 'owned_children_reaped'}
     allowed = flags | {'stage', 'reason', 'profile', 'executable_sha256', 'frontend_sha256',
-                       'synthetic_only', 'cache_seed', 'bootstrap', 'cache_preserved'}
+                       'synthetic_only', 'cache_seed', 'bootstrap', 'cache_preserved', 'target_info_initial_blank'}
     if (type(value) is not dict or set(value) - allowed or any(value.get(key) is not True for key in flags)
             or value.get('stage') != 'complete' or value.get('reason') != 'ok'
-            or type(value.get('profile')) is not dict):
+            or type(value.get('profile')) is not dict
+            or 'target_info_initial_blank' in value and type(value['target_info_initial_blank']) is not bool):
         raise GateError('complete', 'invalid_response')
     profile = value['profile']
     if (set(profile) != {'version', 'line', 'database_seed', 'sqlite_integrity', 'sqlite_revision',

@@ -149,12 +149,13 @@ def validate_normal_startup(value, version, application_sha, frontend_sha):
     """消费真实 main 门禁；CLI bootstrap 和 reject-only 前端不能替代。"""
     flags = {"ok", "normal_gui_invoked", "argv_no_parameters", "app_shell", "bridge_ready",
              "real_bridge_readback", "window_and_page_owned", "normal_closed", "owned_children_reaped"}
-    base = flags | {"stage", "reason", "profile"}
+    base = flags | {"stage", "reason", "profile", "target_info_initial_blank"}
     def launch(case, *, enriched=False, corrupt=False):
         expected = base | ({"executable_sha256", "frontend_sha256", "synthetic_only", "cache_seed"} if enriched else set())
         if corrupt:
             expected |= {"bootstrap", "cache_preserved"}
         require(type(case) is dict and set(case) == expected and all(case[key] is True for key in flags)
+                and type(case["target_info_initial_blank"]) is bool
                 and case["stage"] == "complete" and case["reason"] == "ok", "Incomplete real Windows normal startup")
         profile = case["profile"]
         require(type(profile) is dict and set(profile) == {"version", "line", "database_seed", "sqlite_integrity",

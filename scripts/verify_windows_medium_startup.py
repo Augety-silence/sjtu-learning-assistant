@@ -675,7 +675,7 @@ def safe_failed_worker_evidence(value):
             return None
         if type(data) is bool or type(data) is int:
             return data
-        if type(data) is str and (data in normal.STAGES | normal.REASONS | normal.CLOSE_PHASES
+        if type(data) is str and (data in normal.STAGES | normal.REASONS | normal.CLOSE_PHASES | normal.TARGET_INFO_MISMATCHES
                 or data in {'windows_normal_startup', 'initial', 'gui', 'clean', 'corrupt-cache',
                             'mapping_failure', 'initialization_failure', 'navigation_failure',
                             'PermissionError', 'OSError', 'TimeoutError', 'RuntimeError', 'ValueError',
@@ -691,6 +691,7 @@ def safe_failed_worker_evidence(value):
             'owned', 'visible', 'expected_title', 'expected_application', 'winforms', 'dialogs', 'startup_events',
             'code', 'native_proof', 'original_policy_noop', 'normal_closed', 'owned_children_reaped',
             'argv_no_parameters', 'app_shell', 'bridge_ready', 'real_bridge_readback', 'window_and_page_owned',
+            'target_info_initial_blank', 'target_info_mismatch',
             'strict_window_seen', 'listener_owned', 'render_ready', 'binary_version_matches',
             'error_type', 'winerror', 'cleanup_error_type', 'cleanup_winerror', 'secondary_error_type',
             'secondary_winerror', 'temporary_directory_cleaned', 'controller_policy_expected',
@@ -709,6 +710,8 @@ def safe_failed_worker_evidence(value):
             'close_process_exit_winerror', 'cleanup_stage', 'cleanup_reason'}
         if type(data) is dict:
             return {key: cleaned for key, item in data.items() if key in allowed
+                    and (key != 'target_info_initial_blank' or type(item) is bool)
+                    and (key != 'target_info_mismatch' or type(item) is str and item in normal.TARGET_INFO_MISMATCHES)
                     and (cleaned := clean(item, depth + 1)) is not None}
         if type(data) is list:
             return [cleaned for item in data[:32] if (cleaned := clean(item, depth + 1)) is not None]
@@ -723,7 +726,9 @@ def safe_failed_worker_evidence(value):
             'close_process_exit_available', 'close_process_exit_code', 'close_phase', 'close_message_return',
             'close_wait_result', 'close_wait_winerror', 'close_process_exit_winerror', 'client_closed',
             'cleanup_stage', 'cleanup_reason')
-    return {key: clean(value[key]) for key in keys if key in value}
+    result = {key: clean(value[key]) for key in keys if key in value}
+    result.update(clean({key: value[key] for key in ('target_info_initial_blank', 'target_info_mismatch') if key in value}))
+    return result
 
 
 def binary_version(application):

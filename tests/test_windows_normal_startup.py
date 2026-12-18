@@ -146,6 +146,117 @@ def test_windows_isolation_matches_native_userprofile_appdata_layout(tmp_path, m
     assert 'foreign-local-data' not in env.values()
 
 
+def test_initial_target_info_blank_then_expected_url_preserves_protocol_order(tmp_path):
+    bundle, index = fixture_bundle(tmp_path)
+    calls = []
+    class Client(FakeCDP):
+        def __init__(self, *args):
+            super().__init__(*args)
+            self.info_calls, self.deadline = 0, args[2]
+        def call(self, method, params, stage):
+            assert (method, params, stage) == ('Target.getTargetInfo', {}, 'page')
+            self.info_calls += 1
+            calls.append('info-blank' if self.info_calls == 1 else 'info-expected')
+            value = super().call(method, params, stage)
+            if self.info_calls == 1:
+                value['targetInfo']['url'] = 'about:blank'
+            return value
+        def evaluate(self, expression, stage):
+            calls.append(stage)
+            return super().evaluate(expression, stage)
+    natives, clients, services = fake_services(cdp_type=Client)
+    deadline = time.monotonic() + 3
+    result = gate.run_launch(bundle / 'SJTU Learning Assistant.exe', index, tmp_path / 'root',
+                             tmp_path / 'private', deadline, **services)
+    assert calls == ['info-blank', 'info-expected', 'render', 'bridge']
+    assert clients[0].deadline == deadline
+    assert result['target_info_initial_blank'] is True
+    assert result['app_shell'] and result['real_bridge_readback'] and result['normal_closed']
+    assert natives[0].cleanup_called and clients[0].closed
+    gate.validate_launch_result(result)
+
+
+def test_target_info_expected_url_requires_one_request_and_no_wait(tmp_path, monkeypatch):
+    bundle, index = fixture_bundle(tmp_path)
+    sleeps, calls = [], []
+    monkeypatch.setattr(gate.time, 'sleep', lambda seconds: sleeps.append(seconds))
+    class Client(FakeCDP):
+        def call(self, *args):
+            calls.append(args)
+            return super().call(*args)
+    _, _, services = fake_services(cdp_type=Client)
+    result = gate.run_launch(bundle / 'SJTU Learning Assistant.exe', index, tmp_path / 'root',
+                             tmp_path / 'private', time.monotonic() + 3, **services)
+    assert calls == [('Target.getTargetInfo', {}, 'page')]
+    assert not sleeps
+    assert result['target_info_initial_blank'] is False
+
+
+def test_initial_target_info_blank_forever_uses_shared_deadline_and_cleanup(tmp_path):
+    bundle, index = fixture_bundle(tmp_path)
+    class Client(FakeCDP):
+        def __init__(self, *args):
+            super().__init__(*args)
+            self.info_calls, self.deadline = 0, args[2]
+        def call(self, *args):
+            self.info_calls += 1
+            value = super().call(*args)
+            value['targetInfo']['url'] = 'about:blank'
+            return value
+        def evaluate(self, *_args):
+            raise AssertionError('页面身份未核验，不得读取正文或 bridge')
+    natives, clients, services = fake_services(cdp_type=Client)
+    started = time.monotonic()
+    deadline = started + .05
+    with pytest.raises(gate.GateError) as caught:
+        gate.run_launch(bundle / 'SJTU Learning Assistant.exe', index, tmp_path / 'root',
+                        tmp_path / 'private', deadline, **services)
+    assert (caught.value.stage, caught.value.reason) == ('page', 'timeout')
+    assert clients[0].deadline == deadline and time.monotonic() - started < 1
+    assert caught.value.evidence['target_info_initial_blank'] is True
+    assert not caught.value.evidence['window_and_page_owned']
+    assert natives[0].cleanup_called and clients[0].closed and not natives[0].normal_closed
+
+
+@pytest.mark.parametrize('initial_blank', [False, True])
+@pytest.mark.parametrize('mismatch', ['shape', 'identity', 'type', 'url'])
+def test_target_info_wrong_identity_type_or_url_is_rejected_without_extra_wait(tmp_path, monkeypatch, initial_blank, mismatch):
+    bundle, index = fixture_bundle(tmp_path)
+    sleeps = []
+    monkeypatch.setattr(gate.time, 'sleep', lambda seconds: sleeps.append(seconds))
+    class Client(FakeCDP):
+        def __init__(self, *args):
+            super().__init__(*args)
+            self.info_calls = 0
+        def call(self, *args):
+            self.info_calls += 1
+            value = super().call(*args)
+            if initial_blank and self.info_calls == 1:
+                value['targetInfo']['url'] = 'about:blank'
+            elif mismatch == 'shape':
+                value['targetInfo'] = None
+            elif mismatch == 'identity':
+                value['targetInfo'].update(targetId='private-other-target', url='about:blank')
+            elif mismatch == 'type':
+                value['targetInfo'].update(type='worker', url='about:blank')
+            else:
+                value['targetInfo']['url'] = 'https://private-foreign.invalid/'
+            return value
+        def evaluate(self, *_args):
+            raise AssertionError('错误身份不得进入正文或 bridge')
+    natives, clients, services = fake_services(cdp_type=Client)
+    with pytest.raises(gate.GateError) as caught:
+        gate.run_launch(bundle / 'SJTU Learning Assistant.exe', index, tmp_path / 'root',
+                        tmp_path / 'private', time.monotonic() + 3, **services)
+    assert (caught.value.stage, caught.value.reason) == ('page', 'wrong_target')
+    assert clients[0].info_calls == (2 if initial_blank else 1)
+    assert len(sleeps) == int(initial_blank)
+    assert caught.value.evidence['target_info_initial_blank'] is initial_blank
+    assert caught.value.evidence['target_info_mismatch'] == mismatch
+    assert 'private-' not in json.dumps(caught.value.evidence)
+    assert natives[0].cleanup_called and clients[0].closed and not natives[0].normal_closed
+
+
 @pytest.mark.parametrize('initial_bridge_ready', [False, True])
 def test_initial_about_blank_shell_false_transitions_to_expected_page_and_real_readback(tmp_path, initial_bridge_ready):
     bundle, index = fixture_bundle(tmp_path)
@@ -518,8 +629,20 @@ def test_launch_evidence_filters_types_unknown_fields_and_exception_text():
     evidence = gate.safe_launch_evidence(dict(close_phase='private-account', close_message_return='private-account',
         close_process_exit_available=1, close_process_exit_code=True, raw_path='/private-account',
         cleanup_error_type='private-account', cleanup_reason='private-account',
-        app_shell=True, normal_closed=False, close_wait_result=258, cleanup_stage='cleanup'))
+        app_shell=True, normal_closed=False, close_wait_result=258, cleanup_stage='cleanup',
+        target_info_initial_blank=1, target_info_mismatch='https://private.invalid/'))
     assert evidence == dict(app_shell=True, normal_closed=False, close_wait_result=258, cleanup_stage='cleanup')
+
+
+def test_launch_result_rejects_nonboolean_initial_blank_metadata(tmp_path):
+    bundle, index = fixture_bundle(tmp_path)
+    _, _, services = fake_services()
+    value = gate.run_launch(bundle / 'SJTU Learning Assistant.exe', index, tmp_path / 'root',
+                            tmp_path / 'private', time.monotonic() + 3, **services)
+    gate.validate_launch_result(value)
+    value['target_info_initial_blank'] = 1
+    with pytest.raises(gate.GateError, match='invalid_response'):
+        gate.validate_launch_result(value)
 
 
 def test_failed_launch_preserves_native_executable_pid_for_event_correlation(tmp_path):
@@ -577,6 +700,87 @@ def read_exact(sock, count):
             raise EOFError()
         result += block
     return result
+
+
+def test_real_local_cdp_target_info_transition_precedes_dom_and_bridge(tmp_path, monkeypatch):
+    bundle, index = fixture_bundle(tmp_path)
+    expected_url = gate.frontend_url(gate.file_hash(index)[:16])
+    listener = socket.socket()
+    listener.bind(('127.0.0.1', 0))
+    listener.listen(1)
+    listener.settimeout(2)
+    port = listener.getsockname()[1]
+    requests, errors = [], []
+
+    def send_response(connection, request, value):
+        payload = json.dumps({'id': request['id'], 'result': value}).encode('utf-8')
+        header = bytes((0x81, len(payload))) if len(payload) < 126 else bytes((0x81, 126)) + struct.pack('!H', len(payload))
+        connection.sendall(header + payload)
+
+    def server():
+        try:
+            connection, _ = listener.accept()
+            with connection:
+                connection.settimeout(2)
+                headers = b''
+                while b'\r\n\r\n' not in headers:
+                    block = connection.recv(4096)
+                    assert block
+                    headers += block
+                key = next(line.split(b':', 1)[1].strip() for line in headers.split(b'\r\n') if line.startswith(b'Sec-WebSocket-Key:'))
+                accept = base64.b64encode(hashlib.sha1(key + b'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest())
+                connection.sendall(b'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + b'\r\n\r\n')
+                for sequence in range(4):
+                    first, second = read_exact(connection, 2)
+                    assert first == 0x81 and second & 0x80
+                    size = second & 127
+                    if size == 126:
+                        size = struct.unpack('!H', read_exact(connection, 2))[0]
+                    elif size == 127:
+                        size = struct.unpack('!Q', read_exact(connection, 8))[0]
+                    assert size <= gate.MAX_MESSAGE
+                    mask, payload = read_exact(connection, 4), read_exact(connection, size)
+                    request = json.loads(bytes(byte ^ mask[offset % 4] for offset, byte in enumerate(payload)))
+                    requests.append(request)
+                    if sequence < 2:
+                        assert request['method'] == 'Target.getTargetInfo' and request['params'] == {}
+                        value = {'targetInfo': {'targetId': 'owned-page', 'type': 'page',
+                                 'url': 'about:blank' if sequence == 0 else expected_url}}
+                    else:
+                        assert request['method'] == 'Runtime.evaluate'
+                        assert request['params']['returnByValue'] and request['params']['awaitPromise']
+                        if sequence == 2:
+                            assert request['params']['expression'] == gate.RENDER_PROBE
+                            result = {'frontend_url': expected_url, 'app_shell': True, 'bridge_ready': True}
+                        else:
+                            assert "invoke('settings_status', {})" in request['params']['expression']
+                            assert "invoke('overview', {})" in request['params']['expression']
+                            result = {key: True for key in ('settings_ok', 'overview_ok', 'credentials_absent',
+                                'archive_isolated', 'ai_disabled', 'recording_disabled', 'local_credentials_ready', 'overview_empty')}
+                        value = {'result': {'value': result}}
+                    send_response(connection, request, value)
+                assert connection.recv(1) == b''
+        except Exception as error:
+            errors.append(error)
+        finally:
+            listener.close()
+
+    thread = threading.Thread(target=server, name='test-local-cdp-target-info')
+    thread.start()
+    natives, _, services = fake_services()
+    services['cdp_factory'] = gate.CDPClient
+    monkeypatch.setattr(gate, 'reserve_port', lambda: port)
+    try:
+        result = gate.run_launch(bundle / 'SJTU Learning Assistant.exe', index, tmp_path / 'root',
+                                 tmp_path / 'private', time.monotonic() + 3, **services)
+        assert result['target_info_initial_blank'] and result['app_shell'] and result['real_bridge_readback']
+        assert result['normal_closed'] and result['owned_children_reaped']
+    finally:
+        listener.close()
+        thread.join(3)
+    assert not errors and not thread.is_alive()
+    assert [request['method'] for request in requests] == ['Target.getTargetInfo', 'Target.getTargetInfo', 'Runtime.evaluate', 'Runtime.evaluate']
+    assert natives[0].normal_closed and natives[0].cleanup_called
 
 
 def test_local_cdp_client_handles_handshake_masked_request_events_ping_and_fragments():
