@@ -2,6 +2,7 @@
 """盘点、有限真实问答与显式已审批次恢复；报告仅保存到指定私有目录。"""
 from __future__ import annotations
 import argparse
+import copy
 import hashlib
 import json
 import os
@@ -48,18 +49,26 @@ class RecordingClient:
     supports_streaming = True
 
     def __init__(self, client, on_request=lambda: None):
-        self.client, self.requests = client, []
+        self.client, self.requests, self.responses = client, [], []
         self.on_request = on_request
 
     def chat_completion(self, messages, **kwargs):
-        self.requests.append(json.loads(json.dumps(messages)))
-        self.on_request()
-        return self.client.chat_completion(messages, **kwargs)
+        return self._invoke(self.client.chat_completion, messages, kwargs)
 
     def chat_completion_stream(self, messages, **kwargs):
+        return self._invoke(self.client.chat_completion_stream, messages, kwargs)
+
+    def _invoke(self, method, messages, kwargs):
         self.requests.append(json.loads(json.dumps(messages)))
         self.on_request()
-        return self.client.chat_completion_stream(messages, **kwargs)
+        try:
+            response = method(messages, **kwargs)
+        except Exception as error:
+            self.responses.append(dict(error_type=type(error).__name__,
+                partial_response=getattr(error, 'partial_response', None)))
+            raise
+        self.responses.append(json.loads(json.dumps(response)))
+        return response
 
 
 def file_hash(path):
@@ -79,6 +88,7 @@ def main():
     parser.add_argument('--isolated-wiki', type=Path)
     parser.add_argument('--source-id', action='append', default=[])
     parser.add_argument('--recover-course-id', default='', help='只从当前有效的已独立审校批次恢复指定课程发布，不调用模型。')
+    parser.add_argument('--import-reviewed-wiki', type=Path, help='显式导入同课程当前来源的单批已独立审校发布，不调用模型。')
     parser.add_argument('--max-steps', type=int, default=6)
     parser.add_argument('--max-tokens', type=int, default=4096)
     parser.add_argument('--timeout-seconds', type=int, default=300)
@@ -89,6 +99,9 @@ def main():
         parser.error('max-tokens 需为512到8192，max-steps需为1到6。')
     if not 1 <= args.timeout_seconds <= 600:
         parser.error('timeout-seconds 需为1到600。')
+    if args.import_reviewed_wiki and (args.isolated_wiki or args.recover_course_id or
+            not 1 <= len(args.source_id) <= 6 or len(set(args.source_id)) != len(args.source_id)):
+        parser.error('已审校导入需要1到6个不同source-id，不能同时隔离构建或恢复课程。')
     settings = SettingsStore().load()
     engine = create_engine('sqlite+pysqlite:///file:' + quote(str(DEFAULT_SQLITE_PATH)) + '?mode=ro&uri=true')
     knowledge = CompiledKnowledge(lambda: settings, APP_SUPPORT_DIR / 'local-projects.json', engine=engine)
@@ -120,6 +133,22 @@ def main():
         production_marker = wiki.marker
         manifest_before = file_hash(production_marker) if production_marker.is_file() else None
         manifest_state_before = wiki._state()
+        if args.import_reviewed_wiki:
+            from sjtu_learning_assistant.knowledge_documents import target_lock
+            selected = [document for document in catalog[1] if document['id'] in args.source_id]
+            if {document['id'] for document in selected} != set(args.source_id):
+                raise RuntimeError('已审校导入来源不存在。')
+            donor_knowledge = copy.copy(knowledge)
+            donor_knowledge._catalog = lambda: (catalog[0], selected, [], False)
+            donor = CourseWiki(donor_knowledge, output_root=args.import_reviewed_wiki)
+            groups = donor._building_snapshot()[0]
+            if len(groups) != 1:
+                raise RuntimeError('已审校导入需要唯一学期课程。')
+            with target_lock(wiki.root):
+                report['publication_import'] = wiki.adopt_reviewed_publication(donor, only=groups[0]['id'])
+            report['production_wiki_written'] = report['publication_import']['imported'] > 0
+            report['inventory_after_import'] = inventory(knowledge, wiki)
+            save()
         if args.recover_course_id:
             from sjtu_learning_assistant.knowledge_documents import target_lock
             groups = [g for g in wiki._snapshot(catalog, allow_partial=True) if g['course_id'] == args.recover_course_id]
@@ -186,6 +215,7 @@ def main():
                         history, user_text=question, max_tokens=args.max_tokens, temperature=0, event_callback=on_event)
                     report['questions'].append(dict(question=question, status=result.status, content=result.content,
                                                     steps=result.steps, tool_runs=result.tool_runs, model_requests=recording.requests,
+                                                    model_responses=recording.responses,
                                                     citation_corrections=observed_status))
                     if args.follow_up:
                         history.append(dict(role='assistant', content=result.content))
@@ -196,6 +226,7 @@ def main():
                                                     error_category=getattr(exc, 'category', None),
                                                     tool_runs=observed_runs,
                                                     model_requests=recording.requests))
+                    report['questions'][-1]['model_responses'] = recording.responses
                 report.pop('active_question', None)
                 save()
         report['phase'] = 'final_fingerprints'
@@ -226,8 +257,9 @@ def main():
                          verified_file_count=report.get('verified_file_count'),
                          questions=[dict(question=q['question'], status=q['status'], tools=[r['tool_name'] for r in q.get('tool_runs', [])],
                                          error_type=q.get('error_type')) for q in report['questions']]), ensure_ascii=False))
-    if args.real and (any(q['status'] != 'completed' for q in report['questions'])
-                      or not report.get('production_md_and_originals_unchanged')):
+    if ((args.real and any(q['status'] != 'completed' for q in report['questions']))
+            or (args.real or args.import_reviewed_wiki or args.recover_course_id)
+            and not report.get('production_md_and_originals_unchanged')):
         raise SystemExit(1)
 
 

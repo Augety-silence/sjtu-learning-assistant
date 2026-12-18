@@ -227,6 +227,70 @@ class CourseWiki:
             result["covered_sources"] += len(record["source_ids"])
         return result
 
+    def adopt_reviewed_publication(self, donor, *, only: str) -> dict:
+        """调用方持有输出锁；显式复用同课程当前来源的单批已审校发布，无模型请求。"""
+        from .wiki_publication_import import reviewed_draft
+        if not isinstance(donor, CourseWiki) or donor.root.resolve() == self.root.resolve() or not only:
+            raise CompiledKnowledgeError('已审校 Wiki 导入范围无效。')
+        groups, complete, _ = self._building_snapshot()
+        matches = [group for group in groups if group['id'] == only]
+        donors = [group for group in donor._building_snapshot()[0] if group['id'] == only]
+        if len(matches) != 1 or len(donors) != 1:
+            raise CompiledKnowledgeError('已审校 Wiki 学期课程不能唯一对应，未导入。')
+        group, source_group = matches[0], donors[0]
+        if (group['term_id'], group['course_id'], group['term'], group['course']) != (
+                source_group['term_id'], source_group['course_id'], source_group['term'], source_group['course']):
+            raise CompiledKnowledgeError('已审校 Wiki 学期课程不一致，未导入。')
+        source_record = donor._state()['courses'].get(only, {})
+        publication = donor._verified_publication(source_group, source_record)
+        members = publication['source_ids']
+        if source_record.get('batches') or not 1 <= len(members) <= MAX_BATCH_SOURCES:
+            raise CompiledKnowledgeError('仅允许导入最多六来源的单批独立审校发布。')
+        current = {entry['id']: entry['sha256'] for entry in group['ready']}
+        if any(current.get(entry['id']) != entry['sha256'] for entry in source_group['ready']):
+            raise CompiledKnowledgeError('已审校 Wiki 原 MD 已变化，未导入。')
+        draft = validate_wiki(reviewed_draft(donor, publication), set(members))
+        review_root = source_record.get('path_layout_root') or str(PurePosixPath(publication['pages'][0]['relative_path']).parent)
+        review_path = source_record.get('review_path') or review_root + '/review.json'
+        review = _json(_safe(donor.root, review_path))['review']
+        if donor._verified_publication(source_group, source_record) != publication:
+            raise CompiledKnowledgeError('已审校 Wiki 导入期间页面变化，未使用。')
+        # _verified_publication 已核验独立审校与当前原 MD；还原内容不得新增概念、关系或来源。
+        state = self._state()
+        previous = state['courses'].get(only, {})
+        if type(previous) is not dict:
+            raise CompiledKnowledgeError('生产 Wiki 清单无效，未导入。')
+        if previous.get('fingerprint') == group['fingerprint'] and previous.get('pages'):
+            existing = self._verified_publication(group, previous)  # 人工修改/损坏不能被覆盖。
+            if set(members) <= set(existing['source_ids']):
+                return dict(imported=0, cached=1, covered_sources=len(existing['source_ids']), status=existing['status'])
+        for batch in previous.get('batches', []):
+            if batch.get('status') == 'completed' and set(members).intersection(batch.get('source_ids', [])):
+                try:
+                    self._verified_batch(group, batch)
+                except (CompiledKnowledgeError, UnicodeError):
+                    continue  # 过期成员在 _plan_batches 中转为待构建，原证据文件仍保留。
+                raise CompiledKnowledgeError('已有当前独立审校批次覆盖导入来源，未重新分组。')
+        batch = dict(source_ids=members, cache_key=self._batch_key(group, members), status='pending',
+                     imported_reviewed_publication=True,
+                     import_page_hashes=[page['sha256'] for page in publication['pages']])
+        self._cache_batch(group, batch, draft, review)
+        record = copy.deepcopy(previous)
+        record.update(fingerprint=group['fingerprint'],
+                      build_revision=BUILD_REVISION,
+                      batches=self._plan_batches(group, {'batches': [batch, *previous.get('batches', [])]}))
+        record['batch_count'] = len(record['batches'])
+        record.pop('pages', None)
+        record.pop('source_ids', None)
+        if not self._publish_approved_subsets(group, record, complete):
+            raise CompiledKnowledgeError('已审校 Wiki 导入未形成有效发布。')
+        record.update(build_status='pending', publication_recovered=True,
+                      previous_build_status=previous.get('build_status', previous.get('status', 'pending')))
+        state['courses'][only] = record
+        self._verified_publication(group, record)
+        self._persist(state)
+        return dict(imported=1, cached=0, covered_sources=len(record['source_ids']), status=record['publication_status'])
+
     def _snapshot(self, catalog: tuple, *, allow_partial: bool = False) -> list[dict]:
         sources, documents, issues, truncated = catalog
         if (truncated or issues) and not allow_partial:

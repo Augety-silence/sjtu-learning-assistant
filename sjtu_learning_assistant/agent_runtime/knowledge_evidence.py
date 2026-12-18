@@ -11,7 +11,7 @@ _ANNOTATION = re.compile(r'\[(?:课件|来源)\s*p\.\s*(\d+)\]', re.I)
 _QUOTE = re.compile(r'第\s*(\d+)\s*页(?:(?!第\s*\d+\s*页)[^“"\n）)。；;]){0,80}'
                     r'[“"]([^”"\n]{10,4096})[”"]')
 _TRAIL_QUOTE = re.compile(r'[“"]([^”"\n]{10,4096})[”"]\s*[（(]\s*'
-    r'(?:第|(?:课件\s*)?p\.)\s*(\d+(?:\s*[-–—、,，]\s*(?:p\.\s*)?\d+)*)\s*页?\s*[）)]')
+    r'(?:(?:课件\s*)?第|(?:课件\s*)?p\.)\s*(\d+(?:\s*[-–—、,，]\s*(?:p\.\s*)?\d+)*)\s*页?\s*[）)]')
 _DIRECT_QUOTE = re.compile(r'[“"]([^”"\n]{10,4096})[”"]')
 
 
@@ -118,12 +118,19 @@ class KnowledgeEvidence:
                 flush()
         return result
 
-    def verify_answer(self, content):
+    def verify_answer(self, content, *, include_quotes=False):
         """仅修正可在已读原文中唯一定位的直接引文页码，歧义和未读引用拒绝。"""
         pages = self.page_blocks()
         masked = re.sub(r'```.*?```', lambda match: ' ' * len(match.group()), content, flags=re.S)
         replacements, corrections, issues, citations = [], [], [], {}
         observed = set()
+        def issue(category, quote, claimed=None):
+            item = dict(category=category)
+            if claimed is not None:
+                item['claimed_page'] = claimed
+            if include_quotes:
+                item['quote_excerpt'] = quote[:240]
+            issues.append(item)
         def candidates_for(quote):
             fragments = [_normal(part) for part in re.split(r'…+|\.{3}', quote) if len(_normal(part)) >= 6]
             if sum(map(len, fragments)) < 10:
@@ -143,7 +150,7 @@ class KnowledgeEvidence:
                 citations.setdefault(identity, set()).add(page)
                 corrections.append(dict(source_id=identity, claimed_page=min(claimed), verified_page=page))
             else:
-                issues.append(dict(category='citation_unverified' if not candidates else 'citation_ambiguous', claimed_page=min(claimed)))
+                issue('citation_unverified' if not candidates else 'citation_ambiguous', quote, min(claimed))
         for match in _QUOTE.finditer(masked):
             observed.add(match.span(2))
             check(match.group(2), {int(match.group(1))}, match.span(1))
@@ -165,7 +172,7 @@ class KnowledgeEvidence:
                 continue
             candidates = candidates_for(match.group(1))
             if not candidates:
-                issues.append(dict(category='citation_unverified'))
+                issue('citation_unverified', match.group(1))
             else:
                 for identity, page in candidates:
                     citations.setdefault(identity, set()).add(page)

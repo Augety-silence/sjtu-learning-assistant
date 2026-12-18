@@ -1,5 +1,7 @@
 # 第二阶段课程 Wiki 检索改造（2026-12-17）
 
+2026-12-18 持续迭代：已将两来源独立审校发布导入生产目录，数据库当前partial 2/59，全库当前有效覆盖 **3/345**（1 completed、1 partial、9 pending）。导入未调用模型，447原文件、旧Wiki、隔离证据和其他课程记录保留。新生产问答读到了正式partial地图/概念与两份原MD，但4次HTTP200后因表格被模型合并为直接引文而failed；没有把这次失败算作完成。文末记录本轮导入及修正。
+
 2026-12-18 最新修复：数据库跨文件原题与追问已在用户Mac上完成真实问答，分别 **completed/2次模型请求**、**completed/3次模型请求**；按学期课程→Wiki地图及概念→source_ids原MD→引用回答，无关键词降级。旧失败回执保留为反例，以文末本轮记录为准。生产有效覆盖仍 **1/345**，隔离两来源成功不能计入生产覆盖。
 
 2026-12-18 收敛盘点：346 可导航文档、345 分组文档/11组，有效发布仍为1/345；当前 publication 为1 completed/10 pending，build 为1 completed/8 failed/2 pending，另10组来源指纹不符。目录未截断，447原文件和生产Wiki清单核验前后字节一致。真实闭环仍只限回归分析两问；数据库跨文件最终引用回答未完成。最后仅一次原第4次请求重放得到HTTP200、有效DONE/JSON、finish_reason=tool_calls，未复现旧流式/格式错误；按授权停止，不能算完整新轨迹或成功答案。停止真实请求和新流水线；发行与最后源码交付边界以[收敛交接](../../PROJECT_HANDOFF.md)为准。
@@ -146,3 +148,19 @@ Mac 导航补充前候选冻结包：冻结、临时签名及校验、包体、F
 回归覆盖跨页、错页、歧义、指纹变化、间隙、英文引号、混合替换、数字/公式及真实本地HTTP停滞。无steering的一秒期限可中断响应头/首token停滞，无重试、观察线程释放，原客户端随后成功请求。Linux扩大回归324项/37子测试通过，1平台跳过；最后增加数字/运算符保护后，Wiki及证据定向46项、Mac最终相关120项通过，原始SSE再次离线引用复核通过。
 
 本轮版本保持2.1.6。Windows新模块为静态导入的纯Python代码，无新增mkfifo或POSIX权限断言，未改安装器/CLR/WebView2/ACL/CI策略；本轮未执行新的Windows EXE/Setup原生验收。最终源码在 `/private/tmp/sjtu-wiki-fix-native-20261218-final` 重新冻结，签名/包体/FFmpeg/Office/冻结MCP地图及概念及原MD/隔离WKWebView首屏全部退出0，PYZ含loop/knowledge_route/knowledge_evidence；未替换正式安装、公证或公开资产。当前秘密扫描及841提交历史扫描通过，精确误报规则未扩大；文档版本2.1.6及174本地链接检查通过。
+
+## 2026-12-18 独立审校发布进入生产
+
+`CourseWiki.adopt_reviewed_publication` 显式导入最多6来源的已独立审校单批发布。来源原MD哈希、学期课程、概念导航、关系、正文及独立审校先核验，还原已有概念/关系而不新增事实，再通过原批次缓存及 `_publish_approved_subsets` 发布。可用的当前批次不可被重新分组，人工改页/改审校、源MD变化、跨学期或导航冲突均拒绝。未完成来源保留pending/failed和退避信息；后续增量构建复用导入批次，只编译其余来源。来源变化仍失效，不靠修改fingerprint放行旧事实。
+
+验证器新增 `--import-reviewed-wiki <已审校目录> --source-id <明确来源>`，可独立执行模型零请求导入；不能同时隔离构建或恢复另一课程。私有报告记录导入结果、前后覆盖和原文件保留。被引用核验拒绝的模型原回答、超时付费片段均存入 `model_responses`，不会只剩简短failed文案；报告仍仅在本机私有目录，不提交资料。
+
+在完整生产目录的暂存副本先验，再持输出锁及备份清单正式发布，数据库为partial 2/59、12页；覆盖由1/345增至3/345。真实回执在 `/private/tmp/sjtu-wiki-production-adoption-20261218-attempt2/adoption-proof.json`，模型请求0、原文件447项、旧Wiki/隔离证据/其他课程记录全部保留。第一次因安装应用自动编译占锁而失败，没有删锁或绕过；正常退出请求20秒未确认应用终止，稍后锁释放后才导入，未强杀。不能据锁释放称应用已完全退出。
+
+生产目录普通问答 `/private/tmp/sjtu-wiki-production-chat-20261218`：课程分页→scoped生产partial地图5391字符→关系代数及WHERE概念→关系模型MD15863字符及SQL MD3199字符；无关键词搜索。4次HTTP均200，198.523秒、failed、监管退出1且进程回收，447原文件/生产清单均不变。原因是模型将表格的“比较”和运算符单元格合并成直接引文；实际MD中有竖线分隔，此引文不能逐字查证。第一次修正只提示通用问题，仍未通过。新增精确失败引文提示和“课件第n页”识别，表格合并只能转述，不放宽直接引文核验。后续复验明确区分旧付费响应回放与新HTTP请求。
+
+精确修正复验 `/private/tmp/sjtu-wiki-production-targeted-repair-20261218-attempt2`：前三次付费响应按实际对话增量回放，工具重新读取生产地图/概念及两份MD；仅新增1次HTTP200，300.033秒返回timeout，监管退出1、自有进程回收，447原文件不变。不能因HTTP200或增加精确提示认定复杂问答已修好。第一次回放脚本误取自动补读assistant，4.243秒failed、真实HTTP为0，已保留并纠正；不计为模型失败或成功验证。
+
+新问题“SQL WHERE 在分组前还是分组后筛选记录”在 `/private/tmp/sjtu-wiki-production-simple-chat-20261218` **completed/3次全新真实请求**，HTTP均200，173.696秒退出0并回收，447原文件/生产清单不变；使用真实生产partial Wiki地图及概念，读取SQL原MD3199字符，没有关键词检索。回答转述WHERE分组前筛选且不能使用聚集函数、HAVING筛选分组后组，并附SQL来源和本轮partial声明。原MD第3、5节对应的p.3/p.24已读；离线证据复核无未核验直接引文。此题成功不能消除跨文件新生产问答的failed/timeout，也不能称响应速度已优化。
+
+本轮共8次新增真实HTTP（4次新生产跨文件、1次最后修正、3次新问题），没有再付费构建Wiki。Mac最终相关246项/19子测试与Linux同范围246项/19子测试通过。最终候选 `/private/tmp/sjtu-wiki-production-native-20261218` 冻结、签名、包体、FFmpeg、Office、冻结MCP、隔离WKWebView首屏均退出0，PYZ含loop/knowledge_route/knowledge_evidence/knowledge_wiki/wiki_publication_import。正式安装、Windows新包和公开资产本轮未替换。

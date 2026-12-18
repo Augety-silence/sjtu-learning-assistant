@@ -149,6 +149,19 @@ def test_mixed_quote_styles_correct_offsets_from_right_to_left():
     assert checked.endswith('关系查询语言。”')
 
 
+def test_source_prefixed_page_and_failed_table_quote_give_targeted_repair():
+    evidence = KnowledgeEvidence()
+    read(evidence, BODY)
+    quote = '课件原MD写道："关系代数是一种过程化查询语言，通过描述对关系的运算来表达查询、获取数据"（课件第25页）'
+    checked, corrections, issues = evidence.verify_answer(quote)
+    assert not issues and '课件第24页' in checked and corrections
+    read(evidence, '## 第 6 页\n| 比较 | `=`, `>`, `<`, `>=`, `<=`, `!=`, `<>` |\n', identity='two')
+    quote = '原MD指出"比较 `=`, `>`, `<`, `>=`, `<=`, `!=`, `<>`"（课件第6页）。'
+    issues = evidence.verify_answer(quote, include_quotes=True)[2]
+    assert issues[0]['claimed_page'] == 6 and issues[0]['quote_excerpt'].startswith('比较')
+    assert issues[0]['category'] == 'citation_unverified'
+
+
 @pytest.mark.parametrize('original,altered', [
     ('1.5*2', '1.52'), ('1**2', '12'), ('1 5', '15'), ('SELECT FROM', 'SELECTFROM')])
 def test_quote_normalization_preserves_operators_and_ascii_token_boundaries(original, altered):

@@ -1066,7 +1066,8 @@ class AgentLoop:
                         '当前 Wiki 发布来源已通过概念 source_ids 准入并完整读取原 MD。'
                         '直接给出有来源的答案，不重复寻找已读文件。页码严格复制原 MD 页标记；'
                         '直接引文必须与该页原文一致。原 MD 没有定义的规则明确说明，'
-                        '不要把教材常识或 Wiki 综合内容说成原 MD 已证明的事实。')
+                        '不要把教材常识或 Wiki 综合内容说成原 MD 已证明的事实。'
+                        '表格列名与单元格合并描述应作为转述，不加引号冒充逐字原文。')
             if self.clock() - started > timeout_limit:
                 if answer_parts:
                     partial = "".join(answer_parts).strip() + "\n\n（回复较长，已达到本轮时间上限，后续内容未完成。）"
@@ -1300,14 +1301,16 @@ class AgentLoop:
                         continue
                     return finish(missing, None, "failed", step)
                 if knowledge_route.engaged:
-                    checked, corrections, issues = knowledge_route.evidence.verify_answer(segment)
+                    checked, corrections, issues = knowledge_route.evidence.verify_answer(segment, include_quotes=True)
                     if issues:
                         if knowledge_repairs == 0 and step < step_limit:
                             knowledge_repairs += 1
                             conversation.extend([{'role': 'assistant', 'content': segment[:12000]},
                                 {'role': 'user', 'content': '上一回答的直接引文页码无法在本轮已读原 MD 中唯一核验。'
                                  '仅使用已读原文中可逐字核验的引文和页标记；不能核验时去掉该引文，明确说明证据不足。'
-                                 '不要猜页码或重读相同文件，直接整理准确答案。'}])
+                                 '不要猜页码或重读相同文件，直接整理准确答案。'
+                                 '以下引文没有逐字核验通过，请删除对应直接引文，只保留有实际依据的转述：'
+                                 + json.dumps(issues[:8], ensure_ascii=False)}])
                             if event_callback is not None:
                                 event_callback('response_reset', {})
                             continue
