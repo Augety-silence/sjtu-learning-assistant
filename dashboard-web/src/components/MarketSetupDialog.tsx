@@ -56,7 +56,11 @@ export function MarketSetupDialog({
     alive.current = true;
     let reading = false;
     const poll = async () => {
-      if (open.current || reading) return;
+      const preview =
+        document.documentElement.dataset.productPreview === "true" ||
+        Boolean(window.__SJTU_GALLERY_AUDIT__);
+      const bridgeReady = typeof window.pywebview?.api?.invoke === "function";
+      if (preview || !bridgeReady || open.current || reading) return;
       reading = true;
       try {
         const pending = await invoke<{ request: Request | null }>(

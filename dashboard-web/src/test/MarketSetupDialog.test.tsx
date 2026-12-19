@@ -27,6 +27,7 @@ const draft = {
   },
 };
 beforeEach(() => {
+  vi.stubGlobal("pywebview", { api: { invoke: vi.fn() } });
   let pending = true;
   mocked.mockImplementation(async (action) => {
     if (action === "market_pending") {
@@ -55,8 +56,20 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
+  delete document.documentElement.dataset.productPreview;
 });
 describe("MarketSetupDialog", () => {
+  it("does not request market resources before a desktop bridge is ready", () => {
+    vi.stubGlobal("pywebview", undefined);
+    render(<MarketSetupDialog onOpenSettings={() => {}} />);
+    expect(mocked).not.toHaveBeenCalled();
+  });
+  it("does not poll from the gallery with a preview bridge", () => {
+    document.documentElement.dataset.productPreview = "true";
+    render(<MarketSetupDialog onOpenSettings={() => {}} />);
+    expect(mocked).not.toHaveBeenCalled();
+  });
   it("shows catalogue preview and imports only after the confirmation click", async () => {
     render(<MarketSetupDialog onOpenSettings={() => {}} />);
     await screen.findByRole("dialog");
