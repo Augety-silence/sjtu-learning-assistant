@@ -40,6 +40,15 @@ def test_socket_private_and_no_script_or_apply(bridge):
     for op,args in [('read',{'site':'questionnaire','script':'document.cookie'}),('apply',{}),('read',{'site':'file:///tmp'})]:
         with pytest.raises(CampusWebError):client.call(op,args,'session-one')
 
+
+def test_open_schema_has_optional_app_window_mode_without_expanding_other_tools():
+    definitions={row['function']['name']:row['function']['parameters'] for row in schemas()}
+    opened=definitions['campus_web_open']
+    assert opened['properties']['mode']=={'type':'string','enum':['window']}
+    assert opened['required']==['site'] and opened['additionalProperties'] is False
+    assert all('mode' not in definitions[name]['properties'] for name in
+               ('campus_web_navigate','campus_web_read','propose_campus_web_action'))
+
 def test_read_masks_secrets(bridge):
     _,client,_=bridge
     text=json.dumps(client.call('read',{'site':'questionnaire'},'session-one'))

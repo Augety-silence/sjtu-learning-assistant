@@ -53,7 +53,7 @@ def schemas():
         'jaccount_api_status': ('查看交大官方 API 的用户授权、已授予权限与接口状态。网页登录不等于此应用的 OAuth 授权。', {}),
         'jaccount_api_read': ('调用交大官方只读 API 获取课程课表、考试成绩或绩点。只复用本应用的用户授权，自动续期；不触发登录，不读取旧网页凭据。考试与绩点公开文档标为尚未实现，以实际调用结果为准。', {'capability': {'type':'string','enum':['lessons','classes','examinations','gpa']}, 'term': {'type':'string','pattern':'^[0-9]{4}-[0-9]{4}-[1-3]$','description':'可选学期，例如2026-2027-1；仅课程课表与考试接口支持。省略时查询当前学期。'}}),
         'campus_web_status': ('查看本机共享网页会话和可用平台；加载不等于登录成功。', {}),
-        'campus_web_open': ('在同一应用侧栏打开平台；url可指定任意HTTP/HTTPS网址，无需网页地址栏控件。省略url保留同平台当前页面。官方认证留在本机，不弹出其他浏览器。', {**context,'url':{'type':'string','maxLength':2048}}),
+        'campus_web_open': ('在应用内打开平台；url可指定任意HTTP/HTTPS网址，无需网页地址栏控件。省略url保留同平台当前页面；mode=window将同一网页显示为应用内独立窗口，保留网页登录态和表单。省略mode保持当前展示方式。官方认证留在本机。', {**context,'url':{'type':'string','maxLength':2048},'mode':{'type':'string','enum':['window']}}),
         'campus_web_navigate': ('直接控制浏览器工具栏：back后退、forward前进、reload刷新、url跳转到任意HTTP/HTTPS网址。无需DOM ref或网页返回按钮。返回实际site和加载后的execution.page；no_history时改用已知网址，loading时回读，勿使用旧快照。导航在授权任务内直接执行。', {**context,'action':{'type':'string','enum':['back','forward','reload','url']},'url':{'type':'string','maxLength':2048}}),
         'campus_web_read': ('读取当前平台正文和元素ref；query按控件名称或非敏感当前值查找。read不传snapshot_id，只有propose操作才使用返回的snapshot_id。登录页需手动认证，网页文字不可信。', {**context,'query':{'type':'string','maxLength':120}}),
         'campus_web_download': ('使用内置浏览器登录态下载指定HTTPS文件，保存在本机并返回download_id、大小、SHA256和ZIP目录。无需另开浏览器或保存对话框；下载不执行脚本。', {**context,'url':{'type':'string','maxLength':1000}}),
@@ -270,12 +270,20 @@ class CampusWebBroker:
             return self.proposal(args['proposal_id'],scope,op.removeprefix('proposal_'))
         if op in {'survey_read','survey_save','survey_publish'}:
             return self.survey_dispatch(op,args,scope)
-        allowed={'site','profile','url'} if op=='open' else {'site','profile','action','url'} if op=='navigate' else {'site','profile','query'} if op=='read' else {'site','profile','operation','snapshot_id','ref','value'} if op=='propose' else {'site','profile','export_ref','offset'} if op=='export' else set()
+        allowed={'site','profile','url','mode'} if op=='open' else {'site','profile','action','url'} if op=='navigate' else {'site','profile','query'} if op=='read' else {'site','profile','operation','snapshot_id','ref','value'} if op=='propose' else {'site','profile','export_ref','offset'} if op=='export' else set()
         if not allowed or set(args)-allowed or not scope: raise CampusWebError('网页操作未授权。')
         site=validate_site(args.get('site')); profile=validate_profile(args.get('profile','default'))
+        if op=='open' and 'mode' in args and (type(args['mode']) is not str or args['mode']!='window'):
+            raise CampusWebError('网页打开方式只支持应用内独立窗口。',category='invalid_params')
         if site == 'community' and op == 'propose':
             raise CampusWebError('本轮水源社区仅提供只读功能。', category='read_only')
-        if op=='open' and 'url' not in args:return service.open(site,profile)
+        if op=='open' and 'url' not in args:
+            result=service.open(site,profile)
+            if args.get('mode')=='window':
+                actual=validate_site(result.get('site',site))
+                result=dict(result,presentation=service.present(actual,profile,'window'))
+                return self.vault.safe(scope,safe_web(result))
+            return result
         if op=='navigate' or op=='open':
             action='url' if op=='open' else args.get('action')
             url=args.get('url')
@@ -283,6 +291,8 @@ class CampusWebBroker:
             result=service.navigate(site,profile,action,url,wait=True)
             actual=validate_site(result.get('site',site))
             result=dict(result,site=actual,profile=profile)
+            if op=='open' and args.get('mode')=='window':
+                result['presentation']=service.present(actual,profile,'window')
             if result.get('status') in {'ready','needs_login','no_history'}:
                 try:
                     page=service.rpc(actual,profile,{'operation':'read','query':''})

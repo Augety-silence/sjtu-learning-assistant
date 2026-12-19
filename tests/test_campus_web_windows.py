@@ -88,7 +88,7 @@ def browser():
     b.web.Parent = b.host_container
     b.web.CreationProperties = SimpleNamespace(UserDataFolder='synthetic-isolated-profile')
     b.web.Source = 'https://wj.sjtu.edu.cn/questionnaire/list'
-    b.core = SimpleNamespace(CanGoBack=False, CanGoForward=False, Navigate=Mock(), Stop=Mock(),
+    b.core = SimpleNamespace(CanGoBack=False, CanGoForward=False, Navigate=Mock(), Reload=Mock(), Stop=Mock(),
         CookieManager=SimpleNamespace(DeleteAllCookies=Mock()), Profile=SimpleNamespace(ClearBrowsingDataAsync=Mock()), Environment=object())
     b.site = 'questionnaire'
     b.profile = 'default'
@@ -383,6 +383,45 @@ def test_library_userinfo_from_old_same_url_navigation_cannot_mark_new_page_sign
     pending[1](json.dumps({'state':'signed_in'}),None)
     assert b.auth=='signed_in'
     b.core.Navigate.assert_not_called()
+
+
+@pytest.mark.parametrize('second_updated', [False,True])
+def test_verified_browser_storage_reloads_windows_once_per_session(second_updated):
+    b=browser();b.site='library_seat';b.web.Source='https://libseat.sjtu.edu.cn/'
+    pending=[];b.evaluate_fixed=lambda source,args,completed,**kwargs:pending.append(completed)
+    b.resume_sso();pending[0](json.dumps(dict(state='signed_in',browser_state_updated=True)),None)
+    assert b.auth=='unknown' and b.phase=='opening' and b.library_auth_probe_url is None
+    b.core.Reload.assert_called_once_with()
+    b.phase='loaded';b.navigation_generation+=1
+    b.resume_sso();pending[1](json.dumps(dict(state='signed_in',browser_state_updated=second_updated)),None)
+    assert b.auth=='signed_in' and b.library_auth_probe_url=='https://libseat.sjtu.edu.cn/'
+    b.core.Reload.assert_called_once_with()
+
+
+@pytest.mark.parametrize('changed', ['session_generation','navigation_generation'])
+def test_old_storage_update_cannot_reload_new_windows_page(changed):
+    b=browser();b.site='library_seat';b.web.Source='https://libseat.sjtu.edu.cn/'
+    pending=[];b.evaluate_fixed=lambda source,args,completed,**kwargs:pending.append(completed)
+    b.resume_sso();setattr(b,changed,getattr(b,changed)+1)
+    pending[0](json.dumps(dict(state='signed_in',browser_state_updated=True)),None)
+    assert b.auth=='unknown';b.core.Reload.assert_not_called()
+
+
+def test_windows_browser_storage_failure_does_not_start_login():
+    b=browser();b.site='library_seat';b.web.Source='https://libseat.sjtu.edu.cn/'
+    pending=[];b.evaluate_fixed=lambda source,args,completed,**kwargs:pending.append(completed)
+    b.probe_status();b.resume_sso()
+    pending[0](json.dumps(dict(state='browser_state_failed',browser_state_updated=False,reason='missing_token')),None)
+    assert b.auth=='unknown' and b.phase=='failed' and b.library_auth_probe_url is None and len(pending)==1
+    b.core.Reload.assert_not_called();b.core.Navigate.assert_not_called()
+
+
+def test_windows_storage_sync_reload_error_is_explicit_failure():
+    b=browser();b.site='library_seat';b.web.Source='https://libseat.sjtu.edu.cn/'
+    b.core.Reload.side_effect=RuntimeError('native reload failed')
+    b.evaluate_fixed=lambda source,args,completed,**kwargs:completed(json.dumps(dict(state='signed_in',browser_state_updated=True)),None)
+    b.resume_sso()
+    assert b.auth=='unknown' and b.phase=='failed' and b.library_auth_probe_url is None
 
 
 def test_restore_replaces_conflicting_live_default_identity_before_injecting(tmp_path,monkeypatch):

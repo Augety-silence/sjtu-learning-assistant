@@ -19,6 +19,9 @@ class NavigationSite:
     def __init__(self):self.calls=[];self.snapshot=str(uuid.uuid4());self.status_value='ready'
     def status(self):return {'access_mode':'full','states':[{'site':'web','phase':'loaded'}]}
     def open(self,site,profile):self.calls.append(('open',site));return {'status':'opening','site':site}
+    def present(self,site,profile,mode):
+        self.calls.append(('present',site,profile,mode))
+        return {'status':'dispatched','site':site,'profile':profile,'surface_mode':mode,'placement':'detached'}
     def navigate(self,site,profile,action,url=None,*,wait=False):
         self.calls.append(('navigate',site,profile,action,url,wait))
         return {'status':self.status_value,'site':site,'url':url or 'https://i.sjtu.edu.cn/','navigation':{'can_go_back':False,'can_go_forward':False}}
@@ -47,6 +50,69 @@ def test_arbitrary_address_open_and_back_return_fresh_page(broker):
     assert 'ticket=hidden' not in json.dumps(result)
     result=dispatch(b,'navigate',{'site':'web','action':'back'})
     assert s.calls[-2][3]=='back' and result['execution']['page']['text']=='个人课表查询'
+
+
+def test_open_window_uses_same_service_and_keeps_default_open_behavior(broker):
+    b,s=broker
+    plain=dispatch(b,'open',{'site':'library_seat'})
+    assert plain=={'status':'opening','site':'library_seat'} and s.calls==[('open','library_seat')]
+    s.calls.clear()
+    result=dispatch(b,'open',{'site':'library_seat','profile':'secondary','mode':'window'})
+    assert s.calls==[('open','library_seat'),('present','library_seat','secondary','window')]
+    assert result['status']=='opening' and result['presentation']['surface_mode']=='window'
+    assert result['presentation']['profile']=='secondary'
+
+
+def test_url_open_window_navigates_then_presents_actual_site_before_read(broker):
+    b,s=broker
+    result=dispatch(b,'open',{'site':'web','url':'i.sjtu.edu.cn','mode':'window'})
+    assert s.calls[0]==('navigate','teaching','default','url','https://i.sjtu.edu.cn',True)
+    assert s.calls[1]==('present','teaching','default','window')
+    assert s.calls[2][0:2]==('rpc','teaching')
+    assert result['status']=='ready' and result['presentation']['site']=='teaching'
+    assert result['execution']['page']['snapshot_id']==s.snapshot
+
+
+def test_window_uses_native_navigation_actual_site_and_preserves_loading_gate(broker):
+    b,s=broker
+    def navigate(site,profile,action,url,*,wait):
+        s.calls.append(('navigate',site,profile,action,url,wait))
+        return {'status':'loading','site':'library_seat'}
+    s.navigate=navigate
+    result=dispatch(b,'open',{'site':'web','url':'i.sjtu.edu.cn','mode':'window'})
+    assert s.calls[1]==('present','library_seat','default','window')
+    assert result['status']=='loading' and result['site']=='library_seat' and 'execution' not in result
+    assert len(s.calls)==2
+
+
+@pytest.mark.parametrize('mode', [None,False,1,'embedded','hidden','browser',' window '])
+def test_open_rejects_invalid_window_mode_before_navigation(broker,mode):
+    b,s=broker
+    with pytest.raises(CampusWebError):dispatch(b,'open',{'site':'library_seat','mode':mode})
+    assert not s.calls
+
+
+@pytest.mark.parametrize('operation,arguments', [
+    ('navigate',{'site':'library_seat','action':'reload','mode':'window'}),
+    ('read',{'site':'library_seat','mode':'window'}),
+    ('open',{'site':'web','url':'file:///tmp/private','mode':'window'}),
+    ('open',{'site':'library_seat','mode':'window','script':'document.cookie'}),
+])
+def test_window_option_keeps_existing_parameter_and_url_guards(broker,operation,arguments):
+    b,s=broker
+    with pytest.raises(CampusWebError):dispatch(b,operation,arguments)
+    assert not s.calls
+
+
+def test_window_requires_existing_scope_and_propagates_present_failure(broker):
+    b,s=broker
+    with pytest.raises(CampusWebError):
+        b.dispatch({'operation':'open','arguments':{'site':'library_seat','mode':'window'},'scope':''})
+    assert not s.calls
+    def present(*args):raise CampusWebError('当前网页已切换。',category='conflict',retryable=True)
+    s.present=present
+    with pytest.raises(CampusWebError) as failure:dispatch(b,'open',{'site':'library_seat','mode':'window'})
+    assert failure.value.category=='conflict' and s.calls==[('open','library_seat')]
 
 
 @pytest.mark.parametrize('action',['forward','reload'])

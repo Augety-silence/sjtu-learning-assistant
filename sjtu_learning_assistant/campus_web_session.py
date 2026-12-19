@@ -32,6 +32,7 @@ LIBRARY_SSO_ENTRY_SCRIPT = r"""
 if (!['https://libseat.sjtu.edu.cn','https://libspace.sjtu.edu.cn'].includes(location.origin)) return JSON.stringify(false);
 const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),8000);
 try {
+  const initialUrl=location.href;
   let token;
   try {const stored=JSON.parse(sessionStorage.getItem('userInfo')||'null');if(typeof stored?.token==='string'&&stored.token.length>0&&stored.token.length<10000)token=stored.token}catch{}
   const read=async (path,omitToken=false)=>{
@@ -49,7 +50,17 @@ try {
     await new Promise(resolve=>setTimeout(resolve,1000));
     user=await read('/ic-web/auth/userInfo',true);
   }
-  if([0,200].includes(user?.code)&&['number','string'].includes(typeof user.data?.accNo)&&String(user.data.accNo).length>0)return JSON.stringify({state:'signed_in'});
+  if([0,200].includes(user?.code)&&['number','string'].includes(typeof user.data?.accNo)&&String(user.data.accNo).trim().length>0){
+    if(location.href!==initialUrl)return JSON.stringify(false);
+    if(typeof user.data.token!=='string'||user.data.token.length===0||user.data.token.length>=10000)
+      return JSON.stringify({state:'browser_state_failed',browser_state_updated:false,reason:'missing_token'});
+    try {
+      const fresh=JSON.stringify(user.data),previous=sessionStorage.getItem('userInfo');
+      const updated=previous!==fresh;
+      if(updated)sessionStorage.setItem('userInfo',fresh);
+      return JSON.stringify({state:'signed_in',browser_state_updated:updated});
+    } catch {return JSON.stringify({state:'browser_state_failed',browser_state_updated:false,reason:'storage_unavailable'})}
+  }
   if(![300,302,401,403].includes(user?.code))return JSON.stringify(false);
   if(request?.allow_login!==true)return JSON.stringify({state:'needs_login'});
   const params=new URLSearchParams({finalAddress:location.origin,manager:'false',consoleType:'16'});

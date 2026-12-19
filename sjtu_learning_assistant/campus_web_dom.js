@@ -52,6 +52,32 @@
   const purpose = e => e.matches('input[type=search]') || (/输入问卷标题/.test(label(e)) && document.body.innerText.includes('我创建的问卷') && !e.closest('[role=dialog]')) || e.closest('[role=search]') || /搜索|search/i.test([e.name,e.id,label(e)].join(' ')) ? 'search' : 'control';
   const signature = e => JSON.stringify([e.tagName,label(e),context(e),e.value ?? '',e.getAttribute('href'),e.getAttribute('type'),e.form?.getAttribute('action'),e.disabled,e.checked ?? null,e.getAttribute('aria-checked')]);
   const safeUrl = raw => { const u = new URL(raw, location.href); return u.origin + u.pathname; };
+  const diagnostics = () => {
+    const frames = Array.from(document.querySelectorAll('iframe')).filter(visible);
+    const dialogs = Array.from(document.querySelectorAll('.el-dialog,.el-message-box')).filter(visible);
+    const viewport = {width:Math.max(0,window.innerWidth || 0),height:Math.max(0,window.innerHeight || 0)};
+    return {iframes:{count:frames.length,items:frames.slice(0,20).map(frame => {
+      let same_origin=false, url='';
+      try {same_origin=!!frame.contentDocument;} catch {}
+      try {
+        const source=new URL(frame.getAttribute('src') || 'about:blank',location.href);
+        if (['http:','https:'].includes(source.protocol)) {
+          const safe=safeUrl(source.href);url=sensitive.test(safe) ? '[已隐藏]' : safe.slice(0,2048);
+        }
+      } catch {}
+      return {same_origin,url};
+    })},element_dialogs:{count:dialogs.length,viewport,items:dialogs.slice(0,20).map(dialog => {
+      const title=dialog.querySelector('.el-dialog__title,.el-message-box__title');
+      const box=dialog.getBoundingClientRect(), style=getComputedStyle(dialog);
+      const number=value => Number.isFinite(value) ? Math.max(-100000,Math.min(100000,Math.round(value))) : 0;
+      const x=number(box.left),y=number(box.top),width=Math.max(0,number(box.width)),height=Math.max(0,number(box.height));
+      return {kind:dialog.matches('.el-dialog') ? 'el-dialog' : 'el-message-box',
+        title:title ? secret(title) ? '[已隐藏]' : label(title) : '',
+        rect:{x,y,width,height},display:style.display,visibility:style.visibility,
+        outside_viewport:width===0 || height===0 || x+width<=0 || y+height<=0 || x>=viewport.width || y>=viewport.height,
+        clipped_by_viewport:x<0 || y<0 || x+width>viewport.width || y+height>viewport.height};
+    })}};
+  };
   const semantic = 'a,button,input,textarea,select,[contenteditable=true],[role=button],[role=link],[role=menuitem],[role=tab],[onclick],[tabindex]:not([tabindex="-1"])';
   const controls = () => {
     const standard = Array.from(document.querySelectorAll(semantic));
@@ -119,8 +145,8 @@
         }
       }
     }
-    if (loading) return {status:'loading',snapshot_id:snapshot,url:safeUrl(location.href),title:document.title.slice(0,200),text:'页面正在加载，请等待后重新读取；当前没有可执行的控件。',items:[],tables:[],query};
-    return {status:'ready',snapshot_id:snapshot,url:safeUrl(location.href),title:document.title.slice(0,200),text:chunks.join('\n').slice(0,6000),items,tables,...(editing ? {forms,form_count:forms.length,current_step:activeSteps[0] || ''} : {}),...(dialog ? {dialog:{active:true,text:chunks.join('\n').slice(0,2000),historical_answer_loss:losesAnswers(dialog)},...(losesAnswers(dialog) ? {blocking_warning:'平台提示保存会丢失历史答卷数据；停止自动保存，只能取消该操作。'} : {})} : {}),truncated:chars>=6000 || selected.length>items.length,query};
+    if (loading) return {status:'loading',snapshot_id:snapshot,url:safeUrl(location.href),title:document.title.slice(0,200),text:'页面正在加载，请等待后重新读取；当前没有可执行的控件。',items:[],tables:[],query,diagnostics:diagnostics()};
+    return {status:'ready',snapshot_id:snapshot,url:safeUrl(location.href),title:document.title.slice(0,200),text:chunks.join('\n').slice(0,6000),items,tables,...(editing ? {forms,form_count:forms.length,current_step:activeSteps[0] || ''} : {}),...(dialog ? {dialog:{active:true,text:chunks.join('\n').slice(0,2000),historical_answer_loss:losesAnswers(dialog)},...(losesAnswers(dialog) ? {blocking_warning:'平台提示保存会丢失历史答卷数据；停止自动保存，只能取消该操作。'} : {})} : {}),truncated:chars>=6000 || selected.length>items.length,query,diagnostics:diagnostics()};
   };
   if (args.operation === 'read') return JSON.stringify(read());
   const snapshot = state.snapshots.get(args.snapshot_id);
@@ -158,7 +184,17 @@
       const download = e.hasAttribute('download') && target.protocol === 'blob:' && target.origin === location.origin;
       if (!download && !['http:','https:'].includes(target.protocol)) return JSON.stringify({error:'只支持HTTP或HTTPS网页链接。'});
     }
-    consume();e.click();
+    consume();
+    if (e.matches('input,textarea,select,[contenteditable=true]')) {
+      // 程序化 click 不会自动聚焦；日期等组件依赖原生 focus 事件展开。
+      e.focus({preventScroll:true});
+      if (!e.isConnected || !visible(e) || secret(e) || e.disabled || row.signature !== signature(e)) return JSON.stringify({error:'聚焦后目标已经变化，请重新读取页面。',category:'conflict'});
+      const focusedDialog = activeDialog();
+      if (focusedDialog && !focusedDialog.contains(e)) return JSON.stringify({error:'聚焦后出现待处理的对话框，请重新读取对话框。',category:'conflict'});
+      if (losesAnswers(focusedDialog) && !cancelLabel(label(e))) return JSON.stringify({error:'平台提示本次操作会丢失历史答卷数据；自动执行已停止。',category:'data_loss'});
+      if (document.activeElement !== e && !e.contains(document.activeElement)) return JSON.stringify({error:'目标未能获得焦点，请重新读取页面。',category:'conflict'});
+    }
+    e.click();
     return JSON.stringify({status:'dispatched',label:label(e),instruction:'点击已发出，保存、发布或导出的最终结果仍需重新读取页面或下载结果核对。'});
   }
   return JSON.stringify({error:'不支持的网页操作。'});

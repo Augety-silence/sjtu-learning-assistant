@@ -748,6 +748,18 @@ class WindowsCampusBrowser:
                 if self.stopping or self.clearing or self.session_generation!=generation or self.navigation_generation!=navigation or self.site!=site or self.current_url()!=location:return
                 try:output=json.loads(result) if error is None else {};state=output.get('state')
                 except (ValueError,TypeError,AttributeError):state=None
+                if state=='browser_state_failed':
+                    self.library_auth_probe_url=None;self.auth='unknown';self.emit('failed')
+                    return
+                if state=='signed_in' and output.get('browser_state_updated') is True:
+                    key=(generation,site)
+                    if getattr(self,'library_state_reload_key',None)!=key:
+                        self.library_state_reload_key=key
+                        self.library_auth_probe_url=None;self.auth='unknown'
+                        try:self.core.Reload()
+                        except Exception:self.emit('failed');return
+                        self.emit('opening')
+                        return
                 if state=='continuing' and allow_login:
                     address=output.get('address');target=urlsplit(address) if type(address) is str else None
                     if target and target.scheme=='https' and target.hostname==parts.hostname and target.port in {None,443} and not target.username and not target.password and target.path=='/authcenter/toLoginPage':
@@ -755,6 +767,7 @@ class WindowsCampusBrowser:
                         except Exception:return
                         self.sso_attempts[site]=1
                 if state in {'signed_in','needs_login'}:
+                    if state=='needs_login':self.library_state_reload_key=None
                     self.library_auth_probe_url=location if state=='signed_in' else None
                     self.auth=state;self.emit(self.phase)
                 # 同页面的只读核验完成后，再串行执行被它挡住的自动续跳。

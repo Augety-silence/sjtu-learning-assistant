@@ -167,11 +167,7 @@ class CampusWebDelegate(Foundation.NSObject, protocols=[objc.protocolNamed('WKNa
             self.owner.library_auth_probe_url=None
         self.owner.emit('opening', view)
     def webView_didFinishNavigation_(self, view, navigation):
-        self.owner.emit('loaded', view)
-        self.owner.guided_prepared_url=None
-        self.owner.library_auth_probe_url=None
-        self.owner.prepare_guided_page(view)
-        AppHelper.callLater(.25,self.owner.resume_sso,view)
+        self.owner.finish_navigation(view)
     def webView_didFailProvisionalNavigation_withError_(self, view, navigation, error):
         if error.code() != -999: self.owner.emit('failed', view)
     def webView_didFailNavigation_withError_(self, view, navigation, error):
@@ -538,6 +534,18 @@ class CampusBrowser:
                 if self.stopping or self.clearing or self.session_generation!=generation or getattr(self,'navigation_generation',0)!=navigation or self.sso_revision!=revision or self.site!=site or not current or str(current.absoluteString())!=url:return
                 try:output=json.loads(str(result)) if error is None else {};state=output.get('state')
                 except (ValueError,AttributeError):state=None
+                if state=='browser_state_failed':
+                    self.library_auth_probe_url=None;self.auth='unknown';self.emit('failed',view)
+                    return
+                if state=='signed_in' and output.get('browser_state_updated') is True:
+                    key=(generation,site)
+                    if getattr(self,'library_state_reload_key',None)!=key:
+                        self.library_state_reload_key=key
+                        self.library_auth_probe_url=None;self.auth='unknown'
+                        try:view.reload()
+                        except Exception:self.emit('failed',view);return
+                        self.emit('opening',view)
+                        return
                 if state=='continuing' and allow_login:
                     address=output.get('address');target=urlsplit(address) if type(address) is str else None
                     if target and target.scheme=='https' and target.hostname==parts.hostname and target.port in {None,443} and not target.username and not target.password and target.path=='/authcenter/toLoginPage':
@@ -545,6 +553,7 @@ class CampusBrowser:
                         except Exception:return
                         self.sso_attempts[site]=1
                 if state in {'signed_in','needs_login'}:
+                    if state=='needs_login':self.library_state_reload_key=None
                     self.library_auth_probe_url=url if state=='signed_in' else None
                     self.auth=state;self.emit(self.phase,view)
                 # 同页面的只读核验完成后，再串行执行被它挡住的自动续跳。
@@ -1013,6 +1022,19 @@ class CampusBrowser:
                 self.emit('loaded' if self.web.URL() else 'closed',self.web)
                 if identity:print(json.dumps({'request_id':identity,'result':{'status':'no_history','site':self.site,'navigation':{'can_go_back':bool(self.web.canGoBack()),'can_go_forward':bool(self.web.canGoForward())},'instruction':'没有可用历史记录，可用url直接导航到已知网址。'}}),file=self.event_stream,flush=True)
                 return
+            same_document=False
+            if action=='url':
+                target,site=address_target(value.get('url'),value.get('site',self.site))
+                current=self.web.URL()
+                before=str(current.absoluteString()) if current else ''
+                same_document=(self.phase=='loaded' and bool(before) and not self.web.isLoading() and
+                    urlsplit(before)._replace(fragment='')==urlsplit(target)._replace(fragment=''))
+                if same_document:
+                    # 片段导航可能没有 didStart/didFinish，先废止旧路由的异步身份和业务回调。
+                    self.navigation_generation+=1
+                    self.library_auth_probe_url=None
+                    session=self.session_generation;navigation=self.navigation_generation
+                self.site=site
             self.emit('opening',self.web)
             before_item=self.web.backForwardList().currentItem()
             target_item=self.web.backForwardList().backItem() if action=='back' else self.web.backForwardList().forwardItem() if action=='forward' else None
@@ -1020,15 +1042,35 @@ class CampusBrowser:
             elif action=='forward':self.web.goForward()
             elif action=='reload':self.web.reload()
             elif action=='url':
-                target,site=address_target(value.get('url'),value.get('site',self.site))
-                self.site=site
                 self.web.loadRequest_(Foundation.NSURLRequest.requestWithURL_(Foundation.NSURL.URLWithString_(target)))
+                if same_document:
+                    AppHelper.callLater(.1,self.poll_same_document_navigation,identity,target,
+                        session,navigation)
             if action in {'back','forward'}:
                 # pushState/片段或缓存恢复不一定触发didFinish，按原生历史条目核对完成。
                 self.poll_history_navigation(identity,before_item,target_item)
         elif value.get('command') == 'open' and value.get('site') in SITES: self.open_site(value['site'])
         elif value.get('command') == 'clear': self.clear()
         elif value.get('command') == 'automation': self.automation(value)
+
+    def finish_navigation(self, view):
+        self.emit('loaded',view)
+        self.guided_prepared_url=None
+        self.library_auth_probe_url=None
+        self.prepare_guided_page(view)
+        AppHelper.callLater(.25,self.resume_sso,view)
+
+    def poll_same_document_navigation(self, identity, target, session, navigation, attempts=0):
+        if (self.stopping or self.clearing or self.web is None or self.phase!='opening' or
+                self.session_generation!=session or self.navigation_generation!=navigation or
+                getattr(self,'pending_navigation',None)!=identity):return
+        current=self.web.URL()
+        if current and str(current.absoluteString())==target and not self.web.isLoading():
+            self.finish_navigation(self.web)
+        elif attempts<150:
+            AppHelper.callLater(.1,self.poll_same_document_navigation,identity,target,session,navigation,attempts+1)
+        else:
+            self.emit('failed',self.web)
 
     def poll_history_navigation(self, identity, before_item, target_item, attempts=0):
         if self.stopping or self.clearing:return

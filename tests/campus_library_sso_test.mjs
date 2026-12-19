@@ -7,14 +7,15 @@ const source = module.match(/LIBRARY_SSO_ENTRY_SCRIPT = r"""([\s\S]*?)"""/)[1];
 const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
 const run = new AsyncFunction('request','location','fetch','sessionStorage',source);
 const response = value => new Response(JSON.stringify(value),{headers:{'content-type':'application/json'}});
-let calls=[],assigned=[];
-const location={origin:'https://libseat.sjtu.edu.cn',assign:target=>assigned.push(target)};
+let calls=[],assigned=[],saved=[];
+const location={origin:'https://libseat.sjtu.edu.cn',href:'https://libseat.sjtu.edu.cn/',assign:target=>assigned.push(target)};
 const execute=async (user,address,allow_login=true)=>JSON.parse(await run({allow_login},location,async (path,options)=>{
   calls.push(path);assert.equal(options.credentials,'same-origin');assert.equal(options.redirect,'error');
   if ('token' in options.headers) assert.equal(options.headers.token,'fixture-lib-token');
   return response(path==='/ic-web/auth/userInfo'?user:address);
-},{getItem:()=>JSON.stringify({token:'fixture-lib-token'})}));
-assert.deepEqual(await execute({code:0,data:{accNo:42}}),{state:'signed_in'});
+},{getItem:()=>JSON.stringify({token:'fixture-lib-token'}),setItem:(key,value)=>{assert.equal(key,'userInfo');saved.push(JSON.parse(value));}}));
+assert.deepEqual(await execute({code:0,data:{accNo:42,token:'fixture-lib-token'}}),{state:'signed_in',browser_state_updated:true});
+assert.deepEqual(saved,[{accNo:42,token:'fixture-lib-token'}]);
 assert.equal(calls.length,1);assert.equal(assigned.length,0);
 calls=[];
 assert.deepEqual(await execute({code:300},{code:0,data:'https://libseat.sjtu.edu.cn/authcenter/toLoginPage?synthetic=1'}),
@@ -43,12 +44,40 @@ for (const status of [401,403]) {
 }
 console.log('9 official library SSO scenarios passed; no account data or booking writes');
 let recoveredCalls = [];
+let stored=JSON.stringify({token:'old-test-token'});
+const storage={getItem:()=>stored,setItem:(key,value)=>{assert.equal(key,'userInfo');stored=value;}};
 const recovered = JSON.parse(await run({allow_login:true}, location, async (path, options) => {
   recoveredCalls.push([path, options]);
   return response(options.headers.token ? {code:300} : {code:200, data:{accNo:42,token:'new-test-token'}});
-}, {getItem:()=>JSON.stringify({token:'old-test-token'})}));
-assert.deepEqual(recovered,{state:'signed_in'});
+}, storage));
+assert.deepEqual(recovered,{state:'signed_in',browser_state_updated:true});
+assert.deepEqual(JSON.parse(stored),{accNo:42,token:'new-test-token'});
 assert.equal(recoveredCalls.length,2);
 assert.equal(recoveredCalls.every(([path])=>path==='/ic-web/auth/userInfo'),true);
 assert.equal('token' in recoveredCalls[1][1].headers,false);
 assert.equal(JSON.stringify(recovered).includes('test-token'),false);
+const second=JSON.parse(await run({allow_login:false},location,async (path,options)=>{
+  assert.equal(options.headers.token,'new-test-token');
+  return response({code:0,data:{accNo:42,token:'new-test-token'}});
+},storage));
+assert.deepEqual(second,{state:'signed_in',browser_state_updated:false});
+for(const fault of ['missing-token','long-token','invalid-identity','rejected','storage-write','changed-page']) {
+  const previous=JSON.stringify({accNo:41,token:'old-test-token'});let value=previous,writes=0;
+  const local={getItem:()=>value,setItem:(_,fresh)=>{if(fault==='storage-write')throw Error('denied');value=fresh;writes++;}};
+  const current={origin:location.origin,href:location.href};
+  const result=JSON.parse(await run({allow_login:true},current,async (path,options)=>{
+    assert.equal(path,'/ic-web/auth/userInfo');assert.equal(options.method,undefined);
+    if(fault==='changed-page')current.href+='changed';
+    const data={accNo:42,token:'server-test-token'};
+    if(fault==='missing-token')delete data.token;
+    if(fault==='long-token')data.token='x'.repeat(10000);
+    if(fault==='invalid-identity')data.accNo=' ';
+    return response({code:fault==='rejected'?500:200,data});
+  },local));
+  assert.equal(value,previous,fault);assert.equal(writes,0,fault);
+  if(['missing-token','long-token','storage-write'].includes(fault)) {
+    assert.equal(result.state,'browser_state_failed',fault);assert.equal(result.browser_state_updated,false,fault);
+  } else assert.equal(result,false,fault);
+  assert.equal(JSON.stringify(result).includes('test-token'),false,fault);
+}
+console.log('8 verified browser storage synchronization regressions passed; no credentials returned');

@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from sjtu_learning_assistant.campus_web import SITES
+from sjtu_learning_assistant.campus_web import SITES, address_target, navigation_kind
 
 
 @pytest.fixture
@@ -24,7 +24,7 @@ def library_browser():
     exec(compile(ast.Module(body=methods,type_ignores=[]),'<native-mac-library-sso>','exec'),namespace)
     pending=[]
     view=SimpleNamespace(URL=lambda:SimpleNamespace(absoluteString=lambda:'https://libseat.sjtu.edu.cn/'),
-        loadRequest_=Mock(),callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler_=lambda source,args,frame,world,completed:pending.append((args['request'],completed)))
+        loadRequest_=Mock(),reload=Mock(),callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler_=lambda source,args,frame,world,completed:pending.append((args['request'],completed)))
     owner=SimpleNamespace(web=view,site='library_seat',phase='loaded',auth='unknown',stopping=False,clearing=False,
         rpc_busy=False,session_generation=0,navigation_generation=0,sso_revision=0,sso_attempts={},
         automation_world=object(),emit=Mock())
@@ -88,3 +88,187 @@ def test_library_waiting_auto_is_discarded_after_generation_changes(library_brow
     pending[0][1](json.dumps({'state':'needs_login'}),None)
     assert len(pending)==1 and owner.auth=='unknown' and owner.library_sso_auto_pending is None
     view.loadRequest_.assert_not_called()
+
+
+@pytest.mark.parametrize('second_updated', [False,True])
+def test_verified_browser_storage_reload_occurs_once_per_session(library_browser,second_updated):
+    owner,view,pending=library_browser
+    owner.resume_sso(view)
+    pending[0][1](json.dumps(dict(state='signed_in',browser_state_updated=True)),None)
+    view.reload.assert_called_once_with()
+    assert owner.auth=='unknown' and owner.library_auth_probe_url is None
+    owner.emit.assert_called_with('opening',view)
+    owner.navigation_generation+=1
+    owner.resume_sso(view)
+    pending[1][1](json.dumps(dict(state='signed_in',browser_state_updated=second_updated)),None)
+    assert owner.auth=='signed_in' and owner.library_auth_probe_url=='https://libseat.sjtu.edu.cn/'
+    view.reload.assert_called_once_with()
+
+
+@pytest.mark.parametrize('changed', ['session_generation','navigation_generation','sso_revision'])
+def test_old_storage_update_result_cannot_reload_new_mac_page(library_browser,changed):
+    owner,view,pending=library_browser
+    owner.resume_sso(view);setattr(owner,changed,getattr(owner,changed)+1)
+    pending[0][1](json.dumps(dict(state='signed_in',browser_state_updated=True)),None)
+    assert owner.auth=='unknown'
+    view.reload.assert_not_called();owner.emit.assert_not_called()
+
+
+def test_browser_storage_failure_stops_auto_login_and_keeps_auth_unknown(library_browser):
+    owner,view,pending=library_browser
+    owner.probe_status();owner.resume_sso(view)
+    pending[0][1](json.dumps(dict(state='browser_state_failed',browser_state_updated=False,reason='missing_token')),None)
+    assert owner.auth=='unknown' and owner.library_auth_probe_url is None and len(pending)==1
+    view.reload.assert_not_called();view.loadRequest_.assert_not_called()
+    owner.emit.assert_called_with('failed',view)
+
+
+def test_mac_storage_sync_reload_error_is_not_signed_in(library_browser):
+    owner,view,pending=library_browser
+    view.reload.side_effect=RuntimeError('native reload failed')
+    owner.resume_sso(view)
+    pending[0][1](json.dumps(dict(state='signed_in',browser_state_updated=True)),None)
+    assert owner.auth=='unknown' and owner.library_auth_probe_url is None
+    owner.emit.assert_called_with('failed',view)
+
+
+@pytest.fixture
+def navigation_browser():
+    source=Path(__file__).resolve().parents[1]/'sjtu_learning_assistant/campus_web_macos.py'
+    tree=ast.parse(source.read_text())
+    cls=next(node for node in tree.body if isinstance(node,ast.ClassDef) and node.name=='CampusBrowser')
+    names={'handle','emit','finish_navigation','poll_same_document_navigation'}
+    methods=[node for node in cls.body if isinstance(node,ast.FunctionDef) and node.name in names]
+    scheduled=[]
+    namespace=dict(__name__='sjtu_learning_assistant.campus_web_macos_test',__package__='sjtu_learning_assistant',
+        json=json,urlsplit=urlsplit,SITES=SITES,address_target=address_target,navigation_kind=navigation_kind,
+        AppHelper=SimpleNamespace(callLater=lambda delay,callback,*args:scheduled.append((delay,callback,args))),
+        Foundation=SimpleNamespace(NSURLRequest=SimpleNamespace(requestWithURL_=lambda url:url),
+            NSURL=SimpleNamespace(URLWithString_=lambda url:url)))
+    exec(compile(ast.Module(body=methods,type_ignores=[]),'<native-mac-navigation>','exec'),namespace)
+    state=SimpleNamespace(url='https://libseat.sjtu.edu.cn/',loading=False)
+    view=Mock(URL=lambda:SimpleNamespace(absoluteString=lambda:state.url),isLoading=lambda:state.loading,
+        canGoBack=lambda:False,canGoForward=lambda:False,
+        backForwardList=lambda:SimpleNamespace(currentItem=lambda:'home'))
+    owner=SimpleNamespace(web=view,site='library_seat',profile='default',phase='loaded',auth='signed_in',
+        quality={},stopping=False,clearing=False,session_ready=True,session_generation=3,navigation_generation=7,
+        pending_navigation=None,library_auth_probe_url=state.url,guided_prepared_url=state.url,
+        controlled=True,views={},window=None,placement='hidden',surface_mode='hidden',sso_attempts={},
+        session_cache=SimpleNamespace(status=lambda:dict(state='restored')),event_stream=io.StringIO(),
+        cancel_canvas_connection=Mock(),prepare_guided_page=Mock(),resume_sso=Mock(),poll_history_navigation=Mock())
+    for name in names:setattr(owner,name,MethodType(namespace[name],owner))
+    observed=[]
+    def load(url):
+        observed.append((owner.navigation_generation,owner.library_auth_probe_url))
+        state.url=url
+    view.loadRequest_=Mock(side_effect=load)
+    def tick():
+        _,callback,args=scheduled.pop(0)
+        callback(*args)
+    return SimpleNamespace(owner=owner,state=state,scheduled=scheduled,observed=observed,tick=tick)
+
+
+@pytest.mark.parametrize('identity', [None, 'a'*32])
+def test_hash_url_without_did_finish_completes_native_receipt_and_resumes_probe(navigation_browser,identity):
+    browser=navigation_browser;owner=browser.owner
+    target='https://libseat.sjtu.edu.cn/#/ic/seatPredetermine/38'
+    owner.handle(dict(command='navigate',action='url',site='library_seat',request_id=identity,url=target))
+    assert owner.phase=='opening' and owner.auth=='unknown'
+    assert browser.observed==[(8,None)] and owner.navigation_generation==8
+    assert browser.state.url==target and len(browser.scheduled)==1
+    browser.tick()
+    assert owner.phase=='loaded' and owner.pending_navigation is None
+    assert owner.library_auth_probe_url is None and owner.guided_prepared_url is None
+    owner.prepare_guided_page.assert_called_once_with(owner.web)
+    events=[json.loads(line) for line in owner.event_stream.getvalue().splitlines()]
+    assert any(event.get('phase')=='loaded' and event.get('display_url')==target for event in events)
+    receipts=[event for event in events if event.get('request_id')]
+    assert len(receipts)==(1 if identity else 0)
+    if identity:assert receipts[0]['result']['status']=='ready'
+    browser.tick()
+    owner.resume_sso.assert_called_once_with(owner.web)
+
+
+@pytest.mark.parametrize('pending', ['loading','wrong_fragment'])
+def test_hash_completion_requires_exact_native_target_and_not_loading(navigation_browser,pending):
+    browser=navigation_browser;owner=browser.owner
+    target='https://libseat.sjtu.edu.cn/#route'
+    owner.handle(dict(command='navigate',action='url',site='library_seat',request_id='a'*32,url=target))
+    if pending=='loading':browser.state.loading=True
+    else:browser.state.url='https://libseat.sjtu.edu.cn/#other'
+    browser.tick()
+    assert owner.phase=='opening' and owner.pending_navigation=='a'*32 and len(browser.scheduled)==1
+    owner.prepare_guided_page.assert_not_called()
+    browser.state.loading=False;browser.state.url=target
+    browser.tick()
+    assert owner.phase=='loaded' and owner.pending_navigation is None
+
+
+@pytest.mark.parametrize('target', [
+    'https://libseat.sjtu.edu.cn/another#route',
+    'https://libseat.sjtu.edu.cn/?account=another#route',
+    'https://libspace.sjtu.edu.cn/#route',
+])
+def test_document_navigation_keeps_did_finish_gate(navigation_browser,target):
+    browser=navigation_browser;owner=browser.owner
+    owner.handle(dict(command='navigate',action='url',site='library_seat',request_id='a'*32,url=target))
+    assert owner.phase=='opening' and owner.pending_navigation=='a'*32
+    assert owner.navigation_generation==7 and not browser.scheduled
+    owner.prepare_guided_page.assert_not_called()
+
+
+@pytest.mark.parametrize('changed', ['request','session','navigation','clearing','stopping'])
+def test_old_hash_completion_cannot_overwrite_newer_navigation_or_session(navigation_browser,changed):
+    browser=navigation_browser;owner=browser.owner
+    owner.handle(dict(command='navigate',action='url',site='library_seat',request_id='a'*32,
+                      url='https://libseat.sjtu.edu.cn/#route'))
+    if changed=='request':owner.pending_navigation='b'*32
+    elif changed=='session':owner.session_generation+=1
+    elif changed=='navigation':owner.navigation_generation+=1
+    else:setattr(owner,changed,True)
+    browser.tick()
+    assert owner.phase=='opening' and not browser.scheduled
+    owner.prepare_guided_page.assert_not_called();owner.resume_sso.assert_not_called()
+    assert not any(json.loads(line).get('result') for line in owner.event_stream.getvalue().splitlines())
+
+
+def test_hash_completion_captures_generation_before_native_load(navigation_browser):
+    browser=navigation_browser;owner=browser.owner
+    def load(url):
+        browser.state.url=url
+        owner.navigation_generation+=1
+    owner.web.loadRequest_.side_effect=load
+    owner.handle(dict(command='navigate',action='url',site='library_seat',request_id='a'*32,
+                      url='https://libseat.sjtu.edu.cn/#route'))
+    browser.tick()
+    assert owner.phase=='opening' and owner.pending_navigation=='a'*32 and not browser.scheduled
+    owner.prepare_guided_page.assert_not_called();owner.resume_sso.assert_not_called()
+
+
+def test_real_did_finish_wins_over_scheduled_hash_completion(navigation_browser):
+    browser=navigation_browser;owner=browser.owner
+    owner.handle(dict(command='navigate',action='url',site='library_seat',request_id='a'*32,
+                      url='https://libseat.sjtu.edu.cn/#route'))
+    tree=ast.parse((Path(__file__).resolve().parents[1]/'sjtu_learning_assistant/campus_web_macos.py').read_text())
+    cls=next(node for node in tree.body if isinstance(node,ast.ClassDef) and node.name=='CampusWebDelegate')
+    method=next(node for node in cls.body if isinstance(node,ast.FunctionDef) and node.name=='webView_didFinishNavigation_')
+    namespace={}
+    exec(compile(ast.Module(body=[method],type_ignores=[]),'<native-mac-did-finish>','exec'),namespace)
+    namespace[method.name](SimpleNamespace(owner=owner),owner.web,None)
+    browser.tick()
+    assert owner.phase=='loaded' and owner.pending_navigation is None
+    owner.prepare_guided_page.assert_called_once_with(owner.web)
+    browser.tick()
+    owner.resume_sso.assert_called_once_with(owner.web)
+
+
+def test_hash_target_timeout_finishes_pending_with_failure(navigation_browser):
+    browser=navigation_browser;owner=browser.owner
+    owner.handle(dict(command='navigate',action='url',site='library_seat',request_id='a'*32,
+                      url='https://libseat.sjtu.edu.cn/#route'))
+    browser.state.url='https://libseat.sjtu.edu.cn/#other'
+    owner.poll_same_document_navigation('a'*32,'https://libseat.sjtu.edu.cn/#route',3,8,150)
+    assert owner.phase=='failed' and owner.pending_navigation is None
+    owner.prepare_guided_page.assert_not_called();owner.resume_sso.assert_not_called()
+    receipt=json.loads(owner.event_stream.getvalue().splitlines()[-1])
+    assert receipt['request_id']=='a'*32 and receipt['result']['status']=='failed'
