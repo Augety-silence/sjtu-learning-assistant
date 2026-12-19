@@ -306,6 +306,9 @@ export function AssignmentsView({
   );
   const [items, setItems] = useState<AssignmentItem[] | null>(null);
   const [selected, setSelected] = useState<AssignmentItem | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState("");
+  const detailRef = useRef<HTMLElement>(null);
   const [error, setError] = useState("");
   const [text, setText] = useState("");
   const [url, setUrl] = useState("");
@@ -332,6 +335,12 @@ export function AssignmentsView({
   selectedRef.current = selected;
   onInitialTargetHandledRef.current = onInitialTargetHandled;
   const { showToast } = useToast();
+  const selectedKey = selected ? `${selected.course_id}:${selected.id}` : "";
+  useEffect(() => {
+    if (!selectedKey) return;
+    detailRef.current?.focus({ preventScroll: true });
+    detailRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [selectedKey]);
   const load = useCallback(async () => {
     const request = ++listRequestRef.current;
     setItems(null);
@@ -399,12 +408,14 @@ export function AssignmentsView({
   const selectAssignment = async (item: AssignmentItem) => {
     droppedFileRequestRef.current += 1;
     const request = ++detailRequestRef.current;
-    setError("");
+    setDetailError("");
+    setDetailLoading(true);
     setResult(null);
     if (!selected || !sameAssignment(selected, item)) {
       setLocalFile(null);
       setShowPan(false);
     }
+    setSelected(item);
     try {
       const detail = await getAssignmentDetail(
         Number(item.course_id),
@@ -413,8 +424,12 @@ export function AssignmentsView({
       if (detailRequestRef.current === request) setSelected(detail);
     } catch (reason) {
       if (detailRequestRef.current === request) {
-        setError(reason instanceof Error ? reason.message : "作业详情读取失败");
+        setDetailError(
+          reason instanceof Error ? reason.message : "作业详情读取失败",
+        );
       }
+    } finally {
+      if (detailRequestRef.current === request) setDetailLoading(false);
     }
   };
   const queue = (
@@ -688,6 +703,9 @@ export function AssignmentsView({
             event.preventDefault();
             if (next !== current) {
               droppedFileRequestRef.current += 1;
+              detailRequestRef.current += 1;
+              setDetailLoading(false);
+              setDetailError("");
               setSelected(null);
               setCategory(filters[next].value);
             }
@@ -711,6 +729,9 @@ export function AssignmentsView({
               }
               onClick={() => {
                 droppedFileRequestRef.current += 1;
+                detailRequestRef.current += 1;
+                setDetailLoading(false);
+                setDetailError("");
                 setSelected(null);
                 setCategory(filter.value);
               }}
@@ -804,7 +825,14 @@ export function AssignmentsView({
                 );
               })}
           </div>
-          <section className={"v2-assignment-detail"} aria-live="polite">
+          <section
+            ref={detailRef}
+            className="v2-assignment-detail"
+            aria-label="作业详情"
+            aria-live="polite"
+            aria-busy={detailLoading}
+            tabIndex={-1}
+          >
             {!selected ? (
               <p className="finder-empty">选择一项作业查看详情</p>
             ) : (
@@ -824,223 +852,260 @@ export function AssignmentsView({
                     </MetaTag>
                   ) : null}
                 </div>
-                <dl className="assignment-meta">
-                  <div>
-                    <dt>截止时间</dt>
-                    <dd>{formatDateTime(selected.due_at)}</dd>
-                  </div>
-                  <div>
-                    <dt>提交状态</dt>
-                    <dd>
-                      {
-                        getWorkflowMeta(selected.submission?.workflow_state)
-                          .label
-                      }
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>提交类型</dt>
-                    <dd>
-                      {selected.submission_types
-                        .map((value) => typeLabels[value] || value)
-                        .join("、") || "无"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>满分</dt>
-                    <dd>{selected.points_possible ?? "—"}</dd>
-                  </div>
-                </dl>
-                {selected.description && (
-                  <section className="assignment-requirements">
-                    <h4>作业要求</h4>
-                    <div className="assignment-description">
-                      <RichPreviewContent
-                        kind="html"
-                        title="作业要求"
-                        content={selected.description}
-                      />
-                    </div>
-                  </section>
-                )}
-                {selected.requires_external_submission && (
-                  <div className="assignment-external-notice">
-                    <div>
-                      <strong>此作业由外部工具接管</strong>
-                      <p>
-                        Canvas 未开放原生提交接口，通常是
-                        LTI、在线测验或讨论任务。
-                      </p>
-                    </div>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => void openExternal()}
-                    >
-                      <ArrowUpRight aria-hidden="true" />
-                      打开外部工具
-                    </Button>
-                  </div>
-                )}
-                {selected.can_submit && (
-                  <section
-                    className="assignment-submit-workspace"
-                    aria-labelledby="assignment-submit-title"
-                  >
-                    <div className="assignment-submit-heading">
+                {detailLoading ? (
+                  <LoadingState label="正在读取作业详情…" />
+                ) : detailError ? (
+                  <ErrorState
+                    message={detailError}
+                    retry={() => selectAssignment(selected)}
+                  />
+                ) : (
+                  <>
+                    <dl className="assignment-meta">
                       <div>
-                        <h4 id="assignment-submit-title">在 App 内提交</h4>
-                        <p>提交前会再次确认；成功后立即向 Canvas 回读状态。</p>
+                        <dt>截止时间</dt>
+                        <dd>{formatDateTime(selected.due_at)}</dd>
                       </div>
-                      <ShieldCheck aria-hidden="true" />
-                    </div>
-                    <div className="submission-forms">
-                      {hasType("online_text_entry") && (
-                        <form
-                          onSubmit={(event) => {
-                            event.preventDefault();
-                            queue("online_text_entry", "文本内容", () =>
-                              submitAssignmentText(
-                                Number(selected.course_id),
-                                Number(selected.id),
-                                text,
-                              ),
-                            );
-                          }}
-                        >
-                          <label htmlFor="assignment-text">
-                            <FileText aria-hidden="true" />
-                            文本作答
-                          </label>
-                          <textarea
-                            id="assignment-text"
-                            aria-label="文本内容"
-                            value={text}
-                            maxLength={200000}
-                            required
-                            disabled={submitting}
-                            onChange={(event) => setText(event.target.value)}
-                          />
-                          <Button
-                            type="submit"
-                            disabled={submitting || !text.trim()}
-                          >
-                            准备提交文本
-                          </Button>
-                        </form>
-                      )}
-                      {hasType("online_url") && (
-                        <form
-                          onSubmit={(event) => {
-                            event.preventDefault();
-                            queue("online_url", url, () =>
-                              submitAssignmentUrl(
-                                Number(selected.course_id),
-                                Number(selected.id),
-                                url,
-                              ),
-                            );
-                          }}
-                        >
-                          <label htmlFor="assignment-url">
-                            <Link2 aria-hidden="true" />
-                            网址作答
-                          </label>
-                          <input
-                            id="assignment-url"
-                            aria-label="作业网址"
-                            type="url"
-                            value={url}
-                            required
-                            disabled={submitting}
-                            onChange={(event) => setUrl(event.target.value)}
-                          />
-                          <Button type="submit" disabled={submitting || !url}>
-                            准备提交网址
-                          </Button>
-                        </form>
-                      )}
-                      {hasType("online_upload") && (
-                        <div
-                          className={
-                            fileDragActive
-                              ? "file-actions assignment-file-dropzone assignment-file-dropzone-active"
-                              : "file-actions assignment-file-dropzone"
+                      <div>
+                        <dt>提交状态</dt>
+                        <dd>
+                          {
+                            getWorkflowMeta(selected.submission?.workflow_state)
+                              .label
                           }
-                          onDragEnter={handleFileDragEnter}
-                          onDragOver={handleFileDragOver}
-                          onDragLeave={handleFileDragLeave}
-                          onDrop={handleFileDrop}
-                        >
-                          <div className="assignment-method-title">
-                            <Upload aria-hidden="true" />
-                            <strong>文件作答</strong>
-                          </div>
-                          <p className="assignment-file-drop-hint">
-                            {fileDragActive
-                              ? "松开即可添加文件"
-                              : "可将本地文件拖到此处"}
-                          </p>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            disabled={submitting}
-                            onClick={() => void chooseLocal()}
-                          >
-                            <Upload aria-hidden="true" />
-                            选择本地文件
-                          </Button>
-                          {localFile?.path && (
-                            <>
-                              <span>{localFile.name}</span>
-                              <Button
-                                type="button"
-                                disabled={submitting}
-                                onClick={() =>
-                                  queue(
-                                    "online_upload",
-                                    localFile.name || "本地文件",
-                                    () =>
-                                      submitAssignmentLocalFile(
-                                        Number(selected.course_id),
-                                        Number(selected.id),
-                                        localFile.path as string,
-                                      ),
-                                  )
-                                }
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>提交类型</dt>
+                        <dd>
+                          {selected.submission_types
+                            .map((value) => typeLabels[value] || value)
+                            .join("、") || "无"}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>满分</dt>
+                        <dd>{selected.points_possible ?? "—"}</dd>
+                      </div>
+                    </dl>
+                    {(selected.submission?.attachments.length ?? 0) > 0 && (
+                      <section className="assignment-requirements">
+                        <h4>已提交附件</h4>
+                        <ul className="assignment-file-list">
+                          {selected.submission?.attachments.map(
+                            (attachment, index) => (
+                              <li
+                                key={`${attachment.id ?? index}:${attachment.name}`}
                               >
-                                准备提交本地文件
-                              </Button>
-                            </>
+                                <FileText aria-hidden="true" size={16} />
+                                {attachment.name || "未命名附件"}
+                              </li>
+                            ),
                           )}
-                          <Button
-                            type="button"
-                            variant="outline"
-                            disabled={submitting}
-                            onClick={() => setShowPan((value) => !value)}
-                          >
-                            从交大云盘选择
-                          </Button>
-                          {showPan && (
-                            <PanFilePicker
-                              disabled={submitting}
-                              onSelect={(item: PanItem) =>
-                                queue("online_upload", item.name, () =>
-                                  submitAssignmentCloudFile(
+                        </ul>
+                      </section>
+                    )}
+                    {selected.description && (
+                      <section className="assignment-requirements">
+                        <h4>作业要求</h4>
+                        <div className="assignment-description">
+                          <RichPreviewContent
+                            kind="html"
+                            title="作业要求"
+                            content={selected.description}
+                          />
+                        </div>
+                      </section>
+                    )}
+                    {selected.requires_external_submission && (
+                      <div className="assignment-external-notice">
+                        <div>
+                          <strong>此作业由外部工具接管</strong>
+                          <p>
+                            Canvas 未开放原生提交接口，通常是
+                            LTI、在线测验或讨论任务。
+                          </p>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() => void openExternal()}
+                        >
+                          <ArrowUpRight aria-hidden="true" />
+                          打开外部工具
+                        </Button>
+                      </div>
+                    )}
+                    {selected.can_submit && (
+                      <section
+                        className="assignment-submit-workspace"
+                        aria-labelledby="assignment-submit-title"
+                      >
+                        <div className="assignment-submit-heading">
+                          <div>
+                            <h4 id="assignment-submit-title">在 App 内提交</h4>
+                            <p>
+                              提交前会再次确认；成功后立即向 Canvas 回读状态。
+                            </p>
+                          </div>
+                          <ShieldCheck aria-hidden="true" />
+                        </div>
+                        <div className="submission-forms">
+                          {hasType("online_text_entry") && (
+                            <form
+                              onSubmit={(event) => {
+                                event.preventDefault();
+                                queue("online_text_entry", "文本内容", () =>
+                                  submitAssignmentText(
                                     Number(selected.course_id),
                                     Number(selected.id),
-                                    item.remote_path,
+                                    text,
                                   ),
-                                )
+                                );
+                              }}
+                            >
+                              <label htmlFor="assignment-text">
+                                <FileText aria-hidden="true" />
+                                文本作答
+                              </label>
+                              <textarea
+                                id="assignment-text"
+                                aria-label="文本内容"
+                                value={text}
+                                maxLength={200000}
+                                required
+                                disabled={submitting}
+                                onChange={(event) =>
+                                  setText(event.target.value)
+                                }
+                              />
+                              <Button
+                                type="submit"
+                                disabled={submitting || !text.trim()}
+                              >
+                                准备提交文本
+                              </Button>
+                            </form>
+                          )}
+                          {hasType("online_url") && (
+                            <form
+                              onSubmit={(event) => {
+                                event.preventDefault();
+                                queue("online_url", url, () =>
+                                  submitAssignmentUrl(
+                                    Number(selected.course_id),
+                                    Number(selected.id),
+                                    url,
+                                  ),
+                                );
+                              }}
+                            >
+                              <label htmlFor="assignment-url">
+                                <Link2 aria-hidden="true" />
+                                网址作答
+                              </label>
+                              <input
+                                id="assignment-url"
+                                aria-label="作业网址"
+                                type="url"
+                                value={url}
+                                required
+                                disabled={submitting}
+                                onChange={(event) => setUrl(event.target.value)}
+                              />
+                              <Button
+                                type="submit"
+                                disabled={submitting || !url}
+                              >
+                                准备提交网址
+                              </Button>
+                            </form>
+                          )}
+                          {hasType("online_upload") && (
+                            <div
+                              className={
+                                fileDragActive
+                                  ? "file-actions assignment-file-dropzone assignment-file-dropzone-active"
+                                  : "file-actions assignment-file-dropzone"
                               }
-                            />
+                              onDragEnter={handleFileDragEnter}
+                              onDragOver={handleFileDragOver}
+                              onDragLeave={handleFileDragLeave}
+                              onDrop={handleFileDrop}
+                            >
+                              <div className="assignment-method-title">
+                                <Upload aria-hidden="true" />
+                                <strong>文件作答</strong>
+                              </div>
+                              <p className="assignment-file-drop-hint">
+                                {fileDragActive
+                                  ? "松开即可添加文件"
+                                  : "可将本地文件拖到此处"}
+                              </p>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                disabled={submitting}
+                                onClick={() => void chooseLocal()}
+                              >
+                                <Upload aria-hidden="true" />
+                                选择本地文件
+                              </Button>
+                              {localFile?.path && (
+                                <>
+                                  <span>{localFile.name}</span>
+                                  <Button
+                                    type="button"
+                                    disabled={submitting}
+                                    onClick={() =>
+                                      queue(
+                                        "online_upload",
+                                        localFile.name || "本地文件",
+                                        () =>
+                                          submitAssignmentLocalFile(
+                                            Number(selected.course_id),
+                                            Number(selected.id),
+                                            localFile.path as string,
+                                          ),
+                                      )
+                                    }
+                                  >
+                                    准备提交本地文件
+                                  </Button>
+                                </>
+                              )}
+                              <Button
+                                type="button"
+                                variant="outline"
+                                disabled={submitting}
+                                onClick={() => setShowPan((value) => !value)}
+                              >
+                                从交大云盘选择
+                              </Button>
+                              {showPan && (
+                                <PanFilePicker
+                                  disabled={submitting}
+                                  onSelect={(item: PanItem) =>
+                                    queue("online_upload", item.name, () =>
+                                      submitAssignmentCloudFile(
+                                        Number(selected.course_id),
+                                        Number(selected.id),
+                                        item.remote_path,
+                                      ),
+                                    )
+                                  }
+                                />
+                              )}
+                            </div>
                           )}
                         </div>
-                      )}
-                    </div>
-                  </section>
+                      </section>
+                    )}
+                    {result?.verified && (
+                      <VerificationDetails result={result} />
+                    )}
+                  </>
                 )}
-                {result?.verified && <VerificationDetails result={result} />}
               </>
             )}
           </section>

@@ -570,13 +570,14 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertTrue(system_content.endswith(caller_context))
         self.assertTrue(
             any(
-                run["phase"] == "prefetch" and run["status"] == "rejected"
+                run["phase"] == "prefetch" and run["status"] == "ok"
+                and run["result_summary"].get("context_included") is False
                 for run in result.tool_runs
             )
         )
         self.assertTrue(
             client.requests[0][1]["tools"],
-            "预取因预算被拒绝时必须保留工具定义供模型补查",
+            "预取结果未收录时必须保留工具定义供模型补查",
         )
 
     def test_oversized_system_context_is_marked_and_bounded(self) -> None:
@@ -859,8 +860,9 @@ class AgentRuntimeTests(unittest.TestCase):
         result = AgentLoop(client, LargeResultRegistry(), preset("list_courses")).run(
             history, user_text="甲" * 13_500, max_tokens=100, temperature=0
         )
-        self.assertEqual("omitted", result.tool_runs[0]["result_summary"]["status"])
-        self.assertEqual("context_budget", result.tool_runs[0]["result_summary"]["reason"])
+        self.assertEqual("max_steps", result.status)
+        self.assertEqual((), result.tool_runs)
+        self.assertEqual([], client.requests)
 
     def test_tool_exchange_never_exceeds_classifier_message_limit(self) -> None:
         calls = [{"id": f"c{i}", "type": "function", "function": {"name": "list_courses", "arguments": "{}"}} for i in range(16)]

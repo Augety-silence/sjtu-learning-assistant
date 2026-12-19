@@ -29,7 +29,19 @@ def scaled_rect(rect, viewport, client_width, client_height):
     if fitted is None: return None
     x, y, width, height = fitted
     left, top = round(x), round(y)
-    return left, top, max(1, round(x + width) - left), max(1, round(y + height) - top)
+    right, bottom = min(round(client_width), round(x + width)), min(round(client_height), round(y + height))
+    if right <= left or bottom <= top: return None
+    return left, top, right - left, bottom - top
+
+
+def main_client_origin(parent, main, point):
+    """主WebView客户区原点转换到覆盖层父控件；Location仅适合同父控件。"""
+    if callable(getattr(parent, 'PointToClient', None)) and callable(getattr(main, 'PointToScreen', None)):
+        origin = parent.PointToClient(main.PointToScreen(point(0, 0)))
+        return origin.X, origin.Y
+    if getattr(main, 'Parent', parent) is not parent:
+        raise ValueError('主网页客户区的父坐标无法确认')
+    return main.Location.X, main.Location.Y
 
 
 class WindowsCampusBrowser:
@@ -273,14 +285,26 @@ class WindowsCampusBrowser:
         else:
             # 使用主网页实际客户区，兼容 Form 自动 DPI 缩放和页面缩放。
             main = getattr(self.host_parent, 'webview', None)
-            client = main.ClientSize if main is not None else self.host_parent.ClientSize
-            fitted = scaled_rect(rect, viewport, client.Width, client.Height)
+            if main is None: main = getattr(getattr(self.host_parent, 'browser', None), 'webview', None)
+            try:
+                client = main.ClientSize if main is not None else self.host_parent.ClientSize
+                fitted = scaled_rect(rect, viewport, client.Width, client.Height)
+            except Exception:
+                fitted = None
             if fitted is None:
                 self.hide_primary(); self.emit(self.phase); return
             x, y, width, height = fitted
             if main is not None:
-                x += main.Location.X
-                y += main.Location.Y
+                try:
+                    origin_x, origin_y = main_client_origin(self.host_parent, main, self.net.Point)
+                    parent_client = self.host_parent.ClientSize
+                    fitted = scaled_rect(dict(x=x+origin_x, y=y+origin_y, width=width, height=height),
+                        None, parent_client.Width, parent_client.Height)
+                except Exception:
+                    fitted = None
+                if fitted is None:
+                    self.hide_primary(); self.emit(self.phase); return
+                x, y, width, height = fitted
             panel.Location = self.net.Point(x, y)
             panel.Size = self.net.Size(width, height)
             self.fit_content = fit_content
@@ -841,7 +865,8 @@ class WindowsCampusBrowser:
         if command == 'mount':
             self.mount(value['rect'], value['visible'], value.get('detached', False),
                 value.get('lease_ms'), value.get('viewport'), value.get('fit_content', False))
-            if value['visible'] and not self.current_url(): self.handle({'command': 'open', 'site': value['site']})
+            if value['visible'] and self.placement == 'embedded' and not self.current_url():
+                self.handle({'command': 'open', 'site': value['site']})
             return
         if self.clearing: return
         if not self.session_ready:

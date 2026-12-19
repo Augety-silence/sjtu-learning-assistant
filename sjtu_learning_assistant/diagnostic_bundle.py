@@ -228,6 +228,8 @@ def _safe_error_details(value: object) -> dict[str, str] | None:
         ("无法读取系统凭据库中的 Canvas Access Token", "canvas_credential_store_unavailable"),
         ("缺少 keyring 依赖", "canvas_dependency_unavailable"),
         ("尚未保存邮箱密码", "mail_credentials_missing"),
+        ("当前校园登录与设置中的邮箱不一致", "mail_account_mismatch"),
+        ("HTTP 401", "canvas_auth_rejected"),
         ("无法读取系统凭据库", "credential_store_unavailable"),
         ("TLS", "tls_failure"),
         ("超时", "timeout"),
@@ -567,7 +569,7 @@ class DiagnosticBundleService:
                     clean = {"type": name if isinstance(name, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", name) else "Exception"}
                     clean.update({key: item[key] for key in ("errno", "winerror", "verify_code", "status_code") if type(item.get(key)) is int})
                     if item.get("code") in ("canvas_credentials_missing", "canvas_credential_store_unavailable",
-                                            "canvas_dependency_unavailable"):
+                                            "canvas_dependency_unavailable", "mail_account_mismatch"):
                         clean["code"] = item["code"]
                     safe["exception_chain"].append(clean)
             lines.append(json.dumps(safe, ensure_ascii=False))

@@ -840,7 +840,7 @@ class DesktopStartupLifecycleTests(unittest.TestCase):
                 patch("desktop_app._REQUIRE_NATIVE_DROP_RECORD", True),
                 patch(
                     "desktop_app._install_trusted_native_drop_queue",
-                    return_value=None,
+                    return_value={},
                 ),
             ):
                 _install_native_file_drop_bridge(window)

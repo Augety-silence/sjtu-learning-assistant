@@ -80,14 +80,23 @@ export function V2Materials({
     anchor.current = null;
     setPreviewOpen(false);
     onClosePreview();
-  }, [directory?.id, onClosePreview]);
+  }, [directory?.id, query, onClosePreview]);
   const file = files.find((f) => f.id === selected);
   useEffect(() => {
     if (selected && !file) {
+      setSelected(null);
       setPreviewOpen(false);
       onClosePreview();
     }
   }, [selected, file, onClosePreview]);
+  useEffect(() => {
+    setChecked((current) => {
+      const next = new Set(
+        [...current].filter((id) => files.some((item) => item.id === id)),
+      );
+      return next.size === current.size ? current : next;
+    });
+  }, [files]);
   const closePreview = () => {
     setPreviewOpen(false);
     onClosePreview();
@@ -319,7 +328,7 @@ export function V2Materials({
             </div>
           ))}
           {!folders.length && !files.length && (
-            <div className="v2-empty">
+            <div className="v2-empty" role="status">
               {query ? "没有匹配资料" : "当前目录为空"}
             </div>
           )}

@@ -190,6 +190,11 @@ export function BackupView() {
   if (!backup) return <LoadingState label="正在读取云端归档状态…" />;
 
   const running = backup.status === "running" || watching;
+  const needsCredentials =
+    !backup.available &&
+    /(?:尚未|未|缺少|没有)[^\r\n]*(?:云盘凭据|配置[^\r\n]*云盘)|(?:云盘凭据)[^\r\n]*(?:未配置|缺失|不存在)/.test(
+      backup.availability_message ?? "",
+    );
   const progress = backup.progress;
   const progressTotal = Math.max(progress?.total ?? 0, 1);
   const progressDone = Math.min(
@@ -275,7 +280,9 @@ export function BackupView() {
             />
             <div>
               <h2 id="backup-status-title">
-                {statusLabel(running ? "running" : backup.status)}
+                {needsCredentials
+                  ? "尚未配置云盘凭据"
+                  : statusLabel(running ? "running" : backup.status)}
               </h2>
               <p>
                 {backup.available
@@ -285,6 +292,17 @@ export function BackupView() {
                       "SJTU Pan 当前不可用。",
                     )}
               </p>
+              {needsCredentials && (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    window.location.hash = "/settings";
+                  }}
+                >
+                  配置云盘凭据
+                </Button>
+              )}
             </div>
           </div>
           <Button

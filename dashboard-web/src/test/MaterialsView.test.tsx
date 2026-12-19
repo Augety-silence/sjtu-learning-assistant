@@ -391,8 +391,24 @@ describe("当前资料目录与文件预览", () => {
       root: { ...tree.root, children: undefined },
     });
     render(<MaterialsView />);
-    await screen.findByText("当前目录为空");
+    await screen.findByText("暂无课程资料");
     expect(document.querySelector(".finder")).toBeNull();
+  });
+  it("选择空分类显示真实目录空态，搜索不会保留上一文件的选中", async () => {
+    render(<MaterialsView />);
+    const course = await screen.findByRole("treeitem", {
+      name: "自然语言处理",
+    });
+    fireEvent.click(course);
+    const target = document.querySelector<HTMLElement>(
+      '[data-material-target-id="category:course-1:assignments"]',
+    );
+    fireEvent.click(target!);
+    expect(screen.getByText("当前目录为空")).toBeTruthy();
+    expect(
+      target?.closest('[role="treeitem"]')?.getAttribute("aria-selected"),
+    ).toBe("true");
+    expect(screen.queryByText("加载失败")).toBeNull();
   });
   it("加载错误可重试且不回退旧界面", async () => {
     vi.mocked(invoke).mockRejectedValueOnce(new Error("暂时离线"));

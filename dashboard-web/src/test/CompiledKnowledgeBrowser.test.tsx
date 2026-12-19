@@ -89,6 +89,48 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+it("未生成知识库展示配置入口，读取失败不显示空目录", async () => {
+  vi.mocked(listCompiledKnowledgeSources).mockResolvedValue({
+    items: [],
+    count: 0,
+    issues: [],
+    truncated: false,
+  });
+  vi.mocked(searchCompiledKnowledge).mockResolvedValue({
+    items: [],
+    count: 0,
+    issues: [],
+    truncated: false,
+    next_offset: null,
+  });
+  const configure = vi.fn();
+  render(<CompiledKnowledgeBrowser onConfigure={configure} />);
+  await screen.findByText("尚未生成课程知识库");
+  fireEvent.click(screen.getByRole("button", { name: "配置知识库生成" }));
+  expect(configure).toHaveBeenCalledOnce();
+  cleanup();
+  vi.mocked(listCompiledKnowledgeSources).mockRejectedValueOnce(
+    new Error("知识目录读取失败"),
+  );
+  render(<CompiledKnowledgeBrowser onConfigure={configure} />);
+  await screen.findByText("知识目录读取失败");
+  expect(screen.queryByText("尚未生成课程知识库")).toBeNull();
+  expect(screen.queryByText("当前目录为空")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "重试" }));
+  await screen.findByText("尚未生成课程知识库");
+});
+
+it("资料检索失败明确报错，重试后恢复列表", async () => {
+  vi.mocked(searchCompiledKnowledge).mockRejectedValueOnce(
+    new Error("资料目录暂时离线"),
+  );
+  render(<CompiledKnowledgeBrowser />);
+  await screen.findByText("资料目录暂时离线");
+  expect(screen.queryByText("当前目录为空")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "重试" }));
+  await screen.findByRole("button", { name: /第一讲\.pptx\.md/ });
+});
+
 async function openFirst() {
   const list = await screen.findByRole("list", { name: "知识库文件列表" });
   fireEvent.click(

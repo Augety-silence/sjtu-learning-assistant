@@ -5,6 +5,10 @@ import math
 
 def clipped_scaled_rect(rect, viewport, client_width, client_height):
     """将DOM矩形换算并裁剪到实际原生客户区；离屏或零尺寸时隐藏。"""
+    if not isinstance(rect, dict) or any(key not in rect for key in ('x','y','width','height')):
+        return None
+    if viewport is not None and (not isinstance(viewport, dict) or any(key not in viewport for key in ('width','height'))):
+        return None
     values = [rect[key] for key in ('x', 'y', 'width', 'height')]
     dimensions = [client_width, client_height]
     if viewport is not None: dimensions += [viewport['width'], viewport['height']]

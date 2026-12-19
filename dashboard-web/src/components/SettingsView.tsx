@@ -73,6 +73,7 @@ import {
 import { applyChatDisplay } from "@/lib/chatDisplay";
 import { applyMailResourcePolicy } from "@/lib/mailResourcePolicy";
 import { motionDuration, motionEase } from "@/lib/motion";
+import { type OnboardingCheck, verifyOnboarding } from "@/lib/onboarding";
 import {
   takeCanvasSetupRequest,
   takeSchoolModelSetupRequest,
@@ -169,6 +170,7 @@ export function SettingsView({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [interactionBusy, setInteractionBusy] = useState(false);
+  const [canvasCheck, setCanvasCheck] = useState<OnboardingCheck | null>(null);
   const [setupTarget, setSetupTarget] = useState<ConfigKind | null>(() => {
     if (guidedConfiguration)
       return guidedConfiguration === "speech" ? null : guidedConfiguration;
@@ -348,6 +350,7 @@ export function SettingsView({
       }
       applyStatus(next);
       setSecret("");
+      if (kind === "canvas") setCanvasCheck(null);
       if (guidedConfiguration) {
         setConfigurationNotice("配置已保存。连接验证结果显示在本步骤上方。");
       } else {
@@ -810,9 +813,55 @@ export function SettingsView({
                         : "config-status"
                     }
                   >
-                    {savedByKind[kind] ? "已配置" : "未配置"}
+                    {kind === "canvas"
+                      ? !savedByKind[kind]
+                        ? "未配置"
+                        : canvasCheck
+                          ? canvasCheck.verified
+                            ? "连接已验证"
+                            : "验证未通过"
+                          : "令牌已保存"
+                      : savedByKind[kind]
+                        ? "已配置"
+                        : "未配置"}
                   </span>
+                  {kind === "canvas" && savedByKind[kind] && canvasCheck && (
+                    <p role={canvasCheck.verified ? "status" : "alert"}>
+                      {canvasCheck.message}
+                    </p>
+                  )}
                 </div>
+                {kind === "canvas" && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={Boolean(busy) || !status.canvas_token_saved}
+                    loading={busy === "canvas-verify"}
+                    loadingLabel="验证中…"
+                    onClick={async () => {
+                      startBusy("canvas-verify");
+                      setCanvasCheck(null);
+                      try {
+                        setCanvasCheck(
+                          (await verifyOnboarding("canvas")).checks.canvas,
+                        );
+                      } catch (reason) {
+                        setCanvasCheck({
+                          verified: false,
+                          status: "error",
+                          message:
+                            reason instanceof Error
+                              ? reason.message
+                              : "Canvas 连接验证失败，请检查凭据和网络。",
+                        });
+                      } finally {
+                        setBusy("");
+                      }
+                    }}
+                  >
+                    {canvasCheck ? "重新验证" : "验证连接"}
+                  </Button>
+                )}
                 <Button
                   variant="outline"
                   size="sm"

@@ -134,7 +134,7 @@ export function useCampusBrowserBridge<
       );
       viewportRevision = Math.max(Date.now(), viewportRevision + 1);
       mounted.current = true;
-      writer.current!(
+      writer.current?.(
         {
           site,
           profile,
@@ -239,6 +239,9 @@ export function useCampusBrowserBridge<
     mutations.observe(document.body, { childList: true, subtree: true });
     window.addEventListener("resize", schedule);
     window.addEventListener("scroll", schedule, true);
+    const visualViewport = window.visualViewport;
+    visualViewport?.addEventListener("resize", schedule);
+    visualViewport?.addEventListener("scroll", schedule);
     document.addEventListener("visibilitychange", schedule);
     const heartbeat = window.setInterval(schedule, 1000);
     schedule();
@@ -248,6 +251,8 @@ export function useCampusBrowserBridge<
       mutations.disconnect();
       window.removeEventListener("resize", schedule);
       window.removeEventListener("scroll", schedule, true);
+      visualViewport?.removeEventListener("resize", schedule);
+      visualViewport?.removeEventListener("scroll", schedule);
       document.removeEventListener("visibilitychange", schedule);
       window.clearInterval(heartbeat);
       window.cancelAnimationFrame(frame);

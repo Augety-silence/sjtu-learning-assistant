@@ -90,7 +90,7 @@ from sjtu_learning_assistant.knowledge_compiler import (
 )
 
 from sjtu_learning_assistant.database import APP_SUPPORT_DIR
-from sjtu_learning_assistant.sync_diagnostics import diagnostic_run, diagnostic_stage, record_event
+from sjtu_learning_assistant.sync_diagnostics import diagnostic_run, diagnostic_stage, exception_metadata, record_event
 from sjtu_learning_assistant.course_markdown_sync import CourseMarkdownSync
 from sjtu_learning_assistant.compiled_knowledge import CompiledKnowledge, CompiledKnowledgeError
 from sjtu_learning_assistant.archive_service import (
@@ -2177,39 +2177,41 @@ class DashboardService:
         return self._mail_attachment_action(source_id, attachment_id, reveal=True)
 
     def _get_canvas_client(self) -> Any:
-        """Return the service-owned Canvas client, creating it at most once."""
+        """复用服务客户端，保存的凭据变化后关闭旧连接并重新创建。"""
         with self._client_lock:
             if self._closed:
                 raise DashboardError("Dashboard 服务已关闭。")
-            if self._canvas_client is None:
-                if self.canvas_client_factory is not None:
+            if self.canvas_client_factory is not None:
+                if self._canvas_client is None:
                     self._canvas_client = self.canvas_client_factory()
-                else:
-                    from sjtu_learning_assistant.canvas_sync import (
-                        DEFAULT_BASE_URL,
-                        DEFAULT_TIMEOUT_SECONDS,
-                        CanvasCheckError,
-                        build_http_client,
-                        get_saved_token,
+                return self._canvas_client
+            from sjtu_learning_assistant.canvas_sync import (
+                DEFAULT_BASE_URL, DEFAULT_TIMEOUT_SECONDS, CanvasCheckError,
+                build_http_client, get_saved_token,
+            )
+            try:
+                token = get_saved_token()
+            except CanvasCheckError as exc:
+                raise DashboardError(str(exc), retryable=False) from None
+            if token != getattr(self, "_canvas_client_token", None):
+                old_client = self._canvas_client
+                self._canvas_client = None
+                self._canvas_client_token = None
+                if old_client is not None:
+                    old_client.close()
+            if not token:
+                raise DashboardError(
+                    "尚未保存 Canvas Access Token，请在设置中配置后重试。",
+                    retryable=False,
+                )
+            if self._canvas_client is None:
+                try:
+                    self._canvas_client = build_http_client(
+                        DEFAULT_BASE_URL, token, DEFAULT_TIMEOUT_SECONDS
                     )
-
-                    # Desktop bridge must never fall back to an interactive getpass prompt.
-                    try:
-                        token = get_saved_token()
-                    except CanvasCheckError as exc:
-                        raise DashboardError(str(exc)) from None
-                    if not token:
-                        raise DashboardError(
-                            "尚未保存 Canvas Access Token，请在设置中配置后重试。",
-                            retryable=False,
-                        )
-                    try:
-                        self._canvas_client = build_http_client(
-                            DEFAULT_BASE_URL, token, DEFAULT_TIMEOUT_SECONDS
-                        )
-                    except CanvasCheckError as exc:
-                        # e.g. a pasted zero-width space; surface the actionable hint.
-                        raise DashboardError(str(exc), retryable=False) from None
+                except CanvasCheckError as exc:
+                    raise DashboardError(str(exc), retryable=False) from None
+                self._canvas_client_token = token
             return self._canvas_client
 
     @staticmethod
@@ -5310,7 +5312,12 @@ class DashboardService:
                         if self._sync_operation and self._sync_operation["id"] == operation["id"]:
                             self._sync_operation["sources"] = sources
                 if not timed_out:
-                    self._notify_course_markdown_sync()
+                    try:
+                        self._notify_course_markdown_sync()
+                    except Exception as exc:
+                        # 附属编译/转写唤醒失败不能改判已落库的同步结果。
+                        with diagnostic_run():
+                            record_event("sync", "post_sync", "failed", **exception_metadata(exc))
             else:
                 reaped = True
         except Exception:

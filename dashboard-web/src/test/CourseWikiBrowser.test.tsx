@@ -81,6 +81,20 @@ beforeEach(() => {
   );
 });
 afterEach(cleanup);
+
+it("Wiki未生成可进入配置，目录读取失败不误报为空", async () => {
+  mock.mockResolvedValueOnce({ ...directory, items: [], count: 0 });
+  const configure = vi.fn();
+  render(<CourseWikiBrowser onConfigure={configure} />);
+  await screen.findByText("暂无课程 Wiki");
+  fireEvent.click(screen.getByRole("button", { name: "配置知识库生成" }));
+  expect(configure).toHaveBeenCalledOnce();
+  cleanup();
+  mock.mockRejectedValueOnce(new Error("Wiki目录暂时离线"));
+  render(<CourseWikiBrowser onConfigure={configure} />);
+  await screen.findByText("Wiki目录暂时离线");
+  expect(screen.queryByText("暂无课程 Wiki")).toBeNull();
+});
 async function chooseCourse() {
   fireEvent.click(
     await screen.findByRole("button", { name: /马克思主义基本原理/ }),

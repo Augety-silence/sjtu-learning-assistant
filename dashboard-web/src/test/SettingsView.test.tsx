@@ -146,6 +146,55 @@ const status: SettingsStatus = {
   theme_mode: "system",
 };
 
+describe("Canvas保存状态与实际验证", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    sessionStorage.clear();
+    vi.mocked(getSettings).mockResolvedValue({
+      ...status,
+      canvas_token_saved: true,
+    });
+  });
+  it("令牌已保存不代表已验证，401后可重新验证或修改配置", async () => {
+    let attempts = 0;
+    vi.mocked(invoke).mockImplementation(async (action) => {
+      if (action !== "onboarding_verify") return { items: [] } as never;
+      const verified = ++attempts > 1;
+      const ok = { verified: true, status: "verified", message: "已验证" };
+      return {
+        checks: {
+          browser: ok,
+          ai: ok,
+          canvas: verified
+            ? { ...ok, message: "Canvas连接验证通过" }
+            : {
+                verified: false,
+                status: "invalid_token",
+                message:
+                  "Canvas API 拒绝访问（HTTP 401），请重新配置本人令牌。",
+              },
+        },
+        all_required_verified: verified,
+      } as never;
+    });
+    render(<SettingsView />);
+    await screen.findByText("令牌已保存");
+    expect(screen.queryByText("连接已验证")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "验证连接" }));
+    await screen.findByText("验证未通过");
+    expect(screen.getByText(/HTTP 401/)).toBeTruthy();
+    expect(invoke).toHaveBeenCalledWith("onboarding_verify", {
+      target: "canvas",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "重新验证" }));
+    await screen.findByText("连接已验证");
+    const card = screen.getByText("连接已验证").closest("article")!;
+    fireEvent.click(within(card).getByRole("button", { name: "修改配置" }));
+    expect(screen.getByRole("dialog", { name: "Canvas 配置" })).toBeTruthy();
+  });
+});
+
 describe("SettingsView", () => {
   it("致远一号收进AI配置，切换方式不写入设置，自定义仍保留URL和Key", async () => {
     render(<SettingsView />);

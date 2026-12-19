@@ -23,6 +23,13 @@ CHECK_NAMES = (
 )
 
 
+def _scaled_mount_cases(client_width, client_height):
+    """在真实控件上验证100/150/200比例的CSS输入；不改操作系统DPI。"""
+    for scale in (1, 1.5, 2):
+        width, height = client_width/scale, client_height/scale
+        yield scale, dict(x=width*.55,y=height*.15,width=width*.4,height=height*.65), dict(width=width,height=height)
+
+
 DIAGNOSTIC_STAGES = frozenset((
     "not_started", "worker_start", "shown_wait", "host_wait", "host_core",
     "host_ready", "native_launch", "native_core", "navigation", "document",
@@ -595,6 +602,28 @@ def _exercise(root, window, fixture, checks, host, diagnostics):
         service.mount("web", "default", rect, viewport=run_ui(viewport_size), fit_content=True)
         _wait(lambda: run_ui(lambda: browser.host_container.Parent == host and browser.host_container.Visible))
         checks["mounted_in_host"] = run_ui(lambda: browser.web.Parent == browser.host_container and browser.host_container.Width == 700 and browser.host_container.Height == 440 and Application.OpenForms.Count == 1)
+        # 合成不同CSS/native比例，检查真实WebView2父控件的定位与裁剪。
+        # 这不等于在用户Windows桌面切换系统到200%DPI。
+        dimensions = run_ui(viewport_size)
+        def expected_bounds():
+            from System.Drawing import Point
+            main=host.webview
+            origin=host.PointToClient(main.PointToScreen(Point(0,0)))
+            left,top=round(origin.X+main.ClientSize.Width*.55),round(origin.Y+main.ClientSize.Height*.15)
+            right=min(host.ClientSize.Width,round(origin.X+main.ClientSize.Width*.95))
+            bottom=min(host.ClientSize.Height,round(origin.Y+main.ClientSize.Height*.8))
+            return left,top,right-left,bottom-top
+        expected=run_ui(expected_bounds)
+        for scale, css_rect, css_viewport in _scaled_mount_cases(dimensions['width'],dimensions['height']):
+            service.mount('web','default',css_rect,viewport=css_viewport,fit_content=True)
+            def matches():
+                panel=browser.host_container
+                actual=(panel.Left,panel.Top,panel.Width,panel.Height)
+                return panel.Visible and all(abs(actual[i]-expected[i])<=1 for i in range(4))
+            _wait(lambda:run_ui(matches))
+            checks['mounted_in_host']=checks['mounted_in_host'] and browser.web is original
+        service.mount('web','default',rect,viewport=run_ui(viewport_size),fit_content=True)
+        _wait(lambda:run_ui(lambda:browser.host_container.Width==700 and browser.host_container.Height==440))
         diagnostics.mark("hide")
         service.mount("web", "default", rect, visible=False)
         _wait(lambda: run_ui(lambda: not browser.host_container.Visible))

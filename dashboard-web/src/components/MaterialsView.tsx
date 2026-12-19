@@ -13,6 +13,7 @@ import {
   type MaterialDropHandler,
   MaterialTreeBranch,
 } from "@/components/MaterialTreeBranch";
+import { EmptyState, ErrorState } from "@/components/States";
 import { useToast } from "@/components/Toast";
 import { Button } from "@/components/ui/Button";
 import {
@@ -620,12 +621,17 @@ export function MaterialsView({
       ready={Boolean(tree) || Boolean(error)}
     >
       {error ? (
-        <div className="v2-inline-error" role="alert">
-          {error}
-          <Button onClick={() => void load()}>重试</Button>
-        </div>
+        <ErrorState message={error} retry={load} />
       ) : tree ? (
-        <div className="v2-empty">当前目录为空</div>
+        <EmptyState
+          title="暂无课程资料"
+          description="当前已同步范围内没有资料，可完成学习数据同步后再刷新。"
+          action={
+            <Button variant="outline" onClick={() => void load()}>
+              刷新资料
+            </Button>
+          }
+        />
       ) : (
         <div className="v2-empty" role="status">
           正在加载资料…

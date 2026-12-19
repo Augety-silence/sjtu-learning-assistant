@@ -1,4 +1,4 @@
-name: Windows Canvas sync preview
+name: Windows issue list preview
 
 on:
   push:
@@ -18,6 +18,7 @@ concurrency:
 env:
   PYTHONUTF8: "1"
   PYTHONIOENCODING: utf-8
+  SJTU_FRONTEND_TEST_WORKERS: "2"
 
 jobs:
   windows-preview:
@@ -61,7 +62,22 @@ jobs:
             tests/test_frozen_credentials.py tests/test_local_credential_store.py `
             tests/test_unified_keychain.py tests/test_credential_migration.py `
             tests/test_desktop_app.py::DesktopBackgroundSyncTests `
-            tests/test_canvas_client.py tests/test_mail_diagnostics.py tests/test_diagnostic_bundle.py
+            tests/test_canvas_client.py tests/test_mail_diagnostics.py tests/test_diagnostic_bundle.py `
+            tests/test_issue_list_sync.py tests/test_dashboard_sync_operations.py tests/test_sync_hang_recovery.py `
+            tests/test_agent_runtime.py tests/test_prefetch_budget.py tests/test_knowledge_wiki.py `
+            tests/test_campus_web_layout.py tests/test_campus_web_windows.py `
+            tests/test_windows_native_drop_recovery.py tests/test_windows_campus_self_test.py `
+            tests/test_material_tree.py tests/test_campus_embedded_visibility.py `
+            tests/test_desktop_app.py::WindowsNativeDropLifecycleTests `
+            tests/test_desktop_app.py::WindowsDropScriptSafetyTests
+      - name: Verify the source Windows WebView2 host before freezing
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          & .venv/Scripts/python.exe -m sjtu_learning_assistant.windows_campus_self_test `
+            --output "$env:RUNNER_TEMP/windows-campus-source-result.json"
       - name: Reuse the pinned and natively verified FFmpeg distribution
         shell: pwsh
         run: |
@@ -87,6 +103,7 @@ jobs:
           name: windows-canvas-preview-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             windows-canvas-tests.xml
+            ${{ runner.temp }}/windows-campus-source-result.json
             build/credential-storage-native.json
             build/windows-normal-startup.json
             build/windows-setup-native.json
@@ -108,7 +125,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
           $Version = (& .venv/Scripts/python.exe -c "from sjtu_learning_assistant import __version__; print(__version__)").Trim()
-          $Tag = "windows-canvas-sync-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $Tag = "windows-issue-list-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           $Assets = @(
             "dist/SJTU-Learning-Assistant-$Version-Windows-x64-Setup.exe",
             "dist/SJTU-Learning-Assistant-$Version-Windows-x64-Setup.exe.sha256",
@@ -119,7 +136,7 @@ jobs:
             if (-not (Test-Path -LiteralPath $Asset -PathType Leaf)) { throw "Missing preview asset" }
           }
           gh release create $Tag @Assets --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA `
-            --prerelease --latest=false --title "$Version Windows Canvas 同步临时验证版" `
+            --prerelease --latest=false --title "$Version Windows 问题清单修复验证版" `
             --notes-file docs/development/windows-canvas-preview.md
-          "### Windows Canvas 临时验证版" >> $env:GITHUB_STEP_SUMMARY
+          "### Windows 问题清单修复验证版" >> $env:GITHUB_STEP_SUMMARY
           "https://github.com/$env:GITHUB_REPOSITORY/releases/tag/$Tag" >> $env:GITHUB_STEP_SUMMARY

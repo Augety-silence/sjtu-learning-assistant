@@ -31,7 +31,12 @@ $env:PYTHON_BIN = $Python
 # $PSNativeCommandUseErrorActionPreference 不会把它的非零退出码变成错误，必须手动检查。
 npm --prefix dashboard-web ci --no-audit --no-fund
 if ($LASTEXITCODE -ne 0) { throw "npm ci 失败（退出码 $LASTEXITCODE）。" }
-npm --prefix dashboard-web run test -- --pool=forks --maxWorkers=1
+$FrontendTestWorkers = 1
+if ($env:SJTU_FRONTEND_TEST_WORKERS) {
+    $FrontendTestWorkers = [int]$env:SJTU_FRONTEND_TEST_WORKERS
+    if ($FrontendTestWorkers -lt 1 -or $FrontendTestWorkers -gt 2) { throw "前端测试并发仅支持 1 或 2。" }
+}
+npm --prefix dashboard-web run test -- --pool=forks --maxWorkers=$FrontendTestWorkers
 if ($LASTEXITCODE -ne 0) { throw "前端测试失败（退出码 $LASTEXITCODE）。" }
 npm --prefix dashboard-web run lint
 if ($LASTEXITCODE -ne 0) { throw "前端 lint 失败（退出码 $LASTEXITCODE）。" }

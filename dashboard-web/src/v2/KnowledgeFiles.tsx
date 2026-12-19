@@ -1,7 +1,8 @@
 import { ArrowUp, FileText, Folder } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { HighlightedText } from "@/components/ContentSearch";
 import { KnowledgeFolders } from "@/components/KnowledgeFolders";
+import { EmptyState, ErrorState, LoadingState } from "@/components/States";
 import type {
   CompiledKnowledgeDocument,
   CompiledKnowledgeSearch,
@@ -24,6 +25,9 @@ export function V2KnowledgeFiles({
   onPreview,
   onNext,
   onFirst,
+  loadError = "",
+  onRetry,
+  emptyAction,
 }: {
   folders: NonNullable<CompiledKnowledgeSearch["folders"]>;
   search: CompiledKnowledgeSearch | null;
@@ -36,6 +40,9 @@ export function V2KnowledgeFiles({
   onPreview: (doc: CompiledKnowledgeDocument) => void;
   onNext: () => void;
   onFirst?: () => void;
+  loadError?: string;
+  onRetry?: () => void | Promise<void>;
+  emptyAction?: ReactNode;
 }) {
   const [selected, setSelected] = useState<string | undefined>(selectedId);
   useEffect(() => setSelected(undefined), [folder, sourceId, query]);
@@ -47,6 +54,7 @@ export function V2KnowledgeFiles({
           (!sourceId || item.source_id === sourceId),
       );
   const crumbs = folder.split("/").filter(Boolean);
+  const ungenerated = !query && !folder && !sourceId && search?.count === 0;
   return (
     <div className="v2-knowledge-file-layout">
       <aside className="v2-knowledge-directory">
@@ -106,87 +114,107 @@ export function V2KnowledgeFiles({
           aria-label="知识库文件列表"
           aria-busy={loading}
         >
-          {childFolders.map((item) => (
-            <div key={`${item.source_id}:${item.path}`} role="listitem">
-              <button
-                type="button"
-                className="v2-knowledge-folder-row"
-                onClick={() => onSelectFolder(item.source_id, item.path)}
-              >
-                <Folder />
-                <span title={item.name}>{item.name}</span>
-                <small>{item.count} 份资料</small>
-              </button>
-            </div>
-          ))}
-          {search?.items.map((doc, index) => (
-            <div key={doc.id} role="listitem" aria-label={doc.title}>
-              <button
-                type="button"
-                className="v2-knowledge-file-row"
-                aria-pressed={(selectedId ?? selected) === doc.id}
-                title={doc.relative_path}
-                onFocus={() => setSelected(doc.id)}
-                onClick={() => onPreview(doc)}
-                onKeyDown={(event) => {
-                  if (event.key === " ") {
+          {!loading &&
+            !loadError &&
+            childFolders.map((item) => (
+              <div key={`${item.source_id}:${item.path}`} role="listitem">
+                <button
+                  type="button"
+                  className="v2-knowledge-folder-row"
+                  onClick={() => onSelectFolder(item.source_id, item.path)}
+                >
+                  <Folder />
+                  <span title={item.name}>{item.name}</span>
+                  <small>{item.count} 份资料</small>
+                </button>
+              </div>
+            ))}
+          {!loading &&
+            !loadError &&
+            search?.items.map((doc, index) => (
+              <div key={doc.id} role="listitem" aria-label={doc.title}>
+                <button
+                  type="button"
+                  className="v2-knowledge-file-row"
+                  aria-pressed={(selectedId ?? selected) === doc.id}
+                  title={doc.relative_path}
+                  onFocus={() => setSelected(doc.id)}
+                  onClick={() => onPreview(doc)}
+                  onKeyDown={(event) => {
+                    if (event.key === " ") {
+                      event.preventDefault();
+                      if (!event.repeat) onPreview(doc);
+                      return;
+                    }
+                    if (
+                      !["ArrowUp", "ArrowDown", "Home", "End"].includes(
+                        event.key,
+                      )
+                    )
+                      return;
                     event.preventDefault();
-                    if (!event.repeat) onPreview(doc);
-                    return;
-                  }
-                  if (
-                    !["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)
-                  )
-                    return;
-                  event.preventDefault();
-                  const rows = event.currentTarget
-                    .closest(".v2-knowledge-file-scroll")
-                    ?.querySelectorAll<HTMLButtonElement>(
-                      ".v2-knowledge-file-row",
-                    );
-                  const last = (rows?.length ?? 1) - 1;
-                  const next =
-                    event.key === "Home"
-                      ? 0
-                      : event.key === "End"
-                        ? last
-                        : Math.max(
-                            0,
-                            Math.min(
-                              last,
-                              index + (event.key === "ArrowDown" ? 1 : -1),
-                            ),
-                          );
-                  rows?.[next]?.focus();
-                }}
-              >
-                <FileText />
-                <span>
-                  <strong>
-                    <HighlightedText text={doc.title} query={query} />
-                  </strong>
-                  <small>
-                    <HighlightedText
-                      text={
-                        query && doc.snippet ? doc.snippet : doc.relative_path
-                      }
-                      query={query}
-                    />
-                  </small>
-                </span>
-                <small>Markdown</small>
-              </button>
-            </div>
-          ))}
-          {!search?.items.length && !childFolders.length && (
-            <div className="v2-empty">
-              {loading
-                ? "正在加载目录…"
-                : query
+                    const rows = event.currentTarget
+                      .closest(".v2-knowledge-file-scroll")
+                      ?.querySelectorAll<HTMLButtonElement>(
+                        ".v2-knowledge-file-row",
+                      );
+                    const last = (rows?.length ?? 1) - 1;
+                    const next =
+                      event.key === "Home"
+                        ? 0
+                        : event.key === "End"
+                          ? last
+                          : Math.max(
+                              0,
+                              Math.min(
+                                last,
+                                index + (event.key === "ArrowDown" ? 1 : -1),
+                              ),
+                            );
+                    rows?.[next]?.focus();
+                  }}
+                >
+                  <FileText />
+                  <span>
+                    <strong>
+                      <HighlightedText text={doc.title} query={query} />
+                    </strong>
+                    <small>
+                      <HighlightedText
+                        text={
+                          query && doc.snippet ? doc.snippet : doc.relative_path
+                        }
+                        query={query}
+                      />
+                    </small>
+                  </span>
+                  <small>Markdown</small>
+                </button>
+              </div>
+            ))}
+          {loading ? (
+            <LoadingState label="正在加载目录…" />
+          ) : loadError ? (
+            <ErrorState message={loadError} retry={onRetry} />
+          ) : search && !search.items.length && !childFolders.length ? (
+            <EmptyState
+              title={
+                query
                   ? "未找到匹配资料"
-                  : "当前目录为空"}
-            </div>
-          )}
+                  : ungenerated
+                    ? "尚未生成课程知识库"
+                    : "当前目录为空"
+              }
+              description={
+                query
+                  ? "请调整关键词后重新搜索。"
+                  : ungenerated
+                    ? "开启课件自动同步后，课程资料会生成 Markdown 和 Wiki。"
+                    : "该目录尚无可阅读的 Markdown 资料。"
+              }
+              action={!query ? emptyAction : undefined}
+            />
+          ) : null}
         </div>
         {(search?.next_offset != null || onFirst) && (
           <div className="v2-knowledge-file-pagination">

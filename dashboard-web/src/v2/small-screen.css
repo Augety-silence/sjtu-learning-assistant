@@ -1,0 +1,97 @@
+/* 导航滚动区与底部入口分开，短窗口仍可访问设置。 */
+:root[data-ui-release="2"] .v2-sidebar {
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow: hidden;
+}
+:root[data-ui-release="2"] .v2-sidebar > nav {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+:root[data-ui-release="2"] .v2-sidebar > .v2-sidebar-footer {
+  flex: 0 0 auto;
+}
+:root[data-ui-release="2"] .v2-content {
+  min-width: 0;
+  overflow: auto;
+}
+:root[data-ui-release="2"] .v2-content .v2-settings-workspace,
+:root[data-ui-release="2"] .v2-content .v2-settings-content,
+:root[data-ui-release="2"] .v2-content .v2-settings-section {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* 720×480 逻辑窗口使用折叠导航和单列内容，避免最小列宽把详情挤到屏外。 */
+@media (max-width: 900px) {
+  :root[data-ui-release="2"] .v2-sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 160;
+    display: none;
+    width: min(248px, 85vw);
+  }
+  :root[data-ui-release="2"] .v2-sidebar.open { display: flex; }
+  :root[data-ui-release="2"] .v2-shell[data-sidebar-side="right"] .v2-sidebar { inset: 0 0 0 auto; }
+  :root[data-ui-release="2"] .v2-sidebar-grip,
+  :root[data-ui-release="2"] .v2-sidebar-resizer { display: none; }
+  :root[data-ui-release="2"] .v2-mobile-menu { display: inline-flex; }
+  :root[data-ui-release="2"] .v2-nav-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 150;
+    background: #14203344;
+  }
+  :root[data-ui-release="2"] .v2-app-header { padding-inline: 14px; }
+  :root[data-ui-release="2"] .v2-content { padding: 12px 14px 20px; }
+  :root[data-ui-release="2"] .v2-assignment-layout { grid-template-columns: minmax(0, 1fr); }
+  :root[data-ui-release="2"] .v2-assignment-list { max-height: 240px; }
+  :root[data-ui-release="2"] .v2-assignment-detail { max-height: none; scroll-margin-block: 12px; }
+  :root[data-ui-release="2"] .assignment-detail-heading,
+  :root[data-ui-release="2"] .assignment-submit-bar { flex-wrap: wrap; }
+  :root[data-ui-release="2"] .v2-content .v2-settings-workspace {
+    grid-template-columns: minmax(0, 1fr);
+    width: 100%;
+    gap: 16px;
+  }
+  :root[data-ui-release="2"] .v2-content .v2-settings-workspace > nav[aria-label] {
+    position: static;
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 4px;
+    min-width: 0;
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  :root[data-ui-release="2"] .v2-content .v2-settings-workspace > nav[aria-label] header { display: none; }
+  :root[data-ui-release="2"] .v2-content .v2-settings-workspace > nav[aria-label] button {
+    flex: 0 0 auto;
+    width: auto;
+    margin: 0;
+    white-space: nowrap;
+  }
+  :root[data-ui-release="2"] .v2-content .v2-settings-workspace .v2-settings-search { flex: 0 0 160px; margin: 0; }
+  :root[data-ui-release="2"] .v2-content .v2-settings-content { height: auto; overflow: visible; }
+  :root[data-ui-release="2"] .v2-content .v2-settings-content .configuration-card,
+  :root[data-ui-release="2"] .v2-content .v2-settings-content .configuration-card-actions,
+  :root[data-ui-release="2"] .v2-content .v2-settings-content .settings-row,
+  :root[data-ui-release="2"] .v2-content .v2-settings-content .settings-actions { flex-wrap: wrap; }
+  :root[data-ui-release="2"] .v2-message-workspace {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 280px;
+    height: max(280px, calc(100dvh - 180px));
+  }
+  :root[data-ui-release="2"] .v2-message-workspace:not(.reading) .message-reader,
+  :root[data-ui-release="2"] .v2-message-workspace.reading .v2-message-inbox,
+  :root[data-ui-release="2"] .v2-message-reader-empty { display: none; }
+  :root[data-ui-release="2"] .video-learning-grid { grid-template-columns: minmax(0, 1fr); }
+  :root[data-ui-release="2"] .video-player-column { grid-column: 1; grid-row: 1; }
+  :root[data-ui-release="2"] .video-list-panel { grid-column: 1; grid-row: 2; max-height: 260px; }
+  :root[data-ui-release="2"] .v2-materials-layout { grid-template-columns: minmax(0, 1fr); }
+  :root[data-ui-release="2"] .v2-material-folders { height: 220px; border-right: 0; }
+  :root[data-ui-release="2"] .v2-material-files { height: 340px; }
+}

@@ -32,6 +32,10 @@ _cached_passwords: dict[str, str] = {}
 class MailCheckError(RuntimeError):
     """A user-facing error raised during mail synchronization."""
 
+    def __init__(self, message: str, *, code: str | None = None) -> None:
+        super().__init__(message)
+        self.code = code if code == "mail_account_mismatch" else None
+
 
 def create_mail_tls_context() -> ssl.SSLContext:
     """保留系统信任并加载打包 CA，避免依赖构建机 OpenSSL 证书目录。"""

@@ -17,6 +17,33 @@ def test_native_rect_clips_to_actual_client_area_after_css_scaling():
     assert clipped_scaled_rect(dict(x=10,y=10,width=100,height=100),None,0,0) is None
 
 
+@pytest.mark.parametrize('scale', [1, 1.5, 2])
+def test_css_rect_uses_native_client_ratio_at_100_150_and_200_percent(scale):
+    rect = dict(x=500,y=120,width=250,height=300)
+    assert clipped_scaled_rect(rect,dict(width=800,height=600),800*scale,600*scale) == (
+        500*scale,120*scale,250*scale,300*scale)
+
+
+@pytest.mark.parametrize('rect,viewport', [
+    (None,None), ({},None), (dict(x=0,y=0,width=100),None),
+    (dict(x=0,y=0,width=100,height=100),{}),
+    (dict(x=0,y=0,width=100,height=100),'invalid'),
+    (dict(x=True,y=0,width=100,height=100),None),
+    (dict(x=float('nan'),y=0,width=100,height=100),None),
+])
+def test_malformed_rect_or_viewport_hides_without_raising(rect,viewport):
+    assert clipped_scaled_rect(rect,viewport,800,600) is None
+
+
+def test_windows_native_selftest_has_three_ratio_cases_without_changing_os_dpi():
+    from sjtu_learning_assistant.windows_campus_self_test import _scaled_mount_cases
+    cases=list(_scaled_mount_cases(1440,960))
+    assert [scale for scale,_,_ in cases]==[1,1.5,2]
+    for scale,rect,viewport in cases:
+        assert viewport==dict(width=1440/scale,height=960/scale)
+        assert clipped_scaled_rect(rect,viewport,1440,960)==pytest.approx((792,144,576,624))
+
+
 def test_narrow_login_surface_retains_horizontal_access_at_zoom_lower_limit():
     zoom, width, horizontal = fit_page_surface(200,1440)
     assert zoom == .25 and width == 360 and horizontal

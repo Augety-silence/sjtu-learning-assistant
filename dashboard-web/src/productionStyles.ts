@@ -16,3 +16,4 @@ import "./v2/control-metrics.css";
 
 import "./ui/styles/primitives.css";
 import "./ui/styles/components.css";
+import "./v2/small-screen.css";

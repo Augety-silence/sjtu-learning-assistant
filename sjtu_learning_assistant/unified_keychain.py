@@ -107,7 +107,9 @@ class UnifiedKeychain:
     def _load(self, interactive=False):
         if self.blocked:
             raise self.last_error or UnifiedKeychainError()
-        if self.document is None:
+        # 本地加密存储可由同步子进程或另一个应用实例更新；每次回读，
+        # 系统钥匙串仍保留单次读取和拒绝后显式重试的契约。
+        if self.document is None or getattr(self.native, 'uses_local_store', False):
             try:
                 self.document = self._read(interactive)
             except Exception as exc:

@@ -170,19 +170,25 @@ def _like_pattern(value: str) -> str:
     return f"%{escaped}%"
 
 
-def _bounded_payload(value: dict[str, Any]) -> dict[str, Any]:
+def _bounded_payload(value: dict[str, Any], *, offset: int = 0) -> dict[str, Any]:
     encoded = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
     if len(encoded) <= TOOL_RESULT_CHAR_LIMIT:
         return value
     items = value.get("items")
     if isinstance(items, list):
         kept: list[Any] = []
+        page_offset = value.get("offset", offset)
+        if type(page_offset) is not int or page_offset < 0:
+            page_offset = 0
+        def page(rows):
+            return {**value, "items": rows, "returned_count": len(rows),
+                    "next_offset": page_offset + len(rows), "truncated": True}
         for item in items:
-            candidate = {**value, "items": kept + [item], "truncated": True}
+            candidate = page(kept + [item])
             if len(json.dumps(candidate, ensure_ascii=False, separators=(",", ":"))) > TOOL_RESULT_CHAR_LIMIT:
                 break
             kept.append(item)
-        return {**value, "items": kept, "count": len(kept), "truncated": True}
+        return page(kept)
     text = value.get("text")
     if isinstance(text, str):
         # 附件正文超限时只截正文，保留 id/name/status 结构。
@@ -546,7 +552,7 @@ class ReadOnlyToolRegistry:
         result = self.sanitizer(result)
         if name.startswith('shuiyuan_'):
             result = _bounded_shuiyuan_payload(result)
-        result = _bounded_payload(result)
+        result = _bounded_payload(result, offset=arg_summary.get("offset", 0))
         arg_summary = self.sanitizer(arg_summary)
         items = result.get("items")
         summary = {

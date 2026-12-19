@@ -149,6 +149,53 @@ afterEach(() => {
 });
 
 describe("CloudDriveView", () => {
+  it("本地同步缺凭据显示配置状态并进入账户设置，网络异常不冒充缺凭据", async () => {
+    vi.mocked(getBackupStatus).mockResolvedValueOnce({
+      status: "idle",
+      available: false,
+      availability_message:
+        "尚未在系统凭据存储（钥匙串/Windows 凭据管理器）中配置交大云盘 UserToken。",
+      counts: {
+        canvas: 462,
+        mail: 0,
+        ready: 2073,
+        cloud_only: 0,
+        missing_local: 9,
+        total: 2082,
+      },
+      progress: null,
+      last_result: null,
+    });
+    render();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "本地同步" }), {
+      button: 0,
+    });
+    await screen.findByText("尚未配置云盘凭据");
+    fireEvent.click(screen.getByRole("button", { name: "配置云盘凭据" }));
+    expect(window.location.hash).toBe("#/settings");
+    cleanup();
+    vi.mocked(getBackupStatus).mockResolvedValueOnce({
+      status: "idle",
+      available: false,
+      availability_message: "SJTU Pan 网络暂时不可用",
+      counts: {
+        canvas: 0,
+        mail: 0,
+        ready: 0,
+        cloud_only: 0,
+        missing_local: 0,
+        total: 0,
+      },
+      progress: null,
+      last_result: null,
+    });
+    render();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "本地同步" }), {
+      button: 0,
+    });
+    await screen.findByText("SJTU Pan 网络暂时不可用");
+    expect(screen.queryByRole("button", { name: "配置云盘凭据" })).toBeNull();
+  });
   it("云盘与已安装界面一致，仅保留两个页签且切换不丢文件夹与选择", async () => {
     render();
     await screen.findByText("报告.pdf");

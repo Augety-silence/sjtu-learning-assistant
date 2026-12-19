@@ -124,7 +124,7 @@ export function V2Sync({
             <p>Canvas 所有学期课程、作业、资料与邮件</p>
             <div className="v2-sync-automatic">
               <span className="v2-badge">
-                {automation?.enabled ? "自动同步运行中" : "自动同步"}
+                {automation?.enabled ? "自动同步已启用" : "自动同步"}
               </span>
               <span>
                 {automation
@@ -135,7 +135,7 @@ export function V2Sync({
               </span>
             </div>
             <div className="v2-sync-status">
-              <span>{syncing ? "正在同步学习数据" : "上次同步"}</span>
+              <span>{syncing ? "正在同步学习数据" : "上次成功同步"}</span>
               <strong>{formatDateTime(status?.last_success_at ?? null)}</strong>
             </div>
             <V2Button disabled={syncing} className="primary" onClick={onSync}>

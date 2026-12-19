@@ -62,7 +62,8 @@ class CampusMailbox:
         # 通过令牌确认账户，禁止把另一个账户的邮件写入当前邮箱。
         actual = self.sso.mail_account()
         if actual.casefold() != email_address.casefold():
-            raise MailCheckError("当前校园登录与设置中的邮箱不一致，请切换校园账户或更新邮箱设置。")
+            raise MailCheckError("当前校园登录与设置中的邮箱不一致。请在设置 → 账户与连接切换校园账户，或更新邮箱设置后重试同步。",
+                                 code="mail_account_mismatch")
         previous = 0
         try:
             old = json.loads(cursor or "{}")

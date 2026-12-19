@@ -17,6 +17,7 @@ export function KnowledgeCompilerView() {
         </TabsList>
         <TabsContent value="markdown">
           <CompiledKnowledgeBrowser
+            onConfigure={() => setOpen(true)}
             toolbarActions={
               <button
                 type="button"
@@ -30,7 +31,7 @@ export function KnowledgeCompilerView() {
           />
         </TabsContent>
         <TabsContent value="wiki">
-          <CourseWikiBrowser />
+          <CourseWikiBrowser onConfigure={() => setOpen(true)} />
         </TabsContent>
       </Tabs>
       {open && (

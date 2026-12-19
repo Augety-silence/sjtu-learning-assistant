@@ -3172,6 +3172,8 @@ class _WindowsNativeDropWorker:
         self.lock = threading.RLock()
         self.pending = thread_queue.Queue(maxsize=8)
         self.scripts = _WindowsDropScriptBridge(window, self.closed, self.close)
+        self.initialization_attempts = 0
+        self.initialized = False
         self.thread = threading.Thread(target=self._run, name="sjtu-native-drop", daemon=True)
         closed = getattr(getattr(window, "events", None), "closed", None)
         if closed is not None:
@@ -3231,10 +3233,28 @@ class _WindowsNativeDropWorker:
         try:
             if _native_drop_cancelled(self.window):
                 return
-            try:
-                _install_native_file_drop_bridge(self.window)
-            except Exception:
+            for attempt in range(3):
+                if _native_drop_cancelled(self.window):
+                    return
+                self.initialization_attempts = attempt + 1
+                try:
+                    result = _install_native_file_drop_bridge(self.window)
+                    self.initialized = result is not False
+                except Exception:
+                    self.initialized = False
+                if self.initialized:
+                    break
                 LOGGER.warning("Windows 文件拖放初始化未完成；可使用文件选择按钮。")
+                loaded = getattr(getattr(self.window, "events", None), "loaded", None)
+                is_loaded = getattr(loaded, "is_set", None)
+                # 只重试已加载页面的短暂宿主/JS失败。超时关闭、未加载页面和
+                # 部分注册监听不再重试，防止延长等待或叠加监听。
+                if (attempt == 2 or _native_drop_cancelled(self.window) or loaded is None
+                        or callable(is_loaded) and not is_loaded()
+                        or hasattr(self.window, "_sjtu_drop_handler")):
+                    break
+                if self.closed.wait(.25):
+                    return
             while not _native_drop_cancelled(self.window):
                 try:
                     script = self.pending.get(timeout=0.1)
@@ -3259,7 +3279,7 @@ def _native_drop_cancelled(window: object) -> bool:
     return callable(is_set) and is_set()
 
 
-def _install_native_file_drop_bridge(window: object) -> None:
+def _install_native_file_drop_bridge(window: object) -> bool:
     """Forward native file paths from pywebview DOM events to the React app."""
     try:
         loaded = getattr(getattr(window, "events", None), "loaded", None)
@@ -3277,28 +3297,30 @@ def _install_native_file_drop_bridge(window: object) -> None:
                     ready = True
                     break
         if _native_drop_cancelled(window):
-            return
+            return False
         if not ready:
             LOGGER.warning("文件拖放桥接等待页面加载超时；本次启动不启用拖放。")
-            return
+            return False
         evaluate = worker.scripts.evaluate_js if worker is not None else window.evaluate_js
         document = worker.document() if worker is not None else window.dom.document
         if _native_drop_cancelled(window):
-            return
+            return False
     except (AttributeError, RuntimeError):
-        return
+        return False
 
     try:
         evaluate(
+            "if(!window.__sjtuNativeDropGuard){"
             "document.addEventListener('dragover', event => event.preventDefault(), {capture: true});"
             "document.addEventListener('drop', event => event.preventDefault(), {capture: true});"
+            "window.__sjtuNativeDropGuard=true;}"
         )
     except Exception:
         LOGGER.warning("文件拖放默认导航保护安装失败。")
-        return
+        return False
 
     if _native_drop_cancelled(window):
-        return
+        return False
 
     # Install before registering the listener: pywebview backends only queue
     # native drop paths once a drop listener exists.
@@ -3308,6 +3330,7 @@ def _install_native_file_drop_bridge(window: object) -> None:
             "无法安装可信原生拖放队列（pywebview 版本或内部结构不兼容）；"
             "本次启动的文件拖放将不可用，请改用文件选择按钮。"
         )
+        return False
 
     def forward_drop(event: object) -> None:
         worker = getattr(window, "_sjtu_native_drop_worker", None)
@@ -3346,12 +3369,12 @@ def _install_native_file_drop_bridge(window: object) -> None:
 
     try:
         if _native_drop_cancelled(window):
-            return
+            return False
         if worker is not None:
             # 关闭先取消 JS 等待，再取得此锁；不会在 UI 线程等待一个依赖 UI 的调用。
             with worker.lock:
                 if _native_drop_cancelled(window):
-                    return
+                    return False
                 setattr(window, "_sjtu_drop_document", document)
                 setattr(window, "_sjtu_drop_handler", forward_drop)
                 document.events.drop += forward_drop
@@ -3361,11 +3384,13 @@ def _install_native_file_drop_bridge(window: object) -> None:
             setattr(window, "_sjtu_drop_document", document)
             setattr(window, "_sjtu_drop_handler", forward_drop)
         if _native_drop_cancelled(window):
-            return
+            return False
     except (AttributeError, RuntimeError):
-        return
+        return False
     if not _native_drop_cancelled(window):
         _promote_drop_listener_to_capture(window, document, forward_drop)
+        return True
+    return False
 
 
 def _promote_drop_listener_to_capture(window: object, document: object, handler: object) -> None:

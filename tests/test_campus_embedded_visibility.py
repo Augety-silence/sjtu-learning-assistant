@@ -3,6 +3,8 @@ import ast
 from pathlib import Path
 from types import SimpleNamespace
 
+from sjtu_learning_assistant.campus_web_layout import clipped_scaled_rect
+
 SOURCE=Path(__file__).parents[1]/'sjtu_learning_assistant/campus_web_macos.py'
 
 def method(cls, name, globals=None):
@@ -11,7 +13,8 @@ def method(cls, name, globals=None):
     fn=next(f for f in body.body if isinstance(f,ast.FunctionDef) and f.name==name)
     fn.decorator_list=[]
     module=ast.Module(body=[fn],type_ignores=[])
-    env=globals or {};exec(compile(ast.fix_missing_locations(module),str(SOURCE),'exec'),env)
+    env={'clipped_scaled_rect':clipped_scaled_rect,**(globals or {})}
+    exec(compile(ast.fix_missing_locations(module),str(SOURCE),'exec'),env)
     return env[name]
 
 class Window:
@@ -29,7 +32,7 @@ class Surface:
     def setHasHorizontalScroller_(self,value):self.horizontal=value
     def resizeSubviewsWithOldSize_(self,_):pass
 class Parent:
-    def bounds(self):return SimpleNamespace(size=SimpleNamespace(height=800))
+    def bounds(self):return SimpleNamespace(size=SimpleNamespace(width=1200,height=800))
     def isFlipped(self):return False
     def addSubview_(self,view):view.parent=self
 

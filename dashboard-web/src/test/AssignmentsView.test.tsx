@@ -72,6 +72,53 @@ const submittedAssignment: AssignmentItem = {
 
 afterEach(cleanup);
 
+it("点击列表立即打开详情并等待接口，展示正文与已提交附件", async () => {
+  let finish!: (value: AssignmentItem) => void;
+  vi.mocked(api.getAssignmentDetail).mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  render(<AssignmentsView />);
+  fireEvent.click(await screen.findByRole("button", { name: /项目报告/ }));
+  const detail = screen.getByRole("region", { name: "作业详情" });
+  expect(detail.getAttribute("aria-busy")).toBe("true");
+  expect(screen.getByText("正在读取作业详情…")).toBeTruthy();
+  expect(document.activeElement).toBe(detail);
+  await act(async () =>
+    finish({
+      ...submittedAssignment,
+      description: "<p>请阅读要求后完成报告</p>",
+      submission: {
+        ...submittedAssignment.submission!,
+        attachments: [{ id: 123, name: "报告附件.pdf" }],
+      },
+    }),
+  );
+  expect(screen.getByText("请阅读要求后完成报告")).toBeTruthy();
+  expect(screen.getByText("报告附件.pdf")).toBeTruthy();
+  expect(detail.textContent).toContain("截止时间");
+  expect(detail.textContent).toContain("已提交");
+  expect(api.getAssignmentDetail).toHaveBeenCalledWith(1, 2);
+});
+
+it("详情读取失败保留列表和选中项，可原位重试", async () => {
+  vi.mocked(api.getAssignmentDetail).mockRejectedValueOnce(
+    new Error("详情暂时离线"),
+  );
+  render(<AssignmentsView />);
+  fireEvent.click(await screen.findByRole("button", { name: /项目报告/ }));
+  await screen.findByText("详情暂时离线");
+  expect(
+    screen
+      .getByRole("button", { name: /项目报告/ })
+      .getAttribute("aria-current"),
+  ).toBe("true");
+  fireEvent.click(screen.getByRole("button", { name: "重试" }));
+  await screen.findByText("完成报告");
+  expect(screen.queryByText("详情暂时离线")).toBeNull();
+});
+
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(api.getAssignments).mockResolvedValue({

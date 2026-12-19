@@ -56,9 +56,11 @@ function documentStatus(doc: CompiledKnowledgeDocument) {
 export function CompiledKnowledgeBrowser({
   preferredSource = "",
   toolbarActions,
+  onConfigure,
 }: {
   preferredSource?: string;
   toolbarActions?: ReactNode;
+  onConfigure?: () => void;
 }) {
   const release = useUIRelease();
   const [openDocument, setOpenDocument] =
@@ -73,7 +75,8 @@ export function CompiledKnowledgeBrowser({
     NonNullable<CompiledKnowledgeSearch["folders"]>
   >([]);
   const [page, setPage] = useState<CompiledKnowledgePage | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [listError, setListError] = useState("");
   const [reading, setReading] = useState(false);
   const [error, setError] = useState("");
   const [sourceIssues, setSourceIssues] = useState<string[]>([]);
@@ -171,6 +174,8 @@ export function CompiledKnowledgeBrowser({
         setPage(null);
       }
       setLoading(true);
+      setSearch(null);
+      setListError("");
       setActiveQuery(keywords);
       setSearchOffset(offset);
       setFolder(selectedFolder);
@@ -195,7 +200,7 @@ export function CompiledKnowledgeBrowser({
         }
       } catch (reason) {
         if (generation === searchGeneration.current)
-          setError(
+          setListError(
             reason instanceof Error ? reason.message : "编译结果加载失败",
           );
       } finally {
@@ -206,6 +211,8 @@ export function CompiledKnowledgeBrowser({
   );
   const refresh = useCallback(async () => {
     const generation = ++sourceGeneration.current;
+    setLoading(true);
+    setListError("");
     try {
       const result = await listCompiledKnowledgeSources();
       if (generation !== sourceGeneration.current) return;
@@ -218,8 +225,12 @@ export function CompiledKnowledgeBrowser({
       setQuery("");
       await load(selected);
     } catch (reason) {
-      if (generation === sourceGeneration.current)
-        setError(reason instanceof Error ? reason.message : "知识来源加载失败");
+      if (generation === sourceGeneration.current) {
+        setListError(
+          reason instanceof Error ? reason.message : "知识来源加载失败",
+        );
+        setLoading(false);
+      }
     }
   }, [preferredSource, load]);
   useEffect(() => {
@@ -336,6 +347,20 @@ export function CompiledKnowledgeBrowser({
             sourceId={sourceId}
             query={activeQuery}
             loading={loading}
+            loadError={
+              listError ||
+              (search?.count === 0
+                ? [...sourceIssues, ...(search.issues ?? [])].join("；")
+                : "")
+            }
+            onRetry={() => refresh()}
+            emptyAction={
+              onConfigure && (
+                <Button variant="outline" onClick={onConfigure}>
+                  配置知识库生成
+                </Button>
+              )
+            }
             selectedId={openDocument?.id ?? page?.id}
             onSelectFolder={chooseFolder}
             onPreview={previewDocument}

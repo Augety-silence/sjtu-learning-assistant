@@ -155,6 +155,53 @@ def test_mount_clips_to_client_bounds_and_hides_fully_offscreen_view():
     b.core.Navigate.assert_not_called()
 
 
+@pytest.mark.parametrize('scale', [1,1.5,2])
+def test_mount_uses_main_client_and_native_parent_origin_without_double_dpi(scale):
+    b=browser(); original=b.web
+    b.host_parent.ClientSize=SimpleNamespace(Width=1000*scale,Height=700*scale)
+    main=b.host_parent.webview
+    main.ClientSize=SimpleNamespace(Width=800*scale,Height=600*scale)
+    main.Location=SimpleNamespace(X=999,Y=999)  # 嵌套父控件内的Location不能直接使用。
+    main.Parent=Control()
+    main.PointToScreen=Mock(return_value=SimpleNamespace(X=1200,Y=900))
+    b.host_parent.PointToClient=Mock(return_value=SimpleNamespace(X=48*scale,Y=30*scale))
+    b.mount(dict(x=500,y=120,width=250,height=300),True,lease_ms=4000,
+        viewport=dict(width=800,height=600))
+    assert (b.host_container.Location.X,b.host_container.Location.Y)==(548*scale,150*scale)
+    assert (b.host_container.Size.Width,b.host_container.Size.Height)==(250*scale,300*scale)
+    assert b.host_container.Visible and b.web is original
+    b.core.Navigate.assert_not_called()
+
+
+def test_translated_main_client_is_clipped_again_to_parent_and_illegal_mount_hides():
+    b=browser()
+    b.host_parent.webview.Location=SimpleNamespace(X=100,Y=100)
+    b.mount(dict(x=1000,y=650,width=200,height=150),True)
+    assert (b.host_container.Location.X,b.host_container.Location.Y)==(1100,750)
+    assert (b.host_container.Size.Width,b.host_container.Size.Height)==(100,50)
+    b.mount({},True,viewport={})
+    assert not b.host_container.Visible and b.placement=='hidden'
+    b.core.Navigate.assert_not_called()
+
+
+def test_subpixel_rounding_never_places_a_pixel_beyond_native_client():
+    assert windows.scaled_rect(dict(x=799.8,y=0,width=.2,height=100),None,800,600) is None
+
+
+def test_nested_origin_that_cannot_be_converted_hides_instead_of_using_wrong_location():
+    b=browser(); b.host_parent.webview.Parent=Control()
+    b.mount(dict(x=100,y=100,width=200,height=200),True)
+    assert not b.host_container.Visible and b.placement=='hidden'
+    b.core.Navigate.assert_not_called()
+
+
+def test_invalid_visible_mount_does_not_open_a_blank_browser_in_the_background():
+    b=browser(); b.web.Source=None
+    b.handle(dict(command='mount',site='questionnaire',profile='default',rect={},visible=True))
+    assert b.placement=='hidden'
+    b.core.Navigate.assert_not_called()
+
+
 def test_authentication_width_is_measured_with_scroll_fallback_at_minimum_zoom():
     b=browser(); b.phase='authenticating'; b.web.Source='https://jaccount.sjtu.edu.cn/jaccount/login'
     callbacks=[]

@@ -122,11 +122,9 @@ def clear_canvas_credential_cache() -> None:
 
 
 def get_saved_token() -> str | None:
-    """Return the process-cached Keychain token without interactive fallback."""
+    """读取当前保存的令牌；后台不交互，底层负责系统钥匙串缓存。"""
     global _cached_token
     with _credential_cache_lock:
-        if _cached_token is not None:
-            return _cached_token
         keyring, KeyringError = load_keyring_module()
         try:
             stored = keyring.get_password(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)
@@ -136,8 +134,6 @@ def get_saved_token() -> str | None:
                 f"{keyring_backend_hint(exc)}请在设置 → 连接配置中迁移并重新授权。",
                 code="canvas_credential_store_unavailable",
             ) from exc
-        if not stored:
-            return None
         _cached_token = stored
         return stored
 
@@ -220,7 +216,7 @@ def raise_for_canvas_auth(response: httpx.Response) -> None:
     status = response.status_code
     if status == 401:
         raise CanvasCheckError(
-            "Canvas API 拒绝了本次资源访问（HTTP 401），需复核凭据或资源权限。", status_code=401
+            "Canvas 访问令牌已失效或被拒绝（HTTP 401）。请在设置 → 账户与连接重新验证 Canvas；验证失败时更新访问令牌后重试同步。", status_code=401
         )
     if status == 429 or (
         status == 403 and "rate limit exceeded" in response.text.lower()

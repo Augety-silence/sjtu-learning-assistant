@@ -37,7 +37,11 @@ type ReadPlan = {
   append: boolean;
 };
 
-export function CourseWikiBrowser() {
+export function CourseWikiBrowser({
+  onConfigure,
+}: {
+  onConfigure?: () => void;
+} = {}) {
   const [query, setQuery] = useState("");
   const [directory, setDirectory] = useState<CourseWikiDirectory | null>(null);
   const [selected, setSelected] = useState<CourseWikiCourse | null>(null);
@@ -410,7 +414,13 @@ export function CourseWikiBrowser() {
           </div>
         </>
       ) : (
-        !listError && (
+        !listError &&
+        (directory?.issues.length ? (
+          <ErrorState
+            message={directory.issues.join("；")}
+            retry={() => load(listPlan.current.query)}
+          />
+        ) : (
           <EmptyState
             title="暂无课程 Wiki"
             description={
@@ -418,8 +428,15 @@ export function CourseWikiBrowser() {
                 ? "未找到匹配课程，请调整关键词。"
                 : "开启课件自动同步后，已审校批次会逐步发布；资料 Markdown 可继续阅读。"
             }
+            action={
+              !listPlan.current.query && onConfigure ? (
+                <Button variant="outline" onClick={onConfigure}>
+                  配置知识库生成
+                </Button>
+              ) : undefined
+            }
           />
-        )
+        ))
       )}
       {open && (
         <FloatingDocumentPreview

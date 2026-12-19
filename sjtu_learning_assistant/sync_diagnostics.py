@@ -35,6 +35,7 @@ def exception_metadata(exc: BaseException) -> dict:
         if type(code) is str and code in {
             "canvas_credentials_missing", "canvas_credential_store_unavailable",
             "canvas_dependency_unavailable",
+            "mail_account_mismatch",
         }:
             item["code"] = code
         for field in ("errno", "winerror", "verify_code", "status_code"):

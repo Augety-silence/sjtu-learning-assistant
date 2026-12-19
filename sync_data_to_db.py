@@ -617,7 +617,7 @@ def _main(argv: Sequence[str] | None = None) -> int:
             stage = "canvas"
             try:
                 with diagnostic_stage("canvas", "sync"):
-                    sync_canvas(
+                    canvas_result = sync_canvas(
                         engine,
                         notify=not args.no_notify and not (args.term_id or args.course_id),
                         download=settings.auto_download_current_term and not settings.current_term_md_enabled,
@@ -625,6 +625,9 @@ def _main(argv: Sequence[str] | None = None) -> int:
                         current_term=args.current_term,
                         **sync_options,
                     )
+                    if isinstance(canvas_result, dict) and canvas_result.get("status") == "partial":
+                        # 保留成功入库的内容，同时让调用方知道本轮仍有失败资源。
+                        failed = True
             except (CanvasCheckError, ArchiveError) as exc:
                 # Canvas/下载网络故障不应阻断独立的邮箱；整轮仍保留失败退出码。
                 print(f"Canvas 同步失败：{exc}", file=sys.stderr)
