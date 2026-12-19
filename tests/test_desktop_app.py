@@ -588,7 +588,7 @@ class DesktopStartupLifecycleTests(unittest.TestCase):
         # 生命周期锁与原生服务同属支持目录；测试不能互相唤回、也不能占用用户目录。
         directory = tempfile.TemporaryDirectory(prefix="sjtu-instance-startup-test-")
         self.addCleanup(directory.cleanup)
-        support = patch("desktop_app.APP_SUPPORT_DIR", Path(directory.name))
+        support = patch("desktop_app.APP_SUPPORT_DIR", Path(directory.name).resolve())
         support.start()
         self.addCleanup(support.stop)
 
