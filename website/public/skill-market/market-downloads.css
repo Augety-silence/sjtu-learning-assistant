@@ -1,0 +1,6 @@
+.card-actions{display:flex;align-items:center;gap:12px;flex-shrink:0}
+.card-download{display:inline-flex;align-items:center;gap:5px;color:var(--ink);font-size:12px;font-weight:550;text-decoration:none;white-space:nowrap;padding:3px 0}
+.card-download svg{width:15px;height:15px}
+.card-download:hover{text-decoration:underline;text-underline-offset:4px}
+.card-download:focus-visible{outline:2px solid var(--ink);outline-offset:4px}
+@media(max-width:600px){.card-actions{gap:10px}.card-bottom{flex-wrap:wrap}.list-mode .card-bottom .availability{display:block}}

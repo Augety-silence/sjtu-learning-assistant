@@ -32,9 +32,15 @@
   }
   async function readResources(signal) {
     if (cached) return cached;
-    const response = await fetch(new URL('story-resources.json?sha=' + (expectedHash || release), base), { signal, cache: metrics.attempts > 1 ? 'reload' : 'default' });
+    const compressed = typeof DecompressionStream === 'function';
+    const resourceName = compressed ? 'story-resources.json.gz' : 'story-resources.json';
+    const response = await fetch(new URL(resourceName, base), { signal, cache: metrics.attempts > 1 ? 'reload' : 'default' });
     if (!response.ok) throw new Error('演示资源读取失败');
-    const text = await response.text();
+    const buffer = await response.arrayBuffer(), encoded = new Uint8Array(buffer);
+    const isGzip = encoded[0] === 31 && encoded[1] === 139;
+    const text = isGzip
+      ? await new Response(new Blob([buffer]).stream().pipeThrough(new DecompressionStream('gzip'))).text()
+      : new TextDecoder().decode(buffer);
     if (signal.aborted) throw new DOMException('已停止加载', 'AbortError');
     const bytes = new TextEncoder().encode(text); metrics.resourceBytes = bytes.length;
     if (expectedHash && crypto.subtle) {
@@ -51,13 +57,23 @@
     const token = ++sequence, controller = new AbortController(); current = controller;
     metrics.attempts++; metrics.state = 'loading'; retry.hidden = true; message.textContent = '正在准备功能演示，下载已可使用。';
     let timedOut = false;
-    const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, 60000);
+    const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, 300000);
     try {
       const [resources] = await Promise.all([readResources(controller.signal), loadRuntime(controller.signal)]);
       if (suspended || controller.signal.aborted || token !== sequence) return;
       metrics.state = 'starting'; metrics.runtimeStartMs = performance.now();
       if (pendingHash) history.replaceState(history.state, '', location.pathname + location.search + pendingHash);
       window.__SJTU_BOOT_GALLERY__(resources);
+      // 演示载荷的测试 base 必须回到实际正式网站。
+      const runtimeBase = document.querySelector('base');
+      if (runtimeBase) runtimeBase.href = base.href;
+      // 原运行时使用 document.open/write 重建页面，市场资源在新文档中重新接入。
+      const marketStyle = document.createElement('link');
+      marketStyle.rel = 'stylesheet'; marketStyle.href = new URL('market-entry.css?v=20261219-nav-1', base).href;
+      document.head.append(marketStyle);
+      const marketScript = document.createElement('script');
+      marketScript.src = new URL('market-entry.js?v=20261219-nav-1', base).href;
+      document.head.append(marketScript);
       metrics.runtimeReturnedMs = performance.now();
       const deadline = performance.now() + 20000;
       while (!window.__SJTU_GALLERY__ || window.__SJTU_SCROLL_SHOWCASE__?.modules?.length !== 12) {
