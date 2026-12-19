@@ -175,6 +175,7 @@ def test_desktop_storage_failure_occurs_before_gui_and_background_services(tmp_p
     webview = SimpleNamespace(create_window=Mock(), start=Mock())
     monkeypatch.setitem(sys.modules, 'webview', webview)
     monkeypatch.setattr(desktop_app, '_configure_desktop_logging', Mock())
+    monkeypatch.setattr(desktop_app, 'APP_SUPPORT_DIR', tmp_path)
     monkeypatch.setattr(desktop_app, 'STATIC_INDEX', SimpleNamespace(is_file=lambda: True))
     monkeypatch.setattr(desktop_app, '_prepare_desktop_browser_storage', Mock(side_effect=storage.BrowserStorageError()))
     report, engine = Mock(), Mock()
