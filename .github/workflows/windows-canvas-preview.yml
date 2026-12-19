@@ -61,7 +61,7 @@ jobs:
             tests/test_frozen_credentials.py tests/test_local_credential_store.py `
             tests/test_unified_keychain.py tests/test_credential_migration.py `
             tests/test_desktop_app.py::DesktopBackgroundSyncTests `
-            tests/test_canvas_client.py tests/test_sync_diagnostics.py tests/test_diagnostic_bundle.py
+            tests/test_canvas_client.py tests/test_mail_diagnostics.py tests/test_diagnostic_bundle.py
       - name: Reuse the pinned and natively verified FFmpeg distribution
         shell: pwsh
         run: |
