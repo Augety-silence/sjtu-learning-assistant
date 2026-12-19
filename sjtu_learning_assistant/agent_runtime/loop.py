@@ -256,7 +256,7 @@ class AgentLoop:
         config_change = 'propose_system_config' in self.preset.allowed_tools and is_system_config_change(text)
         config_query = 'get_system_config' in self.preset.allowed_tools and is_system_config_query(text)
         config_requested = config_change or config_query
-        official = (official_query_plan(text, self.tools.now_provider().astimezone(LOCAL_TIMEZONE))
+        official = (official_query_plan(text, self._local_now())
                     if 'campus_api_query' in self.preset.allowed_tools and 'campus_api_query' in self.tools.names else None)
         if campus is None and not app_help and not config_requested and resolve_turn_scope([], text).web_only:
             return [], []
@@ -528,18 +528,23 @@ class AgentLoop:
             return None
         return delay
 
-    def _time_hint(self) -> str:
-        # 仅作“今天/剩余时间”的参照；具体日期与截止时间仍以工具结果为准。
+    def _local_now(self) -> datetime:
+        """沿用可选注入时钟，兼容没有时钟接口的工具注册器。"""
         provider = getattr(self.tools, "now_provider", None)
         try:
-            now = provider() if callable(provider) else datetime.now(timezone.utc)
-            if not isinstance(now, datetime):
-                return ""
-            if now.tzinfo is None:
-                now = now.replace(tzinfo=timezone.utc)
-            local = now.astimezone(LOCAL_TIMEZONE)
+            now = provider() if callable(provider) else None
         except Exception:
-            return ""
+            now = None
+        if not isinstance(now, datetime):
+            now = datetime.now().astimezone()
+        elif now.tzinfo is None:
+            # 保留已有参考时间对无时区注入值的 UTC 解释。
+            now = now.replace(tzinfo=timezone.utc)
+        return now.astimezone(LOCAL_TIMEZONE)
+
+    def _time_hint(self) -> str:
+        # 仅作“今天/剩余时间”的参照；具体日期与截止时间仍以工具结果为准。
+        local = self._local_now()
         weekday = "一二三四五六日"[local.weekday()]
         return (
             f"当前本地参考时间：{local:%Y-%m-%d %H:%M}（Asia/Shanghai，星期{weekday}）。"
@@ -796,7 +801,7 @@ class AgentLoop:
             if 'shuiyuan_status' in self.preset.allowed_tools and 'shuiyuan_status' in self.tools.names and (shuiyuan_intent(text) is not None or _community_write_request(text)):
                 return TurnScope('shuiyuan_read', text)
             if ('campus_api_query' in self.preset.allowed_tools and 'campus_api_query' in self.tools.names
-                    and official_query_plan(text, self.tools.now_provider().astimezone(LOCAL_TIMEZONE)) is not None):
+                    and official_query_plan(text, self._local_now()) is not None):
                 return TurnScope('campus_api', text)
             from .facilities_intent import is_facilities_request
             if ({'campus_facilities_query', 'campus_library_query'} & set(self.preset.allowed_tools) & getattr(self.tools, 'names', frozenset())
@@ -1499,7 +1504,7 @@ class AgentLoop:
                 name = function.get("name") if isinstance(function, dict) else None
                 raw_arguments = function.get("arguments") if isinstance(function, dict) else None
                 tool_started = time.perf_counter()
-                tool_started_at = self.tools.now_provider().astimezone(LOCAL_TIMEZONE).isoformat()
+                tool_started_at = self._local_now().isoformat()
                 request_key = ""
                 loss_cancel_attempt = False
                 try:
@@ -1614,7 +1619,7 @@ class AgentLoop:
                     runs[-1]["progress_text"] = _clip(segment, 2000)
                 # 时间和调用身份随最终轨迹落盘，重开会话后仍可核对每一步。
                 runs[-1].update(call_id=call_id, started_at=tool_started_at,
-                                created_at=self.tools.now_provider().astimezone(LOCAL_TIMEZONE).isoformat())
+                                created_at=self._local_now().isoformat())
                 tool_content = json.dumps(tool_result, ensure_ascii=False, separators=(",", ":"))
                 # 按 Agent 本地预算追加，始终保留 tool_call_id 配对。
                 if scope.kind in {"campus_web", "campus_survey"} and (name == "campus_web_read" or tool_result.get("execution",{}).get("page")):

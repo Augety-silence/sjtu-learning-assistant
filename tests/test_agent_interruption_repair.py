@@ -1,5 +1,6 @@
 """晚到确认、参数纠正、重复输出和工具边界停止的复现。"""
 from copy import deepcopy
+from datetime import datetime, timezone, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
 import pytest
@@ -74,6 +75,28 @@ def test_successful_read_reused_but_writes_not_cached():
     assert [n for n,a in registry.calls].count('list_courses')==1
     assert [n for n,a in registry.calls].count('native_calendar_save')==2
     assert result.tool_runs[1]['reused']
+
+
+@pytest.mark.parametrize("injected_clock", [False, True])
+def test_tool_trace_timestamps_support_existing_registry_and_injected_clock(injected_clock):
+    registry = Registry()
+    fixed = datetime(2026, 12, 20, 0, 30, tzinfo=timezone.utc)
+    if injected_clock:
+        registry.now_provider = lambda: fixed
+    before = datetime.now(timezone.utc)
+    result = run(Client([tool('list_courses'), tool('list_courses'),
+                         tool('native_calendar_save'), {'content': '完成'}]), registry)
+    after = datetime.now(timezone.utc)
+    assert result.status == 'completed' and result.tool_runs[1]['reused']
+    for trace in result.tool_runs:
+        assert trace['call_id']
+        started = datetime.fromisoformat(trace['started_at'])
+        finished = datetime.fromisoformat(trace['created_at'])
+        assert started.utcoffset() == finished.utcoffset() == timedelta(hours=8)
+        if injected_clock:
+            assert started == finished == fixed
+        else:
+            assert before <= started <= finished <= after
 
 def test_looping_truncation_not_continued_and_paid_fragment_saved():
     loop=('让我重新核对日历列表中的正确标识，之前写错的标识不能再次用于写入操作。\n')*45
