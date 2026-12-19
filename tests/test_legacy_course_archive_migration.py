@@ -145,20 +145,28 @@ class LegacyCourseArchiveMigrationTests(TestCase):
         self.assertTrue(self.record().manual_override)
         self.assertEqual("courseware", self.record().manual_category)
 
-    def test_registered_knowledge_moves_without_paid_recompilation(self):
+    def _registered_knowledge(self, *, newline="\n", matching_hash=True):
         old_relative = self.old.relative_to(self.archive).as_posix()
         knowledge = self.archive / "Knowledge Markdown"
         mirror = knowledge / "Courses" / (old_relative + ".md")
         mirror.parent.mkdir(parents=True)
         body = "---\nsource: " + json.dumps(old_relative, ensure_ascii=False) + "\n---\n# 已付费编译正文\n"
-        mirror.write_text(body, encoding="utf-8")
+        # 编译器存储LF；显式构造字节，避免测试被Windows默认CRLF转换污染摘要。
+        payload = body.replace("\n", newline).encode("utf-8")
+        mirror.write_bytes(payload)
         item = {"text_ready": True, "status": "completed", "source_hash": hashlib.sha256(self.content).hexdigest(),
-                "mirror_hash": hashlib.sha256(body.encode()).hexdigest(), "attempts": 1,
+                "mirror_hash": hashlib.sha256(payload if matching_hash else body.encode("utf-8")).hexdigest(), "attempts": 1,
                 "paid_checkpoint": {"calls": 3, "approved": True}}
         marker = knowledge / "99_System/Course-Sync.json"
         marker.parent.mkdir(parents=True)
         marker.write_text(json.dumps({"version": 1, "source_root": str(self.archive), "items": {old_relative: item}}))
+        return old_relative, knowledge, mirror, item, marker
+
+    def _assert_registered_knowledge_moves(self, *, newline="\n"):
+        old_relative, knowledge, mirror, item, marker = self._registered_knowledge(newline=newline)
+        previous_bytes = mirror.read_bytes()
         result = self.service._migrate_course_archive()
+        self.assertEqual("completed", result["status"], result["issues"])
         self.assertEqual(1, result["knowledge_migrated"])
         new_relative = self.target.relative_to(self.archive).as_posix()
         state = json.loads(marker.read_text())
@@ -167,8 +175,28 @@ class LegacyCourseArchiveMigrationTests(TestCase):
         self.assertEqual(old_relative, state["items"][new_relative]["compilation_source"])
         new_mirror = knowledge / "Courses" / (new_relative + ".md")
         self.assertIn("已付费编译正文", new_mirror.read_text())
+        self.assertEqual(hashlib.sha256(new_mirror.read_bytes()).hexdigest(), state["items"][new_relative]["mirror_hash"])
         self.assertFalse(mirror.exists())
+        backup = knowledge / "90_Inbox/PreviousPaths" / old_relative / (hashlib.sha256(previous_bytes).hexdigest() + ".md")
+        self.assertEqual(previous_bytes, backup.read_bytes())
         self.assertEqual(0, self.service._migrate_course_archive()["moved"])
+
+    def test_registered_knowledge_moves_without_paid_recompilation(self):
+        self._assert_registered_knowledge_moves()
+
+    def test_registered_crlf_knowledge_moves_with_matching_byte_digest(self):
+        self._assert_registered_knowledge_moves(newline="\r\n")
+
+    def test_crlf_change_after_registration_keeps_original_knowledge(self):
+        old_relative, knowledge, mirror, item, marker = self._registered_knowledge(newline="\r\n", matching_hash=False)
+        previous_bytes = mirror.read_bytes()
+        result = self.service._migrate_course_archive()
+        self.assertEqual("pending", result["status"])
+        self.assertEqual(0, result["knowledge_migrated"])
+        self.assertTrue(any("旧知识稿被人工修改" in issue for issue in result["issues"]))
+        self.assertEqual(previous_bytes, mirror.read_bytes())
+        self.assertEqual({old_relative}, set(json.loads(marker.read_text())["items"]))
+        self.assertEqual(self.content, self.target.read_bytes())
 
     def test_conflict_preserves_both_files_and_stale_ai_does_not_control_tree(self):
         self.target.parent.mkdir(parents=True)

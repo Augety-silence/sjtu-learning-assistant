@@ -18,7 +18,10 @@ from sjtu_learning_assistant.asr_service import (
     get_asr_api_key, save_asr_api_key, transcribe_audio,
 )
 from sjtu_learning_assistant.ai_keychain import AI_KEYCHAIN_SERVICE
-from sjtu_learning_assistant.local_settings import ASR_KEYS, LocalSettings, SettingsError, SettingsStore
+from sjtu_learning_assistant.local_settings import (
+    ARCHIVE_LAYOUT_MARKER, ARCHIVE_LAYOUT_VERSION, ASR_KEYS,
+    LocalSettings, SettingsError, SettingsStore,
+)
 
 
 @pytest.fixture
@@ -46,7 +49,16 @@ def test_old_settings_migrate_without_changing_llm(tmp_path):
     assert not updated.asr_key_saved
     assert updated.asr_model == "XingChenAGI/XingChenASR-V3.2-Ultra"
     SettingsStore(path).save(updated)
-    assert set(json.loads(path.read_text())) == set(updated.to_dict())
+    saved = json.loads(path.read_text())
+    assert saved.pop(ARCHIVE_LAYOUT_MARKER) == ARCHIVE_LAYOUT_VERSION
+    assert set(saved) == set(updated.to_dict())
+    assert ARCHIVE_LAYOUT_MARKER not in updated.to_dict()
+    reloaded = SettingsStore(path).load(environ={})
+    assert reloaded == updated
+    assert reloaded.ai_model == "minimax" and reloaded.ai_key_saved and reloaded.ai_enabled
+    assert reloaded.asr_model == updated.asr_model
+    assert reloaded.asr_endpoint == updated.asr_endpoint
+    assert reloaded.asr_key_saved == updated.asr_key_saved
 
 
 def test_separate_keychain_service_and_no_echo():

@@ -45,10 +45,10 @@ console.log('9 official library SSO scenarios passed; no account data or booking
 let recoveredCalls = [];
 const recovered = JSON.parse(await run({allow_login:true}, location, async (path, options) => {
   recoveredCalls.push([path, options]);
-  return response(options.headers.token ? {code:300} : {code:200, data:{accNo:42,token:'renewed-private-token'}});
-}, {getItem:()=>JSON.stringify({token:'expired-private-token'})}));
+  return response(options.headers.token ? {code:300} : {code:200, data:{accNo:42,token:'new-test-token'}});
+}, {getItem:()=>JSON.stringify({token:'old-test-token'})}));
 assert.deepEqual(recovered,{state:'signed_in'});
 assert.equal(recoveredCalls.length,2);
 assert.equal(recoveredCalls.every(([path])=>path==='/ic-web/auth/userInfo'),true);
 assert.equal('token' in recoveredCalls[1][1].headers,false);
-assert.equal(JSON.stringify(recovered).includes('private-token'),false);
+assert.equal(JSON.stringify(recovered).includes('test-token'),false);

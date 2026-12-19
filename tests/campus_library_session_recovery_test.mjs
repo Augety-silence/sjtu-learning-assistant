@@ -12,14 +12,14 @@ for(const code of [300,302,401,403]) {
   const output=JSON.parse(await run({action:'find',plan,transport_request_id:'recover-'+code},
     {origin:'https://libseat.sjtu.edu.cn'},async (path,options)=>{
       calls.push([path,options]);
-      if(path==='/ic-web/auth/userInfo') return response(options.headers.token==='expired-private-token'?{code}:{code:200,data:{accNo:42,token:'fresh-private-token'}});
-      assert.equal(options.headers.token,'fresh-private-token');
+      if(path==='/ic-web/auth/userInfo') return response(options.headers.token==='old-test-token'?{code}:{code:200,data:{accNo:42,token:'new-test-token'}});
+      assert.equal(options.headers.token,'new-test-token');
       assert.equal(path,'/ic-web/seatMenu');return response({code:0,data:[]});
-    },{getItem:()=>null},{getItem:()=>JSON.stringify({token:'expired-private-token'})},()=>{},()=>{}));
+    },{getItem:()=>null},{getItem:()=>JSON.stringify({token:'old-test-token'})},()=>{},()=>{}));
   assert.equal(output.status,'monitoring');assert.equal(output.auth_verified,true);
   assert.equal(calls.filter(([path])=>path==='/ic-web/auth/userInfo').length,2);
   assert.equal(calls.some(([,options])=>options.method==='POST'),false);
-  assert.equal(JSON.stringify(output).includes('private-token'),false);
+  assert.equal(JSON.stringify(output).includes('test-token'),false);
 }
 for(const fault of ['network','invalid-json','invalid-identity','expired-cookie','storage-denied']) {
   const calls=[];
@@ -29,10 +29,10 @@ for(const fault of ['network','invalid-json','invalid-identity','expired-cookie'
       if(fault==='network')throw Error('offline');
       if(fault==='invalid-json')return new Response('<html>maintenance</html>',{headers:{'content-type':'text/html'}});
       if(fault==='expired-cookie')return response({code:300});
-      if(fault==='invalid-identity')return response({code:0,data:{token:'fresh-private-token'}});
-      if(path==='/ic-web/auth/userInfo')return response({code:0,data:{accNo:42,token:'fresh-private-token'}});
+      if(fault==='invalid-identity')return response({code:0,data:{token:'new-test-token'}});
+      if(path==='/ic-web/auth/userInfo')return response({code:0,data:{accNo:42,token:'new-test-token'}});
       return response({code:0,data:[]});
-    },{getItem:()=>null},{getItem:()=>{if(fault==='storage-denied')throw Error('denied');return JSON.stringify({token:'expired-private-token'});}},()=>{},()=>{}));
+    },{getItem:()=>null},{getItem:()=>{if(fault==='storage-denied')throw Error('denied');return JSON.stringify({token:'old-test-token'});}},()=>{},()=>{}));
   if(fault==='expired-cookie') {assert.equal(output.status,'needs_login');assert.equal(calls.length,2);}
   else if(fault==='storage-denied'){assert.equal(output.status,'monitoring');assert.equal(output.auth_verified,true);}
   else{assert.notEqual(output.status,'needs_login');assert.equal(calls.length,1);}

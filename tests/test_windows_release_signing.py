@@ -49,9 +49,10 @@ class WindowsSigningPolicyTests(unittest.TestCase):
 
     def test_signing_arguments_are_structured_and_contain_no_password(self):
         config = signing.signing_config(REQUIRED)
+        file = Path("C:/中文 空格/app.exe")
         with mock.patch.object(signing.shutil, "which", return_value="pwsh.exe"):
-            command = signing.native_command(Path("C:/中文 空格/app.exe"), config)
-        self.assertIn("C:/中文 空格/app.exe", command)
+            command = signing.native_command(file, config)
+        self.assertIn(str(file), command)
         self.assertIn(SUBJECT, command)
         self.assertNotIn("/p", command)
         self.assertEqual(command[command.index("-Thumbprint") + 1], THUMBPRINT)
