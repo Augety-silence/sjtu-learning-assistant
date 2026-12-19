@@ -188,6 +188,95 @@ def fake_request_clock(monkeypatch):
     return elapsed
 
 
+@pytest.mark.parametrize('code', [None, 5, 32, 33, 87])
+def test_existing_request_directory_is_rejected_before_windows_open_error(tmp_path, monkeypatch, code):
+    owner, duplicate = DesktopInstance(tmp_path), DesktopInstance(tmp_path)
+    assert owner.acquire()
+    owner.request.mkdir()
+    sentinel = owner.request / 'untouched'
+    sentinel.write_bytes(b'keep')
+    identity = owner.request.lstat().st_ino
+    elapsed = fake_request_clock(monkeypatch)
+    original_open = os.open
+    request_opens = []
+
+    def opening(path, flags, mode=0o777):
+        if Path(path) == owner.request:
+            request_opens.append(path)
+            raise (PermissionError(errno.EACCES, '目录不能按文件打开') if code is None
+                   else windows_error(code))
+        return original_open(path, flags, mode)
+
+    monkeypatch.setattr(desktop.os, 'open', opening)
+    try:
+        with pytest.raises(DesktopInstanceError, match='请求文件无效'):
+            duplicate.acquire()
+        assert not request_opens and elapsed[0] == 0
+        assert owner.request.lstat().st_ino == identity and sentinel.read_bytes() == b'keep'
+        assert duplicate.fd is None and owner.fd is not None
+    finally:
+        owner.close()
+        duplicate.close()
+
+
+def test_valid_pending_request_merges_without_opening_windows_shared_target(tmp_path, monkeypatch):
+    owner, duplicate = DesktopInstance(tmp_path), DesktopInstance(tmp_path)
+    assert owner.acquire()
+    owner.request.write_bytes(b'')
+    owner.request.chmod(0o600)
+    identity = owner.request.stat().st_ino
+    elapsed = fake_request_clock(monkeypatch)
+    original_open = os.open
+    request_opens = []
+
+    def opening(path, flags, mode=0o777):
+        if Path(path) == owner.request:
+            request_opens.append(path)
+            raise windows_error(5)
+        return original_open(path, flags, mode)
+
+    monkeypatch.setattr(desktop.os, 'open', opening)
+    try:
+        assert not duplicate.acquire()
+        assert not request_opens and elapsed[0] == 0
+        assert owner.request.stat().st_ino == identity and owner.request.read_bytes() == b''
+        assert duplicate.fd is None
+    finally:
+        owner.close()
+        duplicate.close()
+
+
+def test_windows_lstat_and_create_sharing_conflicts_recover_within_bound(tmp_path, monkeypatch):
+    owner, duplicate = DesktopInstance(tmp_path), DesktopInstance(tmp_path)
+    assert owner.acquire()
+    elapsed = fake_request_clock(monkeypatch)
+    original_open, original_lstat = os.open, Path.lstat
+    failures = [5, 32, 33]
+    probes = []
+
+    def checking(path, *args, **kwargs):
+        if path == owner.request and failures:
+            probes.append(path)
+            raise windows_error(failures[0])
+        return original_lstat(path, *args, **kwargs)
+
+    def opening(path, flags, mode=0o777):
+        if Path(path) == owner.request and failures:
+            raise windows_error(failures.pop(0))
+        return original_open(path, flags, mode)
+
+    monkeypatch.setattr(Path, 'lstat', checking)
+    monkeypatch.setattr(desktop.os, 'open', opening)
+    try:
+        assert not duplicate.acquire()
+        assert not failures and probes and 0 < elapsed[0] <= 1
+        assert owner.request.exists() and owner.request.read_bytes() == b''
+        assert duplicate.fd is None
+    finally:
+        owner.close()
+        duplicate.close()
+
+
 def test_pending_consumed_between_exclusive_open_and_lstat_is_republished(tmp_path, monkeypatch):
     owner, duplicate = DesktopInstance(tmp_path), DesktopInstance(tmp_path)
     assert owner.acquire()
@@ -249,17 +338,23 @@ def test_windows_deleting_request_recovers_without_replacement(tmp_path, monkeyp
         duplicate.close()
 
 
-def test_windows_deleting_request_failure_is_bounded_and_reported(tmp_path, monkeypatch):
+@pytest.mark.parametrize('probe_conflict', [False, True])
+def test_windows_deleting_request_failure_is_bounded_and_reported(tmp_path, monkeypatch, probe_conflict):
     owner, duplicate = DesktopInstance(tmp_path), DesktopInstance(tmp_path)
     assert owner.acquire()
     elapsed = fake_request_clock(monkeypatch)
-    original_open = os.open
+    original_open, original_lstat = os.open, Path.lstat
     calls = []
+    def checking(path, *args, **kwargs):
+        if probe_conflict and path == owner.request:
+            raise windows_error(32)
+        return original_lstat(path, *args, **kwargs)
     def opening(path, flags, mode=0o777):
         if Path(path) == owner.request:
             calls.append(path)
             raise windows_error(32)
         return original_open(path, flags, mode)
+    monkeypatch.setattr(Path, 'lstat', checking)
     monkeypatch.setattr(desktop.os, 'open', opening)
     try:
         with pytest.raises(DesktopInstanceError) as error:

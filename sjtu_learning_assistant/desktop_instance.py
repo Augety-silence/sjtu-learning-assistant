@@ -87,6 +87,17 @@ class DesktopInstance:
         deadline = monotonic() + 1.0
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
         while True:
+            # Windows对目录执行独占创建可能只报Access Denied；先用lstat
+            # 严格检查已有目标，让异常路径与短暂的删除共享冲突分别处理。
+            try:
+                self._request_info()
+            except FileNotFoundError:
+                pass
+            except OSError as error:
+                if not self._request_deleting(error):
+                    raise
+            else:
+                return
             try:
                 descriptor = os.open(self.request, flags, 0o600)
             except FileExistsError:
