@@ -1,15 +1,11 @@
-# Skill 市场扩展
+# Skill 与 MCP 市场
 
-正式路径为 `/sjtu-learning-assistant/skill-market/`。产品介绍、市场、组件库与全部14章共用导航，保留白灰界面和首屏、页尾黑色墨流。
+市场包含1,000个精选Skill与50个MCP，保留白灰风格、黑色墨流与统一导航。Skill与MCP分别筛选；每项提供独立下载和`sjtu-assistant://market/install?kind=mcp|skill&id=...`应用入口。
 
-2026-12-19 将原4,321项市场索引精简为1,000个Skill：GitHub 88项、第三方分享912项，推荐17项。原资源含GitHub链接即归为GitHub；下载托管仓库不作为来源依据。已核查155个仓库，读取129个公开Skill入口，保留36个可确认作者Skill源码的资源；其他可访问GitHub项目明确标为相关仓库。
+MCP区依据服务方文档区分OAuth、API Key、本地配置和免登录服务，模板不包含服务源码或用户凭据。账号授权、客户端注册和连接验证在支持市场联动的SJTU应用内完成。公开旧版不支持协议时可下载模板手动导入，不能把打开链接当作连接成功。
 
-筛选检查入口结构、触发与输入输出、步骤和验收、依赖与引用、包体完整性，移出重复单服务模板、专用业务工具、缺失引用、下载失败与低完整性内容，并按学习、调研、通用、可视化、生活覆盖取舍。等级为静态评审，不能代表1,000项业务实测通过。已知宿主限制和许可继续放在详情中。
+原1,000个Skill原包及SHA保持不变；50个MCP ZIP仅包含mcp.json、market-resource.json和README。下载托管于非Latest Release，避免影响稳定应用发行。
 
-所有保留项均有独立GitHub Release ZIP和SHA-256，沿用原包文件与许可证。移出3,321项仅收敛市场索引，不删除历史Release。原包位于本仓库 `skills-20261219-01` 至 `05` 的非Latest Release，网站仅发布界面和精选索引。
+WorkBuddy的公开连接器说明与本机5.12.3安装包用于核查配置交互；标准MCP、CLI与Skill按实际形态区分，专用客户端授权不直接搬运。具体服务依赖和核验范围在详情中记录。
 
-市场默认显示全部Skill，保留推荐、收藏、搜索、分类、来源与等级筛选；卡片保留标题、用途、等级、来源、下载和详情，依赖、许可与核验记录集中在详情。
-
-发布通过 `.github/workflows/product-showcase.yml`，构建组件展示后运行 `website/scripts/assemble-site.mjs` 并部署GitHub Pages。
-
-本地预览：`node website/scripts/build-market.mjs`。包体验证：将各Release原包放入按标签分组的缓存目录，执行 `SKILL_DOWNLOADS_CACHE=/实际缓存目录 node website/scripts/verify-market.mjs`，检查全部1,000包的字节和SHA-256，并保留原介绍源码与黑色墨流检查。
+通过既有Product showcase工作流组装并发布GitHub Pages。网站发布不能替代桌面协议注册、OAuth账号授权或本地服务验证。

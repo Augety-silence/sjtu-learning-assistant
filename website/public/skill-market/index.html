@@ -5,12 +5,13 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="description" content="SJTU 学习助手 Skill 市场。精选学习、科研、可视化与生活 Skill，直接下载到个人 Agent。">
   <title>Skill 市场 · SJTU 学习助手</title>
-  <link rel="stylesheet" href="market.css?v=20261219-curated-1">
+  <link rel="stylesheet" href="market.css?v=20261219-mcp-1">
   <link rel="stylesheet" href="market-background.css">
-  <link rel="stylesheet" href="market-downloads.css?v=20261219-curated-1">
+  <link rel="stylesheet" href="market-downloads.css?v=20261219-mcp-1">
   <link rel="stylesheet" href="../market-entry.css?v=20261219-nav-1">
   <script src="../market-entry.js?v=20261219-nav-1" defer></script>
-  <script src="market.js?v=20261219-curated-1" defer></script>
+  <script src="market-connect.js?v=20261219-mcp-1" defer></script>
+  <script src="market.js?v=20261219-mcp-1" defer></script>
   <script src="../particles.js" defer></script>
 </head>
 <body class="story-shell">
@@ -27,14 +28,14 @@
     <section class="market-intro story-landing" aria-labelledby="page-title">
       <div class="download-copy">
         <h1 id="page-title">Skill 市场</h1>
-        <p>为学习、科研与日常任务，找到值得使用的 Skill。</p>
+        <p>为学习、科研与日常任务，下载 Skill，连接 MCP。</p>
         <div class="intro-links"><button class="text-button" id="show-guide">如何使用 <svg aria-hidden="true"><use href="#i-arrow"/></svg></button></div>
       </div>
     </section>
     <section class="workspace" aria-label="资源市场">
       <aside class="sidebar">
         <nav class="scope-nav" aria-label="浏览范围">
-          <button data-scope="all" class="active" aria-pressed="true"><svg aria-hidden="true"><use href="#i-grid"/></svg> 全部 Skill <span id="total-count">—</span></button>
+          <button data-scope="all" class="active" aria-pressed="true"><svg aria-hidden="true"><use href="#i-grid"/></svg> 全部资源 <span id="total-count">—</span></button>
           <button data-scope="curated" aria-pressed="false"><svg aria-hidden="true"><use href="#i-spark"/></svg> 推荐 <span id="curated-count">—</span></button>
           <button data-scope="favorites" aria-pressed="false"><svg aria-hidden="true"><use href="#i-bookmark"/></svg> 我的收藏 <span id="favorite-count">0</span></button>
         </nav>
@@ -52,16 +53,17 @@
         <div class="side-note"><button class="text-button" id="show-standards">筛选说明 <svg aria-hidden="true"><use href="#i-arrow"/></svg></button></div>
       </aside>
       <div class="market-main">
+        <div class="resource-kind" role="group" aria-label="资源类型"><button data-resource-type="Skill" aria-pressed="true">Skill <span>1,000</span></button><button data-resource-type="MCP" aria-pressed="false">MCP <span>50</span></button></div>
         <form class="search-box" role="search" id="search-form">
           <svg aria-hidden="true"><use href="#i-search"/></svg>
-          <label class="sr-only" for="search">搜索技能名称、功能或关键词</label>
-          <input id="search" type="search" placeholder="搜索技能名称、功能或关键词" autocomplete="off" maxlength="160">
+          <label class="sr-only" for="search">搜索名称、功能或关键词</label>
+          <input id="search" type="search" placeholder="搜索名称、功能或关键词" autocomplete="off" maxlength="160">
           <kbd aria-hidden="true">/</kbd>
         </form>
         <div class="filter-bar" aria-label="筛选资源">
           <label hidden>类型<select id="type-filter"><option value="">全部类型</option><option>Skill</option><option>MCP</option><option>CLI</option></select></label>
           <label>来源<select id="source-filter"><option value="">全部来源</option><option>GitHub</option><option>第三方分享</option></select></label>
-          <label>质量<select id="quality-filter"><option value="">全部等级</option><option value="A">A级</option><option value="B">B级</option><option value="C">C级</option></select></label>
+          <label id="quality-control">质量<select id="quality-filter"><option value="">全部等级</option><option value="A">A级</option><option value="B">B级</option><option value="C">C级</option></select></label>
           <label hidden>使用条件<select id="usage-filter"><option value="">全部条件</option><option value="download">可下载 ZIP</option><option value="fit">优先适配 SJTU</option><option value="repo">有原仓库</option></select></label>
         </div>
         <div class="results-heading" id="market-results" tabindex="-1">
@@ -84,13 +86,13 @@
   <dialog id="detail-dialog" class="detail-dialog" aria-labelledby="detail-title"><div id="detail-content"></div></dialog>
   <dialog id="guide-dialog" class="guide-dialog" aria-labelledby="guide-title">
     <div class="dialog-top"><h2 id="guide-title">使用 Skill</h2><button class="icon-button close-dialog" aria-label="关闭使用指南"><svg aria-hidden="true"><use href="#i-close"/></svg></button></div>
-    <ol class="guide-steps"><li><strong>下载 ZIP</strong><p>先查看详情中的依赖、许可和使用条件。</p></li><li><strong>导入个人 Agent</strong><p>在宿主的 Skill 管理中导入，按原包说明完成配置。</p></li><li><strong>用小任务试用</strong><p>检查输出和引用，再决定是否持续启用。</p></li></ol>
+    <ol class="guide-steps"><li><strong>下载 ZIP</strong><p>先查看详情中的依赖、许可和使用条件。</p></li><li><strong>连接到应用</strong><p>点击“导入应用”或“配置到应用”，在 SJTU 学习助手中确认配置。旧版应用可下载后手动导入。</p></li><li><strong>授权并验证</strong><p>MCP 按服务方要求登录或填写参数，连接成功后再启用。Skill 用小任务检查输出和引用。</p></li></ol>
     <p>SJTU 导入上限为 32 MiB，脚本默认关闭；其他宿主请按各自说明配置。</p>
     <a class="primary-button" href="https://github.com/Augety-silence/sjtu-learning-assistant/blob/v2.1.5/docs/user-guide/README.md" target="_blank" rel="noopener noreferrer">完整使用指南 <svg aria-hidden="true"><use href="#i-arrow"/></svg></a>
   </dialog>
   <dialog id="standards-dialog" class="guide-dialog" aria-labelledby="standards-title">
     <div class="dialog-top"><h2 id="standards-title">筛选说明</h2><button class="icon-button close-dialog" aria-label="关闭筛选说明"><svg aria-hidden="true"><use href="#i-close"/></svg></button></div>
-    <h3>来源</h3><p>精选1,000个Skill。GitHub 项含原资源的GitHub链接，其余标为第三方分享。已确认源码的链接标为“作者仓库”，其他项目标为“相关仓库”；下载托管地址单独提供。</p>
+    <h3>来源</h3><p>精选1,000个Skill与50个MCP。GitHub 项含原资源的GitHub链接，其余标为第三方分享。已确认源码的链接标为“作者仓库”，其他项目标为“相关仓库”；下载托管地址单独提供。</p>
     <h3>质量</h3><p>依据原包内容、完整性和复用价值筛选。等级为静态评审，业务效果需在自己的 Agent 中试用。</p>
     <h3>使用条件</h3><p id="import-summary">导入兼容性、依赖和许可在详情中标注。未声明许可的资源应先确认授权。</p>
   </dialog>

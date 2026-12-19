@@ -291,19 +291,29 @@ class ExternalMCP:
         from mcp.client.sse import sse_client
         from mcp.client.streamable_http import streamablehttp_client
         transport = config['type']
+        from .mcp_oauth import provider_for
+        auth = provider_for(self.path, config.get('url', '')) if transport != 'stdio' else None
         with open(os.devnull, 'w') as errlog:
             context = (stdio_client(StdioServerParameters(command=command_path(config['command']), args=config.get('args', []), env={'PATH': os.pathsep.join((str(Path(command_path(config['command'])).parent), os.environ.get('PATH', ''), '/opt/homebrew/bin', '/usr/local/bin')), **config.get('env', {})}), errlog=errlog)
                        if transport == 'stdio' else
-                       sse_client(config['url'], headers=config.get('headers', {})) if transport == 'sse' else
-                       streamablehttp_client(config['url'], headers=config.get('headers', {})))
+                       sse_client(config['url'], headers=config.get('headers', {}), **({'auth': auth} if auth else {})) if transport == 'sse' else
+                       streamablehttp_client(config['url'], headers=config.get('headers', {}), **({'auth': auth} if auth else {})))
             async with context as streams:
                 async with ClientSession(streams[0], streams[1]) as session:
                     await session.initialize()
                     if method == 'list':
-                        response = await session.list_tools()
-                        if response.nextCursor or len(response.tools)>MAX_TOOLS:
-                            raise MCPClientError(f'服务工具超过 {MAX_TOOLS} 个，请使用精简工具配置。')
-                        return [t.model_dump(by_alias=True, exclude_none=True) for t in response.tools]
+                        tools, cursor = [], None
+                        for page in range(8):
+                            response = await session.list_tools() if cursor is None else await session.list_tools(cursor=cursor)
+                            tools.extend(response.tools)
+                            if len(tools) > 256:
+                                raise MCPClientError('服务工具超过256个，请在服务端选择精简工具集合。')
+                            if not response.nextCursor:
+                                return [t.model_dump(by_alias=True, exclude_none=True) for t in tools]
+                            if response.nextCursor == cursor:
+                                raise MCPClientError('服务工具分页未前进，请重试连接。')
+                            cursor = response.nextCursor
+                        raise MCPClientError('服务工具分页过多，请在服务端选择精简工具集合。')
                     response = await session.call_tool(method, arguments=arguments)
                     return response.model_dump(by_alias=True, exclude_none=True)
 
@@ -329,7 +339,7 @@ class ExternalMCP:
             if type(t.get('name')) is not str or type(t.get('inputSchema')) is not dict or t['inputSchema'].get('type')!='object':
                 raise MCPClientError('服务返回了无效工具定义。')
             normalized.append(dict(name=t['name'], model_name=tool_name(identity,t['name']), description=str(t.get('description',''))[:3000],
-                                   inputSchema=t['inputSchema'], read_only=read_only_tool(config, t), enabled=True))
+                                   inputSchema=t['inputSchema'], read_only=read_only_tool(config, t), enabled=len(normalized) < MAX_TOOLS))
         with LOCK:
             latest=self.load()
             if latest.get(identity,{}).get('config') != config:
@@ -340,7 +350,7 @@ class ExternalMCP:
             # 保留最新工具勾选，包含工具发现期间的用户修改。
             selection = {tool['name']: tool.get('enabled', True) for tool in row.get('tools', [])}
             for tool in normalized:
-                tool['enabled'] = selection.get(tool['name'], True)
+                tool['enabled'] = selection.get(tool['name'], tool['enabled'])
             row.update(tools=normalized, enabled=True, error='')
             write_json(self.path,latest)
         return self.list()

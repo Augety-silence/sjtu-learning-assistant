@@ -11,12 +11,12 @@ const catalogue = read('catalogue.json'), curated = read('curated.json'), manife
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 assert.equal(catalogue.length, manifest.total);
 assert.equal(curated.length, manifest.curated);
-assert.equal(manifest.total, 1000, '精选库必须保留1000项');
+assert.equal(manifest.total, 1050, '市场为1000个Skill和50个MCP');
 assert.equal(manifest.curated, 17);
-assert.equal(manifest.schemaVersion, 3);
+assert.equal(manifest.schemaVersion, 4);
 assert.ok(curated.every((row) => catalogue.some((item) => item.id === row.id)));
-assert.ok(catalogue.every((row) => row.type === 'Skill' && ['GitHub','第三方分享'].includes(row.source)));
-for (const item of catalogue.filter((row) => row.source === 'GitHub')) {
+assert.ok(catalogue.every((row) => ['Skill','MCP'].includes(row.type) && ['GitHub','第三方分享'].includes(row.source)));
+for (const item of catalogue.filter((row) => row.type === 'Skill' && row.source === 'GitHub')) {
   const source = item.repositoryVerification;
   assert.equal(source?.status, 'accessible');
   assert.ok(['skill-source','related-project'].includes(source.kind));
@@ -31,6 +31,13 @@ assert.equal(catalogue.filter((item) => item.download).length, catalogue.length)
 assert.equal(curated.filter((item) => item.download).length, curated.length);
 assert.equal(manifest.downloads.length, catalogue.length);
 assert.equal(catalogue.filter((item) => item.type === 'Skill').length, manifest.downloadableSkills);
+assert.equal(catalogue.filter((item) => item.type === 'MCP').length, 50);
+assert.equal(manifest.downloadableMCPs, 50);
+for (const item of catalogue.filter((row) => row.type === 'MCP')) {
+  assert.ok(['stdio','sse','streamable-http'].includes(item.connection.transport));
+  assert.ok(['oauth','api-key','none','local'].includes(item.auth.method));
+  assert.ok(item.documentation.startsWith('https://') && item.verification.evidenceUrls.length);
+}
 const downloadEntries = new Map(manifest.downloads.map((item) => [item.filename,item]));
 const cache = process.env.SKILL_DOWNLOADS_CACHE;
 for (const item of catalogue.filter((row) => row.download)) {
@@ -57,7 +64,7 @@ assert.equal(hash(restored), 'f49fc8c40d34bd1e6126bd01ab9191fb7b943e03e454a2202f
 const raw = ['catalogue.json','curated.json','manifest.json'].map((name) => fs.readFileSync(path.join(market, 'data', name), 'utf8')).join('\n');
 assert.ok(!raw.includes('内场'), '市场来源统一命名');
 assert.ok(!/https?:\/\/[^\s"\\]*(?:bytedance\.net|byted\.org|larkoffice\.com)/i.test(raw), '前端索引不可出现专用环境链接');
-for (const name of ['index.html','market.js','market.css','market-background.css','market-downloads.css','data/curated.json','data/catalogue.json','data/manifest.json']) assert.ok(fs.existsSync(path.join(market,name)));
+for (const name of ['index.html','market.js','market.css','market-background.css','market-downloads.css','market-connect.js','oauth-client.json','data/curated.json','data/catalogue.json','data/manifest.json']) assert.ok(fs.existsSync(path.join(market,name)));
 const marketHtml = fs.readFileSync(path.join(market,'index.html'),'utf8');
 assert.ok(marketHtml.includes('../particles.js'), '复用原介绍页黑色墨流');
 assert.ok(!marketHtml.includes('agentbuddy.css') && !marketHtml.includes('agentbuddy.js'), '恢复首版市场风格');
