@@ -140,15 +140,29 @@ const availability=async()=>{
   const items=[];
   for(const raw of rows(response.data)){
     if(!id(raw.devId) || !short(raw.devName) || request.seat && short(raw.devName)!==request.seat)continue;
+    const scalar=x=>x===null || ['number','boolean','string'].includes(typeof x)?typeof x==='string'?short(x):x:null;
+    const minutes=x=>['number','string'].includes(typeof x) && x!=='' && Number.isFinite(Number(x)) && Number(x)>=0?Number(x):null;
+    const reasons=[],windows=rows(raw.openTimes);
     const rule=raw.resvRule;let available=Boolean(rule && typeof rule==='object' && !raw.onlyView);
-    available=available && duration>=Number(rule.minResvTime || 0) && (!Number(rule.maxResvTime) || duration<=Number(rule.maxResvTime));
-    const open=rows(raw.openTimes).some(t=>validTime(short(t.openStartTime).slice(0,5)) && validTime(short(t.openEndTime).slice(0,5)) &&
+    if(!rule || typeof rule!=='object')reasons.push('官网未返回可核验的预约规则');
+    if(raw.onlyView)reasons.push('官网 onlyView 字段当前限制预约');
+    if(rule && typeof rule==='object'){
+      const minimum=Number(rule.minResvTime || 0),maximum=Number(rule.maxResvTime);
+      if(!Number.isFinite(minimum))reasons.push('官网最短预约时长无法核验');
+      else if(duration<minimum)reasons.push('所选时长低于官网最短预约时长');
+      if(maximum && duration>maximum)reasons.push('所选时长超过官网最长预约时长');
+    }
+    available=available && duration>=Number(rule?.minResvTime || 0) && (!Number(rule?.maxResvTime) || duration<=Number(rule?.maxResvTime));
+    const open=windows.some(t=>validTime(short(t.openStartTime).slice(0,5)) && validTime(short(t.openEndTime).slice(0,5)) &&
       t.openLimit!==2 && t.openLimit!=='2' && short(t.openStartTime).slice(0,5)<=request.start_time && short(t.openEndTime).slice(0,5)>=request.end_time);
+    if(!open)reasons.push(!windows.length?'官网未返回开放时段':'所选时间不在已核验的可预约开放时段内');
     available=available && open;
-    for(const busy of rows(raw.resvInfo)){let a,b;try{a=shanghai(busy.startTime).epoch;b=shanghai(busy.endTime).epoch}catch{available=false;break}
-      if(a<end && b>begin)available=false}
+    for(const busy of rows(raw.resvInfo)){let a,b;try{a=shanghai(busy.startTime).epoch;b=shanghai(busy.endTime).epoch}catch{available=false;reasons.push('官网占用时段无法核验');break}
+      if(a<end && b>begin){available=false;reasons.push('所选时间与已有占用冲突')}}
     const value={date:request.date,start_time:request.start_time,end_time:request.end_time,seat:short(raw.devName),seat_id:id(raw.devId),
-      area:area.area,area_id:area.area_id,rule_id:id(rule?.ruleId),available,owner_fingerprint:owner};
+      area:area.area,area_id:area.area_id,rule_id:id(rule?.ruleId),available,owner_fingerprint:owner,
+      availability_reasons:[...new Set(reasons)],min_reservation_minutes:minutes(rule?.minResvTime),max_reservation_minutes:minutes(rule?.maxResvTime),
+      only_view:scalar(raw.onlyView),open_windows:windows.slice(0,50).map(t=>({start_time:scalar(t.openStartTime),end_time:scalar(t.openEndTime),open_limit:scalar(t.openLimit)}))};
     value.revision=(await hash(JSON.stringify([owner,request.date,request.start_time,request.end_time,id(raw.devId),area.area_id,raw.onlyView,raw.resvRule,raw.openTimes,raw.resvInfo]))).slice(0,24);
     items.push(value);
   }

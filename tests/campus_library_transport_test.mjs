@@ -11,7 +11,9 @@ const storage={getItem:key=>key==='userInfo'?JSON.stringify({token:'synthetic-to
 const date='2026-12-25',epoch=t=>Date.parse(date+'T'+t+':00+08:00');
 const base={classKind:8,resvId:1234567,uuid:'synthetic-private-uuid',logonName:'synthetic-owner',resvStatus:2,statusName:'审核通过',
   resvBeginTime:epoch('08:00'),resvEndTime:epoch('09:00'),resvDevInfoList:[{devId:100,devName:'SYN-01',roomId:35,roomName:'合成东区'}]};
-let records=[structuredClone(base)],countOverride,writeLost=false,writeLostAfterCreation=false,writeCount=0,calls=[],caps='0',owner='synthetic-owner',statusCode=1026;
+const seatBase={devId:100,devName:'SYN-01',onlyView:false,resvRule:{ruleId:9,minResvTime:60,maxResvTime:180},
+  openTimes:[{openStartTime:'08:00',openEndTime:'22:00',openLimit:1}],resvInfo:[]};
+let records=[structuredClone(base)],seatRecord=structuredClone(seatBase),countOverride,writeLost=false,writeLostAfterCreation=false,writeCount=0,calls=[],caps='0',owner='synthetic-owner',statusCode=1026;
 const keys=generateKeyPairSync('rsa',{modulusLength:2048,publicKeyEncoding:{type:'spki',format:'pem'},privateKeyEncoding:{type:'pkcs8',format:'pem'}});
 const response=data=>new Response(JSON.stringify(data),{headers:{'Content-Type':'application/json'}});
 const fetch=async(path,options)=>{
@@ -25,8 +27,7 @@ const fetch=async(path,options)=>{
   }
   if(path==='/ic-web/seatMenu')return response({code:0,data:[{id:3,name:'合成主馆',children:[{id:8,name:'二楼',children:[
     {id:35,name:'合成东区'},{id:36,name:'合成西区'}]}]}]});
-  if(path.startsWith('/ic-web/reserve?'))return response({code:0,count:1,data:[{devId:100,devName:'SYN-01',onlyView:false,
-    resvRule:{ruleId:9,minResvTime:60,maxResvTime:180},openTimes:[{openStartTime:'08:00',openEndTime:'22:00',openLimit:1}],resvInfo:[]}]});
+  if(path.startsWith('/ic-web/reserve?'))return response({code:0,count:1,data:[seatRecord]});
   if(path.startsWith('/ic-web/device/tips?')){
     const qs=new URL('https://libseat.sjtu.edu.cn'+path).searchParams;assert.equal(qs.get('devId'),'100');assert.equal(qs.get('resvRuleId'),'9');
     assert.equal(qs.get('chooseBeginTime'),date+' 08:00:00');return response({code:0,data:{}});
@@ -53,7 +54,7 @@ const fetch=async(path,options)=>{
   assert.fail('Unexpected path '+path);
 };
 const execute=async request=>JSON.parse(await run({transport_request_id:'fixture',...request},{origin:'https://libseat.sjtu.edu.cn'},fetch,storage,()=>{},()=>{}));
-const reset=()=>{records=[structuredClone(base)];countOverride=undefined;writeLost=false;writeLostAfterCreation=false;writeCount=0;calls=[];caps='0';owner='synthetic-owner';statusCode=1026};
+const reset=()=>{records=[structuredClone(base)];seatRecord=structuredClone(seatBase);countOverride=undefined;writeLost=false;writeLostAfterCreation=false;writeCount=0;calls=[];caps='0';owner='synthetic-owner';statusCode=1026};
 reset();
 let queried=await execute({action:'bookings',date,booking_id:'1234567'});
 assert.equal(queried.items[0].booking_id,'1234567');assert.equal(queried.items[0].seat,'SYN-01');assert.equal(queried.items[0].cancellable,true);
@@ -82,6 +83,45 @@ reset();records=[];
 const target={date,start_time:'08:00',end_time:'09:00',seat:'SYN-01',area:'合成东区'};
 let available=await execute({action:'availability',...target});assert.equal(available.items[0].available,true);
 assert.equal(available.complete_verified,true);
+assert.deepEqual(available.items[0].availability_reasons,[]);
+assert.equal(available.items[0].min_reservation_minutes,60);assert.equal(available.items[0].max_reservation_minutes,180);
+assert.equal(available.items[0].only_view,false);
+assert.deepEqual(available.items[0].open_windows,[{start_time:'08:00',end_time:'22:00',open_limit:1}]);
+const shortSlot=await execute({action:'availability',...target,end_time:'08:30'});
+assert.equal(shortSlot.items[0].available,false);assert.equal(shortSlot.items[0].min_reservation_minutes,60);
+assert.deepEqual(shortSlot.items[0].availability_reasons,['所选时长低于官网最短预约时长']);
+assert.equal(writeCount,0);
+const longSlot=await execute({action:'availability',...target,end_time:'12:00'});
+assert.equal(longSlot.items[0].available,false);assert.deepEqual(longSlot.items[0].availability_reasons,['所选时长超过官网最长预约时长']);
+for(const onlyView of [true,1,'false']){
+  reset();seatRecord.onlyView=onlyView;
+  const limited=await execute({action:'availability',...target});
+  assert.equal(limited.items[0].available,false);assert.equal(limited.items[0].only_view,onlyView);
+  assert.deepEqual(limited.items[0].availability_reasons,['官网 onlyView 字段当前限制预约']);assert.equal(writeCount,0);
+}
+reset();seatRecord.openTimes=[{openStartTime:'08:00',openEndTime:'22:00',openLimit:'2',logonName:'synthetic-other-owner'}];
+const closed=await execute({action:'availability',...target});assert.equal(closed.items[0].available,false);
+assert.equal(closed.items[0].open_windows[0].open_limit,'2');assert.ok(closed.items[0].availability_reasons.includes('所选时间不在已核验的可预约开放时段内'));
+assert.equal(JSON.stringify(closed).includes('synthetic-other-owner'),false);
+reset();seatRecord.openTimes=[{openStartTime:'08:00:00',openEndTime:'22:00:00',openLimit:1}];
+const secondsWindow=await execute({action:'availability',...target});assert.equal(secondsWindow.items[0].available,true);
+assert.equal(secondsWindow.items[0].open_windows[0].start_time,'08:00:00');
+reset();seatRecord.openTimes=[{openStartTime:epoch('08:00'),openEndTime:epoch('22:00'),openLimit:1}];
+const numericWindow=await execute({action:'availability',...target});assert.equal(numericWindow.items[0].available,false);
+assert.equal(numericWindow.items[0].open_windows[0].start_time,epoch('08:00'));
+reset();seatRecord.resvInfo=[{startTime:epoch('08:15'),endTime:epoch('08:45'),logonName:'synthetic-other-owner',accNo:'synthetic-private-account'}];
+const occupied=await execute({action:'availability',...target});assert.equal(occupied.items[0].available,false);
+assert.deepEqual(occupied.items[0].availability_reasons,['所选时间与已有占用冲突']);
+assert.equal(JSON.stringify(occupied).includes('synthetic-other-owner'),false);assert.equal(JSON.stringify(occupied).includes('synthetic-private-account'),false);
+reset();seatRecord.resvRule={ruleId:9};
+const noDuration=await execute({action:'availability',...target});assert.equal(noDuration.items[0].min_reservation_minutes,null);
+assert.equal(noDuration.items[0].max_reservation_minutes,null);
+reset();seatRecord.resvRule=null;
+const noRule=await execute({action:'availability',...target});assert.equal(noRule.items[0].available,false);
+assert.deepEqual(noRule.items[0].availability_reasons,['官网未返回可核验的预约规则']);assert.equal(noRule.items[0].min_reservation_minutes,null);
+const reserveWithoutRule=await execute({...noRule.items[0],action:'reserve',request_id:'0'.repeat(32)});
+assert.equal(reserveWithoutRule.status,'failed');assert.equal(reserveWithoutRule.submitted,false);assert.equal(writeCount,0);
+reset();records=[];available=await execute({action:'availability',...target});
 const whole=await execute({action:'availability',date,start_time:'08:00',end_time:'09:00'});
 assert.equal(whole.complete_verified,false);assert.equal(whole.has_more,true);assert.equal(whole.coverage.total_areas,2);
 let reserved=await execute({...available.items[0],action:'reserve',request_id:'5'.repeat(32)});

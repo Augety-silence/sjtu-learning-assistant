@@ -43,12 +43,14 @@ def library_schemas():
         'date': {'type': 'string', 'pattern': '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'},
         'start_time': {'type': 'string', 'pattern': '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$'},
         'end_time': {'type': 'string', 'pattern': '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$'},
-        'seat': {'type': 'string', 'maxLength': 200}, 'area': {'type': 'string', 'maxLength': 200},
+        'seat': {'type': 'string', 'maxLength': 200}, 'area': {'type': 'string', 'maxLength': 200,
+            'description': '使用返回区域名称或编号精确切区；分页不能切区'},
         'booking_id': {'type': 'string', 'pattern': '^[0-9]{1,20}$'}}
     definitions = [
-        (LIBRARY_TOOLS[0], '通过本机登录态请求图书馆座位结构化接口。bookings查询本人预约；availability查询指定日期完整时段的可约座位。保留分页、来源和queried_at；仅complete_verified才能判断目标不存在。不读取网页DOM。',
+        (LIBRARY_TOOLS[0], '通过本机登录态请求图书馆座位结构化接口。bookings查询本人预约；availability查询指定日期完整时段的可约座位，并保留官方预约时长限制和不可约原因。保留分页、来源和queried_at；仅complete_verified才能判断目标不存在。不读取网页DOM。',
             dict(common, action={'type': 'string', 'enum': ['bookings', 'availability']},
-                page={'type': 'integer', 'minimum': 1, 'maximum': 100},
+                page={'type': 'integer', 'minimum': 1, 'maximum': 100,
+                      'description': '仅指定区域内分页，从1开始'},
                 limit={'type': 'integer', 'minimum': 1, 'maximum': 50}), ['action']),
         (LIBRARY_TOOLS[1], '按用户明确目标提议图书馆座位预约。完整日期、时间和准确座位先经官方接口预检；full直接执行，confirm等待具体卡片。仅execution.verified与reserved均为true才可报告预约成功。未知结果只回读，不重复提交；不点击网页。',
             {key: value for key, value in dict(common, topic={'type': 'string', 'maxLength': 200}).items() if key != 'booking_id'},
@@ -249,6 +251,8 @@ class CampusWebBroker:
         if set(request)!={'operation','arguments','scope'}: raise CampusWebError('网页请求字段无效。')
         op,args,scope=request['operation'],request['arguments'],request['scope']
         if type(op) is not str or type(args) is not dict or type(scope) is not str or len(scope)>80: raise CampusWebError('网页请求格式无效。')
+        from .campus_library_business_execution import guard
+        guard(self.root, scope, op, args, proposal_provider=self.rows.get)
         if op in {'read', 'propose'} and args.get('site') in STRUCTURED_SITES:
             raise CampusWebError('图书馆和会议室业务仅支持结构化能力接口，不读取网页控件或点击填写。', category='read_only')
         if op in {'library_query', 'library_reserve', 'library_cancel'}:
@@ -422,6 +426,8 @@ class CampusWebBroker:
         if op == 'library_query':
             action = values.pop('action', 'bookings')
             result = self.library.query(profile, action, cancel_check=cancel_check, **values)
+            from .campus_library_business_execution import record_result
+            record_result(self.root, scope, op, result)
             self.record_receipt(scope, op, result, 'library-query-' + uuid.uuid4().hex)
             return self.vault.safe(scope, safe_web(dict(result, untrusted_data=True)))
         key = (scope, profile, op, json.dumps(values, ensure_ascii=False, sort_keys=True, separators=(',', ':')))
@@ -476,6 +482,8 @@ class CampusWebBroker:
                 operation = row['command']['operation']
                 execute = self.library.reserve if operation == 'library_reserve' else self.library.cancel
                 result = execute(row['profile'], **{key: value for key, value in row['command'].items() if key != 'operation'})
+                from .campus_library_business_execution import record_result
+                record_result(self.root, scope, operation, result)
                 success = (result.get('verified') is True and result.get('status') == 'verified'
                            and result.get('reserved' if operation == 'library_reserve' else 'cancelled') is True)
                 awaiting_review = (operation == 'library_reserve' and result.get('verified') is True

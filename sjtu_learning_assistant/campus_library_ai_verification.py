@@ -8,8 +8,9 @@ import re
 import threading
 
 from .campus_web import CampusWebError
+from .campus_library_business_execution import OPERATIONS as BUSINESS_OPERATIONS, CampusLibraryBusinessExecution
 
-OPERATIONS = frozenset({'test_ai_library_start', 'test_ai_library_status', 'test_ai_library_open'})
+OPERATIONS = frozenset({'test_ai_library_start', 'test_ai_library_status', 'test_ai_library_open'}) | BUSINESS_OPERATIONS
 SCOPE = 'local-ai-acceptance'
 FIELDS = frozenset({'scenario', 'date', 'start', 'end', 'seat', 'booking_id'})
 
@@ -58,7 +59,8 @@ def read_target(root):
 
 
 def enabled(root):
-    return read_target(root) is not None
+    from .campus_library_business_execution import read_target as read_business_target
+    return read_target(root) is not None or read_business_target(root) is not None
 
 
 def safe_text(value, limit=1600):
@@ -85,8 +87,11 @@ class CampusLibraryAIVerification:
         self.tasks = {}
         self.targets = {}
         self.lock = threading.RLock()
+        self.business = CampusLibraryBusinessExecution(root, bridge)
 
     def __call__(self, operation, arguments, scope):
+        if operation in BUSINESS_OPERATIONS:
+            return self.business(operation, arguments, scope)
         target = read_target(self.root)
         if target is None or scope != SCOPE or operation not in OPERATIONS:
             raise CampusWebError('本机图书馆 AI 只读验收未启用。')
