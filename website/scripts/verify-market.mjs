@@ -11,7 +11,21 @@ const catalogue = read('catalogue.json'), curated = read('curated.json'), manife
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 assert.equal(catalogue.length, manifest.total);
 assert.equal(curated.length, manifest.curated);
-assert.ok(manifest.total > 0);
+assert.equal(manifest.total, 1000, '精选库必须保留1000项');
+assert.equal(manifest.curated, 17);
+assert.equal(manifest.schemaVersion, 3);
+assert.ok(curated.every((row) => catalogue.some((item) => item.id === row.id)));
+assert.ok(catalogue.every((row) => row.type === 'Skill' && ['GitHub','第三方分享'].includes(row.source)));
+for (const item of catalogue.filter((row) => row.source === 'GitHub')) {
+  const source = item.repositoryVerification;
+  assert.equal(source?.status, 'accessible');
+  assert.ok(['skill-source','related-project'].includes(source.kind));
+  assert.equal(new URL(source.repository).hostname, 'github.com');
+  if (source.kind === 'skill-source') {
+    assert.equal(new URL(source.skillUrl).hostname, 'github.com');
+    assert.ok(source.upstreamEntrySha256 && source.contentSimilarity > 0);
+  }
+}
 assert.equal(new Set(catalogue.map((item) => item.id)).size, catalogue.length);
 assert.equal(catalogue.filter((item) => item.download).length, catalogue.length);
 assert.equal(curated.filter((item) => item.download).length, curated.length);
@@ -35,13 +49,14 @@ for (const item of catalogue.filter((row) => row.download)) {
 }
 for (const item of manifest.excludedResources || []) assert.ok(!catalogue.some((row) => row.id === item.id), '已剔除资源不可继续提供下载');
 assert.ok(!catalogue.some((row) => row.name === 'deep-reader'));
-assert.equal(curated.find((row) => row.name === 'skill-creator').importStatus, '导入拒绝');
+assert.equal(curated.find((row) => row.name === 'opportunity-commercial-research').importStatus, '导入拒绝');
 const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
 assert.equal(enhanceSkillMarket(html), html, '入口增强必须幂等');
 const restored = html.replace('boot.js?v=20261219-nav-2','boot.js?v=20261217-12').replace('<link rel="stylesheet" href="market-entry.css?v=20261219-nav-1">','').replace('<script src="market-entry.js?v=20261219-nav-1" defer></script>','').replace(/<nav class="sjtu-site-nav"[\s\S]*?<\/nav>/,'').replace(/<a href="\.\/skill-market\/" data-market-download-link>[\s\S]*?<\/a>/,'');
 assert.equal(hash(restored), 'f49fc8c40d34bd1e6126bd01ab9191fb7b943e03e454a2202f950afdb37a13dd', '原介绍源码只允许新增市场入口');
-const raw = fs.readFileSync(path.join(market, 'data/catalogue.json'), 'utf8');
-assert.ok(!/https?:\/\/[^\s"\\]*(?:bytedance\.net|byted\.org|larkoffice\.com)/i.test(raw), '前端索引不可出现内场链接');
+const raw = ['catalogue.json','curated.json','manifest.json'].map((name) => fs.readFileSync(path.join(market, 'data', name), 'utf8')).join('\n');
+assert.ok(!raw.includes('内场'), '市场来源统一命名');
+assert.ok(!/https?:\/\/[^\s"\\]*(?:bytedance\.net|byted\.org|larkoffice\.com)/i.test(raw), '前端索引不可出现专用环境链接');
 for (const name of ['index.html','market.js','market.css','market-background.css','market-downloads.css','data/curated.json','data/catalogue.json','data/manifest.json']) assert.ok(fs.existsSync(path.join(market,name)));
 const marketHtml = fs.readFileSync(path.join(market,'index.html'),'utf8');
 assert.ok(marketHtml.includes('../particles.js'), '复用原介绍页黑色墨流');

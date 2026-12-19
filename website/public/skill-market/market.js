@@ -8,9 +8,9 @@
   const params = new URLSearchParams(location.search);
   const knownScope = new Set(['curated','all','favorites']);
   const state = {
-    scope: knownScope.has(params.get('scope')) ? params.get('scope') : 'curated',
+    scope: knownScope.has(params.get('scope')) ? params.get('scope') : 'all',
     search: (params.get('q') || '').slice(0,160), category: params.get('category') || '',
-    type: params.get('type') || '', source: params.get('source') || '',
+    type: params.get('type') || '', source: ({'内场':'第三方分享','外部':'GitHub'}[params.get('source')] || params.get('source') || ''),
     quality: params.get('quality') || '', usage: params.get('usage') || '',
     sort: ['recommended','name','score'].includes(params.get('sort')) ? params.get('sort') : 'recommended',
     view: params.get('view') === 'list' ? 'list' : 'grid', page: Math.max(1, Number(params.get('page')) || 1),
@@ -55,7 +55,7 @@
   function updateUrl(detail = null) {
     const p = new URLSearchParams();
     for (const [key, value] of Object.entries({scope:state.scope,q:state.search,category:state.category,type:state.type,source:state.source,quality:state.quality,usage:state.usage,sort:state.sort,view:state.view,page:state.page > 1 ? state.page : ''})) {
-      if (value && !((key === 'scope' && value === 'curated') || (key === 'sort' && value === 'recommended') || (key === 'view' && value === 'grid'))) p.set(key,value);
+      if (value && !((key === 'scope' && value === 'all') || (key === 'sort' && value === 'recommended') || (key === 'view' && value === 'grid'))) p.set(key,value);
     }
     if (detail) p.set('skill', detail);
     const url = `${location.pathname}${p.size ? '?' + p : ''}`;
@@ -98,7 +98,7 @@
       if (state.sort === 'name') return a.name.localeCompare(b.name);
       if (state.sort === 'score') return (b.score ?? -1) - (a.score ?? -1) || a.name.localeCompare(b.name);
       const rank = (item) => item.status === '暂停推荐' ? 10000 : (PRIORITY.includes(item.name) ? PRIORITY.indexOf(item.name) : (item.featured ? 100 : 1000));
-      return rank(a) - rank(b) || a.name.localeCompare(b.name);
+      return rank(a) - rank(b) || (b.selectionScore ?? b.score ?? -1) - (a.selectionScore ?? a.score ?? -1) || a.name.localeCompare(b.name);
     });
   }
   function resourceIcon(item) {
@@ -107,25 +107,17 @@
     if ((item.categories || []).includes('生活')) return 'compass';
     return item.type === 'MCP' || item.type === 'CLI' ? 'tool' : 'file';
   }
-  function availability(item) {
-    if (item.status === '暂停推荐') return ['paused','暂停推荐'];
-    if (downloadUrl(item)) return ['ready','可下载 ZIP'];
-    if (item.status === '优先适配') return ['','SJTU 待适配'];
-    if (safeUrl(item.repository)) return ['','原仓库可访问'];
-    return ['','待确认使用条件'];
-  }
   function card(item) {
-    const [statusClass,statusText] = availability(item);
     const download = downloadUrl(item);
     const favorite = state.favorites.has(item.id);
-    const grade = item.grade === '暂停' ? '暂停' : (item.grade ? `静态 ${item.grade}` : '未评级');
+    const grade = item.grade === '暂停' ? '暂停' : (item.grade ? `${item.grade}级` : '未评级');
+    const description = String(item.description || '').replace(/\s+/g,' ').trim();
     return `<article class="resource-card" data-id="${escape(item.id)}">
       <div class="card-top"><div class="resource-icon">${icon(resourceIcon(item))}<span>${escape(item.type)}</span></div><button class="bookmark-button" data-favorite="${escape(item.id)}" aria-label="${favorite ? '取消收藏' : '收藏'} ${escape(item.title || item.name)}" aria-pressed="${favorite}">${icon('star')}</button></div>
       <button class="card-title" data-detail="${escape(item.id)}">${escape(item.title || item.name)}</button>
-      <p class="card-name">${escape(item.name)}</p><p class="card-description">${escape(item.description)}</p>
-      <div class="card-tags"><span class="tag source-tag">${escape(item.source)}</span>${(item.categories || []).slice(0,2).map((category) => `<span class="tag">${escape(category)}</span>`).join('')}</div>
-      <div class="quality-line"><span class="grade ${item.grade === '暂停' ? 'warning' : ''}">${escape(grade)}${item.score != null ? ' · ' + escape(item.score) : ''}</span><span>${escape(item.importStatus || '业务未实测')}</span></div>
-      <div class="card-bottom"><span class="availability ${statusClass}">${statusText}</span><div class="card-actions">${download ? `<a class="card-download" href="${escape(download)}" download="${escape(item.downloadInfo.filename)}" aria-label="下载 ${escape(item.title || item.name)} ZIP">${icon('download')}下载 ZIP</a>` : ''}<button class="detail-button" data-detail="${escape(item.id)}" aria-label="查看 ${escape(item.title || item.name)} 详情">详情 ${icon('arrow')}</button></div></div></article>`;
+      <p class="card-description">${escape(description)}</p>
+      <div class="card-tags"><span class="tag source-tag">${escape(item.source)}</span>${(item.categories || []).slice(0,1).map((category) => `<span class="tag">${escape(category)}</span>`).join('')}<span class="tag grade" title="静态评审">${escape(grade)}</span></div>
+      <div class="card-bottom"><div class="card-actions">${download ? `<a class="card-download" href="${escape(download)}" download="${escape(item.downloadInfo.filename)}" aria-label="下载 ${escape(item.title || item.name)} ZIP">${icon('download')}下载 ZIP</a>` : ''}<button class="detail-button" data-detail="${escape(item.id)}" aria-label="查看 ${escape(item.title || item.name)} 详情">详情 ${icon('arrow')}</button></div></div></article>`;
   }
   function syncControls() {
     for (const [id, key] of [['search','search'],['type-filter','type'],['source-filter','source'],['quality-filter','quality'],['usage-filter','usage'],['sort','sort']]) $(id).value = state[key];
@@ -137,8 +129,7 @@
     $('favorite-count').textContent = state.favorites.size;
     $('curated-count').textContent = state.metadata?.curated ?? '—';
     $('total-count').textContent = state.metadata?.total?.toLocaleString('zh-CN') ?? '—';
-    $('scope-title').textContent = {curated:'SJTU 选型',all:'完整资源索引',favorites:'我的收藏'}[state.scope];
-    $('scope-note').textContent = {curated:'按学习场景选出的候选。点击卡片的下载 ZIP，即可获取该资源原包；已知问题与使用条件在详情中标注。',all:'全部保留的 Skill 均提供独立 ZIP。下载失败和依赖内场资源的内容已剔除；静态评分不代表业务实测。',favorites:'收藏保存在当前浏览器；可导出清单，在其他设备查看资源名称、下载链接与使用条件。'}[state.scope];
+    $('scope-title').textContent = {curated:'推荐',all:'全部 Skill',favorites:'我的收藏'}[state.scope];
     const filters = [['搜索',state.search,'search'],['用途',state.category,'category'],['类型',state.type,'type'],['来源',state.source,'source'],['质量',state.quality,'quality'],['条件',{download:'可下载 ZIP',fit:'优先适配 SJTU',repo:'有原仓库'}[state.usage],'usage']].filter((row) => row[1]);
     $('active-filters').innerHTML = filters.map(([label,value,key]) => `<button class="filter-chip" data-clear="${key}" aria-label="清除${label}筛选：${escape(value)}">${escape(value)} ${icon('close')}</button>`).join('');
     $('reset-filters').hidden = filters.length === 0;
@@ -149,19 +140,19 @@
     $('resource-grid').setAttribute('aria-busy',String(state.loading));
     $('pagination').hidden = true;
     $('favorites-actions').hidden = state.scope !== 'favorites' || state.favorites.size === 0;
-    if (state.loading) { $('result-count').textContent = '正在读取资源…'; $('resource-grid').innerHTML = '<div class="loading-state"><span class="loading-dot"></span>正在读取资源索引</div>'; return; }
+    if (state.loading) { $('result-count').textContent = '正在加载 Skill…'; $('resource-grid').innerHTML = '<div class="loading-state"><span class="loading-dot"></span>正在加载 Skill</div>'; return; }
     if (state.failure) {
-      $('result-count').textContent = '资源暂时无法读取';
-      $('resource-grid').innerHTML = `<div class="error-state"><h3>资源没有加载完成</h3><p>请检查网络后重试，或返回 SJTU 选型。</p><button class="secondary-button" data-retry>重新加载</button></div>`;
+      $('result-count').textContent = 'Skill 暂时无法加载';
+      $('resource-grid').innerHTML = `<div class="error-state"><h3>Skill 没有加载完成</h3><p>请检查网络后重试。</p><button class="secondary-button" data-retry>重新加载</button></div>`;
       return;
     }
     const items = filteredItems();
     const pages = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
     state.page = Math.min(state.page,pages);
-    $('result-count').textContent = `${items.length.toLocaleString('zh-CN')} 项资源${state.search || state.category || state.usage || state.type || state.source || state.quality ? '符合筛选' : '可浏览'}`;
+    $('result-count').textContent = `${items.length.toLocaleString('zh-CN')} 个 Skill${state.search || state.category || state.usage || state.type || state.source || state.quality ? '符合筛选' : ''}`;
     if (!items.length) {
       const emptyFavorites = state.scope === 'favorites' && state.favorites.size === 0;
-      $('resource-grid').innerHTML = `<div class="empty-state">${icon(emptyFavorites ? 'bookmark' : 'search')}<h3>${emptyFavorites ? '把有用的能力留在这里' : '没有找到符合条件的资源'}</h3><p>${emptyFavorites ? '点击资源右上角的收藏按钮，稍后继续比较。' : '减少筛选条件，或换一个关键词。'}</p><button class="secondary-button" ${emptyFavorites ? 'data-browse' : 'data-reset'}>${emptyFavorites ? '浏览 SJTU 选型' : '清除筛选'}</button></div>`;
+      $('resource-grid').innerHTML = `<div class="empty-state">${icon(emptyFavorites ? 'bookmark' : 'search')}<h3>${emptyFavorites ? '暂无收藏' : '没有找到匹配的 Skill'}</h3><p>${emptyFavorites ? '点击卡片的星形按钮收藏。' : '减少筛选条件，或换一个关键词。'}</p><button class="secondary-button" ${emptyFavorites ? 'data-browse' : 'data-reset'}>${emptyFavorites ? '浏览全部 Skill' : '清除筛选'}</button></div>`;
     } else $('resource-grid').innerHTML = items.slice((state.page - 1) * PAGE_SIZE,state.page * PAGE_SIZE).map(card).join('');
     $('pagination').hidden = pages < 2;
     $('prev-page').disabled = state.page <= 1;
@@ -193,17 +184,17 @@
     const item = findItem(id);
     if (!item) return;
     const url = downloadUrl(item);
-    const repo = safeUrl(item.repository);
+    const repo = safeUrl(item.repositoryVerification?.skillUrl || item.repository);
+    const repoLabel = item.repositoryVerification?.kind === 'skill-source' ? '作者仓库' : item.repositoryVerification?.kind === 'related-project' ? '相关仓库' : '原仓库';
     const paused = item.status === '暂停推荐';
     const favorite = state.favorites.has(id);
     $('detail-content').innerHTML = `<header class="detail-header"><div class="dialog-top"><h2 id="detail-title">${escape(item.title || item.name)}</h2><button class="icon-button close-dialog" aria-label="关闭资源详情">${icon('close')}</button></div><p class="card-name">${escape(item.name)}</p><div class="card-tags"><span class="tag source-tag">${escape(item.source)}</span><span class="tag">${escape(item.type)}</span>${(item.categories || []).map((category) => `<span class="tag">${escape(category)}</span>`).join('')}</div><p class="detail-description">${escape(item.description)}</p></header>
       <div class="detail-body">${paused ? `<div class="detail-alert paused">${escape(item.integration)}</div>` : ''}
-      <dl class="detail-meta"><div><dt>资源版本</dt><dd>${escape(item.version || '未标版本')}</dd></div><div><dt>适用宿主</dt><dd>${escape(item.host)}</dd></div><div><dt>静态质量</dt><dd>${item.grade === '暂停' ? '暂停推荐，旧评分不适用' : escape(item.grade || '未评级') + (item.score != null ? ' / ' + escape(item.score) : '')}</dd></div><div><dt>原包导入</dt><dd>${escape(item.importStatus || '未核验 SJTU 导入')}</dd></div><div><dt>许可状态</dt><dd>${escape(item.licenseStatus)}</dd></div><div><dt>本轮结论</dt><dd>${escape(item.status)}</dd></div></dl>
-      ${section('实际验证',item.verification)}${section('SJTU 接入建议',item.integration)}${section('依赖与配置',item.dependencies || '参见原包说明，外部工具链需自行配置。')}
-      ${section('质量与版本说明',item.qualityScope || '自动规则静态初评，不代表业务实测。')}
-      ${url ? `<section class="detail-section"><h3>独立下载包</h3><p>${escape(item.downloadInfo.filename || item.download.split('/').pop())} · ${(item.downloadInfo.bytes/1024).toFixed(1)} KB<br>保留原作者文件和包内许可证。点击即可下载，无需先访问仓库。${item.importStatus === '导入拒绝' ? ' 此原包不满足 SJTU 导入上限，请使用其他兼容宿主。' : item.importStatus === '导入通过' ? ' SJTU 能读取包体，仍需按接入建议适配业务。' : ' 包体已核查，宿主兼容与业务效果请参照原包说明。'}</p><code class="hash">SHA-256 ${escape(item.downloadInfo.sha256)}</code></section>` : `<div class="detail-alert">${repo ? '此项为服务或工具入口，可通过原仓库配置。' : '此项尚未提供可分发包体。'}</div>`}
-      <div class="detail-actions">${url ? `<a class="primary-button download-anchor" href="${escape(url)}" download="${escape(item.downloadInfo.filename || '')}">${icon('download')}下载 ZIP</a>` : ''}${repo ? `<a class="${url ? 'secondary-button' : 'primary-button'}" href="${escape(repo)}" target="_blank" rel="noopener noreferrer">访问原仓库 ${icon('arrow')}</a>` : ''}<button class="secondary-button" data-favorite="${escape(id)}" aria-pressed="${favorite}">${icon('bookmark')}${favorite ? '取消收藏' : '收藏资源'}</button><button class="secondary-button" data-share="${escape(id)}">复制资源链接</button></div>
-      <p class="detail-footnote">来源按 GitHub 链接规则区分；下载与导入通过均不等于业务已实测。</p></div>`;
+      <dl class="detail-meta"><div><dt>版本</dt><dd>${escape(item.version || '未标版本')}</dd></div><div><dt>宿主</dt><dd>${escape(item.host)}</dd></div><div><dt>静态等级</dt><dd>${item.grade === '暂停' ? '暂停推荐' : escape(item.grade || '未评级')}</dd></div><div><dt>SJTU 导入</dt><dd>${escape(item.importStatus || '未核验 SJTU 导入')}</dd></div><div><dt>许可</dt><dd>${escape(item.licenseStatus)}</dd></div><div><dt>评审结论</dt><dd>${escape(item.status)}</dd></div></dl>
+      ${section('评审记录',item.verification)}${section('使用建议',item.integration)}${section('依赖',item.dependencies || '参见原包说明。')}
+      ${url ? `<section class="detail-section"><h3>下载包</h3><p>${escape(item.downloadInfo.filename || item.download.split('/').pop())} · ${(item.downloadInfo.bytes/1024).toFixed(1)} KB<br>保留原作者文件和包内许可证。${item.importStatus === '导入拒绝' ? (item.downloadInfo.bytes > 32 * 1024 * 1024 ? ' 超出 SJTU 导入限制，请使用兼容宿主。' : ' 未通过 SJTU 导入检查，请查看评审记录。') : item.importStatus === '导入通过' ? ' SJTU 导入通过，业务需按使用建议配置。' : ' 宿主兼容性请参照原包说明。'}</p><code class="hash">SHA-256 ${escape(item.downloadInfo.sha256)}</code></section>` : `<div class="detail-alert">${repo ? '此项为服务或工具入口，可通过原仓库配置。' : '此项尚未提供可分发包体。'}</div>`}
+      <div class="detail-actions">${url ? `<a class="primary-button download-anchor" href="${escape(url)}" download="${escape(item.downloadInfo.filename || '')}">${icon('download')}下载 ZIP</a>` : ''}${repo ? `<a class="${url ? 'secondary-button' : 'primary-button'}" href="${escape(repo)}" target="_blank" rel="noopener noreferrer">${repoLabel} ${icon('arrow')}</a>` : ''}<button class="secondary-button" data-favorite="${escape(id)}" aria-pressed="${favorite}">${icon('bookmark')}${favorite ? '取消收藏' : '收藏资源'}</button><button class="secondary-button" data-share="${escape(id)}">复制资源链接</button></div>
+      <p class="detail-footnote">等级为静态评审；导入结果与业务效果分别记录。</p></div>`;
     openDialog('detail-dialog'); updateUrl(id);
   }
   async function copyText(value) {
@@ -233,7 +224,7 @@
     else if (target.hasAttribute('data-clear')) setFilter(target.dataset.clear,'');
     else if (target.hasAttribute('data-reset')) resetFilters();
     else if (target.hasAttribute('data-retry')) { if (!state.metadata) await initialize(); else await refreshScope(); }
-    else if (target.hasAttribute('data-browse')) { state.scope = 'curated'; resetFilters(); }
+    else if (target.hasAttribute('data-browse')) { state.scope = 'all'; resetFilters(); }
     else if (target.classList.contains('close-dialog')) target.closest('dialog').close();
     else if (target.hasAttribute('data-preset')) {
       Object.assign(state,{search:'',category:'',type:'',source:'',quality:'',usage:'',page:1});
@@ -277,7 +268,7 @@
       const [items,metadata] = await Promise.all([readJson('data/curated.json'),readJson('data/manifest.json')]);
       if (!Array.isArray(items) || !metadata.total) throw new Error('资源索引格式不正确');
       state.curated = items;state.metadata = metadata;
-      $('import-summary').textContent = `${metadata.curated} 项候选中 ${metadata.importPassed} 项通过原包导入检查；导入拒绝和已知问题在详情标注。桌面 App 的模型业务尚未全面验收，市场不会自动安装插件。`;
+      $('import-summary').textContent = '导入兼容性、依赖和许可在详情中标注。未声明许可的资源应先确认授权。';
       document.dispatchEvent(new CustomEvent('market:catalogue',{detail:{items}}));
       if (state.scope !== 'curated') await ensureAll();
       state.loading = false;render();

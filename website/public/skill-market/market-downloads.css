@@ -4,3 +4,5 @@
 .card-download:hover{text-decoration:underline;text-underline-offset:4px}
 .card-download:focus-visible{outline:2px solid var(--ink);outline-offset:4px}
 @media(max-width:600px){.card-actions{gap:10px}.card-bottom{flex-wrap:wrap}.list-mode .card-bottom .availability{display:block}}
+
+.card-actions{width:100%;justify-content:space-between;gap:16px}.card-download{font-size:13px;min-height:36px;font-weight:600}.detail-button{font-size:13px;min-height:36px}.card-bottom{justify-content:flex-end}.list-mode .card-actions{gap:12px;justify-content:flex-end}.list-mode .card-download,.list-mode .detail-button{font-size:12px}@media(max-width:600px){.list-mode .card-actions{justify-content:space-between}.list-mode .card-download,.list-mode .detail-button{font-size:13px}}
