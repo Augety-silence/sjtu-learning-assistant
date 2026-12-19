@@ -1,6 +1,7 @@
 import {
   ArrowLeft,
   ArrowRight,
+  ArrowUpRight,
   Globe,
   MoreHorizontal,
   RefreshCw,
@@ -11,6 +12,11 @@ import { AIFloatingMenu } from "@/components/AIFloatingMenu";
 import { ShuiyuanPanel } from "@/components/ShuiyuanPanel";
 import { type AIWebsiteRequest, aiWebsites } from "@/lib/aiWebsiteNavigation";
 import { invoke } from "@/lib/api";
+import {
+  browserProfilePresentation,
+  browserWindowRequested,
+  type CampusBrowserCapability,
+} from "@/lib/campusBrowserPresentation";
 import {
   readBrowserPreference,
   writeBrowserPreference,
@@ -27,13 +33,14 @@ type PageState = {
   display_url?: string;
   auth?: string;
   placement?: string;
+  surface_mode?: "window" | "embedded" | "hidden";
   quality?: {
     controls: number;
     has_text: boolean;
     missing_create_control: boolean;
   };
 };
-type Snapshot = {
+type Snapshot = CampusBrowserCapability & {
   supported: boolean;
   sites: { id: string; label: string; url: string }[];
   states: PageState[];
@@ -188,6 +195,11 @@ export function AIBrowserPanel({
       if (next !== "community") setCommunityReading(false);
     }
     if (!active || next === "community") return;
+    if (
+      browserWindowRequested(account) ||
+      browserProfilePresentation(snapshot, account) === "detached"
+    )
+      return;
     const selection = `${account}:${next}`;
     if (
       state?.site === next &&
@@ -216,7 +228,7 @@ export function AIBrowserPanel({
     writeBrowserPreference("sjtu.ai.browser-profile", profile);
     websiteChanged.current?.({ site: chosen.id, profile });
   }, [site, profile]);
-  useCampusBrowserBridge<Snapshot>({
+  const browser = useCampusBrowserBridge<Snapshot>({
     viewport,
     active,
     nativeVisible: !communityReading,
@@ -268,6 +280,8 @@ export function AIBrowserPanel({
   }, [site, onCommunityChange]);
   const chooseMode = (next: string) =>
     void action("campus_web_access", { mode: next }, () => setMode(next));
+  const detached = browser.presentation === "detached";
+  const windowClosed = detached && state?.phase === "closed";
   return (
     <>
       <section
@@ -397,6 +411,17 @@ export function AIBrowserPanel({
             >
               <RefreshCw size={15} />
             </button>
+            {!detached && (
+              <button
+                type="button"
+                aria-label="独立窗口打开"
+                title="独立窗口打开"
+                disabled={browser.presenting || busy}
+                onClick={() => void browser.present("window")}
+              >
+                <ArrowUpRight size={16} />
+              </button>
+            )}
             <button
               ref={optionsTrigger}
               type="button"
@@ -526,7 +551,27 @@ export function AIBrowserPanel({
           hidden={communityReading && site === "community"}
           aria-label="内嵌校内网页"
         >
-          {snapshot?.supported === false ? (
+          {detached ? (
+            <div className="ai-browser-empty" role="status">
+              <span>
+                {windowClosed ? "独立窗口已关闭" : "网页已在独立窗口打开"}
+              </span>
+              <button
+                type="button"
+                disabled={browser.presenting || busy}
+                onClick={() => void browser.present("window")}
+              >
+                {windowClosed ? "重新打开窗口" : "显示独立窗口"}
+              </button>
+              <button
+                type="button"
+                disabled={browser.presenting || busy}
+                onClick={() => void browser.present("embedded")}
+              >
+                回到侧栏
+              </button>
+            </div>
+          ) : snapshot?.supported === false ? (
             <div className="ai-browser-empty">
               当前设备暂不支持内嵌校园网页。
             </div>

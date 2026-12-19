@@ -13,10 +13,16 @@ import {
   campusBrowserPhase,
 } from "@/lib/campusBrowserFailure";
 import {
-  browserPresentation,
+  browserProfilePresentation,
+  browserWindowRequested,
   type CampusBrowserCapability,
   type CampusBrowserPresentation,
+  campusPresentationEvent,
 } from "@/lib/campusBrowserPresentation";
+import {
+  type CampusBrowserMode,
+  presentCampusBrowser,
+} from "@/lib/campusBrowserWindow";
 import { useModalFocus } from "@/lib/useModalFocus";
 import "./CampusBrowserScreen.css";
 
@@ -82,6 +88,10 @@ export function CampusBrowserScreen({
   const [mountedSite, setMountedSite] = useState(site);
   const [presentation, setPresentation] =
     useState<CampusBrowserPresentation | null>(null);
+  const presentationRef = useRef(presentation);
+  presentationRef.current = presentation;
+  const [presenting, setPresenting] = useState(false);
+  const [windowClosed, setWindowClosed] = useState(false);
   const [opening, setOpening] = useState(!preserveSession);
   const [openAttempt, setOpenAttempt] = useState(0);
   const [connecting, setConnecting] = useState(false);
@@ -131,6 +141,14 @@ export function CampusBrowserScreen({
   }, []);
   const rejectNativeFailure = useCallback(
     (status: unknown) => {
+      if (
+        browserProfilePresentation(
+          status as CampusBrowserCapability,
+          profile,
+        ) === "detached" &&
+        campusBrowserPhase(status, profile) === "closed"
+      )
+        return false;
       const message = campusBrowserFailure(status, profile);
       if (!message) return false;
       failNative(message);
@@ -178,7 +196,7 @@ export function CampusBrowserScreen({
         setMountedSite(
           typeof result?.site === "string" && result.site ? result.site : site,
         );
-        const next = browserPresentation(result, "embedded");
+        const next = browserProfilePresentation(result, profile, "embedded");
         setPresentation(next);
         if (next === "unavailable") {
           const message = "当前系统无法打开应用内校园网页，请返回配置后重试。";
@@ -239,6 +257,11 @@ export function CampusBrowserScreen({
     let active = true;
     let mounting = false;
     const mount = async (visible = true) => {
+      if (
+        browserWindowRequested(profile) ||
+        presentationRef.current === "detached"
+      )
+        return;
       if (mounting && visible) return;
       mounting = true;
       const box = element.getBoundingClientRect();
@@ -263,8 +286,8 @@ export function CampusBrowserScreen({
             visible: visible && active && !document.hidden,
           },
         );
-        if (active && visible) {
-          const next = browserPresentation(result);
+        if (active && visible && !browserWindowRequested(profile)) {
+          const next = browserProfilePresentation(result, profile);
           if (next === "unavailable")
             throw new Error("浏览器暂未连接，请重新打开官方页面。");
           if (next != null && next !== "embedded") setPresentation(next);
@@ -319,8 +342,12 @@ export function CampusBrowserScreen({
         );
         if (active) {
           if (rejectNativeFailure(status)) return;
-          const next = browserPresentation(status);
+          const next = browserProfilePresentation(status, profile);
           if (next != null) setPresentation(next);
+          setWindowClosed(
+            next === "detached" &&
+              campusBrowserPhase(status, profile) === "closed",
+          );
           if (next === "unavailable") {
             const message =
               "当前系统无法打开应用内校园网页，请返回配置后重试。";
@@ -456,6 +483,37 @@ export function CampusBrowserScreen({
   ]);
   const guideHasConnectionCheck =
     hasGuide && !login && started && presentation === "embedded";
+  useEffect(() => {
+    const changed = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ profile: string; detached: boolean }>
+      ).detail;
+      if (detail?.profile !== profile) return;
+      presentationRef.current = detail.detached ? "detached" : "embedded";
+      setPresentation(presentationRef.current);
+    };
+    window.addEventListener(campusPresentationEvent, changed);
+    return () => window.removeEventListener(campusPresentationEvent, changed);
+  }, [profile]);
+  const present = async (mode: CampusBrowserMode) => {
+    if (presenting || opening) return;
+    setPresenting(true);
+    try {
+      const next = await presentCampusBrowser(mountedSite, profile, mode);
+      presentationRef.current = next.presentation;
+      setPresentation(next.presentation);
+      setWindowClosed(false);
+      setNotice(
+        next.presentation === "detached" ? "请在独立窗口完成操作。" : "",
+      );
+    } catch (reason) {
+      setNotice(
+        reason instanceof Error ? reason.message : "网页窗口切换失败，请重试。",
+      );
+    } finally {
+      setPresenting(false);
+    }
+  };
   const content = (
     <section
       ref={screen}
@@ -487,6 +545,33 @@ export function CampusBrowserScreen({
       <header>
         <strong>{title}</strong>
         <span role="status">{notice}</span>
+        {started && presentation === "embedded" && (
+          <Button
+            variant="outline"
+            disabled={presenting || opening || connecting}
+            onClick={() => void present("window")}
+          >
+            独立窗口打开
+          </Button>
+        )}
+        {started && presentation === "detached" && (
+          <>
+            <Button
+              variant="outline"
+              disabled={presenting || opening || connecting}
+              onClick={() => void present("window")}
+            >
+              {windowClosed ? "重新打开窗口" : "显示独立窗口"}
+            </Button>
+            <Button
+              variant="outline"
+              disabled={presenting || opening || connecting}
+              onClick={() => void present("embedded")}
+            >
+              回到侧栏
+            </Button>
+          </>
+        )}
         {login && started && presentation !== "unavailable" && (
           <Button
             variant="outline"
@@ -496,19 +581,20 @@ export function CampusBrowserScreen({
             检查登录状态
           </Button>
         )}
-        {(!started || presentation !== "embedded" || !login) && (
-          <Button
-            variant="outline"
-            disabled={connecting || opening}
-            onClick={() => setOpenAttempt((value) => value + 1)}
-          >
-            {opening
-              ? "正在打开…"
-              : login
-                ? "重新打开登录页"
-                : "重新打开官方网页"}
-          </Button>
-        )}
+        {presentation !== "detached" &&
+          (!started || presentation !== "embedded" || !login) && (
+            <Button
+              variant="outline"
+              disabled={connecting || opening}
+              onClick={() => setOpenAttempt((value) => value + 1)}
+            >
+              {opening
+                ? "正在打开…"
+                : login
+                  ? "重新打开登录页"
+                  : "重新打开官方网页"}
+            </Button>
+          )}
         {!login &&
           started &&
           presentation !== "unavailable" &&
@@ -589,7 +675,9 @@ export function CampusBrowserScreen({
               {presentation === "external"
                 ? "官方页面已在系统浏览器打开"
                 : presentation === "detached"
-                  ? "官方页面已在独立窗口打开"
+                  ? windowClosed
+                    ? "独立窗口已关闭"
+                    : "官方页面已在独立窗口打开"
                   : presentation === "unavailable"
                     ? "官方网页暂未打开"
                     : "正在确认官方网页"}

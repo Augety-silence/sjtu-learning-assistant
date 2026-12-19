@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CampusBrowserScreen } from "@/components/CampusBrowserScreen";
 import { CampusConnections } from "@/components/CampusConnections";
 import { invoke } from "@/lib/api";
+import { resetBrowserPresentationForTest } from "@/lib/campusBrowserPresentation";
 import {
   cleanup,
   fireEvent,
@@ -36,6 +37,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  resetBrowserPresentationForTest();
   vi.clearAllMocks();
   vi.unstubAllGlobals();
 });
@@ -701,6 +703,8 @@ describe("校园网页能力与失败恢复", () => {
           opens++;
           return { supported: true, presentation } as never;
         }
+        if (action === "campus_web_present")
+          return { supported: true, presentation } as never;
         return { connected: false } as never;
       });
       render(<CampusBrowserScreen login onClose={vi.fn()} />);
@@ -718,8 +722,21 @@ describe("校园网页能力与失败恢复", () => {
       await waitFor(() =>
         expect(invoke).toHaveBeenCalledWith("campus_sso_status"),
       );
-      fireEvent.click(screen.getByRole("button", { name: "重新打开登录页" }));
-      await waitFor(() => expect(opens).toBe(2));
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: presentation === "detached" ? "显示独立窗口" : "重新打开登录页",
+        }),
+      );
+      if (presentation === "detached") {
+        await waitFor(() =>
+          expect(invoke).toHaveBeenCalledWith("campus_web_present", {
+            site: "mail",
+            profile: "default",
+            mode: "window",
+          }),
+        );
+        expect(opens).toBe(1);
+      } else await waitFor(() => expect(opens).toBe(2));
       expect(invoke).not.toHaveBeenCalledWith(
         "campus_web_mount",
         expect.anything(),

@@ -1,11 +1,23 @@
-import { type RefObject, useCallback, useEffect, useRef } from "react";
+import {
+  type RefObject,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { invoke } from "@/lib/api";
 import { createBoundedReadPool } from "@/lib/boundedReadPool";
 import {
-  browserPresentation,
+  browserProfilePresentation,
+  browserWindowRequested,
   type CampusBrowserCapability,
   type CampusBrowserPresentation,
+  campusPresentationEvent,
 } from "@/lib/campusBrowserPresentation";
+import {
+  type CampusBrowserMode,
+  presentCampusBrowser,
+} from "@/lib/campusBrowserWindow";
 
 type Mount = Record<string, unknown> & { visible: boolean };
 let viewportRevision = 0;
@@ -39,9 +51,15 @@ function mountWriter(onError: (error: unknown, owner: object) => void) {
       release();
     });
   };
-  return (payload: Mount, owner: object) => {
+  const write = (payload: Mount, owner: object) => {
     latest = { payload, owner };
     flush();
+  };
+  return {
+    write,
+    discard: (profile: string) => {
+      if (latest?.payload.profile === profile) latest = undefined;
+    },
   };
 }
 
@@ -86,6 +104,7 @@ export function useCampusBrowserBridge<
         live.current &&
         mountContext.current.active &&
         mountContext.current.nativeVisible &&
+        !browserWindowRequested(mountContext.current.profile) &&
         mountContext.current === requestedOwner
       )
         callbacks.current.onError(
@@ -99,10 +118,22 @@ export function useCampusBrowserBridge<
     };
   }, []);
   const capability = useRef<CampusBrowserPresentation | null>(null);
+  const [presentation, setPresentation] =
+    useState<CampusBrowserPresentation | null>(null);
+  const [presenting, setPresenting] = useState(false);
+  const detachedPresentation = presentation === "detached";
   const mounted = useRef(false);
   const lastRect = useRef({ x: 0, y: 0, width: 320, height: 120 });
   const mount = useCallback(
     (visible = true) => {
+      if (
+        browserWindowRequested(profile) ||
+        capability.current === "detached"
+      ) {
+        mounted.current = false;
+        writer.current?.discard(profile);
+        return;
+      }
       if (document.querySelector(".campus-login-viewport")) return;
       if (visible && capability.current !== "embedded") return;
       if (!visible && !mounted.current) return;
@@ -134,7 +165,7 @@ export function useCampusBrowserBridge<
       );
       viewportRevision = Math.max(Date.now(), viewportRevision + 1);
       mounted.current = true;
-      writer.current?.(
+      writer.current?.write(
         {
           site,
           profile,
@@ -161,6 +192,42 @@ export function useCampusBrowserBridge<
   const currentMount = useRef(mount);
   currentMount.current = mount;
   useEffect(() => {
+    const changed = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ profile: string; detached: boolean }>
+      ).detail;
+      if (detail?.profile !== profile) return;
+      capability.current = detail.detached ? "detached" : "embedded";
+      setPresentation(capability.current);
+      if (detail.detached) {
+        mounted.current = false;
+        writer.current?.discard(profile);
+      } else if (active) currentMount.current();
+    };
+    window.addEventListener(campusPresentationEvent, changed);
+    return () => window.removeEventListener(campusPresentationEvent, changed);
+  }, [profile, active]);
+  const present = async (mode: CampusBrowserMode) => {
+    if (presenting || !active) return;
+    const owner = mountContext.current;
+    setPresenting(true);
+    try {
+      const next = await presentCampusBrowser(site, profile, mode);
+      if (live.current && mountContext.current === owner) {
+        capability.current = next.presentation;
+        setPresentation(next.presentation);
+        if (next.presentation === "embedded") currentMount.current();
+      }
+    } catch (reason) {
+      if (live.current && mountContext.current === owner)
+        callbacks.current.onError(
+          reason instanceof Error ? reason.message : "网页窗口切换失败。",
+        );
+    } finally {
+      if (live.current) setPresenting(false);
+    }
+  };
+  useEffect(() => {
     if (!active) return;
     const controller = new AbortController();
     let waiting = false;
@@ -180,7 +247,8 @@ export function useCampusBrowserBridge<
           selectedSite.current === requestedSite
         ) {
           const previous = capability.current;
-          capability.current = browserPresentation(value);
+          capability.current = browserProfilePresentation(value, profile);
+          setPresentation(capability.current);
           callbacks.current.onStatus(value, requestedSite);
           if (capability.current === "embedded") currentMount.current();
           else if (previous === "embedded") currentMount.current(false);
@@ -213,6 +281,7 @@ export function useCampusBrowserBridge<
       mount(false);
       return;
     }
+    if (detachedPresentation || browserWindowRequested(profile)) return;
     let alive = true;
     let frame = 0;
     const schedule = () => {
@@ -258,5 +327,6 @@ export function useCampusBrowserBridge<
       window.cancelAnimationFrame(frame);
       mount(false);
     };
-  }, [mount, viewport]);
+  }, [mount, viewport, detachedPresentation, profile]);
+  return { presentation, presenting, present };
 }

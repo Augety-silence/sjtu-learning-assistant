@@ -26,6 +26,47 @@ class CampusWebTests(unittest.TestCase):
             with self.subTest(viewport=bad),self.assertRaises(CampusWebError):
                 service.mount('mail','default',rect,viewport=bad)
         with self.assertRaises(CampusWebError):service.mount('mail','default',rect,fit_content='true')
+
+    def test_explicit_window_reopens_same_process_and_ignores_late_mount(self):
+        service, process = self.service()
+        service.processes['default'] = process
+        service.states['default'] = dict(phase='closed', site='questionnaire', host='wj.sjtu.edu.cn',
+            surface_mode='window', placement='hidden')
+        result = service.present('questionnaire', mode='window')
+        self.assertEqual('detached', result['placement'])
+        self.assertIs(process, service.processes['default'])
+        self.assertEqual({'command':'present', 'site':'questionnaire', 'mode':'window'}, json.loads(process.stdin.getvalue()))
+        rect = dict(x=0,y=0,width=500,height=600)
+        before = process.stdin.getvalue()
+        self.assertEqual('ignored', service.mount('questionnaire', 'default', rect, visible=False)['status'])
+        self.assertEqual('ignored', service.mount('questionnaire', 'default', rect, visible=True)['status'])
+        self.assertEqual(before, process.stdin.getvalue())
+        service.present('questionnaire', mode='embedded')
+        service.states['default']['phase'] = 'loaded'
+        self.assertEqual('mounted', service.mount('questionnaire', 'default', rect)['status'])
+
+    def test_present_validates_before_launch_and_rejects_wrong_live_site(self):
+        service, process = self.service()
+        for mode in ('detached', 'invalid', None, {}):
+            with self.subTest(mode=mode), self.assertRaises(CampusWebError):
+                service.present('questionnaire', mode=mode)
+        self.assertEqual('', process.stdin.getvalue())
+        service.processes['default'] = process
+        service.states['default'] = dict(phase='loaded', site='canvas', host='oc.sjtu.edu.cn')
+        with self.assertRaises(CampusWebError): service.present('questionnaire')
+        self.assertEqual('', process.stdin.getvalue())
+
+    def test_desktop_presentation_tracks_each_account_and_rejects_extra_payload(self):
+        from desktop_app import DesktopBridge
+        from sjtu_learning_assistant.dashboard_service import DashboardError
+        dashboard=Mock();dashboard._effective_settings.return_value=Mock(campus_web_access_mode='confirm')
+        bridge=DesktopBridge(dashboard);bridge._campus_browser,process=self.service()
+        bridge._campus_browser.states['default'] = dict(phase='loaded', site='questionnaire', host='', surface_mode='window', placement='hidden')
+        bridge._campus_browser.processes['default'] = process
+        self.assertEqual('detached', bridge._campus_web('status', {})['presentation'])
+        self.assertEqual('embedded', bridge._campus_web('present', dict(site='canvas', profile='secondary', mode='embedded'))['presentation'])
+        with self.assertRaises(DashboardError):
+            bridge._campus_web('present', dict(site='canvas', mode='window', url='file:///tmp'))
     def service(self):
         process=Process()
         temporary = tempfile.TemporaryDirectory(prefix='sjtu-campus-web-test-')

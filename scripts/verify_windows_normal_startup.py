@@ -41,7 +41,7 @@ LAUNCH_BOOL_FIELDS = frozenset({'argv_no_parameters', 'app_shell', 'bridge_ready
                                'client_closed', 'close_process_exit_available', 'target_info_initial_blank'})
 LAUNCH_INT_FIELDS = frozenset({'executable_pid', 'close_remaining_ms', 'close_message_return', 'close_message_winerror',
                               'close_active_processes', 'close_wait_result', 'close_wait_winerror',
-                              'close_process_exit_winerror', 'close_process_exit_code', 'cleanup_winerror'})
+                              'close_process_exit_winerror', 'close_process_exit_code', 'cleanup_winerror', 'cdp_error_code'})
 ERROR_TYPES = frozenset({'PermissionError', 'OSError', 'TimeoutError', 'RuntimeError', 'ValueError',
                         'TypeError', 'KeyError', 'FileNotFoundError', 'GateError', 'Exception'})
 
@@ -58,6 +58,8 @@ def safe_launch_evidence(value):
                          ('target_info_mismatch', TARGET_INFO_MISMATCHES)):
         if type(value.get(key)) is str and value[key] in allowed:
             result[key] = value[key]
+    if value.get('cdp_failure') in {'protocol_error', 'javascript_exception', 'missing_result', 'initial_context'}:
+        result['cdp_failure'] = value['cdp_failure']
     return result
 
 
@@ -68,6 +70,10 @@ class GateError(RuntimeError):
         self.normal_gui_invoked = False
         self.evidence = {}
         super().__init__(self.reason)
+
+
+class InitialContextPending(GateError):
+    """同一已绑定页面导航时尚未创建首个JS上下文。"""
 
 
 def remaining(deadline, stage, cap=3.0):
@@ -240,14 +246,25 @@ class CDPClient:
             if value.get('id') != identity:
                 continue
             if 'error' in value or type(value.get('result')) is not dict:
-                raise GateError(stage, 'invalid_response')
+                raw = value.get('error')
+                initial = (method == 'Runtime.evaluate' and stage == 'render' and type(raw) is dict
+                    and raw.get('code') == -32000 and raw.get('message') in {
+                        'Cannot find context with specified id', 'Execution context was destroyed.',
+                        'Cannot find default execution context'})
+                error = (InitialContextPending if initial else GateError)(stage, 'invalid_response')
+                error.evidence = {'cdp_failure': 'initial_context' if initial else 'protocol_error'}
+                if type(raw) is dict and type(raw.get('code')) is int:
+                    error.evidence['cdp_error_code'] = raw['code']
+                raise error
             return value['result']
 
     def evaluate(self, expression, stage):
         result = self.call('Runtime.evaluate', {'expression': expression, 'awaitPromise': True,
                                                'returnByValue': True}, stage)
         if 'exceptionDetails' in result or type(result.get('result')) is not dict:
-            raise GateError(stage, 'invalid_response')
+            error = GateError(stage, 'invalid_response')
+            error.evidence = {'cdp_failure': 'javascript_exception' if 'exceptionDetails' in result else 'missing_result'}
+            raise error
         return result['result'].get('value')
 
 
@@ -690,7 +707,13 @@ def run_launch(application, index, root, private, deadline, *, native_factory=Ow
         stage = 'render'
         expected_url_seen = False
         while True:
-            probe = client.evaluate(RENDER_PROBE, stage)
+            try:
+                probe = client.evaluate(RENDER_PROBE, stage)
+            except InitialContextPending:
+                if expected_url_seen: raise
+                # 只重试无副作用的首帧探测，不延长原截止时间，不重启应用。
+                time.sleep(min(.1, remaining(deadline, stage)))
+                continue
             if (not expected_url_seen and type(probe) is dict
                     and probe.get('frontend_url') == 'about:blank' and probe.get('app_shell') is False):
                 # TargetInfo 已绑定本页，首帧上下文可能仍是初始空白页。
@@ -723,6 +746,7 @@ def run_launch(application, index, root, private, deadline, *, native_factory=Ow
         normal_closed = True
         progress['normal_closed'] = True
     except GateError as error:
+        progress.update(safe_launch_evidence(error.evidence))
         failure = error
     except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
         failure = GateError(stage, 'invalid_response')

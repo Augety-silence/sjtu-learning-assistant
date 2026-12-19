@@ -1,4 +1,4 @@
-"""应用侧栏中的macOS校内网页；WebKit页面没有本地业务桥接。"""
+"""macOS校内网页：同一页面可切换侧栏与独立窗口，网页无本地业务桥接。"""
 from __future__ import annotations
 
 import json
@@ -117,6 +117,11 @@ class CampusWebDelegate(Foundation.NSObject, protocols=[objc.protocolNamed('WKNa
         if not self.owner.stopping:
             self.owner.show_primary()
         return True
+    def closeWindow_(self, sender):
+        window=sender.window()
+        if self.owner.controlled and window==self.owner.window:self.owner.hide_primary()
+        else:window.performClose_(None)
+
     def external_(self, sender):
         view = next((v for v,item in self.owner.views.items() if item[0] == sender.window()), self.owner.web)
         url = view.URL()
@@ -125,7 +130,8 @@ class CampusWebDelegate(Foundation.NSObject, protocols=[objc.protocolNamed('WKNa
     def windowWillClose_(self, notification): self.owner.window_closed(notification.object())
     def webViewDidClose_(self, view):
         item = self.owner.views.get(view)
-        if item and item[0] is not None: item[0].close()
+        if view == self.owner.web and self.owner.controlled: self.owner.hide_primary()
+        elif item and item[0] is not None: item[0].close()
         elif view == self.owner.web: self.owner.hide_primary()
 
     def webView_decidePolicyForNavigationAction_decisionHandler_(self, view, action, decide):
@@ -151,10 +157,8 @@ class CampusWebDelegate(Foundation.NSObject, protocols=[objc.protocolNamed('WKNa
         url = str(action.request().URL().absoluteString())
         kind = navigation_kind(url)
         if kind not in {'campus', 'external', 'blank'}: self.owner.emit('blocked', view); return None
-        if self.owner.controlled:
-            # window.open与target=_blank仍在当前侧栏处理，不创建额外浏览器窗口。
-            if kind in {'campus','external'}: view.loadRequest_(action.request())
-            return None
+        # WebKit限制无用户激活的脚本弹窗；后台隐藏页面也不能唤起新窗口。
+        if not self.owner.popup_source_visible(view): return None
         return self.owner.create_window(config=config, popup=True)
 
     def webView_didStartProvisionalNavigation_(self, view, navigation):
@@ -267,6 +271,8 @@ class CampusBrowser:
         self.automation_source = Path(__file__).with_name('campus_web_dom.js').read_text(encoding='utf-8')
         self.rpc_busy = False
         self.mount_lease_token = 0
+        self.surface_mode = 'embedded' if controlled else 'window'
+        self.popup_limit = 3
         self.canvas_connection = None; self.canvas_private_navigation = False
         self.latest_canvas_probe = None; self.canvas_probe_stage = 'none'
         from .campus_web_exports import CampusExports
@@ -280,14 +286,17 @@ class CampusBrowser:
         self.event_stream = (sys.stdout or os.fdopen(1,'w',encoding='utf-8',closefd=False)) if controlled else None
 
     def create_window(self, *, config=None, popup=False, show=True):
-        if self.controlled and self.web is not None:
+        if self.controlled and self.web is not None and not popup:
             return self.web
+        if popup and sum(view != self.web for view in self.views) >= self.popup_limit:
+            return None
         config = config or WebKit.WKWebViewConfiguration.new()
         config.setWebsiteDataStore_(self.store)
+        config.preferences().setJavaScriptCanOpenWindowsAutomatically_(False)
         # 不注册脚本处理器或业务API；网页只能使用WebKit原生网页能力。
         view = WebKit.WKWebView.alloc().initWithFrame_configuration_(Foundation.NSMakeRect(0,0,1040,720), config)
-        if self.controlled:
-            # 受控网页直接挂在主应用内，只保留页面和滚动容器。
+        if self.controlled and not popup:
+            # 受控主页面初始只保留页面和滚动容器，显式展示时再创建窗口。
             scroll = campus_scroll_surface(view, Foundation.NSMakeRect(0,0,1040,720))
             scroll.setHidden_(True)
             view.setNavigationDelegate_(self.delegate); view.setUIDelegate_(self.delegate)
@@ -296,14 +305,30 @@ class CampusBrowser:
             self.web = view; self.host_container = scroll
             self.restore_session()
             return view
+        scroll = campus_scroll_surface(view, Foundation.NSMakeRect(0,0,1040,720))
+        view.setNavigationDelegate_(self.delegate); view.setUIDelegate_(self.delegate)
+        window,address,picker=self.attach_window(view,scroll,popup=popup)
+        self.views[view]=(window,address,picker)
+        self.scroll_surfaces[view]=scroll
+        if not popup: self.web=view;self.window=window;self.host_container=scroll
+        if show:window.makeKeyAndOrderFront_(None)
+        if not popup:self.restore_session()
+        return view
+
+    def attach_window(self, view, scroll, *, popup=False):
+        # 原有主WebView与滚动面直接移入窗口，不复制页面或重新加载。
         flags = AppKit.NSWindowStyleMaskTitled | AppKit.NSWindowStyleMaskClosable | AppKit.NSWindowStyleMaskResizable | AppKit.NSWindowStyleMaskMiniaturizable
         window = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(Foundation.NSMakeRect(160,140,1040,780),flags,AppKit.NSBackingStoreBuffered,False)
         window.setReleasedWhenClosed_(False); window.setMinSize_(Foundation.NSMakeSize(760,560)); window.setDelegate_(self.delegate)
         content = window.contentView()
-        scroll = campus_scroll_surface(view, Foundation.NSMakeRect(0,0,1040,720))
+        scroll.removeFromSuperview()
+        scroll.fit_content=False
+        scroll.setHasHorizontalScroller_(True)
+        scroll.setFrame_(Foundation.NSMakeRect(0,0,1040,720))
         content.addSubview_(scroll)
+        scroll.resizeSubviewsWithOldSize_(scroll.frame().size)
+        scroll.setHidden_(False)
         scroll.setAutoresizingMask_(AppKit.NSViewWidthSizable | AppKit.NSViewHeightSizable)
-        view.setNavigationDelegate_(self.delegate); view.setUIDelegate_(self.delegate)
         toolbar = AppKit.NSView.alloc().initWithFrame_(Foundation.NSMakeRect(0,720,1040,60))
         toolbar.setAutoresizingMask_(AppKit.NSViewWidthSizable | AppKit.NSViewMinYMargin);content.addSubview_(toolbar)
         def button(text, x, width, action):
@@ -318,16 +343,45 @@ class CampusBrowser:
             picker.setTarget_(self.delegate);picker.setAction_('selectSite:');toolbar.addSubview_(picker)
         address=AppKit.NSTextField.labelWithString_('');address.setFrame_(Foundation.NSMakeRect(288,20,480,24));toolbar.addSubview_(address)
         address.setAutoresizingMask_(AppKit.NSViewWidthSizable)
-        button('系统浏览器',870,140,'external:')
+        button('关闭窗口' if self.controlled else '系统浏览器',870,140,'closeWindow:' if self.controlled else 'external:')
         toolbar.subviews()[-1].setAutoresizingMask_(AppKit.NSViewMinXMargin)
         address.setFrame_(Foundation.NSMakeRect(12 if popup else 288,20,846 if popup else 570,24))
-        self.views[view]=(window,address,picker)
-        self.scroll_surfaces[view]=scroll
-        if not popup: self.web=view;self.window=window;self.host_container=scroll
         window.center()
-        if show and not self.controlled:window.makeKeyAndOrderFront_(None)
-        if not popup:self.restore_session()
-        return view
+        return window,address,picker
+
+
+    def popup_source_visible(self, view):
+        if self.stopping or self.clearing or view not in self.views:return False
+        window,_,_=self.views[view]
+        if window is not None and window.isVisible():return True
+        return view == self.web and self.placement == 'embedded'
+
+    def present_surface(self, mode):
+        if self.stopping or mode not in {'window','embedded','hidden'}:return
+        self.mount_lease_token+=1
+        self.surface_mode=mode
+        if mode == 'window':
+            if self.window is None:
+                self.window,address,picker=self.attach_window(self.web,self.host_container)
+                self.views[self.web]=(self.window,address,picker)
+            elif self.host_container.superview()!=self.window.contentView():
+                self.host_container.removeFromSuperview()
+                self.window.contentView().addSubview_(self.host_container)
+            scroll=self.host_container
+            scroll.fit_content=False
+            scroll.setHasHorizontalScroller_(True)
+            scroll.setAutoresizingMask_(AppKit.NSViewWidthSizable | AppKit.NSViewHeightSizable)
+            size=self.window.contentView().bounds().size
+            scroll.setFrame_(Foundation.NSMakeRect(0,0,size.width,max(1,size.height-60)))
+            scroll.resizeSubviewsWithOldSize_(scroll.frame().size)
+            scroll.setHidden_(False)
+            self.placement='detached'
+            self.window.makeKeyAndOrderFront_(None)
+        else:
+            self.hide_primary()
+            if mode == 'embedded':self.host_container.removeFromSuperview()
+        self.emit(self.phase,self.web)
+        if not self.probe_started:self.probe_started=True;AppHelper.callLater(1,self.probe_status)
 
     def alert(self, message, *, confirm=False):
         alert=AppKit.NSAlert.alloc().init();alert.setMessageText_('校内网页');alert.setInformativeText_(message[:1200])
@@ -377,7 +431,7 @@ class CampusBrowser:
             safe_url=safe_canvas_address(parts._replace(query='',fragment='').geturl(), private=private) if host and parts else ''
             display_url=safe_canvas_address(actual_url, private=private) if host else ''
             navigation={'can_go_back':bool(self.web.canGoBack()),'can_go_forward':bool(self.web.canGoForward())}
-            print(json.dumps(dict(phase=phase,site=self.site,host=host,url=safe_url,display_url=display_url,auth=self.auth,quality=self.quality,session=dict(self.session_cache.status(),sso_attempts=sum(self.sso_attempts.values())),placement=self.placement,navigation=navigation,visibility='visible' if self.placement=='embedded' or self.window and self.window.isVisible() else 'hidden')),file=self.event_stream,flush=True)
+            print(json.dumps(dict(phase=phase,site=self.site,host=host,url=safe_url,display_url=display_url,auth=self.auth,quality=self.quality,session=dict(self.session_cache.status(),sso_attempts=sum(self.sso_attempts.values())),placement=self.placement,surface_mode=getattr(self,'surface_mode','embedded'),navigation=navigation,visibility='visible' if self.placement=='embedded' or self.window and self.window.isVisible() else 'hidden')),file=self.event_stream,flush=True)
             if phase in {'loaded','authenticating','failed','blocked'} and getattr(self,'pending_navigation',None):
                 identity=self.pending_navigation;self.pending_navigation=None
                 print(json.dumps({'request_id':identity,'result':{'status':'ready' if phase=='loaded' else 'needs_login' if phase=='authenticating' else phase,'site':self.site,'url':safe_url,'navigation':navigation}},ensure_ascii=False),file=self.event_stream,flush=True)
@@ -550,8 +604,9 @@ class CampusBrowser:
         self.store.httpCookieStore().getAllCookies_(received)
 
     def mount(self, rect, visible, detached, lease_ms=None, viewport=None, fit_content=False):
-        # 可见性只能由AI侧栏挂载请求决定。旧客户端detached参数也不能弹窗。
+        # 旧客户端detached仍按嵌入处理；独立窗口不能被迟到的侧栏心跳覆盖。
         if self.stopping:return
+        if getattr(self,'surface_mode','embedded') != 'embedded':return
         self.mount_lease_token += 1
         if self.window is not None:self.window.orderOut_(None)
         scroll=self.host_container
@@ -652,7 +707,6 @@ class CampusBrowser:
     def show_primary(self):
         if self.controlled:
             # 后台打开、SSO恢复与API任务不抢占用户界面，也不重新显示已关闭的侧栏。
-            if self.window is not None:self.window.orderOut_(None)
             self.emit(self.phase,self.web)
             return
         if self.host_container:self.host_container.setHidden_(False)
@@ -944,9 +998,11 @@ class CampusBrowser:
                 rows = [r for r in self.cookie_rows(cookies) if r['domain'].lstrip('.') in COOKIE_DOMAINS]
                 print(json.dumps({'type': value['command'], 'request_id': value.get('request_id'), 'cookies': rows}), file=self.event_stream, flush=True)
             self.store.httpCookieStore().getAllCookies_(received)
+        elif value.get('command') == 'present':
+            self.present_surface(value.get('mode'))
         elif value.get('command') == 'mount':
             self.mount(value['rect'],value['visible'],value['detached'],value.get('lease_ms'),value.get('viewport'),value.get('fit_content',False))
-            if value['visible'] and self.web.URL() is None:self.open_site(value['site'])
+            if getattr(self,'surface_mode','embedded') == 'embedded' and value['visible'] and self.web.URL() is None:self.open_site(value['site'])
         elif value.get('command') == 'navigate':
             if not self.session_ready:
                 self.session_pending_navigation=value
@@ -1000,6 +1056,8 @@ class CampusBrowser:
 
     def window_closed(self, window):
         primary = window == self.window
+        if primary and self.controlled and not self.stopping:
+            self.hide_primary();return
         for view,item in tuple(self.views.items()):
             if item[0] == window:self.release_view(view)
         if primary or not self.views:self.shutdown()

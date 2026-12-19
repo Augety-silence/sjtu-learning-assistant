@@ -1,4 +1,4 @@
-"""运行原生可见性方法，核对后台执行不能打开独立浏览器。"""
+"""执行Mac真实方法，核对显式窗口、侧栏租约与页面生命周期。"""
 import ast
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,6 +21,8 @@ class Window:
     def __init__(self):self.front_count=0;self.visible=False
     def orderOut_(self,_):self.visible=False
     def makeKeyAndOrderFront_(self,_):self.front_count+=1;self.visible=True
+    def contentView(self):return self.content
+    def isVisible(self):return self.visible
 class Surface:
     def __init__(self,parent):self.parent=parent;self.hidden=True;self.rect=None
     def setHidden_(self,value):self.hidden=value
@@ -59,16 +61,21 @@ def test_old_detach_request_and_close_stay_in_host_without_new_window():
     method('CampusBrowser','show_primary')(b)
     assert b.host_container.hidden and b.web=='same-webview'
 
-def test_target_blank_uses_current_view_instead_of_popup():
-    calls=[]
-    owner=SimpleNamespace(controlled=True,external=lambda *_:None,emit=lambda *_:None,
-        create_window=lambda **_:calls.append('popup'))
+def test_target_blank_creates_configured_popup_without_navigating_original():
+    from unittest.mock import Mock
+    view=Mock();popup=object();config=object()
+    owner=SimpleNamespace(controlled=True,emit=Mock(),popup_source_visible=Mock(return_value=True),
+        create_window=Mock(return_value=popup))
     delegate=SimpleNamespace(owner=owner)
     request=SimpleNamespace(URL=lambda:SimpleNamespace(absoluteString=lambda:'https://wj.sjtu.edu.cn/questionnaire'))
     action=SimpleNamespace(request=lambda:request)
-    view=SimpleNamespace(loadRequest_=lambda value:calls.append(value))
     fn=method('CampusWebDelegate','webView_createWebViewWithConfiguration_forNavigationAction_windowFeatures_',{'navigation_kind':lambda _:'campus'})
-    assert fn(delegate,view,None,action,None) is None and calls==[request]
+    assert fn(delegate,view,config,action,None) is popup
+    owner.create_window.assert_called_once_with(config=config,popup=True)
+    view.loadRequest_.assert_not_called()
+    owner.popup_source_visible.return_value=False
+    assert fn(delegate,view,config,action,None) is None
+    owner.create_window.assert_called_once()
 
 
 def test_controlled_host_builds_webview_without_allocating_hidden_window():
@@ -89,7 +96,7 @@ def test_controlled_host_builds_webview_without_allocating_hidden_window():
     surface.setHidden_.assert_called_once_with(True)
     view.setNavigationDelegate_.assert_called_once_with(b.delegate)
     b.restore_session.assert_called_once()
-    assert create(b,config=config,popup=True) is view
+    assert create(b,config=config) is view
     make_surface.assert_called_once()
 
 
@@ -119,7 +126,7 @@ def test_windowless_hide_remount_and_expired_lease_keep_same_page():
 def test_windowless_webview_close_hides_instead_of_stopping_session():
     from unittest.mock import Mock
     view=object()
-    owner=SimpleNamespace(web=view,views={view:(None,None,None)},hide_primary=Mock())
+    owner=SimpleNamespace(controlled=True,web=view,views={view:(None,None,None)},hide_primary=Mock())
     method('CampusWebDelegate','webViewDidClose_')(SimpleNamespace(owner=owner),view)
     owner.hide_primary.assert_called_once()
 
@@ -148,3 +155,104 @@ def test_windowless_shutdown_releases_surface_and_delegates_after_checkpoint():
     b.on_host_shutdown.assert_called_once()
     b.release_view(view)
     view.stopLoading.assert_called_once()
+
+
+def presentation_browser():
+    from types import MethodType
+    from unittest.mock import Mock
+    b=browser();b.window=None;b.surface_mode='embedded';b.views={b.web:(None,None,None)}
+    window=Window();window.content=Parent()
+    def attach(view,scroll,**_):
+        assert view is b.web and scroll is b.host_container
+        scroll.removeFromSuperview();window.content.addSubview_(scroll)
+        return window,None,None
+    b.attach_window=Mock(side_effect=attach)
+    b.hide_primary=MethodType(method('CampusBrowser','hide_primary'),b)
+    b.present_surface=MethodType(method('CampusBrowser','present_surface',dict(
+        AppKit=SimpleNamespace(NSViewWidthSizable=1,NSViewHeightSizable=2),
+        Foundation=SimpleNamespace(NSMakeRect=lambda *args:args))),b)
+    return b
+
+
+def test_explicit_window_survives_late_sidebar_mount_and_expired_lease():
+    b=presentation_browser();primary=b.web
+    mount=method('CampusBrowser','mount',{'Foundation':SimpleNamespace(NSMakeRect=lambda *args:args)})
+    rect=dict(x=600,y=100,width=400,height=500)
+    mount(b,rect,True,False);old_lease=b.mount_lease_token
+    b.present_surface('window')
+    assert b.web is primary and b.placement=='detached' and b.window.visible
+    assert b.host_container.parent is b.window.content and not b.host_container.hidden
+    mount(b,rect,False,False)
+    method('CampusBrowser','expire_mount_lease')(b,old_lease)
+    method('CampusBrowser','show_primary')(b)
+    assert b.placement=='detached' and b.window.visible and b.window.front_count==1
+    assert b.views[primary][0] is b.window
+
+
+def test_close_reopen_keeps_primary_and_requires_explicit_embed():
+    b=presentation_browser();primary=b.web
+    b.present_surface('window');window=b.window
+    delegate=SimpleNamespace(owner=b);b.cancel_canvas_connection=lambda:None
+    assert method('CampusWebDelegate','windowShouldClose_')(delegate,window) is False
+    assert b.placement=='hidden' and b.surface_mode=='window' and b.web is primary
+    mount=method('CampusBrowser','mount',{'Foundation':SimpleNamespace(NSMakeRect=lambda *args:args)})
+    rect=dict(x=600,y=100,width=400,height=500)
+    mount(b,rect,True,False)
+    assert b.placement=='hidden' and not window.visible
+    b.present_surface('window')
+    assert b.window is window and b.attach_window.call_count==1 and b.web is primary
+    b.present_surface('embedded');mount(b,rect,True,False)
+    assert b.placement=='embedded' and b.host_container.parent is b.host_parent
+    assert not window.visible and b.web is primary
+    b.present_surface('hidden');mount(b,rect,True,False)
+    assert b.surface_mode=='hidden' and b.placement=='hidden'
+
+
+def test_popup_visibility_and_limit_are_bounded_to_visible_page():
+    from unittest.mock import Mock
+    b=presentation_browser();b.stopping=False;b.clearing=False
+    visible=method('CampusBrowser','popup_source_visible')
+    assert not visible(b,b.web)
+    b.placement='embedded';assert visible(b,b.web)
+    b.present_surface('window');assert visible(b,b.web)
+    b.hide_primary();assert not visible(b,b.web)
+    popup=Mock();window=Window();window.visible=True
+    b.views[popup]=(window,None,None)
+    assert visible(b,popup)
+    b.clearing=True;assert not visible(b,popup)
+    b.clearing=False;b.popup_limit=1
+    create=method('CampusBrowser','create_window')
+    assert create(b,popup=True) is None
+
+
+def test_popup_creation_uses_same_store_and_keeps_primary_identity():
+    from unittest.mock import Mock
+    b=presentation_browser();b.store=object();b.delegate=object();b.scroll_surfaces={};b.popup_limit=3
+    primary=b.web;primary_window=b.window
+    view=Mock();config=Mock();surface=Mock();window=Mock()
+    webkit=SimpleNamespace(WKWebView=Mock())
+    webkit.WKWebView.alloc.return_value.initWithFrame_configuration_.return_value=view
+    b.attach_window=Mock(return_value=(window,None,None))
+    create=method('CampusBrowser','create_window',dict(WebKit=webkit,
+        Foundation=SimpleNamespace(NSMakeRect=lambda *args:args),campus_scroll_surface=Mock(return_value=surface)))
+    assert create(b,config=config,popup=True) is view
+    assert b.web is primary and b.window is primary_window
+    config.setWebsiteDataStore_.assert_called_once_with(b.store)
+    config.preferences().setJavaScriptCanOpenWindowsAutomatically_.assert_called_once_with(False)
+    assert b.views[view][0] is window and b.scroll_surfaces[view] is surface
+    window.makeKeyAndOrderFront_.assert_called_once_with(None)
+
+
+def test_popup_close_releases_only_child_and_primary_web_close_hides():
+    from types import MethodType
+    from unittest.mock import Mock
+    primary=Mock();child=Mock();primary_window=Mock();child_window=Mock();surface=Mock()
+    b=SimpleNamespace(controlled=True,stopping=False,web=primary,window=primary_window,host_container=Mock(),
+        scroll_surfaces={child:surface},views={primary:(primary_window,None,None),child:(child_window,None,None)},
+        hide_primary=Mock(),shutdown=Mock())
+    b.release_view=MethodType(method('CampusBrowser','release_view'),b)
+    method('CampusBrowser','window_closed')(b,child_window)
+    assert b.views=={primary:(primary_window,None,None)} and b.web is primary
+    child.stopLoading.assert_called_once();surface.remove_wheel_monitor.assert_called_once();b.shutdown.assert_not_called()
+    method('CampusWebDelegate','webViewDidClose_')(SimpleNamespace(owner=b),primary)
+    b.hide_primary.assert_called_once();primary_window.close.assert_not_called()

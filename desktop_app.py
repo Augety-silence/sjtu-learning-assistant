@@ -508,6 +508,7 @@ class DesktopBridge:
             **{f"campus_monitor_{op}": (lambda payload, operation=op: self._campus_monitor(operation, payload)) for op in ("list", "save", "control", "check", "ack")},
             "campus_web_status": lambda payload: self._campus_web("status", payload),
             "campus_web_open": lambda payload: self._campus_web("open", payload),
+            "campus_web_present": lambda payload: self._campus_web("present", payload),
             "campus_web_clear": lambda payload: self._campus_web("clear", payload),
             "campus_web_mount": lambda payload: self._campus_web("mount", payload),
             "campus_web_navigate": lambda payload: self._campus_web("navigate", payload),
@@ -781,6 +782,8 @@ class DesktopBridge:
             _empty_payload(payload)
         elif operation == "open":
             _only_keys(payload, {"site", "profile"})
+        elif operation == 'present':
+            _only_keys(payload, {'site', 'profile', 'mode'})
         elif operation == 'mount':
             _only_keys(payload, {'site','profile','rect','visible','detached','revision','lease_ms','viewport','fit_content'})
         elif operation == 'navigate':
@@ -797,7 +800,13 @@ class DesktopBridge:
             result = dict(result)
             supported = self._campus_browser.supported is True
             result['supported'] = supported
-            result['presentation'] = 'embedded' if supported else 'unavailable'
+            profile = payload.get('profile', result.get('profile', 'default'))
+            state = next((state for state in result.get('states', []) if state.get('profile') == profile),
+                self._campus_browser.states.get(profile, {}))
+            surface_mode = result.get('surface_mode', state.get('surface_mode'))
+            placement = result.get('placement', state.get('placement'))
+            result['presentation'] = ('detached' if surface_mode == 'window' or placement == 'detached'
+                else 'embedded') if supported else 'unavailable'
             return result
         if operation == "canvas_connect":
             return present(self._campus_browser.connect_canvas())
@@ -806,6 +815,8 @@ class DesktopBridge:
             return present(dict(self._campus_browser.status(include_address=True),access_mode=mode))
         if operation == 'mount':return self._campus_browser.mount(payload.get('site'),payload.get('profile','default'),payload.get('rect'),visible=payload.get('visible',True),detached=payload.get('detached',False),revision=payload.get('revision'),lease_ms=payload.get('lease_ms'),viewport=payload.get('viewport'),fit_content=payload.get('fit_content',False))
         if operation == 'navigate':return self._campus_browser.navigate(payload.get('site'),payload.get('profile','default'),payload.get('action'),payload.get('url'))
+        if operation == 'present':
+            return present(self._campus_browser.present(payload.get('site'), payload.get('profile', 'default'), payload.get('mode', 'window')))
         if operation == "open":
             return present(self._campus_browser.open(payload.get("site"), payload.get("profile", "default")))
         result = self._campus_browser.clear(payload.get("profile", "default"), confirmed=payload.get("confirmed"))
@@ -3926,6 +3937,11 @@ def main() -> int:
             return 2
         from sjtu_learning_assistant.windows_campus_self_test import run_self_test
         return run_self_test(Path(sys.argv[3]))
+    if tuple(sys.argv[1:2]) == ('--campus-popup-selftest',):
+        if len(sys.argv) != 3 or not Path(sys.argv[2]).is_absolute() or sys.platform != 'darwin':
+            return 2
+        from sjtu_learning_assistant.campus_web_macos_popup_selftest import run_selftest
+        return run_selftest(Path(sys.argv[2]))
     """Dispatch frozen helper modes without opening a desktop window."""
     if tuple(sys.argv[1:2]) == ("--migrate-legacy-credentials",):
         from sjtu_learning_assistant.credential_migration import main as migration_main

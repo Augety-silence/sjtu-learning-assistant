@@ -960,3 +960,39 @@ def test_verifier_worker_accepts_only_complete_two_case_readback_contract(tmp_pa
         def wait(self, timeout):
             return 0
     assert gate.supervise_worker(['owned-verifier'], output, popen=lambda *args, **kwargs: Process()) == report
+
+
+def test_first_render_context_transition_is_bounded_and_keeps_same_target(tmp_path):
+    bundle, index = fixture_bundle(tmp_path)
+    class Client(FakeCDP):
+        attempts = 0
+        def evaluate(self, expression, stage):
+            if stage == 'render':
+                self.attempts += 1
+                if self.attempts == 1:
+                    raise gate.InitialContextPending(stage, 'invalid_response')
+            return super().evaluate(expression, stage)
+    natives, clients, services = fake_services(cdp_type=Client)
+    result = gate.run_launch(bundle / 'SJTU Learning Assistant.exe', index, tmp_path / 'root',
+                             tmp_path / 'private', time.monotonic() + 2, **services)
+    assert result['ok'] and len(natives) == 1 and clients[0].attempts == 2
+
+
+@pytest.mark.parametrize('stage,message,pending', [
+    ('render', 'Cannot find default execution context', True),
+    ('render', 'Cannot find context with specified id', True),
+    ('bridge', 'Cannot find default execution context', False),
+    ('render', 'Unknown backend error', False),
+])
+def test_cdp_initial_context_whitelist_and_fixed_diagnostics(stage, message, pending):
+    client = gate.CDPClient.__new__(gate.CDPClient)
+    client.sequence = 0
+    client.deadline = time.monotonic() + 1
+    client.sock = SimpleNamespace(settimeout=lambda _: None)
+    client._send = lambda _: None
+    client._message = lambda _: {'id': 1, 'error': {'code': -32000, 'message': message}}
+    with pytest.raises(gate.GateError) as caught:
+        client.call('Runtime.evaluate', {}, stage)
+    assert isinstance(caught.value, gate.InitialContextPending) is pending
+    assert caught.value.evidence['cdp_error_code'] == -32000
+    assert message not in json.dumps(caught.value.evidence)

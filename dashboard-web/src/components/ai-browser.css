@@ -126,3 +126,5 @@
 @media (prefers-reduced-motion: reduce) { .ai-side-panel[data-active="true"], .ai-browser-reader:not([hidden]) { animation: none; } }
 
 .ai-workspace[data-navigation-open="false"] .ai-sidebar-backdrop { pointer-events: none; }
+.ai-browser-empty[role="status"] { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
+.ai-browser-empty[role="status"] button { min-height: 32px; padding: 6px 12px; border: 1px solid var(--v2-line); border-radius: 6px; }

@@ -244,7 +244,7 @@ class CampusWebService:
                             if type(display_url) is str and len(display_url)<=2048 and navigation_kind(display_url) in {'campus','external'}:
                                 from .canvas_web_auth import safe_canvas_address
                                 self.states[profile]['display_url']=safe_canvas_address(display_url)
-                            for key,allowed in (('auth',{'signed_in','needs_login','unknown'}),('placement',{'embedded','detached','hidden'})):
+                            for key,allowed in (('auth',{'signed_in','needs_login','unknown'}),('placement',{'embedded','detached','hidden'}),('surface_mode',{'window','embedded','hidden'})):
                                 if value.get(key) in allowed:self.states[profile][key]=value[key]
                             quality=value.get('quality')
                             if type(quality) is dict:
@@ -305,7 +305,8 @@ class CampusWebService:
             if self.states.get(profile, {}).get('phase') == 'clearing':
                 raise CampusWebError('正在清除这个账户的网页登录数据，请稍后再打开。')
             process = self.processes.get(profile)
-            if self.states.get(profile, {}).get('phase') in {'failed', 'closed'} and process is not None and process.poll() is None:
+            previous = self.states.get(profile, {})
+            if previous.get('phase') in {'failed', 'closed'} and previous.get('surface_mode') != 'window' and process is not None and process.poll() is None:
                 try:
                     process.terminate()
                     process.wait(timeout=2)
@@ -317,9 +318,35 @@ class CampusWebService:
                         raise CampusWebError('无法关闭失败的校园网页，请重新打开应用。') from None
                 except (OSError, ValueError):
                     raise CampusWebError('无法关闭失败的校园网页，请重新打开应用。') from None
-            self.states[profile] = dict(phase='opening', site=site, host='')
+            self.states[profile] = dict(phase='opening', site=site, host='',
+                **{key: previous[key] for key in ('surface_mode', 'placement', 'visibility') if key in previous})
             self._send(profile, 'open', site)
         return dict(status='opening', site=site, profile=profile)
+
+    def present(self, site, profile='default', mode='window'):
+        """显式改变同一网页的展示位置，不导航或丢弃表单草稿。"""
+        site = validate_site(site); profile = validate_profile(profile)
+        if type(mode) is not str or mode not in {'window', 'embedded', 'hidden'}:
+            raise CampusWebError('请选择独立窗口、侧栏或隐藏网页。')
+        with self.lock:
+            if self.closed or not self.supported:
+                raise CampusWebError('当前系统不支持应用内校园浏览器。')
+            state = self.states.get(profile, {})
+            if state.get('phase') in {'clearing', 'cleared'}:
+                raise CampusWebError('正在清除这个账户的网页登录数据，请稍后再打开。')
+            process = self.processes.get(profile)
+            running = process is not None and process.poll() is None
+            if running and state.get('site', site) != site:
+                raise CampusWebError('当前网页已切换，请刷新网页状态后再打开窗口。', category='conflict', retryable=True)
+            if mode == 'hidden' and not running:
+                return dict(status='hidden', site=site, profile=profile, surface_mode='hidden', placement='hidden')
+            self._send(profile, 'present', site, {'mode': mode})
+            self.states[profile] = dict(state, phase=state.get('phase', 'opening') if running else 'opening',
+                site=site, host=state.get('host', ''), surface_mode=mode,
+                placement='detached' if mode == 'window' else 'hidden',
+                visibility='visible' if mode == 'window' else 'hidden')
+            return dict(status='dispatched', site=site, profile=profile,
+                surface_mode=mode, placement=self.states[profile]['placement'])
 
     def connect_canvas(self):
         # Fixed empty-payload UI action; credentials and tickets stay in native code.
@@ -385,6 +412,8 @@ class CampusWebService:
         if lease_ms is not None and (type(lease_ms) is not int or not 250 <= lease_ms <= 60000):raise CampusWebError('网页面板续租时间无效。')
         with self.lock:
             if self.closed or not self.supported:raise CampusWebError('当前系统不支持内嵌校内网页。')
+            if self.states.get(profile, {}).get('surface_mode') in {'window', 'hidden'}:
+                return {'status': 'ignored', 'surface_mode': self.states[profile]['surface_mode']}
             process = self.processes.get(profile)
             if not visible and (process is None or process.poll() is not None
                     or self.states.get(profile, {}).get('phase') in {'failed', 'closed'}):return {'status':'hidden'}

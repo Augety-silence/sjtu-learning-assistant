@@ -1,4 +1,4 @@
-"""主窗口内的隔离 WebView2 校园网页；不安装应用 JavaScript 桥接。"""
+"""隔离 WebView2 校园网页及用户新页面；不安装应用 JavaScript 桥接。"""
 from __future__ import annotations
 
 import json
@@ -70,6 +70,10 @@ class WindowsCampusBrowser:
         self.auth = 'unknown'
         self.quality = {}
         self.placement = 'hidden'
+        self.surface_mode = 'embedded'
+        self.surface_window = None
+        self._embedded_bounds = None
+        self._popups = []
         self.stopping = self.clearing = self.session_ready = False
         self.session_pending = []
         self.mount_lease_token = 0
@@ -214,8 +218,8 @@ class WindowsCampusBrowser:
         self._write(dict(phase=phase, site=self.site, host=host or '', url=safe,
             display_url=safe, auth=self.auth, quality=self.quality,
             session=dict(self.session_cache.status(), sso_attempts=sum(self.sso_attempts.values())),
-            placement=self.placement, navigation=navigation,
-            visibility='visible' if self.placement == 'embedded' else 'hidden'))
+            placement=self.placement, surface_mode=getattr(self, 'surface_mode', 'embedded'), navigation=navigation,
+            visibility='visible' if self.placement in {'embedded', 'detached'} else 'hidden'))
         if phase in {'loaded', 'authenticating', 'failed', 'blocked'} and self.pending_navigation:
             identity, self.pending_navigation = self.pending_navigation, None
             self._reply(identity, {'status': 'ready' if phase == 'loaded' else
@@ -269,14 +273,155 @@ class WindowsCampusBrowser:
         args.Handled = True
         if self.stopping or self.clearing: return
         target = str(args.Uri)
-        if navigation_kind(target) in {'campus', 'external'}:
-            self.cancel_canvas_connection()
-            try: self.core.Navigate(target)
-            except Exception: self.emit('failed')
-        else: self.emit('blocked')
+        # WebView2保留window.open的opener关系；不把临时表单覆盖到主页面。
+        if (not bool(getattr(args, 'IsUserInitiated', False))
+                or navigation_kind(target) not in {'campus', 'external', 'blank'}
+                or len(getattr(self, '_popups', ())) >= 3):
+            return
+        record = None
+        try: deferral = args.GetDeferral()
+        except Exception: return
+        try:
+            form = self.net.forms.Form()
+            form.Text = '校内网页 · 新页面'
+            form.ClientSize = self.net.Size(1060, 720)
+            child = self.net.WebView2()
+            child.CreationProperties = self.web.CreationProperties
+            child.DefaultBackgroundColor = self.net.Color.White
+            child.Dock = self.net.forms.DockStyle.Fill
+            form.Controls.Add(child)
+            record = dict(form=form, web=child, core=None, args=args, deferral=deferral,
+                completed=False, ready=False, generation=self.session_generation)
+            if not hasattr(self, '_popups'): self._popups = []
+            self._popups.append(record)
+
+            def close_requested(*_): form.Close()
+            def closed(*_): self._dispose_popup(record, dispose_form=False)
+            def navigation_starting(_, event):
+                if (self.stopping or self.clearing or record not in self._popups
+                        or navigation_kind(str(event.Uri)) not in {'campus', 'external', 'blank'}):
+                    event.Cancel = True
+            def initialized(_, event):
+                if (not event.IsSuccess or self.stopping or self.clearing
+                        or record not in self._popups
+                        or record['generation'] != self.session_generation):
+                    self._dispose_popup(record)
+                    return
+                try:
+                    core = child.CoreWebView2
+                    settings = core.Settings
+                    settings.IsWebMessageEnabled = False
+                    settings.AreHostObjectsAllowed = False
+                    settings.AreDevToolsEnabled = False
+                    settings.IsStatusBarEnabled = False
+                    settings.AreDefaultContextMenusEnabled = True
+                    record['core'] = core
+                    core.NewWindowRequested += self._new_window
+                    core.WindowCloseRequested += close_requested
+                    child.NavigationStarting += navigation_starting
+                    args.NewWindow = core
+                    record['ready'] = True
+                    self._complete_popup_request(record)
+                    owner = getattr(self, 'surface_window', None)
+                    if owner is None or owner.IsDisposed or not owner.Visible: owner = self.host_parent
+                    form.Show(owner)
+                except Exception:
+                    self._dispose_popup(record)
+            record.update(initialized=initialized, closed=closed,
+                navigation_starting=navigation_starting, close_requested=close_requested)
+            form.FormClosed += closed
+            child.CoreWebView2InitializationCompleted += initialized
+            # 相同Environment与CreationProperties保留同profile和账户session。
+            child.EnsureCoreWebView2Async((sender or self.core).Environment)
+            self.schedule(15, lambda: self._dispose_popup(record) if not record['ready'] else None)
+        except Exception:
+            if record is not None: self._dispose_popup(record)
+            else: deferral.Complete()
+
+    def _complete_popup_request(self, record):
+        if record['completed']: return
+        record['completed'] = True
+        try: record['deferral'].Complete()
+        finally: record['args'] = None
+
+    def _dispose_popup(self, record, *, dispose_form=True):
+        if record not in getattr(self, '_popups', ()): return
+        self._popups.remove(record)
+        try: self._complete_popup_request(record)
+        except Exception: pass
+        try:
+            record['web'].CoreWebView2InitializationCompleted -= record['initialized']
+            record['web'].NavigationStarting -= record['navigation_starting']
+            record['form'].FormClosed -= record['closed']
+            if record['core'] is not None:
+                record['core'].NewWindowRequested -= self._new_window
+                record['core'].WindowCloseRequested -= record['close_requested']
+        except Exception: pass
+        try: record['web'].Dispose()
+        except Exception: pass
+        if dispose_form:
+            try: record['form'].Dispose()
+            except Exception: pass
+
+    def _resize_surface_window(self, *_):
+        form = getattr(self, 'surface_window', None)
+        if form is None or form.IsDisposed or getattr(self, 'surface_mode', 'embedded') != 'window': return
+        client = form.ClientSize
+        self.fit_width, self.fit_height = int(client.Width), int(client.Height)
+        if self.fit_width > 0 and self.fit_height > 0: self.apply_page_fit()
+
+    def _close_surface_window(self, _, args):
+        if self.stopping: return
+        # 保留Form、原始WebView2和草稿；用户再次打开时恢复同一实例。
+        args.Cancel = True
+        self.hide_primary()
+        self.emit(self.phase)
+
+    def present_surface(self, mode):
+        if mode not in {'window', 'embedded', 'hidden'}:
+            raise ValueError('网页展示方式无效')
+        if self.stopping or self.clearing: return
+        self.mount_lease_token += 1
+        panel = self.host_container
+        if panel is None or self.host_parent is None: return
+        if mode == 'hidden':
+            self.surface_mode = mode
+            self.hide_primary()
+        elif mode == 'window':
+            form = getattr(self, 'surface_window', None)
+            if form is None or form.IsDisposed:
+                form = self.net.forms.Form()
+                form.Text = '校内网页'
+                form.ClientSize = self.net.Size(1060, 720)
+                form.Resize += self._resize_surface_window
+                form.FormClosing += self._close_surface_window
+                self.surface_window = form
+            self.surface_mode = mode
+            form.Controls.Add(panel)
+            panel.Dock = self.net.forms.DockStyle.Fill
+            self._resize_surface_window()
+            panel.Visible = True
+            self.placement = 'detached'
+            if not form.Visible: form.Show(self.host_parent)
+            form.Activate()
+        else:
+            self.surface_mode = mode
+            form = getattr(self, 'surface_window', None)
+            if form is not None and not form.IsDisposed: form.Hide()
+            self.host_parent.Controls.Add(panel)
+            panel.Dock = getattr(self.net.forms.DockStyle, 'None')
+            self.placement = 'hidden'
+            panel.Visible = False
+            bounds = getattr(self, '_embedded_bounds', None)
+            if bounds is not None:
+                self.mount(**bounds)
+                return
+        self.emit(self.phase)
 
     def mount(self, rect, visible, detached=False, lease_ms=None, viewport=None, fit_content=False):
         if self.stopping: return
+        # 显式独立/隐藏状态只有present可改变；迟到挂载和清理不能抢回表单。
+        if getattr(self, 'surface_mode', 'embedded') != 'embedded': return
         self.mount_lease_token += 1
         token = self.mount_lease_token
         panel = self.host_container
@@ -307,6 +452,8 @@ class WindowsCampusBrowser:
                 x, y, width, height = fitted
             panel.Location = self.net.Point(x, y)
             panel.Size = self.net.Size(width, height)
+            self._embedded_bounds = dict(rect=dict(rect), visible=True, viewport=dict(viewport) if viewport else None,
+                fit_content=fit_content)
             self.fit_content = fit_content
             self.fit_width, self.fit_height = width, height
             self.apply_page_fit()
@@ -320,6 +467,11 @@ class WindowsCampusBrowser:
     def apply_page_fit(self):
         from .campus_web_layout import fit_page_surface
         width, height = self.fit_width, self.fit_height
+        if getattr(self, 'surface_mode', 'embedded') == 'window':
+            self.web.Size = self.net.Size(width, height)
+            self.host_container.AutoScroll = False
+            self.web.ZoomFactor = 1.0
+            return
         if self.fit_content:
             zoom, surface, overflow = fit_page_surface(width, getattr(self, 'fit_reference_width', 1060))
         else: zoom, surface, overflow = 1.0, max(1060, width), True
@@ -348,10 +500,12 @@ class WindowsCampusBrowser:
 
     def hide_primary(self):
         if self.host_container is not None: self.host_container.Visible = False
+        form = getattr(self, 'surface_window', None)
+        if form is not None and not form.IsDisposed: form.Hide()
         self.placement = 'hidden'
 
     def expire_mount_lease(self, token):
-        if token == self.mount_lease_token and not self.stopping:
+        if token == self.mount_lease_token and not self.stopping and self.placement == 'embedded':
             self.hide_primary()
             self.emit(self.phase)
 
@@ -491,6 +645,7 @@ class WindowsCampusBrowser:
         try: self.cancel_canvas_connection()
         except Exception: pass
         self.clearing = True
+        for popup in tuple(getattr(self, '_popups', ())): self._dispose_popup(popup)
         self.session_generation += 1
         generation = self.session_generation
         self.navigation_generation += 1
@@ -857,11 +1012,14 @@ class WindowsCampusBrowser:
         try: self._handle(value)
         except Exception:
             self._command_failure(value)
-            if value.get('command') in {'open', 'mount', 'navigate'}: self.emit('failed')
+            if value.get('command') in {'open', 'mount', 'navigate', 'present'}: self.emit('failed')
 
     def _handle(self, value):
         command = value.get('command')
         if self.stopping: return
+        if command == 'present':
+            self.present_surface(value.get('mode'))
+            return
         if command == 'mount':
             self.mount(value['rect'], value['visible'], value.get('detached', False),
                 value.get('lease_ms'), value.get('viewport'), value.get('fit_content', False))
@@ -920,6 +1078,7 @@ class WindowsCampusBrowser:
         self.session_generation += 1
         for timer in tuple(self._timers): timer.cancel()
         self._timers.clear()
+        for popup in tuple(getattr(self, '_popups', ())): self._dispose_popup(popup)
         for url in tuple(self._downloads):
             try: self._finish_download(url, '浏览器已关闭。')
             except Exception: pass
@@ -928,13 +1087,17 @@ class WindowsCampusBrowser:
         finally:
             try:
                 if self.host_container is not None:
-                    if self.host_parent is not None and not self.host_parent.IsDisposed:
-                        self.host_parent.Controls.Remove(self.host_container)
+                    parent = getattr(self.host_container, 'Parent', None)
+                    if parent is not None and not parent.IsDisposed: parent.Controls.Remove(self.host_container)
                     self.host_container.Dispose()
             finally:
-                if self.on_host_shutdown:
-                    if failed: self.on_host_shutdown(1)
-                    else: self.on_host_shutdown()
+                try:
+                    form = getattr(self, 'surface_window', None)
+                    if form is not None and not form.IsDisposed: form.Dispose()
+                finally:
+                    if self.on_host_shutdown:
+                        if failed: self.on_host_shutdown(1)
+                        else: self.on_host_shutdown()
 
 
 CampusBrowser = WindowsCampusBrowser

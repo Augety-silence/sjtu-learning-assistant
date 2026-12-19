@@ -39,6 +39,30 @@ class CoreEvent:
 
 
 class WindowsCampusSelfTestTests(unittest.TestCase):
+    def test_trusted_popup_click_uses_native_input_press_and_release(self):
+        calls=[]
+        def cdp(method,arguments,completed):
+            calls.append((method,arguments))
+            completed({},None)
+        browser=SimpleNamespace(_cdp=cdp)
+        with patch.object(native_test,'_evaluate_main',return_value={'x':120.5,'y':40.5}), \
+             patch.object(native_test,'_on_ui',side_effect=lambda host,operation,diagnostics:operation()):
+            native_test._trusted_popup_click(object(),browser)
+        self.assertEqual(['mousePressed','mouseReleased'],[call[1]['type'] for call in calls])
+        self.assertTrue(all(method=='Input.dispatchMouseEvent' and args['button']=='left'
+            and args['x']==120.5 and args['y']==40.5 for method,args in calls))
+
+    def test_trusted_popup_input_error_is_finite_and_does_not_send_release(self):
+        calls=[]
+        def cdp(method,arguments,completed):
+            calls.append(method)
+            completed(None,RuntimeError('synthetic-native-input-error'))
+        with patch.object(native_test,'_evaluate_main',return_value={'x':10,'y':10}), \
+             patch.object(native_test,'_on_ui',side_effect=lambda host,operation,diagnostics:operation()), \
+             self.assertRaises(TimeoutError):
+            native_test._trusted_popup_click(object(),SimpleNamespace(_cdp=cdp))
+        self.assertEqual(['Input.dispatchMouseEvent'],calls)
+
     def test_non_windows_writes_failure_instead_of_claiming_native_success(self):
         with tempfile.TemporaryDirectory() as name:
             output = Path(name) / "result.json"

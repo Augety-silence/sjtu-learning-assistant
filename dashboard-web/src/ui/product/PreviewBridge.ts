@@ -98,6 +98,8 @@ export function createPreviewBridge(
       url: string;
       display_url: string;
       auth: string;
+      placement?: "detached" | "embedded" | "hidden";
+      surface_mode?: "window" | "embedded" | "hidden";
     }
   >();
   const campusHistory = new Map<string, { urls: string[]; index: number }>();
@@ -111,6 +113,7 @@ export function createPreviewBridge(
     viewport.querySelector(".preview-campus-document")?.remove();
     if (payload.visible === false) return;
     const state = campusStates.get(String(payload.profile || "default"));
+    if (state?.surface_mode === "window") return;
     const card = document.createElement("section");
     card.className = "preview-campus-document";
     card.setAttribute("role", "document");
@@ -176,6 +179,8 @@ export function createPreviewBridge(
       url,
       display_url: url,
       auth: "unknown",
+      placement: previous?.placement ?? ("embedded" as const),
+      surface_mode: previous?.surface_mode ?? ("embedded" as const),
     };
     campusHistory.set(profile, history);
     campusStates.set(profile, next);
@@ -390,6 +395,26 @@ export function createPreviewBridge(
           });
         if (action === "campus_web_open" || action === "campus_web_navigate")
           return succeed(campusNavigate(payload));
+        if (action === "campus_web_present") {
+          const profile = String(payload.profile || "default");
+          const current = campusStates.get(profile);
+          if (!current) return fail("请先打开校内网页。");
+          if (!["window", "embedded", "hidden"].includes(String(payload.mode)))
+            return fail("网页展示模式不可用。");
+          const mode = payload.mode as "window" | "embedded" | "hidden";
+          campusStates.set(profile, {
+            ...current,
+            surface_mode: mode,
+            placement: mode === "window" ? "detached" : mode,
+          });
+          campusView({ profile, visible: mode === "embedded" });
+          return succeed({
+            supported: true,
+            presentation: mode === "window" ? "detached" : "embedded",
+            states: Array.from(campusStates.values()),
+            preview: true,
+          });
+        }
         if (action === "campus_web_mount") {
           campusView(payload);
           return succeed({ mounted: payload.visible !== false, preview: true });

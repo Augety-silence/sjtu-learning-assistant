@@ -19,9 +19,10 @@ import {
 } from "@/lib/aiWebsiteNavigation";
 import { invoke, openExternal } from "@/lib/api";
 import {
-  browserPresentation,
+  browserProfilePresentation,
   type CampusBrowserCapability,
 } from "@/lib/campusBrowserPresentation";
+import { presentCampusBrowser } from "@/lib/campusBrowserWindow";
 import { V2Button, V2Dialog } from "@/v2/primitives";
 import "./campus-web.css";
 
@@ -30,7 +31,14 @@ type Snapshot = CampusBrowserCapability & {
   supported: boolean;
   profiles: { id: string; label: string }[];
   sites: Site[];
-  states: { profile: string; site: string; phase: string; host: string }[];
+  states: {
+    profile: string;
+    site: string;
+    phase: string;
+    host: string;
+    placement?: string;
+    surface_mode?: "window" | "embedded" | "hidden";
+  }[];
   platform_scope: string;
   cloud_connection?: { status: string };
 };
@@ -87,7 +95,9 @@ export function CampusWebView() {
       window.clearInterval(timer);
     };
   }, []);
-  const presentation = snapshot ? browserPresentation(snapshot) : null;
+  const presentation = snapshot
+    ? browserProfilePresentation(snapshot, profile)
+    : null;
   const browserAvailable =
     presentation != null && presentation !== "unavailable";
   const state = snapshot?.states.find((item) => item.profile === profile);
@@ -184,6 +194,52 @@ export function CampusWebView() {
                       onClick={() => requestAIWebsite("community", profile)}
                     >
                       读取社区内容
+                    </V2Button>
+                  )}
+                {browserAvailable && (
+                  <V2Button
+                    disabled={busy || state?.phase === "clearing"}
+                    onClick={() =>
+                      void act(() =>
+                        presentCampusBrowser(
+                          site.id,
+                          profile,
+                          "window",
+                          state?.site !== site.id,
+                        ),
+                      )
+                    }
+                  >
+                    <ArrowUpRight size={15} />
+                    {state?.site === site.id &&
+                    state.phase === "closed" &&
+                    browserProfilePresentation(snapshot, profile) === "detached"
+                      ? "重新打开窗口"
+                      : "独立窗口打开"}
+                  </V2Button>
+                )}
+                {browserAvailable &&
+                  state?.site === site.id &&
+                  browserProfilePresentation(snapshot, profile) ===
+                    "detached" && (
+                    <V2Button
+                      disabled={busy}
+                      onClick={() =>
+                        void act(async () => {
+                          await presentCampusBrowser(
+                            site.id,
+                            profile,
+                            "embedded",
+                          );
+                          if (
+                            aiWebsites.some((website) => website.id === site.id)
+                          )
+                            requestAIWebsite(site.id as AIWebsiteId, profile);
+                          else setBrowserSite(site);
+                        })
+                      }
+                    >
+                      回到侧栏
                     </V2Button>
                   )}
                 {browserAvailable && (

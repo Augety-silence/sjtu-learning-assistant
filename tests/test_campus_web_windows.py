@@ -15,17 +15,47 @@ from sjtu_learning_assistant.campus_web_native_host import NativeCampusProcess, 
 class Event:
     def __init__(self): self.handlers = []
     def __iadd__(self, fn): self.handlers.append(fn); return self
+    def __isub__(self, fn):
+        if fn in self.handlers: self.handlers.remove(fn)
+        return self
+    def fire(self, sender, args):
+        for handler in tuple(self.handlers): handler(sender, args)
 
 
 class Control:
     def __init__(self):
-        self.Controls = SimpleNamespace(Add=Mock(), Remove=Mock())
+        self.Controls = SimpleNamespace(Add=Mock(side_effect=self.add), Remove=Mock(side_effect=self.remove))
         self.ClientSize = SimpleNamespace(Width=1200, Height=800)
         self.Location = SimpleNamespace(X=0, Y=0)
         self.Visible = False
         self.IsDisposed = self.InvokeRequired = False
         self.BringToFront = Mock()
-        self.Dispose = Mock()
+        self.Parent = None
+        self.Dispose = Mock(side_effect=lambda: setattr(self, 'IsDisposed', True))
+
+    def add(self, child):
+        if child.Parent is not None: child.Parent.Controls.Remove(child)
+        child.Parent = self
+
+    def remove(self, child):
+        if child.Parent is self: child.Parent = None
+
+
+class Form(Control):
+    def __init__(self):
+        super().__init__()
+        self.Resize, self.FormClosing, self.FormClosed = Event(), Event(), Event()
+        self.Show = Mock(side_effect=lambda *_: setattr(self, 'Visible', True))
+        self.Hide = Mock(side_effect=lambda: setattr(self, 'Visible', False))
+        self.Activate = Mock()
+
+    def Close(self):
+        args = SimpleNamespace(Cancel=False)
+        self.FormClosing.fire(self, args)
+        if not args.Cancel:
+            self.Visible = False
+            self.FormClosed.fire(self, args)
+            self.Dispose()
 
 
 def net():
@@ -36,8 +66,10 @@ def net():
         web.NavigationStarting = Event()
         web.NavigationCompleted = Event()
         web.EnsureCoreWebView2Async = Mock()
+        web.CoreWebView2 = SimpleNamespace(Settings=SimpleNamespace(), NewWindowRequested=Event(), WindowCloseRequested=Event())
         return web
-    return SimpleNamespace(forms=SimpleNamespace(Panel=Control, Application=SimpleNamespace(DoEvents=Mock())),
+    return SimpleNamespace(forms=SimpleNamespace(Panel=Control, Form=Mock(side_effect=Form),
+        DockStyle=SimpleNamespace(**{'Fill':'fill', 'None':'none'}), Application=SimpleNamespace(DoEvents=Mock())),
         Action=lambda fn: fn, WebView2=make_web, CreationProperties=SimpleNamespace,
         Color=SimpleNamespace(White='white'), Point=lambda x, y: SimpleNamespace(X=x, Y=y),
         Size=lambda w, h: SimpleNamespace(Width=w, Height=h))
@@ -48,16 +80,22 @@ def browser():
     b.net = net()
     b.host_parent = Control()
     b.host_parent.webview = Control()
+    b.host_parent.webview.Parent = b.host_parent
     b.host_container = Control()
     b.web = Control()
+    b.host_container.Parent = b.host_parent
+    b.web.Parent = b.host_container
+    b.web.CreationProperties = SimpleNamespace(UserDataFolder='synthetic-isolated-profile')
     b.web.Source = 'https://wj.sjtu.edu.cn/questionnaire/list'
     b.core = SimpleNamespace(CanGoBack=False, CanGoForward=False, Navigate=Mock(), Stop=Mock(),
-        CookieManager=SimpleNamespace(DeleteAllCookies=Mock()), Profile=SimpleNamespace(ClearBrowsingDataAsync=Mock()))
+        CookieManager=SimpleNamespace(DeleteAllCookies=Mock()), Profile=SimpleNamespace(ClearBrowsingDataAsync=Mock()), Environment=object())
     b.site = 'questionnaire'
     b.profile = 'default'
     b.phase = 'loaded'
     b.auth, b.quality = 'unknown', {}
     b.placement = 'hidden'
+    b.surface_mode, b.surface_window, b._embedded_bounds = 'embedded', None, None
+    b._popups = []
     b.session_generation = b.navigation_generation = b.mount_lease_token = 0
     b.stopping = b.clearing = b.rpc_busy = False
     b.session_ready = True
@@ -350,16 +388,15 @@ def test_late_identity_replacement_after_clear_never_injects_cookie(tmp_path,mon
     assert not b.session_ready
 
 
-def test_new_window_reuses_existing_page_and_blocks_file_scheme():
+@pytest.mark.parametrize('target, user', [('https://jaccount.sjtu.edu.cn/',False),('file:///private/data',True)])
+def test_new_window_rejects_background_and_file_scheme_without_replacing_main_page(target,user):
     b = browser()
-    args = SimpleNamespace(Uri='https://jaccount.sjtu.edu.cn/', Handled=False)
+    args = SimpleNamespace(Uri=target, Handled=False,IsUserInitiated=user,GetDeferral=Mock())
     b._new_window(None, args)
     assert args.Handled
-    b.core.Navigate.assert_called_once_with(args.Uri)
-    args = SimpleNamespace(Uri='file:///private/data', Handled=False)
-    b._new_window(None, args)
-    assert args.Handled and b.phase == 'blocked'
-    b.core.Navigate.assert_called_once()
+    b.core.Navigate.assert_not_called()
+    args.GetDeferral.assert_not_called()
+    b.net.forms.Form.assert_not_called()
 
 
 def test_clear_invalidates_cookie_generation_and_waits_for_native_data_clear():
@@ -576,3 +613,164 @@ def test_native_navigation_error_returns_one_error_receipt_and_failed_state():
     messages = [json.loads(line) for line in b.event_stream.getvalue().splitlines()]
     replies = [value for value in messages if value.get('request_id') == 'a' * 32]
     assert len(replies) == 1 and replies[0]['result']['category'] == 'execution'
+
+
+def test_explicit_window_reparents_same_webview_preserves_draft_and_ignores_late_mounts():
+    b = browser()
+    b.mount(dict(x=600, y=100, width=400, height=500), True, lease_ms=4000)
+    original, container, core = b.web, b.host_container, b.core
+    b.web.draft = 'synthetic-unsaved-form'
+    lease = b.mount_lease_token
+    b.handle(dict(command='present', mode='window', site=b.site))
+    form = b.surface_window
+    assert container.Parent is form and b.placement == 'detached' and form.Visible
+    assert b.surface_mode == 'window' and b.web is original and b.core is core
+    assert b.web.draft == 'synthetic-unsaved-form' and b.web.ZoomFactor == 1
+    b.mount({}, False)
+    b.mount(dict(x=0, y=0, width=100, height=100), True, detached=True)
+    b.expire_mount_lease(lease)
+    b.expire_mount_lease(b.mount_lease_token)
+    assert b.placement == 'detached' and container.Parent is form and form.Visible
+    assert json.loads(b.event_stream.getvalue().splitlines()[-1])['visibility'] == 'visible'
+    b.core.Navigate.assert_not_called()
+    form.Close()
+    assert b.placement == 'hidden' and b.surface_mode == 'window' and not form.Visible
+    assert not form.IsDisposed and not b.web.IsDisposed
+    b.mount(dict(x=0, y=0, width=100, height=100), True)
+    assert b.placement == 'hidden' and container.Parent is form
+    b.present_surface('window')
+    assert form.Visible and b.surface_window is form and b.web.draft == 'synthetic-unsaved-form'
+    b.present_surface('embedded')
+    assert container.Parent is b.host_parent and b.placement == 'embedded' and not form.Visible
+    assert (container.Location.X,container.Location.Y)==(600,100)
+    b.core.Navigate.assert_not_called()
+
+
+def test_explicit_hidden_waits_for_present_embedded_and_window_resize_is_native_client_size():
+    b = browser()
+    b.present_surface('window')
+    b.surface_window.ClientSize = SimpleNamespace(Width=720,Height=480)
+    b.surface_window.Resize.fire(b.surface_window,None)
+    assert (b.web.Size.Width,b.web.Size.Height)==(720,480) and not b.host_container.AutoScroll
+    b.present_surface('hidden')
+    b.mount(dict(x=100,y=100,width=300,height=300),True)
+    assert b.placement=='hidden' and b.surface_mode=='hidden'
+    b.present_surface('embedded')
+    assert b.host_container.Parent is b.host_parent and b.placement=='hidden'
+    b.mount(dict(x=100,y=100,width=300,height=300),True,detached=True)
+    assert b.placement=='embedded'
+
+
+def test_present_before_session_ready_never_navigates_and_background_open_does_not_focus():
+    b=browser();b.session_ready=False
+    b.handle(dict(command='present',mode='window',site=b.site))
+    assert b.placement=='detached' and not b.session_pending
+    form=b.surface_window
+    b.session_ready=True
+    b.handle(dict(command='open',site='canvas'))
+    b.core.Navigate.assert_called_once()
+    assert form.Show.call_count==1 and form.Activate.call_count==1
+    with pytest.raises(ValueError): b.present_surface('invalid')
+
+
+def test_invalid_present_reports_a_bounded_failure_without_navigating():
+    b=browser()
+    b.handle(dict(command='present',mode='invalid',request_id='a'*32))
+    assert b.phase=='failed' and b.surface_mode=='embedded'
+    messages=[json.loads(line) for line in b.event_stream.getvalue().splitlines()]
+    assert messages[0]['result']['category']=='execution'
+    b.core.Navigate.assert_not_called()
+
+
+def popup_request(b, target='https://wj.sjtu.edu.cn/q/synthetic'):
+    deferral=SimpleNamespace(Complete=Mock())
+    args=SimpleNamespace(Uri=target,Handled=False,IsUserInitiated=True,NewWindow=None,
+        GetDeferral=lambda:deferral)
+    b._new_window(b.core,args)
+    return args,deferral,b._popups[-1]
+
+
+def finish_popup(record, success=True):
+    record['web'].CoreWebView2InitializationCompleted.fire(record['web'],SimpleNamespace(IsSuccess=success))
+
+
+def test_user_popup_uses_same_environment_and_profile_without_touching_main_draft():
+    b=browser();b.web.draft='synthetic-main-draft'
+    args,deferral,record=popup_request(b)
+    child=record['web']
+    assert child.CreationProperties is b.web.CreationProperties
+    child.EnsureCoreWebView2Async.assert_called_once_with(b.core.Environment)
+    assert args.Handled and args.NewWindow is None
+    deferral.Complete.assert_not_called()
+    finish_popup(record)
+    assert args.NewWindow is child.CoreWebView2 and record['form'].Visible
+    deferral.Complete.assert_called_once()
+    assert not child.CoreWebView2.Settings.IsWebMessageEnabled
+    assert not child.CoreWebView2.Settings.AreHostObjectsAllowed
+    assert b.web.draft=='synthetic-main-draft'
+    b.core.Navigate.assert_not_called()
+    invalid=SimpleNamespace(Uri='file:///private/data',Cancel=False)
+    child.NavigationStarting.fire(child,invalid)
+    assert invalid.Cancel
+    record['form'].Close()
+    assert not b._popups and child.IsDisposed
+    assert not b.web.IsDisposed
+    deferral.Complete.assert_called_once()
+
+
+def test_popup_limit_includes_initializing_windows_and_disposal_recovers_capacity():
+    b=browser();records=[popup_request(b) for _ in range(3)]
+    blocked=SimpleNamespace(Uri='https://wj.sjtu.edu.cn/q/fourth',Handled=False,
+        IsUserInitiated=True,GetDeferral=Mock())
+    b._new_window(b.core,blocked)
+    assert blocked.Handled and len(b._popups)==3
+    blocked.GetDeferral.assert_not_called()
+    b._dispose_popup(records[0][2])
+    popup_request(b)
+    assert len(b._popups)==3
+    records[0][1].Complete.assert_called_once()
+
+
+@pytest.mark.parametrize('failure',['initialization','timeout','shutdown'])
+def test_popup_failure_releases_deferral_once_and_late_initialization_cannot_show(failure):
+    b=browser();args,deferral,record=popup_request(b)
+    initialized=record['initialized']
+    if failure=='initialization': finish_popup(record,False)
+    elif failure=='timeout':
+        delay,callback=b.schedule.call_args.args
+        assert delay==15
+        callback()
+    else: b.shutdown()
+    assert not b._popups and record['web'].IsDisposed and record['form'].IsDisposed
+    deferral.Complete.assert_called_once()
+    initialized(record['web'],SimpleNamespace(IsSuccess=True))
+    assert args.NewWindow is None and not record['form'].Show.called
+    deferral.Complete.assert_called_once()
+
+
+def test_native_window_close_requested_disposes_popup_and_shutdown_releases_primary_window():
+    b=browser();b.present_surface('window')
+    primary=b.surface_window
+    args,deferral,record=popup_request(b)
+    finish_popup(record)
+    record['core'].WindowCloseRequested.fire(record['core'],None)
+    assert not b._popups and record['web'].IsDisposed and record['form'].IsDisposed
+    b.shutdown()
+    assert primary.IsDisposed and b.host_container.IsDisposed and b.web.IsDisposed
+    b.on_host_shutdown.assert_called_once_with()
+
+
+def test_clear_disposes_initializing_popups_before_native_clear_and_rejects_late_completion():
+    b=browser();args,deferral,record=popup_request(b)
+    initialized=record['initialized']
+    pending=[]
+    b._continue=lambda task,completed:pending.append(completed)
+    b.clear()
+    assert b.clearing and not b.stopping and not b._popups
+    assert record['web'].IsDisposed and record['form'].IsDisposed
+    deferral.Complete.assert_called_once()
+    initialized(record['web'],SimpleNamespace(IsSuccess=True))
+    assert args.NewWindow is None
+    record['form'].Show.assert_not_called()
+    pending[0](None,None)
+    assert b.stopping
