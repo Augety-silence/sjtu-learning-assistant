@@ -47,7 +47,7 @@ def test_local_instances_refresh_replacement_and_deletion(tmp_path):
 
 def test_canvas_getter_does_not_reuse_stale_process_token(monkeypatch):
     values = iter(('synthetic-old', 'synthetic-new', None))
-    backend = SimpleNamespace(get_password=lambda *_: next(values))
+    backend = SimpleNamespace(uses_local_store=True, get_password=lambda *_: next(values))
     monkeypatch.setattr(canvas_sync, 'load_keyring_module', lambda: (backend, KeyringError))
     monkeypatch.setattr(canvas_sync, '_cached_token', 'synthetic-stale')
     assert canvas_sync.get_saved_token() == 'synthetic-old'

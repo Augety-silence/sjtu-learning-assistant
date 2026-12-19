@@ -104,12 +104,12 @@ class UnifiedKeychain:
         with self._interaction(interactive):
             return decode_document(self.native.get_password(SERVICE, ACCOUNT))
 
-    def _load(self, interactive=False):
+    def _load(self, interactive=False, *, refresh=True):
         if self.blocked:
             raise self.last_error or UnifiedKeychainError()
         # 本地加密存储可由同步子进程或另一个应用实例更新；每次回读，
         # 系统钥匙串仍保留单次读取和拒绝后显式重试的契约。
-        if self.document is None or getattr(self.native, 'uses_local_store', False):
+        if self.document is None or refresh and getattr(self.native, 'uses_local_store', False):
             try:
                 self.document = self._read(interactive)
             except Exception as exc:
@@ -197,14 +197,14 @@ class UnifiedKeychain:
         if service not in LEGACY_SERVICES + (MCP_SERVICE, CAMPUS_SESSION_SERVICE, SCHOOL_MODEL_SERVICE, GOOGLE_CALENDAR_SERVICE, OUTLOOK_CALENDAR_SERVICE) or not isinstance(value, str):
             raise UnifiedKeychainError("不支持此应用凭据类型。")
         with self.lock:
-            self._load()
+            self._load(refresh=False)
             identity = credential_id(service, account)
             self._persist({identity: {"service": service, "account": account, "value": value}})
             self.legacy_blocked.discard(identity)
 
     def delete_password(self, service, account):
         with self.lock:
-            self._load()
+            self._load(refresh=False)
             self._persist(deletions=(credential_id(service, account),))
             self.legacy_blocked.discard(credential_id(service, account))
 

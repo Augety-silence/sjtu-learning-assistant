@@ -10,6 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { splitFontResources, fontFiles } from './split-font-resources.mjs';
+import { enhanceSiteNavigation } from './enhance-skill-market.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const fontName = 'KaTeX_AMS-Regular-DRggAlZN.ttf';
@@ -96,10 +97,11 @@ test('实际装配脚本复制字体并记录指纹，同时保留组件库首�
     let source = fs.readFileSync(path.join(repo, 'website/scripts/assemble-site.mjs'), 'utf8');
     source = source.replace("const repo = path.resolve(import.meta.dirname, '../..');", 'const repo = ' + JSON.stringify(repo) + ';')
       .replace("const dist = path.join(repo, 'dashboard-web/storybook-static');", 'const dist = ' + JSON.stringify(directory) + ';')
-      .replace("'./split-font-resources.mjs'", JSON.stringify(pathToFileURL(path.join(repo, 'website/scripts/split-font-resources.mjs')).href));
+      .replace("'./split-font-resources.mjs'", JSON.stringify(pathToFileURL(path.join(repo, 'website/scripts/split-font-resources.mjs')).href))
+      .replace("'./enhance-skill-market.mjs'", JSON.stringify(pathToFileURL(path.join(repo, 'website/scripts/enhance-skill-market.mjs')).href));
     const result = spawnSync(process.execPath, ['--input-type=module'], { input: source, encoding: 'utf8' });
     assert.equal(result.status, 0, result.stdout + result.stderr);
-    assert.equal(fs.readFileSync(path.join(directory, 'components.html'), 'utf8'), components);
+    assert.equal(fs.readFileSync(path.join(directory, 'components.html'), 'utf8'), enhanceSiteNavigation(components));
     const resources = JSON.parse(fs.readFileSync(path.join(directory, 'story-resources.json'), 'utf8'));
     const version = JSON.parse(fs.readFileSync(path.join(directory, 'site-version.json'), 'utf8'));
     const files = fontFiles(resources, directory);

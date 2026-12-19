@@ -126,6 +126,10 @@ def get_saved_token() -> str | None:
     global _cached_token
     with _credential_cache_lock:
         keyring, KeyringError = load_keyring_module()
+        local_store = (getattr(keyring, 'uses_local_store', False) is True
+                       or getattr(getattr(keyring, 'native', None), 'uses_local_store', False) is True)
+        if not local_store and _cached_token is not None:
+            return _cached_token
         try:
             stored = keyring.get_password(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)
         except KeyringError as exc:
