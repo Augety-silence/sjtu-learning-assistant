@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import { splitFontResources } from './split-font-resources.mjs';
 import { enhanceSkillMarket } from './enhance-skill-market.mjs';
 
@@ -9,6 +10,7 @@ const repo = path.resolve(import.meta.dirname, '../..');
 const dist = path.join(repo, 'dashboard-web/storybook-static');
 const publicDir = path.join(repo, 'website/public');
 const homepage = path.join(publicDir, 'index.html');
+fs.writeFileSync(path.join(publicDir, 'story-resources.json.gz'), gzipSync(fs.readFileSync(path.join(publicDir, 'story-resources.json')), { level: 9 }));
 const fonts = splitFontResources(publicDir);
 const html = enhanceSkillMarket(fs.readFileSync(homepage, 'utf8'));
 const release = html.match(/data-site-release="([^"]+)"/)?.[1];
@@ -16,7 +18,7 @@ const assets = ['particles.js', 'motion.js', 'motion.css', 'survey-data.js', 'su
 if (release !== '20261217-12' || !html.includes('data-sjtu-progressive') || !fs.readFileSync(path.join(publicDir, 'story-runtime.js'), 'utf8').includes('sjtu-survey-animation-adapter')) throw new Error('缺少当前 AI 网页动画与渐进首页');
 if (!fs.existsSync(path.join(dist, 'iframe.html'))) throw new Error('原组件展示未构建');
 const assetHashes = {};
-assets.push('market-entry.css', 'market-entry.js');
+assets.push('market-entry.css', 'market-entry.js', 'story-resources.json.gz');
 for (const filename of assets) {
   const bytes = fs.readFileSync(path.join(publicDir, filename));
   assetHashes[filename] = createHash('sha256').update(bytes).digest('hex');

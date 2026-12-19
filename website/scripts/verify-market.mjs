@@ -38,7 +38,7 @@ assert.ok(!catalogue.some((row) => row.name === 'deep-reader'));
 assert.equal(curated.find((row) => row.name === 'skill-creator').importStatus, '导入拒绝');
 const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
 assert.equal(enhanceSkillMarket(html), html, '入口增强必须幂等');
-const restored = html.replace('boot.js?v=20261219-market-1','boot.js?v=20261217-12').replace('<link rel="stylesheet" href="market-entry.css?v=20261219-1">','').replace('<script src="market-entry.js?v=20261219-1" defer></script>','').replace(/<a class="skill-market-entry"[\s\S]*?<\/a>/,'').replace(/<a href="\.\/skill-market\/" data-market-download-link>[\s\S]*?<\/a>/,'');
+const restored = html.replace('boot.js?v=20261219-market-2','boot.js?v=20261217-12').replace('<link rel="stylesheet" href="market-entry.css?v=20261219-1">','').replace('<script src="market-entry.js?v=20261219-1" defer></script>','').replace(/<a class="skill-market-entry"[\s\S]*?<\/a>/,'').replace(/<a href="\.\/skill-market\/" data-market-download-link>[\s\S]*?<\/a>/,'');
 assert.equal(hash(restored), 'f49fc8c40d34bd1e6126bd01ab9191fb7b943e03e454a2202f950afdb37a13dd', '原介绍源码只允许新增市场入口');
 const raw = fs.readFileSync(path.join(market, 'data/catalogue.json'), 'utf8');
 assert.ok(!/https?:\/\/[^\s"\\]*(?:bytedance\.net|byted\.org|larkoffice\.com)/i.test(raw), '前端索引不可出现内场链接');
