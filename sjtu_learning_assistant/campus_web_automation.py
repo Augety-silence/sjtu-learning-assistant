@@ -31,9 +31,32 @@ def _broker_key(root):
 
 from .shuiyuan import TOOL_NAMES as SHUIYUAN_TOOLS
 from .campus_facilities import TOOL_NAMES as FACILITIES_TOOLS
-READ_TOOLS = SHUIYUAN_TOOLS + ('facilities_query',)
+READ_TOOLS = SHUIYUAN_TOOLS + ('facilities_query', 'library_query')
+LIBRARY_TOOLS = ('campus_library_query', 'propose_campus_library_reserve', 'propose_campus_library_cancel')
+STRUCTURED_SITES = frozenset({'library_seat', 'library_space', 'meeting'})
 
-TOOL_NAMES = ('campus_web_status', 'campus_web_open', 'campus_web_navigate', 'campus_web_read', 'campus_web_download', 'propose_campus_web_action', 'campus_web_read_export', 'campus_survey_read', 'propose_campus_survey_save', 'propose_campus_survey_publish', 'jaccount_api_status', 'jaccount_api_read') + SHUIYUAN_TOOLS + FACILITIES_TOOLS
+TOOL_NAMES = ('campus_web_status', 'campus_web_open', 'campus_web_navigate', 'campus_web_read', 'campus_web_download', 'propose_campus_web_action', 'campus_web_read_export', 'campus_survey_read', 'propose_campus_survey_save', 'propose_campus_survey_publish', 'jaccount_api_status', 'jaccount_api_read') + SHUIYUAN_TOOLS + FACILITIES_TOOLS + LIBRARY_TOOLS
+
+
+def library_schemas():
+    common = {'profile': {'type': 'string', 'enum': ['default', 'secondary']},
+        'date': {'type': 'string', 'pattern': '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'},
+        'start_time': {'type': 'string', 'pattern': '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$'},
+        'end_time': {'type': 'string', 'pattern': '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$'},
+        'seat': {'type': 'string', 'maxLength': 200}, 'area': {'type': 'string', 'maxLength': 200},
+        'booking_id': {'type': 'string', 'pattern': '^[0-9]{1,20}$'}}
+    definitions = [
+        (LIBRARY_TOOLS[0], '通过本机登录态请求图书馆座位结构化接口。bookings查询本人预约；availability查询指定日期完整时段的可约座位。保留分页、来源和queried_at；仅complete_verified才能判断目标不存在。不读取网页DOM。',
+            dict(common, action={'type': 'string', 'enum': ['bookings', 'availability']},
+                page={'type': 'integer', 'minimum': 1, 'maximum': 100},
+                limit={'type': 'integer', 'minimum': 1, 'maximum': 50}), ['action']),
+        (LIBRARY_TOOLS[1], '按用户明确目标提议图书馆座位预约。完整日期、时间和准确座位先经官方接口预检；full直接执行，confirm等待具体卡片。仅execution.verified与reserved均为true才可报告预约成功。未知结果只回读，不重复提交；不点击网页。',
+            {key: value for key, value in dict(common, topic={'type': 'string', 'maxLength': 200}).items() if key != 'booking_id'},
+            ['date', 'start_time', 'end_time', 'seat']),
+        (LIBRARY_TOOLS[2], '按用户明确指令取消本人图书馆座位预约。先用官方接口读取准确编号的当前目标和revision；只取消这条。full执行，confirm等待具体卡片。仅execution.verified与cancelled均为true才可报告取消成功；不存在须基于完整查询核实。', common, ['booking_id'])]
+    return [dict(type='function', function=dict(name=name, description=description,
+        parameters=dict(type='object', properties=properties, required=required, additionalProperties=False)))
+        for name, description, properties, required in definitions]
 
 
 def safe_web(value):
@@ -65,7 +88,7 @@ def schemas():
     return [{'type':'function','function':{'name':name,'description':description,'parameters':{
         'type':'object','properties':properties,'additionalProperties':False,
         'required': [] if not properties else ['capability'] if name == 'jaccount_api_read' else ['site','url'] if name == 'campus_web_download' else ['site','action'] if name == 'campus_web_navigate' else ['site','export_ref'] if name == 'campus_web_read_export' else ['site'] if name != 'propose_campus_web_action' else ['site','snapshot_id','ref','operation']}}}
-        for name,(description,properties) in definitions.items()] + __import__('sjtu_learning_assistant.campus_questionnaire', fromlist=['tool_schemas']).tool_schemas() + __import__('sjtu_learning_assistant.shuiyuan', fromlist=['tool_schemas']).tool_schemas() + __import__('sjtu_learning_assistant.campus_facilities', fromlist=['tool_schemas']).tool_schemas()
+        for name,(description,properties) in definitions.items()] + __import__('sjtu_learning_assistant.campus_questionnaire', fromlist=['tool_schemas']).tool_schemas() + __import__('sjtu_learning_assistant.shuiyuan', fromlist=['tool_schemas']).tool_schemas() + __import__('sjtu_learning_assistant.campus_facilities', fromlist=['tool_schemas']).tool_schemas() + library_schemas()
 
 
 def socket_path(root):
@@ -178,6 +201,9 @@ class CampusWebBroker:
         self.shuiyuan = ShuiyuanService(service_provider)
         from .campus_facilities import CampusFacilitiesService
         self.facilities = CampusFacilitiesService(service_provider)
+        from .campus_library import LibraryService
+        self.library = LibraryService(self.root, service_provider)
+        self.library_proposals = {}
         self.survey_creations={}
         self.vault=SensitiveConfigVault(); self.rows={}; self.lock=threading.RLock();self.acceptance_provider=acceptance_provider;self.receipt_recorder=receipt_recorder
 
@@ -223,6 +249,10 @@ class CampusWebBroker:
         if set(request)!={'operation','arguments','scope'}: raise CampusWebError('网页请求字段无效。')
         op,args,scope=request['operation'],request['arguments'],request['scope']
         if type(op) is not str or type(args) is not dict or type(scope) is not str or len(scope)>80: raise CampusWebError('网页请求格式无效。')
+        if op in {'read', 'propose'} and args.get('site') in STRUCTURED_SITES:
+            raise CampusWebError('图书馆和会议室业务仅支持结构化能力接口，不读取网页控件或点击填写。', category='read_only')
+        if op in {'library_query', 'library_reserve', 'library_cancel'}:
+            return self.library_dispatch(op, args, scope, cancel_check=cancel_check)
         if op == 'facilities_query':
             if not scope: raise CampusWebError('校园业务查询未授权。')
             return self.vault.safe(scope, self.facilities.dispatch(args.get('action'), args, cancel_check=cancel_check))
@@ -248,7 +278,8 @@ class CampusWebBroker:
                 oauth.client.close()
         if op.startswith('test_ai_'):
             from .campus_web_session import local_test_enabled
-            if self.acceptance_provider is None or not local_test_enabled(self.root):raise CampusWebError('本机 AI 验收未启用。')
+            from .campus_library_ai_verification import OPERATIONS, enabled
+            if self.acceptance_provider is None or not (local_test_enabled(self.root) or op in OPERATIONS and enabled(self.root)):raise CampusWebError('本机 AI 验收未启用。')
             try:return self.acceptance_provider(op,args,scope)
             except CampusWebError:raise
             except Exception:raise CampusWebError('应用内 AI 验收未完成，请核对模型连接或本机授权。') from None
@@ -293,7 +324,7 @@ class CampusWebBroker:
             result=dict(result,site=actual,profile=profile)
             if op=='open' and args.get('mode')=='window':
                 result['presentation']=service.present(actual,profile,'window')
-            if result.get('status') in {'ready','needs_login','no_history'}:
+            if result.get('status') in {'ready','needs_login','no_history'} and actual not in STRUCTURED_SITES:
                 try:
                     page=service.rpc(actual,profile,{'operation':'read','query':''})
                     deadline=time.monotonic()+2
@@ -379,6 +410,43 @@ class CampusWebBroker:
             self.rows[identity]=row
         return self.proposal(identity,scope,'apply') if self.access_provider()=='full' else self.public(row)
 
+    def library_dispatch(self, op, args, scope, *, cancel_check=None):
+        if not scope:
+            raise CampusWebError('图书馆能力未授权。')
+        allowed = {'profile', 'date', 'start_time', 'end_time', 'seat', 'area'}
+        allowed |= {'action', 'booking_id', 'page', 'limit'} if op == 'library_query' else {'booking_id'} if op == 'library_cancel' else {'topic'}
+        if set(args) - allowed:
+            raise CampusWebError('图书馆能力参数字段无效。')
+        profile = validate_profile(args.get('profile', 'default'))
+        values = {key: value for key, value in args.items() if key != 'profile'}
+        if op == 'library_query':
+            action = values.pop('action', 'bookings')
+            result = self.library.query(profile, action, cancel_check=cancel_check, **values)
+            self.record_receipt(scope, op, result, 'library-query-' + uuid.uuid4().hex)
+            return self.vault.safe(scope, safe_web(dict(result, untrusted_data=True)))
+        key = (scope, profile, op, json.dumps(values, ensure_ascii=False, sort_keys=True, separators=(',', ':')))
+        with self.lock:
+            prior = self.rows.get(self.library_proposals.get(key))
+            if prior is not None:
+                return self.public(prior)
+            prepare = self.library.prepare_reserve if op == 'library_reserve' else self.library.prepare_cancel
+            prepared = prepare(profile, cancel_check=cancel_check, **values)
+            fields = {'date', 'start_time', 'end_time', 'seat', 'area', 'booking_id',
+                      'seat_id', 'area_id', 'revision', 'owner_fingerprint', 'topic'}
+            command = dict(operation=op, request_id=uuid.uuid4().hex,
+                           **{field: prepared[field] for field in fields if field in prepared})
+            identity = 'web-' + uuid.uuid4().hex
+            changes = {'操作': '预约座位' if op == 'library_reserve' else '取消预约'}
+            labels = {'date': '日期', 'start_time': '开始时间', 'end_time': '结束时间',
+                      'seat': '座位', 'area': '区域', 'booking_id': '预约编号'}
+            changes.update({label: prepared[field] for field, label in labels.items() if field in prepared})
+            row = dict(proposal_id=identity, target='campus_web', title='图书馆 · ' + changes['操作'],
+                changes=changes, before={}, status='pending', has_credential=False, error='', scope=scope,
+                site='library_seat', profile=profile, command=command, created=time.monotonic())
+            self.rows[identity] = row
+            self.library_proposals[key] = identity
+        return self.proposal(identity, scope, 'apply') if self.access_provider() == 'full' else self.public(row)
+
     def record_receipt(self,scope,op,result,identity):
         if self.receipt_recorder is None:
             result['history_recorded']=False
@@ -396,11 +464,31 @@ class CampusWebBroker:
         with self.lock:
             row=self.rows.get(identity)
             if row is None or row['scope']!=scope or action not in {'get','apply','reject'}: raise CampusWebError('网页提议已失效或不属于当前对话。')
+            if (action == 'apply' and row.get('site') in STRUCTURED_SITES
+                    and row.get('command', {}).get('operation') in {'fill', 'click'}):
+                raise CampusWebError('设施业务禁止网页点击或填写，请使用结构化能力接口。', category='read_only')
             if time.monotonic()-row['created']>3600 and row['status']=='pending': row['status']='expired'
             if row['status']!='pending' or action=='get': return self.public(row)
             if action=='reject': row['status']='rejected'; return self.public(row)
             row['status']='applying'
         try:
+            if row['command']['operation'] in {'library_reserve', 'library_cancel'}:
+                operation = row['command']['operation']
+                execute = self.library.reserve if operation == 'library_reserve' else self.library.cancel
+                result = execute(row['profile'], **{key: value for key, value in row['command'].items() if key != 'operation'})
+                success = (result.get('verified') is True and result.get('status') == 'verified'
+                           and result.get('reserved' if operation == 'library_reserve' else 'cancelled') is True)
+                awaiting_review = (operation == 'library_reserve' and result.get('verified') is True
+                    and result.get('status') == 'verified' and result.get('submitted') is True
+                    and result.get('reserved') is False
+                    and result.get('business_status', result.get('booking_status')) == 'awaiting_review')
+                applied = success or awaiting_review
+                self.record_receipt(scope, operation, result, identity)
+                with self.lock:
+                    row.update(status='applied' if applied else 'conflict', execution=result,
+                        error='' if applied else result.get('message') or '官方业务结果尚未核实，请查询原目标，不重复提交。',
+                        category=result.get('category', 'verification') if not applied else '')
+                return self.public(row)
             if row['command']['operation'] in {'survey_save','survey_publish'}:
                 result=self.surveys.execute(row)
                 if self.receipt_recorder is not None:

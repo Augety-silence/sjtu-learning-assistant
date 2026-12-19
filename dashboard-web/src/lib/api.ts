@@ -801,7 +801,15 @@ function emitAIStreamEvents(
         type: "tool",
         task_id: taskId,
         session_id: sessionId,
-        run: event.payload,
+        sequence: event.sequence,
+        created_at: event.created_at,
+        run: {
+          ...event.payload,
+          task_id: taskId,
+          session_id: sessionId,
+          sequence: event.sequence,
+          created_at: event.created_at,
+        },
       });
     }
     if (event.kind === "configuration_resolved") {

@@ -30,7 +30,7 @@ DIAGNOSTIC_STAGES = frozenset((
 ))
 ERROR_TYPES = frozenset(("none", "TimeoutError", "RuntimeError", "OSError",
                          "ValueError", "TypeError", "AttributeError", "unknown"))
-APPLICATION_JS = ("campus_questionnaire_transport.js", "campus_web_dom.js", "shuiyuan_transport.js")
+APPLICATION_JS = ("campus_questionnaire_transport.js", "campus_web_dom.js", "shuiyuan_transport.js", "campus_library_transport.js")
 
 
 class _FrontendReferences(HTMLParser):

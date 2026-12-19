@@ -25,6 +25,35 @@ export const TraceRun = memo(function TraceRun({
   const Icon = toolIcons[run.tool_name] ?? Wrench;
   const hint = toolArgumentHint(run);
   const duration = formatToolDuration(run.duration_ms);
+  const recordedAt = run.started_at ?? run.created_at;
+  const normalizedTime = recordedAt?.replace(
+    /^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)$/,
+    "$1Z",
+  );
+  const date = normalizedTime ? new Date(normalizedTime) : null;
+  const validDate = date && Number.isFinite(date.getTime()) ? date : null;
+  const summary =
+    run.result_summary && typeof run.result_summary === "object"
+      ? (run.result_summary as Record<string, unknown>)
+      : {};
+  const campus =
+    run.tool_name.startsWith("campus_") ||
+    run.tool_name.startsWith("propose_campus_");
+  const businessStatus = summary.business_status ?? summary.status;
+  const resultLabel = campus
+    ? [
+        `调用：${run.status}`,
+        typeof businessStatus === "string"
+          ? `${typeof summary.business_status === "string" ? "业务状态" : "结果状态"}：${businessStatus}`
+          : "",
+        typeof summary.verified === "boolean"
+          ? `业务核验 verified=${summary.verified}`
+          : "",
+        typeof summary.error === "string" ? summary.error : "",
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : toolResultLabel(run);
   return (
     <>
       <ExecutionNote text={run.progress_text} />
@@ -48,7 +77,24 @@ export const TraceRun = memo(function TraceRun({
               {hint && <em className="ai-tool-hint">{hint}</em>}
             </strong>
             <span>
-              {toolResultLabel(run)}
+              {resultLabel}
+              {validDate ? (
+                <time
+                  className="ai-tool-duration"
+                  dateTime={validDate.toISOString()}
+                  title={`${run.started_at ? "执行时间" : "记录时间"}（本地）：${validDate.toLocaleString("zh-CN")}`}
+                >
+                  {" · "}
+                  {validDate.toLocaleString("zh-CN", {
+                    month: "2-digit",
+                    day: "2-digit",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    second: "2-digit",
+                    hour12: false,
+                  })}
+                </time>
+              ) : null}
               {duration && (
                 <span className="ai-tool-duration"> · {duration}</span>
               )}
@@ -65,10 +111,28 @@ export const TraceRun = memo(function TraceRun({
           </span>
           <ChevronRight className="ai-tool-caret" aria-hidden="true" />
         </summary>
-        <ToolResultPreview run={run} />
+        {campus && !ok ? null : <ToolResultPreview run={run} />}
         <details className="ai-tool-technical">
           <summary>查看技术详情</summary>
           <div className="ai-tool-detail">
+            {Boolean(
+              run.task_id || run.sequence !== undefined || run.call_id,
+            ) && (
+              <div>
+                <span>任务事件</span>
+                <pre>
+                  {compactJson({
+                    task_id: run.task_id,
+                    session_id: run.session_id,
+                    sequence: run.sequence,
+                    call_id: run.call_id,
+                    created_at: run.created_at,
+                    started_at: run.started_at,
+                    finished_at: run.finished_at,
+                  })}
+                </pre>
+              </div>
+            )}
             <div>
               <span>安全参数</span>
               <pre>{compactJson(run.arguments_summary)}</pre>

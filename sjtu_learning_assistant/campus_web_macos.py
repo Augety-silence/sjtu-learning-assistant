@@ -877,14 +877,16 @@ class CampusBrowser:
             reply({'status':'needs_login','instruction':'请在官方登录页手动完成认证，再读取指定平台。'});return
         if self.site=='web' and arguments.get('operation') in {'survey_request','survey_view'}:
             reply({'error':'问卷API只在交大问卷平台执行。','category':'invalid_params'});return
-        if arguments.get('operation') in {'facilities_request', 'facilities_booking_request'}:
-            if self.site not in {'library_seat', 'library_space', 'meeting'} or self.site == 'library_seat' and arguments.get('operation') != 'facilities_booking_request':
+        if arguments.get('operation') in {'facilities_request', 'facilities_booking_request', 'library_request'}:
+            if (arguments.get('operation') == 'library_request' and self.site != 'library_seat' or
+                    self.site not in {'library_seat', 'library_space', 'meeting'} or self.site == 'library_seat' and arguments.get('operation') not in {'facilities_booking_request', 'library_request'}):
                 reply({'error': '业务查询只能在对应官方平台执行。', 'category': 'invalid_params'}); return
             self.rpc_busy = True
             generation = self.session_generation
             navigation = self.navigation_generation
             site = self.site
-            source_name = 'campus_facilities_booking_transport.js' if arguments.get('operation') == 'facilities_booking_request' else 'campus_facilities_transport.js'
+            source_name = ('campus_library_transport.js' if arguments.get('operation') == 'library_request' else
+                           'campus_facilities_booking_transport.js' if arguments.get('operation') == 'facilities_booking_request' else 'campus_facilities_transport.js')
             source = Path(__file__).with_name(source_name).read_text(encoding='utf-8')
             def facilities_completed(result, error):
                 current_url = self.web.URL()
@@ -901,7 +903,7 @@ class CampusBrowser:
                     self.auth='signed_in';self.library_auth_probe_url=str(current_url.absoluteString());self.emit(self.phase,self.web)
                 reply(output)
             self.web.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler_(
-                source, {'request': dict(arguments, transport_request_id=identity) if arguments.get('operation') == 'facilities_booking_request' else dict(arguments, request_id=identity)}, None, self.automation_world, facilities_completed)
+                source, {'request': dict(arguments, transport_request_id=identity) if arguments.get('operation') in {'facilities_booking_request', 'library_request'} else dict(arguments, request_id=identity)}, None, self.automation_world, facilities_completed)
             return
         if arguments.get('operation') == 'shuiyuan_request':
             if self.site != 'community':

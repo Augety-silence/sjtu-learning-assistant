@@ -306,7 +306,7 @@ class ReadOnlyToolRegistry:
             self._handlers['campus_api_query'] = lambda raw: self._official_query(official_queries, raw)
         if campus_web is not None:
             from ..campus_web_automation import schemas
-            operations = {'campus_facilities_query':'facilities_query', 'campus_web_status':'status','campus_web_open':'open','campus_web_navigate':'navigate','campus_web_read':'read','campus_web_download':'download','propose_campus_web_action':'propose','campus_web_read_export':'export','campus_survey_read':'survey_read','propose_campus_survey_save':'survey_save','propose_campus_survey_publish':'survey_publish','jaccount_api_status':'jaccount_api_status','jaccount_api_read':'jaccount_api_read','shuiyuan_status':'shuiyuan_status','shuiyuan_list':'shuiyuan_list','shuiyuan_search':'shuiyuan_search','shuiyuan_read':'shuiyuan_read'}
+            operations = {'campus_facilities_query':'facilities_query', 'campus_library_query':'library_query','propose_campus_library_reserve':'library_reserve','propose_campus_library_cancel':'library_cancel','campus_web_status':'status','campus_web_open':'open','campus_web_navigate':'navigate','campus_web_read':'read','campus_web_download':'download','propose_campus_web_action':'propose','campus_web_read_export':'export','campus_survey_read':'survey_read','propose_campus_survey_save':'survey_save','propose_campus_survey_publish':'survey_publish','jaccount_api_status':'jaccount_api_status','jaccount_api_read':'jaccount_api_read','shuiyuan_status':'shuiyuan_status','shuiyuan_list':'shuiyuan_list','shuiyuan_search':'shuiyuan_search','shuiyuan_read':'shuiyuan_read'}
             for definition in schemas():
                 function = definition['function']; name = function['name']
                 if name == 'propose_campus_web_action':
@@ -436,6 +436,7 @@ class ReadOnlyToolRegistry:
     def _campus_call(self, client, operation, raw):
         from ..campus_web import CampusWebError
         try:
+            public_snapshot = raw.get('snapshot_id')
             if operation == 'read' and 'snapshot_id' in raw:
                 # 读取始终生成当前页面快照；兼容模型误带的旧引用，不放宽其他参数。
                 raw = {key: value for key, value in raw.items() if key != 'snapshot_id'}
@@ -463,13 +464,23 @@ class ReadOnlyToolRegistry:
                 page['text_truncated'] = len(text) > 6000
                 if operation == 'read': result = page
                 else: result = dict(result, execution=dict(result['execution'],page=page))
-            if operation.startswith('shuiyuan_') or operation == 'facilities_query':
+            if operation.startswith(('shuiyuan_', 'library_')) or operation == 'facilities_query':
                 result = dict(result, untrusted_data=True)
-            return result, {'operation':operation,'site':result.get('site',raw.get('site')),'action':raw.get('action'),'status':result.get('status')}
+            summary = {'operation':operation,'site':result.get('site',raw.get('site')),'action':raw.get('action'),'status':result.get('status')}
+            if operation == 'propose':
+                summary.update(element_operation=raw.get('operation'), ref=raw.get('ref'), snapshot_id=public_snapshot)
+            if operation.startswith('library_'):
+                summary.update({key: raw[key] for key in ('booking_id', 'date', 'start_time', 'end_time', 'seat') if key in raw})
+            return result, summary
         except CampusWebError as exc:
             recovery = None
             if operation.startswith('shuiyuan_') and exc.category in {'needs_login', 'session_expired', 'forbidden', 'unauthorized', 'auth_required'}:
                 recovery = {'tool':'shuiyuan_status','arguments':{'profile':raw.get('profile','default')}}
+            elif exc.category == 'conflict' and operation.startswith('library_'):
+                fields = ('date', 'start_time', 'end_time', 'seat', 'area', 'booking_id', 'profile')
+                recovery = {'tool': 'campus_library_query', 'arguments': dict(
+                    action='availability' if operation == 'library_reserve' else 'bookings',
+                    **{key: raw[key] for key in fields if key in raw})}
             elif exc.category == 'conflict' and operation.startswith('survey_') and raw.get('questionnaire_id'):
                 recovery = {'tool':'campus_survey_read','arguments':{'questionnaire_id':raw['questionnaire_id'],'profile':raw.get('profile','default')}}
             elif exc.category == 'conflict' and raw.get('site'):
@@ -575,7 +586,7 @@ class ReadOnlyToolRegistry:
             summary["approval"] = "pending_user"
             if result.get("artifact"):
                 summary["artifact"] = result["artifact"]
-        if name in {'propose_system_config','propose_campus_web_action','propose_campus_survey_save','propose_campus_survey_publish'}:
+        if name in {'propose_system_config','propose_campus_web_action','propose_campus_survey_save','propose_campus_survey_publish','propose_campus_library_reserve','propose_campus_library_cancel'}:
             summary.update(proposal_id=result['proposal_id'],target=result['target'],status=result.get('status','pending'),approval='pending_user' if result.get('status')=='pending' else result.get('status','pending'))
             if result.get('error'):
                 summary['error'] = result['error']
@@ -594,6 +605,17 @@ class ReadOnlyToolRegistry:
             for key in ('questionnaire_id', 'revision', 'saved', 'verified', 'published', 'fill_url', 'edit_url', 'title'):
                 if key in receipt:
                     summary[key] = receipt[key]
+        if name in {'campus_library_query', 'propose_campus_library_reserve', 'propose_campus_library_cancel'}:
+            receipt = result.get('execution', result)
+            for key in ('action', 'verified', 'reserved', 'cancelled', 'booking_id', 'date', 'start_time',
+                        'end_time', 'seat', 'revision', 'source', 'queried_at', 'complete_verified',
+                        'absence_verified', 'history_recorded', 'category', 'message', 'coverage', 'target',
+                        'submitted', 'business_status', 'booking_status'):
+                if key in receipt:
+                    summary[key] = receipt[key]
+            summary['business_status'] = receipt.get('business_status', receipt.get('booking_status', receipt.get('status', 'unknown')))
+            if name == 'campus_library_query':
+                summary['status'] = receipt.get('status', 'unknown')
         if name in {"read_course_file_text", "read_ai_attachment_text", "read_workspace_file"}:
             # 正文读取类工具：把“读到第几页 / 是否可读”放进安全摘要，便于逐轮核对。
             content_status = result.get("status")

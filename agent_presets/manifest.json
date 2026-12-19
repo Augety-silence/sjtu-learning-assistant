@@ -63,7 +63,10 @@
         "shuiyuan_list",
         "shuiyuan_search",
         "shuiyuan_read",
-        "campus_facilities_query"
+        "campus_facilities_query",
+        "campus_library_query",
+        "propose_campus_library_reserve",
+        "propose_campus_library_cancel"
       ]
     },
     {

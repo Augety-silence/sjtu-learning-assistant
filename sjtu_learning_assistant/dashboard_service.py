@@ -3923,7 +3923,9 @@ class DashboardService:
             prompt.append({'role':'system','content':'本机 Office 生成工具可用。首次生成会建立 Documents/SJTU Learning Assistant/AI Outputs 作为输出工作区；已有工作区不可用时返回错误。Word、PPT、Excel 按工具结构生成真实二进制包并在卡片中预览、确认保存和打开，不需要用户手动安装 Office 或编写代码。'})
         prompt.append({"role": "user", "content": user_content})
         from .agent_runtime.campus_intent import campus_intent
-        if task_id is not None and preset.id == 'general' and campus_intent(AgentLoop._followup_question(prompt,text)):
+        from .agent_runtime.facilities_intent import facilities_workflow_requested
+        workflow_text = AgentLoop._followup_question(prompt, text)
+        if task_id is not None and preset.id == 'general' and (campus_intent(workflow_text) or facilities_workflow_requested(workflow_text)):
             self.ai_tasks.allow_campus_workflow(task_id)
         scoped_attachment_ids = session_attachment_scope(
             self.engine, session_id, selected_attachment_ids,

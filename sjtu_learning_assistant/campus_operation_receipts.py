@@ -1,5 +1,5 @@
 """把服务器核验结果保存为应用回执，不改写模型对话或任务终态。"""
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import re
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
@@ -8,12 +8,64 @@ from .models import AIChatSession, AITask, AITaskEvent
 from .campus_survey_text import plain_text
 
 KIND = 'campus_action_receipt'
-ACTIONS = {'survey_read', 'survey_save', 'survey_publish'}
+ACTIONS = {'survey_read', 'survey_save', 'survey_publish', 'library_query', 'library_reserve', 'library_cancel'}
+
+
+def library_receipt(action, result, identity):
+    """只保存结构化接口的已核验事实，不将提议 applied 当业务成功。"""
+    if result.get('source') != 'library_platform_api' or type(identity) is not str or not 1 <= len(identity) <= 120:
+        return None
+    if action == 'library_query' and result.get('complete_verified') is not True:
+        return None
+    awaiting = (result.get('business_status') == 'awaiting_review'
+                and result.get('submitted') is True)
+    if action == 'library_reserve' and result.get('reserved') is not True and not awaiting:
+        return None
+    if action == 'library_cancel' and result.get('cancelled') is not True:
+        return None
+    status = result.get('status')
+    if status not in {'ready', 'ok', 'absent', 'reserved', 'booked', 'awaiting_review', 'cancelled', 'verified'}:
+        return None
+    value = dict(id=identity, action=action, title='图书馆座位预约', status=status,
+                 verified=True, source='campus_native', result_source='library_platform_api')
+    business_status = result.get('business_status')
+    if business_status in {'approved', 'active', 'scheduled', 'awaiting_review'}:
+        value['business_status'] = business_status
+    for key in ('booking_id', 'date', 'start_time', 'end_time', 'seat'):
+        item = result.get(key)
+        if item is None or item == '':
+            continue
+        if type(item) is not str or len(item) > 100:
+            return None
+        if key == 'booking_id' and not re.fullmatch(r'[1-9][0-9]{0,15}', item):
+            return None
+        if key == 'date':
+            try:
+                if not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', item):
+                    return None
+                date.fromisoformat(item)
+            except ValueError:
+                return None
+        if key in {'start_time', 'end_time'} and not re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]', item):
+            return None
+        if key == 'seat' and (plain_text(item) != item or any(ord(char) < 32 for char in item)):
+            return None
+        value[key] = item
+    if action != 'library_query' and not all(value.get(key) for key in ('booking_id', 'date', 'start_time', 'end_time', 'seat')):
+        return None
+    if value.get('start_time') and value.get('end_time') and value['start_time'] >= value['end_time']:
+        return None
+    if action == 'library_query':
+        value.update(complete_verified=True, absence_verified=result.get('absence_verified') is True,
+                     count=len(result.get('items', [])) if type(result.get('items')) is list else 0)
+    return value
 
 
 def public_receipt(action, result, identity):
     if action not in ACTIONS or type(result) is not dict or result.get('verified') is not True:
         return None
+    if action.startswith('library_'):
+        return library_receipt(action, result, identity)
     qid = result.get('questionnaire_id'); revision = result.get('revision')
     questions = result.get('questions'); url = result.get('fill_url')
     if (type(qid) is not int or qid <= 0 or type(identity) is not str or not 1 <= len(identity) <= 120

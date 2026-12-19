@@ -43,6 +43,9 @@ export const toolIcons: Record<
   propose_system_config: FilePen,
   propose_office_document: Presentation,
   inspect_office_document: FileSearch,
+  campus_library_query: BookOpenText,
+  propose_campus_library_reserve: CalendarClock,
+  propose_campus_library_cancel: CalendarClock,
 };
 
 const toolLabels: Record<string, string> = {
@@ -75,6 +78,9 @@ const toolLabels: Record<string, string> = {
   propose_system_config: "准备配置修改",
   propose_office_document: "生成 Office 文件",
   inspect_office_document: "检查 Office 内容",
+  campus_library_query: "查询图书馆预约",
+  propose_campus_library_reserve: "预约图书馆座位",
+  propose_campus_library_cancel: "取消图书馆预约",
 };
 
 export function toolLabel(toolName: string) {

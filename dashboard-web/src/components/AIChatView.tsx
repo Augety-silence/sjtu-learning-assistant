@@ -1719,6 +1719,28 @@ export function AIChatView({
           : [...current.traces]
               .reverse()
               .find((trace) => trace.id.startsWith("stream-"));
+        const observedRuns = [...(streamTrace?.tool_runs ?? [])];
+        const finalRuns = resultTrace?.tool_runs?.map((run) => {
+          const index = observedRuns.findIndex((observed) =>
+            run.call_id && observed.call_id
+              ? run.call_id === observed.call_id
+              : run.tool_name === observed.tool_name &&
+                run.phase === observed.phase,
+          );
+          if (index < 0) return run;
+          const observed = observedRuns.splice(index, 1)[0];
+          // 只补充事件关联和时间；最终业务结果始终来自后端完成轨迹。
+          return {
+            ...run,
+            task_id: run.task_id ?? observed.task_id,
+            session_id: run.session_id ?? observed.session_id,
+            sequence: run.sequence ?? observed.sequence,
+            call_id: run.call_id ?? observed.call_id,
+            created_at: run.created_at ?? observed.created_at,
+            started_at: run.started_at ?? observed.started_at,
+            finished_at: run.finished_at ?? observed.finished_at,
+          };
+        });
         const finalTrace: AIAgentTrace = {
           ...streamTrace,
           ...resultTrace,
@@ -1736,9 +1758,8 @@ export function AIChatView({
               ? resultTrace.steps
               : (streamTrace?.steps ?? 0),
           tool_runs:
-            Array.isArray(resultTrace?.tool_runs) &&
-            (resultTrace.tool_runs.length > 0 || !issue)
-              ? resultTrace.tool_runs
+            Array.isArray(finalRuns) && (finalRuns.length > 0 || !issue)
+              ? finalRuns
               : (streamTrace?.tool_runs ?? []),
         };
         const user = completion?.user_message;

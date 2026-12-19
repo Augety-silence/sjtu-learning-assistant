@@ -93,3 +93,57 @@ def test_publish_receipt_requires_confirmed_published_state(service):
     scope, _ = binding(service); value = receipt(); value['published'] = False
     assert not service._record_campus_receipt(scope, 'survey_publish', value, 'not-released')
     assert service.ai_chat_session(scope)['operation_receipts'] == []
+
+
+def library_result():
+    return dict(status='cancelled', verified=True, cancelled=True,
+                source='library_platform_api', booking_id='987654', date='2030-01-02',
+                start_time='08:00', end_time='09:00', seat='TEST-A-001')
+
+
+def test_library_receipt_survives_reload_and_filters_private_metadata(service, tmp_path):
+    scope, task = binding(service)
+    before = service.ai_chat_session(scope)['messages']
+    value = dict(library_result(), token='private-token', uuid='private-cancel-uuid', owner='private-account')
+    assert service._record_campus_receipt(scope, 'library_cancel', value, 'cancel-1')
+    assert service._record_campus_receipt(scope, 'library_cancel', value, 'cancel-1')
+    reloaded = DashboardService(service.engine, archive_root=tmp_path / 'reload-library',
+                                settings_store=SettingsStore(tmp_path / 'reload-library/settings.json'))
+    try:
+        receipts = reloaded.ai_chat_session(scope)['operation_receipts']
+        assert len(receipts) == 1 and receipts[0]['action'] == 'library_cancel'
+        assert receipts[0]['booking_id'] == '987654' and receipts[0]['created_at']
+        assert 'private-' not in __import__('json').dumps(receipts)
+        assert reloaded.ai_chat_session(scope)['messages'] == before
+        with Session(service.engine) as session:
+            assert session.get(AITask, task).status == 'completed'
+    finally:
+        reloaded.close()
+
+
+@pytest.mark.parametrize('changes', [dict(verified=False), dict(cancelled=False), dict(status='unknown'),
+    dict(source='web_click'), dict(booking_id=''), dict(date='2030-02-30'), dict(end_time='07:00')])
+def test_library_unverified_or_invalid_cancellation_cannot_become_receipt(service, changes):
+    scope, _ = binding(service)
+    assert not service._record_campus_receipt(scope, 'library_cancel', dict(library_result(), **changes), 'bad-cancel')
+    assert service.ai_chat_session(scope)['operation_receipts'] == []
+
+
+def test_library_query_absence_requires_complete_verified_coverage(service):
+    scope, _ = binding(service)
+    value = dict(library_result(), status='absent', items=[], absence_verified=True)
+    assert not service._record_campus_receipt(scope, 'library_query', value, 'partial-query')
+    value['complete_verified'] = True
+    assert service._record_campus_receipt(scope, 'library_query', value, 'complete-query')
+    row = service.ai_chat_session(scope)['operation_receipts'][0]
+    assert row['absence_verified'] and row['complete_verified'] and row['count'] == 0
+
+
+def test_verified_library_pending_review_is_recorded_without_claiming_reservation_success(service):
+    scope, _ = binding(service)
+    value = dict(library_result(), status='verified', cancelled=False, reserved=False,
+                 business_status='awaiting_review', submitted=True)
+    assert service._record_campus_receipt(scope, 'library_reserve', value, 'pending-review')
+    row = service.ai_chat_session(scope)['operation_receipts'][0]
+    assert row['business_status'] == 'awaiting_review'
+    assert not service._record_campus_receipt(scope, 'library_reserve', dict(value, verified=False), 'unknown')

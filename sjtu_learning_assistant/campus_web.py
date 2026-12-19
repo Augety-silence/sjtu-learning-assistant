@@ -581,7 +581,7 @@ class CampusWebService:
     def rpc(self, site, profile, arguments, *, cancel_check=None):
         site = validate_site(site); profile = validate_profile(profile)
         shuiyuan = (site == 'community' and arguments.get('operation') == 'shuiyuan_request' or
-                    site in {'library_seat', 'library_space', 'meeting'} and arguments.get('operation') in {'facilities_request', 'facilities_booking_request'})
+                    site in {'library_seat', 'library_space', 'meeting'} and arguments.get('operation') in {'facilities_request', 'facilities_booking_request', 'library_request'})
         with self._rpc_guard(profile, shuiyuan, cancel_check):
             deadline = time.monotonic() + 15
             while time.monotonic() < deadline:

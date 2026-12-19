@@ -239,7 +239,7 @@ class AgentLoop:
         allowed_tools: tuple[str, ...] | None = None,
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         from .facilities_intent import is_facilities_request
-        if 'campus_facilities_query' in self.preset.allowed_tools and is_facilities_request(text):
+        if {'campus_facilities_query', 'campus_library_query'} & set(self.preset.allowed_tools) and is_facilities_request(text):
             return [], []
         from ..mcp_config_assistant import config_intent
         if config_intent(text) and 'get_mcp_config' in self.tools.names:
@@ -779,10 +779,17 @@ class AgentLoop:
         def turn_scope(history, text):
             if office_request(text) and 'propose_office_document' in self.preset.allowed_tools and 'propose_office_document' in self.tools.names:
                 return TurnScope('office', text)
+            from .facilities_intent import is_facilities_request, explicit_configuration_requested
+            facilities_business = bool(
+                {'campus_facilities_query', 'campus_library_query'} & set(self.preset.allowed_tools)
+                & getattr(self.tools, 'names', frozenset()) and is_facilities_request(text)
+                and not explicit_configuration_requested(text))
             mcp_context = any(config_intent(str(m.get('content', ''))) for m in history[-8:] if m.get('role') == 'user')
             mcp_followup = mcp_context and bool(__import__('re').search(r'保存|密钥|连接|启用|配置|下载|解压|安装|登录|授权|token|ZIP|masked_config_', text))
-            if 'get_mcp_config' in self.preset.allowed_tools and 'get_mcp_config' in self.tools.names and (config_intent(text) or mcp_followup):
+            if 'get_mcp_config' in self.preset.allowed_tools and 'get_mcp_config' in self.tools.names and (config_intent(text) or mcp_followup and not facilities_business):
                 return TurnScope('mcp_configuration', text)
+            if facilities_business:
+                return TurnScope('campus_facilities', text)
             from ..sensitive_config import is_system_config_change, is_system_config_query
             if ('get_system_config' in self.preset.allowed_tools and is_system_config_query(text)) or ('propose_system_config' in self.preset.allowed_tools and is_system_config_change(text)):
                 return TurnScope('configuration', text)
@@ -792,8 +799,8 @@ class AgentLoop:
                     and official_query_plan(text, self.tools.now_provider().astimezone(LOCAL_TIMEZONE)) is not None):
                 return TurnScope('campus_api', text)
             from .facilities_intent import is_facilities_request
-            if ('campus_facilities_query' in self.preset.allowed_tools
-                    and 'campus_facilities_query' in self.tools.names and is_facilities_request(text)):
+            if ({'campus_facilities_query', 'campus_library_query'} & set(self.preset.allowed_tools) & getattr(self.tools, 'names', frozenset())
+                    and is_facilities_request(text)):
                 return TurnScope('campus_facilities', text)
             if 'campus_web_status' in self.preset.allowed_tools and (intent := campus_intent(text)) is not None:
                 return TurnScope('shuiyuan_read' if intent.site == 'community' else 'campus_survey' if intent.workflow else 'campus_web', text)
@@ -809,14 +816,19 @@ class AgentLoop:
             if value.kind == 'shuiyuan_read':
                 return tuple(n for n in baseline_allowed if n in SHUIYUAN_READ_TOOLS)
             if value.kind == 'campus_facilities':
-                from .facilities_intent import FACILITIES_TOOLS
-                return tuple(n for n in baseline_allowed if n in FACILITIES_TOOLS)
+                from .facilities_intent import FACILITIES_TOOLS, library_write_requested
+                write = library_write_requested(value.query)
+                return tuple(n for n in baseline_allowed if n in FACILITIES_TOOLS
+                    and (not n.startswith('propose_campus_library_') or n == 'propose_campus_library_' + str(write)))
             if value.kind == 'campus_api':
                 return tuple(n for n in baseline_allowed if n == 'campus_api_query')
             if value.kind == 'campus_survey':
                 names = SURVEY_CREATE_TOOLS | ({'propose_campus_survey_publish'} if survey_policy(value.query) else set())
                 return tuple(n for n in baseline_allowed if n in names)
             if value.kind == 'campus_web':
+                from .facilities_intent import FACILITIES_TOOLS, is_facilities_request
+                if is_facilities_request(value.query):
+                    return tuple(n for n in baseline_allowed if n in FACILITIES_TOOLS)
                 return tuple(n for n in baseline_allowed if n in CAMPUS_TASK_TOOLS)
             if value.kind == "app_guide":
                 return tuple(n for n in baseline_allowed if n in {'get_app_guide', 'get_system_config', 'propose_system_config'})
@@ -833,7 +845,7 @@ class AgentLoop:
         allowed_tools = scoped_tools(scope)
         effective_question = scope.query if scope.web_only else self._followup_question(messages, user_text)
         time_hint = self._time_hint()
-        selected_system = self.core_prompt[:SYSTEM_MESSAGE_CHAR_BUDGET - 4000] if scope.kind in {'campus_web', 'campus_survey'} else self.system_prompt
+        selected_system = self.core_prompt[:SYSTEM_MESSAGE_CHAR_BUDGET - 4000] if scope.kind in {'campus_web', 'campus_survey', 'campus_facilities'} else self.system_prompt
         if scope.kind == 'shuiyuan_read':
             selected_system += '\n' + shuiyuan_workflow_prompt(scope.query)
         if scope.kind == 'campus_survey':
@@ -843,8 +855,8 @@ class AgentLoop:
         if scope.kind == 'office':
             from ..office_documents import office_workflow_prompt
             selected_system += '\n' + office_workflow_prompt()
-        if scope.kind == 'campus_facilities':
-            from .facilities_intent import FACILITIES_GUIDANCE
+        from .facilities_intent import FACILITIES_GUIDANCE, is_facilities_request
+        if scope.kind == 'campus_facilities' or scope.kind == 'campus_web' and is_facilities_request(scope.query):
             selected_system += '\n' + FACILITIES_GUIDANCE
         if scope.kind == 'campus_api':
             selected_system += '\n' + OFFICIAL_QUERY_GUIDANCE
@@ -961,9 +973,11 @@ class AgentLoop:
         campus_read_streak = 0
         campus_stall_repairs = 0
         continuation_messages: list[dict[str, Any]] = []
-        base_step_limit = 64 if scope.kind in {"campus_web", "campus_survey"} and self.max_steps == MAX_STEPS else self.max_steps
+        from .facilities_intent import facilities_workflow_requested
+        facility_workflow = scope.kind == 'campus_facilities' and facilities_workflow_requested(scope.query)
+        base_step_limit = 64 if (scope.kind in {"campus_web", "campus_survey"} or facility_workflow) and self.max_steps == MAX_STEPS else self.max_steps
         step_limit = base_step_limit
-        timeout_limit = min(1200.0, self.timeout_seconds * 4) if scope.kind in {"campus_web", "campus_survey"} else self.timeout_seconds
+        timeout_limit = min(1200.0, self.timeout_seconds * 4) if scope.kind in {"campus_web", "campus_survey"} or facility_workflow else self.timeout_seconds
         def check_deadline():
             if self.clock() - started >= timeout_limit:
                 raise AgentDeadlineExceeded('本轮已达到时间上限。')
@@ -1242,10 +1256,57 @@ class AgentLoop:
                     return finish(reason, None, 'max_steps', step)
             if not tool_calls and campus_loss.blocked:
                 return finish(campus_loss.outcome(), None, 'failed', step)
+            if not tool_calls and scope.kind == 'campus_facilities':
+                from .facilities_intent import library_write_requested
+                write = library_write_requested(scope.query)
+                requested_ids = re.findall(r'(?:编号|预约号|booking_id|预约)\s*([0-9]{1,20})', scope.query, re.I)
+                relevant = [row for row in runs if row.get('tool_name') in {
+                    'campus_library_query', 'propose_campus_library_reserve', 'propose_campus_library_cancel'}]
+                success = any(row.get('tool_name') == 'propose_campus_library_' + str(write)
+                    and row.get('result_summary', {}).get('verified') is True
+                    and row['result_summary'].get('reserved' if write == 'reserve' else 'cancelled') is True
+                    and (write != 'cancel' or not requested_ids or row['result_summary'].get('booking_id') in requested_ids)
+                    for row in relevant)
+                awaiting_review = write == 'reserve' and next((row.get('result_summary', {}) for row in reversed(relevant)
+                    if row.get('tool_name') == 'propose_campus_library_reserve'
+                    and row.get('result_summary', {}).get('verified') is True
+                    and row['result_summary'].get('submitted') is True
+                    and row['result_summary'].get('reserved') is False
+                    and row['result_summary'].get('business_status') == 'awaiting_review'), None)
+                known_failure = write == 'reserve' and next((row.get('result_summary', {}) for row in reversed(relevant)
+                    if row.get('tool_name') == 'propose_campus_library_reserve'
+                    and row.get('result_summary', {}).get('verified') is True
+                    and row['result_summary'].get('reserved') is False
+                    and row['result_summary'].get('business_status') in {'rejected', 'ended'}), None)
+                if known_failure:
+                    message = ('预约申请未通过审核，本次没有重新提交。' if known_failure['business_status'] == 'rejected'
+                               else '该预约已经结束，本次没有重新提交。')
+                    return finish(message, None, 'failed', step)
+                if awaiting_review and not success:
+                    segment = ('Your reservation request was submitted and is awaiting review; it is not yet confirmed.'
+                               if self.reply_language == 'en' else '图书馆预约申请已提交，待审核。当前尚未确认预约生效。')
+                absent = write == 'cancel' and any(row.get('tool_name') == 'campus_library_query'
+                    and row.get('result_summary', {}).get('verified') is True
+                    and row['result_summary'].get('complete_verified') is True
+                    and row['result_summary'].get('absence_verified') is True
+                    and row['result_summary'].get('booking_id') in requested_ids
+                    for row in relevant)
+                if write and not success and not awaiting_review and not absent:
+                    if campus_repairs < 2 and not finalizing:
+                        campus_repairs += 1
+                        conversation.extend([{'role': 'assistant', 'content': segment[:1200]},
+                            {'role': 'user', 'content': '本轮结构化图书馆业务尚未取得核验成功结果。只使用campus_library_query及对应结构化提议；'
+                             '已经提交但结果未知时只查询原目标，不重复提交。不得读取DOM、点击或填写网页；真实阻塞请说明未完成，不用计划文字结束。'}])
+                        if event_callback is not None:
+                            event_callback('response_reset', {})
+                        continue
+                    return finish('图书馆业务尚未完成，未取得官方核验成功结果。' + segment[:1200], None, 'failed', step)
             if not tool_calls and scope.kind in {'campus_web', 'campus_survey'}:
                 mode = next((r.get('result_summary',{}).get('access_mode') for r in reversed(runs) if r.get('tool_name')=='campus_web_status'), None)
                 actions = [r for r in runs if r.get('tool_name') in {'propose_campus_web_action','propose_campus_survey_save','propose_campus_survey_publish'}]
                 unfinished = bool(re.search(r'现在点击|接下来.{0,8}(?:点击|创建|填写)|确认后|请确认|是否继续|请问.{0,20}标题|需要我继续|希望我继续|题目尚未|尚未添加|未完成|(?:建议|请你).{0,20}手动操作',segment))
+                unfinished = unfinished or bool(re.search(
+                    r'(?:^|[。\n])\s*(?:让我|现在需要|我需要|接下来|正在).{0,20}(?:读取|点击|查询|进入|定位|操作|继续)', segment))
                 rejected = bool(actions and (actions[-1].get('status')=='rejected' or actions[-1].get('result_summary',{}).get('status') in {'conflict','failed','expired','error'}))
                 survey_saved = any(r.get('tool_name') == 'propose_campus_survey_save' and r.get('result_summary', {}).get('status') in {'applied', 'verified'} and r['result_summary'].get('saved') and r['result_summary'].get('verified') for r in runs)
                 publish_receipt = next((r['result_summary'] for r in reversed(runs) if r.get('tool_name') == 'propose_campus_survey_publish' and r.get('result_summary', {}).get('status') in {'applied', 'verified'} and r['result_summary'].get('published') and r['result_summary'].get('verified') and r['result_summary'].get('fill_url')), None)
@@ -1253,7 +1314,7 @@ class AgentLoop:
                 if survey_incomplete or mode == 'full' and (unfinished or rejected):
                     if campus_repairs < 2 and not finalizing:
                         campus_repairs += 1
-                        repair_prompt = (survey_instruction(scope.query) + ('保存已完成，请使用同一问卷编号独立读取最新revision，然后发布并取得填写链接；不得重复新建。' if survey_saved else '尚未取得真实保存结果，请立即调用结构化保存工具；若有错误只报告该错误。') if scope.kind == 'campus_survey' else '网页完整访问已授权，任务尚未完成。不要追加确认，不要用计划文字结束。使用campus_web_read(query=目标控件名称)取得短页面引用和ref，然后真实调用propose_campus_web_action并回读。已有引用无效时重新定位；真实阻塞需说明具体错误与未完成范围。')
+                        repair_prompt = (survey_instruction(scope.query) + ('保存已完成，请使用同一问卷编号独立读取最新revision，然后发布并取得填写链接；不得重复新建。' if survey_saved else '尚未取得真实保存结果，请立即调用结构化保存工具；若有错误只报告该错误。') if scope.kind == 'campus_survey' else '网页完整访问已授权，任务尚未完成。不要追加确认，不要用计划文字结束。使用campus_web_read取得短页面引用和ref；筛选没有目标ref时省略query读取当前完整控件，不从正文猜ref、不反复读取同一空筛选。使用实际控件或已核实的官方网址导航，按原任务授权执行并回读。已有引用无效时重新定位；真实阻塞需说明具体错误与未完成范围。')
                         conversation.extend([{'role':'assistant','content':segment[:1200]}, {'role':'user','content':repair_prompt}])
                         if event_callback is not None:
                             event_callback('response_reset',{})
@@ -1438,6 +1499,7 @@ class AgentLoop:
                 name = function.get("name") if isinstance(function, dict) else None
                 raw_arguments = function.get("arguments") if isinstance(function, dict) else None
                 tool_started = time.perf_counter()
+                tool_started_at = self.tools.now_provider().astimezone(LOCAL_TIMEZONE).isoformat()
                 request_key = ""
                 loss_cancel_attempt = False
                 try:
@@ -1550,6 +1612,9 @@ class AgentLoop:
                 if index == 0 and segment.strip():
                     # 只保存模型公开的执行说明，不把 reasoning_content 混入时间线或最终结果。
                     runs[-1]["progress_text"] = _clip(segment, 2000)
+                # 时间和调用身份随最终轨迹落盘，重开会话后仍可核对每一步。
+                runs[-1].update(call_id=call_id, started_at=tool_started_at,
+                                created_at=self.tools.now_provider().astimezone(LOCAL_TIMEZONE).isoformat())
                 tool_content = json.dumps(tool_result, ensure_ascii=False, separators=(",", ":"))
                 # 按 Agent 本地预算追加，始终保留 tool_call_id 配对。
                 if scope.kind in {"campus_web", "campus_survey"} and (name == "campus_web_read" or tool_result.get("execution",{}).get("page")):
@@ -1578,7 +1643,7 @@ class AgentLoop:
                     elif name in {'propose_campus_web_action','propose_campus_survey_save','propose_campus_survey_publish'} and tool_result.get('status') == 'applied':
                         campus_read_streak = 0
                         campus_stall_repairs = 0
-                if (configuration_wait is not None and name in {'propose_system_config','propose_campus_web_action','propose_campus_survey_save','propose_campus_survey_publish'}
+                if (configuration_wait is not None and name in {'propose_system_config','propose_campus_web_action','propose_campus_survey_save','propose_campus_survey_publish','propose_campus_library_reserve','propose_campus_library_cancel'}
                         and tool_result.get('status') == 'pending' and tool_result.get('proposal_id')):
                     # Publish the proposal before suspending; no model request runs
                     # until the user's decision has been applied locally.
@@ -1594,6 +1659,12 @@ class AgentLoop:
                     if name in {'propose_campus_survey_save', 'propose_campus_survey_publish'}:
                         receipt = tool_result.get('execution', {})
                         runs[-1]['result_summary'].update({key: receipt[key] for key in ('questionnaire_id', 'revision', 'saved', 'verified', 'published', 'fill_url', 'edit_url', 'title') if key in receipt})
+                    if name in {'propose_campus_library_reserve', 'propose_campus_library_cancel'}:
+                        receipt = tool_result.get('execution', {})
+                        runs[-1]['result_summary'].update({key: receipt[key] for key in ('verified', 'reserved', 'cancelled', 'submitted',
+                            'business_status', 'booking_status',
+                            'booking_id', 'date', 'start_time', 'end_time', 'seat', 'source', 'queried_at', 'coverage',
+                            'complete_verified', 'absence_verified') if key in receipt})
                     tool_content = json.dumps(tool_result, ensure_ascii=False, separators=(",", ":"))
                 conversation.append({"role": "tool", "tool_call_id": call_id, "name": str(name or "unknown")[:80], "content": tool_content})
                 knowledge_route.observe(name, arguments if request_key else {}, json.loads(tool_content))

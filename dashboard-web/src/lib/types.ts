@@ -100,6 +100,15 @@ export interface AIToolRun {
   duration_ms?: number | null;
   /** 模型公开的执行说明；不包含 reasoning_content。 */
   progress_text?: string;
+  /** 已持久化的任务事件关联；旧轨迹没有这些字段。 */
+  task_id?: string;
+  session_id?: string;
+  sequence?: number;
+  call_id?: string;
+  /** created_at 是事件记录时间，不能替代工具实际执行时间。 */
+  created_at?: string | null;
+  started_at?: string | null;
+  finished_at?: string | null;
 }
 
 /** 后端推送的本轮进度（模型请求、自动重试）。 */
@@ -268,7 +277,7 @@ export interface AIChatSessionSummary {
   updated_at?: string | null;
 }
 
-export interface CampusOperationReceipt {
+export interface SurveyOperationReceipt {
   id: string;
   action: "survey_read" | "survey_save" | "survey_publish";
   title: string;
@@ -282,6 +291,30 @@ export interface CampusOperationReceipt {
   source: "campus_native";
   created_at?: string | null;
 }
+
+export interface LibraryOperationReceipt {
+  id: string;
+  action: "library_query" | "library_reserve" | "library_cancel";
+  title: string;
+  status: string;
+  verified: true;
+  booking_id?: string;
+  date?: string;
+  start_time?: string;
+  end_time?: string;
+  seat?: string;
+  complete_verified?: boolean;
+  absence_verified?: boolean;
+  count?: number;
+  source: "campus_native";
+  result_source: "library_platform_api";
+  business_status?: "approved" | "active" | "scheduled" | "awaiting_review";
+  created_at?: string | null;
+}
+
+export type CampusOperationReceipt =
+  | SurveyOperationReceipt
+  | LibraryOperationReceipt;
 
 export interface AIChatSession extends AIChatSessionSummary {
   operation_receipts?: CampusOperationReceipt[];

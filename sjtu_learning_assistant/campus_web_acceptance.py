@@ -9,8 +9,13 @@ from .campus_web_session import local_test_enabled
 class CampusAIAcceptance:
     def __init__(self, root, bridge):
         self.root=root;self.bridge=bridge;self.tasks=set();self.lock=threading.RLock();self.authorization=None;self.config_sessions={};self.language_session=None
+        from .campus_library_ai_verification import CampusLibraryAIVerification
+        self.library_verification = CampusLibraryAIVerification(root, bridge)
 
     def __call__(self, operation, arguments, scope):
+        from .campus_library_ai_verification import OPERATIONS
+        if operation in OPERATIONS:
+            return self.library_verification(operation, arguments, scope)
         if not local_test_enabled(self.root) or scope!='local-ai-acceptance':
             raise CampusWebError('本机 AI 验收未启用。')
         if operation=='test_ai_speech':
