@@ -821,9 +821,13 @@ class AgentLoop:
             if value.kind == 'shuiyuan_read':
                 return tuple(n for n in baseline_allowed if n in SHUIYUAN_READ_TOOLS)
             if value.kind == 'campus_facilities':
-                from .facilities_intent import FACILITIES_TOOLS, library_write_requested
+                from .facilities_intent import FACILITIES_TOOLS, library_write_requested, library_seat_booking_requested
                 write = library_write_requested(value.query)
+                seat_booking = (library_seat_booking_requested(value.query)
+                    and 'campus_library_query' in baseline_allowed
+                    and 'campus_library_query' in getattr(self.tools, 'names', frozenset()))
                 return tuple(n for n in baseline_allowed if n in FACILITIES_TOOLS
+                    and (not seat_booking or n != 'campus_facilities_query')
                     and (not n.startswith('propose_campus_library_') or n == 'propose_campus_library_' + str(write)))
             if value.kind == 'campus_api':
                 return tuple(n for n in baseline_allowed if n == 'campus_api_query')
@@ -863,6 +867,13 @@ class AgentLoop:
         from .facilities_intent import FACILITIES_GUIDANCE, is_facilities_request
         if scope.kind == 'campus_facilities' or scope.kind == 'campus_web' and is_facilities_request(scope.query):
             selected_system += '\n' + FACILITIES_GUIDANCE
+            from .facilities_intent import library_seat_booking_requested, library_booking_date, library_write_requested
+            if library_seat_booking_requested(scope.query) and library_write_requested(scope.query) is None:
+                requested_day = library_booking_date(scope.query, self._local_now())
+                selected_system += '\n本人座位预约只用campus_library_query(action=bookings)，不能用研讨空间预约列表代替。'
+                if requested_day:
+                    selected_system += f'本轮本人座位查询日期为{requested_day}（Asia/Shanghai）；上午按该日理解，不使用UTC日期。'
+                selected_system += '空列表只能说明本次查询范围内没有记录；只有接口明确返回认证错误时才说明登录问题。'
         if scope.kind == 'campus_api':
             selected_system += '\n' + OFFICIAL_QUERY_GUIDANCE
         selected_system = reply_language_header(self.reply_language) + without_reply_language_header(selected_system)
@@ -1262,11 +1273,38 @@ class AgentLoop:
             if not tool_calls and campus_loss.blocked:
                 return finish(campus_loss.outcome(), None, 'failed', step)
             if not tool_calls and scope.kind == 'campus_facilities':
-                from .facilities_intent import library_write_requested
+                from .facilities_intent import library_write_requested, library_seat_booking_requested
                 write = library_write_requested(scope.query)
                 requested_ids = re.findall(r'(?:编号|预约号|booking_id|预约)\s*([0-9]{1,20})', scope.query, re.I)
                 relevant = [row for row in runs if row.get('tool_name') in {
                     'campus_library_query', 'propose_campus_library_reserve', 'propose_campus_library_cancel'}]
+                seat_read = (library_seat_booking_requested(scope.query) and write is None
+                    and bool(re.search(r'查看|查询|核实|核验|列表|我的|本人|个人', scope.query)))
+                if seat_read:
+                    query_row = next((row for row in reversed(relevant)
+                        if row.get('tool_name') == 'campus_library_query' and row.get('status') == 'ok'
+                        and (row.get('result_summary', {}).get('action')
+                             or row.get('arguments_summary', {}).get('action')) == 'bookings'), None)
+                    query = query_row.get('result_summary', {}) if query_row else None
+                    if query is None:
+                        failure = next((row.get('result_summary', {}).get('error') for row in reversed(relevant)
+                            if row.get('tool_name') == 'campus_library_query' and row.get('status') == 'rejected'), None)
+                        if not failure and campus_repairs < 1 and not finalizing:
+                            campus_repairs += 1
+                            conversation.extend([{'role': 'assistant', 'content': segment[:1200]},
+                                {'role': 'user', 'content': '本人座位预约尚未查询。使用已提供的campus_library_query(action=bookings)'
+                                 '按本轮上海日期查询；不得用library_space空列表作答或推测登录失效。'}])
+                            continue
+                        return finish('本人座位预约查询未完成。' + str(failure or '')[:240], None, 'failed', step)
+                    if query.get('verified') is True and query.get('count') == 0:
+                        queried_day = str(query.get('date') or query_row.get('arguments_summary', {}).get('date') or '')
+                        segment = f'已查询{queried_day}的本人座位预约，官方接口本次未返回记录。'
+                        if query.get('booking_id') and query.get('complete_verified') is True and query.get('absence_verified') is True:
+                            segment = f"已完整核验{queried_day}的本人座位预约，编号{query['booking_id']}不在记录中。"
+                        if query.get('complete_verified') is not True:
+                            segment += '分页尚未完整，暂不能判断是否有其他预约。'
+                        if re.search(r'绝不创建|没有提交写请求|本次没有提交写', scope.query):
+                            segment += '本次没有提交预约或取消请求。'
                 success = any(row.get('tool_name') == 'propose_campus_library_' + str(write)
                     and row.get('result_summary', {}).get('verified') is True
                     and row['result_summary'].get('reserved' if write == 'reserve' else 'cancelled') is True
@@ -1301,6 +1339,8 @@ class AgentLoop:
                         campus_repairs += 1
                         conversation.extend([{'role': 'assistant', 'content': segment[:1200]},
                             {'role': 'user', 'content': '本轮结构化图书馆业务尚未取得核验成功结果。只使用campus_library_query及对应结构化提议；'
+                             'availability用area精确切换区域，page只在当前区域分页，不能切换区域。优先查询用户指定区域，'
+                             '未指定时可复用本人记录返回的区域；目标区域尚未核验不能声称全无空位。继续已授权只读补查，不询问是否继续；'
                              '已经提交但结果未知时只查询原目标，不重复提交。不得读取DOM、点击或填写网页；真实阻塞请说明未完成，不用计划文字结束。'}])
                         if event_callback is not None:
                             event_callback('response_reset', {})
@@ -1509,6 +1549,14 @@ class AgentLoop:
                 loss_cancel_attempt = False
                 try:
                     arguments = self._parse_arguments(raw_arguments)
+                    if scope.kind == 'campus_facilities' and name == 'campus_library_query':
+                        from .facilities_intent import library_booking_date, library_seat_booking_requested, library_write_requested
+                        if (library_seat_booking_requested(scope.query)
+                                and library_write_requested(scope.query) is None
+                                and arguments.get('action', 'bookings') == 'bookings'):
+                            requested_day = library_booking_date(scope.query, self._local_now())
+                            if requested_day:
+                                arguments['date'] = requested_day
                     if name == "search_compiled_knowledge" and arguments.get("query") and not knowledge_route.enabled:
                         arguments.setdefault("fallback_reason", "wiki_tool_unavailable")
                     knowledge_route.guard(name, arguments)
