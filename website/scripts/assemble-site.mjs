@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { splitFontResources } from './split-font-resources.mjs';
-import { enhanceSkillMarket } from './enhance-skill-market.mjs';
+import { enhanceSkillMarket, enhanceSiteNavigation } from './enhance-skill-market.mjs';
 
 const repo = path.resolve(import.meta.dirname, '../..');
 const dist = path.join(repo, 'dashboard-web/storybook-static');
@@ -30,6 +30,8 @@ const preview = path.join(dist, 'iframe.html');
 const redirect = '<script>if(new URLSearchParams(location.search).get("id")==="产品展示-产品与组件--showcase")location.replace("./index.html");</script>';
 const previewHtml = fs.readFileSync(preview, 'utf8');
 if (!previewHtml.includes(redirect)) fs.writeFileSync(preview, previewHtml.replace('<head>', '<head>' + redirect));
+fs.writeFileSync(path.join(dist, 'components.html'), enhanceSiteNavigation(fs.readFileSync(path.join(dist, 'components.html'), 'utf8')));
+fs.writeFileSync(preview, enhanceSiteNavigation(fs.readFileSync(preview, 'utf8')));
 fs.writeFileSync(path.join(dist, 'index.html'), html);
 fs.writeFileSync(path.join(dist, 'brief.html'), html);
 for (const filename of assets) {

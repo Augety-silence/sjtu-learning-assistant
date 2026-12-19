@@ -69,10 +69,10 @@
       if (runtimeBase) runtimeBase.href = base.href;
       // 原运行时使用 document.open/write 重建页面，市场资源在新文档中重新接入。
       const marketStyle = document.createElement('link');
-      marketStyle.rel = 'stylesheet'; marketStyle.href = new URL('market-entry.css?v=20261219-1', base).href;
+      marketStyle.rel = 'stylesheet'; marketStyle.href = new URL('market-entry.css?v=20261219-nav-1', base).href;
       document.head.append(marketStyle);
       const marketScript = document.createElement('script');
-      marketScript.src = new URL('market-entry.js?v=20261219-2', base).href;
+      marketScript.src = new URL('market-entry.js?v=20261219-nav-1', base).href;
       document.head.append(marketScript);
       metrics.runtimeReturnedMs = performance.now();
       const deadline = performance.now() + 20000;

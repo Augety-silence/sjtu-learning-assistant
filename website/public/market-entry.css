@@ -1,2 +1,14 @@
-.story-header .skill-market-entry{margin-left:auto;display:inline-flex;align-items:center;gap:8px;font-size:14px;line-height:1.5;min-height:40px;padding:8px 14px;border:1px solid #d7d7d7;border-radius:6px;color:#171717;text-decoration:none;background:#fff;white-space:nowrap}.story-header .skill-market-entry:hover{background:#f4f4f4}.story-header .skill-market-entry:focus-visible{outline:2px solid #171717;outline-offset:3px}.story-header .skill-market-entry svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}@media(max-width:600px){.story-header .skill-market-entry{font-size:12px;min-height:36px;padding:6px 9px}}
-@media(max-width:760px){.story-header.has-story-pagination>.skill-market-entry{display:none}}
+/* 与市场页一致的三项导航，作用域限定到网站页头。 */
+.story-header.sjtu-unified-header{display:flex!important;align-items:center;flex-wrap:wrap;height:auto!important;min-height:72px;gap:12px 24px;padding:12px 5vw!important;box-sizing:border-box;background:#fff;border-bottom:1px solid #e5e5e5;z-index:30}
+.story-header>.sjtu-site-nav{display:flex!important;position:static!important;align-items:center;justify-content:flex-end;gap:30px;margin-left:auto;flex-shrink:0;width:auto;padding:0;background:none;box-shadow:none;border:0}
+.story-header>.sjtu-site-nav>a{display:inline-flex!important;align-items:center;min-height:44px;padding:8px 0;color:#626262;font:400 14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans CJK SC",sans-serif;white-space:nowrap;text-decoration:none;border:0;border-radius:0;background:none;box-sizing:border-box}
+.story-header>.sjtu-site-nav>a[aria-current=page]{color:#171717;font-weight:600;border-bottom:1px solid #171717}
+.story-header>.sjtu-site-nav>a:hover{color:#171717}
+.story-header>.sjtu-site-nav>a:focus-visible{outline:2px solid #171717;outline-offset:4px}
+.sjtu-site-brand{display:flex;align-items:center;gap:12px;color:#171717;text-decoration:none;white-space:nowrap;font:500 14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
+.sjtu-site-brand strong{font-size:16px;font-weight:650}
+.sjtu-has-standalone-nav{padding-top:var(--sjtu-nav-height,72px)!important;box-sizing:border-box}
+.sjtu-standalone-header{position:fixed;top:0;left:0;right:0;width:100%}
+.sjtu-has-standalone-nav>#root,.sjtu-has-standalone-nav>#storybook-root{position:relative!important;top:auto!important;height:calc(100vh - var(--sjtu-nav-height,72px))!important;transform:translateZ(0);isolation:isolate}
+@media(max-width:1100px){.story-header.sjtu-unified-header:not(.site-header)>.sjtu-site-nav{flex-basis:100%;justify-content:flex-end}}
+@media(max-width:600px){.story-header.sjtu-unified-header{gap:6px 12px;padding:10px 20px!important}.story-header>.sjtu-site-nav{flex-basis:100%;justify-content:space-between;gap:16px;margin-left:0}.story-header>.sjtu-site-nav>a{font-size:13px;min-height:40px}.story-header.sjtu-unified-header:not(.site-header)>.sjtu-site-nav{justify-content:space-between}}
