@@ -207,3 +207,16 @@ class WindowsCampusBuildGateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_captured_native_diagnostics_are_bounded_and_redacted(capsys):
+    rows = [dict(type='windows_campus_initial_check', step='navigation_failed',
+                 phase='failed', core_present=True, session_ready=False, elapsed_ms=123,
+                 url='https://private.invalid/?token=secret', error='private-secret', pending_count=999999),
+            dict(type='windows_campus_surface_check', step='window_open', placement='detached',
+                 surface_mode='window', popup_count=1, popup_ready=True, window_visible=True)]
+    gate.print_native_checks('private-secret\n' + '\n'.join(json.dumps(row) for row in rows))
+    output = capsys.readouterr().out
+    assert 'private' not in output and 'secret' not in output and '999999' not in output
+    actual = [json.loads(line) for line in output.splitlines()]
+    assert actual[0]['core_present'] is True and actual[1]['placement'] == 'detached'

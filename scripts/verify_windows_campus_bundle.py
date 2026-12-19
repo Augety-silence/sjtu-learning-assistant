@@ -159,6 +159,42 @@ def validate_report(value):
     return value
 
 
+def print_native_checks(raw):
+    """只公开有限的原生准备状态，不打印捕获输出中的地址、路径或异常正文。"""
+    if type(raw) is not str: return
+    steps = {'core_ready','session_wait','session_ready','session_failed','navigation_dispatch',
+        'navigation_ready','navigation_failed','background_popup','window_open','window_close',
+        'window_reopen','embedded_restore','user_click','popup_ready','popup_session','popup_close',
+        'popup_embedded_restore','history_forward','history_back'}
+    phases = {'opening','loaded','authenticating','failed','blocked','clearing','cleared','closed','unknown'}
+    web_errors = {'Unknown','ConnectionAborted','ConnectionReset','Disconnected','HostNameNotResolved',
+        'CannotConnect','Timeout','OperationCanceled','RedirectFailed','UnexpectedError',
+        'CertificateCommonNameIsIncorrect','CertificateExpired','CertificateIsInvalid','CertificateRevoked',
+        'ClientCertificateContainsErrors','ValidAuthenticationCredentialsRequired','ValidProxyAuthenticationRequired',
+        'ErrorHttpInvalidServerResponse','unknown'}
+    booleans = {'core_present','session_ready','stopping','clearing','navigation_seen','navigation_success',
+        'login_requested','first_requested','popup_ready','window_visible'}
+    integers = {'elapsed_ms','pending_count','request_allowed','request_blocked','popup_count'}
+    emitted = 0
+    for line in raw[:256000].splitlines():
+        if len(line) > 4096: continue
+        try: value = json.loads(line)
+        except (ValueError, TypeError): continue
+        if type(value) is not dict or value.get('type') not in {'windows_campus_initial_check','windows_campus_surface_check'} or value.get('step') not in steps: continue
+        safe = {'type': value['type'], 'step': value['step']}
+        for key in booleans:
+            if type(value.get(key)) is bool: safe[key] = value[key]
+        for key in integers:
+            if type(value.get(key)) is int and 0 <= value[key] <= 75000: safe[key] = value[key]
+        if value.get('phase') in phases: safe['phase'] = value['phase']
+        if value.get('web_error') in web_errors: safe['web_error'] = value['web_error']
+        if value.get('placement') in {'embedded','detached','hidden','unknown'}: safe['placement'] = value['placement']
+        if value.get('surface_mode') in {'embedded','window','hidden','unknown'}: safe['surface_mode'] = value['surface_mode']
+        print(json.dumps(safe, ensure_ascii=False, sort_keys=True))
+        emitted += 1
+        if emitted >= 64: break
+
+
 def verify_bundle(executable, *, output=None, native_output=None, runner=subprocess.run):
     if sys.platform != "win32":
         raise ValueError("Windows 校园浏览器安装包必须在 Windows 上验收")
@@ -181,6 +217,7 @@ def verify_bundle(executable, *, output=None, native_output=None, runner=subproc
             completed = runner([str(executable), "--windows-campus-self-test", "--output", str(report)], cwd=private, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=95)
         except subprocess.TimeoutExpired:
             raise ValueError("Windows 原生校园浏览器验收超时") from None
+        print_native_checks(getattr(completed, 'stdout', None))
         if native_output is not None and not report.is_symlink() and report.is_file() and 0 < report.stat().st_size <= 8192:
             try:
                 native = validate_report_shape(json.loads(report.read_text(encoding="utf-8")))

@@ -133,6 +133,11 @@ jobs:
           .venv/bin/python -m pip install -r requirements-dev.txt
           .venv/bin/python scripts/build_campus_web.py --output build/native/campus_web_callbacks.dylib
           .venv/bin/python scripts/verify_campus_popups_macos.py --output "$RUNNER_TEMP/campus-popup-source.json"
+      - name: Reuse the pinned and natively verified Mac media component
+        run: |
+          .venv/bin/python scripts/reuse_verified_macos_ffmpeg.py --archive "$RUNNER_TEMP/macos-pinned.zip" --stage "$RUNNER_TEMP/ffmpeg"
+          echo "SJTU_FFMPEG_STAGE=$RUNNER_TEMP/ffmpeg" >> "$GITHUB_ENV"
+          echo "SJTU_FFMPEG_SKIP_BUILD=1" >> "$GITHUB_ENV"
       - name: Build with full regression and package gates
         run: |
           scripts/build_macos_app.sh

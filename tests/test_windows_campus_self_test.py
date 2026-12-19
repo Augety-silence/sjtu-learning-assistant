@@ -39,6 +39,66 @@ class CoreEvent:
 
 
 class WindowsCampusSelfTestTests(unittest.TestCase):
+    def test_initial_snapshot_excludes_private_text_and_limits_counters(self):
+        browser=SimpleNamespace(core=object(),session_ready=True,stopping=False,clearing=False,
+            phase='loaded',session_pending=[{}]*40,url='https://private.invalid/?token=private-cookie')
+        output=io.StringIO()
+        with patch.object(sys,'stdout',output):
+            native_test._initial_trace('navigation_failed',browser,time.monotonic(),
+                SimpleNamespace(requests=['/login','/first']),dict(allowed=20000,blocked=0),
+                dict(seen=True,success=False,error='private-cookie'))
+        value=json.loads(output.getvalue())
+        self.assertEqual(32,value['pending_count'])
+        self.assertEqual(10000,value['request_allowed'])
+        self.assertEqual('unknown',value['web_error'])
+        self.assertTrue(value['first_requested'])
+        self.assertNotIn('private',output.getvalue())
+
+    def test_session_ready_is_required_before_first_navigation_budget_starts(self):
+        browser=SimpleNamespace(core=None,session_ready=False,stopping=False,clearing=False,
+            phase='opening',session_pending=[])
+        def wait(predicate):
+            self.assertFalse(predicate())
+            browser.core=object()
+            self.assertFalse(predicate())
+            browser.session_ready=True
+            self.assertTrue(predicate())
+        with patch.object(native_test,'_on_ui',side_effect=lambda host,operation,diagnostics:operation()), \
+             patch.object(native_test,'_wait',side_effect=wait),patch.object(native_test,'_trace') as trace:
+            native_test._wait_native_session(object(),browser,native_test._Diagnostics())
+        self.assertEqual(['session_wait','session_ready'],[call.args[0]['step'] for call in trace.call_args_list])
+
+    def test_failed_session_is_not_waited_or_retried_as_a_navigation(self):
+        browser=SimpleNamespace(core=object(),session_ready=False,stopping=True,clearing=False,
+            phase='failed',session_pending=[])
+        with patch.object(native_test,'_on_ui',side_effect=lambda host,operation,diagnostics:operation()), \
+             patch.object(native_test,'_trace') as trace,self.assertRaises(RuntimeError):
+            native_test._wait_native_session(object(),browser,native_test._Diagnostics())
+        self.assertEqual(['session_wait','session_failed'],[call.args[0]['step'] for call in trace.call_args_list])
+
+    def test_windowed_trace_uses_inherited_stdout_when_python_stream_is_missing(self):
+        with patch.object(sys,'stdout',None),patch.object(native_test.os,'write') as write:
+            native_test._trace(dict(type='windows_campus_initial_check',step='core_ready'))
+        self.assertEqual(1,write.call_args.args[0])
+        self.assertEqual('core_ready',json.loads(write.call_args.args[1])['step'])
+
+    def test_diagnostic_stream_failure_cannot_fail_the_native_checks(self):
+        from unittest.mock import Mock
+        stream=SimpleNamespace(write=Mock(side_effect=OSError('synthetic-closed-pipe')),flush=Mock())
+        with patch.object(sys,'stdout',stream),patch.object(native_test.os,'write',side_effect=OSError()), \
+             patch.object(sys,'platform','linux'):
+            native_test._trace(dict(type='windows_campus_initial_check',step='core_ready'))
+
+    def test_first_failure_reason_survives_host_close_and_cleanup(self):
+        value={'reason':'timeout'}
+        native_test._retain_failure(value,'shutdown_failed')
+        native_test._retain_failure(value,'native_startup_failed')
+        self.assertEqual('timeout',value['reason'])
+        value={'reason':'ok'}
+        native_test._retain_failure(value,'shutdown_failed')
+        native_test._retain_failure(value,'native_startup_failed')
+        self.assertEqual('shutdown_failed',value['reason'])
+
     def test_surface_trace_is_fixed_and_contains_no_page_cookie_or_draft(self):
         browser=SimpleNamespace(surface_window=SimpleNamespace(IsDisposed=False,Visible=True),
             placement='detached',surface_mode='window',_popups=[{'ready':False} for _ in range(6)],

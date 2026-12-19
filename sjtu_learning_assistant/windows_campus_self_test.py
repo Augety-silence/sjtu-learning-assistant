@@ -38,6 +38,11 @@ DIAGNOSTIC_STAGES = frozenset((
 ))
 ERROR_TYPES = frozenset(("none", "TimeoutError", "RuntimeError", "OSError",
                          "ValueError", "TypeError", "AttributeError", "unknown"))
+NAVIGATION_ERRORS = frozenset(('Unknown','ConnectionAborted','ConnectionReset','Disconnected','HostNameNotResolved',
+    'CannotConnect','Timeout','OperationCanceled','RedirectFailed','UnexpectedError',
+    'CertificateCommonNameIsIncorrect','CertificateExpired','CertificateIsInvalid','CertificateRevoked',
+    'ClientCertificateContainsErrors','ValidAuthenticationCredentialsRequired','ValidProxyAuthenticationRequired',
+    'ErrorHttpInvalidServerResponse'))
 
 
 class _Diagnostics:
@@ -309,6 +314,81 @@ def _wait(predicate, timeout=10.0):
     raise TimeoutError("合成原生验收超时")
 
 
+def _trace(value):
+    """只写固定诊断；windowed冻结EXE也保留继承的stdout管道。"""
+    raw = (json.dumps(value) + '\n').encode('utf-8')
+    if sys.stdout is not None:
+        try:
+            print(raw.decode('utf-8'),end='',flush=True)
+            return
+        except Exception:
+            pass
+    try:
+        os.write(1,raw)
+        return
+    except OSError:
+        pass
+    if sys.platform != 'win32': return
+    try:
+        import ctypes
+        from ctypes import wintypes
+        kernel = ctypes.WinDLL('kernel32',use_last_error=True)
+        kernel.GetStdHandle.argtypes = [wintypes.DWORD]
+        kernel.GetStdHandle.restype = wintypes.HANDLE
+        kernel.WriteFile.argtypes = [wintypes.HANDLE,wintypes.LPVOID,wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),wintypes.LPVOID]
+        kernel.WriteFile.restype = wintypes.BOOL
+        handle = kernel.GetStdHandle(-11)
+        if handle in (None,0,ctypes.c_void_p(-1).value): return
+        buffer = ctypes.create_string_buffer(raw)
+        written = wintypes.DWORD()
+        kernel.WriteFile(handle,buffer,len(raw),ctypes.byref(written),None)
+    except Exception:
+        pass
+
+
+def _initial_trace(step,browser,started,fixture=None,guard=None,progress=None):
+    if step not in {'core_ready','session_wait','session_ready','session_failed',
+            'navigation_dispatch','navigation_ready','navigation_failed'}:
+        raise ValueError('原生初始验收步骤无效')
+    guard,progress = guard or {},progress or {}
+    phase = browser.phase if browser.phase in {'opening','loaded','authenticating','failed','blocked','clearing','cleared','closed'} else 'unknown'
+    requests = fixture.requests if fixture is not None else ()
+    _trace(dict(type='windows_campus_initial_check',step=step,phase=phase,
+        elapsed_ms=min(75000,max(0,round((time.monotonic()-started)*1000))),
+        core_present=browser.core is not None,session_ready=bool(browser.session_ready),
+        stopping=bool(browser.stopping),clearing=bool(browser.clearing),
+        pending_count=min(32,len(browser.session_pending)),
+        navigation_seen=bool(progress.get('seen')),navigation_success=bool(progress.get('success')),
+        web_error=progress.get('error') if progress.get('error') in NAVIGATION_ERRORS else 'unknown',
+        login_requested='/login' in requests,first_requested='/first' in requests,
+        request_allowed=min(10000,max(0,guard.get('allowed',0))),
+        request_blocked=min(10000,max(0,guard.get('blocked',0)))))
+
+
+def _wait_native_session(host,browser,diagnostics):
+    """Cookie恢复单独验收；尚未就绪的命令不能提前占用页面导航期限。"""
+    started=time.monotonic()
+    trace=lambda step:_on_ui(host,lambda:_initial_trace(step,browser,started),diagnostics)
+    trace('session_wait')
+    def ready():
+        def read():
+            if browser.stopping or browser.phase in {'failed','blocked'}:
+                raise RuntimeError('原生网页会话初始化失败')
+            return browser.core is not None and browser.session_ready
+        return _on_ui(host,read,diagnostics)
+    try:
+        _wait(ready)
+    except Exception:
+        trace('session_failed')
+        raise
+    trace('session_ready')
+
+
+def _retain_failure(result,reason):
+    if result.get('reason')=='ok': result['reason']=reason
+
+
 def _on_ui(host, operation, diagnostics=None, timeout=5.0):
     from System import Action
     result = []
@@ -486,10 +566,10 @@ def _surface_trace(step, browser):
     popups = getattr(browser, '_popups', ())
     placement = browser.placement if browser.placement in {'embedded','detached','hidden'} else 'unknown'
     mode = browser.surface_mode if browser.surface_mode in {'embedded','window','hidden'} else 'unknown'
-    print(json.dumps(dict(type='windows_campus_surface_check',step=step,
+    _trace(dict(type='windows_campus_surface_check',step=step,
         placement=placement,surface_mode=mode,popup_count=min(4,len(popups)),
         popup_ready=any(bool(item.get('ready')) for item in popups),
-        window_visible=bool(form is not None and not form.IsDisposed and form.Visible))),flush=True)
+        window_visible=bool(form is not None and not form.IsDisposed and form.Visible)))
 
 
 class _Fixture:
@@ -564,12 +644,15 @@ def _exercise(root, window, fixture, checks, host, diagnostics):
         browser = process.browser
         diagnostics.mark("native_core")
         _wait(lambda: run_ui(lambda: browser.web.CoreWebView2 is not None))
+        run_ui(lambda:_initial_trace('core_ready',browser,time.monotonic()))
+        _wait_native_session(host,browser,diagnostics)
         checks["native_created"] = service.supported is True and run_ui(lambda: Application.OpenForms.Count == 1)
         service.processes["default"] = process
         service.states["default"] = {"phase": "opening", "site": "web", "host": ""}
         threading.Thread(target=service._read_events, args=("default", process), daemon=True).start()
 
         guard = {"installed": False, "allowed": 0, "blocked": 0}
+        progress = dict(seen=False,success=False,error='unknown')
 
         def install_guard():
             core = browser.web.CoreWebView2
@@ -584,14 +667,33 @@ def _exercise(root, window, fixture, checks, host, diagnostics):
 
             core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All)
             core.WebResourceRequested += requested
+            def completed(sender,args):
+                error=str(getattr(args,'WebErrorStatus','Unknown'))
+                progress.update(seen=True,success=bool(args.IsSuccess),error=error if error in NAVIGATION_ERRORS else 'unknown')
+            browser.web.NavigationCompleted += completed
             browser._synthetic_request_guard = requested
+            browser._synthetic_navigation_probe = completed
             guard["installed"] = True
 
         run_ui(install_guard)
         reason = "navigation_failed"
         diagnostics.mark("navigation")
+        navigation_started=time.monotonic()
+        trace_navigation=lambda step:run_ui(lambda:_initial_trace(step,browser,navigation_started,fixture,guard,progress))
+        trace_navigation('navigation_dispatch')
         service.navigate("web", "default", "url", fixture.url + "/login")
-        _wait(lambda: any(row.get("phase") == "loaded" for row in service.status()["states"]))
+        def loaded():
+            phase=run_ui(lambda:browser.phase)
+            if phase in {'failed','blocked'} or process.poll() is not None:
+                raise RuntimeError('合成页面首次导航失败')
+            return progress['seen'] and progress['success'] and '/first' in fixture.requests and any(
+                row.get('phase')=='loaded' for row in service.status()['states'])
+        try:
+            _wait(loaded)
+        except Exception:
+            trace_navigation('navigation_failed')
+            raise
+        trace_navigation('navigation_ready')
         checks["navigation_completed"] = True
         diagnostics.mark("document")
         trace_surface('background_popup')
@@ -827,14 +929,14 @@ def run_self_test(output: Path) -> int:
                         _close_host(host, diagnostics, host_trace)
                     except Exception as error:
                         diagnostics.failed(error)
-                        result["reason"] = "shutdown_failed"
+                        _retain_failure(result,'shutdown_failed')
 
         # This profile is temporary and isolated. Avoid pywebview's private-mode
         # cookie clearing during an early close before its main Core initializes.
         webview.start(worker, gui="edgechromium", private_mode=False, storage_path=str(root / "host-profile"), debug=False, http_server=False)
     except Exception as error:
         diagnostics.failed(error)
-        result["reason"] = "native_startup_failed"
+        _retain_failure(result,'native_startup_failed')
     finally:
         watchdog.cancel()
         host_trace.detach()
@@ -848,7 +950,7 @@ def run_self_test(output: Path) -> int:
             except OSError:
                 if time.monotonic() >= deadline:
                     diagnostics.failed(OSError())
-                    result["reason"] = "shutdown_failed"
+                    _retain_failure(result,'shutdown_failed')
                     break
                 time.sleep(0.1)
         for key, previous in environment.items():
