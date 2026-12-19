@@ -1,0 +1,125 @@
+name: Windows Canvas sync preview
+
+on:
+  push:
+    branches:
+      - aime/1797486194-wiki-retrieval
+    paths:
+      - .github/workflows/windows-canvas-preview.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-canvas-preview-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: utf-8
+
+jobs:
+  windows-preview:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - name: Preserve the verified FFmpeg recipe bytes
+        shell: pwsh
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+            requirements-windows.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.0
+          cache: npm
+          cache-dependency-path: dashboard-web/package-lock.json
+      - name: Install native test and packaging dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m venv .venv
+          & .venv/Scripts/python.exe -m pip install -r requirements-dev.txt -r requirements-windows.txt
+      - name: Check background credentials and token replacement on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          & .venv/Scripts/python.exe -m pytest -q --junitxml=windows-canvas-tests.xml `
+            tests/test_frozen_sync_credentials.py tests/test_canvas_credentials_diagnostics.py `
+            tests/test_version_profiles.py tests/test_mainline_profile_seed.py `
+            tests/test_frozen_credentials.py tests/test_local_credential_store.py `
+            tests/test_unified_keychain.py tests/test_credential_migration.py `
+            tests/test_desktop_app.py::DesktopBackgroundSyncTests `
+            tests/test_canvas_client.py tests/test_sync_diagnostics.py tests/test_diagnostic_bundle.py
+      - name: Reuse the pinned and natively verified FFmpeg distribution
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          & .venv/Scripts/python.exe scripts/reuse_verified_windows_ffmpeg.py `
+            --stage "$env:RUNNER_TEMP/canvas-ffmpeg" --archive "$env:RUNNER_TEMP/canvas-ffmpeg.zip"
+          "SJTU_FFMPEG_STAGE=$env:RUNNER_TEMP/canvas-ffmpeg" >> $env:GITHUB_ENV
+          "SJTU_FFMPEG_SKIP_BUILD=1" >> $env:GITHUB_ENV
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --yes --no-progress
+      - name: Build and verify the real Windows EXE and installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          ./scripts/build_windows_app.ps1
+      - name: Preserve native checks and distributables
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-canvas-preview-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            windows-canvas-tests.xml
+            build/credential-storage-native.json
+            build/windows-normal-startup.json
+            build/windows-setup-native.json
+            build/windows-campus-native.json
+            build/windows-campus-native-report.json
+            build/runtime-logs-native.json
+            build/windows-asr-native.json
+            dist/SJTU-Learning-Assistant-*-Windows-x64-Setup.exe
+            dist/SJTU-Learning-Assistant-*-Windows-x64-Setup.exe.sha256
+            dist/SJTU-Learning-Assistant-*-Windows-x64-portable.zip
+            dist/SJTU-Learning-Assistant-*-Windows-x64-portable.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
+      - name: Publish a separate Windows verification prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $Version = (& .venv/Scripts/python.exe -c "from sjtu_learning_assistant import __version__; print(__version__)").Trim()
+          $Tag = "windows-canvas-sync-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $Assets = @(
+            "dist/SJTU-Learning-Assistant-$Version-Windows-x64-Setup.exe",
+            "dist/SJTU-Learning-Assistant-$Version-Windows-x64-Setup.exe.sha256",
+            "dist/SJTU-Learning-Assistant-$Version-Windows-x64-portable.zip",
+            "dist/SJTU-Learning-Assistant-$Version-Windows-x64-portable.zip.sha256"
+          )
+          foreach ($Asset in $Assets) {
+            if (-not (Test-Path -LiteralPath $Asset -PathType Leaf)) { throw "Missing preview asset" }
+          }
+          gh release create $Tag @Assets --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA `
+            --prerelease --latest=false --title "$Version Windows Canvas 同步临时验证版" `
+            --notes-file docs/development/windows-canvas-preview.md
+          "### Windows Canvas 临时验证版" >> $env:GITHUB_STEP_SUMMARY
+          "https://github.com/$env:GITHUB_REPOSITORY/releases/tag/$Tag" >> $env:GITHUB_STEP_SUMMARY

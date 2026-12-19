@@ -34,10 +34,14 @@ _cached_token: str | None = None
 class CanvasCheckError(RuntimeError):
     """A user-facing error raised during Canvas synchronization."""
 
-    def __init__(self, message: str, *, status_code: int | None = None) -> None:
+    def __init__(self, message: str, *, status_code: int | None = None, code: str | None = None) -> None:
         super().__init__(message)
         # HTTP status (401/403/429/5xx) so callers can tell re-auth, skip and retry apart.
         self.status_code = status_code
+        self.code = code if code in {
+            "canvas_credentials_missing", "canvas_credential_store_unavailable",
+            "canvas_dependency_unavailable",
+        } else None
 
 
 @dataclass(frozen=True)
@@ -103,7 +107,8 @@ def load_keyring_module():
         from keyring.errors import KeyringError  # type: ignore[import-not-found]
     except ImportError as exc:
         raise CanvasCheckError(
-            "缺少 keyring 依赖。请先运行：python3 -m pip install -r requirements.txt"
+            "缺少 keyring 依赖。请先运行：python3 -m pip install -r requirements.txt",
+            code="canvas_dependency_unavailable",
         ) from exc
     from sjtu_learning_assistant.unified_keychain import platform_keyring
     return platform_keyring(keyring), KeyringError
@@ -128,7 +133,8 @@ def get_saved_token() -> str | None:
         except KeyringError as exc:
             raise CanvasCheckError(
                 f"无法从 {credential_storage_name()} 读取 Canvas Access Token。"
-                f"{keyring_backend_hint(exc)}请在设置 → 连接配置中迁移并重新授权。"
+                f"{keyring_backend_hint(exc)}请在设置 → 连接配置中迁移并重新授权。",
+                code="canvas_credential_store_unavailable",
             ) from exc
         if not stored:
             return None
@@ -144,7 +150,8 @@ def get_token(use_keychain: bool, *, interactive: bool = True) -> tuple[str, boo
         except CanvasCheckError as exc:
             if not interactive:
                 raise CanvasCheckError(
-                    "无法读取系统凭据库中的 Canvas Access Token，请在设置中重新保存后重试。"
+                    "无法读取系统凭据库中的 Canvas Access Token，请在设置中重新保存后重试。",
+                    code="canvas_credential_store_unavailable",
                 ) from exc
             print(f"提示：暂时无法读取 {credential_storage_name()}，将改为安全输入（{exc}）。")
         else:
@@ -153,7 +160,8 @@ def get_token(use_keychain: bool, *, interactive: bool = True) -> tuple[str, boo
                 return stored, True
 
     if not interactive or sys.stdin is None:
-        raise CanvasCheckError("尚未保存 Canvas Access Token，请在设置中配置后重试。")
+        raise CanvasCheckError("尚未保存 Canvas Access Token，请在设置中配置后重试。",
+                               code="canvas_credentials_missing")
     try:
         token = getpass.getpass("请输入 Canvas Access Token（输入内容不会显示）：").strip()
     except (EOFError, KeyboardInterrupt) as exc:

@@ -224,6 +224,9 @@ def _safe_error_details(value: object) -> dict[str, str] | None:
     message = str(value)
     code = "unspecified"
     for needle, label in (
+        ("尚未保存 Canvas Access Token", "canvas_credentials_missing"),
+        ("无法读取系统凭据库中的 Canvas Access Token", "canvas_credential_store_unavailable"),
+        ("缺少 keyring 依赖", "canvas_dependency_unavailable"),
         ("尚未保存邮箱密码", "mail_credentials_missing"),
         ("无法读取系统凭据库", "credential_store_unavailable"),
         ("TLS", "tls_failure"),
@@ -563,6 +566,9 @@ class DiagnosticBundleService:
                     name = item.get("type")
                     clean = {"type": name if isinstance(name, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", name) else "Exception"}
                     clean.update({key: item[key] for key in ("errno", "winerror", "verify_code", "status_code") if type(item.get(key)) is int})
+                    if item.get("code") in ("canvas_credentials_missing", "canvas_credential_store_unavailable",
+                                            "canvas_dependency_unavailable"):
+                        clean["code"] = item["code"]
                     safe["exception_chain"].append(clean)
             lines.append(json.dumps(safe, ensure_ascii=False))
         return "\n".join(lines) + ("\n" if lines else "")

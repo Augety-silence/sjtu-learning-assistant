@@ -90,6 +90,18 @@ def bootstrap(version, root=None, *, migrate_legacy=True):
 
 def runtime_entry():
     from . import __version__
+    if getattr(sys, 'frozen', False) and sys.argv[1:2] == ['--background-sync']:
+        root = os.environ.get('SJTU_VERSION_ROOT')
+        if not root:
+            active = os.environ.get('SJTU_APP_SUPPORT_DIR')
+            if active:
+                profile = Path(active)
+                if profile.parent.name == 'version-profiles' and profile.name == version_line(__version__):
+                    root = profile.parent.parent
+        # 同步子进程没有继承主进程的 keyring 对象，须在导入应用前重新安装。
+        # 沿用共享根；后台不触发旧系统凭据迁移或交互授权。
+        bootstrap(__version__, root, migrate_legacy=False)
+        return
     if sys.argv[1:2] == ['--credential-storage-check']:
         import argparse
         from .credential_diagnostic import credential_storage_report, default_shared_root

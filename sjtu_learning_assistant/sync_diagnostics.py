@@ -31,6 +31,12 @@ def exception_metadata(exc: BaseException) -> dict:
         seen.add(id(current))
         name = type(current).__name__
         item = {"type": name if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", name) else "Exception"}
+        code = getattr(current, "code", None)
+        if type(code) is str and code in {
+            "canvas_credentials_missing", "canvas_credential_store_unavailable",
+            "canvas_dependency_unavailable",
+        }:
+            item["code"] = code
         for field in ("errno", "winerror", "verify_code", "status_code"):
             value = getattr(current, field, None)
             if field == "status_code" and value is None:
