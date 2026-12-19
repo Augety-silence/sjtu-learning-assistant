@@ -58,6 +58,13 @@
       metrics.state = 'starting'; metrics.runtimeStartMs = performance.now();
       if (pendingHash) history.replaceState(history.state, '', location.pathname + location.search + pendingHash);
       window.__SJTU_BOOT_GALLERY__(resources);
+      // 原运行时使用 document.open/write 重建页面，市场资源在新文档中重新接入。
+      const marketStyle = document.createElement('link');
+      marketStyle.rel = 'stylesheet'; marketStyle.href = new URL('market-entry.css?v=20261219-1', base).href;
+      document.head.append(marketStyle);
+      const marketScript = document.createElement('script');
+      marketScript.src = new URL('market-entry.js?v=20261219-1', base).href;
+      document.head.append(marketScript);
       metrics.runtimeReturnedMs = performance.now();
       const deadline = performance.now() + 20000;
       while (!window.__SJTU_GALLERY__ || window.__SJTU_SCROLL_SHOWCASE__?.modules?.length !== 12) {
