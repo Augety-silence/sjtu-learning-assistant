@@ -15,6 +15,8 @@ dashboard-web/node_modules/
 dashboard-web/dist/
 dist/
 build/
+# 网站装配回归生成的压缩副本，不属于发行源码。
+/website/public/story-resources.json.gz
 *.app/
 *.dmg
 packaging/app.ico

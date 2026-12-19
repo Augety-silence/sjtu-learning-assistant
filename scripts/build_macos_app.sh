@@ -49,7 +49,7 @@ clean_packaging_xattrs() {
 "$PYTHON_BIN" -m pip install --upgrade pip
 "$PYTHON_BIN" -m pip install -r requirements-dev.txt
 
-"$PYTHON_BIN" scripts/generate_macos_icon.py
+# 发行构建使用已提交图标；开发时再显式运行生成器。
 npm --prefix dashboard-web ci --no-audit --no-fund
 npm --prefix dashboard-web run test
 npm --prefix dashboard-web run lint

@@ -2,9 +2,13 @@
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'scripts'))
+import prepare_release_evidence as proof
 
 
 class ReleaseMacosRunnerTests(unittest.TestCase):
@@ -52,6 +56,39 @@ class ReleaseMacosRunnerTests(unittest.TestCase):
             self.assertIn("needs." + job + ".result == 'success'", publisher)
         self.assertIn('--release-run "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT"', publisher)
         self.assertIn('default: false', self.source.split('      use_local_macos:\n', 1)[1].split('  push:\n', 1)[0])
+
+    def test_generated_site_gzip_keeps_exact_identity_and_source_changes_still_fail(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / '.gitignore').write_bytes((ROOT / '.gitignore').read_bytes())
+            source = root / 'sjtu_learning_assistant/__init__.py'
+            source.parent.mkdir()
+            source.write_text('__version__ = "2.1.7"\n')
+            public = root / 'website/public'
+            public.mkdir(parents=True)
+            icon = root / 'packaging/app.icns'
+            icon.parent.mkdir()
+            icon.write_bytes(b'synthetic checked-in icon')
+            def git(*arguments):
+                return subprocess.check_output(('git', '-C', str(root), *arguments), text=True).strip()
+            git('init', '--quiet')
+            git('add', '.gitignore', 'sjtu_learning_assistant/__init__.py', 'packaging/app.icns')
+            git('-c', 'user.name=Release Test', '-c', 'user.email=release-test@localhost',
+                'commit', '--quiet', '-m', 'synthetic source fixture')
+            commit = git('rev-parse', 'HEAD')
+            tag = 'v2.1.7-library-ci-clean'
+            git('tag', tag)
+            (public / 'story-resources.json.gz').write_bytes(b'synthetic generated gzip')
+            with patch.object(proof, 'ROOT', root), patch.object(proof, 'CODE_PATHS', ('sjtu_learning_assistant/__init__.py',)):
+                self.assertEqual('2.1.7', proof.validate_identity(tag, commit)[0])
+                unreviewed = public / 'unreviewed.py'
+                unreviewed.write_text('unexpected source\n')
+                with self.assertRaisesRegex(ValueError, 'tracked modifications or untracked source files'):
+                    proof.validate_identity(tag, commit)
+                unreviewed.unlink()
+                icon.write_bytes(b'modified tracked icon')
+                with self.assertRaisesRegex(ValueError, 'tracked modifications or untracked source files'):
+                    proof.validate_identity(tag, commit)
 
 
 if __name__ == '__main__':

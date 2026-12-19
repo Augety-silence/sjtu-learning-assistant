@@ -1,5 +1,6 @@
 """固定发行复用必须拒绝错误归档和模糊的组件目录。"""
 import hashlib
+import os
 from pathlib import Path
 import zipfile
 
@@ -26,8 +27,10 @@ def test_verified_archive_retains_recipe_source_license_and_executable(tmp_path,
     archive = archive_fixture(tmp_path, monkeypatch)
     stage = tmp_path / 'ffmpeg'
     reuse.extract_verified(archive, stage, root=tmp_path)
-    assert (stage / 'bin/ffmpeg').stat().st_mode & 0o111
-    assert set(str(p.relative_to(stage)) for p in stage.rglob('*') if p.is_file()) == set(reuse.FILES)
+    # Windows 不提供 POSIX 执行位，归档内容检查仍在所有平台执行。
+    if os.name == 'posix':
+        assert (stage / 'bin/ffmpeg').stat().st_mode & 0o111
+    assert {p.relative_to(stage).as_posix() for p in stage.rglob('*') if p.is_file()} == set(reuse.FILES)
 
 
 @pytest.mark.parametrize('fault', ['hash','duplicate','stage_name'])

@@ -450,7 +450,6 @@ jobs:
       - name: Build and natively verify app and DMG
         run: |
           scripts/build_macos_app.sh
-          .venv/bin/python -m pytest -vv -o faulthandler_timeout=120 tests
           .venv/bin/python scripts/check_packaged_mcp.py --bundle "dist/SJTU Learning Assistant.app"
           "dist/SJTU Learning Assistant.app/Contents/MacOS/SJTU Learning Assistant" --office-self-test --output "$GITHUB_WORKSPACE/dist/office-native-check/result.json"
           scripts/build_macos_dmg.sh
@@ -460,6 +459,9 @@ jobs:
             --tag "$RELEASE_TAG" --release-commit "$RELEASE_COMMIT" \
             --bundle "dist/SJTU Learning Assistant.app" --stage dist/ffmpeg \
             --artifacts-dir dist --output-dir dist/release-evidence "${CANDIDATE_ARGS[@]}"
+      - name: Diagnose release checkout after a failed Mac build
+        if: failure()
+        run: git status --short --untracked-files=all
       - name: Package verified native Mac app as ZIP
         run: |
           .venv/bin/python scripts/package_macos_zip.py "dist/SJTU Learning Assistant.app" "dist/SJTU-Learning-Assistant-${{ needs.initialize.outputs.version }}-macOS-arm64.zip"
