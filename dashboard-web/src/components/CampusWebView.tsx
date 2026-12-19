@@ -27,7 +27,7 @@ import { V2Button, V2Dialog } from "@/v2/primitives";
 import "./campus-web.css";
 
 type Site = { id: string; label: string; url: string };
-type Snapshot = CampusBrowserCapability & {
+type Snapshot = Omit<CampusBrowserCapability, "states"> & {
   supported: boolean;
   profiles: { id: string; label: string }[];
   sites: Site[];

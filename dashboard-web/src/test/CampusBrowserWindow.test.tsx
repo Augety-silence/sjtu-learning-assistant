@@ -29,7 +29,7 @@ let states: Array<{
 }>;
 const snapshot = () => ({
   supported: true,
-  presentation: "embedded",
+  presentation: "embedded" as const,
   sites: [
     { id: "questionnaire", label: "交大问卷", url: "https://wj.sjtu.edu.cn" },
   ],

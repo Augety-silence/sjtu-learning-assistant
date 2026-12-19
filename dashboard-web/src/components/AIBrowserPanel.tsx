@@ -40,7 +40,7 @@ type PageState = {
     missing_create_control: boolean;
   };
 };
-type Snapshot = CampusBrowserCapability & {
+type Snapshot = Omit<CampusBrowserCapability, "states"> & {
   supported: boolean;
   sites: { id: string; label: string; url: string }[];
   states: PageState[];

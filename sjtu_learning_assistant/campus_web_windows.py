@@ -372,6 +372,9 @@ class WindowsCampusBrowser:
 
     def _close_surface_window(self, _, args):
         if self.stopping: return
+        reason = getattr(args, 'CloseReason', None)
+        user_closing = getattr(getattr(self.net.forms, 'CloseReason', None), 'UserClosing', None)
+        if reason is not None and user_closing is not None and reason != user_closing: return
         # 保留Form、原始WebView2和草稿；用户再次打开时恢复同一实例。
         args.Cancel = True
         self.hide_primary()

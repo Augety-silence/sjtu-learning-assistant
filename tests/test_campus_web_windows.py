@@ -69,7 +69,8 @@ def net():
         web.CoreWebView2 = SimpleNamespace(Settings=SimpleNamespace(), NewWindowRequested=Event(), WindowCloseRequested=Event())
         return web
     return SimpleNamespace(forms=SimpleNamespace(Panel=Control, Form=Mock(side_effect=Form),
-        DockStyle=SimpleNamespace(**{'Fill':'fill', 'None':'none'}), Application=SimpleNamespace(DoEvents=Mock())),
+        DockStyle=SimpleNamespace(**{'Fill':'fill', 'None':'none'}), CloseReason=SimpleNamespace(UserClosing='user'),
+        Application=SimpleNamespace(DoEvents=Mock())),
         Action=lambda fn: fn, WebView2=make_web, CreationProperties=SimpleNamespace,
         Color=SimpleNamespace(White='white'), Point=lambda x, y: SimpleNamespace(X=x, Y=y),
         Size=lambda w, h: SimpleNamespace(Width=w, Height=h))
@@ -659,6 +660,17 @@ def test_explicit_hidden_waits_for_present_embedded_and_window_resize_is_native_
     assert b.host_container.Parent is b.host_parent and b.placement=='hidden'
     b.mount(dict(x=100,y=100,width=300,height=300),True,detached=True)
     assert b.placement=='embedded'
+
+
+def test_owned_surface_window_does_not_cancel_host_or_system_shutdown():
+    b=browser();b.present_surface('window')
+    for reason in ('owner','windows_shutdown','application_exit'):
+        args=SimpleNamespace(Cancel=False,CloseReason=reason)
+        b._close_surface_window(b.surface_window,args)
+        assert not args.Cancel
+    args=SimpleNamespace(Cancel=False,CloseReason='user')
+    b._close_surface_window(b.surface_window,args)
+    assert args.Cancel and b.placement=='hidden' and not b.surface_window.Visible
 
 
 def test_present_before_session_ready_never_navigates_and_background_open_does_not_focus():
