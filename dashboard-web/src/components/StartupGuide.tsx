@@ -8,6 +8,7 @@ import "./StartupGuide.css";
 
 type VerificationTarget = "browser" | "canvas" | "ai";
 export interface StartupGuideProps {
+  suspended?: boolean;
   initialStep?: number;
   verification?: OnboardingStatus;
   checking?: VerificationTarget | null;
@@ -74,6 +75,7 @@ function checkMessage(check: OnboardingCheck | undefined) {
 }
 
 export function StartupGuide({
+  suspended = false,
   initialStep = 1,
   verification,
   checking = null,
@@ -112,11 +114,15 @@ export function StartupGuide({
       onDismiss();
     }
   };
-  useModalFocus(dialogRef, dismissTopLayer, { initialFocusRef: headingRef });
+  useModalFocus(dialogRef, dismissTopLayer, {
+    initialFocusRef: headingRef,
+    active: !suspended,
+    shouldRestoreFocus: () => !suspended,
+  });
   useEffect(() => {
     if (bodyRef.current) bodyRef.current.scrollTop = 0;
-    headingRef.current?.focus({ preventScroll: true });
-  }, [step]);
+    if (!suspended) headingRef.current?.focus({ preventScroll: true });
+  }, [step, suspended]);
   const moveTo = (next: number) => {
     const target = validStep(next);
     if (actionsLocked || (target > step && !readyThrough(target - 1))) return;
@@ -127,12 +133,17 @@ export function StartupGuide({
     if (allVerified && !actionsLocked) onComplete();
   };
   return createPortal(
-    <div className="startup-guide-layer" data-modal-layer>
+    <div
+      className="startup-guide-layer"
+      data-modal-layer
+      hidden={suspended}
+      style={suspended ? { display: "none" } : undefined}
+    >
       <div
         ref={dialogRef}
         className="startup-guide-dialog"
         role="dialog"
-        aria-modal="true"
+        aria-modal={!suspended}
         aria-labelledby="startup-guide-title"
         tabIndex={-1}
       >
