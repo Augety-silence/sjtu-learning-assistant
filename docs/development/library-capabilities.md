@@ -16,6 +16,8 @@
 
 ## 本地留痕
 
+只读查询在请求前等待同一平台及账户的原生认证状态：loaded不等于自动SSO完成，opening缺少auth也须等待。等待上限12秒且可取消，超时明确返回可重试的not_ready；进入官方登录页、切换平台或失败时保留实际限制。只读authentication/not_ready仅在再次核实同一会话已登录后最多回读一次，网络和限流不触发这一恢复。每次RPC单独取得请求租约，等待不占用租约。reserve/cancel不自动重发。
+
 AITaskEvent 保留任务事件；AIAgentTrace 保存工具调用身份、开始时间、记录时间和安全结果摘要；应用执行回执保存已核验的查询或提交事实。重开对话后仍可查看步骤、目标、时间与结果。失败记录不改写成成功。
 
 独立开发验收 marker 为 `campus-ai-local-verification.json`，仅接受严格校验的 scenario/date/start/end/seat/booking_id 六个字段，只开放固定只读验收入口。验收由学习助手真实 AI 对话执行，禁止预约写入。验收结束删除 marker，不修改生产网页登录缓存或密钥。
