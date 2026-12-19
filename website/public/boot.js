@@ -57,7 +57,7 @@
     const token = ++sequence, controller = new AbortController(); current = controller;
     metrics.attempts++; metrics.state = 'loading'; retry.hidden = true; message.textContent = '正在准备功能演示，下载已可使用。';
     let timedOut = false;
-    const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, typeof DecompressionStream === 'function' ? 120000 : 300000);
+    const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, 300000);
     try {
       const [resources] = await Promise.all([readResources(controller.signal), loadRuntime(controller.signal)]);
       if (suspended || controller.signal.aborted || token !== sequence) return;
