@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import sqlite3
 import threading
+import time
 
 from .campus_facilities import FacilityRequestGate, fail, validate
 from .campus_web import CampusWebError, validate_profile
@@ -77,6 +78,28 @@ class LibraryService:
         finally:
             db.close()
 
+    def _wait_for_read_auth(self, web, profile, cancel_check=None):
+        """loaded 不代表自动 SSO 已完成；只等待同一账户的官方认证结果。"""
+        deadline = time.monotonic() + 12
+        while True:
+            if cancel_check and cancel_check():
+                raise fail('图书馆查询已取消。', 'cancelled')
+            state = next((row for row in web.status().get('states', [])
+                          if row.get('profile') == profile), {})
+            if (state.get('site') != TARGET
+                    or state.get('phase') not in {'opening', 'loaded', 'authenticating'}
+                    or state.get('host') not in {None, '', 'libseat.sjtu.edu.cn'}):
+                return False
+            if state.get('auth') == 'signed_in' and state.get('phase') == 'loaded':
+                return True
+            # 旧调用适配器未提供认证状态时，保留原有接口核验路径。
+            if (state.get('auth') not in {'unknown', 'needs_login', 'signed_in'}
+                    and not (state.get('phase') == 'opening' and state.get('auth') is None)):
+                return False
+            if time.monotonic() >= deadline:
+                raise fail('图书馆自动登录衔接尚未完成，请稍后再试。', 'not_ready', True)
+            time.sleep(.1)
+
     def _call(self, profile, action, arguments, *, cancel_check=None):
         profile = validate_profile(profile)
         web = self.provider()
@@ -84,16 +107,35 @@ class LibraryService:
         if state.get('site') != TARGET or state.get('phase') not in {'loaded', 'opening', 'authenticating'}:
             web.open(TARGET, profile)
         gate = FacilityRequestGate(web.root) if getattr(web, 'root', None) is not None else None
-        try:
+        read_only = action in {'bookings', 'availability', 'reconcile'}
+        if read_only:
+            self._wait_for_read_auth(web, profile, cancel_check)
+
+        def request():
+            # 自动认证等待不持有请求租约；每次只读回读单独协调。
             with gate.enter(profile, TARGET, interval=0, respect_interval=False) if gate else nullcontext():
-                result = web.rpc(TARGET, profile, dict(operation='library_request', action=action, **arguments),
-                                 **({'cancel_check': cancel_check} if cancel_check else {}))
-                if type(result) is not dict:
+                value = web.rpc(TARGET, profile, dict(operation='library_request', action=action, **arguments),
+                                **({'cancel_check': cancel_check} if cancel_check else {}))
+                if type(value) is not dict:
                     raise fail('图书馆接口结果无效。', 'invalid_response')
-                if gate and result.get('category') == 'rate_limited':
-                    result['retry_after_seconds'] = gate.penalize(profile, TARGET, result.get('retry_after_seconds'))
-                elif gate and result.get('status') in {'ready', 'verified'}:
+                if gate and value.get('category') == 'rate_limited':
+                    value['retry_after_seconds'] = gate.penalize(profile, TARGET, value.get('retry_after_seconds'))
+                elif gate and value.get('status') in {'ready', 'verified'}:
                     gate.succeeded(profile, TARGET)
+                return value
+
+        try:
+            try:
+                result = request()
+            except CampusWebError as error:
+                if (not read_only or error.category not in {'authentication', 'not_ready'}
+                        or not self._wait_for_read_auth(web, profile, cancel_check)):
+                    raise
+                result = request()
+            else:
+                if (read_only and result.get('category') in {'authentication', 'not_ready'}
+                        and self._wait_for_read_auth(web, profile, cancel_check)):
+                    result = request()
         except CampusWebError as exc:
             if action in {'reserve', 'cancel'}:
                 return dict(status='unknown', verified=False, action=action,

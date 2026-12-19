@@ -71,7 +71,7 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
           MACOS_RUNNER_SELECTION: ${{ github.event_name == 'workflow_dispatch' && inputs.macos_runner || 'macos-15' }}
           REPLACE_PUBLISHED: ${{ github.event_name == 'workflow_dispatch' && inputs.replace_published || false }}
-          USE_LOCAL_MACOS: ${{ github.event_name == 'workflow_dispatch' && inputs.use_local_macos }}
+          USE_LOCAL_MACOS: ${{ github.event_name == 'workflow_dispatch' && inputs.use_local_macos || false }}
         run: |
           set -euo pipefail
           case "$MACOS_RUNNER_SELECTION" in
@@ -321,6 +321,15 @@ jobs:
           printf 'SJTU_MSYS2_BASH=%s\n' "$(cygpath -w /usr/bin/bash.exe)" >> "$GITHUB_ENV"
       - name: Install Inno Setup
         run: choco install innosetup --yes --no-progress
+      - name: Reuse the fixed r6 Windows FFmpeg with full native verification
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          python scripts/reuse_verified_windows_ffmpeg.py --source-release r6 `
+            --stage "$env:GITHUB_WORKSPACE/dist/ffmpeg" --archive "$env:RUNNER_TEMP/r6-verified-windows-ffmpeg.zip"
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value ("SJTU_FFMPEG_STAGE=$env:GITHUB_WORKSPACE/dist/ffmpeg")
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "SJTU_FFMPEG_SKIP_BUILD=1"
       - name: Build self-contained Windows app, portable ZIP and installer
         id: windows_build
         shell: pwsh
@@ -455,6 +464,12 @@ jobs:
           CANDIDATE_ARGS=()
           if test "$REPLACE_PUBLISHED" = "true"; then CANDIDATE_ARGS=(--candidate-commit); fi
           python scripts/verify_release_assets.py identity --tag "$RELEASE_TAG" --release-commit "$RELEASE_COMMIT" "${CANDIDATE_ARGS[@]}"
+      - name: Reuse the fixed r6 Mac FFmpeg with full native verification
+        run: |
+          python scripts/reuse_verified_macos_ffmpeg.py --source-release r6 \
+            --stage "$GITHUB_WORKSPACE/dist/ffmpeg" --archive "$RUNNER_TEMP/r6-verified-macos-ffmpeg.zip"
+          echo "SJTU_FFMPEG_STAGE=$GITHUB_WORKSPACE/dist/ffmpeg" >> "$GITHUB_ENV"
+          echo "SJTU_FFMPEG_SKIP_BUILD=1" >> "$GITHUB_ENV"
       - name: Build and natively verify app and DMG
         run: |
           scripts/build_macos_app.sh
