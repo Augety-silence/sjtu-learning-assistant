@@ -11,7 +11,7 @@ const storage={getItem:key=>key==='userInfo'?JSON.stringify({token:'synthetic-to
 const date='2026-12-25',epoch=t=>Date.parse(date+'T'+t+':00+08:00');
 const base={classKind:8,resvId:1234567,uuid:'synthetic-private-uuid',logonName:'synthetic-owner',resvStatus:2,statusName:'审核通过',
   resvBeginTime:epoch('08:00'),resvEndTime:epoch('09:00'),resvDevInfoList:[{devId:100,devName:'SYN-01',roomId:35,roomName:'合成东区'}]};
-let records=[structuredClone(base)],countOverride,writeLost=false,writeCount=0,calls=[],caps='0',owner='synthetic-owner',statusCode=1026;
+let records=[structuredClone(base)],countOverride,writeLost=false,writeLostAfterCreation=false,writeCount=0,calls=[],caps='0',owner='synthetic-owner',statusCode=1026;
 const keys=generateKeyPairSync('rsa',{modulusLength:2048,publicKeyEncoding:{type:'spki',format:'pem'},privateKeyEncoding:{type:'pkcs8',format:'pem'}});
 const response=data=>new Response(JSON.stringify(data),{headers:{'Content-Type':'application/json'}});
 const fetch=async(path,options)=>{
@@ -47,12 +47,13 @@ const fetch=async(path,options)=>{
     const plain=Buffer.concat([decipher.update(Buffer.from(body.resvDevEncrypts[0],'hex')),decipher.final()]);
     assert.equal(plain.subarray(0,3).toString(),'100');assert.ok(plain.subarray(3).every(byte=>byte===0));
     writeCount++;if(writeLost)throw Error('response lost');records=[{...structuredClone(base),resvStatus:statusCode}];
+    if(writeLostAfterCreation)throw Error('response lost after server created reservation');
     return response({code:0,data:{}});
   }
   assert.fail('Unexpected path '+path);
 };
 const execute=async request=>JSON.parse(await run({transport_request_id:'fixture',...request},{origin:'https://libseat.sjtu.edu.cn'},fetch,storage,()=>{},()=>{}));
-const reset=()=>{records=[structuredClone(base)];countOverride=undefined;writeLost=false;writeCount=0;calls=[];caps='0';owner='synthetic-owner';statusCode=1026};
+const reset=()=>{records=[structuredClone(base)];countOverride=undefined;writeLost=false;writeLostAfterCreation=false;writeCount=0;calls=[];caps='0';owner='synthetic-owner';statusCode=1026};
 reset();
 let queried=await execute({action:'bookings',date,booking_id:'1234567'});
 assert.equal(queried.items[0].booking_id,'1234567');assert.equal(queried.items[0].seat,'SYN-01');assert.equal(queried.items[0].cancellable,true);
@@ -100,5 +101,30 @@ for(const [code,business,expected] of [[2,'scheduled',true],[256,'awaiting_revie
 reset();records=[];countOverride=1000;available=await execute({action:'availability',...target});
 reserved=await execute({...available.items[0],action:'reserve',request_id:'8'.repeat(32)});
 assert.equal(reserved.reserved,false);assert.equal(reserved.complete_verified,false);
+// 写实际完成但响应丢失：恢复只读精确目标，明确已提交待审核，不重放POST。
+reset();records=[];statusCode=256;writeLostAfterCreation=true;
+available=await execute({action:'availability',...target});
+const pendingTarget=available.items[0];
+const lostPending=await execute({...pendingTarget,action:'reserve',request_id:'9'.repeat(32)});
+assert.equal(lostPending.status,'unknown');assert.equal(writeCount,1);assert.equal(records.length,1);
+const readsStart=calls.length;
+const recoveredPending=await execute({...pendingTarget,action:'reconcile',write_action:'reserve'});
+assert.equal(recoveredPending.status,'verified');assert.equal(recoveredPending.verified,true);
+assert.equal(recoveredPending.business_status,'awaiting_review');assert.equal(recoveredPending.submitted,true);
+assert.equal(recoveredPending.reserved,false);assert.equal(recoveredPending.complete_verified,true);
+assert.equal(recoveredPending.booking_id,'1234567');assert.equal(writeCount,1);
+assert.ok(calls.slice(readsStart).every(row=>row.options.method==='GET'));
+for(const change of ['incomplete','wrong_time','wrong_date','wrong_seat','another_owner','duplicate']){
+  records=[{...structuredClone(base),resvStatus:256}];countOverride=undefined;
+  if(change==='incomplete')countOverride=1000;
+  if(change==='wrong_time')records[0].resvEndTime=epoch('10:00');
+  if(change==='wrong_date'){records[0].resvBeginTime+=86400000;records[0].resvEndTime+=86400000}
+  if(change==='wrong_seat')records[0].resvDevInfoList[0].devName='OTHER-01';
+  if(change==='another_owner')records[0].logonName='another-owner';
+  if(change==='duplicate')records.push(structuredClone(records[0]));
+  const unverified=await execute({...pendingTarget,action:'reconcile',write_action:'reserve'});
+  assert.equal(unverified.verified,false,change);assert.notEqual(unverified.submitted,true,change);
+  assert.equal(unverified.reserved,false,change);assert.equal(writeCount,1,change);
+}
 assert.equal(source.includes('.click('),false);assert.equal(source.includes('dispatchEvent'),false);
 console.log('library API protocol, RSA PKCS1 v1.5 / AES CBC ZeroPadding, owner, coverage and unknown write scenarios passed');

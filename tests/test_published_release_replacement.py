@@ -355,6 +355,27 @@ class MacZipAndWorkflowTests(unittest.TestCase):
         self.assertIn('actions/download-artifact@v4', zip_job)
         self.assertIn('git archive --format=zip', source_job)
 
+    @unittest.skipIf(sys.platform == 'win32', '公开资产上传步骤在 Ubuntu 执行。')
+    def test_source_upload_preserves_release_channel_with_actual_shell(self):
+        source = (ROOT / '.github/workflows/release.yml').read_text()
+        source_job = source.split('  publish-source:\n', 1)[1]
+        branch = source_job.split('          case "$RELEASE_TAG" in\n', 1)[1].split('          esac\n', 1)[0]
+        script = 'gh() { printf "%s\\n" "$@"; }\ncase "$RELEASE_TAG" in\n' + branch + 'esac\n'
+        for tag, preview in (('v2.1.7', False), ('v2.1.7-rc.1', True),
+                             ('v2.1.7-library-20261220', True)):
+            result = subprocess.run(('/bin/bash', '-c', script), capture_output=True, text=True,
+                env={'PATH': '/usr/bin:/bin', 'RELEASE_TAG': tag, 'RELEASE_VERSION': '2.1.7',
+                     'GITHUB_REPOSITORY': 'owner/repo'}, check=True)
+            arguments = result.stdout.splitlines()
+            with self.subTest(tag=tag):
+                self.assertEqual(['release', 'edit', tag], arguments[:3])
+                self.assertIn('SJTU Learning Assistant 2.1.7', arguments)
+                self.assertIn('owner/repo', arguments)
+                self.assertIn('--prerelease' if preview else '--prerelease=false', arguments)
+                self.assertIn('--latest=false' if preview else '--latest', arguments)
+                self.assertNotIn('--prerelease=false' if preview else '--prerelease', arguments)
+                self.assertNotIn('--latest' if preview else '--latest=false', arguments)
+
 
 if __name__ == "__main__":
     unittest.main()

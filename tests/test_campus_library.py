@@ -92,6 +92,25 @@ def test_unknown_write_reopen_and_new_request_revision_only_reconcile_same_targe
     assert [row[2]['action'] for row in calls]==['reserve','reconcile']
 
 
+def test_lost_write_recovers_verified_awaiting_review_without_replaying_write(tmp_path):
+    adapter,calls,web=service(tmp_path,CampusWebError('response lost after creation',category='timeout'))
+    assert adapter.reserve(request_id='1'*32,**prepared())['status']=='unknown'
+    recovered=dict(status='verified',verified=True,submitted=True,reserved=False,
+                   business_status='awaiting_review',booking_id='1234567',complete_verified=True,**prepared())
+    def read_only(site,profile,command,**kwargs):
+        calls.append((site,profile,deepcopy(command)))
+        assert command['action']=='reconcile' and command['write_action']=='reserve'
+        return deepcopy(recovered)
+    web.rpc=read_only
+    reopened=LibraryService(tmp_path,lambda:web)
+    result=reopened.reserve(request_id='2'*32,**prepared())
+    assert result['action']=='reserve' and result['status']=='verified' and result['verified']
+    assert result['submitted'] and not result['reserved'] and result['business_status']=='awaiting_review'
+    assert result['booking_id']=='1234567' and result['complete_verified']
+    assert reopened.reserve(request_id='3'*32,**prepared())['business_status']=='awaiting_review'
+    assert [row[2]['action'] for row in calls]==['reserve','reconcile','reconcile']
+
+
 def test_verified_success_is_persisted_and_not_replayed(tmp_path):
     adapter,calls,web=service(tmp_path,dict(status='verified',verified=True,reserved=True,booking_id='1234567'))
     first=adapter.reserve(request_id='1'*32,**prepared())

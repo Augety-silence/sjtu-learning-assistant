@@ -613,4 +613,7 @@ jobs:
           sha256sum "$SOURCE" > "$SOURCE.sha256"
           sha256sum --check "$SOURCE.sha256"
           gh release upload "$RELEASE_TAG" "$SOURCE" "$SOURCE.sha256" --repo "$GITHUB_REPOSITORY"
-          gh release edit "$RELEASE_TAG" --title "SJTU Learning Assistant $RELEASE_VERSION" --prerelease=false --latest --repo "$GITHUB_REPOSITORY"
+          case "$RELEASE_TAG" in
+            *-*) gh release edit "$RELEASE_TAG" --title "SJTU Learning Assistant $RELEASE_VERSION" --prerelease --latest=false --repo "$GITHUB_REPOSITORY" ;;
+            *) gh release edit "$RELEASE_TAG" --title "SJTU Learning Assistant $RELEASE_VERSION" --prerelease=false --latest --repo "$GITHUB_REPOSITORY" ;;
+          esac

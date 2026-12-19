@@ -196,6 +196,8 @@ const reconcile=async kind=>{
     scheduled:'已从本人预约列表核实创建成功、待生效，不能称审核通过或已生效。',awaiting_review:'已核实预约仍待审核，尚未确认生效，不重复提交。',
     rejected:'已核实预约审核未通过或存在违约，不能称预约成功。',ended:'已核实对应预约已结束，不能称本次预约成功。'};
   return {...result,...(verified?matched[0]:{}),status:verified?'verified':'unknown',verified,reserved:good,
+    // 未知写恢复只在完整本人范围中读到唯一同目标待审核记录时确认已提交。
+    ...(verified && matched[0].business_status==='awaiting_review'?{submitted:true}:{}),
     date:request.date,start_time:request.start_time,end_time:request.end_time,seat:request.seat,
     message:verified?messages[matched[0].business_status]:'尚未回读唯一有效预约，不重复提交。',found:undefined};
 };
