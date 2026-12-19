@@ -5,7 +5,7 @@ import path from 'node:path';
 export function enhanceSkillMarket(html) {
   let result = html;
   if (!result.includes('market-entry.css')) result = result.replace('</head>', '<link rel="stylesheet" href="market-entry.css?v=20261219-1"></head>');
-  if (!result.includes('market-entry.js')) result = result.replace('</head>', '<script src="market-entry.js?v=20261219-1" defer></script></head>');
+  if (!result.includes('market-entry.js')) result = result.replace('</head>', '<script src="market-entry.js?v=20261219-2" defer></script></head>');
   if (!result.includes('class="skill-market-entry"')) {
     result = result.replace(/(<header class="story-header">[\s\S]*?)(<\/header>)/, '$1<a class="skill-market-entry" href="./skill-market/">Skill 市场<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a>$2');
   }
