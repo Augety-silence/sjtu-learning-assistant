@@ -124,8 +124,9 @@ def test_initial_failure_reports_unconfirmed_result_and_default_version():
     service.current_version = None
     service.check.side_effect = failed(cause=httpx.ConnectError('/Users/秘密 api_key=123'))
     result = reader.read()
-    assert result['current_version'] == '2.1.6'
-    assert result['latest_version'] == '2.1.6'
+    from sjtu_learning_assistant import __version__
+    assert result['current_version'] == __version__
+    assert result['latest_version'] == __version__
     assert not result['update_available']
     assert result['release'] is None and result['download_plan'] is None
     assert result['discovery']['last_success_at'] is None

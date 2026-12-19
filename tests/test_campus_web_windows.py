@@ -146,6 +146,163 @@ def test_dpi_mount_hide_remount_keeps_same_page_and_only_latest_lease():
     b.core.Navigate.assert_not_called()
 
 
+def test_mount_clips_to_client_bounds_and_hides_fully_offscreen_view():
+    b = browser()
+    b.mount(dict(x=1100,y=700,width=400,height=200),True)
+    assert (b.host_container.Size.Width,b.host_container.Size.Height)==(100,100)
+    b.mount(dict(x=1200,y=0,width=400,height=500),True)
+    assert not b.host_container.Visible and b.placement=='hidden'
+    b.core.Navigate.assert_not_called()
+
+
+def test_authentication_width_is_measured_with_scroll_fallback_at_minimum_zoom():
+    b=browser(); b.phase='authenticating'; b.web.Source='https://jaccount.sjtu.edu.cn/jaccount/login'
+    callbacks=[]
+    b.evaluate_fixed=lambda source,args,completed:callbacks.append(completed)
+    b.mount(dict(x=600,y=100,width=200,height=500),True,fit_content=True)
+    assert len(callbacks)==1
+    callbacks[0](1440,None)
+    assert b.web.ZoomFactor==.25 and b.web.Size.Width==360 and b.host_container.AutoScroll
+    b.mount(dict(x=600,y=100,width=400,height=500),True,fit_content=True)
+    assert b.web.ZoomFactor==400/1440 and b.web.Size.Width==400 and not b.host_container.AutoScroll
+    assert len(callbacks)==1
+    b.web.Source='https://libseat.sjtu.edu.cn/'
+    callbacks[0](1920,None)
+    assert b.fit_reference_width==1440
+    b.core.Navigate.assert_not_called()
+
+
+def test_library_sso_updates_auth_only_from_verified_userinfo():
+    b=browser();b.site='library_seat';b.web.Source='https://libseat.sjtu.edu.cn/'
+    calls=[]
+    def evaluate(source,args,completed,**kwargs):
+        calls.append((args,kwargs));completed(json.dumps({'state':'signed_in'}),None)
+    b.evaluate_fixed=evaluate
+    b.resume_sso()
+    assert b.auth=='signed_in' and calls==[({'allow_login':True},{'async_body':True})]
+    b.resume_sso();assert len(calls)==1
+    b.library_auth_probe_url=None;b.resume_sso()
+    assert calls[-1][0]['allow_login'] is True and not b.sso_attempts
+    b.core.Navigate.assert_not_called()
+
+
+def test_library_sso_failed_preflight_can_retry_and_only_navigation_consumes_attempt():
+    b=browser();b.site='library_seat';b.web.Source='https://libseat.sjtu.edu.cn/'
+    pending=[];b.evaluate_fixed=lambda source,args,completed,**kwargs:pending.append((args,completed))
+    b.resume_sso();pending[0][1](None,RuntimeError('synthetic-network'))
+    assert not b.sso_attempts and b.library_sso_pending is None
+    b.resume_sso()
+    assert len(pending)==2 and pending[1][0]['allow_login'] is True
+    pending[1][1](json.dumps({'state':'continuing','address':'https://libseat.sjtu.edu.cn/authcenter/toLoginPage'}),None)
+    b.core.Navigate.assert_called_once_with('https://libseat.sjtu.edu.cn/authcenter/toLoginPage')
+    assert b.sso_attempts['library_seat']==1
+
+
+def test_periodic_library_probe_uses_verified_userinfo_and_never_starts_login():
+    b=browser();b.site='library_seat';b.web.Source='https://libseat.sjtu.edu.cn/'
+    calls=[]
+    def evaluate(source,args,completed,**kwargs):
+        calls.append(args);completed(json.dumps({'state':'signed_in'}),None)
+    b.evaluate_fixed=evaluate;b.probe_status();b.probe_status()
+    assert calls==[{'allow_login':False}] and b.auth=='signed_in' and not b.sso_attempts
+    b.core.Navigate.assert_not_called()
+
+
+@pytest.mark.parametrize('readonly_state', ['needs_login', 'network_error'])
+def test_library_readonly_then_auto_resumes_once_after_pending_probe(readonly_state):
+    b=browser();b.site='library_seat';b.web.Source='https://libseat.sjtu.edu.cn/'
+    pending=[];b.evaluate_fixed=lambda source,args,completed,**kwargs:pending.append((args,completed))
+    b.probe_status();b.resume_sso();b.resume_sso()
+    assert len(pending)==1 and pending[0][0]=={'allow_login':False}
+    result=json.dumps({'state':'needs_login'}) if readonly_state=='needs_login' else None
+    error=None if readonly_state=='needs_login' else RuntimeError('synthetic-network')
+    pending[0][1](result,error)
+    assert len(pending)==2 and pending[1][0]=={'allow_login':True}
+    assert not b.sso_attempts and getattr(b,'library_auth_probe_url',None) is None
+    b.core.Navigate.assert_not_called()
+    b.probe_status();b.resume_sso()
+    pending[1][1](json.dumps({'state':'continuing','address':'https://libseat.sjtu.edu.cn/authcenter/toLoginPage'}),None)
+    assert len(pending)==2 and b.sso_attempts['library_seat']==1
+    b.core.Navigate.assert_called_once_with('https://libseat.sjtu.edu.cn/authcenter/toLoginPage')
+
+
+def test_library_readonly_needs_login_does_not_cache_before_later_auto():
+    b=browser();b.site='library_seat';b.web.Source='https://libseat.sjtu.edu.cn/'
+    pending=[];b.evaluate_fixed=lambda source,args,completed,**kwargs:pending.append((args,completed))
+    b.probe_status();pending[0][1](json.dumps({'state':'needs_login'}),None)
+    assert b.auth=='needs_login' and getattr(b,'library_auth_probe_url',None) is None
+    b.resume_sso()
+    assert len(pending)==2 and pending[1][0]=={'allow_login':True} and not b.sso_attempts
+
+
+def test_library_readonly_signed_in_discards_waiting_auto():
+    b=browser();b.site='library_seat';b.web.Source='https://libseat.sjtu.edu.cn/'
+    pending=[];b.evaluate_fixed=lambda source,args,completed,**kwargs:pending.append((args,completed))
+    b.probe_status();b.resume_sso();pending[0][1](json.dumps({'state':'signed_in'}),None)
+    b.resume_sso()
+    assert len(pending)==1 and b.auth=='signed_in' and b.library_sso_auto_pending is None
+    b.core.Navigate.assert_not_called()
+
+
+@pytest.mark.parametrize('generation_field', ['session_generation', 'navigation_generation'])
+def test_library_waiting_auto_is_discarded_after_generation_changes(generation_field):
+    b=browser();b.site='library_seat';b.web.Source='https://libseat.sjtu.edu.cn/'
+    pending=[];b.evaluate_fixed=lambda source,args,completed,**kwargs:pending.append((args,completed))
+    b.probe_status();b.resume_sso()
+    setattr(b,generation_field,getattr(b,generation_field)+1)
+    pending[0][1](json.dumps({'state':'needs_login'}),None)
+    assert len(pending)==1 and b.auth=='unknown' and b.library_sso_auto_pending is None
+    b.core.Navigate.assert_not_called()
+
+
+def test_library_userinfo_from_old_same_url_navigation_cannot_mark_new_page_signed_in():
+    b=browser();b.site='library_seat';b.web.Source='https://libseat.sjtu.edu.cn/'
+    pending=[];b.evaluate_fixed=lambda source,args,completed,**kwargs:pending.append(completed)
+    b.resume_sso();b.navigation_generation+=1;b.resume_sso()
+    pending[0](json.dumps({'state':'signed_in'}),None)
+    assert b.auth=='unknown'
+    pending[1](json.dumps({'state':'signed_in'}),None)
+    assert b.auth=='signed_in'
+    b.core.Navigate.assert_not_called()
+
+
+def test_restore_replaces_conflicting_live_default_identity_before_injecting(tmp_path,monkeypatch):
+    from sjtu_learning_assistant import campus_web_session
+    b=browser();b.support_root=tmp_path;b.campus_login_generation=0
+    saved=[dict(name='JAAuthCookie',domain='jaccount.sjtu.edu.cn',path='/',value='synthetic-current',secure=True,http_only=True,expires=None)]
+    monkeypatch.setattr(campus_web_session,'saved_sso_rows',lambda *args:saved)
+    monkeypatch.setattr(windows.threading,'Thread',lambda target,**kwargs:SimpleNamespace(start=target))
+    b.session_cache.load=lambda:[];b.session_cache.invalidate_pending=Mock()
+    old=SimpleNamespace(Name='JAAuthCookie',Domain='jaccount.sjtu.edu.cn',Path='/',Value='synthetic-old',IsSecure=True,IsHttpOnly=True,IsSession=True)
+    b._get_cookies=lambda completed:completed([old],None)
+    b._continue=lambda task,completed:completed(None,None)
+    b.core.CookieManager.CreateCookie=lambda *args:SimpleNamespace()
+    b.core.CookieManager.AddOrUpdateCookie=Mock()
+    b._restore_session()
+    b.core.CookieManager.DeleteAllCookies.assert_called_once()
+    b.core.Profile.ClearBrowsingDataAsync.assert_called_once()
+    b.session_cache.invalidate_pending.assert_called_once()
+    assert b.core.CookieManager.AddOrUpdateCookie.call_count==1 and b.session_ready
+
+
+def test_late_identity_replacement_after_clear_never_injects_cookie(tmp_path,monkeypatch):
+    from sjtu_learning_assistant import campus_web_session
+    b=browser();b.support_root=tmp_path;b.campus_login_generation=0;b.session_ready=False
+    saved=[dict(name='JAAuthCookie',domain='jaccount.sjtu.edu.cn',path='/',value='synthetic-current',secure=True,http_only=True,expires=None)]
+    monkeypatch.setattr(campus_web_session,'saved_sso_rows',lambda *args:saved)
+    monkeypatch.setattr(windows.threading,'Thread',lambda target,**kwargs:SimpleNamespace(start=target))
+    b.session_cache.load=lambda:[];b.session_cache.invalidate_pending=Mock()
+    old=SimpleNamespace(Name='JAAuthCookie',Domain='jaccount.sjtu.edu.cn',Path='/',Value='synthetic-old',IsSecure=True,IsHttpOnly=True,IsSession=True)
+    b._get_cookies=lambda completed:completed([old],None)
+    pending=[];b._continue=lambda task,completed:pending.append(completed)
+    b.core.CookieManager.AddOrUpdateCookie=Mock()
+    b._restore_session()
+    b.clearing=True;b.session_generation+=1
+    pending[0](None,None)
+    b.core.CookieManager.AddOrUpdateCookie.assert_not_called()
+    assert not b.session_ready
+
+
 def test_new_window_reuses_existing_page_and_blocks_file_scheme():
     b = browser()
     args = SimpleNamespace(Uri='https://jaccount.sjtu.edu.cn/', Handled=False)

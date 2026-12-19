@@ -109,12 +109,26 @@ export function useCampusBrowserBridge<
       if (!viewport.current && visible) return;
       const bounds =
         viewport.current?.getBoundingClientRect() || lastRect.current;
-      lastRect.current = {
-        x: Math.max(0, bounds.x),
-        y: Math.max(0, bounds.y),
-        width: bounds.width,
-        height: bounds.height,
-      };
+      const clientWidth = Math.max(1, window.innerWidth || 1);
+      const clientHeight = Math.max(1, window.innerHeight || 1);
+      const values = [bounds.x, bounds.y, bounds.width, bounds.height];
+      const left = Math.max(0, Math.min(clientWidth, bounds.x));
+      const top = Math.max(0, Math.min(clientHeight, bounds.y));
+      const right = Math.max(0, Math.min(clientWidth, bounds.x + bounds.width));
+      const bottom = Math.max(
+        0,
+        Math.min(clientHeight, bounds.y + bounds.height),
+      );
+      const geometryVisible =
+        values.every(Number.isFinite) && right - left > 10 && bottom - top > 10;
+      if (geometryVisible) {
+        lastRect.current = {
+          x: left,
+          y: top,
+          width: right - left,
+          height: bottom - top,
+        };
+      }
       const modal = Boolean(
         document.querySelector('[role="dialog"],[aria-modal="true"]'),
       );
@@ -126,6 +140,8 @@ export function useCampusBrowserBridge<
           profile,
           lease_ms: 4000,
           rect: lastRect.current,
+          viewport: { width: clientWidth, height: clientHeight },
+          fit_content: true,
           visible:
             visible &&
             active &&
@@ -133,8 +149,7 @@ export function useCampusBrowserBridge<
             !document.hidden &&
             !modal &&
             Boolean(viewport.current?.isConnected) &&
-            bounds.width > 10 &&
-            bounds.height > 10,
+            geometryVisible,
           detached: false,
           revision: viewportRevision,
         },

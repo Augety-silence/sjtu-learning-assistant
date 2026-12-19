@@ -46,6 +46,8 @@ datas = [
     (str(ROOT / "sjtu_learning_assistant" / "campus_web_dom.js"), "sjtu_learning_assistant"),
     (str(ROOT / "sjtu_learning_assistant" / "campus_questionnaire_transport.js"), "sjtu_learning_assistant"),
     (str(ROOT / "sjtu_learning_assistant" / "shuiyuan_transport.js"), "sjtu_learning_assistant"),
+    (str(ROOT / "sjtu_learning_assistant" / "campus_facilities_transport.js"), "sjtu_learning_assistant"),
+    (str(ROOT / "sjtu_learning_assistant" / "campus_facilities_booking_transport.js"), "sjtu_learning_assistant"),
     (str(FFMPEG_STAGE / "licenses"), "ffmpeg/licenses"),
     (str(FFMPEG_STAGE / "source"), "ffmpeg/source"),
     (str(FFMPEG_STAGE / "build-manifest.json"), "ffmpeg"),

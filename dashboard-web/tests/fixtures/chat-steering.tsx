@@ -4,6 +4,7 @@ import { useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { createRoot } from "react-dom/client";
 import { AIChatView } from "@/components/AIChatView";
+import { CampusWorkspace } from "@/components/CampusWorkspace";
 import { ToastProvider } from "@/components/Toast";
 
 import { isGalleryFixture } from "../../src/ui/product/galleryFixtureEnvironment";
@@ -27,7 +28,7 @@ document.documentElement.dataset.theme = "light";
 document.documentElement.dataset.chatSteeringFixture = "true";
 function Fixture() {
   const [ai, setAI] = useState(visual);
-  return ai ? <AIChatView onBack={() => setAI(false)} /> : <AppShell view="overview" setView={() => undefined} drawerOpen={false} setDrawerOpen={() => undefined} syncStatus={null} syncing={false} onSync={() => undefined} onOpenAI={() => setAI(true)}><p>原生布局验收</p></AppShell>;
+  return <CampusWorkspace>{ai ? <AIChatView onBack={() => setAI(false)} /> : <AppShell view="overview" setView={() => undefined} drawerOpen={false} setDrawerOpen={() => undefined} syncStatus={null} syncing={false} onSync={() => undefined} onOpenAI={() => setAI(true)}><p>原生布局验收</p></AppShell>}</CampusWorkspace>;
 }
 createRoot(document.getElementById("root")!).render(
   <MotionConfig reducedMotion="user">

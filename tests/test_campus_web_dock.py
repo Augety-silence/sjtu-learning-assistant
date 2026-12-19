@@ -38,6 +38,17 @@ def test_mount_passes_bounded_lease_and_rejects_invalid_values():
         with pytest.raises(CampusWebError):service.mount('drive','default',rect,lease_ms=lease)
 
 
+def test_zero_or_offscreen_rect_hides_existing_surface():
+    from types import SimpleNamespace
+    sent=[];service=CampusWebService(Path('/tmp/synthetic-hidden-browser'),supported=True)
+    service._send=lambda *args:sent.append(args)
+    service.states['default']={'phase':'loaded','site':'drive'}
+    service.processes['default']=SimpleNamespace(poll=lambda:None)
+    for rect in (dict(x=1000,y=0,width=400,height=500),dict(x=10,y=10,width=0,height=100)):
+        result=service.mount('drive','default',rect,viewport=dict(width=1000,height=800))
+        assert result['status']=='hidden' and sent[-1][3]['visible'] is False
+
+
 def test_latest_layout_hide_applies_across_site_navigation_but_old_revision_does_not():
     from types import SimpleNamespace
     from sjtu_learning_assistant.campus_web_native_host import NativeCampusProcess

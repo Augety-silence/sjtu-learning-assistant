@@ -52,6 +52,116 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
+it("偏好存储不可用时仍可打开浏览器并报告当前账户", async () => {
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+    throw new Error("storage unavailable");
+  });
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("quota");
+  });
+  const onWebsiteChange = vi.fn();
+  render(
+    <AIBrowserPanel
+      onClose={() => {}}
+      busy={false}
+      onWebsiteChange={onWebsiteChange}
+    />,
+  );
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("campus_web_open", {
+      site: "drive",
+      profile: "default",
+    }),
+  );
+  expect(onWebsiteChange).toHaveBeenCalledWith({
+    site: "drive",
+    profile: "default",
+  });
+});
+it("畸形网页状态显示可恢复错误而不崩溃", async () => {
+  invoke.mockResolvedValue({ supported: true, sites: null, states: null });
+  render(<AIBrowserPanel onClose={() => {}} busy={false} />);
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toContain("网页状态暂不可用"),
+  );
+});
+it("关闭重开同一请求保留网页地址且不重复打开", async () => {
+  const request = { site: "drive" as const, profile: "default" as const };
+  const view = render(
+    <AIBrowserPanel websiteRequest={request} onClose={() => {}} busy={false} />,
+  );
+  await waitFor(() =>
+    expect(
+      invoke.mock.calls.filter(([name]) => name === "campus_web_open"),
+    ).toHaveLength(1),
+  );
+  const input = screen.getByLabelText("当前网页地址") as HTMLInputElement;
+  fireEvent.focus(input);
+  fireEvent.change(input, {
+    target: { value: "https://pan.sjtu.edu.cn/my-draft" },
+  });
+  view.rerender(
+    <AIBrowserPanel
+      websiteRequest={request}
+      active={false}
+      onClose={() => {}}
+      busy={false}
+    />,
+  );
+  view.rerender(
+    <AIBrowserPanel
+      websiteRequest={request}
+      active
+      onClose={() => {}}
+      busy={false}
+    />,
+  );
+  await waitFor(() =>
+    expect(
+      invoke.mock.calls.filter(([name]) => name === "campus_web_open"),
+    ).toHaveLength(1),
+  );
+  expect(input.value).toBe("https://pan.sjtu.edu.cn/my-draft");
+});
+it("切换账户后重开侧栏沿用新账户，不重放旧打开命令", async () => {
+  const request = { site: "drive" as const, profile: "default" as const };
+  const onWebsiteChange = vi.fn();
+  const props = {
+    websiteRequest: request,
+    onWebsiteChange,
+    onClose: () => {},
+    busy: false,
+  };
+  const view = render(<AIBrowserPanel {...props} />);
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("campus_web_open", {
+      site: "drive",
+      profile: "default",
+    }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "浏览器选项" }));
+  fireEvent.change(screen.getByLabelText("浏览器账户"), {
+    target: { value: "secondary" },
+  });
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("campus_web_open", {
+      site: "drive",
+      profile: "secondary",
+    }),
+  );
+  view.rerender(<AIBrowserPanel {...props} active={false} />);
+  view.rerender(<AIBrowserPanel {...props} active />);
+  await waitFor(() =>
+    expect(onWebsiteChange).toHaveBeenLastCalledWith({
+      site: "drive",
+      profile: "secondary",
+    }),
+  );
+  expect(localStorage.getItem("sjtu.ai.browser-profile")).toBe("secondary");
+  expect(
+    invoke.mock.calls.filter(([name]) => name === "campus_web_open"),
+  ).toHaveLength(2);
+});
 it("keeps typed address through status polling and submits the user's URL", async () => {
   render(<AIBrowserPanel onClose={() => {}} busy={false} />);
   const input = screen.getByLabelText("当前网页地址") as HTMLInputElement;

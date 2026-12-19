@@ -2,6 +2,7 @@ import { CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { AIFloatingMenu } from "@/components/AIFloatingMenu";
 import { dateKey } from "./calendarData";
+import "./DatePicker.css";
 
 function parseDate(value: string) {
   const date = new Date(`${value}T12:00:00`);
@@ -18,11 +19,15 @@ export function V2DatePicker({
   onChange,
   label,
   min,
+  disabled = false,
+  validationMessage = "请填写有效日期，结束日期不能早于开始日期。",
 }: {
   value: string;
   onChange: (value: string) => void;
   label: string;
   min?: string;
+  disabled?: boolean;
+  validationMessage?: string;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -31,11 +36,12 @@ export function V2DatePicker({
   const [month, setMonth] = useState(() => parseDate(value) || new Date());
   useEffect(() => {
     input.current?.setCustomValidity(
-      parseDate(value) && (!min || value >= min)
-        ? ""
-        : "请填写有效日期，结束日期不能早于开始日期。",
+      parseDate(value) && (!min || value >= min) ? "" : validationMessage,
     );
-  }, [value, min]);
+  }, [value, min, validationMessage]);
+  useEffect(() => {
+    if (disabled) setOpen(false);
+  }, [disabled]);
   const first = new Date(month.getFullYear(), month.getMonth(), 1, 12);
   const begin = new Date(first);
   begin.setDate(1 - ((first.getDay() + 6) % 7));
@@ -77,6 +83,7 @@ export function V2DatePicker({
       <input
         ref={input}
         type="text"
+        disabled={disabled}
         aria-label={label}
         value={value}
         required
@@ -86,13 +93,14 @@ export function V2DatePicker({
           event.target.setCustomValidity(
             parseDate(event.target.value) && (!min || event.target.value >= min)
               ? ""
-              : "请填写有效日期，结束日期不能早于开始日期。",
+              : validationMessage,
           );
           onChange(event.target.value);
         }}
       />
       <button
         type="button"
+        disabled={disabled}
         ref={trigger}
         aria-label={`选择${label}`}
         aria-haspopup="dialog"

@@ -5,6 +5,7 @@ import { Profiler, type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "@/App";
 import { getAICapabilities } from "@/lib/aiCapabilities";
+import { requestAIWebsite } from "@/lib/aiWebsiteNavigation";
 import {
   exportRoster,
   getAssignmentDetail,
@@ -261,6 +262,9 @@ function statusCallCount() {
 }
 
 beforeEach(() => {
+  localStorage.removeItem("sjtu.campus.panel-open");
+  sessionStorage.removeItem("sjtu.ai.pending-website");
+  sessionStorage.removeItem("sjtu.ai.pending-facilities");
   localStorage.setItem(
     "sjtu.startup-guide.v2",
     JSON.stringify({ status: "later", step: 1 }),
@@ -385,6 +389,73 @@ beforeEach(() => {
     },
     progress: null,
     last_result: null,
+  });
+});
+
+describe("全局校园浏览器", () => {
+  it("一般页面入口及网站请求保持当前路由，跨页面与重开不更换浏览器 DOM", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "浏览器" }));
+    expect(
+      screen.getByRole("heading", { level: 1, name: "概览" }),
+    ).toBeTruthy();
+    expect(window.location.hash).toBe("#/overview");
+    const browser = await screen.findByRole("region", {
+      name: "校园浏览器",
+    });
+    act(() => requestAIWebsite("library_seat", "secondary"));
+    expect(window.location.hash).toBe("#/overview");
+    fireEvent.click(screen.getByRole("button", { name: "消息" }));
+    await screen.findByRole("heading", { level: 1, name: "消息" });
+    expect(screen.getByRole("region", { name: "校园浏览器" })).toBe(browser);
+    fireEvent.click(screen.getByRole("button", { name: "关闭校园侧栏" }));
+    expect(
+      screen.queryByRole("complementary", { name: "校园侧栏" }),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "浏览器" }));
+    expect(screen.getByRole("region", { name: "校园浏览器" })).toBe(browser);
+    expect(window.location.hash).toBe("#/messages");
+  });
+  it("空位通知在当前页面打开跟踪任务，只由全局消费者确认事件", async () => {
+    const original = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (action, payload) => {
+      if (action === "campus_monitor_list")
+        return {
+          events: [
+            {
+              id: "d".repeat(32),
+              kind: "available",
+              message: "发现符合条件的图书馆空位",
+            },
+          ],
+        } as never;
+      if (action === "campus_monitor_ack") return {} as never;
+      return original(action, payload);
+    });
+    render(<App />);
+    const notification = await screen.findByRole("button", {
+      name: "查看跟踪任务",
+    });
+    fireEvent.click(notification);
+    expect(
+      screen
+        .getByRole("tab", { name: "图书馆与会议室" })
+        .getAttribute("aria-selected"),
+    ).toBe("true");
+    expect(window.location.hash).toBe("#/overview");
+    expect(
+      screen.getByRole("heading", { level: 1, name: "概览" }),
+    ).toBeTruthy();
+    expect(invoke).toHaveBeenCalledWith("campus_monitor_ack", {
+      event_ids: ["d".repeat(32)],
+    });
   });
 });
 

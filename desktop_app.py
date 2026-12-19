@@ -468,6 +468,7 @@ class DesktopBridge:
         self._service = service
         self._campus_browser: CampusWebService | None = None
         self._campus_browser_lock = threading.Lock()
+        self._facilities_monitor_lock = threading.RLock()
         self._onboarding_lock = threading.Lock()
         self._onboarding_checker = None
         self._onboarding_runtime = None
@@ -503,6 +504,8 @@ class DesktopBridge:
             'school_model_import': lambda payload: self._school_model_api('import', payload),
             **{f"shuiyuan_{op}": (lambda payload, operation=op: self._shuiyuan(operation, payload)) for op in ("status", "list", "search", "read")},
             "canvas_web_connect": lambda payload: self._campus_web("canvas_connect", payload),
+            "campus_facilities_query": self._campus_facilities_query,
+            **{f"campus_monitor_{op}": (lambda payload, operation=op: self._campus_monitor(operation, payload)) for op in ("list", "save", "control", "check", "ack")},
             "campus_web_status": lambda payload: self._campus_web("status", payload),
             "campus_web_open": lambda payload: self._campus_web("open", payload),
             "campus_web_clear": lambda payload: self._campus_web("clear", payload),
@@ -805,7 +808,40 @@ class DesktopBridge:
         if operation == 'navigate':return self._campus_browser.navigate(payload.get('site'),payload.get('profile','default'),payload.get('action'),payload.get('url'))
         if operation == "open":
             return present(self._campus_browser.open(payload.get("site"), payload.get("profile", "default")))
-        return self._campus_browser.clear(payload.get("profile", "default"), confirmed=payload.get("confirmed"))
+        result = self._campus_browser.clear(payload.get("profile", "default"), confirmed=payload.get("confirmed"))
+        if payload.get('confirmed') is True and getattr(self, '_facilities_monitor', None) is not None:
+            self._facilities_monitor.suspend_profile(payload.get('profile', 'default'))
+        return result
+
+    def _campus_facilities_query(self, payload):
+        from sjtu_learning_assistant.campus_facilities import CampusFacilitiesService, validate
+        arguments = dict(payload)
+        action = arguments.pop('action', None)
+        validate(action, arguments)
+        if not getattr(self, '_facilities_reader', None):
+            self._facilities_reader = CampusFacilitiesService(self._campus_service)
+        return self._facilities_reader.dispatch(action, arguments)
+
+    def _campus_monitor(self, operation, payload):
+        if operation == 'list': _empty_payload(payload)
+        elif operation == 'control': _only_keys(payload, {'id', 'action'})
+        elif operation == 'check': _only_keys(payload, {'id'})
+        elif operation == 'ack': _only_keys(payload, {'event_ids'})
+        from sjtu_learning_assistant.facility_monitor import FacilityMonitorService
+        from sjtu_learning_assistant.campus_facilities_booking import BookingService
+        from sjtu_learning_assistant.facility_monitor_notifications import FacilityMonitorNotifier
+        with self._facilities_monitor_lock:
+            if not getattr(self, '_facilities_monitor', None):
+                adapter = BookingService(self._campus_service)
+                self._facilities_monitor = FacilityMonitorService(APP_SUPPORT_DIR, adapter, adapter,
+                    notifier=FacilityMonitorNotifier())
+                self._facilities_monitor.start()
+            monitor = self._facilities_monitor
+        if operation == 'list': return monitor.list()
+        if operation == 'save': return monitor.save(dict(payload))
+        if operation == 'control': return monitor.control(payload.get('id'), payload.get('action'))
+        if operation == 'check': return monitor.check(payload.get('id'))
+        return monitor.ack(payload.get('event_ids'))
 
     def _shuiyuan(self, operation, payload):
         from sjtu_learning_assistant.shuiyuan import ShuiyuanService
@@ -3815,6 +3851,10 @@ def run_desktop_app() -> int:
                 if not windows_scripts.close():
                     LOGGER.warning("窗口脚本调用在退出期限内未全部返还。")
             _close_quietly("窗口脚本", close_windows_scripts)
+        if bridge is not None and getattr(bridge, '_facilities_monitor', None) is not None:
+            _close_quietly("设施持续监测", bridge._facilities_monitor.close)
+        if bridge is not None and getattr(bridge, '_facilities_reader', None) is not None:
+            _close_quietly("图书馆查询连接", bridge._facilities_reader.session.close)
         if campus_broker is not None:
             _close_quietly("校内网页执行", campus_broker.close)
         if bridge is not None and bridge._campus_browser is not None:

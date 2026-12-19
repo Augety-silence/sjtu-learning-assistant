@@ -23,6 +23,7 @@ import { MarkdownSyncProgress } from "@/components/MarkdownSyncProgress";
 import type { SidebarAIRequest } from "@/components/SidebarAssistant";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import { invoke } from "@/lib/api";
+import { useCampusSidePanel } from "@/lib/campusSidePanel";
 import { formatDateTime } from "@/lib/format";
 import type { SyncStatus, ViewName } from "@/lib/types";
 import { useMainSidebar } from "@/lib/useMainSidebar";
@@ -173,6 +174,7 @@ export function V2Shell({
   children: ReactNode;
 }) {
   const sidebar = useMainSidebar();
+  const campusPanel = useCampusSidePanel();
   const heading = useRef<HTMLHeadingElement>(null);
   const previousView = useRef(view);
   useEffect(() => {
@@ -298,6 +300,15 @@ export function V2Shell({
               </V2Button>
             )}
             {headerActions}
+            <V2Button
+              aria-label="浏览器"
+              aria-expanded={campusPanel.browserOpen}
+              aria-controls="campus-side-panel"
+              onClick={campusPanel.toggleBrowser}
+            >
+              <Globe size={16} />
+              浏览器
+            </V2Button>
             <V2Sync
               status={syncStatus}
               syncing={syncing}

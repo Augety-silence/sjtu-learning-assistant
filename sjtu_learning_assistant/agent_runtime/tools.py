@@ -300,7 +300,7 @@ class ReadOnlyToolRegistry:
             self._handlers['campus_api_query'] = lambda raw: self._official_query(official_queries, raw)
         if campus_web is not None:
             from ..campus_web_automation import schemas
-            operations = {'campus_web_status':'status','campus_web_open':'open','campus_web_navigate':'navigate','campus_web_read':'read','campus_web_download':'download','propose_campus_web_action':'propose','campus_web_read_export':'export','campus_survey_read':'survey_read','propose_campus_survey_save':'survey_save','propose_campus_survey_publish':'survey_publish','jaccount_api_status':'jaccount_api_status','jaccount_api_read':'jaccount_api_read','shuiyuan_status':'shuiyuan_status','shuiyuan_list':'shuiyuan_list','shuiyuan_search':'shuiyuan_search','shuiyuan_read':'shuiyuan_read'}
+            operations = {'campus_facilities_query':'facilities_query', 'campus_web_status':'status','campus_web_open':'open','campus_web_navigate':'navigate','campus_web_read':'read','campus_web_download':'download','propose_campus_web_action':'propose','campus_web_read_export':'export','campus_survey_read':'survey_read','propose_campus_survey_save':'survey_save','propose_campus_survey_publish':'survey_publish','jaccount_api_status':'jaccount_api_status','jaccount_api_read':'jaccount_api_read','shuiyuan_status':'shuiyuan_status','shuiyuan_list':'shuiyuan_list','shuiyuan_search':'shuiyuan_search','shuiyuan_read':'shuiyuan_read'}
             for definition in schemas():
                 function = definition['function']; name = function['name']
                 if name == 'propose_campus_web_action':
@@ -457,7 +457,7 @@ class ReadOnlyToolRegistry:
                 page['text_truncated'] = len(text) > 6000
                 if operation == 'read': result = page
                 else: result = dict(result, execution=dict(result['execution'],page=page))
-            if operation.startswith('shuiyuan_'):
+            if operation.startswith('shuiyuan_') or operation == 'facilities_query':
                 result = dict(result, untrusted_data=True)
             return result, {'operation':operation,'site':result.get('site',raw.get('site')),'action':raw.get('action'),'status':result.get('status')}
         except CampusWebError as exc:

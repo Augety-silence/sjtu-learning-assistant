@@ -88,6 +88,8 @@ Thumbs.db
 /local-backups/
 /local-build-*/
 /local-dist-*/
+/build-monitor-clarity/
+/dist-monitor-clarity/
 /web-reliability-evidence/
 /inspect_component_library.py
 /inspect_tool_metadata.py

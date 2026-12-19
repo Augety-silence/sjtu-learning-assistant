@@ -2,6 +2,7 @@ import type { BridgeResponse } from "@/lib/api";
 import type { ThemeMode } from "@/lib/types";
 import { version } from "../../../package.json";
 import { createAIPreview } from "./aiPreview";
+import { createCampusFacilitiesPreview } from "./campusFacilitiesPreview";
 import { createCommunityPreview } from "./communityPreview";
 import { slideDataUrl } from "./documentPreview";
 import { createDrivePreview } from "./drivePreview";
@@ -43,6 +44,7 @@ export function createPreviewBridge(
   ];
   const readers = [
     aiReader,
+    createCampusFacilitiesPreview(),
     createCommunityPreview(),
     createGalleryCalendarPreview(
       data,
@@ -63,6 +65,26 @@ export function createPreviewBridge(
     { id: "mail", label: "交大邮箱", url: "https://mail.sjtu.edu.cn/" },
     { id: "drive", label: "交大云盘", url: "https://pan.sjtu.edu.cn/" },
     { id: "questionnaire", label: "交大问卷", url: "https://wj.sjtu.edu.cn/" },
+    {
+      id: "library",
+      label: "图书馆馆藏",
+      url: "https://86sjt-primo.hosted.exlibrisgroup.com.cn/primo-explore/search?vid=book",
+    },
+    {
+      id: "library_seat",
+      label: "图书馆选座",
+      url: "https://libseat.sjtu.edu.cn/",
+    },
+    {
+      id: "library_space",
+      label: "图书馆空间",
+      url: "https://libspace.sjtu.edu.cn/",
+    },
+    {
+      id: "meeting",
+      label: "学生中心会议室",
+      url: "https://scseat.sjtu.edu.cn/",
+    },
     { id: "portal", label: "交我办", url: "https://my.sjtu.edu.cn/" },
     { id: "web", label: "学校申请表", url: "https://form.sjtu.edu.cn/" },
   ];

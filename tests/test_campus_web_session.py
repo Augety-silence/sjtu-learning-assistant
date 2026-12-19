@@ -3,7 +3,7 @@ import os
 import stat
 import pytest
 from cryptography.fernet import Fernet
-from sjtu_learning_assistant.campus_web_session import CampusSessionCache
+from sjtu_learning_assistant.campus_web_session import CampusSessionCache,merge_saved_sso_rows,saved_sso_rows
 
 
 def row(**changes):
@@ -93,3 +93,64 @@ def test_local_poc_does_not_expire_valid_session_on_client_timer(tmp_path):
     restarted=CampusSessionCache(tmp_path,'default',clock=lambda:clock[0])
     assert [r['name'] for r in restarted.load()]==['SESSION']
     assert restarted.status()['maximum_age_hours'] is None
+
+
+def test_saved_sso_is_never_read_for_secondary_profile(tmp_path):
+    assert saved_sso_rows(tmp_path,'secondary',0,service_factory=lambda _:pytest.fail('read shared account'))==[]
+
+
+def test_conflicting_default_browser_drops_old_business_tokens_before_restoration():
+    saved=[row(name='JAAuthCookie',domain='jaccount.sjtu.edu.cn',value='synthetic-current')]
+    cached=[row(name='USER_TOKEN',domain='libseat.sjtu.edu.cn'),row(name='JAAuthCookie',domain='jaccount.sjtu.edu.cn',value='synthetic-old')]
+    restored,replace=merge_saved_sso_rows(cached,[],saved)
+    assert replace and restored==saved
+    cached=cached[:1]
+    restored,replace=merge_saved_sso_rows(cached,[row(name='JAAuthCookie',domain='.jaccount.sjtu.edu.cn',value='synthetic-old')],saved)
+    assert replace and restored==saved
+
+
+def test_same_default_sso_keeps_existing_business_session():
+    saved=[row(name='JAAuthCookie',domain='jaccount.sjtu.edu.cn',value='synthetic-current')]
+    cached=[row(name='USER_TOKEN',domain='libseat.sjtu.edu.cn')]
+    restored,replace=merge_saved_sso_rows(cached,saved,saved)
+    assert not replace and len(restored)==2
+
+
+def test_official_library_sso_script_contract():
+    import subprocess,shutil
+    from pathlib import Path
+    node=shutil.which('node')
+    if not node:pytest.skip('Node unavailable')
+    result=subprocess.run([node,str(Path(__file__).with_name('campus_library_sso_test.mjs'))],capture_output=True,text=True,timeout=10)
+    assert result.returncode==0,result.stdout+result.stderr
+
+
+def test_mac_identity_restore_clears_old_storage_before_setting_shared_cookie(tmp_path,monkeypatch):
+    import ast
+    from pathlib import Path
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from sjtu_learning_assistant import campus_web_session
+    tree=ast.parse((Path(__file__).resolve().parents[1]/'sjtu_learning_assistant/campus_web_macos.py').read_text())
+    cls=next(node for node in tree.body if isinstance(node,ast.ClassDef) and node.name=='CampusBrowser')
+    method=next(node for node in cls.body if isinstance(node,ast.FunctionDef) and node.name=='restore_session')
+    saved=[row(name='JAAuthCookie',domain='jaccount.sjtu.edu.cn',value='synthetic-current')]
+    monkeypatch.setattr(campus_web_session,'saved_sso_rows',lambda *args:saved)
+    events=[]
+    foundation=SimpleNamespace(NSDate=SimpleNamespace(dateWithTimeIntervalSince1970_=lambda x:x),NSHTTPCookie=SimpleNamespace(cookieWithProperties_=lambda props:props))
+    for name in ['Domain','Path','Name','Value','Secure','Expires']:setattr(foundation,'NSHTTPCookie'+name,name)
+    old=[row(name='JAAuthCookie',domain='jaccount.sjtu.edu.cn',value='synthetic-old')]
+    jar=SimpleNamespace(getAllCookies_=lambda completed:completed(old),
+        setCookie_completionHandler_=lambda cookie,completed:(events.append(('set',cookie['Name'])),completed()))
+    store=SimpleNamespace(httpCookieStore=lambda:jar,removeDataOfTypes_modifiedSince_completionHandler_=lambda kinds,since,completed:(events.append(('clear',None)),completed()))
+    cache=SimpleNamespace(load=lambda:old+[row(name='USER_TOKEN',domain='pan.sjtu.edu.cn')],invalidate_pending=Mock())
+    owner=SimpleNamespace(session_generation=0,campus_login_generation=0,session_cache=cache,profile='default',support_root=tmp_path,
+        stopping=False,clearing=False,store=store,cookie_rows=lambda cookies:cookies,session_pending_site='library_seat',
+        open_site=lambda site:events.append(('open',site)),checkpoint_session=lambda:None)
+    namespace=dict(__name__='sjtu_learning_assistant.campus_web_macos_test',__package__='sjtu_learning_assistant',
+        threading=SimpleNamespace(Thread=lambda target,**kwargs:SimpleNamespace(start=target)),Foundation=foundation,
+        WebKit=SimpleNamespace(WKWebsiteDataStore=SimpleNamespace(allWebsiteDataTypes=lambda:set())),AppHelper=SimpleNamespace(callAfter=lambda fn,*args:fn(*args)))
+    exec(compile(ast.Module(body=[method],type_ignores=[]),'<native-mac-session-restore>','exec'),namespace)
+    namespace['restore_session'](owner)
+    assert events==[('clear',None),('set','JAAuthCookie'),('open','library_seat')]
+    assert owner.session_ready and cache.invalidate_pending.call_count==1

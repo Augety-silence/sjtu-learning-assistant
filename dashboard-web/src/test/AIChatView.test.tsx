@@ -1,8 +1,15 @@
 // @vitest-environment jsdom
 
-import { Activity, Component, type ReactNode, StrictMode } from "react";
+import {
+  Activity,
+  Component,
+  type ReactElement,
+  type ReactNode,
+  StrictMode,
+} from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AIChatView } from "@/components/AIChatView";
+import { CampusWorkspace } from "@/components/CampusWorkspace";
 import {
   type AIComposerDraft,
   AIComposerDraftContext,
@@ -32,6 +39,10 @@ import {
   screen,
   waitFor,
 } from "@/test/render";
+
+function renderCampus(ui: ReactElement) {
+  return render(<CampusWorkspace>{ui}</CampusWorkspace>);
+}
 
 vi.mock("@/components/AIBrowserPanel", () => ({
   AIBrowserPanel: ({ onClose }: { onClose: () => void }) => (
@@ -1405,11 +1416,13 @@ describe("AIChatView", () => {
     const changed = vi.fn((id: string | null) => {
       reported = id;
     });
-    render(<AIChatView onBack={vi.fn()} onActiveSessionChange={changed} />);
+    renderCampus(
+      <AIChatView onBack={vi.fn()} onActiveSessionChange={changed} />,
+    );
     await screen.findByText("聊天仍在浏览器旁可见");
     expect(reported).toBe("session-1");
     fireEvent.click(screen.getByRole("button", { name: "浏览器" }));
-    await screen.findByRole("complementary", { name: "AI 辅助侧栏" });
+    await screen.findByRole("complementary", { name: "校园侧栏" });
     expect(reported).toBe("session-1");
     expect(screen.getByText("聊天仍在浏览器旁可见")).toBeTruthy();
     expect(sendAiChatMessage).not.toHaveBeenCalled();
@@ -4091,7 +4104,7 @@ it("配置卡片的无载荷通知会重新读取本地设置，保持会话可�
 });
 
 it("浏览器入口从配置页返回原对话并展开侧栏，关闭后保留草稿", async () => {
-  render(<AIChatView onBack={vi.fn()} />);
+  renderCampus(<AIChatView onBack={vi.fn()} />);
   const input = await screen.findByRole("textbox", { name: "输入问题" });
   fireEvent.change(input, { target: { value: "尚未发送的问卷要求" } });
   fireEvent.click(screen.getByRole("button", { name: "技能配置" }));
@@ -4119,31 +4132,24 @@ it("浏览器入口从配置页返回原对话并展开侧栏，关闭后保留�
   ).toBe("尚未发送的问卷要求");
 });
 
-it("统一辅助侧栏仅有一个入口，顶部切换浏览器和执行轨迹并保留草稿", async () => {
-  render(<AIChatView onBack={vi.fn()} />);
+it("AI 执行轨迹与全局校园浏览器互斥，切换后保持对话草稿", async () => {
+  renderCampus(<AIChatView onBack={vi.fn()} />);
   const input = await screen.findByRole("textbox", { name: "输入问题" });
   fireEvent.change(input, { target: { value: "这段复习问题尚未发送" } });
   const toggle = screen.getByRole("button", { name: "切换辅助侧栏" });
-  expect(screen.queryByRole("button", { name: "切换浏览器栏" })).toBeNull();
-  expect(
-    screen.queryByRole("button", { name: "切换 Activity 检索轨迹" }),
-  ).toBeNull();
   fireEvent.click(toggle);
-  fireEvent.click(screen.getByRole("tab", { name: "浏览器" }));
-  expect(
-    screen.getByRole("complementary", { name: "Agent 浏览器" }),
-  ).toBeTruthy();
-  expect(screen.queryByRole("complementary", { name: "执行轨迹" })).toBeNull();
-  fireEvent.click(screen.getByRole("tab", { name: "执行轨迹" }));
   expect(screen.getByRole("complementary", { name: "执行轨迹" })).toBeTruthy();
-  expect(
-    screen.queryByRole("complementary", { name: "Agent 浏览器" }),
-  ).toBeNull();
+  expect(screen.queryByRole("tab", { name: "浏览器" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "浏览器" }));
+  expect(screen.getByRole("complementary", { name: "校园侧栏" })).toBeTruthy();
+  expect(screen.queryByRole("complementary", { name: "执行轨迹" })).toBeNull();
+  fireEvent.click(toggle);
+  expect(screen.getByRole("complementary", { name: "执行轨迹" })).toBeTruthy();
+  expect(screen.queryByRole("complementary", { name: "校园侧栏" })).toBeNull();
   expect((input as HTMLTextAreaElement).value).toBe("这段复习问题尚未发送");
   expect(sendAiChatMessage).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "关闭辅助侧栏" }));
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
-  expect(screen.queryByRole("tablist", { name: "辅助侧栏内容" })).toBeNull();
 });
 
 it("消息轨迹入口必须切换到执行标签而不是保留浏览器", async () => {
@@ -4176,7 +4182,7 @@ it("消息轨迹入口必须切换到执行标签而不是保留浏览器", asyn
     ],
     traces: [trace],
   });
-  render(<AIChatView onBack={vi.fn()} />);
+  renderCampus(<AIChatView onBack={vi.fn()} />);
   await screen.findByText("合成轨迹入口");
   fireEvent(window, new Event("sjtu-open-ai-browser"));
   expect(

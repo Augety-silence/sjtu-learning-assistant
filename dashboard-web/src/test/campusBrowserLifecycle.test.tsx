@@ -81,6 +81,26 @@ it("状态读取不响应时只保留两条底层请求，并显示超时", asyn
   expect(calls("campus_web_status")).toHaveLength(2);
   expect(onError).toHaveBeenCalled();
 });
+it("窄窗裁剪可见区域并传窗口尺寸，离屏隐藏保留有效矩形", async () => {
+  render(<Panel />);
+  await advance(1500);
+  const initial = calls("campus_web_mount").at(-1)![1];
+  expect(initial).toMatchObject({
+    fit_content: true,
+    viewport: { width: window.innerWidth, height: window.innerHeight },
+    visible: true,
+  });
+  expect(initial.rect.x + initial.rect.width).toBeLessThanOrEqual(
+    window.innerWidth,
+  );
+  x = window.innerWidth + 100;
+  window.dispatchEvent(new Event("resize"));
+  await advance(50);
+  const hidden = calls("campus_web_mount").at(-1)![1];
+  expect(hidden.visible).toBe(false);
+  expect(hidden.rect.width).toBeGreaterThan(10);
+  expect(hidden.rect.height).toBeGreaterThan(10);
+});
 
 it("挂载不响应时合并更新，隐藏请求可以越过卡住的可见请求", async () => {
   invoke.mockImplementation((action: string) =>

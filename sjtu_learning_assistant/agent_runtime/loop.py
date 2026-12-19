@@ -236,6 +236,9 @@ class AgentLoop:
         *,
         char_budget: int = PREFETCH_CHAR_BUDGET,
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        from .facilities_intent import is_facilities_request
+        if 'campus_facilities_query' in self.preset.allowed_tools and is_facilities_request(text):
+            return [], []
         from ..mcp_config_assistant import config_intent
         if config_intent(text) and 'get_mcp_config' in self.tools.names:
             return [], []
@@ -779,6 +782,10 @@ class AgentLoop:
             if ('campus_api_query' in self.preset.allowed_tools and 'campus_api_query' in self.tools.names
                     and official_query_plan(text, self.tools.now_provider().astimezone(LOCAL_TIMEZONE)) is not None):
                 return TurnScope('campus_api', text)
+            from .facilities_intent import is_facilities_request
+            if ('campus_facilities_query' in self.preset.allowed_tools
+                    and 'campus_facilities_query' in self.tools.names and is_facilities_request(text)):
+                return TurnScope('campus_facilities', text)
             if 'campus_web_status' in self.preset.allowed_tools and (intent := campus_intent(text)) is not None:
                 return TurnScope('shuiyuan_read' if intent.site == 'community' else 'campus_survey' if intent.workflow else 'campus_web', text)
             if is_app_guide_question(text):
@@ -792,6 +799,9 @@ class AgentLoop:
                 return tuple(n for n in baseline_allowed if n in MCP_CONFIG_TOOLS | {'list_skill_files','read_skill_file','run_skill_script','campus_web_open','campus_web_navigate','campus_web_read','campus_web_status','campus_web_download'})
             if value.kind == 'shuiyuan_read':
                 return tuple(n for n in baseline_allowed if n in SHUIYUAN_READ_TOOLS)
+            if value.kind == 'campus_facilities':
+                from .facilities_intent import FACILITIES_TOOLS
+                return tuple(n for n in baseline_allowed if n in FACILITIES_TOOLS)
             if value.kind == 'campus_api':
                 return tuple(n for n in baseline_allowed if n == 'campus_api_query')
             if value.kind == 'campus_survey':
@@ -824,6 +834,9 @@ class AgentLoop:
         if scope.kind == 'office':
             from ..office_documents import office_workflow_prompt
             selected_system += '\n' + office_workflow_prompt()
+        if scope.kind == 'campus_facilities':
+            from .facilities_intent import FACILITIES_GUIDANCE
+            selected_system += '\n' + FACILITIES_GUIDANCE
         if scope.kind == 'campus_api':
             selected_system += '\n' + OFFICIAL_QUERY_GUIDANCE
         selected_system = reply_language_header(self.reply_language) + without_reply_language_header(selected_system)
@@ -844,6 +857,13 @@ class AgentLoop:
                 caller_system.append(message["content"])
             else:
                 conversation_tail.append(message)
+        # 业务扩展不能挤掉本轮附件、图片说明或工作区上下文。
+        # 在固定总预算中先为调用方保留空间，再裁剪通用说明。
+        caller_chars = sum(len(part) + len(_SYSTEM_PART_SEPARATOR) for part in caller_system)
+        reserved = min(caller_chars, max(0, SYSTEM_MESSAGE_CHAR_BUDGET - 6000))
+        base_limit = SYSTEM_MESSAGE_CHAR_BUDGET - reserved
+        if len(base_system) > base_limit:
+            base_system = base_system[:base_limit - len(_TRUNCATED_MARKER)] + _TRUNCATED_MARKER
         # 调用方上下文（附件摘要、页面上下文）优先；预检索只使用剩余的 system 预算，
         # 超出部分在轨迹中标记为跳过，并因无预检索结果而回退到模型自主 tool_calls。
         prefetch_room = SYSTEM_MESSAGE_CHAR_BUDGET - len(base_system) - sum(

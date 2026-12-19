@@ -27,6 +27,58 @@ SSO_ENTRY_SCRIPT = r"""JSON.stringify((()=>{
     if(!target)return false;target.click();return true;
 })())"""
 
+# 官方当前前端的auth/address→同源authcenter→jAccount授权链；不代填或点击授权。
+LIBRARY_SSO_ENTRY_SCRIPT = r"""
+if (!['https://libseat.sjtu.edu.cn','https://libspace.sjtu.edu.cn'].includes(location.origin)) return JSON.stringify(false);
+const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),8000);
+try {
+  const read=async path=>{
+    const headers={Accept:'application/json',lan:'1'};
+    try {const stored=JSON.parse(sessionStorage.getItem('userInfo')||'null');if(typeof stored?.token==='string'&&stored.token.length<10000)headers.token=stored.token}catch{}
+    const response=await fetch(path,{credentials:'same-origin',redirect:'error',cache:'no-store',signal:controller.signal,headers});
+    if([401,403].includes(response.status))return {code:response.status};
+    if(!response.ok||!response.headers.get('content-type')?.includes('json'))return null;
+    const body=await response.text();if(body.length>65536)return null;
+    try{return JSON.parse(body)}catch{return null}
+  };
+  const user=await read('/ic-web/auth/userInfo');
+  if(user?.code===0&&user.data?.accNo)return JSON.stringify({state:'signed_in'});
+  if(![300,401,403].includes(user?.code))return JSON.stringify(false);
+  if(request?.allow_login!==true)return JSON.stringify({state:'needs_login'});
+  const params=new URLSearchParams({finalAddress:location.origin,manager:'false',consoleType:'16'});
+  const address=await read('/ic-web/auth/address?'+params);
+  if(address?.code!==0||typeof address.data!=='string')return JSON.stringify(false);
+  const target=new URL(address.data);
+  if(target.origin!==location.origin||target.pathname!=='/authcenter/toLoginPage'||target.username||target.password)return JSON.stringify(false);
+  // 地址只交给当前原生回调；宿主核对页面代际后才导航，避免Promise因跳转取消。
+  return JSON.stringify({state:'continuing',address:target.href});
+} catch {return JSON.stringify(false)} finally {clearTimeout(timer)}
+"""
+
+
+def saved_sso_rows(root, profile, generation, *, service_factory=None):
+    """备用账户不读取或继承主账户；无网页SSO Cookie时不把OAuth当Cookie。"""
+    if profile != 'default': return []
+    try:
+        from .campus_sso import CampusSSOService
+        # 此路径只读取加密记录，不创建HTTP客户端、不验证或续期学校凭据。
+        service = service_factory(root) if service_factory else CampusSSOService(root, client=object())
+        try: return service._browser_session_rows(generation=generation)
+        finally: service.close()
+    except Exception: return []
+
+
+def merge_saved_sso_rows(cached, current, saved):
+    """共享主会话变化时清掉旧隔离网页登录数据，再注入；不混用旧业务token。"""
+    if not saved: return list(cached), False
+    expected = next(row['value'] for row in saved if row['name']=='JAAuthCookie')
+    conflicts = any(row.get('name')=='JAAuthCookie' and row.get('domain','').lstrip('.')=='jaccount.sjtu.edu.cn'
+        and row.get('path')=='/' and row.get('value')!=expected for row in list(cached)+list(current))
+    if conflicts: return [dict(row) for row in saved], True
+    merged = {(row['domain'].lstrip('.'),row['path'],row['name']):dict(row) for row in cached}
+    for row in saved: merged[(row['domain'].lstrip('.'),row['path'],row['name'])]=dict(row)
+    return list(merged.values()), False
+
 
 
 def campus_domain(domain):

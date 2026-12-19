@@ -29,10 +29,7 @@ import {
   type AIWorkspacePage,
 } from "@/components/AIWorkspaceNavigation";
 import { AIWorkspacePanel } from "@/components/AIWorkspacePanel";
-import {
-  type AISideTab,
-  AIWorkspaceSidePanel,
-} from "@/components/AIWorkspaceSidePanel";
+import { AIWorkspaceSidePanel } from "@/components/AIWorkspaceSidePanel";
 import { ContentReveal } from "@/components/ContentReveal";
 import { useToast } from "@/components/Toast";
 import { Button } from "@/components/ui/Button";
@@ -41,12 +38,6 @@ import {
   composerDrafts,
   draftSession,
 } from "@/lib/aiDrafts";
-import {
-  type AIWebsiteRequest,
-  aiWebsiteEvent,
-  isAIWebsiteRequest,
-  takeAIWebsite,
-} from "@/lib/aiWebsiteNavigation";
 import {
   AI_CHAT_STREAM_EVENT,
   clearAiWorkspace,
@@ -67,6 +58,11 @@ import {
   sendAiChatMessage,
   steerAiChatTask,
 } from "@/lib/api";
+import {
+  readCampusStorage,
+  useCampusSidePanel,
+  writeCampusStorage,
+} from "@/lib/campusSidePanel";
 import { SETTINGS_CHANGED_EVENT } from "@/lib/chatDisplay";
 import {
   CHAT_TASK_CHANGED_EVENT,
@@ -344,29 +340,20 @@ export function AIChatView({
   }
   const [historyOpen, setHistoryOpen] = useState(false);
   const [motionMessageIds, setMotionMessageIds] = useState<string[]>([]);
-  const [websiteRequest, setWebsiteRequest] = useState<AIWebsiteRequest | null>(
-    takeAIWebsite,
-  );
+  const campusPanel = useCampusSidePanel();
   const [sideOpen, setSideOpen] = useState(
-    () =>
-      Boolean(websiteRequest) ||
-      localStorage.getItem("sjtu.ai.browser-open") === "true",
+    () => readCampusStorage("sjtu.ai.activity-open") === "true",
   );
-  const [sideTab, setSideTab] = useState<AISideTab>(() => {
-    if (websiteRequest)
-      return websiteRequest.site === "community" ? "community" : "browser";
-    const saved = localStorage.getItem("sjtu.ai.side-tab");
-    if (saved === "activity" || saved === "browser" || saved === "community")
-      return saved;
-    return localStorage.getItem("sjtu.ai.browser-open") === "true"
-      ? "browser"
-      : "activity";
-  });
   useEffect(() => {
-    localStorage.setItem("sjtu.ai.browser-open", String(sideOpen));
-    localStorage.setItem("sjtu.ai.side-tab", sideTab);
-  }, [sideOpen, sideTab]);
-  const browserOpen = sideOpen && sideTab !== "activity";
+    writeCampusStorage("sjtu.ai.activity-open", String(sideOpen));
+  }, [sideOpen]);
+  const browserOpen = campusPanel.browserOpen;
+  useEffect(() => {
+    if (!campusPanel.open) return;
+    setSideOpen(false);
+    setConfigPage(null);
+    setHistoryOpen(false);
+  }, [campusPanel.open]);
   const [sideMaxWidth, setSideMaxWidth] = useState(() =>
     Math.max(320, window.innerWidth - 570),
   );
@@ -770,40 +757,16 @@ export function AIChatView({
     rightMin: 320,
     rightMax: sideMaxWidth,
     rightDefault: 500,
-    rightStorageKey: "sjtu.ai.browser-width",
+    rightStorageKey: "sjtu.ai.activity-width",
   });
   const mainSidebar = useMainSidebar();
-  const openWebsite = (request: AIWebsiteRequest) => {
-    takeAIWebsite();
-    setWebsiteRequest(request);
-    setConfigPage(null);
-    setHistoryOpen(false);
-    setSideTab(request.site === "community" ? "community" : "browser");
-    setSideOpen(true);
-  };
-  useEffect(() => {
-    const open = (event: Event) => {
-      const request: unknown = (event as CustomEvent).detail;
-      if (isAIWebsiteRequest(request)) openWebsite(request);
-    };
-    window.addEventListener(aiWebsiteEvent, open);
-    return () => window.removeEventListener(aiWebsiteEvent, open);
-  }, []);
   const toggleBrowser = () => {
     setHistoryOpen(false);
     setConfigPage(null);
-    setSideTab("browser");
-    setSideOpen(configPage !== null || !browserOpen);
+    setSideOpen(false);
+    if (configPage) campusPanel.openBrowser();
+    else campusPanel.toggleBrowser();
   };
-  useEffect(() => {
-    const open = () => {
-      setConfigPage(null);
-      setSideTab("browser");
-      setSideOpen(true);
-    };
-    window.addEventListener("sjtu-open-ai-browser", open);
-    return () => window.removeEventListener("sjtu-open-ai-browser", open);
-  }, []);
   const refreshSessions = useCallback(async () => {
     const epoch = lifecycleRef.current.epoch;
     const result = await getAiChatSessions();
@@ -1545,10 +1508,10 @@ export function AIChatView({
     }
   }, []);
   const openActivity = useCallback(() => {
+    campusPanel.close();
     setConfigPage(null);
-    setSideTab("activity");
     setSideOpen(true);
-  }, []);
+  }, [campusPanel.close]);
   const cancelCurrentTask = () => {
     const sessionId = activeSessionIdRef.current;
     const task = sessionId ? sessionTasks.tasks.current.get(sessionId) : null;
@@ -2243,6 +2206,7 @@ export function AIChatView({
     submit(prompt);
   }, [active, visible, loading, selectedPresetId, submit]);
   const toggleActivity = () => {
+    campusPanel.close();
     const input = textareaRef.current;
     const selectionStart = input?.selectionStart ?? null;
     const selectionEnd = input?.selectionEnd ?? null;
@@ -2361,7 +2325,7 @@ export function AIChatView({
       <div
         style={{ ...paneStyle, ...mainSidebar.style }}
         className={
-          sideOpen && !configPage
+          sideOpen && !configPage && !campusPanel.open
             ? "ai-workspace-body has-side-panel"
             : "ai-workspace-body activity-closed"
         }
@@ -2389,7 +2353,10 @@ export function AIChatView({
             browserOpen={browserOpen}
             onBrowser={toggleBrowser}
             page={configPage}
-            onPage={setConfigPage}
+            onPage={(page) => {
+              campusPanel.close();
+              setConfigPage(page);
+            }}
           />
         }
 
@@ -2506,7 +2473,7 @@ export function AIChatView({
               aria-expanded={sideOpen && !configPage}
               aria-controls="ai-side-panel"
               aria-label="切换辅助侧栏"
-              title="执行轨迹、浏览器与社区阅读"
+              title="执行轨迹"
               onPointerDown={() => {
                 restoreComposerFocusRef.current =
                   document.activeElement === textareaRef.current;
@@ -2822,11 +2789,8 @@ export function AIChatView({
         </section>
 
         <AIWorkspaceSidePanel
-          websiteRequest={websiteRequest}
-          open={sideOpen && !configPage}
+          open={sideOpen && !configPage && !campusPanel.open}
           active={isPresent}
-          tab={sideTab}
-          onTabChange={setSideTab}
           onClose={closeActivity}
           width={rightWidth}
           onResize={(event) => beginResize("right", event)}

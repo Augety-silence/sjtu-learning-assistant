@@ -56,6 +56,9 @@ describe("校内网页实验入口", () => {
     window.addEventListener(aiWebsiteEvent, opened);
     try {
       render(<CampusWebView />);
+      expect(
+        screen.queryByText("默认账户与备用账户分别保存登录状态。"),
+      ).toBeNull();
       fireEvent.click(await screen.findByText("在应用内打开"));
       expect(takeAIWebsite()).toEqual({ site: "canvas", profile: "default" });
       expect(opened).toHaveBeenCalledTimes(1);

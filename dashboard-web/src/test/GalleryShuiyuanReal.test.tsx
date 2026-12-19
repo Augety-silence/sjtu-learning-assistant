@@ -60,6 +60,8 @@ beforeEach(() => {
   localStorage.removeItem("sjtu.ai.browser-open");
   localStorage.removeItem("sjtu.ai.side-tab");
   localStorage.removeItem("sjtu.ai.browser-site");
+  localStorage.removeItem("sjtu.campus.panel-open");
+  localStorage.removeItem("sjtu.campus.panel-tab");
   vi.stubGlobal("__SJTU_SHUIYUAN_EXCERPTS__", structuredClone(excerpts));
   vi.stubGlobal("__SJTU_GALLERY_SCENE__", {
     id: "system-ai-community-sidebar",
@@ -189,10 +191,10 @@ it("实际App保持AI摘要、右侧主题与原文一致，翻页后切换不�
   );
   await within(panel).findByText(excerpts.reads[1].posts[0].text);
   expect(panel.textContent).not.toContain(excerpts.reads[0].posts[1].text);
-  fireEvent.click(screen.getByRole("button", { name: "关闭辅助侧栏" }));
+  fireEvent.click(screen.getByRole("button", { name: "关闭校园侧栏" }));
   await waitFor(() =>
     expect(
-      screen.queryByRole("complementary", { name: "AI 辅助侧栏" }),
+      screen.queryByRole("complementary", { name: "校园侧栏" }),
     ).toBeNull(),
   );
 }, 20000);

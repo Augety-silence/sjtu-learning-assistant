@@ -41,6 +41,9 @@ beforeEach(() => {
   localStorage.removeItem("sjtu.ai.browser-open");
   localStorage.removeItem("sjtu.ai.side-tab");
   localStorage.removeItem("sjtu.ai.browser-site");
+  localStorage.removeItem("sjtu.campus.panel-open");
+  localStorage.removeItem("sjtu.campus.panel-tab");
+  sessionStorage.removeItem("sjtu.ai.pending-website");
   document.documentElement.dataset.uiRelease = "2";
   vi.stubGlobal(
     "matchMedia",
@@ -105,7 +108,7 @@ it("懒加载前保留最新网站请求，消费一次并拒绝未知站点", (
   );
 });
 for (const id of ["system-ai-community-sidebar", "product-campus-web"]) {
-  it(id + "从现有浏览器进入实际AI侧栏并完成水源闭环", async () => {
+  it(id + "从当前页面打开全局校园侧栏并完成水源闭环", async () => {
     const scene = galleryScenes.find((entry) => entry.id === id)!;
     render(<ProductPreview view={scene.view} />);
     for (const step of scene.steps) {
@@ -119,10 +122,14 @@ for (const id of ["system-ai-community-sidebar", "product-campus-web"]) {
         { reducedMotion: true },
       );
       expect(result.status, step.label + "：" + result.detail).toBe("passed");
-      if (step.label === "水源贴入统一AI侧栏")
+      if (step.label === "水源贴入校园侧栏")
         expect(
-          screen.getAllByRole("complementary", { name: "AI 辅助侧栏" }),
+          screen.getAllByRole("complementary", { name: "校园侧栏" }),
         ).toHaveLength(1);
+      if (id === "product-campus-web") {
+        expect(window.location.hash).toBe("#/overview");
+        expect(screen.queryByRole("textbox", { name: "输入问题" })).toBeNull();
+      }
     }
     expect(document.querySelector(".ai-sidebar-backdrop")).toBeNull();
   }, 25000);
@@ -148,7 +155,7 @@ it("展开左导航后进入浏览器即时关闭遮罩，快速选站点保留�
   });
   const step = {
     kind: "observe" as const,
-    selector: "#ai-side-tab-community[aria-selected='true']",
+    selector: "#campus-side-tab-community[aria-selected='true']",
     label: "最新社区请求",
   };
   const result = await playGalleryStep(
@@ -161,7 +168,7 @@ it("展开左导航后进入浏览器即时关闭遮罩，快速选站点保留�
   );
   expect(result.status).toBe("passed");
   expect(
-    screen.getAllByRole("complementary", { name: "AI 辅助侧栏" }),
+    screen.getAllByRole("complementary", { name: "校园侧栏" }),
   ).toHaveLength(1);
   window.dispatchEvent(
     new CustomEvent(aiWebsiteEvent, {
@@ -190,7 +197,7 @@ it("移除底部网页入口后，现有浏览器仍能选择水源社区", asyn
   fireEvent.click(await screen.findByRole("tab", { name: "社区阅读" }));
   await waitFor(() =>
     expect(
-      screen.getAllByRole("complementary", { name: "AI 辅助侧栏" }),
+      screen.getAllByRole("complementary", { name: "校园侧栏" }),
     ).toHaveLength(1),
   );
   expect(

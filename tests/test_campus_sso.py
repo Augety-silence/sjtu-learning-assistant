@@ -69,6 +69,20 @@ class ProtocolTests(unittest.TestCase):
         self.sso.capture([dict(domain='jaccount.sjtu.edu.cn',path='/',name='JAAuthCookie',value='test-cookie')])
     def tearDown(self):
         self.client.close();self.temp.cleanup()
+
+    def test_private_browser_session_rejects_stale_generation_and_server_login_failure(self):
+        rows=self.sso._browser_session_rows(generation=0)
+        self.assertEqual([row['name'] for row in rows],['JAAuthCookie'])
+        self.assertEqual(rows[0]['domain'],'jaccount.sjtu.edu.cn')
+        self.assertEqual(self.sso._browser_session_rows(generation=1),[])
+        data=self.sso._read();data['needs_login']=True;self.sso._write(data)
+        self.assertEqual(self.sso._browser_session_rows(generation=0),[])
+
+    def test_private_browser_session_does_not_turn_oauth_token_into_cookie_or_extend_age(self):
+        self.now+=86401
+        self.assertEqual(self.sso._browser_session_rows(generation=0),[])
+        self.sso._write({'version':2,'captured_at':self.now,'user_token':{'access_token':'synthetic-oauth'}})
+        self.assertEqual(self.sso._browser_session_rows(),[])
     def transport(self, request):
         self.calls.append(request)
         return self.handler(request)

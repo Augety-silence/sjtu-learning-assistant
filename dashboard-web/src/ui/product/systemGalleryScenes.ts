@@ -60,21 +60,31 @@ const communityReply =
   localCommunity?.reads[0]?.posts[1]?.text.split("\n")[0] || "独立完成";
 
 export const aiCommunityReadingSteps: GalleryStep[] = [
-  openNavigation(),
   {
-    ...navigate("浏览器"),
-    skipIfVisible: "#ai-side-tab-browser",
+    ...openNavigation(),
+    skipIfVisible: ".v2-app-header,#campus-side-panel:not([hidden])",
+  },
+  {
+    ...click(
+      "打开当前页面浏览器",
+      ".v2-app-header button,.ai-sidebar .ui2-config-bars button",
+      "浏览器",
+    ),
+    skipIfVisible: "#campus-side-panel:not([hidden])",
   },
   {
     ...click("收起AI导航", "button[aria-label='关闭对话导航']"),
-    skipIfVisible: ".ai-workspace[data-navigation-open='false']",
+    skipIfVisible: ".v2-app-header,.ai-workspace[data-navigation-open='false']",
   },
-  click("进入现有浏览器页签", "#ai-side-tab-browser"),
+  click("进入全局浏览器页签", "#campus-side-tab-browser"),
   click("展开校内平台选择", "button[aria-label='选择校内平台']"),
   input("选择水源社区平台", "select[aria-label='校内平台']", "community"),
-  click("切至社区阅读", "#ai-side-tab-community"),
-  observe("水源贴入统一AI侧栏", "aside[aria-label='AI 辅助侧栏']", "社区阅读"),
-  observe("顶部社区阅读已选中", "#ai-side-tab-community[aria-selected='true']"),
+  click("切至社区阅读", "#campus-side-tab-community"),
+  observe("水源贴入校园侧栏", "aside[aria-label='校园侧栏']", "社区阅读"),
+  observe(
+    "顶部社区阅读已选中",
+    "#campus-side-tab-community[aria-selected='true']",
+  ),
   input(
     "在侧栏输入高数关键词",
     "input[aria-label='搜索水源话题']",
@@ -88,10 +98,10 @@ export const aiCommunityReadingSteps: GalleryStep[] = [
   click("原文切至统一浏览器页签", ".shuiyuan-source", "原始主题"),
   observe(
     "原文由同一侧栏浏览器承载",
-    "#ai-side-tab-browser[aria-selected='true']",
+    "#campus-side-tab-browser[aria-selected='true']",
   ),
   observe("核验原始主题地址", "input[aria-label='当前网页地址']", undefined),
-  click("返回社区阅读顶部页签", "#ai-side-tab-community"),
+  click("返回社区阅读顶部页签", "#campus-side-tab-community"),
   click("返回话题列表保留搜索", ".shuiyuan-panel button", "返回话题列表"),
   {
     kind: "observe",
@@ -99,8 +109,8 @@ export const aiCommunityReadingSteps: GalleryStep[] = [
     value: communityQuery,
     label: "回读保留的搜索关键词",
   },
-  click("快速切到执行轨迹", "#ai-side-tab-activity"),
-  click("重新切回社区阅读", "#ai-side-tab-community"),
+  click("快速切到全局浏览器", "#campus-side-tab-browser"),
+  click("重新切回社区阅读", "#campus-side-tab-community"),
   observe("切回仍显示搜索主题", ".shuiyuan-title", communityTitle),
   input(
     "输入没有匹配的话题",
@@ -117,10 +127,10 @@ export const aiCommunityReadingSteps: GalleryStep[] = [
   input("清空话题搜索", "input[aria-label='搜索水源话题']", ""),
   click("恢复最新话题", ".shuiyuan-panel button", "最新话题"),
   observe("最新话题重新可操作", ".shuiyuan-title"),
-  click("关闭统一辅助侧栏", "button[aria-label='关闭辅助侧栏']"),
+  click("关闭校园侧栏", "button[aria-label='关闭校园侧栏']"),
   {
     kind: "observe",
-    selector: "aside[aria-label='AI 辅助侧栏']",
+    selector: "aside[aria-label='校园侧栏']",
     absent: true,
     label: "关闭后没有可见旧阅读器",
   },
@@ -134,7 +144,7 @@ export const systemGalleryScenes: GalleryScene[] = [
     view: "ai-chat",
     content: localCommunity ? "水源关于高数复习的建议" : "如何比较文本分类基线",
     description:
-      "从现有AI浏览器选择水源社区，完成搜索、主题、回复、原文与顶部切换",
+      "在AI对话旁打开全局校园浏览器，完成水源搜索、主题、回复和原文阅读",
     steps: aiCommunityReadingSteps,
   }),
   scene({

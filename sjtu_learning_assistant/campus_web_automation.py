@@ -30,8 +30,10 @@ def _broker_key(root):
     return os.path.normcase(str(Path(root).resolve()))
 
 from .shuiyuan import TOOL_NAMES as SHUIYUAN_TOOLS
+from .campus_facilities import TOOL_NAMES as FACILITIES_TOOLS
+READ_TOOLS = SHUIYUAN_TOOLS + ('facilities_query',)
 
-TOOL_NAMES = ('campus_web_status', 'campus_web_open', 'campus_web_navigate', 'campus_web_read', 'campus_web_download', 'propose_campus_web_action', 'campus_web_read_export', 'campus_survey_read', 'propose_campus_survey_save', 'propose_campus_survey_publish', 'jaccount_api_status', 'jaccount_api_read') + SHUIYUAN_TOOLS
+TOOL_NAMES = ('campus_web_status', 'campus_web_open', 'campus_web_navigate', 'campus_web_read', 'campus_web_download', 'propose_campus_web_action', 'campus_web_read_export', 'campus_survey_read', 'propose_campus_survey_save', 'propose_campus_survey_publish', 'jaccount_api_status', 'jaccount_api_read') + SHUIYUAN_TOOLS + FACILITIES_TOOLS
 
 
 def safe_web(value):
@@ -63,7 +65,7 @@ def schemas():
     return [{'type':'function','function':{'name':name,'description':description,'parameters':{
         'type':'object','properties':properties,'additionalProperties':False,
         'required': [] if not properties else ['capability'] if name == 'jaccount_api_read' else ['site','url'] if name == 'campus_web_download' else ['site','action'] if name == 'campus_web_navigate' else ['site','export_ref'] if name == 'campus_web_read_export' else ['site'] if name != 'propose_campus_web_action' else ['site','snapshot_id','ref','operation']}}}
-        for name,(description,properties) in definitions.items()] + __import__('sjtu_learning_assistant.campus_questionnaire', fromlist=['tool_schemas']).tool_schemas() + __import__('sjtu_learning_assistant.shuiyuan', fromlist=['tool_schemas']).tool_schemas()
+        for name,(description,properties) in definitions.items()] + __import__('sjtu_learning_assistant.campus_questionnaire', fromlist=['tool_schemas']).tool_schemas() + __import__('sjtu_learning_assistant.shuiyuan', fromlist=['tool_schemas']).tool_schemas() + __import__('sjtu_learning_assistant.campus_facilities', fromlist=['tool_schemas']).tool_schemas()
 
 
 def socket_path(root):
@@ -99,7 +101,7 @@ class CampusWebClient:
         if broker is None:
             raise CampusWebError('本机网页执行未连接，请保持桌面应用运行并打开校内网页。', category='connection')
         cancel_check = None
-        if operation in SHUIYUAN_TOOLS:
+        if operation in READ_TOOLS:
             from .ai_runtime import current_cancellation_check
             cancel_check = current_cancellation_check()
         try:
@@ -135,9 +137,9 @@ class CampusWebClient:
             parent=self.path.parent.stat()
             if parent.st_uid != os.getuid() or stat.S_IMODE(parent.st_mode)!=0o700: raise OSError('private directory required')
             with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as connection:
-                connection.settimeout(5 if operation in SHUIYUAN_TOOLS else 90)
+                connection.settimeout(5 if operation in READ_TOOLS else 90)
                 connection.connect(str(self.path)); connection.sendall(request)
-                if operation in SHUIYUAN_TOOLS:
+                if operation in READ_TOOLS:
                     from .ai_runtime import current_cancellation_check
                     cancelled = current_cancellation_check()
                     deadline = time.monotonic() + 50
@@ -174,6 +176,8 @@ class CampusWebBroker:
         self.surveys=QuestionnaireService(service_provider)
         from .shuiyuan import ShuiyuanService
         self.shuiyuan = ShuiyuanService(service_provider)
+        from .campus_facilities import CampusFacilitiesService
+        self.facilities = CampusFacilitiesService(service_provider)
         self.survey_creations={}
         self.vault=SensitiveConfigVault(); self.rows={}; self.lock=threading.RLock();self.acceptance_provider=acceptance_provider;self.receipt_recorder=receipt_recorder
 
@@ -219,6 +223,9 @@ class CampusWebBroker:
         if set(request)!={'operation','arguments','scope'}: raise CampusWebError('网页请求字段无效。')
         op,args,scope=request['operation'],request['arguments'],request['scope']
         if type(op) is not str or type(args) is not dict or type(scope) is not str or len(scope)>80: raise CampusWebError('网页请求格式无效。')
+        if op == 'facilities_query':
+            if not scope: raise CampusWebError('校园业务查询未授权。')
+            return self.vault.safe(scope, self.facilities.dispatch(args.get('action'), args, cancel_check=cancel_check))
         if op in SHUIYUAN_TOOLS:
             if not scope: raise CampusWebError('水源读取请求未授权。')
             return self.vault.safe(scope, safe_web(self.shuiyuan.dispatch(op.removeprefix('shuiyuan_'), args, cancel_check=cancel_check)))

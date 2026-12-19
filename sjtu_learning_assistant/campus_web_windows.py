@@ -24,10 +24,12 @@ def _load_dotnet():
 
 def scaled_rect(rect, viewport, client_width, client_height):
     """用主网页实际客户区换算 CSS 坐标，避免再次乘系统 DPI。"""
-    sx = client_width / viewport['width'] if viewport else 1
-    sy = client_height / viewport['height'] if viewport else 1
-    return (round(rect['x'] * sx), round(rect['y'] * sy),
-            max(1, round(rect['width'] * sx)), max(1, round(rect['height'] * sy)))
+    from .campus_web_layout import clipped_scaled_rect
+    fitted = clipped_scaled_rect(rect, viewport, client_width, client_height)
+    if fitted is None: return None
+    x, y, width, height = fitted
+    left, top = round(x), round(y)
+    return left, top, max(1, round(x + width) - left), max(1, round(y + height) - top)
 
 
 class WindowsCampusBrowser:
@@ -239,6 +241,9 @@ class WindowsCampusBrowser:
         if navigation_id is not None and navigation_id != getattr(self, '_navigation_id', navigation_id): return
         self.emit('loaded' if args.IsSuccess else 'failed')
         if args.IsSuccess:
+            self.guided_prepared_url = None
+            self.library_auth_probe_url = None
+            self.prepare_guided_page()
             self.checkpoint_session()
             self.schedule(.25, self.resume_sso)
             self.schedule(.4, self.probe_status)
@@ -269,21 +274,53 @@ class WindowsCampusBrowser:
             # 使用主网页实际客户区，兼容 Form 自动 DPI 缩放和页面缩放。
             main = getattr(self.host_parent, 'webview', None)
             client = main.ClientSize if main is not None else self.host_parent.ClientSize
-            x, y, width, height = scaled_rect(rect, viewport, client.Width, client.Height)
+            fitted = scaled_rect(rect, viewport, client.Width, client.Height)
+            if fitted is None:
+                self.hide_primary(); self.emit(self.phase); return
+            x, y, width, height = fitted
             if main is not None:
                 x += main.Location.X
                 y += main.Location.Y
             panel.Location = self.net.Point(x, y)
             panel.Size = self.net.Size(width, height)
-            self.web.Size = self.net.Size(width if fit_content else max(1060, width), height)
-            panel.AutoScroll = not fit_content
-            # 小侧栏按真实网页宽度缩放，保留网站自己的纵向滚动。
-            self.web.ZoomFactor = min(1.0, width / 1060) if fit_content else 1.0
+            self.fit_content = fit_content
+            self.fit_width, self.fit_height = width, height
+            self.apply_page_fit()
             panel.Visible = True
             panel.BringToFront()
             self.placement = 'embedded'
+            if fit_content: self.prepare_guided_page()
             if lease_ms is not None: self.schedule(lease_ms / 1000, lambda: self.expire_mount_lease(token))
         self.emit(self.phase)
+
+    def apply_page_fit(self):
+        from .campus_web_layout import fit_page_surface
+        width, height = self.fit_width, self.fit_height
+        if self.fit_content:
+            zoom, surface, overflow = fit_page_surface(width, getattr(self, 'fit_reference_width', 1060))
+        else: zoom, surface, overflow = 1.0, max(1060, width), True
+        self.web.Size = self.net.Size(round(surface), height)
+        self.host_container.AutoScroll = overflow
+        self.web.ZoomFactor = zoom
+
+    def prepare_guided_page(self):
+        if not getattr(self, 'fit_content', False) or self.core is None or self.phase not in {'loaded', 'authenticating'}:
+            return
+        location = self.current_url()
+        if not location or getattr(self, 'guided_prepared_url', None) == location: return
+        self.guided_prepared_url = location
+        self.fit_reference_width = 1060
+        self.apply_page_fit()
+        def measured(value, error):
+            if self.stopping or self.clearing or error is not None or self.current_url() != location or not getattr(self, 'fit_content', False): return
+            if self.placement != 'embedded': return
+            try: reference = max(1060, float(value))
+            except (TypeError, ValueError): return
+            if not 1060 <= reference <= 10000: return
+            self.fit_reference_width = reference
+            self.apply_page_fit()
+        from .campus_web_layout import OFFICIAL_PAGE_WIDTH_SCRIPT
+        self.evaluate_fixed(OFFICIAL_PAGE_WIDTH_SCRIPT, {}, measured)
 
     def hide_primary(self):
         if self.host_container is not None: self.host_container.Visible = False
@@ -348,16 +385,33 @@ class WindowsCampusBrowser:
             except Exception:
                 self._ui(self._fail_startup)
                 return
+            from .campus_web_session import saved_sso_rows, merge_saved_sso_rows
+            saved = saved_sso_rows(self.support_root,self.profile,self.campus_login_generation)
             def apply():
                 if self.stopping or self.clearing or generation != self.session_generation: return
                 def existing(cookies, error):
                     if error is not None: self._fail_startup(); return
                     if self.stopping or self.clearing or generation != self.session_generation: return
+                    restore,replace=merge_saved_sso_rows(rows,self.cookie_rows(cookies),saved)
+                    if replace:
+                        self.session_cache.invalidate_pending()
+                        def cleared(_,error):
+                            if error is not None:self._fail_startup();return
+                            inject(restore,[])
+                        try:
+                            self.core.CookieManager.DeleteAllCookies()
+                            self._continue(self.core.Profile.ClearBrowsingDataAsync(),cleared)
+                        except Exception:self._fail_startup()
+                    else:inject(restore,cookies)
+                def inject(rows,cookies):
+                    if self.stopping or self.clearing or generation!=self.session_generation:return
+                    if saved and saved_sso_rows(self.support_root,self.profile,self.campus_login_generation)!=saved:
+                        self._fail_startup();return
                     try:
-                        present = {(str(c.Domain), str(c.Path), str(c.Name)) for c in cookies}
+                        present = {(str(c.Domain).lstrip('.'), str(c.Path), str(c.Name)) for c in cookies}
                         manager = self.core.CookieManager
                         for row in rows:
-                            if (row['domain'], row['path'], row['name']) in present: continue
+                            if (row['domain'].lstrip('.'), row['path'], row['name']) in present: continue
                             c = manager.CreateCookie(row['name'], row['value'], row['domain'], row['path'])
                             c.IsSecure, c.IsHttpOnly = row['secure'], row['http_only']
                             if row.get('expires') is not None:
@@ -489,8 +543,43 @@ class WindowsCampusBrowser:
                 'worldName': 'SJTU Campus Automation', 'grantUniveralAccess': False}, created)
         self._cdp('Page.getFrameTree', {}, tree)
 
-    def resume_sso(self, remaining=40):
+    def resume_sso(self, remaining=40, *, allow_login=None):
         parts = urlsplit(self.current_url())
+        if self.site in {'library_seat','library_space'}:
+            if self.stopping or self.clearing or parts.hostname!=urlsplit(SITES[self.site][1]).hostname:return
+            location=self.current_url()
+            if getattr(self,'library_auth_probe_url',None)==location:return
+            generation=self.session_generation;navigation=self.navigation_generation
+            probe=(generation,navigation,location)
+            site=self.site;allow_login=self.sso_attempts.get(site,0)<1 if allow_login is None else allow_login
+            if getattr(self,'library_sso_pending',None)==probe:
+                if allow_login:self.library_sso_auto_pending=probe
+                return
+            self.library_sso_pending=probe
+            self.library_sso_auto_pending=None
+            from .campus_web_session import LIBRARY_SSO_ENTRY_SCRIPT
+            def checked(result,error):
+                if getattr(self,'library_sso_pending',None)!=probe:return
+                self.library_sso_pending=None
+                resume_auto=not allow_login and getattr(self,'library_sso_auto_pending',None)==probe
+                self.library_sso_auto_pending=None
+                if self.stopping or self.clearing or self.session_generation!=generation or self.navigation_generation!=navigation or self.site!=site or self.current_url()!=location:return
+                try:output=json.loads(result) if error is None else {};state=output.get('state')
+                except (ValueError,TypeError,AttributeError):state=None
+                if state=='continuing' and allow_login:
+                    address=output.get('address');target=urlsplit(address) if type(address) is str else None
+                    if target and target.scheme=='https' and target.hostname==parts.hostname and target.port in {None,443} and not target.username and not target.password and target.path=='/authcenter/toLoginPage':
+                        try:self.core.Navigate(address)
+                        except Exception:return
+                        self.sso_attempts[site]=1
+                if state in {'signed_in','needs_login'}:
+                    self.library_auth_probe_url=location if state=='signed_in' else None
+                    self.auth=state;self.emit(self.phase)
+                # 同页面的只读核验完成后，再串行执行被它挡住的自动续跳。
+                if resume_auto and state!='signed_in' and self.sso_attempts.get(site,0)<1:
+                    self.resume_sso(remaining,allow_login=True)
+            self.evaluate_fixed(LIBRARY_SSO_ENTRY_SCRIPT,{'allow_login':allow_login},checked,async_body=True)
+            return
         if self.stopping or self.clearing or self.site != 'questionnaire' or self.sso_attempts.get(self.site, 0): return
         if parts.hostname != 'wj.sjtu.edu.cn' or parts.path not in {'/', '/questionnaire/list', '/user/login'}: return
         if parts.path != '/user/login':
@@ -504,6 +593,9 @@ class WindowsCampusBrowser:
 
     def probe_status(self):
         if self.stopping or self.clearing or self.phase not in {'loaded', 'authenticating'}: return
+        if self.site in {'library_seat','library_space'}:
+            if not self.rpc_busy:self.resume_sso(allow_login=False)
+            return
         if self.site == 'canvas':
             from .canvas_web_auth import CANVAS_SESSION_PROBE
             def completed(result, error):
@@ -621,15 +713,17 @@ class WindowsCampusBrowser:
             reply({'error': '问卷接口只能在交大问卷平台执行。', 'category': 'invalid_params'}); return
         if operation == 'shuiyuan_request' and self.site != 'community':
             reply({'error': '水源接口只能在水源平台执行。', 'category': 'invalid_params'}); return
+        if operation in {'facilities_request', 'facilities_booking_request'} and (self.site not in {'library_seat', 'library_space', 'meeting'} or self.site == 'library_seat' and operation != 'facilities_booking_request'):
+            reply({'error': '业务查询只能在对应官方平台执行。', 'category': 'invalid_params'}); return
         if operation == 'export':
             try: reply(self.exports.read(args.get('export_ref'), args.get('offset', 0)))
             except Exception: reply({'error': '导出文件无法读取。', 'category': 'execution'})
             return
         self.rpc_busy = True
-        if operation in {'survey_request', 'survey_view', 'shuiyuan_request'}:
-            name = 'shuiyuan_transport.js' if operation == 'shuiyuan_request' else 'campus_questionnaire_transport.js'
+        if operation in {'survey_request', 'survey_view', 'shuiyuan_request', 'facilities_request', 'facilities_booking_request'}:
+            name = 'campus_facilities_booking_transport.js' if operation == 'facilities_booking_request' else 'campus_facilities_transport.js' if operation == 'facilities_request' else 'shuiyuan_transport.js' if operation == 'shuiyuan_request' else 'campus_questionnaire_transport.js'
             source = Path(__file__).with_name(name).read_text(encoding='utf-8')
-            request = dict(args, request_id=identity) if operation == 'shuiyuan_request' else args
+            request = dict(args, transport_request_id=identity) if operation == 'facilities_booking_request' else dict(args, request_id=identity) if operation in {'shuiyuan_request', 'facilities_request'} else args
             if operation == 'survey_view':
                 qid, surface = args.get('questionnaire_id'), args.get('surface')
                 if type(qid) is not int or not 0 < qid < 2 ** 31 or surface not in {'edit', 'fill'}:
@@ -650,6 +744,8 @@ class WindowsCampusBrowser:
                         self.core.Navigate('https://wj.sjtu.edu.cn/q/' + data['alias'])
                         output = {'status': 'dispatched'}
                 except (ValueError, TypeError, KeyError): output = {'error': '网页返回格式无效。', 'category': 'protocol'}
+                if operation in {'facilities_request','facilities_booking_request'} and type(output) is dict and (output.get('status')=='needs_login' or output.get('category')=='authentication'):
+                    self.auth='needs_login';self.library_auth_probe_url=None;self.emit(self.phase)
                 reply(output)
             self.evaluate_fixed(source, request, completed, async_body=True)
             return
@@ -778,7 +874,7 @@ class WindowsCampusBrowser:
         elif command == 'automation_cancel':
             identity = value.get('request_id')
             if self._valid_identity(identity):
-                self.evaluate_fixed('globalThis.__sjtuShuiyuanReads?.get(request.request_id)?.abort();',
+                self.evaluate_fixed('globalThis.__sjtuShuiyuanReads?.get(request.request_id)?.abort(); globalThis.__sjtuFacilitiesReads?.get(request.request_id)?.abort();',
                     {'request_id': identity}, lambda *_: None, async_body=True)
         elif command in {'school_model_cookies', 'transcription_cookies'}:
             if command == 'school_model_cookies': from .school_model_protocol import COOKIE_DOMAINS

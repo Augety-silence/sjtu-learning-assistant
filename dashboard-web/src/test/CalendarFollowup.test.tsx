@@ -132,3 +132,35 @@ it("自建月历支持日期选择和最小日期，Escape只关闭日期层", (
   expect(screen.queryByRole("dialog", { name: "结束日期选择器" })).toBeNull();
   expect(screen.getByRole("dialog", { name: "创建日程" })).toBeTruthy();
 });
+
+it("日期控件禁用时无法打开，启用后显示中文年月与周标题", () => {
+  const view = render(
+    <V2DatePicker
+      label="使用日期"
+      value="2026-12-20"
+      onChange={vi.fn()}
+      disabled
+    />,
+  );
+  expect((screen.getByLabelText("使用日期") as HTMLInputElement).disabled).toBe(
+    true,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "选择使用日期" }));
+  expect(screen.queryByRole("dialog", { name: "使用日期选择器" })).toBeNull();
+  view.rerender(
+    <V2DatePicker label="使用日期" value="2026-12-20" onChange={vi.fn()} />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "选择使用日期" }));
+  const calendar = screen.getByRole("dialog", { name: "使用日期选择器" });
+  expect(within(calendar).getByText("2026年 12月")).toBeTruthy();
+  expect(within(calendar).getByText("一")).toBeTruthy();
+  view.rerender(
+    <V2DatePicker
+      label="使用日期"
+      value="2026-12-20"
+      onChange={vi.fn()}
+      disabled
+    />,
+  );
+  expect(screen.queryByRole("dialog", { name: "使用日期选择器" })).toBeNull();
+});

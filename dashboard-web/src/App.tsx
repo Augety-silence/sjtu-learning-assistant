@@ -17,9 +17,11 @@ import {
 } from "@/components/AssignmentsView";
 import type { CalendarEventItem } from "@/components/CalendarView";
 import { CampusWebView } from "@/components/CampusWebView";
+import { CampusWorkspace } from "@/components/CampusWorkspace";
 import { CloudDriveView } from "@/components/CloudDriveView";
 import { CourseMaterialsView } from "@/components/CourseMaterialsView";
 import { DeadlinesView } from "@/components/DeadlinesView";
+import { FacilityMonitorAlerts } from "@/components/FacilityMonitorAlerts";
 import { KnowledgeCompilerView } from "@/components/KnowledgeCompilerView";
 import { MessagesView } from "@/components/MessagesView";
 import { OnboardingWorkspace } from "@/components/OnboardingWorkspace";
@@ -36,7 +38,6 @@ import { type CourseVideoItem, VideosView } from "@/components/VideosView";
 import { WorkspaceTransition } from "@/components/WorkspaceTransition";
 import { explainAIReadiness, getAICapabilities } from "@/lib/aiCapabilities";
 import { type AIComposerDraft, AIComposerDraftContext } from "@/lib/aiDrafts";
-import { aiWebsiteEvent, isAIWebsiteRequest } from "@/lib/aiWebsiteNavigation";
 import {
   authorizeUnifiedKeychain,
   cancelTranscriptJob,
@@ -981,15 +982,6 @@ export default function App() {
     window.addEventListener("sjtu-open-mcp-assistant", open);
     return () => window.removeEventListener("sjtu-open-mcp-assistant", open);
   }, []);
-  useEffect(() => {
-    const open = (event: Event) => {
-      if (!isAIWebsiteRequest((event as CustomEvent).detail)) return;
-      setDrawerOpen(false);
-      setView("ai-chat");
-    };
-    window.addEventListener(aiWebsiteEvent, open);
-    return () => window.removeEventListener(aiWebsiteEvent, open);
-  }, []);
   const acceptSettings = useCallback((settings: SettingsStatus) => {
     setThemeMode(settings.theme_mode);
     applyChatDisplay(settings);
@@ -1451,155 +1443,163 @@ export default function App() {
           }}
         />
       )}
-      <WorkspaceTransition
-        mode={view === "ai-chat" ? "assistant" : "workbench"}
-      >
-        {view === "ai-chat" ? (
-          <div ref={aiTarget} className="ai-execution-target" />
-        ) : (
-          <AppShell
-            view={view}
-            availableViews={availableViews}
-            setView={setView}
-            drawerOpen={drawerOpen}
-            setDrawerOpen={setDrawerOpen}
-            syncStatus={syncStatus}
-            syncing={syncing}
-            onSync={() => void triggerSync()}
-            onOpenAI={openSidebarAI}
-            headerActions={headerActions}
-          >
-            <div key={view} className="view-transition">
-              {view === "overview" && (
-                <OverviewView
-                  key={dataVersion}
-                  navigate={setView}
-                  onAssignment={(target) => {
-                    setAssignmentTarget(target);
-                    setView("assignments");
-                  }}
-                  onAskAI={(prompt) =>
-                    openSidebarAI({ prompt, newSession: true })
-                  }
-                />
-              )}
-              {view === "calendar" && (
-                <ScheduleAdapter
-                  key={dataVersion}
-                  mode={scheduleMode}
-                  syncStatus={syncStatus}
-                  onNavigateAssignments={(target) => {
-                    setAssignmentTarget(target ?? null);
-                    setView("assignments");
-                  }}
-                  onAskAI={(prompt) => {
-                    try {
-                      for (const key of [
-                        "ai-chat-pending-prompt",
-                        "ai-chat-pending-context",
-                        "ai-chat-pending-session",
-                        "ai-chat-new-session",
-                        "ai-chat-auto-submit",
-                      ]) {
-                        window.localStorage.removeItem(key);
-                      }
-                      window.localStorage.setItem(
-                        "ai-chat-pending-prompt",
-                        prompt,
-                      );
-                      window.localStorage.setItem(
-                        "ai-chat-pending-context",
-                        JSON.stringify({
-                          page_id: "calendar",
-                          source: "calendar-selection",
-                          title: "日程",
-                          selection: { schedule_mode: scheduleMode },
-                        }),
-                      );
-                      window.localStorage.setItem(
-                        "ai-chat-auto-submit",
-                        "true",
-                      );
-                    } catch {
-                      showToast({
-                        kind: "error",
-                        message: "浏览器存储不可用，无法将日程交给 AI 助手。",
-                      });
-                      return;
+      <CampusWorkspace>
+        <WorkspaceTransition
+          mode={view === "ai-chat" ? "assistant" : "workbench"}
+        >
+          {view === "ai-chat" ? (
+            <div ref={aiTarget} className="ai-execution-target" />
+          ) : (
+            <AppShell
+              view={view}
+              availableViews={availableViews}
+              setView={setView}
+              drawerOpen={drawerOpen}
+              setDrawerOpen={setDrawerOpen}
+              syncStatus={syncStatus}
+              syncing={syncing}
+              onSync={() => void triggerSync()}
+              onOpenAI={openSidebarAI}
+              headerActions={headerActions}
+            >
+              <div key={view} className="view-transition">
+                {view === "overview" && (
+                  <OverviewView
+                    key={dataVersion}
+                    navigate={setView}
+                    onAssignment={(target) => {
+                      setAssignmentTarget(target);
+                      setView("assignments");
+                    }}
+                    onAskAI={(prompt) =>
+                      openSidebarAI({ prompt, newSession: true })
                     }
-                    setView("ai-chat");
-                  }}
-                />
-              )}
-              {view === "messages" && <MessagesView key={dataVersion} />}
-              {view === "assignments" && (
-                <AssignmentsView
-                  key={dataVersion}
-                  initialTarget={assignmentTarget}
-                  onInitialTargetHandled={clearAssignmentTarget}
-                />
-              )}
-              {view === "materials" && (
-                <CourseMaterialsView key={dataVersion} />
-              )}
-              {view === "videos" && <div ref={videoTarget} />}
-              {view === "backup" && <CloudDriveView />}
-              {view === "knowledge" && <KnowledgeCompilerView />}
-              {view === "campus-web" && <CampusWebView />}
-              {view === "settings" && (
-                <SettingsView
-                  key={settingsVisitKey}
-                  initialSection={settingsInitialSection}
-                  onArchiveChanged={() => {
-                    // 整理可能在用户已切到作业/评分页后才完成，同样不能重挂清空草稿。
-                    if (draftViews.includes(currentView.current))
-                      setSyncRefreshDeferred(true);
-                    else setDataVersion((value) => value + 1);
-                  }}
-                  onThemeModeChange={setThemeMode}
-                  onBusyChange={setGuideActionBusy}
-                />
-              )}
-            </div>
-          </AppShell>
-        )}
-      </WorkspaceTransition>
-      <RetainedView active={view === "videos"} target={videoTarget}>
-        <VideosAdapter
-          active={view === "videos"}
-          courseId={learnerCourseId}
-          courseName={
-            learnerCourses.find(
-              (course) => courseNumber(course) === learnerCourseId,
-            )?.course_name || "未命名课程"
-          }
-          courseOptions={learnerCourses.flatMap((course) => {
-            const id = courseNumber(course);
-            return id
-              ? [{ id, name: course.course_name || `课程 ${course.course_id}` }]
-              : [];
-          })}
-          onCourseChange={setSelectedLearnerCourseId}
-          readRequest={readRequest}
-          courseResolved={capabilitiesInitialized}
-          courseResolutionFailed={capabilitiesFailed}
-          courseResolutionMessage={capabilitiesError}
-          onResolveCourseRetry={() => setDataVersion((value) => value + 1)}
-          refreshVersion={dataVersion}
-        />
-      </RetainedView>
-      <RetainedView active={view === "ai-chat"} target={aiTarget}>
-        <AIComposerDraftContext.Provider value={aiDrafts.current}>
-          <AIChatView
-            visible={view === "ai-chat"}
-            requestedSession={requestedAISession}
-            requestRevision={aiRequestRevision}
-            onActiveSessionChange={setActiveAISession}
-            onBack={() => setView("overview")}
-            onOpenSettings={() => setView("settings")}
+                  />
+                )}
+                {view === "calendar" && (
+                  <ScheduleAdapter
+                    key={dataVersion}
+                    mode={scheduleMode}
+                    syncStatus={syncStatus}
+                    onNavigateAssignments={(target) => {
+                      setAssignmentTarget(target ?? null);
+                      setView("assignments");
+                    }}
+                    onAskAI={(prompt) => {
+                      try {
+                        for (const key of [
+                          "ai-chat-pending-prompt",
+                          "ai-chat-pending-context",
+                          "ai-chat-pending-session",
+                          "ai-chat-new-session",
+                          "ai-chat-auto-submit",
+                        ]) {
+                          window.localStorage.removeItem(key);
+                        }
+                        window.localStorage.setItem(
+                          "ai-chat-pending-prompt",
+                          prompt,
+                        );
+                        window.localStorage.setItem(
+                          "ai-chat-pending-context",
+                          JSON.stringify({
+                            page_id: "calendar",
+                            source: "calendar-selection",
+                            title: "日程",
+                            selection: { schedule_mode: scheduleMode },
+                          }),
+                        );
+                        window.localStorage.setItem(
+                          "ai-chat-auto-submit",
+                          "true",
+                        );
+                      } catch {
+                        showToast({
+                          kind: "error",
+                          message: "浏览器存储不可用，无法将日程交给 AI 助手。",
+                        });
+                        return;
+                      }
+                      setView("ai-chat");
+                    }}
+                  />
+                )}
+                {view === "messages" && <MessagesView key={dataVersion} />}
+                {view === "assignments" && (
+                  <AssignmentsView
+                    key={dataVersion}
+                    initialTarget={assignmentTarget}
+                    onInitialTargetHandled={clearAssignmentTarget}
+                  />
+                )}
+                {view === "materials" && (
+                  <CourseMaterialsView key={dataVersion} />
+                )}
+                {view === "videos" && <div ref={videoTarget} />}
+                {view === "backup" && <CloudDriveView />}
+                {view === "knowledge" && <KnowledgeCompilerView />}
+                {view === "campus-web" && <CampusWebView />}
+                {view === "settings" && (
+                  <SettingsView
+                    key={settingsVisitKey}
+                    initialSection={settingsInitialSection}
+                    onArchiveChanged={() => {
+                      // 整理可能在用户已切到作业/评分页后才完成，同样不能重挂清空草稿。
+                      if (draftViews.includes(currentView.current))
+                        setSyncRefreshDeferred(true);
+                      else setDataVersion((value) => value + 1);
+                    }}
+                    onThemeModeChange={setThemeMode}
+                    onBusyChange={setGuideActionBusy}
+                  />
+                )}
+              </div>
+            </AppShell>
+          )}
+        </WorkspaceTransition>
+        <RetainedView active={view === "videos"} target={videoTarget}>
+          <VideosAdapter
+            active={view === "videos"}
+            courseId={learnerCourseId}
+            courseName={
+              learnerCourses.find(
+                (course) => courseNumber(course) === learnerCourseId,
+              )?.course_name || "未命名课程"
+            }
+            courseOptions={learnerCourses.flatMap((course) => {
+              const id = courseNumber(course);
+              return id
+                ? [
+                    {
+                      id,
+                      name: course.course_name || `课程 ${course.course_id}`,
+                    },
+                  ]
+                : [];
+            })}
+            onCourseChange={setSelectedLearnerCourseId}
+            readRequest={readRequest}
+            courseResolved={capabilitiesInitialized}
+            courseResolutionFailed={capabilitiesFailed}
+            courseResolutionMessage={capabilitiesError}
+            onResolveCourseRetry={() => setDataVersion((value) => value + 1)}
+            refreshVersion={dataVersion}
           />
-        </AIComposerDraftContext.Provider>
-      </RetainedView>
+        </RetainedView>
+        <RetainedView active={view === "ai-chat"} target={aiTarget}>
+          <AIComposerDraftContext.Provider value={aiDrafts.current}>
+            <AIChatView
+              visible={view === "ai-chat"}
+              requestedSession={requestedAISession}
+              requestRevision={aiRequestRevision}
+              onActiveSessionChange={setActiveAISession}
+              onBack={() => setView("overview")}
+              onOpenSettings={() => setView("settings")}
+            />
+          </AIComposerDraftContext.Provider>
+        </RetainedView>
+      </CampusWorkspace>
+      <FacilityMonitorAlerts />
       <AITaskNotifications
         notices={aiNotices}
         isAIViewActive={view === "ai-chat" && aiForeground}

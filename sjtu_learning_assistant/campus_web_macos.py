@@ -16,7 +16,7 @@ import WebKit
 import objc
 from PyObjCTools import AppHelper
 from sjtu_learning_assistant.campus_web import SITES, PROFILES, navigation_kind, store_identifier, address_target
-from sjtu_learning_assistant.campus_web_layout import fit_page_zoom, CANVAS_ACCESS_SECTION_SCRIPT
+from sjtu_learning_assistant.campus_web_layout import clipped_scaled_rect, fit_page_surface, OFFICIAL_PAGE_WIDTH_SCRIPT, CANVAS_ACCESS_SECTION_SCRIPT
 
 # 新系统提供的WebKit block可能缺少PyObjC签名；由专用Objective-C库
 # 调用固定类型的completion，避免Python解释block或依赖PyObjC私有符号。
@@ -48,9 +48,9 @@ class CampusScrollView(AppKit.NSScrollView):
             clip=self.contentView();offset=clip.bounds().origin.x
             size=self.contentSize()
             fitting=getattr(self,'fit_content',False)
-            width=max(1,size.width) if fitting else max(1024,size.width)
+            zoom,width,overflow=fit_page_surface(max(1,size.width),getattr(self,'fit_reference_width',1060)) if fitting else (1,max(1024,size.width),True)
+            if bool(self.hasHorizontalScroller()) != overflow:self.setHasHorizontalScroller_(overflow)
             document.setFrame_(Foundation.NSMakeRect(0,0,width,max(1,size.height)))
-            zoom=fit_page_zoom(max(1,size.width),getattr(self,'fit_reference_width',1060)) if fitting else 1
             if abs(float(document.pageZoom())-zoom)>.001:document.setPageZoom_(zoom)
             clip.scrollToPoint_(Foundation.NSMakePoint(min(offset,max(0,document.frame().size.width-size.width)),0))
             self.reflectScrolledClipView_(clip)
@@ -157,10 +157,15 @@ class CampusWebDelegate(Foundation.NSObject, protocols=[objc.protocolNamed('WKNa
             return None
         return self.owner.create_window(config=config, popup=True)
 
-    def webView_didStartProvisionalNavigation_(self, view, navigation): self.owner.emit('opening', view)
+    def webView_didStartProvisionalNavigation_(self, view, navigation):
+        if view==self.owner.web:
+            self.owner.navigation_generation=getattr(self.owner,'navigation_generation',0)+1
+            self.owner.library_auth_probe_url=None
+        self.owner.emit('opening', view)
     def webView_didFinishNavigation_(self, view, navigation):
         self.owner.emit('loaded', view)
         self.owner.guided_prepared_url=None
+        self.owner.library_auth_probe_url=None
         self.owner.prepare_guided_page(view)
         AppHelper.callLater(.25,self.owner.resume_sso,view)
     def webView_didFailProvisionalNavigation_withError_(self, view, navigation, error):
@@ -245,6 +250,7 @@ class CampusBrowser:
         from .campus_web_session import CampusSessionCache
         self.session_cache=session_cache or CampusSessionCache(support_root,profile)
         self.session_ready=False;self.session_pending_site=None;self.session_generation=0
+        self.navigation_generation=0
         self.sso_attempts={};self.sso_last_attempt={};self.sso_scan_pending=False;self.sso_revision=0
         identifier = Foundation.NSUUID.alloc().initWithUUIDString_(store_identifier(support_root, profile))
         from .database import APP_SUPPORT_DIR
@@ -380,6 +386,8 @@ class CampusBrowser:
         generation=self.session_generation
         def work():
             rows=self.session_cache.load()
+            from .campus_web_session import saved_sso_rows,merge_saved_sso_rows
+            saved=saved_sso_rows(self.support_root,self.profile,self.campus_login_generation)
             # 复用已有云盘连接凭据，免去重新复制UserToken；备用账户不覆盖默认连接。
             if self.profile=='default' and not any(r['domain'].lstrip('.')=='pan.sjtu.edu.cn' and r['name']=='USER_TOKEN' for r in rows):
                 try:
@@ -390,9 +398,21 @@ class CampusBrowser:
                     if token:rows.append({'domain':'pan.sjtu.edu.cn','path':'/','name':'USER_TOKEN','value':token,'secure':True,'http_only':False,'expires':None})
                 except Exception:pass
             def apply(current):
-                existing={(str(c.domain()),str(c.path()),str(c.name())) for c in current}
-                missing=[r for r in rows if (r['domain'],r['path'],r['name']) not in existing]
                 if self.stopping or self.clearing or generation!=self.session_generation:return
+                restore,replace=merge_saved_sso_rows(rows,self.cookie_rows(current),saved)
+                if replace:self.session_cache.invalidate_pending()
+                def inject(current):
+                    if self.stopping or self.clearing or generation!=self.session_generation:return
+                    if saved and saved_sso_rows(self.support_root,self.profile,self.campus_login_generation)!=saved:
+                        self.emit('failed',self.web);return
+                    existing={(str(c.domain()).lstrip('.'),str(c.path()),str(c.name())) for c in current}
+                    missing=[r for r in restore if (r['domain'].lstrip('.'),r['path'],r['name']) not in existing]
+                    restore_missing(missing)
+                if replace:
+                    # 默认共享会话变化：清掉旧隔离网页cookie和localStorage，防止混用旧图书馆token。
+                    self.store.removeDataOfTypes_modifiedSince_completionHandler_(WebKit.WKWebsiteDataStore.allWebsiteDataTypes(),Foundation.NSDate.dateWithTimeIntervalSince1970_(0),lambda:inject([]))
+                else:inject(current)
+            def restore_missing(missing):
                 pending=[len(missing)]
                 def ready():
                     if self.stopping or self.clearing or generation!=self.session_generation:return
@@ -451,11 +471,47 @@ class CampusBrowser:
             threading.Thread(target=save,daemon=True).start()
         self.store.httpCookieStore().getAllCookies_(received)
 
-    def resume_sso(self, view, remaining=40, revision=None):
+    def resume_sso(self, view, remaining=40, revision=None, *, allow_login=None):
         if revision is not None and revision!=self.sso_revision:return
-        if view!=self.web or self.stopping or self.clearing or self.site!='questionnaire':return
+        if view!=self.web or self.stopping or self.clearing:return
         url=str(view.URL().absoluteString()) if view.URL() else ''
         parts=urlsplit(url)
+        if self.site in {'library_seat','library_space'}:
+            if parts.hostname!=urlsplit(SITES[self.site][1]).hostname or getattr(self,'library_auth_probe_url',None)==url:return
+            site=self.site;generation=self.session_generation
+            navigation=getattr(self,'navigation_generation',0);revision=self.sso_revision
+            probe=(generation,navigation,revision,url)
+            allow_login=self.sso_attempts.get(site,0)<1 if allow_login is None else allow_login
+            if getattr(self,'library_sso_pending',None)==probe:
+                if allow_login:self.library_sso_auto_pending=probe
+                return
+            self.library_sso_pending=probe
+            self.library_sso_auto_pending=None
+            from .campus_web_session import LIBRARY_SSO_ENTRY_SCRIPT
+            def library_checked(result,error):
+                if getattr(self,'library_sso_pending',None)!=probe:return
+                self.library_sso_pending=None
+                resume_auto=not allow_login and getattr(self,'library_sso_auto_pending',None)==probe
+                self.library_sso_auto_pending=None
+                current=view.URL()
+                if self.stopping or self.clearing or self.session_generation!=generation or getattr(self,'navigation_generation',0)!=navigation or self.sso_revision!=revision or self.site!=site or not current or str(current.absoluteString())!=url:return
+                try:output=json.loads(str(result)) if error is None else {};state=output.get('state')
+                except (ValueError,AttributeError):state=None
+                if state=='continuing' and allow_login:
+                    address=output.get('address');target=urlsplit(address) if type(address) is str else None
+                    if target and target.scheme=='https' and target.hostname==parts.hostname and target.port in {None,443} and not target.username and not target.password and target.path=='/authcenter/toLoginPage':
+                        try:view.loadRequest_(Foundation.NSURLRequest.requestWithURL_(Foundation.NSURL.URLWithString_(address)))
+                        except Exception:return
+                        self.sso_attempts[site]=1
+                if state in {'signed_in','needs_login'}:
+                    self.library_auth_probe_url=url if state=='signed_in' else None
+                    self.auth=state;self.emit(self.phase,view)
+                # 同页面的只读核验完成后，再串行执行被它挡住的自动续跳。
+                if resume_auto and state!='signed_in' and self.sso_attempts.get(site,0)<1:
+                    self.resume_sso(view,remaining,revision,allow_login=True)
+            view.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler_(LIBRARY_SSO_ENTRY_SCRIPT,{'request':{'allow_login':allow_login}},None,self.automation_world,library_checked)
+            return
+        if self.site!='questionnaire':return
         if parts.hostname!='wj.sjtu.edu.cn' or parts.path not in {'/','/questionnaire/list','/user/login'} or self.sso_attempts.get(self.site,0)>=1:return
         if self.sso_scan_pending:return
         # SPA 路由和按钮可能晚于 didFinish；只有真正点击才消耗一次登录尝试。
@@ -500,24 +556,22 @@ class CampusBrowser:
         if self.window is not None:self.window.orderOut_(None)
         scroll=self.host_container
         parent=self.host_parent
-        if not visible or parent is None:
+        fitted=clipped_scaled_rect(rect,viewport,parent.bounds().size.width,parent.bounds().size.height) if visible and parent is not None else None
+        if fitted is None:
             scroll.setHidden_(True);self.placement='hidden'
         else:
             if scroll.superview() != parent:
                 scroll.removeFromSuperview();parent.addSubview_(scroll)
             scroll.setAutoresizingMask_(0)
             height=parent.bounds().size.height
-            scale_x=parent.bounds().size.width/viewport['width'] if viewport else 1
-            scale_y=height/viewport['height'] if viewport else 1
-            x=rect['x']*scale_x;top=rect['y']*scale_y
-            width=rect['width']*scale_x;view_height=rect['height']*scale_y
+            x,top,width,view_height=fitted
             y=top if parent.isFlipped() else height-top-view_height
             scroll.fit_content=fit_content
             scroll.setHasHorizontalScroller_(not fit_content)
             scroll.setFrame_(Foundation.NSMakeRect(x,y,width,view_height))
             scroll.resizeSubviewsWithOldSize_(scroll.frame().size)
             scroll.setHidden_(False);self.placement='embedded'
-            if fit_content and self.phase=='loaded':self.prepare_guided_page(self.web)
+            if fit_content and self.phase in {'loaded','authenticating'}:self.prepare_guided_page(self.web)
             if lease_ms is not None:
                 AppHelper.callLater(lease_ms / 1000, self.expire_mount_lease, self.mount_lease_token)
         self.emit(self.phase,self.web)
@@ -527,13 +581,14 @@ class CampusBrowser:
         scroll=getattr(self,'host_container',None)
         if view != self.web or scroll is None or not getattr(scroll,'fit_content',False):return
         current=view.URL();location=str(current.absoluteString()) if current else ''
-        if self.phase!='loaded' or view.isLoading() or getattr(self,'guided_prepared_url',None)==location:return
+        if self.phase not in {'loaded','authenticating'} or view.isLoading() or getattr(self,'guided_prepared_url',None)==location:return
+        generation=self.session_generation
         self.guided_prepared_url=location
         scroll.fit_reference_width=1060
         scroll.resizeSubviewsWithOldSize_(scroll.frame().size)
         def measured(result,error):
             latest=view.URL()
-            if self.stopping or error is not None or latest is None or str(latest.absoluteString())!=location or not getattr(scroll,'fit_content',False):return
+            if self.stopping or self.clearing or self.session_generation!=generation or error is not None or latest is None or str(latest.absoluteString())!=location or not getattr(scroll,'fit_content',False):return
             try:reference=max(1060,float(result))
             except (TypeError,ValueError):return
             if not 1060<=reference<=10000:return
@@ -542,7 +597,7 @@ class CampusBrowser:
             parts=urlsplit(location)
             if parts.hostname=='oc.sjtu.edu.cn' and parts.path=='/profile/settings' and parts.fragment=='access_tokens_holder':
                 view.evaluateJavaScript_inFrame_inContentWorld_completionHandler_(CANVAS_ACCESS_SECTION_SCRIPT,None,self.automation_world,lambda result,error:None)
-        view.evaluateJavaScript_inFrame_inContentWorld_completionHandler_("Math.max(document.documentElement.scrollWidth, document.body?.scrollWidth || 0, innerWidth)",None,self.automation_world,measured)
+        view.evaluateJavaScript_inFrame_inContentWorld_completionHandler_(OFFICIAL_PAGE_WIDTH_SCRIPT,None,self.automation_world,measured)
 
     def expire_mount_lease(self, token):
         # 只隐藏失联侧栏；保留同一 WebKit、页面、草稿与登录态供重新挂载。
@@ -551,6 +606,9 @@ class CampusBrowser:
 
     def probe_status(self):
         if self.stopping:return
+        if self.site in {'library_seat','library_space'}:
+            if not self.clearing and not self.rpc_busy and self.phase in {'loaded','authenticating'}:self.resume_sso(self.web,allow_login=False)
+            AppHelper.callLater(2,self.probe_status);return
         if self.site == 'canvas':
             from .canvas_web_auth import CANVAS_SESSION_PROBE
             url = self.web.URL()
@@ -763,6 +821,29 @@ class CampusBrowser:
             reply({'status':'needs_login','instruction':'请在官方登录页手动完成认证，再读取指定平台。'});return
         if self.site=='web' and arguments.get('operation') in {'survey_request','survey_view'}:
             reply({'error':'问卷API只在交大问卷平台执行。','category':'invalid_params'});return
+        if arguments.get('operation') in {'facilities_request', 'facilities_booking_request'}:
+            if self.site not in {'library_seat', 'library_space', 'meeting'} or self.site == 'library_seat' and arguments.get('operation') != 'facilities_booking_request':
+                reply({'error': '业务查询只能在对应官方平台执行。', 'category': 'invalid_params'}); return
+            self.rpc_busy = True
+            generation = self.session_generation
+            site = self.site
+            source_name = 'campus_facilities_booking_transport.js' if arguments.get('operation') == 'facilities_booking_request' else 'campus_facilities_transport.js'
+            source = Path(__file__).with_name(source_name).read_text(encoding='utf-8')
+            def facilities_completed(result, error):
+                current_url = self.web.URL()
+                current_host = urlsplit(str(current_url.absoluteString())).hostname if current_url else ''
+                if self.stopping or self.clearing or self.session_generation != generation or self.site != site or current_host != allowed_host:
+                    reply({'error': '校园会话或页面已变化，请重新读取。', 'category': 'cancelled'}); return
+                if error is not None:
+                    reply({'error': '校园业务传输未完成。', 'category': 'network_error'}); return
+                try: output = json.loads(str(result))
+                except (TypeError, ValueError): output = {'error': '校园业务结果无效。', 'category': 'invalid_response'}
+                if type(output) is dict and (output.get('status')=='needs_login' or output.get('category')=='authentication'):
+                    self.auth='needs_login';self.library_auth_probe_url=None;self.emit(self.phase,self.web)
+                reply(output)
+            self.web.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler_(
+                source, {'request': dict(arguments, transport_request_id=identity) if arguments.get('operation') == 'facilities_booking_request' else dict(arguments, request_id=identity)}, None, self.automation_world, facilities_completed)
+            return
         if arguments.get('operation') == 'shuiyuan_request':
             if self.site != 'community':
                 reply({'error': '水源API只在水源社区平台执行。', 'category': 'invalid_params'}); return
@@ -841,7 +922,7 @@ class CampusBrowser:
         if value.get('command') == 'automation_cancel':
             identity = value.get('request_id')
             if type(identity) is str and len(identity) == 32 and all(c in '0123456789abcdef' for c in identity):
-                source = 'globalThis.__sjtuShuiyuanReads?.get(request_id)?.abort();'
+                source = 'globalThis.__sjtuShuiyuanReads?.get(request_id)?.abort(); globalThis.__sjtuFacilitiesReads?.get(request_id)?.abort();'
                 self.web.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler_(
                     source, {'request_id': identity}, None, self.automation_world, lambda *_: None)
             return

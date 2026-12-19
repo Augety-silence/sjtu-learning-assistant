@@ -1,0 +1,16 @@
+.v2-date-input{display:flex;position:relative;align-items:center;min-width:0}
+.v2-date-input input{padding-right:32px;font-variant-numeric:tabular-nums}
+.v2-date-input>button{position:absolute;right:4px;width:28px;height:28px;display:flex;align-items:center;justify-content:center;color:var(--v2-muted);border-radius:5px}
+.v2-date-input>button:hover{background:var(--v2-soft)}
+.v2-date-popover{padding:12px}
+.v2-date-popover header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;font-size:14px}
+.v2-date-popover header button{display:flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:6px}
+.v2-date-popover button:hover{background:var(--v2-soft)}
+.v2-date-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;text-align:center}
+.v2-date-grid>span{padding-bottom:8px;font-size:12px;color:var(--v2-muted)}
+.v2-date-grid>button{display:flex;align-items:center;justify-content:center;text-align:center;padding:0;height:32px;border-radius:6px;font-size:13px;font-variant-numeric:tabular-nums}
+.v2-date-grid>button[aria-pressed=true]{background:var(--v2-accent);color:white}
+.v2-date-grid .outside{color:var(--v2-muted)}
+.v2-date-grid>button:disabled{opacity:.4;cursor:not-allowed}
+.v2-date-popover footer{display:flex;justify-content:space-between;padding-top:12px;margin-top:10px;border-top:1px solid var(--v2-line)}
+.v2-date-popover footer button{font-size:13px;padding:6px 10px;border-radius:6px}

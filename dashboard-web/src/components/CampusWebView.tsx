@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { CampusBrowserScreen } from "@/components/CampusBrowserScreen";
+import { CampusFacilitiesView } from "@/components/CampusFacilitiesView";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import {
   type AIWebsiteId,
@@ -149,7 +150,7 @@ export function CampusWebView() {
           清除网页登录态
         </V2Button>
       </div>
-      <p className="campus-web-intro">默认账户与备用账户分别保存登录状态。</p>
+      <CampusFacilitiesView profile={profile} />
       {snapshot && !browserAvailable && (
         <p className="campus-web-note">{snapshot.platform_scope}</p>
       )}

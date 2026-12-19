@@ -14,6 +14,10 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 SITES = {
+    'library': ('图书馆馆藏', 'https://www.lib.sjtu.edu.cn/'),
+    'library_seat': ('图书馆座位', 'https://libseat.sjtu.edu.cn/'),
+    'library_space': ('图书馆空间', 'https://libspace.sjtu.edu.cn/'),
+    'meeting': ('学生中心会议室', 'https://scseat.sjtu.edu.cn/'),
     'drive': ('交大云盘', 'https://pan.sjtu.edu.cn/'),
     'canvas': ('Canvas', 'https://oc.sjtu.edu.cn/'),
     'mail': ('交大邮箱', 'https://mail.sjtu.edu.cn/'),
@@ -375,6 +379,8 @@ class CampusWebService:
         if type(fit_content) is not bool:raise CampusWebError('网页面板缩放参数无效。')
         if viewport is not None and (type(viewport) is not dict or set(viewport)!={'width','height'} or any(type(v) not in (int,float) or not 1 <= v <= 6000 for v in viewport.values())):
             raise CampusWebError('网页窗口尺寸无效。')
+        if rect['width'] == 0 or rect['height'] == 0 or viewport is not None and (rect['x'] >= viewport['width'] or rect['y'] >= viewport['height']):
+            visible=False
         if revision is not None and (type(revision) is not int or not 0 <= revision <= 9007199254740991):raise CampusWebError('网页显示请求序号无效。')
         if lease_ms is not None and (type(lease_ms) is not int or not 250 <= lease_ms <= 60000):raise CampusWebError('网页面板续租时间无效。')
         with self.lock:
@@ -545,7 +551,8 @@ class CampusWebService:
 
     def rpc(self, site, profile, arguments, *, cancel_check=None):
         site = validate_site(site); profile = validate_profile(profile)
-        shuiyuan = site == 'community' and arguments.get('operation') == 'shuiyuan_request'
+        shuiyuan = (site == 'community' and arguments.get('operation') == 'shuiyuan_request' or
+                    site in {'library_seat', 'library_space', 'meeting'} and arguments.get('operation') in {'facilities_request', 'facilities_booking_request'})
         with self._rpc_guard(profile, shuiyuan, cancel_check):
             deadline = time.monotonic() + 15
             while time.monotonic() < deadline:

@@ -62,7 +62,8 @@
         "shuiyuan_status",
         "shuiyuan_list",
         "shuiyuan_search",
-        "shuiyuan_read"
+        "shuiyuan_read",
+        "campus_facilities_query"
       ]
     },
     {

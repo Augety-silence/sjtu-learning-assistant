@@ -93,6 +93,26 @@ class CampusSSOService:
         with self.lock:
             return self._read().get('generation', 0)
 
+    def _browser_session_rows(self, *, generation=None):
+        """仅供默认原生宿主恢复同一校园会话；不返回给状态、UI或模型。"""
+        with self.lock:
+            data = self._read()
+        captured = data.get('captured_at'); now = self.clock()
+        if (data.get('disabled') or data.get('needs_login') or
+                generation is not None and generation != data.get('generation', 0) or
+                type(captured) not in (int, float) or not math.isfinite(captured) or
+                not 0 <= now - captured <= 24 * 3600): return []
+        cookies = data.get('cookies')
+        if type(cookies) is not dict: return []
+        rows = []
+        for name in ('JAAuthCookie', 'JATrustCookie'):
+            value = cookies.get(name)
+            if (type(value) is str and 0 < len(value) <= 16384 and
+                    not any(ord(char) < 33 or ord(char) == 127 for char in value)):
+                rows.append(dict(name=name,value=value,domain='jaccount.sjtu.edu.cn',path='/',
+                    secure=True,http_only=True,expires=None,captured_at=captured))
+        return rows if any(row['name'] == 'JAAuthCookie' for row in rows) else []
+
     def capture(self, rows, *, generation=None):
         selected = {}
         if not isinstance(rows, list):

@@ -1,0 +1,19 @@
+.campus-workspace{display:flex;position:relative;width:100%;height:100dvh;overflow:hidden;background:var(--v2-bg)}
+.campus-workspace-content{flex:1;min-width:0;min-height:0;position:relative;overflow:hidden}
+.campus-panel-resizer{width:8px;flex:none;cursor:col-resize;touch-action:none;z-index:12}
+.campus-panel-resizer:hover,.campus-panel-resizer:focus-visible{background:var(--v2-selected);outline:2px solid var(--focus-ring);outline-offset:-2px}
+.campus-side-panel{width:var(--campus-panel-width,500px);flex:none;min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--v2-bg);border-left:1px solid var(--v2-line);container-type:inline-size}
+.campus-side-panel[hidden],.campus-panel-resizer[hidden],.campus-side-content[hidden]{display:none}
+.campus-side-heading{display:flex;align-items:center;gap:4px;min-height:48px;padding:0 10px;border-bottom:1px solid var(--v2-line);background:var(--v2-sidebar)}
+.campus-side-tabs{display:flex;align-items:center;gap:4px;flex:1;min-width:0;overflow:auto}
+.campus-side-tabs>button,.campus-side-close{display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:none;min-height:32px;padding:5px 8px;border:0;border-radius:6px;background:transparent;color:var(--v2-muted);font:inherit;font-size:12px;white-space:nowrap;cursor:pointer}
+.campus-side-tabs>button[aria-selected=true]{color:var(--v2-ink);background:var(--v2-bg);font-weight:600;box-shadow:0 1px 3px rgb(0 0 0 / 7%)}
+.campus-side-tabs>button:hover,.campus-side-close:hover{background:var(--v2-soft);color:var(--v2-ink)}
+.campus-side-heading button:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
+.campus-side-close{min-width:32px;padding:6px}
+.campus-side-content{display:flex;flex-direction:column;flex:1;min-height:0;min-width:0;overflow:hidden}
+.campus-side-content>.ai-browser-panel{width:100%;height:100%;min-height:0;grid-column:auto;border:0;position:static;inset:auto;box-shadow:none}
+.campus-side-content .ai-browser-panel button:disabled{cursor:default;opacity:.5}
+:root[data-ui-release="2"] .campus-side-content .ai-browser-address input{border:0;border-radius:0;background:transparent;padding:0;font-size:12px;line-height:20px}
+@container(max-width:360px){.campus-side-heading{padding-inline:6px}.campus-side-tabs{gap:2px}.campus-side-tabs>button{padding-inline:5px;gap:4px}}
+@media(max-width:999px){.campus-panel-resizer{display:none}.campus-side-panel{position:absolute;inset:0 0 0 auto;z-index:90;box-shadow:-8px 0 24px rgb(0 0 0 / 8%)}}
