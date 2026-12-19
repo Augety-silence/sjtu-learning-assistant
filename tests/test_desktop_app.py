@@ -584,6 +584,50 @@ class DesktopBridgeTests(unittest.TestCase):
 
 
 class DesktopStartupLifecycleTests(unittest.TestCase):
+    def setUp(self):
+        # 生命周期锁与原生服务同属支持目录；测试不能互相唤回、也不能占用用户目录。
+        directory = tempfile.TemporaryDirectory(prefix="sjtu-instance-startup-test-")
+        self.addCleanup(directory.cleanup)
+        support = patch("desktop_app.APP_SUPPORT_DIR", Path(directory.name))
+        support.start()
+        self.addCleanup(support.stop)
+
+    def test_duplicate_start_recovers_existing_instance_before_database_and_ui_initialization(self):
+        from sjtu_learning_assistant.desktop_instance import DesktopInstance
+        with tempfile.TemporaryDirectory() as directory:
+            owner = DesktopInstance(Path(directory))
+            shown = threading.Event()
+            try:
+                self.assertTrue(owner.acquire())
+                with (
+                    patch("desktop_app.APP_SUPPORT_DIR", Path(directory)),
+                    patch("desktop_app._configure_desktop_logging"),
+                    patch("desktop_app.create_database_engine") as database,
+                    patch("desktop_app._prepare_desktop_browser_storage") as storage,
+                    patch("desktop_app.STATIC_INDEX", SimpleNamespace(is_file=lambda: False)),
+                ):
+                    self.assertEqual(0, run_desktop_app())
+                database.assert_not_called()
+                storage.assert_not_called()
+                owner.watch(shown.set)
+                self.assertTrue(shown.wait(2))
+            finally:
+                owner.close()
+
+    def test_legacy_broker_conflict_reports_actionable_error_without_starting_window(self):
+        from sjtu_learning_assistant.campus_web import CampusWebError
+        for category in ("execution", "connection"):
+            with self.subTest(category=category), patch(
+                "sjtu_learning_assistant.campus_web_automation.CampusWebBroker.start",
+                side_effect=CampusWebError("另一个应用实例正在管理网页会话。", category=category),
+            ):
+                fixture = self._run_windows_frontend_fixture()
+                self.assertEqual(2, fixture.code)
+                fixture.webview.create_window.assert_not_called()
+                fixture.report.assert_called_once()
+                self.assertIn("旧版或项目测试版", fixture.report.call_args.args[0])
+                fixture.engine.dispose.assert_called_once_with()
+
     def test_static_index_url_is_content_addressed(self):
         payload = b"<html>current frontend</html>"
         with tempfile.TemporaryDirectory() as directory:

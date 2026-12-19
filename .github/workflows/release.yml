@@ -222,6 +222,13 @@ jobs:
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
           python -m sjtu_learning_assistant.windows_campus_self_test --output "$env:RUNNER_TEMP/windows-campus-source-result.json"
+      - name: Verify duplicate startup restores the existing native Windows window
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          python scripts/verify_desktop_instance_native.py --output "$env:RUNNER_TEMP/desktop-instance-native.json"
       - name: Preserve source Windows campus native checks
         if: always()
         uses: actions/upload-artifact@v4
@@ -229,6 +236,7 @@ jobs:
           name: windows-campus-source-release-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/windows-campus-source-result.json
+            ${{ runner.temp }}/desktop-instance-native.json
             ${{ runner.temp }}/webview2-preflight/webview2-diagnostic.json
             ${{ runner.temp }}/webview2-preflight/webview2-manifest.json
           if-no-files-found: warn
@@ -450,6 +458,7 @@ jobs:
       - name: Build and natively verify app and DMG
         run: |
           scripts/build_macos_app.sh
+          .venv/bin/python scripts/verify_desktop_instance_native.py --output build/desktop-instance-native.json
           .venv/bin/python scripts/check_packaged_mcp.py --bundle "dist/SJTU Learning Assistant.app"
           "dist/SJTU Learning Assistant.app/Contents/MacOS/SJTU Learning Assistant" --office-self-test --output "$GITHUB_WORKSPACE/dist/office-native-check/result.json"
           scripts/build_macos_dmg.sh
@@ -462,6 +471,13 @@ jobs:
       - name: Diagnose release checkout after a failed Mac build
         if: failure()
         run: git status --short --untracked-files=all
+      - name: Preserve native Mac duplicate startup proof
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-desktop-instance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/desktop-instance-native.json
+          if-no-files-found: warn
       - name: Package verified native Mac app as ZIP
         run: |
           .venv/bin/python scripts/package_macos_zip.py "dist/SJTU Learning Assistant.app" "dist/SJTU-Learning-Assistant-${{ needs.initialize.outputs.version }}-macOS-arm64.zip"

@@ -91,6 +91,7 @@ from sjtu_learning_assistant.desktop_database import (
     DesktopDatabaseError,
     initialize_desktop_database,
 )
+from sjtu_learning_assistant.desktop_instance import DesktopInstance, DesktopInstanceError, restore_window
 from sjtu_learning_assistant.diagnostic_bundle import (
     DiagnosticBundleError,
     DiagnosticBundleService,
@@ -3488,6 +3489,9 @@ def _install_recording_asr_quit_guard(window, service):
 
 
 def _initialize_desktop_window(window: object) -> None:
+    instance = getattr(window, "_sjtu_desktop_instance", None)
+    if isinstance(instance, DesktopInstance):
+        instance.watch(lambda: restore_window(window))
     _enable_macos_window_material(window)
     if not _MACOS_NATIVE_DROP_HOOK_INSTALLED:
         if sys.platform == "win32":
@@ -3609,6 +3613,21 @@ def _prepare_desktop_browser_storage() -> Path:
 def run_desktop_app() -> int:
     """Create the native window. Tests exercise components without calling this."""
     _configure_desktop_logging()
+    instance = DesktopInstance(APP_SUPPORT_DIR)
+    try:
+        if not instance.acquire():
+            LOGGER.info("已有桌面实例运行，已请求恢复其主窗口。")
+            return 0
+        return _run_desktop_app(instance)
+    except DesktopInstanceError as error:
+        LOGGER.warning("桌面实例初始化失败；exception_type=%s", type(error).__name__)
+        _report_startup_error(str(error))
+        return 2
+    finally:
+        instance.close()
+
+
+def _run_desktop_app(instance: DesktopInstance) -> int:
     if not STATIC_INDEX.is_file():
         if getattr(sys, "frozen", False):
             _report_startup_error("错误：安装包缺少界面资源，请重新安装 SJTU 学习助手。")
@@ -3760,6 +3779,7 @@ def run_desktop_app() -> int:
             vibrancy=native_vibrancy,
             text_select=True,
         )
+        window._sjtu_desktop_instance = instance
         if sys.platform == "win32":
             windows_scripts = WindowsWindowLifecycle(window)
         if sys.platform in ('darwin', 'win32'):
@@ -3847,6 +3867,17 @@ def run_desktop_app() -> int:
                 )
             return 2
         return 0
+    except CampusWebError as exc:
+        LOGGER.warning("校内网页服务启动失败；category=%s", exc.category)
+        if str(exc) == "另一个应用实例正在管理网页会话。":
+            message = (
+                "已有旧版或项目测试版在后台运行。请在该实例中退出应用后再打开此版本。"
+                "登录态和本地数据已保留。"
+            )
+        else:
+            message = "校内网页服务无法初始化，请检查应用数据目录权限。诊断入口：logs/desktop.log。"
+        _report_startup_error(message)
+        return 2
     except SettingsError as exc:
         # 配置拒读不能在无控制台的发行包中无提示退出；保留原配置。
         LOGGER.warning("本地配置启动失败；exception_type=%s", type(exc).__name__)
