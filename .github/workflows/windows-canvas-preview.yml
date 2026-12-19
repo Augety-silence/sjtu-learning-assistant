@@ -68,8 +68,8 @@ jobs:
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
           & .venv/Scripts/python.exe scripts/reuse_verified_windows_ffmpeg.py `
-            --stage "$env:RUNNER_TEMP/canvas-ffmpeg" --archive "$env:RUNNER_TEMP/canvas-ffmpeg.zip"
-          "SJTU_FFMPEG_STAGE=$env:RUNNER_TEMP/canvas-ffmpeg" >> $env:GITHUB_ENV
+            --stage "$env:RUNNER_TEMP/ffmpeg" --archive "$env:RUNNER_TEMP/canvas-ffmpeg.zip"
+          "SJTU_FFMPEG_STAGE=$env:RUNNER_TEMP/ffmpeg" >> $env:GITHUB_ENV
           "SJTU_FFMPEG_SKIP_BUILD=1" >> $env:GITHUB_ENV
       - name: Install Inno Setup
         shell: pwsh
