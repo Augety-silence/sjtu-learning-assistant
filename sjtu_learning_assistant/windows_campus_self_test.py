@@ -476,6 +476,22 @@ def _trusted_popup_click(host, browser, diagnostics=None):
         if not ready.wait(5) or errors: raise TimeoutError('合成用户点击未完成')
 
 
+def _surface_trace(step, browser):
+    """固定步骤诊断写stdout，保留已有报告schema和阶段白名单。"""
+    if step not in {'background_popup', 'window_open', 'window_close', 'window_reopen',
+            'embedded_restore', 'user_popup_click', 'user_popup_ready', 'popup_session',
+            'popup_close', 'popup_embedded_restore', 'history_forward', 'history_back'}:
+        raise ValueError('网页呈现自检步骤无效')
+    form = getattr(browser, 'surface_window', None)
+    popups = getattr(browser, '_popups', ())
+    placement = browser.placement if browser.placement in {'embedded','detached','hidden'} else 'unknown'
+    mode = browser.surface_mode if browser.surface_mode in {'embedded','window','hidden'} else 'unknown'
+    print(json.dumps(dict(type='windows_campus_surface_check',step=step,
+        placement=placement,surface_mode=mode,popup_count=min(4,len(popups)),
+        popup_ready=any(bool(item.get('ready')) for item in popups),
+        window_visible=bool(form is not None and not form.IsDisposed and form.Visible))),flush=True)
+
+
 class _Fixture:
     def __init__(self, nonce):
         self.nonce = nonce
@@ -499,7 +515,10 @@ class _Fixture:
                         f"<p id=synthetic-marker>{nonce}:{path}</p>"
                         "<input id=synthetic-password type=password value=synthetic-untouched>"
                         "<textarea id=synthetic-draft></textarea>"
-                        "<a id=synthetic-popup href=/second target=_blank>合成新页面</a>").encode("utf-8")
+                        "<a id=synthetic-popup href=/second target=_blank>合成新页面</a>"
+                        # 由页面自身在解析时发起，避免ExecuteScriptAsync授予宿主脚本用户激活。
+                        + ("<script>window.open('/second','synthetic-script-popup');"
+                           "window.__syntheticPopupAttempted=true;</script>" if path=='/first' else '')).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
@@ -532,6 +551,7 @@ def _exercise(root, window, fixture, checks, host, diagnostics):
     browser = None
     run_ui = lambda operation: _on_ui(host, operation, diagnostics)
     present = lambda mode: run_ui(lambda: process.handle(dict(command='present',site='web',mode=mode)))
+    trace_surface = lambda step: run_ui(lambda: _surface_trace(step,browser))
     evaluate = lambda source: _evaluate_main(host, browser, source, diagnostics)
     reason = "native_startup_failed"
     try:
@@ -574,6 +594,9 @@ def _exercise(root, window, fixture, checks, host, diagnostics):
         _wait(lambda: any(row.get("phase") == "loaded" for row in service.status()["states"]))
         checks["navigation_completed"] = True
         diagnostics.mark("document")
+        trace_surface('background_popup')
+        _wait(lambda: evaluate('window.__syntheticPopupAttempted===true') is True)
+        if run_ui(lambda: bool(browser._popups)): raise RuntimeError('页面后台脚本不应创建弹窗')
         marker = json.dumps(fixture.nonce + ":/first")
         _wait(lambda: evaluate(f"document.querySelector('#synthetic-marker')?.textContent === {marker}") is True)
         checks["document_rendered"] = True
@@ -646,6 +669,7 @@ def _exercise(root, window, fixture, checks, host, diagnostics):
         # 显式独立Form复用同一WebView2，关闭、迟到挂载和恢复嵌入不丢草稿。
         draft = json.dumps('synthetic-unsaved-draft')
         evaluate(f"document.querySelector('#synthetic-draft').value={draft}")
+        trace_surface('window_open')
         present('window')
         _wait(lambda: run_ui(lambda: browser.placement == 'detached' and browser.surface_window.Visible
             and browser.host_container.Parent == browser.surface_window))
@@ -654,15 +678,18 @@ def _exercise(root, window, fixture, checks, host, diagnostics):
         run_ui(lambda: browser.expire_mount_lease(browser.mount_lease_token))
         checks['mounted_in_host'] = checks['mounted_in_host'] and run_ui(lambda:
             browser.web is original and standalone.Visible and browser.placement == 'detached')
+        trace_surface('window_close')
         run_ui(standalone.Close)
         _wait(lambda: run_ui(lambda: browser.placement == 'hidden' and not standalone.Visible))
         independent_preserved = (not run_ui(lambda: standalone.IsDisposed) and
             evaluate(f"document.querySelector('#synthetic-draft').value==={draft}") is True)
         run_ui(lambda: browser.mount(rect,True))
         independent_preserved = independent_preserved and run_ui(lambda: browser.placement == 'hidden')
+        trace_surface('window_reopen')
         present('window')
         _wait(lambda: run_ui(lambda: standalone.Visible and browser.surface_window is standalone))
         independent_preserved = independent_preserved and browser.web is original
+        trace_surface('embedded_restore')
         present('embedded')
         _wait(lambda: run_ui(lambda: browser.host_container.Parent == host and browser.placement == 'embedded'))
         checks['mounted_in_host'] = checks['mounted_in_host'] and independent_preserved
@@ -680,14 +707,15 @@ def _exercise(root, window, fixture, checks, host, diagnostics):
         # 脚本弹窗被拒绝；真实用户点击创建同会话的新WebView2，主页面不被覆盖。
         # 在1:1页面缩放的独立Form中发送CDP输入，避免合成点击坐标的缩放歧义。
         present('window')
-        evaluate("window.open('/second','synthetic-script-popup')")
-        if run_ui(lambda: bool(browser._popups)): raise RuntimeError('后台脚本不应创建弹窗')
+        trace_surface('user_popup_click')
         _trusted_popup_click(host,browser,diagnostics)
+        trace_surface('user_popup_ready')
         _wait(lambda: run_ui(lambda: len(browser._popups)==1 and browser._popups[0]['ready']))
         popup = browser._popups[0]
         child = type('SyntheticChild',(),{'web':popup['web']})()
         _wait(lambda: _evaluate_main(host,child,
             f"document.querySelector('#synthetic-marker')?.textContent === {json.dumps(fixture.nonce+':/second')}",diagnostics) is True)
+        trace_surface('popup_session')
         child_cookies = _native_cookies(host,child,fixture.url,diagnostics)
         checks['http_only_cookie'] = checks['http_only_cookie'] and any(row['name']=='synthetic_http_only'
             and row['value']==fixture.nonce and row['http_only'] for row in child_cookies)
@@ -696,16 +724,20 @@ def _exercise(root, window, fixture, checks, host, diagnostics):
         checks['remounted_same_page'] = checks['remounted_same_page'] and evaluate(
             f"document.querySelector('#synthetic-marker')?.textContent === {marker} && "
             f"document.querySelector('#synthetic-draft').value==={draft}") is True
+        trace_surface('popup_close')
         run_ui(popup['form'].Close)
         _wait(lambda: run_ui(lambda: not browser._popups and child.web.IsDisposed))
+        trace_surface('popup_embedded_restore')
         present('embedded')
         _wait(lambda: run_ui(lambda: browser.placement == 'embedded'))
 
         reason = "navigation_failed"
         diagnostics.mark("history")
+        trace_surface('history_forward')
         service.navigate("web", "default", "url", fixture.url + "/second")
         second_marker = json.dumps(fixture.nonce + ":/second")
         _wait(lambda: evaluate(f"document.querySelector('#synthetic-marker')?.textContent === {second_marker}") is True)
+        trace_surface('history_back')
         service.navigate("web", "default", "back")
         _wait(lambda: evaluate(f"document.querySelector('#synthetic-marker')?.textContent === {marker}") is True)
         checks["navigation_history"] = True

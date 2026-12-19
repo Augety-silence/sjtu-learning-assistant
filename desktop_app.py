@@ -802,7 +802,7 @@ class DesktopBridge:
             result['supported'] = supported
             profile = payload.get('profile', result.get('profile', 'default'))
             state = next((state for state in result.get('states', []) if state.get('profile') == profile),
-                self._campus_browser.states.get(profile, {}))
+                getattr(self._campus_browser, 'states', {}).get(profile, {}))
             surface_mode = result.get('surface_mode', state.get('surface_mode'))
             placement = result.get('placement', state.get('placement'))
             result['presentation'] = ('detached' if surface_mode == 'window' or placement == 'detached'

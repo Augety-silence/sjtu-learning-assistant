@@ -39,6 +39,21 @@ class CoreEvent:
 
 
 class WindowsCampusSelfTestTests(unittest.TestCase):
+    def test_surface_trace_is_fixed_and_contains_no_page_cookie_or_draft(self):
+        browser=SimpleNamespace(surface_window=SimpleNamespace(IsDisposed=False,Visible=True),
+            placement='detached',surface_mode='window',_popups=[{'ready':False} for _ in range(6)],
+            url='https://private.invalid/?token=private-cookie',draft='private-draft')
+        output=io.StringIO()
+        with patch.object(sys,'stdout',output):
+            native_test._surface_trace('user_popup_ready',browser)
+        value=json.loads(output.getvalue())
+        self.assertEqual('user_popup_ready',value['step'])
+        self.assertEqual(4,value['popup_count'])
+        self.assertFalse(value['popup_ready'])
+        self.assertTrue(value['window_visible'])
+        self.assertNotIn('private',output.getvalue())
+        with self.assertRaises(ValueError): native_test._surface_trace('private-page',browser)
+
     def test_trusted_popup_click_uses_native_input_press_and_release(self):
         calls=[]
         def cdp(method,arguments,completed):
@@ -440,6 +455,9 @@ class WindowsCampusSelfTestTests(unittest.TestCase):
                 self.assertEqual(fixture.url + "/first", response.url)
                 page = response.read().decode("utf-8")
             self.assertIn("synthetic-only-nonce:/first", page)
+            self.assertIn("<script>window.open('/second','synthetic-script-popup');",page)
+            self.assertIn("window.__syntheticPopupAttempted=true;",page)
+            self.assertIn('id=synthetic-popup href=/second target=_blank',page)
             self.assertIn("synthetic-untouched", page)
             self.assertNotIn("pywebview", page)
             self.assertEqual(["/login", "/login", "/first"], fixture.requests)

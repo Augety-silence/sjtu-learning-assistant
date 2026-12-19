@@ -316,38 +316,23 @@ class CampusBrowser:
         return view
 
     def attach_window(self, view, scroll, *, popup=False):
-        # 原有主WebView与滚动面直接移入窗口，不复制页面或重新加载。
+        # 原有WebView直接移入系统窗口，页面铺满内容区；没有额外工具栏。
         flags = AppKit.NSWindowStyleMaskTitled | AppKit.NSWindowStyleMaskClosable | AppKit.NSWindowStyleMaskResizable | AppKit.NSWindowStyleMaskMiniaturizable
         window = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(Foundation.NSMakeRect(160,140,1040,780),flags,AppKit.NSBackingStoreBuffered,False)
         window.setReleasedWhenClosed_(False); window.setMinSize_(Foundation.NSMakeSize(760,560)); window.setDelegate_(self.delegate)
+        window.setTitle_(SITES[self.site][0])
         content = window.contentView()
         scroll.removeFromSuperview()
         scroll.fit_content=False
         scroll.setHasHorizontalScroller_(True)
-        scroll.setFrame_(Foundation.NSMakeRect(0,0,1040,720))
+        size=content.bounds().size
+        scroll.setFrame_(Foundation.NSMakeRect(0,0,size.width,max(1,size.height)))
         content.addSubview_(scroll)
         scroll.resizeSubviewsWithOldSize_(scroll.frame().size)
         scroll.setHidden_(False)
         scroll.setAutoresizingMask_(AppKit.NSViewWidthSizable | AppKit.NSViewHeightSizable)
-        toolbar = AppKit.NSView.alloc().initWithFrame_(Foundation.NSMakeRect(0,720,1040,60))
-        toolbar.setAutoresizingMask_(AppKit.NSViewWidthSizable | AppKit.NSViewMinYMargin);content.addSubview_(toolbar)
-        def button(text, x, width, action):
-            item=AppKit.NSButton.alloc().initWithFrame_(Foundation.NSMakeRect(x,17,width,28));item.setTitle_(text)
-            item.setBezelStyle_(AppKit.NSBezelStyleRounded);item.setTarget_(self.delegate);item.setAction_(action);toolbar.addSubview_(item)
-        if not popup:
-            button('‹',12,30,'back:');button('›',45,30,'forward:');button('刷新',78,50,'reload:')
-        picker=None
-        if not popup:
-            picker=AppKit.NSPopUpButton.alloc().initWithFrame_pullsDown_(Foundation.NSMakeRect(138,17,138,28),False)
-            picker.addItemsWithTitles_([s[0] for s in SITES.values()]);picker.selectItemAtIndex_(tuple(SITES).index(self.site))
-            picker.setTarget_(self.delegate);picker.setAction_('selectSite:');toolbar.addSubview_(picker)
-        address=AppKit.NSTextField.labelWithString_('');address.setFrame_(Foundation.NSMakeRect(288,20,480,24));toolbar.addSubview_(address)
-        address.setAutoresizingMask_(AppKit.NSViewWidthSizable)
-        button('关闭窗口' if self.controlled else '系统浏览器',870,140,'closeWindow:' if self.controlled else 'external:')
-        toolbar.subviews()[-1].setAutoresizingMask_(AppKit.NSViewMinXMargin)
-        address.setFrame_(Foundation.NSMakeRect(12 if popup else 288,20,846 if popup else 570,24))
         window.center()
-        return window,address,picker
+        return window,None,None
 
 
     def popup_source_visible(self, view):
@@ -372,7 +357,7 @@ class CampusBrowser:
             scroll.setHasHorizontalScroller_(True)
             scroll.setAutoresizingMask_(AppKit.NSViewWidthSizable | AppKit.NSViewHeightSizable)
             size=self.window.contentView().bounds().size
-            scroll.setFrame_(Foundation.NSMakeRect(0,0,size.width,max(1,size.height-60)))
+            scroll.setFrame_(Foundation.NSMakeRect(0,0,size.width,max(1,size.height)))
             scroll.resizeSubviewsWithOldSize_(scroll.frame().size)
             scroll.setHidden_(False)
             self.placement='detached'
@@ -420,7 +405,9 @@ class CampusBrowser:
         if view in self.views:
             window,address,picker=self.views[view]
             if address is not None:address.setStringValue_('https://'+host if host else '校内网页')
-            if window is not None:window.setTitle_('校内网页 · '+PROFILES[self.profile]+' · '+(host or SITES[self.site][0]))
+            if window is not None:
+                title=SITES[self.site][0] if view == self.web else ' '.join(str(view.title() or '').split())[:120] or SITES[self.site][0]
+                window.setTitle_(title)
         if self.controlled and view == self.web:
             if self.site == 'canvas' and getattr(self, 'latest_canvas_probe', None) is not None:
                 previous = self.latest_canvas_probe.get('probe')

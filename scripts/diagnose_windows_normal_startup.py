@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts import verify_windows_normal_startup as normal
 
-NORMAL_SHA256 = '2fec058104b33eaeb748fbe2efc35cd3dfe7f708fd30d3e726938b651aae016b'
+NORMAL_SHA256 = '506c214beb168958a8efc645ce7e9b9e35642de952d4930104137ca8884115f6'
 TRACE_LIMIT = 128
 MAX_DIAGNOSTIC_BYTES = 256 * 1024
 MAX_WINDOWS = 16

@@ -256,3 +256,26 @@ def test_popup_close_releases_only_child_and_primary_web_close_hides():
     child.stopLoading.assert_called_once();surface.remove_wheel_monitor.assert_called_once();b.shutdown.assert_not_called()
     method('CampusWebDelegate','webViewDidClose_')(SimpleNamespace(owner=b),primary)
     b.hide_primary.assert_called_once();primary_window.close.assert_not_called()
+
+
+def test_native_window_has_only_full_height_page_and_system_title():
+    from unittest.mock import Mock
+    window=Mock();content=window.contentView.return_value
+    content.bounds.return_value=SimpleNamespace(size=SimpleNamespace(width=1040,height=780))
+    appkit=SimpleNamespace(NSWindow=Mock(),NSWindowStyleMaskTitled=1,NSWindowStyleMaskClosable=2,
+        NSWindowStyleMaskResizable=4,NSWindowStyleMaskMiniaturizable=8,NSBackingStoreBuffered=0,
+        NSViewWidthSizable=16,NSViewHeightSizable=32)
+    appkit.NSWindow.alloc.return_value.initWithContentRect_styleMask_backing_defer_.return_value=window
+    attach=method('CampusBrowser','attach_window',dict(AppKit=appkit,SITES={'web':('网页','https://example.com/')},
+        Foundation=SimpleNamespace(NSMakeRect=lambda *args:args,NSMakeSize=lambda *args:args)))
+    surface=Mock();surface.frame.return_value=SimpleNamespace(size=SimpleNamespace(width=1040,height=780))
+    b=SimpleNamespace(site='web',delegate=object(),controlled=True)
+    assert attach(b,Mock(),surface,popup=True)==(window,None,None)
+    surface.setFrame_.assert_called_once_with((0,0,1040,780))
+    content.addSubview_.assert_called_once_with(surface)
+    window.setTitle_.assert_called_once_with('网页')
+
+
+def test_presented_page_fills_entire_content_height_without_toolbar_offset():
+    b=presentation_browser();b.present_surface('window')
+    assert b.host_container.rect==(0,0,1200,800)

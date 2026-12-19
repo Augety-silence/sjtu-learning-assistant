@@ -15,7 +15,8 @@ from unittest.mock import patch
 from urllib.parse import urlsplit
 
 CHECKS = (
-    'native_window_created', 'draft_kept_when_detached', 'late_mount_ignored',
+    'native_window_created', 'page_fills_content', 'no_custom_toolbar', 'window_titles_concise',
+    'draft_kept_when_detached', 'late_mount_ignored',
     'close_keeps_same_webview', 'reopen_keeps_draft', 'remount_keeps_draft',
     'script_popup_blocked', 'user_popup_created', 'primary_page_kept',
     'popup_opener_kept', 'popup_shares_cookie', 'popup_count_bounded',
@@ -69,11 +70,19 @@ def main(argv=None):
     fixture = 'http://127.0.0.1:' + str(server.server_port) + '/'
     app = AppKit.NSApplication.sharedApplication()
     app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyRegular)
+    app.finishLaunching()
+    app.activateIgnoringOtherApps_(True)
     browser = None
     host = None
 
     def pump():
-        Foundation.NSRunLoop.currentRunLoop().runUntilDate_(Foundation.NSDate.dateWithTimeIntervalSinceNow_(.03))
+        # 自定义Cocoa循环也要派发应用激活与原生输入事件。只跑NSRunLoop
+        # 会留下NSApp.active=False，使WebKit忽略合成鼠标。
+        event=app.nextEventMatchingMask_untilDate_inMode_dequeue_(
+            AppKit.NSEventMaskAny,Foundation.NSDate.dateWithTimeIntervalSinceNow_(.03),
+            Foundation.NSDefaultRunLoopMode,True)
+        if event is not None:app.sendEvent_(event)
+        app.updateWindows()
 
     def wait(predicate, seconds=10):
         deadline = time.monotonic() + seconds
@@ -97,10 +106,14 @@ def main(argv=None):
         y = point['y'] if view.isFlipped() else view.bounds().size.height - point['y']
         location = view.convertPoint_toView_(Foundation.NSMakePoint(point['x'], y), None)
         window = view.window()
+        window.makeKeyAndOrderFront_(None)
+        app.activateIgnoringOtherApps_(True)
+        wait(lambda: bool(app.isActive()),seconds=3)
+        window.makeFirstResponder_(view)
         for kind in (AppKit.NSEventTypeLeftMouseDown, AppKit.NSEventTypeLeftMouseUp):
             event = AppKit.NSEvent.mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure_(
                 kind, location, 0, Foundation.NSProcessInfo.processInfo().systemUptime(), window.windowNumber(), None, 0, 1, 1.0)
-            window.sendEvent_(event)
+            app.sendEvent_(event)
         pump()
 
     try:
@@ -127,12 +140,31 @@ def main(argv=None):
                 primary = browser.web
                 primary.loadRequest_(Foundation.NSURLRequest.requestWithURL_(Foundation.NSURL.URLWithString_(fixture)))
                 wait(lambda: browser.phase == 'loaded' and not primary.isLoading())
-                wait(lambda: evaluate(primary, 'window.syntheticProbe') is not None)
-                report['checks']['script_popup_blocked'] = bool(evaluate(primary, 'window.syntheticProbe')) and len(browser.views) == 1 and '/unwanted' not in navigation_received
+                wait(lambda: str(evaluate(primary,'JSON.stringify(window.syntheticProbe)')) in {'true','false'})
+                report['checks']['script_popup_blocked'] = str(evaluate(primary,'JSON.stringify(window.syntheticProbe)')) == 'true' and len(browser.views) == 1 and '/unwanted' not in navigation_received
                 evaluate(primary, "document.getElementById('draft').value='kept-draft';true")
                 lease = browser.mount_lease_token
                 browser.present_surface('window')
                 report['checks']['native_window_created'] = browser.window.isVisible() and browser.placement == 'detached'
+                content=browser.window.contentView();bounds=content.bounds();frame=browser.host_container.frame()
+                report['checks']['page_fills_content'] = frame.origin.x==0 and frame.origin.y==0 and frame.size.width==bounds.size.width and frame.size.height==bounds.size.height
+                report['checks']['no_custom_toolbar'] = list(content.subviews())==[browser.host_container]
+                report['window_titles']=dict(primary=str(browser.window.title()))
+                report['checks']['window_titles_concise'] = report['window_titles']['primary']==native.SITES[browser.site][0]
+                # WebKit原生快照只包含这份合成页面，无需读取用户屏幕。
+                snapshots=[]
+                try:
+                    primary.takeSnapshotWithConfiguration_completionHandler_(None,lambda snapshot,error:snapshots.append((snapshot,error)))
+                    wait(lambda: bool(snapshots))
+                    if snapshots[0][1] is None and snapshots[0][0] is not None:
+                        bitmap=AppKit.NSBitmapImageRep.alloc().initWithData_(snapshots[0][0].TIFFRepresentation())
+                        png=bitmap.representationUsingType_properties_(AppKit.NSBitmapImageFileTypePNG,{})
+                        args.output.parent.mkdir(parents=True,exist_ok=True)
+                        snapshot_path=args.output.with_suffix('.png')
+                        report['native_snapshot_saved']=bool(png.writeToFile_atomically_(str(snapshot_path),True))
+                except Exception:
+                    report['native_snapshot_saved']=False
+
                 report['checks']['draft_kept_when_detached'] = browser.web is primary and evaluate(primary, "document.getElementById('draft').value") == 'kept-draft'
                 browser.mount(rect, False, False)
                 browser.expire_mount_lease(lease)
@@ -153,6 +185,8 @@ def main(argv=None):
                 wait(lambda: child.URL() is not None and str(child.URL().absoluteString()) == fixture + 'form' and not child.isLoading())
                 child_window = browser.views[child][0]
                 report['checks']['user_popup_created'] = child_window.isVisible() and child != primary
+                report['window_titles']['popup']=str(child_window.title())
+                report['checks']['window_titles_concise'] = report['checks']['window_titles_concise'] and report['window_titles']['popup'] in {'临时表单',native.SITES[browser.site][0]}
                 report['checks']['primary_page_kept'] = str(primary.URL().absoluteString()) == fixture and evaluate(primary, "document.getElementById('draft').value") == 'kept-draft'
                 report['checks']['popup_opener_kept'] = evaluate(child, "Boolean(window.opener && window.opener.document.getElementById('draft').value==='kept-draft')") is True
                 report['checks']['popup_shares_cookie'] = bool(cookie_received) and all(cookie_received)
