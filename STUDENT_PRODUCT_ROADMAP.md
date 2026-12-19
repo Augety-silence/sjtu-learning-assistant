@@ -1,5 +1,16 @@
 # 当前产品路线
 
+## 2026-12-19 Skill 市场与 MCP 应用联动
+
+保留 1,000 个精选 Skill，新增 50 个常用 MCP。配置 ZIP 只含 SJTU 自行编写的模板、资源元数据及说明，托管于非 Latest 的 mcp-configs-20261219 Release；50 包与 GitHub 资产大小、SHA/digest 已核对，原 1,000 包 SHA 不变。网站提供 Skill/MCP 切换、搜索、详情、独立下载及仅携带 kind/id 的应用链接；保留白灰风格、黑色墨流和统一导航。
+
+WorkBuddy 5.12.3 的七个配置相关模块已做只读静态核查。其部分连接器为 MCP、CLI 和 Skill 混合，部分授权使用产品网关。SJTU 按公开服务协议实现 OAuth/API Key/本地配置/免登录，不复制产品身份。OAuth 20 项、API Key 8 项、本地配置 12 项、免登录 10 项，详情逐项列出依赖及核验范围。
+
+应用以 main 2.1.5 为基线精确三方接入 12 文件：市场请求队列与单实例交接、确认后导入、Skill 包校验、MCP 本机参数、PKCE/loopback OAuth、系统密钥库、工具发现与选择及 Mac/Windows 协议注册。合并环境 69 项后端、15 项前端目标测试、TypeScript 和差异检查通过。桌面支持包仍待隔离 Mac 构建与冷启动/单实例验收，真实账号登录及 Windows 原生本轮未验；旧公开安装包不支持市场协议，仍可下载后手动导入。未晋升旧 2.1.6 草稿，未覆盖稳定安装或发行。
+
+下一步以 Product showcase 正式发布回执与 HTTPS 页面验收确认上线；以本机支持包实际回执确认应用唤起，不把网页打开或 OAuth 回调当作 MCP 已连接。
+
+
 ## 2026-12-17 Windows PowerShell 模块隔离接续
 
 接续9ba13b8/008e3da。独立run49916772405的33项原生tests通过，目标与系统PE都报CouldNotAutoloadMatchingModule、ObjectSecurity三成员重复；官方PSModulePath与issue18681完全匹配pwsh7→Python→PS5模块继承机制。copy落实runtime三文件子环境隔离，parent/registry/network及Valid+Microsoft条件保持；root整合六文件189passed/385subtests，17原生Windows检查本机跳过。root提前运行库准备至Windows依赖/全量前，98相关项/241subtests通过。下一独立smoke验证真实系统签名、未签名和微软引导器，再用同SHA完整Win/Mac/正常无参数启动/真实Setup发行保持2.1.5。公开tag/7资产未变；此前cba冻结Campus通过但Setup未执行，不能替代最终验收。

@@ -10,7 +10,7 @@
   const state = {
     scope: knownScope.has(params.get('scope')) ? params.get('scope') : 'all',
     search: (params.get('q') || '').slice(0,160), category: params.get('category') || '',
-    type: params.get('type') || '', source: ({'内场':'第三方分享','外部':'GitHub'}[params.get('source')] || params.get('source') || ''),
+    type: ['Skill','MCP'].includes(params.get('type')) ? params.get('type') : 'Skill', source: ({'内场':'第三方分享','外部':'GitHub'}[params.get('source')] || params.get('source') || ''),
     quality: params.get('quality') || '', usage: params.get('usage') || '',
     sort: ['recommended','name','score'].includes(params.get('sort')) ? params.get('sort') : 'recommended',
     view: params.get('view') === 'list' ? 'list' : 'grid', page: Math.max(1, Number(params.get('page')) || 1),
@@ -55,7 +55,7 @@
   function updateUrl(detail = null) {
     const p = new URLSearchParams();
     for (const [key, value] of Object.entries({scope:state.scope,q:state.search,category:state.category,type:state.type,source:state.source,quality:state.quality,usage:state.usage,sort:state.sort,view:state.view,page:state.page > 1 ? state.page : ''})) {
-      if (value && !((key === 'scope' && value === 'all') || (key === 'sort' && value === 'recommended') || (key === 'view' && value === 'grid'))) p.set(key,value);
+      if (value && !((key === 'scope' && value === 'all') || (key === 'sort' && value === 'recommended') || (key === 'view' && value === 'grid') || (key === 'type' && value === 'Skill'))) p.set(key,value);
     }
     if (detail) p.set('skill', detail);
     const url = `${location.pathname}${p.size ? '?' + p : ''}`;
@@ -110,14 +110,14 @@
   function card(item) {
     const download = downloadUrl(item);
     const favorite = state.favorites.has(item.id);
-    const grade = item.grade === '暂停' ? '暂停' : (item.grade ? `${item.grade}级` : '未评级');
+    const grade = item.type === 'MCP' ? (item.auth?.label || '连接配置') : item.grade === '暂停' ? '暂停' : (item.grade ? `${item.grade}级` : '未评级');
     const description = String(item.description || '').replace(/\s+/g,' ').trim();
     return `<article class="resource-card" data-id="${escape(item.id)}">
       <div class="card-top"><div class="resource-icon">${icon(resourceIcon(item))}<span>${escape(item.type)}</span></div><button class="bookmark-button" data-favorite="${escape(item.id)}" aria-label="${favorite ? '取消收藏' : '收藏'} ${escape(item.title || item.name)}" aria-pressed="${favorite}">${icon('star')}</button></div>
       <button class="card-title" data-detail="${escape(item.id)}">${escape(item.title || item.name)}</button>
       <p class="card-description">${escape(description)}</p>
-      <div class="card-tags"><span class="tag source-tag">${escape(item.source)}</span>${(item.categories || []).slice(0,1).map((category) => `<span class="tag">${escape(category)}</span>`).join('')}<span class="tag grade" title="静态评审">${escape(grade)}</span></div>
-      <div class="card-bottom"><div class="card-actions">${download ? `<a class="card-download" href="${escape(download)}" download="${escape(item.downloadInfo.filename)}" aria-label="下载 ${escape(item.title || item.name)} ZIP">${icon('download')}下载 ZIP</a>` : ''}<button class="detail-button" data-detail="${escape(item.id)}" aria-label="查看 ${escape(item.title || item.name)} 详情">详情 ${icon('arrow')}</button></div></div></article>`;
+      <div class="card-tags"><span class="tag source-tag">${escape(item.source)}</span>${(item.categories || []).slice(0,1).map((category) => `<span class="tag">${escape(category)}</span>`).join('')}<span class="tag grade" title="${item.type === 'MCP' ? '授权方式' : '静态评审'}">${escape(grade)}</span></div>
+      <div class="card-bottom"><div class="card-actions">${download ? `<a class="card-download" href="${escape(download)}" download="${escape(item.downloadInfo.filename)}" aria-label="下载 ${escape(item.title || item.name)} ${item.type === 'MCP' ? '配置' : 'ZIP'}">${icon('download')}${item.type === 'MCP' ? '下载配置' : '下载 ZIP'}</a>` : ''}<a class="app-configure" href="${escape(window.SJTUMarketLink.resourceUrl(item))}" data-app-resource="${escape(item.id)}">${item.type === 'MCP' ? '配置到应用' : '导入应用'}</a><button class="detail-button" data-detail="${escape(item.id)}" aria-label="查看 ${escape(item.title || item.name)} 详情">详情 ${icon('arrow')}</button></div></div></article>`;
   }
   function syncControls() {
     for (const [id, key] of [['search','search'],['type-filter','type'],['source-filter','source'],['quality-filter','quality'],['usage-filter','usage'],['sort','sort']]) $(id).value = state[key];
@@ -129,10 +129,12 @@
     $('favorite-count').textContent = state.favorites.size;
     $('curated-count').textContent = state.metadata?.curated ?? '—';
     $('total-count').textContent = state.metadata?.total?.toLocaleString('zh-CN') ?? '—';
-    $('scope-title').textContent = {curated:'推荐',all:'全部 Skill',favorites:'我的收藏'}[state.scope];
-    const filters = [['搜索',state.search,'search'],['用途',state.category,'category'],['类型',state.type,'type'],['来源',state.source,'source'],['质量',state.quality,'quality'],['条件',{download:'可下载 ZIP',fit:'优先适配 SJTU',repo:'有原仓库'}[state.usage],'usage']].filter((row) => row[1]);
+    $('scope-title').textContent = {curated:'推荐',all:state.type === 'MCP' ? 'MCP 连接器' : '全部 Skill',favorites:'我的收藏'}[state.scope];
+    const filters = [['搜索',state.search,'search'],['用途',state.category,'category'],['来源',state.source,'source'],['质量',state.quality,'quality'],['条件',{download:'可下载 ZIP',fit:'优先适配 SJTU',repo:'有原仓库'}[state.usage],'usage']].filter((row) => row[1]);
     $('active-filters').innerHTML = filters.map(([label,value,key]) => `<button class="filter-chip" data-clear="${key}" aria-label="清除${label}筛选：${escape(value)}">${escape(value)} ${icon('close')}</button>`).join('');
     $('reset-filters').hidden = filters.length === 0;
+    $('quality-control').hidden = state.type === 'MCP';
+    document.querySelector('[data-scope=curated]').disabled = state.type === 'MCP';
     document.dispatchEvent(new CustomEvent('market:controls'));
   }
   function render() {
@@ -149,10 +151,10 @@
     const items = filteredItems();
     const pages = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
     state.page = Math.min(state.page,pages);
-    $('result-count').textContent = `${items.length.toLocaleString('zh-CN')} 个 Skill${state.search || state.category || state.usage || state.type || state.source || state.quality ? '符合筛选' : ''}`;
+    $('result-count').textContent = `${items.length.toLocaleString('zh-CN')} 个 ${state.type === 'MCP' ? 'MCP' : 'Skill'}${state.search || state.category || state.usage || state.type || state.source || state.quality ? '符合筛选' : ''}`;
     if (!items.length) {
       const emptyFavorites = state.scope === 'favorites' && state.favorites.size === 0;
-      $('resource-grid').innerHTML = `<div class="empty-state">${icon(emptyFavorites ? 'bookmark' : 'search')}<h3>${emptyFavorites ? '暂无收藏' : '没有找到匹配的 Skill'}</h3><p>${emptyFavorites ? '点击卡片的星形按钮收藏。' : '减少筛选条件，或换一个关键词。'}</p><button class="secondary-button" ${emptyFavorites ? 'data-browse' : 'data-reset'}>${emptyFavorites ? '浏览全部 Skill' : '清除筛选'}</button></div>`;
+      $('resource-grid').innerHTML = `<div class="empty-state">${icon(emptyFavorites ? 'bookmark' : 'search')}<h3>${emptyFavorites ? '暂无收藏' : '没有找到匹配的资源'}</h3><p>${emptyFavorites ? '点击卡片的星形按钮收藏。' : '减少筛选条件，或换一个关键词。'}</p><button class="secondary-button" ${emptyFavorites ? 'data-browse' : 'data-reset'}>${emptyFavorites ? '浏览全部 Skill' : '清除筛选'}</button></div>`;
     } else $('resource-grid').innerHTML = items.slice((state.page - 1) * PAGE_SIZE,state.page * PAGE_SIZE).map(card).join('');
     $('pagination').hidden = pages < 2;
     $('prev-page').disabled = state.page <= 1;
@@ -170,7 +172,7 @@
   }
   function setFilter(key,value) { state[key] = value; state.page = 1; render(); updateUrl(); }
   function resetFilters() {
-    Object.assign(state,{search:'',category:'',type:'',source:'',quality:'',usage:'',page:1});
+    Object.assign(state,{search:'',category:'',source:'',quality:'',usage:'',page:1});
     render(); updateUrl();
   }
   function findItem(id) { return state.curated.find((item) => item.id === id) || state.all?.find((item) => item.id === id); }
@@ -183,6 +185,10 @@
   function openDetail(id) {
     const item = findItem(id);
     if (!item) return;
+    if (item.type === 'MCP') {
+      $('detail-content').innerHTML = `<header class="detail-header"><div class="dialog-top"><h2 id="detail-title">${escape(item.title || item.name)}</h2><button class="icon-button close-dialog" aria-label="关闭资源详情">${icon('close')}</button></div><div class="card-tags"><span class="tag">MCP</span><span class="tag source-tag">${escape(item.source)}</span></div><p class="detail-description">${escape(item.description)}</p></header><div class="detail-body">${window.SJTUMarketLink.mcpDetail(item)}</div>`;
+      openDialog('detail-dialog'); updateUrl(id); return;
+    }
     const url = downloadUrl(item);
     const repo = safeUrl(item.repositoryVerification?.skillUrl || item.repository);
     const repoLabel = item.repositoryVerification?.kind === 'skill-source' ? '作者仓库' : item.repositoryVerification?.kind === 'related-project' ? '相关仓库' : '原仓库';
@@ -193,7 +199,7 @@
       <dl class="detail-meta"><div><dt>版本</dt><dd>${escape(item.version || '未标版本')}</dd></div><div><dt>宿主</dt><dd>${escape(item.host)}</dd></div><div><dt>静态等级</dt><dd>${item.grade === '暂停' ? '暂停推荐' : escape(item.grade || '未评级')}</dd></div><div><dt>SJTU 导入</dt><dd>${escape(item.importStatus || '未核验 SJTU 导入')}</dd></div><div><dt>许可</dt><dd>${escape(item.licenseStatus)}</dd></div><div><dt>评审结论</dt><dd>${escape(item.status)}</dd></div></dl>
       ${section('评审记录',item.verification)}${section('使用建议',item.integration)}${section('依赖',item.dependencies || '参见原包说明。')}
       ${url ? `<section class="detail-section"><h3>下载包</h3><p>${escape(item.downloadInfo.filename || item.download.split('/').pop())} · ${(item.downloadInfo.bytes/1024).toFixed(1)} KB<br>保留原作者文件和包内许可证。${item.importStatus === '导入拒绝' ? (item.downloadInfo.bytes > 32 * 1024 * 1024 ? ' 超出 SJTU 导入限制，请使用兼容宿主。' : ' 未通过 SJTU 导入检查，请查看评审记录。') : item.importStatus === '导入通过' ? ' SJTU 导入通过，业务需按使用建议配置。' : ' 宿主兼容性请参照原包说明。'}</p><code class="hash">SHA-256 ${escape(item.downloadInfo.sha256)}</code></section>` : `<div class="detail-alert">${repo ? '此项为服务或工具入口，可通过原仓库配置。' : '此项尚未提供可分发包体。'}</div>`}
-      <div class="detail-actions">${url ? `<a class="primary-button download-anchor" href="${escape(url)}" download="${escape(item.downloadInfo.filename || '')}">${icon('download')}下载 ZIP</a>` : ''}${repo ? `<a class="${url ? 'secondary-button' : 'primary-button'}" href="${escape(repo)}" target="_blank" rel="noopener noreferrer">${repoLabel} ${icon('arrow')}</a>` : ''}<button class="secondary-button" data-favorite="${escape(id)}" aria-pressed="${favorite}">${icon('bookmark')}${favorite ? '取消收藏' : '收藏资源'}</button><button class="secondary-button" data-share="${escape(id)}">复制资源链接</button></div>
+      <div class="detail-actions"><a class="primary-button app-configure" href="${escape(window.SJTUMarketLink.resourceUrl(item))}" data-app-resource="${escape(item.id)}">导入应用</a>${url ? `<a class="secondary-button download-anchor" href="${escape(url)}" download="${escape(item.downloadInfo.filename || '')}">${icon('download')}下载 ZIP</a>` : ''}${repo ? `<a class="${url ? 'secondary-button' : 'primary-button'}" href="${escape(repo)}" target="_blank" rel="noopener noreferrer">${repoLabel} ${icon('arrow')}</a>` : ''}<button class="secondary-button" data-favorite="${escape(id)}" aria-pressed="${favorite}">${icon('bookmark')}${favorite ? '取消收藏' : '收藏资源'}</button><button class="secondary-button" data-share="${escape(id)}">复制资源链接</button></div>
       <p class="detail-footnote">等级为静态评审；导入结果与业务效果分别记录。</p></div>`;
     openDialog('detail-dialog'); updateUrl(id);
   }
@@ -227,7 +233,7 @@
     else if (target.hasAttribute('data-browse')) { state.scope = 'all'; resetFilters(); }
     else if (target.classList.contains('close-dialog')) target.closest('dialog').close();
     else if (target.hasAttribute('data-preset')) {
-      Object.assign(state,{search:'',category:'',type:'',source:'',quality:'',usage:'',page:1});
+      Object.assign(state,{search:'',category:'',source:'',quality:'',usage:'',page:1});
       const preset = target.dataset.preset;
       state.scope = preset === 'download' ? 'all' : 'curated';
       if (preset === 'download') state.usage = 'download';

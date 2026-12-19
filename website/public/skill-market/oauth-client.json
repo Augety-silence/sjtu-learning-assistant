@@ -1,0 +1,1 @@
+{"client_name":"SJTU Learning Assistant","client_uri":"https://augety.top/sjtu-learning-assistant/","redirect_uris":["http://127.0.0.1:48653/callback"],"grant_types":["authorization_code","refresh_token"],"response_types":["code"],"token_endpoint_auth_method":"none"}

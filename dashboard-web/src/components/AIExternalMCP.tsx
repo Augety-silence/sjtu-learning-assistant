@@ -190,8 +190,10 @@ export function AIExternalMCP() {
               <strong>{s.name}</strong>
               <span>
                 {s.transport} ·{" "}
-                {s.tools.length ? `${s.tools.length} 个工具` : "尚未连接"} ·{" "}
-                {s.enabled ? "已启用" : "已关闭"}
+                {s.tools.length
+                  ? `${s.tools.filter((tool) => tool.enabled).length} 已启用 / ${s.tools.length} 个工具`
+                  : "尚未连接"}{" "}
+                · {s.enabled ? "已启用" : "已关闭"}
               </span>
             </button>
             {s.tools.length ? (

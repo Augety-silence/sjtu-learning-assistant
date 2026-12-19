@@ -20,6 +20,7 @@ import { CloudDriveView } from "@/components/CloudDriveView";
 import { CourseMaterialsView } from "@/components/CourseMaterialsView";
 import { DeadlinesView } from "@/components/DeadlinesView";
 import { KnowledgeCompilerView } from "@/components/KnowledgeCompilerView";
+import { MarketSetupDialog } from "@/components/MarketSetupDialog";
 import { MessagesView } from "@/components/MessagesView";
 import { OnboardingWorkspace } from "@/components/OnboardingWorkspace";
 import { OverviewView } from "@/components/OverviewView";
@@ -1500,6 +1501,7 @@ export default function App() {
           />
         </AIComposerDraftContext.Provider>
       </RetainedView>
+      <MarketSetupDialog onOpenSettings={() => setView("settings")} />
       <AITaskNotifications
         notices={aiNotices}
         isAIViewActive={view === "ai-chat" && aiForeground}
