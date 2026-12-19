@@ -146,7 +146,8 @@ def test_windows_isolation_matches_native_userprofile_appdata_layout(tmp_path, m
     assert 'foreign-local-data' not in env.values()
 
 
-def test_initial_target_info_blank_then_expected_url_preserves_protocol_order(tmp_path):
+@pytest.mark.parametrize('initial_url', ['', 'about:blank'])
+def test_initial_target_info_blank_then_expected_url_preserves_protocol_order(tmp_path, initial_url):
     bundle, index = fixture_bundle(tmp_path)
     calls = []
     class Client(FakeCDP):
@@ -159,7 +160,7 @@ def test_initial_target_info_blank_then_expected_url_preserves_protocol_order(tm
             calls.append('info-blank' if self.info_calls == 1 else 'info-expected')
             value = super().call(method, params, stage)
             if self.info_calls == 1:
-                value['targetInfo']['url'] = 'about:blank'
+                value['targetInfo']['url'] = initial_url
             return value
         def evaluate(self, expression, stage):
             calls.append(stage)
@@ -192,7 +193,8 @@ def test_target_info_expected_url_requires_one_request_and_no_wait(tmp_path, mon
     assert result['target_info_initial_blank'] is False
 
 
-def test_initial_target_info_blank_forever_uses_shared_deadline_and_cleanup(tmp_path):
+@pytest.mark.parametrize('initial_url', ['', 'about:blank'])
+def test_initial_target_info_blank_forever_uses_shared_deadline_and_cleanup(tmp_path, initial_url):
     bundle, index = fixture_bundle(tmp_path)
     class Client(FakeCDP):
         def __init__(self, *args):
@@ -201,7 +203,7 @@ def test_initial_target_info_blank_forever_uses_shared_deadline_and_cleanup(tmp_
         def call(self, *args):
             self.info_calls += 1
             value = super().call(*args)
-            value['targetInfo']['url'] = 'about:blank'
+            value['targetInfo']['url'] = initial_url
             return value
         def evaluate(self, *_args):
             raise AssertionError('页面身份未核验，不得读取正文或 bridge')
@@ -214,6 +216,7 @@ def test_initial_target_info_blank_forever_uses_shared_deadline_and_cleanup(tmp_
     assert (caught.value.stage, caught.value.reason) == ('page', 'timeout')
     assert clients[0].deadline == deadline and time.monotonic() - started < 1
     assert caught.value.evidence['target_info_initial_blank'] is True
+    assert caught.value.evidence['target_info_url_kind'] == ('empty' if initial_url == '' else 'about_blank')
     assert not caught.value.evidence['window_and_page_owned']
     assert natives[0].cleanup_called and clients[0].closed and not natives[0].normal_closed
 
@@ -630,8 +633,26 @@ def test_launch_evidence_filters_types_unknown_fields_and_exception_text():
         close_process_exit_available=1, close_process_exit_code=True, raw_path='/private-account',
         cleanup_error_type='private-account', cleanup_reason='private-account',
         app_shell=True, normal_closed=False, close_wait_result=258, cleanup_stage='cleanup',
-        target_info_initial_blank=1, target_info_mismatch='https://private.invalid/'))
+        target_info_initial_blank=1, target_info_mismatch='https://private.invalid/',
+        target_info_url_kind='https://private.invalid/'))
     assert evidence == dict(app_shell=True, normal_closed=False, close_wait_result=258, cleanup_stage='cleanup')
+
+
+@pytest.mark.parametrize('url,kind', [
+    ('', 'empty'), ('about:blank#private-fragment', 'about_blank'),
+    ('https://sjtu-desktop-ui.invalid/index.html?build=0123456789abcdef#private-fragment', 'expected'),
+    ('https://sjtu-desktop-ui.invalid/index.html?build=fedcba9876543210', 'same_origin_other'),
+    ('https://private.invalid/index.html?token=private-value', 'foreign_origin'),
+    ('file:///private-account/index.html', 'other_scheme'),
+    ('https://[private.invalid/', 'invalid'), (None, 'missing'), ({}, 'invalid'),
+])
+def test_target_info_url_evidence_is_fixed_category_without_raw_identity(url, kind):
+    expected = 'https://sjtu-desktop-ui.invalid/index.html?build=0123456789abcdef'
+    actual = gate.target_info_url_kind(url, expected)
+    assert actual == kind
+    cleaned = gate.safe_launch_evidence(dict(target_info_url_kind=actual, raw_url=url))
+    assert cleaned == {'target_info_url_kind': kind}
+    assert 'private' not in json.dumps(cleaned) and '0123456789abcdef' not in json.dumps(cleaned)
 
 
 def test_launch_result_rejects_nonboolean_initial_blank_metadata(tmp_path):
@@ -702,7 +723,8 @@ def read_exact(sock, count):
     return result
 
 
-def test_real_local_cdp_target_info_transition_precedes_dom_and_bridge(tmp_path, monkeypatch):
+@pytest.mark.parametrize('initial_url', ['', 'about:blank'])
+def test_real_local_cdp_target_info_transition_precedes_dom_and_bridge(tmp_path, monkeypatch, initial_url):
     bundle, index = fixture_bundle(tmp_path)
     expected_url = gate.frontend_url(gate.file_hash(index)[:16])
     listener = socket.socket()
@@ -745,7 +767,7 @@ def test_real_local_cdp_target_info_transition_precedes_dom_and_bridge(tmp_path,
                     if sequence < 2:
                         assert request['method'] == 'Target.getTargetInfo' and request['params'] == {}
                         value = {'targetInfo': {'targetId': 'owned-page', 'type': 'page',
-                                 'url': 'about:blank' if sequence == 0 else expected_url}}
+                                 'url': initial_url if sequence == 0 else expected_url}}
                     else:
                         assert request['method'] == 'Runtime.evaluate'
                         assert request['params']['returnByValue'] and request['params']['awaitPromise']

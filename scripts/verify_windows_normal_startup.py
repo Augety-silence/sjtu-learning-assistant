@@ -36,6 +36,8 @@ REASONS = frozenset({'unsupported_environment', 'invalid_input', 'resources_chan
                      'profile_invalid', 'sqlite_invalid', 'unexpected_failure'})
 CLOSE_PHASES = frozenset({'identity', 'message', 'drain', 'exit_wait', 'exit_code', 'complete'})
 TARGET_INFO_MISMATCHES = frozenset({'shape', 'identity', 'type', 'url'})
+TARGET_INFO_URL_KINDS = frozenset({'expected', 'empty', 'about_blank', 'same_origin_other',
+                                 'foreign_origin', 'other_scheme', 'missing', 'invalid'})
 LAUNCH_BOOL_FIELDS = frozenset({'argv_no_parameters', 'app_shell', 'bridge_ready', 'real_bridge_readback',
                                'window_and_page_owned', 'normal_closed', 'owned_children_reaped',
                                'client_closed', 'close_process_exit_available', 'target_info_initial_blank'})
@@ -55,12 +57,39 @@ def safe_launch_evidence(value):
               or key in LAUNCH_INT_FIELDS and type(item) is int}
     for key, allowed in (('close_phase', CLOSE_PHASES), ('cleanup_stage', STAGES),
                          ('cleanup_reason', REASONS), ('cleanup_error_type', ERROR_TYPES),
-                         ('target_info_mismatch', TARGET_INFO_MISMATCHES)):
+                         ('target_info_mismatch', TARGET_INFO_MISMATCHES),
+                         ('target_info_url_kind', TARGET_INFO_URL_KINDS)):
         if type(value.get(key)) is str and value[key] in allowed:
             result[key] = value[key]
     if value.get('cdp_failure') in {'protocol_error', 'javascript_exception', 'missing_result', 'initial_context'}:
         result['cdp_failure'] = value['cdp_failure']
     return result
+
+
+def target_info_url_kind(value, expected):
+    """仅记录固定 URL 类别；不记录地址、哈希、查询参数或页面正文。"""
+    if value is None:
+        return 'missing'
+    if type(value) is not str:
+        return 'invalid'
+    if value == '':
+        return 'empty'
+    normalized = value.split('#', 1)[0]
+    if normalized == expected:
+        return 'expected'
+    if normalized == 'about:blank':
+        return 'about_blank'
+    try:
+        parsed, expected_parts = urlsplit(value), urlsplit(expected)
+        if parsed.scheme not in {'http', 'https'}:
+            return 'other_scheme'
+        default_ports = {'http': 80, 'https': 443}
+        origin = (parsed.scheme, parsed.hostname, parsed.port or default_ports[parsed.scheme])
+        expected_origin = (expected_parts.scheme, expected_parts.hostname,
+                           expected_parts.port or default_ports[expected_parts.scheme])
+        return 'same_origin_other' if origin == expected_origin else 'foreign_origin'
+    except (ValueError, KeyError):
+        return 'invalid'
 
 
 class GateError(RuntimeError):
@@ -694,13 +723,15 @@ def run_launch(application, index, root, private, deadline, *, native_factory=Ow
             if mismatch is not None:
                 progress['target_info_mismatch'] = mismatch
                 raise GateError('page', 'wrong_target')
-            info_url = str(info.get('url', '')).split('#')[0]
-            if info_url == url:
+            url_kind = target_info_url_kind(info.get('url'), url)
+            progress['target_info_url_kind'] = url_kind
+            if url_kind == 'expected':
                 break
-            if info_url != 'about:blank':
+            if url_kind not in {'empty', 'about_blank'}:
                 progress['target_info_mismatch'] = 'url'
                 raise GateError('page', 'wrong_target')
-            # 只等待同 ID、同 page 类型的初始空白过渡，不增加原共享期限。
+            # 已由目录绑定精确 URL，且本次响应 ID/type 再次核验。
+            # 仅等待空字符串或 about:blank 的初始元数据；最终仍须精确 URL。
             progress['target_info_initial_blank'] = True
             time.sleep(min(.1, remaining(deadline, 'page')))
         progress['window_and_page_owned'] = True
