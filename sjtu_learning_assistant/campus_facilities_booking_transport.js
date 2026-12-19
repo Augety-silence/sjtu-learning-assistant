@@ -125,7 +125,8 @@ const scope = (candidate, labels) => {
 const slot = (item, periods, occupied) => {
   if (!periods.length) return null;
   const rule = item.resvRule;
-  if (target !== 'meeting' && (!rule || typeof rule !== 'object' || item.onlyView || (Number(item.devProp) & 2))) return null;
+  // 官网可约座位也会携带 devProp=2；是否可约按 onlyView、开放时段及预约规则核验。
+  if (target !== 'meeting' && (!rule || typeof rule !== 'object' || item.onlyView)) return null;
   const min = Number(rule?.minResvTime || 0), max = Number(rule?.maxResvTime || 0);
   let length = Math.max(plan.duration_minutes, Number.isFinite(min) ? min : 0);
   // 当前学生中心官方前端按30分钟生成可选格，使用同样粒度，再交服务器check。
@@ -203,7 +204,7 @@ const find = async () => {
     if (!areas.length) return null;
     const index = request.action === 'book' ? 0 : (Number.isInteger(plan.scan_cursor) ? plan.scan_cursor : 0) % areas.length;
     const { campus, area } = areas[index];
-        const qs = new URLSearchParams({ roomIds: id(area.id), resvDates: plan.date.replaceAll('-', ''), sysKind: '2' });
+        const qs = new URLSearchParams({ roomIds: id(area.id), resvDates: plan.date.replaceAll('-', ''), sysKind: '8' });
         const data = await api('/ic-web/reserve?' + qs); if (!Array.isArray(data.data)) throw { category: 'invalid_response' };
         // 只有本区域成功读完才推进持久游标；失败/限流下轮仍检查相同区域。
         scannedAreas = 1; scanCursor = (index + 1) % areas.length;
@@ -370,7 +371,7 @@ try {
     if (String(settings.resvCode) !== '0') return invalid('官方预约当前要求验证码，请在页面完成验证。');
     if (target === 'library_space') return invalid('研讨空间需要核验成员和动态用途，请在官方页面完成预约；空位继续自动跟踪。');
     if ((Number(settings.resvTheme) & 2) && !details.topic) return invalid('预约规则要求填写用途，请补充预约事由。');
-    const payload = { sysKind: 2, appAccNo: icUser.accNo, memberKind: 1, resvMember: [icUser.accNo],
+    const payload = { sysKind: target === 'library_seat' ? 8 : 2, appAccNo: icUser.accNo, memberKind: 1, resvMember: [icUser.accNo],
       resvBeginTime: input.date + ' ' + input.start_time + ':00', resvEndTime: input.date + ' ' + input.end_time + ':00',
       testName: details.topic || '', captcha: '', resvProperty: 0, resvDev: [selected.devId], memo: '' };
     await api('/ic-web/reserve', { json: payload, write: true });

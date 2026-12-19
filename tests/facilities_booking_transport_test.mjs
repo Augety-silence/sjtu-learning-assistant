@@ -14,6 +14,12 @@ const response = data => new Response(JSON.stringify(data), { headers: { 'Conten
 const epoch = time => Date.parse(date + 'T' + time + ':00+08:00');
 let calls = []; let captcha = '0'; let failWrite = false; let currentOwner = 42; let noLogin = false;
 let seatReceipt = { statusName: '已预约' };
+// 官网 LC2-E-004 的字段形状；账号、座位编号与预约数据均为合成值。
+const officialSeat = { devId: 100, devName: 'LC2-E-004', devProp: 2, onlyView: false,
+  resvRule: { classKind: 8, minResvTime: 60, maxResvTime: 960 },
+  openTimes: [{ openStartTime: '08:00', openEndTime: '22:30', openLimit: 1 }],
+  resvInfo: [{ startTime: epoch('09:00'), endTime: epoch('10:00') }] };
+let seatOverrides = {}; let noSeats = false;
 const fetch = async (path, options) => {
   calls.push([path, options]);
   if (path === '/ic-web/auth/userInfo') return response(noLogin ? { code: 300 } : { code: 0, data: { accNo: currentOwner } });
@@ -22,12 +28,12 @@ const fetch = async (path, options) => {
   if (path.startsWith('/ic-web/reserve?')) {
     assert.equal(new URL('https://x/' + path).searchParams.get('roomIds'), '35');
     assert.equal(new URL('https://x/' + path).searchParams.get('resvDates'), date.replaceAll('-', ''));
-    return response({ code: 0, data: [{ devId: 100, devName: '座位100', devProp: 0, resvRule: { minResvTime: 30, maxResvTime: 120 },
-      openTimes: [{ openStartTime: '08:00', openEndTime: '22:00' }], resvInfo: [{ startTime: epoch('09:00'), endTime: epoch('10:00') }] }] });
+    assert.equal(new URL('https://x/' + path).searchParams.get('sysKind'), '8');
+    return response({ code: 0, data: noSeats ? [] : [{ ...officialSeat, ...seatOverrides }] });
   }
   if (path === '/ic-web/sysConfig/public') return response({ code: 0, data: [{ sysKey: 'resvCode', sysValue: captcha }] });
   if (path === '/ic-web/reserve' && options.method === 'POST') {
-    const payload = JSON.parse(options.body); assert.equal(payload.sysKind, 2); assert.deepEqual(payload.resvDev, [100]);
+    const payload = JSON.parse(options.body); assert.equal(payload.sysKind, 8); assert.deepEqual(payload.resvDev, [100]);
     assert.equal(payload.appAccNo, 42); assert.deepEqual(payload.resvMember, [42]);
     assert.equal(payload.resvBeginTime, date + ' 10:00:00'); assert.equal(payload.resvEndTime, date + ' 11:00:00');
     assert.equal(options.headers.token, 'synthetic-token');
@@ -44,6 +50,29 @@ assert.equal(found.available, true); assert.equal(found.candidate.start_time, '1
 assert.equal(found.candidate.verified, true); assert.equal(found.candidate.campus, '3');
 assert.equal(found.candidate.area, '35'); assert.equal(found.candidate.campus_label, '闵行主馆');
 assert.equal(found.candidate.area_label, 'B200-东区（E）'); assert.equal(calls.some(([, options]) => options.method === 'POST'), false);
+assert.equal(found.candidate.name, 'LC2-E-004'); assert.equal(found.auth_verified, true);
+for (const [name, overrides] of [
+  ['onlyView', { onlyView: true }],
+  ['missing rule', { resvRule: undefined }],
+  ['minimum longer than authorized window', { resvRule: { classKind: 8, minResvTime: 240, maxResvTime: 960 } }],
+  ['maximum shorter than requested duration', { resvRule: { classKind: 8, minResvTime: 30, maxResvTime: 30 } }],
+  ['closed during authorized window', { openTimes: [{ openStartTime: '13:00', openEndTime: '22:30', openLimit: 1 }] }],
+  ['fixed opening period', { openTimes: [{ openStartTime: '08:00', openEndTime: '22:30', openLimit: 2 }] }],
+  ['fully occupied', { resvInfo: [{ startTime: epoch('09:00'), endTime: epoch('12:00') }] }],
+  ['unreadable occupancy', { resvInfo: [{ startTime: 'unknown', endTime: epoch('12:00') }] }],
+]) {
+  seatOverrides = overrides; calls = [];
+  const unavailable = await execute({ action: 'find', plan: { ...plan, mode: 'notify' } });
+  assert.equal(unavailable.available, false, name); assert.equal(unavailable.status, 'monitoring', name);
+  assert.equal(calls.some(([, options]) => options.method === 'POST'), false, name);
+}
+seatOverrides = {}; noSeats = true; calls = [];
+const emptySeats = await execute({ action: 'find', plan: { ...plan, mode: 'notify' } });
+assert.equal(emptySeats.available, false); assert.equal(emptySeats.status, 'monitoring');
+assert.equal(calls.filter(([path]) => path.startsWith('/ic-web/reserve?')).length, 1);
+assert.equal(calls.some(([, options]) => options.method === 'POST'), false);
+noSeats = false;
+console.log('9 official seat availability regressions passed; all requests read-only');
 calls = [];
 let booked = await execute({ action: 'book', candidate: found.candidate, request_id: 'a'.repeat(32) });
 assert.equal(booked.status, 'booked'); assert.equal(booked.receipt.id, 'R1'); assert.equal(booked.receipt.verified, true);
