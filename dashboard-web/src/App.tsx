@@ -868,6 +868,7 @@ export default function App() {
     { sessionId: string; revision: number } | undefined
   >();
   const [activeAISession, setActiveAISession] = useState<string | null>(null);
+  const [marketActive, setMarketActive] = useState(false);
   const { notices: aiNotices, foreground: aiForeground } =
     useAIBackgroundTasks();
   const readRequest = useBoundedReadRequests();
@@ -1302,6 +1303,7 @@ export default function App() {
     <>
       {guide.visible && (
         <StartupGuide
+          suspended={marketActive}
           initialStep={guideStep}
           canvasKeySaved={guide.credentials.canvas}
           aiKeySaved={guide.credentials.ai}
@@ -1501,7 +1503,10 @@ export default function App() {
           />
         </AIComposerDraftContext.Provider>
       </RetainedView>
-      <MarketSetupDialog onOpenSettings={() => setView("settings")} />
+      <MarketSetupDialog
+        onOpenSettings={() => setView("settings")}
+        onActiveChange={setMarketActive}
+      />
       <AITaskNotifications
         notices={aiNotices}
         isAIViewActive={view === "ai-chat" && aiForeground}

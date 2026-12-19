@@ -1,6 +1,7 @@
 import { Cable, Download, ExternalLink, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ExtensionConfigDialog } from "@/components/ExtensionConfigDialog";
+import { Button } from "@/components/ui/Button";
 import { invoke } from "@/lib/api";
 
 type Request = { kind: "mcp" | "skill"; id: string };
@@ -38,8 +39,10 @@ type Job = {
 /** 网页不传凭据：目录预览、配置与第三方授权都在本机完成。 */
 export function MarketSetupDialog({
   onOpenSettings,
+  onActiveChange,
 }: {
   onOpenSettings: () => void;
+  onActiveChange?: (active: boolean) => void;
 }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [fields, setFields] = useState<Record<string, string>>({});
@@ -68,6 +71,7 @@ export function MarketSetupDialog({
         );
         if (!pending.request || !alive.current) return;
         open.current = true;
+        onActiveChange?.(true);
         const prepared = await invoke<Draft>("market_prepare", pending.request);
         if (alive.current) {
           setDraft(prepared);
@@ -82,6 +86,7 @@ export function MarketSetupDialog({
             reason instanceof Error ? reason.message : "市场资源读取失败。",
           );
           open.current = false;
+          onActiveChange?.(false);
         }
       } finally {
         reading = false;
@@ -94,8 +99,9 @@ export function MarketSetupDialog({
     return () => {
       alive.current = false;
       window.clearInterval(interval);
+      onActiveChange?.(false);
     };
-  }, []);
+  }, [onActiveChange]);
   useEffect(() => {
     if (!job || job.status !== "waiting_login") return;
     let stopped = false;
@@ -126,6 +132,7 @@ export function MarketSetupDialog({
     setJob(null);
     setError("");
     open.current = false;
+    onActiveChange?.(false);
   };
   const perform = async () => {
     if (!draft) return;
@@ -194,135 +201,155 @@ export function MarketSetupDialog({
       onClose={close}
       stableFrame={false}
     >
-      <p>{item.description}</p>
-      <p>{item.licenseStatus}</p>
-      {item.documentation && (
-        <p>
-          <a
-            href={item.documentation}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            官方接入说明 <ExternalLink size={14} />
-          </a>
-        </p>
-      )}
-      {item.setupNotes && <p>{item.setupNotes}</p>}
-      {item.auth?.notes && <p>{item.auth.notes}</p>}
-      {draft.kind === "mcp" && (
-        <details>
-          <summary>连接配置</summary>
-          <pre>{JSON.stringify(item.connection, null, 2)}</pre>
-        </details>
-      )}
-      {!message &&
-        (item.auth?.credentialFields || []).map((field) => (
-          <label key={field.name} className="extension-config-field">
-            {field.label}
-            {field.required ? "（必填）" : ""}
-            <input
-              type={field.secret ? "password" : "text"}
-              value={fields[field.name] || ""}
-              autoComplete="off"
-              required={field.required}
-              onChange={(event) =>
-                setFields((values) => ({
-                  ...values,
-                  [field.name]: event.target.value,
-                }))
-              }
-            />
-          </label>
-        ))}
-      {error && (
-        <p role="alert" className="extension-error">
-          {error}
-        </p>
-      )}
-      {message && <p role="status">{message}</p>}
-      {!message && (
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => {
-            void perform();
-          }}
-        >
-          {draft.kind === "skill" ? (
-            <Download size={16} />
-          ) : (
-            <Cable size={16} />
-          )}{" "}
-          {busy
-            ? "正在配置…"
-            : draft.kind === "skill"
-              ? "确认并导入技能"
-              : "确认并配置服务"}
-        </button>
-      )}
-      {serviceId &&
-        item.auth?.method === "oauth" &&
-        job?.status !== "connected" &&
-        job?.status !== "authorized" && (
-          <>
-            <details>
-              <summary>使用已注册的 OAuth 客户端</summary>
-              <p>部分服务要求客户端预注册，请按官方说明填写。</p>
-              <label>
-                客户端 ID
-                <input
-                  value={clientId}
-                  autoComplete="off"
-                  onChange={(event) => setClientId(event.target.value)}
-                />
-              </label>
-              <label>
-                客户端密钥（如需）
-                <input
-                  type="password"
-                  value={clientSecret}
-                  autoComplete="off"
-                  onChange={(event) => setClientSecret(event.target.value)}
-                />
-              </label>
-            </details>
-            <button
-              type="button"
-              disabled={busy || job?.status === "waiting_login"}
-              onClick={() => {
-                void login();
-              }}
+      <div className="space-y-4 p-5 text-sm leading-6">
+        <p>{item.description}</p>
+        <p className="text-[var(--v2-muted)]">{item.licenseStatus}</p>
+        {item.documentation && (
+          <p>
+            <a
+              className="inline-flex items-center gap-1.5 underline underline-offset-4"
+              href={item.documentation}
+              target="_blank"
+              rel="noopener noreferrer"
             >
-              <ExternalLink size={16} />{" "}
-              {job?.status === "waiting_login"
-                ? "等待第三方授权…"
-                : "登录第三方并连接"}
-            </button>
-            {job?.status === "waiting_login" && (
-              <button
+              官方接入说明 <ExternalLink size={14} />
+            </a>
+          </p>
+        )}
+        {item.setupNotes && <p>{item.setupNotes}</p>}
+        {item.auth?.notes && item.auth.notes !== item.setupNotes && (
+          <p>{item.auth.notes}</p>
+        )}
+        {draft.kind === "mcp" && (
+          <details className="space-y-3">
+            <summary className="cursor-pointer font-medium">连接配置</summary>
+            <pre className="max-h-52 overflow-auto whitespace-pre-wrap break-all rounded-md bg-[var(--v2-soft)] p-3 text-xs">
+              {JSON.stringify(item.connection, null, 2)}
+            </pre>
+          </details>
+        )}
+        {!message &&
+          (item.auth?.credentialFields || []).map((field) => (
+            <label
+              key={field.name}
+              className="extension-config-field flex flex-col gap-2"
+            >
+              {field.label}
+              {field.required ? "（必填）" : ""}
+              <input
+                className="w-full rounded-md border border-[var(--v2-line)] bg-[var(--v2-bg)] px-3 py-2"
+                type={field.secret ? "password" : "text"}
+                value={fields[field.name] || ""}
+                autoComplete="off"
+                required={field.required}
+                onChange={(event) =>
+                  setFields((values) => ({
+                    ...values,
+                    [field.name]: event.target.value,
+                  }))
+                }
+              />
+            </label>
+          ))}
+        {error && (
+          <p role="alert" className="extension-error">
+            {error}
+          </p>
+        )}
+        {message && <p role="status">{message}</p>}
+        {!message && (
+          <Button
+            type="button"
+            className="inline-flex items-center gap-2"
+            disabled={busy}
+            onClick={() => {
+              void perform();
+            }}
+          >
+            {draft.kind === "skill" ? (
+              <Download size={16} />
+            ) : (
+              <Cable size={16} />
+            )}{" "}
+            {busy
+              ? "正在配置…"
+              : draft.kind === "skill"
+                ? "确认并导入技能"
+                : "确认并配置服务"}
+          </Button>
+        )}
+        {serviceId &&
+          item.auth?.method === "oauth" &&
+          job?.status !== "connected" &&
+          job?.status !== "authorized" && (
+            <>
+              <details className="space-y-3">
+                <summary className="cursor-pointer font-medium">
+                  使用已注册的 OAuth 客户端
+                </summary>
+                <p>部分服务要求客户端预注册，请按官方说明填写。</p>
+                <label className="flex flex-col gap-2">
+                  客户端 ID
+                  <input
+                    className="w-full rounded-md border border-[var(--v2-line)] bg-[var(--v2-bg)] px-3 py-2"
+                    value={clientId}
+                    autoComplete="off"
+                    onChange={(event) => setClientId(event.target.value)}
+                  />
+                </label>
+                <label className="flex flex-col gap-2">
+                  客户端密钥（如需）
+                  <input
+                    className="w-full rounded-md border border-[var(--v2-line)] bg-[var(--v2-bg)] px-3 py-2"
+                    type="password"
+                    value={clientSecret}
+                    autoComplete="off"
+                    onChange={(event) => setClientSecret(event.target.value)}
+                  />
+                </label>
+              </details>
+              <Button
                 type="button"
+                className="inline-flex items-center gap-2"
+                disabled={busy || job?.status === "waiting_login"}
                 onClick={() => {
-                  void invoke<Job>("market_oauth_cancel", {
-                    jobId: job.jobId,
-                  }).then(setJob);
+                  void login();
                 }}
               >
-                取消登录
-              </button>
-            )}
-          </>
+                <ExternalLink size={16} />{" "}
+                {job?.status === "waiting_login"
+                  ? "等待第三方授权…"
+                  : "登录第三方并连接"}
+              </Button>
+              {job?.status === "waiting_login" && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    void invoke<Job>("market_oauth_cancel", {
+                      jobId: job.jobId,
+                    }).then(setJob);
+                  }}
+                >
+                  取消登录
+                </Button>
+              )}
+            </>
+          )}
+        {message && (
+          <Button
+            type="button"
+            className="inline-flex items-center gap-2"
+            variant="outline"
+            onClick={() => {
+              close();
+              onOpenSettings();
+            }}
+          >
+            <RefreshCw size={16} /> 查看应用配置
+          </Button>
         )}
-      {message && (
-        <button
-          type="button"
-          onClick={() => {
-            close();
-            onOpenSettings();
-          }}
-        >
-          <RefreshCw size={16} /> 查看应用配置
-        </button>
-      )}
+      </div>
     </ExtensionConfigDialog>
   );
 }

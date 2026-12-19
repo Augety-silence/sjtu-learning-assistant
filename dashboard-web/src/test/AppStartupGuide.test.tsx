@@ -233,6 +233,63 @@ afterEach(() => {
 });
 
 describe("App 实际配置引导", () => {
+  it("市场预览挂起并恢复原引导，保持已保存进度且不自动导入", async () => {
+    seedMarker("active", 3);
+    vi.stubGlobal("pywebview", {
+      api: {
+        invoke: vi.fn(async () => ({
+          ok: false,
+          error: { code: "not_allowed" },
+        })),
+      },
+    });
+    let acceptPending!: (value: unknown) => void;
+    const pending = new Promise((resolve) => {
+      acceptPending = resolve;
+    });
+    const previous = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (action, payload) => {
+      if (action === "market_pending") return (await pending) as never;
+      if (action === "market_prepare")
+        return {
+          draftId: "app-market-draft",
+          kind: "mcp",
+          item: {
+            id: "mcp/notion",
+            name: "Notion",
+            description: "测试个人文档连接",
+            auth: { method: "oauth", credentialFields: [] },
+            connection: {
+              transport: "streamable-http",
+              url: "https://mcp.notion.com/mcp",
+            },
+          },
+        } as never;
+      return previous(action, payload);
+    });
+    renderApp();
+    const guide = await screen.findByRole("dialog", { name: "首次使用引导" });
+    expect(marker()).toEqual({ status: "active", step: 3 });
+    acceptPending({ request: { kind: "mcp", id: "mcp/notion" } });
+    await screen.findByRole("dialog", { name: "配置 Notion" });
+    expect(screen.queryByRole("dialog", { name: "首次使用引导" })).toBeNull();
+    expect(document.querySelector(".startup-guide-dialog")).toBe(guide);
+    expect(marker()).toEqual({ status: "active", step: 3 });
+    expect(
+      vi
+        .mocked(invoke)
+        .mock.calls.some(([action]) => action === "market_confirm"),
+    ).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "关闭配置窗口" }));
+    const restored = await screen.findByRole("dialog", {
+      name: "首次使用引导",
+    });
+    expect(restored).toBe(guide);
+    expect(within(restored).getByText("3 / 4")).toBeTruthy();
+    expect(marker()).toEqual({ status: "active", step: 3 });
+    expect(restored.closest("[inert]")).toBeNull();
+  });
+
   it("空白配置自动进入第一步，不自动发模型请求或同步", async () => {
     renderApp();
     const guide = await screen.findByRole("dialog", { name: "首次使用引导" });

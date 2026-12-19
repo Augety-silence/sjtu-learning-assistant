@@ -65,7 +65,7 @@
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 20000);
     try {
-      const response = await fetch(path, {signal:controller.signal});
+      const response = await fetch(path, {signal:controller.signal, cache:'no-cache'});
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return await response.json();
     } finally { clearTimeout(timeout); }
