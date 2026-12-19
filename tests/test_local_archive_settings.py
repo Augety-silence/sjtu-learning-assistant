@@ -57,7 +57,7 @@ class LocalSettingsTests(unittest.TestCase):
         defaults = self.store.load(environ={})
         self.assertEqual("", defaults.mail_account)
         self.assertTrue(defaults.auto_download_current_term)
-        self.assertTrue(defaults.organize_by_category)
+        self.assertFalse(defaults.organize_by_category)
         self.assertEqual("system", defaults.theme_mode)
         archive = self.root / "archive"
         saved = self.store.update({"archive_root": str(archive)})
@@ -82,6 +82,7 @@ class LocalSettingsTests(unittest.TestCase):
                 "asr_endpoint",
                 "asr_model",
                 "asr_provider",
+                "_archive_layout_version",
                 "asr_key_saved",
                 "recording_asr_enabled",
                 "recording_asr_paused",

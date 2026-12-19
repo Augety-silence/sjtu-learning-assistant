@@ -60,6 +60,8 @@ jobs:
             tests/test_agent_runtime.py tests/test_prefetch_budget.py tests/test_knowledge_wiki.py `
             tests/test_campus_web.py tests/test_campus_web_dock.py tests/test_windows_normal_startup.py `
             tests/test_campus_web_layout.py tests/test_campus_web_windows.py `
+            tests/test_campus_library_session_recovery.py tests/test_legacy_course_archive_migration.py `
+            tests/test_windows_release_signing.py tests/test_windows_download_trust.py `
             tests/test_windows_native_drop_recovery.py tests/test_windows_campus_self_test.py `
             tests/test_material_tree.py tests/test_campus_embedded_visibility.py `
             tests/test_desktop_app.py::WindowsNativeDropLifecycleTests `
@@ -103,12 +105,15 @@ jobs:
             build/windows-setup-native.json
             build/windows-campus-native.json
             build/windows-campus-native-report.json
+            build/windows-executable-authenticode.json
+            build/windows-setup-authenticode.json
             build/runtime-logs-native.json
             build/windows-asr-native.json
             dist/SJTU-Learning-Assistant-*-Windows-x64-Setup.exe
             dist/SJTU-Learning-Assistant-*-Windows-x64-Setup.exe.sha256
             dist/SJTU-Learning-Assistant-*-Windows-x64-portable.zip
             dist/SJTU-Learning-Assistant-*-Windows-x64-portable.zip.sha256
+            dist/windows-download-trust.json
           if-no-files-found: error
           retention-days: 14
 
@@ -179,5 +184,5 @@ jobs:
           git archive --format=zip --output=release-assets/SJTU-Learning-Assistant-2.1.7-source.zip HEAD
           sha256sum release-assets/SJTU-Learning-Assistant-2.1.7-source.zip | sed 's@release-assets/@@' > release-assets/SJTU-Learning-Assistant-2.1.7-source.zip.sha256
           TAG="campus-window-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          gh release create "$TAG" release-assets/* --target "$GITHUB_SHA" --prerelease --latest=false --title "2.1.7 Mac / Windows 独立页面验证版" --notes-file docs/development/campus-window-preview.md
+          gh release create "$TAG" release-assets/* --target "$GITHUB_SHA" --prerelease --latest=false --title "2.1.7 Mac / Windows 反馈修复验证版" --notes-file docs/development/campus-window-preview.md
           echo "https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"

@@ -42,7 +42,15 @@ const short = (value, limit = 300) => typeof value === 'string' ? value.slice(0,
 const id = value => typeof value === 'string' || typeof value === 'number' ? String(value).slice(0, 100) : '';
 const records = rows => Array.isArray(rows) ? rows.filter(x => x && typeof x === 'object' && !Array.isArray(x)) : [];
 const number = value => Number.isFinite(Number(value)) && Number(value) >= 0 ? Math.min(1e9, Math.floor(Number(value))) : 0;
-const api = async (path, options = {}) => {
+let icToken;
+let authVerified = false;
+if (space) {
+  try {
+    const stored = JSON.parse(sessionStorage.getItem('userInfo') || 'null');
+    if (typeof stored?.token === 'string' && stored.token.length > 0 && stored.token.length < 10000) icToken = stored.token;
+  } catch {}
+}
+const requestOnce = async (path, options = {}) => {
   const wait = Math.max(0, throttle.nextAt - Date.now());
   if (wait) await new Promise(resolve => { const finish = () => { clearTimeout(delay); controller.signal.removeEventListener('abort', finish); resolve(); };
     const delay = setTimeout(finish, wait); controller.signal.addEventListener('abort', finish, { once: true }); });
@@ -50,8 +58,7 @@ const api = async (path, options = {}) => {
   throttle.nextAt = Date.now() + 1000;
   const headers = { Accept: 'application/json', ...(space ? { lan: '1' } : {}) };
   if (space) {
-    let stored; try { stored = JSON.parse(sessionStorage.getItem('userInfo') || 'null'); } catch { stored = null; }
-    if (typeof stored?.token === 'string' && stored.token.length < 10000) headers.token = stored.token;
+    if (icToken && !options.omitToken) headers.token = icToken;
   }
   if (!space) {
     // 当前官方前端同样只使用token这个键；不扫描其它存储或导出凭据。
@@ -73,7 +80,7 @@ const api = async (path, options = {}) => {
   }
   if ([401, 403].includes(response.status)) throw { category: 'authentication' };
   if (!response.ok) throw { category: 'network_error', retryable: response.status >= 500 || response.status === 429 };
-  if (!response.headers.get('content-type')?.includes('json')) throw { category: 'authentication' };
+  if (!response.headers.get('content-type')?.includes('json')) throw { category: 'invalid_response' };
   const reader = response.body.getReader(); const chunks = []; let size = 0;
   try {
     while (true) {
@@ -94,6 +101,20 @@ const api = async (path, options = {}) => {
     throw { category: 'rate_limited', retryable: true, retry_after_seconds: 60 };
   if (data.code !== 0 && data.code !== 200 && action !== 'check') throw { category: 'invalid_response' };
   return data;
+};
+const api = async (path, options = {}) => {
+  try { return await requestOnce(path, options); }
+  catch (error) {
+    if (!space || !icToken || error?.category !== 'authentication') throw error;
+    // 查询均为只读；先用Cookie核验身份，再以服务端的新token重读一次。
+    const identity = await requestOnce('/ic-web/auth/userInfo', { omitToken: true });
+    if (!identity.data || !['number', 'string'].includes(typeof identity.data.accNo) || String(identity.data.accNo).length === 0)
+      throw { category: 'invalid_response' };
+    icToken = typeof identity.data.token === 'string' && identity.data.token.length > 0 && identity.data.token.length < 10000
+      ? identity.data.token : undefined;
+    authVerified = true;
+    return await requestOnce(path, options);
+  }
 };
 const booking = row => ({ id: id(row.yyid ?? row.resvId), room: short(row.zymc || row.devName || row.roomName),
   name: short(row.zymc || row.devName || row.roomName), room_name: short(row.zymc || row.devName || row.roomName),
@@ -184,7 +205,7 @@ try {
         message: short(check.message) || ([0, 200].includes(check.code) ? '时段校验通过，尚未提交预约。' : '该时段不可预约。') };
     }
   }
-  return JSON.stringify({ status: 'ok', ...output });
+  return JSON.stringify({ status: 'ok', ...output, ...(authVerified ? { auth_verified: true } : {}) });
 } catch (error) {
   if (error?.category === 'rate_limited') {
     const seconds = Math.max(60, Math.min(3600, error.retry_after_seconds || 60));

@@ -183,6 +183,14 @@ export function describeItem(item: Pick<DriveItem, "name" | "is_directory">) {
   };
 }
 
+export function isDriveVideo(item: DriveItem) {
+  return (
+    !item.is_directory &&
+    (describeItem(item).tone === "video" ||
+      item.content_type?.startsWith("video/") === true)
+  );
+}
+
 /** 与后端 validate_item_name 对齐的本地预校验，失败时返回提示文案。 */
 export function validateName(raw: string, label = "名称"): string | null {
   const value = raw.normalize("NFC").trim();

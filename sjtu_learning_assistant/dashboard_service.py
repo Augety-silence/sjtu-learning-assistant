@@ -4660,8 +4660,65 @@ class DashboardService:
                 max_documents_per_cycle=10, slice_calls=2, workers=6,
                 review_percent=REVIEW_SAMPLE_PERCENT, parallel_batches=SUMMARY_PARALLEL_BATCHES,
                 auto_recovery=True, static_pptx_policy=True, deterministic_diagnostics=True,
+                archive_migrator=self._migrate_course_archive,
             )
         self._course_markdown_instance.start()
+
+    def _migrate_course_archive(self) -> dict[str, Any]:
+        """升级后及每次资料同步后，复用本地原件恢复 Canvas 目录和既有知识稿。"""
+        from .models import CourseFolder
+        settings = self._effective_settings()
+        if settings.organize_by_category or getattr(self, "_closed", False):
+            return {"status": "disabled", "issues": []}
+        if self._sync_lock.locked():
+            return {"status": "pending", "reason": "sync_running", "issues": []}
+        if not Path(settings.archive_root).is_dir():
+            return {"status": "pending", "issues": ["资料目录暂不可用；原记录保留。"]}
+        def signature():
+            with Session(self.engine) as session:
+                files = tuple(session.execute(select(
+                    CourseFile.id, CourseFile.local_path, CourseFile.folder_id,
+                    CourseFile.display_name, CourseFile.manual_override,
+                    CourseFile.manual_category, CourseFile.manual_folder_id,
+                ).where(CourseFile.is_active.is_(True),
+                        CourseFile.download_status == "downloaded").order_by(CourseFile.id)).all())
+                folders = tuple(session.execute(select(
+                    CourseFolder.id, CourseFolder.name, CourseFolder.parent_folder_id,
+                    CourseFolder.is_active,
+                ).order_by(CourseFolder.id)).all())
+                courses = tuple(session.execute(select(Course.id, Course.name, Course.term_name)
+                                               .order_by(Course.id)).all())
+            return settings.archive_root, files, folders, courses
+        before = signature()
+        if getattr(self, "_archive_layout_signature", None) == before:
+            return {"status": "completed", "issues": [], "moved": 0}
+        service = self._new_archive_service(use_ai=False)
+        def checkpoint():
+            worker = getattr(self, "_course_markdown_instance", None)
+            if getattr(self, "_closed", False) or (worker is not None and worker._stop.is_set()):
+                raise InterruptedError("应用正在关闭，资料目录迁移将在下次启动继续。")
+        service.checkpoint = checkpoint
+        try:
+            summary = service.organize_current_term(all_courses=True, only_changed_paths=True)
+        finally:
+            self._close_archive_service(service)
+        issues = list(summary.knowledge_issues)
+        if summary.knowledge_migrated:
+            try:
+                from .knowledge_documents import target_lock
+                from .knowledge_wiki import CourseWiki
+                with target_lock(Path(settings.archive_root) / "Knowledge Markdown"):
+                    wiki = CourseWiki(self._compiled_knowledge_service(), None).refresh_existing_paths()
+                issues.extend(wiki["issues"])
+            except Exception:
+                issues.append("已编译 Wiki 路径更新待重试；原稿保留。")
+        pending_issues = [item for item in issues if not item.startswith("已原样保留并整理一份本地编辑的原件")]
+        if not summary.failed and not pending_issues:
+            self._archive_layout_signature = signature()
+        return {"status": "pending" if summary.failed or pending_issues else "completed",
+                "moved": summary.moved, "unchanged": summary.unchanged,
+                "failed": summary.failed, "knowledge_migrated": summary.knowledge_migrated,
+                "issues": issues}
 
     def _temporary_markdown_path(self, source_id):
         from .current_term_markdown import ready_records, safe_path

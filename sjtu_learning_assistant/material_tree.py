@@ -50,6 +50,7 @@ def material_placement(
     file: Any,
     folder_by_id: dict[int, Any],
     module_signals: dict[int, tuple[tuple[str, ...], tuple[str, ...]]],
+    *, use_ai_category: bool = True,
 ) -> tuple[str, tuple[Any, ...], bool]:
     """Return the exact category/folder placement shared by tree and cloud backup."""
     canvas_chain = safe_folder_chain(file.folder_id, folder_by_id)
@@ -62,7 +63,7 @@ def material_placement(
     )
     automatic_category = (
         normalize_category(file.ai_category)
-        if is_known_category(file.ai_category)
+        if use_ai_category and is_known_category(file.ai_category)
         else rule_category
     )
     manual_override = bool(
@@ -153,7 +154,7 @@ def build_material_tree(session: Any, course_ids: set[int] | None = None, *, org
             continue
         seen_source_ids.add(file.source_id)
         category, chain, manual_override = material_placement(
-            file, folder_by_id, module_signals
+            file, folder_by_id, module_signals, use_ai_category=organize_by_category
         )
         if not organize_by_category and not manual_override:
             chain = safe_folder_chain(file.folder_id, folder_by_id)

@@ -23,6 +23,7 @@ import type {
   CompiledKnowledgeSource,
 } from "@/lib/types";
 import { useUIRelease } from "@/lib/uiRelease";
+import { useKnowledgeCatalogRefresh } from "@/lib/useKnowledgeCatalogRefresh";
 import { V2KnowledgeFiles } from "@/v2/KnowledgeFiles";
 import "katex/dist/katex.min.css";
 import { RefreshCw, Search } from "lucide-react";
@@ -57,10 +58,12 @@ export function CompiledKnowledgeBrowser({
   preferredSource = "",
   toolbarActions,
   onConfigure,
+  syncing = false,
 }: {
   preferredSource?: string;
   toolbarActions?: ReactNode;
   onConfigure?: () => void;
+  syncing?: boolean;
 }) {
   const release = useUIRelease();
   const [openDocument, setOpenDocument] =
@@ -77,6 +80,7 @@ export function CompiledKnowledgeBrowser({
   const [page, setPage] = useState<CompiledKnowledgePage | null>(null);
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState("");
+  const [backgroundError, setBackgroundError] = useState("");
   const [reading, setReading] = useState(false);
   const [error, setError] = useState("");
   const [sourceIssues, setSourceIssues] = useState<string[]>([]);
@@ -86,6 +90,9 @@ export function CompiledKnowledgeBrowser({
   const readGeneration = useRef(0);
   const sourceGeneration = useRef(0);
   const displayedPage = useRef<CompiledKnowledgePage | null>(null);
+  const selection = useRef({ sourceId, activeQuery, searchOffset, folder });
+  selection.current = { sourceId, activeQuery, searchOffset, folder };
+  const backgroundPending = useRef(false);
   const read = useCallback(
     async (
       doc: CompiledKnowledgeDocument,
@@ -241,6 +248,41 @@ export function CompiledKnowledgeBrowser({
       ++sourceGeneration.current;
     };
   }, [refresh]);
+  const refreshCurrent = useCallback(async () => {
+    if (backgroundPending.current) return;
+    backgroundPending.current = true;
+    const generation = searchGeneration.current;
+    const selected = selection.current;
+    try {
+      const [catalog, result] = await Promise.all([
+        listCompiledKnowledgeSources(),
+        searchCompiledKnowledge(
+          selected.activeQuery,
+          selected.sourceId,
+          selected.searchOffset,
+          selected.folder,
+          undefined,
+          !selected.activeQuery.trim(),
+        ),
+      ]);
+      if (generation !== searchGeneration.current) return;
+      setSources(catalog.items);
+      setSourceIssues(catalog.issues);
+      setSearch(result);
+      setFolders(result.folders ?? []);
+      setListError("");
+      setBackgroundError("");
+      // 正文和阅读位置由 read 独立持有，目录更新不关闭浮层或覆盖用户筛选。
+    } catch (reason) {
+      if (generation === searchGeneration.current)
+        setBackgroundError(
+          reason instanceof Error ? reason.message : "资料目录更新失败",
+        );
+    } finally {
+      backgroundPending.current = false;
+    }
+  }, []);
+  const progress = useKnowledgeCatalogRefresh(syncing, refreshCurrent);
   const open = async (doc?: CompiledKnowledgeDocument) => {
     setError("");
     try {
@@ -318,6 +360,14 @@ export function CompiledKnowledgeBrowser({
         )}
       </form>
       {error && <p role="alert">{error}</p>}
+      {backgroundError && (
+        <p role="alert">{backgroundError}，已保留当前目录。</p>
+      )}
+      {progress?.status === "running" && progress.total > 0 && (
+        <p role="status">
+          课件处理中 · 已完成 {progress.completed}/{progress.total}
+        </p>
+      )}
       <p role="status" className="sr-only">
         {loading
           ? "正在加载目录…"

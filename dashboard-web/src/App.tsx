@@ -1537,7 +1537,9 @@ export default function App() {
                 )}
                 {view === "videos" && <div ref={videoTarget} />}
                 {view === "backup" && <CloudDriveView />}
-                {view === "knowledge" && <KnowledgeCompilerView />}
+                {view === "knowledge" && (
+                  <KnowledgeCompilerView syncing={syncing} />
+                )}
                 {view === "campus-web" && <CampusWebView />}
                 {view === "settings" && (
                   <SettingsView

@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/Button";
 import type { DriveItem } from "@/lib/types";
+import { isDriveVideo } from "./driveUtils";
 import "@/v2/drive-selection.css";
 import {
   ArrowUpRight,
@@ -8,6 +9,7 @@ import {
   Eye,
   FolderInput,
   Pencil,
+  Play,
   Trash2,
   X,
 } from "lucide-react";
@@ -46,6 +48,18 @@ export function DriveSelectionActions({
     >
       <span aria-live="polite">已选择 {items.length} 项</span>
       <div>
+        {items.length === 1 && isDriveVideo(items[0]) && (
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label="在云盘网页预览"
+            title="在云盘网页预览"
+            onClick={() => onOpen(items[0])}
+          >
+            <Play aria-hidden="true" />
+            <span className="drive-selection-label">网页预览</span>
+          </Button>
+        )}
         {items.length === 1 && items[0].is_directory ? (
           <Button
             size="sm"

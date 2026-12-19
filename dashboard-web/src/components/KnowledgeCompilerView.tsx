@@ -6,7 +6,11 @@ import { CourseWikiBrowser } from "@/components/CourseWikiBrowser";
 import { ExtensionConfigDialog } from "@/components/ExtensionConfigDialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/ui";
 
-export function KnowledgeCompilerView() {
+export function KnowledgeCompilerView({
+  syncing = false,
+}: {
+  syncing?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   return (
     <div className="knowledge-automatic-workspace">
@@ -17,6 +21,7 @@ export function KnowledgeCompilerView() {
         </TabsList>
         <TabsContent value="markdown">
           <CompiledKnowledgeBrowser
+            syncing={syncing}
             onConfigure={() => setOpen(true)}
             toolbarActions={
               <button

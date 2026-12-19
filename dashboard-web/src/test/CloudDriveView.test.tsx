@@ -7,6 +7,7 @@ import {
   driveTransfers,
   resetDriveTransfersForTest,
 } from "@/components/cloud-drive/driveTransfers";
+import { aiWebsiteEvent } from "@/lib/aiWebsiteNavigation";
 import {
   BridgeInvocationError,
   cancelDriveTransfer,
@@ -494,6 +495,41 @@ describe("CloudDriveView", () => {
     expect(
       within(tray).getByRole("button", { name: "在文件夹中显示“报告.pdf”" }),
     ).toBeTruthy();
+  });
+
+  it("大视频在菜单和选择工具栏提供官网预览，双击与Enter不会发起完整下载", async () => {
+    const video = item(["10.19本科生组", "比赛.mp4"], {
+      size: 1.1 * 1024 ** 3,
+      content_type: "video/mp4",
+    });
+    vi.mocked(listDrive).mockResolvedValue(page([], [video]));
+    const requests: unknown[] = [];
+    const opened = (event: Event) =>
+      requests.push((event as CustomEvent).detail);
+    window.addEventListener(aiWebsiteEvent, opened);
+    try {
+      render();
+      const row = (await screen.findByText("比赛.mp4")).closest(
+        "tr",
+      ) as HTMLElement;
+      fireEvent.contextMenu(row, { clientX: 100, clientY: 100 });
+      const menu = screen.getByRole("menu", { name: "文件操作" });
+      fireEvent.click(
+        within(menu).getByRole("menuitem", { name: /在云盘网页预览/ }),
+      );
+      expect(requests).toEqual([{ site: "drive", profile: "default" }]);
+      await screen.findByText(/本页暂不支持直接在线播放/);
+      fireEvent.doubleClick(row);
+      fireEvent.keyDown(row, { key: "Enter" });
+      expect(requests).toHaveLength(3);
+      expect(
+        screen.getByRole("button", { name: "在云盘网页预览" }),
+      ).toBeTruthy();
+      expect(downloadDriveItem).not.toHaveBeenCalled();
+      expect(prepareDriveDownload).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener(aiWebsiteEvent, opened);
+    }
   });
 
   it("可取消仍在等待保存位置的排队下载", async () => {

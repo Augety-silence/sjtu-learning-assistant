@@ -5,6 +5,7 @@
 | 常见问题 | 本项目处理方式 | 验收入口 |
 | --- | --- | --- |
 | PowerShell 中文编码、脚本失败后仍继续 | 发行和构建全程 Python UTF-8，测试文件显式 UTF-8/LF；原生命令严格失败；npm 垫片显式检查退出码 | Windows preflight 完整测试、构建脚本 |
+| Edge 提示“很少有人下载”、发布者未知 | 原生核对自身 EXE 和最终 Setup 的 Authenticode；有受信任证书时绑定发布者和时间戳，无证书明确标为未签名 | windows_release_signing.py、windows-download-trust.json |
 | 中文用户名、空格路径、长路径 | Path/结构化参数传递；PE 清单包含 longPathAware，用户数据存入 LocalAppData | 原生启动和便携包中文路径测试 |
 | ZIP 遗漏隐藏资源 | Python 收录完整文件，CRC 与 SHA-256 回读后再生成最终 ZIP | package_windows_portable.py |
 | WebView2 未安装或启动白屏 | 安装器检测机器/用户注册表，缺少时运行随包且已验签的官方引导程序，复核失败则停止；便携版也需 WebView2 | 隔离冻结程序 startup 自检 |
@@ -20,9 +21,31 @@
 
 便携版必须完整解压后运行，不能在 ZIP 内启动。建议保存在当前用户可写的固定目录。安装版若安装到管理员目录，自动更新不能静默绕过系统权限，应通过安装器覆盖安装。长路径仍受 Windows 系统策略约束，应用清单不会擅自修改系统设置。
 
+## Windows 下载信任提示
+
+Edge 的“很少有人下载”和“发布者未知”属于 SmartScreen 下载信誉与签名身份检查。构建、安装、SHA-256 校验通过不能替代受信任代码签名；有效签名也不能保证新版本没有信誉提示。[微软说明](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation)明确区分发布者信誉和文件哈希信誉。::cite[1]
+
+请从本项目 GitHub Release 下载，核对该版本的 `.sha256` 和 `windows-download-trust.json`。后者记录最终 Setup、便携 ZIP、包内主程序的摘要及真实签名状态；`publisher_verified: false` 表示未验证受信任发布者。便携 ZIP 同样可能受到系统检查，不作为绕过提示的方法。遇到“很少有人下载”时，仅在来源与摘要都已核对后按浏览器的“保留 → 显示详细信息 → 仍然保留”流程继续；不要关闭 SmartScreen。若出现明确恶意软件、签名无效或摘要不一致提示，应停止使用该文件。
+
+构建默认使用 `SJTU_WINDOWS_SIGNING_MODE=unsigned`，不生成自签名证书，也不把它称为可信发行。有真实代码签名身份时，设置：
+
+```powershell
+$env:SJTU_WINDOWS_SIGNING_MODE = "required"
+$env:SJTU_WINDOWS_CERTIFICATE_SHA1 = "代码签名证书的40位SHA1指纹"
+$env:SJTU_WINDOWS_PUBLISHER_SUBJECT = "该证书完整Subject"
+$env:SJTU_WINDOWS_TIMESTAMP_URL = "http://timestamp.digicert.com"
+# 可选：Windows SDK 中 signtool.exe 的完整路径。
+$env:SJTU_WINDOWS_SIGNTOOL_PATH = "C:\Program Files (x86)\Windows Kits\10\bin\版本\x64\signtool.exe"
+./scripts/build_windows_app.ps1
+```
+
+证书和私钥应由授权签名环境提供在当前用户的 `My` 证书存储，代码不导出私钥、不接受命令行密码。主 EXE 在原生验收和打 ZIP 前签名，Setup 在真实安装验收和生成最终摘要前签名。两者都使用 SHA-256、RFC 3161 时间戳，执行 `signtool verify /pa /all /tw` 及系统 Authenticode 检查；证书、发布者、时间戳不符或部分配置都会停止构建。[SignTool 官方文档](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool)。::cite[11]
+
+目前未配置受信任 Windows 代码签名证书的构建仍为未签名验证版，下载清单不会宣称消除 SmartScreen 提示。稳定使用同一发布者签名有助于形成可识别身份，但不能预先测量或保证微软文件信誉。
+
 发行流水线先运行 Windows 全量测试，再原生构建 EXE、便携 ZIP、WebView2 启动、Office、MCP、FFmpeg、音频时长和真实 Setup 安装检查。双端同一提交均通过后，按[正式发行流程](development/releasing.md)核对候选资产与校验文件。默认发行从草稿发布；本轮用户授权的 2.1.5 同版本替换先持久备份旧资产，再通过精确 tag 租约和逐资产校验完成。CI 原生验收不等于已覆盖所有 Windows 用户机器、杀毒软件或企业策略。
 
-当前版本固定 2.1.5，失败重试不递增。已安装原 2.1.5 的用户须重新下载覆盖安装；相同版本不保证自动更新入口提示升级，数据与账号配置保持原资料线。兼容根因与防复发措施见[Windows 兼容性记录](development/windows-compatibility.md)。
+当前开发基线为 2.1.7，正式发行与临时验证版以对应 GitHub Release 为准。失败重试不递增版本；相同版本不保证自动更新入口提示升级，可重新下载覆盖安装，数据与账号配置保持原资料线。兼容根因与防复发措施见[Windows 兼容性记录](development/windows-compatibility.md)。
 
 ## 历史版本约定
 

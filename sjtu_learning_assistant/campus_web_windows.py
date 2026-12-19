@@ -888,7 +888,13 @@ class WindowsCampusBrowser:
             reply({'error': '网页正在处理其他请求。', 'category': 'conflict'}); return
         host = urlsplit(self.current_url()).hostname
         generic = self.site == 'web' and navigation_kind(self.current_url()) in {'campus', 'external'}
-        if self.phase != 'loaded' or not generic and host != urlsplit(SITES[self.site][1]).hostname:
+        if self.phase != 'loaded':
+            if self.phase == 'authenticating' and host == 'jaccount.sjtu.edu.cn':
+                reply({'status': 'needs_login', 'instruction': '请在官方页面完成认证。'})
+            else:
+                reply({'error': '官方页面正在加载，稍后自动重试。', 'category': 'not_ready', 'retryable': True})
+            return
+        if not generic and host != urlsplit(SITES[self.site][1]).hostname:
             reply({'status': 'needs_login', 'instruction': '请在官方页面完成认证。'}); return
         operation = args.get('operation')
         if operation in {'survey_request', 'survey_view'} and self.site != 'questionnaire':
@@ -905,6 +911,9 @@ class WindowsCampusBrowser:
         if operation in {'survey_request', 'survey_view', 'shuiyuan_request', 'facilities_request', 'facilities_booking_request'}:
             name = 'campus_facilities_booking_transport.js' if operation == 'facilities_booking_request' else 'campus_facilities_transport.js' if operation == 'facilities_request' else 'shuiyuan_transport.js' if operation == 'shuiyuan_request' else 'campus_questionnaire_transport.js'
             source = Path(__file__).with_name(name).read_text(encoding='utf-8')
+            generation = self.session_generation
+            navigation = self.navigation_generation
+            site = self.site
             request = dict(args, transport_request_id=identity) if operation == 'facilities_booking_request' else dict(args, request_id=identity) if operation in {'shuiyuan_request', 'facilities_request'} else args
             if operation == 'survey_view':
                 qid, surface = args.get('questionnaire_id'), args.get('surface')
@@ -915,6 +924,11 @@ class WindowsCampusBrowser:
                     reply({'status': 'dispatched'}); return
                 request = {'action': 'metadata', 'questionnaire_id': qid}
             def completed(result, error):
+                if operation in {'facilities_request', 'facilities_booking_request'} and (
+                        self.stopping or self.clearing or self.session_generation != generation or
+                        self.navigation_generation != navigation or self.site != site or
+                        urlsplit(self.current_url()).hostname != urlsplit(SITES[site][1]).hostname):
+                    reply({'error': '校园页面或会话已变化，稍后重试。', 'category': 'cancelled'}); return
                 if error is not None: reply({'error': '网页原生传输未完成。', 'category': 'execution'}); return
                 try:
                     output = json.loads(result)
@@ -928,6 +942,8 @@ class WindowsCampusBrowser:
                 except (ValueError, TypeError, KeyError): output = {'error': '网页返回格式无效。', 'category': 'protocol'}
                 if operation in {'facilities_request','facilities_booking_request'} and type(output) is dict and (output.get('status')=='needs_login' or output.get('category')=='authentication'):
                     self.auth='needs_login';self.library_auth_probe_url=None;self.emit(self.phase)
+                elif operation in {'facilities_request','facilities_booking_request'} and type(output) is dict and output.get('auth_verified') is True:
+                    self.auth='signed_in';self.library_auth_probe_url=self.current_url();self.emit(self.phase)
                 reply(output)
             self.evaluate_fixed(source, request, completed, async_body=True)
             return

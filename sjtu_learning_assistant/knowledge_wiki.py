@@ -1656,8 +1656,13 @@ class CourseWiki:
 
     def browse(self, page_id: object = "", offset: object = 0, limit: object = 8,
                max_chars: object = 4000, term_id: object = "", course_id: object = "",
-               topic_offset: object = 0, topic_limit: object = None) -> dict:
+               topic_offset: object = 0, topic_limit: object = None, query: object = "") -> dict:
         from sjtu_learning_assistant.course_scope import validate_scope
+        if type(query) is not str or len(query) > 160 or "\x00" in query:
+            raise CompiledKnowledgeError("Wiki 搜索参数无效。")
+        terms = tuple(dict.fromkeys(term.casefold() for term in re.split(r"[\s,，、;；|]+", query.strip()) if term))
+        if len(terms) > 10:
+            raise CompiledKnowledgeError("Wiki 搜索关键词过多。")
         if type(page_id) is not str or (page_id and not re.fullmatch(r"[0-9a-f]{32}|map|topic:[1-9][0-9]{0,2}", page_id)):
             raise CompiledKnowledgeError("Wiki 页面标识无效。")
         try:
@@ -1736,6 +1741,16 @@ class CourseWiki:
                             "next_topic_offset": topic_offset + topic_limit if selected is pages[0] and topic_offset + topic_limit < len(pages) - 1 else None,
                             "truncated": end < len(body)}
             else:
+                # 目录筛选覆盖完整来源和已核验主题，随后才分页；不只搜索返回的前六项。
+                if terms:
+                    fields = [group["term"], group["course"],
+                              *(doc["title"] for doc in group["documents"]),
+                              *(doc.get("abstract", "") for doc in group["documents"]),
+                              *(doc["text"] for doc in group["ready"]),
+                              *(page["title"] for page in pages),
+                              *(alias for page in pages for alias in page["aliases"])]
+                    if not any(term in field.casefold() for term in terms for field in fields):
+                        continue
                 items.append({"id": group["id"], "term": group["term"], "course": group["course"],
                               "term_id": group["term_id"], "course_id": group["course_id"], "status": status,
                               "build_status": record.get("build_status", record.get("status", "pending")),

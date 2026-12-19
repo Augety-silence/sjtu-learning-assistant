@@ -34,6 +34,7 @@ class CourseMarkdownSync:
                  max_documents_per_cycle: int = 0, slice_calls: int = 0, workers: int = 1,
                  review_percent: int = 100, parallel_batches: int = 1, auto_recovery: bool = False,
                  static_pptx_policy: bool = False, deterministic_diagnostics: bool = False,
+                 archive_migrator: Callable | None = None,
                  today: Callable = lambda: datetime.now().date().isoformat(),
                  now_provider: Callable = lambda: datetime.now(timezone.utc)):
         self.settings, self.paths, self.runner = settings, paths, runner
@@ -48,6 +49,7 @@ class CourseMarkdownSync:
         self.auto_recovery = auto_recovery
         self.static_pptx_policy = static_pptx_policy
         self.deterministic_diagnostics = deterministic_diagnostics
+        self.archive_migrator = archive_migrator
         self._stop, self._wake, self._cancel = threading.Event(), threading.Event(), threading.Event()
         self._thread: threading.Thread | None = None
         self._guard = threading.RLock()
@@ -124,6 +126,8 @@ class CourseMarkdownSync:
 
     def _wait_seconds(self) -> float:
         status = self.status()
+        if (status.get("archive_migration") or {}).get("reason") == "sync_running":
+            return min(self.interval, 1)
         if status.get('has_runnable'):
             return 1
         retry = status.get('next_retry_at')
@@ -138,6 +142,13 @@ class CourseMarkdownSync:
             if self._stop.is_set():
                 self._set(status="disabled")
                 return
+            # 旧资料目录及已有索引迁移不依赖 AI、自动编译或网络连接。
+            # 复用此单一后台 worker，避免启动和每次同步让 UI 等待文件移动。
+            if self.archive_migrator is not None:
+                try:
+                    self._set(archive_migration=self.archive_migrator())
+                except Exception:
+                    self._set(archive_migration={"status": "pending", "issues": ["旧资料目录尚未整理完成，下一次同步继续；原文件保留。"]})
             source = Path(validate_archive_root(settings.archive_root))
             if not source.is_dir():
                 raise KnowledgeCompilerError("课件归档目录不可用。")

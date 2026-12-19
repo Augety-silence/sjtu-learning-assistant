@@ -356,7 +356,7 @@ class CompiledKnowledgeTests(unittest.TestCase):
         service = FakeService()
         service.compiled_knowledge_wiki = self.service.wiki
         bridge = DesktopBridge(service)
-        result = bridge.invoke("compiled_knowledge_wiki", {"offset": 0, "limit": 1})
+        result = bridge.invoke("compiled_knowledge_wiki", {"query": "", "offset": 0, "limit": 1})
         self.assertTrue(result["ok"])
         self.assertIn("items", result["data"])
         for payload in ({"path": "/etc/private"}, {"q": "数据库"},

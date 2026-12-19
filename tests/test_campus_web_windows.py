@@ -115,6 +115,39 @@ def browser():
     return b
 
 
+@pytest.mark.parametrize('changed', [None, 'session_generation', 'navigation_generation'])
+def test_library_auth_recovery_updates_only_current_native_session(changed):
+    b = browser()
+    b.site = 'library_seat'
+    b.auth = 'needs_login'
+    b.current_url = lambda: 'https://libseat.sjtu.edu.cn/#/ic/home'
+    b._reply = Mock()
+    b.emit = Mock()
+    b.evaluate_fixed = Mock()
+    b.automation(dict(request_id='a' * 32, site=b.site,
+                      arguments=dict(operation='facilities_booking_request', action='find')))
+    callback = b.evaluate_fixed.call_args.args[2]
+    if changed:
+        setattr(b, changed, getattr(b, changed) + 1)
+    callback(json.dumps(dict(status='monitoring', available=False, auth_verified=True)), None)
+    assert b.auth == ('needs_login' if changed else 'signed_in')
+    assert b._reply.call_args.args[1].get('category') == ('cancelled' if changed else None)
+    assert b.emit.call_count == (0 if changed else 1)
+
+
+def test_library_loading_is_retryable_without_invalidating_auth():
+    b = browser()
+    b.site = 'library_seat'
+    b.phase = 'opening'
+    b.auth = 'signed_in'
+    b.current_url = lambda: 'https://libseat.sjtu.edu.cn/'
+    b._reply = Mock()
+    b.automation(dict(request_id='a' * 32, site=b.site, arguments=dict(operation='facilities_booking_request')))
+    assert b._reply.call_args.args[1]['category'] == 'not_ready'
+    assert b._reply.call_args.args[1]['retryable'] is True
+    assert b.auth == 'signed_in'
+
+
 def test_module_import_is_platform_neutral():
     assert windows._load_dotnet.__name__ == '_load_dotnet'
     assert 'clr' not in windows.__dict__

@@ -193,6 +193,26 @@ class KnowledgeWikiTests(unittest.TestCase):
             with self.subTest(arguments=arguments), self.assertRaises(CompiledKnowledgeError):
                 self.wiki.browse(**arguments)
 
+    def test_directory_query_filters_full_metadata_and_readable_sources_before_pagination(self):
+        self.wiki.refresh(only=self.group["id"])
+        # 同名课程跨学期匹配，分页计数基于搜索后的完整范围。
+        first = self.wiki.browse(query="数据库", limit=1)
+        second = self.wiki.browse(query="数据库", offset=1, limit=1)
+        self.assertEqual(2, first["count"])
+        self.assertEqual(1, first["next_offset"])
+        self.assertNotEqual(first["items"][0]["id"], second["items"][0]["id"])
+        # 搜索主题别名以及原始可读正文，未命中课程不能混入结果。
+        self.assertEqual(["秋"], [x["term"] for x in self.wiki.browse(query="sElEcTiOn")["items"]])
+        self.assertEqual(["春"], [x["term"] for x in self.wiki.browse(query="原子性")["items"]])
+        self.assertEqual(0, self.wiki.browse(query="不存在的内容")["count"])
+        self.assertEqual(2, self.wiki.browse(query="原子性 WHERE")["count"])
+
+    def test_directory_query_accepts_frontend_empty_query_and_validates_input(self):
+        self.assertEqual(self.wiki.browse(), self.knowledge.wiki(query=""))
+        for query in ([], True, "a" * 161, "bad\x00query", " ".join(str(i) for i in range(11))):
+            with self.subTest(query=query), self.assertRaises(CompiledKnowledgeError):
+                self.wiki.browse(query=query)
+
     def test_corrupt_source_index_does_not_leave_readable_unverified_pages(self):
         self.wiki.refresh(only=self.group["id"])
         state = self.wiki._state()

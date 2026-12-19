@@ -32,18 +32,25 @@ LIBRARY_SSO_ENTRY_SCRIPT = r"""
 if (!['https://libseat.sjtu.edu.cn','https://libspace.sjtu.edu.cn'].includes(location.origin)) return JSON.stringify(false);
 const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),8000);
 try {
-  const read=async path=>{
+  let token;
+  try {const stored=JSON.parse(sessionStorage.getItem('userInfo')||'null');if(typeof stored?.token==='string'&&stored.token.length>0&&stored.token.length<10000)token=stored.token}catch{}
+  const read=async (path,omitToken=false)=>{
     const headers={Accept:'application/json',lan:'1'};
-    try {const stored=JSON.parse(sessionStorage.getItem('userInfo')||'null');if(typeof stored?.token==='string'&&stored.token.length<10000)headers.token=stored.token}catch{}
+    if(token&&!omitToken)headers.token=token;
     const response=await fetch(path,{credentials:'same-origin',redirect:'error',cache:'no-store',signal:controller.signal,headers});
     if([401,403].includes(response.status))return {code:response.status};
     if(!response.ok||!response.headers.get('content-type')?.includes('json'))return null;
     const body=await response.text();if(body.length>65536)return null;
     try{return JSON.parse(body)}catch{return null}
   };
-  const user=await read('/ic-web/auth/userInfo');
-  if(user?.code===0&&user.data?.accNo)return JSON.stringify({state:'signed_in'});
-  if(![300,401,403].includes(user?.code))return JSON.stringify(false);
+  let user=await read('/ic-web/auth/userInfo');
+  // 仅在明确认证失败时恢复Cookie会话；网络/格式失败不要求重新扫码。
+  if(token&&[300,302,401,403].includes(user?.code)){
+    await new Promise(resolve=>setTimeout(resolve,1000));
+    user=await read('/ic-web/auth/userInfo',true);
+  }
+  if([0,200].includes(user?.code)&&['number','string'].includes(typeof user.data?.accNo)&&String(user.data.accNo).length>0)return JSON.stringify({state:'signed_in'});
+  if(![300,302,401,403].includes(user?.code))return JSON.stringify(false);
   if(request?.allow_login!==true)return JSON.stringify({state:'needs_login'});
   const params=new URLSearchParams({finalAddress:location.origin,manager:'false',consoleType:'16'});
   const address=await read('/ic-web/auth/address?'+params);

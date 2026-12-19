@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CompiledKnowledgeBrowser } from "@/components/CompiledKnowledgeBrowser";
 import {
+  getCourseMarkdownStatus,
   getKnowledgeMCPConfig,
   listCompiledKnowledgeSources,
   openCompiledKnowledge,
@@ -27,6 +28,7 @@ vi.mock("@/lib/api", () => ({
     refreshed_at: null,
   }),
   getKnowledgeMCPConfig: vi.fn(),
+  getCourseMarkdownStatus: vi.fn(),
   listCompiledKnowledgeSources: vi.fn(),
   openCompiledKnowledge: vi.fn(),
   readCompiledKnowledge: vi.fn(),
@@ -86,8 +88,84 @@ beforeEach(() => {
     read_only: true,
     tools: [],
   });
+  vi.mocked(getCourseMarkdownStatus).mockResolvedValue({
+    status: "disabled",
+    enabled: false,
+    total: 0,
+    text_ready: 0,
+    completed: 0,
+    pending: 0,
+    failed: 0,
+    output_root: "/archive",
+    daily_limit: 0,
+    calls_today: 0,
+    issues: [],
+  });
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+it("同步期间刷新当前搜索，新增资料可见且不关闭正文或清除搜索草稿，结束后停止轮询", async () => {
+  const view = render(<CompiledKnowledgeBrowser />);
+  await screen.findByRole("button", { name: /第一讲\.pptx\.md/ });
+  const input = screen.getByRole("searchbox", { name: "搜索知识点" });
+  fireEvent.change(input, { target: { value: "关系" } });
+  fireEvent.submit(screen.getByRole("search", { name: "知识点搜索" }));
+  await screen.findByRole("button", { name: /第一讲\.pptx\.md/ });
+  await openFirst();
+  await screen.findByText("关系代数");
+  fireEvent.change(input, { target: { value: "未提交的新关键词" } });
+  const added = { ...document, id: "b".repeat(32), title: "第二讲.pptx.md" };
+  vi.mocked(searchCompiledKnowledge).mockResolvedValue({
+    items: [document, added],
+    count: 2,
+    next_offset: null,
+    issues: [],
+    truncated: false,
+  });
+  vi.useFakeTimers();
+  view.rerender(<CompiledKnowledgeBrowser syncing />);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(screen.getByText("第二讲.pptx.md")).toBeTruthy();
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  expect(screen.getByText("关系代数")).toBeTruthy();
+  expect((input as HTMLInputElement).value).toBe("未提交的新关键词");
+  expect(searchCompiledKnowledge).toHaveBeenLastCalledWith(
+    "关系",
+    "",
+    0,
+    "",
+    undefined,
+    false,
+  );
+  const before = vi.mocked(searchCompiledKnowledge).mock.calls.length;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5000);
+  });
+  expect(vi.mocked(searchCompiledKnowledge).mock.calls.length).toBe(before + 1);
+  vi.mocked(searchCompiledKnowledge).mockRejectedValueOnce(
+    new Error("目录暂时不可读"),
+  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5000);
+  });
+  expect(screen.getByText("第二讲.pptx.md")).toBeTruthy();
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  expect(screen.getByText(/目录暂时不可读，已保留当前目录/)).toBeTruthy();
+  view.rerender(<CompiledKnowledgeBrowser syncing={false} />);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  const completed = vi.mocked(searchCompiledKnowledge).mock.calls.length;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(20000);
+  });
+  expect(vi.mocked(searchCompiledKnowledge).mock.calls.length).toBe(completed);
+});
 
 it("未生成知识库展示配置入口，读取失败不显示空目录", async () => {
   vi.mocked(listCompiledKnowledgeSources).mockResolvedValue({

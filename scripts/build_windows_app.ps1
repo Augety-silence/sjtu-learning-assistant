@@ -50,6 +50,8 @@ if ($LASTEXITCODE -ne 0) { throw "前端构建失败（退出码 $LASTEXITCODE�
     tests.test_frontend_self_test `
     tests.test_helper_stdio `
     tests.test_calendar_export `
+    tests.test_windows_release_signing `
+    tests.test_windows_download_trust `
     tests.test_ffmpeg_packaging -v
 & $Python scripts/check_licenses.py
 node scripts/check_licenses.mjs
@@ -99,6 +101,10 @@ $Executable = Join-Path $AppDir "SJTU Learning Assistant.exe"
 if (-not (Test-Path $Executable)) {
     throw "PyInstaller 未生成预期可执行文件：$Executable"
 }
+# Sign the final EXE before native checks and before archiving those exact bytes.
+& $Python scripts/windows_release_signing.py --file $Executable `
+    --output (Join-Path $Root "build\windows-executable-authenticode.json")
+if ($LASTEXITCODE -ne 0) { throw "Windows 主程序签名身份或最终文件验签失败。" }
 & $Python scripts/verify_windows_manifest.py $Executable
 if ($LASTEXITCODE -ne 0) { throw "Windows executable manifest validation failed." }
 $FrontendIndex = Join-Path $AppDir "_internal\dashboard-web\dist\index.html"
@@ -183,6 +189,10 @@ if ($IsccPath) {
     if (-not (Test-Path $Setup)) {
         throw "Inno Setup 未生成预期安装器：$Setup"
     }
+    # Outer installer signatures must precede real installation checks and SHA-256.
+    & $Python scripts/windows_release_signing.py --file $Setup `
+        --output (Join-Path $Root "build\windows-setup-authenticode.json")
+    if ($LASTEXITCODE -ne 0) { throw "Windows 安装器签名身份或最终文件验签失败。" }
     if ($env:GITHUB_ACTIONS -eq "true") {
         & $Python scripts/verify_windows_setup.py $Setup --bundle $AppDir --output (Join-Path $Root "build\windows-setup-native.json")
         if ($LASTEXITCODE -ne 0) { throw "真实 Windows Setup 安装、同版覆盖与配置保留验证失败。" }
@@ -193,6 +203,11 @@ if ($IsccPath) {
         "$SetupHash  $(Split-Path $Setup -Leaf)`n",
         [System.Text.Encoding]::ASCII
     )
+    & $Python scripts/collect_windows_download_trust.py --executable $Executable --setup $Setup --portable $Zip `
+        --executable-report (Join-Path $Root "build\windows-executable-authenticode.json") `
+        --setup-report (Join-Path $Root "build\windows-setup-authenticode.json") `
+        --output (Join-Path $Root "dist\windows-download-trust.json")
+    if ($LASTEXITCODE -ne 0) { throw "Windows 下载清单与最终发行文件绑定失败。" }
 } else {
     if ($env:GITHUB_ACTIONS -eq "true") {
         throw "CI 中未找到 Inno Setup，拒绝在缺少安装器的情况下继续发布。"

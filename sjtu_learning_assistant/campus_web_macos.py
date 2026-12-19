@@ -858,7 +858,13 @@ class CampusBrowser:
         host = urlsplit(str(url.absoluteString())).hostname if url else ''
         allowed_host = urlsplit(SITES[self.site][1]).hostname
         generic=self.site=='web' and navigation_kind(str(url.absoluteString()) if url else '') in {'campus','external'}
-        if (not generic and host != allowed_host) or self.phase != 'loaded':
+        if self.phase != 'loaded':
+            if self.phase == 'authenticating' and host == 'jaccount.sjtu.edu.cn':
+                reply({'status':'needs_login','instruction':'请在官方登录页完成认证。'})
+            else:
+                reply({'error':'官方页面正在加载，稍后自动重试。','category':'not_ready','retryable':True})
+            return
+        if not generic and host != allowed_host:
             reply({'status':'needs_login','instruction':'请在官方登录页手动完成认证，再读取指定平台。'});return
         if self.site=='web' and arguments.get('operation') in {'survey_request','survey_view'}:
             reply({'error':'问卷API只在交大问卷平台执行。','category':'invalid_params'});return
@@ -867,13 +873,14 @@ class CampusBrowser:
                 reply({'error': '业务查询只能在对应官方平台执行。', 'category': 'invalid_params'}); return
             self.rpc_busy = True
             generation = self.session_generation
+            navigation = self.navigation_generation
             site = self.site
             source_name = 'campus_facilities_booking_transport.js' if arguments.get('operation') == 'facilities_booking_request' else 'campus_facilities_transport.js'
             source = Path(__file__).with_name(source_name).read_text(encoding='utf-8')
             def facilities_completed(result, error):
                 current_url = self.web.URL()
                 current_host = urlsplit(str(current_url.absoluteString())).hostname if current_url else ''
-                if self.stopping or self.clearing or self.session_generation != generation or self.site != site or current_host != allowed_host:
+                if self.stopping or self.clearing or self.session_generation != generation or self.navigation_generation != navigation or self.site != site or current_host != allowed_host:
                     reply({'error': '校园会话或页面已变化，请重新读取。', 'category': 'cancelled'}); return
                 if error is not None:
                     reply({'error': '校园业务传输未完成。', 'category': 'network_error'}); return
@@ -881,6 +888,8 @@ class CampusBrowser:
                 except (TypeError, ValueError): output = {'error': '校园业务结果无效。', 'category': 'invalid_response'}
                 if type(output) is dict and (output.get('status')=='needs_login' or output.get('category')=='authentication'):
                     self.auth='needs_login';self.library_auth_probe_url=None;self.emit(self.phase,self.web)
+                elif type(output) is dict and output.get('auth_verified') is True:
+                    self.auth='signed_in';self.library_auth_probe_url=str(current_url.absoluteString());self.emit(self.phase,self.web)
                 reply(output)
             self.web.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler_(
                 source, {'request': dict(arguments, transport_request_id=identity) if arguments.get('operation') == 'facilities_booking_request' else dict(arguments, request_id=identity)}, None, self.automation_world, facilities_completed)

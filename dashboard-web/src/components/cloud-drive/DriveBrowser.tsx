@@ -16,6 +16,7 @@ import {
   PanelRight,
   PanelRightClose,
   Pencil,
+  Play,
   RefreshCw,
   Search,
   Trash2,
@@ -33,6 +34,7 @@ import {
 import { EmptyState, ErrorState, LoadingState } from "@/components/States";
 import { useToast } from "@/components/Toast";
 import { Button } from "@/components/ui/Button";
+import { requestAIWebsite } from "@/lib/aiWebsiteNavigation";
 import {
   copyDriveItems,
   createDriveFolder,
@@ -67,6 +69,7 @@ import {
   errorCode,
   errorMessage,
   formatCapacity,
+  isDriveVideo,
   itemKey,
   pathKey,
   ROOT_LABEL,
@@ -336,7 +339,14 @@ export function DriveBrowser({ active }: { active: boolean }) {
   };
   const open = (item: DriveItem) => {
     if (item.is_directory) navigate(item.path);
-    else download([item]);
+    else if (isDriveVideo(item)) {
+      requestAIWebsite("drive");
+      showToast({
+        kind: "info",
+        message: `请在云盘网页的“${[ROOT_LABEL, ...item.path.slice(0, -1)].join(" / ")}”打开“${item.name}”。本页暂不支持直接在线播放。`,
+        duration: 8000,
+      });
+    } else download([item]);
   };
   const enqueue = (files: DriveLocalFile[], emptyHint: string) => {
     if (files.length === 0) {
@@ -433,6 +443,17 @@ export function DriveBrowser({ active }: { active: boolean }) {
     const single = targets.length === 1 ? targets[0] : null;
     const files = targets.filter((item) => !item.is_directory);
     return [
+      ...(single && isDriveVideo(single)
+        ? [
+            {
+              key: "preview-video",
+              label: "在云盘网页预览",
+              icon: Play,
+              shortcut: "Enter",
+              onSelect: () => open(single),
+            },
+          ]
+        : []),
       single?.is_directory
         ? {
             key: "open",
@@ -446,7 +467,7 @@ export function DriveBrowser({ active }: { active: boolean }) {
             label: files.length > 1 ? `下载 ${files.length} 个文件` : "下载",
             icon: Download,
             disabled: files.length === 0,
-            shortcut: single ? "Enter" : undefined,
+            shortcut: single && !isDriveVideo(single) ? "Enter" : undefined,
             onSelect: () => download(targets),
           },
       ...(query && single

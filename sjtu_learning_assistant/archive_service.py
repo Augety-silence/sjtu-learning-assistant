@@ -713,7 +713,7 @@ class ArchiveService:
                 )
                 automatic_category = (
                     normalize_category(file.ai_category)
-                    if is_known_category(file.ai_category)
+                    if self.organize_by_category and is_known_category(file.ai_category)
                     else rule_category
                 )
                 category = (
@@ -1193,7 +1193,7 @@ class ArchiveService:
                 )
         return planned
 
-    def organize_current_term(self, *, all_courses: bool = False) -> OrganizeSummary:
+    def organize_current_term(self, *, all_courses: bool = False, only_changed_paths: bool = False) -> OrganizeSummary:
         """将最近 active 课程的已下载文件安全、幂等地整理到当前规划路径。"""
         loaded = self._load_contexts(course_ids=None if all_courses else self._active_course_ids())
         all_contexts, ai_summary = self._apply_ai_classification(loaded)
@@ -1216,6 +1216,15 @@ class ArchiveService:
             record_course_moves(source_root, pairs)
             for context in contexts:
                 try:
+                    if self.checkpoint is not None:
+                        self.checkpoint()
+                    if (only_changed_paths and context.local_path
+                            and Path(context.local_path).expanduser().absolute() == planned[context.source_id]
+                            and Path(context.local_path).is_file() and not Path(context.local_path).is_symlink()):
+                        # 启动自动迁移仅核对目录；已在 Canvas 目录的原件无需重复读取正文。
+                        # 仍交给下方知识稿路径迁移完成可能中断的索引修复。
+                        results.append(DownloadResult(context.source_id, "unchanged", str(planned[context.source_id])))
+                        continue
                     working = context
                     if not self.organize_by_category and context.local_path:
                         original = Path(context.local_path)

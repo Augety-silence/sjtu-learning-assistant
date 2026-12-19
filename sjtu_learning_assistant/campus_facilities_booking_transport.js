@@ -45,12 +45,20 @@ const timestamp = x => {
 const instant = x => Date.parse(plan.date + 'T' + x + ':00+08:00');
 let icUser;
 let meetingUser;
+// 只读取官网现用键。旧标签页的业务token可能过期，Cookie会话仍有效；
+// 身份核验允许一次无旧token的只读恢复，写请求始终只发送一次。
+let icToken;
+try {
+  const stored = JSON.parse(sessionStorage.getItem('userInfo') || 'null');
+  if (typeof stored?.token === 'string' && stored.token.length > 0 && stored.token.length < 10000) icToken = stored.token;
+} catch {}
+let identityVerified = false;
 const owner = async value => {
   if (!value || !['string', 'number'].includes(typeof value)) throw { category: 'authentication' };
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(target + ':' + value));
   return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
 };
-const api = async (path, { json, form, write = false, acceptFailure = false } = {}) => {
+const api = async (path, { json, form, write = false, acceptFailure = false, omitToken = false } = {}) => {
   const wait = Math.max(0, throttle.nextAt - Date.now());
   if (wait) await new Promise(resolve => { const finish = () => { clearTimeout(delay); controller.signal.removeEventListener('abort', finish); resolve(); };
     const delay = setTimeout(finish, wait); controller.signal.addEventListener('abort', finish, { once: true }); });
@@ -61,9 +69,7 @@ const api = async (path, { json, form, write = false, acceptFailure = false } = 
     const token = localStorage.getItem('token') || sessionStorage.getItem('token');
     if (typeof token === 'string' && token.length < 10000) headers.Authorization = 'Bearer ' + token;
   } else {
-    let stored;
-    try { stored = JSON.parse(sessionStorage.getItem('userInfo') || 'null'); } catch { stored = null; }
-    if (typeof stored?.token === 'string' && stored.token.length < 10000) headers.token = stored.token;
+    if (!omitToken && icToken) headers.token = icToken;
   }
   const options = { method: 'GET', credentials: 'same-origin', redirect: 'error', signal: controller.signal, cache: 'no-store', headers };
   if (json !== undefined) { options.method = 'POST'; headers['Content-Type'] = 'application/json'; options.body = JSON.stringify(json); }
@@ -76,7 +82,7 @@ const api = async (path, { json, form, write = false, acceptFailure = false } = 
   }
   if ([401, 403].includes(response.status)) throw { category: 'authentication' };
   if (!response.ok) throw { category: 'network_error' };
-  if (!response.headers.get('content-type')?.includes('json')) throw { category: 'authentication' };
+  if (!response.headers.get('content-type')?.includes('json')) throw { category: 'invalid_response' };
   const reader = response.body.getReader(); let size = 0; const chunks = [];
   try {
     while (true) { const { done, value } = await reader.read(); if (done) break;
@@ -91,6 +97,19 @@ const api = async (path, { json, form, write = false, acceptFailure = false } = 
   if (![0, 200].includes(data.code) && (Number(data.code) === 429 || /请求[过太]?于?频繁|操作[过太]?于?频繁|访问[过太]?于?频繁|too many requests|rate.?limit/i.test(data.message || data.msg || '')))
     throw { category: 'rate_limited', retry_after_seconds: 60 };
   if (![0, 200].includes(data.code) && !acceptFailure) throw { category: 'rejected', message: text(data.message) };
+  return data;
+};
+const identity = async () => {
+  let data;
+  try { data = await api('/ic-web/auth/userInfo'); }
+  catch (error) {
+    if (error?.category !== 'authentication' || !icToken) throw error;
+    data = await api('/ic-web/auth/userInfo', { omitToken: true });
+  }
+  if (!data.data || !['number', 'string'].includes(typeof data.data.accNo) || String(data.data.accNo).length === 0)
+    throw { category: 'invalid_response' };
+  if (typeof data.data.token === 'string' && data.data.token.length > 0 && data.data.token.length < 10000) icToken = data.data.token;
+  identityVerified = true;
   return data;
 };
 const matches = (value, key, item) => !value || id(item[key]) === value || text(item.name || item.zymc || item.devName, 100) === value;
@@ -165,9 +184,8 @@ const find = async () => {
     }
     return null;
   }
-  const identity = await api('/ic-web/auth/userInfo');
-  icUser = identity.data;
-  if (!icUser || !['number', 'string'].includes(typeof icUser.accNo)) throw { category: 'authentication' };
+  const user = await identity();
+  icUser = user.data;
   const ownerFingerprint = await owner(icUser.accNo);
   if (target === 'library_seat') {
     const menu = await api('/ic-web/seatMenu'); if (!Array.isArray(menu.data)) throw { category: 'invalid_response' };
@@ -267,8 +285,8 @@ const reconcile = async candidate => {
       receipt: { id: id(row.yyid), status: text(row.yyztmc || row.spztmc), verified: true, date: candidate.date,
         start_time: candidate.start_time, end_time: candidate.end_time, name: text(row.zymc) }, message: '已从本人预约列表回读确认。' };
   }
-  if (!icUser) { const identity = await api('/ic-web/auth/userInfo'); icUser = identity.data; }
-  if (!icUser?.accNo) throw { category: 'authentication' };
+  if (!icUser) { const user = await identity(); icUser = user.data; }
+  if (!icUser || !['number', 'string'].includes(typeof icUser.accNo)) throw { category: 'invalid_response' };
   if (await owner(icUser.accNo) !== candidate.owner_fingerprint) return { status: 'needs_login', message: '网页登录账号已变化，请切回原预约账号。' };
   const qs = new URLSearchParams({ beginDate: candidate.date, endDate: candidate.date, needStatus: '8582', page: '1',
     pageNum: '50', orderKey: 'gmt_create', orderModel: 'desc' });
@@ -305,6 +323,7 @@ try {
       }
     }
     return result({ status: candidate ? 'available' : 'monitoring', available: Boolean(candidate), has_more: hasMore,
+      ...(identityVerified ? { auth_verified: true } : {}),
       ...(scanCursor !== undefined ? { scan_cursor: scanCursor, scanned_areas: scannedAreas, total_areas: totalAreas } : {}),
       ...(candidate ? { candidate } : {}), message: candidate ? '已核验具体位置和时间段。' :
         totalAreas > 1 ? `本轮检查了1/${totalAreas}个区域，已读区域暂无符合时段的空位；后续轮次继续检查其余区域。` :

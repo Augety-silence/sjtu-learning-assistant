@@ -25,6 +25,9 @@ from sjtu_learning_assistant.database import APP_SUPPORT_DIR
 from sjtu_learning_assistant.path_safety import is_macos_system_alias
 
 SETTINGS_PATH = APP_SUPPORT_DIR / "settings.json"
+# 内部迁移标记不进入桥接设置；缺失表示沿用了旧版自动 AI 分类偏好。
+ARCHIVE_LAYOUT_MARKER = "_archive_layout_version"
+ARCHIVE_LAYOUT_VERSION = 1
 AI_CHAT_SEND_SHORTCUTS = frozenset({"enter", "cmd_enter"})
 AI_REPLY_LANGUAGES = frozenset({"auto", "zh", "en"})
 AI_ATTACHMENT_CONTEXT_BUDGETS = frozenset({"economy", "balanced", "deep"})
@@ -88,7 +91,7 @@ class SettingsError(ValueError):
 class LocalSettings:
     archive_root: str = str(DEFAULT_ARCHIVE_ROOT)
     auto_download_current_term: bool = True
-    organize_by_category: bool = True
+    organize_by_category: bool = False
     mail_account: str = ""
     ai_enabled: bool = False
     ai_base_url: str = DEFAULT_AI_BASE_URL
@@ -438,6 +441,11 @@ class SettingsStore:
             return fallback
         except OSError as exc:
             raise SettingsError("本地设置文件无法读取。") from exc
+        original_payload = dict(payload) if isinstance(payload, dict) else None
+        legacy_archive_layout = False
+        if isinstance(payload, dict):
+            layout = payload.pop(ARCHIVE_LAYOUT_MARKER, None)
+            legacy_archive_layout = type(layout) is not int or layout < ARCHIVE_LAYOUT_VERSION
         if isinstance(payload, dict) and set(payload) == LEGACY_KEYS:
             payload = {**payload, "mail_account": initial_mail_account}
         if isinstance(payload, dict) and set(payload) == PRE_AI_KEYS:
@@ -474,6 +482,22 @@ class SettingsStore:
             values = _validate_mapping(payload, partial=False)
         except SettingsError:
             values = _salvage_settings(payload, initial_mail_account)
+            # 损坏或含未知字段的设置仍只做既有安全修复，不覆盖原文件。
+            if legacy_archive_layout:
+                values["organize_by_category"] = False
+            return LocalSettings(**values)
+        if legacy_archive_layout:
+            values["organize_by_category"] = False
+            migrated = LocalSettings(**values)
+            with _UPDATE_LOCK:
+                try:
+                    # 不覆盖加载期间另一个进程刚保存的配置。
+                    current = json.loads(self.path.read_text(encoding="utf-8-sig"))
+                    if current == original_payload:
+                        self.save(migrated)
+                except (OSError, ValueError, RecursionError, SettingsError):
+                    pass
+            return migrated
         return LocalSettings(**values)
 
     def save(self, settings: LocalSettings) -> LocalSettings:
@@ -489,7 +513,8 @@ class SettingsStore:
             if hasattr(os, "fchmod"):
                 os.fchmod(fd, 0o600)
             payload = (
-                json.dumps(validated.to_dict(), ensure_ascii=False, indent=2, sort_keys=True)
+                json.dumps({**validated.to_dict(), ARCHIVE_LAYOUT_MARKER: ARCHIVE_LAYOUT_VERSION},
+                           ensure_ascii=False, indent=2, sort_keys=True)
                 + "\n"
             ).encode("utf-8")
             with os.fdopen(fd, "wb") as stream:

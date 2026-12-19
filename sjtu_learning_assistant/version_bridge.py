@@ -38,6 +38,20 @@ class SharedLocalKeyring(KeyringBackend):
         return self.backend.status()
 
 
+def project_local_settings(payload):
+    from . import local_settings as settings
+    result = settings.LocalSettings().to_dict()
+    for name in settings.ALLOWED_KEYS & payload.keys():
+        try:
+            result.update(settings._validate_mapping({name: payload[name]}, partial=True))
+        except settings.SettingsError:
+            pass
+    marker = payload.get(settings.ARCHIVE_LAYOUT_MARKER)
+    if type(marker) is int and marker >= settings.ARCHIVE_LAYOUT_VERSION:
+        result[settings.ARCHIVE_LAYOUT_MARKER] = marker
+    return result
+
+
 def bootstrap(version, root=None, *, migrate_legacy=True):
     import importlib
     from . import unified_keychain
@@ -69,21 +83,13 @@ def bootstrap(version, root=None, *, migrate_legacy=True):
     os.environ['SJTU_APP_SUPPORT_DIR'] = str(profile_path)
     os.environ['SJTU_VERSION_ROOT'] = str(root)
     os.environ['SJTU_DATABASE_URL'] = database.DEFAULT_DATABASE_URL
-    settings = importlib.import_module('sjtu_learning_assistant.local_settings')
-    def project(payload):
-        result = settings.LocalSettings().to_dict()
-        for name in settings.ALLOWED_KEYS & payload.keys():
-            try:
-                result.update(settings._validate_mapping({name: payload[name]}, partial=True))
-            except settings.SettingsError:
-                pass
-        return result
+    importlib.import_module('sjtu_learning_assistant.local_settings')
     # 最早 1.0 使用 0016；其后开放 Alembic 的分支逐项识别本版本自带修订。
     migration_root = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parents[1])) / 'migrations/versions'
     revisions = {'0016'}
     if migration_root.exists():
         revisions.update(p.name.split('_', 1)[0] for p in migration_root.iterdir() if p.suffix == '.py')
-    result = prepare_profile(root, version, supported_revisions=revisions, settings_projector=project)
+    result = prepare_profile(root, version, supported_revisions=revisions, settings_projector=project_local_settings)
     result.update(backend=backend)
     return result
 
