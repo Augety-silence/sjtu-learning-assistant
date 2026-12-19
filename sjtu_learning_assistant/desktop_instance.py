@@ -9,7 +9,7 @@ from pathlib import Path
 import stat
 import sys
 import threading
-import uuid
+from time import monotonic, sleep
 
 LOGGER = logging.getLogger(__name__)
 
@@ -82,15 +82,67 @@ class DesktopInstance:
                 ctypes.windll.user32.AllowSetForegroundWindow(int(owner["pid"]))
             except (OSError, ValueError, KeyError, AttributeError):
                 pass
-        temporary = self.directory / (uuid.uuid4().hex + ".tmp")
-        try:
-            with temporary.open("xb") as stream:
-                stream.write(b'{"show":true}\n')
-            if os.name != "nt":
-                temporary.chmod(0o600)
-            os.replace(temporary, self.request)
-        finally:
-            temporary.unlink(missing_ok=True)
+        # 唤回是同一个意图，已有请求即可合并。独占创建空标记，避免Windows
+        # 正在读取/删除或其他重复启动并发替换同一目标时触发WinError 5。
+        deadline = monotonic() + 1.0
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        while True:
+            try:
+                descriptor = os.open(self.request, flags, 0o600)
+            except FileExistsError:
+                try:
+                    self._request_info()
+                    return
+                except FileNotFoundError as error:
+                    retry_error = error
+                except OSError as error:
+                    if not self._request_deleting(error):
+                        raise
+                    retry_error = error
+            except OSError as error:
+                if not self._request_deleting(error):
+                    raise
+                retry_error = error
+                try:
+                    self._request_info()
+                    return
+                except FileNotFoundError:
+                    pass
+                except OSError as error:
+                    if not self._request_deleting(error):
+                        raise
+                    retry_error = error
+            else:
+                try:
+                    # POSIX的watch可在close前消费并unlink此新标记；nlink=0仍是
+                    # 刚独占创建的私有descriptor，唤回已送达，不再发布第二次。
+                    self._validate_request(os.fstat(descriptor), created=True)
+                finally:
+                    os.close(descriptor)
+                return
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise retry_error
+            sleep(min(0.02, remaining))
+
+    @staticmethod
+    def _request_deleting(error):
+        return sys.platform == "win32" and getattr(error, "winerror", None) in (5, 32, 33)
+
+    @staticmethod
+    def _validate_request(info, *, created=False):
+        attributes = getattr(info, "st_file_attributes", 0)
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink not in ((0, 1) if created else (1,)) or info.st_size > 1024
+                or attributes & (getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+                                 | getattr(stat, "FILE_ATTRIBUTE_READONLY", 1))):
+            raise DesktopInstanceError("桌面窗口恢复请求文件无效。")
+        if os.name != "nt" and (info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600):
+            raise DesktopInstanceError("桌面窗口恢复请求文件权限无效。")
+
+    def _request_info(self):
+        info = self.request.lstat()
+        self._validate_request(info)
+        return info
 
     def watch(self, show):
         """仅在原生窗口就绪后调用；启动期间收到的请求保留到此时。"""
@@ -99,10 +151,12 @@ class DesktopInstance:
         def run():
             while not self.stopped.wait(0.2):
                 try:
-                    if self.request.is_file():
-                        self.request.unlink()
-                        show()
-                        LOGGER.info("重复启动已请求恢复主窗口。")
+                    self._request_info()
+                    self.request.unlink()
+                    show()
+                    LOGGER.info("重复启动已请求恢复主窗口。")
+                except FileNotFoundError:
+                    pass
                 except Exception as error:
                     LOGGER.warning("主窗口恢复未完成；exception_type=%s", type(error).__name__)
         self.worker = threading.Thread(target=run, name="desktop-instance-window", daemon=True)

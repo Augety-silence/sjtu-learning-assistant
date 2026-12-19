@@ -1,16 +1,19 @@
 from __future__ import annotations
 
 import os
+import errno
 from pathlib import Path
 import subprocess
 import sys
 import threading
+import time
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
 
 from sjtu_learning_assistant.desktop_instance import DesktopInstance, DesktopInstanceError, restore_window
+from sjtu_learning_assistant import desktop_instance as desktop
 
 
 def test_duplicate_requests_window_and_owner_keeps_lock(tmp_path):
@@ -102,6 +105,192 @@ owner.close()
             if process.poll() is None:
                 process.kill()
                 process.wait(timeout=5)
+
+
+def test_pending_requests_merge_without_replace_and_survive_until_watch(tmp_path):
+    owner, second, third = (DesktopInstance(tmp_path) for _ in range(3))
+    shown = threading.Event()
+    try:
+        assert owner.acquire()
+        with patch.object(desktop.os, 'replace', side_effect=AssertionError('同一唤回意图不能替换共享文件')) as replace:
+            assert not second.acquire()
+            identity = owner.request.stat().st_ino
+            assert owner.request.read_bytes() == b''
+            assert not third.acquire()
+            assert owner.request.stat().st_ino == identity
+            assert owner.request.exists() and owner.fd is not None
+            replace.assert_not_called()
+        owner.watch(shown.set)
+        assert shown.wait(2) and not owner.request.exists()
+    finally:
+        owner.close()
+        second.close()
+        third.close()
+
+
+@pytest.mark.parametrize('kind', ['directory', 'oversized', 'symlink', 'hardlink', 'permissions'])
+def test_abnormal_pending_request_is_rejected_without_modifying_target(tmp_path, kind):
+    if os.name == 'nt' and kind in {'symlink', 'hardlink', 'permissions'}:
+        pytest.skip('POSIX链接创建与文件权限检查')
+    owner, duplicate = DesktopInstance(tmp_path), DesktopInstance(tmp_path)
+    assert owner.acquire()
+    external = tmp_path / 'external'
+    external.write_bytes(b'keep')
+    try:
+        if kind == 'directory':
+            owner.request.mkdir()
+        elif kind == 'symlink':
+            owner.request.symlink_to(external)
+        elif kind == 'hardlink':
+            os.link(external, owner.request)
+        else:
+            owner.request.write_bytes(b'x' * (1025 if kind == 'oversized' else 1))
+            owner.request.chmod(0o600 if kind == 'oversized' else 0o644)
+        before = owner.request.lstat()
+        with pytest.raises(DesktopInstanceError, match='请求文件'):
+            duplicate.acquire()
+        assert owner.request.lstat().st_ino == before.st_ino
+        assert external.read_bytes() == b'keep'
+    finally:
+        owner.close()
+        duplicate.close()
+
+
+def test_watch_rejects_link_without_reading_or_unlinking_it(tmp_path):
+    if os.name == 'nt':
+        pytest.skip('创建符号链接需要Windows额外权限')
+    owner = DesktopInstance(tmp_path)
+    assert owner.acquire()
+    external = tmp_path / 'external'
+    external.write_bytes(b'keep')
+    owner.request.symlink_to(external)
+    shown = Mock()
+    try:
+        owner.watch(shown)
+        time.sleep(0.3)
+        shown.assert_not_called()
+        assert owner.request.is_symlink() and external.read_bytes() == b'keep'
+    finally:
+        owner.close()
+
+
+def windows_error(code):
+    error = PermissionError(errno.EACCES, 'Windows删除中的请求文件')
+    error.winerror = code
+    return error
+
+
+def fake_request_clock(monkeypatch):
+    elapsed = [0.0]
+    monkeypatch.setattr(desktop, 'monotonic', lambda: elapsed[0])
+    monkeypatch.setattr(desktop, 'sleep', lambda duration: elapsed.__setitem__(0, elapsed[0] + duration))
+    monkeypatch.setattr(desktop.sys, 'platform', 'win32')
+    return elapsed
+
+
+def test_pending_consumed_between_exclusive_open_and_lstat_is_republished(tmp_path, monkeypatch):
+    owner, duplicate = DesktopInstance(tmp_path), DesktopInstance(tmp_path)
+    assert owner.acquire()
+    original_open = os.open
+    raced = []
+    def opening(path, flags, mode=0o777):
+        if Path(path) == owner.request and not raced:
+            raced.append(True)
+            raise FileExistsError(errno.EEXIST, '请求已被watch消费')
+        return original_open(path, flags, mode)
+    monkeypatch.setattr(desktop.os, 'open', opening)
+    try:
+        assert not duplicate.acquire()
+        assert raced and owner.request.exists()
+    finally:
+        owner.close()
+        duplicate.close()
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='POSIX允许watch在新descriptor关闭前unlink')
+def test_new_marker_consumed_before_fstat_does_not_fail_or_republish(tmp_path, monkeypatch):
+    owner, duplicate = DesktopInstance(tmp_path), DesktopInstance(tmp_path)
+    assert owner.acquire()
+    original_open = os.open
+    requests = []
+    def opening(path, flags, mode=0o777):
+        descriptor = original_open(path, flags, mode)
+        if Path(path) == owner.request:
+            requests.append(path)
+            owner.request.unlink()
+            assert os.fstat(descriptor).st_nlink == 0
+        return descriptor
+    monkeypatch.setattr(desktop.os, 'open', opening)
+    try:
+        assert not duplicate.acquire()
+        assert len(requests) == 1 and not owner.request.exists() and duplicate.fd is None
+    finally:
+        owner.close()
+        duplicate.close()
+
+
+def test_windows_deleting_request_recovers_without_replacement(tmp_path, monkeypatch):
+    owner, duplicate = DesktopInstance(tmp_path), DesktopInstance(tmp_path)
+    assert owner.acquire()
+    elapsed = fake_request_clock(monkeypatch)
+    original_open = os.open
+    failures = [5, 32, 33]
+    def opening(path, flags, mode=0o777):
+        if Path(path) == owner.request and failures:
+            raise windows_error(failures.pop(0))
+        return original_open(path, flags, mode)
+    monkeypatch.setattr(desktop.os, 'open', opening)
+    try:
+        assert not duplicate.acquire()
+        assert not failures and 0 < elapsed[0] <= 1
+        assert owner.request.exists() and owner.request.read_bytes() == b''
+    finally:
+        owner.close()
+        duplicate.close()
+
+
+def test_windows_deleting_request_failure_is_bounded_and_reported(tmp_path, monkeypatch):
+    owner, duplicate = DesktopInstance(tmp_path), DesktopInstance(tmp_path)
+    assert owner.acquire()
+    elapsed = fake_request_clock(monkeypatch)
+    original_open = os.open
+    calls = []
+    def opening(path, flags, mode=0o777):
+        if Path(path) == owner.request:
+            calls.append(path)
+            raise windows_error(32)
+        return original_open(path, flags, mode)
+    monkeypatch.setattr(desktop.os, 'open', opening)
+    try:
+        with pytest.raises(DesktopInstanceError) as error:
+            duplicate.acquire()
+        assert error.value.__cause__.winerror == 32
+        assert elapsed[0] == 1 and len(calls) <= 52
+        assert not owner.request.exists() and duplicate.fd is None
+    finally:
+        owner.close()
+        duplicate.close()
+
+
+@pytest.mark.parametrize('code', [None, 87])
+def test_other_permission_errors_are_not_retried(tmp_path, monkeypatch, code):
+    owner, duplicate = DesktopInstance(tmp_path), DesktopInstance(tmp_path)
+    assert owner.acquire()
+    elapsed = fake_request_clock(monkeypatch)
+    original_open = os.open
+    failure = PermissionError(errno.EACCES, '权限失败') if code is None else windows_error(code)
+    def opening(path, flags, mode=0o777):
+        if Path(path) == owner.request:
+            raise failure
+        return original_open(path, flags, mode)
+    monkeypatch.setattr(desktop.os, 'open', opening)
+    try:
+        with pytest.raises(DesktopInstanceError) as error:
+            duplicate.acquire()
+        assert error.value.__cause__ is failure and elapsed[0] == 0
+    finally:
+        owner.close()
+        duplicate.close()
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX 私有目录及符号链接契约")
