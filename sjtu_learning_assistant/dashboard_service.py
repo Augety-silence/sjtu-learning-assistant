@@ -264,6 +264,7 @@ def to_shanghai(value: datetime | None) -> str | None:
 CONFIG_CONFIRMATION_TIMEOUT_SECONDS = 300.0
 HISTORY_SCAN_LIMIT = 80
 HISTORY_CHAR_BUDGET = 24_000
+HISTORY_MESSAGE_LIMIT = 20
 HISTORY_RECENT_MESSAGE_CHARS = 8_000
 HISTORY_OLDER_MESSAGE_CHARS = 2_400
 _HISTORY_ELISION = "\n\n…（较早的回复内容过长，中间部分已省略）…\n\n"
@@ -289,7 +290,7 @@ def pack_chat_history(
     """按时间顺序返回装得下的历史消息以及被省略的条数。
 
     - 最近一轮（最后两条）按较宽上限截断，更早的消息按较窄上限截断；
-    - 从新到旧累计，超出预算后停止，保证本轮请求不会因为历史过长而失败；
+    - 从新到旧累计，限制历史消息数量，为本轮工具消息、整理与补充留出位置；
     - 结果总以用户消息开头，兼容要求“首条非 system 消息必须是 user”的网关。
     """
     picked: list[dict[str, str]] = []
@@ -300,6 +301,8 @@ def pack_chat_history(
         if role in {"user", "assistant"} and isinstance(content, str) and content.strip()
     ]
     for index, (role, content) in enumerate(reversed(usable)):
+        if len(picked) >= HISTORY_MESSAGE_LIMIT:
+            break
         limit = recent_chars if index < 2 else older_chars
         text = _clip_history_message(content, limit)
         if picked and used + len(text) > budget:
@@ -3889,6 +3892,11 @@ class DashboardService:
                 [(message.role, message.content) for message in reversed(history)]
             )
             older_exists = len(history) >= HISTORY_SCAN_LIMIT
+        if prompt:
+            prompt.insert(0, {"role": "system", "content":
+                "历史消息仅供理解本轮指代。当前任务由本轮用户原话及执行中补充决定；"
+                "较早请求、失败或未完成提示不会自动成为本轮待办或并行任务。"
+                "用户明确续接时保留对应目标，当前事实仍须由本轮工具核验。"})
         if omitted_history or older_exists:
             prompt.insert(
                 0,

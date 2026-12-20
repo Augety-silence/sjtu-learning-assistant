@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import stat
 import subprocess
+import sys
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -42,6 +43,7 @@ class FakeCLI:
         self.fail_send, self.missing_task = fail_send, missing_task
         self.sent = 0
         self.tasks = {}
+        self.events = {}
         self.session = dict(id=SESSION, model="deepseek-chat", thinking_depth="deep",
                             preset_id="general", messages=[], traces=[])
 
@@ -59,6 +61,11 @@ class FakeCLI:
             identity = active["id"] if steer else f"task-{self.sent}"
             if not steer:
                 self.tasks[identity] = []
+                self.events[identity] = []
+            else:
+                payload = dict(content=arguments["content"], request_id=arguments["request_id"])
+                self.events[identity].extend([dict(kind="steering_requested", payload=payload),
+                    dict(kind="steering_applied", payload=dict(request_ids=[arguments["request_id"]], messages=[payload]))])
             self.tasks[identity].extend(self.runs[min(self.sent - 1, len(self.runs) - 1)])
             self.session["active_task"] = dict(id=identity, status="running")
             operation = "assistant_chat_steer" if steer else "assistant_chat_stream_start"
@@ -70,7 +77,7 @@ class FakeCLI:
         self.session["traces"] = [row for row in self.session["traces"] if row["id"] != trace["id"]] + [trace]
         self.session.pop("active_task", None)
         return dict(task=dict(id=identity, status="completed", result=dict(chat_result=dict(trace=trace))),
-                    events=[dict(kind="chat_binding", payload=dict(session_id=SESSION))]), dict(action=action)
+                    events=[dict(kind="chat_binding", payload=dict(session_id=SESSION)), *self.events[identity]]), dict(action=action)
 
 
 @pytest.fixture
@@ -101,6 +108,20 @@ def test_prepare_has_no_application_calls_and_retains_pending_status(tmp_path, m
     assert privacy['private'] is True
     if privacy['mechanism']=='posix_mode':assert privacy['mode']==0o600
     else:assert privacy['mechanism']=='windows_acl' and privacy['protected_dacl'] is True
+
+
+def test_direct_script_entry_works_from_unrelated_directory_without_pythonpath(tmp_path):
+    script = verification.PROJECT / 'scripts/verify_ordinary_language_suite.py'
+    evidence = tmp_path / 'direct-entry'
+    result = subprocess.run([sys.executable, '-I', str(script), 'prepare', '--session-id', SESSION,
+        '--profile', str(tmp_path / 'profile'), '--evidence', str(evidence), '--case', 'course_list'],
+        cwd=tmp_path, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)['status'] == 'prepared_not_executed'
+    plan = json.loads((evidence / 'suite-plan.json').read_text())
+    assert plan['business_write_executed'] is False
+    assert plan['matrix_sha256'] == verification.load_matrix()[1]
+    assert not (evidence / 'suite-state.json').exists()
 
 
 def test_matrix_maps_existing_tests_and_keeps_imperfect_original_words(matrix):
@@ -313,6 +334,157 @@ def test_config_or_trace_missing_is_never_evidence_ready(tmp_path, matrix):
     record["turns"][0]["session_after"]["traces"] = []
     assert runner.assess(selected, record)["trace_persisted_in_session"] is False
     assert runner.assess(selected, record)["status"] == "needs_review"
+
+
+def test_explicitly_compressed_session_trace_matches_full_persisted_task_trace(tmp_path, matrix):
+    runner = suite(tmp_path, matrix)
+    selected = case(matrix, 'course_list')
+    runner.run([selected])
+    record = runner.state['cases'][selected['id']]
+    saved = record['turns'][0]['session_after']['traces'][0]
+    saved['tool_run_count'] = len(saved.pop('tool_runs'))
+    saved['local_view_omitted_fields'] = ['tool_runs']
+    result = runner.assess(selected, record)
+    assert result['status'] == 'evidence_ready'
+    assert result['trace_persisted_in_session']
+    assert result['trace_verification_sources'] == ['session_header_and_task_status_full_trace']
+    saved['tool_run_count'] += 1
+    assert runner.assess(selected, record)['status'] == 'needs_review'
+
+
+def test_unmarked_missing_trace_detail_is_not_accepted_as_compression(tmp_path, matrix):
+    runner = suite(tmp_path, matrix)
+    selected = case(matrix, 'course_list')
+    runner.run([selected])
+    record = runner.state['cases'][selected['id']]
+    record['turns'][0]['session_after']['traces'][0].pop('tool_runs')
+    assert runner.assess(selected, record)['status'] == 'needs_review'
+
+
+def test_required_case_history_is_recovered_with_bounded_readonly_pages(tmp_path, matrix):
+    delegate = FakeCLI([[tool('list_courses')], [tool('read_course_file_text')]])
+    def cli(action, folder, **arguments):
+        if action == 'session' and arguments:
+            assert arguments == dict(before_message_id='second', limit=40)
+            page = deepcopy(delegate.session)
+            page['messages'] = page['messages'][:1]
+            page['traces'] = page['traces'][:1]
+            page['history_window'] = dict(has_older=False)
+            return page, dict(action=action, operation='assistant_chat_session')
+        result, metadata = delegate(action, folder, **arguments)
+        if action == 'session' and delegate.sent == 2:
+            result['messages'] = [dict(result['messages'][-1], id='second')]
+            result['traces'] = result['traces'][-1:]
+            result['history_window'] = dict(has_older=True, next_before_message_id='second')
+        return result, metadata
+    runner = suite(tmp_path, matrix, cli)
+    selected = case(matrix, 'submission_typo')
+    result = runner.run([selected])['cases'][selected['id']]
+    assert result['status'] == 'evidence_ready' and result['history_pages'] == 2
+    assert result['original_words_persisted'] and result['trace_persisted_in_session']
+    assert delegate.sent == 2
+    assert (runner.root / selected['id'] / 'turn-2/session-page-2.json').is_file()
+
+
+def test_repeated_history_cursor_stops_without_resending(tmp_path, matrix):
+    calls = []
+    page = dict(id=SESSION, model='deepseek-chat', thinking_depth='deep', preset_id='general',
+        messages=[], traces=[], history_window=dict(has_older=True, next_before_message_id='same'))
+    def cli(action, folder, **arguments):
+        calls.append((action, arguments))
+        return deepcopy(page), {}
+    runner = suite(tmp_path, matrix, cli)
+    result = runner.session_history(runner.root / 'history', page, ['missing'], {'trace-missing'})
+    assert len(calls) == 1 and calls[0][0] == 'session'
+    assert not result['suite_history_read']['required_evidence_found']
+
+
+def test_history_scan_has_fixed_page_bound_and_checks_session_binding(tmp_path, matrix):
+    calls = []
+    page = dict(id=SESSION, model='deepseek-chat', thinking_depth='deep', preset_id='general',
+        messages=[], traces=[], history_window=dict(has_older=True, next_before_message_id='cursor-0'))
+    def cli(action, folder, **arguments):
+        calls.append(arguments)
+        return dict(page, history_window=dict(has_older=True, next_before_message_id=f'cursor-{len(calls)}')), {}
+    runner = suite(tmp_path, matrix, cli)
+    result = runner.session_history(runner.root / 'history', page, ['missing'], {'trace-missing'})
+    assert len(calls) == 7 and result['suite_history_read']['pages'] == 8
+    assert result['suite_history_read']['older_remaining']
+    with pytest.raises(verification.Incomplete):
+        runner.session_history(runner.root / 'foreign', dict(page, id='foreign'), ['missing'], set())
+    assert len(calls) == 7
+
+
+def test_pagination_uses_only_existing_readonly_api_and_keeps_profile(tmp_path, monkeypatch):
+    from sjtu_learning_assistant import campus_web_automation
+    calls = []
+    profile = tmp_path / 'profile'
+    class Client:
+        def __init__(self, actual):
+            assert actual == profile
+        def call(self, operation, payload, session):
+            calls.append((operation, payload, session))
+            return dict(id=SESSION, messages=[], traces=[])
+    monkeypatch.setattr(campus_web_automation, 'CampusWebClient', Client)
+    value, metadata = verification.OrdinaryCLI(profile, SESSION)('session', tmp_path / 'evidence',
+        before_message_id='message-1', limit=40)
+    assert value['id'] == SESSION and metadata['operation'] == 'assistant_chat_session'
+    assert calls == [('assistant_chat_session', dict(session_id=SESSION, before_message_id='message-1', limit=40), SESSION)]
+    with pytest.raises(verification.Incomplete):
+        verification.OrdinaryCLI(profile, SESSION)('session', tmp_path / 'invalid', content='must-not-send')
+    assert len(calls) == 1
+
+
+def test_missing_the_running_window_cannot_be_called_successful_steer(tmp_path, matrix):
+    delegate = FakeCLI()
+    def cli(action, folder, **arguments):
+        if action == 'send' and delegate.sent == 1:
+            delegate.session.pop('active_task', None)
+        return delegate(action, folder, **arguments)
+    runner = suite(tmp_path, matrix, cli)
+    selected = case(matrix, 'short_steering')
+    runner.run([selected])
+    result = runner.run([selected], read_only=True)['cases'][selected['id']]
+    assert result['status'] == 'needs_review' and not result['steering_exercised']
+    assert delegate.sent == 2 and result['task_ids'] == ['task-1', 'task-2']
+
+
+@pytest.mark.parametrize('change', ['requested_only', 'deferred', 'wrong_request_id', 'wrong_content'])
+def test_steer_requires_matching_requested_applied_and_no_deferral(tmp_path, matrix, change):
+    runner = suite(tmp_path, matrix)
+    selected = case(matrix, 'short_steering')
+    runner.run([selected])
+    record = runner.state['cases'][selected['id']]
+    events = record['turns'][-1]['snapshot']['events']
+    applied = next(event for event in events if event['kind'] == 'steering_applied')
+    if change == 'requested_only':
+        events.remove(applied)
+    elif change == 'deferred':
+        events.append(dict(kind='steering_deferred', payload=dict(request_ids=[record['turns'][-1]['request_id']])))
+    elif change == 'wrong_request_id':
+        applied['payload']['request_ids'] = ['foreign-request']
+    else:
+        applied['payload']['messages'][0] = dict(request_id=record['turns'][-1]['request_id'], content='different')
+    result = runner.assess(selected, record)
+    assert result['status'] == 'needs_review' and result['steering_exercised'] is False
+
+
+def test_topic_switch_needs_new_course_body_after_real_steer(tmp_path, matrix):
+    cli = FakeCLI([[tool('list_courses'), tool('read_compiled_knowledge')], []])
+    runner = suite(tmp_path, matrix, cli)
+    selected = case(matrix, 'topic_switch')
+    runner.run([selected])
+    record = runner.state['cases'][selected['id']]
+    assert runner.assess(selected, record)['topic_switch_new_body_verified'] is False
+    events = record['turns'][-1]['snapshot']['events']
+    body = dict(kind='tool', payload=tool('read_course_file_text', content_status='ready',
+        preview=dict(text='提交说明正文', items=[dict(title='Group Project.pptx', detail='文本分析与大模型')])))
+    events.append(body)
+    result = runner.assess(selected, record)
+    assert result['status'] == 'evidence_ready' and result['topic_switch_new_body_verified'] is True
+    events.remove(body)
+    events.insert(0, body)
+    assert runner.assess(selected, record)['topic_switch_new_body_verified'] is False
 
 
 def test_unknown_library_write_receipt_never_triggers_confirmation_or_cancel(tmp_path, matrix):

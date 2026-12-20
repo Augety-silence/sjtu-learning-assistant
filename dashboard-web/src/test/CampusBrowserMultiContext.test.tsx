@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -143,10 +144,114 @@ it("已打开页面在菜单切换，保留原页面并复用上下文", async (
   );
 });
 
-it("恢复隐藏业务先呈现页面，再复用原导航", async () => {
-  invoke.mockResolvedValue({
+it("隐藏业务由用户显式恢复侧栏，切页保留原展示模式", async () => {
+  let status = {
     ...capability(),
     contexts: [library, { ...transcription, surface_mode: "hidden" }],
+  };
+  invoke.mockImplementation(async (name: string) => {
+    if (name === "campus_web_present")
+      status = {
+        ...capability(),
+        contexts: [library, { ...transcription, surface_mode: "embedded" }],
+      };
+    return status;
+  });
+  render(
+    <AIBrowserPanel
+      websiteRequest={{ site: "library_seat", profile: "default" }}
+      onClose={() => {}}
+      busy={false}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "浏览器选项" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "切换到交大转录" }),
+  );
+  await screen.findByText("网页已隐藏");
+  expect(invoke).not.toHaveBeenCalledWith(
+    "campus_web_present",
+    expect.anything(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "回到侧栏" }));
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("campus_web_present", {
+      site: "transcribe",
+      profile: "default",
+      mode: "embedded",
+    }),
+  );
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await waitFor(() => expect(screen.queryByText("网页已隐藏")).toBeNull());
+  expect(invoke).not.toHaveBeenCalledWith(
+    "campus_web_navigate",
+    expect.objectContaining({ site: "transcribe" }),
+  );
+});
+
+it.each([
+  ["embedded", false],
+  ["hidden", false],
+  ["embedded", true],
+] as const)(
+  "旧 %s 快照切页不能覆盖刚打开的独立窗口（请求标记 %s）",
+  async (surfaceMode, requestedWindow) => {
+    let status = {
+      ...capability(),
+      contexts: [library, { ...transcription, surface_mode: surfaceMode }],
+    };
+    invoke.mockImplementation(async (name: string) => {
+      if (name === "campus_web_activate") status = capability();
+      return status;
+    });
+    render(
+      <AIBrowserPanel
+        websiteRequest={{ site: "library_seat", profile: "default" }}
+        onClose={() => {}}
+        busy={false}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "浏览器选项" }));
+    const switchPage = await screen.findByRole("button", {
+      name: "切换到交大转录",
+    });
+    if (requestedWindow)
+      act(() => setBrowserWindowRequested("default", true, "transcribe"));
+    fireEvent.click(switchPage);
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "选择校内平台" }).textContent,
+      ).toContain("交大转录"),
+    );
+    expect(invoke).toHaveBeenCalledWith("campus_web_activate", {
+      site: "transcribe",
+      profile: "default",
+    });
+    expect(invoke).not.toHaveBeenCalledWith(
+      "campus_web_present",
+      expect.anything(),
+    );
+    expect(invoke).not.toHaveBeenCalledWith("campus_web_open", {
+      site: "transcribe",
+      profile: "default",
+    });
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await screen.findByText("网页已在独立窗口打开");
+    expect(invoke).not.toHaveBeenCalledWith(
+      "campus_web_present",
+      expect.anything(),
+    );
+  },
+);
+
+it("嵌入业务切页依靠挂载复用页面，不重复改变展示模式", async () => {
+  invoke.mockResolvedValue({
+    ...capability(),
+    contexts: [library, { ...transcription, surface_mode: "embedded" }],
   });
   render(
     <AIBrowserPanel
@@ -160,15 +265,17 @@ it("恢复隐藏业务先呈现页面，再复用原导航", async () => {
     await screen.findByRole("button", { name: "切换到交大转录" }),
   );
   await waitFor(() =>
-    expect(invoke).toHaveBeenCalledWith("campus_web_present", {
-      site: "transcribe",
-      profile: "default",
-      mode: "embedded",
-    }),
+    expect(
+      screen.getByRole("button", { name: "选择校内平台" }).textContent,
+    ).toContain("交大转录"),
+  );
+  expect(invoke).toHaveBeenCalledWith(
+    "campus_web_mount",
+    expect.objectContaining({ site: "transcribe", detached: false }),
   );
   expect(invoke).not.toHaveBeenCalledWith(
-    "campus_web_navigate",
-    expect.objectContaining({ site: "transcribe" }),
+    "campus_web_present",
+    expect.anything(),
   );
 });
 

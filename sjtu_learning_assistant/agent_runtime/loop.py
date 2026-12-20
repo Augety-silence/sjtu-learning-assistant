@@ -70,6 +70,16 @@ _SYSTEM_PART_SEPARATOR = "\n\n"
 _TRUNCATED_MARKER = "…（上下文过长，已截断）"
 
 
+def _knowledge_progress_question(text: str) -> bool:
+    if re.search(r'重新|重试|继续|恢复|开始|启动|补齐|修复|暂停|停止|取消|全部弄|全量', text):
+        return False
+    if re.search(r'图书馆|会议室|研讨室|预约|问卷|邮箱|邮件|作业提交', text) or EXAM_QUESTION.search(text):
+        return False
+    return bool((re.search(r'知识库|wiki|转录', text, re.I)
+                 and re.search(r'进度|停|卡|漏|完成|剩|覆盖|多少|情况|状态', text))
+                or re.search(r'(?:编译|转换|精炼|总结|转录)进度', text))
+
+
 def with_search_links(content, sources):
     """只补充本轮工具实际返回的公开链接，不添加新的模型请求。"""
     links = []
@@ -517,7 +527,7 @@ class AgentLoop:
         if campus is None and not app_help and not config_requested and resolve_turn_scope([], text).web_only:
             return [], []
         external_only = any(word in text.casefold() for word in ('联网','网络搜索','互联网','网上','web search','online search','duckduckgo','bing')) and not any(word in text for word in ('本地','课件','资料库','作业'))
-        progress_query = any(word in text for word in ("索引", "编译进度", "转换进度", "精炼进度", "总结进度"))
+        progress_query = _knowledge_progress_question(text) or any(word in text for word in ("索引", "编译进度", "转换进度", "精炼进度", "总结进度"))
         if campus is not None and campus.site == 'community':
             official = None
         if config_requested:
@@ -847,6 +857,14 @@ class AgentLoop:
 
     @staticmethod
     def _followup_question(messages: list[dict[str, Any]], user_text: str) -> str:
+        if _knowledge_progress_question(user_text):
+            return user_text
+        if len(user_text) <= 160 and re.match(r'^(?:完成|未完成|卡住|哪些|还有|剩|分开|只|先|短|简短|说|进度|卡|停)', user_text.strip()):
+            previous = next((m['content'] for m in reversed(messages[:-1])
+                             if m.get('role') == 'user' and isinstance(m.get('content'), str)
+                             and m['content'].strip() != user_text.strip()), '')
+            if _knowledge_progress_question(previous):
+                return previous[:2000] + '\n追问：' + user_text
         from .facilities_intent import (is_facilities_request, library_seat_followup_requested,
             library_seat_context_requested, library_confirmation_requested, library_selection_requested)
         if (len(user_text) <= 160 and not is_facilities_request(user_text)
@@ -1113,6 +1131,9 @@ class AgentLoop:
             return (bool(re.search(r'(?:生成|制作|创建|输出|导出|保存为|编辑|修改|微调|generate|create|export).{0,30}(?:word|docx|pptx?|powerpoint|excel|xlsx)|(?:用|使用|采用)\s*(?:word|docx|pptx?|powerpoint|excel|xlsx).{0,20}(?:生成|制作|创建|输出|导出)', text, re.I))
                     and not bool(re.search(r'不要生成|不用生成|不生成|只(?:解释|介绍)|(?:如何|怎么|是否|能否).{0,10}(?:生成|制作|创建)', text)))
         def turn_scope(history, text):
+            if (_knowledge_progress_question(text) and 'get_knowledge_status' in self.preset.allowed_tools
+                    and 'get_knowledge_status' in self.tools.names):
+                return TurnScope('knowledge_progress', text)
             if office_request(text) and 'propose_office_document' in self.preset.allowed_tools and 'propose_office_document' in self.tools.names:
                 return TurnScope('office', text)
             from .facilities_intent import is_facilities_request, explicit_configuration_requested
@@ -1149,6 +1170,8 @@ class AgentLoop:
         user_history = [m for m in messages if m.get('role') == 'user' and isinstance(m.get('content'), str)]
         baseline_allowed = self.preset.allowed_tools
         def route_tools(value):
+            if value.kind == 'knowledge_progress':
+                return tuple(n for n in baseline_allowed if n in {'get_knowledge_status', 'get_app_guide'})
             if value.kind == 'mcp_configuration':
                 return tuple(n for n in baseline_allowed if n in MCP_CONFIG_TOOLS | {'list_skill_files','read_skill_file','run_skill_script','campus_web_open','campus_web_navigate','campus_web_read','campus_web_status','campus_web_download'})
             if value.kind == 'shuiyuan_read':
@@ -1203,6 +1226,9 @@ class AgentLoop:
         effective_question = scope.query if scope.web_only else self._followup_question(messages, user_text)
         time_hint = self._time_hint()
         selected_system = self.core_prompt[:SYSTEM_MESSAGE_CHAR_BUDGET - 4000] if scope.kind in {'campus_web', 'campus_survey', 'campus_facilities'} else self.system_prompt
+        if scope.kind == 'knowledge_progress':
+            selected_system = ('本轮只查询知识库、Wiki、课件 Markdown 与自动转录进度，以 get_knowledge_status 的实际状态回答。'
+                               '历史未完成课程问题不是本轮任务，不重新读取课程正文，不启动或重试后台任务。\n' + selected_system)
         if scope.kind == 'shuiyuan_read':
             selected_system += '\n' + shuiyuan_workflow_prompt(scope.query)
         if scope.kind == 'campus_survey':
@@ -1419,6 +1445,7 @@ class AgentLoop:
 
         def apply_steering():
             nonlocal definitions, finalizing, scope, allowed_tools, tool_definitions, catalog, knowledge_route, knowledge_repairs
+            nonlocal effective_question
             nonlocal steering_applied
             nonlocal library_read_start
             if steering_control is None:
@@ -1443,10 +1470,23 @@ class AgentLoop:
                 tool_definitions = deepcopy(definitions)
                 finalizing = False
             scope = new_scope
-            if scope.web_only or re.search(r"换.{0,5}课程|另一门|改问|替换.*问题", changes[-1]["content"]):
+            latest = changes[-1]["content"]
+            known_courses = [*knowledge_route.courses.values(), *knowledge_route.catalogs.values()]
+            named_before = {item.get("name") or item.get("course_name") for item in known_courses
+                            if (item.get("name") or item.get("course_name"))
+                            and (item.get("name") or item.get("course_name")) in effective_question}
+            named_after = {item.get("name") or item.get("course_name") for item in known_courses
+                           if (item.get("name") or item.get("course_name"))
+                           and (item.get("name") or item.get("course_name")) in new_question}
+            replaced = re.search(r"换.{0,5}课程|另一门|改问|替换.*问题|不看(?:这个|这门|上一门|上一个|原来)(?:了|的)?", latest)
+            if scope.web_only or scope.kind == 'knowledge_progress' or replaced or (named_after and named_before and named_after != named_before):
                 knowledge_route = KnowledgeRoute(set(allowed_tools) & getattr(self.tools, "names", frozenset()))
                 fallback_state["route"] = knowledge_route
                 knowledge_repairs = 0
+            # 检索与考试核验绑定最新有效问题；同主题补充保留已读证据和原预算。
+            effective_question = new_question
+            fallback_state["question"] = new_question
+            fallback_state["auto_topics"] = bool(EXAM_QUESTION.search(new_question))
             if scope.kind == 'shuiyuan_read':
                 conversation[0]['content'] = shuiyuan_workflow_prompt(scope.query) + '\n' + conversation[0]['content']
             if scope.kind == 'campus_survey':
@@ -1467,6 +1507,8 @@ class AgentLoop:
             for change in (changes[-1:] if scope.web_only else changes):
                 supplement = ('执行中的补充指令：保留此前任务和有效成果，按以下补充调整后续执行；'
                               '若明确取消或替换原目标，则遵循最新用户要求。\n' + change['content'])
+                if scope.kind == 'knowledge_progress':
+                    supplement += '\n本轮只查询知识库、Wiki、课件 Markdown 与自动转录进度；旧课程问题不是本轮任务，不读取课程正文、不启动或重试后台任务。'
                 if (scope.kind == 'campus_facilities' and change is changes[-1]
                         and scope.query != change['content']):
                     from .facilities_intent import library_write_requested

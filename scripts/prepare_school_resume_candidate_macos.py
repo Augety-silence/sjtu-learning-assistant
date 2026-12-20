@@ -49,6 +49,7 @@ TEST_PREFIXES = (
     "test_campus_library_retry_intent",
     "test_facilities_agent_integration",
     "test_assistant_local_api",
+    "test_steering_knowledge_binding",
 )
 GENERATED_PARTS = {"__pycache__", ".pytest_cache", "node_modules", "dist", "build"}
 ASSET_REUSE_CHANGES = frozenset({

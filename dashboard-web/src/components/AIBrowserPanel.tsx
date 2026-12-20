@@ -301,27 +301,13 @@ export function AIBrowserPanel({
     void action("campus_web_access", { mode: next }, () => setMode(next));
   const selectPage = async (next: string) => {
     if (!(await action("campus_web_activate", { site: next, profile }))) return;
-    const selected = campusBrowserContextState(snapshot, profile, next);
-    const applySelection = () => {
-      requestedSite.current = next;
-      openedSelection.current = `${profile}:${next}`;
-      actionContext.current = { active, site: next, profile };
-      setCommunityReading(false);
-      setSite(next);
-      writeBrowserPreference("sjtu.ai.browser-site", next);
-    };
-    if (
-      selected?.surface_mode === "window" ||
-      selected?.placement === "detached"
-    ) {
-      applySelection();
-    } else {
-      await action(
-        "campus_web_present",
-        { site: next, profile, mode: "embedded" },
-        applySelection,
-      );
-    }
+    // 切页保留原生展示模式；旧快照不能抢回 AI 刚打开的独立窗口。
+    requestedSite.current = next;
+    openedSelection.current = `${profile}:${next}`;
+    actionContext.current = { active, site: next, profile };
+    setCommunityReading(false);
+    setSite(next);
+    writeBrowserPreference("sjtu.ai.browser-site", next);
   };
   const closePage = async (next: string) => {
     if (!(await action("campus_web_close_context", { site: next, profile })))
@@ -647,10 +633,14 @@ export function AIBrowserPanel({
           hidden={communityReading && site === "community"}
           aria-label="内嵌校内网页"
         >
-          {detached ? (
+          {detached || state?.surface_mode === "hidden" ? (
             <div className="ai-browser-empty" role="status">
               <span>
-                {windowClosed ? "独立窗口已关闭" : "网页已在独立窗口打开"}
+                {state?.surface_mode === "hidden"
+                  ? "网页已隐藏"
+                  : windowClosed
+                    ? "独立窗口已关闭"
+                    : "网页已在独立窗口打开"}
               </span>
               <button
                 type="button"
