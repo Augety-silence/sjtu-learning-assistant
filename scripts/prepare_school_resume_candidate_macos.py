@@ -22,6 +22,7 @@ SOURCE_FILES = (
     "AGENT.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "requirements.txt",
     "requirements-dev.txt", "requirements-postgres.txt", "requirements-windows.txt",
     "alembic.ini", "pyproject.toml", "pytest.ini",
+    "docs/releases/ordinary-language-validation.json",
 )
 TEST_PREFIXES = (
     "test_recording_asr", "test_school_recording_backend", "test_automatic_content",
@@ -39,6 +40,8 @@ TEST_PREFIXES = (
     "test_library_booking_read_route", "test_library_existing_booking",
     "test_campus_web_macos", "test_campus_web_windows", "test_campus_web_session",
     "test_campus_web_sso", "test_campus_web_automation",
+    "test_campus_web_multicontext", "test_campus_web_native_contexts", "test_campus_web_storage_epoch",
+    "test_ordinary_language_suite",
     "test_campus_library_retry_intent",
     "test_facilities_agent_integration",
     "test_assistant_local_api",

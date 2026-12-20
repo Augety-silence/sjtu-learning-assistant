@@ -39,6 +39,118 @@ class CoreEvent:
 
 
 class WindowsCampusSelfTestTests(unittest.TestCase):
+    def test_delayed_shown_does_not_spend_the_core_initialization_budget(self):
+        clock = [0.0]
+        host = SimpleNamespace(webview=SimpleNamespace(CoreWebView2=None))
+        def shown_wait(timeout):
+            clock[0] = 9.0
+            return True
+        window = SimpleNamespace(events=SimpleNamespace(shown=SimpleNamespace(wait=shown_wait)))
+        budgets = []
+        def wait(predicate, timeout):
+            budgets.append(timeout)
+            if len(budgets) == 1:
+                self.assertTrue(predicate())
+                return
+            self.assertFalse(predicate())
+            self.assertEqual(20.0, timeout)
+            clock[0] += 15
+            host.webview.CoreWebView2 = object()
+            self.assertTrue(predicate())
+        with patch.object(native_test.time, 'monotonic', side_effect=lambda: clock[0]), \
+             patch.object(native_test, '_native_host', return_value=host), \
+             patch.object(native_test, '_on_ui', side_effect=lambda host, operation, diagnostics: operation()), \
+             patch.object(native_test, '_wait', side_effect=wait):
+            self.assertIs(host, native_test._await_host(window, native_test._Diagnostics(), timeout=20))
+        self.assertEqual([11.0, 20.0], budgets)
+        self.assertEqual(24.0, clock[0])
+
+    def test_observed_ensure_start_limits_core_wait_without_restarting_initialization(self):
+        clock = [0.0]
+        host = SimpleNamespace(webview=SimpleNamespace(CoreWebView2=None))
+        def shown_wait(timeout):
+            clock[0] = 9.0
+            return True
+        window = SimpleNamespace(events=SimpleNamespace(shown=SimpleNamespace(wait=shown_wait)))
+        diagnostics, trace = native_test._Diagnostics(), native_test._HostTrace()
+        trace.core_started = 1.0
+        budgets = []
+        def wait(predicate, timeout):
+            budgets.append(timeout)
+            if len(budgets) == 1:
+                self.assertTrue(predicate())
+                return
+            self.assertFalse(predicate())
+            self.assertEqual(12.0, timeout)
+            clock[0] += timeout
+            raise TimeoutError('synthetic finite core wait')
+        with patch.object(native_test.time, 'monotonic', side_effect=lambda: clock[0]), \
+             patch.object(native_test, '_native_host', return_value=host), \
+             patch.object(native_test, '_on_ui', side_effect=lambda host, operation, diagnostics: operation()), \
+             patch.object(native_test, '_wait', side_effect=wait), patch.object(sys, 'stdout', io.StringIO()), \
+             self.assertRaises(TimeoutError):
+            native_test._await_host(window, diagnostics, timeout=20, trace=trace)
+        self.assertEqual('host_core', diagnostics.stage)
+        self.assertEqual(21.0, clock[0])
+        self.assertEqual(21.0, trace.await_deadline)
+
+    def test_native_core_and_session_wait_use_their_production_phase_start(self):
+        host = object()
+        browser = SimpleNamespace(_core_initialization_started=2.0, _session_restore_started=8.0,
+            core=None, session_ready=False, stopping=False, clearing=False, phase='opening', session_pending=[])
+        budgets = []
+        def wait(predicate, timeout):
+            budgets.append(timeout)
+            self.assertFalse(predicate())
+            if len(budgets) == 1:browser.core = object()
+            else:browser.session_ready = True
+            self.assertTrue(predicate())
+        with patch.object(native_test.time, 'monotonic', return_value=10.0), \
+             patch.object(native_test, '_on_ui', side_effect=lambda host, operation, diagnostics: operation()), \
+             patch.object(native_test, '_wait', side_effect=wait), patch.object(native_test, '_trace'):
+            native_test._wait_native_core(host, browser, native_test._Diagnostics())
+            native_test._wait_native_session(host, browser, native_test._Diagnostics())
+        self.assertEqual([12.0, 10.0], budgets)
+
+    def test_preclose_core_failure_stops_host_wait_before_timeout(self):
+        event = CoreEvent()
+        host = SimpleNamespace(webview=SimpleNamespace(CoreWebView2=None, CoreWebView2InitializationCompleted=event))
+        shown = threading.Event()
+        shown.set()
+        window = SimpleNamespace(events=SimpleNamespace(shown=shown))
+        diagnostics = native_test._Diagnostics()
+        trace = native_test._HostTrace()
+        trace.snapshot_once = lambda *_: None
+        original_observe = trace.observe
+        def observe(host, diagnostics):
+            original_observe(host, diagnostics)
+            event.fire(SimpleNamespace(IsSuccess=False, InitializationException=RuntimeError('synthetic-private-text')))
+        trace.observe = observe
+        with patch.object(native_test, '_native_host', return_value=host), \
+             patch.object(native_test, '_on_ui', side_effect=lambda host, operation, diagnostics: operation()), \
+             patch.object(sys, 'stdout', io.StringIO()) as output:
+            with self.assertRaises(RuntimeError):
+                native_test._await_host(window, diagnostics, timeout=1, trace=trace)
+        self.assertTrue(trace.core_initialization_failed)
+        self.assertEqual('host_core', diagnostics.stage)
+        self.assertNotIn('synthetic-private-text', output.getvalue())
+
+    def test_postclose_abort_does_not_become_preclose_core_failure(self):
+        event = CoreEvent()
+        host = SimpleNamespace(webview=SimpleNamespace(CoreWebView2=None, CoreWebView2InitializationCompleted=event))
+        diagnostics = native_test._Diagnostics()
+        trace = native_test._HostTrace()
+        trace.observe(host, diagnostics)
+        diagnostics.mark('host_core')
+        diagnostics.failed(TimeoutError('synthetic-private-text'))
+        trace.after_close = True
+        with patch.object(sys, 'stdout', io.StringIO()) as output:
+            event.fire(SimpleNamespace(IsSuccess=False, InitializationException=RuntimeError('synthetic-private-text')))
+        self.assertFalse(trace.core_initialization_failed)
+        self.assertEqual('host_core', diagnostics.failure_stage)
+        self.assertEqual('TimeoutError', diagnostics.error_type)
+        self.assertNotIn('synthetic-private-text', output.getvalue())
+
     def test_initial_snapshot_excludes_private_text_and_limits_counters(self):
         browser=SimpleNamespace(core=object(),session_ready=True,stopping=False,clearing=False,
             phase='loaded',session_pending=[{}]*40,url='https://private.invalid/?token=private-cookie')
@@ -57,7 +169,9 @@ class WindowsCampusSelfTestTests(unittest.TestCase):
     def test_session_ready_is_required_before_first_navigation_budget_starts(self):
         browser=SimpleNamespace(core=None,session_ready=False,stopping=False,clearing=False,
             phase='opening',session_pending=[])
-        def wait(predicate):
+        def wait(predicate, timeout):
+            self.assertGreater(timeout, 11)
+            self.assertLessEqual(timeout, 12)
             self.assertFalse(predicate())
             browser.core=object()
             self.assertFalse(predicate())
@@ -283,7 +397,7 @@ class WindowsCampusSelfTestTests(unittest.TestCase):
              patch.object(sys, "stdout", output):
             self.assertIs(host, native_test._await_host(window, diagnostics, timeout=0.1, trace=trace))
         events = [json.loads(line) for line in output.getvalue().splitlines()]
-        self.assertEqual(["await_started", "shown", "host_resolved", "host_core_available", "host_core_ready"],
+        self.assertEqual(["await_started", "shown", "host_resolved", "core_await_started", "host_core_available", "host_core_ready"],
                          [value["stage"] for value in events])
         self.assertTrue(all(value["success"] is True for value in events))
         self.assertIsNone(trace.handler)

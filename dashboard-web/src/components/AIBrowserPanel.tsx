@@ -16,6 +16,8 @@ import {
   browserProfilePresentation,
   browserWindowRequested,
   type CampusBrowserCapability,
+  campusBrowserContextState,
+  setBrowserWindowRequested,
 } from "@/lib/campusBrowserPresentation";
 import {
   readBrowserPreference,
@@ -40,10 +42,11 @@ type PageState = {
     missing_create_control: boolean;
   };
 };
-type Snapshot = Omit<CampusBrowserCapability, "states"> & {
+type Snapshot = Omit<CampusBrowserCapability, "states" | "contexts"> & {
   supported: boolean;
   sites: { id: string; label: string; url: string }[];
   states: PageState[];
+  contexts?: PageState[];
   access_mode?: string;
 };
 const initialSites = aiWebsites;
@@ -113,7 +116,15 @@ export function AIBrowserPanel({
     if (!active || communityReading) setOptionsOpen(false);
   }, [active, communityReading]);
   const optionsTrigger = useRef<HTMLButtonElement>(null);
-  const state = snapshot?.states.find((s) => s.profile === profile);
+  const state = campusBrowserContextState(snapshot, profile, site) as
+    | PageState
+    | undefined;
+  const openedPages = (snapshot?.contexts || []).filter(
+    (page) =>
+      page.profile === profile &&
+      typeof page.site === "string" &&
+      !["closed", "failed"].includes(page.phase),
+  );
   const currentUrl =
     state?.display_url ||
     state?.url ||
@@ -196,8 +207,9 @@ export function AIBrowserPanel({
     }
     if (!active || next === "community") return;
     if (
-      browserWindowRequested(account) ||
-      browserProfilePresentation(snapshot, account) === "detached"
+      browserWindowRequested(account, next) ||
+      browserProfilePresentation(snapshot, account, null, true, next) ===
+        "detached"
     )
       return;
     const selection = `${account}:${next}`;
@@ -258,7 +270,14 @@ export function AIBrowserPanel({
       }
       setSnapshot(value);
       if (value.access_mode) setMode(value.access_mode);
-      const current = value.states.find((s) => s.profile === profile);
+      const foregroundSite = value.foreground?.[profile];
+      const current = campusBrowserContextState(
+        value,
+        profile,
+        requestedSite.current ||
+          foregroundSite ||
+          (value.contexts ? site : undefined),
+      ) as PageState | undefined;
       if (requestedSite.current && current?.site !== requestedSite.current)
         return;
       requestedSite.current = null;
@@ -280,6 +299,49 @@ export function AIBrowserPanel({
   }, [site, onCommunityChange]);
   const chooseMode = (next: string) =>
     void action("campus_web_access", { mode: next }, () => setMode(next));
+  const selectPage = async (next: string) => {
+    if (!(await action("campus_web_activate", { site: next, profile }))) return;
+    const selected = campusBrowserContextState(snapshot, profile, next);
+    const applySelection = () => {
+      requestedSite.current = next;
+      openedSelection.current = `${profile}:${next}`;
+      actionContext.current = { active, site: next, profile };
+      setCommunityReading(false);
+      setSite(next);
+      writeBrowserPreference("sjtu.ai.browser-site", next);
+    };
+    if (
+      selected?.surface_mode === "window" ||
+      selected?.placement === "detached"
+    ) {
+      applySelection();
+    } else {
+      await action(
+        "campus_web_present",
+        { site: next, profile, mode: "embedded" },
+        applySelection,
+      );
+    }
+  };
+  const closePage = async (next: string) => {
+    if (!(await action("campus_web_close_context", { site: next, profile })))
+      return;
+    setBrowserWindowRequested(profile, false, next);
+    setSnapshot(
+      (previous) =>
+        previous && {
+          ...previous,
+          contexts: previous.contexts?.filter(
+            (page) => page.profile !== profile || page.site !== next,
+          ),
+        },
+    );
+    if (next === site) {
+      const remaining = openedPages.find((page) => page.site !== next);
+      if (remaining) await selectPage(remaining.site);
+      else onClose();
+    }
+  };
   const detached = browser.presentation === "detached";
   const windowClosed = detached && state?.phase === "closed";
   return (
@@ -448,6 +510,40 @@ export function AIBrowserPanel({
                 {phaseLabels[state?.phase || ""] ||
                   authLabels[state?.auth || "unknown"]}
               </p>
+              {openedPages.length > 0 && (
+                <section
+                  className="ai-browser-open-pages"
+                  aria-label="已打开页面"
+                >
+                  <span>已打开页面</span>
+                  {openedPages.map((page) => {
+                    const label =
+                      (snapshot?.sites || initialSites).find(
+                        (item) => item.id === page.site,
+                      )?.label || page.site;
+                    return (
+                      <div key={page.site}>
+                        <button
+                          type="button"
+                          aria-label={`切换到${label}`}
+                          aria-pressed={page.site === site}
+                          onClick={() => void selectPage(page.site)}
+                        >
+                          {label}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`关闭${label}页面`}
+                          title={`关闭${label}页面`}
+                          onClick={() => void closePage(page.site)}
+                        >
+                          <X size={15} />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </section>
+              )}
               <label>
                 校内平台
                 <select

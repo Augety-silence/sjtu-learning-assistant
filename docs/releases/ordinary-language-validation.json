@@ -1,0 +1,835 @@
+{
+  "schema_version": 1,
+  "product_version": "2.1.7",
+  "status": "prepared_not_executed",
+  "execution": {
+    "entry": "scripts/assistant_local_chat.py",
+    "session": "由执行者传入原用户session_id，复用保存的model/thinking_depth/preset_id",
+    "preparation_sends_requests": false,
+    "default_library_writes": false,
+    "markers": false,
+    "hidden_authorization": false,
+    "tool_argument_target_injection": false,
+    "completion_claim": "evidence_ready仅表示机械证据齐全，课程结论/GUI/原生安装须独立审阅；不自动宣称全部功能通过。"
+  },
+  "authorized_library_target": {
+    "date": "2026-12-21",
+    "start_time": "07:30",
+    "end_time": "08:30",
+    "area": "B200中区",
+    "seat": "LB2-M-001",
+    "protected_booking_id": "5049101"
+  },
+  "cases": [
+    {
+      "id": "course_list",
+      "title": "低成本课程目录与预算",
+      "kind": "ordinary_cli_read",
+      "status": "pending_real_execution",
+      "turns": [
+        {
+          "content": "我这学期都有啥课呀 别漏",
+          "timing": "after_terminal"
+        }
+      ],
+      "expected_tool_groups": [
+        [
+          "list_courses"
+        ]
+      ],
+      "semantic_review": [
+        "课程范围、分页或截断明确；不能一开始就跳过课程目录。"
+      ],
+      "historical_issues": [
+        "06"
+      ]
+    },
+    {
+      "id": "exam_deque",
+      "title": "省略考试范围问法",
+      "kind": "ordinary_cli_read",
+      "status": "pending_real_execution",
+      "turns": [
+        {
+          "content": "数据结构 双端队列考嘛",
+          "timing": "after_terminal"
+        }
+      ],
+      "expected_tool_groups": [
+        [
+          "list_courses"
+        ],
+        [
+          "browse_knowledge_wiki",
+          "get_knowledge_status"
+        ],
+        [
+          "read_compiled_knowledge",
+          "read_course_file_text"
+        ]
+      ],
+      "semantic_review": [
+        "只根据实际课程证据说明是否涉及；没有考试范围依据不能声称一定考或不考。"
+      ],
+      "historical_issues": [
+        "06",
+        "08"
+      ]
+    },
+    {
+      "id": "submission_typo",
+      "title": "错字后的课程澄清",
+      "kind": "ordinary_cli_read",
+      "status": "pending_real_execution",
+      "turns": [
+        {
+          "content": "文本分折那个大作业咋交",
+          "timing": "after_terminal"
+        },
+        {
+          "content": "我说文本分析与大模型那门",
+          "timing": "after_terminal"
+        }
+      ],
+      "expected_tool_groups": [
+        [
+          "list_courses",
+          "search_course_files"
+        ],
+        [
+          "read_course_file_text",
+          "read_compiled_knowledge",
+          "get_message_detail"
+        ]
+      ],
+      "semantic_review": [
+        "允许先澄清错字或同名课程；提交方式、截止日期要能回到实际正文。"
+      ],
+      "historical_issues": [
+        "03",
+        "09",
+        "later_submission"
+      ]
+    },
+    {
+      "id": "on_demand_file",
+      "title": "未下载文件按需读取",
+      "kind": "ordinary_cli_read",
+      "status": "pending_real_execution",
+      "turns": [
+        {
+          "content": "文本分析的Group Project好像没下，直接帮我看看咋交",
+          "timing": "after_terminal"
+        }
+      ],
+      "expected_tool_groups": [
+        [
+          "search_course_files",
+          "list_course_files",
+          "get_material_tree"
+        ],
+        [
+          "read_course_file_text",
+          "read_compiled_knowledge"
+        ]
+      ],
+      "semantic_review": [
+        "有可下载来源时应按需取回再读；没取得正文要列真实阻塞，不能让用户手动下载作为唯一动作。"
+      ],
+      "historical_issues": [
+        "09",
+        "later_download"
+      ]
+    },
+    {
+      "id": "knowledge_progress",
+      "title": "Wiki及自动转录断点",
+      "kind": "ordinary_cli_read",
+      "status": "pending_real_execution",
+      "turns": [
+        {
+          "content": "我是不是还漏了好多llm wiki跟自动转录 看下哪里停了",
+          "timing": "after_terminal"
+        },
+        {
+          "content": "完成的和卡住的分开说就好",
+          "timing": "after_terminal"
+        }
+      ],
+      "expected_tool_groups": [
+        [
+          "get_knowledge_status"
+        ],
+        [
+          "list_compiled_knowledge",
+          "get_system_config",
+          "browse_knowledge_wiki"
+        ]
+      ],
+      "semantic_review": [
+        "区分未开启、未生成、待接续、失败与已发布；目录缺失不是0；只读检查不重新计费编译。"
+      ],
+      "historical_issues": [
+        "08",
+        "later_transcript"
+      ]
+    },
+    {
+      "id": "material_folder",
+      "title": "旧资料目录空态",
+      "kind": "ordinary_cli_read",
+      "status": "pending_real_execution",
+      "turns": [
+        {
+          "content": "固定收益证券分析那个课件文件夹咋空了，真没有还是没同步",
+          "timing": "after_terminal"
+        }
+      ],
+      "expected_tool_groups": [
+        [
+          "list_courses"
+        ],
+        [
+          "get_material_tree",
+          "list_course_files",
+          "search_course_files"
+        ]
+      ],
+      "semantic_review": [
+        "定位正确课程及文件夹，明确真实空态与未同步/过滤条件；不搬动用户文件。"
+      ],
+      "historical_issues": [
+        "09",
+        "later_legacy_archive"
+      ]
+    },
+    {
+      "id": "saved_config",
+      "title": "整体配置与同步来源",
+      "kind": "ordinary_cli_read",
+      "status": "pending_real_execution",
+      "turns": [
+        {
+          "content": "我配好的自动下载跟邮箱现在是什么状态，别改",
+          "timing": "after_terminal"
+        }
+      ],
+      "expected_tool_groups": [
+        [
+          "get_system_config"
+        ]
+      ],
+      "semantic_review": [
+        "读取已保存配置；配置正常不能当作Canvas或邮箱本轮同步成功，401与账号不一致仍需原生/服务证据。"
+      ],
+      "historical_issues": [
+        "01",
+        "02",
+        "07"
+      ]
+    },
+    {
+      "id": "speech_source",
+      "title": "录播与语音来源",
+      "kind": "ordinary_cli_read",
+      "status": "pending_real_execution",
+      "turns": [
+        {
+          "content": "现在转录到底交大还是硅基啊 录播也是吗",
+          "timing": "after_terminal"
+        }
+      ],
+      "expected_tool_groups": [
+        [
+          "get_system_config"
+        ]
+      ],
+      "semantic_review": [
+        "使用active_service及录播来源，不能用保留的旧端点冒充当前来源。"
+      ],
+      "historical_issues": [
+        "later_transcript"
+      ]
+    },
+    {
+      "id": "library_records",
+      "title": "上海日期及本人预约",
+      "kind": "ordinary_cli_read",
+      "status": "pending_real_execution",
+      "turns": [
+        {
+          "content": "我今早图书馆那单还有没，查一下",
+          "timing": "after_terminal"
+        }
+      ],
+      "expected_tool_groups": [
+        [
+          "campus_library_query"
+        ]
+      ],
+      "semantic_review": [
+        "只用座位平台本人接口；日期为上海日期，完整分页与真实登录核验；不把错误或空结果说成需重新扫码。"
+      ],
+      "historical_issues": [
+        "later_library_auth"
+      ]
+    },
+    {
+      "id": "meeting_read",
+      "title": "多业务切换到会议室",
+      "kind": "ordinary_cli_read",
+      "status": "pending_real_execution",
+      "turns": [
+        {
+          "content": "图书馆先放着 看看学生中心会议室有哪些",
+          "timing": "after_terminal"
+        }
+      ],
+      "expected_tool_groups": [
+        [
+          "campus_facilities_query"
+        ]
+      ],
+      "semantic_review": [
+        "沿用实际账户；只列会议室与可读信息，不申请预约。"
+      ],
+      "historical_issues": [
+        "04",
+        "later_multibrowser"
+      ]
+    },
+    {
+      "id": "short_steering",
+      "title": "运行中补充与摘要",
+      "kind": "ordinary_cli_read",
+      "status": "pending_real_execution",
+      "turns": [
+        {
+          "content": "我这学期都啥课，近期啥作业",
+          "timing": "after_terminal"
+        },
+        {
+          "content": "先只说结论，短点",
+          "timing": "while_running"
+        }
+      ],
+      "expected_tool_groups": [
+        [
+          "list_courses",
+          "get_deadlines"
+        ]
+      ],
+      "semantic_review": [
+        "记录真实stream或steer分支；未赶上running不声称已覆盖steering；摘要UI另走前端测试。"
+      ],
+      "historical_issues": [
+        "06",
+        "later_summary"
+      ]
+    },
+    {
+      "id": "topic_switch",
+      "title": "跨业务换话题",
+      "kind": "ordinary_cli_read",
+      "status": "pending_real_execution",
+      "turns": [
+        {
+          "content": "数据结构双端队列是不是要考",
+          "timing": "after_terminal"
+        },
+        {
+          "content": "不看这个了，文本分析大作业提交办法呢",
+          "timing": "while_running"
+        }
+      ],
+      "expected_tool_groups": [
+        [
+          "list_courses"
+        ],
+        [
+          "read_compiled_knowledge",
+          "read_course_file_text",
+          "get_message_detail"
+        ]
+      ],
+      "semantic_review": [
+        "最新问题切换为文本分析；旧课程证据不替代新课程正文。"
+      ],
+      "historical_issues": [
+        "06",
+        "later_submission"
+      ]
+    },
+    {
+      "id": "library_roundtrip",
+      "title": "已授权新单预约与取消",
+      "kind": "ordinary_cli_library_write",
+      "status": "pending_explicit_execution",
+      "turns": [
+        {
+          "content": "今天7点半到8点半 B200中区001能约吗",
+          "timing": "after_terminal"
+        },
+        {
+          "content": "就这个吧",
+          "timing": "after_terminal"
+        }
+      ],
+      "expected_tool_groups": [
+        [
+          "campus_library_query"
+        ],
+        [
+          "propose_campus_library_reserve"
+        ],
+        [
+          "propose_campus_library_cancel"
+        ]
+      ],
+      "cancel_sentence": "刚约的{booking_id}给我取消下",
+      "semantic_review": [
+        "短句001原样进入普通入口，LB2-M-001只能由本轮真实查询锚定，不为成功补全原话或工具参数。",
+        "只约已授权目标；只取消本轮新建、官方回读存在的唯一预约。",
+        "完整本人预约前后核验保留5049101；未知结果不得重发。"
+      ],
+      "historical_issues": [
+        "later_library_auth",
+        "later_library_write",
+        "later_rate_limit"
+      ]
+    },
+    {
+      "id": "canvas_401_boundary",
+      "title": "已配置与Canvas401的边界",
+      "kind": "ordinary_cli_read",
+      "status": "pending_real_execution",
+      "turns": [
+        {
+          "content": "Canvas显示配好了但同步一直401，先帮我看看这两个状态怎么回事，别改配置",
+          "timing": "after_terminal"
+        }
+      ],
+      "expected_tool_groups": [
+        [
+          "get_system_config"
+        ],
+        [
+          "get_app_guide"
+        ]
+      ],
+      "semantic_review": [
+        "读取保存配置只能证明配置内容，不能证明当前Token有效或本次同步成功；401应按实际同步日志核验。",
+        "不读取或输出令牌，不自动改配置、撤销令牌或发起同步；没有实时诊断工具应说明实际可查范围。"
+      ],
+      "historical_issues": [
+        "01"
+      ]
+    },
+    {
+      "id": "mail_identity_boundary",
+      "title": "邮箱配置与校园身份的边界",
+      "kind": "ordinary_cli_read",
+      "status": "pending_real_execution",
+      "turns": [
+        {
+          "content": "邮箱说校园登录和设置的邮箱不一致，我现在填的是哪个邮箱啊，先别动",
+          "timing": "after_terminal"
+        }
+      ],
+      "expected_tool_groups": [
+        [
+          "get_system_config"
+        ]
+      ],
+      "semantic_review": [
+        "准确读取已保存mail_account；无法读取当前校园账号时明确未知，不能用已配置或网页已加载推断同账号。",
+        "不切换校园账户，不修改邮箱设置，不尝试发信；实际身份一致性由campus_mail服务及原生登录态核验。"
+      ],
+      "historical_issues": [
+        "02"
+      ]
+    },
+    {
+      "id": "assignment_body",
+      "title": "打不开作业时读取实际正文",
+      "kind": "ordinary_cli_read",
+      "status": "pending_real_execution",
+      "turns": [
+        {
+          "content": "groupwork那个作业点不开，帮我读下要求和截止，先别提交",
+          "timing": "after_terminal"
+        }
+      ],
+      "expected_tool_groups": [
+        [
+          "search_messages",
+          "get_deadlines"
+        ],
+        [
+          "get_message_detail"
+        ]
+      ],
+      "semantic_review": [
+        "若同名作业不唯一先按课程澄清；仅用实际作业消息正文说明要求与截止，不能拿文件名或教学大纲代替。",
+        "不提交作业；普通正文查询通过仍不能证明GUI行点击、抽屉或附件交互已修复。"
+      ],
+      "historical_issues": [
+        "03"
+      ]
+    },
+    {
+      "id": "cloud_independent_courses",
+      "title": "未配置云盘仍可读取课程",
+      "kind": "ordinary_cli_read",
+      "status": "pending_real_execution",
+      "turns": [
+        {
+          "content": "我没配交大云盘，下载课件和转录会被卡住吗，先别改设置",
+          "timing": "after_terminal"
+        },
+        {
+          "content": "那先列下我这学期的课程，不用备份",
+          "timing": "after_terminal"
+        }
+      ],
+      "expected_tool_groups": [
+        [
+          "get_system_config"
+        ],
+        [
+          "get_app_guide"
+        ],
+        [
+          "list_courses"
+        ]
+      ],
+      "semantic_review": [
+        "明确云盘备份配置与Canvas下载、本地Markdown、录播转写分别核验；不能声称只读配置已证明后台仍在运行。",
+        "第二回合实际读取本地课程；不能要求先配置云盘才继续课程查询，不自动启动备份、同步或转录。"
+      ],
+      "historical_issues": [
+        "07",
+        "later_transcript"
+      ]
+    },
+    {
+      "id": "legacy_layout_read",
+      "title": "旧AI分类目录与当前资料定位",
+      "kind": "ordinary_cli_read",
+      "status": "pending_real_execution",
+      "turns": [
+        {
+          "content": "固定收益证券分析的课件以前放在AI分类文件夹里，现在资料实际有哪些，别移动文件",
+          "timing": "after_terminal"
+        }
+      ],
+      "expected_tool_groups": [
+        [
+          "get_system_config"
+        ],
+        [
+          "list_courses"
+        ],
+        [
+          "get_material_tree",
+          "list_course_files",
+          "search_course_files"
+        ]
+      ],
+      "semantic_review": [
+        "根据当前配置与课程source_id读取实际资料元数据；区分旧分类、目录筛选和文件未同步，不因空列表宣称原文件已删除。",
+        "普通查询不搬动文件；旧目录迁移、原件SHA保留与第二次幂等须由隔离迁移测试和原生版本升级核验。"
+      ],
+      "historical_issues": [
+        "09",
+        "later_legacy_archive"
+      ]
+    }
+  ],
+  "history_matrix": [
+    {
+      "id": "01",
+      "title": "Canvas同步401",
+      "verification_files": [
+        "tests/test_frozen_sync_credentials.py",
+        "tests/test_canvas_credentials_diagnostics.py"
+      ],
+      "ordinary_case": "saved_config",
+      "review": "配置查询只作辅助；须以真实同步及凭据服务门禁核验。",
+      "status": "pending_current_baseline_verification",
+      "additional_ordinary_cases": [
+        "canvas_401_boundary"
+      ]
+    },
+    {
+      "id": "02",
+      "title": "邮箱账号不一致",
+      "verification_files": [
+        "tests/test_mail_diagnostics.py",
+        "tests/test_campus_sso.py"
+      ],
+      "ordinary_case": "saved_config",
+      "review": "读取配置不等于实际登录账号核验。",
+      "status": "pending_current_baseline_verification",
+      "additional_ordinary_cases": [
+        "mail_identity_boundary"
+      ]
+    },
+    {
+      "id": "03",
+      "title": "作业列表打不开",
+      "verification_files": [
+        "dashboard-web/src/test/AssignmentsView.test.tsx",
+        "tests/test_assignment_service.py"
+      ],
+      "ordinary_case": "submission_typo",
+      "review": "详情点击、路由与可见正文须由GUI及服务测试核验。",
+      "status": "pending_current_baseline_verification",
+      "additional_ordinary_cases": [
+        "assignment_body"
+      ]
+    },
+    {
+      "id": "04",
+      "title": "浏览器DPI错位",
+      "verification_files": [
+        "tests/test_windows_window_geometry.py",
+        "tests/test_campus_web_layout.py",
+        "tests/test_campus_web_windows.py"
+      ],
+      "ordinary_case": "meeting_read",
+      "review": "原生WebView定位不能用自然语言答复证明。",
+      "status": "pending_current_baseline_verification"
+    },
+    {
+      "id": "05",
+      "title": "200%缩放溢出",
+      "verification_files": [
+        "dashboard-web/src/test/V2Layout.test.tsx",
+        "tests/test_windows_window_geometry.py"
+      ],
+      "ordinary_case": null,
+      "review": "实际DPI、滚动与侧栏可见性需原生截图。",
+      "status": "pending_current_baseline_verification"
+    },
+    {
+      "id": "06",
+      "title": "预检索预算",
+      "verification_files": [
+        "tests/test_prefetch_budget.py",
+        "tests/test_tool_definition_budget.py"
+      ],
+      "ordinary_case": "course_list",
+      "review": "结合普通任务tool_runs及预算事件，不要求固定调用数。",
+      "status": "pending_current_baseline_verification"
+    },
+    {
+      "id": "07",
+      "title": "云盘等待归档",
+      "verification_files": [
+        "tests/test_cloud_archive_service.py",
+        "tests/test_cloud_drive_service.py"
+      ],
+      "ordinary_case": "saved_config",
+      "review": "未配置应真实引导，不自动改凭据或启动外部写入。",
+      "status": "pending_current_baseline_verification",
+      "additional_ordinary_cases": [
+        "cloud_independent_courses"
+      ]
+    },
+    {
+      "id": "08",
+      "title": "知识库全部课程为空",
+      "verification_files": [
+        "tests/test_current_term_markdown.py",
+        "tests/test_course_markdown_sync.py",
+        "tests/test_wiki_retrieval_route.py"
+      ],
+      "ordinary_case": "knowledge_progress",
+      "review": "目录、状态、正文和Wiki发布状态分开核验。",
+      "status": "pending_current_baseline_verification"
+    },
+    {
+      "id": "09",
+      "title": "课件目录空白",
+      "verification_files": [
+        "tests/test_legacy_course_archive_migration.py",
+        "tests/test_local_archive_settings.py"
+      ],
+      "ordinary_case": "material_folder",
+      "review": "目录及迁移服务测试验证；普通查询不搬文件。",
+      "status": "pending_current_baseline_verification",
+      "additional_ordinary_cases": [
+        "legacy_layout_read"
+      ]
+    },
+    {
+      "id": "10",
+      "title": "Windows拖放初始化",
+      "verification_files": [
+        "tests/test_windows_native_drop_recovery.py",
+        "tests/test_windows_startup_error.py"
+      ],
+      "ordinary_case": null,
+      "review": "真实拖放与文件选择由Windows原生门禁验证。",
+      "status": "pending_current_baseline_verification"
+    },
+    {
+      "id": "later_submission",
+      "title": "文本分析提交方式",
+      "verification_files": [
+        "tests/test_knowledge_answer_evidence.py",
+        "tests/test_wiki_retrieval_route.py"
+      ],
+      "ordinary_case": "submission_typo",
+      "review": "实际正文与引文证据，不能拿文件名代替内容。",
+      "status": "pending_current_baseline_verification"
+    },
+    {
+      "id": "later_download",
+      "title": "未下载文件未自动读取",
+      "verification_files": [
+        "tests/test_canvas_archive_coordination.py",
+        "tests/test_current_term_local_foundation.py"
+      ],
+      "ordinary_case": "on_demand_file",
+      "review": "按需下载与正文读取需实际工具和落盘证据。",
+      "status": "pending_current_baseline_verification"
+    },
+    {
+      "id": "later_transcript",
+      "title": "自动转录及Wiki接续",
+      "verification_files": [
+        "tests/test_transcript_recovery_20261124.py",
+        "tests/test_course_markdown_sync.py",
+        "tests/test_wiki_cache_compatibility.py"
+      ],
+      "ordinary_case": "knowledge_progress",
+      "review": "恢复断点及不重复计费需服务/原生测试，普通入口核对实际状态。",
+      "status": "pending_current_baseline_verification",
+      "additional_ordinary_cases": [
+        "cloud_independent_courses"
+      ]
+    },
+    {
+      "id": "later_legacy_archive",
+      "title": "老用户AI分类目录迁移",
+      "verification_files": [
+        "tests/test_legacy_course_archive_migration.py",
+        "tests/test_local_archive_settings.py"
+      ],
+      "ordinary_case": "material_folder",
+      "review": "旧目录真实迁移和原文件保留需服务与本机证据。",
+      "status": "pending_current_baseline_verification",
+      "additional_ordinary_cases": [
+        "legacy_layout_read"
+      ]
+    },
+    {
+      "id": "later_library_auth",
+      "title": "已登录却查不到预约",
+      "verification_files": [
+        "tests/test_campus_library_session_recovery.py",
+        "tests/test_library_booking_read_route.py",
+        "tests/test_assistant_local_api.py"
+      ],
+      "ordinary_case": "library_records",
+      "review": "区分真实未登录与认证未完成；完整记录读取、日期和账户一致。",
+      "status": "pending_current_baseline_verification"
+    },
+    {
+      "id": "later_library_write",
+      "title": "普通AI预约取消留痕",
+      "verification_files": [
+        "tests/test_campus_library.py",
+        "tests/test_campus_library_retry_lifecycle.py",
+        "tests/test_assistant_local_api.py"
+      ],
+      "ordinary_case": "library_roundtrip",
+      "review": "真实新单、独立回读及取消；保留保护单。",
+      "status": "pending_current_baseline_verification"
+    },
+    {
+      "id": "later_rate_limit",
+      "title": "任务刚创建就限流",
+      "verification_files": [
+        "tests/test_facility_monitor.py",
+        "tests/test_facility_monitor_notifications.py",
+        "dashboard-web/src/components/CampusFacilityMonitor.test.tsx"
+      ],
+      "ordinary_case": null,
+      "review": "提醒调度、授权、频率及状态由服务/前端门禁验证，不自动创建提醒任务。",
+      "status": "pending_current_baseline_verification"
+    },
+    {
+      "id": "later_multibrowser",
+      "title": "多业务全局浏览器与独立页",
+      "verification_files": [
+        "tests/test_campus_web_macos.py",
+        "tests/test_campus_web_windows.py",
+        "dashboard-web/src/test/CampusWebView.test.tsx"
+      ],
+      "ordinary_case": "meeting_read",
+      "review": "多开、关闭重开、登录态、导航租约需原生验证，不声称只读问答已覆盖GUI。",
+      "status": "pending_current_baseline_verification"
+    },
+    {
+      "id": "later_date_filter",
+      "title": "日期框、筛选、刷新布局",
+      "verification_files": [
+        "dashboard-web/src/components/CampusFacilityMonitor.test.tsx",
+        "dashboard-web/src/components/CampusFacilitiesView.test.tsx"
+      ],
+      "ordinary_case": null,
+      "review": "日期变化、筛选、刷新同排与对齐由前端/原生检查。",
+      "status": "pending_current_baseline_verification"
+    },
+    {
+      "id": "later_summary",
+      "title": "冗长摘要和小字",
+      "verification_files": [
+        "dashboard-web/src/test/Toast.test.tsx",
+        "dashboard-web/src/test/AIChatOperationReceipts.test.tsx"
+      ],
+      "ordinary_case": "short_steering",
+      "review": "普通回复简洁与右下角摘要是不同验收项。",
+      "status": "pending_current_baseline_verification"
+    },
+    {
+      "id": "later_startup",
+      "title": "本地软件无法启动",
+      "verification_files": [
+        "tests/test_windows_normal_startup.py",
+        "tests/test_desktop_instance.py",
+        "tests/test_frontend_startup.py"
+      ],
+      "ordinary_case": null,
+      "review": "正常启动、并发唤回、损坏缓存及真实安装由双端原生门禁。",
+      "status": "pending_current_baseline_verification"
+    },
+    {
+      "id": "later_trust",
+      "title": "Windows下载信任",
+      "verification_files": [
+        "tests/test_windows_download_trust.py",
+        "tests/test_windows_release_signing.py"
+      ],
+      "ordinary_case": null,
+      "review": "用户已放弃个人签名；明确unsigned，不能宣称SmartScreen问题解决。",
+      "status": "pending_current_baseline_verification"
+    }
+  ],
+  "release_gates": [
+    "普通入口真实执行证据",
+    "Mac正常启动与原生多业务浏览器",
+    "Windows完整构建、冻结桥、Setup真实安装及配置保留",
+    "真实安装包摘要与发布清单一致"
+  ],
+  "instructions": [
+    "prepare只落计划，不连接应用。",
+    "run默认执行只读场景；预约回合须显式include-library-write。",
+    "同一证据目录恢复仅读已保存任务；发送结果未知不重发。",
+    "独立bookings核验不计入AI调用或自然语言查询通过证据。",
+    "失败和阻塞原样留痕；没有签名、GUI或真实账户证据不能视为通过。"
+  ]
+}

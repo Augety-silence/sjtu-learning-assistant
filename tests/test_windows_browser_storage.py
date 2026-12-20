@@ -7,6 +7,31 @@ import pytest
 from sjtu_learning_assistant import windows_browser_storage as storage
 
 
+@pytest.mark.parametrize('fallback', ('preferred', 'local_app_data', 'temporary'))
+def test_business_contexts_keep_distinct_user_data_directories_in_every_storage_mode(tmp_path, monkeypatch, fallback):
+    root = tmp_path / 'support'
+    if fallback == 'local_app_data':monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'current-user'))
+    else:monkeypatch.delenv('LOCALAPPDATA', raising=False)
+    monkeypatch.setattr(storage.tempfile, 'gettempdir', lambda: str(tmp_path / 'private-temp'))
+    if fallback != 'preferred':
+        root.mkdir()
+        (root / 'campus-webview2').write_bytes(b'preserve-original')
+    library = storage.prepare_browser_storage(root, purpose='campus', profile='default', context='library_seat')
+    transcribe = storage.prepare_browser_storage(root, purpose='campus', profile='default', context='transcribe')
+    alternate = storage.prepare_browser_storage(root, purpose='campus', profile='secondary', context='library_seat')
+    assert library.source == transcribe.source == alternate.source == fallback
+    assert len({library.path, transcribe.path, alternate.path}) == 3
+    assert library.path.name == 'library_seat' and transcribe.path.name == 'transcribe'
+    if fallback != 'preferred':assert (root / 'campus-webview2').read_bytes() == b'preserve-original'
+
+
+@pytest.mark.parametrize('context', ('../private', '', 'unknown', 42))
+def test_unknown_business_context_never_creates_storage(tmp_path, context):
+    with pytest.raises(storage.BrowserStorageError):
+        storage.prepare_browser_storage(tmp_path, purpose='campus', context=context)
+    assert not tuple(tmp_path.iterdir())
+
+
 def test_empty_root_creates_and_reads_webview_profile_without_leaving_probe(tmp_path):
     result = storage.prepare_browser_storage(tmp_path / 'support')
     assert result.source == 'preferred' and not result.recovered

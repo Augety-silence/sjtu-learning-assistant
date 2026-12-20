@@ -408,6 +408,7 @@ class CampusWebBroker:
             raise CampusWebError('本轮水源社区仅提供只读功能。', category='read_only')
         if op=='open' and 'url' not in args:
             result=service.open(site,profile)
+            if getattr(service, 'multi_context', False): service.activate(site, profile)
             if args.get('mode')=='window':
                 actual=validate_site(result.get('site',site))
                 result=dict(result,presentation=service.present(actual,profile,'window'))

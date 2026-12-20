@@ -57,8 +57,12 @@ function mountWriter(onError: (error: unknown, owner: object) => void) {
   };
   return {
     write,
-    discard: (profile: string) => {
-      if (latest?.payload.profile === profile) latest = undefined;
+    discard: (profile: string, site?: string) => {
+      if (
+        latest?.payload.profile === profile &&
+        (!site || latest.payload.site === site)
+      )
+        latest = undefined;
     },
   };
 }
@@ -104,7 +108,10 @@ export function useCampusBrowserBridge<
         live.current &&
         mountContext.current.active &&
         mountContext.current.nativeVisible &&
-        !browserWindowRequested(mountContext.current.profile) &&
+        !browserWindowRequested(
+          mountContext.current.profile,
+          mountContext.current.site,
+        ) &&
         mountContext.current === requestedOwner
       )
         callbacks.current.onError(
@@ -127,11 +134,11 @@ export function useCampusBrowserBridge<
   const mount = useCallback(
     (visible = true) => {
       if (
-        browserWindowRequested(profile) ||
+        browserWindowRequested(profile, site) ||
         capability.current === "detached"
       ) {
         mounted.current = false;
-        writer.current?.discard(profile);
+        writer.current?.discard(profile, site);
         return;
       }
       if (document.querySelector(".campus-login-viewport")) return;
@@ -194,19 +201,24 @@ export function useCampusBrowserBridge<
   useEffect(() => {
     const changed = (event: Event) => {
       const detail = (
-        event as CustomEvent<{ profile: string; detached: boolean }>
+        event as CustomEvent<{
+          profile: string;
+          site?: string;
+          detached: boolean;
+        }>
       ).detail;
-      if (detail?.profile !== profile) return;
+      if (detail?.profile !== profile || (detail.site && detail.site !== site))
+        return;
       capability.current = detail.detached ? "detached" : "embedded";
       setPresentation(capability.current);
       if (detail.detached) {
         mounted.current = false;
-        writer.current?.discard(profile);
+        writer.current?.discard(profile, site);
       } else if (active) currentMount.current();
     };
     window.addEventListener(campusPresentationEvent, changed);
     return () => window.removeEventListener(campusPresentationEvent, changed);
-  }, [profile, active]);
+  }, [profile, site, active]);
   const present = async (mode: CampusBrowserMode) => {
     if (presenting || !active) return;
     const owner = mountContext.current;
@@ -247,7 +259,13 @@ export function useCampusBrowserBridge<
           selectedSite.current === requestedSite
         ) {
           const previous = capability.current;
-          capability.current = browserProfilePresentation(value, profile);
+          capability.current = browserProfilePresentation(
+            value,
+            profile,
+            null,
+            true,
+            requestedSite,
+          );
           setPresentation(capability.current);
           callbacks.current.onStatus(value, requestedSite);
           if (capability.current === "embedded") currentMount.current();
@@ -281,7 +299,7 @@ export function useCampusBrowserBridge<
       mount(false);
       return;
     }
-    if (detachedPresentation || browserWindowRequested(profile)) return;
+    if (detachedPresentation || browserWindowRequested(profile, site)) return;
     let alive = true;
     let frame = 0;
     const schedule = () => {

@@ -79,18 +79,23 @@ def _probe_directory(path: Path):
     _write_probe(default)
 
 
-def prepare_browser_storage(support_root: Path, *, purpose='desktop', profile='default', preferred=None):
+def prepare_browser_storage(support_root: Path, *, purpose='desktop', profile='default', preferred=None, context=None):
     if purpose not in ('desktop', 'campus') or profile not in ('default', 'secondary'):
         raise BrowserStorageError()
+    if context is not None:
+        from .campus_web import SITES
+        if purpose != 'campus' or type(context) is not str or context not in SITES:
+            raise BrowserStorageError()
     root = Path(support_root).absolute()
     identity = hashlib.sha256(os.path.normcase(str(root.resolve())).encode('utf-8')).hexdigest()[:20]
+    suffix = Path(profile) / context if context is not None else Path(profile)
     if preferred is None:
-        preferred = root / ('webview' if purpose == 'desktop' else 'campus-webview2') / ('' if purpose == 'desktop' else profile)
+        preferred = root / ('webview' if purpose == 'desktop' else 'campus-webview2') / ('' if purpose == 'desktop' else suffix)
     candidates = [(Path(preferred), 'preferred')]
     local = os.environ.get('LOCALAPPDATA')
     if local and Path(local).is_absolute():
-        candidates.append((Path(local) / 'SJTU-Learning-Assistant' / 'browser-data' / identity / purpose / profile, 'local_app_data'))
-    candidates.append((Path(tempfile.gettempdir()) / 'SJTU-Learning-Assistant' / 'browser-data' / identity / purpose / profile, 'temporary'))
+        candidates.append((Path(local) / 'SJTU-Learning-Assistant' / 'browser-data' / identity / purpose / suffix, 'local_app_data'))
+    candidates.append((Path(tempfile.gettempdir()) / 'SJTU-Learning-Assistant' / 'browser-data' / identity / purpose / suffix, 'temporary'))
     seen = set()
     for candidate, source in candidates:
         key = os.path.normcase(str(candidate.absolute()))

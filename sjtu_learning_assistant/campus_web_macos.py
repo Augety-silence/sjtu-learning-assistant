@@ -15,7 +15,7 @@ import Foundation
 import WebKit
 import objc
 from PyObjCTools import AppHelper
-from sjtu_learning_assistant.campus_web import SITES, PROFILES, navigation_kind, store_identifier, address_target
+from sjtu_learning_assistant.campus_web import SITES, PROFILES, navigation_kind, store_identifier, address_target, validate_profile, validate_site
 from sjtu_learning_assistant.campus_web_layout import clipped_scaled_rect, fit_page_surface, OFFICIAL_PAGE_WIDTH_SCRIPT, CANVAS_ACCESS_SECTION_SCRIPT
 
 # 新系统提供的WebKit block可能缺少PyObjC签名；由专用Objective-C库
@@ -240,7 +240,11 @@ class CampusBrowser:
         threading.Thread(target=exchange, name='sjtu-jaccount-exchange', daemon=True).start()
         return True
 
-    def __init__(self, support_root, profile, site, *, controlled=False, session_cache=None):
+    def __init__(self, support_root, profile, site, *, controlled=False, session_cache=None, context=None):
+        profile, site = validate_profile(profile), validate_site(site)
+        if context is not None and validate_site(context) != site:
+            raise ValueError('业务上下文与初始平台不一致。')
+        self.context = context
         self.support_root = Path(support_root)
         from .campus_sso import CampusSSOService
         campus_sso = CampusSSOService(self.support_root)
@@ -252,7 +256,10 @@ class CampusBrowser:
         self.session_ready=False;self.session_pending_site=None;self.session_generation=0
         self.navigation_generation=0
         self.sso_attempts={};self.sso_last_attempt={};self.sso_scan_pending=False;self.sso_revision=0
-        identifier = Foundation.NSUUID.alloc().initWithUUIDString_(store_identifier(support_root, profile))
+        identity = store_identifier(support_root, profile, context=context)
+        from .campus_web_storage_epoch import NativeStorageEpoch
+        self.storage_epoch = NativeStorageEpoch(support_root, identity, self.session_cache)
+        identifier = Foundation.NSUUID.alloc().initWithUUIDString_(identity)
         from .database import APP_SUPPORT_DIR
         # 真正的应用目录保留网页存储；隔离验收目录继续使用临时存储。
         # 保留旧缓存密钥和标记，已有交大会话仍按原方式恢复。
@@ -386,7 +393,7 @@ class CampusBrowser:
         actual_url=str(url.absoluteString()) if url else ''
         kind=navigation_kind(actual_url)
         if kind not in {'campus','external'}:host=''
-        elif view == self.web and phase == 'loaded':
+        elif view == self.web and phase == 'loaded' and getattr(self, 'context', None) is None:
             if host == 'oc.sjtu.edu.cn': self.site = 'canvas'
             elif not getattr(self, 'canvas_private_navigation', False):
                 _,self.site=address_target(actual_url,self.site)
@@ -422,6 +429,12 @@ class CampusBrowser:
     def restore_session(self):
         generation=self.session_generation
         def work():
+            guard=getattr(self,'storage_epoch',None)
+            try:
+                epoch=guard.account_epoch() if guard else 0
+                reset_store=guard.needs_reset(epoch) if guard else False
+            except (OSError,ValueError):
+                AppHelper.callAfter(self.emit,'failed',self.web);return
             rows=self.session_cache.load()
             from .campus_web_session import saved_sso_rows,merge_saved_sso_rows
             saved=saved_sso_rows(self.support_root,self.profile,self.campus_login_generation)
@@ -436,10 +449,13 @@ class CampusBrowser:
                 except Exception:pass
             def apply(current):
                 if self.stopping or self.clearing or generation!=self.session_generation:return
+                if guard and not guard.stable(epoch):self.emit('failed',self.web);return
                 restore,replace=merge_saved_sso_rows(rows,self.cookie_rows(current),saved)
                 if replace:self.session_cache.invalidate_pending()
+                replace=replace or reset_store
                 def inject(current):
                     if self.stopping or self.clearing or generation!=self.session_generation:return
+                    if guard and not guard.stable(epoch):self.emit('failed',self.web);return
                     if saved and saved_sso_rows(self.support_root,self.profile,self.campus_login_generation)!=saved:
                         self.emit('failed',self.web);return
                     existing={(str(c.domain()).lstrip('.'),str(c.path()),str(c.name())) for c in current}
@@ -453,6 +469,10 @@ class CampusBrowser:
                 pending=[len(missing)]
                 def ready():
                     if self.stopping or self.clearing or generation!=self.session_generation:return
+                    if guard:
+                        try:restored=guard.restored(epoch)
+                        except (OSError,ValueError):restored=False
+                        if not restored:self.emit('failed',self.web);return
                     self.session_ready=True
                     site=self.session_pending_site;self.session_pending_site=None
                     navigation=getattr(self,'session_pending_navigation',None);self.session_pending_navigation=None
@@ -712,6 +732,9 @@ class CampusBrowser:
         self.emit(self.phase,self.web)
 
     def open_site(self, site):
+        if getattr(self, 'context', None) is not None and site != self.context:
+            self.emit(self.phase, self.web)
+            return
         self.cancel_canvas_connection()
         if self.clearing: return
         if not self.session_ready:self.session_pending_site=site;self.show_primary();return
@@ -849,10 +872,12 @@ class CampusBrowser:
         self.canvas_connection = connection
         connection.start()
 
-    def clear(self):
+    def clear(self, *, clear_account_session=True):
         self.cancel_canvas_connection()
         if self.clearing: return
-        self.clearing=True;self.sso_revision+=1;self.sso_scan_pending=False;self.session_generation+=1;self.session_cache.clear();self.emit('clearing',self.web)
+        self.clearing=True;self.sso_revision+=1;self.sso_scan_pending=False;self.session_generation+=1
+        if clear_account_session:self.session_cache.clear()
+        self.emit('clearing',self.web)
         for view in tuple(self.views): view.stopLoading();view.loadHTMLString_baseURL_('',None)
         def done():
             self.clearing=False;self.emit('cleared',self.web);self.shutdown()
@@ -992,7 +1017,25 @@ class CampusBrowser:
             reply(output)
         self.web.evaluateJavaScript_inFrame_inContentWorld_completionHandler_(source,None,self.automation_world,finished)
 
+    def accepts_context(self, value):
+        context = getattr(self, 'context', None)
+        if context is None: return True
+        if value.get('site', context) != context: return False
+        if value.get('command') == 'canvas_connect' and context != 'canvas': return False
+        if value.get('command') == 'navigate' and value.get('action') == 'url':
+            try: _, target = address_target(value.get('url'), context)
+            except ValueError: return False
+            if context != 'web' and target != context: return False
+        return True
+
     def handle(self, value):
+        if not self.accepts_context(value):
+            identity = value.get('request_id')
+            if identity:
+                print(json.dumps({'request_id': identity, 'result': {'status': 'failed',
+                    'verified': False, 'submitted': False, 'category': 'conflict',
+                    'message': '业务请求不属于当前网页上下文。'}}, ensure_ascii=False), file=self.event_stream, flush=True)
+            return
         if value.get('command') == 'canvas_connect':
             if self.stopping or self.clearing:
                 self.connect_canvas(value); return
@@ -1057,7 +1100,7 @@ class CampusBrowser:
                     self.navigation_generation+=1
                     self.library_auth_probe_url=None
                     session=self.session_generation;navigation=self.navigation_generation
-                self.site=site
+                if getattr(self, 'context', None) is None:self.site=site
             self.emit('opening',self.web)
             before_item=self.web.backForwardList().currentItem()
             target_item=self.web.backForwardList().backItem() if action=='back' else self.web.backForwardList().forwardItem() if action=='forward' else None
@@ -1073,7 +1116,7 @@ class CampusBrowser:
                 # pushState/片段或缓存恢复不一定触发didFinish，按原生历史条目核对完成。
                 self.poll_history_navigation(identity,before_item,target_item)
         elif value.get('command') == 'open' and value.get('site') in SITES: self.open_site(value['site'])
-        elif value.get('command') == 'clear': self.clear()
+        elif value.get('command') == 'clear': self.clear(clear_account_session=value.get('clear_account_session', True) is not False)
         elif value.get('command') == 'automation': self.automation(value)
 
     def finish_navigation(self, view):
@@ -1135,9 +1178,9 @@ class CampusBrowser:
             else:AppHelper.stopEventLoop()
         self.checkpoint_session(finished)
 
-def run_browser(support_root, profile, site, *, controlled=False):
+def run_browser(support_root, profile, site, *, controlled=False, context=None):
     app=AppKit.NSApplication.sharedApplication();app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyRegular)
-    browser=CampusBrowser(support_root,profile,site,controlled=controlled);browser.create_window();app.setDelegate_(browser.delegate)
+    browser=CampusBrowser(support_root,profile,site,controlled=controlled,context=context);browser.create_window();app.setDelegate_(browser.delegate)
     menu=AppKit.NSMenu.alloc().init();app_item=AppKit.NSMenuItem.alloc().init();menu.addItem_(app_item)
     app_menu=AppKit.NSMenu.alloc().init();quit_item=AppKit.NSMenuItem.alloc().initWithTitle_action_keyEquivalent_('隐藏校内网页' if controlled else '退出校内网页','quit:','q')
     quit_item.setTarget_(browser.delegate);app_menu.addItem_(quit_item);app_item.setSubmenu_(app_menu)

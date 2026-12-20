@@ -1,5 +1,6 @@
 """校内 WebKit 会话的本机加密恢复；凭据不经过模型、状态或日志。"""
 from __future__ import annotations
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -153,6 +154,57 @@ class CampusSessionCache:
         self.key_provider=key_provider or (lambda account:local_test_key(root,account)) if self.local_test else key_provider or session_key
         self.clock=clock;self.lock=threading.RLock()
         self.cipher=None;self.key_failed=False;self.state='not_loaded';self.rows=[];self.digest=None;self.generation=0
+        self.epoch=self.account_epoch()
+
+    def account_epoch(self):
+        path=self.path.with_suffix('.epoch')
+        if not path.exists():return 0
+        self._directory_valid()
+        if path.is_symlink():raise ValueError('cache epoch symlink')
+        fd=os.open(path,os.O_RDONLY|getattr(os,'O_NOFOLLOW',0))
+        try:
+            info=os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_size>32 or (os.name=='posix' and (info.st_uid!=os.getuid() or stat.S_IMODE(info.st_mode)!=0o600)):raise ValueError('cache epoch metadata')
+            value=os.read(fd,33).decode('ascii')
+            if not value.isdigit():raise ValueError('cache epoch value')
+            return int(value)
+        finally:os.close(fd)
+
+    @contextmanager
+    def _disk_lock(self):
+        directory=self.path.parent;directory.mkdir(mode=0o700,parents=True,exist_ok=True)
+        self._directory_valid()
+        path=self.path.with_suffix('.lock')
+        if path.is_symlink():raise ValueError('cache lock symlink')
+        fd=os.open(path,os.O_RDWR|os.O_CREAT|getattr(os,'O_NOFOLLOW',0),0o600)
+        try:
+            info=os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or (os.name=='posix' and (info.st_uid!=os.getuid() or stat.S_IMODE(info.st_mode)!=0o600)):raise ValueError('cache lock metadata')
+            if os.name=='nt':
+                import msvcrt
+                if info.st_size==0:os.write(fd,b'0')
+                os.lseek(fd,0,os.SEEK_SET);msvcrt.locking(fd,msvcrt.LK_LOCK,1)
+            else:
+                import fcntl
+                fcntl.flock(fd,fcntl.LOCK_EX)
+            try:yield
+            finally:
+                if os.name=='nt':os.lseek(fd,0,os.SEEK_SET);msvcrt.locking(fd,msvcrt.LK_UNLCK,1)
+                else:fcntl.flock(fd,fcntl.LOCK_UN)
+        finally:os.close(fd)
+
+    def _replace(self, path, data):
+        temp=self.path.parent/(uuid.uuid4().hex+'.tmp')
+        try:
+            fd=os.open(temp,os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os,'O_NOFOLLOW',0),0o600)
+            with os.fdopen(fd,'wb') as stream:stream.write(data);stream.flush();os.fsync(stream.fileno())
+            os.replace(temp,path)
+        finally:temp.unlink(missing_ok=True)
+
+    def _decoded(self):
+        value=json.loads(self._cipher().decrypt(self._read()))
+        if value.get('version')!=1 or value.get('identity')!=self.identity or not isinstance(value.get('cookies'),list):raise ValueError('cache identity')
+        return value['cookies']
 
     def _cipher(self):
         if self.key_failed:raise RuntimeError('会话缓存授权未就绪')
@@ -189,33 +241,36 @@ class CampusSessionCache:
 
     def load(self):
         with self.lock:
-            if not self.path.exists():self.state='empty';return []
             try:
-                value=json.loads(self._cipher().decrypt(self._read()))
-                if value.get('version')!=1 or value.get('identity')!=self.identity or not isinstance(value.get('cookies'),list):raise ValueError('cache identity')
-                self.rows=self._rows(value['cookies']);self.state='restored';return [dict(r) for r in self.rows]
+                with self._disk_lock():
+                    epoch=self.account_epoch()
+                    if epoch!=self.epoch:
+                        self.generation+=1;self.epoch=epoch;self.rows=[];self.digest=None
+                    if not self.path.exists():self.state='empty';self.rows=[];return []
+                    self.rows=self._rows(self._decoded());self.state='restored';return [dict(r) for r in self.rows]
             except Exception:self.state='unavailable';return []
 
     def save(self, rows, *, generation=None):
         with self.lock:
             if generation is not None and generation!=self.generation:return False
             try:
-                self.rows=self._rows(rows)
-                encoded=json.dumps({'version':1,'identity':self.identity,'cookies':self.rows},ensure_ascii=False,separators=(',',':')).encode()
-                if len(encoded)>MAX_BYTES:raise ValueError('cache size')
-                digest=hashlib.sha256(encoded).digest()
-                if digest==self.digest:return True
-                encrypted=self._cipher().encrypt(encoded)
-                directory=self.path.parent;directory.mkdir(mode=0o700,parents=True,exist_ok=True)
-                info=directory.lstat()
-                if not stat.S_ISDIR(info.st_mode) or (os.name=='posix' and (info.st_uid!=os.getuid() or stat.S_IMODE(info.st_mode)!=0o700)):raise ValueError('cache directory')
-                temp=directory/(uuid.uuid4().hex+'.tmp')
-                try:
-                    fd=os.open(temp,os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os,'O_NOFOLLOW',0),0o600)
-                    with os.fdopen(fd,'wb') as stream:stream.write(encrypted);stream.flush();os.fsync(stream.fileno())
-                    os.replace(temp,self.path)
-                finally:temp.unlink(missing_ok=True)
-                self.digest=digest;self.state='saved';return True
+                with self._disk_lock():
+                    if self.account_epoch()!=self.epoch:self.state='cleared';return False
+                    existing=self._decoded() if self.path.exists() else []
+                    prior=list(self.rows);self.rows=existing+prior
+                    incoming=self._rows(rows)
+                    merged={(r['domain'].lstrip('.').lower(),r['path'],r['name']):r for r in self._rows(existing)}
+                    # 显式过期条目表示删除；快照中未出现的其它业务Cookie继续保留。
+                    for row in rows[:512]:
+                        if isinstance(row,dict) and campus_domain(row.get('domain')) and all(type(row.get(k)) is str for k in ('domain','path','name')):
+                            merged.pop((row['domain'].lstrip('.').lower(),row['path'],row['name']),None)
+                    merged.update({(r['domain'].lstrip('.').lower(),r['path'],r['name']):r for r in incoming})
+                    self.rows=self._rows(list(merged.values()))
+                    encoded=json.dumps({'version':1,'identity':self.identity,'cookies':self.rows},ensure_ascii=False,separators=(',',':')).encode()
+                    if len(encoded)>MAX_BYTES:raise ValueError('cache size')
+                    digest=hashlib.sha256(encoded).digest()
+                    self._replace(self.path,self._cipher().encrypt(encoded))
+                    self.digest=digest;self.state='saved';return True
             except Exception:self.state='unavailable';return False
 
     def invalidate_pending(self):
@@ -226,9 +281,12 @@ class CampusSessionCache:
 
     def clear(self):
         with self.lock:
-            self.generation+=1
-            if self.path.parent.exists():self._directory_valid();self.path.unlink(missing_ok=True)
-            self.rows=[];self.digest=None;self.state='cleared'
+            with self._disk_lock():
+                epoch=self.account_epoch()+1
+                self._replace(self.path.with_suffix('.epoch'),str(epoch).encode('ascii'))
+                self.path.unlink(missing_ok=True)
+                self.epoch=epoch;self.generation+=1
+                self.rows=[];self.digest=None;self.state='cleared'
 
     def status(self):
         with self.lock:return {'state':self.state,'cached_cookies':len(self.rows),'encrypted':True,'maximum_age_hours':None if self.local_test else 24,'key_storage':'local_test_file' if self.local_test else 'keychain'}

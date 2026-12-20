@@ -253,19 +253,20 @@ def _single_library_write_request(text: str) -> bool:
             and len(seats) <= 1 and not re.search(r'和.{0,8}(?:预约|取消|预订|查)', text))
 
 
-def _library_cancel_workflow_call(text, runs, conversation, local_now):
+def _library_cancel_workflow_call(text, runs, conversation, local_now, read_start=0):
     """补齐模型漏掉的单目标取消步骤；仍经过原提议及确认接口。"""
-    from .facilities_intent import library_write_requested, library_booking_date
-    current = text.rsplit('\n当前指令：', 1)[-1].split('\n本轮用户确认：', 1)[0]
+    from .facilities_intent import (library_write_requested, library_booking_date,
+        library_current_instruction, library_requested_booking_ids)
+    current = library_current_instruction(text)
     if library_write_requested(text) != 'cancel' or not _single_library_write_request(current):
         return None
-    identities = set(re.findall(r'(?:编号|预约号|booking_id|预约)\s*([0-9]{1,20})', current, re.I))
+    identities = library_requested_booking_ids(text)
     day = library_booking_date(text, local_now)
     if len(identities) != 1 or not day or any(
             row.get('tool_name') == 'propose_campus_library_cancel' for row in runs):
         return None
     identity = next(iter(identities))
-    queries = [row for row in runs if row.get('tool_name') == 'campus_library_query']
+    queries = [row for row in runs[read_start:] if row.get('tool_name') == 'campus_library_query']
     if not queries:
         return 'campus_library_query', dict(action='bookings', date=day)
     latest = queries[-1]
@@ -287,6 +288,7 @@ def _library_cancel_workflow_call(text, runs, conversation, local_now):
         return None
     if (not isinstance(result, dict) or not isinstance(args, dict)
             or args.get('profile', 'default') != 'default'
+            or args.get('booking_id', identity) != identity or args.get('date', day) != day
             or result.get('status') != 'ready' or result.get('action') != 'bookings'
             or result.get('date') != day or result.get('source') != 'library_platform_api'
             or any(result.get(field) is not True for field in ('verified', 'auth_verified', 'complete_verified'))
@@ -328,11 +330,12 @@ def _library_requested_area_alias(text):
 
 def _library_reserve_workflow_call(text, runs, conversation, local_now, read_start=0):
     """明确单座位写指令和本轮官方精确可约结果齐备时，补齐一次原提议。"""
-    from .facilities_intent import library_write_requested, library_booking_date, LIBRARY_SELECTIONS
-    current = text.rsplit('\n当前指令：', 1)[-1].split('\n本轮用户确认：', 1)[0]
+    from .facilities_intent import (library_write_requested, library_booking_date,
+        library_selection_requested, library_current_instruction)
+    current = library_current_instruction(text)
     if (library_write_requested(text) != 'reserve' or not _single_library_write_request(current)
-            or not (current.strip().rstrip('。！! ') in LIBRARY_SELECTIONS
-                or re.search(r'(?:请|帮我|替我|给我|自动|直接|发起|提交|完成|尝试|重新|再).{0,12}(?:预约|预订)', current))
+            or not (library_selection_requested(current)
+                or re.search(r'预约|预订|约(?:一下|下|个|一个)', current))
             or any(row.get('tool_name') == 'propose_campus_library_reserve' for row in runs)):
         return None
     seats = set(re.findall(r'(?<![A-Za-z0-9_])[A-Za-z][A-Za-z0-9]*(?:[-_.][A-Za-z0-9]+)+(?![A-Za-z0-9_])', text))
@@ -824,7 +827,7 @@ class AgentLoop:
     @staticmethod
     def _followup_question(messages: list[dict[str, Any]], user_text: str) -> str:
         from .facilities_intent import (is_facilities_request, library_seat_followup_requested,
-            library_seat_context_requested, library_confirmation_requested, LIBRARY_SELECTIONS)
+            library_seat_context_requested, library_confirmation_requested, library_selection_requested)
         if (len(user_text) <= 160 and not is_facilities_request(user_text)
                 and library_seat_followup_requested(user_text)):
             previous = [message['content'] for message in messages
@@ -843,8 +846,8 @@ class AgentLoop:
                             context += '\n当前指令：' + current
                         return context + '\n本轮用户确认：' + user_text
                     inherited = context + '\n当前指令：' + user_text
-                    if (user_text.strip().rstrip('。！! ') in LIBRARY_SELECTIONS
-                            and any(value.strip().rstrip('。！! ') in LIBRARY_SELECTIONS for value in refinements)):
+                    if (library_selection_requested(user_text)
+                            and any(value.strip() == user_text.strip() for value in refinements)):
                         inherited += '\n本轮接续范围：只读核实原目标和上次执行结果，不重复提交。'
                     return inherited
                 if not library_seat_followup_requested(content):
@@ -1637,9 +1640,10 @@ class AgentLoop:
                     return finish(unconfirmed, None, 'failed', step)
             if not tool_calls and scope.kind == 'campus_facilities':
                 from .facilities_intent import (library_write_requested, library_seat_booking_requested,
-                    library_seat_context_requested, library_readonly_followup_requested)
+                    library_seat_context_requested, library_readonly_followup_requested,
+                    library_requested_booking_ids)
                 write = library_write_requested(scope.query)
-                requested_ids = re.findall(r'(?:编号|预约号|booking_id|预约)\s*([0-9]{1,20})', scope.query, re.I)
+                requested_ids = library_requested_booking_ids(scope.query)
                 relevant = [row for row in runs if row.get('tool_name') in {
                     'campus_library_query', 'propose_campus_library_reserve', 'propose_campus_library_cancel'}]
                 booking_read = (library_seat_booking_requested(scope.query)
@@ -1692,7 +1696,8 @@ class AgentLoop:
                     and (row['result_summary'].get('reserved' if write == 'reserve' else 'cancelled') is True
                          or write == 'cancel' and row['result_summary'].get('ended') is True
                          and row['result_summary'].get('cancellation_mode') == 'end_early')
-                    and (write != 'cancel' or not requested_ids or row['result_summary'].get('booking_id') in requested_ids)
+                    and (write != 'cancel' or not requested_ids or len(requested_ids) == 1
+                         and row['result_summary'].get('booking_id') in requested_ids)
                     for row in relevant)
                 awaiting_review = write == 'reserve' and next((row.get('result_summary', {}) for row in reversed(relevant)
                     if row.get('tool_name') == 'propose_campus_library_reserve'
@@ -1712,14 +1717,14 @@ class AgentLoop:
                 if awaiting_review and not success:
                     segment = ('Your reservation request was submitted and is awaiting review; it is not yet confirmed.'
                                if self.reply_language == 'en' else '图书馆预约申请已提交，待审核。当前尚未确认预约生效。')
-                absent = write == 'cancel' and any(row.get('tool_name') == 'campus_library_query'
+                absent = write == 'cancel' and len(requested_ids) == 1 and any(row.get('tool_name') == 'campus_library_query'
                     and row.get('result_summary', {}).get('verified') is True
                     and row['result_summary'].get('complete_verified') is True
                     and row['result_summary'].get('absence_verified') is True
                     and row['result_summary'].get('booking_id') in requested_ids
                     for row in relevant)
                 if write == 'cancel' and not success and not absent and not finalizing:
-                    planned = _library_cancel_workflow_call(scope.query, runs, conversation, self._local_now())
+                    planned = _library_cancel_workflow_call(scope.query, runs, conversation, self._local_now(), library_read_start)
                     if planned and planned[0] in allowed_tools and planned[0] in self.tools.names:
                         # 用户已明确取消；将缺失步骤送入同一执行、提议及确认门禁，
                         # 不受模型反复结束影响，也不重放任何已提议的写操作。
@@ -1992,6 +1997,18 @@ class AgentLoop:
                             requested_day = library_booking_date(scope.query, self._local_now())
                             if requested_day:
                                 arguments['date'] = requested_day
+                    if name in {'propose_campus_library_reserve', 'propose_campus_library_cancel'}:
+                        from .facilities_intent import library_write_requested
+                        if (scope.kind != 'campus_facilities'
+                                or name != 'propose_campus_library_' + str(library_write_requested(scope.query))):
+                            raise AgentToolError('当前用户指令没有授权这项图书馆写操作；未提交请求。',
+                                category='workflow_route', retryable=False)
+                    if name == 'propose_campus_library_cancel':
+                        from .facilities_intent import library_requested_booking_ids
+                        requested_ids = library_requested_booking_ids(scope.query)
+                        if requested_ids and (len(requested_ids) != 1 or arguments.get('booking_id') not in requested_ids):
+                            raise AgentToolError('取消目标必须与当前用户指令的唯一预约编号一致；未提交取消请求。',
+                                category='workflow_route', retryable=False)
                     if name == "search_compiled_knowledge" and arguments.get("query") and not knowledge_route.enabled:
                         arguments.setdefault("fallback_reason", "wiki_tool_unavailable")
                     knowledge_route.guard(name, arguments)
@@ -2177,13 +2194,19 @@ class AgentLoop:
                 continue
             if (library_write_summary is not None and scope.kind == 'campus_facilities' and not steering_applied
                     and not omitted_calls and all(row.get('status') == 'ok' for row in runs[batch_run_start:])):
-                from .facilities_intent import library_write_requested
+                from .facilities_intent import (library_write_requested, library_current_instruction,
+                    library_requested_booking_ids)
                 names = [call['function'].get('name') for call in tool_calls
                          if isinstance(call, dict) and isinstance(call.get('function'), dict)]
                 writes = [name for name in names if name in {'propose_campus_library_reserve', 'propose_campus_library_cancel'}]
                 if (len(names) == len(tool_calls) and writes == [library_write_summary[0]]
                         and library_write_summary[0] == 'propose_campus_library_' + str(library_write_requested(scope.query))
-                        and _single_library_write_request(scope.query)):
+                        and _single_library_write_request(library_current_instruction(scope.query))
+                        and (library_write_summary[0] != 'propose_campus_library_cancel'
+                             or not library_requested_booking_ids(scope.query)
+                             or len(library_requested_booking_ids(scope.query)) == 1
+                             and runs[-1].get('result_summary', {}).get('booking_id')
+                                 in library_requested_booking_ids(scope.query))):
                     if steering_control is not None:
                         try:
                             steering_control.check_request()

@@ -8,7 +8,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import unquote, urlsplit
 
-from .campus_web import SITES, address_target, navigation_kind, store_identifier, validate_profile
+from .campus_web import SITES, address_target, navigation_kind, store_identifier, validate_profile, validate_site
+
+CORE_STARTUP_SECONDS = 20.0
+SESSION_STARTUP_SECONDS = 12.0
 
 
 def _load_dotnet():
@@ -45,7 +48,11 @@ def main_client_origin(parent, main, point):
 
 
 class WindowsCampusBrowser:
-    def __init__(self, support_root, profile, site, *, controlled=False, session_cache=None):
+    def __init__(self, support_root, profile, site, *, controlled=False, session_cache=None, context=None):
+        site = validate_site(site)
+        if context is not None and validate_site(context) != site:
+            raise ValueError('业务上下文与初始平台不一致。')
+        self.context = context
         from .campus_web_session import CampusSessionCache
         from .campus_web_exports import CampusExports
         self.support_root = Path(support_root)
@@ -118,9 +125,12 @@ class WindowsCampusBrowser:
     def create_window(self, *, show=False, **_):
         if self.web is not None: return self.web
         if self.host_parent is None: raise RuntimeError('校园网页需要主窗口宿主')
-        identity = store_identifier(self.support_root, self.profile)
+        context = getattr(self, 'context', None)
+        identity = store_identifier(self.support_root, self.profile, context=context)
+        from .campus_web_storage_epoch import NativeStorageEpoch
+        self.storage_epoch = NativeStorageEpoch(self.support_root, identity, self.session_cache)
         from .windows_browser_storage import prepare_browser_storage
-        storage = prepare_browser_storage(self.support_root, purpose='campus', profile=self.profile,
+        storage = prepare_browser_storage(self.support_root, purpose='campus', profile=self.profile, context=context,
             preferred=self.support_root / 'campus-webview2' / identity)
         self.net = _load_dotnet()
         panel = self.net.forms.Panel()
@@ -143,15 +153,21 @@ class WindowsCampusBrowser:
         web.CoreWebView2InitializationCompleted += self._initialized
         web.NavigationStarting += self._navigation_starting
         web.NavigationCompleted += self._navigation_completed
-        self.schedule(20, self._startup_timeout)
-        web.EnsureCoreWebView2Async(None)
+        self._startup_stage = 'core'
+        generation = self.session_generation
+        self._core_initialization_started = time.monotonic()
+        self.schedule(CORE_STARTUP_SECONDS, lambda: self._startup_timeout('core', generation))
+        self._core_initialization_task = web.EnsureCoreWebView2Async(None)
         return web
 
-    def _startup_timeout(self):
+    def _startup_timeout(self, stage=None, generation=None):
+        if self.stopping or self.clearing: return
+        if generation is not None and generation != self.session_generation: return
+        if stage is not None and stage != getattr(self, '_startup_stage', stage): return
         if not self.session_ready and not self.stopping: self._fail_startup()
 
     def _fail_startup(self):
-        if self.stopping: return
+        if self.stopping or self.clearing: return
         pending, self.session_pending = self.session_pending, []
         for value in pending: self._command_failure(value)
         self.emit('failed')
@@ -169,7 +185,7 @@ class WindowsCampusBrowser:
             self._reply(identity, {'error': '应用内网页请求未完成，请重新打开。', 'category': 'execution'})
 
     def _initialized(self, sender, args):
-        if self.stopping: return
+        if self.stopping or self.clearing: return
         if not args.IsSuccess:
             self._fail_startup()
             return
@@ -184,6 +200,10 @@ class WindowsCampusBrowser:
             self.core.NewWindowRequested += self._new_window
             self.core.SourceChanged += self._source_changed
             self.core.DownloadStarting += self._download_starting
+            self._startup_stage = 'session'
+            self._session_restore_started = time.monotonic()
+            generation = self.session_generation
+            self.schedule(SESSION_STARTUP_SECONDS, lambda: self._startup_timeout('session', generation))
             self._restore_session()
         except Exception:
             self._fail_startup()
@@ -206,7 +226,7 @@ class WindowsCampusBrowser:
         parts = urlsplit(address) if kind in {'campus', 'external'} else None
         host = parts.hostname if parts else ''
         if phase == 'loaded' and host == 'jaccount.sjtu.edu.cn': phase = 'authenticating'
-        if phase == 'loaded' and parts and not self.canvas_private_navigation:
+        if phase == 'loaded' and parts and not self.canvas_private_navigation and getattr(self, 'context', None) is None:
             _, self.site = address_target(address, self.site)
         self.phase = phase
         if phase in {'opening', 'failed', 'blocked'}: self.auth, self.quality = 'unknown', {}
@@ -562,7 +582,11 @@ class WindowsCampusBrowser:
     def _restore_session(self):
         generation = self.session_generation
         def work():
-            try: rows = self.session_cache.load()
+            guard=getattr(self,'storage_epoch',None)
+            try:
+                epoch=guard.account_epoch() if guard else 0
+                reset_store=guard.needs_reset(epoch) if guard else False
+                rows = self.session_cache.load()
             except Exception:
                 self._ui(self._fail_startup)
                 return
@@ -573,9 +597,11 @@ class WindowsCampusBrowser:
                 def existing(cookies, error):
                     if error is not None: self._fail_startup(); return
                     if self.stopping or self.clearing or generation != self.session_generation: return
+                    if guard and not guard.stable(epoch):self._fail_startup();return
                     restore,replace=merge_saved_sso_rows(rows,self.cookie_rows(cookies),saved)
+                    if replace:self.session_cache.invalidate_pending()
+                    replace=replace or reset_store
                     if replace:
-                        self.session_cache.invalidate_pending()
                         def cleared(_,error):
                             if error is not None:self._fail_startup();return
                             inject(restore,[])
@@ -586,6 +612,7 @@ class WindowsCampusBrowser:
                     else:inject(restore,cookies)
                 def inject(rows,cookies):
                     if self.stopping or self.clearing or generation!=self.session_generation:return
+                    if guard and not guard.stable(epoch):self._fail_startup();return
                     if saved and saved_sso_rows(self.support_root,self.profile,self.campus_login_generation)!=saved:
                         self._fail_startup();return
                     try:
@@ -602,6 +629,11 @@ class WindowsCampusBrowser:
                     except Exception:
                         self._fail_startup()
                         return
+                    if guard:
+                        try:restored=guard.restored(epoch)
+                        except (OSError,ValueError):restored=False
+                        if not restored:self._fail_startup();return
+                    self._startup_stage = 'ready'
                     self.session_ready = True
                     pending, self.session_pending = self.session_pending, []
                     for value in pending:
@@ -643,7 +675,7 @@ class WindowsCampusBrowser:
                         self._write({'type': 'cloud_token', 'credential': unquote(row['value'])})
         self._get_cookies(received)
 
-    def clear(self):
+    def clear(self, *, clear_account_session=True):
         if self.clearing or self.stopping: return
         try: self.cancel_canvas_connection()
         except Exception: pass
@@ -665,7 +697,7 @@ class WindowsCampusBrowser:
             self.shutdown()
         # Cookie 之外也清除站点 localStorage、IndexedDB 和缓存。
         try:
-            self.session_cache.clear()
+            if clear_account_session:self.session_cache.clear()
             self.core.Stop()
             self.core.CookieManager.DeleteAllCookies()
             self._continue(self.core.Profile.ClearBrowsingDataAsync(), done)
@@ -1054,7 +1086,22 @@ class WindowsCampusBrowser:
             self._command_failure(value)
             if value.get('command') in {'open', 'mount', 'navigate', 'present'}: self.emit('failed')
 
+    def accepts_context(self, value):
+        context = getattr(self, 'context', None)
+        if context is None: return True
+        if value.get('site', context) != context: return False
+        if value.get('command') == 'canvas_connect' and context != 'canvas': return False
+        if value.get('command') == 'navigate' and value.get('action') == 'url':
+            try: _, target = address_target(value.get('url'), context)
+            except ValueError: return False
+            if context != 'web' and target != context: return False
+        return True
+
     def _handle(self, value):
+        if not self.accepts_context(value):
+            self._reply(value.get('request_id'), {'status': 'failed', 'verified': False,
+                'submitted': False, 'category': 'conflict', 'message': '业务请求不属于当前网页上下文。'})
+            return
         command = value.get('command')
         if self.stopping: return
         if command == 'present':
@@ -1100,9 +1147,10 @@ class WindowsCampusBrowser:
             elif action == 'forward': self.core.GoForward()
             elif action == 'reload': self.core.Reload()
             elif action == 'url':
-                target, self.site = address_target(value.get('url'), value.get('site', self.site))
+                target, site = address_target(value.get('url'), value.get('site', self.site))
+                if getattr(self, 'context', None) is None:self.site = site
                 self.core.Navigate(target)
-        elif command == 'clear': self.clear()
+        elif command == 'clear': self.clear(clear_account_session=value.get('clear_account_session', True) is not False)
         elif command == 'canvas_connect': self.connect_canvas(value)
         elif command == 'automation': self.automation(value)
         elif command == 'automation_cancel':
@@ -1154,7 +1202,7 @@ class WindowsCampusBrowser:
 CampusBrowser = WindowsCampusBrowser
 
 
-def run_browser(root, profile, site, *, controlled=False):
+def run_browser(root, profile, site, *, controlled=False, context=None):
     # 受控生产入口必须由主窗口 NativeCampusProcess 提供宿主。
     if controlled: return 2
     net = _load_dotnet()
@@ -1164,7 +1212,7 @@ def run_browser(root, profile, site, *, controlled=False):
         form = net.forms.Form()
         form.Text = '校内网页'
         form.ClientSize = net.Size(1060, 720)
-        browser = WindowsCampusBrowser(root, profile, site)
+        browser = WindowsCampusBrowser(root, profile, site, context=context)
         browser.host_parent = form
         browser.create_window()
         def resize(*_):

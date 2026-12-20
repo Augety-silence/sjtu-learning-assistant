@@ -509,6 +509,8 @@ class DesktopBridge:
             **{f"campus_monitor_{op}": (lambda payload, operation=op: self._campus_monitor(operation, payload)) for op in ("list", "save", "control", "check", "ack")},
             "campus_web_status": lambda payload: self._campus_web("status", payload),
             "campus_web_open": lambda payload: self._campus_web("open", payload),
+            "campus_web_activate": lambda payload: self._campus_web("activate", payload),
+            "campus_web_close_context": lambda payload: self._campus_web("close_context", payload),
             "campus_web_present": lambda payload: self._campus_web("present", payload),
             "campus_web_clear": lambda payload: self._campus_web("clear", payload),
             "campus_web_mount": lambda payload: self._campus_web("mount", payload),
@@ -776,13 +778,13 @@ class DesktopBridge:
                 if sys.platform in ('darwin', 'win32') and getattr(self,'_campus_view_provider',None):
                     from sjtu_learning_assistant.campus_web_native_host import native_launcher
                     options['launcher']=native_launcher(self._campus_view_provider)
-                self._campus_browser = CampusWebService(APP_SUPPORT_DIR, **options)
+                self._campus_browser = CampusWebService(APP_SUPPORT_DIR, multi_context=True, **options)
             return self._campus_browser
 
     def _campus_web(self, operation: str, payload: Mapping[str, Any]):
         if operation in {"status", "canvas_connect"}:
             _empty_payload(payload)
-        elif operation == "open":
+        elif operation in {"open", "activate", "close_context"}:
             _only_keys(payload, {"site", "profile"})
         elif operation == 'present':
             _only_keys(payload, {'site', 'profile', 'mode'})
@@ -820,7 +822,11 @@ class DesktopBridge:
         if operation == 'present':
             return present(self._campus_browser.present(payload.get('site'), payload.get('profile', 'default'), payload.get('mode', 'window')))
         if operation == "open":
-            return present(self._campus_browser.open(payload.get("site"), payload.get("profile", "default")))
+            return present(self._campus_browser.open(payload.get("site"), payload.get("profile", "default"), activate=True))
+        if operation == "activate":
+            return present(self._campus_browser.activate(payload.get("site"), payload.get("profile", "default")))
+        if operation == "close_context":
+            return present(self._campus_browser.close_context(payload.get("site"), payload.get("profile", "default")))
         result = self._campus_browser.clear(payload.get("profile", "default"), confirmed=payload.get("confirmed"))
         if payload.get('confirmed') is True and getattr(self, '_facilities_monitor', None) is not None:
             self._facilities_monitor.suspend_profile(payload.get('profile', 'default'))
@@ -925,7 +931,7 @@ class DesktopBridge:
         _empty_payload(payload)
         _initialize_keychain(self._service, retry=True, migrate_interactively=True)
         if self._campus_browser is not None:
-            for process in self._campus_browser.processes.values():
+            for process in self._campus_browser.all_processes():
                 browser=getattr(process,'browser',None)
                 if browser is not None:browser.session_cache.retry()
         from sjtu_learning_assistant.canvas_sync import clear_canvas_credential_cache

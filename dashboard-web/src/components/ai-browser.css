@@ -61,6 +61,12 @@
 .ai-browser-tab .ai-browser-status{padding:0;min-height:0}
 .ai-browser-toolbar{padding:6px 10px 8px;border-bottom:1px solid var(--v2-line)}
 .ai-browser-identity{color:var(--v2-muted);margin:0 0 12px}
+.ai-browser-open-pages{display:grid;gap:4px;margin-bottom:12px;max-height:220px;overflow:auto}
+.ai-browser-open-pages>span{font-weight:600;margin-bottom:3px}
+.ai-browser-open-pages>div{display:grid;grid-template-columns:minmax(0,1fr) 30px;gap:4px}
+.ai-browser-open-pages button{min-height:30px;border:1px solid var(--v2-line);border-radius:5px;background:var(--v2-soft);color:var(--v2-ink);cursor:pointer}
+.ai-browser-open-pages button:first-child{text-align:left;padding:4px 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ai-browser-open-pages button[aria-pressed=true]{font-weight:600;border-color:var(--v2-ink)}
 .ai-workspace .ai-activity-toggle{width:30px;min-width:30px;padding:5px;flex:none}
 .ai-workspace .ai-composer-toolbar{flex-direction:row;align-items:center;gap:8px;flex-wrap:nowrap}
 .ai-composer-toolbar .ai-chat-controls{flex:none;width:auto}

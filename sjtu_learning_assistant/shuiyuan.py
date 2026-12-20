@@ -132,6 +132,7 @@ class ShuiyuanService:
         try:
             if cancel_check and cancel_check(): raise fail('水源读取已取消。', 'cancelled')
             web = self.provider()
+            if callable(getattr(web, 'for_site', None)): web = web.for_site('community', profile)
             if getattr(web, 'supported', True) is False:
                 raise fail('当前系统不支持应用内水源会话读取。', 'unsupported')
             states = web.status().get('states', [])

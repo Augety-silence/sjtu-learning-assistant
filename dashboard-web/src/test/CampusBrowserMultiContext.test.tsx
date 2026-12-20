@@ -1,0 +1,226 @@
+// @vitest-environment jsdom
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { AIBrowserPanel } from "@/components/AIBrowserPanel";
+import {
+  campusBrowserFailure,
+  campusBrowserPhase,
+} from "@/lib/campusBrowserFailure";
+import {
+  browserProfilePresentation,
+  browserWindowRequested,
+  resetBrowserPresentationForTest,
+  setBrowserWindowRequested,
+} from "@/lib/campusBrowserPresentation";
+import { presentCampusBrowser } from "@/lib/campusBrowserWindow";
+
+const invoke = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/api", () => ({ invoke }));
+const library = {
+  profile: "default",
+  site: "library_seat",
+  phase: "loaded",
+  host: "libseat.sjtu.edu.cn",
+  surface_mode: "embedded" as const,
+};
+const transcription = {
+  profile: "default",
+  site: "transcribe",
+  phase: "loaded",
+  host: "translate.sjtu.edu.cn",
+  surface_mode: "window" as const,
+};
+const sites = [
+  {
+    id: "library_seat",
+    label: "图书馆座位",
+    url: "https://libseat.sjtu.edu.cn/",
+  },
+  {
+    id: "transcribe",
+    label: "交大转录",
+    url: "https://translate.sjtu.edu.cn/",
+  },
+];
+const capability = () => ({
+  supported: true,
+  sites,
+  states: [library],
+  contexts: [library, transcription],
+});
+beforeEach(() => {
+  localStorage.clear();
+  resetBrowserPresentationForTest();
+  invoke.mockReset();
+  invoke.mockImplementation(async () => capability());
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+});
+afterEach(() => {
+  cleanup();
+  resetBrowserPresentationForTest();
+  vi.unstubAllGlobals();
+});
+
+it("关闭另一业务不影响图书馆页面状态", () => {
+  const status = {
+    ...capability(),
+    states: [{ ...transcription, phase: "closed" }],
+    contexts: [library, { ...transcription, phase: "closed" }],
+  };
+  expect(campusBrowserPhase(status, "default", "library_seat")).toBe("loaded");
+  expect(campusBrowserFailure(status, "default", "library_seat")).toBeNull();
+  expect(campusBrowserFailure(status, "default", "transcribe")).toContain(
+    "已关闭",
+  );
+  expect(
+    browserProfilePresentation(status, "default", null, true, "library_seat"),
+  ).toBe("embedded");
+});
+
+it("独立窗口请求只暂停同一业务的侧栏", () => {
+  setBrowserWindowRequested("default", true, "transcribe");
+  expect(browserWindowRequested("default", "transcribe")).toBe(true);
+  expect(browserWindowRequested("default", "library_seat")).toBe(false);
+  expect(browserWindowRequested("secondary", "transcribe")).toBe(false);
+});
+
+it("两个业务可分别打开窗口和恢复侧栏", async () => {
+  invoke.mockResolvedValue({
+    ...capability(),
+    contexts: [{ ...library, surface_mode: "window" }, transcription],
+  });
+  await presentCampusBrowser("library_seat", "default", "window");
+  setBrowserWindowRequested("default", true, "transcribe");
+  invoke.mockResolvedValue(capability());
+  await presentCampusBrowser("library_seat", "default", "embedded");
+  expect(browserWindowRequested("default", "library_seat")).toBe(false);
+  expect(browserWindowRequested("default", "transcribe")).toBe(true);
+});
+
+it("窗口切换失败只恢复该业务的旧状态", async () => {
+  setBrowserWindowRequested("default", true, "transcribe");
+  invoke.mockRejectedValue(new Error("native unavailable"));
+  await expect(
+    presentCampusBrowser("library_seat", "default", "window"),
+  ).rejects.toThrow("native unavailable");
+  expect(browserWindowRequested("default", "library_seat")).toBe(false);
+  expect(browserWindowRequested("default", "transcribe")).toBe(true);
+});
+
+it("已打开页面在菜单切换，保留原页面并复用上下文", async () => {
+  render(
+    <AIBrowserPanel
+      websiteRequest={{ site: "library_seat", profile: "default" }}
+      onClose={() => {}}
+      busy={false}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "浏览器选项" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "切换到交大转录" }),
+  );
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("campus_web_activate", {
+      site: "transcribe",
+      profile: "default",
+    }),
+  );
+  expect(invoke).not.toHaveBeenCalledWith(
+    "campus_web_navigate",
+    expect.objectContaining({ site: "transcribe" }),
+  );
+});
+
+it("恢复隐藏业务先呈现页面，再复用原导航", async () => {
+  invoke.mockResolvedValue({
+    ...capability(),
+    contexts: [library, { ...transcription, surface_mode: "hidden" }],
+  });
+  render(
+    <AIBrowserPanel
+      websiteRequest={{ site: "library_seat", profile: "default" }}
+      onClose={() => {}}
+      busy={false}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "浏览器选项" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "切换到交大转录" }),
+  );
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("campus_web_present", {
+      site: "transcribe",
+      profile: "default",
+      mode: "embedded",
+    }),
+  );
+  expect(invoke).not.toHaveBeenCalledWith(
+    "campus_web_navigate",
+    expect.objectContaining({ site: "transcribe" }),
+  );
+});
+
+it("后台业务存在时保持图书馆前景", async () => {
+  invoke.mockResolvedValue({
+    ...capability(),
+    states: [transcription],
+    foreground: { default: "library_seat" },
+  });
+  render(
+    <AIBrowserPanel
+      websiteRequest={{ site: "library_seat", profile: "default" }}
+      onClose={() => {}}
+      busy={false}
+    />,
+  );
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "选择校内平台" }).textContent,
+    ).toContain("图书馆座位"),
+  );
+  expect(invoke).not.toHaveBeenCalledWith("campus_web_open", {
+    site: "transcribe",
+    profile: "default",
+  });
+});
+
+it("关闭非当前页面不关闭图书馆、不清除账户", async () => {
+  render(
+    <AIBrowserPanel
+      websiteRequest={{ site: "library_seat", profile: "default" }}
+      onClose={() => {}}
+      busy={false}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "浏览器选项" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "关闭交大转录页面" }),
+  );
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("campus_web_close_context", {
+      site: "transcribe",
+      profile: "default",
+    }),
+  );
+  expect(invoke).not.toHaveBeenCalledWith("campus_web_close_context", {
+    site: "library_seat",
+    profile: "default",
+  });
+  expect(invoke).not.toHaveBeenCalledWith(
+    "campus_web_clear",
+    expect.anything(),
+  );
+  expect(screen.getByRole("button", { name: "切换到图书馆座位" })).toBeTruthy();
+});

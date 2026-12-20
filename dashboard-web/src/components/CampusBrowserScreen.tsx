@@ -145,16 +145,19 @@ export function CampusBrowserScreen({
         browserProfilePresentation(
           status as CampusBrowserCapability,
           profile,
+          null,
+          true,
+          mountedSite,
         ) === "detached" &&
-        campusBrowserPhase(status, profile) === "closed"
+        campusBrowserPhase(status, profile, mountedSite) === "closed"
       )
         return false;
-      const message = campusBrowserFailure(status, profile);
+      const message = campusBrowserFailure(status, profile, mountedSite);
       if (!message) return false;
       failNative(message);
       return true;
     },
-    [profile, failNative],
+    [profile, mountedSite, failNative],
   );
   useModalFocus(screen, onClose, { initialFocusRef: close, active: !inline });
   useEffect(() => {
@@ -258,7 +261,7 @@ export function CampusBrowserScreen({
     let mounting = false;
     const mount = async (visible = true) => {
       if (
-        browserWindowRequested(profile) ||
+        browserWindowRequested(profile, mountedSite) ||
         presentationRef.current === "detached"
       )
         return;
@@ -286,8 +289,18 @@ export function CampusBrowserScreen({
             visible: visible && active && !document.hidden,
           },
         );
-        if (active && visible && !browserWindowRequested(profile)) {
-          const next = browserProfilePresentation(result, profile);
+        if (
+          active &&
+          visible &&
+          !browserWindowRequested(profile, mountedSite)
+        ) {
+          const next = browserProfilePresentation(
+            result,
+            profile,
+            null,
+            true,
+            mountedSite,
+          );
           if (next === "unavailable")
             throw new Error("浏览器暂未连接，请重新打开官方页面。");
           if (next != null && next !== "embedded") setPresentation(next);
@@ -342,11 +355,17 @@ export function CampusBrowserScreen({
         );
         if (active) {
           if (rejectNativeFailure(status)) return;
-          const next = browserProfilePresentation(status, profile);
+          const next = browserProfilePresentation(
+            status,
+            profile,
+            null,
+            true,
+            mountedSite,
+          );
           if (next != null) setPresentation(next);
           setWindowClosed(
             next === "detached" &&
-              campusBrowserPhase(status, profile) === "closed",
+              campusBrowserPhase(status, profile, mountedSite) === "closed",
           );
           if (next === "unavailable") {
             const message =
@@ -430,7 +449,7 @@ export function CampusBrowserScreen({
         );
         if (!active || rejectNativeFailure(browser) || nativeFailed.current)
           return;
-        const phase = campusBrowserPhase(browser, profile);
+        const phase = campusBrowserPhase(browser, profile, mountedSite);
         if (phase === "opening" || phase === "clearing") return;
         const next = await invoke<CampusStatus>("campus_sso_status");
         if (
@@ -486,15 +505,23 @@ export function CampusBrowserScreen({
   useEffect(() => {
     const changed = (event: Event) => {
       const detail = (
-        event as CustomEvent<{ profile: string; detached: boolean }>
+        event as CustomEvent<{
+          profile: string;
+          site?: string;
+          detached: boolean;
+        }>
       ).detail;
-      if (detail?.profile !== profile) return;
+      if (
+        detail?.profile !== profile ||
+        (detail.site && detail.site !== mountedSite)
+      )
+        return;
       presentationRef.current = detail.detached ? "detached" : "embedded";
       setPresentation(presentationRef.current);
     };
     window.addEventListener(campusPresentationEvent, changed);
     return () => window.removeEventListener(campusPresentationEvent, changed);
-  }, [profile]);
+  }, [profile, mountedSite]);
   const present = async (mode: CampusBrowserMode) => {
     if (presenting || opening) return;
     setPresenting(true);

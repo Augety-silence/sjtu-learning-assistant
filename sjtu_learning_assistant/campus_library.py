@@ -139,6 +139,8 @@ class LibraryService:
     def _call(self, profile, action, arguments, *, cancel_check=None):
         profile = validate_profile(profile)
         web = self.provider()
+        if callable(getattr(web, 'for_site', None)):
+            web = web.for_site(TARGET, profile)
         lease = getattr(web, 'profile_lease', None)
         with lease(profile, cancel_check=cancel_check) if callable(lease) else nullcontext():
             return self._call_in_profile(web, profile, action, arguments, cancel_check=cancel_check)

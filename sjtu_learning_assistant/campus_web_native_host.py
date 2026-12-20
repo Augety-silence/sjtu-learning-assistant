@@ -53,10 +53,11 @@ class CommandPipe:
         else:AppHelper.callAfter(self.process.finish, force=force)
 
 class NativeCampusProcess:
-    def __init__(self,root,profile,site,view_provider):
+    def __init__(self,root,profile,site,view_provider, *, context=None, session_cache=None):
         self.returncode=None;self.stdout=EventPipe();self.stdin=CommandPipe(self)
         self.browser=None;self.closing=False;self.done=threading.Event();self.root=root;self.profile=profile;self.site=site;self.view_provider=view_provider
         self.pending_commands=[]
+        self.context=context;self.session_cache=session_cache
         try:self.dispatch(self.initialize)
         except Exception:
             if sys.platform != 'win32':raise
@@ -80,7 +81,7 @@ class NativeCampusProcess:
                 from .campus_web_windows import WindowsCampusBrowser as CampusBrowser
             else:
                 from .campus_web_macos import CampusBrowser
-            browser=CampusBrowser(self.root,self.profile,self.site,controlled=True)
+            browser=CampusBrowser(self.root,self.profile,self.site,controlled=True,context=self.context,session_cache=self.session_cache)
             browser.event_stream=self.stdout
             browser.host_parent=self.view_provider()
             browser.on_host_shutdown=self.complete
@@ -161,7 +162,15 @@ class NativeCampusProcess:
     def kill(self):self.terminate()
 
 def native_launcher(view_provider):
+    caches={};lock=threading.RLock()
     def launch(args,**kwargs):
         profile=args[args.index('--profile')+1];site=args[args.index('--site')+1]
-        return NativeCampusProcess(Path(kwargs['env']['SJTU_APP_SUPPORT_DIR']),profile,site,view_provider)
+        context=args[args.index('--context')+1] if '--context' in args else None
+        root=Path(kwargs['env']['SJTU_APP_SUPPORT_DIR'])
+        from .campus_web_session import CampusSessionCache
+        with lock:
+            key=(root.resolve(),profile)
+            if key not in caches:caches[key]=CampusSessionCache(root,profile)
+            cache=caches[key]
+        return NativeCampusProcess(root,profile,site,view_provider,context=context,session_cache=cache)
     return launch

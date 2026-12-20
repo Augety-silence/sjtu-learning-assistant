@@ -100,9 +100,10 @@ def address_target(value, site):
         url = SITES['questionnaire'][1]
     return url, target
 
-def store_identifier(support_root: Path, profile: str) -> str:
+def store_identifier(support_root: Path, profile: str, *, context=None) -> str:
     validate_profile(profile)
-    return str(uuid.uuid5(uuid.NAMESPACE_URL, support_root.resolve().as_uri() + '/campus-web/' + profile))
+    suffix = '' if context is None else '/context/' + validate_site(context)
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, support_root.resolve().as_uri() + '/campus-web/' + profile + suffix))
 
 def available() -> bool:
     try:
@@ -112,7 +113,7 @@ def available() -> bool:
 
 class CampusWebService:
     """只向无本地业务桥接的网页进程传递固定站点ID，不导出Cookie。"""
-    def __init__(self, support_root: Path, *, launcher=subprocess.Popen, supported=None, cloud_token_handler=None):
+    def __init__(self, support_root: Path, *, launcher=subprocess.Popen, supported=None, cloud_token_handler=None, multi_context=False, context_id=None):
         self.root = support_root.resolve()
         self.launcher = launcher
         self.supported = available() if supported is None else supported
@@ -127,6 +128,88 @@ class CampusWebService:
         self.canvas_connection = {'status': 'needs_login', 'site': 'canvas'}
         self.latest_canvas_probe = None
         self.rpc_locks = {p: threading.RLock() for p in PROFILES}
+        self.multi_context = multi_context
+        self.context_id = validate_site(context_id) if context_id is not None else None
+        self.contexts = {}
+        self.foreground = {}
+        self.clearing_profiles = set()
+        self.closing_contexts = set()
+        self.context_profile = None
+
+    def for_site(self, site, profile='default'):
+        site = validate_site(site); profile = validate_profile(profile)
+        if not self.multi_context:
+            if self.context_id is not None and self.context_id != site:
+                raise CampusWebError('网页业务上下文不匹配。', category='conflict')
+            return self
+        with self.lock:
+            if self.closed or profile in self.clearing_profiles or (profile, site) in self.closing_contexts:
+                raise CampusWebError('校园网页已关闭或账户正在清除。', category='cancelled')
+            key = (profile, site)
+            if key not in self.contexts:
+                child = CampusWebService(self.root, launcher=self.launcher, supported=self.supported, context_id=site)
+                child.cloud_binding = self.cloud_binding
+                child.context_profile = profile
+                self.contexts[key] = child
+            return self.contexts[key]
+
+    def all_processes(self):
+        if not self.multi_context: return tuple(self.processes.values())
+        with self.lock: children = tuple(self.contexts.values())
+        return tuple(process for child in children for process in child.all_processes())
+
+    def _refresh_foreground(self, profile):
+        site = self.foreground.get(profile)
+        child = self.contexts.get((profile, site))
+        if child is not None:
+            with child.lock:
+                if profile in child.states: self.states[profile] = dict(child.states[profile])
+                if profile in child.processes: self.processes[profile] = child.processes[profile]
+        else:
+            self.states.pop(profile, None); self.processes.pop(profile, None)
+
+    def activate(self, site, profile='default'):
+        site = validate_site(site); profile = validate_profile(profile)
+        if not self.multi_context: return dict(status='active', site=site, profile=profile)
+        child = self.for_site(site, profile)
+        with self.lock:
+            if self.closed or profile in self.clearing_profiles or (profile, site) in self.closing_contexts or self.contexts.get((profile, site)) is not child:
+                raise CampusWebError('校园业务窗口正在关闭或清除。', category='cancelled')
+            previous = self.contexts.get((profile, self.foreground.get(profile)))
+            if previous is not None and previous is not child:
+                with previous.lock:
+                    state = previous.states.get(profile, {})
+                    process = previous.processes.get(profile)
+                    if process is not None and process.poll() is None and state.get('surface_mode') not in {'window', 'hidden'}:
+                        previous._send(profile, 'mount', previous.context_id, {'rect':{'x':0,'y':0,'width':0,'height':0}, 'visible':False, 'detached':False})
+                        previous.states[profile] = dict(state, visibility='hidden', placement='hidden')
+            self.foreground[profile] = site
+            self._refresh_foreground(profile)
+        return dict(status='active', site=site, context=site, profile=profile)
+
+    def close_context(self, site, profile='default'):
+        site = validate_site(site); profile = validate_profile(profile)
+        if not self.multi_context:
+            self.close(); return dict(status='closed', site=site, profile=profile)
+        with self.lock:
+            key = (profile, site)
+            if key in self.closing_contexts:
+                return dict(status='closing', site=site, context=site, profile=profile)
+            child = self.contexts.get(key)
+            self.closing_contexts.add(key)
+        try:
+            if child is not None:
+                child.cloud_binding = None
+                child.close()
+        finally:
+            with self.lock:
+                self.contexts.pop(key, None); self.closing_contexts.discard(key)
+                if self.foreground.get(profile) == site:
+                    replacement = next((s for p, s in self.contexts if p == profile), None)
+                    if replacement is None: self.foreground.pop(profile, None)
+                    else: self.foreground[profile] = replacement
+                    self._refresh_foreground(profile)
+        return dict(status='closed', site=site, context=site, profile=profile)
 
     @contextmanager
     def profile_lease(self, profile='default', *, cancel_check=None):
@@ -155,6 +238,27 @@ class CampusWebService:
             lock.release()
 
     def status(self, *, include_address=False):
+        if self.multi_context:
+            with self.lock:
+                children = tuple(self.contexts.items()); foreground = dict(self.foreground)
+            contexts = []
+            canvas = dict(self.canvas_connection); probe = self.latest_canvas_probe
+            for (profile, site), child in children:
+                result = child.status(include_address=include_address)
+                contexts.extend(dict(row, context=site) for row in result['states'] if row['profile'] == profile)
+                if profile == 'default' and site == 'canvas':
+                    canvas = result['canvas_connection']; probe = result['latest_canvas_probe']
+            states = [dict(row) for row in contexts if foreground.get(row['profile']) == row['context']]
+            with self.lock:
+                for profile in tuple(self.clearing_profiles):
+                    relevant = [row for row in contexts if row['profile'] == profile]
+                    if relevant and all(row['phase'] in {'cleared','closed'} for row in relevant):
+                        self.clearing_profiles.discard(profile)
+                for profile in PROFILES: self._refresh_foreground(profile)
+            return dict(supported=self.supported, profiles=[dict(id=k,label=v) for k,v in PROFILES.items()],
+                sites=[dict(id=k,label=v[0],url=v[1]) for k,v in SITES.items()], states=states, contexts=contexts,
+                foreground=foreground, cloud_connection=self.cloud_binding.status() if self.cloud_binding else {'status':'not_enabled'},
+                canvas_connection=canvas, latest_canvas_probe=probe, platform_scope='macOS 14及以上或 Windows WebView2 应用内浏览器。')
         with self.lock:
             states = []
             for profile, state in self.states.items():
@@ -254,6 +358,8 @@ class CampusWebService:
                     phase, site, host = value.get('phase'), value.get('site'), value.get('host', '')
                     if phase not in PHASES or site not in SITES or type(host) is not str:
                         continue
+                    if self.context_id is not None and site != self.context_id:
+                        continue
                     if host and (len(host) > 253 or host != urlsplit('https://' + ('['+host+']' if ':' in host else host) + '/').hostname or any(c.isspace() or ord(c)<32 for c in host)):
                         continue
                     with self.lock:
@@ -300,12 +406,17 @@ class CampusWebService:
                             site=state.get('site', 'canvas'), host='')
 
     def _send(self, profile, command, site, payload=None):
+        if self.context_id is not None and site != self.context_id:
+            raise CampusWebError('网页业务上下文不匹配。', category='conflict')
+        if self.context_profile is not None and profile != self.context_profile:
+            raise CampusWebError('网页账户上下文不匹配。', category='conflict')
         process = self.processes.get(profile)
         if process is None or process.poll() is not None:
             if getattr(sys, 'frozen', False):
                 args = [sys.executable, '--campus-web', '--site', site, '--profile', profile, '--controlled']
             else:
                 args = [sys.executable, '-m', 'sjtu_learning_assistant.campus_web', '--site', site, '--profile', profile, '--controlled']
+            if self.context_id is not None: args.extend(['--context', self.context_id])
             env = dict(os.environ, SJTU_APP_SUPPORT_DIR=str(self.root))
             try:
                 process = self.launcher(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -323,8 +434,16 @@ class CampusWebService:
             self.states[profile] = dict(phase='failed', site=site, host='')
             raise CampusWebError('校内网页窗口已关闭，请重新打开。') from None
 
-    def open(self, site, profile='default'):
+    def open(self, site, profile='default', *, activate=False):
         site = validate_site(site); profile = validate_profile(profile)
+        if self.multi_context:
+            child = self.for_site(site, profile)
+            with child.lock:
+                process = child.processes.get(profile); state = child.states.get(profile, {})
+                running = process is not None and process.poll() is None and state.get('phase') not in {'failed','closed','cleared'}
+            result = dict(status=state.get('phase', 'opening'), site=site, profile=profile) if running else child.open(site, profile)
+            if activate: self.activate(site, profile)
+            return dict(result, context=site)
         with self.profile_lease(profile), self.lock:
             if self.closed or not self.supported:
                 raise CampusWebError('当前系统不支持应用内校园浏览器。')
@@ -354,6 +473,11 @@ class CampusWebService:
         site = validate_site(site); profile = validate_profile(profile)
         if type(mode) is not str or mode not in {'window', 'embedded', 'hidden'}:
             raise CampusWebError('请选择独立窗口、侧栏或隐藏网页。')
+        if self.multi_context:
+            child = self.for_site(site, profile)
+            result = child.present(site, profile, mode)
+            if mode != 'hidden': self.activate(site, profile)
+            return dict(result, context=site)
         with self.lock:
             if self.closed or not self.supported:
                 raise CampusWebError('当前系统不支持应用内校园浏览器。')
@@ -375,6 +499,7 @@ class CampusWebService:
                 surface_mode=mode, placement=self.states[profile]['placement'])
 
     def connect_canvas(self):
+        if self.multi_context: return self.for_site('canvas').connect_canvas()
         # Fixed empty-payload UI action; credentials and tickets stay in native code.
         from .canvas_web_auth import connection_result
         profile = 'default'
@@ -403,6 +528,7 @@ class CampusWebService:
 
     def download(self, site, profile, url, download_id):
         site=validate_site(site);profile=validate_profile(profile)
+        if self.multi_context: return self.for_site(site, profile).download(site, profile, url, download_id)
         from .mcp_setup_docs import public_doc_url
         from .mcp_packages import SetupPackages
         from .external_mcp import MCPClientError
@@ -426,6 +552,11 @@ class CampusWebService:
 
     def mount(self, site, profile, rect, *, visible=True, detached=False, revision=None, lease_ms=None, viewport=None, fit_content=False):
         site=validate_site(site);profile=validate_profile(profile)
+        if self.multi_context:
+            child = self.for_site(site, profile)
+            result = child.mount(site, profile, rect, visible=visible, detached=detached, revision=revision, lease_ms=lease_ms, viewport=viewport, fit_content=fit_content)
+            if visible: self.activate(site, profile)
+            return dict(result, context=site)
         if type(rect) is not dict or set(rect)!={'x','y','width','height'} or any(type(v) not in (int,float) or not 0 <= v <= 6000 for v in rect.values()):
             raise CampusWebError('网页面板位置无效。')
         if type(visible) is not bool or type(detached) is not bool:raise CampusWebError('网页面板显示参数无效。')
@@ -452,6 +583,11 @@ class CampusWebService:
 
     def navigate(self, site, profile, action, url=None, *, wait=False):
         site=validate_site(site);profile=validate_profile(profile)
+        if self.multi_context:
+            target = address_target(url, site)[1] if action == 'url' else site
+            result = self.for_site(target, profile).navigate(target, profile, action, url, wait=wait)
+            self.activate(target, profile)
+            return dict(result, context=target)
         if action not in {'back','forward','reload','url'}:raise CampusWebError('不支持的网页导航。')
         payload={'action':action}
         if action == 'url':
@@ -490,6 +626,11 @@ class CampusWebService:
     def prepare_login(self, profile='default'):
         """清除结束后再开始新登录，避免请求落到正在退出的原生实例。"""
         profile = validate_profile(profile)
+        if self.multi_context:
+            with self.lock: children = tuple(child for (p,s), child in self.contexts.items() if p == profile)
+            for child in children: child.prepare_login(profile)
+            with self.lock: self.clearing_profiles.discard(profile)
+            return
         with self.lock:
             process = self.processes.get(profile)
             clearing = self.states.get(profile, {}).get('phase') in {'clearing', 'cleared'}
@@ -504,46 +645,71 @@ class CampusWebService:
                     self.processes.pop(profile, None)
                     self.states[profile] = dict(phase='cleared', site=self.states.get(profile, {}).get('site', 'mail'), host='')
 
-    def clear(self, profile='default', *, confirmed=False):
+    def clear(self, profile='default', *, confirmed=False, clear_account_session=True):
         profile = validate_profile(profile)
         if confirmed is not True:
             raise CampusWebError('请先确认清除这个账户的网页登录数据。')
+        if self.multi_context:
+            with self.lock:
+                if self.closed or not self.supported: raise CampusWebError('当前系统不支持应用内校园浏览器。')
+                if profile in self.clearing_profiles: return dict(status='clearing', profile=profile)
+                self.clearing_profiles.add(profile)
+                children = tuple(child for (p,s),child in self.contexts.items() if p == profile)
+            try:
+                self._clear_account(profile)
+                failures = []
+                for child in children:
+                    try: child.clear(profile, confirmed=True, clear_account_session=False)
+                    except CampusWebError as error: failures.append(error)
+                if failures: raise failures[0]
+                if not children:
+                    with self.lock: self.clearing_profiles.discard(profile)
+                return dict(status='clearing' if children else 'cleared', profile=profile)
+            except Exception:
+                with self.lock: self.clearing_profiles.discard(profile)
+                raise
         with self.lock:
             if self.closed or not self.supported:
                 raise CampusWebError('当前系统不支持应用内校园浏览器。')
             if self.states.get(profile, {}).get('phase') == 'clearing':
                 return dict(status='clearing', profile=profile)
-            if profile == 'default':
-                from .campus_sso import CampusSSOService, CampusSSOError
-                sso = CampusSSOService(self.root)
-                try:
-                    sso.disconnect()
-                except CampusSSOError:
-                    raise CampusWebError('校园会话清除未完成，原配置已保留。', category='local_store') from None
-                finally:
-                    sso.close()
-                from .jaccount import JAccountService, JAccountError
-                oauth = JAccountService(self.root)
-                try:
-                    oauth.disconnect()
-                except JAccountError:
-                    raise CampusWebError('官方接口授权清除未完成，原配置已保留。', category='local_store') from None
-                finally:
-                    oauth.client.close()
+            if clear_account_session: self._clear_account(profile)
             site = self.states.get(profile, {}).get('site', 'canvas')
             self.states[profile] = dict(phase='clearing', site=site, host='')
             if profile == 'default':
                 self.canvas_connection = {'status': 'cancelled', 'site': 'canvas'}
                 self.latest_canvas_probe = None
-            if profile == 'default' and self.cloud_binding: self.cloud_binding.reset()
-            if profile == 'default' and getattr(self, '_school_model_binding', None): self._school_model_binding.reset()
-            if profile == 'default' and getattr(self, '_transcription_service', None): self._transcription_service.reset()
-            self._send(profile, 'clear', site)
+            self._send(profile, 'clear', site, {'clear_account_session':False} if not clear_account_session else None)
         return dict(status='clearing', profile=profile)
+
+    def _clear_account(self, profile):
+        if profile == 'default':
+            from .campus_sso import CampusSSOService, CampusSSOError
+            sso = CampusSSOService(self.root)
+            try:
+                sso.disconnect()
+            except CampusSSOError:
+                raise CampusWebError('校园会话清除未完成，原配置已保留。', category='local_store') from None
+            finally:
+                sso.close()
+            from .jaccount import JAccountService, JAccountError
+            oauth = JAccountService(self.root)
+            try:
+                oauth.disconnect()
+            except JAccountError:
+                raise CampusWebError('官方接口授权清除未完成，原配置已保留。', category='local_store') from None
+            finally:
+                oauth.client.close()
+        from .campus_web_session import CampusSessionCache
+        CampusSessionCache(self.root, profile).clear()
+        if profile == 'default' and self.cloud_binding: self.cloud_binding.reset()
+        if profile == 'default' and getattr(self, '_school_model_binding', None): self._school_model_binding.reset()
+        if profile == 'default' and getattr(self, '_transcription_service', None): self._transcription_service.reset()
 
     def school_model_cookie_snapshot(self):
         """仅本机学校模型服务使用的固定Cookie域快照。"""
         from .school_model_protocol import COOKIE_DOMAINS, SchoolModelError
+        if self.multi_context: return self.for_site('portal').school_model_cookie_snapshot()
         identity = uuid.uuid4().hex
         ready = threading.Event(); response = {}
         try:
@@ -567,6 +733,7 @@ class CampusWebService:
     def transcription_cookie_snapshot(self):
         from .sjtu_transcription import COOKIE_DOMAINS
         from .asr_service import ASRError
+        if self.multi_context: return self.for_site('transcribe').transcription_cookie_snapshot()
         identity = uuid.uuid4().hex
         ready = threading.Event(); response = {}
         try:
@@ -606,6 +773,7 @@ class CampusWebService:
 
     def rpc(self, site, profile, arguments, *, cancel_check=None):
         site = validate_site(site); profile = validate_profile(profile)
+        if self.multi_context: return self.for_site(site, profile).rpc(site, profile, arguments, cancel_check=cancel_check)
         shuiyuan = (site == 'community' and arguments.get('operation') == 'shuiyuan_request' or
                     site in {'library_seat', 'library_space', 'meeting'} and arguments.get('operation') in {'facilities_request', 'facilities_booking_request', 'library_request'})
         with self._rpc_guard(profile, shuiyuan, cancel_check):
@@ -659,6 +827,16 @@ class CampusWebService:
                 with self.lock: self.pending.pop(identity, None)
 
     def close(self):
+        if self.multi_context:
+            with self.lock:
+                self.closed = True; children = tuple(self.contexts.values())
+            for child in children:
+                child.cloud_binding = None
+                try: child.close()
+                except Exception:
+                    import logging
+                    logging.getLogger(__name__).warning('校园业务窗口关闭失败。')
+            with self.lock: self.contexts.clear(); self.foreground.clear(); self.states.clear(); self.processes.clear()
         with self.lock:
             self.closed = True
             bindings = (self.cloud_binding, getattr(self, '_school_model_binding', None),
@@ -687,6 +865,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description='校内网页共享会话实验')
     parser.add_argument('--site', choices=tuple(SITES), default='drive')
     parser.add_argument('--profile', choices=tuple(PROFILES), default='default')
+    parser.add_argument('--context', choices=tuple(SITES))
     parser.add_argument('--controlled', action='store_true')
     args = parser.parse_args(argv)
     if not available():
@@ -696,7 +875,7 @@ def main(argv=None):
         from sjtu_learning_assistant.campus_web_windows import run_browser
     else:
         from sjtu_learning_assistant.campus_web_macos import run_browser
-    return run_browser(APP_SUPPORT_DIR, args.profile, args.site, controlled=args.controlled)
+    return run_browser(APP_SUPPORT_DIR, args.profile, args.site, controlled=args.controlled, context=args.context)
 
 if __name__ == '__main__':
     raise SystemExit(main())

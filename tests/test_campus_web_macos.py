@@ -211,7 +211,7 @@ def navigation_browser():
     source=Path(__file__).resolve().parents[1]/'sjtu_learning_assistant/campus_web_macos.py'
     tree=ast.parse(source.read_text())
     cls=next(node for node in tree.body if isinstance(node,ast.ClassDef) and node.name=='CampusBrowser')
-    names={'handle','emit','finish_navigation','poll_same_document_navigation'}
+    names={'handle','accepts_context','emit','finish_navigation','poll_same_document_navigation'}
     methods=[node for node in cls.body if isinstance(node,ast.FunctionDef) and node.name in names]
     scheduled=[]
     namespace=dict(__name__='sjtu_learning_assistant.campus_web_macos_test',__package__='sjtu_learning_assistant',

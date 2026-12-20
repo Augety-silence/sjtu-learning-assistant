@@ -83,7 +83,7 @@ class _HostTrace:
         "host_core_completed", "host_core_ready", "host_close", "await_started",
         "before_show", "host_snapshot", "host_profile", "callback_observer",
         "environment_callback", "host_core_call_site", "host_core_call_returned",
-        "host_core_call_failed"))
+        "host_core_call_failed", "core_await_started"))
     BOOL_FIELDS = frozenset(("trace_available", "task_completed", "task_faulted",
         "task_canceled", "task_state_readable", "host_handle_created", "host_disposed",
         "control_handle_created", "control_disposed", "core_present", "invoke_required", "profile_matches",
@@ -95,6 +95,8 @@ class _HostTrace:
         self.control = self.handler = None
         self.await_started = self.await_deadline = None
         self.after_close = False
+        self.core_initialization_failed = False
+        self.core_started = None
         self.callback_code = self.callback_browser = self.python_probe = None
         self.previous_trace = self.trace_thread = None
         self.expected_profile = None
@@ -212,9 +214,11 @@ class _HostTrace:
                     elif event == "line" and identity in active and not active[identity]["line_seen"]:
                         active[identity]["line_seen"] = True
                         # 该单语句先读取 task.Result；正常返回才证明 Ensure 已调用并返回。
+                        if not self.after_close:self.core_started = time.monotonic()
                         self.emit("host_core_call_site", diagnostics)
                     elif event == "exception" and identity in active:
                         active[identity]["failed"] = True
+                        if not self.after_close:self.core_initialization_failed = True
                         self.emit("host_core_call_failed", diagnostics, success=False, error=argument[1])
                     elif event == "return":
                         value = active.pop(identity, {"failed": True})
@@ -262,6 +266,8 @@ class _HostTrace:
         def completed(_sender, args):
             try:
                 success = bool(args.IsSuccess)
+                # 关闭之后的 Abort 只记录清理诊断，不改写关闭前的初始化结论。
+                if not self.after_close:self.core_initialization_failed = not success
                 self.emit("host_core_completed", diagnostics, success=success,
                     error=None if success else args.InitializationException)
             except Exception:
@@ -366,9 +372,23 @@ def _initial_trace(step,browser,started,fixture=None,guard=None,progress=None):
         request_blocked=min(10000,max(0,guard.get('blocked',0)))))
 
 
+def _wait_native_core(host, browser, diagnostics):
+    """与生产 Core 期限相同；界面构造耗时不挤占 Core 初始化。"""
+    from sjtu_learning_assistant.campus_web_windows import CORE_STARTUP_SECONDS
+    started = getattr(browser, '_core_initialization_started', time.monotonic())
+    def ready():
+        def read():
+            if browser.stopping or browser.phase in {'failed', 'blocked'}:
+                raise RuntimeError('原生网页 Core 初始化失败')
+            return browser.core is not None
+        return _on_ui(host, read, diagnostics)
+    _wait(ready, timeout=max(0.01, started + CORE_STARTUP_SECONDS - time.monotonic()))
+
+
 def _wait_native_session(host,browser,diagnostics):
     """Cookie恢复单独验收；尚未就绪的命令不能提前占用页面导航期限。"""
-    started=time.monotonic()
+    from sjtu_learning_assistant.campus_web_windows import SESSION_STARTUP_SECONDS
+    started=getattr(browser, '_session_restore_started', time.monotonic())
     trace=lambda step:_on_ui(host,lambda:_initial_trace(step,browser,started),diagnostics)
     trace('session_wait')
     def ready():
@@ -378,7 +398,7 @@ def _wait_native_session(host,browser,diagnostics):
             return browser.core is not None and browser.session_ready
         return _on_ui(host,read,diagnostics)
     try:
-        _wait(ready)
+        _wait(ready, timeout=max(0.01, started + SESSION_STARTUP_SECONDS - time.monotonic()))
     except Exception:
         trace('session_failed')
         raise
@@ -453,13 +473,24 @@ def _await_host(window, diagnostics, timeout=20.0, *, trace=None):
     if trace is not None:
         trace.emit("host_resolved", diagnostics)
     diagnostics.mark("host_core")
+    core_started = time.monotonic()
+    if trace is not None and trace.core_started is not None:
+        core_started = min(core_started, trace.core_started)
+    core_deadline = core_started + timeout
     if trace is not None:
+        trace.await_started, trace.await_deadline = core_started, core_deadline
+        trace.emit("core_await_started", diagnostics)
         def observe():
             trace.snapshot_once("shown", host, diagnostics)
             trace.observe(host, diagnostics)
         _on_ui(host, observe, diagnostics)
-    _wait(lambda: _on_ui(host, lambda: host.webview.CoreWebView2 is not None, diagnostics),
-          timeout=max(0.01, deadline - time.monotonic()))
+    def core_ready():
+        def read():
+            if trace is not None and trace.core_initialization_failed:
+                raise RuntimeError("合成主网页初始化失败")
+            return host.webview.CoreWebView2 is not None
+        return _on_ui(host, read, diagnostics)
+    _wait(core_ready, timeout=max(0.01, core_deadline - time.monotonic()))
     diagnostics.mark("host_ready")
     if trace is not None:
         trace.emit("host_core_ready", diagnostics)
@@ -643,7 +674,7 @@ def _exercise(root, window, fixture, checks, host, diagnostics):
         _wait(lambda: process.browser is not None and process.poll() is None)
         browser = process.browser
         diagnostics.mark("native_core")
-        _wait(lambda: run_ui(lambda: browser.web.CoreWebView2 is not None))
+        _wait_native_core(host, browser, diagnostics)
         run_ui(lambda:_initial_trace('core_ready',browser,time.monotonic()))
         _wait_native_session(host,browser,diagnostics)
         checks["native_created"] = service.supported is True and run_ui(lambda: Application.OpenForms.Count == 1)

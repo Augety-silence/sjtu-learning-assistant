@@ -13,9 +13,9 @@ export async function presentCampusBrowser(
   mode: CampusBrowserMode,
   openSite = false,
 ) {
-  const previous = browserWindowRequested(profile);
-  // 先停止所有同账户的侧栏心跳；已发出的请求由原生层按账户展示模式处理。
-  if (mode === "window") setBrowserWindowRequested(profile, true);
+  const previous = browserWindowRequested(profile, site);
+  // 仅暂停当前业务的侧栏心跳，其他已打开业务保持各自展示模式。
+  if (mode === "window") setBrowserWindowRequested(profile, true, site);
   try {
     if (openSite) await invoke("campus_web_open", { site, profile });
     const result = await invoke<CampusBrowserCapability>("campus_web_present", {
@@ -28,13 +28,14 @@ export async function presentCampusBrowser(
       profile,
       mode === "window" ? "detached" : "embedded",
       false,
+      site,
     );
     if (presentation === "unavailable")
       throw new Error("当前设备无法切换网页窗口，请重试。");
-    setBrowserWindowRequested(profile, presentation === "detached");
+    setBrowserWindowRequested(profile, presentation === "detached", site);
     return { result, presentation };
   } catch (error) {
-    setBrowserWindowRequested(profile, previous);
+    setBrowserWindowRequested(profile, previous, site);
     throw error;
   }
 }

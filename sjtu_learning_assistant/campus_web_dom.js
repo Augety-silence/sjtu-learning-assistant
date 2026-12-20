@@ -82,7 +82,7 @@
   const controls = () => {
     const standard = Array.from(document.querySelectorAll(semantic));
     // React委托点击可能没有onclick属性。读取短文本指针控件，保留最具体的可见目标。
-    const pointers = Array.from(document.querySelectorAll('div,span,label,li')).filter(e => visible(e) && !secret(e) && getComputedStyle(e).cursor === 'pointer' && label(e).length > 0 && label(e).length <= 80 && !e.querySelector(semantic));
+    const pointers = Array.from(document.querySelectorAll('div,span,label')).filter(e => visible(e) && !secret(e) && getComputedStyle(e).cursor === 'pointer' && label(e).length > 0 && label(e).length <= 80 && !e.querySelector(semantic));
     const dialog = activeDialog();
     const candidates = [...new Set([...standard,...pointers])].filter(e => visible(e) && !secret(e) && (!dialog || dialog.contains(e)));
     const groups = new Map();

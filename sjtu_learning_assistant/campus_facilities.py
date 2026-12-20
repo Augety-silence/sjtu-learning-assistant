@@ -377,6 +377,7 @@ class CampusFacilitiesService:
                         remain=sum(row['remain'] for row in libraries), refresh_seconds=120)
         site = 'library_space' if action in {'spaces', 'library_bookings'} else 'meeting'
         web = self.provider()
+        if callable(getattr(web, 'for_site', None)): web = web.for_site(site, profile)
         if getattr(web, 'supported', True) is False: raise fail('当前系统不支持校园内嵌网页。', 'unsupported')
         state = next((row for row in web.status().get('states', []) if row.get('profile') == profile), {})
         if state.get('site') != site or state.get('phase') not in {'loaded', 'opening', 'authenticating'}:

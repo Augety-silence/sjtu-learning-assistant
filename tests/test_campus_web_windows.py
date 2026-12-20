@@ -196,12 +196,90 @@ def test_host_creates_only_child_controls_without_navigation_or_application_brid
     b.host_container.Controls.Add.assert_called_once_with(web)
     assert not b.host_container.Visible
     assert web.Source is None and not hasattr(web, 'WebMessageReceived')
+    assert b._core_initialization_task is web.EnsureCoreWebView2Async.return_value
     assert str(tmp_path) in web.CreationProperties.UserDataFolder
     assert web.CreationProperties.UserDataFolder == str(tmp_path / 'writable-profile')
     assert prepare.call_args.kwargs['purpose'] == 'campus' and prepare.call_args.kwargs['profile'] == 'default'
     assert prepare.call_args.kwargs['preferred'].parent == tmp_path / 'campus-webview2'
     assert b.create_window() is web
     b.host_parent.Controls.Add.assert_called_once()
+
+
+def test_two_business_contexts_create_separate_controls_and_native_stores(tmp_path, monkeypatch):
+    monkeypatch.setattr(windows, '_load_dotnet', net)
+    prepare = Mock(side_effect=lambda root, **kw: SimpleNamespace(path=kw['preferred']))
+    monkeypatch.setitem(sys.modules, 'sjtu_learning_assistant.windows_browser_storage',
+        SimpleNamespace(prepare_browser_storage=prepare))
+    first, second = browser(), browser()
+    for owner, site in ((first, 'library_seat'), (second, 'transcribe')):
+        owner.web = None
+        owner.support_root, owner.context, owner.site = tmp_path, site, site
+        owner.create_window()
+    assert first.web is not second.web and first.host_container is not second.host_container
+    assert first.web.CreationProperties.UserDataFolder != second.web.CreationProperties.UserDataFolder
+    assert tuple(call.kwargs['context'] for call in prepare.call_args_list) == ('library_seat', 'transcribe')
+    first.rpc_busy = True
+    assert second.rpc_busy is False
+    second.core = SimpleNamespace(CanGoBack=False, CanGoForward=False, Stop=Mock(), CookieManager=SimpleNamespace(DeleteAllCookies=Mock()),
+        Profile=SimpleNamespace(ClearBrowsingDataAsync=Mock()))
+    second._continue = Mock()
+    second.clear(clear_account_session=False)
+    second.session_cache.clear.assert_not_called()
+    second.core.CookieManager.DeleteAllCookies.assert_called_once()
+    assert first.rpc_busy and not first.clearing
+
+
+@pytest.mark.parametrize('clearing,stopping', [(True, False), (False, True)])
+def test_late_native_core_callback_cannot_restore_a_cleared_or_closed_context(clearing, stopping):
+    b = browser()
+    b.clearing, b.stopping = clearing, stopping
+    b.core = None
+    b._restore_session = Mock()
+    b._initialized(b.web, SimpleNamespace(IsSuccess=True))
+    assert b.core is None
+    b._restore_session.assert_not_called()
+
+
+def test_windows_unopened_store_is_cleared_before_restoring_shared_account(tmp_path, monkeypatch):
+    from sjtu_learning_assistant.campus_web import store_identifier
+    from sjtu_learning_assistant.campus_web_storage_epoch import NativeStorageEpoch
+    b = browser()
+    b.support_root, b.profile, b.campus_login_generation = tmp_path, 'secondary', 0
+    b.session_ready = False
+    b.session_cache.load = lambda: []
+    b.session_cache.account_epoch = lambda: 1
+    b.storage_epoch = NativeStorageEpoch(tmp_path, store_identifier(tmp_path, 'secondary', context='questionnaire'), b.session_cache)
+    b._get_cookies = lambda completed: completed([], None)
+    b._continue = lambda task, completed: completed(None, None)
+    monkeypatch.setattr(windows.threading, 'Thread', lambda target, **kwargs: SimpleNamespace(start=target))
+    b._restore_session()
+    b.core.CookieManager.DeleteAllCookies.assert_called_once()
+    b.core.Profile.ClearBrowsingDataAsync.assert_called_once()
+    assert b.session_ready and b.storage_epoch.path.read_bytes() == b'1'
+    b._restore_session()
+    b.core.Profile.ClearBrowsingDataAsync.assert_called_once()
+
+
+def test_account_clear_during_windows_native_reset_cannot_restore_stale_session(tmp_path, monkeypatch):
+    from sjtu_learning_assistant.campus_web import store_identifier
+    from sjtu_learning_assistant.campus_web_storage_epoch import NativeStorageEpoch
+    b = browser()
+    b.support_root, b.profile, b.campus_login_generation = tmp_path, 'secondary', 0
+    b.session_ready = False
+    account = {'epoch': 1}
+    b.session_cache.load = lambda: []
+    b.session_cache.account_epoch = lambda: account['epoch']
+    b.storage_epoch = NativeStorageEpoch(tmp_path, store_identifier(tmp_path, 'secondary'), b.session_cache)
+    b._get_cookies = lambda completed: completed([], None)
+    pending = []
+    b._continue = lambda task, completed: pending.append(completed)
+    b._fail_startup = Mock()
+    monkeypatch.setattr(windows.threading, 'Thread', lambda target, **kwargs: SimpleNamespace(start=target))
+    b._restore_session()
+    account['epoch'] = 2
+    pending[0](None, None)
+    assert not b.session_ready and not b.storage_epoch.path.exists()
+    b._fail_startup.assert_called_once()
 
 
 def test_unwritable_profile_fails_before_creating_native_child_controls(tmp_path, monkeypatch):
@@ -672,6 +750,51 @@ def test_startup_timeout_replies_to_queued_canvas_and_private_cookie_requests():
     assert messages[1]['type'] == 'school_model_cookies' and messages[1]['cookies'] == []
     assert messages[2]['result']['category'] == 'execution'
     b.on_host_shutdown.assert_called_once_with(1)
+
+
+def test_old_core_deadline_cannot_abort_active_private_session_restore():
+    b = browser()
+    b.session_ready = False
+    b._startup_stage = 'session'
+    b._fail_startup = Mock()
+    b._startup_timeout('core', b.session_generation)
+    b._fail_startup.assert_not_called()
+    b._startup_timeout('session', b.session_generation)
+    b._fail_startup.assert_called_once()
+
+
+def test_core_completion_starts_separate_session_deadline_and_never_reissues_ensure():
+    b = browser()
+    b.session_ready = False
+    b._startup_stage = 'core'
+    b.core.Settings = SimpleNamespace()
+    b.core.NewWindowRequested, b.core.SourceChanged, b.core.DownloadStarting = Event(), Event(), Event()
+    b.web.CoreWebView2 = b.core
+    b._restore_session, b._fail_startup = Mock(), Mock()
+    b._initialized(b.web, SimpleNamespace(IsSuccess=True))
+    assert b._startup_stage == 'session'
+    assert b.schedule.call_args.args[0] == windows.SESSION_STARTUP_SECONDS
+    b._restore_session.assert_called_once()
+    b._startup_timeout('core', b.session_generation)
+    b._fail_startup.assert_not_called()
+    b.schedule.call_args.args[1]()
+    b._fail_startup.assert_called_once()
+
+
+@pytest.mark.parametrize('state', ('generation', 'clearing', 'stopping', 'ready'))
+def test_startup_deadlines_cannot_abort_new_closed_or_ready_context(state):
+    b = browser()
+    b.session_ready = False
+    b._startup_stage = 'session'
+    b._fail_startup = Mock()
+    prior = b.session_generation
+    if state == 'generation':b.session_generation += 1
+    elif state == 'ready':
+        b._startup_stage = 'ready'
+        b.session_ready = True
+    else:setattr(b, state, True)
+    b._startup_timeout('session', prior)
+    b._fail_startup.assert_not_called()
 
 
 def test_restore_thread_failure_releases_host_instead_of_remaining_opening():
