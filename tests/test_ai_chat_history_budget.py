@@ -8,7 +8,8 @@ import pytest
 from sqlalchemy.orm import Session
 
 from sjtu_learning_assistant.agent_runtime import AgentLoop
-from sjtu_learning_assistant.ai_classifier import AIClassificationError
+from sjtu_learning_assistant.ai_classifier import AIClassificationError, OpenAIClassificationClient
+from sjtu_learning_assistant.ai_limits import MAX_CHAT_MESSAGES, AGENT_CONTEXT_CHAR_BUDGET
 from sjtu_learning_assistant.dashboard_service import HISTORY_MESSAGE_LIMIT, pack_chat_history
 from sjtu_learning_assistant.models import AIChatMessage
 import test_ai_chat as chat_fixtures
@@ -30,14 +31,38 @@ def test_short_history_is_limited_by_message_count_even_below_character_budget()
     assert original == before
 
 
-def test_many_short_history_messages_reproduce_the_actual_finalizing_capacity_error(corpus):
+def test_many_short_history_messages_keep_originals_and_complete_with_bounded_model_input(corpus):
     history = [dict(role=role, content=text) for role, text in short_history(28)]
+    before = deepcopy(history)
+    injected = []
     actual = AgentLoop.run
     def inject(self, messages, **kwargs):
-        return actual(self, [*history, *messages], **kwargs)
+        combined = [*history, *messages]
+        injected.append(deepcopy(combined))
+        result = actual(self, combined, **kwargs)
+        assert combined == injected[-1]
+        return result
     with patch.object(AgentLoop, 'run', inject):
-        with pytest.raises(AIClassificationError, match='本轮上下文容量已达到上限'):
-            deque_runtime(corpus, '课程资料包含双端队列定义和练习，未写明老师的考试范围。')
+        result, client, _, ids = deque_runtime(corpus,
+            '课程资料包含双端队列定义和练习，未写明老师的考试范围。')
+    assert len(history) == 56 and history == before
+    assert injected[0][-1] == dict(role='user', content='数据结构 双端队列考嘛')
+    assert result.status == 'completed' and len(client.requests) == 1
+    request = client.requests[0]
+    assert len(request) <= MAX_CHAT_MESSAGES
+    assert sum(len(row.get('content', '')) for row in request) <= AGENT_CONTEXT_CHAR_BUDGET
+    OpenAIClassificationClient._clean_chat_messages(request)
+    payload = json.dumps(request, ensure_ascii=False)
+    assert '旧问题' not in payload and '旧任务未完成' not in payload
+    assert '双端队列排序练习' in payload and 'addFront、addRear、removeFront、removeRear' in payload
+    reads = [row for row in result.tool_runs if row['tool_name'] == 'read_compiled_knowledge']
+    assert len(reads) == 2 and {row['arguments_summary']['document_id'] for row in reads} == set(ids)
+    assert '课程资料包含双端队列定义和练习' in result.content
+    # 旧的直接拼接确实会超过网关消息上限；产品应裁剪模型输入，而非恢复报错。
+    raw = [*history, *request]
+    assert len(raw) > MAX_CHAT_MESSAGES
+    with pytest.raises(AIClassificationError, match='AI 对话消息数量无效'):
+        OpenAIClassificationClient._clean_chat_messages(raw)
 
 
 def test_bounded_history_keeps_both_current_originals_and_reaches_model(corpus):

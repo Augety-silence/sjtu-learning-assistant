@@ -204,7 +204,13 @@ def test_community_original_links_use_desktop_navigation_and_keep_shared_profile
     from desktop_app import DesktopBridge
     sent = []
     web = CampusWebService(tmp_path, supported=True, launcher=lambda *args, **kwargs: pytest.fail('受控导航不能启动实际UI'))
-    web._send = lambda profile, command, site, payload: sent.append((profile, command, site, payload))
+    from types import SimpleNamespace
+    process = SimpleNamespace(poll=lambda: None)
+    def send(profile, command, site, payload):
+        # 真实 _send 先登记已启动原生进程；此 fixture 只模拟这项契约。
+        web.processes.setdefault(profile, process)
+        sent.append((profile, command, site, payload))
+    web._send = send
     bridge = DesktopBridge.__new__(DesktopBridge)
     bridge._campus_browser = web
     bridge._campus_service = lambda: web
@@ -216,6 +222,8 @@ def test_community_original_links_use_desktop_navigation_and_keep_shared_profile
     assert result['data']['site'] == 'community' and result['data']['profile'] == 'secondary'
     assert sent == [('secondary', 'navigate', 'community', {'action': 'url', 'url': url})]
     assert web.states['secondary']['phase'] == 'opening'
+    assert web.page_open_processes['secondary'] is process
+    assert 'default' not in web.processes
 
 
 @pytest.mark.parametrize("action", ["status", "list", "read"])

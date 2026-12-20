@@ -4,7 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from sjtu_learning_assistant.campus_sso import CampusSSOService
 from sjtu_learning_assistant.campus_web import CampusWebService
@@ -46,8 +46,23 @@ class CampusLoginResetTests(unittest.TestCase):
         self.assertNotIn('default',self.web.processes)
         self.assertEqual('cleared',self.web.states['default']['phase'])
     def test_first_login_has_no_prior_browser_or_credential_requirement(self):
+        self.assertFalse(self.web.processes)
+        self.assertFalse(self.sso.has_login())
         self.web.prepare_login()
         self.sso.enable_login()
-        self.web.navigate('mail','default','url','https://mail.sjtu.edu.cn/')
+        process=Mock()
+        process.poll.return_value=None
+        process.stdin=io.StringIO()
+        self.web.launcher=Mock(return_value=process)
+        # 保留真实_send首次启动并登记进程的契约，只替换原生启动器和事件线程。
+        self.web._send=Mock(wraps=CampusWebService._send.__get__(self.web))
+        with patch('sjtu_learning_assistant.campus_web.threading.Thread'):
+            result=self.web.navigate('mail','default','url','https://mail.sjtu.edu.cn/')
+        self.web.launcher.assert_called_once()
+        self.assertEqual('dispatched',result['status'])
+        self.assertIs(process,self.web.processes['default'])
+        self.assertIs(process,self.web.page_open_processes['default'])
+        self.assertEqual(dict(command='navigate',site='mail',action='url',url='https://mail.sjtu.edu.cn/'),
+                         json.loads(process.stdin.getvalue()))
         self.assertFalse(self.sso.status()['connected'])
         self.assertEqual('navigate',self.web._send.call_args.args[1])

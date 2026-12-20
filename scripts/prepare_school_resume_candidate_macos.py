@@ -17,11 +17,12 @@ SOURCE_DIRS = (
     "sjtu_learning_assistant", "packaging", "scripts", "tests", "licenses",
     "agent_presets", "migrations", "resources/seed_glossary", "resources/samples",
     "dashboard-web/src",
+    ".github/workflows", "website/public", "website/scripts",
 )
 SOURCE_FILES = (
     "AGENT.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "requirements.txt",
     "requirements-dev.txt", "requirements-postgres.txt", "requirements-windows.txt",
-    "alembic.ini", "pyproject.toml", "pytest.ini",
+    "alembic.ini", "pyproject.toml", "pytest.ini", ".gitignore",
     "docs/releases/ordinary-language-validation.json",
 )
 TEST_PREFIXES = (
@@ -144,9 +145,11 @@ def run_step(manifest: dict, evidence: Path, name: str, command: list[str], cwd:
         raise RuntimeError(f"门禁失败：{name}，详见项目证据日志。")
 
 
-def check_source_unchanged(manifest: dict, source: Path) -> None:
+def check_source_unchanged(manifest: dict, source: Path, *, frontend_only: bool = False) -> None:
     actual = set()
     for name in SOURCE_DIRS:
+        if frontend_only and name != "scripts" and not name.startswith("dashboard-web/"):
+            continue
         root = source / name
         if not root.is_dir() or root.is_symlink():
             raise ValueError(f"快照资源目录改变：{name}")
@@ -161,9 +164,17 @@ def check_source_unchanged(manifest: dict, source: Path) -> None:
                   if path.suffix == ".py" and (path.is_file() or path.is_symlink()))
     actual.update(path.relative_to(source).as_posix() for path in (source / "dashboard-web").iterdir()
                   if (path.is_file() or path.is_symlink()) and path.suffix in {".json", ".ts", ".js", ".html"})
-    if actual != set(manifest["source_sha256"]):
+    expected = manifest["source_sha256"]
+    if frontend_only:
+        # 老候选可复用完全相同的前端；新增后端测试资源不属于其复用范围。
+        def is_frontend(relative: str) -> bool:
+            return relative.startswith("dashboard-web/") or (
+                relative.startswith("scripts/") and relative.endswith((".js", ".mjs", ".ts")))
+        actual = {relative for relative in actual if is_frontend(relative)}
+        expected = {relative: identity for relative, identity in expected.items() if is_frontend(relative)}
+    if actual != set(expected):
         raise ValueError("快照源码文件新增或删除；需重新准备并检查。")
-    for relative, identity in manifest["source_sha256"].items():
+    for relative, identity in expected.items():
         path = source / relative
         if path.is_symlink() or not path.is_file() or file_identity(path) != identity:
             raise ValueError(f"快照在门禁后改变：{relative}；需重新准备并检查。")
@@ -282,7 +293,7 @@ def reuse_frontend(manifest: dict, evidence: Path, source: Path, donor: Path) ->
     donor_evidence = Path(json.loads((donor / "location.json").read_text())["evidence"])
     previous = json.loads((donor_evidence / "manifest.json").read_text())
     donor_source = Path(previous["source"])
-    check_source_unchanged(previous, donor_source)
+    check_source_unchanged(previous, donor_source, frontend_only=True)
     if previous["project"] != manifest["project"]:
         raise ValueError("前端复用必须来自同一项目候选。")
     # 前端用例会导入根目录的fixture脚本，故同时绑定其源码及构建资源。
