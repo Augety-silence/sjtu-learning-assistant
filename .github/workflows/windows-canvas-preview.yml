@@ -79,9 +79,9 @@ jobs:
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
           & .venv/Scripts/python.exe scripts/reuse_verified_windows_ffmpeg.py --source-release r6 `
-            --stage "$env:RUNNER_TEMP/library-knowledge-ffmpeg" `
+            --stage "$env:RUNNER_TEMP/library-knowledge/ffmpeg" `
             --archive "$env:RUNNER_TEMP/library-knowledge-r6-ffmpeg.zip"
-          Add-Content -LiteralPath $env:GITHUB_ENV -Value ("SJTU_FFMPEG_STAGE=$env:RUNNER_TEMP/library-knowledge-ffmpeg")
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value ("SJTU_FFMPEG_STAGE=$env:RUNNER_TEMP/library-knowledge/ffmpeg")
           Add-Content -LiteralPath $env:GITHUB_ENV -Value "SJTU_FFMPEG_SKIP_BUILD=1"
       - name: 安装 Inno Setup
         shell: pwsh
