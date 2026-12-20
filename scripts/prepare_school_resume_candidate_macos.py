@@ -41,6 +41,7 @@ TEST_PREFIXES = (
     "test_campus_web_sso", "test_campus_web_automation",
     "test_campus_library_retry_intent",
     "test_facilities_agent_integration",
+    "test_assistant_local_api",
 )
 GENERATED_PARTS = {"__pycache__", ".pytest_cache", "node_modules", "dist", "build"}
 ASSET_REUSE_CHANGES = frozenset({

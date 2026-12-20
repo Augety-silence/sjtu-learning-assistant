@@ -3815,7 +3815,7 @@ def _run_desktop_app(instance: DesktopInstance) -> int:
             from sjtu_learning_assistant.campus_web_automation import CampusWebBroker
             from sjtu_learning_assistant.campus_web_acceptance import CampusAIAcceptance
             campus_acceptance = CampusAIAcceptance(APP_SUPPORT_DIR, bridge)
-            campus_broker = CampusWebBroker(APP_SUPPORT_DIR, lambda: bridge._campus_service(), access_provider=lambda: service._effective_settings().campus_web_access_mode, acceptance_provider=campus_acceptance, receipt_recorder=service._record_campus_receipt).start()
+            campus_broker = CampusWebBroker(APP_SUPPORT_DIR, lambda: bridge._campus_service(), access_provider=lambda: service._effective_settings().campus_web_access_mode, acceptance_provider=campus_acceptance, receipt_recorder=service._record_campus_receipt, assistant_invoker=bridge.invoke).start()
         native_vibrancy = sys.platform == "darwin"
         windows_frontend = None
         if sys.platform == "win32":

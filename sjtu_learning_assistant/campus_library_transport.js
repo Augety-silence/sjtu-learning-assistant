@@ -34,7 +34,7 @@ requests.set(request.transport_request_id,controller);
 const timeout = setTimeout(()=>controller.abort(),22000);
 const leave = ()=>controller.abort();
 addEventListener('pagehide',leave,{once:true});
-let writing = false, token, user, owner;
+let writing = false, token, user, owner, personalBookingCheck;
 try { const stored=JSON.parse(sessionStorage.getItem('userInfo') || 'null');
   if(typeof stored?.token==='string' && stored.token.length<10000) token=stored.token;
 } catch {}
@@ -48,12 +48,16 @@ const safeUnknownReason = value => {
     .replace(/[A-Z0-9.!#$%&'*+\/=?^_`{|}~-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,'[已隐藏]')
     .replace(/\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}(?:\.[A-Za-z0-9_-]{5,})?\b/g,'[已隐藏]')
     .replace(/\bBearer\s+[^\s,，;；]+/gi,'[已隐藏]')
+    .replace(/(?:学工号|学号|工号)\s*(?:为|是)?\s*[:：=]?\s*(?:"[A-Za-z0-9_-]{1,40}"|'[A-Za-z0-9_-]{1,40}'|[A-Za-z0-9_-]{1,40})(?![A-Za-z0-9_-])/g,'[已隐藏]')
     .replace(/(?:用户(?:名)?|预约人|姓名|账户(?:名)?)\s*(?:[:：=]|为|是)?\s*[\u4e00-\u9fff·]{2,8}?(?=[，,。；;\s]|已|尚|仍|当前|未|不能|不允许|预约|$)/g,'[已隐藏]')
-    .replace(/(?:cookie|set-cookie|(?:access|refresh|id)[_-]?token|token|authorization|password|passwd|secret|api[_-]?key|session(?:id)?|ticket|signature|accno|logonname|jaccount|user[_-]?id|username|owner|real[_-]?name|email|邮箱|姓名|预约人|用户名|学号|工号|手机号|电话|身份证(?:号)?)\s*[:：=]\s*(?:"[^"\n]*"|'[^'\n]*'|\[[^\]]*\]|[^\s,，;；<>{}\[\]]+)/gi,'[已隐藏]')
+    .replace(/(?:cookie|set-cookie|(?:access|refresh|id)[_-]?token|token|authorization|password|passwd|secret|api[_-]?key|session(?:id)?|ticket|signature|accno|logonname|jaccount|user[_-]?id|username|owner|real[_-]?name|email|邮箱|姓名|预约人|用户名|手机号|电话|身份证(?:号)?)\s*[:：=]\s*(?:"[^"\n]*"|'[^'\n]*'|\[[^\]]*\]|[^\s,，;；<>{}\[\]]+)/gi,'[已隐藏]')
     .replace(/\bsynthetic[-_][A-Za-z0-9_-]+\b/gi,'[已隐藏]')
     .replace(/[A-Za-z0-9_+=\/-]{20,}/g,'[已隐藏]')
     .replace(/\d{4,}/g,'[已隐藏]')
     .replace(/\[已隐藏\]/g,' ').replace(/\s+/g,' ').replace(/^[\s,，;；:.：…-]+|[\s,，;；:.：…-]+$/g,'');
+  // 不把残留身份标签、或无法可靠分离的中文身份值当成业务规则。
+  if(/(?:学工号|学号|工号)\s*(?:为|是)?\s*[:：=]/.test(clean))return '';
+  if(/^(?:的\s*)?预约(?:申请)?[。.!！]?$/.test(clean))return '';
   if(!clean || !/[\u4e00-\u9fff]/.test(clean) && !/reservation|booking|seat|unavailable|invalid|denied|quota|limit|failed|error|credit|permission|not allowed|cannot|conflict|finish|sign.?out|reject/i.test(clean))return '';
   return clean.slice(0,150)+(clean.length>150?'…':'');
 };
@@ -115,8 +119,11 @@ const api = async (path,{body,write=false,omitToken=false,requireZero=false}={})
   if(![0,200].includes(code) && (code===429 || /请求[过太]?于?频繁|操作[过太]?于?频繁|too many requests|rate.?limit/i.test(output.message || output.msg || '')))
     throw {...rejection,category:'rate_limited',retry_after_seconds:60,
       message:'官网拒绝：请求频率受到限制，需等待冷却后重试。'};
-  if(![0,200].includes(code)) throw {...rejection,category:'rejected',
-    message:rejectionMessage(output.message || output.msg)};
+  if(![0,200].includes(code)){
+    const message=rejectionMessage(output.message || output.msg);
+    throw {...rejection,category:'rejected',reason_source:'official_response',
+      reason_code:message.startsWith('官网拒绝：')?'official_business_reason':'official_reason_unavailable',message};
+  }
   if(requireZero && code!==0)throw {category:'invalid_response'};
   return output;
 };
@@ -196,10 +203,31 @@ const areaMenu=async()=>{
     if(id(area.id) && short(area.name))areas.push({area_id:id(area.id),area:short(area.name),campus:short(campus.name),floor:short(floor.name)});
   if(!areas.length)throw {category:'invalid_response'};return areas;
 };
+const areaKey=value=>typeof value==='string'?value.normalize('NFKC').toUpperCase().replace(/[\s\-_·]/g,''):'';
+const areaAlias=value=>areaKey(value).replace(/\([A-Z]{1,3}\)$/,'');
+const resolveArea=areas=>{
+  let selected=request.area_id?areas.filter(row=>row.area_id===request.area_id):areas;
+  let matchedBy=request.area_id?'area_id':'default';
+  if(request.area){
+    const exact=selected.filter(row=>row.area===request.area || row.area_id===request.area);
+    selected=exact.length?exact:selected.filter(row=>areaKey(row.area)===areaKey(request.area) || areaAlias(row.area)===areaAlias(request.area));
+    matchedBy=exact.length?'exact':'normalized_alias';
+  }else if(!request.area_id)selected=selected.slice(0,1);
+  return {selected,matchedBy};
+};
+const personalBookings=async()=>{
+  const result=await bookings(undefined,true);
+  const complete=result.status==='ready' && result.verified===true && result.auth_verified===true && result.complete_verified===true && result.has_more===false;
+  const overlapping=complete?result.items.filter(row=>row.date===request.date && row.start_time<request.end_time && row.end_time>request.start_time &&
+    row.ended!==true && ['approved','active','scheduled','awaiting_review'].includes(row.business_status)):[];
+  return {source:'application_precheck',records_verified:complete,official_rule_verified:false,decision:'informational',
+    state:complete?overlapping.length?'overlap_detected':'no_overlap_observed':'incomplete',
+    overlapping_bookings:overlapping.map(row=>({booking_id:row.booking_id,date:row.date,start_time:row.start_time,end_time:row.end_time,
+      seat:row.seat,area:row.area,business_status:row.business_status})),
+    message:complete?overlapping.length?'本人已有预约与所选时段重叠；这是记录比对结果，尚未核实官网是否禁止同时间预约。':'完整本人列表未发现所选时段的有效预约重叠。':'本人预约列表未完整核验，不能判断是否重叠。'};
+};
 const availability=async()=>{
-  const areas=await areaMenu();let selected=request.area_id?areas.filter(row=>row.area_id===request.area_id):
-    request.area?areas.filter(row=>row.area===request.area || row.area_id===request.area):areas.slice(0,1);
-  if(request.area && request.area_id)selected=selected.filter(row=>row.area===request.area || row.area_id===request.area);
+  const areas=await areaMenu(),{selected,matchedBy}=resolveArea(areas);
   if(selected.length!==1)return {status:'failed',verified:false,submitted:false,category:'invalid_params',message:'请使用区域菜单中的准确区域。',areas};
   const area=selected[0],targeted=Boolean(request.seat || request.seat_id),pageSize=targeted?50:limit;
   let current=targeted?1:page,total=0,complete=false,hasMore=false;const records=[];
@@ -253,7 +281,9 @@ const availability=async()=>{
     items.push(value);
   }
   const areaSpecified=Boolean(request.area || request.area_id);
-  return {status:'ready',verified:true,auth_verified:true,items,areas,page:targeted?1:page,limit:pageSize,total,
+  return {status:'ready',verified:true,auth_verified:true,items,areas,area:area.area,area_id:area.area_id,
+    area_resolution:{requested:request.area || '',area:area.area,area_id:area.area_id,source:'official_menu',verified:true,matched_by:matchedBy},
+    page:targeted?1:page,limit:pageSize,total,
     has_more:!areaSpecified || hasMore,complete_verified:areaSpecified && complete,
     coverage:{date:request.date,area_id:area.area_id,account_verified:true,scanned_areas:1,total_areas:areas.length,
       first_page:targeted?1:page,last_page:current}};
@@ -319,7 +349,14 @@ try{
   await authenticate();
   if(request.owner_fingerprint && request.owner_fingerprint!==owner)return bad('网页登录账号已变化，请重新核验原账户。','authentication');
   if(action==='bookings'){const result=await bookings(request.booking_id);delete result.found;return emit(result)}
-  if(action==='availability')return emit(await availability());
+  if(action==='availability'){
+    const result=await availability();
+    if(result.status==='ready'){
+      try{result.personal_booking_check=await personalBookings()}catch(error){result.personal_booking_check={source:'application_precheck',records_verified:false,
+        official_rule_verified:false,decision:'informational',state:'unavailable',message:'本人预约记录读取未完成，不能判断是否重叠。'}}
+    }
+    return emit(result);
+  }
   if(action==='reconcile')return emit(await reconcile(request.write_action));
   if(action==='cancel'){
     const before=await bookings(request.booking_id),entry=before.found;
@@ -333,6 +370,10 @@ try{
   }
   const before=await availability(),matches=before.items?.filter(row=>row.seat===request.seat&&row.seat_id===request.seat_id&&row.area_id===request.area_id&&row.available===true);
   if(matches?.length!==1||matches[0].revision!==request.revision)return bad('座位可约状态已改变，请重新查询。','conflict');
+  personalBookingCheck=await personalBookings();
+  if(personalBookingCheck.records_verified!==true)return emit({status:'failed',verified:false,submitted:false,reserved:false,complete_verified:false,category:'verification',
+    reason_source:'application_precheck',reason_code:'personal_booking_check_incomplete',personal_booking_check:personalBookingCheck,
+    message:'本人预约记录尚未完整核验，本次未提交预约。'});
   if(!matches[0].rule_id)return bad('官方座位规则编号尚未核验。','needs_input');
   const tips=new URLSearchParams({devId:request.seat_id,classKind:'8',resvRuleId:matches[0].rule_id,
     chooseBeginTime:request.date+' '+request.start_time+':00',isConsole:'false'});
@@ -349,7 +390,7 @@ try{
   const payload={sysKind:8,appAccNo:user.accNo,memberKind:1,resvMember:[user.accNo],resvBeginTime:request.date+' '+request.start_time+':00',
     resvEndTime:request.date+' '+request.end_time+':00',testName:request.topic || '',captcha:'',resvProperty:0,resvDev:[0],memo:'',encryptVlaue,resvDevEncrypts};
   await api('/ic-web/reserve/seat',{body:payload,write:true});
-  return emit({...await reconcile('reserve'),submitted:true});
+  return emit({...await reconcile('reserve'),submitted:true,personal_booking_check:personalBookingCheck});
 }catch(error){
   if(error?.category==='rate_limited')throttle.cooldownUntil=Date.now()+Math.max(60,Math.min(3600,error.retry_after_seconds || 60))*1000;
   const businessRejected=error?.business_rejected===true;
@@ -358,6 +399,8 @@ try{
     category:error?.category || (controller.signal.aborted?'cancelled':'network_error'),retryable:!writing&&['rate_limited','network_error'].includes(error?.category),
     ...(error?.category==='rate_limited'?{retry_after_seconds:Math.max(60,Math.min(3600,error.retry_after_seconds || 60))}:{}),
     ...(businessRejected?{rejection_verified:rejected,official_code:error.official_code}:{}),
+    ...(error?.reason_code?{reason_code:error.reason_code,reason_source:error.reason_source}:{}),
+    ...(personalBookingCheck?{personal_booking_check:personalBookingCheck}:{}),
     message:businessRejected?(writing&&!rejected?'写请求已发出，回读失败：'+error.message+'请保持原目标只读核对，不重复提交。':error.message):
       writing?'写请求可能已送达，请保持原目标只读核对，不重复提交。':'图书馆能力请求未完成，请检查登录或参数。'});
 }finally{clearTimeout(timeout);requests.delete(request.transport_request_id);removeEventListener('pagehide',leave)}

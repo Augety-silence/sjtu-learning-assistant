@@ -495,6 +495,656 @@ def _cancel_query_result(arguments, identity='987654'):
             seat_id='101', area_id='201', cancellable=True, endable=False)])
 
 
+def _reserve_query_result(arguments):
+    return dict(status='ready', action='availability', verified=True, auth_verified=True,
+        source='library_platform_api', items=[dict(date=arguments['date'], start_time=arguments['start_time'],
+        end_time=arguments['end_time'], seat='TEST-A-001', seat_id='101', area_id='201',
+        area='TEST-AREA', available=True)])
+
+
+@pytest.mark.parametrize('text,expected', [
+    ('看下主图b200明天下午14-15中区有空位置吗', 'b200中区'),
+    ('请预约主图B200中区LB2-M-001，2030-01-02 07:30–08:30。', 'B200中区'),
+    ('明天主图 B200-中区有座位吗', 'B200中区'),
+    ('明天图书馆14–15有座位吗', None),
+    ('明天主图B200有空位吗', None),
+    ('明天主图B200中区或西区有空位吗', None),
+    ('明天主图B200中区和C200西区有空位吗', None),
+    ('不要B200中区，明天图书馆哪里有座位', None),
+])
+def test_library_user_raw_area_alias_is_unique_and_has_no_hardcoded_identifier(text, expected):
+    from sjtu_learning_assistant.agent_runtime.loop import _library_requested_area_alias
+    assert _library_requested_area_alias(text) == expected
+
+
+@pytest.mark.parametrize('model_id,query_succeeds,correct_after_mismatch', [('35', False, False), ('36', True, False), ('35', True, True)])
+def test_explicit_user_area_survives_wrong_model_identifier_and_only_official_matching_query_can_answer(model_id, query_succeeds, correct_after_mismatch):
+    calls = []
+    text = '看下主图b200明天下午14-15中区有空位置吗'
+    class Campus:
+        def call(self, operation, arguments, scope):
+            assert operation == 'library_query'
+            calls.append(dict(arguments))
+            assert arguments['area'] == 'b200中区'
+            expected_id = '36' if correct_after_mismatch and len(calls) == 2 else model_id
+            assert arguments['area_id'] == expected_id
+            if expected_id != '36':
+                return dict(action='availability', status='failed', verified=False, auth_verified=True,
+                    complete_verified=False, source='library_platform_api', items=[],
+                    category='invalid_params', message='原区域别名与编号不匹配，尚未查到目标区域。')
+            return dict(action='availability', status='ready', verified=True, auth_verified=True,
+                complete_verified=True, source='library_platform_api', area_id='36',
+                area_resolution=dict(requested='b200中区', area='B200-中区（M）', area_id='36',
+                    source='official_menu', verified=True),
+                items=[dict(seat='LB2-M-001', available=True)], coverage=dict(area_id='36'))
+    class Model:
+        def __init__(self): self.calls = 0
+        def chat_completion(self, messages, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                return dict(content='', tool_calls=[dict(id='wrong-model-area', type='function', function=dict(
+                    name='campus_library_query', arguments=json.dumps(dict(action='availability',
+                        date='2030-01-02', start_time='14:00', end_time='15:00', area_id=model_id))))])
+            if self.calls == 2 and correct_after_mismatch:
+                return dict(content='', tool_calls=[dict(id='correct-official-area', type='function', function=dict(
+                    name='campus_library_query', arguments=json.dumps(dict(action='availability',
+                        date='2030-01-02', start_time='14:00', end_time='15:00', area_id='36'))))])
+            assert self.calls == (3 if correct_after_mismatch else 2)
+            return dict(content='中区可选LB2-M-001。' if query_succeeds else
+                '已查询B200中区，没有空位，建议取消旧预约。', tool_calls=[])
+    engine = create_engine('sqlite://')
+    try:
+        _, presets = PresetLoader().load()
+        result = AgentLoop(Model(), ReadOnlyToolRegistry(engine, campus_web=Campus()), presets['general']).run(
+            [dict(role='user', content=text)], user_text=text, max_tokens=500, temperature=0)
+        assert len(calls) == len(result.tool_runs) == (2 if correct_after_mismatch else 1)
+        assert result.tool_runs[0]['arguments_summary']['action'] == 'availability'
+        if query_succeeds:
+            assert result.status == 'completed' and 'LB2-M-001' in result.content
+            assert result.tool_runs[-1]['result_summary']['verified'] is True
+        else:
+            assert result.status == 'failed' and '查询未完成' in result.content
+            assert '没有空位' not in result.content and '取消' not in result.content
+    finally:
+        engine.dispose()
+
+
+def test_library_query_does_not_inject_area_when_user_has_no_specific_area():
+    calls = []
+    class Campus:
+        def call(self, operation, arguments, scope):
+            assert operation == 'library_query'
+            calls.append(arguments)
+            assert 'area' not in arguments and arguments['area_id'] == '35'
+            return dict(status='ready', action='availability', verified=True, auth_verified=True,
+                source='library_platform_api', items=[dict(seat='TEST-A-001', available=True)])
+    class Model:
+        def __init__(self): self.calls = 0
+        def chat_completion(self, messages, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                return dict(content='', tool_calls=[dict(id='unspecified-area', type='function', function=dict(
+                    name='campus_library_query', arguments=json.dumps(dict(action='availability',
+                        date='2030-01-02', start_time='14:00', end_time='15:00', area_id='35'))))])
+            return dict(content='本次区域可选TEST-A-001。', tool_calls=[])
+    engine = create_engine('sqlite://')
+    try:
+        _, presets = PresetLoader().load()
+        text = '看下图书馆明天14-15有空座位吗'
+        result = AgentLoop(Model(), ReadOnlyToolRegistry(engine, campus_web=Campus()), presets['general']).run(
+            [dict(role='user', content=text)], user_text=text, max_tokens=500, temperature=0)
+        assert result.status == 'completed' and len(calls) == 1
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize('model_area,model_id', [
+    ('B200-中区（M）', '36'), ('B200-中区（M）', '35'),
+    ('B200中区', '36'), ('C200-东区（E）', '36')])
+def test_library_user_area_guard_preserves_matching_canonical_area_and_keeps_id_verification(model_area, model_id):
+    text = '看下主图b200明天下午14-15中区有空位置吗'
+    expected_area = model_area if model_area.startswith('B200') else 'b200中区'
+    calls = []
+    class Campus:
+        def call(self, operation, arguments, scope):
+            assert operation == 'library_query'
+            calls.append(dict(arguments))
+            assert arguments['area'] == expected_area and arguments['area_id'] == model_id
+            if model_id == '35':
+                return dict(status='failed', action='availability', verified=False,
+                    source='library_platform_api', items=[], message='区域名称和编号不匹配。')
+            return dict(status='ready', action='availability', verified=True,
+                auth_verified=True, source='library_platform_api', items=[dict(seat='LB2-M-001', available=True)])
+    class Model:
+        def __init__(self): self.calls = 0
+        def chat_completion(self, messages, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                return dict(content='', tool_calls=[dict(id='canonical-area', type='function', function=dict(
+                    name='campus_library_query', arguments=json.dumps(dict(action='availability',
+                        date='2030-01-02', start_time='14:00', end_time='15:00', area=model_area, area_id=model_id))))])
+            return dict(content='本次可选LB2-M-001。' if model_id == '36' else '已经查过中区，没有空位。', tool_calls=[])
+    engine = create_engine('sqlite://')
+    try:
+        _, presets = PresetLoader().load()
+        result = AgentLoop(Model(), ReadOnlyToolRegistry(engine, campus_web=Campus()), presets['general']).run(
+            [dict(role='user', content=text)], user_text=text, max_tokens=500, temperature=0)
+        assert len(calls) == 1
+        if model_id == '36':
+            assert result.status == 'completed' and 'LB2-M-001' in result.content
+        else:
+            assert result.status == 'failed' and '没有空位' not in result.content
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize('verified', [False, True])
+def test_exact_user_reserve_zero_tools_runs_one_structured_query_then_only_verified_proposal(verified):
+    text = '请重新预约主图B200中区图书馆座位 LB2-M-001，2030-01-02 07:30–08:30，保留其他预约。'
+    target = dict(date='2030-01-02', start_time='07:30', end_time='08:30', seat='LB2-M-001')
+    calls = []
+    class Campus:
+        def call(self, operation, arguments, scope):
+            calls.append((operation, dict(arguments)))
+            if operation == 'library_query':
+                assert arguments == dict(action='availability', **target, area='B200中区')
+                return dict(action='availability', status='ready' if verified else 'failed',
+                    verified=verified, auth_verified=verified, source='library_platform_api',
+                    items=[dict(target, area='B200-中区（M）', area_id='36', seat_id='3494', available=True)] if verified else [])
+            assert verified and operation == 'library_reserve'
+            assert arguments == dict(target, area='B200-中区（M）', area_id='36', seat_id='3494')
+            return dict(proposal_id='zero-model-reserve', target='campus_web', status='applied',
+                execution=dict(target, status='verified', verified=True, reserved=True, submitted=True, booking_id='987654'))
+    class Model:
+        def __init__(self): self.calls = 0
+        def chat_completion(self, messages, **kwargs):
+            self.calls += 1
+            return dict(content='需要先取消5049101才可以预约，请确认。', tool_calls=[])
+    engine = create_engine('sqlite://')
+    try:
+        _, presets = PresetLoader().load()
+        model = Model()
+        result = AgentLoop(model, ReadOnlyToolRegistry(engine, campus_web=Campus()), presets['general']).run(
+            [dict(role='user', content=text)], user_text=text, max_tokens=500, temperature=0)
+        assert [operation for operation, _ in calls] == (['library_query', 'library_reserve'] if verified else ['library_query'])
+        assert all(row['phase'] == 'workflow' for row in result.tool_runs)
+        assert all(row['reason'] == 'authorized_library_reserve' for row in result.tool_runs)
+        if verified:
+            assert result.status == 'completed' and model.calls == 2 and '已预约' in result.content
+        else:
+            assert result.status == 'failed' and '预约成功' not in result.content
+        assert '5049101' not in result.content and '取消' not in result.content
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize('overlap', [False, True])
+def test_explicit_exact_reserve_workflow_executes_once_when_model_only_guesses_conflict(overlap):
+    class Campus:
+        def __init__(self): self.calls = []
+        def call(self, operation, arguments, scope):
+            self.calls.append((operation, dict(arguments)))
+            if operation == 'library_query':
+                result = _reserve_query_result(arguments)
+                if overlap:
+                    result['personal_booking_check'] = dict(source='application_precheck', decision='informational',
+                        records_verified=True, official_rule_verified=False, state='overlap_detected',
+                        overlapping_bookings=[dict(booking_id='5049101', seat='LB2-M-030',
+                            date=TARGET['date'], start_time='08:30', end_time='22:14')])
+                return result
+            assert operation == 'library_reserve'
+            assert arguments == dict(TARGET, seat_id='101', area_id='201', area='TEST-AREA')
+            return dict(proposal_id='explicit-reserve', target='campus_web', status='applied',
+                execution=dict(TARGET, status='verified', verified=True, reserved=True,
+                    submitted=True, booking_id='987654'))
+    class Model:
+        def __init__(self): self.calls = 0
+        def chat_completion(self, messages, **kwargs):
+            self.calls += 1
+            names = {row['function']['name'] for row in kwargs['tools']}
+            assert 'propose_campus_library_reserve' in names and 'propose_campus_library_cancel' not in names
+            if self.calls == 1:
+                return dict(content='', tool_calls=[dict(id='exact-available', type='function', function=dict(
+                    name='campus_library_query', arguments=json.dumps(dict(action='availability',
+                        date=TARGET['date'], start_time='08:00', end_time='09:00', area_id='201'))))])
+            assert self.calls == 2
+            return dict(content='已有5049101重叠，需要先取消才能预约。是否取消旧预约？', tool_calls=[])
+    engine = create_engine('sqlite://')
+    try:
+        _, presets = PresetLoader().load()
+        campus, model = Campus(), Model()
+        text = '请重新预约图书馆座位 TEST-A-001，2030-01-02 08:00–09:00，保留其他预约。'
+        result = AgentLoop(model, ReadOnlyToolRegistry(engine, campus_web=campus), presets['general']).run(
+            [dict(role='user', content=text)], user_text=text, max_tokens=500, temperature=0)
+        assert result.status == 'completed' and model.calls == 2
+        assert [operation for operation, _ in campus.calls] == ['library_query', 'library_reserve']
+        assert result.tool_runs[-1]['phase'] == 'workflow'
+        assert result.tool_runs[-1]['reason'] == 'authorized_library_reserve'
+        assert '已预约' in result.content and 'TEST-A-001' in result.content
+        assert '5049101' not in result.content and '取消' not in result.content
+    finally:
+        engine.dispose()
+
+
+def test_exact_user_seat_query_then_short_selection_uses_same_verified_reserve_workflow():
+    natural = '看下图书馆座位 TEST-A-001，2030-01-02 08:00–09:00有没有空位？'
+    calls = []
+    class Campus:
+        def call(self, operation, arguments, scope):
+            calls.append((operation, dict(arguments)))
+            if operation == 'library_query':
+                assert arguments['date'] == TARGET['date']
+                assert arguments['start_time'] == '08:00' and arguments['end_time'] == '09:00'
+                return _reserve_query_result(arguments)
+            assert operation == 'library_reserve'
+            assert arguments == dict(TARGET, seat_id='101', area_id='201', area='TEST-AREA')
+            return dict(proposal_id='exact-user-selection', target='campus_web', status='applied',
+                execution=dict(TARGET, status='verified', verified=True, reserved=True, submitted=True, booking_id='987654'))
+    class Model:
+        def __init__(self, selecting): self.selecting, self.calls = selecting, 0
+        def chat_completion(self, messages, **kwargs):
+            self.calls += 1
+            names = {row['function']['name'] for row in kwargs['tools']}
+            assert ('propose_campus_library_reserve' in names) == self.selecting
+            if not self.selecting and self.calls == 1:
+                return dict(content='', tool_calls=[dict(id='user-exact-point', type='function', function=dict(
+                    name='campus_library_query', arguments=json.dumps(dict(action='availability', date=TARGET['date'],
+                        start_time='08:00', end_time='09:00', seat='TEST-A-001'))))])
+            return dict(content='可约TEST-A-001。' if not self.selecting else '需要确认是否取消旧预约才能继续。', tool_calls=[])
+    engine = create_engine('sqlite://')
+    try:
+        _, presets = PresetLoader().load()
+        registry = ReadOnlyToolRegistry(engine, campus_web=Campus())
+        history = [dict(role='user', content=natural)]
+        first = AgentLoop(Model(False), registry, presets['general']).run(history,
+            user_text=natural, max_tokens=500, temperature=0)
+        assert first.status == 'completed'
+        history += [dict(role='assistant', content=first.content), dict(role='user', content='就这个吧')]
+        selecting = Model(True)
+        result = AgentLoop(selecting, registry, presets['general']).run(history,
+            user_text='就这个吧', max_tokens=500, temperature=0)
+        assert result.status == 'completed' and selecting.calls == 2
+        assert [operation for operation, _ in calls] == ['library_query', 'library_query', 'library_reserve']
+        assert [row['phase'] for row in result.tool_runs] == ['workflow', 'workflow']
+        assert '已预约' in result.content and 'TEST-A-001' in result.content
+        assert '取消' not in result.content
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize('change', ['unauthenticated', 'unverified', 'wrong_source', 'wrong_date',
+    'wrong_time', 'wrong_seat', 'wrong_area', 'duplicate', 'unavailable', 'missing_id',
+    'other_profile', 'missing_user_seat', 'missing_user_date', 'missing_user_time', 'readonly'])
+def test_reserve_workflow_needs_explicit_user_target_and_unique_current_official_availability(change):
+    class Campus:
+        def __init__(self): self.calls = []
+        def call(self, operation, arguments, scope):
+            self.calls.append(operation)
+            assert operation == 'library_query', '不明确或不匹配的目标不能产生预约提议'
+            result = _reserve_query_result(arguments)
+            if change == 'unauthenticated': result['auth_verified'] = False
+            if change == 'unverified': result['verified'] = False
+            if change == 'wrong_source': result['source'] = 'historical_chat'
+            if change == 'wrong_date': result['items'][0]['date'] = '2030-01-03'
+            if change == 'wrong_time': result['items'][0]['end_time'] = '10:00'
+            if change == 'wrong_seat': result['items'][0]['seat'] = 'TEST-A-002'
+            if change == 'wrong_area': result['items'][0]['area_id'] = '202'
+            if change == 'duplicate': result['items'].append(dict(result['items'][0]))
+            if change == 'unavailable': result['items'][0]['available'] = False
+            if change == 'missing_id': result['items'][0].pop('seat_id')
+            return result
+    class Model:
+        def __init__(self): self.calls = 0
+        def chat_completion(self, messages, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                args = dict(action='availability', date=TARGET['date'], start_time='08:00', end_time='09:00', area_id='201')
+                if change == 'other_profile': args['profile'] = 'secondary'
+                return dict(content='', tool_calls=[dict(id='boundary-query', type='function',
+                    function=dict(name='campus_library_query', arguments=json.dumps(args)))])
+            return dict(content='现在已经预约成功了。', tool_calls=[])
+    text = '请重新预约图书馆座位 TEST-A-001，2030-01-02 08:00–09:00。'
+    if change == 'missing_user_seat': text = text.replace(' TEST-A-001', '')
+    if change == 'missing_user_date': text = text.replace('2030-01-02 ', '')
+    if change == 'missing_user_time': text = text.replace('08:00–09:00', '')
+    if change == 'readonly': text = '只查询图书馆座位 TEST-A-001，2030-01-02 08:00–09:00是否可约，禁止提交预约。'
+    engine = create_engine('sqlite://')
+    try:
+        _, presets = PresetLoader().load()
+        campus = Campus()
+        result = AgentLoop(Model(), ReadOnlyToolRegistry(engine, campus_web=campus), presets['general']).run(
+            [dict(role='user', content=text)], user_text=text, max_tokens=500, temperature=0)
+        assert campus.calls == ['library_query']
+        assert not any(row['tool_name'] == 'propose_campus_library_reserve' for row in result.tool_runs)
+        if change != 'readonly':
+            assert result.status == 'failed' and '预约成功' not in result.content
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize('state', ['unknown', 'submitted', 'rejected', 'pending'])
+def test_reserve_workflow_never_replays_any_existing_proposal(state):
+    calls = []
+    class Campus:
+        def call(self, operation, arguments, scope):
+            calls.append(operation)
+            if operation == 'library_query': return _reserve_query_result(arguments)
+            assert operation == 'library_reserve'
+            if state == 'pending': return dict(proposal_id='prior-reserve', target='campus_web', status='pending')
+            return dict(proposal_id='prior-reserve', target='campus_web', status='conflict',
+                execution=dict(status='unknown' if state == 'unknown' else 'failed',
+                    verified=False, submitted=state in {'unknown', 'submitted'}, reserved=False))
+    class Model:
+        def __init__(self): self.calls = 0
+        def chat_completion(self, messages, **kwargs):
+            self.calls += 1
+            if self.calls <= 2:
+                name = 'campus_library_query' if self.calls == 1 else 'propose_campus_library_reserve'
+                args = dict(action='availability', date=TARGET['date'], start_time='08:00', end_time='09:00',
+                    area_id='201') if self.calls == 1 else dict(TARGET, seat_id='101', area_id='201')
+                return dict(content='', tool_calls=[dict(id=f'prior-{self.calls}', type='function',
+                    function=dict(name=name, arguments=json.dumps(args)))])
+            return dict(content='再提交一次就好了。', tool_calls=[])
+    engine = create_engine('sqlite://')
+    try:
+        _, presets = PresetLoader().load()
+        text = '请重新预约图书馆座位 TEST-A-001，2030-01-02 08:00–09:00。'
+        result = AgentLoop(Model(), ReadOnlyToolRegistry(engine, campus_web=Campus()), presets['general']).run(
+            [dict(role='user', content=text)], user_text=text, max_tokens=500, temperature=0)
+        assert calls == ['library_query', 'library_reserve']
+        assert len([row for row in result.tool_runs if row['tool_name'] == 'propose_campus_library_reserve']) == 1
+        assert not any(row['phase'] == 'workflow' for row in result.tool_runs)
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize('confirm_now', [False, True])
+def test_exact_reserve_workflow_preserves_existing_confirm_card_and_applies_only_after_confirmation(broker, confirm_now):
+    broker.access_provider = lambda: 'confirm'
+    broker.library.query = lambda profile, action, **args: _reserve_query_result(args)
+    confirmations = []
+    class Campus:
+        def call(self, operation, arguments, scope): return dispatch(broker, operation, arguments, scope)
+    class Model:
+        def __init__(self): self.calls = 0
+        def chat_completion(self, messages, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                return dict(content='', tool_calls=[dict(id='confirm-availability', type='function', function=dict(
+                    name='campus_library_query', arguments=json.dumps(dict(action='availability', date=TARGET['date'],
+                        start_time='08:00', end_time='09:00', area_id='201'))))])
+            return dict(content='请确认预约。', tool_calls=[])
+    def confirm(proposal):
+        assert proposal['status'] == 'pending'
+        assert [row[0] for row in broker.library.calls] == ['prepare_reserve']
+        confirmations.append(proposal['proposal_id'])
+        return broker.proposal(proposal['proposal_id'], 'fixture-session', 'apply')
+    engine = create_engine('sqlite://')
+    try:
+        _, presets = PresetLoader().load()
+        text = '请重新预约图书馆座位 TEST-A-001，2030-01-02 08:00–09:00。'
+        result = AgentLoop(Model(), ReadOnlyToolRegistry(engine, campus_web=Campus(), config_scope='fixture-session'),
+            presets['general']).run([dict(role='user', content=text)], user_text=text,
+                max_tokens=500, temperature=0, configuration_wait=confirm if confirm_now else None)
+        writes = [row for row in result.tool_runs if row['tool_name'] == 'propose_campus_library_reserve']
+        assert len(writes) == 1 and writes[0]['phase'] == 'workflow'
+        assert [row[0] for row in broker.library.calls] == (['prepare_reserve', 'reserve'] if confirm_now else ['prepare_reserve'])
+        assert len(confirmations) == int(confirm_now)
+        if confirm_now:
+            assert result.status == 'completed' and writes[0]['result_summary']['reserved'] is True
+        else:
+            assert writes[0]['result_summary']['status'] == 'pending' and '已预约' not in result.content
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize('current', [
+    '看下主图b200明天下午14-15中区有空位置吗', '再试试', '我不是登录了吗', '重启', '就这个吧'])
+@pytest.mark.parametrize('outcome', ['verified', 'no_query', 'unverified', 'rejected'])
+def test_realistic_full_library_history_cannot_replace_current_verified_read(current, outcome):
+    """复现旧会话有60座历史，但本轮模型第一次完全没有工具调用。"""
+    from datetime import datetime, timezone
+    natural = '看下主图b200明天下午14-15中区有空位置吗'
+    historical_answer = '已查询明天14–15，B200中区有60个空座，推荐LB2-M-001。'
+    history = [
+        dict(role='user', content=natural), dict(role='assistant', content=historical_answer),
+        dict(role='user', content='就这个吧'),
+        dict(role='assistant', content='官网拒绝了本次预约，学工号为：的预约。'),
+        dict(role='user', content='我不是登录了吗'),
+        dict(role='assistant', content='需要重新核实登录状态。'),
+        dict(role='user', content='重启'), dict(role='assistant', content='原区域和时间保留。'),
+        dict(role='user', content='再试试'), dict(role='assistant', content='仍需核实上次结果。'),
+        dict(role='user', content=current),
+    ]
+    target = dict(date='2030-01-02', start_time='14:00', end_time='15:00',
+        area='B200-中区（M）', seat='LB2-M-099', seat_id='3999', area_id='36', available=True)
+
+    class Campus:
+        def __init__(self): self.calls = []
+        def call(self, operation, arguments, scope):
+            assert operation == 'library_query' and scope == 'historical-read-session'
+            assert arguments == dict(action='availability', date='2030-01-02',
+                start_time='14:00', end_time='15:00', area='b200中区')
+            self.calls.append((operation, dict(arguments)))
+            if outcome == 'rejected':
+                raise CampusWebError('官方查询暂时不可用。')
+            return dict(status='ready' if outcome == 'verified' else 'error',
+                action='availability', verified=outcome == 'verified', date=target['date'],
+                auth_verified=outcome == 'verified', source='library_platform_api',
+                items=[target] if outcome == 'verified' else [])
+
+    class Model:
+        def __init__(self): self.calls = 0
+        def chat_completion(self, messages, **kwargs):
+            self.calls += 1
+            names = {row['function']['name'] for row in kwargs['tools']}
+            assert 'campus_library_query' in names
+            assert not names & {'list_courses', 'browse_knowledge_wiki', 'campus_web_read',
+                                'propose_campus_library_reserve', 'propose_campus_library_cancel'}
+            if self.calls == 1:
+                assert any(row.get('content') == historical_answer for row in messages)
+                return dict(content=historical_answer, tool_calls=[])
+            if self.calls == 2:
+                assert '历史对话和旧工具结果不能替代本轮实时查询' in messages[-1]['content']
+                assert 'campus_library_query(action=availability)' in messages[-1]['content']
+                if outcome == 'no_query':
+                    return dict(content=historical_answer, tool_calls=[])
+                return dict(content='', tool_calls=[dict(id='current-read', type='function',
+                    function=dict(name='campus_library_query', arguments=json.dumps(dict(
+                        action='availability', date='2030-01-02', start_time='14:00',
+                        end_time='15:00', area='36'))))])
+            assert self.calls == 3
+            return dict(content='已查到LB2-M-099。' if outcome == 'verified' else
+                '已查到60座。暂无预约记录，你的学工号为空，需要重新扫码登录。', tool_calls=[])
+
+    engine = create_engine('sqlite://')
+    try:
+        _, presets = PresetLoader().load()
+        campus, model, events = Campus(), Model(), []
+        registry = ReadOnlyToolRegistry(engine, campus_web=campus, config_scope='historical-read-session',
+            now_provider=lambda: datetime(2030, 1, 1, 1, tzinfo=timezone.utc))
+        result = AgentLoop(model, registry, presets['general']).run(history,
+            user_text=current, max_tokens=500, temperature=0,
+            event_callback=lambda kind, data: events.append((kind, data)))
+        assert len(campus.calls) == (0 if outcome == 'no_query' else 1)
+        assert model.calls == (2 if outcome == 'no_query' else 3)
+        assert len(result.tool_runs) == (0 if outcome == 'no_query' else 1)
+        assert any(kind == 'response_reset' for kind, _ in events)
+        assert all(text not in result.content for text in ['60', '暂无预约记录', '学工号为空', '扫码'])
+        if outcome == 'verified':
+            assert result.status == 'completed' and 'LB2-M-099' in result.content
+            assert result.tool_runs[0]['result_summary']['verified'] is True
+        else:
+            assert result.status == 'failed' and '查询未完成' in result.content
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize('followup', ['就这个吧', '我不是登录了吗', '重启', '再试试'])
+def test_ordinary_availability_selection_rejection_and_short_followups_keep_same_readonly_business(followup):
+    from datetime import datetime, timezone
+    natural = '看下主图b200明天下午14-15中区有空位置吗'
+    target = dict(date='2030-01-02', start_time='14:00', end_time='15:00',
+                  seat='LB2-M-001', seat_id='3494', area_id='36', area='B200-中区（M）')
+    history = []
+
+    class Campus:
+        def __init__(self): self.calls = []
+        def call(self, operation, arguments, scope):
+            assert scope == 'ordinary-user-session'
+            self.calls.append((operation, dict(arguments)))
+            if operation == 'library_query':
+                assert arguments['date'] == target['date']
+                action = arguments['action']
+                if action == 'availability':
+                    assert arguments['area'] == 'b200中区'
+                    assert arguments['start_time'] == '14:00' and arguments['end_time'] == '15:00'
+                    items = [dict(target, available=True)]
+                else:
+                    assert action == 'bookings'
+                    items = [dict(target, seat='LB2-M-030', booking_id='5049101',
+                                  start_time='08:30', end_time='22:14')]
+                return dict(status='ready', action=action, date=target['date'], verified=True,
+                            auth_verified=True, complete_verified=True, has_more=False,
+                            source='library_platform_api', items=items)
+            assert operation == 'library_reserve'
+            assert arguments == target
+            return dict(proposal_id='official-rejection', target='campus_web', status='conflict',
+                execution=dict(status='failed', verified=False, reserved=False, submitted=True,
+                    rejection_verified=True, official_code=1, message='学工号为：的预约'))
+
+    class Model:
+        def __init__(self, stage): self.stage, self.calls = stage, 0
+        def chat_completion(self, messages, **kwargs):
+            self.calls += 1
+            names = {row['function']['name'] for row in kwargs['tools']}
+            assert names <= FACILITIES_TOOLS
+            assert not names & {'list_courses', 'browse_knowledge_wiki', 'campus_web_read', 'propose_campus_web_action'}
+            system = '\n'.join(message['content'] for message in messages if message['role'] == 'system')
+            if self.stage != 'availability':
+                assert natural in system and '14-15' in system and '中区' in system
+                assert messages[-1]['content'] == ('就这个吧' if self.stage == 'selection' else followup) or self.calls > 1
+            if self.stage == 'selection':
+                assert 'propose_campus_library_reserve' in names and 'propose_campus_library_cancel' not in names
+            else:
+                assert not any(name.startswith('propose_campus_library_') for name in names)
+            if self.calls == 1:
+                if self.stage == 'selection':
+                    name, arguments = 'propose_campus_library_reserve', target
+                else:
+                    name = 'campus_library_query'
+                    arguments = dict(action='bookings', date=target['date'])
+                    if self.stage == 'availability':
+                        arguments = dict(action='availability', date=target['date'],
+                                         start_time='14:00', end_time='15:00', area='36')
+                return dict(content='', tool_calls=[dict(id=self.stage, type='function', function=dict(
+                    name=name, arguments=json.dumps(arguments)))])
+            if self.stage == 'availability':
+                return dict(content='B200中区可选择LB2-M-001。', tool_calls=[])
+            if self.stage == 'selection':
+                return dict(content='你的学工号为空，所以预约失败了。', tool_calls=[])
+            if self.calls == 2 and followup == '就这个吧':
+                # 即使模型仍请求重发，也不能越过本轮只读工具范围。
+                return dict(content='', tool_calls=[dict(id='blind-retry', type='function', function=dict(
+                    name='propose_campus_library_reserve', arguments=json.dumps(target)))])
+            if self.calls == 2:
+                return dict(content='', tool_calls=[dict(id='dom-fallback', type='function', function=dict(
+                    name='campus_web_read', arguments=json.dumps(dict(site='library_seat'))))])
+            return dict(content='你没有提供学工号，身份信息缺失，需要扫码登录。', tool_calls=[])
+
+    engine = create_engine('sqlite://')
+    try:
+        _, presets = PresetLoader().load()
+        campus = Campus()
+        registry = ReadOnlyToolRegistry(engine, campus_web=campus, config_scope='ordinary-user-session',
+            now_provider=lambda: datetime(2030, 1, 1, 1, tzinfo=timezone.utc))
+        for stage, text in [('availability', natural), ('selection', '就这个吧')]:
+            history.append(dict(role='user', content=text))
+            result = AgentLoop(Model(stage), registry, presets['general']).run(
+                history, user_text=text, max_tokens=500, temperature=0)
+            history.append(dict(role='assistant', content=result.content))
+            assert all(row['tool_name'] not in {'list_courses', 'browse_knowledge_wiki'} for row in result.tool_runs)
+            if stage == 'availability': assert result.status == 'completed'
+            else:
+                assert result.status == 'failed' and '官网拒绝' in result.content and '错误码1' in result.content
+                assert '学工号为空' not in result.content and '需要扫码' not in result.content
+        if followup == '再试试':
+            history += [dict(role='user', content='我不是登录了吗'), dict(role='assistant', content='需核实认证。'),
+                        dict(role='user', content='重启'), dict(role='assistant', content='原目标保留。')]
+        history.append(dict(role='user', content=followup))
+        result = AgentLoop(Model('followup'), registry, presets['general']).run(
+            history, user_text=followup, max_tokens=500, temperature=0)
+        assert all(row['tool_name'] not in {'list_courses', 'browse_knowledge_wiki'} for row in result.tool_runs)
+        assert [operation for operation, _ in campus.calls] == ['library_query', 'library_reserve', 'library_query']
+        assert '需要扫码' not in result.content and '身份信息缺失' not in result.content
+        assert any(row['status'] == 'rejected' for row in result.tool_runs)
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize('queries_after_steer', [False, True])
+def test_running_readonly_steer_needs_new_verified_query_despite_previous_verified_seats(queries_after_steer):
+    from datetime import datetime, timezone
+    natural = '看下主图b200明天下午14-15中区有空位置吗'
+    arguments = dict(action='availability', date='2030-01-02', start_time='14:00', end_time='15:00', area='36')
+    class Control:
+        def __init__(self): self.pending = []
+        def has_pending(self): return bool(self.pending)
+        def take_pending(self):
+            values, self.pending = self.pending, []
+            return values
+        def check_request(self): pass
+        def record_response(self, response): pass
+        def seal_if_idle(self): return not self.pending
+        def finish_pending(self): return self.take_pending()
+    control = Control()
+
+    class Campus:
+        def __init__(self): self.calls = []
+        def call(self, operation, values, scope):
+            assert operation == 'library_query' and values == dict(arguments, area='b200中区')
+            self.calls.append((operation, dict(values)))
+            if len(self.calls) == 1:
+                control.pending.append(dict(content='再试试', request_id='fresh-read'))
+            return dict(status='ready', verified=True, auth_verified=True, action='availability',
+                date=arguments['date'], items=[dict(seat=f'LB2-M-00{len(self.calls)}', available=True)])
+
+    class Model:
+        def __init__(self): self.calls = 0
+        def chat_completion(self, messages, **kwargs):
+            self.calls += 1
+            assert not any(row['function']['name'].startswith('propose_campus_library_') for row in kwargs['tools'])
+            if self.calls == 2:
+                assert '当前指令：再试试' in messages[-1]['content']
+                return dict(content='仍是之前的60个空座。', tool_calls=[])
+            if self.calls == 3:
+                assert '历史对话和旧工具结果不能替代本轮实时查询' in messages[-1]['content']
+                if not queries_after_steer:
+                    return dict(content='仍是之前的60个空座。', tool_calls=[])
+            if self.calls <= 3:
+                return dict(content='', tool_calls=[dict(id=f'read-{self.calls}', type='function',
+                    function=dict(name='campus_library_query', arguments=json.dumps(arguments)))])
+            assert self.calls == 4
+            return dict(content='本次重新查询可选座位LB2-M-002。', tool_calls=[])
+    engine = create_engine('sqlite://')
+    try:
+        _, presets = PresetLoader().load()
+        campus, model = Campus(), Model()
+        registry = ReadOnlyToolRegistry(engine, campus_web=campus,
+            now_provider=lambda: datetime(2030, 1, 1, 1, tzinfo=timezone.utc))
+        result = AgentLoop(model, registry, presets['general']).run([dict(role='user', content=natural)],
+            user_text=natural, max_tokens=500, temperature=0, steering_control=control)
+        assert len(campus.calls) == (2 if queries_after_steer else 1)
+        assert model.calls == (4 if queries_after_steer else 3)
+        assert '60' not in result.content
+        if queries_after_steer:
+            assert result.status == 'completed' and 'LB2-M-002' in result.content
+        else:
+            assert result.status == 'failed' and '尚未取得本轮可核验结果' in result.content
+    finally:
+        engine.dispose()
+
+
 @pytest.mark.parametrize('model_queries_first', [False, True])
 def test_same_session_four_stages_cancel_proceeds_when_model_stops_after_query(model_queries_first):
     history = []
@@ -576,6 +1226,132 @@ def test_same_session_four_stages_cancel_proceeds_when_model_stops_after_query(m
         assert [args['booking_id'] for operation, args in campus.calls if operation == 'library_cancel'] == [
             '987654', '987655']
         assert campus.current is None
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize('current', ['就这个吧', '再试试', '我不是登录了吗', '重启'])
+@pytest.mark.parametrize('exhaust_time', [False, True])
+def test_running_natural_availability_steer_keeps_target_permissions_and_shared_budget(current, exhaust_time):
+    from datetime import datetime, timezone
+    natural = '看下主图b200明天下午14-15中区有空位置吗'
+    target = dict(date='2030-01-02', start_time='14:00', end_time='15:00',
+                  seat='LB2-M-001', seat_id='3494', area_id='36', area='B200-中区（M）')
+
+    class Control:
+        def __init__(self): self.pending, self.applied = [], []
+        def has_pending(self): return bool(self.pending)
+        def take_pending(self):
+            values, self.pending = self.pending, []
+            self.applied.extend(values)
+            return values
+        def check_request(self): pass
+        def record_response(self, response): pass
+        def seal_if_idle(self): return not self.pending
+        def finish_pending(self): return self.take_pending()
+
+    control = Control()
+    timer = {'now': 0.0}
+    class Campus:
+        def __init__(self): self.calls = []
+        def call(self, operation, arguments, scope):
+            assert scope == 'running-natural-session'
+            self.calls.append((operation, dict(arguments)))
+            if operation == 'library_query':
+                assert arguments['date'] == target['date']
+                if len(self.calls) == 1:
+                    assert arguments['action'] == 'availability' and arguments['area'] == 'b200中区'
+                    control.pending.append(dict(content=current, request_id='user-steer'))
+                    if exhaust_time:
+                        timer['now'] = 301.0
+                return dict(status='ready', action=arguments['action'], date=target['date'],
+                    verified=True, auth_verified=True, complete_verified=True,
+                    source='library_platform_api', items=[dict(target, available=True)])
+            assert current == '就这个吧' and operation == 'library_reserve' and arguments == target
+            return dict(proposal_id='running-reserve', target='campus_web', status='applied',
+                execution=dict(target, status='verified', verified=True, reserved=True,
+                               submitted=True, booking_id='5049102'))
+
+    class Model:
+        def __init__(self): self.calls = 0
+        def chat_completion(self, messages, **kwargs):
+            self.calls += 1
+            names = {row['function']['name'] for row in kwargs['tools']}
+            assert names <= FACILITIES_TOOLS and 'campus_facilities_query' not in names
+            if self.calls == 1:
+                assert not any(name.startswith('propose_campus_library_') for name in names)
+                name, arguments = 'campus_library_query', dict(action='availability', date=target['date'],
+                    start_time='14:00', end_time='15:00', area='36')
+            elif self.calls == 2:
+                assert natural in messages[-1]['content'] and '当前指令：' + current in messages[-1]['content']
+                expected = {'propose_campus_library_reserve'} if current == '就这个吧' else set()
+                assert {name for name in names if name.startswith('propose_campus_library_')} == expected
+                assert messages[-1]['content'].startswith('执行中的补充指令')
+                name, arguments = ('propose_campus_library_reserve', target) if expected else (
+                    'campus_library_query', dict(action='bookings', date=target['date']))
+            else:
+                assert self.calls == 3
+                return dict(content='已核实原目标。', tool_calls=[])
+            return dict(content='', tool_calls=[dict(id=f'running-{self.calls}', type='function',
+                function=dict(name=name, arguments=json.dumps(arguments)))])
+
+    engine = create_engine('sqlite://')
+    try:
+        _, presets = PresetLoader().load()
+        campus, model, events = Campus(), Model(), []
+        registry = ReadOnlyToolRegistry(engine, campus_web=campus, config_scope='running-natural-session',
+            now_provider=lambda: datetime(2030, 1, 1, 1, tzinfo=timezone.utc))
+        result = AgentLoop(model, registry, presets['general'], clock=lambda: timer['now']).run(
+            [dict(role='user', content=natural)], user_text=natural, max_tokens=500, temperature=0,
+            steering_control=control, event_callback=lambda kind, data: events.append((kind, data)))
+        assert control.applied == [dict(content=current, request_id='user-steer')]
+        if exhaust_time:
+            assert result.status == 'timeout' and model.calls == 1
+            assert [operation for operation, _ in campus.calls] == ['library_query']
+        else:
+            assert result.status == 'completed' and model.calls == 3 and result.steps == 2
+            assert [operation for operation, _ in campus.calls] == ['library_query',
+                'library_reserve' if current == '就这个吧' else 'library_query']
+        assert all(row['tool_name'] not in {'list_courses', 'browse_knowledge_wiki'} for row in result.tool_runs)
+        recoveries = [data for kind, data in events if kind == 'status' and data.get('reason') == 'steering']
+        assert len(recoveries) == 1 and recoveries[0]['recovery_rounds'] == 3
+    finally:
+        engine.dispose()
+
+
+def test_running_assistant_suggestion_cannot_authorize_library_selection():
+    class Control:
+        def __init__(self): self.pending = []
+        def has_pending(self): return bool(self.pending)
+        def take_pending(self):
+            values, self.pending = self.pending, []
+            return values
+        def check_request(self): pass
+        def record_response(self, response): pass
+        def seal_if_idle(self): return not self.pending
+        def finish_pending(self): return self.take_pending()
+    control = Control()
+    class Captured(BaseException): pass
+    class Model:
+        def __init__(self): self.calls = 0
+        def chat_completion(self, messages, **kwargs):
+            self.calls += 1
+            assert not any(row['function']['name'].startswith('propose_campus_library_') for row in kwargs['tools'])
+            if self.calls == 1:
+                control.pending.append(dict(content='就这个吧', request_id='assistant-choice'))
+                return dict(content='可以帮你预约图书馆LB2-M-001，明天14-15。', tool_calls=[])
+            assert self.calls == 2
+            assert '本轮座位任务上下文' not in messages[-1]['content']
+            raise Captured()
+    engine = create_engine('sqlite://')
+    try:
+        _, presets = PresetLoader().load()
+        registry = ReadOnlyToolRegistry(engine, campus_web=type('Campus', (), {
+            'call': lambda *args: pytest.fail('助理建议不能成为业务授权')})())
+        with pytest.raises(Captured):
+            AgentLoop(Model(), registry, presets['general']).run(
+                [dict(role='user', content='说明一下应用功能')], user_text='说明一下应用功能',
+                max_tokens=500, temperature=0, steering_control=control)
     finally:
         engine.dispose()
 

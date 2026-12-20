@@ -183,9 +183,33 @@ class LibraryService:
                    'areas', 'page', 'limit', 'total', 'has_more', 'complete_verified', 'coverage', 'absence_verified',
                    'booking_status', 'business_status', 'status_code',
                    'category', 'retryable', 'retry_after_seconds', 'message', 'submitted', 'auth_verified',
-                   'rejection_verified', 'official_code'}
+                   'rejection_verified', 'official_code', 'reason_code', 'reason_source',
+                   'area_resolution', 'personal_booking_check'}
         allowed.update({'endable', 'cancellation_mode', 'ended', 'actual_end_time', 'actual_end_date', 'booking_fingerprint'})
         output = {key: value for key, value in result.items() if key in allowed}
+        if output.get('reason_source') not in {'official_response', 'application_precheck'}:
+            output.pop('reason_source', None)
+        if output.get('reason_code') not in {'official_business_reason', 'official_reason_unavailable', 'personal_booking_check_incomplete'}:
+            output.pop('reason_code', None)
+        resolution = output.get('area_resolution')
+        if type(resolution) is dict:
+            output['area_resolution'] = {key: value for key, value in resolution.items()
+                if key in {'requested', 'area', 'area_id', 'source', 'verified', 'matched_by'}
+                and type(value) in (str, bool) and (type(value) is not str or len(value) <= 200)}
+        elif resolution is not None:
+            output.pop('area_resolution', None)
+        check = output.get('personal_booking_check')
+        if type(check) is dict:
+            keys = {'source', 'records_verified', 'official_rule_verified', 'decision', 'state', 'message'}
+            clean = {key: value for key, value in check.items() if key in keys and type(value) in (str, bool)
+                     and (type(value) is not str or len(value) <= 300)}
+            overlaps = check.get('overlapping_bookings') if type(check.get('overlapping_bookings')) is list else []
+            clean['overlapping_bookings'] = [{key: value for key, value in row.items()
+                if key in {'booking_id', 'date', 'start_time', 'end_time', 'seat', 'area', 'business_status'}
+                and type(value) is str and len(value) <= 200} for row in overlaps[:500] if type(row) is dict]
+            output['personal_booking_check'] = clean
+        elif check is not None:
+            output.pop('personal_booking_check', None)
         output.update(action=action, source=SOURCE, queried_at=datetime.now(timezone(timedelta(hours=8))).isoformat())
         if output.get('reserved') is True or output.get('cancelled') is True:
             if output.get('verified') is not True or output.get('status') != 'verified':
@@ -246,10 +270,17 @@ class LibraryService:
                           **{key: value for key, value in normalized.items() if key in FIELDS})
         if read.get('status') != 'ready' or read.get('verified') is not True:
             raise fail(read.get('message') or '尚未核验可约座位。', read.get('category', 'verification'), read.get('retryable') is True)
+        resolution = read.get('area_resolution') or {}
+        menu = read.get('areas') if type(read.get('areas')) is list else []
+        resolved = (type(resolution) is dict and resolution.get('source') == 'official_menu'
+                    and resolution.get('verified') is True and resolution.get('requested') == normalized.get('area')
+                    and len([row for row in menu if type(row) is dict and row.get('area_id') == resolution.get('area_id')
+                             and row.get('area') == resolution.get('area')]) == 1)
         matches = [row for row in read.get('items', []) if type(row) is dict
                    and row.get('seat') == normalized['seat']
                    and all(row.get(key) == normalized[key] for key in ('seat_id', 'area_id') if key in normalized)
-                   and (not normalized.get('area') or normalized['area'] in (row.get('area'), row.get('area_id')))]
+                   and (not normalized.get('area') or normalized['area'] in (row.get('area'), row.get('area_id'))
+                        or resolved and row.get('area') == resolution.get('area') and row.get('area_id') == resolution.get('area_id'))]
         if len(matches) != 1:
             raise fail('尚未核验唯一可约座位，请指定区域和准确座位后查询。', 'conflict')
         selected = matches[0]

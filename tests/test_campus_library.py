@@ -83,6 +83,54 @@ def test_prepare_reserve_requires_real_available_exact_seat(tmp_path):
     with pytest.raises(CampusWebError):adapter.prepare_reserve(date='2026-12-25',start_time='08:00',end_time='09:00',seat='SYN-01',revision='c'*24)
 
 
+@pytest.mark.parametrize('area_id',['36','99'])
+def test_prepare_accepts_alias_only_from_verified_unique_official_menu_resolution(tmp_path,area_id):
+    item=dict(prepared(),area='B200-中区（M）',area_id=area_id,available=True)
+    output=dict(status='ready',verified=True,items=[item],areas=[dict(area=item['area'],area_id=area_id)],
+        area_resolution=dict(requested='B200中区',area=item['area'],area_id=area_id,source='official_menu',verified=True,matched_by='normalized_alias'))
+    adapter,calls,_=service(tmp_path,output)
+    result=adapter.prepare_reserve(date=item['date'],start_time=item['start_time'],end_time=item['end_time'],seat=item['seat'],area='B200中区')
+    assert result['area']==item['area'] and result['area_id']==area_id
+    assert all(call[2]['action']=='availability' for call in calls)
+
+
+@pytest.mark.parametrize('change',['source','unverified','requested','missing_menu','duplicate_menu','wrong_area_id','explicit_other_id'])
+def test_alias_metadata_cannot_expand_or_replace_the_user_target(tmp_path,change):
+    item=dict(prepared(),area='B200-中区（M）',area_id='36',available=True)
+    resolution=dict(requested='B200中区',area=item['area'],area_id=item['area_id'],source='official_menu',verified=True)
+    output=dict(status='ready',verified=True,items=[item],areas=[dict(area=item['area'],area_id=item['area_id'])],area_resolution=resolution)
+    if change=='source':resolution['source']='model_guess'
+    if change=='unverified':resolution['verified']=False
+    if change=='requested':resolution['requested']='其他中区'
+    if change=='missing_menu':output['areas']=[]
+    if change=='duplicate_menu':output['areas']*=2
+    if change=='wrong_area_id':resolution['area_id']='999'
+    arguments=dict(date=item['date'],start_time=item['start_time'],end_time=item['end_time'],seat=item['seat'],area='B200中区')
+    if change=='explicit_other_id':arguments['area_id']='35'
+    adapter,calls,_=service(tmp_path,output)
+    with pytest.raises(CampusWebError):adapter.prepare_reserve(**arguments)
+    assert all(call[2]['action']=='availability' for call in calls)
+
+
+def test_personal_overlap_is_read_diagnostic_and_unknown_official_reason_remains_unknown(tmp_path):
+    item=dict(prepared(),available=True)
+    check=dict(source='application_precheck',records_verified=True,official_rule_verified=False,decision='informational',state='overlap_detected',
+        overlapping_bookings=[dict(booking_id='7654321',date=item['date'],start_time='08:30',end_time='22:14',seat='OTHER-030',token='private-token')],
+        token='private-token')
+    adapter,calls,web=service(tmp_path,dict(status='ready',verified=True,items=[item],personal_booking_check=check))
+    query=adapter.query(action='availability',date=item['date'],start_time=item['start_time'],end_time=item['end_time'])
+    assert query['items'][0]['available'] is True and query['personal_booking_check']['state']=='overlap_detected'
+    assert query['personal_booking_check']['official_rule_verified'] is False
+    assert 'private-token' not in json.dumps(query)
+    assert adapter.prepare_reserve(**prepared())['seat']=='SYN-01'
+    assert all(call[2]['action']=='availability' for call in calls)
+    web.rpc=lambda *args,**kwargs:dict(status='failed',verified=False,submitted=True,rejection_verified=True,official_code=1,
+        reason_code='official_reason_unavailable',reason_source='official_response',message='官网明确拒绝本次请求，尚未获得可展示的具体业务原因。')
+    result=adapter.reserve(request_id='1'*32,**prepared())
+    assert result['reason_code']=='official_reason_unavailable' and result['official_code']==1
+    assert result['rejection_verified'] is True and result['submitted'] is True
+
+
 def test_unknown_write_reopen_and_new_request_revision_only_reconcile_same_target(tmp_path):
     adapter,calls,web=service(tmp_path,CampusWebError('lost',category='timeout'))
     first=adapter.reserve(request_id='1'*32,**prepared())

@@ -199,7 +199,7 @@ class CampusWebClient:
 
 class CampusWebBroker:
     """POSIX 私有 socket / Windows 进程内调度；不开放网络端口。"""
-    def __init__(self, root, service_provider, *, access_provider=lambda: "confirm", acceptance_provider=None, receipt_recorder=None):
+    def __init__(self, root, service_provider, *, access_provider=lambda: "confirm", acceptance_provider=None, receipt_recorder=None, assistant_invoker=None):
         self.root=Path(root);self.path=socket_path(root); self.provider=service_provider; self.server=None; self.access_provider=access_provider
         from .campus_questionnaire import QuestionnaireService
         self.surveys=QuestionnaireService(service_provider)
@@ -213,6 +213,8 @@ class CampusWebBroker:
         self._library_retry_authorizations = {}
         self.survey_creations={}
         self.vault=SensitiveConfigVault(); self.rows={}; self.lock=threading.RLock();self.acceptance_provider=acceptance_provider;self.receipt_recorder=receipt_recorder
+        from .assistant_local_api import AssistantLocalAPI
+        self.assistant_api = AssistantLocalAPI(assistant_invoker) if assistant_invoker is not None else None
         business = getattr(getattr(acceptance_provider, 'library_verification', None), 'business', None)
         if business is not None:
             business.bind_broker(self)
@@ -222,7 +224,46 @@ class CampusWebBroker:
             from .campus_library_retry_intent import CampusLibraryRetryIntent
             self.library_retry_intent = CampusLibraryRetryIntent(self.root, service.engine,
                 self.library, self.bind_library_retry_authorization)
-            service._library_retry_authorizer = self.library_retry_intent.authorize
+            service._library_retry_authorizer = self._authorize_library_retry
+
+    def _authorize_library_retry(self, scope, message_id, text):
+        """新明确目标退役旧内存授权；原提议及去重账始终保留。"""
+        intent = self.library_retry_intent
+        from .agent_runtime.facilities_intent import library_write_requested
+        if (type(text) is str and not intent._is_intent(text)
+                and any(key[0] == scope for key in self._library_retry_authorizations)):
+            from sqlalchemy.orm import Session
+            from sqlalchemy import select
+            from .models import AIChatMessage
+            with Session(intent.engine) as session:
+                message = session.get(AIChatMessage, message_id)
+                valid = (message is not None and message.session_id == scope
+                         and message.role == 'user' and message.content == text)
+                history = session.scalars(select(AIChatMessage).where(
+                    AIChatMessage.session_id == scope, AIChatMessage.role == 'user',
+                    AIChatMessage.sequence <= message.sequence if valid else False
+                ).order_by(AIChatMessage.sequence.desc()).limit(9)).all()
+                user_history = [dict(role='user', content=row.content) for row in reversed(history)]
+            if not valid:
+                raise CampusWebError('新目标必须来自原会话已保存的用户消息。', category='forbidden')
+            from .agent_runtime.loop import AgentLoop
+            context = AgentLoop._followup_question(user_history, text)
+            # 与普通会话使用同一用户历史解析；不继承助理文字或补写目标。
+            if library_write_requested('图书馆座位\n' + context) != 'reserve':
+                return intent.authorize(scope, message_id, text)
+            from .campus_library_retry_intent import EXACT_FIELDS
+            with self.lock:
+                for key, binding in tuple(self._library_retry_authorizations.items()):
+                    if key[0] != scope:
+                        continue
+                    original = dict(zip(EXACT_FIELDS, binding[0]))
+                    if intent._matches(context, original):
+                        continue
+                    if any(row.get('scope') == scope and row.get('profile') == key[1]
+                           and row.get('status') in {'pending', 'applying'} for row in self.rows.values()):
+                        continue
+                    del self._library_retry_authorizations[key]
+        return intent.authorize(scope, message_id, text)
 
     @staticmethod
     def _library_exact_target(values):
@@ -298,6 +339,10 @@ class CampusWebBroker:
         if set(request)!={'operation','arguments','scope'}: raise CampusWebError('网页请求字段无效。')
         op,args,scope=request['operation'],request['arguments'],request['scope']
         if type(op) is not str or type(args) is not dict or type(scope) is not str or len(scope)>80: raise CampusWebError('网页请求格式无效。')
+        if op.startswith('assistant_'):
+            if self.assistant_api is None:
+                raise CampusWebError('普通会话本机接口未连接。', category='connection')
+            return self.assistant_api.dispatch(op, args, scope)
         from .campus_library_business_execution import guard
         guard(self.root, scope, op, args, proposal_provider=self.rows.get)
         if op in {'register_reserve_retry_authorization', 'retry_reserve', 'bind_library_retry_authorization'}:

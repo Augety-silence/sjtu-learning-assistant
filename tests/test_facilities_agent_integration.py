@@ -405,3 +405,40 @@ def test_typo_short_rebook_does_not_inherit_assistant_or_unrelated_target():
     history=[dict(role='user',content='介绍一下数据结构'),dict(role='assistant',content='可以预约图书馆座位TEST-A-001')]
     assert AgentLoop._followup_question(history+[dict(role='user',content=text)],text)==text
     assert library_write_requested(text) is None
+
+
+NATURAL_SEAT_QUERY = '看下主图b200明天下午14-15中区有空位置吗'
+
+
+@pytest.mark.parametrize('current', ['就这个吧', '再试试', '我不是登录了吗', '重启'])
+def test_natural_scheduled_availability_anchors_short_followups_through_login_explanations(current):
+    from sjtu_learning_assistant.agent_runtime.facilities_intent import (
+        library_seat_context_requested, library_write_requested)
+    history = [dict(role='user', content=NATURAL_SEAT_QUERY),
+               dict(role='assistant', content='B200中区可以选择LB2-M-001。')]
+    assert is_facilities_request(NATURAL_SEAT_QUERY)
+    assert library_seat_context_requested(NATURAL_SEAT_QUERY)
+    assert library_write_requested(NATURAL_SEAT_QUERY) is None
+    first = AgentLoop._followup_question([*history, dict(role='user', content='就这个吧')], '就这个吧')
+    assert library_write_requested(first) == 'reserve'
+    history += [dict(role='user', content='就这个吧'),
+                dict(role='assistant', content='官网拒绝：学工号为：的预约。'),
+                dict(role='user', content='我不是登录了吗'),
+                dict(role='assistant', content='登录问题还需要核实。')]
+    if current == '再试试':
+        history += [dict(role='user', content='重启'), dict(role='assistant', content='保留原目标。')]
+    question = AgentLoop._followup_question([*history, dict(role='user', content=current)], current)
+    assert question.startswith(NATURAL_SEAT_QUERY)
+    assert '当前指令：' + current in question
+    assert library_write_requested(question) is None
+    assert 'LB2-M-001' not in question and '学工号' not in question
+
+
+@pytest.mark.parametrize('current', ['就这个吧', '再试试', '我不是登录了吗', '重启'])
+def test_natural_seat_followups_do_not_cross_new_user_subject_or_eight_message_limit(current):
+    prefixes = [[dict(role='assistant', content=NATURAL_SEAT_QUERY)],
+                [dict(role='user', content=NATURAL_SEAT_QUERY), dict(role='user', content='介绍数据结构')],
+                [dict(role='user', content=NATURAL_SEAT_QUERY)] + [dict(role='user', content='重启')] * 8]
+    for prefix in prefixes:
+        question = AgentLoop._followup_question([*prefix, dict(role='user', content=current)], current)
+        assert NATURAL_SEAT_QUERY not in question

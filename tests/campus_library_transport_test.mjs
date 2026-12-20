@@ -14,7 +14,7 @@ const base={classKind:8,resvId:1234567,uuid:'synthetic-private-uuid',logonName:'
 const seatBase={devId:100,devName:'SYN-01',onlyView:false,resvRule:{ruleId:9,minResvTime:60,maxResvTime:180},
   openTimes:[{openStartTime:'08:00',openEndTime:'22:00',openLimit:1}],resvInfo:[]};
 let records=[structuredClone(base)],seatRecord=structuredClone(seatBase),countOverride,writeLost=false,writeLostAfterCreation=false,writeCount=0,calls=[],caps='0',owner='synthetic-owner',statusCode=1026;
-let availabilityPages,bookingPages,rejectMessage,rejectCode,responseCode,themeSettings={},rejectBookingAfterWrite=false,prewriteRejection;
+let availabilityPages,bookingPages,rejectMessage,rejectCode,responseCode,themeSettings={},rejectBookingAfterWrite=false,prewriteRejection,menuOverride,retainExistingAfterWrite=false;
 let endNoChange=false,endLostAfterWrite=false,endChangedUuid=false,endResponseCode=0;
 let deleteLostAfterWrite=false;
 const keys=generateKeyPairSync('rsa',{modulusLength:2048,publicKeyEncoding:{type:'spki',format:'pem'},privateKeyEncoding:{type:'pkcs8',format:'pem'}});
@@ -31,7 +31,7 @@ const fetch=async(path,options)=>{
     const entry=bookingPages?.[Number(qs.get('page'))];
     return response({code:responseCode??0,data:entry?.data??records,count:entry?.count??countOverride ?? records.length});
   }
-  if(path==='/ic-web/seatMenu')return response({code:0,data:[{id:3,name:'合成主馆',children:[{id:8,name:'二楼',children:[
+  if(path==='/ic-web/seatMenu')return response({code:0,data:menuOverride??[{id:3,name:'合成主馆',children:[{id:8,name:'二楼',children:[
     {id:35,name:'合成东区'},{id:36,name:'合成西区'}]}]}]});
   if(path.startsWith('/ic-web/reserve?')){
     const qs=new URL('https://libseat.sjtu.edu.cn'+path).searchParams;
@@ -71,7 +71,7 @@ const fetch=async(path,options)=>{
     assert.equal(plain.subarray(0,3).toString(),'100');assert.ok(plain.subarray(3).every(byte=>byte===0));
     writeCount++;if(writeLost)throw Error('response lost');
     if(rejectMessage!==undefined)return response({code:rejectCode??77,message:rejectMessage});
-    records=[{...structuredClone(base),resvStatus:statusCode}];
+    records=[...(retainExistingAfterWrite?records:[]),{...structuredClone(base),resvStatus:statusCode}];
     if(writeLostAfterCreation)throw Error('response lost after server created reservation');
     return response({code:0,data:{}});
   }
@@ -79,8 +79,9 @@ const fetch=async(path,options)=>{
 };
 const execute=async request=>JSON.parse(await run({transport_request_id:'fixture',...request},{origin:'https://libseat.sjtu.edu.cn'},fetch,storage,()=>{},()=>{}));
 const reset=()=>{records=[structuredClone(base)];seatRecord=structuredClone(seatBase);countOverride=undefined;writeLost=false;writeLostAfterCreation=false;writeCount=0;calls=[];caps='0';owner='synthetic-owner';statusCode=1026;
-  availabilityPages=undefined;bookingPages=undefined;rejectMessage=undefined;rejectCode=undefined;responseCode=undefined;themeSettings={};rejectBookingAfterWrite=false;prewriteRejection=undefined;
-  endNoChange=false;endLostAfterWrite=false;endChangedUuid=false;endResponseCode=0;deleteLostAfterWrite=false;delete globalThis.g};
+  availabilityPages=undefined;bookingPages=undefined;rejectMessage=undefined;rejectCode=undefined;responseCode=undefined;themeSettings={};rejectBookingAfterWrite=false;prewriteRejection=undefined;menuOverride=undefined;retainExistingAfterWrite=false;
+  endNoChange=false;endLostAfterWrite=false;endChangedUuid=false;endResponseCode=0;deleteLostAfterWrite=false;delete globalThis.g;
+  if(globalThis.__sjtuFacilitiesThrottle)globalThis.__sjtuFacilitiesThrottle.cooldownUntil=0};
 reset();
 let queried=await execute({action:'bookings',date,booking_id:'1234567'});
 assert.equal(queried.items[0].booking_id,'1234567');assert.equal(queried.items[0].seat,'SYN-01');assert.equal(queried.items[0].cancellable,true);
@@ -257,6 +258,7 @@ for(const [code,business,expected] of [[2,'scheduled',true],[256,'awaiting_revie
 reset();records=[];countOverride=1000;available=await execute({action:'availability',...target});
 reserved=await execute({...available.items[0],action:'reserve',request_id:'8'.repeat(32)});
 assert.equal(reserved.reserved,false);assert.equal(reserved.complete_verified,false);
+assert.equal(reserved.submitted,false);assert.equal(writeCount,0);assert.equal(reserved.reason_source,'application_precheck');
 // 写实际完成但响应丢失：恢复只读精确目标，明确已提交待审核，不重放POST。
 reset();records=[];statusCode=256;writeLostAfterCreation=true;
 available=await execute({action:'availability',...target});
@@ -455,5 +457,65 @@ for(const [code,category,expected] of [[401,'authentication','官网拒绝：当
   assert.equal(rejectedApi.message,expected);assert.equal(rejectedApi.submitted,false);assert.equal(rejectedApi.rejection_verified,false);
   assert.equal(writeCount,0);assert.equal(JSON.stringify(rejectedApi).includes('synthetic-private'),false);
 }
+// 无空格中文尾文必须保留；身份空壳不构成具体官网规则。
+const rejectionFunctions=source.slice(source.indexOf('const safeUnknownReason ='),source.indexOf('const api ='));
+const pureRejection=Function(rejectionFunctions+'return {safeUnknownReason,rejectionMessage}')();
+for(const label of ['学工号：','学号：','工号：','学工号为：','学工号是：']){
+  const raw=label+'998877665544的预约申请必须等待管理员核查座位开放设置。';
+  const clean=pureRejection.rejectionMessage(raw);
+  assert.match(clean,/的预约申请必须等待管理员核查座位开放设置/);
+  assert.equal(clean.includes('998877665544'),false);assert.equal(clean.includes(label),false);
+}
+for(const raw of ['学工号为： 的 预约','学工号为：998877665544的预约','学号：张三的预约'])
+  assert.equal(pureRejection.rejectionMessage(raw),'官网明确拒绝本次请求，尚未获得可展示的具体业务原因。');
+reset();records=[];rejectCode=1;rejectMessage='学工号为：998877665544的预约';
+available=await execute({action:'availability',...target});
+const unavailableReason=await execute({...available.items[0],action:'reserve',request_id:'1'.repeat(32)});
+assert.equal(unavailableReason.reason_code,'official_reason_unavailable');assert.equal(unavailableReason.reason_source,'official_response');
+assert.equal(unavailableReason.rejection_verified,true);assert.equal(unavailableReason.submitted,true);
+// 别名只通过本轮官方菜单的唯一规范化名称解析，ID不作为猜测常量。
+const officialAliasMenu=[{id:3,name:'合成主馆',children:[{id:8,name:'二楼',children:[{id:36,name:'B200-中区（M）'}]}]}];
+for(const alias of ['B200中区','b200 中区','Ｂ２００－中区（Ｍ）','B200-中区(M)']){
+  reset();records=[];menuOverride=structuredClone(officialAliasMenu);
+  const resolved=await execute({action:'availability',...target,area:alias});
+  assert.equal(resolved.status,'ready');assert.equal(resolved.area_id,'36');assert.equal(resolved.items[0].area,'B200-中区（M）');
+  assert.equal(resolved.area_resolution.requested,alias);assert.equal(resolved.area_resolution.verified,true);
+  assert.ok(calls.filter(row=>row.path.startsWith('/ic-web/reserve?')).every(row=>new URL('https://libseat.sjtu.edu.cn'+row.path).searchParams.get('roomIds')==='36'));
+  assert.equal(writeCount,0);
+}
+reset();menuOverride=structuredClone(officialAliasMenu);
+menuOverride.push({id:4,name:'合成其他馆',children:[{id:9,name:'二楼',children:[{id:99,name:'B200-中区（M）'}]}]});
+const ambiguousAlias=await execute({action:'availability',...target,area:'B200中区'});
+assert.equal(ambiguousAlias.status,'failed');assert.equal(ambiguousAlias.areas.length,2);
+assert.ok(calls.every(row=>!row.path.startsWith('/ic-web/reserve?')));assert.equal(writeCount,0);
+reset();menuOverride=structuredClone(officialAliasMenu);
+assert.equal((await execute({action:'availability',...target,area:'B200中区',area_id:'35'})).status,'failed');
+assert.equal(writeCount,0);
+// 本人长时段预约的交叠为事实诊断，不推定官网禁止，也不取消已有条目。
+reset();records=[{...structuredClone(base),resvId:7654321,uuid:'synthetic-existing-overlap',resvBeginTime:epoch('08:30'),resvEndTime:epoch('22:14'),
+  resvDevInfoList:[{devId:130,devName:'OTHER-030',roomId:35,roomName:'合成东区'}]}];
+const overlapAvailability=await execute({action:'availability',...target});
+assert.equal(overlapAvailability.items[0].available,true);
+assert.equal(overlapAvailability.personal_booking_check.records_verified,true);
+assert.equal(overlapAvailability.personal_booking_check.state,'overlap_detected');
+assert.equal(overlapAvailability.personal_booking_check.official_rule_verified,false);
+assert.equal(overlapAvailability.personal_booking_check.decision,'informational');
+assert.equal(overlapAvailability.personal_booking_check.overlapping_bookings[0].booking_id,'7654321');
+retainExistingAfterWrite=true;
+const acceptedOverlap=await execute({...overlapAvailability.items[0],action:'reserve',request_id:'2'.repeat(32)});
+assert.equal(acceptedOverlap.reserved,true);assert.equal(writeCount,1);
+assert.ok(records.some(row=>row.resvId===7654321));
+assert.equal(acceptedOverlap.personal_booking_check.state,'overlap_detected');
+assert.ok(calls.every(row=>!row.path.includes('/reserve/delete')&&!row.path.includes('/reserve/endAhaed')));
+for(const [begin,end,status,ended] of [['09:00','10:00',2,false],['07:00','08:00',2,false],['08:30','22:14',128,true],['08:30','22:14',512,false]]){
+  reset();records=[{...structuredClone(base),resvBeginTime:epoch(begin),resvEndTime:epoch(end),resvStatus:status}];
+  const untouched=await execute({action:'availability',...target});
+  assert.equal(untouched.personal_booking_check.state,'no_overlap_observed');assert.equal(writeCount,0);
+}
+reset();records=[];countOverride=1000;
+const incompleteOwnRecords=await execute({action:'availability',...target});
+assert.equal(incompleteOwnRecords.items[0].available,true);assert.equal(incompleteOwnRecords.personal_booking_check.records_verified,false);
+const blockedIncomplete=await execute({...incompleteOwnRecords.items[0],action:'reserve',request_id:'3'.repeat(32)});
+assert.equal(blockedIncomplete.submitted,false);assert.equal(blockedIncomplete.reason_code,'personal_booking_check_incomplete');assert.equal(writeCount,0);
 assert.equal(source.includes('.click('),false);assert.equal(source.includes('dispatchEvent'),false);
 console.log('library API protocol, RSA PKCS1 v1.5 / AES CBC ZeroPadding, owner, coverage and unknown write scenarios passed');
