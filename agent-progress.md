@@ -81,3 +81,14 @@
 - 657dee7的Product showcase 50658835024完整检查与部署success；正式九项指纹与保存的第四批基准一致。
 - 正式普通Back恢复assistant/system-ai-artworks，Forward恢复materials；100ms快速往返最终materials/hash/FLOW一致、top72。首次脚本早于runtime就绪，返回select undefined；加入等待就绪后完成，未作为网站加载失败计数。实际persisted缓存仍未进入，仅模型证明保留。
 - 固定空间CSS standard-lint及31项轮播通过；下一步提交CSS小批并快进发布，等同提交检查/部署和正式跨场景空间复验。
+
+
+## 2026-12-21 — 第五批正式通过与阶段审计
+
+- 正式代码72aa3c9，Product showcase 50659522671完整测试/lint/类型/构建、资源/场景检查与部署success；九项SHA与最终dist一致。
+- 正式云端页Word/云盘/问卷直接第三项均[false,false,true]；Word只4步、云盘只3步passed，问卷22题、30秒回放暂停、error=null；四下载按钮白字。
+- 正式CSS隔离投影1280/1440/1920跨15条内容组件/title/download变化0，320/390×620高174、底部控制可滚到。普通Back恢复AI作品、Forward资料、100ms快速往返hash/page/FLOW保持materials且top72。
+- 综合验收脚本首次使用history局部变量导致TDZ，属于仓库外脚本错误；改为historyReport后通过，不计为网站回归。
+- 候选和正式静态视觉检查均未发现重叠/溢出，console=[]；资源采集两次no_network_requests_observed，状态inconclusive，不作为加载绿色证据。加载通过由九项直接SHA与真实浏览器runtime/任务证据确认。
+- 多agent内容、动态、任务、历史与设计复核已完成。本阶段不再新增装饰依赖或发布桌面发行资产；真实触控、真人可信手动事件与实际persisted缓存恢复仍未验。
+- 下一阶段从用户实机反馈推进窄屏触控/缓存返回，保持中性色、14屏12模块、首末下载、独立步骤与输入隔离；不承诺对话结束后后台运行。
