@@ -621,6 +621,10 @@ class AgentLoop:
         authorized = set(self.preset.allowed_tools)
         if allowed_tools is not None:
             authorized.intersection_update(allowed_tools)
+        if (re.search(r'大作业|课程项目|小组项目|\bproject\b', text, re.I)
+                and {'read_course_file_text', 'read_compiled_knowledge'} & authorized & self.tools.names):
+            # 项目原文可读时先定位；保留消息工具权限供缺少原文或读取失败时降级。
+            plans = [(name, args) for name, args in plans if name not in {'search_messages', 'get_deadlines'}]
         # 课程是后续 Wiki 范围定位的依赖。先执行有界基础查询，其他查询分摊剩余空间。
         unique_plans = {}
         for name, arguments in plans:
@@ -1264,9 +1268,7 @@ class AgentLoop:
         def scoped_tools(value):
             from .facilities_intent import library_write_requested
             write = library_write_requested(value.query)
-            project = bool(re.search(r'大作业|课程项目|小组项目|\bproject\b', value.query, re.I)) and value.kind in {'default', 'local'}
             return tuple(name for name in route_tools(value)
-                         if not project or name not in {'search_messages', 'get_message_detail', 'get_deadlines'}
                          if not name.startswith('propose_campus_library_')
                          or name == 'propose_campus_library_' + str(write))
         def course_body_question(text, value, known_courses=()):
@@ -1346,7 +1348,9 @@ class AgentLoop:
                 'get_deadlines 核对截止。同名作业先按课程澄清；不能用其他课件或课程项目文件代替。\n' + base_system)
         if re.search(r'大作业|课程项目|小组项目|\bproject\b', effective_question, re.I) and scope.kind in {'local', 'default'}:
             base_system = ('先定位用户课程及课程项目文件，优先读取标题对应的原文件并按 next_page 续读。'
-                '课程介绍和其他作业不能代替项目正文；提交方式和截止必须来自该项目，未明确的截止不要猜。\n' + base_system)
+                '课程介绍和其他作业不能代替项目正文；提交方式和截止必须来自该项目，未明确的截止不要猜。'
+                '项目原文件缺失、不可读或无读取权限时，可用 search_messages 和 get_message_detail '
+                '读取同课程项目公告或作业正文，核对课程及项目身份；只称为消息来源，不称已核验课件。\n' + base_system)
         if scope.web_only:
             base_system = WEB_GUIDANCE + '\n' + base_system
             if scope.brief:
@@ -2096,6 +2100,12 @@ class AgentLoop:
                 if project_read and not finalizing:
                     tool_calls = [dict(id=f'project-body-{step}', type='function', function=dict(
                         name='read_course_file_text', arguments=json.dumps(project_read, ensure_ascii=False)))]
+                elif not finalizing:
+                    project_message = knowledge_route.next_project_message()
+                    if project_message:
+                        name, arguments = project_message
+                        tool_calls = [dict(id=f'project-message-{step}', type='function', function=dict(
+                            name=name, arguments=json.dumps(arguments, ensure_ascii=False)))]
             if not tool_calls:
                 missing = knowledge_route.missing()
                 if missing:

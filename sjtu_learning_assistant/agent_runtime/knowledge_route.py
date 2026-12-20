@@ -50,6 +50,11 @@ class KnowledgeRoute:
         self.file_catalog = {}
         self.raw_pages = {}
         self.observed_course_names = set()
+        self.failed_file_sources = set()
+        self.project_message_search = False
+        self.message_candidates = {}
+        self.message_reads = {}
+        self.message_attempts = set()
 
     def bind_target(self, question):
         self.target_question = question
@@ -88,6 +93,8 @@ class KnowledgeRoute:
         if len(candidates) != 1 or 'read_course_file_text' not in self.available:
             return None
         source = str(candidates[0]['source_id'])
+        if source in self.failed_file_sources:
+            return None
         pages = self.raw_pages.get(source, {})
         cursor = 1
         for begin, item in sorted(pages.items()):
@@ -97,6 +104,45 @@ class KnowledgeRoute:
         if pages and cursor > max(item.get('unit_count', item.get('end_page', 0)) for item in pages.values()):
             return None  # 无分页可继续的截断不能冒充完整正文。
         return dict(source_id=source, start_page=cursor, max_chars=10000)
+
+    def message_matches_project(self, item):
+        text = '\n'.join(str(item.get(key) or '') for key in ('title', 'source_label'))
+        matching = [course for course in self.courses.values() if self.matches_target(course)]
+        if any(item.get(key) is not None for key in ('course_id', 'term_id')) and not any(
+                all(item.get(key) is None or str(item[key]) == str(course.get(key))
+                    for key in ('course_id', 'term_id')) for course in matching):
+            return False
+        if any(item.get(key) for key in ('course_name', 'course')) and not self.matches_target(item):
+            return False
+        return (bool(re.search(r'大作业|课程项目|小组项目|\bproject\b', str(item.get('title') or ''), re.I))
+                and (self.matches_target(item) or any(self.matches_target(course)
+                     and str(course.get('name') or course.get('course_name') or '') in text
+                     for course in self.courses.values())))
+
+    def project_message_ready(self):
+        preferred = self.preferred_files()
+        return (bool(self.message_reads) and not any(self.evidence.complete(identity) for identity in self.project_reads())
+                and (not preferred or all(str(item['source_id']) in self.failed_file_sources for item in preferred))
+                and all(item.get('next_offset') is None for item in self.message_reads.values()))
+
+    def next_project_message(self):
+        if (not self.target_question or not self.project_question()
+                or any(self.evidence.complete(identity) for identity in self.project_reads())
+                or self.next_project_read() or self.project_message_ready()):
+            return None
+        if 'get_message_detail' in self.available:
+            for ref, candidate in self.message_candidates.items():
+                if not self.message_matches_project(candidate):
+                    continue
+                previous = self.message_reads.get(ref)
+                if previous is None and ref in self.message_attempts:
+                    continue
+                if previous is None or previous.get('next_offset') is not None:
+                    return 'get_message_detail', dict(kind=candidate['kind'], ref=ref,
+                        offset=previous.get('next_offset', 0) if previous else 0, max_chars=6000)
+        if not self.project_message_search and 'search_messages' in self.available:
+            return 'search_messages', dict(query='提交' if re.search(r'提交|咋交|怎么交', self.target_question) else '项目', kind='all', limit=20)
+        return None
 
     def clarification(self):
         if not self.target_question or self.reads or not self.project_question():
@@ -257,9 +303,11 @@ class KnowledgeRoute:
 
     def ground_project_answer(self, content):
         identities = self.project_reads()
-        if not identities:
+        messages = self.project_message_ready()
+        if not identities and not messages:
             return content
-        original = '\n'.join(text for identity in identities for _, text, _ in self.evidence.segments(identity))
+        original = ('\n'.join(item['body'] for item in self.message_reads.values()) if messages else
+                    '\n'.join(text for identity in identities for _, text, _ in self.evidence.segments(identity)))
         date = re.compile(r'(?:20\d{2}[年/.-])?\d{1,2}[月/.-]\d{1,2}日?')
         dates = {re.sub(r'\D', '', value) for value in date.findall(original)}
         kept, removed = [], False
@@ -273,19 +321,39 @@ class KnowledgeRoute:
                 kept.append(clause)
         answer = ''.join(kept).strip()
         if removed:
-            answer += '\n已读项目正文未明确支持该截止日期，不能用其他作业的日期代替。'
+            answer += '\n已读项目' + ('消息' if messages else '正文') + '未明确支持该截止日期，不能用其他作业的日期代替。'
+        if messages:
+            answer += '\n依据本轮已读项目消息；项目原课件尚未核验。'
         return answer
 
     def observe(self, name, args, result):
         if not self.enabled and not self.target_question:
             return
-        if result.get("error"):
+        if name == 'get_message_detail':
+            self.message_attempts.add(args.get('ref'))
+        if result.get("error") or name == 'read_course_file_text' and result.get('status') in {'failed', 'error', 'unavailable'}:
+            if name == 'read_course_file_text' and args.get('source_id') is not None:
+                self.failed_file_sources.add(str(args['source_id']))
             if name == "browse_knowledge_wiki" and result.get("category") == "knowledge_unavailable":
                 scope = (args.get("term_id"), args.get("course_id"))
                 if scope in self.catalogs:
                     self.catalogs[scope] = {**self.catalogs[scope], "needs_refresh": True}
             return
-        if name in {'list_course_files', 'search_course_files', 'get_material_tree'}:
+        if name == 'search_messages' and self.project_question():
+            self.project_message_search = True
+            for item in result.get('items', []):
+                if item.get('ref') and item.get('kind') in {'email', 'assignment', 'announcement'}:
+                    self.message_candidates[item['ref']] = item
+        elif name == 'get_message_detail' and self.project_question():
+            ref = result.get('ref')
+            if not result.get('body', '').strip() or not self.message_matches_project(result):
+                return
+            previous = self.message_reads.get(ref)
+            if args.get('offset', 0) == 0:
+                self.message_reads[ref] = dict(result)
+            elif previous and args.get('offset') == previous.get('next_offset'):
+                self.message_reads[ref] = dict(result, body=previous['body'] + result['body'])
+        elif name in {'list_course_files', 'search_course_files', 'get_material_tree'}:
             for item in [*result.get('items', []), *result.get('files', [])]:
                 if not isinstance(item, dict):
                     continue
@@ -487,6 +555,8 @@ class KnowledgeRoute:
                 and covered(self.topic_ranges.get(identity, []), page.get("total_topics", len(page.get("topics", [])))))
 
     def missing(self):
+        if self.project_message_ready():
+            return ''
         if self.target_question and not self.reads:
             return '本轮尚未读取原始 MD 或课程文件正文，未核实最新问题对应课程；旧课程、目录或历史助手回答不能代替当前来源。'
         if self.project_question() and self.reads and not self.project_reads():
@@ -522,6 +592,8 @@ class KnowledgeRoute:
         return ""
 
     def citations(self):
+        if self.project_message_ready():
+            return [dict(item, section='项目消息正文') for item in self.message_reads.values() if item.get('citation')]
         return [dict(item, section=self.raw_sections[item['id']]) if item['id'] in self.raw_sections else item
                 for item in self.evidence.citations()
                 if not self.project_reads() or item['id'] in self.project_reads()]

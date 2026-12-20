@@ -34,7 +34,7 @@ class RecordingTools:
         if name in self.rejected:
             raise AgentToolError("当前工具未授权。", category="authorization")
         result = deepcopy(self.results[name])
-        return SimpleNamespace(result=result, arguments_summary=deepcopy(arguments),
+        return SimpleNamespace(name=name, result=result, arguments_summary=deepcopy(arguments),
                                result_summary={"status": "ok", "count": result.get("count", 1)})
 
     def definitions(self, allowed):
@@ -264,7 +264,69 @@ def test_fresh_task_with_long_instructions_reserves_actual_course_and_assignment
                for part in system.split(PREFETCH_PREFIX)[1:]]
     courses = next(item for item in fetched if item["tool"] == "list_courses")
     assert courses["result"]["items"][0]["course_id"] == "course-0"
+    submission = next(item for item in fetched if item['tool'] == 'search_messages')
+    assert submission['result']['items'][0]['content'] == '通过课程平台提交'
+    assert {'search_messages', 'get_deadlines'} <= {
+        item['function']['name'] for item in client.requests[0][1]['tools']}
     assert sum(len(message["content"]) for message in client.requests[0][0]) <= CONTEXT_CHAR_BUDGET
+
+
+@pytest.mark.parametrize('source_state', ['failed', 'missing_catalog'])
+def test_project_original_unavailable_reads_actual_message_with_source_boundary(source_state):
+    results = {
+        'list_courses': {'items': [course(name='文本分析')], 'count': 1},
+        'browse_knowledge_wiki': {'items': [], 'count': 0},
+        'list_course_files': {'items': ([] if source_state == 'missing_catalog' else [dict(
+            source_id='project-1', course_id='course-0', term_id='2026-fall', name='课程项目.pptx')])},
+        'read_course_file_text': {'error': '本轮原文件无法下载', 'status': 'failed'},
+        'search_messages': {'items': [dict(ref='assignment:1', kind='assignment', title='大作业提交要求',
+            source_label='文本分析', preview='提交要求另见正文')], 'count': 1},
+        'get_message_detail': dict(ref='assignment:1', kind='assignment', title='大作业提交要求',
+            source_label='文本分析', body='本课程大作业通过课程平台提交。', next_offset=None,
+            citation='#/messages?kind=assignment&ref=assignment:1'),
+        'get_deadlines': {'items': [dict(title='第三次作业', due_at='2027-01-08')], 'count': 1},
+    }
+    loop, tools, _ = loop_for(results)
+    class Client(RecordingClient):
+        def chat_completion(self, messages, **kwargs):
+            self.requests.append((deepcopy(messages), kwargs))
+            if len(self.requests) == 1:
+                return dict(content='', tool_calls=[dict(id='files', type='function', function=dict(
+                    name='list_course_files', arguments=json.dumps({'course_id': 'course-0'})))])
+            return dict(content='大作业通过课程平台提交。第三次作业2027-01-08截止，可能也是大作业截止。', tool_calls=[])
+    loop.client = Client()
+    question = '文本分析有说过大作业提交方式吗'
+    result = loop.run([dict(role='user', content=question)], user_text=question, max_tokens=500, temperature=0)
+    assert result.status == 'completed'
+    assert '通过课程平台提交' in result.content and '依据本轮已读项目消息' in result.content
+    assert '项目原课件尚未核验' in result.content and '2027-01-08' not in result.content
+    assert '#/messages?kind=assignment&ref=assignment:1' in result.content
+    names = [name for name, _ in tools.calls]
+    assert names.count('search_messages') == names.count('get_message_detail') == 1
+    assert names.count('read_course_file_text') == (source_state == 'failed')
+    assert 'get_deadlines' not in names
+
+
+def test_project_message_requires_current_course_project_and_complete_body():
+    route = KnowledgeRoute({'list_courses', 'read_course_file_text', 'search_messages', 'get_message_detail'})
+    route.bind_target('文本分析有说过大作业提交方式吗')
+    route.observe('list_courses', {}, {'items': [course(name='文本分析')]})
+    wrong = dict(ref='assignment:2', kind='assignment', title='第三次作业提交方式',
+                 source_label='文本分析', body='发到另一个邮箱', next_offset=None)
+    route.observe('get_message_detail', {}, wrong)
+    assert not route.project_message_ready() and route.missing()
+    wrong.update(title='大作业提交方式', source_label='数据结构')
+    route.observe('get_message_detail', {}, wrong)
+    assert not route.project_message_ready() and route.missing()
+    current = dict(wrong, source_label='文本分析', next_offset=6, body='通过课程平台')
+    route.observe('get_message_detail', {'offset': 0}, current)
+    assert not route.project_message_ready() and route.missing()
+    route.observe('get_message_detail', {'offset': 9}, dict(current, body='错误拼接', next_offset=None))
+    assert not route.project_message_ready()
+    route.observe('get_message_detail', {'offset': 6}, dict(current, body='提交。', next_offset=None))
+    assert route.project_message_ready() and not route.missing()
+    assert route.message_reads['assignment:2']['body'] == '通过课程平台提交。'
+    assert not route.reads and not route.evidence.citations()
 
 
 def test_original_fallback_keeps_real_fragment_offsets_when_remaining_context_is_small():
