@@ -39,6 +39,102 @@ class CoreEvent:
 
 
 class WindowsCampusSelfTestTests(unittest.TestCase):
+    def _business_context_harness(self, *, shared_core=False, close_damages_other=False):
+        from sjtu_learning_assistant import campus_web
+        cache = SimpleNamespace(account_epoch=lambda: 3)
+        host = SimpleNamespace(IsDisposed=False)
+        fixture = SimpleNamespace(nonce='synthetic-nonce', url='http://127.0.0.1:12345')
+        processes, launches = [], []
+        class Core:
+            def Equals(self, other): return shared_core or self is other
+            def Navigate(self, address): self.path = address.removeprefix(fixture.url)
+        class Form:
+            def __init__(self, identity):
+                self.Handle, self.Visible, self.IsDisposed = identity, False, False
+            def Close(self):
+                self.Visible = False
+                if close_damages_other: processes[1].browser.surface_window.Visible = False
+        class Process:
+            def __init__(self, site):
+                self.returncode = None
+                self.browser = SimpleNamespace(context=site, site=site, session_cache=cache, core=Core(),
+                    web=SimpleNamespace(IsDisposed=False, CreationProperties=SimpleNamespace(UserDataFolder=site)),
+                    host_container=SimpleNamespace(Parent=None), surface_window=Form(len(processes) + 1), draft='', placement='hidden')
+            def poll(self): return self.returncode
+            def handle(self, command):
+                assert command == dict(command='present', site=self.browser.site, mode='window')
+                self.browser.surface_window.Visible = True
+                self.browser.host_container.Parent = self.browser.surface_window
+                self.browser.placement = 'detached'
+            def close(self):
+                self.returncode = 0
+                self.browser.web.IsDisposed = self.browser.surface_window.IsDisposed = True
+                self.browser.surface_window.Visible = False
+        def launcher(arguments, **kwargs):
+            launches.append(arguments)
+            process = Process(arguments[arguments.index('--site') + 1])
+            processes.append(process)
+            return process
+        class Service:
+            def __init__(self, root, *, launcher, multi_context):
+                assert multi_context is True
+                self.launcher, self.children = launcher, {}
+            def for_site(self, site):
+                return self.children.setdefault(site, SimpleNamespace(processes={}, states={}, _read_events=lambda *args: None))
+            def close_context(self, site): self.children[site].processes['default'].close()
+            def close(self):
+                for child in self.children.values(): child.processes['default'].close()
+        def evaluate(host, browser, source, diagnostics):
+            if '#synthetic-marker' in source:
+                return json.dumps(fixture.nonce + ':' + browser.core.path) in source
+            if '===' in source:
+                return browser.draft == json.loads(source.split('===', 1)[1].strip())
+            browser.draft = json.loads(source.split('=', 1)[1])
+            return browser.draft
+        checks = dict.fromkeys(native_test.CHECK_NAMES, False)
+        def finite_wait(predicate, **kwargs):
+            if not predicate(): raise RuntimeError('synthetic-condition-failed')
+        with patch.object(native_test, '__package__', 'sjtu_learning_assistant'), \
+             patch.object(campus_web, 'CampusWebService', Service), \
+             patch.object(native_test, '_on_ui', side_effect=lambda host, operation, diagnostics: operation()), \
+             patch.object(native_test, '_wait', side_effect=finite_wait), \
+             patch.object(native_test, '_wait_native_core'), patch.object(native_test, '_wait_native_session'), \
+             patch.object(native_test, '_native_cookies', return_value=[dict(name='SYNTHETIC_MODEL_SELF_TEST', value=fixture.nonce, http_only=True)]), \
+             patch.object(native_test, '_business_loopback_guard', return_value=dict(allowed=1, blocked=0)), \
+             patch.object(native_test, '_evaluate_main', side_effect=evaluate), patch.object(native_test, '_trace'):
+            error = None
+            try:
+                native_test._exercise_business_contexts(Path('synthetic-root'), host, fixture, checks, launcher, native_test._Diagnostics())
+            except RuntimeError as failure:
+                error = failure
+        return checks, processes, launches, error
+
+    def test_business_context_runner_launches_two_fixed_sites_and_cleans_both(self):
+        checks, processes, launches, error = self._business_context_harness()
+        self.assertIsNone(error)
+        self.assertTrue(all(checks[key] for key in ('business_contexts_created', 'business_windows_independent', 'business_close_isolated')))
+        self.assertEqual([['--profile', 'default', '--site', site, '--context', site]
+            for site in ('library_seat', 'meeting')], launches)
+        self.assertTrue(all(process.poll() == 0 and process.browser.web.IsDisposed for process in processes))
+
+    def test_shared_core_cannot_pass_business_context_check_and_still_cleans_both(self):
+        checks, processes, _, error = self._business_context_harness(shared_core=True)
+        self.assertIsNotNone(error)
+        self.assertFalse(checks['business_contexts_created'])
+        self.assertTrue(all(process.poll() == 0 for process in processes))
+
+    def test_closing_first_window_cannot_hide_second_or_pass_close_isolation(self):
+        checks, processes, _, error = self._business_context_harness(close_damages_other=True)
+        self.assertIsNotNone(error)
+        self.assertFalse(checks['business_close_isolated'])
+        self.assertTrue(all(process.poll() == 0 for process in processes))
+
+    def test_each_business_check_is_required_for_native_success(self):
+        for field in ('business_contexts_created', 'business_windows_independent', 'business_close_isolated'):
+            checks = dict.fromkeys(native_test.CHECK_NAMES, True)
+            checks[field] = False
+            self.assertEqual('failed', native_test._report(checks, 'ok')['result'])
+
     def test_delayed_shown_does_not_spend_the_core_initialization_budget(self):
         clock = [0.0]
         host = SimpleNamespace(webview=SimpleNamespace(CoreWebView2=None))

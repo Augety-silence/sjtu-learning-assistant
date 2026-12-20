@@ -106,9 +106,18 @@ def socket_path(root):
 
 
 def _json(value):
-    raw=json.dumps(value,ensure_ascii=False,separators=(',',':')).encode('utf-8')
-    if len(raw)>MAX_MESSAGE: raise CampusWebError('网页结果过大，请缩小范围。')
+    try: raw=json.dumps(value,ensure_ascii=False,separators=(',',':')).encode('utf-8')
+    except (TypeError,ValueError):
+        raise CampusWebError('本机结果格式无效。', category='protocol') from None
+    if len(raw)+1>MAX_MESSAGE: raise CampusWebError('本机结果过大，请分段读取；写入请求不能因此重发。', category='response_too_large')
     return raw+b'\n'
+
+
+def _response_json(value):
+    """两种传输均回传有界错误，序列化超限不能让已执行请求零字节断开。"""
+    try: return _json(value)
+    except CampusWebError as error:
+        return _json({'error':str(error)[:240], 'category':error.category, 'retryable':False})
 
 
 def _receive(stream):
@@ -139,7 +148,7 @@ class CampusWebClient:
             result = {'error': str(error)[:240], 'category': error.category, 'retryable': error.retryable}
         except (ValueError, KeyError):
             result = {'error': '网页执行未完成，请重新读取页面或检查登录。'}
-        return _receive(io.BytesIO(_json(result)))
+        return _receive(io.BytesIO(_response_json(result)))
 
 
     def call(self, operation, arguments=None, scope=''):
@@ -326,7 +335,7 @@ class CampusWebBroker:
                 try: result={'result':broker.dispatch(_receive(self.rfile), cancel_check=disconnected)}
                 except CampusWebError as exc: result={'error':str(exc)[:240], 'category':exc.category, 'retryable':exc.retryable}
                 except (ValueError,KeyError): result={'error':'网页执行未完成，请重新读取页面或检查登录。'}
-                try: self.wfile.write(_json(result))
+                try: self.wfile.write(_response_json(result))
                 except OSError: pass
         class Server(socketserver.ThreadingUnixStreamServer):
             daemon_threads=True

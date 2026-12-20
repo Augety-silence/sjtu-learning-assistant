@@ -19,7 +19,8 @@ CHECK_NAMES = (
     "private_cookie_roundtrip", "transcription_cookie_roundtrip",
     "public_state_redacted", "profile_isolation", "mounted_in_host",
     "hidden_keeps_session", "remounted_same_page", "navigation_history",
-    "shutdown_completed",
+    "shutdown_completed", "business_contexts_created", "business_windows_independent",
+    "business_close_isolated",
 )
 
 
@@ -34,7 +35,7 @@ DIAGNOSTIC_STAGES = frozenset((
     "not_started", "worker_start", "shown_wait", "host_wait", "host_core",
     "host_ready", "native_launch", "native_core", "navigation", "document",
     "cookies", "profile_isolation", "mount", "hide", "remount", "history",
-    "native_shutdown", "host_close", "cleanup", "complete",
+    "business_contexts", "native_shutdown", "host_close", "cleanup", "complete",
 ))
 ERROR_TYPES = frozenset(("none", "TimeoutError", "RuntimeError", "OSError",
                          "ValueError", "TypeError", "AttributeError", "unknown"))
@@ -651,6 +652,138 @@ class _Fixture:
         self.server.server_close()
 
 
+def _business_trace(step, **flags):
+    """两业务检查只输出固定步骤和布尔值，不输出网址、账户或草稿。"""
+    if step not in {'contexts_ready', 'pages_ready', 'windows_ready', 'first_window_closed',
+                    'first_context_closed', 'contexts_cleanup'}:
+        raise ValueError('多业务原生检查步骤无效')
+    allowed = {'independent_cores', 'shared_account', 'pages_independent', 'windows_independent',
+               'survivor_ready', 'cleanup_completed'}
+    _trace(dict(type='windows_campus_business_check', step=step,
+                **{key: value for key, value in flags.items() if key in allowed and type(value) is bool}))
+
+
+def _business_loopback_guard(host, browser, fixture, diagnostics):
+    from Microsoft.Web.WebView2.Core import CoreWebView2WebResourceContext
+    guard = dict(allowed=0, blocked=0)
+    def install():
+        core = browser.core
+        def requested(_, arguments):
+            parts = urlsplit(str(arguments.Request.Uri))
+            if parts.scheme == 'http' and parts.hostname == '127.0.0.1' and parts.port == fixture.server.server_port:
+                guard['allowed'] += 1
+            else:
+                guard['blocked'] += 1
+                arguments.Response = core.Environment.CreateWebResourceResponse(None, 403, 'Blocked', 'Content-Type: text/plain')
+        core.AddWebResourceRequestedFilter('*', CoreWebView2WebResourceContext.All)
+        core.WebResourceRequested += requested
+        browser._synthetic_business_guard = requested
+    _on_ui(host, install, diagnostics)
+    return guard
+
+
+def _exercise_business_contexts(root, host, fixture, checks, launcher, diagnostics):
+    """同账户两个固定业务的真实 Core、Form 和退出隔离；仅访问合成页面。"""
+    from .campus_web import CampusWebService
+    service = CampusWebService(root, launcher=launcher, multi_context=True)
+    sites = ('library_seat', 'meeting')
+    processes, browsers, guards = [], [], []
+    completed = False
+    run_ui = lambda operation: _on_ui(host, operation, diagnostics)
+    diagnostics.mark('business_contexts')
+    try:
+        # 两个初始化先发出，再分别等待；不复用单业务浏览器或串行导航同一页面。
+        for site in sites:
+            child = service.for_site(site)
+            process = service.launcher(['--profile', 'default', '--site', site, '--context', site],
+                                      env={'SJTU_APP_SUPPORT_DIR': str(root)})
+            processes.append(process)
+            child.processes['default'] = process
+            child.states['default'] = dict(phase='opening', site=site, host='')
+            threading.Thread(target=child._read_events, args=('default', process), daemon=True).start()
+        _wait(lambda: all(process.browser is not None and process.poll() is None for process in processes))
+        browsers = [process.browser for process in processes]
+        for browser in browsers:
+            _wait_native_core(host, browser, diagnostics)
+            _wait_native_session(host, browser, diagnostics)
+        independent = run_ui(lambda: browsers[0].web is not browsers[1].web
+            and not browsers[0].core.Equals(browsers[1].core)
+            and str(browsers[0].web.CreationProperties.UserDataFolder) != str(browsers[1].web.CreationProperties.UserDataFolder)
+            and all(browser.context == site and browser.site == site for browser, site in zip(browsers, sites)))
+        shared = browsers[0].session_cache is browsers[1].session_cache
+        account_epoch = browsers[1].session_cache.account_epoch()
+        shared = shared and all(any(row['name'] == 'SYNTHETIC_MODEL_SELF_TEST'
+            and row['value'] == fixture.nonce and row['http_only'] for row in
+            _native_cookies(host, browser, 'https://my.sjtu.edu.cn', diagnostics)) for browser in browsers)
+        checks['business_contexts_created'] = independent and shared
+        _business_trace('contexts_ready', independent_cores=independent, shared_account=shared)
+        if not checks['business_contexts_created']:
+            raise RuntimeError('两个业务上下文或共享合成会话未核实')
+        paths = ('/first', '/second')
+        drafts = ('synthetic-library-draft', 'synthetic-meeting-draft')
+        for browser, path in zip(browsers, paths):
+            guards.append(_business_loopback_guard(host, browser, fixture, diagnostics))
+            # 固定业务路由会拒绝普通 loopback navigate；测试直接调用真实 Core，
+            # 不修改 SITES，不放宽生产上下文检查，也不连接真实校园入口。
+            run_ui(lambda browser=browser, path=path: browser.core.Navigate(fixture.url + path))
+        def page_ready(browser, path):
+            return _evaluate_main(host, browser,
+                f"document.querySelector('#synthetic-marker')?.textContent === {json.dumps(fixture.nonce + ':' + path)}",
+                diagnostics) is True
+        _wait(lambda: all(page_ready(browser, path) for browser, path in zip(browsers, paths)))
+        for browser, draft in zip(browsers, drafts):
+            _evaluate_main(host, browser, f"document.querySelector('#synthetic-draft').value={json.dumps(draft)}", diagnostics)
+        def drafts_preserved():
+            return all(_evaluate_main(host, browser,
+                f"document.querySelector('#synthetic-draft').value === {json.dumps(draft)}", diagnostics) is True
+                for browser, draft in zip(browsers, drafts))
+        pages = drafts_preserved() and all(guard['allowed'] > 0 and guard['blocked'] == 0 for guard in guards)
+        pages = pages and run_ui(lambda: all(browser.site == site and browser.context == site
+            for browser, site in zip(browsers, sites)))
+        _business_trace('pages_ready', pages_independent=pages)
+        for process, site in zip(processes, sites):
+            run_ui(lambda process=process, site=site: process.handle(dict(command='present', site=site, mode='window')))
+        _wait(lambda: run_ui(lambda: all(browser.placement == 'detached' and browser.surface_window.Visible
+            and browser.host_container.Parent == browser.surface_window for browser in browsers)))
+        forms = [browser.surface_window for browser in browsers]
+        windows = run_ui(lambda: forms[0] is not forms[1] and forms[0].Handle != forms[1].Handle
+            and all(not browser.web.IsDisposed for browser in browsers))
+        checks['business_windows_independent'] = pages and windows and drafts_preserved()
+        _business_trace('windows_ready', windows_independent=checks['business_windows_independent'])
+        if not checks['business_windows_independent']:
+            raise RuntimeError('两个业务窗口或独立页面未核实')
+        run_ui(forms[0].Close)
+        _wait(lambda: run_ui(lambda: not forms[0].Visible and forms[1].Visible))
+        survivor = processes[1].poll() is None and drafts_preserved() and run_ui(lambda: not host.IsDisposed)
+        _business_trace('first_window_closed', survivor_ready=survivor)
+        service.close_context(sites[0])
+        _wait(lambda: processes[0].poll() == 0)
+        survivor = survivor and processes[1].poll() is None and run_ui(lambda:
+            browsers[0].web.IsDisposed and forms[0].IsDisposed and not browsers[1].web.IsDisposed and forms[1].Visible)
+        survivor = survivor and page_ready(browsers[1], paths[1]) and _evaluate_main(host, browsers[1],
+            f"document.querySelector('#synthetic-draft').value === {json.dumps(drafts[1])}", diagnostics) is True
+        survivor = survivor and browsers[1].session_cache.account_epoch() == account_epoch and any(
+            row['name'] == 'SYNTHETIC_MODEL_SELF_TEST' and row['value'] == fixture.nonce and row['http_only']
+            for row in _native_cookies(host, browsers[1], 'https://my.sjtu.edu.cn', diagnostics))
+        survivor = survivor and all(guard['blocked'] == 0 for guard in guards)
+        checks['business_close_isolated'] = survivor
+        _business_trace('first_context_closed', survivor_ready=survivor)
+        if not survivor:
+            raise RuntimeError('关闭一个业务影响了另一业务')
+    finally:
+        try:
+            service.close()
+            completed = bool(processes) and all(process.poll() == 0 for process in processes) and run_ui(lambda:
+                all(browser.web.IsDisposed and (browser.surface_window is None or browser.surface_window.IsDisposed)
+                    for browser in browsers))
+        finally:
+            if not completed:
+                checks['business_close_isolated'] = False
+            _business_trace('contexts_cleanup', cleanup_completed=completed)
+    if not completed:
+        raise RuntimeError('多业务原生控件未完整退出')
+
+
 def _exercise(root, window, fixture, checks, host, diagnostics):
     from .campus_web import CampusWebService
     from .campus_web_native_host import native_launcher
@@ -875,6 +1008,13 @@ def _exercise(root, window, fixture, checks, host, diagnostics):
         _wait(lambda: evaluate(f"document.querySelector('#synthetic-marker')?.textContent === {marker}") is True)
         checks["navigation_history"] = True
         checks["loopback_navigation_only"] = checks["loopback_navigation_only"] and guard["blocked"] == 0
+        # 先确认合成校园 Cookie 已落私有账户缓存，再同时恢复两个新业务 Core。
+        reason = 'mount_failed'
+        saved = threading.Event()
+        run_ui(lambda: browser.checkpoint_session(saved.set))
+        if not saved.wait(10):
+            raise TimeoutError('合成账户会话未保存完成')
+        _exercise_business_contexts(root, host, fixture, checks, service.launcher, diagnostics)
         reason = "ok"
     except Exception as error:
         diagnostics.failed(error)

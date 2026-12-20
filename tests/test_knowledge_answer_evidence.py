@@ -20,6 +20,68 @@ ANSWER = ('第24页指出“关系操作可以通过关系运算进行表示…�
           '第25页明确“关系代数是一种过程化查询语言，通过描述对关系的运算来表达查询、获取数据”。')
 
 
+def exam_route(body, *, complete=True):
+    route = KnowledgeRoute(('browse_knowledge_wiki', 'read_compiled_knowledge'))
+    route.observe('read_compiled_knowledge', dict(document_id='deque'), dict(id='deque',
+        read_status='ready', text=body, offset=0, total_chars=len(body) + (0 if complete else 10),
+        next_offset=None if complete else len(body), content_sha256='a' * 64))
+    return route
+
+
+@pytest.mark.parametrize('answer', [
+    '课程资料讲到双端队列定义和练习，但不能确认是否会考。',
+    '双端队列允许两端操作，无法确认会考。',
+    '双端队列在习题中出现，未必考。',
+    '资料有双端队列内容，不能判断不考。',
+    '资料有双端队列内容，没有说必考。',
+    '资料有双端队列内容，并非必考。',
+    '资料有双端队列内容，必考不代表老师已确认。',
+])
+def test_exam_guard_keeps_concept_facts_and_explicit_uncertainty(answer):
+    route = exam_route('# 第33页\n双端队列允许首尾两端插入和删除。')
+    result = route.ground_exam_answer(answer, '数据结构 双端队列考嘛')
+    assert answer in result and '考试范围' in result
+
+
+@pytest.mark.parametrize('assertion', ['双端队列必考', '双端队列会考', '双端队列不考', '双端队列肯定会考'])
+def test_exam_guard_removes_only_unsupported_exam_clause(assertion):
+    route = exam_route('# 第33页\n双端队列允许首尾两端插入和删除。')
+    answer = '双端队列支持两端插入删除，' + assertion + '。'
+    result = route.ground_exam_answer(answer, '数据结构 双端队列考嘛')
+    assert '双端队列支持两端插入删除。' in result
+    assert assertion not in result and '考试范围' in result
+
+
+@pytest.mark.parametrize('extra', ['期末考试安排另行通知。', '考试范围尚未发布。', '考试范围：栈必考。',
+    '双端队列要复习，栈必考。'])
+def test_generic_exam_text_or_another_topic_does_not_support_target_assertion(extra):
+    route = exam_route('# 第33页\n双端队列允许首尾两端插入和删除。\n' + extra)
+    result = route.ground_exam_answer('双端队列必考。', '数据结构 双端队列考嘛')
+    assert '双端队列必考' not in result and '考试范围' in result
+
+
+@pytest.mark.parametrize('body,answer', [('老师明确说明：双端队列必考。', '双端队列必考。'),
+    ('老师明确说明：双端队列不考。', '双端队列不考。')])
+def test_exam_guard_only_accepts_matching_full_original_direction(body, answer):
+    route = exam_route(body)
+    assert route.ground_exam_answer(answer, '数据结构 双端队列考嘛') == answer
+    partial = exam_route(body, complete=False)
+    assert answer not in partial.ground_exam_answer(answer, '数据结构 双端队列考嘛')
+
+
+def test_exam_guard_cannot_turn_negative_scope_evidence_into_positive_claim():
+    route = exam_route('老师明确说明：双端队列不考。')
+    result = route.ground_exam_answer('双端队列必考。', '数据结构 双端队列考嘛')
+    assert '双端队列必考' not in result
+
+
+def test_exam_guard_never_invents_a_concept_fact_when_model_only_asserts_exam():
+    route = exam_route('# 第33页\n队列允许先进先出。')
+    result = route.ground_exam_answer('双端队列必考。', '数据结构 双端队列考嘛')
+    assert '双端队列' not in result and '考试范围' in result
+    assert route.ground_exam_answer('双端队列必考。', '双端队列怎么实现') == '双端队列必考。'
+
+
 def read(evidence, text, *, identity='one', offset=0, total=None, fingerprint='version-1', section='文档开头'):
     result = dict(id=identity, text=text, offset=offset, total_chars=len(text) if total is None else total,
                   content_sha256=fingerprint, citation='中文 空格课程/原文.md', section=section,

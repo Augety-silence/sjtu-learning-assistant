@@ -31,6 +31,23 @@ def passed_report():
 
 
 class WindowsCampusBundleTests(unittest.TestCase):
+    def test_frozen_report_requires_all_three_real_business_context_checks(self):
+        for key in ('business_contexts_created', 'business_windows_independent', 'business_close_isolated'):
+            for omitted in (False, True):
+                report = passed_report()
+                if omitted: report['checks'].pop(key)
+                else: report['checks'][key] = False
+                with self.assertRaises(ValueError): gate.validate_report(report)
+
+    def test_business_native_trace_preserves_only_fixed_boolean_evidence(self):
+        import io
+        value = dict(type='windows_campus_business_check', step='first_context_closed', survivor_ready=True,
+                     shared_account=True, cookie='synthetic-private', draft='synthetic-private', url='synthetic-private')
+        with patch.object(sys, 'stdout', io.StringIO()) as output:
+            gate.print_native_checks(json.dumps(value))
+        self.assertEqual(dict(type=value['type'], step=value['step'], survivor_ready=True, shared_account=True),
+                         json.loads(output.getvalue()))
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="synthetic-windows-campus-package-")
         self.addCleanup(temporary.cleanup)

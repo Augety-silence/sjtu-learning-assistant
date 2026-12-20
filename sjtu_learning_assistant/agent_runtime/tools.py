@@ -255,6 +255,7 @@ class ReadOnlyToolRegistry:
         workspace: AIWorkspace | None = None,
         office_workspace_factory=None,
         compiled_knowledge: CompiledKnowledge | None = None,
+        knowledge_progress_provider: Callable[[], dict] | None = None,
         mail_account: str | None = None,
         native_calendar=None,
         external_mcp=None,
@@ -278,6 +279,7 @@ class ReadOnlyToolRegistry:
         self.workspace = workspace
         self.office_workspace_factory = office_workspace_factory
         self.compiled_knowledge = compiled_knowledge
+        self.knowledge_progress_provider = knowledge_progress_provider
         # 本轮已提议的修改：同一文件的后续 append 合并进同一条提议。
         self._turn_changes: dict[str, str] = {}
         # 只接受按 source_id 解析、已校验在归档目录内的普通文件；模型永远拿不到路径。
@@ -705,7 +707,18 @@ class ReadOnlyToolRegistry:
 
     def _knowledge_status(self, raw: object):
         _only(raw, set())
-        return self._knowledge_call("compilation_status", {}), {}
+        result = self._knowledge_call("compilation_status", {})
+        if self.knowledge_progress_provider is not None:
+            try:
+                progress = self.knowledge_progress_provider()
+                if type(progress) is not dict or progress.get("readonly") is not True:
+                    raise ValueError("invalid_progress_snapshot")
+                result["automatic_progress"] = {key: progress[key] for key in
+                    ("readonly", "status", "md", "transcripts", "asr", "issues", "updated_at") if key in progress}
+            except Exception:
+                result["automatic_progress"] = dict(readonly=True, status="unavailable",
+                    md=None, transcripts=None, asr=None, issues=["progress_provider_unavailable"])
+        return result, {}
 
     @staticmethod
     def _knowledge_page_budget(result: dict, offset: int) -> dict:

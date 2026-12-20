@@ -19,14 +19,15 @@ CHECK_NAMES = frozenset((
     "private_cookie_roundtrip", "transcription_cookie_roundtrip",
     "public_state_redacted", "profile_isolation", "mounted_in_host",
     "hidden_keeps_session", "remounted_same_page", "navigation_history",
-    "shutdown_completed",
+    "shutdown_completed", "business_contexts_created", "business_windows_independent",
+    "business_close_isolated",
 ))
 
 DIAGNOSTIC_STAGES = frozenset((
     "not_started", "worker_start", "shown_wait", "host_wait", "host_core",
     "host_ready", "native_launch", "native_core", "navigation", "document",
     "cookies", "profile_isolation", "mount", "hide", "remount", "history",
-    "native_shutdown", "host_close", "cleanup", "complete",
+    "business_contexts", "native_shutdown", "host_close", "cleanup", "complete",
 ))
 ERROR_TYPES = frozenset(("none", "TimeoutError", "RuntimeError", "OSError",
                          "ValueError", "TypeError", "AttributeError", "unknown"))
@@ -165,7 +166,8 @@ def print_native_checks(raw):
     steps = {'core_ready','session_wait','session_ready','session_failed','navigation_dispatch',
         'navigation_ready','navigation_failed','background_popup','window_open','window_close',
         'window_reopen','embedded_restore','user_click','popup_ready','popup_session','popup_close',
-        'popup_embedded_restore','history_forward','history_back'}
+        'popup_embedded_restore','history_forward','history_back', 'contexts_ready','pages_ready',
+        'windows_ready','first_window_closed','first_context_closed','contexts_cleanup'}
     phases = {'opening','loaded','authenticating','failed','blocked','clearing','cleared','closed','unknown'}
     web_errors = {'Unknown','ConnectionAborted','ConnectionReset','Disconnected','HostNameNotResolved',
         'CannotConnect','Timeout','OperationCanceled','RedirectFailed','UnexpectedError',
@@ -173,14 +175,15 @@ def print_native_checks(raw):
         'ClientCertificateContainsErrors','ValidAuthenticationCredentialsRequired','ValidProxyAuthenticationRequired',
         'ErrorHttpInvalidServerResponse','unknown'}
     booleans = {'core_present','session_ready','stopping','clearing','navigation_seen','navigation_success',
-        'login_requested','first_requested','popup_ready','window_visible'}
+        'login_requested','first_requested','popup_ready','window_visible', 'independent_cores',
+        'shared_account','pages_independent','windows_independent','survivor_ready','cleanup_completed'}
     integers = {'elapsed_ms','pending_count','request_allowed','request_blocked','popup_count'}
     emitted = 0
     for line in raw[:256000].splitlines():
         if len(line) > 4096: continue
         try: value = json.loads(line)
         except (ValueError, TypeError): continue
-        if type(value) is not dict or value.get('type') not in {'windows_campus_initial_check','windows_campus_surface_check'} or value.get('step') not in steps: continue
+        if type(value) is not dict or value.get('type') not in {'windows_campus_initial_check','windows_campus_surface_check','windows_campus_business_check'} or value.get('step') not in steps: continue
         safe = {'type': value['type'], 'step': value['step']}
         for key in booleans:
             if type(value.get(key)) is bool: safe[key] = value[key]

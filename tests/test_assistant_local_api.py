@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import json
 import os
 import stat
 import threading
@@ -91,6 +92,117 @@ def test_original_session_result_is_returned_without_new_session(transport):
     result = client.call("assistant_chat_session", dict(session_id=SESSION_ID), SESSION_ID)
     assert result == invoker.session
     assert invoker.calls == [("ai_chat_session", dict(session_id=SESSION_ID))]
+
+
+def large_session():
+    """复现桌面 DTO 在两条消息和独立 trace 中重复带入同一执行详情。"""
+    session = RecordedInvoker().session
+    session.update(messages=[], traces=[], operation_receipts=[], active_task=None)
+    for turn in range(21):
+        trace_id = f"trace-{turn}"
+        runs = [dict(tool_name="read_course_file", status="ok", result_summary=dict(text="文" * 1_500))]
+        session["traces"].append(dict(id=trace_id, status="completed", steps=[], tool_runs=runs))
+        for role in ("user", "assistant"):
+            session["messages"].append(dict(id=str(len(session["messages"]) + 1), role=role,
+                content=f"原始{role}第{turn}轮", trace_id=trace_id, tool_runs=runs))
+    assert len(json.dumps(dict(result=session), ensure_ascii=False).encode("utf-8")) > automation.MAX_MESSAGE
+    return session
+
+
+def test_large_original_session_returns_latest_complete_pairs_without_mutating_history(transport):
+    invoker = RecordedInvoker()
+    invoker.session = large_session()
+    original = deepcopy(invoker.session)
+    _, client = transport(invoker)
+    result = client.call("assistant_chat_session", dict(session_id=SESSION_ID), SESSION_ID)
+    assert result["id"] == SESSION_ID
+    assert (result["model"], result["thinking_depth"], result["preset_id"]) == ("deepseek-chat", "deep", "general")
+    assert [row["id"] for row in result["messages"]][-2:] == ["41", "42"]
+    assert result["messages"][0]["role"] == "user"
+    assert result["messages"][-2:][0]["content"] == original["messages"][-2]["content"]
+    window = result["history_window"]
+    assert window["messages_total"] == 42 and window["has_older"] is True
+    assert window["next_before_message_id"] == result["messages"][0]["id"]
+    assert result["traces"][-1] == original["traces"][-1]
+    assert result["messages"][-1]["tool_runs_trace_id"] == result["traces"][-1]["id"]
+    assert "tool_runs" in result["messages"][-1]["local_view_omitted_fields"]
+    assert len(automation._json(dict(result=result))) <= automation.MAX_MESSAGE
+    assert invoker.session == original
+    assert invoker.calls == [("ai_chat_session", dict(session_id=SESSION_ID))]
+
+
+def test_history_pagination_uses_stable_message_anchor_and_keeps_pairs(transport):
+    invoker = RecordedInvoker()
+    invoker.session = large_session()
+    _, client = transport(invoker)
+    first = client.call("assistant_chat_session", dict(session_id=SESSION_ID, limit=3), SESSION_ID)
+    assert [row["id"] for row in first["messages"]] == ["39", "40", "41", "42"]
+    invoker.session["messages"].extend([dict(id="43", role="user", content="新问题"),
+                                        dict(id="44", role="assistant", content="新回答")])
+    second = client.call("assistant_chat_session", dict(session_id=SESSION_ID, limit=3,
+        before_message_id=first["history_window"]["next_before_message_id"]), SESSION_ID)
+    assert [row["id"] for row in second["messages"]] == ["35", "36", "37", "38"]
+    assert second["history_window"]["next_before_message_id"] == "35"
+    empty = client.call("assistant_chat_session", dict(session_id=SESSION_ID, before_message_id="1"), SESSION_ID)
+    assert empty["messages"] == [] and empty["history_window"]["has_older"] is False
+    with pytest.raises(CampusWebError) as error:
+        client.call("assistant_chat_session", dict(session_id=SESSION_ID, before_message_id="missing"), SESSION_ID)
+    assert error.value.category == "invalid_params"
+
+
+@pytest.mark.parametrize("arguments", [dict(limit=True), dict(limit=0), dict(limit=101),
+    dict(limit="2"), dict(before_message_id=""), dict(before_message_id=1), dict(before_message_id="x" * 37)])
+def test_invalid_history_window_is_rejected_before_bridge(transport, arguments):
+    invoker = RecordedInvoker()
+    _, client = transport(invoker)
+    with pytest.raises(CampusWebError) as error:
+        client.call("assistant_chat_session", dict(session_id=SESSION_ID, **arguments), SESSION_ID)
+    assert error.value.category == "invalid_params" and invoker.calls == []
+
+
+def test_huge_single_trace_has_explicit_dto_omissions_and_task_status_stays_independent(transport):
+    invoker = RecordedInvoker()
+    invoker.session = large_session()
+    invoker.session["traces"][-1]["tool_runs"][0]["result_summary"]["text"] = "文" * 150_000
+    original = deepcopy(invoker.session)
+    _, client = transport(invoker)
+    result = client.call("assistant_chat_session", dict(session_id=SESSION_ID), SESSION_ID)
+    assert result["messages"][-2]["content"] == original["messages"][-2]["content"]
+    trace = result["traces"][-1]
+    assert trace["id"] == original["traces"][-1]["id"]
+    assert "tool_runs" in trace["local_view_omitted_fields"] and trace["tool_run_count"] == 1
+    assert "tool_runs" not in trace and result["history_window"]["details_omitted"] is True
+    snapshot = client.call("assistant_task_status", dict(task_id=TASK_ID), SESSION_ID)
+    assert snapshot["task"]["id"] == TASK_ID and snapshot["events"][0]["kind"] == "chat_binding"
+    assert invoker.session == original
+
+
+def test_huge_message_preview_is_explicit_and_does_not_change_source_object():
+    session = large_session()
+    session["messages"][-1]["content"] = "文" * 150_000
+    original = deepcopy(session)
+    api = AssistantLocalAPI(lambda action, payload: dict(ok=True, data=session))
+    result = api.dispatch("assistant_chat_session", dict(session_id=SESSION_ID), SESSION_ID)
+    assert result["messages"][-2]["role"] == "user" and result["messages"][-1]["role"] == "assistant"
+    assert result["messages"][-1]["content_truncated"] is True
+    assert result["messages"][-1]["content_original_chars"] == 150_000
+    assert len(automation._json(dict(result=result))) <= automation.MAX_MESSAGE
+    assert session == original
+
+
+def test_oversized_response_returns_structured_error_once_and_broker_remains_connected(transport, monkeypatch):
+    broker, client = transport(RecordedInvoker())
+    calls = []
+    def oversized(request, **kwargs):
+        calls.append(request)
+        return dict(text="文" * 150_000)
+    monkeypatch.setattr(broker, "dispatch", oversized)
+    with pytest.raises(CampusWebError) as error:
+        client.call("assistant_chat_session", dict(session_id=SESSION_ID), SESSION_ID)
+    assert error.value.category == "response_too_large" and error.value.retryable is False
+    assert len(calls) == 1
+    monkeypatch.setattr(broker, "dispatch", lambda request, **kwargs: dict(connected=True))
+    assert client.call("assistant_chat_session", dict(session_id=SESSION_ID), SESSION_ID) == dict(connected=True)
 
 
 @pytest.mark.parametrize("text", ["就这个吧", "再试试", "全部弄一下"])

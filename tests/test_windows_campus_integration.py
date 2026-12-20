@@ -98,7 +98,7 @@ def test_desktop_projects_browser_capability_without_exposing_cookies(supported)
     bridge._campus_browser = SimpleNamespace(supported=supported,
         status=lambda **kwargs: {'supported': supported, 'states': []},
         connect_canvas=lambda: {'status': 'opening'},
-        open=lambda *args: {'status': 'opening'})
+        open=lambda *args, **kwargs: {'status': 'opening'})
     for operation, payload in (('status', {}), ('canvas_connect', {}), ('open', {'site': 'canvas'})):
         result = bridge._campus_web(operation, payload)
         assert result['supported'] is supported

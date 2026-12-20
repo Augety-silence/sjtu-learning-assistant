@@ -108,12 +108,39 @@ class KnowledgeRoute:
         if not EXAM_QUESTION.search(question) or not self.reads:
             return content
         original = '\n'.join(segment[1] for identity in self.evidence.documents
+                             if identity in self.reads and self.evidence.complete(identity)
                              for segment in self.evidence.segments(identity))
-        if re.search(r'考试|考核|不考|必考', original):
-            return content
-        note = '本轮已读原始资料未写明老师的考试范围，不能确认这个知识点是否会考。'
-        if re.search(r'必考|不考|(?:会|要)考|(?:一定|肯定).{0,8}考', content):
+        course = course_query_hint(question)
+        terms = [term for term in self.query_terms(question) if term != course]
+        claim = re.compile(r'不会考|不要考|必考|不考|(?:会|要)考|(?:一定|肯定).{0,8}考')
+        uncertain = re.compile(r'不能|无法|未能|尚未|没(?:有|法)|不(?:能|确定|清楚|知道|一定|代表)|'
+                               r'未(?:明确|说明|查到)|是否|会不会|能否|未必|可能|不保证|并非|不是|难以')
+        def assertions(text):
+            for match in claim.finditer(text):
+                # “不能确认是否会考”“未必考”等并非肯定断言。
+                before = text[max(0, match.start()-18):match.start()]
+                after = text[match.end():match.end()+18]
+                if (uncertain.search(before) or re.search(r'(?:不|未|非)$', before) or re.match(r'[吗嘛么?？]', after)
+                        or re.match(r'.{0,4}(?:不代表|不等于|无法确认|不能确认)', after)):
+                    continue
+                yield 'negative' if match[0].startswith('不') else 'positive'
+        # 必须是本轮完整原文对目标主题的明确说明；一般考试安排不构成证据。
+        supported = set()
+        for clause in re.split(r'[。！？!?；;\n，,]', original):
+            if terms and any(term.casefold() in clause.casefold() for term in terms):
+                supported.update(assertions(clause))
+        pieces = re.split(r'(?<=[。！？!?；;\n，,])', content)
+        kept = [piece for piece in pieces if not any(kind not in supported for kind in assertions(piece))]
+        if len(kept) != len(pieces):
+            # 仅删除未经证实的考试断言，保留模型对已读概念和习题的说明。
+            content = ''.join(kept).strip().rstrip('，,；;')
+            if content and content[-1] not in '。！？!?':
+                content += '。'
+        note = '本轮已读原始资料不足以确认这个知识点是否会考，仍需核对老师明确的考试范围说明。'
+        if not content:
             return note
+        if supported:
+            return content
         return content if '考试范围' in content else content.rstrip() + '\n\n' + note
 
     def observe(self, name, args, result):

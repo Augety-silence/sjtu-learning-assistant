@@ -9,6 +9,25 @@ from sjtu_learning_assistant.campus_web_automation import CampusWebBroker,Campus
 from sjtu_learning_assistant.campus_web_exports import CampusExports
 from sjtu_learning_assistant.agent_runtime.tools import ReadOnlyToolRegistry,AgentToolError
 
+
+def test_json_utf8_capacity_counts_newline_and_round_trips_at_exact_boundary(monkeypatch):
+    import io
+    from sjtu_learning_assistant import campus_web_automation as automation
+    value = dict(result="中文结果")
+    encoded = automation._json(value)
+    monkeypatch.setattr(automation, "MAX_MESSAGE", len(encoded))
+    assert automation._receive(io.BytesIO(automation._json(value))) == value
+    monkeypatch.setattr(automation, "MAX_MESSAGE", len(encoded) - 1)
+    with pytest.raises(CampusWebError) as error:
+        automation._json(value)
+    assert error.value.category == "response_too_large"
+
+
+def test_nonserializable_result_returns_bounded_protocol_error():
+    import io
+    from sjtu_learning_assistant import campus_web_automation as automation
+    result = automation._receive(io.BytesIO(automation._response_json(dict(result={1}))))
+    assert result["category"] == "protocol" and result["retryable"] is False
 class Site:
     def __init__(self): self.calls=[];self.stale=False
     def status(self):return {'supported':True}
