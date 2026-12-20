@@ -68,6 +68,8 @@ PREFETCH_CHAR_BUDGET = 30_000
 # 消息限制 14_000 字符（超限为不可重试的 validation 错误），合并后须低于该值。
 _SYSTEM_PART_SEPARATOR = "\n\n"
 _TRUNCATED_MARKER = "…（上下文过长，已截断）"
+_KNOWLEDGE_PROGRESS_GUIDANCE = ('本轮只查询知识库、Wiki、课件 Markdown 与自动转录进度，以 get_knowledge_status 的实际状态回答。'
+                                '历史未完成课程问题不是本轮任务，不重新读取课程正文，不启动或重试后台任务。')
 
 
 def _knowledge_progress_question(text: str) -> bool:
@@ -78,6 +80,23 @@ def _knowledge_progress_question(text: str) -> bool:
     return bool((re.search(r'知识库|wiki|转录', text, re.I)
                  and re.search(r'进度|停|卡|漏|完成|剩|覆盖|多少|情况|状态', text))
                 or re.search(r'(?:编译|转换|精炼|总结|转录)进度', text))
+
+
+def _knowledge_format_followup(text: str) -> bool:
+    compact = re.sub(r'[\s，,。？！!?；;：:]+', '', text)
+    if not compact or len(compact) > 160:
+        return False
+    words = (
+        r'先|只|请|再|就|把|帮我|麻烦|说|讲|显示|列出|列|给我|告诉我|整理|总结|汇总|结论|摘要|'
+        r'简短|简洁|短点|短|一点|一下|就好|就行|即可|的|和|与|及|分开|分别|完成的|未完成的|'
+        r'卡住的|失败的|等待的|剩余的|剩下的|进度|状态|数量|哪些|多少|几个|有|还有|剩|'
+        r'为什么|一直|都|没有|没|未|完成|卡住|失败|等待|哪里|停|了|那|那么|这个|是不是|是否|是|呢|吗').split('|')
+    end = 0
+    for match in re.finditer('|'.join(sorted(words, key=len, reverse=True)), compact):
+        if match.start() != end:
+            return False
+        end = match.end()
+    return end == len(compact)
 
 
 def with_search_links(content, sources):
@@ -859,12 +878,13 @@ class AgentLoop:
     def _followup_question(messages: list[dict[str, Any]], user_text: str) -> str:
         if _knowledge_progress_question(user_text):
             return user_text
-        if len(user_text) <= 160 and re.match(r'^(?:完成|未完成|卡住|哪些|还有|剩|分开|只|先|短|简短|说|进度|卡|停)', user_text.strip()):
-            previous = next((m['content'] for m in reversed(messages[:-1])
-                             if m.get('role') == 'user' and isinstance(m.get('content'), str)
-                             and m['content'].strip() != user_text.strip()), '')
-            if _knowledge_progress_question(previous):
+        previous = next((m['content'] for m in reversed(messages[:-1])
+                         if m.get('role') == 'user' and isinstance(m.get('content'), str)
+                         and m['content'].strip() != user_text.strip()), '')
+        if _knowledge_progress_question(previous):
+            if _knowledge_format_followup(user_text):
                 return previous[:2000] + '\n追问：' + user_text
+            return user_text
         from .facilities_intent import (is_facilities_request, library_seat_followup_requested,
             library_seat_context_requested, library_confirmation_requested, library_selection_requested)
         if (len(user_text) <= 160 and not is_facilities_request(user_text)
@@ -1227,8 +1247,7 @@ class AgentLoop:
         time_hint = self._time_hint()
         selected_system = self.core_prompt[:SYSTEM_MESSAGE_CHAR_BUDGET - 4000] if scope.kind in {'campus_web', 'campus_survey', 'campus_facilities'} else self.system_prompt
         if scope.kind == 'knowledge_progress':
-            selected_system = ('本轮只查询知识库、Wiki、课件 Markdown 与自动转录进度，以 get_knowledge_status 的实际状态回答。'
-                               '历史未完成课程问题不是本轮任务，不重新读取课程正文，不启动或重试后台任务。\n' + selected_system)
+            selected_system = _KNOWLEDGE_PROGRESS_GUIDANCE + '\n' + selected_system
         if scope.kind == 'shuiyuan_read':
             selected_system += '\n' + shuiyuan_workflow_prompt(scope.query)
         if scope.kind == 'campus_survey':
@@ -1470,6 +1489,9 @@ class AgentLoop:
                 tool_definitions = deepcopy(definitions)
                 finalizing = False
             scope = new_scope
+            system = conversation[0]['content'].replace(_KNOWLEDGE_PROGRESS_GUIDANCE + '\n', '', 1)
+            conversation[0]['content'] = (_KNOWLEDGE_PROGRESS_GUIDANCE + '\n' + system
+                                          if scope.kind == 'knowledge_progress' else system)
             latest = changes[-1]["content"]
             known_courses = [*knowledge_route.courses.values(), *knowledge_route.catalogs.values()]
             named_before = {item.get("name") or item.get("course_name") for item in known_courses
@@ -1478,9 +1500,18 @@ class AgentLoop:
             named_after = {item.get("name") or item.get("course_name") for item in known_courses
                            if (item.get("name") or item.get("course_name"))
                            and (item.get("name") or item.get("course_name")) in new_question}
+            topics = [topic for item in [*knowledge_route.catalogs.values(), *knowledge_route.pages.values()]
+                      for topic in item.get('topics', [])]
+            related_topic = any(name and name.casefold() in latest.casefold() for topic in topics
+                                for name in [topic.get('title', ''), *topic.get('aliases', [])])
+            independent_target = (bool(named_before) and not named_after and new_question == latest
+                                  and not related_topic and not _knowledge_format_followup(latest))
             replaced = re.search(r"换.{0,5}课程|另一门|改问|替换.*问题|不看(?:这个|这门|上一门|上一个|原来)(?:了|的)?", latest)
-            if scope.web_only or scope.kind == 'knowledge_progress' or replaced or (named_after and named_before and named_after != named_before):
-                knowledge_route = KnowledgeRoute(set(allowed_tools) & getattr(self.tools, "names", frozenset()))
+            knowledge_available = set(allowed_tools) & getattr(self.tools, "names", frozenset())
+            if (scope.web_only or scope.kind == 'knowledge_progress' or replaced or independent_target
+                    or knowledge_route.available != knowledge_available
+                    or (named_after and named_before and named_after != named_before)):
+                knowledge_route = KnowledgeRoute(knowledge_available)
                 fallback_state["route"] = knowledge_route
                 knowledge_repairs = 0
             # 检索与考试核验绑定最新有效问题；同主题补充保留已读证据和原预算。

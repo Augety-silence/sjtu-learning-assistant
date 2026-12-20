@@ -61,14 +61,19 @@ def call(course):
         name='browse_knowledge_wiki', arguments=json.dumps(dict(term_id='term:30', course_id=course))))])
 
 
-@pytest.mark.parametrize('steering', [STEERING, '改问文本分析大作业提交办法', '文本分析大作业提交办法呢'])
+@pytest.mark.parametrize('steering', [STEERING, '改问文本分析大作业提交办法', '文本分析大作业提交办法呢', '先解释文本分析大作业提交办法'])
 @pytest.mark.parametrize('old_read_failed', [False, True], ids=['old_answer_ready', 'old_missing'])
 def test_replacing_course_binds_real_steering_to_new_md(service, tmp_path, old_read_failed, steering):
     knowledge = corpus(tmp_path)
     registry = ReadOnlyToolRegistry(None, compiled_knowledge=knowledge)
-    registry._handlers['list_courses'] = lambda args: (dict(items=[
+    course_rows = [
         dict(name='数据结构',term='秋',term_id='term:30',course_id='DS1'),
-        dict(name='文本分析',term='秋',term_id='term:30',course_id='TA1')]), {})
+        dict(name='文本分析',term='秋',term_id='term:30',course_id='TA1')]
+    queries = []
+    def courses(args):
+        queries.append(args['query'])
+        return dict(items=[item for item in course_rows if args['query'] in item['name']]), dict(query=args['query'])
+    registry._handlers['list_courses'] = courses
     listed = []
     session_id, task_id, control = start(service, INITIAL)
     assert isinstance(control, ChatSteeringControl)
@@ -85,17 +90,25 @@ def test_replacing_course_binds_real_steering_to_new_md(service, tmp_path, old_r
     requests = []
     new_catalog = []
     new_topic = []
+    new_listed = []
     topic_id = knowledge.wiki(term_id='term:30', course_id='TA1')['items'][0]['topics'][0]['id']
     class Client:
         def chat_completion(self, messages, **options):
-            requests.append(dict(messages=json.loads(json.dumps(messages)), tool_names=[d['function']['name'] for d in options.get('tools', [])]))
-            if not listed:
+            requests.append(dict(messages=json.loads(json.dumps(messages)), after_steering=bool(submitted),
+                                 tool_names=[d['function']['name'] for d in options.get('tools', [])]))
+            if not listed and not submitted and not queries:
                 listed.append(True)
                 value = call('DS1')
-                value['tool_calls'][0]['function'] = dict(name='list_courses',arguments='{}')
+                value['tool_calls'][0]['function'] = dict(name='list_courses',arguments=json.dumps(dict(query='数据结构')))
                 return value
             if not submitted:
                 return call('DS1')
+            if options.get('tools') and not new_listed:
+                new_listed.append(True)
+                value = call('TA1')
+                value['tool_calls'][0]['id'] = 'list-new-course'
+                value['tool_calls'][0]['function'] = dict(name='list_courses',arguments=json.dumps(dict(query='文本分析')))
+                return value
             if options.get('tools') and not new_catalog:
                 new_catalog.append(True)
                 return call('TA1')
@@ -123,7 +136,8 @@ def test_replacing_course_binds_real_steering_to_new_md(service, tmp_path, old_r
     assert 'Group Project.pptx.md' in result.content
     assert '来源：秋 / 数据结构' not in result.content
     assert '考试范围' not in result.content
-    assert requests[2]['tool_names']  # 旧课 ready 也不能关闭新目标工具。
+    assert next(r for r in requests if r['after_steering'])['tool_names']  # 旧课 ready 也不能关闭新目标工具。
+    assert queries[-1]=='文本分析' and queries[:-1] and all(q=='数据结构' for q in queries[:-1])
     reads = [row for row in result.tool_runs if row['tool_name']=='read_compiled_knowledge']
     assert any(row['status']=='ok' and row['result_summary'].get('course_id')=='TA1' for row in reads)
     assert any(row['status']==('rejected' if old_read_failed else 'ok') for row in reads)
@@ -134,7 +148,8 @@ def test_replacing_course_binds_real_steering_to_new_md(service, tmp_path, old_r
     assert 'steering_requested' in durable_events and 'steering_consumed' in durable_events
 
 
-def test_same_topic_short_steering_retains_read_evidence(service, tmp_path):
+@pytest.mark.parametrize('supplement', ['举个例子，短点', '先只说结论，短点'])
+def test_same_topic_short_steering_retains_read_evidence(service, tmp_path, supplement):
     knowledge = corpus(tmp_path)
     registry = ReadOnlyToolRegistry(None, compiled_knowledge=knowledge)
     session_id, task_id, control = start(service, INITIAL)
@@ -145,7 +160,7 @@ def test_same_topic_short_steering_retains_read_evidence(service, tmp_path):
             return call('DS1') if not submitted else dict(content='双端队列支持首尾两端插入和删除。')
     def callback(kind, value):
         if kind == 'tool' and value.get('tool_name') == 'read_compiled_knowledge' and not submitted:
-            submitted.append(service.ai_chat_steer(session_id, task_id, '举个例子，短点', 'same-topic'))
+            submitted.append(service.ai_chat_steer(session_id, task_id, supplement, 'same-topic'))
     result = AgentLoop(Client(), registry, AgentPreset('general','测试','',TOOLS,'')).run(
         [dict(role='user',content=INITIAL)], user_text=INITIAL, max_tokens=500, temperature=0,
         steering_control=control, event_callback=callback)
@@ -221,3 +236,42 @@ def test_progress_concept_queries_do_not_inherit_old_course(text):
 def test_progress_write_requests_keep_the_original_business_route(text):
     from sjtu_learning_assistant.agent_runtime.loop import _knowledge_progress_question
     assert not _knowledge_progress_question(text)
+
+
+@pytest.mark.parametrize('text', ['先解释数据结构双端队列', '只解释文本分析大作业', '完成文本分析大作业', '先查询图书馆座位预约', '那解释数据结构双端队列'])
+def test_explicit_new_target_does_not_inherit_progress(text):
+    messages=[dict(role='user',content='wiki哪里停了'),dict(role='user',content=text)]
+    assert AgentLoop._followup_question(messages,text)==text
+
+
+def test_progress_to_explicit_concept_rebuilds_the_body_route(service,tmp_path):
+    knowledge=corpus(tmp_path)
+    registry=ReadOnlyToolRegistry(None,compiled_knowledge=knowledge)
+    target='先解释数据结构双端队列'
+    session_id,task_id,control=start(service,PROGRESS)
+    submitted,requests=[],[]
+    topic=knowledge.wiki(term_id='term:30',course_id='DS1')['items'][0]['topics'][0]['id']
+    class Client:
+        def chat_completion(self,messages,**options):
+            requests.append(options)
+            assert '本轮只查询知识库、Wiki、课件 Markdown 与自动转录进度' not in messages[0]['content']
+            if len(requests)<=2:
+                assert any(d['function']['name']=='browse_knowledge_wiki' for d in options.get('tools',[]))
+            if len(requests)==1:
+                return call('DS1')
+            if len(requests)==2:
+                value=call('DS1')
+                value['tool_calls'][0]['id']='new-concept'
+                value['tool_calls'][0]['function']['arguments']=json.dumps(dict(term_id='term:30',course_id='DS1',page_id=topic))
+                return value
+            return dict(content='双端队列支持首尾两端插入和删除。')
+    def callback(kind,value):
+        if kind=='tool' and value.get('tool_name')=='get_knowledge_status' and not submitted:
+            submitted.append(service.ai_chat_steer(session_id,task_id,target,'new-concept'))
+    result=AgentLoop(Client(),registry,AgentPreset('general','测试','',(*TOOLS,'get_knowledge_status'),'')).run(
+        [dict(role='user',content=PROGRESS)],user_text=PROGRESS,max_tokens=500,temperature=0,
+        steering_control=control,event_callback=callback)
+    assert result.status=='completed' and '数据结构' in result.content
+    assert '双端队列.pdf.md' in result.content
+    assert any(r['tool_name']=='read_compiled_knowledge' and r['status']=='ok' for r in result.tool_runs)
+    assert submitted and service.ai_chat_session(session_id)['messages'][-1]['content']==target

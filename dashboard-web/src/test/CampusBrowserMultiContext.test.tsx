@@ -269,9 +269,11 @@ it("嵌入业务切页依靠挂载复用页面，不重复改变展示模式", a
       screen.getByRole("button", { name: "选择校内平台" }).textContent,
     ).toContain("交大转录"),
   );
-  expect(invoke).toHaveBeenCalledWith(
-    "campus_web_mount",
-    expect.objectContaining({ site: "transcribe", detached: false }),
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith(
+      "campus_web_mount",
+      expect.objectContaining({ site: "transcribe", detached: false }),
+    ),
   );
   expect(invoke).not.toHaveBeenCalledWith(
     "campus_web_present",
