@@ -35,6 +35,47 @@
   const DEFAULT_SCENES = { overview: 'product-overview', calendar: 'product-calendar-connect',
     materials: 'product-materials', knowledge: 'product-knowledge', assignments: 'system-assignment-file' };
   const demoScene = (scene, step) => step.scene || scene.scene || DEFAULT_SCENES[step.module];
+  // 内容条摘自仓库实际示例；课程夹具与回执明确标为样例，不代表个人账户状态。
+  const PREVIEWS = {
+    prepare: [
+      ['课程样例', '文本分析与大模型', 'fixtures'],
+      ['作业样例', '实验报告：文本分类基线', 'fixtures'],
+      ['课表样例', '文本表示与分类 · 第 3–4 节', 'fixtures']
+    ],
+    reading: [
+      ['讲义样例', '第 3 周 · 文本表示与分类.pdf', 'fixtures'],
+      ['正文节选', '词袋模型将文本映射到词频向量', 'knowledge-preview'],
+      ['知识样例', 'TF-IDF · 逆文档频率', 'knowledge-preview']
+    ],
+    assignment: [
+      ['作业样例', '实验报告：文本分类基线', 'fixtures'],
+      ['文件选择', '仅使用已嵌入的本机资料', 'assignments-preview'],
+      ['回执样例', '演示提交已验证（隔离状态）', 'story-runtime']
+    ],
+    outcome: [
+      ['问卷第1题', '每月生活费预算（元）', 'survey-data'],
+      ['历史回放', '30 秒问卷创建流程', 'survey-story'],
+      ['22题试看', '近30天瑞幸咖啡消费杯数', 'survey-data']
+    ],
+    artwork: [
+      ['Word示例', '课程复习计划.docx', 'artwork-preview'],
+      ['正文节选', '知识整理 / 练习复盘 / 成果检查', 'artwork-preview'],
+      ['产物示例', '课程复习计划.docx', 'artwork-preview']
+    ]
+  };
+  function previewFor(scene, index) {
+    let [kind, text, source] = PREVIEWS[scene.id][index];
+    if (scene.id === 'assignment' && index === 1) {
+      const resource = window.__SJTU_LOCAL_RESOURCES__?.resources?.find(item => typeof item.name === 'string' && item.name.trim());
+      if (resource) { kind = '附件示例'; text = resource.name; source = 'local-resource'; }
+    }
+    if (scene.id === 'outcome' && index !== 1) {
+      const survey = window.__SJTU_SURVEY_DATA__, question = survey?.questions?.[index === 0 ? 0 : 2];
+      if (typeof question?.title === 'string') text = question.title;
+      if (index === 2 && Number.isInteger(survey?.question_count)) kind = survey.question_count + '题试看';
+    }
+    return { kind, text, source };
+  }
   // 只保留当前窗口内的界面选择；document.open 重建 DOM 时独立于实例存活。
   const saved = window.__SJTU_LEARNING_SCENES_STATE__;
   const memory = saved?.version === 1 && saved.slots instanceof Map ? saved : { version: 1, slots: new Map() };
@@ -82,29 +123,17 @@
   function cancelMotion(state) {
     state.animations.splice(0).forEach(animation => animation.cancel());
   }
-  function animate(state, nodes) {
+  function animate(state) {
     cancelMotion(state);
     if (reduced.matches || document.hidden || !state.visible || !rendered(state.region) || suspended) return;
-    const remember = animation => {
-      state.animations.push(animation);
-      animation.onfinish = () => { state.animations = state.animations.filter(item => item !== animation); };
-    };
-    if (state.detail.animate) remember(state.detail.animate(
-      [{ opacity: .55, transform: 'translateY(3px)' }, { opacity: 1, transform: 'translateY(0)' }],
-      { duration: 180, easing: 'cubic-bezier(.22,1,.36,1)' }
-    ));
-    // 三个不同起点归入同一目的地；静态路径始终可见，未隐藏内容等待动画。
-    nodes.forEach(index => {
-      const dot = state.dots[index];
-      if (!dot.animate) return;
-      const x = [60, 180, 300][index];
-      remember(dot.animate([
-        { transform: `translate(${x}px, 3px)`, opacity: 0 },
-        { transform: `translate(${x}px, 3px)`, opacity: .9, offset: .12 },
-        { transform: 'translate(180px, 17px)', opacity: .9, offset: .82 },
-        { transform: 'translate(180px, 17px)', opacity: 0 }
-      ], { duration: 580, delay: index * 45, easing: 'cubic-bezier(.16,1,.3,1)' }));
-    });
+    if (!state.preview.animate) return;
+    const animation = state.preview.animate(
+      [{ opacity: .65, transform: 'translateY(2px)' }, { opacity: 1, transform: 'translateY(0)' }],
+      { duration: 180, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'none' }
+    );
+    state.animations.push(animation);
+    const release = () => { state.animations = state.animations.filter(item => item !== animation); };
+    animation.onfinish = release; animation.oncancel = release;
   }
   function reasons(state) {
     return [!state.auto && 'manual', reduced.matches && 'reduced-motion', document.hidden && 'hidden',
@@ -143,8 +172,10 @@
       control.textContent = scene.steps[index].label;
       control.setAttribute('aria-pressed', String(index === state.step));
       control.setAttribute('aria-label', scene.title + '：' + scene.steps[index].label);
-      state.paths[index].dataset.selected = String(index === state.step);
     });
+    const sample = previewFor(scene, state.step);
+    state.previewKind.textContent = sample.kind; state.previewText.textContent = sample.text;
+    state.preview.dataset.source = sample.source;
     state.panel.setAttribute('aria-labelledby', state.tabs[state.index].id);
     state.detail.setAttribute('aria-live', announce ? 'polite' : 'off');
     state.detail.textContent = state.message || selected.detail;
@@ -161,7 +192,7 @@
     const changed = state.index !== index;
     state.index = index; state.step = 0; state.message = '';
     paint(state, manual);
-    if (changed) animate(state, [0, 1, 2]);
+    if (changed) animate(state);
     else cancelMotion(state);
     return true;
   }
@@ -210,23 +241,16 @@
     const panel = element('div', 'ls-panel'); panel.id = id + '-panel'; panel.setAttribute('role', 'tabpanel');
     const detail = element('p', 'ls-detail'); detail.setAttribute('aria-atomic', 'true'); detail.setAttribute('role', 'status');
     const stepList = element('div', 'ls-steps'); stepList.setAttribute('role', 'group'); stepList.setAttribute('aria-label', '选择任务线索');
-    const diagram = svgNode('svg', { class: 'ls-merge', viewBox: '0 0 360 20', 'aria-hidden': 'true', focusable: 'false', preserveAspectRatio: 'none' });
-    const paths = [], dots = [];
-    [60, 180, 300].forEach(x => {
-      const path = svgNode('path', { d: `M${x} 3L180 17`, fill: 'none', stroke: 'currentColor', 'stroke-width': '1', 'vector-effect': 'non-scaling-stroke' });
-      const dot = svgNode('g', { class: 'ls-clue' });
-      dot.append(svgNode('circle', { cx: 0, cy: 0, r: 2, fill: 'currentColor' }));
-      paths.push(path); dots.push(dot); diagram.append(path, dot);
-    });
-    diagram.append(svgNode('circle', { cx: 180, cy: 17, r: 2, fill: 'currentColor' }));
+    const preview = element('p', 'ls-preview'), previewKind = element('span', 'ls-preview-kind'), previewText = element('span', 'ls-preview-text');
+    preview.append(previewKind, previewText);
     const controls = element('div', 'ls-controls');
     const prev = button('', 'ls-arrow'), next = button('', 'ls-arrow');
     prev.setAttribute('aria-label', '上一个学习场景'); next.setAttribute('aria-label', '下一个学习场景');
     prev.append(icon(-1)); next.append(icon(1));
     const rotation = button('暂停', 'ls-rotation'), view = element('a', 'ls-view', '查看演示');
     controls.append(prev, next, rotation, view);
-    panel.append(detail, stepList, diagram, controls); region.append(tablist, panel);
-    const state = { host, key, region, panel, detail, paths, dots, rotation, view, tabs: [], steps: [],
+    panel.append(detail, stepList, preview, controls); region.append(tablist, panel);
+    const state = { host, key, region, panel, detail, preview, previewKind, previewText, rotation, view, tabs: [], steps: [],
       index, step, auto: typeof previous?.auto === 'boolean' ? previous.auto : true, hover: false, focus: false, visible: false,
       timer: 0, message: '', animations: [], removers: [] };
     SCENES.forEach((scene, index) => {
@@ -247,7 +271,7 @@
     });
     SCENES[0].steps.forEach((_, index) => {
       const step = button('', 'ls-step');
-      on(step, 'click', () => { state.step = index; state.message = ''; paint(state, true); animate(state, [index]); }, undefined, state.removers);
+      on(step, 'click', () => { state.step = index; state.message = ''; paint(state, true); animate(state); }, undefined, state.removers);
       state.steps.push(step); stepList.append(step);
     });
     on(prev, 'click', () => selectScene(state, (state.index + SCENES.length - 1) % SCENES.length), undefined, state.removers);
@@ -261,7 +285,7 @@
     instances.set(host, state); host.append(region);
     state.visible = inViewport(region); paint(state);
     intersection?.observe(region);
-    animate(state, [0, 1, 2]);
+    animate(state);
   }
   function remove(state) {
     save(state);
@@ -320,6 +344,7 @@
       instances: [...instances.values()].map(state => ({ key: state.key, scene: SCENES[state.index].id, step: state.step,
         module: SCENES[state.index].steps[state.step].module,
         demoScene: demoScene(SCENES[state.index], SCENES[state.index].steps[state.step]), auto: state.auto, pausedBy: reasons(state),
+        preview: { kind: state.previewKind.textContent, text: state.previewText.textContent, source: state.preview.dataset.source },
         visible: state.visible && rendered(state.region), message: state.message, animationCount: state.animations.length })) })
   };
   function start() {

@@ -263,10 +263,27 @@
         "加载期间保留目标场景并上线"
       ],
       "test_command": "node website/scripts/verify-learning-scenes.mjs && node website/scripts/verify-assistant-runtime-contracts.mjs",
+      "status": "completed",
+      "test_status": "passed",
+      "passes": true,
+      "test_output": "候选真实Word三段26/24/4步通过，完整三项与全新独立第三项[false,false,true]核验，应用iframe errors=[]。懒CSS text/data根因修复；轮播28项、runtime13组、清单7项、启动4项、资源8项通过。320/390/768 CSS投影无横溢。待本提交正式部署，不记为上线完成。 正式c636779流水线50656353196完整检查与部署success，八项关键SHA及site-version一致。正式新页Word第三项仅四步passed、[false,false,true]、iframe errors=[]。"
+    },
+    {
+      "id": "site-preview-integrity-20261221",
+      "category": "functional",
+      "priority": 1,
+      "description": "真实内容动态预览、章节历史和任务证据修复",
+      "steps": [
+        "课程/讲义/问卷/Word样例内容条",
+        "浏览器历史与干净hash保持场景",
+        "云盘回读不在前置中复制链接",
+        "知识库输入不误判旧结果完成",
+        "正式部署及真实复测"
+      ],
       "status": "in_progress",
       "test_status": "candidate_passed",
       "passes": false,
-      "test_output": "候选真实Word三段26/24/4步通过，完整三项与全新独立第三项[false,false,true]核验，应用iframe errors=[]。懒CSS text/data根因修复；轮播28项、runtime13组、清单7项、启动4项、资源8项通过。320/390/768 CSS投影无横溢。待本提交正式部署，不记为上线完成。"
+      "test_output": "候选云盘独立第三项[false,false,true]、知识库三项、100ms作品/资料/Back/Forward真实复测通过。320/390/768 CSS投影无横溢。轮播31项、runtime19组、历史6组、粒子4组及完整Biome/类型通过；保留可信手动/GPU/实机触控未验范围。等待本提交CI与正式部署，不记上线完成。"
     }
   ]
 }

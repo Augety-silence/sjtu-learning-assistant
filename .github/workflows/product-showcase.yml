@@ -47,6 +47,8 @@ jobs:
           node ../website/scripts/verify-flow-dom-isolation.mjs
           node ../website/scripts/verify-survey-actions.mjs
           node ../website/scripts/verify-assistant-runtime-contracts.mjs
+          node ../website/scripts/verify-history-routing.mjs
+          node ../website/scripts/verify-particle-content.mjs
           node ../website/scripts/verify-chapter-motion.mjs
           node ../website/scripts/verify-boot-routing.mjs
           node --test ../scripts/explore_scene_guide.test.mjs

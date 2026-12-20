@@ -476,6 +476,14 @@ function resourceUrl(path){
       remember('share-target', taskNode(doc, '.drive-share-target')?.textContent.trim());
       remember('share-created', taskText(doc, '[role="dialog"]', '分享已创建并核验') && taskNode(doc, '.drive-share-body input[readonly][value^="https://example.invalid/share/"]'));
     }
+    if (id === 'knowledge') {
+      const submitted = book.knowledgeSearch, browser = taskNode(doc, '.compiled-knowledge');
+      if (submitted && book.actions.get(0) === submitted.serial) {
+        if (browser?.getAttribute('aria-busy') === 'true') submitted.loading = true;
+        const matching = [...doc.querySelectorAll('.v2-knowledge-file-row mark.content-search-hit')].some(mark => taskVisible(mark) && mark.textContent.trim().toLocaleLowerCase() === submitted.query.toLocaleLowerCase());
+        remember('knowledge-query-result', submitted.loading && browser?.getAttribute('aria-busy') === 'false' && !browser.querySelector('[role="alert"]') && taskNode(doc, 'input[placeholder="课程名、知识点或公式关键词"]')?.value.trim() === submitted.query && taskText(doc, '.v2-file-path', '搜索结果') && matching);
+      }
+    }
     if (id === 'media') {
       remember('lecture', taskText(doc, 'h1,h2,h3,h4,p', '从问题到模型'));
       remember('slides', taskNode(doc, 'img[alt="录像课件第 1 页"]')?.complete);
@@ -503,7 +511,7 @@ function resourceUrl(path){
       fingerprint = [connected, local?.textContent, manual?.textContent, title].join('|');
     }
     if (id === 'materials') proof = index === 0 ? text('.v2-material-row', '文本表示') : index === 1 ? highlighted && node('.pdf-rendered-page canvas') : highlighted && Number(match[1]) >= 2 && book.seen.has('next-match');
-    if (id === 'knowledge') proof = index === 0 ? node('input[placeholder="课程名、知识点或公式关键词"]')?.value.trim() && node('.v2-knowledge-file-row') : index === 1 ? highlighted : highlighted && Number(match[1]) >= 2 && book.seen.has('next-match');
+    if (id === 'knowledge') proof = index === 0 ? book.seen.has('knowledge-query-result') && node('input[placeholder="课程名、知识点或公式关键词"]')?.value.trim() === book.knowledgeSearch?.query : index === 1 ? highlighted : highlighted && Number(match[1]) >= 2 && book.seen.has('next-match');
     if (id === 'materials' || id === 'knowledge') fingerprint = [search?.value, match?.[0], node('.v2-material-row,.v2-knowledge-file-row')?.textContent].join('|');
     if (id === 'assignments') proof = index === 0 ? book.seen.has('file-picker') && book.seen.has('cancel-picker') && !text('[role="dialog"]', '取消选择文件') : index === 1 ? text('button', '准备提交本地文件') && book.seen.has('choose-file') : text('.submission-success[role="status"]', '演示提交已验证（隔离状态）');
     if (id === 'messages') {
@@ -562,7 +570,17 @@ function resourceUrl(path){
       action(2, element.closest('button[aria-label="下一个匹配"]'));
       if (id === 'calendar') { action(0, label.includes('连接 Mac 日历')); action(1, element.closest('.v2-event-form')); action(2, label.includes('查看日程时段') || element.closest('[aria-label="日历视图"]')); }
       if (id === 'materials') { action(0, /秋季学期|文本分析与大模型|课件/.test(label) || element.closest('.v2-material-row')); action(1, element.closest('.v2-material-row') || inputChanged && element.closest('input[aria-label="搜索文档正文"]')); }
-      if (id === 'knowledge') { action(0, element.closest('input[placeholder="课程名、知识点或公式关键词"],button[aria-label="搜索正文"]')); action(1, element.closest('.v2-knowledge-file-row') || inputChanged && element.closest('input[aria-label="搜索文档"]')); }
+      if (id === 'knowledge') {
+        const submitted = event.type === 'submit' && element.matches('form[aria-label="知识点搜索"]') || event.type === 'click' && element.closest('button[aria-label="搜索正文"]');
+        if (submitted) {
+          const query = target.querySelector('input[placeholder="课程名、知识点或公式关键词"]')?.value.trim();
+          book.seen.delete('knowledge-query-result');
+          book.actions.delete(0);
+          book.knowledgeSearch = query ? { query, serial: book.manualSerial, loading: false } : null;
+          if (query) book.actions.set(0, book.manualSerial);
+        }
+        action(1, element.closest('.v2-knowledge-file-row') || inputChanged && element.closest('input[aria-label="搜索文档"]'));
+      }
       if (id === 'settings') { action(0, element.closest('.config-dialog,.school-model-connection')); action(1, element.closest('.speech-config-dialog')); action(2, element.closest('.theme-option')); }
       if (id === 'assignments') { action(0, /选择本地文件|取消选择文件/.test(label)); action(1, element.closest('[role="dialog"]')); action(2, /确认提交|准备提交/.test(label)); }
       if (id === 'messages') { action(0, element.closest('.mail-compose-dialog input,.mail-compose-dialog textarea')); action(1, /确认邮件|返回修改/.test(label)); action(2, /确认发送/.test(label)); }
@@ -587,9 +605,16 @@ function resourceUrl(path){
       if (id === 'overview') for (let index = 0; index < 3; index++) action(index, book.seen.has('overview-' + index));
       taskFacts(id, target, book);
     };
-    const events = ['pointerdown', 'click', 'input', 'change', 'wheel', 'keydown'];
+    const events = ['pointerdown', 'click', 'input', 'change', 'wheel', 'keydown', 'submit'];
     events.forEach(type => target.addEventListener(type, handler, true));
-    book.cleanup = () => events.forEach(type => target.removeEventListener(type, handler, true));
+    const browser = id === 'knowledge' && target.querySelector('.compiled-knowledge');
+    const observer = browser ? new MutationObserver(records => {
+      if (runningTask || taskCurrent(id) !== target || !book.knowledgeSearch || book.actions.get(0) !== book.knowledgeSearch.serial) return;
+      if (records.some(record => record.target === browser && record.attributeName === 'aria-busy' && record.oldValue === 'true')) book.knowledgeSearch.loading = true;
+      taskObserve(id);
+    }) : null;
+    observer?.observe(browser, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-busy'], attributeOldValue: true });
+    book.cleanup = () => { events.forEach(type => target.removeEventListener(type, handler, true)); observer?.disconnect(); };
   }
   function taskObserve(id) {
     const target = taskCurrent(id), book = taskBook(id);
@@ -696,7 +721,7 @@ function resourceUrl(path){
       check(); preparedApi.select(scene, { reveal: false });
       await waitFor(() => taskFrameReady(container.querySelector('iframe.gallery-frame'), next.getApi()?.snapshot(), scene));
       const plan = taskPlan(id, scene), first = plan[1][index][0];
-      const prefix = Array.from({ length: first }, (_, step) => step);
+      const prefix = Array.from({ length: first }, (_, step) => step).filter(step => id !== 'cloud' || scene !== 'workflow-cloud-share' || step !== 13 && step !== 14);
       if (prefix.length) {
         let result, preparationError, settled = false;
         next.getApi().run(scene, .05, { stepIndices: prefix }).then(rows => {
@@ -975,22 +1000,28 @@ function resourceUrl(path){
   function arbitrate(layoutOnly = false) {
     if (closed || document.hidden || !modules.length) return;
     const header = shell.querySelector(".story-header").getBoundingClientRect().height || (innerWidth <= 900 ? 60 : 72);
+    if (navigationTarget) {
+      const target = navigationPage(navigationTarget);
+      if (target && performance.now() - navigationStartedAt < (navigationRestoring ? 1400 : 1200)) {
+        if (Math.abs(target.getBoundingClientRect().top - header) > 3) {
+          if (navigationRestoring) scrollToPage(target);
+          else return;
+        }
+        // 历史恢复保留到 FLOW 转换锁结束；晚到的滚动先纠正位置再仲裁。
+        if (!navigationRestoring) {navigationTarget = null; clearTimeout(navigationTimer);}
+      } else {navigationTarget = null; navigationRestoring = false; clearTimeout(navigationTimer);}
+    }
     if (layoutOnly && active) {
       const box = states.get(active.id).page.getBoundingClientRect();
       const readingPoint = header + (innerHeight - header) * .35;
-      if (box.top <= readingPoint && box.bottom > readingPoint) {align();return;}
-    }
-    if (navigationTarget) {
-      const target = navigationTarget === "story-end" ? shell.querySelector(".story-footer") : navigationTarget === "welcome" ? shell.querySelector(".story-landing") : states.get(navigationTarget)?.page;
-      if (target && performance.now() - navigationStartedAt < 1200 && Math.abs(target.getBoundingClientRect().top - header) > 3) return;
-      navigationTarget = null; clearTimeout(navigationTimer);
+      if (box.top <= readingPoint && box.bottom > readingPoint) {syncPageHistory(active.id);align();return;}
     }
     if (landing) {
       const welcome = shell.querySelector(".story-landing").getBoundingClientRect();
       if (welcome.bottom > header + (innerHeight-header)*.55) {showLanding("welcome"); return;}
     }
     const end = shell.querySelector(".story-footer").getBoundingClientRect();
-    if (end.top < header + (innerHeight-header)*.35) { if (landing) {showLanding("story-end"); return;} if(active) halt("已到页尾",false); shell.querySelector(".story-position").textContent="完成"; shell.querySelector(".story-page-next").disabled=true; shell.querySelector(".story-page-prev").disabled=false; return; }
+    if (end.top < header + (innerHeight-header)*.35) { if (landing) {showLanding("story-end"); return;} if(active) halt("已到页尾",false); currentPage='story-end';syncPageHistory('story-end');shell.querySelector(".story-position").textContent="完成"; shell.querySelector(".story-page-next").disabled=true; shell.querySelector(".story-page-prev").disabled=false; return; }
     let candidate = null, best = -Infinity;
     for (const module of modules) {
       const state = states.get(module.id), box = state.slot.getBoundingClientRect();
@@ -1000,27 +1031,71 @@ function resourceUrl(path){
       const score = ratio - distance * .3 + (active === module ? .14 : 0);
       if (ratio >= .42 && score > best) {candidate = module; best = score;}
     }
-    if (candidate) activate(candidate);
+    if (candidate) {activate(candidate);syncPageHistory(candidate.id);}
     else if (active) halt("滚离模块，演示已暂停", false);
   }
   function showLanding(id) {
     if (active) halt("已离开功能展示", false);
     currentPage = id; live.hidden = true; live.inert = true; frameDocument = null;
+    syncPageHistory(id);
     shell.querySelector(".story-position").textContent = (id === "welcome" ? "01" : String(modules.length+2).padStart(2,"0")) + " / " + (modules.length+2);
     shell.querySelector(".story-page-prev").disabled = id === "welcome";
     shell.querySelector(".story-page-next").disabled = id === "story-end";
     shell.querySelectorAll(".story-nav a").forEach(link => {if(link.hash === "#"+id)link.setAttribute("aria-current","page");else link.removeAttribute("aria-current");});
   }
-  function navigate(id) {
-    const target = id === "story-end" ? shell.querySelector(".story-footer") : id === "welcome" && landing ? shell.querySelector(".story-landing") : states.get(id)?.page;
+  let historyRestoration = null, navigationRestoring = false;
+  const previousScrollRestoration = history.scrollRestoration;
+  // 模块定位由运行时负责，避免浏览器在 popstate 后再恢复旧像素位置。
+  history.scrollRestoration = 'manual';
+  function navigationPage(id) {
+    return id === 'story-end' ? shell.querySelector('.story-footer') : id === 'welcome' && landing ? shell.querySelector('.story-landing') : states.get(id)?.page;
+  }
+  function scrollToPage(target, behavior = 'instant') {
+    const header = shell.querySelector('.story-header').getBoundingClientRect().height;
+    window.scrollTo({ top: Math.max(0, target.getBoundingClientRect().top + window.scrollY - header), left: window.scrollX, behavior });
+  }
+  function syncPageHistory(id, mode = 'replace') {
+    const url = new URL(location.href); url.hash = id;
+    const previous = history.state && typeof history.state === 'object' ? history.state : {};
+    const route = { page: id, scene: states.get(id)?.scene || null };
+    if (location.hash === url.hash && previous.sjtuStory?.page === route.page && previous.sjtuStory?.scene === route.scene) return;
+    const state = { ...previous, sjtuStory: route };
+    if (location.hash !== url.hash || historyRestoration && historyRestoration !== id + '|' + (route.scene || '')) historyRestoration = null;
+    if (mode === 'push' && location.hash !== url.hash) history.pushState(state, '', url.href);
+    else history.replaceState(state, '', url.href);
+  }
+  function restoreHistory() {
+    if (closed || !modules.length) return;
+    const id = location.hash.slice(1) || (landing ? 'welcome' : modules[0].id);
+    const module = modules.find(item => item.id === id);
+    if (!module && id !== 'story-end' && !(landing && id === 'welcome')) return;
+    const saved = history.state?.sjtuStory;
+    const scene = saved?.page === id && module?.scenes.some(item => item.id === saved.scene) ? saved.scene : states.get(id)?.scene || null;
+    const key = id + '|' + (scene || '');
+    if (historyRestoration === key) return;
+    historyRestoration = key;
+    if (module) {
+      const state = states.get(id); state.manualRequested = true;
+      if (scene && scene !== state.scene) {state.scene = scene;if (active === module) activate(module, false, true);}
+    }
+    navigate(id, { history: 'none', behavior: 'instant' });
+  }
+  function navigate(id, options = {}) {
+    const target = navigationPage(id);
     if (!target || closed) return;
+    if (options.history !== 'none') {historyRestoration = null;syncPageHistory(id, 'push');}
     /* sjtu-flow-chapter-control */
     window.__SJTU_FLOW__?.beginNavigation(id);
     navigationTarget=id; navigationStartedAt=performance.now(); clearTimeout(navigationTimer);
-    navigationTimer=setTimeout(()=>{navigationTarget=null;arbitrate();},1200);
+    navigationRestoring = options.history === 'none';
+    navigationTimer=setTimeout(()=>{
+      if (navigationRestoring) scrollToPage(target);
+      navigationTarget=null; navigationRestoring=false; arbitrate();
+    },navigationRestoring ? 1400 : 1200);
     if(active && active.id!==id)halt("切换模块，已停止旧操作",false);
-    const header=shell.querySelector(".story-header").getBoundingClientRect().height;
-    window.scrollTo({top:Math.max(0,target.getBoundingClientRect().top+window.scrollY-header),left:window.scrollX,behavior:reduced()?"instant":"smooth"});
+    // 先取消上一段 smooth，再定位新目标；快速 Back/Forward 不留下旧动画。
+    window.scrollTo({ top: window.scrollY, left: window.scrollX, behavior: 'instant' });
+    scrollToPage(target, options.behavior || (reduced()?"instant":"smooth"));
   }
   function nextPage(direction) {
     if (landing) {
@@ -1124,16 +1199,18 @@ function resourceUrl(path){
     }
     align(); onScroll();
   }
-  function interruptNavigation(){navigationTarget=null;clearTimeout(navigationTimer);}
+  function interruptNavigation(){navigationTarget=null;navigationRestoring=false;historyRestoration=null;clearTimeout(navigationTimer);}
   window.addEventListener("sjtu-flow-input",interruptNavigation);
   window.addEventListener("scroll",onScroll,{passive:true});
   window.addEventListener("resize",onResize,{passive:true});
+  window.addEventListener('hashchange', restoreHistory);
+  window.addEventListener('popstate', restoreHistory);
   // wheel 手势锁由 flow.js 统一持有，惯性不会解除正在进行的导航。
   // 窗口外 touch 控制章节，窗口内部始终隔离。
   document.addEventListener("visibilitychange",visibility);
   document.addEventListener("keydown",keydown);
   document.addEventListener("pointerdown",dismissMenu);
-  function cleanup() {/* sjtu-task-cleanup */taskDispose();closed=true;halt();window.__SJTU_SURVEY_STORY__?.cleanup();cancelAnimationFrame(scrollFrame);window.removeEventListener("scroll",onScroll);window.removeEventListener("resize",onResize);window.removeEventListener("wheel",interruptNavigation);window.removeEventListener("sjtu-flow-input",interruptNavigation);clearTimeout(navigationTimer);window.__SJTU_FLOW__?.cleanup();window.removeEventListener("touchstart",interruptNavigation);navigationTarget=null;clearInterval(timer);clearTimeout(readyTimer);clearTimeout(startupTimer);observer?.disconnect();resizer?.disconnect();manualCleanup();document.removeEventListener("visibilitychange",visibility);document.removeEventListener("keydown",keydown);document.removeEventListener("pointerdown",dismissMenu);document.documentElement.classList.remove("story-ready");window.removeEventListener("pagehide",pageHide);window.removeEventListener("pageshow",pageShow);}
+  function cleanup() {/* sjtu-task-cleanup */taskDispose();history.scrollRestoration=previousScrollRestoration;closed=true;halt();window.__SJTU_SURVEY_STORY__?.cleanup();cancelAnimationFrame(scrollFrame);window.removeEventListener("scroll",onScroll);window.removeEventListener("resize",onResize);window.removeEventListener('hashchange',restoreHistory);window.removeEventListener('popstate',restoreHistory);window.removeEventListener("wheel",interruptNavigation);window.removeEventListener("sjtu-flow-input",interruptNavigation);clearTimeout(navigationTimer);window.__SJTU_FLOW__?.cleanup();window.removeEventListener("touchstart",interruptNavigation);navigationTarget=null;clearInterval(timer);clearTimeout(readyTimer);clearTimeout(startupTimer);observer?.disconnect();resizer?.disconnect();manualCleanup();document.removeEventListener("visibilitychange",visibility);document.removeEventListener("keydown",keydown);document.removeEventListener("pointerdown",dismissMenu);document.documentElement.classList.remove("story-ready");window.removeEventListener("pagehide",pageHide);window.removeEventListener("pageshow",pageShow);}
   /* sjtu-flow-page-restore */
   function pageHide(event) {
     if (!event.persisted) {cleanup();return;}

@@ -13,7 +13,7 @@ export function enhanceLearningScenes(input, publicDir) {
     html = html.replace('<a class="download-explore"', '<div data-learning-scenes="welcome"></div><a class="download-explore"');
   }
   const js = hash('learning-scenes.js'), css = hash('learning-scenes.css');
-  const effects = Object.fromEntries(['flow.js', 'flow.css', 'explore.js', 'explore.css', 'survey-story.js', 'survey-story.css', 'chapter-motion.js', 'chapter-motion.css'].map(name => [name, hash(name)]));
+  const effects = Object.fromEntries(['particles.js', 'flow.js', 'flow.css', 'explore.js', 'explore.css', 'survey-story.js', 'survey-story.css', 'chapter-motion.js', 'chapter-motion.css'].map(name => [name, hash(name)]));
   const encodedEffects = Buffer.from(JSON.stringify(effects)).toString('base64');
   html = html.replace('</head>', `<link rel="stylesheet" href="learning-scenes.css?sha=${css}"><script src="learning-scenes.js?sha=${js}" defer></script></head>`)
     .replace(/src="boot\.js[^" ]*"/, `src="boot.js?sha=${hash('boot.js')}"`)

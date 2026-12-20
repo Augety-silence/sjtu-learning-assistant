@@ -14,12 +14,17 @@ const { JSDOM } = require('jsdom');
 const postcss = require('postcss');
 const source = fs.readFileSync(path.join(root, 'website/public/learning-scenes.js'), 'utf8');
 const css = fs.readFileSync(path.join(root, 'website/public/learning-scenes.css'), 'utf8');
+const fixtures = fs.readFileSync(path.join(root, 'dashboard-web/src/ui/product/fixtures.ts'), 'utf8');
+const knowledge = fs.readFileSync(path.join(root, 'dashboard-web/src/ui/product/knowledgePreview.ts'), 'utf8');
+const artwork = fs.readFileSync(path.join(root, 'dashboard-web/src/ui/product/galleryArtworkPreview.ts'), 'utf8');
+const surveyData = fs.readFileSync(path.join(root, 'website/public/survey-data.js'), 'utf8');
+const surveyStory = fs.readFileSync(path.join(root, 'website/public/survey-story.js'), 'utf8');
 const html = '<!doctype html><section id="welcome"><div data-learning-scenes="welcome"></div></section>' +
   '<footer class="story-footer" id="story-end"><div data-learning-scenes="footer"></div></footer>';
 const dom = new JSDOM(html, { url: 'https://example.test/site/', runScripts: 'outside-only' });
 const w = dom.window;
 let timerSequence = 0, hidden = false;
-const timers = new Map(), animations = new Set(), mediaListeners = new Set(), intersections = [];
+const timers = new Map(), animations = new Set(), motionCalls = [], mediaListeners = new Set(), intersections = [];
 const passed = [];
 function check(name, run) { run(); passed.push(name); }
 async function checkAsync(name, run) { await run(); passed.push(name); }
@@ -35,8 +40,10 @@ function fireRotation() {
 }
 Object.defineProperty(w.document, 'hidden', { configurable: true, get: () => hidden });
 w.Element.prototype.getBoundingClientRect = () => ({ width: 400, height: 180, top: 100, bottom: 280, left: 10, right: 410 });
-w.Element.prototype.animate = function () {
-  const animation = { cancel() { animations.delete(animation); }, onfinish: null };
+w.Element.prototype.animate = function (frames, options) {
+  const animation = { target: this, frames, options, cancel() { animations.delete(animation); this.oncancel?.(); },
+    finish() { animations.delete(animation); this.onfinish?.(); }, onfinish: null, oncancel: null };
+  motionCalls.push(animation);
   animations.add(animation); return animation;
 };
 const media = { matches: false, addEventListener: (_, fn) => mediaListeners.add(fn), removeEventListener: (_, fn) => mediaListeners.delete(fn) };
@@ -76,6 +83,9 @@ try {
     assert.match(css, /\.ls-controls\s*\{[^}]*flex-wrap:\s*wrap/);
     assert.match(css, /font-size:\s*var\(--story-body-size, 16px\)/);
     assert.equal((css.match(/font-size:/g) || []).length, 1);
+    assert.match(css, /\.ls-preview\s*\{[^}]*grid-template-columns:\s*auto minmax\(0, 1fr\)[^}]*min-height:\s*24px/);
+    assert.match(css, /\.ls-preview-text\s*\{[^}]*overflow-wrap:\s*anywhere/);
+    assert.doesNotMatch(css, /ls-merge|ls-clue|text-overflow|line-clamp/);
     assert.doesNotMatch(css, /transition:\s*all/);
   });
   check('首次双位置挂载与不同默认场景', () => {
@@ -207,7 +217,7 @@ try {
     assert.equal(state('footer').scene, 'outcome'); assert.equal(state('footer').step, 2);
     assert.equal(host('welcome').querySelectorAll('.learning-scenes').length, 1);
     assert.equal(mediaListeners.size, 1); assert.equal(rotationTimers().length, 1);
-    assert.equal(animations.size, 8);
+    assert.equal(animations.size, 2);
   });
   check('cleanup移除DOM、模块timer/监听/动画/observer并保留轻量选择', () => {
     api.cleanup(); assert.equal(host('welcome').children.length, 0); assert.equal(host('footer').children.length, 0);
@@ -252,13 +262,13 @@ try {
   });
   check('同场景重复选择取消旧线索反馈并重置首步骤', () => {
     api.select('reading', host('welcome')); host('welcome').querySelectorAll('.ls-step')[1].click();
-    assert.equal(state('welcome').step, 1); assert.equal(state('welcome').animationCount, 2);
+    assert.equal(state('welcome').step, 1); assert.equal(state('welcome').animationCount, 1);
     api.select('reading', host('welcome')); assert.equal(state('welcome').step, 0); assert.equal(state('welcome').animationCount, 0);
   });
-  check('快速切场景与线索每位置最多4个动画、后台不补播', () => {
+  check('快速切场景与线索每位置最多1个动画、后台不补播', () => {
     for (let index = 0; index < 20; index++) {
-      api.select(index % 5, host('welcome')); assert.ok(state('welcome').animationCount <= 4);
-      host('welcome').querySelectorAll('.ls-step')[index % 3].click(); assert.equal(state('welcome').animationCount, 2);
+      api.select(index % 5, host('welcome')); assert.ok(state('welcome').animationCount <= 1);
+      host('welcome').querySelectorAll('.ls-step')[index % 3].click(); assert.equal(state('welcome').animationCount, 1);
     }
     hidden = true; w.document.dispatchEvent(new w.Event('visibilitychange')); assert.equal(animations.size, 0);
     hidden = false; w.document.dispatchEvent(new w.Event('visibilitychange')); assert.equal(animations.size, 0);
@@ -298,6 +308,53 @@ try {
     region.dispatchEvent(new w.Event('pointerenter')); tab.focus(); assert.equal(rotationTimers().length, 0);
     region.dispatchEvent(new w.Event('pointerleave')); assert.equal(state('footer').pausedBy.includes('focus'), true); assert.equal(rotationTimers().length, 0);
     tab.blur(); assert.equal(rotationTimers().length, 1);
+  });
+  check('五场景内容条引用实际课程、讲义、公开问卷和Word示例', () => {
+    assert.ok(fixtures.includes('"文本分析与大模型"')); assert.ok(fixtures.includes('"实验报告：文本分类基线"'));
+    assert.ok(fixtures.includes('"第 3 周 · 文本表示与分类.pdf"')); assert.ok(fixtures.includes('"第 3–4 节"'));
+    assert.ok(knowledge.includes('词袋模型将文本映射到词频向量')); assert.ok(knowledge.includes('逆文档频率'));
+    assert.ok(artwork.includes('"课程复习计划"')); assert.ok(artwork.includes('office ? ".docx" : ".md"'));
+    for (const word of ['知识整理', '练习复盘', '成果检查']) assert.ok(artwork.includes(word + '：'));
+    assert.ok(surveyStory.includes('回放 30 秒问卷创建流程')); w.eval(surveyData);
+    assert.equal(w.__SJTU_SURVEY_DATA__.question_count, 22); assert.equal(w.__SJTU_SURVEY_DATA__.questions.length, 22);
+    const expected = {
+      prepare: ['文本分析与大模型', '实验报告：文本分类基线', '文本表示与分类 · 第 3–4 节'],
+      reading: ['第 3 周 · 文本表示与分类.pdf', '词袋模型将文本映射到词频向量', 'TF-IDF · 逆文档频率'],
+      assignment: ['实验报告：文本分类基线', '仅使用已嵌入的本机资料', '演示提交已验证（隔离状态）'],
+      outcome: [w.__SJTU_SURVEY_DATA__.questions[0].title, '30 秒问卷创建流程', w.__SJTU_SURVEY_DATA__.questions[2].title],
+      artwork: ['课程复习计划.docx', '知识整理 / 练习复盘 / 成果检查', '课程复习计划.docx']
+    };
+    for (const [scene, texts] of Object.entries(expected)) {
+      api.select(scene, host('welcome'));
+      for (let index = 0; index < 3; index++) {
+        host('welcome').querySelectorAll('.ls-step')[index].click();
+        assert.equal(state('welcome').preview.text, texts[index]);
+        assert.equal(host('welcome').querySelector('.ls-preview-text').textContent, texts[index]); noDone('welcome');
+      }
+    }
+    assert.equal(host('welcome').querySelectorAll('.ls-merge,.ls-clue').length, 0);
+    assert.equal(host('welcome').querySelectorAll('.ls-preview').length, 1);
+  });
+  check('附件预览只使用实际注入资源名称且安全显示文本', () => {
+    const name = '第 3 周 · 文本表示与分类.pdf'; assert.ok(fixtures.includes(JSON.stringify(name)));
+    w.__SJTU_LOCAL_RESOURCES__ = { resources: [{ name }] }; api.select('assignment', host('welcome'));
+    host('welcome').querySelectorAll('.ls-step')[1].click(); assert.equal(state('welcome').preview.text, name);
+    assert.equal(state('welcome').preview.kind, '附件示例'); assert.equal(state('welcome').preview.source, 'local-resource');
+    w.__SJTU_LOCAL_RESOURCES__ = { resources: [{ name: '<img src=x onerror=alert(1)>.pdf' }] };
+    host('welcome').querySelectorAll('.ls-step')[1].click(); assert.equal(host('welcome').querySelector('.ls-preview img'), null);
+    assert.equal(state('welcome').preview.text, '<img src=x onerror=alert(1)>.pdf');
+    delete w.__SJTU_LOCAL_RESOURCES__; host('welcome').querySelectorAll('.ls-step')[1].click();
+    assert.equal(state('welcome').preview.text, '仅使用已嵌入的本机资料');
+  });
+  check('只有内容条180ms过渡、正常结束清理且不抢焦点或滚动', () => {
+    let scrollCalls = 0; w.scrollTo = () => { scrollCalls++; }; w.Element.prototype.scrollIntoView = () => { scrollCalls++; };
+    const tab = host('welcome').querySelector('[role="tab"]'); tab.focus(); const focus = w.document.activeElement;
+    const count = motionCalls.length; api.select('artwork', host('welcome')); assert.equal(motionCalls.length, count + 1);
+    const animation = motionCalls.at(-1); assert.equal(animation.target, host('welcome').querySelector('.ls-preview'));
+    assert.equal(animation.options.duration, 180); assert.equal(animation.options.fill, 'none'); assert.equal(animation.frames.length, 2);
+    assert.equal(w.document.activeElement, focus); assert.equal(scrollCalls, 0);
+    assert.equal(animation.target.style.opacity, ''); assert.equal(animation.target.style.transform, '');
+    animation.finish(); assert.equal(state('welcome').animationCount, 0); tab.blur();
   });
   console.log(JSON.stringify({ status: 'passed', checkCount: passed.length, checks: passed,
     environment: 'jsdom、模拟时钟/IntersectionObserver/WAAPI，无浏览器或真实网络',

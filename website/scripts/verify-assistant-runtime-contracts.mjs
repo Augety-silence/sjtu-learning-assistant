@@ -48,9 +48,9 @@ function fixture() {
   scripts.forEach(source => win.eval(source));
   win.eval(`window.__ASSISTANT_RUNTIME_CONTRACTS__ = (function () {
     const shell = document.querySelector('.story-shell'), root = document.getElementById('root'), live = document.querySelector('.story-live');
-    const landing = null, modules = [{ id: 'assistant', title: 'AI 与作品', headline: '从问卷开始', description: '问卷默认介绍', scene: 'survey-story', scenes: [{ id: 'survey-story' }, { id: 'system-ai-artworks' }] }, { id: 'settings', scene: 'system-settings-ai', scenes: [] }];
+    const landing = null, modules = [{ id: 'assistant', title: 'AI 与作品', headline: '从问卷开始', description: '问卷默认介绍', scene: 'survey-story', scenes: [{ id: 'survey-story' }, { id: 'system-ai-artworks' }] }, { id: 'settings', scene: 'system-settings-ai', scenes: [] }, { id: 'cloud', scene: 'workflow-cloud-share', scenes: [] }, { id: 'knowledge', scene: 'product-knowledge', scenes: [] }];
     let active = null, closed = false, sequence = 0, readyTimer = 0, currentPage = null, frameDocument = null, manualCleanup = () => {};
-    const states = new Map(), taskBooks = new Map(), taskPlans = {};
+    const states = new Map(), taskBooks = new Map(), taskPlans = { cloud: ['workflow-cloud-share', [[0, 5], [6, 12], [15, 17]]], knowledge: ['product-knowledge', [[0, 3], [4, 8], [9, 11]]] };
     let taskRevision = 0, runningTask = null;
     const gallery = { pause() {}, select() {}, snapshot: () => ({ ready: false }) }, api = () => window.__SJTU_GALLERY__ || gallery, reduced = () => false;
     function listenManual() {}
@@ -65,7 +65,7 @@ function fixture() {
     }
     ${taskResolvers}
     ${contracts}
-    return { activate: (id, autoplay, force) => activate(modules.find(module => module.id === id), autoplay, force), halt: () => halt('离开当前视区', false), selectScene: scene => { states.get('assistant').scene = scene; activate(modules[0], false, true); }, setReady: doc => { frameDocument = doc; taskWatch('assistant', doc); }, taskSnapshot, taskPostcondition, taskPlan, taskFrameReady, taskCurrent, runTask, states, close: () => { for (const book of taskBooks.values()) book.cleanup?.(); closed = true; window.__SJTU_SURVEY_STORY__.cleanup(); } };
+    return { activate: (id, autoplay, force) => activate(modules.find(module => module.id === id), autoplay, force), halt: () => halt('离开当前视区', false), selectScene: scene => { states.get('assistant').scene = scene; activate(modules[0], false, true); }, setReady: (doc, id = 'assistant') => { frameDocument = doc; taskWatch(id, doc); }, taskSnapshot, taskPostcondition, taskPlan, taskFrameReady, taskCurrent, runTask, states, close: () => { for (const book of taskBooks.values()) book.cleanup?.(); closed = true; window.__SJTU_SURVEY_STORY__.cleanup(); } };
   }());`);
   const contract = win.__ASSISTANT_RUNTIME_CONTRACTS__, slot = contract.states.get('assistant').slot;
   // jsdom 无法产生 isTrusted 事件；只在测试边界代理其可信标志，原运行时判断保持原样。
@@ -81,12 +81,13 @@ function fixture() {
     target.removeEventListener = (type, handler, options) => nativeRemove(type, wrappers.get(handler) || handler, options);
   }
   trustTarget(slot);
-  function click(node, isTrusted = true) {
+  function emit(node, type, isTrusted = true) {
     assert.ok(node, '真实入口存在'); trusted = isTrusted;
-    try { node.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true })); }
+    try { node.dispatchEvent(new win.Event(type, { bubbles: true, cancelable: true })); }
     finally { trusted = false; }
   }
-  return { win, doc, contract, slot, story: win.__SJTU_SURVEY_STORY__, click, trustTarget, close: () => { contract.close(); dom.window.close(); } };
+  const click = (node, isTrusted = true) => emit(node, 'click', isTrusted);
+  return { win, doc, contract, slot, story: win.__SJTU_SURVEY_STORY__, click, emit, trustTarget, close: () => { contract.close(); dom.window.close(); } };
 }
 
 function artworkFixture({ failedStep = -1, missingExport = false } = {}) {
@@ -131,6 +132,17 @@ function artworkFixture({ failedStep = -1, missingExport = false } = {}) {
   f.win.__SJTU_TASK_GALLERY_MOUNT__ = makeInstance;
   f.contract.selectScene('system-ai-artworks'); f.contract.setReady(initial.doc);
   return { ...f, calls, instances, initial, card: () => initial.doc.querySelector('.ai-file-change') };
+}
+
+function knowledgeFixture() {
+  const f = fixture(), frame = f.doc.createElement('iframe'); frame.className = 'gallery-frame'; frame.dataset.ready = 'true'; f.doc.getElementById('root').append(frame);
+  const doc = frame.contentDocument;
+  doc.body.innerHTML = '<div id="root"><section class="compiled-knowledge" aria-busy="false"><form aria-label="知识点搜索"><input placeholder="课程名、知识点或公式关键词"><button type="submit" aria-label="搜索正文">搜索</button></form><nav class="v2-file-path">搜索结果</nav><button class="v2-knowledge-file-row"><mark class="content-search-hit" data-search-hit="old:0">文本表示</mark>旧结果</button></section></div>';
+  frame.contentWindow.HTMLElement.prototype.getBoundingClientRect = () => ({ width: 900, height: 700, top: 0, left: 0, right: 900, bottom: 700 });
+  f.trustTarget(doc);
+  f.win.__SJTU_GALLERY__ = { pause() {}, select() {}, snapshot: () => ({ id: 'product-knowledge', ready: true }) };
+  f.contract.activate('knowledge', false); f.contract.setReady(doc, 'knowledge');
+  return { ...f, inner: doc, input: doc.querySelector('input'), form: doc.querySelector('form'), button: doc.querySelector('form button'), browser: doc.querySelector('.compiled-knowledge'), row: doc.querySelector('.v2-knowledge-file-row') };
 }
 
 const results = {};
@@ -330,4 +342,64 @@ for (const options of [{ failedStep: 53 }, { missingExport: true }]) {
     results.manualObservationRejectsStaleOrUnmountedApp = 'passed';
   } finally { f.close(); }
 }
-console.log(JSON.stringify({ browserUsed: false, environment: 'extracted runtime contracts, real survey modules, artwork DOM and Gallery API boundary', results }));
+{
+  const f = fixture(), calls = [], copied = [];
+  try {
+    Object.defineProperty(f.win.navigator, 'clipboard', { value: { writeText: value => { copied.push(value); return Promise.resolve(); } }, configurable: true });
+    function mount(container) {
+      const frame = f.doc.createElement('iframe'); frame.className = 'gallery-frame'; frame.dataset.ready = 'true'; container.append(frame);
+      const doc = frame.contentDocument; doc.body.innerHTML = '<div id="root"><p>云盘</p></div>';
+      frame.contentWindow.HTMLElement.prototype.getBoundingClientRect = () => ({ width: 900, height: 700, top: 0, left: 0, right: 900, bottom: 700 });
+      f.trustTarget(doc);
+      const engine = {
+        scenes: [{ id: 'workflow-cloud-share', steps: Array.from({ length: 18 }, (_, index) => ({ label: `分享步骤 ${index}` })) }],
+        select() {}, pause() {}, snapshot: () => ({ id: 'workflow-cloud-share', ready: true }),
+        async run(scene, speed, { stepIndices }) {
+          calls.push({ indices: Array.from(stepIndices), hiddenPreparation: container.dataset.taskPreparation === 'true' });
+          if (stepIndices.includes(13)) await f.win.navigator.clipboard.writeText('https://example.invalid/share/demo');
+          if (stepIndices.includes(12)) doc.getElementById('root').innerHTML = '<div class="drive-share-body"><input readonly value="https://example.invalid/share/demo"></div>';
+          if (stepIndices.includes(17)) doc.getElementById('root').innerHTML = '<div class="drive-share-row">仿真分享</div>';
+          return Array.from(stepIndices, index => ({ label: `分享步骤 ${index}`, status: 'passed' }));
+        }
+      };
+      return { container, getApi: () => engine, dispose: () => container.remove(), doc };
+    }
+    const container = f.doc.createElement('div'); f.doc.getElementById('root').append(container);
+    const initial = mount(container); f.win.__SJTU_GALLERY__ = initial.getApi(); f.win.__SJTU_TASK_GALLERY_INSTANCE__ = initial; f.win.__SJTU_TASK_GALLERY_MOUNT__ = mount;
+    f.contract.activate('cloud', false); f.contract.setReady(initial.doc, 'cloud');
+    assert.equal((await f.contract.runTask('cloud', 2)).ok, true);
+    assert.deepEqual(calls, [{ indices: Array.from({ length: 13 }, (_, index) => index), hiddenPreparation: true }, { indices: [15, 16, 17], hiddenPreparation: false }], '独立管理分享仅准备必要前缀并在可见页面执行第三项');
+    assert.equal(copied.length, 0, '离屏准备不能写入系统剪贴板');
+    assert.deepEqual(Array.from(f.contract.taskSnapshot('cloud').tasks, row => row.ok), [false, false, true]);
+    results.cloudPreparationExcludesClipboardSideEffect = 'passed';
+  } finally { f.close(); }
+}
+for (const trigger of ['click', 'submit']) {
+  const f = knowledgeFixture();
+  try {
+    f.input.value = '文本表示'; f.emit(f.input, 'input');
+    assert.equal(f.contract.taskSnapshot('knowledge').tasks[0].ok, false, '仅输入查询且已有文件结果不能完成搜索');
+    f.emit(trigger === 'click' ? f.button : f.form, trigger);
+    assert.equal(f.contract.taskSnapshot('knowledge').tasks[0].ok, false, '提交后旧结果不能立即算新响应');
+    f.browser.setAttribute('aria-busy', 'true'); await settle();
+    f.row.innerHTML = '<mark class="content-search-hit" data-search-hit="new:0">文本表示</mark>新查询结果';
+    assert.equal(f.contract.taskSnapshot('knowledge').tasks[0].ok, false, '仍在加载的新匹配结果不提前完成');
+    f.browser.setAttribute('aria-busy', 'false'); await settle();
+    assert.deepEqual(Array.from(f.contract.taskSnapshot('knowledge').tasks, row => row.ok), [true, false, false], '可信提交的新匹配结果到达才完成第一项');
+    results[trigger === 'click' ? 'knowledgeClickWaitsForQueryResponse' : 'knowledgeEnterSubmitWaitsForQueryResponse'] = 'passed';
+  } finally { f.close(); }
+}
+for (const failure of ['untrusted', 'wrong-query', 'error']) {
+  const f = knowledgeFixture();
+  try {
+    f.input.value = '文本表示'; f.emit(f.form, 'submit', failure !== 'untrusted');
+    // 同一轮 MutationObserver 内发生完整加载周期，也必须准确核验结果。
+    f.browser.setAttribute('aria-busy', 'true');
+    if (failure === 'wrong-query') f.row.innerHTML = '<mark class="content-search-hit">其他查询</mark>';
+    if (failure === 'error') { const alert = f.inner.createElement('p'); alert.setAttribute('role', 'alert'); alert.textContent = '编译结果加载失败'; f.browser.append(alert); }
+    f.browser.setAttribute('aria-busy', 'false'); await settle();
+    assert.equal(f.contract.taskSnapshot('knowledge').tasks[0].ok, false, '程序提交、错误查询高亮或失败响应均不能完成');
+    results[`knowledgeRejects-${failure}`] = 'passed';
+  } finally { f.close(); }
+}
+console.log(JSON.stringify({ browserUsed: false, environment: 'extracted runtime contracts, real survey modules, artwork and knowledge DOM, Gallery API boundary', results }));
