@@ -32,8 +32,8 @@ from .campus_intent import shuiyuan_intent, SHUIYUAN_READ_TOOLS, shuiyuan_workfl
 from .campus_loss_guard import CampusLossGuard
 from .tool_budget import ToolCatalog, DISCOVER
 from .official_intent import official_query_plan, OFFICIAL_QUERY_GUIDANCE
-from .knowledge_route import KnowledgeRoute, EXAM_QUESTION, course_query_hint
-from .knowledge_evidence import ApplicationFacts, configuration_fact_question, assignment_subject, material_configuration_context, course_list_question, material_course_query
+from .knowledge_route import KnowledgeRoute, EXAM_QUESTION, PROJECT_QUESTION, course_query_hint
+from .knowledge_evidence import ApplicationFacts, configuration_fact_question, assignment_subject, material_configuration_context, course_list_question, course_deadlines_question, material_course_query
 from .prefetch_budget import COURSE_CONTEXT_RESERVE, MAX_PREFETCH_TOOL_CHARS, fit_prefetch_result
 
 MAX_STEPS = 6
@@ -576,6 +576,10 @@ class AgentLoop:
         elif assignment_subject(text):
             plans.append(('search_messages', {'query': assignment_subject(text), 'kind': 'assignment', 'limit': 20}))
             plans.append(('get_deadlines', {'hours': 24 * 90, 'limit': 30}))
+        elif (PROJECT_QUESTION.search(text) and 'read_course_file_text' in self.preset.allowed_tools
+                and 'read_course_file_text' in self.tools.names and 'list_courses' in self.preset.allowed_tools):
+            hint = course_query_hint(text)
+            plans.append(('list_courses', {'limit': 50, **({'query': hint} if hint else {})}))
         elif progress_query and "get_knowledge_status" in self.preset.allowed_tools and "get_knowledge_status" in self.tools.names:
             plans.append(("get_knowledge_status", {}))
         elif not external_only and "browse_knowledge_wiki" in self.preset.allowed_tools and "browse_knowledge_wiki" in self.tools.names:
@@ -589,7 +593,7 @@ class AgentLoop:
         if not material_query and not (app_help or config_requested or campus or official) and any(word in lowered for word in ("课程文件", "课件", "资料", "讲义", "文件")):
             plans.append(("get_material_tree", {"limit": 200}))
         if not (app_help or config_requested or campus or official) and any(word in lowered for word in ("截止日期", "截止", "ddl", "作业", "due")):
-            plans.append(("get_deadlines", {"hours": 24 * 90, "limit": 30}))
+            plans.append(("get_deadlines", {"hours": 24 * (14 if course_deadlines_question(text) else 90), "limit": 30}))
         if not (app_help or config_requested or campus or official) and any(word in lowered for word in ("消息", "邮件", "邮箱", "公告", "通知", "作业", "email", "message", "announcement", "assignment")):
             # 不支持模型工具调用时也按用户指定的来源和关键词读全库。
             # 引号内的原文优先，常见学习主题仅取用户实际写出的词。
@@ -621,7 +625,7 @@ class AgentLoop:
         authorized = set(self.preset.allowed_tools)
         if allowed_tools is not None:
             authorized.intersection_update(allowed_tools)
-        if (re.search(r'大作业|课程项目|小组项目|\bproject\b', text, re.I)
+        if (PROJECT_QUESTION.search(text)
                 and {'read_course_file_text', 'read_compiled_knowledge'} & authorized & self.tools.names):
             # 项目原文可读时先定位；保留消息工具权限供缺少原文或读取失败时降级。
             plans = [(name, args) for name, args in plans if name not in {'search_messages', 'get_deadlines'}]
@@ -903,9 +907,9 @@ class AgentLoop:
                          if m.get('role') == 'user' and isinstance(m.get('content'), str)
                          and m['content'].strip() != user_text.strip()), '')
         if (re.match(r'^(?:我说|我是说|我指|说的是)', user_text.strip()) and re.search(r'那门|这门|课程', user_text)
-                and re.search(r'大作业|课程项目|\bproject\b', previous, re.I)):
+                and PROJECT_QUESTION.search(previous)):
             return previous[:2000] + '\n课程澄清：' + user_text
-        if _knowledge_format_followup(user_text) and (configuration_fact_question(previous) or assignment_subject(previous)):
+        if _knowledge_format_followup(user_text) and (configuration_fact_question(previous) or assignment_subject(previous) or course_list_question(previous)):
             return previous[:2000] + '\n追问：' + user_text
         if _knowledge_progress_question(previous):
             if _knowledge_format_followup(user_text):
@@ -1254,7 +1258,8 @@ class AgentLoop:
             if value.kind == 'assignment_read':
                 return tuple(n for n in baseline_allowed if n in {'search_messages', 'get_message_detail', 'get_deadlines', 'list_courses'})
             if value.kind == 'course_list':
-                return tuple(n for n in baseline_allowed if n == 'list_courses')
+                return tuple(n for n in baseline_allowed if n == 'list_courses'
+                             or n == 'get_deadlines' and course_deadlines_question(value.query))
             if value.kind == 'material_read':
                 return tuple(n for n in baseline_allowed if n in {'list_courses', 'get_material_tree', 'get_system_config'})
             if value.web_only:
@@ -1279,7 +1284,7 @@ class AgentLoop:
                 return False
             named = any((item.get('name') or item.get('course_name') or item.get('course') or '') in text
                         for item in known_courses if item.get('name') or item.get('course_name') or item.get('course'))
-            return bool(re.search(r'大作业|课程项目|小组项目', text)
+            return bool(PROJECT_QUESTION.search(text)
                         or (course_query_hint(text) or named)
                         and (EXAM_QUESTION.search(text)
                              or re.search(r'是什么|怎么|如何|为什么|解释|证明|推导|例子|比较|计算|总结|归纳|关系', text)))
@@ -1346,7 +1351,7 @@ class AgentLoop:
         if scope.kind == 'assignment_read':
             base_system = ('本轮读取用户指定作业：先 search_messages(kind=assignment) 定位，get_message_detail 读取其正文，'
                 'get_deadlines 核对截止。同名作业先按课程澄清；不能用其他课件或课程项目文件代替。\n' + base_system)
-        if re.search(r'大作业|课程项目|小组项目|\bproject\b', effective_question, re.I) and scope.kind in {'local', 'default'}:
+        if PROJECT_QUESTION.search(effective_question) and scope.kind in {'local', 'default'}:
             base_system = ('先定位用户课程及课程项目文件，优先读取标题对应的原文件并按 next_page 续读。'
                 '课程介绍和其他作业不能代替项目正文；提交方式和截止必须来自该项目，未明确的截止不要猜。'
                 '项目原文件缺失、不可读或无读取权限时，可用 search_messages 和 get_message_detail '
@@ -1657,6 +1662,11 @@ class AgentLoop:
         step = 0
         while step < step_limit:
             apply_steering()
+            terminal_fact = application_facts.terminal_answer(self.reply_language)
+            if terminal_fact:
+                if steering_control is not None and not steering_control.seal_if_idle():
+                    continue
+                return finish(terminal_fact, None, 'completed', step)
             if scope.web_only and (not scope.query or not allowed_tools):
                 reason = ('请提供要在线检索的对象或关键词。' if not scope.query else
                           '资料库助手仅读取本地资料，请切换综合助手进行在线搜索。' if self.preset.id == 'knowledge' else
@@ -1821,10 +1831,15 @@ class AgentLoop:
                 reasoning_parts.append(reasoning.strip())
             tool_calls = completion.get("tool_calls") or []
             preferred_original = knowledge_route.next_project_read()
+            preferred_catalog = knowledge_route.next_project_catalog()
             if preferred_original and not finalizing:
                 # 已由本轮课程文件目录唯一定位，先取项目原文，减少无关课程介绍和作业查询。
                 tool_calls = [dict(id=f'project-priority-{step}', type='function', function=dict(
                     name='read_course_file_text', arguments=json.dumps(preferred_original, ensure_ascii=False)))]
+            elif preferred_catalog and not finalizing:
+                name, arguments = preferred_catalog
+                tool_calls = [dict(id=f'project-catalog-{step}', type='function', function=dict(
+                    name=name, arguments=json.dumps(arguments, ensure_ascii=False)))]
             library_workflow_call = None
             content = completion.get("content")
             metadata = completion.get("response_metadata")

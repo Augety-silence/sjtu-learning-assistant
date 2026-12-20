@@ -15,10 +15,14 @@ SEARCH_FALLBACKS = frozenset({
 })
 
 EXAM_QUESTION = re.compile(r'考不考|会不会考|(?:会|要|必)考|考[吗嘛么]|考试|考点|考核范围|不考')
+PROJECT_QUESTION = re.compile(r'大作业|课程项目|小组项目|(?<![A-Za-z])projects?(?![A-Za-z])', re.I)
 
 
 def course_query_hint(question):
     """只使用用户明确写在主题前的课程名，不猜测或替换课程名称。"""
+    project = re.match(r'^\s*(.{2,32}?)的\s*(?:group\s*)?projects?(?![A-Za-z])', question, re.I)
+    if project:
+        return project[1].strip()
     match = re.match(r'^\s*([^\s:：，,。？！?!]{2,32})\s+\S', question)
     if (EXAM_QUESTION.search(question) and match
             and match[1] not in {'请问', '帮我', '这个', '这些', '这门', '今天', '明天', '看看'}):
@@ -55,17 +59,35 @@ class KnowledgeRoute:
         self.message_candidates = {}
         self.message_reads = {}
         self.message_attempts = set()
+        self.file_catalog_scopes = set()
 
     def bind_target(self, question):
         self.target_question = question
         self.engaged = True
 
     def project_question(self):
-        return bool(re.search(r'大作业|课程项目|小组项目|\bproject\b', self.target_question, re.I))
+        return bool(PROJECT_QUESTION.search(self.target_question))
+
+    def next_project_catalog(self):
+        if not self.target_question or not self.project_question() or self.project_reads():
+            return None
+        matching = [course for course in self.courses.values() if self.matches_target(course)]
+        if len(matching) != 1 or 'read_course_file_text' not in self.available:
+            return None
+        course = matching[0]['course_id']
+        if str(course) in self.file_catalog_scopes:
+            return None
+        if 'list_course_files' in self.available:
+            return 'list_course_files', dict(course_id=course, limit=50)
+        if 'search_course_files' in self.available:
+            title = re.search(r'(?:group\s+)?projects?(?![A-Za-z])', self.target_question, re.I)
+            return 'search_course_files', dict(course_id=course, query=title[0] if title else '项目', limit=50)
+        return None
 
     def file_score(self, item):
         name = str(item.get('name') or item.get('title') or item.get('citation') or '')
         stem = re.sub(r'\.(?:pptx?|pdf|docx?|md|txt)$', '', name, flags=re.I).strip()
+        stem = re.sub(r'[+\s]+', ' ', stem)
         if len(stem) >= 3 and stem.casefold() in self.target_question.casefold():
             return 3
         if re.search(r'课程介绍|课程简介|教学大纲|syllabus|course\s+intro|项目案例|项目示例', name, re.I):
@@ -90,11 +112,14 @@ class KnowledgeRoute:
         if not self.project_question() or any(self.evidence.complete(identity) for identity in self.project_reads()):
             return None
         candidates = self.preferred_files()
-        if len(candidates) != 1 or 'read_course_file_text' not in self.available:
+        titles = {re.sub(r'[+\s]+', ' ', str(item.get('name') or item.get('title') or '')).casefold()
+                  for item in candidates}
+        if not candidates or len(titles) != 1 or 'read_course_file_text' not in self.available:
             return None
-        source = str(candidates[0]['source_id'])
-        if source in self.failed_file_sources:
+        candidate = next((item for item in candidates if str(item['source_id']) not in self.failed_file_sources), None)
+        if candidate is None:
             return None
+        source = str(candidate['source_id'])
         pages = self.raw_pages.get(source, {})
         cursor = 1
         for begin, item in sorted(pages.items()):
@@ -114,7 +139,7 @@ class KnowledgeRoute:
             return False
         if any(item.get(key) for key in ('course_name', 'course')) and not self.matches_target(item):
             return False
-        return (bool(re.search(r'大作业|课程项目|小组项目|\bproject\b', str(item.get('title') or ''), re.I))
+        return (bool(PROJECT_QUESTION.search(str(item.get('title') or '')))
                 and (self.matches_target(item) or any(self.matches_target(course)
                      and str(course.get('name') or course.get('course_name') or '') in text
                      for course in self.courses.values())))
@@ -308,20 +333,41 @@ class KnowledgeRoute:
             return content
         original = ('\n'.join(item['body'] for item in self.message_reads.values()) if messages else
                     '\n'.join(text for identity in identities for _, text, _ in self.evidence.segments(identity)))
-        date = re.compile(r'(?:20\d{2}[年/.-])?\d{1,2}[月/.-]\d{1,2}日?')
-        dates = {re.sub(r'\D', '', value) for value in date.findall(original)}
-        kept, removed = [], False
+        date = re.compile(r'(?:(20\d{2})[年/.-])?(\d{1,2})[月/.-](\d{1,2})日?')
+        dates = {}
+        for match in date.finditer(original):
+            dates.setdefault((int(match[2]), int(match[3])), []).append(match)
+        def grounded_date(match):
+            candidates = dates.get((int(match[2]), int(match[3])), [])
+            exact = next((item for item in candidates if item[1] == match[1]), None)
+            yearless = next((item for item in candidates if item[1] is None), None)
+            return exact[0] if exact else yearless[0] if yearless else None
+        kept = []
         for clause in re.split(r'(?<=[。！？!?；;\n])', content):
             other = re.search(r'第[一二三四五六七八九十\d]+次作业', clause)
             unsupported_date = (re.search(r'截止|deadline|\bDDL\b|due', clause, re.I)
-                and any(re.sub(r'\D', '', value) not in dates for value in date.findall(clause)))
-            if other and other[0] not in self.target_question or unsupported_date:
-                removed = True
-            else:
-                kept.append(clause)
+                and any(grounded_date(value) is None for value in date.finditer(clause)))
+            if not (other and other[0] not in self.target_question or unsupported_date):
+                kept.append(date.sub(lambda match: grounded_date(match) or match[0], clause))
         answer = ''.join(kept).strip()
-        if removed:
-            answer += '\n已读项目' + ('消息' if messages else '正文') + '未明确支持该截止日期，不能用其他作业的日期代替。'
+        if (len(self.target_question) <= 180 and re.search(r'提交|咋交|怎么交|如何交', self.target_question)
+                and not re.search(r'详细|逐条|完整总结|全部要求', self.target_question)):
+            # 简短提交问题直接摘取本轮项目原文相关句，避免复述旧答案和附带长篇项目说明。
+            sentences = [piece.strip(' *#-_\t') for piece in re.split(r'(?<=[。！？!?；;])|\n+', original)]
+            relevant = [piece for piece in sentences if piece and not re.match(r'^[【\[]?第\s*\d+\s*页', piece)
+                        and re.search(r'提交|上交|发送|邮件|邮箱|@|\bsubmit|\bsend|\be-?mail|截止|\bdeadline|\bdue\b', piece, re.I)]
+            if relevant:
+                selected, size = [], 0
+                for piece in relevant:
+                    if piece in selected or len(piece) > 400 or size + len(piece) > 500:
+                        continue
+                    selected.append(piece); size += len(piece)
+                    if len(selected) >= 4:
+                        break
+                if selected:
+                    answer = '\n'.join(selected)
+            elif len(answer) > 500:
+                answer = '\n'.join(piece for piece in answer.splitlines() if piece.strip())[:450].rsplit('。', 1)[0] + '。'
         if messages:
             answer += '\n依据本轮已读项目消息；项目原课件尚未核验。'
         return answer
@@ -354,6 +400,8 @@ class KnowledgeRoute:
             elif previous and args.get('offset') == previous.get('next_offset'):
                 self.message_reads[ref] = dict(result, body=previous['body'] + result['body'])
         elif name in {'list_course_files', 'search_course_files', 'get_material_tree'}:
+            if args.get('course_id') is not None:
+                self.file_catalog_scopes.add(str(args['course_id']))
             for item in [*result.get('items', []), *result.get('files', [])]:
                 if not isinstance(item, dict):
                     continue

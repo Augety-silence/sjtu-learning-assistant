@@ -684,8 +684,9 @@ def test_progress_each_turn_reads_a_new_snapshot_and_reports_unknown_coverage():
     status_calls = []
     def provider():
         status_calls.append(True)
-        return dict(readonly=True, status='ready', md=dict(courses=dict(completed=104, pending=1)),
-            transcripts=dict(completed=267, pending=250), asr=dict(counts=dict(completed=4,
+        return dict(readonly=True, status='ready', md=dict(courses=dict(completed=104, pending=1, ai_failed=7),
+                current_term=dict(completed=104, failed=2, unsupported=4, counts_complete=False)),
+            transcripts=dict(completed=267, unavailable=250), asr=dict(counts=dict(completed=4,
                 skipped_source_text=267, school_waiting=1), coverage_complete=False),
             evidence_limits=dict(activity_change_verified=False, worker_health_verified=False))
     registry = ReadOnlyToolRegistry(None, compiled_knowledge=SimpleNamespace(compilation_status=lambda:
@@ -704,6 +705,91 @@ def test_progress_each_turn_reads_a_new_snapshot_and_reports_unknown_coverage():
     assert all(claim not in result.content for claim in ('基本没动', '只有1', '没卡死'))
     assert '校方等待 1' in result.content and '267' in result.content and '未知' in result.content
     assert '后台健康尚未核实' in result.content and '不能证明全量覆盖' in result.content
+    assert 'Markdown AI 失败 7' in result.content and '当前学期 Markdown 失败 2' in result.content
+    assert '校方字幕不可用 250' in result.content and '当前学期 Markdown 不支持 4' in result.content
+
+
+def test_on_demand_english_project_ignores_old_answer_and_reads_real_file(service, tmp_path):
+    from datetime import datetime, timezone
+    from pptx import Presentation
+    from sqlalchemy.orm import Session
+    from sjtu_learning_assistant.models import Course, CourseFile
+    deck = Presentation()
+    for index in range(3):
+        slide = deck.slides.add_slide(deck.slide_layouts[1])
+        slide.shapes.title.text = f'第{index + 1}页'
+        slide.placeholders[1].text = ('提交方式：发送邮件到project@example.test。截止：1月8日。'
+                                     if index == 2 else '课程项目背景。')
+    path = tmp_path / 'Group Project.pptx'; deck.save(path)
+    with Session(service.engine) as session, session.begin():
+        course = Course(source_id='TA1', name='文本分析与大模型', course_code='TA', term_name='秋', raw_data={})
+        session.add(course); session.flush()
+        session.add(CourseFile(source_id='project-new', course_id=course.id, display_name=path.name,
+            local_path=None, last_seen_at=datetime.now(timezone.utc), raw_data={}))
+        session.add(CourseFile(source_id='project-copy', course_id=course.id, display_name='Group+Project.pptx',
+            local_path=None, last_seen_at=datetime.now(timezone.utc), raw_data={}))
+    reads = []
+    def resolver(source):
+        reads.append(source); return path
+    registry = ReadOnlyToolRegistry(service.engine, course_file_loader=resolver)
+    course_queries = []; listed_courses = []
+    actual_courses = registry._handlers['list_courses']
+    def trace_courses(args):
+        course_queries.append(dict(args)); result, summary = actual_courses(args)
+        listed_courses.append(result); return result, summary
+    registry._handlers['list_courses'] = trace_courses
+    class Client:
+        def __init__(self): self.requests = []
+        def chat_completion(self, messages, **options):
+            self.requests.append(json.loads(json.dumps(messages)))
+            assert 'old-answer@example.test' not in json.dumps(messages, ensure_ascii=False)
+            return dict(content='Group Project没下载，无法读取。刚才完整读过41页，请手动下载。截止2027-01-08。' + ''.join(f'说明{index}。' for index in range(200)))
+    question = ordinary_question('on_demand_file')
+    client = Client()
+    result = AgentLoop(client, registry, AgentPreset('general', '测试', '',
+        ('list_courses', 'list_course_files', 'read_course_file_text', 'search_messages', 'get_deadlines'), '')).run(
+        [dict(role='user', content='文本分析大作业咋交'), dict(role='assistant', content='old-answer@example.test，截止2027-01-08'),
+         dict(role='user', content=question)], user_text=question, max_tokens=500, temperature=0)
+    assert result.status == 'completed' and reads == ['project-new'], json.dumps((result.content, result.tool_runs), ensure_ascii=False)
+    assert 'project@example.test' in result.content and '1月8日' in result.content
+    assert not any(word in result.content for word in ('无法读取', '手动下载', '41页', '2027-01-08', '未明确支持'))
+    assert len(result.content) < 450
+    assert [row['tool_name'] for row in result.tool_runs] == ['list_courses', 'list_course_files', 'read_course_file_text']
+    assert course_queries == [dict(limit=50, query='文本分析')]
+
+
+def test_project_real_yearless_deadline_is_supported_without_inventing_year():
+    from sjtu_learning_assistant.agent_runtime.knowledge_route import KnowledgeRoute
+    route = KnowledgeRoute(('list_courses', 'read_course_file_text'))
+    route.bind_target('文本分析大作业提交办法呢')
+    route.observe('list_courses', {}, dict(items=[dict(name='文本分析', term_id='t', course_id='TA')]))
+    route.observe('read_course_file_text', dict(source_id='p'), dict(source_id='p', name='Group Project.pptx',
+        course='文本分析', status='ready', start_page=1, end_page=1, unit_count=1, next_page=None,
+        text='【第1页】\n提交：邮件发送到project@example.test。截止：1月8日。'))
+    answer = route.ground_project_answer('提交到Canvas，2027-01-08截止。第三次作业2027-01-08截止。' + '无关说明。' * 200)
+    assert '1月8日' in answer and 'project@example.test' in answer and len(answer) < 150
+    assert not any(word in answer for word in ('2027', 'Canvas', '第三次作业', '未明确支持'))
+
+
+@pytest.mark.parametrize('identity', ['material_folder', 'legacy_layout_read'])
+def test_material_complete_exact_zero_finishes_without_model_or_wide_retry(service, identity):
+    registry = ReadOnlyToolRegistry(service.engine, system_config=service._system_config_changes())
+    actual = registry._handlers['list_courses']; queries = []
+    def courses(args):
+        queries.append(dict(args)); return actual(args)
+    registry._handlers['list_courses'] = courses
+    class Client:
+        def chat_completion(self, messages, **options):
+            raise AssertionError('完整精确空态不应继续发模型请求')
+    question = ordinary_question(identity)
+    result = AgentLoop(Client(), registry, AgentPreset('general', '测试', '',
+        ('list_courses', 'get_material_tree', 'get_system_config', 'campus_web_status'), '')).run(
+        [dict(role='user', content=question)], user_text=question, max_tokens=500, temperature=0)
+    assert result.status == 'completed' and '未命中' in result.content
+    assert '磁盘原件和校方同步尚未核实' in result.content
+    assert queries == [dict(query='固定收益证券分析', limit=50)]
+    assert all(row['status'] == 'ok' for row in result.tool_runs)
+    assert not any(row['tool_name'] in {'get_material_tree', 'campus_web_status'} for row in result.tool_runs)
 
 
 @pytest.mark.parametrize('identity', ['material_folder', 'legacy_layout_read'])
@@ -743,7 +829,8 @@ def test_material_requests_query_exact_course_and_only_current_registered_metada
     if identity == 'legacy_layout_read': assert 'get_system_config' in names
 
 
-def test_current_term_course_list_reads_all_catalog_pages_then_exact_term(service):
+@pytest.mark.parametrize('case_id', ['course_list', 'short_steering'])
+def test_current_term_course_list_reads_all_catalog_pages_then_exact_term(service, case_id):
     from sqlalchemy.orm import Session
     from sjtu_learning_assistant.models import Course
     with Session(service.engine) as session, session.begin():
@@ -757,16 +844,32 @@ def test_current_term_course_list_reads_all_catalog_pages_then_exact_term(servic
     def courses(args):
         queries.append(dict(args)); return actual(args)
     registry._handlers['list_courses'] = courses
+    deadline_calls = []
+    def deadlines(args):
+        deadline_calls.append(dict(args))
+        return dict(items=[dict(title=f'近期作业{index}', due_at=f'2026-12-{24 + index}') for index in range(3)]), dict(count=3)
+    registry._handlers['get_deadlines'] = deadlines
+    question = ordinary_question(case_id)
+    session_id, task_id, control = start(service, question)
+    submitted = []
     class Client:
         def chat_completion(self, messages, **options):
+            assert {item['function']['name'] for item in options.get('tools', [])} <= {'list_courses', 'get_deadlines'}
+            if case_id == 'short_steering' and not submitted:
+                submitted.append(service.ai_chat_steer(session_id, task_id, '先只说结论，短点', 'short-course-list'))
             return dict(content='当前8门，已全部列出。')
-    question = ordinary_question('course_list')
-    result = AgentLoop(Client(), registry, AgentPreset('general', '测试', '', ('list_courses',), '')).run(
-        [dict(role='user', content=question)], user_text=question, max_tokens=500, temperature=0)
-    assert result.status == 'completed' and '（8）' in result.content
+    result = AgentLoop(Client(), registry, AgentPreset('general', '测试', '', ('list_courses', 'get_deadlines', 'campus_web_status'), '')).run(
+        [dict(role='user', content=question)], user_text=question, max_tokens=500, temperature=0, steering_control=control)
+    assert result.status == 'completed' and ('（8）' in result.content or '（8门）' in result.content)
     assert any(args.get('offset') == 50 for args in queries)
     assert queries[-1].get('term_id') == 'term:30'
     assert '课程8' not in result.content and '课程7' in result.content
+    if case_id == 'short_steering':
+        assert submitted and len(deadline_calls) == 1
+        assert all(f'近期作业{index}' in result.content for index in range(3))
+        assert len(result.content) < 350
+    else:
+        assert not deadline_calls
 
 
 def test_unrelated_raw_course_intro_cannot_complete_project():

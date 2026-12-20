@@ -48,8 +48,12 @@ def assignment_subject(text):
 
 
 def course_list_question(text):
-    return bool(not re.search(r'资料|课件|讲义|作业|考试|提交|下载|选课', text)
-        and re.search(r'列.{0,20}课|课程(?:列表|目录)|(?:本|这|当前)学期.{0,20}(?:什么|哪些|有啥|有哪些|都有啥).{0,6}课', text))
+    return bool(not re.search(r'资料|课件|讲义|考试|提交|下载|选课', text)
+        and re.search(r'列.{0,20}课|课程(?:列表|目录)|(?:本|这|当前)学期.{0,20}(?:什么|哪些|有啥|有哪些|都有啥|都啥|啥).{0,6}课', text))
+
+
+def course_deadlines_question(text):
+    return course_list_question(text) and bool(re.search(r'作业|截止|\bddl\b', text, re.I))
 
 
 def material_course_query(text):
@@ -137,6 +141,8 @@ class ApplicationFacts:
                         terms = {row['term_id'] for row in course.get('items', []) if row['course_id'] in ids}
                 if len(terms) == 1:
                     return 'list_courses', {'term_id': next(iter(terms)), 'limit': 50}
+            if course_deadlines_question(self.question) and 'get_deadlines' not in self.results:
+                return 'get_deadlines', {'hours': 24 * 14, 'limit': 10}
         if self.kind == 'material_read':
             if material_configuration_context(self.question) and 'get_system_config' not in self.results:
                 return 'get_system_config', {}
@@ -175,6 +181,15 @@ class ApplicationFacts:
                     return 'get_message_detail', {'kind': 'assignment', 'ref': ref, 'offset': following}
         return None
 
+    def terminal_answer(self, language='auto'):
+        """准确课程元数据已完整返回空态时，不再交给模型试探宽查询。"""
+        course = self.results.get('list_courses', {})
+        if (self.kind == 'material_read' and self.course_args.get('query') == material_course_query(self.question)
+                and type(course.get('count')) is int and course.get('count') == 0 and course.get('items') == []
+                and course.get('next_offset') is None and not course.get('truncated')):
+            return self.final_answer('', language)
+        return None
+
     def final_answer(self, content, language='auto'):
         if self.kind == 'course_list':
             result = self.results.get('list_courses', {})
@@ -184,6 +199,12 @@ class ApplicationFacts:
             heading = '本轮本地登记课程' if language != 'en' else 'Courses registered locally in this query'
             rows = [str(item.get('name')) + (' · ' + str(item['term']) if not result.get('term_id') and item.get('term') else '')
                     for item in items if isinstance(item.get('name'), str)]
+            if course_deadlines_question(self.question):
+                deadlines = self.results.get('get_deadlines', {}).get('items', [])
+                entries = [str(item.get('title') or '未命名作业') + '：' + str(item.get('due_at') or '截止未提供')
+                           for item in deadlines[:5]]
+                return f'本学期课程（{len(rows)}门）：' + '、'.join(rows) + '。\n近期作业：' + (
+                    '；'.join(entries) if entries else '本次查询范围内没有登记的截止记录') + '。'
             return heading + f'（{len(rows)}）：\n' + '\n'.join('- ' + row for row in rows)
         if self.kind == 'material_read':
             query = material_course_query(self.question)
@@ -218,6 +239,17 @@ class ApplicationFacts:
                 if waiting is not None:
                     unit = ('pending sources ' if label == 'Wiki' else 'pending ') if language == 'en' else ('待发布来源 ' if label == 'Wiki' else '待处理 ')
                     pending.append(f'{display} ' + unit + str(waiting))
+            md = automatic.get('md') or {}
+            extra = [((md.get('courses') or {}), 'ai_failed', 'Markdown AI 失败', 'Markdown AI failed'),
+                     ((md.get('courses') or {}), 'failed', 'Markdown 失败', 'Markdown failed'),
+                     ((md.get('current_term') or {}), 'failed', '当前学期 Markdown 失败', 'Current-term Markdown failed'),
+                     ((md.get('current_term') or {}), 'unsupported', '当前学期 Markdown 不支持', 'Current-term Markdown unsupported'),
+                     ((automatic.get('transcripts') or {}), 'unavailable', '校方字幕不可用', 'School subtitles unavailable'),
+                     ((automatic.get('transcripts') or {}), 'failed', '字幕失败', 'Subtitles failed')]
+            for group, key, label, english in extra:
+                value = count(group, key)
+                if value is not None:
+                    pending.append(f'{english if language == "en" else label} {value}')
             asr = (automatic.get('asr') or {}).get('counts') or {}
             done = count(asr, 'completed')
             if done is not None:
