@@ -251,6 +251,62 @@ def _single_library_write_request(text: str) -> bool:
             and len(seats) <= 1 and not re.search(r'和.{0,8}(?:预约|取消|预订|查)', text))
 
 
+def _library_cancel_workflow_call(text, runs, conversation, local_now):
+    """补齐模型漏掉的单目标取消步骤；仍经过原提议及确认接口。"""
+    from .facilities_intent import library_write_requested, library_booking_date
+    current = text.rsplit('\n当前指令：', 1)[-1].split('\n本轮用户确认：', 1)[0]
+    if library_write_requested(text) != 'cancel' or not _single_library_write_request(current):
+        return None
+    identities = set(re.findall(r'(?:编号|预约号|booking_id|预约)\s*([0-9]{1,20})', current, re.I))
+    day = library_booking_date(text, local_now)
+    if len(identities) != 1 or not day or any(
+            row.get('tool_name') == 'propose_campus_library_cancel' for row in runs):
+        return None
+    identity = next(iter(identities))
+    queries = [row for row in runs if row.get('tool_name') == 'campus_library_query']
+    if not queries:
+        return 'campus_library_query', dict(action='bookings', date=day)
+    latest = queries[-1]
+    if latest.get('status') != 'ok' or (latest.get('result_summary', {}).get('action')
+            or latest.get('arguments_summary', {}).get('action')) != 'bookings':
+        return None
+    call_id = latest.get('call_id')
+    if not call_id:
+        return None
+    response = next((message for message in reversed(conversation)
+                     if message.get('role') == 'tool' and message.get('tool_call_id') == call_id
+                     and message.get('name') == 'campus_library_query'), None)
+    request = next((call for message in reversed(conversation) if message.get('role') == 'assistant'
+                    for call in message.get('tool_calls', []) if call.get('id') == call_id), None)
+    try:
+        result = json.loads(response['content']) if response else {}
+        args = json.loads(request['function']['arguments']) if request else {}
+    except (KeyError, TypeError, ValueError):
+        return None
+    if (not isinstance(result, dict) or not isinstance(args, dict)
+            or args.get('profile', 'default') != 'default'
+            or result.get('status') != 'ready' or result.get('action') != 'bookings'
+            or result.get('date') != day or result.get('source') != 'library_platform_api'
+            or any(result.get(field) is not True for field in ('verified', 'auth_verified', 'complete_verified'))
+            or result.get('has_more') is not False or not isinstance(result.get('items'), list)):
+        return None
+    matches = [row for row in result['items'] if isinstance(row, dict)
+               and row.get('booking_id') == identity and row.get('date') == day]
+    if len(matches) != 1:
+        return None
+    target = matches[0]
+    if target.get('cancellable') is not True and target.get('endable') is not True:
+        return None
+    times = re.findall(r'(?<!\d)(?:[01]\d|2[0-3]):[0-5]\d(?!\d)', current)
+    if times and times != [target.get('start_time'), target.get('end_time')]:
+        return None
+    required = ('date', 'start_time', 'end_time', 'seat', 'seat_id', 'area_id')
+    if any(not isinstance(target.get(key), str) or not target[key].strip() for key in required):
+        return None
+    return 'propose_campus_library_cancel', dict(booking_id=identity,
+        **{key: target[key] for key in (*required, 'area') if key in target})
+
+
 @dataclass(frozen=True)
 class AgentResult:
     content: str
@@ -1443,6 +1499,7 @@ class AgentLoop:
             if isinstance(reasoning, str) and reasoning.strip():
                 reasoning_parts.append(reasoning.strip())
             tool_calls = completion.get("tool_calls") or []
+            library_workflow_call = False
             content = completion.get("content")
             metadata = completion.get("response_metadata")
             truncated = isinstance(metadata, dict) and metadata.get("finish_reason") == "length"
@@ -1529,7 +1586,19 @@ class AgentLoop:
                     and row['result_summary'].get('absence_verified') is True
                     and row['result_summary'].get('booking_id') in requested_ids
                     for row in relevant)
-                if write and not success and not awaiting_review and not absent:
+                if write == 'cancel' and not success and not absent and not finalizing:
+                    planned = _library_cancel_workflow_call(scope.query, runs, conversation, self._local_now())
+                    if planned and planned[0] in allowed_tools and planned[0] in self.tools.names:
+                        # 用户已明确取消；将缺失步骤送入同一执行、提议及确认门禁，
+                        # 不受模型反复结束影响，也不重放任何已提议的写操作。
+                        name, arguments = planned
+                        tool_calls = [dict(id=f'library-cancel-workflow-{step}', type='function',
+                            function=dict(name=name, arguments=json.dumps(arguments, ensure_ascii=False)))]
+                        content = segment = '通过能力接口核验并处理本轮明确取消的预约。'
+                        library_workflow_call = True
+                        if event_callback is not None:
+                            event_callback('response_reset', {})
+                if not tool_calls and write and not success and not awaiting_review and not absent:
                     if campus_repairs < 2 and not finalizing:
                         campus_repairs += 1
                         conversation.extend([{'role': 'assistant', 'content': segment[:1200]},
@@ -1873,6 +1942,8 @@ class AgentLoop:
                 # 时间和调用身份随最终轨迹落盘，重开会话后仍可核对每一步。
                 runs[-1].update(call_id=call_id, started_at=tool_started_at,
                                 created_at=self._local_now().isoformat())
+                if library_workflow_call:
+                    runs[-1].update(phase='workflow', reason='authorized_library_cancel')
                 tool_content = json.dumps(tool_result, ensure_ascii=False, separators=(",", ":"))
                 # 按 Agent 本地预算追加，始终保留 tool_call_id 配对。
                 if scope.kind in {"campus_web", "campus_survey"} and (name == "campus_web_read" or tool_result.get("execution",{}).get("page")):

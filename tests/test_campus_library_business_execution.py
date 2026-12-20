@@ -650,6 +650,49 @@ def test_followup_restores_persisted_cancel_task_after_restart_without_new_guard
     assert previous['execution_results'][0]['booking_id']=='987654' and previous['execution_results'][0]['cancelled']
 
 
+def persisted_reserve_driver(tmp_path):
+    value, bridge, snapshot, session, target = resume_driver(tmp_path, date_offset=1)
+    target = dict(target, scenario='library_today_reserve')
+    target.pop('booking_id')
+    (tmp_path / MARKER).write_text(json.dumps(target))
+    receipt = snapshot['events'][1]['payload']['receipt']
+    receipt.update(id='web-reserve', action='library_reserve', business_status='approved', ended=False)
+    session['messages'][0]['content'] = build_prompt(target)
+    proof = dict(receipt, status='applied', source='library_platform_api', proposal_id='web-reserve',
+                 submitted=True, reserved=True)
+    snapshot['events'].append(dict(kind='tool', payload=dict(
+        tool_name='propose_campus_library_reserve', result_summary=proof)))
+    return value, bridge, snapshot, proof
+
+
+def test_restart_cancel_followup_preserves_proven_new_reservation(tmp_path):
+    value, bridge, snapshot, proof = persisted_reserve_driver(tmp_path)
+    task = value('test_ai_library_business_followup', dict(task_id='persisted-task', stage='cancel'), SCOPE)
+    assert task['session_id'] == 'persisted-session'
+    assert '987654' in bridge.calls[-1]['content'] and '只取消这一条' in bridge.calls[-1]['content']
+    restored = value('test_ai_library_business_status', dict(task_id='persisted-task'), SCOPE)
+    assert restored['execution_results'][0]['submitted'] is True
+
+
+@pytest.mark.parametrize('change', ['missing_tool', 'tool_name', 'status', 'unverified', 'not_submitted',
+    'existing', 'source', 'proposal', 'booking', 'date', 'start_time', 'end_time', 'seat', 'seat_id', 'area_id'])
+def test_restart_cancel_followup_rejects_missing_or_unrelated_submission(tmp_path, change):
+    value, bridge, snapshot, proof = persisted_reserve_driver(tmp_path)
+    if change == 'missing_tool': snapshot['events'].pop()
+    elif change == 'tool_name': snapshot['events'][-1]['payload']['tool_name'] = 'campus_library_query'
+    elif change == 'status': proof['status'] = 'unknown'
+    elif change == 'unverified': proof['verified'] = False
+    elif change == 'not_submitted': proof['submitted'] = False
+    elif change == 'existing': proof['existing_booking'] = True
+    elif change == 'source': proof['source'] = 'web_click'
+    elif change == 'proposal': proof['proposal_id'] = 'web-other'
+    elif change == 'booking': proof['booking_id'] = '123'
+    else: proof[change] = 'wrong'
+    with pytest.raises(CampusWebError):
+        value('test_ai_library_business_followup', dict(task_id='persisted-task', stage='cancel'), SCOPE)
+    assert not bridge.calls
+
+
 @pytest.mark.parametrize('offset',[0,1])
 def test_resume_cancel_missing_ids_requires_same_session_original_reserve_receipt(tmp_path,offset):
     value,bridge,snapshot,session,target=resume_driver(tmp_path,date_offset=offset)
@@ -691,6 +734,39 @@ def failed_rebook_snapshot():
 def test_resume_helper_accepts_complete_failed_short_rebook_without_write_tools():
     from scripts.verify_library_same_session_macos import verify_failed_rebook
     verify_failed_rebook(failed_rebook_snapshot(),dict(task_id='failed-rebook',session_id='same-session'))
+
+
+def failed_cancel_snapshot():
+    snapshot = failed_rebook_snapshot()
+    snapshot['user']['content'] = '请取消 TEST-A-001，预约号 987654，2030-01-02 10:00–10:30。'
+    snapshot['events'].insert(1, dict(sequence=2, kind='campus_action_receipt', payload=dict(
+        session_id='same-session', receipt=dict(action='library_query', verified=True))))
+    snapshot['events'][-1]['sequence'] = 3
+    return snapshot
+
+
+def test_cancel_resume_accepts_complete_readonly_failed_task():
+    from scripts.verify_library_cancel_resume_macos import verify_no_cancel_write
+    verify_no_cancel_write(failed_cancel_snapshot(), dict(task_id='failed-rebook', session_id='same-session'),
+                           dict(TARGET, seat=EXACT['seat'], booking_id='987654'))
+
+
+@pytest.mark.parametrize('change', ['running', 'gap', 'unfinished', 'wrong_session', 'wrong_booking',
+    'proposal', 'cancel_receipt', 'submitted', 'cancelled', 'reserved'])
+def test_cancel_resume_never_replays_unproven_or_written_task(change):
+    from scripts.verify_library_cancel_resume_macos import verify_no_cancel_write
+    snapshot = failed_cancel_snapshot()
+    if change == 'running': snapshot['task']['status'] = 'running'
+    elif change == 'gap': snapshot['events'][1]['sequence'] = 20
+    elif change == 'unfinished': snapshot['task']['finished_at'] = None
+    elif change == 'wrong_session': snapshot['events'][0]['payload']['session_id'] = 'another-session'
+    elif change == 'wrong_booking': snapshot['user']['content'] = snapshot['user']['content'].replace('987654', '123')
+    elif change == 'proposal': snapshot['events'][1]['payload']['tool_name'] = 'propose_campus_library_cancel'
+    elif change == 'cancel_receipt': snapshot['events'][1]['payload']['receipt']['action'] = 'library_cancel'
+    else: snapshot['task']['result'][change] = True
+    with pytest.raises(RuntimeError):
+        verify_no_cancel_write(snapshot, dict(task_id='failed-rebook', session_id='same-session'),
+                               dict(TARGET, seat=EXACT['seat'], booking_id='987654'))
 
 
 @pytest.mark.parametrize('change',['unknown','running','completed','unfinished','truncated','gap','wrong_task','wrong_session','assistant','other_text','propose','write_receipt','submitted','reserved','missing_failed_event'])

@@ -296,9 +296,15 @@ def test_booking_workflow_can_query_more_than_six_steps_without_dom_or_course_to
 
 def test_library_progress_without_verified_capability_cannot_be_completed():
     class Campus:
+        def __init__(self):
+            self.calls = []
         def call(self, operation, arguments, scope):
-            assert operation == 'status'
-            return dict(access_mode='full', states=[])
+            self.calls.append(operation)
+            if operation == 'status':
+                return dict(access_mode='full', states=[])
+            assert operation == 'library_query'
+            return dict(status='needs_login', action='bookings', verified=False,
+                        auth_verified=False, complete_verified=False, items=[])
     class Model:
         calls = 0
         def chat_completion(self, messages, **kwargs):
@@ -311,11 +317,13 @@ def test_library_progress_without_verified_capability_cannot_be_completed():
     try:
         _, presets = PresetLoader().load()
         model = Model()
-        tools = ReadOnlyToolRegistry(engine, campus_web=Campus(), config_scope='synthetic-facilities')
+        campus = Campus()
+        tools = ReadOnlyToolRegistry(engine, campus_web=campus, config_scope='synthetic-facilities')
         question = '帮我取消图书馆座位预约1234567'
         result = AgentLoop(model, tools, presets['general']).run(
             [dict(role='user', content=question)], user_text=question, max_tokens=500, temperature=0)
-        assert result.status == 'failed' and model.calls == 4
+        assert result.status == 'failed' and model.calls == 5
+        assert campus.calls == ['status', 'library_query']
         assert '尚未完成' in result.content
     finally:
         engine.dispose()

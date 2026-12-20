@@ -488,6 +488,261 @@ def test_unknown_reservation_never_repeats_model_invented_official_conflict(conf
         engine.dispose()
 
 
+def _cancel_query_result(arguments, identity='987654'):
+    return dict(status='ready', action='bookings', verified=True, auth_verified=True,
+        complete_verified=True, has_more=False, date=arguments['date'],
+        source='library_platform_api', items=[dict(TARGET, booking_id=identity,
+            seat_id='101', area_id='201', cancellable=True, endable=False)])
+
+
+@pytest.mark.parametrize('model_queries_first', [False, True])
+def test_same_session_four_stages_cancel_proceeds_when_model_stops_after_query(model_queries_first):
+    history = []
+
+    class Campus:
+        def __init__(self):
+            self.calls, self.reservations, self.current = [], 0, None
+
+        def call(self, operation, arguments, scope):
+            assert scope == 'four-stage-session'
+            self.calls.append((operation, dict(arguments)))
+            if operation == 'library_query':
+                assert arguments == dict(action='bookings', date=TARGET['date'])
+                return _cancel_query_result(arguments, self.current)
+            if operation == 'library_reserve':
+                self.reservations += 1
+                self.current = str(987653 + self.reservations)
+                return dict(proposal_id=f'reserve-{self.reservations}', target='campus_web', status='applied',
+                    execution=dict(TARGET, status='verified', verified=True, reserved=True,
+                        submitted=True, booking_id=self.current, source='library_platform_api'))
+            assert operation == 'library_cancel' and arguments['booking_id'] == self.current
+            assert all(arguments[key] == value for key, value in TARGET.items())
+            result = dict(proposal_id=f'cancel-{self.reservations}', target='campus_web', status='applied',
+                execution=dict(TARGET, status='verified', verified=True, cancelled=True,
+                    booking_id=self.current, source='library_platform_api'))
+            self.current = None
+            return result
+
+    class Model:
+        def __init__(self, cancelling):
+            self.cancelling, self.calls = cancelling, 0
+
+        def chat_completion(self, messages, **kwargs):
+            self.calls += 1
+            names = {row['function']['name'] for row in kwargs['tools']}
+            write = 'cancel' if self.cancelling else 'reserve'
+            assert {name for name in names if name.startswith('propose_campus_library_')} == {
+                'propose_campus_library_' + write}
+            if not self.cancelling:
+                assert self.calls == 1
+                return dict(content='', tool_calls=[dict(id='reserve', type='function', function=dict(
+                    name='propose_campus_library_reserve', arguments=json.dumps(TARGET)))])
+            if model_queries_first and self.calls == 1:
+                return dict(content='', tool_calls=[dict(id='bookings', type='function', function=dict(
+                    name='campus_library_query', arguments=json.dumps(dict(action='bookings', date=TARGET['date']))))])
+            # 复现真实模型：未调用取消能力，却虚构已取消或重新索取明确授权。
+            return dict(content='已取消。需要保留还是取消预约？', tool_calls=[])
+
+    engine = create_engine('sqlite://')
+    try:
+        _, presets = PresetLoader().load()
+        campus = Campus()
+        registry = ReadOnlyToolRegistry(engine, campus_web=campus, config_scope='four-stage-session')
+        for index in range(4):
+            cancelling = index % 2 == 1
+            if cancelling:
+                text = (f'请取消刚刚预约的图书馆座位 TEST-A-001，预约号{campus.current}，'
+                        '日期2030-01-02，08:00–09:00。只取消这一条，保留其他预约。')
+            else:
+                text = '再预约一下' if index else '帮我预约图书馆座位 TEST-A-001，2030-01-02 08:00–09:00'
+            history.append(dict(role='user', content=text))
+            model, events = Model(cancelling), []
+            result = AgentLoop(model, registry, presets['general']).run(history,
+                user_text=text, max_tokens=500, temperature=0,
+                event_callback=lambda kind, data: events.append((kind, data)))
+            assert result.status == 'completed'
+            history.append(dict(role='assistant', content=result.content))
+            if cancelling:
+                assert model.calls == 2 and '已取消预约' in result.content
+                assert [row['tool_name'] for row in result.tool_runs] == [
+                    'campus_library_query', 'propose_campus_library_cancel']
+                assert result.tool_runs[-1]['phase'] == 'workflow'
+                assert result.tool_runs[-1]['reason'] == 'authorized_library_cancel'
+                assert result.tool_runs[-1]['result_summary']['cancelled'] is True
+                assert any(kind == 'response_reset' for kind, _ in events)
+        assert [operation for operation, _ in campus.calls] == [
+            'library_reserve', 'library_query', 'library_cancel',
+            'library_reserve', 'library_query', 'library_cancel']
+        assert [args['booking_id'] for operation, args in campus.calls if operation == 'library_cancel'] == [
+            '987654', '987655']
+        assert campus.current is None
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize('change', ['unauthenticated', 'incomplete', 'has_more', 'wrong_date',
+                                  'wrong_id', 'duplicate', 'not_cancellable', 'wrong_time', 'other_profile'])
+def test_automatic_cancel_needs_complete_same_turn_official_exact_target(change):
+    class Campus:
+        def __init__(self):
+            self.calls = []
+
+        def call(self, operation, arguments, scope):
+            self.calls.append(operation)
+            assert operation == 'library_query', '不完整或不匹配的查询不能产生取消提议'
+            result = _cancel_query_result(arguments)
+            if change == 'unauthenticated': result['auth_verified'] = False
+            if change == 'incomplete': result['complete_verified'] = False
+            if change == 'has_more': result['has_more'] = True
+            if change == 'wrong_date': result['items'][0]['date'] = '2030-01-03'
+            if change == 'wrong_id': result['items'][0]['booking_id'] = '987655'
+            if change == 'duplicate': result['items'].append(dict(result['items'][0]))
+            if change == 'not_cancellable': result['items'][0]['cancellable'] = False
+            if change == 'wrong_time': result['items'][0]['end_time'] = '10:00'
+            return result
+
+    class Model:
+        def __init__(self): self.calls = 0
+        def chat_completion(self, messages, **kwargs):
+            self.calls += 1
+            if change == 'other_profile' and self.calls == 1:
+                return dict(content='', tool_calls=[dict(id='other-profile', type='function', function=dict(
+                    name='campus_library_query', arguments=json.dumps(dict(
+                        action='bookings', date=TARGET['date'], profile='secondary'))))])
+            return dict(content='已取消。', tool_calls=[])
+
+    engine = create_engine('sqlite://')
+    try:
+        _, presets = PresetLoader().load()
+        campus = Campus()
+        text = '请取消图书馆座位 TEST-A-001，预约号987654，2030-01-02 08:00–09:00。'
+        result = AgentLoop(Model(), ReadOnlyToolRegistry(engine, campus_web=campus), presets['general']).run(
+            [dict(role='user', content=text)], user_text=text, max_tokens=500, temperature=0)
+        assert result.status == 'failed' and campus.calls == ['library_query']
+        assert not any(row['tool_name'] == 'propose_campus_library_cancel' for row in result.tool_runs)
+        assert '已取消' not in result.content
+    finally:
+        engine.dispose()
+
+
+def test_automatic_cancel_uses_existing_confirmation_card_once(broker):
+    broker.access_provider = lambda: 'confirm'
+    broker.library.query = lambda profile, action, **args: _cancel_query_result(args)
+    confirmations = []
+
+    class Campus:
+        def call(self, operation, arguments, scope):
+            return dispatch(broker, operation, arguments, scope)
+
+    class Model:
+        def chat_completion(self, messages, **kwargs):
+            return dict(content='是否确认取消？', tool_calls=[])
+
+    def confirm(proposal):
+        assert proposal['status'] == 'pending'
+        assert not any(row[0] == 'cancel' for row in broker.library.calls)
+        confirmations.append(proposal['proposal_id'])
+        return broker.proposal(proposal['proposal_id'], 'fixture-session', 'apply')
+
+    engine = create_engine('sqlite://')
+    try:
+        _, presets = PresetLoader().load()
+        text = '请取消图书馆座位 TEST-A-001，预约号987654，2030-01-02 08:00–09:00。'
+        result = AgentLoop(Model(), ReadOnlyToolRegistry(engine, campus_web=Campus(),
+            config_scope='fixture-session'), presets['general']).run(
+                [dict(role='user', content=text)], user_text=text, max_tokens=500, temperature=0,
+                configuration_wait=confirm)
+        assert result.status == 'completed' and len(confirmations) == 1
+        assert [row[0] for row in broker.library.calls] == ['prepare_cancel', 'cancel']
+        assert result.tool_runs[-1]['result_summary']['cancelled'] is True
+    finally:
+        engine.dispose()
+
+
+def test_automatic_cancel_leaves_pending_card_for_user_without_applying(broker):
+    broker.access_provider = lambda: 'confirm'
+    broker.library.query = lambda profile, action, **args: _cancel_query_result(args)
+
+    class Campus:
+        def call(self, operation, arguments, scope):
+            return dispatch(broker, operation, arguments, scope)
+
+    class Model:
+        def chat_completion(self, messages, **kwargs):
+            return dict(content='请确认取消。', tool_calls=[])
+
+    engine = create_engine('sqlite://')
+    try:
+        _, presets = PresetLoader().load()
+        text = '请取消图书馆座位 TEST-A-001，预约号987654，2030-01-02 08:00–09:00。'
+        result = AgentLoop(Model(), ReadOnlyToolRegistry(engine, campus_web=Campus(),
+            config_scope='fixture-session'), presets['general']).run(
+                [dict(role='user', content=text)], user_text=text, max_tokens=500, temperature=0)
+        proposals = [row for row in result.tool_runs if row['tool_name'] == 'propose_campus_library_cancel']
+        assert len(proposals) == 1 and proposals[0]['result_summary']['status'] == 'pending'
+        assert [row[0] for row in broker.library.calls] == ['prepare_cancel']
+        assert broker.rows[proposals[0]['result_summary']['proposal_id']]['status'] == 'pending'
+        assert '已取消' not in result.content
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize('receipt_status', ['unknown', 'failed'])
+def test_automatic_cancel_never_replays_unknown_or_conflicting_proposal(receipt_status):
+    calls = []
+
+    class Campus:
+        def call(self, operation, arguments, scope):
+            calls.append(operation)
+            if operation == 'library_query':
+                return _cancel_query_result(arguments)
+            assert operation == 'library_cancel'
+            return dict(proposal_id='uncertain-cancel', target='campus_web', status='conflict',
+                execution=dict(status=receipt_status, verified=False, cancelled=False,
+                    submitted=receipt_status == 'unknown', booking_id='987654'))
+
+    class Model:
+        def chat_completion(self, messages, **kwargs):
+            return dict(content='已经取消了。', tool_calls=[])
+
+    engine = create_engine('sqlite://')
+    try:
+        _, presets = PresetLoader().load()
+        text = '请取消图书馆座位 TEST-A-001，预约号987654，2030-01-02 08:00–09:00。'
+        result = AgentLoop(Model(), ReadOnlyToolRegistry(engine, campus_web=Campus()), presets['general']).run(
+            [dict(role='user', content=text)], user_text=text, max_tokens=500, temperature=0)
+        assert result.status == 'failed' and calls == ['library_query', 'library_cancel']
+        assert '已取消' not in result.content
+        if receipt_status == 'unknown': assert '结果尚未确认' in result.content
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize('text', [
+    '只查询图书馆座位预约987654是否已取消，2030-01-02。',
+    '请取消图书馆座位预约987654和987655，2030-01-02。',
+    '不要取消图书馆座位预约987654，2030-01-02。',
+])
+def test_automatic_cancel_does_not_turn_readonly_or_multiple_targets_into_single_write(text):
+    class Campus:
+        def call(self, *args):
+            pytest.fail('只读或不唯一请求不能启动自动取消流程')
+
+    class Model:
+        def chat_completion(self, messages, **kwargs):
+            return dict(content='已取消。', tool_calls=[])
+
+    engine = create_engine('sqlite://')
+    try:
+        _, presets = PresetLoader().load()
+        result = AgentLoop(Model(), ReadOnlyToolRegistry(engine, campus_web=Campus()), presets['general']).run(
+            [dict(role='assistant', content='可以取消其他预约987655。'), dict(role='user', content=text)],
+            user_text=text, max_tokens=500, temperature=0)
+        assert not result.tool_runs
+    finally:
+        engine.dispose()
+
+
 @pytest.mark.parametrize('rejection,code,submitted,official', [(True, 77, True, True),
     (False, 77, True, False), (True, None, True, False), (True, True, True, False),
     (True, 77, False, False)])

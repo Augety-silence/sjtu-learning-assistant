@@ -514,7 +514,23 @@ class CampusLibraryBusinessExecution:
             result = dict(receipt, source='library_platform_api')
             # library_receipt 只对 cancelled=true 的已核验接口结果生成此动作回执。
             if receipt['action'] == 'library_cancel':result['cancelled'] = True
-            elif receipt.get('business_status') in {'approved', 'active', 'scheduled'}:result['reserved'] = True
+            elif receipt.get('business_status') in {'approved', 'active', 'scheduled'}:
+                result['reserved'] = True
+                # 恢复取消接续时，已存在的预约回执不能冒充本轮新建。
+                # 只接受同任务、同提案、同准确目标的持久工具执行证据。
+                writes = [row.get('payload') or {} for row in snapshot.get('events', [])
+                          if row.get('kind') == 'tool']
+                submitted = [row.get('result_summary') or {} for row in writes
+                             if row.get('tool_name') == 'propose_campus_library_reserve']
+                if any(row.get('status') == 'applied' and row.get('verified') is True
+                       and row.get('reserved') is True and row.get('submitted') is True
+                       and row.get('existing_booking') is not True
+                       and row.get('source') == 'library_platform_api'
+                       and row.get('proposal_id') == receipt.get('id') and receipt.get('id')
+                       and row.get('booking_id') == receipt['booking_id']
+                       and all(row.get(key) == exact[key] for key in fields)
+                       for row in submitted):
+                    result['submitted'] = True
             results.append(_safe_result(receipt['action'], result))
         if not results:
             raise CampusWebError('持久原任务缺少同一准确目标的真实已核验回执。')
