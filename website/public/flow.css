@@ -4,7 +4,7 @@ html.story-ready body { overflow:clip !important; }
 html.story-ready::-webkit-scrollbar, html.story-ready body::-webkit-scrollbar { display:none; }
 .story-shell, .story-live { overflow-anchor:none; }
 /* 只限制窗口边缘的滚动链，不改变应用的滚动容器与布局。 */
-.story-demobox, .story-preview, .story-windowbar, .story-live, .survey-story-host { overscroll-behavior:contain; }
+.story-demobox, .story-preview, .story-windowbar, .story-live, .survey-story-host, [data-sjtu-input-isolation] { overscroll-behavior:contain; }
 html.story-ready .story-page, html.story-ready .story-landing, html.story-ready .story-footer.story-download {
   height:calc(100svh - var(--story-header)) !important; min-height:0 !important; max-height:calc(100svh - var(--story-header)); overflow:hidden; scroll-snap-align:none;
 }

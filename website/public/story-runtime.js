@@ -217,11 +217,11 @@ function resourceUrl(path){
  effectsStyle.rel='stylesheet';effectsStyle.href=new URL('motion.css?v=20261217-12',effectsBase).href;
  effectsStyle.dataset.sjtuEffects='true';document.head.append(effectsStyle);
  for(const filename of ['survey-preview.css','survey-story.css','chapter-motion.css','responsive.css']){
-  const sheet=document.createElement('link');sheet.rel='stylesheet';sheet.href=new URL(filename+'?v='+document.documentElement.dataset.siteRelease,effectsBase).href;document.head.append(sheet);
+  const sheet=document.createElement('link');sheet.rel='stylesheet';sheet.href=new URL(filename+'?sha='+(window.__SJTU_SITE_ASSET_HASHES__?.[filename]||document.documentElement.dataset.siteRelease),effectsBase).href;document.head.append(sheet);
  }
  for(const filename of ['particles.js','motion.js','survey-data.js','survey-preview.js','survey-story.js','chapter-motion.js']){
   const enhancement=document.createElement('script');
-  enhancement.src=new URL(filename+'?v=20261217-12',effectsBase).href;
+  enhancement.src=new URL(filename+'?sha='+(window.__SJTU_SITE_ASSET_HASHES__?.[filename]||'20261217-12'),effectsBase).href;
   enhancement.async=false;enhancement.dataset.sjtuEffects='true';
   document.body.append(enhancement);
  }
@@ -232,11 +232,11 @@ function resourceUrl(path){
   const contentRelease=document.documentElement.dataset.siteRelease||'content';
   if(!document.querySelector('link[data-sjtu-content="true"]')){
    const sheet=document.createElement('link');sheet.rel='stylesheet';sheet.dataset.sjtuContent='true';
-   sheet.href=new URL('explore.css?v='+contentRelease,contentBase).href;document.head.append(sheet);
+   sheet.href=new URL('explore.css?sha='+(window.__SJTU_SITE_ASSET_HASHES__?.['explore.css']||'20261217-12'),contentBase).href;document.head.append(sheet);
   }
   if(!document.querySelector('script[data-sjtu-content="true"]')){
    const script=document.createElement('script');script.async=false;script.dataset.sjtuContent='true';
-   script.src=new URL('explore.js?v='+contentRelease,contentBase).href;document.body.append(script);
+   script.src=new URL('explore.js?sha='+(window.__SJTU_SITE_ASSET_HASHES__?.['explore.js']||'20261217-12'),contentBase).href;document.body.append(script);
   }
  }
  /* sjtu-content-end */
@@ -255,8 +255,8 @@ function resourceUrl(path){
  /* sjtu-flow-assets */
  {
  const flowBase=new URL('./',location.href);
- const flowStyle=document.createElement('link');flowStyle.rel='stylesheet';flowStyle.href=new URL('flow.css?v=20261216-flow-3',flowBase).href;document.head.append(flowStyle);
- const flowScript=document.createElement('script');flowScript.src=new URL('flow.js?v=20261216-flow-3',flowBase).href;flowScript.async=false;document.body.append(flowScript);
+ const flowStyle=document.createElement('link');flowStyle.rel='stylesheet';flowStyle.href=new URL('flow.css?sha='+(window.__SJTU_SITE_ASSET_HASHES__?.['flow.css']||'20261217-12'),flowBase).href;document.head.append(flowStyle);
+ const flowScript=document.createElement('script');flowScript.src=new URL('flow.js?sha='+(window.__SJTU_SITE_ASSET_HASHES__?.['flow.js']||'20261217-12'),flowBase).href;flowScript.async=false;document.body.append(flowScript);
  }
  /* sjtu-flow-assets-end */
 
@@ -495,7 +495,7 @@ function resourceUrl(path){
     if (id === 'mcp') proof = index === 0 ? text('.extension-rows', '本机只读资料') && text('.extension-library', 'DuckDuckGo') : index === 1 ? text('[aria-label="MCP 搜索结果"]', 'AI/MCP 仿真搜索结果') && node('input[aria-label="MCP 测试搜索词"]')?.value.trim() : book.seen.has('mcp-config') && !node('.extension-modal[role="dialog"]') && text('.extension-rows', '本机只读资料');
     if (id === 'assistant') {
       const state = window.__SJTU_SURVEY_STORY__?.snapshot(), host = node('.ss-survey-host');
-      proof = index === 0 ? doc.querySelectorAll('.ss-info[aria-label="问卷内容提要"] .ss-question-outline > li').length === 22 : index === 1 ? state?.sourceTime >= 277 && state.toolCount === 7 && node('.ss-result') && !state.error : state?.panelOpen && state.surveyReady && !state.error && window.__SJTU_SURVEY_PREVIEW__?.snapshot(host)?.questionCount === 22;
+      proof = index === 0 ? doc.querySelectorAll('.ss-info[aria-label="问卷内容提要"] .ss-question-outline > li').length === 22 : index === 1 ? state?.sourceTime >= 277 && state.toolCount === 7 && node('.ss-result') && !state.error : state?.panelOpen && state.surveyReady && !state.error && window.__SJTU_SURVEY_PREVIEW__?.snapshot(host)?.questionCount === 22 && host?.querySelectorAll('.sjtu-survey-question').length === 22;
       fingerprint = [state?.phase, state?.panelOpen, state?.surveyReady].join('|');
     }
     return { verified: Boolean(proof), fingerprint: fingerprint || 'completed', message: '已根据当前预览中的实际结果核验完成。' };
@@ -537,7 +537,13 @@ function resourceUrl(path){
       if (id === 'media') { action(0, element.closest('.video-transcript-segment')); action(1, /讲义|课件|文件预览/.test(label)); action(2, element.closest('.video-transcript-segment:first-child')); }
       if (id === 'web') { action(0, element.closest('#ai-side-tab-community')); action(1, element.closest('.shuiyuan-panel')); action(2, /原始主题|返回话题列表|最新话题/.test(label)); }
       if (id === 'mcp') { action(0, /导入配置/.test(label)); action(1, element.closest('input[aria-label="MCP 测试搜索词"]') || /测试搜索|重新连接/.test(label)); action(2, element.closest('button[aria-label="关闭配置窗口"]')); }
-      if (id === 'assistant') { action(0, element.closest('.ss-input-filename,.ss-attachment-message')); action(1, element.closest('.ss-control-primary')); action(2, element.closest('.ss-fill-link,.sjtu-survey-form')); }
+      if (id === 'assistant') {
+        const suggestion = element.closest('.ss-suggestion');
+        const suggestionIndex = suggestion ? [...target.querySelectorAll('.ss-suggestion')].indexOf(suggestion) : -1;
+        action(0, suggestionIndex === 0 || element.closest('.ss-input-filename,.ss-attachment-message'));
+        action(1, suggestionIndex === 1 || element.closest('.ss-control-primary,.ss-controls .ss-control-button:not(.ss-fullscreen)'));
+        action(2, suggestionIndex === 2 || element.closest('.ss-fill-link,.sjtu-survey-form'));
+      }
       if (id === 'overview') for (let index = 0; index < 3; index++) action(index, book.seen.has('overview-' + index));
       taskFacts(id, target, book);
     };
@@ -608,6 +614,10 @@ function resourceUrl(path){
     return { node, message };
   }
   function taskPostcondition(id, index) {
+    if (id === 'assistant') {
+      const target = taskCurrent(id);
+      return Boolean(target && taskManualEvidence(id, index, target, taskBook(id)).verified);
+    }
     const doc = frameDocument;
     if (!doc) return false;
     if (id === 'messages' && index === 0) {
@@ -736,7 +746,7 @@ function resourceUrl(path){
           }
         }
         check();
-        return taskPublish(id, index, { ok: true, verified: true, message: ['已读取附件中的 22 道问题。', '已核对会话、工具调用和问卷创建结果。', '22 题问卷已打开，可直接填写。'][index] });
+        return taskPublish(id, index, { ok: true, verified: true, message: ['已读取附件中的 22 道问题。', '已核对回放中的会话、工具调用和创建结果。', '22 题问卷已打开，可直接填写。'][index] });
       }
       await waitFor(() => frameDocument && api()?.snapshot().ready && api()?.snapshot().id === scene);
       if (prepare) {
@@ -819,13 +829,16 @@ function resourceUrl(path){
   }
   function activate(module, autoplay, force = false) {
     if (closed || document.hidden || active === module && !force) return;
+    const enteringModule = activate.lastModuleId !== module.id;
+    activate.lastModuleId = module.id;
     halt("滚离模块，演示已暂停", false);
     active = module;
     currentPage = module.id;
     const state = states.get(module.id);
-    /* sjtu-task-context */ taskReset(module.id);
+    /* sjtu-task-context */ if (module.id !== 'assistant' || enteringModule || force) taskReset(module.id);
     /* sjtu-task-autoplay-policy */
     autoplay ??= module.id === "assistant" && state.scene === "survey-story" && !reduced() && !state.manualRequested;
+    if (module.id === "assistant" && !enteringModule) autoplay = false;
     if (module.id === "overview") {autoplay = false;state.scene = "product-overview";}
     state.manualRequested = !autoplay;
     const token = ++sequence;
@@ -1364,8 +1377,6 @@ function resourceUrl(path){
       --story-base: 1280px; position: absolute; z-index: 3; overflow: hidden;
       border-radius: 0 0 12px 12px; background: #fff; pointer-events: auto;
     }
-    .story-live:not([hidden]) { animation: story-window-reveal 420ms var(--story-enter) both; }
-    @keyframes story-window-reveal { from { opacity: .001; } to { opacity: 1; } }
     .story-live[data-manual="true"] { pointer-events: auto; }
     .story-live[hidden] { display: none; }
     .story-live #root { width: var(--story-base); height: var(--story-preview-height, 792px); transform-origin: 0 0; }

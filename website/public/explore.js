@@ -51,9 +51,9 @@
     }
   };
   const routes = [
-    { id: 'day', title: '学习一天', description: '从今天要学什么，看到安排、作业和通知。', steps: [['overview', '确认课程与资料入口', 'product-overview'], ['calendar', '补上一项个人计划', 'product-calendar-connect'], ['assignments', '读清要求并预演提交', 'product-assignments'], ['messages', '处理课程通知与回复', 'product-messages']] },
+    { id: 'day', title: '学习一天', description: '从今天要学什么，看到安排、作业和通知。', steps: [['overview', '确认课程与资料入口', 'product-overview'], ['calendar', '补上一项个人计划', 'product-calendar-connect'], ['assignments', '读清要求并预演提交', 'system-assignment-file'], ['messages', '处理课程通知与回复', 'system-mail-send']] },
     { id: 'reading', title: '资料到知识', description: '找到讲义，检索概念，再把复习资料整理好。', steps: [['materials', '打开课程讲义', 'product-materials'], ['knowledge', '搜索并定位相关段落', 'product-knowledge'], ['media', '对照字幕与课堂讲义', 'workflow-media-results'], ['cloud', '查看分享与同步', 'workflow-cloud-share']] },
-    { id: 'creation', title: 'AI 到作品', description: '先连接服务，再对照网页、查询资料和检查作品。', steps: [['settings', '查看 AI 与语音连接', 'system-settings-ai'], ['web', '在侧栏保留网页原文', 'system-ai-community-sidebar'], ['mcp', '了解工具与资料查询', 'system-ai-mcp'], ['assistant', '预览 AI 生成的 Word', 'system-ai-artworks']] }
+    { id: 'creation', title: 'AI 与问卷', description: '先了解服务、网页与资料查询，再核对问卷创建回放并试填。', steps: [['settings', '查看 AI 与语音连接', 'system-settings-ai'], ['web', '在侧栏保留网页原文', 'system-ai-community-sidebar'], ['mcp', '了解工具与资料查询', 'system-ai-mcp'], ['assistant', '核对问卷回放并试填', 'survey-story']] }
   ];
   const owned = [];
   const listeners = [];
@@ -364,8 +364,11 @@
     showcase.modules.forEach(mountGuide);
     const welcome = shell.querySelector('.story-landing .download-copy');
     const closing = shell.querySelector('.story-footer .download-copy');
-    if (welcome) mountRoutes(welcome, false);
-    if (closing) { mountRoutes(closing, true); mountHelp(closing); }
+    if (welcome && !welcome.matches('[data-learning-scenes]') && !welcome.querySelector('[data-learning-scenes]')) mountRoutes(welcome, false);
+    if (closing) {
+      if (!closing.matches('[data-learning-scenes]') && !closing.querySelector('[data-learning-scenes]')) mountRoutes(closing, true);
+      mountHelp(shell.querySelector('.story-footer .download-channels') || closing);
+    }
     observer = new MutationObserver(scheduleSync);
     pickerObserver = new MutationObserver(removePickers);
     controls.forEach(control => pickerObserver.observe(control.container, { childList: true, subtree: true }));

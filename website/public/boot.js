@@ -7,6 +7,9 @@
   const expectedBytes = Number(entry?.dataset.resourcesBytes) || 0;
   const expectedGzipBytes = Number(entry?.dataset.resourcesGzipBytes) || 0;
   const expectedRuntimeHash = entry?.dataset.runtimeSha;
+  const scenesJsHash = entry?.dataset.learningScenesJsSha;
+  const scenesCssHash = entry?.dataset.learningScenesCssSha;
+  if (entry?.dataset.siteAssets) window.__SJTU_SITE_ASSET_HASHES__ = JSON.parse(atob(entry.dataset.siteAssets));
   const originalHash = location.hash;
   const clean = new URL(location.href);
   for (const name of ['release', 'check']) clean.searchParams.delete(name);
@@ -94,10 +97,26 @@
       if (suspended || controller.signal.aborted || token !== sequence) return;
       metrics.state = 'starting'; metrics.runtimeStartMs = performance.now();
       if (pendingHash) history.replaceState(history.state, '', location.pathname + location.search + pendingHash);
+      window.__SJTU_LEARNING_SCENES__?.cleanup();
       window.__SJTU_BOOT_GALLERY__(resources);
       // 演示载荷的测试 base 必须回到实际正式网站。
       const runtimeBase = document.querySelector('base');
       if (runtimeBase) runtimeBase.href = base.href;
+      // document.open 后重新挂载；轮播独立失败不阻塞原有演示和下载。
+      for (const [selector, key] of [['.story-landing .download-copy', 'welcome'], ['.story-footer .download-copy', 'footer']]) {
+        const host = document.querySelector(selector);
+        if (host && !host.querySelector('[data-learning-scenes]')) {
+          const slot = document.createElement('div');
+          slot.dataset.learningScenes = key;
+          host.insertBefore(slot, host.querySelector('.download-explore'));
+        }
+      }
+      const scenesStyle = document.createElement('link');
+      scenesStyle.rel = 'stylesheet'; scenesStyle.href = new URL('learning-scenes.css?sha=' + (scenesCssHash || release), base).href;
+      document.head.append(scenesStyle);
+      const scenesScript = document.createElement('script');
+      scenesScript.src = new URL('learning-scenes.js?sha=' + (scenesJsHash || release), base).href;
+      document.head.append(scenesScript);
       // 原运行时使用 document.open/write 重建页面，市场资源在新文档中重新接入。
       const marketStyle = document.createElement('link');
       marketStyle.rel = 'stylesheet'; marketStyle.href = new URL('market-entry.css?v=20261219-nav-1', base).href;

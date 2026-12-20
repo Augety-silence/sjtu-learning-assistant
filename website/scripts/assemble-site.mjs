@@ -6,6 +6,7 @@ import { gzipSync } from 'node:zlib';
 import { splitFontResources } from './split-font-resources.mjs';
 import { optimizeStoryResources } from './optimize-story-resources.mjs';
 import { enhanceSkillMarket, enhanceSiteNavigation } from './enhance-skill-market.mjs';
+import { enhanceLearningScenes } from './enhance-learning-scenes.mjs';
 
 const repo = path.resolve(import.meta.dirname, '../..');
 const dist = path.join(repo, 'dashboard-web/storybook-static');
@@ -16,7 +17,7 @@ const optimized = optimizeStoryResources(publicDir);
 const resourceBytes = fs.readFileSync(path.join(publicDir, 'story-resources.json'));
 const compressedResources = gzipSync(resourceBytes, { level: 9 });
 fs.writeFileSync(path.join(publicDir, 'story-resources.json.gz'), compressedResources);
-const loadingHtml = fs.readFileSync(homepage, 'utf8')
+const loadingHtml = enhanceLearningScenes(fs.readFileSync(homepage, 'utf8'), publicDir)
   .replace(/ data-resources-(?:gzip-)?bytes="[^"]*"/g, '')
   .replace(/data-resources-sha="[^"]*"/, '$& data-resources-bytes="' + resourceBytes.length + '" data-resources-gzip-bytes="' + compressedResources.length + '"');
 fs.writeFileSync(homepage, loadingHtml);
@@ -26,7 +27,7 @@ const assets = ['particles.js', 'motion.js', 'motion.css', 'survey-data.js', 'su
 if (release !== '20261217-12' || !html.includes('data-sjtu-progressive') || !fs.readFileSync(path.join(publicDir, 'story-runtime.js'), 'utf8').includes('sjtu-survey-animation-adapter')) throw new Error('缺少当前 AI 网页动画与渐进首页');
 if (!fs.existsSync(path.join(dist, 'iframe.html'))) throw new Error('原组件展示未构建');
 const assetHashes = {};
-assets.push('market-entry.css', 'market-entry.js', 'story-resources.json.gz');
+assets.push('market-entry.css', 'market-entry.js', 'story-resources.json.gz', 'learning-scenes.css', 'learning-scenes.js');
 for (const filename of assets) {
   const bytes = fs.readFileSync(path.join(publicDir, filename));
   assetHashes[filename] = createHash('sha256').update(bytes).digest('hex');

@@ -186,6 +186,70 @@
       "test_status": "passed",
       "passes": false,
       "test_output": "前端666项、相关后端65项/92子用例、macOS源码和安装包的共享/隔离/跨进程持久化/清除、官方Canvas导航、安装包主界面与MCP均通过；1040/760宽度深浅主题及确认弹层通过。真实jAccount跨站登录、Session Cookie重启与Windows WebView2仍待人工验收，功能保持in_progress且passes=false。"
+    },
+    {
+      "id": "site-scenes-20261221",
+      "category": "ui",
+      "priority": 1,
+      "description": "主站首页与末页加入可操作学习场景轮播",
+      "steps": [
+        "四组学习场景与明确入口",
+        "后台和离屏暂停、保留选择",
+        "实际窗口布局与上线"
+      ],
+      "test_command": "node website/scripts/verify-learning-scenes.mjs",
+      "status": "in_progress",
+      "test_status": "passed",
+      "passes": false,
+      "test_output": "17项模拟检查通过；云端浏览器两个位置挂载、真实模块跳转与重复入口去重通过。窄屏CSS投影无横溢，非真实触控验收。 待正式发布检查。"
+    },
+    {
+      "id": "site-isolation-20261221",
+      "category": "ui",
+      "priority": 1,
+      "description": "主站全屏键盘与独立互动区滚动隔离",
+      "steps": [
+        "隔离容器和iframe发现",
+        "全屏键盘不翻章",
+        "惯性单步及真实操作"
+      ],
+      "test_command": "node website/scripts/verify-flow-dom-isolation.mjs && node website/scripts/verify-flow-isolation.mjs",
+      "status": "in_progress",
+      "test_status": "passed",
+      "passes": false,
+      "test_output": "原6组及新增3组DOM/手势检查通过；真实全屏需要用户可信点击，未以合成点击声称验收。 待正式发布检查。"
+    },
+    {
+      "id": "site-actions-20261221",
+      "category": "ui",
+      "priority": 1,
+      "description": "学习路线与问卷动作内容准确匹配",
+      "steps": [
+        "入口与目标场景对齐",
+        "建议按钮执行实际动作",
+        "保留真实试看与回放边界"
+      ],
+      "test_command": "node website/scripts/verify-survey-actions.mjs",
+      "status": "in_progress",
+      "test_status": "passed",
+      "passes": false,
+      "test_output": "问卷动作4组和runtime契约3组通过；新页面浏览器仅执行第三项为[false,false,true]，22题打开且暂停。真人手动勾选需可信输入，合成点击不计完成。 待正式发布检查。"
+    },
+    {
+      "id": "site-result-motion-20261221",
+      "category": "ui",
+      "priority": 2,
+      "description": "核验结果定位反馈替代重复窗口入场",
+      "steps": [
+        "真实状态事件与结果节点对应",
+        "仅新成功结果播放单个180ms反馈",
+        "离屏/焦点/后台/减少动画与清理"
+      ],
+      "test_command": "node website/scripts/verify-chapter-motion.mjs",
+      "status": "in_progress",
+      "test_status": "passed",
+      "passes": false,
+      "test_output": "37项模拟检查通过；实际浏览器新核验事件触发单个反馈，最多一个动画。两处重复窗口入场已取消。 待正式发布检查。"
     }
   ]
 }
