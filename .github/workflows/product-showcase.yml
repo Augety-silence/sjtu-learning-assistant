@@ -38,6 +38,8 @@ jobs:
       - run: npm run build-storybook
       - name: 发布介绍首页并保留原组件库
         run: node ../website/scripts/assemble-site.mjs
+      - name: 验证资源完整性与按需加载
+        run: node --test ../website/scripts/optimize-story-resources.test.mjs ../website/scripts/split-font-resources.test.mjs
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:

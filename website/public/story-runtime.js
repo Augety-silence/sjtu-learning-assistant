@@ -17,17 +17,21 @@ window.__SJTU_BOOT_GALLERY__ = (resources) => (function runtime(resources,excerp
    const path=url.pathname.replace(/^\//,"");
    const asset=assets[path];
    if(!path.startsWith("pdf-assets/")||!asset)throw new Error("离线演示没有该资源："+path);
+   if(asset.url){
+    if(!nativeFetch)throw new Error("当前环境没有静态素材读取能力");
+    return nativeFetch(asset.url,{...init,signal});
+   }
    const bytes=Uint8Array.from(atob(asset.data),c=>c.charCodeAt(0));
    return new Response(bytes,{status:200,headers:{"Content-Type":asset.mime}});
   };
  }
- const pdfAssets=Object.fromEntries(Object.entries(resources).filter(([path])=>path.startsWith("pdf-assets/")));
+ const pdfAssets=Object.fromEntries(Object.entries(resources).filter(([path])=>path.startsWith("pdf-assets/")).map(([path,asset])=>[path,asset.url?{...asset,url:new URL(asset.url+"?sha="+asset.sha256,location.href).href}:asset]));
  window.__SJTU_GALLERY_RESOURCE_FETCH__=offlineFetch(pdfAssets,window.fetch?.bind(window));
  window.__SJTU_GALLERY_WORKER_ASSETS__=pdfAssets;
  window.__SJTU_GALLERY_FETCH_FACTORY__=offlineFetch.toString();
  window.__SJTU_GALLERY_MODULE_TEXT__={};
 
- const decode=path=>{if(!decoded.has(path)){const raw=atob(resources[path].data);const bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));decoded.set(path,new TextDecoder().decode(bytes));}return decoded.get(path);};
+ const decode=path=>{if(!decoded.has(path)){if(typeof resources[path].text==="string")decoded.set(path,resources[path].text);else{const raw=atob(resources[path].data);const bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));decoded.set(path,new TextDecoder().decode(bytes));}}return decoded.get(path);};
  const normalize=(from,to)=>{if(to.startsWith("data:")||to.startsWith("blob:")||to.startsWith("http"))return null;const parts=(to.startsWith("/")?to.slice(1):from.slice(0,from.lastIndexOf("/")+1)+to).split("/"),out=[];for(const p of parts){if(p==="..")out.pop();else if(p&&p!==".")out.push(p);}return out.join("/").split(/[?#]/)[0];};
  /* sjtu-static-fonts */ const binary=path=>resources[path].url?new URL(resources[path].url+"?sha="+resources[path].sha256,location.href).href:"data:"+resources[path].mime+";base64,"+resources[path].data+(path.endsWith(".css")?"#sjtu.css":"");
 
@@ -50,6 +54,12 @@ function resourceUrl(path){
   if(urls.has(path))return urls.get(path);
   if(!resources[path])return path;
   if(!path.endsWith(".js"))return binary(path);
+  if(resources[path].url){
+   const url=binary(path);
+   // Worker 仍使用原来的 fetch 适配，PDF 引擎在打开阅读模块后才导入。
+   if(/\.worker-[^/]+\.js$/.test(path))window.__SJTU_GALLERY_MODULE_TEXT__[url]="import("+JSON.stringify(url)+").catch(error=>{setTimeout(()=>{throw error;});});";
+   urls.set(path,url);return url;
+  }
   if(working.has(path))throw new Error("模块循环依赖无法离线导出："+path);
   working.add(path);
   let code=decode(path);

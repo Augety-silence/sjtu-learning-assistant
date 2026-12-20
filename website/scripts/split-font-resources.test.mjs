@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { gunzipSync } from 'node:zlib';
 import test from 'node:test';
 import { splitFontResources, fontFiles } from './split-font-resources.mjs';
 
@@ -102,13 +103,16 @@ test('实际装配脚本复制字体并记录指纹，同时保留组件库首�
     assert.equal(fs.readFileSync(path.join(directory, 'components.html'), 'utf8'), components);
     const resources = JSON.parse(fs.readFileSync(path.join(directory, 'story-resources.json'), 'utf8'));
     const version = JSON.parse(fs.readFileSync(path.join(directory, 'site-version.json'), 'utf8'));
+    const resourceBytes = fs.readFileSync(path.join(directory, 'story-resources.json'));
+    assert.deepEqual(gunzipSync(fs.readFileSync(path.join(directory, 'story-resources.json.gz'))), resourceBytes);
+    assert.ok(fs.readFileSync(path.join(directory, 'index.html'), 'utf8').includes('data-resources-sha="' + hash(resourceBytes) + '"'));
     const files = fontFiles(resources, directory);
     assert.equal(files.length, 59);
     for (const filename of files) assert.equal(version.effects[filename], hash(fs.readFileSync(path.join(directory, filename))));
   } finally { fs.rmSync(directory, { recursive: true }); }
 });
 
-test('四个PDF标准字体保留data并可由实际offlineFetch供Worker读取', async () => {
+test('四个PDF标准字体按需读取，Worker仍能使用同站素材和取消信号', async () => {
   const directory = path.join(repo, 'website/public');
   const resources = JSON.parse(fs.readFileSync(path.join(directory, 'story-resources.json'), 'utf8'));
   const fonts = Object.fromEntries(Object.entries(resources).filter(([name]) => name.startsWith('pdf-assets/') && name.endsWith('.ttf')));
@@ -116,14 +120,25 @@ test('四个PDF标准字体保留data并可由实际offlineFetch供Worker读取'
   const runtime = fs.readFileSync(path.join(directory, 'story-runtime.js'), 'utf8');
   const start = runtime.indexOf('function offlineFetch('), end = runtime.indexOf('\n const pdfAssets=', start);
   assert.ok(start >= 0 && end > start);
-  const context = { resources: fonts, URL, Response, Uint8Array, atob };
+  const calls = [];
+  const nativeFetch = async (url, init) => {
+    calls.push([url, init.signal]);
+    return new Response(fs.readFileSync(path.join(directory, url)), { status: 200 });
+  };
+  const context = { resources: fonts, nativeFetch, URL, Response, Uint8Array, atob, DOMException };
   vm.createContext(context);
-  const fetchFont = vm.runInContext(runtime.slice(start, end) + '\nofflineFetch(resources, null)', context);
+  const fetchFont = vm.runInContext(runtime.slice(start, end) + '\nofflineFetch(resources, nativeFetch)', context);
+  const controller = new AbortController();
   for (const [name, resource] of Object.entries(fonts)) {
-    assert.equal(resource.url, undefined);
-    assert.equal(typeof resource.data, 'string');
-    const response = await fetchFont('https://sjtu-gallery.invalid/' + name);
+    assert.equal(resource.data, undefined);
+    assert.ok(resource.url.startsWith('story-static/'));
+    const response = await fetchFont('https://sjtu-gallery.invalid/' + name, { signal: controller.signal });
     assert.equal(response.status, 200);
-    assert.deepEqual(Buffer.from(await response.arrayBuffer()), Buffer.from(resource.data, 'base64'));
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), fs.readFileSync(path.join(directory, resource.url)));
   }
+  assert.equal(calls.length, 4);
+  assert.ok(calls.every(([, signal]) => signal === controller.signal));
+  controller.abort();
+  await assert.rejects(fetchFont('https://sjtu-gallery.invalid/' + Object.keys(fonts)[0], { signal: controller.signal }), { name: 'AbortError' });
+  assert.equal(calls.length, 4);
 });

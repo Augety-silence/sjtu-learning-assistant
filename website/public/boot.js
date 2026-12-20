@@ -4,6 +4,8 @@
   const entry = document.currentScript;
   const base = new URL('./', location.href), release = '20261217-12';
   const expectedHash = entry?.dataset.resourcesSha;
+  const expectedBytes = Number(entry?.dataset.resourcesBytes) || 0;
+  const expectedGzipBytes = Number(entry?.dataset.resourcesGzipBytes) || 0;
   const expectedRuntimeHash = entry?.dataset.runtimeSha;
   const originalHash = location.hash;
   const clean = new URL(location.href);
@@ -17,6 +19,9 @@
   let current = null, cached = null, suspended = false, complete = false, sequence = 0, pendingHash = originalHash;
   const metrics = { release, state: 'waiting', shellReadyMs: performance.now(), resourceBytes: 0, attempts: 0 };
   window.__SJTU_LOADING__ = { snapshot: () => ({ ...metrics }), retry: () => start() };
+  function loadingMessage(text) {
+    message.textContent = text + (pendingHash === '#overview' ? '；就绪后打开首页概览。' : '，下载已可使用。');
+  }
   function loadRuntime(signal) {
     if (window.__SJTU_BOOT_GALLERY__) return Promise.resolve();
     return new Promise((resolve, reject) => {
@@ -34,9 +39,35 @@
     if (cached) return cached;
     const compressed = typeof DecompressionStream === 'function';
     const resourceName = compressed ? 'story-resources.json.gz' : 'story-resources.json';
-    const response = await fetch(new URL(resourceName, base), { signal, cache: metrics.attempts > 1 ? 'reload' : 'default' });
+    const url = new URL(resourceName, base);
+    url.searchParams.set('sha', expectedHash || release);
+    const response = await fetch(url, { signal, cache: metrics.attempts > 1 ? 'reload' : 'default' });
     if (!response.ok) throw new Error('演示资源读取失败');
-    const buffer = await response.arrayBuffer(), encoded = new Uint8Array(buffer);
+    const total = compressed ? expectedGzipBytes : expectedBytes;
+    let buffer;
+    metrics.downloadedBytes = 0;
+    if (response.body?.getReader) {
+      const reader = response.body.getReader(), chunks = [];
+      let lastUpdate = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          chunks.push(value); metrics.downloadedBytes += value.byteLength;
+          if (performance.now() - lastUpdate > 500) {
+            const progress = total ? Math.min(99, Math.floor(metrics.downloadedBytes / total * 100)) + '%' : (metrics.downloadedBytes / 1048576).toFixed(1) + ' MB';
+            loadingMessage('正在准备功能演示 ' + progress);
+            lastUpdate = performance.now();
+          }
+        }
+      } finally { reader.releaseLock(); }
+      const bytes = new Uint8Array(metrics.downloadedBytes);
+      let offset = 0;
+      for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+      buffer = bytes.buffer;
+    } else { buffer = await response.arrayBuffer(); metrics.downloadedBytes = buffer.byteLength; }
+    const encoded = new Uint8Array(buffer);
+    loadingMessage('正在启动功能演示');
     const isGzip = encoded[0] === 31 && encoded[1] === 139;
     const text = isGzip
       ? await new Response(new Blob([buffer]).stream().pipeThrough(new DecompressionStream('gzip'))).text()
@@ -55,7 +86,7 @@
   async function start() {
     if (current || suspended || complete) return;
     const token = ++sequence, controller = new AbortController(); current = controller;
-    metrics.attempts++; metrics.state = 'loading'; retry.hidden = true; message.textContent = '正在准备功能演示，下载已可使用。';
+    metrics.attempts++; metrics.state = 'loading'; delete metrics.failure; retry.hidden = true; loadingMessage('正在准备功能演示');
     let timedOut = false;
     const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, 300000);
     try {
@@ -117,5 +148,6 @@
   });
   window.addEventListener('pagehide', () => { suspended = true; sequence++; current?.abort(); current = null; });
   window.addEventListener('pageshow', event => { if (event.persisted) { suspended = false; start(); } });
-  requestAnimationFrame(() => requestAnimationFrame(start));
+  // 后台标签页也开始下载，不等待可能暂停的动画帧。
+  setTimeout(start, 0);
 }());
