@@ -33,7 +33,7 @@ from .campus_loss_guard import CampusLossGuard
 from .tool_budget import ToolCatalog, DISCOVER
 from .official_intent import official_query_plan, OFFICIAL_QUERY_GUIDANCE
 from .knowledge_route import KnowledgeRoute, EXAM_QUESTION, course_query_hint
-from .knowledge_evidence import ApplicationFacts, configuration_fact_question, assignment_subject, material_configuration_context
+from .knowledge_evidence import ApplicationFacts, configuration_fact_question, assignment_subject, material_configuration_context, course_list_question, material_course_query
 from .prefetch_budget import COURSE_CONTEXT_RESERVE, MAX_PREFETCH_TOOL_CHARS, fit_prefetch_result
 
 MAX_STEPS = 6
@@ -537,6 +537,7 @@ class AgentLoop:
         if community is not None:
             campus = community
         app_help = is_app_guide_question(text) and campus is None
+        material_query = material_course_query(text)
         plans: list[tuple[str, dict[str, Any]]] = []
         from ..sensitive_config import is_system_config_change, is_system_config_query
         config_change = 'propose_system_config' in self.preset.allowed_tools and is_system_config_change(text)
@@ -552,7 +553,11 @@ class AgentLoop:
             official = None
         if config_requested:
             campus = None
-        if official is not None and not config_requested:
+        if material_query:
+            plans.append(('list_courses', {'query': material_query, 'limit': 50}))
+            if material_configuration_context(text):
+                plans.append(('get_system_config', {}))
+        elif official is not None and not config_requested:
             campus, app_help = None, False
             plans.append(('campus_api_query', official))
         elif campus is not None:
@@ -581,7 +586,7 @@ class AgentLoop:
         if not (app_help or config_requested or official) and attachment_ids and "search_ai_attachments" in self.preset.allowed_tools:
             plans.append(("search_ai_attachments", {"query": "", "limit": min(len(attachment_ids), 20)}))
         lowered = text.casefold()
-        if not (app_help or config_requested or campus or official) and any(word in lowered for word in ("课程文件", "课件", "资料", "讲义", "文件")):
+        if not material_query and not (app_help or config_requested or campus or official) and any(word in lowered for word in ("课程文件", "课件", "资料", "讲义", "文件")):
             plans.append(("get_material_tree", {"limit": 200}))
         if not (app_help or config_requested or campus or official) and any(word in lowered for word in ("截止日期", "截止", "ddl", "作业", "due")):
             plans.append(("get_deadlines", {"hours": 24 * 90, "limit": 30}))
@@ -884,7 +889,7 @@ class AgentLoop:
 
     @staticmethod
     def _followup_question(messages: list[dict[str, Any]], user_text: str) -> str:
-        if configuration_fact_question(user_text) or assignment_subject(user_text):
+        if configuration_fact_question(user_text) or assignment_subject(user_text) or course_list_question(user_text) or material_course_query(user_text):
             return user_text
         if _knowledge_progress_question(user_text):
             return user_text
@@ -893,6 +898,9 @@ class AgentLoop:
         previous = next((m['content'] for m in reversed(messages[:-1])
                          if m.get('role') == 'user' and isinstance(m.get('content'), str)
                          and m['content'].strip() != user_text.strip()), '')
+        if (re.match(r'^(?:我说|我是说|我指|说的是)', user_text.strip()) and re.search(r'那门|这门|课程', user_text)
+                and re.search(r'大作业|课程项目|\bproject\b', previous, re.I)):
+            return previous[:2000] + '\n课程澄清：' + user_text
         if _knowledge_format_followup(user_text) and (configuration_fact_question(previous) or assignment_subject(previous)):
             return previous[:2000] + '\n追问：' + user_text
         if _knowledge_progress_question(previous):
@@ -1165,6 +1173,10 @@ class AgentLoop:
             return (bool(re.search(r'(?:生成|制作|创建|输出|导出|保存为|编辑|修改|微调|generate|create|export).{0,30}(?:word|docx|pptx?|powerpoint|excel|xlsx)|(?:用|使用|采用)\s*(?:word|docx|pptx?|powerpoint|excel|xlsx).{0,20}(?:生成|制作|创建|输出|导出)', text, re.I))
                     and not bool(re.search(r'不要生成|不用生成|不生成|只(?:解释|介绍)|(?:如何|怎么|是否|能否).{0,10}(?:生成|制作|创建)', text)))
         def turn_scope(history, text):
+            if course_list_question(text) and 'list_courses' in self.preset.allowed_tools and 'list_courses' in self.tools.names:
+                return TurnScope('course_list', text)
+            if material_course_query(text) and 'list_courses' in self.preset.allowed_tools and 'get_material_tree' in self.preset.allowed_tools:
+                return TurnScope('material_read', text)
             if (_knowledge_progress_question(text) and 'get_knowledge_status' in self.preset.allowed_tools
                     and 'get_knowledge_status' in self.tools.names):
                 return TurnScope('knowledge_progress', text)
@@ -1237,6 +1249,10 @@ class AgentLoop:
                 return tuple(n for n in baseline_allowed if n in {'get_system_config', 'propose_system_config', 'get_app_guide', 'list_courses', 'get_knowledge_status', 'search_ai_attachments', 'read_ai_attachment_text'})
             if value.kind == 'assignment_read':
                 return tuple(n for n in baseline_allowed if n in {'search_messages', 'get_message_detail', 'get_deadlines', 'list_courses'})
+            if value.kind == 'course_list':
+                return tuple(n for n in baseline_allowed if n == 'list_courses')
+            if value.kind == 'material_read':
+                return tuple(n for n in baseline_allowed if n in {'list_courses', 'get_material_tree', 'get_system_config'})
             if value.web_only:
                 return tuple(n for n in baseline_allowed if n in getattr(self.tools, 'web_tool_names', ()))
             if value.kind == 'local':
@@ -1248,7 +1264,9 @@ class AgentLoop:
         def scoped_tools(value):
             from .facilities_intent import library_write_requested
             write = library_write_requested(value.query)
+            project = bool(re.search(r'大作业|课程项目|小组项目|\bproject\b', value.query, re.I)) and value.kind in {'default', 'local'}
             return tuple(name for name in route_tools(value)
+                         if not project or name not in {'search_messages', 'get_message_detail', 'get_deadlines'}
                          if not name.startswith('propose_campus_library_')
                          or name == 'propose_campus_library_' + str(write))
         def course_body_question(text, value, known_courses=()):
@@ -1326,6 +1344,9 @@ class AgentLoop:
         if scope.kind == 'assignment_read':
             base_system = ('本轮读取用户指定作业：先 search_messages(kind=assignment) 定位，get_message_detail 读取其正文，'
                 'get_deadlines 核对截止。同名作业先按课程澄清；不能用其他课件或课程项目文件代替。\n' + base_system)
+        if re.search(r'大作业|课程项目|小组项目|\bproject\b', effective_question, re.I) and scope.kind in {'local', 'default'}:
+            base_system = ('先定位用户课程及课程项目文件，优先读取标题对应的原文件并按 next_page 续读。'
+                '课程介绍和其他作业不能代替项目正文；提交方式和截止必须来自该项目，未明确的截止不要猜。\n' + base_system)
         if scope.web_only:
             base_system = WEB_GUIDANCE + '\n' + base_system
             if scope.brief:
@@ -1342,10 +1363,10 @@ class AgentLoop:
                 caller_system.append(message["content"])
             else:
                 conversation_tail.append(message)
-        if effective_question == user_text and (course_body_question(effective_question, scope)
-                or scope.kind == 'assignment_read' or scope.kind == 'configuration' and configuration_fact_question(effective_question)):
+        if (effective_question == user_text or '\n课程澄清：' in effective_question) and (course_body_question(effective_question, scope)
+                or scope.kind in {'assignment_read', 'course_list', 'material_read'} or scope.kind == 'configuration' and configuration_fact_question(effective_question)):
             # 独立课程问题只把当前问题交给模型；完整用户历史仍用于接续和账本。
-            conversation_tail = [{'role': 'user', 'content': user_text}]
+            conversation_tail = [{'role': 'user', 'content': effective_question}]
         # 业务扩展不能挤掉本轮附件、图片说明或工作区上下文。
         # 在固定总预算中先为调用方保留空间，再裁剪通用说明。
         caller_chars = sum(len(part) + len(_SYSTEM_PART_SEPARATOR) for part in caller_system)
@@ -1397,7 +1418,7 @@ class AgentLoop:
         needs_configuration = bool({'get_system_config', 'propose_system_config'} & set(allowed_tools) & getattr(self.tools, 'names', frozenset()))
         definitions = (
             self.tools.definitions(allowed_tools)
-            if scope.kind in {"campus_survey", "mcp_configuration", "shuiyuan_read"} or needs_knowledge or needs_configuration or ("campus_web_read" in allowed_tools and "campus_web_read" in self.tools.names) or attachment_ids or not prefetch_messages or prefetch_incomplete
+            if scope.kind in {"campus_survey", "mcp_configuration", "shuiyuan_read", "course_list", "material_read"} or needs_knowledge or needs_configuration or ("campus_web_read" in allowed_tools and "campus_web_read" in self.tools.names) or attachment_ids or not prefetch_messages or prefetch_incomplete
             else []
         )
         # 按当前共享的工具数量与 JSON 字符预算装配，不沿用旧的 16 工具限制。
@@ -1493,7 +1514,10 @@ class AgentLoop:
             return content
 
         def finish(content, reasoning, status, steps):
-            if knowledge_route.missing():
+            clarification = knowledge_route.clarification()
+            if clarification and status != 'timeout':
+                content, status = clarification, 'completed'
+            elif knowledge_route.missing():
                 content = knowledge_route.missing()
                 if fallback_state.get("stop_reason"):
                     content += "本轮正文核验达到读取预算或时间上限，未核验的来源没有纳入回答。"
@@ -1561,13 +1585,15 @@ class AgentLoop:
                     or knowledge_route.available != knowledge_available
                     or (named_after and named_before and named_after != named_before))
             new_body_target = course_body_question(new_question, scope, known_courses)
-            new_fact_target = (scope.kind == 'assignment_read'
+            new_fact_target = (scope.kind in {'assignment_read', 'course_list', 'material_read'}
                                or scope.kind == 'configuration' and configuration_fact_question(new_question))
-            if _knowledge_format_followup(latest) and application_facts.kind == scope.kind:
+            if _knowledge_format_followup(latest) and application_facts.kind == scope.kind and scope.kind != 'knowledge_progress':
                 application_facts.question = new_question
             else:
                 application_facts = ApplicationFacts(new_question, scope.kind)
                 fact_read_start = len(runs)
+                if scope.kind == 'knowledge_progress':
+                    successful_reads.clear()
             if reset_knowledge:
                 knowledge_route = KnowledgeRoute(knowledge_available)
                 fallback_state["route"] = knowledge_route
@@ -1790,6 +1816,11 @@ class AgentLoop:
             if isinstance(reasoning, str) and reasoning.strip():
                 reasoning_parts.append(reasoning.strip())
             tool_calls = completion.get("tool_calls") or []
+            preferred_original = knowledge_route.next_project_read()
+            if preferred_original and not finalizing:
+                # 已由本轮课程文件目录唯一定位，先取项目原文，减少无关课程介绍和作业查询。
+                tool_calls = [dict(id=f'project-priority-{step}', type='function', function=dict(
+                    name='read_course_file_text', arguments=json.dumps(preferred_original, ensure_ascii=False)))]
             library_workflow_call = None
             content = completion.get("content")
             metadata = completion.get("response_metadata")
@@ -1995,6 +2026,7 @@ class AgentLoop:
                 if planned_fact:
                     name, arguments = planned_fact
                     previous_failure = any(row.get('tool_name') == name and row.get('status') == 'rejected'
+                        and row.get('result_summary', {}).get('retryable') is not True
                         for row in runs[fact_read_start:])
                     if name in allowed_tools and name in self.tools.names and not finalizing and not previous_failure:
                         tool_calls = [dict(id=f'application-fact-{step}', type='function', function=dict(
@@ -2003,9 +2035,11 @@ class AgentLoop:
                         if event_callback is not None:
                             event_callback('response_reset', {})
                     else:
-                        return finish('本轮事实查询未完成，尚未取得当前配置或指定作业正文的必要证据。', None, 'failed', step)
+                        failure = ('本轮资料查询未完成，尚未取得准确课程范围的登记元数据。' if scope.kind == 'material_read'
+                            else '本轮事实查询未完成，尚未取得当前配置或指定作业正文的必要证据。')
+                        return finish(failure, None, 'failed', step)
                 else:
-                    grounded = application_facts.final_answer(segment)
+                    grounded = application_facts.final_answer(segment, self.reply_language)
                     if grounded != segment and event_callback is not None:
                         event_callback('response_reset', {})
                     if grounded != segment:
@@ -2055,6 +2089,14 @@ class AgentLoop:
                 combined = "\n\n".join(reasoning_parts)[:12_000] or None
                 return finish(visible, combined, "max_steps", step)
             if not tool_calls:
+                clarification = knowledge_route.clarification()
+                if clarification:
+                    return finish(clarification, None, 'completed', step)
+                project_read = knowledge_route.next_project_read()
+                if project_read and not finalizing:
+                    tool_calls = [dict(id=f'project-body-{step}', type='function', function=dict(
+                        name='read_course_file_text', arguments=json.dumps(project_read, ensure_ascii=False)))]
+            if not tool_calls:
                 missing = knowledge_route.missing()
                 if missing:
                     if knowledge_repairs == 0 and step < step_limit and not finalizing:
@@ -2067,6 +2109,7 @@ class AgentLoop:
                     return finish(missing, None, "failed", step)
                 if knowledge_route.engaged:
                     segment = knowledge_route.ground_exam_answer(segment, effective_question)
+                    segment = knowledge_route.ground_project_answer(segment)
                     checked, corrections, issues = knowledge_route.evidence.verify_answer(segment, include_quotes=True)
                     if issues:
                         if knowledge_repairs == 0 and step < step_limit:
@@ -2226,6 +2269,7 @@ class AgentLoop:
                                     category='workflow_route', retryable=False)
                     if name == "search_compiled_knowledge" and arguments.get("query") and not knowledge_route.enabled:
                         arguments.setdefault("fallback_reason", "wiki_tool_unavailable")
+                    application_facts.guard(name, arguments)
                     knowledge_route.guard(name, arguments)
                     loss_cancel_attempt = campus_loss.blocked and name == "propose_campus_web_action" and campus_loss.permits(name, arguments)
                     if not campus_loss.permits(name, arguments):

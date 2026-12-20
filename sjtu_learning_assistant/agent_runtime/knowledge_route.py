@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from difflib import SequenceMatcher
 
 from .tools import AgentToolError
 from .knowledge_evidence import KnowledgeEvidence
@@ -46,18 +47,93 @@ class KnowledgeRoute:
         self.target_question = ''
         self.course_queries = {}
         self.raw_sections = {}
+        self.file_catalog = {}
+        self.raw_pages = {}
+        self.observed_course_names = set()
 
     def bind_target(self, question):
         self.target_question = question
         self.engaged = True
 
+    def project_question(self):
+        return bool(re.search(r'大作业|课程项目|小组项目|\bproject\b', self.target_question, re.I))
+
+    def file_score(self, item):
+        name = str(item.get('name') or item.get('title') or item.get('citation') or '')
+        stem = re.sub(r'\.(?:pptx?|pdf|docx?|md|txt)$', '', name, flags=re.I).strip()
+        if len(stem) >= 3 and stem.casefold() in self.target_question.casefold():
+            return 3
+        if re.search(r'课程介绍|课程简介|教学大纲|syllabus|course\s+intro|项目案例|项目示例', name, re.I):
+            return 0
+        return 1 if re.search(r'project|课程项目|课程设计|期末项目|小组项目|大作业|项目', name, re.I) else 0
+
+    def preferred_files(self):
+        candidates = [item for item in self.file_catalog.values() if self.matches_target(item) and self.file_score(item)]
+        maximum = max((self.file_score(item) for item in candidates), default=0)
+        return [item for item in candidates if self.file_score(item) == maximum]
+
+    def project_reads(self):
+        if not self.project_question():
+            return set()
+        preferred = self.preferred_files()
+        selected = {str(item['source_id']) for item in preferred}
+        return {identity for identity, item in self.reads.items() if self.file_score(item)
+                and (not selected or str(item.get('source_id') or item.get('course_file_source_id')) in selected
+                     or not identity.startswith('course-file:'))}
+
+    def next_project_read(self):
+        if not self.project_question() or any(self.evidence.complete(identity) for identity in self.project_reads()):
+            return None
+        candidates = self.preferred_files()
+        if len(candidates) != 1 or 'read_course_file_text' not in self.available:
+            return None
+        source = str(candidates[0]['source_id'])
+        pages = self.raw_pages.get(source, {})
+        cursor = 1
+        for begin, item in sorted(pages.items()):
+            if begin > cursor:
+                break
+            cursor = max(cursor, item.get('end_page', begin) + 1)
+        if pages and cursor > max(item.get('unit_count', item.get('end_page', 0)) for item in pages.values()):
+            return None  # 无分页可继续的截断不能冒充完整正文。
+        return dict(source_id=source, start_page=cursor, max_chars=10000)
+
+    def clarification(self):
+        if not self.target_question or self.reads or not self.project_question():
+            return ''
+        names = {item.get('name') or item.get('course_name') or item.get('course')
+                 for item in [*self.courses.values(), *self.catalogs.values()]}
+        names.update(self.observed_course_names)
+        names = {name for name in names if isinstance(name, str) and name}
+        if any(self.matches_target(dict(course=name)) for name in names):
+            return ''
+        hint = re.match(r'^\s*(.{2,32}?)(?:那个|这个|那门|这门|大作业|课程项目)', self.target_question)
+        if not hint:
+            return ''
+        candidates = []
+        for name in sorted(names):
+            alias = re.split(r'与|和|[（(]', name, maxsplit=1)[0]
+            if SequenceMatcher(None, hint[1], alias).ratio() >= .65:
+                candidates.append(name)
+        if candidates:
+            return '课程名尚未明确。你指的是' + '、'.join('“' + name + '”' for name in candidates[:3]) + '吗？确认课程后再核实大作业正文。'
+        return ''
+
     def matches_target(self, result):
         if not self.target_question:
             return True
-        scope = (result.get('term_id'), result.get('course_id'))
+        result = dict(self.file_catalog.get(str(result.get('source_id')), {}), **result)
+        nested = result.get('course') if isinstance(result.get('course'), dict) else {}
+        scope = (result.get('term_id') or nested.get('term_id'), result.get('course_id') or nested.get('source_id') or nested.get('id'))
         course = self.courses.get(scope, self.catalogs.get(scope, {}))
+        if not course and scope[1] is not None:
+            candidates = [item for key, item in self.courses.items() if str(key[1]) == str(scope[1])]
+            if len(candidates) == 1:
+                course = candidates[0]
         name = (result.get('course_name') or result.get('course') or course.get('name')
                 or course.get('course_name') or course.get('course'))
+        if isinstance(name, dict):
+            name = name.get('name') or name.get('course_name')
         if not isinstance(name, str) or not name:
             return False
         aliases = [name, re.split(r'与|和|[（(]', name, maxsplit=1)[0]]
@@ -72,6 +148,7 @@ class KnowledgeRoute:
                 if course.get(key):
                     text = text.replace(course[key].casefold(), ' ')
         text = EXAM_QUESTION.sub(' ', text)
+        text = re.sub(r'是不是|那个|这个|有说过|说过|呢|[吗嘛么]', ' ', text)
         text = re.sub(r'是什么|怎么|如何|为什么|解释|证明|推导|例子|比较|计算|总结|归纳|关系|课程|请问|是否', ' ', text)
         return [word for word in re.split(r'[\s:：，,。？！?!；;]+', text) if len(word) >= 2]
 
@@ -134,7 +211,7 @@ class KnowledgeRoute:
                              for segment in self.evidence.segments(identity))
         course = course_query_hint(question)
         terms = [term for term in self.query_terms(question) if term != course]
-        claim = re.compile(r'不会考|不要考|必考|不考|(?:会|要)考|(?:一定|肯定).{0,8}考')
+        claim = re.compile(r'不会考|不要考|必考|不考|(?:会|要)考|(?:一定|肯定).{0,8}考|考点|考试重点')
         uncertain = re.compile(r'不能|无法|未能|尚未|没(?:有|法)|不(?:能|确定|清楚|知道|一定|代表)|'
                                r'未(?:明确|说明|查到)|是否|会不会|能否|未必|可能|不保证|并非|不是|难以')
         def assertions(text):
@@ -158,12 +235,46 @@ class KnowledgeRoute:
             content = ''.join(kept).strip().rstrip('，,；;')
             if content and content[-1] not in '。！？!?':
                 content += '。'
+        content = re.sub(r'(?m)^\s*(?:\*\*|__)\s*$', '', content).strip()
         note = '本轮已读原始资料不足以确认这个知识点是否会考，仍需核对老师明确的考试范围说明。'
         if not content:
             return note
         if supported:
+            if not re.search(r'详细|解释|证明|推导|举例|为什么|怎么|如何', question) and len(content) > 300:
+                return content[:260].rsplit('。', 1)[0].rstrip('，,；;') + '。'
             return content
-        return content if '考试范围' in content else content.rstrip() + '\n\n' + note
+        if not re.search(r'详细|解释|证明|推导|举例|为什么|怎么|如何', question):
+            # 简短“考不考”只给有证据的涉及范围和无法确认的结论，保留已核验的概念说明。
+            sentences = re.split(r'(?<=[。！？!?])|\n+', content)
+            concise = next((sentence.strip(' *#-_\t') for sentence in sentences
+                            if any(term.casefold() in sentence.casefold() for term in terms)
+                            and not any(assertions(sentence)) and len(sentence.strip()) >= 8), '')
+            content = concise[:220].rstrip('，,；;')
+            if not content:
+                mentioned = next((term for term in terms if term.casefold() in original.casefold()), '')
+                content = ('本轮已读原文涉及' + mentioned + '。') if mentioned else '本轮已读取相关课程原文。'
+        return content if '考试范围' in content and len(content) <= 300 else content.rstrip() + '\n\n' + note
+
+    def ground_project_answer(self, content):
+        identities = self.project_reads()
+        if not identities:
+            return content
+        original = '\n'.join(text for identity in identities for _, text, _ in self.evidence.segments(identity))
+        date = re.compile(r'(?:20\d{2}[年/.-])?\d{1,2}[月/.-]\d{1,2}日?')
+        dates = {re.sub(r'\D', '', value) for value in date.findall(original)}
+        kept, removed = [], False
+        for clause in re.split(r'(?<=[。！？!?；;\n])', content):
+            other = re.search(r'第[一二三四五六七八九十\d]+次作业', clause)
+            unsupported_date = (re.search(r'截止|deadline|\bDDL\b|due', clause, re.I)
+                and any(re.sub(r'\D', '', value) not in dates for value in date.findall(clause)))
+            if other and other[0] not in self.target_question or unsupported_date:
+                removed = True
+            else:
+                kept.append(clause)
+        answer = ''.join(kept).strip()
+        if removed:
+            answer += '\n已读项目正文未明确支持该截止日期，不能用其他作业的日期代替。'
+        return answer
 
     def observe(self, name, args, result):
         if not self.enabled and not self.target_question:
@@ -174,7 +285,17 @@ class KnowledgeRoute:
                 if scope in self.catalogs:
                     self.catalogs[scope] = {**self.catalogs[scope], "needs_refresh": True}
             return
-        if name == "list_courses":
+        if name in {'list_course_files', 'search_course_files', 'get_material_tree'}:
+            for item in [*result.get('items', []), *result.get('files', [])]:
+                if not isinstance(item, dict):
+                    continue
+                nested = item.get('files')
+                candidates = [dict(file, course=item.get('name'), course_id=item.get('course_id'))
+                              for file in nested if isinstance(file, dict)] if isinstance(nested, list) else [item]
+                for file in candidates:
+                    if file.get('source_id') is not None:
+                        self.file_catalog[str(file['source_id'])] = file
+        elif name == "list_courses":
             for item in result.get("items", []):
                 scope = (item.get("term_id"), item.get("course_id"))
                 self.courses[scope] = item
@@ -225,16 +346,43 @@ class KnowledgeRoute:
                 self.reads[result.get("id")] = result
                 self.evidence.record(result)
         elif name == 'read_course_file_text' and self.target_question:
-            if result.get('status') != 'ready' or not result.get('text', '').strip() or not self.matches_target(result):
+            nested_file = result.get('file') if isinstance(result.get('file'), dict) else {}
+            result = dict(nested_file, **result)
+            source = result.get('source_id') or args.get('source_id')
+            course = result.get('course')
+            if isinstance(course, dict):
+                result = dict(result, course_name=course.get('name'), course_id=course.get('source_id'),
+                              course=course.get('name'), term_id=course.get('term_id'))
+            if isinstance(result.get('course'), str):
+                self.observed_course_names.add(result['course'])
+            if (source is None or result.get('status') != 'ready' or not result.get('text', '').strip()
+                    or not self.matches_target(dict(result, source_id=source))):
                 return
-            text = result['text']
-            identity = 'course-file:' + str(result.get('source_id')) + ':' + str(result.get('start_page'))
-            complete = result.get('start_page') == 1 and result.get('next_page') is None and not any(
-                result.get(key) for key in ('page_text_clipped', 'document_truncated', 'context_truncated'))
-            section = f"原课程文件第 {result.get('start_page')}–{result.get('end_page')} 页（本轮已读）"
+            begin, end = result.get('start_page'), result.get('end_page')
+            if type(begin) is not int or type(end) is not int or begin < 1 or end < begin:
+                return
+            source = str(source)
+            self.file_catalog.setdefault(source, dict(result, source_id=source))
+            pages = self.raw_pages.setdefault(source, {})
+            pages[begin] = result
+            ordered = sorted(pages.items())
+            cursor, ranges = 1, []
+            for first, page in ordered:
+                if first > cursor:
+                    break
+                cursor = max(cursor, page['end_page'] + 1)
+            complete = (cursor > result.get('unit_count', end) and ordered[0][0] == 1
+                        and ordered[-1][1].get('next_page') is None
+                        and not any(page.get(key) for _, page in ordered
+                                    for key in ('page_text_clipped', 'document_truncated', 'context_truncated')))
+            text = '\n\n'.join(page['text'] for _, page in ordered)
+            identity = 'course-file:' + source
+            ranges = '、'.join(f"{first}–{page['end_page']}" for first, page in ordered)
+            section = f"原课程文件已读第 {ranges} 页（本轮实际分页）"
             original = dict(id=identity, text=text, offset=0, total_chars=len(text) + (0 if complete else 1),
                 content_sha256=hashlib.sha256(text.encode()).hexdigest(), course_name=result.get('course'),
-                citation='原课程文件/' + str(result.get('name') or result.get('source_id')), section=section)
+                source_id=source, name=result.get('name'),
+                citation='原课程文件/' + str(result.get('name') or source), section=section)
             self.reads[identity] = original
             self.raw_sections[identity] = section
             self.evidence.record(original)
@@ -252,6 +400,9 @@ class KnowledgeRoute:
                     self.failures[item.get("id")] = reason
 
     def guard(self, name, args):
+        preferred = self.preferred_files() if self.project_question() else []
+        if name == 'read_course_file_text' and len(preferred) == 1 and str(args.get('source_id')) != str(preferred[0]['source_id']):
+            raise AgentToolError('已定位当前课程项目文件，请先读取该文件；课程介绍或其他作业不能代替它。', category='knowledge_route', retryable=True)
         if self.target_question and name in {'browse_knowledge_wiki', 'search_compiled_knowledge'} and args.get('course_id'):
             scope = (args.get('term_id'), args.get('course_id'))
             known = self.courses.get(scope, self.catalogs.get(scope))
@@ -338,6 +489,8 @@ class KnowledgeRoute:
     def missing(self):
         if self.target_question and not self.reads:
             return '本轮尚未读取原始 MD 或课程文件正文，未核实最新问题对应课程；旧课程、目录或历史助手回答不能代替当前来源。'
+        if self.project_question() and self.reads and not self.project_reads():
+            return '本轮已读取课程资料，但尚未核实当前项目正文，不能使用课程介绍或其他作业代替。'
         if (not self.enabled and not self.target_question) or not self.engaged:
             return ""
         if "read_compiled_knowledge" not in self.available and not (self.target_question and 'read_course_file_text' in self.available):
@@ -347,6 +500,8 @@ class KnowledgeRoute:
         if self.evidence.invalid:
             return "同一来源的原 MD 分页内容或指纹不一致，不能拼接为已核验的证据。"
         for identity, (scope, expected) in self.sources.items():
+            if self.project_reads() and identity not in self.project_reads():
+                continue
             read = self.reads.get(identity)
             if not read:
                 return "概念引用的部分 source_ids 尚未读取原始 MD；请核验后仅依据实际读到的段落回答。"
@@ -368,9 +523,12 @@ class KnowledgeRoute:
 
     def citations(self):
         return [dict(item, section=self.raw_sections[item['id']]) if item['id'] in self.raw_sections else item
-                for item in self.evidence.citations()]
+                for item in self.evidence.citations()
+                if not self.project_reads() or item['id'] in self.project_reads()]
 
     def complete_for_answer(self):
+        if self.project_reads() and not self.missing():
+            return any(self.evidence.complete(identity) for identity in self.project_reads())
         if not self.enabled or not self.engaged or not self.sources or self.missing():
             return False
         if self.targeted_sources:

@@ -47,6 +47,20 @@ def assignment_subject(text):
     return named[1].strip() if named else ''
 
 
+def course_list_question(text):
+    return bool(not re.search(r'资料|课件|讲义|作业|考试|提交|下载|选课', text)
+        and re.search(r'列.{0,20}课|课程(?:列表|目录)|(?:本|这|当前)学期.{0,20}(?:什么|哪些|有啥|有哪些|都有啥).{0,6}课', text))
+
+
+def material_course_query(text):
+    if not re.search(r'文件夹|资料实际|实际有哪些|资料有哪些|课件.{0,16}(?:空|同步|目录)', text):
+        return ''
+    match = re.match(r'^\s*(.{2,60}?)(?:那个|这个|的)?(?:课件|课程资料|文件夹)', text)
+    if not match or match[1] in {'这份', '那个', '这个', '我的', '本地'}:
+        return ''
+    return match[1].strip()
+
+
 class ApplicationFacts:
     """本轮配置与指定作业的事实依赖；旧回答和课程目录不提供这些证据。"""
     def __init__(self, question, kind):
@@ -55,12 +69,28 @@ class ApplicationFacts:
         self.subject = assignment_subject(question) if kind == 'assignment_read' else ''
         self.matches = {}
         self.details = {}
+        self.course_args = {}
+        self.material_args = {}
 
     def observe(self, name, args, result):
         if result.get('error') or result.get('context_truncated'):
             return
-        if name in {'get_system_config', 'get_app_guide', 'get_deadlines', 'search_messages'}:
+        if name in {'get_system_config', 'get_app_guide', 'get_deadlines', 'search_messages', 'get_knowledge_status'}:
             self.results[name] = result
+        if name == 'list_courses' and self.kind in {'course_list', 'material_read'}:
+            previous = self.results.get(name, {})
+            if args.get('offset') and args.get('offset') == previous.get('next_offset') and args.get('term_id', '') == self.course_args.get('term_id', ''):
+                result = dict(result, items=[*previous.get('items', []), *result.get('items', [])])
+            self.results[name] = result
+            self.course_args = dict(args)
+        if name == 'get_material_tree' and self.kind == 'material_read':
+            previous = self.results.get(name, {})
+            if previous and args.get('course_id') == self.material_args.get('course_id'):
+                files = {str(item.get('source_id')): item for item in [*previous.get('items', []), *result.get('items', [])]}
+                directories = {str(item.get('folder_id')): item for item in [*previous.get('directories', []), *result.get('directories', [])]}
+                result = dict(result, items=list(files.values()), directories=list(directories.values()))
+            self.results[name] = result
+            self.material_args = dict(args)
         if self.subject and name == 'search_messages':
             for item in result.get('items', []):
                 if item.get('kind') == 'assignment' and self.subject.casefold() in item.get('title', '').casefold():
@@ -73,7 +103,59 @@ class ApplicationFacts:
                 result = {**result, 'body': previous.get('body', '') + result['body']}
             self.details[result['ref']] = result
 
+    def guard(self, name, args):
+        if self.kind != 'material_read':
+            return
+        from .tools import AgentToolError
+        query = material_course_query(self.question)
+        if name == 'list_courses' and args.get('query') != query:
+            raise AgentToolError('资料定位先按用户写出的准确课程名查询本地登记。', category='workflow_route', retryable=True)
+        if name == 'get_material_tree':
+            matching = [item for item in self.results.get('list_courses', {}).get('items', []) if item.get('name') == query]
+            if len(matching) != 1 or args.get('course_id') != matching[0]['course_id']:
+                raise AgentToolError('先唯一定位当前课程，再用它的 course_id 读取资料元数据。', category='workflow_route', retryable=True)
+
     def next_call(self):
+        if self.kind == 'knowledge_progress' and 'get_knowledge_status' not in self.results:
+            return 'get_knowledge_status', {}
+        if self.kind == 'course_list':
+            course = self.results.get('list_courses')
+            if course is None:
+                return 'list_courses', {'limit': 50}
+            if type(course.get('next_offset')) is int:
+                return 'list_courses', dict(self.course_args, offset=course['next_offset'])
+            if re.search(r'(?:本|这|当前)学期', self.question) and not self.course_args.get('term_id'):
+                terms = {row.get('term_id') for row in course.get('items', []) if row.get('term_id')}
+                if len(terms) > 1:
+                    from sjtu_learning_assistant.course_scope import latest_term_courses
+                    rows = [dict(id=row['course_id'], term_name=row.get('term'), term=dict(name=row.get('term'),
+                            **({'id': row['term_id'][5:]} if str(row.get('term_id', '')).startswith('term:') else {})))
+                            for row in course.get('items', [])]
+                    selected = latest_term_courses(rows)
+                    if selected is not rows:
+                        ids = {row['id'] for row in selected}
+                        terms = {row['term_id'] for row in course.get('items', []) if row['course_id'] in ids}
+                if len(terms) == 1:
+                    return 'list_courses', {'term_id': next(iter(terms)), 'limit': 50}
+        if self.kind == 'material_read':
+            if material_configuration_context(self.question) and 'get_system_config' not in self.results:
+                return 'get_system_config', {}
+            query = material_course_query(self.question)
+            courses = self.results.get('list_courses')
+            if courses is None or self.course_args.get('query') != query:
+                return 'list_courses', {'query': query, 'limit': 50}
+            if type(courses.get('next_offset')) is int:
+                return 'list_courses', dict(self.course_args, offset=courses['next_offset'])
+            matching = [item for item in courses.get('items', []) if item.get('name') == query]
+            if len(matching) == 1:
+                identity = matching[0]['course_id']
+                tree = self.results.get('get_material_tree')
+                if tree is None or self.material_args.get('course_id') != identity:
+                    return 'get_material_tree', {'course_id': identity, 'limit': 200, 'directory_limit': 50}
+                if type(tree.get('next_offset')) is int:
+                    return 'get_material_tree', dict(self.material_args, offset=tree['next_offset'])
+                if type(tree.get('next_directory_offset')) is int:
+                    return 'get_material_tree', dict(self.material_args, directory_offset=tree['next_directory_offset'])
         if self.kind == 'configuration' and configuration_fact_question(self.question):
             if not isinstance(self.results.get('get_system_config', {}).get('items'), list):
                 return 'get_system_config', {}
@@ -93,7 +175,68 @@ class ApplicationFacts:
                     return 'get_message_detail', {'kind': 'assignment', 'ref': ref, 'offset': following}
         return None
 
-    def final_answer(self, content):
+    def final_answer(self, content, language='auto'):
+        if self.kind == 'course_list':
+            result = self.results.get('list_courses', {})
+            items = result.get('items', [])
+            if re.search(r'(?:本|这|当前)学期', self.question) and not self.course_args.get('term_id') and len({row.get('term_id') for row in items}) > 1:
+                return '本轮本地课程登记包含多个学期，尚未唯一定位当前学期。请指定学期名称，再读取完整课程列表。'
+            heading = '本轮本地登记课程' if language != 'en' else 'Courses registered locally in this query'
+            rows = [str(item.get('name')) + (' · ' + str(item['term']) if not result.get('term_id') and item.get('term') else '')
+                    for item in items if isinstance(item.get('name'), str)]
+            return heading + f'（{len(rows)}）：\n' + '\n'.join('- ' + row for row in rows)
+        if self.kind == 'material_read':
+            query = material_course_query(self.question)
+            matching = [item for item in self.results.get('list_courses', {}).get('items', []) if item.get('name') == query]
+            if not matching:
+                return f'本轮按“{query}”精确查询本地课程登记，未命中。磁盘原件和校方同步尚未核实，不能判断是否删除或未同步。'
+            if len(matching) > 1:
+                return f'本地登记中有多个学期的“{query}”。请指定学期，再查询对应资料。'
+            tree = self.results.get('get_material_tree', {})
+            names = [str(item.get('name')) for item in tree.get('items', []) if item.get('name')]
+            total = tree.get('total_files', len(names))
+            return (f'“{query}”本地登记 {total} 个文件、{tree.get("directory_count", 0)} 个来源目录。'
+                    + ('\n' + '\n'.join('- ' + name for name in names[:12]) if names else '')
+                    + '\n这里只核对登记元数据；磁盘原件和校方同步尚未核实，不能判断是否删除或未同步。本轮未移动文件。')
+        if self.kind == 'knowledge_progress':
+            result = self.results.get('get_knowledge_status', {})
+            automatic = result.get('automatic_progress', {}) or {}
+            wiki = result.get('wiki', {}) or {}
+            finished, pending = [], []
+            def count(group, key):
+                value = group.get(key) if isinstance(group, dict) else None
+                return value if type(value) is int and value >= 0 else None
+            groups = [('Wiki', wiki, 'completed_courses', 'pending_sources'),
+                      ('字幕', automatic.get('transcripts'), 'completed', 'pending'),
+                      ('Markdown', (automatic.get('md') or {}).get('courses', automatic.get('md')), 'completed', 'pending')]
+            for label, group, done, wait in groups:
+                value, waiting = count(group, done), count(group, wait)
+                display = {'字幕': 'Subtitles', 'Markdown': 'Markdown'}.get(label, label) if language == 'en' else label
+                if value is not None:
+                    unit = ('fully published courses ' if language == 'en' else '完整发布课程 ') if label == 'Wiki' else ''
+                    finished.append(f'{display} ' + unit + str(value))
+                if waiting is not None:
+                    unit = ('pending sources ' if label == 'Wiki' else 'pending ') if language == 'en' else ('待发布来源 ' if label == 'Wiki' else '待处理 ')
+                    pending.append(f'{display} ' + unit + str(waiting))
+            asr = (automatic.get('asr') or {}).get('counts') or {}
+            done = count(asr, 'completed')
+            if done is not None:
+                finished.append(f'ASR {done}')
+            for key, label in [('school_waiting', '校方等待'), ('failed', '失败'), ('outcome_unknown', '结果未知')]:
+                value = count(asr, key)
+                if value is not None:
+                    display = {'校方等待': 'School waiting', '失败': 'Failed', '结果未知': 'Outcome unknown'}.get(label, label) if language == 'en' else label
+                    pending.append(f'{display} {value}')
+            skipped = count(asr, 'skipped_source_text')
+            if language == 'en':
+                return ('Completed (registered): ' + ', '.join(finished or ['not provided'])
+                        + '\nWaiting / failed (registered): ' + ', '.join(pending or ['not provided'])
+                        + (f'\nSkipped because source text exists: {skipped}; counted separately from completed ASR.' if skipped is not None else '')
+                        + '\nUnscanned sources, missing recordings, activity changes and worker health remain unverified; this snapshot does not prove full coverage.')
+            return ('完成（已登记）：' + '、'.join(finished or ['本轮未提供计数'])
+                    + '\n等待/失败（已登记）：' + '、'.join(pending or ['本轮未提供计数'])
+                    + (f'\n已有文本跳过 ASR：{skipped}，与 ASR 完成分开计数。' if skipped is not None else '')
+                    + '\n未知：未扫描来源及漏录数、进度变化、后台健康尚未核实；本次快照不能证明全量覆盖。')
         if self.subject:
             if not self.matches:
                 return f'本轮作业消息中没有找到“{self.subject}”，尚未读取其要求和截止；请补充课程或准确作业名。'
@@ -116,6 +259,13 @@ class ApplicationFacts:
             return content
         config = self.results.get('get_system_config', {})
         items = {item.get('target'): item for item in config.get('items', []) if isinstance(item, dict)}
+        if re.search(r'Canvas.{0,60}401|401.{0,60}Canvas', self.question, re.I):
+            return ('本轮已读取保存配置和应用说明。配置已保存不代表凭据有效或同步成功；401 表示认证未通过，'
+                    '具体原因需要本次同步日志或诊断才能确认，目前尚未核实。'
+                    + ('本轮未修改配置。' if re.search(r'别改|不修改|别动', self.question) else ''))
+        if re.search(r'云盘|备份', self.question):
+            return ('云盘备份与课件下载、转录分开配置，不应成为后两者的前置条件。'
+                    '本轮已核对配置与应用说明；后台下载或转录的运行状态尚未验证。本轮未修改设置。')
         if re.search(r'(?:转录|转写|语音|录播).{0,40}(?:交大|硅基|哪家|哪个|来源|平台|服务)', self.question):
             item = items.get('asr', {})
             service, recording = item.get('active_service', {}), item.get('classroom_recording_service', {})
