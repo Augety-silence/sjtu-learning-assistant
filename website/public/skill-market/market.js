@@ -120,6 +120,7 @@
       <div class="card-bottom"><div class="card-actions">${download ? `<a class="card-download" href="${escape(download)}" download="${escape(item.downloadInfo.filename)}" aria-label="下载 ${escape(item.title || item.name)} ${item.type === 'MCP' ? '配置' : 'ZIP'}">${icon('download')}${item.type === 'MCP' ? '下载配置' : '下载 ZIP'}</a>` : ''}<a class="app-configure" href="${escape(window.SJTUMarketLink.resourceUrl(item))}" data-app-resource="${escape(item.id)}">${item.type === 'MCP' ? '配置到应用' : '导入应用'}</a><button class="detail-button" data-detail="${escape(item.id)}" aria-label="查看 ${escape(item.title || item.name)} 详情">详情 ${icon('arrow')}</button></div></div></article>`;
   }
   function syncControls() {
+    document.querySelectorAll('[data-resource-type]').forEach((button) => { const count = state.metadata?.types?.[button.dataset.resourceType]; if (typeof count === 'number') button.querySelector('span').textContent = count.toLocaleString('zh-CN'); });
     for (const [id, key] of [['search','search'],['type-filter','type'],['source-filter','source'],['quality-filter','quality'],['usage-filter','usage'],['sort','sort']]) $(id).value = state[key];
     document.querySelectorAll('[data-scope]').forEach((button) => { const active = button.dataset.scope === state.scope; button.classList.toggle('active',active); button.setAttribute('aria-pressed',String(active)); });
     document.querySelectorAll('[data-category]').forEach((button) => button.setAttribute('aria-pressed',String(button.dataset.category === state.category)));

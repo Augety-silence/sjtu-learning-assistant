@@ -11,8 +11,9 @@ const catalogue = read('catalogue.json'), curated = read('curated.json'), manife
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 assert.equal(catalogue.length, manifest.total);
 assert.equal(curated.length, manifest.curated);
-assert.equal(manifest.total, 1050, '市场为1000个Skill和50个MCP');
-assert.equal(manifest.curated, 17);
+assert.ok(manifest.total > 0);
+assert.equal(manifest.total, Object.values(manifest.types).reduce((sum, count) => sum + count, 0));
+assert.ok(manifest.curated > 0 && manifest.curated <= manifest.total);
 assert.equal(manifest.schemaVersion, 4);
 assert.ok(curated.every((row) => catalogue.some((item) => item.id === row.id)));
 assert.ok(catalogue.every((row) => ['Skill','MCP'].includes(row.type) && ['GitHub','第三方分享'].includes(row.source)));
@@ -31,8 +32,9 @@ assert.equal(catalogue.filter((item) => item.download).length, catalogue.length)
 assert.equal(curated.filter((item) => item.download).length, curated.length);
 assert.equal(manifest.downloads.length, catalogue.length);
 assert.equal(catalogue.filter((item) => item.type === 'Skill').length, manifest.downloadableSkills);
-assert.equal(catalogue.filter((item) => item.type === 'MCP').length, 50);
-assert.equal(manifest.downloadableMCPs, 50);
+assert.equal(catalogue.filter((item) => item.type === 'MCP').length, manifest.types.MCP);
+assert.equal(manifest.downloadableMCPs, manifest.types.MCP);
+assert.equal(manifest.downloadableSkills, manifest.types.Skill);
 for (const item of catalogue.filter((row) => row.type === 'MCP')) {
   assert.ok(['stdio','sse','streamable-http'].includes(item.connection.transport));
   assert.ok(['oauth','api-key','none','local'].includes(item.auth.method));
@@ -55,6 +57,10 @@ for (const item of catalogue.filter((row) => row.download)) {
   if (candidate) assert.equal(candidate.downloadInfo.sha256, entry.sha256);
 }
 for (const item of manifest.excludedResources || []) assert.ok(!catalogue.some((row) => row.id === item.id), '已剔除资源不可继续提供下载');
+for (const item of manifest.excludedResources || []) assert.ok(!manifest.downloads.some((row) => row.id === item.id), '已剔除资源不可继续登记下载');
+for (const type of ['Skill', 'MCP']) assert.ok(marketHtmlCount(type) === manifest.types[type], '页面类型数量必须与目录一致');
+function marketHtmlCount(type) { const html = fs.readFileSync(path.join(market, 'index.html'), 'utf8'); const label = html.split('data-resource-type="' + type + '"')[1]?.split('</button>')[0]; return Number(label?.match(/<span>([\d,]+)<\/span>/)?.[1].replaceAll(',', '')); }
+
 assert.ok(!catalogue.some((row) => row.name === 'deep-reader'));
 assert.equal(curated.find((row) => row.name === 'opportunity-commercial-research').importStatus, '导入拒绝');
 const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
