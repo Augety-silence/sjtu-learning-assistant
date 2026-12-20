@@ -296,10 +296,25 @@
         "清理和非缓存离开不复活",
         "正式部署与关键路径复验"
       ],
+      "status": "completed",
+      "test_status": "passed",
+      "passes": true,
+      "test_output": "先红复现assistant而非materials；修后9组路由/生命周期模型通过，runtime19组和DOM隔离通过，相关语法/lint通过。真实浏览离开未进入persisted BFCache，不能当作真实缓存验收。 正式657dee7流水线50658835024完整检查及部署success，九项SHA一致；正式普通Back恢复AI作品、Forward资料与100ms快速返回/前进保持materials/hash/FLOW、top72。"
+    },
+    {
+      "id": "site-scene-space-20261221",
+      "category": "ui",
+      "priority": 1,
+      "description": "轮播固定空间消除桌面标题和入口跨内容漂移",
+      "steps": [
+        "核对15条线索跨屏幕空间变化",
+        "原200/174边界固定高度并保留内滚",
+        "正式部署及跨场景复验"
+      ],
       "status": "in_progress",
       "test_status": "candidate_passed",
       "passes": false,
-      "test_output": "先红复现assistant而非materials；修后9组路由/生命周期模型通过，runtime19组和DOM隔离通过，相关语法/lint通过。真实浏览离开未进入persisted BFCache，不能当作真实缓存验收。"
+      "test_output": "1280x844红实证组件高变化24px引发标题/入口12px漂移；固定200/174后320/390/768/1280/1440/1920跨15线索高/title/download变化均0。320/390x620底部控制可滚到。31项轮播通过；属于CSS投影，无真机触控证明。"
     }
   ]
 }

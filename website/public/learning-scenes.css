@@ -6,6 +6,7 @@
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
+  height: 200px;
   max-height: 200px;
   margin-block: 16px 0;
   overflow-y: auto;
@@ -104,7 +105,7 @@
   .learning-scenes .ls-panel { padding-top: 4px; }
 }
 @media (max-height: 650px) {
-  [data-learning-scenes] > .learning-scenes { max-height: 174px; margin-top: 8px; }
+  [data-learning-scenes] > .learning-scenes { height: 174px; max-height: 174px; margin-top: 8px; }
   .learning-scenes .ls-panel { padding-top: 4px; }
   .learning-scenes .ls-detail { margin-bottom: 0; }
 }
