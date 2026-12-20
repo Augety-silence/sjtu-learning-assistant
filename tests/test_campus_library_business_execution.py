@@ -616,9 +616,9 @@ def test_followup_running_task_cannot_start_another_worker(tmp_path):
     assert len(bridge.calls)==1 and bridge.count==1
 
 
-def resume_driver(tmp_path):
+def resume_driver(tmp_path, date_offset=0):
     from sjtu_learning_assistant import campus_library_business_execution as module
-    today=module.datetime.now(module.timezone(module.timedelta(hours=8))).date().isoformat()
+    today=(module.datetime.now(module.timezone(module.timedelta(hours=8))).date()+module.timedelta(days=date_offset)).isoformat()
     target=dict(TARGET,date=today,scenario='library_today_cancel',booking_id='987654',
                 **{key:EXACT[key] for key in ('seat','area','seat_id','area_id')})
     (tmp_path / MARKER).write_text(json.dumps(target))
@@ -648,6 +648,99 @@ def test_followup_restores_persisted_cancel_task_after_restart_without_new_guard
     assert not is_existing_booking_scope(tmp_path,task['session_id'])
     previous=value('test_ai_library_business_status',dict(task_id='persisted-task'),SCOPE)
     assert previous['execution_results'][0]['booking_id']=='987654' and previous['execution_results'][0]['cancelled']
+
+
+@pytest.mark.parametrize('offset',[0,1])
+def test_resume_cancel_missing_ids_requires_same_session_original_reserve_receipt(tmp_path,offset):
+    value,bridge,snapshot,session,target=resume_driver(tmp_path,date_offset=offset)
+    receipt=snapshot['events'][1]['payload']['receipt']
+    prior=dict(receipt,action='library_reserve',business_status='approved')
+    session['operation_receipts']=[prior]
+    receipt.pop('seat_id');receipt.pop('area_id')
+    task=value('test_ai_library_business_followup',dict(task_id='persisted-task',stage='rebook'),SCOPE)
+    assert task['session_id']=='persisted-session' and bridge.count==0
+    assert bridge.calls[-1]['content']=='再预约一下'
+    restored=value('test_ai_library_business_status',dict(task_id='persisted-task'),SCOPE)['execution_results'][0]
+    assert restored['seat_id']==EXACT['seat_id'] and restored['area_id']==EXACT['area_id']
+
+
+@pytest.mark.parametrize('change',['missing_prior','booking','seat_id','area_id','date','start_time','seat','source','unverified','wrong_user_time','wrong_receipt_time','partial_wrong_id','after_tomorrow'])
+def test_resume_never_fills_cancel_ids_from_unrelated_receipts_or_marker(tmp_path,change):
+    value,bridge,snapshot,session,target=resume_driver(tmp_path,date_offset=2 if change=='after_tomorrow' else 1)
+    receipt=snapshot['events'][1]['payload']['receipt'];prior=dict(receipt,action='library_reserve',business_status='approved')
+    session['operation_receipts']=[prior];receipt.pop('seat_id');receipt.pop('area_id')
+    if change=='missing_prior':session['operation_receipts']=[]
+    if change=='booking':prior['booking_id']='123'
+    if change in {'seat_id','area_id','date','start_time','seat'}:prior[change]='wrong'
+    if change=='source':prior['result_source']='web_click'
+    if change=='unverified':prior['verified']=False
+    if change=='wrong_user_time':session['messages'][0]['content']=session['messages'][0]['content'].replace(target['end'],'23:59')
+    if change=='wrong_receipt_time':receipt['end_time']='23:59'
+    if change=='partial_wrong_id':receipt['seat_id']='999'
+    with pytest.raises(CampusWebError):value('test_ai_library_business_followup',dict(task_id='persisted-task',stage='rebook'),SCOPE)
+    assert not bridge.calls and not value.tasks
+
+
+def failed_rebook_snapshot():
+    return dict(events_complete=True,task=dict(id='failed-rebook',status='failed',finished_at='2030-01-02T12:00:00Z',result={}),
+                events=[dict(sequence=1,kind='chat_binding',payload=dict(session_id='same-session',user_message_id=12)),
+                        dict(sequence=2,kind='failed',payload=dict(error='connection_failed'))],
+                user=dict(role='user',content='再预约一下'))
+
+
+def test_resume_helper_accepts_complete_failed_short_rebook_without_write_tools():
+    from scripts.verify_library_same_session_macos import verify_failed_rebook
+    verify_failed_rebook(failed_rebook_snapshot(),dict(task_id='failed-rebook',session_id='same-session'))
+
+
+@pytest.mark.parametrize('change',['unknown','running','completed','unfinished','truncated','gap','wrong_task','wrong_session','assistant','other_text','propose','write_receipt','submitted','reserved','missing_failed_event'])
+def test_resume_helper_refuses_unknown_inflight_or_any_write_evidence(change):
+    from scripts.verify_library_same_session_macos import verify_failed_rebook
+    snapshot=failed_rebook_snapshot()
+    if change in {'unknown','running','completed'}:snapshot['task']['status']=change
+    if change=='unfinished':snapshot['task']['finished_at']=None
+    if change=='truncated':snapshot['events_complete']=False
+    if change=='gap':snapshot['events'][1]['sequence']=3
+    if change=='wrong_task':snapshot['task']['id']='other-task'
+    if change=='wrong_session':snapshot['events'][0]['payload']['session_id']='other-session'
+    if change=='assistant':snapshot['user']['role']='assistant'
+    if change=='other_text':snapshot['user']['content']='确认'
+    if change=='propose':snapshot['events'][1]['payload']['tool_name']='propose_campus_library_reserve'
+    if change=='write_receipt':snapshot['events'][1]['kind']='campus_action_receipt'
+    if change=='submitted':snapshot['task']['result']={'chat_result':{'submitted':True}}
+    if change=='reserved':snapshot['events'][1]['payload']['reserved']=True
+    if change=='missing_failed_event':snapshot['events'][1]['kind']='delta'
+    with pytest.raises(RuntimeError):verify_failed_rebook(snapshot,dict(task_id='failed-rebook',session_id='same-session'))
+
+
+def test_resume_helper_reads_all_persisted_events_without_database_changes(tmp_path):
+    from scripts.verify_library_same_session_macos import read_persisted_task,verify_failed_rebook
+    path=tmp_path/'data/app.db';path.parent.mkdir()
+    snapshot=failed_rebook_snapshot()
+    with sqlite3.connect(path) as db:
+        db.execute('CREATE TABLE ai_tasks(id,status,finished_at,result)')
+        db.execute('CREATE TABLE ai_task_events(task_id,sequence,kind,payload)')
+        db.execute('CREATE TABLE ai_chat_messages(id,session_id,role,content)')
+        db.execute('INSERT INTO ai_tasks VALUES(?,?,?,?)',('failed-rebook','failed','2030-01-02', '{}'))
+        db.execute('INSERT INTO ai_chat_messages VALUES(?,?,?,?)',(12,'same-session','user','再预约一下'))
+        events=snapshot['events'][:1]+[dict(sequence=number,kind='delta',payload={}) for number in range(2,602)]+[
+            dict(sequence=602,kind='failed',payload={})]
+        db.executemany('INSERT INTO ai_task_events VALUES(?,?,?,?)',[
+            ('failed-rebook',row['sequence'],row['kind'],json.dumps(row['payload'])) for row in events])
+    before=path.read_bytes();result=read_persisted_task(tmp_path,'failed-rebook')
+    assert len(result['events'])==602 and path.read_bytes()==before
+    verify_failed_rebook(result,dict(task_id='failed-rebook',session_id='same-session'))
+
+
+def test_resume_helper_preserves_attempt_history_and_blocks_unconfirmed_attempt(tmp_path):
+    from scripts.verify_library_same_session_macos import latest_rebook,save
+    save(tmp_path,'rebook-start.json',dict(task_id='first-failed'))
+    assert latest_rebook(tmp_path)==(tmp_path,0)
+    attempt=tmp_path/'rebook-attempt-1';save(attempt,'rebook-intent.json',dict(parent_task_id='original-cancel'),exclusive=True)
+    with pytest.raises(RuntimeError):latest_rebook(tmp_path)
+    save(attempt,'rebook-start.json',dict(task_id='second-failed'),exclusive=True)
+    assert latest_rebook(tmp_path)==(attempt,1)
+    assert json.loads((tmp_path/'rebook-start.json').read_text())['task_id']=='first-failed'
 
 
 @pytest.mark.parametrize('change',['marker_missing','wrong_day','wrong_scope','missing_user','assistant_only','wrong_target','invalid_receipt','nonterminal','active_session','invalid_stage'])

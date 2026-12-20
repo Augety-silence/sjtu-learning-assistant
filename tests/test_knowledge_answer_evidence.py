@@ -202,7 +202,7 @@ def test_automatic_source_verification_pages_to_end_then_answers(corpus):
     reads = [r for r in result.tool_runs if r['tool_name'] == 'read_compiled_knowledge']
     assert any(r['arguments_summary'].get('offset') == 12000 for r in reads)
     assert '选择运算按条件过滤行。' in json.dumps(client.requests[-1], ensure_ascii=False)
-    assert '当前 Wiki 发布来源已通过概念' in client.requests[-1][-1]['content']
+    assert '当前问题相关来源已通过已读 Wiki 引用准入并完整读取原 MD。' in client.requests[-1][-1]['content']
     assert '已读原 MD 全文' in result.content
 
 

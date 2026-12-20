@@ -1025,6 +1025,19 @@ class AgentLoop:
         if scope.kind == 'campus_facilities' or scope.kind == 'campus_web' and is_facilities_request(scope.query):
             facility_prompt = FACILITIES_GUIDANCE
             from .facilities_intent import library_seat_booking_requested, library_booking_date, library_write_requested
+            if (scope.kind == 'campus_facilities' and effective_question != user_text
+                    and library_seat_booking_requested(effective_question)):
+                # 短接续已用本会话用户原文定位任务，也须显式交给模型；
+                # 保留原始消息，不能让模型从助理建议重新猜日期、时段或座位。
+                write = library_write_requested(effective_question)
+                operation = {'reserve': '预约', 'cancel': '取消'}.get(write, '查询')
+                facility_prompt = (
+                    '本轮座位任务上下文，仅来自当前会话的用户原文：\n'
+                    + effective_question
+                    + f'\n本轮操作为{operation}，以当前指令和本轮用户确认为准；历史取消或预约文字仅用于定位原目标。'
+                    '沿用用户已经给出的日期、完整时段和座位，先通过能力接口核验；只询问仍缺失或冲突的字段。'
+                    '不从助理回复补参数，不改变已有访问模式或提议确认要求。\n'
+                    + facility_prompt)
             if library_seat_booking_requested(scope.query) and library_write_requested(scope.query) is None:
                 requested_day = library_booking_date(scope.query, self._local_now())
                 facility_prompt += '\n本人座位预约只用campus_library_query(action=bookings)，不能用研讨空间预约列表代替。'

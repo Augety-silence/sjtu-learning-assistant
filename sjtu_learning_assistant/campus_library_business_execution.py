@@ -457,10 +457,10 @@ class CampusLibraryBusinessExecution:
         """重启后仅从固定 marker 与持久任务/回执恢复原会话，不新增业务 guard。"""
         target = read_target(self.root)
         fields = {'date', 'start_time', 'end_time', 'seat', 'seat_id', 'area_id'}
-        today = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
-        if (not target or target['date'] != today
+        today = datetime.now(timezone(timedelta(hours=8))).date()
+        if (not target or target['date'] not in {today.isoformat(), (today + timedelta(days=1)).isoformat()}
                 or any(not target.get(key) for key in ('seat', 'area', 'seat_id', 'area_id'))):
-            raise CampusWebError('原会话恢复需要本机当前日期的完整固定目标。')
+            raise CampusWebError('原会话恢复需要本机今天或明天的完整固定目标。')
         snapshot = self.bridge._service.ai_task_status(identity)
         if (snapshot.get('task', {}).get('id') != identity
                 or snapshot['task'].get('status') not in {'completed', 'failed', 'cancelled'}):
@@ -479,7 +479,7 @@ class CampusLibraryBusinessExecution:
                            for row in messages)
                 or not any(row.get('role') == 'user' and type(row.get('content')) is str
                            and is_facilities_request(row['content']) and target['date'] in row['content']
-                           and target['seat'] in row['content'] for row in messages)):
+                           and all(target[key] in row['content'] for key in ('seat', 'start', 'end')) for row in messages)):
             raise CampusWebError('原会话用户输入与固定图书馆目标不一致。')
         exact = dict(date=target['date'], start_time=target['start'], end_time=target['end'],
                      **{key: target[key] for key in ('seat', 'seat_id', 'area_id')})
@@ -487,6 +487,21 @@ class CampusLibraryBusinessExecution:
         for event in snapshot.get('events', []):
             payload = event.get('payload') or {}
             receipt = payload.get('receipt') or {}
+            if type(receipt) is not dict:
+                continue
+            receipt = dict(receipt)
+            missing = {key for key in ('seat_id', 'area_id') if receipt.get(key) in (None, '')}
+            if receipt.get('action') == 'library_cancel' and missing:
+                # ID 只能由同会话持久的同预约官方回执佐证，不能仅从 marker 补写。
+                prior = [row for row in session.get('operation_receipts', []) if type(row) is dict
+                         and row.get('action') == 'library_reserve' and row.get('source') == 'campus_native'
+                         and row.get('result_source') == 'library_platform_api' and row.get('status') == 'verified'
+                         and row.get('verified') is True and row.get('booking_id') == receipt.get('booking_id')
+                         and all(row.get(key) == exact[key] for key in fields)
+                         and row.get('business_status') in {'approved', 'active', 'scheduled'}]
+                if not prior or not all(receipt.get(key) == exact[key] for key in fields - missing):
+                    continue
+                receipt.update({key: prior[0][key] for key in missing})
             if (event.get('kind') != 'campus_action_receipt' or payload.get('session_id') != scope
                     or receipt.get('source') != 'campus_native' or receipt.get('result_source') != 'library_platform_api'
                     or receipt.get('verified') is not True or receipt.get('status') != 'verified'
@@ -497,6 +512,7 @@ class CampusLibraryBusinessExecution:
                     or (target.get('booking_id') and receipt['booking_id'] != target['booking_id'])):
                 continue
             result = dict(receipt, source='library_platform_api')
+            # library_receipt 只对 cancelled=true 的已核验接口结果生成此动作回执。
             if receipt['action'] == 'library_cancel':result['cancelled'] = True
             elif receipt.get('business_status') in {'approved', 'active', 'scheduled'}:result['reserved'] = True
             results.append(_safe_result(receipt['action'], result))
