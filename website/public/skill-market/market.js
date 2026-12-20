@@ -4,7 +4,7 @@
   const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
   const icon = (name) => `<svg aria-hidden="true"><use href="#i-${name}"/></svg>`;
   const PAGE_SIZE = 18;
-  const PRIORITY = ['exam-review','feynman-tutor','academic-paper-research','write-research-paper','paper-survey-report-ppt','book-study','xmind','paper-visualizer','archify','travel-planner','codex-work-memory','understand-knowledge'];
+  const PRIORITY = ['exam-review','feynman-tutor','academic-paper-research','write-research-paper','paper-survey-report-ppt','book-study','xmind','paper-visualizer','archify','travel-planner','understand-knowledge'];
   const params = new URLSearchParams(location.search);
   const knownScope = new Set(['curated','all','favorites']);
   const state = {
