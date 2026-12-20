@@ -74,6 +74,9 @@ function reply(action: string, payload?: Record<string, unknown>) {
   return locationReply(action, payload) || { tasks: [], events: [] };
 }
 beforeEach(() => {
+  // 固定上海日期，保留 waitFor 和轮询使用的真实计时器。
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-20T08:00:00+08:00"));
   vi.mocked(invoke).mockReset();
   vi.mocked(invoke).mockImplementation(async (action, payload) =>
     reply(action, payload),
@@ -294,7 +297,9 @@ it("不同网页账户的任务不混入当前账户表单", async () => {
   expect(screen.queryByText(/A101/)).toBeNull();
 });
 it("10秒读取一次状态，收起后停止轮询", async () => {
+  vi.useRealTimers();
   vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-20T08:00:00+08:00"));
   render(<CampusFacilityMonitor />);
   fireEvent.click(screen.getByRole("button", { name: "管理跟踪任务" }));
   await act(async () => {});

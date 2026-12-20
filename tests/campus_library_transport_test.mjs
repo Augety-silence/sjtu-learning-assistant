@@ -14,7 +14,7 @@ const base={classKind:8,resvId:1234567,uuid:'synthetic-private-uuid',logonName:'
 const seatBase={devId:100,devName:'SYN-01',onlyView:false,resvRule:{ruleId:9,minResvTime:60,maxResvTime:180},
   openTimes:[{openStartTime:'08:00',openEndTime:'22:00',openLimit:1}],resvInfo:[]};
 let records=[structuredClone(base)],seatRecord=structuredClone(seatBase),countOverride,writeLost=false,writeLostAfterCreation=false,writeCount=0,calls=[],caps='0',owner='synthetic-owner',statusCode=1026;
-let availabilityPages,bookingPages,rejectMessage,rejectCode,responseCode,themeSettings={},rejectBookingAfterWrite=false,prewriteRejection,menuOverride,retainExistingAfterWrite=false;
+let availabilityPages,bookingPages,rejectMessage,rejectMsg,rejectCode,responseCode,themeSettings={},rejectBookingAfterWrite=false,prewriteRejection,menuOverride,retainExistingAfterWrite=false;
 let endNoChange=false,endLostAfterWrite=false,endChangedUuid=false,endResponseCode=0;
 let deleteLostAfterWrite=false;
 const keys=generateKeyPairSync('rsa',{modulusLength:2048,publicKeyEncoding:{type:'spki',format:'pem'},privateKeyEncoding:{type:'pkcs8',format:'pem'}});
@@ -54,7 +54,7 @@ const fetch=async(path,options)=>{
   if(path==='/ic-web/reserve/endAhaed'){
     const body=JSON.parse(options.body);assert.deepEqual(body,{uuid:'synthetic-private-uuid'});assert.equal(options.method,'POST');
     writeCount++;if(writeLost)throw Error('response lost');
-    if(rejectMessage!==undefined)return response({code:rejectCode??77,message:rejectMessage});
+    if(rejectMessage!==undefined || rejectMsg!==undefined)return response({code:rejectCode??77,message:rejectMessage,msg:rejectMsg});
     if(!endNoChange)records=[{...structuredClone(records[0]),resvStatus:4|64|128,resvEndRealTime:epoch('08:15'),
       ...(endChangedUuid?{uuid:'synthetic-different-uuid'}:{})}];
     if(endLostAfterWrite)throw Error('response lost after server ended reservation');
@@ -70,7 +70,7 @@ const fetch=async(path,options)=>{
     const plain=Buffer.concat([decipher.update(Buffer.from(body.resvDevEncrypts[0],'hex')),decipher.final()]);
     assert.equal(plain.subarray(0,3).toString(),'100');assert.ok(plain.subarray(3).every(byte=>byte===0));
     writeCount++;if(writeLost)throw Error('response lost');
-    if(rejectMessage!==undefined)return response({code:rejectCode??77,message:rejectMessage});
+    if(rejectMessage!==undefined || rejectMsg!==undefined)return response({code:rejectCode??77,message:rejectMessage,msg:rejectMsg});
     records=[...(retainExistingAfterWrite?records:[]),{...structuredClone(base),resvStatus:statusCode}];
     if(writeLostAfterCreation)throw Error('response lost after server created reservation');
     return response({code:0,data:{}});
@@ -79,7 +79,7 @@ const fetch=async(path,options)=>{
 };
 const execute=async request=>JSON.parse(await run({transport_request_id:'fixture',...request},{origin:'https://libseat.sjtu.edu.cn'},fetch,storage,()=>{},()=>{}));
 const reset=()=>{records=[structuredClone(base)];seatRecord=structuredClone(seatBase);countOverride=undefined;writeLost=false;writeLostAfterCreation=false;writeCount=0;calls=[];caps='0';owner='synthetic-owner';statusCode=1026;
-  availabilityPages=undefined;bookingPages=undefined;rejectMessage=undefined;rejectCode=undefined;responseCode=undefined;themeSettings={};rejectBookingAfterWrite=false;prewriteRejection=undefined;menuOverride=undefined;retainExistingAfterWrite=false;
+  availabilityPages=undefined;bookingPages=undefined;rejectMessage=undefined;rejectMsg=undefined;rejectCode=undefined;responseCode=undefined;themeSettings={};rejectBookingAfterWrite=false;prewriteRejection=undefined;menuOverride=undefined;retainExistingAfterWrite=false;
   endNoChange=false;endLostAfterWrite=false;endChangedUuid=false;endResponseCode=0;deleteLostAfterWrite=false;delete globalThis.g;
   if(globalThis.__sjtuFacilitiesThrottle)globalThis.__sjtuFacilitiesThrottle.cooldownUntil=0};
 reset();
@@ -466,6 +466,40 @@ for(const label of ['学工号：','学号：','工号：','学工号为：','�
   assert.match(clean,/的预约申请必须等待管理员核查座位开放设置/);
   assert.equal(clean.includes('998877665544'),false);assert.equal(clean.includes(label),false);
 }
+const businessTail='的预约申请必须等待管理员核查座位开放设置。';
+for(const prefix of ['学工号为：','学工号为：""','学工号为：\'\'','学工号为：张三','学工号为："张三"','学号：李四','工号是：王五']){
+  assert.equal(pureRejection.rejectionMessage(prefix+businessTail),'官网拒绝：'+businessTail,prefix);
+}
+for(const raw of ['学工号为：张三需要管理员核查座位开放设置。',
+  '学号：无法可靠分离的中文值的预约申请必须等待管理员核查座位开放设置。',
+  '学工号为：""的预约','学工号为：张三的预约申请']){
+  assert.equal(pureRejection.rejectionMessage(raw),'官网明确拒绝本次请求，尚未获得可展示的具体业务原因。',raw);
+}
+for(const fields of [
+  {message:'   ',msg:'学工号为：张三'+businessTail},
+  {message:{private:'synthetic-private-object'},msg:'学工号为：""'+businessTail},
+  {message:42,msg:'学工号为：'+businessTail},
+  {msg:'学工号为：张三'+businessTail},
+  {message:businessTail,msg:'备用字段的业务说明。'},
+]){
+  reset();records=[];
+  available=await execute({action:'availability',...target});
+  rejectCode=1;rejectMessage=fields.message;rejectMsg=fields.msg;
+  const rejected=await execute({...available.items[0],action:'reserve',request_id:'2'.repeat(32)});
+  assert.equal(rejected.message,'官网拒绝：'+businessTail);
+  assert.equal(rejected.reason_code,'official_business_reason');
+  assert.equal(rejected.submitted,true);assert.equal(rejected.rejection_verified,true);
+  assert.equal(writeCount,1);
+  assert.equal(JSON.stringify(rejected).includes('张三'),false);
+  assert.equal(JSON.stringify(rejected).includes('synthetic-private-object'),false);
+}
+reset();records=[];
+available=await execute({action:'availability',...target});
+rejectMessage={private:'synthetic-private-object'};rejectMsg=false;
+const invalidMessage=await execute({...available.items[0],action:'reserve',request_id:'3'.repeat(32)});
+assert.equal(invalidMessage.message,'官网明确拒绝本次请求，尚未获得可展示的具体业务原因。');
+assert.equal(invalidMessage.reason_code,'official_reason_unavailable');
+assert.equal(JSON.stringify(invalidMessage).includes('synthetic-private-object'),false);
 for(const raw of ['学工号为： 的 预约','学工号为：998877665544的预约','学号：张三的预约'])
   assert.equal(pureRejection.rejectionMessage(raw),'官网明确拒绝本次请求，尚未获得可展示的具体业务原因。');
 reset();records=[];rejectCode=1;rejectMessage='学工号为：998877665544的预约';

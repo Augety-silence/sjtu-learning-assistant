@@ -126,7 +126,33 @@ class CampusWebService:
         self.private_cookie_requests = {}
         self.canvas_connection = {'status': 'needs_login', 'site': 'canvas'}
         self.latest_canvas_probe = None
-        self.rpc_locks = {p: threading.Lock() for p in PROFILES}
+        self.rpc_locks = {p: threading.RLock() for p in PROFILES}
+
+    @contextmanager
+    def profile_lease(self, profile='default', *, cancel_check=None):
+        """同账户的导航及业务步骤串行；先取租约，再取短时状态锁。"""
+        profile = validate_profile(profile)
+        lock = self.rpc_locks[profile]
+        if cancel_check is None:
+            lock.acquire()
+        else:
+            while not lock.acquire(timeout=.1):
+                if cancel_check():
+                    raise CampusWebError('校园业务已取消。', category='cancelled')
+                with self.lock:
+                    if self.closed:
+                        raise CampusWebError('校园网页已关闭。', category='cancelled')
+        try:
+            if cancel_check and cancel_check():
+                raise CampusWebError('校园业务已取消。', category='cancelled')
+            with self.lock:
+                if self.closed:
+                    raise CampusWebError('校园网页已关闭。', category='cancelled')
+                if self.states.get(profile, {}).get('phase') == 'clearing':
+                    raise CampusWebError('校园会话正在清除。', category='cancelled')
+            yield
+        finally:
+            lock.release()
 
     def status(self, *, include_address=False):
         with self.lock:
@@ -299,7 +325,7 @@ class CampusWebService:
 
     def open(self, site, profile='default'):
         site = validate_site(site); profile = validate_profile(profile)
-        with self.lock:
+        with self.profile_lease(profile), self.lock:
             if self.closed or not self.supported:
                 raise CampusWebError('当前系统不支持应用内校园浏览器。')
             if self.states.get(profile, {}).get('phase') == 'clearing':
@@ -433,7 +459,7 @@ class CampusWebService:
             payload['url']=url
         elif url is not None:raise CampusWebError('该导航操作不接受网址。')
         # 模型导航串行等待原生加载回执；工具栏仍可异步响应。
-        with self.rpc_locks[profile]:
+        with self.profile_lease(profile):
             identity = uuid.uuid4().hex if wait else None
             ready = threading.Event(); response = {}
             try:

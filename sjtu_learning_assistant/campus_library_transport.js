@@ -44,6 +44,8 @@ const safeUnknownReason = value => {
   if(typeof value!=='string' || value.length>2000 || /^\s*[\[{]|"[^"\n]{1,80}"\s*:/.test(value))return '';
   let clean=value.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,' ')
     .replace(/<[^>]*>/g,' ').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g,' ')
+    // 仅在明确的“身份前缀＋的预约”边界删除身份，保留后续业务说明。
+    .replace(/(?:学工号|学号|工号)\s*(?:为|是)?\s*[:：=]\s*(?:"[A-Za-z0-9_\-\u4e00-\u9fff·]{0,40}"|'[A-Za-z0-9_\-\u4e00-\u9fff·]{0,40}'|[A-Za-z0-9_-]{1,40}|[\u4e00-\u9fff·]{2,8}?)?\s*(?=的\s*预约(?:申请)?)/g,'')
     .replace(/\b(?:https?:\/\/|ftp:\/\/|file:\/\/|javascript:|data:|www\.)[^\s<>'"（）()，。；;]+/gi,'[已隐藏]')
     .replace(/[A-Z0-9.!#$%&'*+\/=?^_`{|}~-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,'[已隐藏]')
     .replace(/\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}(?:\.[A-Za-z0-9_-]{5,})?\b/g,'[已隐藏]')
@@ -112,15 +114,17 @@ const api = async (path,{body,write=false,omitToken=false,requireZero=false}={})
   const code=typeof output.code==='number' && Number.isSafeInteger(output.code)?output.code:
     typeof output.code==='string' && /^\d{1,6}$/.test(output.code)?Number(output.code):undefined;
   if(code===undefined)throw {category:'invalid_response'};
+  const officialMessage=typeof output.message==='string' && output.message.trim()?output.message:
+    typeof output.msg==='string' && output.msg.trim()?output.msg:'';
   const rejection={business_rejected:true,rejection_verified:write,request_write:write,
     official_code:code>=0 && code<=999999?code:undefined};
   if([300,302,401,403].includes(code)) throw {...rejection,category:'authentication',
     message:'官网拒绝：当前登录状态尚未通过核验。'};
-  if(![0,200].includes(code) && (code===429 || /请求[过太]?于?频繁|操作[过太]?于?频繁|too many requests|rate.?limit/i.test(output.message || output.msg || '')))
+  if(![0,200].includes(code) && (code===429 || /请求[过太]?于?频繁|操作[过太]?于?频繁|too many requests|rate.?limit/i.test(officialMessage)))
     throw {...rejection,category:'rate_limited',retry_after_seconds:60,
       message:'官网拒绝：请求频率受到限制，需等待冷却后重试。'};
   if(![0,200].includes(code)){
-    const message=rejectionMessage(output.message || output.msg);
+    const message=rejectionMessage(officialMessage);
     throw {...rejection,category:'rejected',reason_source:'official_response',
       reason_code:message.startsWith('官网拒绝：')?'official_business_reason':'official_reason_unavailable',message};
   }

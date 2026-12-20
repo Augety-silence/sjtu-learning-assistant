@@ -600,10 +600,11 @@ def test_library_query_does_not_inject_area_when_user_has_no_specific_area():
 
 @pytest.mark.parametrize('model_area,model_id', [
     ('B200-中区（M）', '36'), ('B200-中区（M）', '35'),
-    ('B200中区', '36'), ('C200-东区（E）', '36')])
+    ('B200中区', '36'), ('C200-东区（E）', '36'),
+    ('主图B200中区', '36'), ('主图B200中区', '35'), ('B200明天下午中区', '36')])
 def test_library_user_area_guard_preserves_matching_canonical_area_and_keeps_id_verification(model_area, model_id):
     text = '看下主图b200明天下午14-15中区有空位置吗'
-    expected_area = model_area if model_area.startswith('B200') else 'b200中区'
+    expected_area = model_area if model_area in {'B200-中区（M）', 'B200中区'} else 'b200中区'
     calls = []
     class Campus:
         def call(self, operation, arguments, scope):
@@ -634,6 +635,40 @@ def test_library_user_area_guard_preserves_matching_canonical_area_and_keeps_id_
             assert result.status == 'completed' and 'LB2-M-001' in result.content
         else:
             assert result.status == 'failed' and '没有空位' not in result.content
+    finally:
+        engine.dispose()
+
+
+def test_original_query_first_model_main_library_prefix_is_removed_before_official_area_match():
+    text = '看下主图B200中区2026-12-21下午14:00–15:00有空位置吗'
+    calls = []
+    class Campus:
+        def call(self, operation, arguments, scope):
+            assert operation == 'library_query'
+            calls.append(dict(arguments))
+            assert arguments == dict(action='availability', date='2026-12-21',
+                start_time='14:00', end_time='15:00', area='B200中区')
+            return dict(status='ready', action='availability', verified=True, auth_verified=True,
+                source='library_platform_api', area_id='36', items=[dict(seat='LB2-M-001', available=True)])
+    class Model:
+        def __init__(self): self.calls = 0
+        def chat_completion(self, messages, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                return dict(content='', tool_calls=[dict(id='original-first-area', type='function', function=dict(
+                    name='campus_library_query', arguments=json.dumps(dict(action='availability', date='2026-12-21',
+                        start_time='14:00', end_time='15:00', area='主图B200中区'))))])
+            assert self.calls == 2
+            return dict(content='已查到B200中区可选LB2-M-001。', tool_calls=[])
+    engine = create_engine('sqlite://')
+    try:
+        _, presets = PresetLoader().load()
+        model = Model()
+        result = AgentLoop(model, ReadOnlyToolRegistry(engine, campus_web=Campus()), presets['general']).run(
+            [dict(role='user', content=text)], user_text=text, max_tokens=500, temperature=0)
+        assert result.status == 'completed' and model.calls == 2 and len(calls) == 1
+        assert len(result.tool_runs) == 1 and result.tool_runs[0]['result_summary']['verified'] is True
+        assert 'LB2-M-001' in result.content
     finally:
         engine.dispose()
 

@@ -1978,7 +1978,11 @@ class AgentLoop:
                             requested_area = _library_requested_area_alias(scope.query)
                             model_area = arguments.get('area')
                             model_alias = _library_requested_area_alias(model_area) if isinstance(model_area, str) else None
-                            if requested_area and (not model_alias or model_alias.casefold() != requested_area.casefold()):
+                            canonical_area = (isinstance(model_area, str) and re.fullmatch(
+                                r'\s*[A-Za-z]\d{3}[\s\-_·]*(?:中区|东区|西区|南区|北区)'
+                                r'(?:\s*[（(][A-Za-z]{1,3}[）)])?\s*', model_area) is not None)
+                            if requested_area and (not canonical_area or not model_alias
+                                    or model_alias.casefold() != requested_area.casefold()):
                                 # 用户原区域优先；保留模型ID，矛盾由官网菜单唯一校验拒绝。
                                 # 同一区域的官网完整名称保持原值，无需改写为简称。
                                 arguments['area'] = requested_area

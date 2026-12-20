@@ -139,6 +139,11 @@ class LibraryService:
     def _call(self, profile, action, arguments, *, cancel_check=None):
         profile = validate_profile(profile)
         web = self.provider()
+        lease = getattr(web, 'profile_lease', None)
+        with lease(profile, cancel_check=cancel_check) if callable(lease) else nullcontext():
+            return self._call_in_profile(web, profile, action, arguments, cancel_check=cancel_check)
+
+    def _call_in_profile(self, web, profile, action, arguments, *, cancel_check=None):
         state = next((row for row in web.status().get('states', []) if row.get('profile') == profile), {})
         if state.get('site') != TARGET or state.get('phase') not in {'loaded', 'opening', 'authenticating'}:
             web.open(TARGET, profile)
@@ -148,7 +153,7 @@ class LibraryService:
             self._wait_for_read_auth(web, profile, cancel_check)
 
         def request():
-            # 自动认证等待不持有请求租约；每次只读回读单独协调。
+            # 认证等待与RPC持有同一账户导航租约；限流请求租约仍只覆盖实际传输。
             with gate.enter(profile, TARGET, interval=0, respect_interval=False) if gate else nullcontext():
                 value = web.rpc(TARGET, profile, dict(operation='library_request', action=action, **arguments),
                                 **({'cancel_check': cancel_check} if cancel_check else {}))
