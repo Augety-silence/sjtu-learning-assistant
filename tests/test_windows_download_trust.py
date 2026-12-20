@@ -9,6 +9,47 @@ from scripts.collect_windows_download_trust import collect, sha256
 
 
 class WindowsDownloadTrustTests(unittest.TestCase):
+    def sign_report(self, path, subject="CN=Publisher", thumbprint="A" * 40):
+        value = json.loads(path.read_text())
+        value.update(mode="required", signature_status="Valid", publisher_verified=True,
+                     trust_status="signed-and-verified", timestamp_present=True, signtool_verified=True,
+                     signer_subject=subject, signer_thumbprint=thumbprint)
+        path.write_text(json.dumps(value))
+
+    def test_required_policy_rejects_unsigned_reports(self):
+        with tempfile.TemporaryDirectory() as folder:
+            args = self.fixture(folder)
+            with self.assertRaisesRegex(ValueError, "required"):
+                collect(*args, signing_policy=dict(mode="required", subject="CN=Publisher", thumbprint="A" * 40))
+            self.assertFalse(args[-1].exists())
+
+    def test_signed_app_and_unsigned_setup_cannot_form_a_release(self):
+        with tempfile.TemporaryDirectory() as folder:
+            args = self.fixture(folder)
+            self.sign_report(args[3])
+            with self.assertRaisesRegex(ValueError, "一致的签名模式"):
+                collect(*args)
+            self.assertFalse(args[-1].exists())
+
+    def test_different_signing_identities_are_rejected(self):
+        with tempfile.TemporaryDirectory() as folder:
+            args = self.fixture(folder)
+            self.sign_report(args[3])
+            self.sign_report(args[4], thumbprint="B" * 40)
+            with self.assertRaisesRegex(ValueError, "同一固定发布者"):
+                collect(*args)
+
+    def test_matching_signatures_still_need_the_configured_identity(self):
+        with tempfile.TemporaryDirectory() as folder:
+            args = self.fixture(folder)
+            for path in args[3:5]:
+                self.sign_report(path)
+            policy = dict(mode="required", subject="CN=Publisher", thumbprint="A" * 40)
+            self.assertTrue(collect(*args, signing_policy=policy)["publisher_verified"])
+            with self.assertRaisesRegex(ValueError, "required"):
+                collect(*args, signing_policy=dict(policy, thumbprint="B" * 40))
+            self.assertFalse(args[-1].exists())
+
     def fixture(self, folder):
         root = Path(folder)
         app, setup, portable = root / "app.exe", root / "setup.exe", root / "portable.zip"

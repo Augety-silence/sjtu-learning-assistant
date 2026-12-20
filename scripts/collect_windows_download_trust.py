@@ -43,12 +43,24 @@ def bind_report(file: Path, report_path: Path) -> dict:
 
 
 def collect(executable: Path, setup: Path, portable: Path, executable_report: Path,
-            setup_report: Path, output: Path) -> dict:
+            setup_report: Path, output: Path, *, signing_policy: dict | None = None) -> dict:
     if output.resolve() in {path.resolve() for path in (executable, setup, portable, executable_report, setup_report)}:
         raise ValueError("下载清单不能覆盖输入文件。")
     output.unlink(missing_ok=True)
     app_record = bind_report(executable, executable_report)
     setup_record = bind_report(setup, setup_report)
+    if app_record["publisher_verified"] != setup_record["publisher_verified"]:
+        raise ValueError("主程序和安装器必须使用一致的签名模式。")
+    if app_record["publisher_verified"] and (
+        app_record["signer_subject"] != setup_record["signer_subject"] or
+        app_record["signer_thumbprint"].upper() != setup_record["signer_thumbprint"].upper()
+    ):
+        raise ValueError("主程序和安装器必须由同一固定发布者证书签名。")
+    if signing_policy is not None and signing_policy["mode"] == "required":
+        for report in (app_record, setup_record):
+            if not (report["publisher_verified"] and report["signer_subject"] == signing_policy["subject"]
+                    and report["signer_thumbprint"].upper() == signing_policy["thumbprint"]):
+                raise ValueError("required 模式不能用未签名或其他发布者的报告生成下载清单。")
     portable_hash = sha256(portable)
     with zipfile.ZipFile(portable) as archive:
         if archive.namelist().count(executable.name) != 1:
@@ -70,11 +82,16 @@ def collect(executable: Path, setup: Path, portable: Path, executable_report: Pa
 
 
 def main() -> None:
+    try:
+        from scripts.windows_release_signing import signing_config
+    except ModuleNotFoundError:
+        from windows_release_signing import signing_config
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("executable", "setup", "portable", "executable-report", "setup-report", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     args = parser.parse_args()
-    collect(args.executable, args.setup, args.portable, args.executable_report, args.setup_report, args.output)
+    collect(args.executable, args.setup, args.portable, args.executable_report, args.setup_report, args.output,
+            signing_policy=signing_config(dict(os.environ)))
     print("Windows 下载清单已绑定最终安装器、便携包与原生签名结果。")
 
 

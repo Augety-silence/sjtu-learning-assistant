@@ -17,6 +17,9 @@ if (-not (Test-Path $Python)) {
     py -3.12 -m venv (Join-Path $Root ".venv")
 }
 
+& $Python scripts/windows_release_signing.py --preflight --output (Join-Path $Root "build\windows-signing-preflight.json")
+if ($LASTEXITCODE -ne 0) { throw "Windows 发布者身份预检失败，停止打包。" }
+
 & $Python -m pip install --upgrade pip
 & $Python -m pip install -r requirements-dev.txt
 & $Python -m pip install -r requirements-windows.txt
@@ -102,6 +105,8 @@ if (-not (Test-Path $Executable)) {
     throw "PyInstaller 未生成预期可执行文件：$Executable"
 }
 # Sign the final EXE before native checks and before archiving those exact bytes.
+& $Python scripts/windows_release_signing.py --preflight --output (Join-Path $Root "build\windows-signing-preflight.json")
+if ($LASTEXITCODE -ne 0) { throw "Windows 打包后的发布者身份预检失败。" }
 & $Python scripts/windows_release_signing.py --file $Executable `
     --output (Join-Path $Root "build\windows-executable-authenticode.json")
 if ($LASTEXITCODE -ne 0) { throw "Windows 主程序签名身份或最终文件验签失败。" }
@@ -203,6 +208,13 @@ if ($IsccPath) {
         "$SetupHash  $(Split-Path $Setup -Leaf)`n",
         [System.Text.Encoding]::ASCII
     )
+    # Recheck the final bytes after real setup/native tests without signing again.
+    & $Python scripts/windows_release_signing.py --verify-only --file $Executable `
+        --output (Join-Path $Root "build\windows-executable-authenticode.json")
+    if ($LASTEXITCODE -ne 0) { throw "Windows 主程序最终签名回读失败。" }
+    & $Python scripts/windows_release_signing.py --verify-only --file $Setup `
+        --output (Join-Path $Root "build\windows-setup-authenticode.json")
+    if ($LASTEXITCODE -ne 0) { throw "Windows 安装器最终签名回读失败。" }
     & $Python scripts/collect_windows_download_trust.py --executable $Executable --setup $Setup --portable $Zip `
         --executable-report (Join-Path $Root "build\windows-executable-authenticode.json") `
         --setup-report (Join-Path $Root "build\windows-setup-authenticode.json") `

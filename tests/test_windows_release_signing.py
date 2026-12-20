@@ -31,6 +31,39 @@ def native_record(data=b"test-final-executable", signed=True):
 
 
 class WindowsSigningPolicyTests(unittest.TestCase):
+    def test_unsigned_identity_preflight_never_accesses_certificate_or_signs(self):
+        with mock.patch.object(signing.subprocess, "run") as run:
+            result = signing.check_identity({})
+        self.assertFalse(result["identity_ready"])
+        self.assertEqual(result["mode"], "unsigned")
+        run.assert_not_called()
+
+    def test_required_identity_preflight_requires_matching_native_certificate(self):
+        record = dict(schema=1, mode="required", identity_ready=True, signer_subject=SUBJECT,
+                      signer_thumbprint=THUMBPRINT, certificate_chain_verified=True,
+                      smartscreen_reputation="not-measured")
+        with mock.patch.object(signing.sys, "platform", "win32"), \
+             mock.patch.object(signing.shutil, "which", return_value="pwsh.exe"), \
+             mock.patch.object(signing.subprocess, "run", return_value=subprocess.CompletedProcess(
+                 [], 0, stdout=json.dumps(record))) as run:
+            self.assertEqual(signing.check_identity(REQUIRED), record)
+            self.assertIn("-CheckIdentity", run.call_args.args[0])
+            self.assertNotIn("-TargetFile", run.call_args.args[0])
+        for updates in ({"identity_ready": False}, {"signer_subject": "CN=Wrong"},
+                        {"certificate_chain_verified": False}, {"identity_ready": 1}):
+            with self.subTest(updates=updates), mock.patch.object(signing.sys, "platform", "win32"), \
+                 mock.patch.object(signing, "native_command", return_value=["pwsh.exe"]), \
+                 mock.patch.object(signing.subprocess, "run", return_value=subprocess.CompletedProcess(
+                     [], 0, stdout=json.dumps(dict(record, **updates)))), self.assertRaises(ValueError):
+                signing.check_identity(REQUIRED)
+
+    def test_final_verification_uses_verify_only_and_does_not_sign_again(self):
+        with mock.patch.object(signing.shutil, "which", return_value="pwsh.exe"):
+            command = signing.native_command(Path("app.exe"), signing.signing_config(REQUIRED), verify_only=True)
+        self.assertIn("-VerifyOnly", command)
+        self.assertIn("-TargetFile", command)
+        self.assertNotIn("-CheckIdentity", command)
+
     def test_unsigned_default_is_explicit_and_never_guarantees_reputation(self):
         config = signing.signing_config({})
         report = signing.validate_native_record(native_record(signed=False), config,
@@ -137,6 +170,30 @@ class WindowsSigningPolicyTests(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == "win32", "需要真实 Windows Authenticode API")
 class WindowsNativeSigningTests(unittest.TestCase):
+    def test_missing_certificate_identity_preflight_cannot_pass(self):
+        with self.assertRaises(RuntimeError):
+            signing.check_identity(dict(REQUIRED, SJTU_WINDOWS_CERTIFICATE_SHA1="0" * 40))
+
+    def test_self_signed_identity_is_rejected_and_temporary_certificate_removed(self):
+        shell = shutil.which("pwsh.exe") or shutil.which("powershell.exe")
+        create = ("$c=New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=SJTU Signing Test Only' "
+                  "-CertStoreLocation 'Cert:\\CurrentUser\\My'; "
+                  "@{subject=$c.Subject;thumbprint=$c.Thumbprint}|ConvertTo-Json -Compress")
+        value = subprocess.run((shell, "-NoProfile", "-NonInteractive", "-Command", create),
+                               check=True, capture_output=True, text=True, timeout=45)
+        identity = json.loads(value.stdout)
+        thumbprint = identity["thumbprint"]
+        self.assertRegex(thumbprint, "^[0-9A-F]{40}$")
+        try:
+            env = dict(REQUIRED, SJTU_WINDOWS_CERTIFICATE_SHA1=thumbprint,
+                       SJTU_WINDOWS_PUBLISHER_SUBJECT=identity["subject"])
+            with self.assertRaises(RuntimeError):
+                signing.check_identity(env)
+        finally:
+            subprocess.run((shell, "-NoProfile", "-NonInteractive", "-Command",
+                            "Remove-Item -LiteralPath 'Cert:\\CurrentUser\\My\\" + thumbprint + "' -Force -DeleteKey"),
+                           check=True, capture_output=True, text=True, timeout=30)
+
     def test_real_unsigned_mode_only_reads_the_executable_and_records_actual_identity(self):
         with tempfile.TemporaryDirectory() as folder:
             executable = Path(folder) / "中文 空格.exe"
