@@ -12,6 +12,7 @@ from sjtu_learning_assistant.agent_runtime.loop import AgentLoop, CONTEXT_CHAR_B
 from sjtu_learning_assistant.agent_runtime.presets import AgentPreset
 from sjtu_learning_assistant.agent_runtime.prefetch_budget import PREFETCH_PREFIX, fit_prefetch_result
 from sjtu_learning_assistant.agent_runtime.tools import AgentToolError, _bounded_payload
+from sjtu_learning_assistant.agent_runtime.knowledge_route import KnowledgeRoute
 
 
 def course(index=0, **fields):
@@ -264,3 +265,40 @@ def test_fresh_task_with_long_instructions_reserves_actual_course_and_assignment
     courses = next(item for item in fetched if item["tool"] == "list_courses")
     assert courses["result"]["items"][0]["course_id"] == "course-0"
     assert sum(len(message["content"]) for message in client.requests[0][0]) <= CONTEXT_CHAR_BUDGET
+
+
+def test_original_fallback_keeps_real_fragment_offsets_when_remaining_context_is_small():
+    identity = 'a' * 32
+    page_id = 'b' * 32
+    text = '中"\\\n' * 4000
+    raw = dict(id=identity, text=text, offset=0, total_chars=len(text), next_offset=None,
+               read_status='ready', content_sha256='c'*64, term_id='term:30', course_id='95038')
+    loop, tools, _ = loop_for({'read_compiled_knowledge': raw, 'browse_knowledge_wiki': {}})
+    route = KnowledgeRoute(tools.names)
+    route.pages[page_id] = dict(id=page_id)
+    route.sources[identity] = (('term:30', '95038'), 'c'*64)
+    state = dict(route=route, calls=0, navigation_calls=0, queries=set(), reads=[], originals=set())
+    conversation = [dict(role='system', content='已读资料' + 'x' * (CONTEXT_CHAR_BUDGET - 4504))]
+    runs = []
+    loop._knowledge_fallback([('browse_knowledge_wiki', dict(page_id=page_id),
+                              dict(id=page_id, source_ids=[identity]))],
+                             conversation, runs, state, loop.clock(), None)
+    assert len(tools.calls) == 1 and tools.calls[0][0] == 'read_compiled_knowledge'
+    assert tools.calls[0][1]['max_chars'] < 4500
+    supplied = json.loads(next(item['content'] for item in conversation if item.get('role') == 'tool'))
+    assert supplied['read_status'] == 'ready' and len(supplied['text']) >= 500
+    assert supplied['text'] == text[:len(supplied['text'])]
+    assert supplied['next_offset'] == len(supplied['text']) and supplied['content_sha256'] == raw['content_sha256']
+    assert supplied['total_chars'] == len(text) and supplied['truncated'] is True
+    assert route.reads[identity]['text'] == supplied['text']
+    assert not route.evidence.complete(identity) and state['stop_reason'] == 'context_budget'
+    assert runs[0]['status'] == 'ok' and runs[0]['result_summary'].get('status') != 'omitted'
+    assert sum(len(item.get('content', '')) for item in conversation) <= CONTEXT_CHAR_BUDGET
+
+
+def test_explicit_exam_course_does_not_scan_global_wiki_before_unique_course_scope():
+    results = {'list_courses': dict(items=[course(name='数据结构'), course(1, name='数据结构')], next_offset=None),
+               'browse_knowledge_wiki': dict(items=[])}
+    loop, tools, _ = loop_for(results)
+    loop._prefetch('数据结构 双端队列考嘛', char_budget=4000)
+    assert tools.calls == [('list_courses', dict(limit=50, query='数据结构'))]

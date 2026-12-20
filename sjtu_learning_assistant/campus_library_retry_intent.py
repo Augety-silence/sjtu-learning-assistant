@@ -107,6 +107,10 @@ class CampusLibraryRetryIntent:
 
     @staticmethod
     def _is_intent(text):
+        # 短再约是普通会话接续，由写账核对原请求；不能隐式领取未知写重试 nonce。
+        if type(text) is str and re.fullmatch(r'(?:请|帮我|请帮我)?再(?:预约|预订)(?:一下|下)?',
+                                            text.strip().rstrip('。！! ')):
+            return False
         return (library_retry_requested(text) and not re.search(
             r'取消|撤销|不重试|不重新|不预约|别|不能|不需要|不用|只(?:查|核)|仅(?:查|核)|查询|查看|解释|说明|描述'
             r'|如何|怎么|为何|为什么|能否|是否|可否|能不能|可以.{0,8}(?:重试|再预约|重新预约)'

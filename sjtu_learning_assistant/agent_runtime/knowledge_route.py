@@ -1,6 +1,8 @@
 """本轮课程检索证据状态；目录、综合页和原始 MD 分别记账。"""
 from __future__ import annotations
 
+import re
+
 from .tools import AgentToolError
 from .knowledge_evidence import KnowledgeEvidence
 
@@ -9,6 +11,17 @@ SEARCH_FALLBACKS = frozenset({
     "wiki_catalog_unavailable", "wiki_topic_missing", "wiki_partial",
     "wiki_tool_unavailable",
 })
+
+EXAM_QUESTION = re.compile(r'考不考|会不会考|(?:会|要|必)考|考[吗嘛么]|考试|考点|考核范围|不考')
+
+
+def course_query_hint(question):
+    """只使用用户明确写在主题前的课程名，不猜测或替换课程名称。"""
+    match = re.match(r'^\s*([^\s:：，,。？！?!]{2,32})\s+\S', question)
+    if (EXAM_QUESTION.search(question) and match
+            and match[1] not in {'请问', '帮我', '这个', '这些', '这门', '今天', '明天', '看看'}):
+        return match[1]
+    return ''
 
 
 class KnowledgeRoute:
@@ -27,6 +40,81 @@ class KnowledgeRoute:
         self.engaged = False
         self.fallbacks = set()
         self.evidence = KnowledgeEvidence()
+        self.targeted_sources = set()
+        self.targeted_maps = {}
+
+    def query_terms(self, question):
+        text = question.casefold()
+        for course in self.courses.values():
+            for key in ('name', 'term'):
+                if course.get(key):
+                    text = text.replace(course[key].casefold(), ' ')
+        text = EXAM_QUESTION.sub(' ', text)
+        text = re.sub(r'是什么|怎么|如何|为什么|解释|证明|推导|例子|比较|计算|总结|归纳|关系|课程|请问|是否', ' ', text)
+        return [word for word in re.split(r'[\s:：，,。？！?!；;]+', text) if len(word) >= 2]
+
+    def map_sources(self, page, question, limit=2):
+        """只选择当前准确课程地图中明确引用的相关来源。"""
+        scope = (page.get('term_id'), page.get('course_id'))
+        catalog = self.catalogs.get(scope, {})
+        if (scope not in self.located or page.get('id') != catalog.get('page_id')
+                or page.get('status') not in {'completed', 'partial'}
+                or not re.fullmatch(r'[a-f0-9]{64}', str(page.get('content_sha256', '')))):
+            return []
+        terms = self.query_terms(question)
+        if not terms:
+            return []
+        allowed = set(page.get('source_ids', []))
+        selected = []
+        for line in re.split(r'[\n。！？]', page.get('text', '')):
+            previous = 0
+            for match in re.finditer(r'\[source:([a-f0-9]{32})\]', line):
+                phrase, identity = line[previous:match.start()].casefold(), match[1]
+                previous = match.end()
+                expected = page.get('source_sha256', {}).get(identity)
+                if (identity in allowed and re.fullmatch(r'[a-f0-9]{64}', str(expected or ''))
+                        and any(term in phrase for term in terms) and identity not in selected):
+                    selected.append(identity)
+                    if len(selected) >= limit:
+                        return selected
+        return selected
+
+    def admit_map_sources(self, page, question, limit=2):
+        """地图只定位来源；必须读取已经提供给模型的地图和绑定指纹的原始 MD。"""
+        if self.pages.get(page.get('id'), {}).get('content_sha256') != page.get('content_sha256'):
+            return []
+        selected = self.map_sources(page, question, limit)
+        scope = (page['term_id'], page['course_id'])
+        for identity in selected:
+            self.sources[identity] = (scope, page['source_sha256'][identity])
+            self.targeted_sources.add(identity)
+        self.targeted_maps.setdefault(page['id'], set()).update(selected)
+        return selected
+
+    def relevant_topics(self, page, question, limit=2):
+        scope = (page.get('term_id'), page.get('course_id'))
+        known = {item['id']: item for item in self.catalogs.get(scope, {}).get('topics', [])}
+        known.update({item['id']: {**known.get(item['id'], {}), **item} for item in page.get('topics', [])})
+        terms = self.query_terms(question)
+        result = []
+        for item in known.values():
+            names = [item.get('title', ''), *item.get('aliases', [])]
+            if any(term in name.casefold() or name and name.casefold() in question.casefold()
+                   for term in terms for name in names):
+                result.append(item)
+        return result[:limit]
+
+    def ground_exam_answer(self, content, question):
+        if not EXAM_QUESTION.search(question) or not self.reads:
+            return content
+        original = '\n'.join(segment[1] for identity in self.evidence.documents
+                             for segment in self.evidence.segments(identity))
+        if re.search(r'考试|考核|不考|必考', original):
+            return content
+        note = '本轮已读原始资料未写明老师的考试范围，不能确认这个知识点是否会考。'
+        if re.search(r'必考|不考|(?:会|要)考|(?:一定|肯定).{0,8}考', content):
+            return note
+        return content if '考试范围' in content else content.rstrip() + '\n\n' + note
 
     def observe(self, name, args, result):
         if not self.enabled:
@@ -54,6 +142,9 @@ class KnowledgeRoute:
                 identity = result.get("id")
                 previous = self.pages.get(identity, {})
                 if previous.get("content_sha256") != result.get("content_sha256"):
+                    for source_id in self.targeted_maps.pop(identity, set()):
+                        self.targeted_sources.discard(source_id)
+                        self.sources.pop(source_id, None)
                     self.page_ranges[identity] = []
                     self.topic_ranges[identity] = []
                     previous = {}
@@ -65,7 +156,9 @@ class KnowledgeRoute:
                 topic_begin = result.get("topic_offset", args.get("topic_offset", 0))
                 self.topic_ranges.setdefault(identity, []).append((topic_begin, topic_begin + len(result.get("topics", []))))
                 catalog = self.catalogs.get(scope, {})
-                if result.get("id") != catalog.get("page_id"):
+                known_topics = [*catalog.get('topics', []), *self.pages.get(catalog.get('page_id'), {}).get('topics', [])]
+                if (scope in self.located and result.get("id") != catalog.get("page_id")
+                        and any(topic.get('id') == result.get('id') for topic in known_topics)):
                     for identity in result.get("source_ids", []):
                         self.sources[identity] = (scope, result.get("source_sha256", {}).get(identity))
         elif name == "read_compiled_knowledge":
@@ -200,6 +293,8 @@ class KnowledgeRoute:
     def complete_for_answer(self):
         if not self.enabled or not self.engaged or not self.sources or self.missing():
             return False
+        if self.targeted_sources:
+            return all(self.evidence.complete(identity) for identity in self.sources)
         scopes = {scope for scope, _ in self.sources.values()}
         for scope in scopes:
             catalog = self.catalogs.get(scope, {})

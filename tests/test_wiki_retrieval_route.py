@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pytest
 
 from sjtu_learning_assistant.agent_runtime import AgentLoop, AgentPreset, ReadOnlyToolRegistry
-from sjtu_learning_assistant.agent_runtime.knowledge_route import KnowledgeRoute
+from sjtu_learning_assistant.agent_runtime.knowledge_route import KnowledgeRoute, course_query_hint
 from sjtu_learning_assistant.agent_runtime.tools import AgentToolError, _bounded_payload
 from sjtu_learning_assistant.compiled_knowledge import CompiledKnowledge
 from sjtu_learning_assistant.knowledge_wiki import CourseWiki
@@ -469,3 +469,149 @@ def test_single_publication_requires_persisted_source_review(corpus, tmp_path):
     from sjtu_learning_assistant.compiled_knowledge import CompiledKnowledgeError
     with pytest.raises(CompiledKnowledgeError):
         wiki.browse(page_id=page)
+
+
+DATA_SCOPE = dict(term_id='term:30', course_id='95038')
+DATA_MAP = 'a' * 32
+DATA_SOURCES = ['160c2936bde26ba56106b044717e0b3f', '6c1709e41ccdfc9059ff39a4b730caf5']
+
+
+def deque_map():
+    text = ('习题课包括双端队列排序 [source:' + DATA_SOURCES[0] + ']。\n'
+            '队列与双端队列的定义、实现及经典应用 [source:' + DATA_SOURCES[1] + ']，'
+            '二叉树的性质 [source:' + 'b' * 32 + ']。')
+    return dict(DATA_SCOPE, id=DATA_MAP, status='partial', text=text, offset=0,
+                next_offset=len(text), total_chars=18000, content_sha256=hashlib.sha256(text.encode()).hexdigest(),
+                topics=[dict(id=hashlib.md5(str(i).encode()).hexdigest(), ref='topic:' + str(i+1), title='其他主题') for i in range(20)],
+                total_topics=89, next_topic_offset=20, topic_offset=0,
+                source_ids=[*DATA_SOURCES, 'b' * 32],
+                source_sha256={identity: str(i+1) * 64 for i, identity in enumerate([*DATA_SOURCES, 'b' * 32])})
+
+
+def data_route():
+    route = KnowledgeRoute((*TOOLS, 'list_courses'))
+    route.observe('list_courses', {}, dict(items=[dict(DATA_SCOPE, name='数据结构', term='秋')]))
+    route.observe('browse_knowledge_wiki', DATA_SCOPE, dict(items=[dict(DATA_SCOPE, page_id=DATA_MAP, status='partial')]))
+    return route
+
+
+def test_partial_map_admits_only_literal_related_sources_without_full_topic_or_source_scan():
+    route = data_route()
+    page = deque_map()
+    route.observe('browse_knowledge_wiki', dict(DATA_SCOPE, page_id='map'), page)
+    assert route.admit_map_sources(page, '数据结构 双端队列考嘛') == DATA_SOURCES
+    assert set(route.sources) == set(DATA_SOURCES)
+    assert not route.map_complete(DATA_MAP)
+    for index, identity in enumerate(DATA_SOURCES):
+        route.guard('read_compiled_knowledge', dict(document_id=identity))
+        text = '# 第' + str(index+1) + '页\n双端队列支持首尾两端操作。'
+        route.observe('read_compiled_knowledge', dict(document_id=identity), dict(DATA_SCOPE, id=identity,
+            read_status='ready', text=text, offset=0, total_chars=len(text), next_offset=None,
+            content_sha256=str(index+1)*64))
+    assert not route.missing() and route.complete_for_answer()
+    with pytest.raises(AgentToolError):
+        route.guard('read_compiled_knowledge', dict(document_id='b'*32))
+    assert '考试范围' in route.ground_exam_answer('双端队列必考。', '数据结构 双端队列考嘛')
+    assert '双端队列必考' not in route.ground_exam_answer('双端队列必考。', '数据结构 双端队列考嘛')
+
+
+@pytest.mark.parametrize('change', [dict(course_id='other'), dict(term_id='term:27'),
+    dict(id='b'*32), dict(status='failed'), dict(content_sha256='bad'), dict(source_sha256={}), dict(source_ids=[])])
+def test_map_reference_admission_keeps_scope_fingerprint_and_literal_reference_boundaries(change):
+    route = data_route()
+    page = dict(deque_map(), **change)
+    route.observe('browse_knowledge_wiki', dict(DATA_SCOPE, page_id='map'), page)
+    assert not route.admit_map_sources(page, '数据结构 双端队列考嘛')
+    assert not route.sources
+
+
+def test_unobserved_map_cannot_authorize_original_read_and_changed_source_hash_still_blocks():
+    route = data_route()
+    page = deque_map()
+    assert not route.admit_map_sources(page, '数据结构 双端队列考嘛')
+    route.observe('browse_knowledge_wiki', dict(DATA_SCOPE, page_id='map'), page)
+    route.admit_map_sources(page, '数据结构 双端队列考嘛')
+    route.observe('read_compiled_knowledge', {}, dict(DATA_SCOPE, id=DATA_SOURCES[0], read_status='ready',
+        text='双端队列定义', offset=0, total_chars=6, content_sha256='changed'))
+    assert route.missing() and not route.complete_for_answer()
+
+
+def test_changed_map_releases_old_targeted_source_admission():
+    route = data_route()
+    page = deque_map()
+    route.observe('browse_knowledge_wiki', dict(DATA_SCOPE, page_id='map'), page)
+    route.admit_map_sources(page, '数据结构 双端队列考嘛')
+    route.observe('browse_knowledge_wiki', dict(DATA_SCOPE, page_id='map'),
+                  dict(page, content_sha256='f'*64, text='新的地图没有相关引用。'))
+    assert not route.targeted_sources
+    with pytest.raises(AgentToolError):
+        route.guard('read_compiled_knowledge', dict(document_id=DATA_SOURCES[0]))
+
+
+@pytest.mark.parametrize('question', ['数据结构 双端队列考嘛', '数据结构 双端队列考吗',
+    '数据结构 双端队列考不考', '数据结构 双端队列会考吗', '数据结构 双端队列会不会考'])
+def test_exam_course_query_uses_only_the_literal_course_name(question):
+    assert course_query_hint(question) == '数据结构'
+    assert not course_query_hint('请问 双端队列考嘛')
+    assert not course_query_hint('数据结构 双端队列是什么')
+
+
+def deque_runtime(corpus, answer):
+    knowledge, _, archive = corpus
+    old_metadata = knowledge.metadata()
+    knowledge.metadata = lambda: {key: dict(value, **DATA_SCOPE, course_name='数据结构')
+        if value['course_id'] == 'DB1' else value for key, value in old_metadata.items()}
+    bodies = ['# 第 4 页\n双端队列排序练习，允许在两端插入和删除。',
+              '# 第 33 页\n双端队列（Deque）允许首尾两端操作。\n# 第 35 页\nADT 支持 addFront、addRear、removeFront、removeRear。']
+    for name, body in zip(('关系.pdf', 'SQL.pdf'), bodies):
+        (archive / 'Knowledge Markdown/Courses/秋/数据库' / (name + '.md')).write_bytes(body.encode())
+    documents = [row for row in knowledge._catalog()[1] if row.get('course_id') == '95038' and row.get('status') == 'completed']
+    assert len(documents) == 2
+    ids = [row['id'] for row in documents]
+    unrelated = [hashlib.md5(('unrelated-' + str(i)).encode()).hexdigest() for i in range(31)]
+    text = '\n'.join('双端队列定义和习题 [source:' + identity + ']。' for identity in ids) + '\n' + '其他导航条目。' * 1600
+    page = dict(deque_map(), source_ids=[*ids, *unrelated], text=text[:8000], total_chars=len(text), next_offset=8000,
+        content_sha256=hashlib.sha256(text.encode()).hexdigest(),
+        source_sha256={**{row['id']: knowledge.read(row['id'])['content_sha256'] for row in documents}, **{identity:'f'*64 for identity in unrelated}})
+    calls = []
+    def browse(**args):
+        calls.append(('browse_knowledge_wiki', dict(args)))
+        assert args.get('term_id') == 'term:30' and args.get('course_id') == '95038'
+        if args.get('page_id'):
+            assert args['page_id'] == 'map', '相关来源已在地图明确引用，无须遍历89个主题'
+            result = dict(page)
+            result['text'] = text[args.get('offset', 0):args.get('offset', 0) + args.get('max_chars', 4000)]
+            return result
+        return dict(items=[dict(DATA_SCOPE, id='c'*32, page_id=DATA_MAP, status='partial', fallback_reason='', topics=[])], next_offset=None)
+    knowledge.wiki = browse
+    registry = ReadOnlyToolRegistry(None, compiled_knowledge=knowledge)
+    def courses(args):
+        calls.append(('list_courses', dict(args)))
+        assert args.get('query') == '数据结构'
+        return dict(items=[dict(DATA_SCOPE, name='数据结构', term='秋')], next_offset=None), dict(args)
+    registry._handlers['list_courses'] = courses
+    client = Client([dict(content=answer)])
+    preset = AgentPreset('test', '测试', '', (*TOOLS, 'list_courses'), '')
+    question = '数据结构 双端队列考嘛'
+    result = AgentLoop(client, registry, preset).run([dict(role='user', content=question)],
+        user_text=question, max_tokens=500, temperature=0)
+    return result, client, calls, ids
+
+
+@pytest.mark.parametrize('answer', ['双端队列必考。', '课程资料包含双端队列定义和练习，未写明老师的考试范围。'])
+def test_exam_question_reads_two_actual_originals_from_large_partial_map_before_first_model(corpus, answer):
+    result, client, calls, ids = deque_runtime(corpus, answer)
+    assert result.status == 'completed'
+    assert len(client.requests) == 1
+    assert [name for name, _ in calls] == ['list_courses', 'browse_knowledge_wiki', 'browse_knowledge_wiki']
+    reads = [row for row in result.tool_runs if row['tool_name'] == 'read_compiled_knowledge']
+    assert len(reads) == 2 and {row['arguments_summary']['document_id'] for row in reads} == set(ids)
+    assert '尚未读取原始 MD' not in result.content and '双端队列必考' not in result.content
+    assert '考试范围' in result.content
+    payload = json.dumps(client.requests[0], ensure_ascii=False)
+    assert 'addFront' in payload and '双端队列排序练习' in payload
+    maps = [json.loads(row['content']) for row in client.requests[0] if row.get('name') == 'browse_knowledge_wiki']
+    assert maps[-1]['source_count'] == 33 and set(maps[-1]['source_ids']) == set(ids)
+    assert set(maps[-1]['source_sha256']) == set(ids) and maps[-1]['next_topic_offset'] == 20
+    assert all(row['status'] == 'ok' for row in result.tool_runs)
+    assert sum(len(row.get('content', '')) for row in client.requests[0]) <= 108000

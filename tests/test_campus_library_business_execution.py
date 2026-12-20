@@ -503,3 +503,201 @@ def test_existing_marker_cannot_install_retry_authorization(tmp_path):
     (tmp_path / MARKER).write_text(json.dumps(dict(EXISTING, original_request_id='a' * 32,
                                                 authorization_ref='host-retry-fixture')))
     assert read_target(tmp_path) is None
+
+
+class FollowupBridge(Bridge):
+    def __init__(self):
+        super().__init__();self.task_states={};self.task_count=0
+    def _ai_chat_stream_start(self, arguments):
+        self.calls.append(deepcopy(arguments));self.task_count+=1
+        identity='task-'+str(self.task_count);self.task_states[identity]='running'
+        return dict(task=dict(id=identity))
+    def ai_task_status(self, identity, after_sequence=0):
+        return dict(task=dict(status=self.task_states[identity]),events=[],next_sequence=0)
+
+
+def followup_driver(tmp_path, target=TARGET):
+    (tmp_path / MARKER).write_text(json.dumps(target))
+    bridge=FollowupBridge();value=CampusLibraryBusinessExecution(tmp_path,bridge)
+    value._prepare_host_authorization=lambda *args:None
+    return value,bridge
+
+
+@pytest.mark.parametrize('terminal',['completed','failed','cancelled'])
+@pytest.mark.parametrize('scenario',['library_today_end','library_today_existing'])
+def test_terminal_task_releases_private_guard_and_keeps_original_results_after_cleanup(tmp_path,terminal,scenario):
+    target=dict(TARGET,scenario=scenario,booking_id='987654',**{key:EXACT[key] for key in ('seat','area','seat_id','area_id')})
+    value,bridge=followup_driver(tmp_path,target)
+    task=value('test_ai_library_business_start',{},SCOPE);scope=task['session_id']
+    record_result(tmp_path,scope,'library_query',dict(action='bookings',date=TARGET['date'],status='ready',verified=True,items=[]))
+    with pytest.raises(CampusWebError):guard(tmp_path,scope,'library_query',dict(EXACT,action='availability'))
+    bridge.task_states[task['task_id']]=terminal
+    # 无需主动读取验收状态，普通下一轮工具请求就会使原 guard 退役。
+    guard(tmp_path,scope,'library_query',dict(EXACT,action='availability'))
+    guard(tmp_path,scope,'library_reserve',dict(EXACT))
+    assert not is_existing_booking_scope(tmp_path,scope)
+    record_result(tmp_path,scope,'library_reserve',dict(status='unknown',verified=False))
+    (tmp_path / MARKER).unlink()
+    result=value('test_ai_library_business_status',dict(task_id=task['task_id']),SCOPE)
+    assert result['status']==terminal and len(result['query_results'])==1
+    assert result['query_results'][0]['operation']=='library_query'
+
+
+def test_unknown_task_status_keeps_running_private_guard_closed(tmp_path):
+    target=dict(TARGET,scenario='library_today_existing',booking_id='987654',**{key:EXACT[key] for key in ('seat','area','seat_id','area_id')})
+    value,bridge=followup_driver(tmp_path,target)
+    def unavailable(*args,**kwargs):raise RuntimeError('status unavailable')
+    bridge.ai_task_status=unavailable
+    task=value('test_ai_library_business_start',{},SCOPE)
+    assert is_existing_booking_scope(tmp_path,task['session_id'])
+    with pytest.raises(CampusWebError):guard(tmp_path,task['session_id'],'library_query',dict(EXACT,action='availability'))
+
+
+def test_start_failure_releases_private_scope_without_erasing_recorded_input(tmp_path):
+    target=dict(TARGET,scenario='library_today_existing',booking_id='987654',**{key:EXACT[key] for key in ('seat','area','seat_id','area_id')})
+    value,bridge=followup_driver(tmp_path,target)
+    def fail(args):bridge.calls.append(deepcopy(args));raise CampusWebError('input persisted, start failed')
+    bridge._ai_chat_stream_start=fail
+    with pytest.raises(CampusWebError):value('test_ai_library_business_start',{},SCOPE)
+    assert bridge.calls[0]['content']==build_prompt(target) and not value.tasks
+    assert not is_existing_booking_scope(tmp_path,'session-1')
+    guard(tmp_path,'session-1','library_query',dict(EXACT,action='availability'))
+
+
+def test_followup_reuses_same_session_retires_guard_and_separates_task_results(tmp_path):
+    target=dict(TARGET,scenario='library_today_end',booking_id='987654',**{key:EXACT[key] for key in ('seat','area','seat_id','area_id')})
+    value,bridge=followup_driver(tmp_path,target)
+    first=value('test_ai_library_business_start',{},SCOPE);scope=first['session_id']
+    record_result(tmp_path,scope,'library_cancel',dict(EXACT,status='verified',verified=True,cancelled=True,booking_id='987654'))
+    bridge.task_states[first['task_id']]='completed'
+    (tmp_path / MARKER).unlink()
+    second=value('test_ai_library_business_followup',dict(task_id=first['task_id'],stage='rebook'),SCOPE)
+    assert second['session_id']==scope and bridge.count==1 and bridge.calls[-1]['content']=='再预约一下'
+    guard(tmp_path,scope,'library_query',dict(EXACT,action='availability'))
+    guard(tmp_path,scope,'library_reserve',dict(EXACT))
+    record_result(tmp_path,scope,'library_reserve',dict(EXACT,status='verified',verified=True,reserved=True,submitted=True,
+                  booking_id='987655',source='library_platform_api'))
+    bridge.task_states[second['task_id']]='completed'
+    original=value('test_ai_library_business_status',dict(task_id=first['task_id']),SCOPE)
+    later=value('test_ai_library_business_status',dict(task_id=second['task_id']),SCOPE)
+    assert [row['operation'] for row in original['execution_results']]==['library_cancel']
+    assert [row['operation'] for row in later['execution_results']]==['library_reserve']
+    third=value('test_ai_library_business_followup',dict(task_id=second['task_id'],stage='cancel'),SCOPE)
+    assert third['session_id']==scope and bridge.count==1
+    assert '987655' in bridge.calls[-1]['content'] and '987654' not in bridge.calls[-1]['content']
+    assert value.targets[second['task_id']]['scenario']=='library_today_reserve'
+    assert value.targets[third['task_id']]['scenario']=='library_today_cancel'
+    assert value.targets[third['task_id']]['booking_id']=='987655'
+    record_result(tmp_path,scope,'library_cancel',dict(EXACT,status='verified',verified=True,cancelled=True,booking_id='987655'))
+    bridge.task_states[third['task_id']]='completed'
+    fourth=value('test_ai_library_business_followup',dict(task_id=third['task_id'],stage='knowledge'),SCOPE)
+    assert fourth['session_id']==scope and bridge.count==1 and bridge.calls[-1]['content']=='数据结构 双端队列考嘛'
+    assert not is_existing_booking_scope(tmp_path,scope)
+    for key in ('task_id','stage'):
+        args=dict(task_id=fourth['task_id'],stage='knowledge');args[key]=[]
+        with pytest.raises(CampusWebError):value('test_ai_library_business_followup',args,SCOPE)
+
+
+@pytest.mark.parametrize('change',[dict(status='unknown'),dict(verified=False),dict(reserved=False),dict(source='web_click'),dict(seat_id='999'),dict(submitted=False),dict(existing_booking=True)])
+def test_followup_cancel_requires_real_exact_reserved_receipt(tmp_path,change):
+    value,bridge=followup_driver(tmp_path,dict(TARGET,**{key:EXACT[key] for key in ('seat','area','seat_id','area_id')}))
+    task=value('test_ai_library_business_start',{},SCOPE)
+    result=dict(EXACT,status='verified',verified=True,reserved=True,submitted=True,booking_id='987655',source='library_platform_api');result.update(change)
+    record_result(tmp_path,task['session_id'],'library_reserve',result)
+    bridge.task_states[task['task_id']]='completed'
+    with pytest.raises(CampusWebError):value('test_ai_library_business_followup',dict(task_id=task['task_id'],stage='cancel'),SCOPE)
+    assert len(bridge.calls)==1
+
+
+def test_followup_running_task_cannot_start_another_worker(tmp_path):
+    value,bridge=followup_driver(tmp_path)
+    task=value('test_ai_library_business_start',{},SCOPE)
+    with pytest.raises(CampusWebError):value('test_ai_library_business_followup',dict(task_id=task['task_id'],stage='rebook'),SCOPE)
+    assert len(bridge.calls)==1 and bridge.count==1
+
+
+def resume_driver(tmp_path):
+    from sjtu_learning_assistant import campus_library_business_execution as module
+    today=module.datetime.now(module.timezone(module.timedelta(hours=8))).date().isoformat()
+    target=dict(TARGET,date=today,scenario='library_today_cancel',booking_id='987654',
+                **{key:EXACT[key] for key in ('seat','area','seat_id','area_id')})
+    (tmp_path / MARKER).write_text(json.dumps(target))
+    scope='persisted-session';identity='persisted-task'
+    exact=dict(EXACT,date=today)
+    receipt=dict(exact,booking_id='987654',action='library_cancel',status='verified',verified=True,
+                 source='campus_native',result_source='library_platform_api',business_status='ended',ended=True,cancellation_mode='end_early')
+    snapshot=dict(task=dict(id=identity,status='completed'),events=[
+        dict(kind='chat_binding',payload=dict(session_id=scope,user_message_id=42)),
+        dict(kind='campus_action_receipt',payload=dict(session_id=scope,receipt=receipt))],next_sequence=0)
+    session=dict(id=scope,active_task=None,messages=[dict(id='42',role='user',content=build_prompt(target))],traces=[],operation_receipts=[receipt])
+    class PersistedBridge(FollowupBridge):
+        def ai_task_status(self, key, after_sequence=0):
+            if key==identity:return snapshot
+            return super().ai_task_status(key,after_sequence)
+        def ai_chat_session(self, key):return session if key==scope else super().ai_chat_session(key)
+    bridge=PersistedBridge();value=CampusLibraryBusinessExecution(tmp_path,bridge)
+    return value,bridge,snapshot,session,target
+
+
+def test_followup_restores_persisted_cancel_task_after_restart_without_new_guard(tmp_path):
+    value,bridge,snapshot,session,target=resume_driver(tmp_path)
+    task=value('test_ai_library_business_followup',dict(task_id='persisted-task',stage='rebook'),SCOPE)
+    assert task['session_id']=='persisted-session' and bridge.count==0
+    assert bridge.calls[-1]['content']=='再预约一下'
+    guard(tmp_path,task['session_id'],'library_query',dict(EXACT,date=target['date'],action='availability'))
+    assert not is_existing_booking_scope(tmp_path,task['session_id'])
+    previous=value('test_ai_library_business_status',dict(task_id='persisted-task'),SCOPE)
+    assert previous['execution_results'][0]['booking_id']=='987654' and previous['execution_results'][0]['cancelled']
+
+
+@pytest.mark.parametrize('change',['marker_missing','wrong_day','wrong_scope','missing_user','assistant_only','wrong_target','invalid_receipt','nonterminal','active_session','invalid_stage'])
+def test_persisted_resume_rejects_unverified_session_marker_or_receipt(tmp_path,change):
+    value,bridge,snapshot,session,target=resume_driver(tmp_path)
+    if change=='marker_missing':(tmp_path / MARKER).unlink()
+    if change=='wrong_day':(tmp_path / MARKER).write_text(json.dumps(dict(target,date='2000-01-01')))
+    if change=='wrong_scope':snapshot['events'][1]['payload']['session_id']='another-session'
+    if change=='missing_user':session['messages']=[]
+    if change=='assistant_only':session['messages'][0]['role']='assistant'
+    if change=='wrong_target':snapshot['events'][1]['payload']['receipt']['seat_id']='999'
+    if change=='invalid_receipt':snapshot['events'][1]['payload']['receipt']['verified']=False
+    if change=='nonterminal':snapshot['task']['status']='running'
+    if change=='active_session':session['active_task']='running-other-task'
+    with pytest.raises(CampusWebError):value('test_ai_library_business_followup',
+        dict(task_id='persisted-task',stage=[] if change=='invalid_stage' else 'rebook'),SCOPE)
+    assert not bridge.calls and not value.tasks
+
+
+@pytest.mark.parametrize('sending',[True,False])
+def test_retired_guard_keeps_unknown_and_sending_business_ledger_readonly(tmp_path,sending,monkeypatch):
+    from sjtu_learning_assistant.campus_web_automation import CampusWebBroker
+    # 本用例仅经过已绑定的图书馆 RPC，不创建无关的外部设施 HTTP 客户端。
+    monkeypatch.setattr('sjtu_learning_assistant.campus_facilities.CampusFacilitiesService',
+                        lambda *args, **kwargs: SimpleNamespace())
+    value,bridge=followup_driver(tmp_path,dict(TARGET,scenario='library_today_existing',booking_id='987654',
+        **{key:EXACT[key] for key in ('seat','area','seat_id','area_id')}))
+    task=value('test_ai_library_business_start',{},SCOPE);bridge.task_states[task['task_id']]='failed'
+    target=dict(EXACT,revision='a'*24,owner_fingerprint='b'*64)
+    calls=[]
+    def rpc(site,profile,command,**kwargs):
+        calls.append(command['action'])
+        assert command['action']!='reserve','unknown/sending must never send POST'
+        if command['action']=='availability':return dict(status='ready',verified=True,items=[dict(target,available=True)])
+        return dict(status='unknown',verified=False,auth_verified=True,complete_verified=True,has_more=False,
+                    coverage=dict(account_verified=True,begin_date=TARGET['date'],end_date=TARGET['date']),items=[])
+    web=SimpleNamespace(status=lambda:dict(states=[dict(site='library_seat',profile='default',phase='loaded')]),rpc=rpc)
+    broker=CampusWebBroker(tmp_path,lambda:web,access_provider=lambda:'full')
+    try:
+        original=dict(status='unknown',verified=False,submitted=True)
+        with broker.library._db() as db:
+            scope=broker.library._scope('default','reserve',target)
+            db.execute('INSERT INTO operations(identity,scope,result,command) VALUES(?,?,?,?)',('1'*32,scope,json.dumps(original),json.dumps(target)))
+            if sending:
+                db.execute('INSERT INTO reserve_rebook_attempts VALUES(?,?,?,?,?,?,?,?,?,?)',
+                    ('9'*32,scope,'1'*32,json.dumps(target),json.dumps(original),'write','sending',0,1,1))
+        result=broker.dispatch(dict(operation='library_reserve',arguments=EXACT,scope=task['session_id']))
+        assert result['status']=='conflict' and result['execution']['status']=='unknown' and 'reserve' not in calls
+        assert not is_existing_booking_scope(tmp_path,task['session_id'])
+        with broker.library._db() as db:
+            assert json.loads(db.execute('SELECT result FROM operations WHERE identity=?',('1'*32,)).fetchone()[0])==original
+            if sending:assert db.execute('SELECT state FROM reserve_rebook_attempts WHERE identity=?',('9'*32,)).fetchone()[0]=='sending'
+    finally:broker.vault.close()

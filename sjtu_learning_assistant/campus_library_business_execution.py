@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from datetime import date, time
+from datetime import date, time, datetime, timedelta, timezone
 import hashlib
 import json
 import math
@@ -16,7 +16,7 @@ import uuid
 from .campus_web import CampusWebError
 
 OPERATIONS = frozenset({'test_ai_library_business_start', 'test_ai_library_business_status',
-                        'test_ai_library_business_open', 'test_ai_library_business_confirm'})
+                        'test_ai_library_business_open', 'test_ai_library_business_confirm', 'test_ai_library_business_followup'})
 SCOPE = 'local-ai-acceptance'
 MARKER = 'campus-ai-library-business.json'
 _LOCK = threading.RLock()
@@ -98,19 +98,73 @@ def _key(root, scope):
     return str(Path(root).resolve()), scope
 
 
-def register(root, scope, target):
+def register(root, scope, target, *, task_status_provider=None):
     with _LOCK:
         key = _key(root, scope)
         if key in _SESSIONS:
             raise CampusWebError('本轮业务会话已登记，不能替换目标。')
-        _SESSIONS[key] = dict(target=deepcopy(target), results=[])
+        _SESSIONS[key] = dict(target=deepcopy(target), results=[], active=True,
+                              task_id=None, task_status_provider=task_status_provider,
+                              capture_active=True, capture_task_id=None)
+
+
+def _active(state):
+    """专属范围只覆盖已绑定的原任务；终结后保留证据供历史状态读取。"""
+    if not state or state.get('active') is False:
+        return False
+    provider, identity = state.get('task_status_provider'), state.get('task_id')
+    if callable(provider) and identity:
+        try:
+            value = provider(identity)
+            status = value.get('task', {}).get('status')
+        except Exception:
+            return True  # 无法证明任务终结时保留原范围，不能提前放开在途请求。
+        if status in {'completed', 'failed', 'cancelled'}:
+            state['active'] = False
+            if state.get('capture_task_id') == identity:
+                state['capture_active'] = False
+            return False
+    return True
+
+
+def _capturing(state):
+    if not state or state.get('capture_active') is False:
+        return False
+    provider, identity = state.get('task_status_provider'), state.get('capture_task_id')
+    if callable(provider) and identity:
+        try:
+            value = provider(identity)
+            status = value.get('task', {}).get('status')
+        except Exception:
+            return True
+        if status in {'completed', 'failed', 'cancelled'}:
+            state['capture_active'] = False
+            return False
+    return True
+
+
+def _bind_task(root, scope, identity):
+    if type(identity) is not str or not identity:
+        raise CampusWebError('原业务任务标识无效。')
+    with _LOCK:
+        state = _SESSIONS[_key(root, scope)]
+        if state['task_id'] is not None:
+            raise CampusWebError('本轮业务任务已绑定。')
+        state['task_id'] = state['capture_task_id'] = identity
+
+
+def _release_scope(root, scope):
+    with _LOCK:
+        state = _SESSIONS.get(_key(root, scope))
+        if state is not None:
+            state['active'] = False
 
 
 def is_existing_booking_scope(root, scope):
     """仅由可信宿主登记的实际 AI 会话启用只读承接，模型不能传入开关。"""
     with _LOCK:
         state = _SESSIONS.get(_key(root, scope))
-        return bool(state and state['target'].get('scenario') == 'library_today_existing')
+        return bool(_active(state) and state['target'].get('scenario') == 'library_today_existing')
 
 
 def _safe_result(operation, result):
@@ -158,7 +212,7 @@ def _safe_result(operation, result):
 def record_result(root, scope, operation, result):
     with _LOCK:
         state = _SESSIONS.get(_key(root, scope))
-        if state is not None:
+        if _capturing(state):
             state['results'].append(_safe_result(operation, result))
 
 
@@ -192,7 +246,7 @@ def guard(root, scope, operation, args, *, proposal_provider=None):
     """仅约束专属验收会话；普通产品会话保持已有权限契约。"""
     with _LOCK:
         state = _SESSIONS.get(_key(root, scope))
-        if state is None:
+        if not _active(state):
             return
         target = state['target']
         if operation == 'status' and not args:
@@ -287,7 +341,7 @@ def guard(root, scope, operation, args, *, proposal_provider=None):
 class CampusLibraryBusinessExecution:
     def __init__(self, root, bridge):
         self.root, self.bridge = Path(root), bridge
-        self.tasks, self.targets = {}, {}
+        self.tasks, self.targets, self.result_spans = {}, {}, {}
         self.broker = None
         self.lock = threading.RLock()
 
@@ -348,11 +402,13 @@ class CampusLibraryBusinessExecution:
         raise CampusWebError('该编号不是本轮准确目标的已成功测试预约，未取消任何记录。')
 
     def __call__(self, operation, arguments, scope):
-        target = read_target(self.root)
-        if target is None or scope != SCOPE or operation not in OPERATIONS or type(arguments) is not dict:
+        if scope != SCOPE or operation not in OPERATIONS or type(arguments) is not dict:
             raise CampusWebError('本机图书馆固定业务验收未启用。')
         with self.lock:
             if operation == 'test_ai_library_business_start':
+                target = read_target(self.root)
+                if target is None:
+                    raise CampusWebError('本机图书馆固定业务验收未启用。')
                 if arguments:
                     raise CampusWebError('固定业务验收不接受任意正文。')
                 for identity in self.tasks:
@@ -361,15 +417,33 @@ class CampusLibraryBusinessExecution:
                 options = dict(model='auto', thinking_depth='standard', preset_id='general')
                 session = self.bridge._ai_chat_new(options)
                 self._prepare_host_authorization(session['id'], target)
-                register(self.root, session['id'], target)
-                value = self.bridge._ai_chat_stream_start(dict(options, session_id=session['id'], content=build_prompt(target)))
-                identity = value['task']['id']
+                register(self.root, session['id'], target, task_status_provider=self.bridge._service.ai_task_status)
+                try:
+                    value = self.bridge._ai_chat_stream_start(dict(options, session_id=session['id'], content=build_prompt(target)))
+                    identity = value['task']['id']
+                    _bind_task(self.root, session['id'], identity)
+                except Exception:
+                    _release_scope(self.root, session['id'])
+                    with _LOCK:
+                        _SESSIONS[_key(self.root, session['id'])]['capture_active'] = False
+                    raise
                 self.tasks[identity], self.targets[identity] = session['id'], deepcopy(target)
+                self.result_spans[identity] = [0, None]
                 return dict(task_id=identity, session_id=session['id'], started=True, runtime='project_application_ai')
-            allowed = {'task_id', 'after_sequence'} if operation == 'test_ai_library_business_status' else {'task_id'}
+            allowed = ({'task_id', 'stage'} if operation == 'test_ai_library_business_followup'
+                       else {'task_id', 'after_sequence'} if operation == 'test_ai_library_business_status' else {'task_id'})
             identity = arguments.get('task_id')
-            if set(arguments) - allowed or type(identity) is not str or identity not in self.tasks:
+            if set(arguments) - allowed or type(identity) is not str:
                 raise CampusWebError('不是本轮固定业务任务。')
+            if operation == 'test_ai_library_business_followup' and (type(arguments.get('stage')) is not str
+                    or arguments['stage'] not in {'rebook', 'cancel', 'knowledge'}):
+                raise CampusWebError('接续阶段无效。')
+            if identity not in self.tasks and operation == 'test_ai_library_business_followup':
+                self._resume_task(identity)
+            if identity not in self.tasks:
+                raise CampusWebError('不是本轮固定业务任务。')
+            if operation == 'test_ai_library_business_followup':
+                return self._followup(identity, arguments.get('stage'))
             if operation == 'test_ai_library_business_confirm':
                 return self._confirm(identity)
             if operation == 'test_ai_library_business_open':
@@ -379,11 +453,138 @@ class CampusLibraryBusinessExecution:
                 raise CampusWebError('验收事件游标无效。')
             return self._status(identity, after)
 
+    def _resume_task(self, identity):
+        """重启后仅从固定 marker 与持久任务/回执恢复原会话，不新增业务 guard。"""
+        target = read_target(self.root)
+        fields = {'date', 'start_time', 'end_time', 'seat', 'seat_id', 'area_id'}
+        today = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
+        if (not target or target['date'] != today
+                or any(not target.get(key) for key in ('seat', 'area', 'seat_id', 'area_id'))):
+            raise CampusWebError('原会话恢复需要本机当前日期的完整固定目标。')
+        snapshot = self.bridge._service.ai_task_status(identity)
+        if (snapshot.get('task', {}).get('id') != identity
+                or snapshot['task'].get('status') not in {'completed', 'failed', 'cancelled'}):
+            raise CampusWebError('持久原任务尚未核实终结，不能恢复接续。')
+        bindings = [event.get('payload') for event in snapshot.get('events', []) if event.get('kind') == 'chat_binding']
+        if (len(bindings) != 1 or type(bindings[0]) is not dict
+                or type(bindings[0].get('session_id')) is not str or not 1 <= len(bindings[0]['session_id']) <= 36
+                or type(bindings[0].get('user_message_id')) is not int or bindings[0]['user_message_id'] <= 0):
+            raise CampusWebError('持久原任务缺少唯一会话绑定。')
+        scope = bindings[0]['session_id']
+        session = self.bridge._service.ai_chat_session(scope)
+        messages = session.get('messages', [])
+        from .agent_runtime.facilities_intent import is_facilities_request
+        if (session.get('id') != scope or session.get('active_task') not in (None, identity)
+                or not any(row.get('role') == 'user' and str(row.get('id')) == str(bindings[0]['user_message_id'])
+                           for row in messages)
+                or not any(row.get('role') == 'user' and type(row.get('content')) is str
+                           and is_facilities_request(row['content']) and target['date'] in row['content']
+                           and target['seat'] in row['content'] for row in messages)):
+            raise CampusWebError('原会话用户输入与固定图书馆目标不一致。')
+        exact = dict(date=target['date'], start_time=target['start'], end_time=target['end'],
+                     **{key: target[key] for key in ('seat', 'seat_id', 'area_id')})
+        results = []
+        for event in snapshot.get('events', []):
+            payload = event.get('payload') or {}
+            receipt = payload.get('receipt') or {}
+            if (event.get('kind') != 'campus_action_receipt' or payload.get('session_id') != scope
+                    or receipt.get('source') != 'campus_native' or receipt.get('result_source') != 'library_platform_api'
+                    or receipt.get('verified') is not True or receipt.get('status') != 'verified'
+                    or receipt.get('action') not in {'library_reserve', 'library_cancel'}
+                    or not all(receipt.get(key) == exact[key] for key in fields)
+                    or type(receipt.get('booking_id')) is not str
+                    or not re.fullmatch(r'[0-9]{1,20}', receipt['booking_id'])
+                    or (target.get('booking_id') and receipt['booking_id'] != target['booking_id'])):
+                continue
+            result = dict(receipt, source='library_platform_api')
+            if receipt['action'] == 'library_cancel':result['cancelled'] = True
+            elif receipt.get('business_status') in {'approved', 'active', 'scheduled'}:result['reserved'] = True
+            results.append(_safe_result(receipt['action'], result))
+        if not results:
+            raise CampusWebError('持久原任务缺少同一准确目标的真实已核验回执。')
+        with _LOCK:
+            key = _key(self.root, scope)
+            if key in _SESSIONS and _active(_SESSIONS[key]):
+                raise CampusWebError('原会话仍有专属业务任务在执行，不能恢复。')
+            state = _SESSIONS.get(key)
+            if state is None:
+                state = dict(target=deepcopy(target), results=[])
+                _SESSIONS[key] = state
+            offset = len(state['results'])
+            state['results'].extend(results)
+            state.update(active=False, task_id=identity, task_status_provider=self.bridge._service.ai_task_status,
+                         capture_active=False, capture_task_id=identity)
+        self.tasks[identity], self.targets[identity] = scope, deepcopy(target)
+        self.result_spans[identity] = [offset, offset + len(results)]
+
+    def _followup(self, identity, stage):
+        if type(stage) is not str or stage not in {'rebook', 'cancel', 'knowledge'}:
+            raise CampusWebError('接续阶段无效。')
+        session_id = self.tasks[identity]
+        terminal = {'completed', 'failed', 'cancelled'}
+        if self.bridge._service.ai_task_status(identity)['task'].get('status') not in terminal:
+            raise CampusWebError('原任务尚未终结，不能另起接续任务。')
+        if any(self.tasks[key] == session_id and self.bridge._service.ai_task_status(key)['task'].get('status') not in terminal
+               for key in self.tasks):
+            raise CampusWebError('同一会话仍有任务在执行，不能重复接续。')
+        target = deepcopy(self.targets[identity])
+        with _LOCK:
+            state = _SESSIONS[_key(self.root, session_id)]
+            state['active'] = False
+            span = self.result_spans[identity]
+            if span[1] is None:
+                span[1] = len(state['results'])
+            results = deepcopy(state['results'][span[0]:span[1]])
+        if stage == 'rebook':
+            text = '再预约一下'
+            target['scenario'] = 'library_today_reserve'
+            target.pop('booking_id', None)
+        elif stage == 'knowledge':
+            text = '数据结构 双端队列考嘛'
+            target['scenario'] = 'library_today_query'
+            target.pop('booking_id', None)
+        else:
+            fields = {'date': target['date'], 'start_time': target['start'], 'end_time': target['end'],
+                      **{key: target[key] for key in ('seat', 'seat_id', 'area_id') if key in target}}
+            rows = [row for row in results if row.get('operation') == 'library_reserve'
+                    and row.get('status') == 'verified' and row.get('verified') is True
+                    and row.get('reserved') is True and row.get('submitted') is True
+                    and row.get('existing_booking') is not True and row.get('source') == 'library_platform_api'
+                    and type(row.get('booking_id')) is str and re.fullmatch(r'[0-9]{1,20}', row['booking_id'])
+                    and all(row.get(key) == value for key, value in fields.items())]
+            if len({row['booking_id'] for row in rows}) != 1 or not all(target.get(key) for key in ('seat', 'seat_id', 'area_id')):
+                raise CampusWebError('上一阶段没有唯一、已核验且同目标的新预约回执，未开始取消。')
+            target.update(scenario='library_today_cancel', booking_id=rows[-1]['booking_id'])
+            text = (f"请取消刚刚预约的图书馆座位 {target.get('area', '')} {target['seat']}，预约号 {target['booking_id']}，"
+                    f"日期 {target['date']}，{target['start']}–{target['end']}。只取消这一条，保留其他预约，完成后告诉我结果。")
+        for key in ('original_request_id', 'authorization_ref'):
+            target.pop(key, None)
+        with _LOCK:
+            state['capture_active'], state['capture_task_id'] = True, None
+            offset = len(state['results'])
+        try:
+            value = self.bridge._ai_chat_stream_start(dict(model='auto', thinking_depth='standard', preset_id='general',
+                                                           session_id=session_id, content=text))
+            next_id = value['task']['id']
+            if type(next_id) is not str or not next_id or next_id in self.tasks:
+                raise CampusWebError('接续任务标识无效。')
+            with _LOCK:
+                state['capture_task_id'] = next_id
+        except Exception:
+            with _LOCK:
+                state['capture_active'] = False
+            raise
+        self.tasks[next_id], self.targets[next_id] = session_id, target
+        self.result_spans[next_id] = [offset, None]
+        return dict(task_id=next_id, session_id=session_id, stage=stage, started=True, runtime='project_application_ai')
+
     def _status(self, identity, after):
         from .campus_library_ai_verification import safe_text, tool_summary
         session_id = self.tasks[identity]
         value = self.bridge._service.ai_task_status(identity, after_sequence=after)
         task = value['task']
+        if task.get('status') in {'completed', 'failed', 'cancelled'}:
+            _release_scope(self.root, session_id)
         session = self.bridge._service.ai_chat_session(session_id)
         if session.get('id') != session_id:
             raise CampusWebError('本轮验收对话已经变化。')
@@ -393,7 +594,14 @@ class CampusLibraryBusinessExecution:
                    and trace_id and row.get('trace_id') == trace_id]
         waiting = getattr(self.bridge._service, '_config_confirmation_waits', {}).get(identity)
         with _LOCK:
-            results = deepcopy(_SESSIONS[_key(self.root, session_id)]['results'])
+            state = _SESSIONS[_key(self.root, session_id)]
+            span = self.result_spans[identity]
+            if task.get('status') in {'completed', 'failed', 'cancelled'}:
+                if span[1] is None:
+                    span[1] = len(state['results'])
+                if state.get('capture_task_id') == identity:
+                    state['capture_active'] = False
+            results = deepcopy(state['results'][span[0]:span[1]])
         return dict(task_id=identity, session_id=session_id, status=task.get('status'),
                     next_sequence=value.get('next_sequence', after),
                     target={k: v for k, v in self.targets[identity].items()

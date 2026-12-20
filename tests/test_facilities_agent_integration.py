@@ -374,3 +374,26 @@ def test_desktop_bridge_rejects_bad_actions_before_session():
     bridge._campus_service=lambda: pytest.fail('invalid input reached authentication')
     for payload in ({'action':'book'},{'action':'seats','url':'https://example.com'}, {'action':'check','room':'one'}):
         with pytest.raises(CampusWebError): bridge._campus_facilities_query(payload)
+
+
+@pytest.mark.parametrize('text',['再预约一下','在预约一下','确认'])
+def test_cancel_then_short_rebook_and_confirmation_use_latest_reserve_intent(text):
+    from sjtu_learning_assistant.agent_runtime.facilities_intent import library_write_requested
+    original='帮我预约图书馆座位 TEST-A-001，2030-01-02 21:30–22:30，区域TEST-A'
+    cancelled='请取消刚刚预约的图书馆座位 TEST-A-001，2030-01-02 21:30–22:30'
+    history=[dict(role='user',content=original),dict(role='assistant',content='已预约。'),
+             dict(role='user',content=cancelled),dict(role='assistant',content='已提前结束。')]
+    if text=='确认':history.extend([dict(role='user',content='在预约一下'),dict(role='assistant',content='请确认。')])
+    history.append(dict(role='user',content=text))
+    question=AgentLoop._followup_question(history,text)
+    assert is_facilities_request(question) and library_write_requested(question)=='reserve'
+    assert '21:30–22:30' in question and 'TEST-A-001' in question
+    assert '当前指令：'+('在预约一下' if text=='确认' else text) in question
+
+
+def test_typo_short_rebook_does_not_inherit_assistant_or_unrelated_target():
+    from sjtu_learning_assistant.agent_runtime.facilities_intent import library_write_requested
+    text='在预约一下'
+    history=[dict(role='user',content='介绍一下数据结构'),dict(role='assistant',content='可以预约图书馆座位TEST-A-001')]
+    assert AgentLoop._followup_question(history+[dict(role='user',content=text)],text)==text
+    assert library_write_requested(text) is None

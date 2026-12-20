@@ -57,6 +57,9 @@ def library_seat_followup_requested(text):
         return True
     if library_retry_requested(value):
         return True
+    # 仅作为已有用户座位语境的短接续；不改写原文、不登记未知写重试授权。
+    if re.fullmatch(r'(?:请|帮我)?在(?:预约|预订)(?:一下|下)', value):
+        return True
     if re.fullmatch(r'(?:请|帮我)?(?:取消|撤销|提前结束)(?:我)?(?:刚刚|刚才|这个|那个|原来的|上一(?:条|个)?|之前)?'
                     r'(?:的)?(?:座位)?预约(?:\s*\d+)?', value):
         return True
@@ -130,7 +133,7 @@ def library_write_requested(text):
     if not is_facilities_request(text) or re.search(r'会议室|研讨|libspace', text, re.I):
         return None
     # 禁止取消其他预约等范围限制不属于取消指令；真实写入后的只读回读也不撤销授权。
-    current = text.rsplit('\n当前指令：', 1)[-1]
+    current = text.rsplit('\n当前指令：', 1)[-1].split('\n本轮用户确认：', 1)[0]
     candidate = re.sub(r'(?:禁止|绝不|不得|不要|不能|无需|不必|不允许|不重复|不重发|已经取消|已取消|已经提前结束|已提前结束|已经结束|已结束|没有提交|不(?:提交|创建|修改|取消|撤销|预约|预订))'
                        r'[^，。！？!?；;\n]*', '', current)
     candidate, valid_time = _library_command_time(candidate)

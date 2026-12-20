@@ -32,7 +32,7 @@ from .campus_intent import shuiyuan_intent, SHUIYUAN_READ_TOOLS, shuiyuan_workfl
 from .campus_loss_guard import CampusLossGuard
 from .tool_budget import ToolCatalog, DISCOVER
 from .official_intent import official_query_plan, OFFICIAL_QUERY_GUIDANCE
-from .knowledge_route import KnowledgeRoute
+from .knowledge_route import KnowledgeRoute, EXAM_QUESTION, course_query_hint
 from .prefetch_budget import COURSE_CONTEXT_RESERVE, MAX_PREFETCH_TOOL_CHARS, fit_prefetch_result
 
 MAX_STEPS = 6
@@ -371,7 +371,8 @@ class AgentLoop:
             plans.append(("get_knowledge_status", {}))
         elif not external_only and "browse_knowledge_wiki" in self.preset.allowed_tools and "browse_knowledge_wiki" in self.tools.names:
             if "list_courses" in self.preset.allowed_tools and "list_courses" in self.tools.names:
-                plans.append(("list_courses", {"limit": 50}))
+                course_hint = course_query_hint(text)
+                plans.append(("list_courses", {"limit": 50, **({'query': course_hint} if course_hint else {})}))
             plans.append(("browse_knowledge_wiki", {"limit": 8}))
         if not (app_help or config_requested or official) and attachment_ids and "search_ai_attachments" in self.preset.allowed_tools:
             plans.append(("search_ai_attachments", {"query": "", "limit": min(len(attachment_ids), 20)}))
@@ -418,6 +419,8 @@ class AgentLoop:
         plans.sort(key=lambda plan: plan[0] != "list_courses")
         budget = max(0, min(char_budget, PREFETCH_CHAR_BUDGET))
         for index, (name, arguments) in enumerate(plans):
+            if name == 'browse_knowledge_wiki' and course_query_hint(text) and not arguments.get('course_id'):
+                continue  # 明确课程仍未唯一定位时，不扫描无关的全局 Wiki。
             remaining = budget - prefetch_chars
             if remaining <= 0:
                 runs.append({"tool_name": name, "phase": "prefetch", "status": "rejected",
@@ -739,6 +742,9 @@ class AgentLoop:
             if len(conversation) + 2 > MAX_CHAT_MESSAGES or room < 1800:
                 state["stop_reason"] = "message_budget" if len(conversation) + 2 > MAX_CHAT_MESSAGES else "context_budget"
                 return None
+            if name in {'browse_knowledge_wiki', 'read_compiled_knowledge'}:
+                # 为后续原 MD、工具配对和最终答复保留空间；不能先读一整段再全部丢弃。
+                args['max_chars'] = min(args.get('max_chars', 4000), max(500, room - 1800))
             state[counter] = state.get(counter, 0) + 1
             call_id = f"knowledge-{counter}-{state[counter]}"
             tool_started = time.perf_counter()
@@ -754,8 +760,30 @@ class AgentLoop:
                 result = execution.result
                 run = {"tool_name": name, "phase": "prefetch", "status": "ok", "arguments_summary": execution.arguments_summary,
                        "result_summary": execution.result_summary}
+            if route and navigation and state.get('auto_topics') and args.get('page_id') == 'map' and not result.get('error'):
+                selected = route.map_sources(result, state.get('question', ''))
+                result = dict(result, source_count=len(result.get('source_ids', [])), source_ids=selected,
+                              source_sha256={identity: result['source_sha256'][identity] for identity in selected})
+            # 导航不能用尽正文空间；至少留下两份短原稿与最终整理的位置。
+            result_room = room - 8000 if navigation and state.get('auto_topics') else room
             encoded = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
-            if len(encoded) + 200 > room:
+            if len(encoded) + 200 > result_room and isinstance(result.get('text'), str):
+                text = result['text']
+                low, high = 0, len(text)
+                while low < high:
+                    middle = (low + high + 1) // 2
+                    clipped = dict(result, text=text[:middle], returned_chars=middle, truncated=True,
+                                   next_offset=result.get('offset', 0) + middle)
+                    if len(json.dumps(clipped, ensure_ascii=False, separators=(',', ':'))) + 200 <= result_room:
+                        low = middle
+                    else:
+                        high = middle - 1
+                if low >= 500:
+                    result = dict(result, text=text[:low], returned_chars=low, truncated=True,
+                                  next_offset=result.get('offset', 0) + low)
+                    encoded = json.dumps(result, ensure_ascii=False, separators=(',', ':'))
+                    run['result_summary'].update(returned_chars=low, next_offset=result['next_offset'], truncated=True)
+            if len(encoded) + 200 > result_room:
                 result = {"error": "正文补查结果超过上下文预算，未提供给模型；不能据此声称已查证。"}
                 encoded = json.dumps(result, ensure_ascii=False)
                 run["result_summary"] = {"status": "omitted", "reason": "context_budget"}
@@ -807,9 +835,28 @@ class AgentLoop:
                 if route and route.enabled and not arguments.get("page_id") and all(arguments.get(key) for key in ("term_id", "course_id")):
                     for item in result.get("items", []):
                         if item.get("page_id") and item["page_id"] not in route.pages:
-                            perform("browse_knowledge_wiki", dict(term_id=item["term_id"], course_id=item["course_id"], page_id="map", max_chars=8000))
+                            args = dict(term_id=item["term_id"], course_id=item["course_id"], page_id="map", max_chars=8000)
+                            page = perform("browse_knowledge_wiki", args)
+                            if page and state.get('auto_topics'):
+                                self._knowledge_fallback([('browse_knowledge_wiki', args, page)], conversation, runs, state, started, event_callback)
                 if route and route.enabled and result.get("id") in route.pages:
-                    for identity in result.get("source_ids", []):
+                    if state.get('auto_topics') and result.get('id') == route.catalogs.get((result.get('term_id'), result.get('course_id')), {}).get('page_id'):
+                        selected = route.admit_map_sources(result, state.get('question', ''))
+                        if not selected:
+                            for topic in route.relevant_topics(result, state.get('question', '')):
+                                if topic['id'] in route.pages:
+                                    continue
+                                args = dict(term_id=result['term_id'], course_id=result['course_id'], page_id=topic['id'], max_chars=4000)
+                                page = perform('browse_knowledge_wiki', args)
+                                if page:
+                                    self._knowledge_fallback([('browse_knowledge_wiki', args, page)], conversation, runs, state, started, event_callback)
+                    identities = [identity for identity in result.get('source_ids', []) if identity in route.sources]
+                    if state.get('auto_topics'):
+                        # 先给每个相关来源一次读取机会，避免第一份长稿耗尽所有读取次数。
+                        for identity in identities:
+                            if identity not in route.reads:
+                                perform('read_compiled_knowledge', dict(document_id=identity, offset=0, max_chars=6000))
+                    for identity in identities:
                         if identity not in route.sources or route.evidence.complete(identity):
                             continue
                         offset = route.evidence.next_offset(identity) if identity in route.reads else 0
@@ -1071,7 +1118,8 @@ class AgentLoop:
                 event_callback("tool", dict(run))
         answer_parts: list[str] = []
         continuations = 0
-        fallback_state = {"calls": 0, "navigation_calls": 0, "queries": set(), "reads": [], "originals": set(), "question": effective_question}
+        fallback_state = {"calls": 0, "navigation_calls": 0, "queries": set(), "reads": [], "originals": set(), "question": effective_question,
+                          'auto_topics': bool(EXAM_QUESTION.search(effective_question))}
         knowledge_route = KnowledgeRoute(set(allowed_tools) & getattr(self.tools, "names", frozenset()))
         fallback_state["route"] = knowledge_route
         prefetch_knowledge = []
@@ -1090,7 +1138,7 @@ class AgentLoop:
         # 学习问题在模型零工具直接作答时也必须经过正文核验；目录盘点可直接回答元数据。
         named_course = any(item.get("name") and item["name"] in effective_question for item in knowledge_route.courses.values())
         navigation_only = any(run.get("tool_name") in {"get_app_guide", "get_knowledge_status"} for run in runs)
-        if knowledge_route.enabled and not navigation_only and (named_course or re.search(r"课程|课件|讲义|知识点", effective_question)) and re.search(r"是什么|怎么|如何|为什么|解释|证明|推导|例子|比较|计算|总结|归纳|关系", effective_question):
+        if knowledge_route.enabled and not navigation_only and (named_course or re.search(r"课程|课件|讲义|知识点", effective_question)) and (EXAM_QUESTION.search(effective_question) or re.search(r"是什么|怎么|如何|为什么|解释|证明|推导|例子|比较|计算|总结|归纳|关系", effective_question)):
             knowledge_route.engaged = True
         if knowledge_route.engaged:
             self._knowledge_fallback(prefetch_knowledge, conversation, runs, fallback_state, started, event_callback)
@@ -1250,11 +1298,14 @@ class AgentLoop:
                 request_conversation = [*conversation, {"role": "user", "content": "本轮最后一次请求用于整理结果，不再调用工具。直接回答原问题，仅依据已取得的真实数据和已读正文；没有查证、未取得、不完整或冲突的范围明确说明，不声称全库完成，不输出规划过程。"}]
                 if knowledge_ready:
                     request_conversation[-1]['content'] += (
-                        '当前 Wiki 发布来源已通过概念 source_ids 准入并完整读取原 MD。'
+                        '当前问题相关来源已通过已读 Wiki 引用准入并完整读取原 MD。'
                         '直接给出有来源的答案，不重复寻找已读文件。页码严格复制原 MD 页标记；'
                         '直接引文必须与该页原文一致。原 MD 没有定义的规则明确说明，'
                         '不要把教材常识或 Wiki 综合内容说成原 MD 已证明的事实。'
                         '表格列名与单元格合并描述应作为转述，不加引号冒充逐字原文。')
+                    if EXAM_QUESTION.search(effective_question):
+                        request_conversation[-1]['content'] += ('材料包含这个主题或习题，只能说明课程覆盖；'
+                            '必须有原文明确的考试范围才能说必考或不考。已读原文未说明时，明确未查到老师的考试范围说明。')
             if self.clock() - started > timeout_limit:
                 if answer_parts:
                     partial = "".join(answer_parts).strip() + "\n\n（回复较长，已达到本轮时间上限，后续内容未完成。）"
@@ -1572,6 +1623,7 @@ class AgentLoop:
                         continue
                     return finish(missing, None, "failed", step)
                 if knowledge_route.engaged:
+                    segment = knowledge_route.ground_exam_answer(segment, effective_question)
                     checked, corrections, issues = knowledge_route.evidence.verify_answer(segment, include_quotes=True)
                     if issues:
                         if knowledge_repairs == 0 and step < step_limit:

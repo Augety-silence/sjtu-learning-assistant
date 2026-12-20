@@ -300,3 +300,24 @@ def test_dashboard_hook_fixture_keeps_infrastructure_threads_running(dashboard):
     reader.start()
     reader.join(timeout=2)
     assert completed.is_set() and not reader.is_alive()
+
+
+@pytest.mark.parametrize('text',['再预约一下','再预约','请再预约一下','在预约一下','确认'])
+def test_short_rebook_continuation_never_authorizes_unknown_write_retry(case,text):
+    assert case.helper.authorize('session-a',case.message(text),text) is None
+    assert not case.calls and not case.bindings
+    with sqlite3.connect(case.library.path) as db:
+        assert db.execute('SELECT COUNT(*) FROM retry_authorizations').fetchone()[0]==0
+        assert json.loads(db.execute('SELECT result FROM operations').fetchone()[0])==case.result
+
+
+def test_short_rebook_without_retry_target_starts_same_real_session_task(dashboard,tmp_path):
+    library=LibraryService(tmp_path,lambda:pytest.fail('ordinary continuation cannot pre-authorize unknown retry'))
+    helper=CampusLibraryRetryIntent(tmp_path,dashboard.engine,library,lambda *a,**k:pytest.fail('no retry nonce'))
+    dashboard._library_retry_authorizer=helper.authorize
+    scope=dashboard.ai_chat_new('auto','standard')['id']
+    task=dashboard.ai_chat_stream_start(scope,'再预约一下')['task']['id']
+    assert dashboard._chat_steering_controls[task].session_id==scope
+    with Session(dashboard.engine) as db:
+        assert db.scalar(select(AIChatMessage).where(AIChatMessage.session_id==scope)).content=='再预约一下'
+    with sqlite3.connect(library.path) as db:assert db.execute('SELECT COUNT(*) FROM retry_authorizations').fetchone()[0]==0
