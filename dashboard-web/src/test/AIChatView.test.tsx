@@ -942,6 +942,75 @@ describe("AIChatView", () => {
     expect(sendAiChatMessage).toHaveBeenCalledOnce();
     expect(input).toHaveProperty("value", "");
   });
+  it("切到其他会话时在途任务覆盖旧的完成标记，真实完成后才恢复绿色", async () => {
+    const a = {
+      ...completedResponse("").session,
+      title: "会话 A",
+      task_state: "completed" as const,
+    };
+    const b = { ...a, id: "session-b", title: "会话 B" };
+    let started = false;
+    let finish!: (
+      result: Awaited<ReturnType<typeof sendAiChatMessage>>,
+    ) => void;
+    let taskSignal: AbortSignal | undefined;
+    vi.mocked(getAiChatSessions).mockResolvedValue({ items: [a, b] });
+    vi.mocked(getAiChatSession).mockImplementation(async (id) => ({
+      ...(id === b.id ? b : a),
+      messages: [],
+      traces: [],
+      active_task:
+        id === a.id && started
+          ? {
+              id: "task-background-state",
+              status: "running",
+              user_message_id: "server-user",
+              cancel_requested: false,
+            }
+          : null,
+    }));
+    vi.mocked(sendAiChatMessage).mockImplementationOnce(
+      (_s, _t, _m, _d, _p, _a, options) => {
+        started = true;
+        options?.onTaskStart?.("task-background-state");
+        taskSignal = options?.signal;
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      },
+    );
+    const view = render(<AIChatView onBack={vi.fn()} />);
+    const input = await screen.findByRole("textbox", { name: "输入问题" });
+    const stateOf = (title: string) =>
+      screen
+        .getByRole("button", { name: title })
+        .querySelector("[data-task-state]")
+        ?.getAttribute("data-task-state");
+    expect(stateOf("会话 A")).toBe("completed");
+    fireEvent.change(input, { target: { value: "分析这份课程资料" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(stateOf("会话 A")).toBe("running"));
+    fireEvent.click(screen.getByRole("button", { name: "会话 B" }));
+    await waitFor(() =>
+      expect(
+        view.container.querySelector(".ai-conversation-heading strong")
+          ?.textContent,
+      ).toBe("会话 B"),
+    );
+    expect(stateOf("会话 A")).toBe("running");
+    expect(stateOf("会话 B")).toBe("completed");
+    expect(taskSignal?.aborted).toBe(false);
+    await act(async () => {
+      finish({ ...completedResponse("A 的真实完成结果"), session: a });
+    });
+    await waitFor(() => expect(stateOf("会话 A")).toBe("completed"));
+    expect(view.container.textContent).not.toContain("A 的真实完成结果");
+    fireEvent.click(screen.getByRole("button", { name: "会话 A" }));
+    await screen.findByText("A 的真实完成结果");
+    expect(sendAiChatMessage).toHaveBeenCalledOnce();
+    expect(resumeAiChatMessageTask).not.toHaveBeenCalled();
+    expect(taskSignal?.aborted).toBe(false);
+  });
   it("同一宿主切换会话时保留后台流式内容和最终结果，不中止或重新发送", async () => {
     let finish!: (
       result: Awaited<ReturnType<typeof sendAiChatMessage>>,

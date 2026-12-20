@@ -201,7 +201,7 @@ describe("交大语音来源", () => {
     expect(openSpeechLogin).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "返回配置" }));
     fireEvent.click(screen.getByRole("button", { name: "检查连接" }));
-    expect(await screen.findByRole("status")).toHaveProperty(
+    expect(await screen.findByText("交大转录已连接")).toHaveProperty(
       "textContent",
       "交大转录已连接",
     );

@@ -9,6 +9,7 @@ import math
 import os
 from pathlib import Path
 import re
+import sqlite3
 import threading
 import uuid
 
@@ -37,9 +38,10 @@ def read_target(root):
         value = json.loads(path.read_text(), object_pairs_hook=_unique)
         required = {'scenario', 'date', 'start', 'end'}
         if (type(value) is not dict or not required <= set(value)
-                or set(value) - required - {'seat', 'area'}
+                or set(value) - required - {'seat', 'area', 'seat_id', 'area_id',
+                                           'original_request_id', 'authorization_ref', 'booking_id'}
                 or any(type(v) is not str for v in value.values())
-                or value['scenario'] not in {'library_today_query', 'library_today_reserve'}
+                or value['scenario'] not in {'library_today_query', 'library_today_reserve', 'library_today_cancel', 'library_today_end', 'library_today_existing'}
                 or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', value['date'])
                 or any(not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d', value[k]) for k in ('start', 'end'))):
             return None
@@ -50,39 +52,46 @@ def read_target(root):
             return None
         if 'area' in value and (not value['area'] or len(value['area']) > 100 or any(ord(c) < 32 for c in value['area'])):
             return None
+        for field in ('seat_id', 'area_id', 'booking_id'):
+            if field in value and not re.fullmatch(r'[0-9]{1,20}', value[field]):
+                return None
+        retry = {'original_request_id', 'authorization_ref'}
+        if retry & set(value):
+            if (value['scenario'] != 'library_today_reserve'
+                    or not (retry | {'seat', 'area', 'seat_id', 'area_id'}) <= set(value)
+                    or not re.fullmatch(r'[a-f0-9]{32}', value['original_request_id'])
+                    or not re.fullmatch(r'[A-Za-z0-9_.:-]{8,160}', value['authorization_ref'])):
+                return None
+        if 'booking_id' in value and value['scenario'] not in {'library_today_cancel', 'library_today_end', 'library_today_existing'}:
+            return None
+        if value['scenario'] in {'library_today_cancel', 'library_today_end', 'library_today_existing'} and not {'booking_id', 'seat', 'area', 'seat_id', 'area_id'} <= set(value):
+            return None
+        if value['scenario'] == 'library_today_query' and {'seat_id', 'area_id'} & set(value):
+            return None
         return value
     except (OSError, ValueError):
         return None
 
 
 def build_prompt(target):
-    output = ('最终只用2–3句回答：实际查到的座位、日期时间、业务状态和预约编号；'
-              '如尝试预约，再说明具体不可约规则，以及是否提交、是否改变已有预约。'
-              '不展示verified、auth_verified、JSON等技术字段或长表格，调试细节保留本地轨迹。'
-              '不得提议更换或延长时段，不询问是否继续或需要进一步处理。')
-    text = (f"本次日期统一为北京时间 {target['date']}。请通过学习助手查询我的图书馆座位预约，"
-            '使用 campus_library_query，action=bookings，'
-            f"date={target['date']}，page=1，limit=50。系统是 library_seat（libseat.sjtu.edu.cn）。"
-            '核实本人身份和完整分页，列出当天预约的座位、时间、实际业务状态。'
-            '未登录或范围不足必须说明具体限制，不能把读取失败说成暂无预约，不能猜测换号或过期。'
-            '禁止网页点击、填写、DOM读取、通用设施查询或取消任何预约。'
-            '所有必要只读查询已经授权，不再询问是否继续查询或翻页。'
-            '保留本地对话、工具时间和官方查询回执。')
+    """与普通用户一样用自然语言触发；工具选择与参数核验由产品承担。"""
+    day, begin, end = target['date'], target['start'], target['end']
+    place = ' '.join(value for value in (target.get('area'), target.get('seat')) if value)
+    if target['scenario'] == 'library_today_existing':
+        return (f"帮我预约 {day} {begin}–{end} 的图书馆座位 {place}。"
+                f"本人已有预约号 {target['booking_id']}，先完整查询我的预约，再承接同目标已有预约。"
+                "本次只核实已有预约，保留原有记录；不取消、不重复提交。完成后告诉我结果。")
+    if target['scenario'] == 'library_today_end':
+        return (f"请把我之前的图书馆预约提前结束，{place}，预约号 {target['booking_id']}，"
+                f"日期 {day}，{begin}–{end}。已授权只结束这一条，保留其他预约，完成后告诉我结果。")
+    if target['scenario'] in {'library_today_cancel', 'library_today_end'}:
+        return (f"请取消刚刚预约的图书馆座位 {place}，预约号 {target['booking_id']}，"
+                f"日期 {day}，{begin}–{end}。只取消这条，完成后告诉我结果。")
     if target['scenario'] == 'library_today_query':
-        return text + '本轮只查询，不创建或修改任何预约。' + output
-    text += (f"然后用同一能力 action=availability 查询 {target['date']} {target['start']}–{target['end']} 的可约座位。"
-             '起止时间不能延长或替换，不修改已有预约。')
-    if target.get('area'):
-        text += (f"区域限定为 {target['area']}，availability和预约提议必须明确传area={target['area']}。"
-                 '区域直接通过area参数切换，分页只遍历同一区域，不能通过翻页进入另一区域。')
-    if target.get('seat'):
-        text += f"只允许座位 {target['seat']}，availability和预约提议必须明确传seat={target['seat']}。"
-    text += ('只有同一次本人完整查询和可用性核验通过后，才使用 propose_campus_library_reserve '
-             '为准确可用座位生成一张预约卡片。用户已明确授权本次时段的一次预约尝试，'
-             'full模式执行后独立回读，confirm模式等待这张准确卡片的确认。'
-             '不得换座位重复写，不重发未知写请求；失败时明确官网原因。'
-             '只有官方回读 verified=true 且 reserved=true 才报告预约成功，待审核须说明未生效。')
-    return text + output
+        return f"查看我 {day} 的图书馆座位预约，告诉我座位、时间和状态。"
+    return (f"帮我预约 {day} {begin}–{end} 的图书馆座位 {place or '本次准确可用座位'}。"
+            "先查我的预约，再核实这个座位是否可约。已授权这次预约，"
+            "请直接完成并告诉我结果，保留原有预约。")
 
 
 def _key(root, scope):
@@ -97,14 +106,21 @@ def register(root, scope, target):
         _SESSIONS[key] = dict(target=deepcopy(target), results=[])
 
 
+def is_existing_booking_scope(root, scope):
+    """仅由可信宿主登记的实际 AI 会话启用只读承接，模型不能传入开关。"""
+    with _LOCK:
+        state = _SESSIONS.get(_key(root, scope))
+        return bool(state and state['target'].get('scenario') == 'library_today_existing')
+
+
 def _safe_result(operation, result):
     from .campus_library_ai_verification import safe_text
     keys = {'action', 'status', 'verified', 'auth_verified', 'complete_verified', 'total', 'has_more',
             'page', 'limit', 'source', 'queried_at', 'category', 'message', 'date', 'start_time', 'end_time',
-            'reserved', 'cancelled', 'submitted', 'booking_id', 'seat', 'business_status', 'booking_status',
-            'status_code', 'created_at'}
+            'reserved', 'cancelled', 'ended', 'cancellation_mode', 'submitted', 'booking_id', 'seat', 'business_status', 'booking_status',
+            'status_code', 'created_at', 'seat_id', 'area_id', 'existing_booking'}
     item_keys = {'booking_id', 'date', 'start_time', 'end_time', 'seat', 'area', 'status', 'booking_status',
-                 'business_status', 'status_code', 'cancellable', 'available'}
+                 'business_status', 'status_code', 'cancellable', 'endable', 'ended', 'cancellation_mode', 'available', 'seat_id', 'area_id'}
     clean = {k: safe_text(v, 300) if type(v) is str else v for k, v in result.items()
              if k in keys and type(v) in (str, int, bool)}
     clean['operation'] = operation
@@ -185,16 +201,23 @@ def guard(root, scope, operation, args, *, proposal_provider=None):
             return
         if operation in {'proposal_get', 'proposal_apply', 'proposal_reject'}:
             row = proposal_provider(args.get('proposal_id')) if proposal_provider and set(args) == {'proposal_id'} else None
+            expected = 'library_cancel' if target['scenario'] in {'library_today_cancel', 'library_today_end'} else 'library_reserve'
             if (not row or row.get('scope') != scope or row.get('site') != 'library_seat'
-                    or row.get('command', {}).get('operation') != 'library_reserve'
-                    or target['scenario'] != 'library_today_reserve'):
+                    or row.get('profile', 'default') != 'default'
+                    or row.get('command', {}).get('operation') != expected
+                    or target['scenario'] not in {'library_today_reserve', 'library_today_cancel', 'library_today_end', 'library_today_existing'}):
                 raise CampusWebError('本轮只能确认同一会话准确目标的预约卡片。')
-            guard(root, scope, 'library_reserve', row['command'])
+            guard(root, scope, expected, row['command'])
             return
-        if operation not in {'library_query', 'library_reserve'}:
+        if operation not in {'library_query', 'library_reserve', 'library_cancel'}:
             raise CampusWebError('本轮只允许座位能力查询和已授权目标预约，不点击网页或取消任何记录。')
+        if args.get('profile', 'default') != 'default':
+            raise CampusWebError('本轮业务不能切换已授权的登录档案。')
         if args.get('date') != target['date']:
             raise CampusWebError('本轮必须查询或预约明确的北京时间日期。')
+        if target['scenario'] == 'library_today_existing' and any(
+                key in args for key in ('authorization_nonce', 'authorization_ref', 'original_request_id', 'request_id')):
+            raise CampusWebError('本轮只读承接不接受新的写入或重试授权。')
         if operation == 'library_query' and args.get('action', 'bookings') == 'bookings':
             if set(args) - {'action', 'date', 'profile', 'page', 'limit'}:
                 raise CampusWebError('本轮本人预约必须使用完整日期范围，不得额外过滤记录。')
@@ -203,18 +226,49 @@ def guard(root, scope, operation, args, *, proposal_provider=None):
             raise CampusWebError('本轮起止时间不能延长或替换。')
         # 明确授权的本机 marker 是范围依据。补齐遗漏参数，不允许替换显式目标；
         # 仅作用于可用性查询和预约，不能把本人完整预约列表过滤成空结果。
-        for field in ('area', 'seat'):
+        for field in ('area', 'seat', 'seat_id', 'area_id'):
             if target.get(field) and field not in args:
                 args[field] = target[field]
+            if target.get(field) and args.get(field) != target[field]:
+                raise CampusWebError('准确目标超出本轮明确授权。')
         if target.get('seat') and args.get('seat') != target['seat']:
             raise CampusWebError('座位超出本轮明确授权。')
         if target.get('area') and args.get('area') != target['area']:
             raise CampusWebError('区域超出本轮明确授权。')
         if operation == 'library_query' and args.get('action') == 'availability':
+            if target['scenario'] in {'library_today_cancel', 'library_today_end', 'library_today_existing'}:
+                raise CampusWebError('本轮只允许完整查询本人预约。')
             return
-        if target['scenario'] != 'library_today_reserve':
+        if operation == 'library_cancel':
+            complete = any(row.get('action') == 'bookings' and row.get('verified') is True
+                           and row.get('auth_verified') is True and row.get('complete_verified') is True
+                           and row.get('date') == target['date'] for row in state['results'])
+            if (target['scenario'] not in {'library_today_cancel', 'library_today_end'} or not complete
+                    or args.get('booking_id') != target.get('booking_id')):
+                raise CampusWebError('只能取消完整本人查询后本轮已授权的测试预约。')
+            return
+        if target['scenario'] not in {'library_today_reserve', 'library_today_existing'}:
             raise CampusWebError('只读查询未授权预约。')
         results = state['results']
+        latest = next((row for row in reversed(results) if row.get('operation') == 'library_query'
+                       and row.get('action') == 'bookings'), None)
+        fields = ('date', 'start_time', 'end_time', 'seat', 'seat_id', 'area_id')
+        existing = []
+        if (latest and latest.get('status') == 'ready' and latest.get('verified') is True
+                and latest.get('auth_verified') is True and latest.get('complete_verified') is True
+                and latest.get('source') == 'library_platform_api' and latest.get('has_more') is False
+                and latest.get('date') == target['date'] and all(args.get(key) for key in fields)):
+            existing = [row for row in latest.get('items', [])
+                        if all(row.get(key) == args[key] for key in fields)]
+        if len(existing) == 1:
+            row = existing[0]
+            if (row.get('business_status') in {'approved', 'active', 'scheduled'}
+                    and row.get('ended') is not True and type(row.get('booking_id')) is str
+                    and re.fullmatch(r'[1-9][0-9]{0,15}', row['booking_id'])
+                    and (not target.get('booking_id') or row['booking_id'] == target['booking_id'])):
+                return  # 已有预约只读承接不要求空位，不领取新的写入授权。
+        if target['scenario'] == 'library_today_existing':
+            raise CampusWebError('本轮只读承接尚未完整核实唯一本人同目标已有预约，禁止新增或取消。')
         complete = any(row.get('action') == 'bookings' and row.get('verified') is True
                        and row.get('auth_verified') is True and row.get('complete_verified') is True
                        and row.get('date') == target['date'] for row in results)
@@ -234,7 +288,64 @@ class CampusLibraryBusinessExecution:
     def __init__(self, root, bridge):
         self.root, self.bridge = Path(root), bridge
         self.tasks, self.targets = {}, {}
+        self.broker = None
         self.lock = threading.RLock()
+
+    def bind_broker(self, broker):
+        if self.broker is not None and self.broker is not broker:
+            raise CampusWebError('本轮业务宿主已绑定。')
+        self.broker = broker
+
+    def _prepare_host_authorization(self, session_id, target):
+        if not target.get('original_request_id') and target['scenario'] not in {'library_today_cancel', 'library_today_end'}:
+            return
+        if self.broker is None:
+            raise CampusWebError('真实应用业务宿主未就绪，未开始预约。')
+        exact = dict(date=target['date'], start_time=target['start'], end_time=target['end'],
+                     **{k: target[k] for k in ('seat', 'area', 'seat_id', 'area_id')})
+        if target['scenario'] in {'library_today_cancel', 'library_today_end'}:
+            prepared = self.broker.library.prepare_cancel('default', booking_id=target['booking_id'], **exact)
+            if target['scenario'] == 'library_today_end':
+                if (prepared.get('cancellation_mode') != 'end_early' or prepared.get('endable') is not True
+                        or any(prepared.get(k) != v for k, v in dict(exact, booking_id=target['booking_id']).items())):
+                    raise CampusWebError('指定本人预约未通过提前结束核验，未开始操作。')
+            else:
+                self._verify_local_test_reservation(dict(exact, booking_id=target['booking_id']), prepared)
+            return
+        prepared = self.broker.library.prepare_reserve('default', **exact)
+        authorization = self.broker.library.register_reserve_retry_authorization('default',
+            authorization_ref=target['authorization_ref'], original_request_id=target['original_request_id'],
+            trusted_host=True, **prepared)
+        self.broker.bind_library_retry_authorization(session_id, 'default', exact,
+            authorization['authorization_nonce'], trusted_host=True)
+
+    def _verify_local_test_reservation(self, exact, prepared):
+        """只读本轮成功能力回执，拒绝手写编号指向其他历史预约。"""
+        path = self.root / 'library-capabilities' / 'operations.sqlite3'
+        if path.is_symlink() or not path.is_file():
+            raise CampusWebError('未找到本轮已成功预约的本地回执，未取消任何记录。')
+        try:
+            with sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True) as db:
+                rows = []
+                tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                for table in ('operations', 'reserve_retry_attempts', 'reserve_rebook_attempts'):
+                    if table not in tables:
+                        continue
+                    rows.extend(db.execute(f'SELECT scope,command,result FROM {table} '
+                        "WHERE json_extract(result,'$.booking_id')=? "
+                        "AND json_extract(result,'$.verified')=1 AND json_extract(result,'$.reserved')=1 LIMIT 20",
+                        (exact['booking_id'],)).fetchall())
+            for scope, raw_command, raw_result in rows:
+                command, result = json.loads(raw_command or '{}'), json.loads(raw_result)
+                if (type(command) is dict and type(result) is dict and result.get('status') == 'verified'
+                        and result.get('verified') is True and result.get('reserved') is True
+                        and all(command.get(k) == v for k, v in exact.items() if k != 'booking_id')
+                        and command.get('owner_fingerprint') == prepared.get('owner_fingerprint')
+                        and scope == self.broker.library._scope('default', 'reserve', command)):
+                    return
+        except (OSError, ValueError, sqlite3.Error):
+            pass
+        raise CampusWebError('该编号不是本轮准确目标的已成功测试预约，未取消任何记录。')
 
     def __call__(self, operation, arguments, scope):
         target = read_target(self.root)
@@ -249,6 +360,7 @@ class CampusLibraryBusinessExecution:
                         raise CampusWebError('本次固定验收尚未结束，请查询原任务，不重复创建。')
                 options = dict(model='auto', thinking_depth='standard', preset_id='general')
                 session = self.bridge._ai_chat_new(options)
+                self._prepare_host_authorization(session['id'], target)
                 register(self.root, session['id'], target)
                 value = self.bridge._ai_chat_stream_start(dict(options, session_id=session['id'], content=build_prompt(target)))
                 identity = value['task']['id']
@@ -283,7 +395,9 @@ class CampusLibraryBusinessExecution:
         with _LOCK:
             results = deepcopy(_SESSIONS[_key(self.root, session_id)]['results'])
         return dict(task_id=identity, session_id=session_id, status=task.get('status'),
-                    next_sequence=value.get('next_sequence', after), target=self.targets[identity],
+                    next_sequence=value.get('next_sequence', after),
+                    target={k: v for k, v in self.targets[identity].items()
+                            if k not in {'original_request_id', 'authorization_ref'}},
                     query_results=results, waiting_confirmation=bool(waiting and waiting[0] == session_id),
                     execution_results=[row for row in results if row.get('operation') in {'library_reserve', 'library_cancel'}],
                     proposal_id=waiting[1] if waiting and waiting[0] == session_id else None,
@@ -296,7 +410,7 @@ class CampusLibraryBusinessExecution:
 
     def _confirm(self, identity):
         target, session_id = self.targets[identity], self.tasks[identity]
-        if target['scenario'] != 'library_today_reserve':
+        if target['scenario'] not in {'library_today_reserve', 'library_today_cancel', 'library_today_end'}:
             raise CampusWebError('只读查询没有确认预约权限。')
         waiting = getattr(self.bridge._service, '_config_confirmation_waits', {}).get(identity)
         if not waiting or waiting[0] != session_id:
@@ -304,9 +418,12 @@ class CampusLibraryBusinessExecution:
         proposal = self.bridge._service.ai_config_change(session_id, waiting[1], 'get')
         changes = proposal.get('changes') or {}
         if (proposal.get('target') != 'campus_web' or proposal.get('status') != 'pending'
-                or changes.get('操作') != '预约座位' or changes.get('日期') != target['date']
+                or changes.get('操作') != ('提前结束预约' if target['scenario'] == 'library_today_end'
+                    else '取消预约' if target['scenario'] == 'library_today_cancel' else '预约座位')
+                or changes.get('日期') != target['date']
                 or changes.get('开始时间') != target['start'] or changes.get('结束时间') != target['end']
-                or not changes.get('座位') or target.get('seat') and changes['座位'] != target['seat']):
+                or not changes.get('座位') or target.get('seat') and changes['座位'] != target['seat']
+                or target.get('booking_id') and changes.get('预约编号') != target['booking_id']):
             raise CampusWebError('当前卡片超出明确授权，未提交确认。')
         result = self.bridge._ai_chat_steer(dict(session_id=session_id, task_id=identity, content='确认',
                                                request_id='library-confirm-' + uuid.uuid4().hex))

@@ -484,6 +484,7 @@ class DashboardService:
         self._video_service_instance = video_service
         self._transcript_service_instance = transcript_service
         self._recording_asr_instance = recording_asr_service
+        self._recording_school_backend = None
         self._recording_asr_quit_lock = threading.Lock()
         self._recording_asr_quit_drained = False
         self._recording_asr_coverage = dict(status="not_scanned", total_courses=None, scanned_courses=0, inaccessible_courses=(), missing_sources=0)
@@ -1068,12 +1069,33 @@ class DashboardService:
 
     def _recording_asr_sources(self):
         """Discover every synced course; partial coverage is explicit."""
+        def stopped():
+            worker = getattr(self, '_recording_asr_instance', None)
+            event = getattr(worker, '_stop', None)
+            return bool(getattr(self, '_closed', False)) or (
+                isinstance(event, threading.Event) and event.is_set())
+
+        def cancelled(coverage):
+            coverage.update(status='cancelled', cancelled=True)
+            self._recording_asr_coverage = coverage
+
+        if stopped():
+            coverage = dict(getattr(self, '_recording_asr_coverage', {}))
+            coverage.setdefault('total_courses', None)
+            coverage.setdefault('scanned_courses', 0)
+            coverage.setdefault('inaccessible_courses', [])
+            coverage.setdefault('missing_sources', 0)
+            cancelled(coverage)
+            return
         metadata = transcript_course_metadata(self.engine)
         courses = self._subtitle_courses()
         if self._effective_settings().recording_asr_scope == 'current_term':
             from .current_term_markdown import latest_ids
             with Session(self.engine) as session:
-                allowed = {str(cid) for cid in latest_ids(session)}
+                current_ids = latest_ids(session)
+                allowed = {str(cid) for cid in session.scalars(
+                    select(Course.source_id).where(Course.id.in_(current_ids))
+                )} if current_ids else set()
             if not allowed:
                 self._recording_asr_coverage = dict(status='partial', total_courses=0, scanned_courses=0,
                     inaccessible_courses=[], missing_sources=0, scope_error='无法可靠识别本学期，请先同步课程列表。')
@@ -1090,14 +1112,23 @@ class DashboardService:
                 reason="缺少有效学校录像来源标识，未猜测或绕过权限。"))
         self._recording_asr_coverage = coverage
         for course_id, course_name in courses:
+            if stopped():
+                cancelled(coverage)
+                return
             try:
                 videos = self._video_service().list_course_videos(course_id, course_name=course_name, limit=10000)
             except Exception:
+                if stopped():
+                    cancelled(coverage)
+                    return
                 coverage.get("inaccessible_courses").append(dict(course_id=course_id, course_name=course_name,
                     reason="课程录像目录不可访问或分页未能确认完整；未绕过学校权限。"))
                 continue
             coverage.update(scanned_courses=coverage.get("scanned_courses") + 1)
             for video in videos:
+                if stopped():
+                    cancelled(coverage)
+                    return
                 source_id = video.get("source_id")
                 try:
                     source_course, _ = parse_remote_source_id(source_id)
@@ -1109,7 +1140,27 @@ class DashboardService:
                 yield dict(source_id=source_id, course_id=course_id, course_name=course_name,
                            title=str(video.get("title") or "未命名录播"),
                            term_name=metadata.get(course_id, dict()).get("term_name") or "未识别学期")
+                if stopped():
+                    cancelled(coverage)
+                    return
+        if stopped():
+            cancelled(coverage)
+            return
         coverage.update(status="partial" if coverage.get("inaccessible_courses") or coverage.get("missing_sources") else "complete")
+
+    def set_recording_school_backend(self, backend):
+        """Bind the native saved school session without reading it during startup."""
+        if not all(callable(getattr(backend, name, None))
+                   for name in ("identity", "submit", "poll", "reconcile")):
+            raise DashboardError("交大录播转录接口尚未准备好。")
+        with self._client_lock:
+            self._recording_school_backend = backend
+            worker = self._recording_asr_instance
+            if worker is not None:
+                worker.school_backend = backend
+                wake = getattr(worker, "_wake", None)
+                if isinstance(wake, threading.Event):
+                    wake.set()
 
     def _recording_asr_service(self, *, restart_closed=False):
         from sjtu_learning_assistant.recording_asr_service import RecordingASRService
@@ -1131,7 +1182,8 @@ class DashboardService:
                     fetch_subtitles=self.video_subtitles, fetch_playback=self.video,
                     root=self.local_projects_path.parent / "recording-asr" / "v1",
                     markdown_root=lambda: Path(self._effective_settings().archive_root) / "Knowledge Markdown",
-                    in_scope=self._recording_asr_in_scope)
+                    in_scope=self._recording_asr_in_scope,
+                    school_backend=getattr(self, "_recording_school_backend", None))
             return self._recording_asr_instance
 
     def _recording_asr_call(self, method, *args, **kwargs):
@@ -1146,12 +1198,16 @@ class DashboardService:
         except DashboardError:
             raise
         except Exception:
-            raise DashboardError("录播转写操作失败；请检查语音密钥、账户余额及任务状态。") from None
+            raise DashboardError("录播转写操作失败；已保留检查点，请查看任务状态及转录服务连接。") from None
 
     def start_recording_asr_sync(self):
         settings = self._effective_settings()
         if settings.recording_asr_enabled and not settings.recording_asr_paused:
+            if settings.asr_provider == "sjtu" and getattr(self, "_recording_school_backend", None) is None:
+                return False  # Native host binds the session after the window is ready.
             self._recording_asr_call("resume")
+            return True
+        return False
 
     @staticmethod
     def _recording_asr_error(code):
@@ -1159,7 +1215,19 @@ class DashboardService:
             return "录播转写未完成；错误详情不可安全展示，请查看本机任务状态。"
         errors = dict(
             explicit_asr_upload_consent_required="请先明确授权批量外发录播音频。",
-            independent_asr_key_required="请先保存自己的独立语音 API Key。",
+            independent_asr_key_required="当前使用自定义转录服务，请先保存语音 API Key。",
+            school_backend_not_ready="交大转录连接正在初始化，稍后继续即可。",
+            school_backend_unavailable="交大转录连接正在初始化，稍后继续即可。",
+            recording_configuration_changed="语音来源或登录会话已变化；已保留原任务，可在软件中重试剩余片段。",
+            recording_legacy_configuration_unverified="旧任务来源需要核查；已保留结果，可在软件中重试剩余片段。",
+            school_session_required="交大转录登录已失效，请在应用内重新登录；原任务已保留。",
+            school_login_required="交大转录需要重新登录；原任务已保留，登录后可继续查询。",
+            school_session_unavailable="暂时无法读取保存的交大登录态，任务断点已保留。",
+            school_network_error="交大转录连接暂时未完成，已保留任务，稍后自动继续查询。",
+            school_task_not_visible="平台暂未返回原任务，已保留任务 ID，稍后继续查询。",
+            school_upload_unconfirmed="上次上传结果待核查，不会自动重复上传。",
+            school_session_changed="交大登录会话已变化，已保留原任务；核查后继续。",
+            school_submission_unknown="交大上传结果待核查，已保留断点，不会自动重复上传。",
             confirm_unknown_may_repeat_charge_required="上次响应未知；重发可能重复扣费，请明确确认后再重试。",
             lifetime_attempt_budget_exhausted="手动重试预算已耗尽；不会清空已付费响应或自动重发。",
             job_busy="该录播正在处理，请先暂停并等待已发送响应保存。",
@@ -1177,7 +1245,8 @@ class DashboardService:
                       scanning=bool(result.get("scanning") or result.get("state") == "discovering" or result.get("scan_requested", False) or coverage.get("status") == "scanning"),
                       busy=bool(result.get("busy") or result.get("draining") or result.get("active")),
                       in_flight=result.get("in_flight", int(bool(result.get("active") and result.get("active").get("state") == "transcribing"))),
-                      scope=settings.recording_asr_scope, coverage=coverage)
+                      scope=settings.recording_asr_scope, coverage=coverage,
+                      provider=settings.asr_provider, uses_api_key=settings.asr_provider != "sjtu")
         if result.get("drain_error"):
             result.update(drain_error=self._recording_asr_error(result.get("drain_error")),
                           error=self._recording_asr_error(result.get("drain_error")))
@@ -1206,7 +1275,9 @@ class DashboardService:
             return True
         from .current_term_markdown import latest_ids
         with Session(self.engine) as session:
-            return str(job.get('course_id')) in {str(cid) for cid in latest_ids(session)}
+            current_ids = latest_ids(session)
+            allowed = session.scalars(select(Course.source_id).where(Course.id.in_(current_ids)))
+            return str(job.get('course_id')) in {str(source_id) for source_id in allowed}
 
     def _set_recording_scope(self, scope):
         if scope not in ('current_term', 'all_unfinished'):
@@ -1387,6 +1458,14 @@ class DashboardService:
     def transcript_retry(self, job_id: str) -> dict[str, Any]:
         try:
             return self._transcript_service().retry(job_id)
+        except TranscriptError as exc:
+            raise DashboardError(str(exc)) from None
+
+    def transcript_lesson_notes_retry(self, source_id: str, request_id: str, *, content_recovery: bool = False) -> dict[str, Any]:
+        """定向恢复已保存讲稿，不启动字幕下载或旧校对流水线。"""
+        try:
+            return self._transcript_service().retry_lesson_notes(
+                source_id, request_id, content_recovery=content_recovery)
         except TranscriptError as exc:
             raise DashboardError(str(exc)) from None
 
@@ -4180,6 +4259,17 @@ class DashboardService:
         except AITaskError as exc:
             raise DashboardError(str(exc)) from None
         task_id = str(snapshot["task"]["id"])
+        retry_authorizer = getattr(self, '_library_retry_authorizer', None)
+        if callable(retry_authorizer):
+            from .campus_web import CampusWebError
+            try:
+                retry_authorizer(session_id, original_id, text)
+            except CampusWebError as exc:
+                self.ai_tasks.fail(task_id, str(exc), category=exc.category, retryable=exc.retryable)
+                raise DashboardError(str(exc), category=exc.category, retryable=exc.retryable) from None
+            except Exception:
+                self.ai_tasks.fail(task_id, '重试预约授权登记失败，原始输入已保存。', category='internal')
+                raise DashboardError('重试预约授权登记失败，原始输入已保存。') from None
         try:
             self.ai_tasks.claim_execution(task_id)
         except Exception:
@@ -4366,6 +4456,15 @@ class DashboardService:
                         return self._chat_message_dto(row, [], metadata), payload
                 message, payload = retry_ai_write(write)
                 if payload is not None:
+                    retry_authorizer = getattr(self, '_library_retry_authorizer', None)
+                    if callable(retry_authorizer):
+                        from .campus_web import CampusWebError
+                        try:
+                            retry_authorizer(session_id, payload['message_id'], payload['content'])
+                        except CampusWebError as exc:
+                            raise DashboardError(str(exc), category=exc.category, retryable=exc.retryable) from None
+                        except Exception:
+                            raise DashboardError('重试预约授权登记失败，补充输入已保存。') from None
                     waiting = getattr(self, '_config_confirmation_waits', {}).get(task_id)
                     if waiting and waiting[0] == session_id and not identities:
                         decision = text.strip().rstrip('。.!！').lower()
@@ -4676,6 +4775,7 @@ class DashboardService:
     def start_course_markdown_sync(self) -> None:
         if getattr(self, "_course_markdown_instance", None) is None:
             from .summary_policy import REVIEW_SAMPLE_PERCENT, SUMMARY_PARALLEL_BATCHES
+            from .current_term_markdown import validate_current_term_bootstrap
             self._course_markdown_instance = CourseMarkdownSync(
                 self._effective_settings, self._course_markdown_paths, self._run_knowledge_compiler_ai,
                 wiki_rebuilder=self._rebuild_course_wiki, wiki_progress=True,
@@ -4683,6 +4783,7 @@ class DashboardService:
                 review_percent=REVIEW_SAMPLE_PERCENT, parallel_batches=SUMMARY_PARALLEL_BATCHES,
                 auto_recovery=True, static_pptx_policy=True, deterministic_diagnostics=True,
                 archive_migrator=self._migrate_course_archive,
+                bootstrap_validator=lambda source, target: validate_current_term_bootstrap(self.engine, source),
             )
         self._course_markdown_instance.start()
 
@@ -4986,24 +5087,17 @@ class DashboardService:
         with quit_lock:
             if getattr(self, "_recording_asr_quit_drained", False):
                 return True
-            try:
-                self.settings_store.update(dict(recording_asr_paused=True))
-            except (OSError, SettingsError):
-                # Its independent manifest still records pause. A settings disk
-                # error must never skip preserving the already-sent response.
-                pass
-            try:
-                recording.pause()
-            finally:
-                recording.close()
-                wait_closed = getattr(recording, "wait_closed", None)
-                if callable(wait_closed):
-                    if wait_closed(timeout=None) is False:
-                        return False
-                else:
-                    busy = getattr(recording, "busy", None)
-                    if callable(busy) and busy():
-                        return False
+            # Shutdown stops new work and drains responses, but preserves the
+            # user's enabled/paused choice so the next App instance resumes.
+            recording.close()
+            wait_closed = getattr(recording, "wait_closed", None)
+            if callable(wait_closed):
+                if wait_closed(timeout=None) is False:
+                    return False
+            else:
+                busy = getattr(recording, "busy", None)
+                if callable(busy) and busy():
+                    return False
             self._recording_asr_quit_drained = True
             return True
 
@@ -5077,6 +5171,7 @@ class DashboardService:
     ) -> dict[str, Any]:
         try:
             if kind == "canvas":
+                self._notify_recording_asr_settings()
                 save_canvas_token(value)
                 with self._client_lock:
                     client = self._canvas_client
@@ -5109,6 +5204,7 @@ class DashboardService:
     def delete_credential(self, kind: object, account: object = "") -> dict[str, Any]:
         try:
             if kind == "canvas":
+                self._notify_recording_asr_settings()
                 delete_canvas_token()
                 with self._client_lock:
                     client = self._canvas_client
@@ -5150,7 +5246,7 @@ class DashboardService:
         changes = validate_settings_payload(dict(payload), partial=True)
         previous = self._effective_settings()
         if any(key in changes and getattr(previous, key) != changes.get(key)
-               for key in ("archive_root", "asr_endpoint", "asr_model")):
+               for key in ("archive_root", "asr_provider", "asr_endpoint", "asr_model")):
             self._notify_recording_asr_settings()
         settings = self.settings_store.update(changes)
         if self._archive_root_override is None:
@@ -5234,10 +5330,40 @@ class DashboardService:
         )
 
     def organize_archive(self) -> dict[str, Any]:
+        from contextlib import nullcontext
+        # Bridge 调用可并行到达；同一窗口的快速连按也只执行一次迁移。
+        with self._client_lock:
+            operation_lock = getattr(self, "_archive_organize_lock", None)
+            if operation_lock is None:
+                operation_lock = self._archive_organize_lock = threading.Lock()
+        if not operation_lock.acquire(blocking=False):
+            raise DashboardError("资料正在整理，请等待本次完成。", retryable=False)
+        try:
+            worker = getattr(self, "_course_markdown_instance", None)
+            pause = getattr(worker, "pause_for_archive", None)
+            with pause() if callable(pause) else nullcontext():
+                return self._organize_archive_once()
+        finally:
+            operation_lock.release()
+
+    def _organize_archive_once(self) -> dict[str, Any]:
+        from .knowledge_documents import KnowledgeTargetBusy
         settings = self._effective_settings()
         service = self._new_archive_service(use_ai=settings.organize_by_category)
+        previous_checkpoint = getattr(service, "checkpoint", None)
+        def checkpoint():
+            if self._closed:
+                raise DashboardError("应用正在关闭；未完成的整理可在下次启动后继续。")
+            if previous_checkpoint is not None:
+                previous_checkpoint()
+        service.checkpoint = checkpoint
         try:
-            summary = service.organize_current_term(all_courses=not settings.organize_by_category)
+            summary = service.organize_current_term(
+                all_courses=not settings.organize_by_category, lock_wait_seconds=30)
+        except KnowledgeTargetBusy:
+            raise DashboardError(
+                "后台知识库仍在更新，等待超时；本次尚未移动资料，请稍后重试。",
+                retryable=True) from None
         finally:
             self._close_archive_service(service)
         wiki = dict(updated=0, issues=[])
@@ -5245,7 +5371,8 @@ class DashboardService:
             try:
                 from .knowledge_documents import target_lock
                 from .knowledge_wiki import CourseWiki
-                with target_lock(Path(settings.archive_root) / "Knowledge Markdown"):
+                with target_lock(Path(settings.archive_root) / "Knowledge Markdown",
+                                 wait_timeout=30, checkpoint=checkpoint):
                     wiki = CourseWiki(self._compiled_knowledge_service(), None).refresh_existing_paths()
             except Exception:
                 wiki["issues"].append("已编译 Wiki 路径更新未完成；原页面保留。")

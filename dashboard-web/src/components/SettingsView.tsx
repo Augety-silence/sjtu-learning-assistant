@@ -169,6 +169,8 @@ export function SettingsView({
   const [status, setStatus] = useState<SettingsStatus | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
+  const [isOrganizing, setIsOrganizing] = useState(false);
+  const organizePendingRef = useRef(false);
   const [interactionBusy, setInteractionBusy] = useState(false);
   const [canvasCheck, setCanvasCheck] = useState<OnboardingCheck | null>(null);
   const [setupTarget, setSetupTarget] = useState<ConfigKind | null>(() => {
@@ -189,8 +191,8 @@ export function SettingsView({
   const [configurationNotice, setConfigurationNotice] = useState("");
   const [configurationError, setConfigurationError] = useState("");
   useEffect(() => {
-    onBusyChange?.(Boolean(busy) || interactionBusy);
-  }, [busy, interactionBusy, onBusyChange]);
+    onBusyChange?.(Boolean(busy) || interactionBusy || isOrganizing);
+  }, [busy, interactionBusy, isOrganizing, onBusyChange]);
   useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
   const [updateError, setUpdateError] = useState("");
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(
@@ -524,6 +526,9 @@ export function SettingsView({
   };
 
   const organize = async () => {
+    if (organizePendingRef.current) return;
+    organizePendingRef.current = true;
+    setIsOrganizing(true);
     startBusy("organize");
     try {
       const result = await organizeArchive();
@@ -533,7 +538,7 @@ export function SettingsView({
           result.failed > 0 || result.knowledge_issues?.length
             ? "info"
             : "success",
-        message: `整理完成：移动 ${result.moved}，无需移动 ${result.unchanged}，失败 ${result.failed}；知识稿路径更新 ${result.knowledge_migrated ?? 0}。${result.knowledge_issues?.length ? " 部分知识稿需核对：" + result.knowledge_issues.slice(0, 3).join("；") : ""}`,
+        message: `整理完成：移动 ${result.moved}，失败 ${result.failed}${result.knowledge_issues?.length ? "；知识库需核对" : ""}。`,
       });
       onArchiveChanged?.();
     } catch (reason) {
@@ -543,7 +548,9 @@ export function SettingsView({
         message: reason instanceof Error ? reason.message : "整理失败",
       });
     } finally {
-      setBusy("");
+      organizePendingRef.current = false;
+      setIsOrganizing(false);
+      setBusy((current) => (current === "organize" ? "" : current));
     }
   };
 
@@ -975,17 +982,23 @@ export function SettingsView({
           />
         </div>
         <div className="settings-actions">
-          <Button disabled={Boolean(busy)} onClick={() => void organize()}>
-            {busy === "organize"
+          <Button
+            disabled={Boolean(busy) || isOrganizing}
+            aria-busy={isOrganizing || undefined}
+            onClick={() => void organize()}
+          >
+            {isOrganizing
               ? "正在整理…"
               : status.organize_by_category
                 ? "AI 归档分类/整理"
                 : "按 Canvas 路径整理"}
           </Button>
-          <span>
-            {status.organize_by_category
-              ? "仅处理最近同步的 Canvas active 课程。"
-              : "整理全部已下载课程，课程知识库同步更新；保留人工分类。"}
+          <span role={isOrganizing ? "status" : undefined}>
+            {isOrganizing
+              ? "正在整理资料并更新知识库… 请保持应用开启。"
+              : status.organize_by_category
+                ? "仅处理最近同步的 Canvas active 课程。"
+                : "整理全部已下载课程，课程知识库同步更新；保留人工分类。"}
           </span>
         </div>
       </section>

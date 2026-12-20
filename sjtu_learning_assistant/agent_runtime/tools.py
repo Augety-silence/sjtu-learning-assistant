@@ -449,8 +449,10 @@ class ReadOnlyToolRegistry:
                     raise CampusWebError('页面引用无效，请重新读取并原样使用返回的短页面引用。', category='conflict', retryable=True)
                 raw = dict(raw, snapshot_id=binding[2])
             result = client.call(operation,raw,self.config_scope)
-            page = result if operation == 'read' else result.get('execution',{}).get('page',{})
-            if page.get('snapshot_id'):
+            execution = result.get('execution')
+            page = result if operation == 'read' else execution.get('page') if isinstance(execution, dict) else None
+            # 业务回执的 page 是分页数字，只有网页快照对象才需要转换引用。
+            if isinstance(page, dict) and page.get('snapshot_id'):
                 self._campus_snapshot_sequence = getattr(self, '_campus_snapshot_sequence', 0) + 1
                 handle = 'p' + str(self._campus_snapshot_sequence)
                 snapshots = getattr(self, '_campus_snapshot_refs', {})
@@ -612,9 +614,11 @@ class ReadOnlyToolRegistry:
             for key in ('action', 'verified', 'reserved', 'cancelled', 'booking_id', 'date', 'start_time',
                         'end_time', 'seat', 'revision', 'source', 'queried_at', 'complete_verified',
                         'absence_verified', 'history_recorded', 'category', 'message', 'coverage', 'target',
-                        'submitted', 'business_status', 'booking_status'):
+                        'submitted', 'business_status', 'booking_status', 'rejection_verified', 'official_code',
+                        'ended', 'cancellation_mode', 'existing_booking', 'auth_verified', 'seat_id', 'area_id'):
                 if key in receipt:
                     summary[key] = receipt[key]
+            summary['receipt_status'] = receipt.get('status', 'unknown')
             summary['business_status'] = receipt.get('business_status', receipt.get('booking_status', receipt.get('status', 'unknown')))
             if name == 'campus_library_query':
                 summary['status'] = receipt.get('status', 'unknown')

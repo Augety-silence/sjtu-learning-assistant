@@ -16,7 +16,7 @@ import time
 from collections import Counter
 from contextlib import contextmanager
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 from sjtu_learning_assistant.ai_runtime import SharedAIRuntime
@@ -32,7 +32,7 @@ ENDPOINT = "https://api.siliconflow.cn/v1/audio/transcriptions"
 DEFAULT_MODEL = "XingChenAGI/XingChenASR-V3.2-Ultra"
 MAX_ATTEMPTS = 3
 MAX_RESPONSE_BYTES = 16_000_000
-RUNNABLE = {"queued", "asr_completed"}
+RUNNABLE = {"queued", "asr_completed", "school_waiting"}
 
 if os.name == "nt":
     import msvcrt as _windows_locks
@@ -221,7 +221,8 @@ def _request_audio(*, path, api_key, endpoint, model):
 class RecordingASRService:
     def __init__(self, *, settings, discover_sources, fetch_subtitles, fetch_playback,
                  root: Path, markdown_root, on_updated=None, extractor=None,
-                 request_runner=None, key_provider=None, runtime_factory=None, in_scope=None):
+                 request_runner=None, key_provider=None, runtime_factory=None, in_scope=None,
+                 school_backend=None, school_poll_seconds=15.0):
         self.in_scope = in_scope or (lambda job: True)
         self.settings, self.discover_sources = settings, discover_sources
         self.fetch_subtitles, self.fetch_playback = fetch_subtitles, fetch_playback
@@ -230,6 +231,8 @@ class RecordingASRService:
         self.extractor = extractor or prepare_recording_audio
         self.request_runner, self.key_provider = request_runner or _request_audio, key_provider or get_asr_api_key
         self.runtime_factory = runtime_factory or SharedAIRuntime
+        self.school_backend = school_backend
+        self.school_poll_seconds = max(.01, float(school_poll_seconds))
         self._guard = threading.RLock()
         self._stop, self._wake = threading.Event(), threading.Event()
         self._thread = None
@@ -250,7 +253,9 @@ class RecordingASRService:
             if not enabled or paused:
                 manifest["paused"] = True
                 self._put_manifest(manifest)
-        if manifest["consent"] and not manifest["paused"]:
+        with self._locked():
+            local_work = any(self._local_work(job) for job in self._load_jobs() if job.get('source_id'))
+        if manifest["consent"] and not manifest["paused"] or local_work:
             self._ensure_worker()
 
     def _settings_state(self):
@@ -424,12 +429,14 @@ class RecordingASRService:
         with self._locked():
             manifest = self._manifest()
         enabled, paused = self._settings_state()
-        return self._stop.is_set() or not enabled or paused or manifest["paused"] or not manifest["consent"] or manifest["account_blocked"]
+        school_unbound = getattr(self.settings(), 'asr_provider', 'siliconflow') == 'sjtu' and self.school_backend is None
+        return (self._stop.is_set() or not enabled or paused or manifest["paused"]
+                or not manifest["consent"] or manifest["account_blocked"] or school_unbound)
 
     @staticmethod
     def _preview(job):
         keys = ("source_id", "course_id", "course_name", "title", "term_name", "state", "error",
-                "attempts", "request_count", "text_chars", "markdown_relative", "updated_at")
+                "attempts", "request_count", "text_chars", "markdown_relative", "updated_at", "provider", "next_poll_at")
         result = {k: job.get(k) for k in keys}
         chunks = job.get("chunks", [])
         result["chunk_count"] = len(chunks)
@@ -437,6 +444,9 @@ class RecordingASRService:
         result["outcome_unknown"] = any(c.get("state") == "outcome_unknown" for c in chunks)
         result["can_retry"] = job.get("state") not in {"completed", "skipped_source_text", "transcribing", "extracting", "checking_source"}
         result["attempt_budget_remaining"] = max(0, MAX_ATTEMPTS - int(job.get("attempts", 0)))
+        result['remote_task_id'] = next((chunk.get('school_task_id') for chunk in chunks
+                                       if chunk.get('school_task_id') and chunk.get('state') != 'completed'), None)
+        result['needs_check'] = job.get('state') in {'outcome_unknown', 'configuration_changed'}
         return result
 
     def jobs(self, limit=100):
@@ -461,7 +471,8 @@ class RecordingASRService:
                  else "awaiting_consent" if not manifest["consent"] else "discovering" if manifest.get("scanning")
                  else "running" if active or any(j["state"] in RUNNABLE for j in jobs)
                  else "error" if error else "idle")
-        return {"state": state, "consent": manifest["consent"], "enabled": enabled,
+        return {"state": state, "provider": getattr(self.settings(), 'asr_provider', 'siliconflow'),
+                "consent": manifest["consent"], "enabled": enabled,
                 "paused": manifest["paused"] or settings_paused, "draining": draining,
                 "safe_to_exit": self._stop.is_set() and not draining and self._drain_error is None,
                 "drain_error": self._drain_error,
@@ -484,26 +495,38 @@ class RecordingASRService:
             path = self._directory(source_id) / "job.json"
             job = json.loads(_read(path))
             if job["state"] in {"extracting", "checking_source", "transcribing", "publishing", "importing"}:
+                if self._local_work(job):
+                    return self._preview(job)  # Already completing locally; no second claim.
                 raise RecordingASRError("job_busy")
             if job["state"] in {"completed", "skipped_source_text"}:
                 return self._preview(job)
             for chunk in job.get("chunks", []):
                 self._restore_saved_response(job, chunk)
-            unknown = [c for c in job.get("chunks", []) if c.get("state") == "outcome_unknown"]
+                if job.get('provider') == 'sjtu' and chunk.get('state') in {'sending', 'outcome_unknown'}:
+                    self._restore_school_submission(job, chunk)
+            unknown = [c for c in job.get("chunks", []) if c.get("state") == "outcome_unknown" and not c.get('school_task_id')]
             if unknown and confirm_unknown is not True:
                 raise RecordingASRError("confirm_unknown_may_repeat_charge_required")
             chunks = job.get("chunks", [])
             needs_network = not chunks or any(c.get("state") != "completed" and not (
                 c.get("state") == "response_saved" and c.get("history", [{}])[-1].get("http_status") == 200
-            ) for c in chunks)
+            ) and not (c.get('school_task_id') and c.get('state') == 'school_waiting') for c in chunks)
             if needs_network and (job.get("attempts", 0) >= MAX_ATTEMPTS or
                     any(c.get("attempts", 0) >= MAX_ATTEMPTS for c in job.get("chunks", []) if c.get("state") != "completed")):
                 raise RecordingASRError("lifetime_attempt_budget_exhausted")
             for chunk in job.get("chunks", []):
                 if chunk.get("state") in {"failed", "outcome_unknown"}:
                     chunk["state"] = "pending"
+                    chunk.pop('school_task_id', None)
+                    chunk.pop('school_receipt', None)
+                    chunk.pop('school_reconcile_checked', None)
             job.update(state="queued", error=None, retry_round=needs_network,
+                       next_local_retry_at=0, next_poll_at=0,
+                       configuration_accepted=needs_network or job.get('configuration_accepted', False),
                        unknown_confirmed_at=time.time() if unknown else None)
+            if existing is not None and existing.get('state') == 'configuration_changed':
+                current_key = self.key_provider() if getattr(self.settings(), 'asr_provider', 'siliconflow') == 'siliconflow' else None
+                job['accepted_request_identity'] = self._configuration(job, key=current_key)
             _json_write(path, job)
             manifest = self._manifest()
             # Explicit retry after recharge only; start/resume/scan never clear 402.
@@ -562,31 +585,34 @@ class RecordingASRService:
                         self._put_manifest(manifest)
                 if scan:
                     self._discover()
-                if not self._cancelled():
+                allow_network = not self._cancelled()
+                with self._locked():
+                    job = next((j for j in self._load_jobs() if self.in_scope(j)
+                                and self._eligible(j, allow_network)), None)
+                if job:
                     with self._locked():
-                        job = next((j for j in self._load_jobs() if j["state"] in RUNNABLE and self.in_scope(j)), None)
-                    if job:
-                        with self._locked():
-                            latest = json.loads(_read(self._directory(job["source_id"]) / "job.json"))
-                            if latest["state"] not in RUNNABLE:
-                                continue
-                            job = latest
-                            try:
-                                self._pin_markdown_root(job, locked=True)
-                            except Exception as exc:
-                                job.update(state="failed", error=self._error_code(exc))
-                                _json_write(self._directory(job["source_id"]) / "job.json", job)
-                                continue
-                            job.update(state="checking_source", claim={"pid": os.getpid(), "started_at": time.time()})
-
-                            _json_write(self._directory(job["source_id"]) / "job.json", job)
+                        latest = json.loads(_read(self._directory(job["source_id"]) / "job.json"))
+                        if not self._eligible(latest, allow_network):
+                            continue
+                        job = latest
                         try:
-                            self._process(job)
+                            self._pin_markdown_root(job, locked=True)
                         except Exception as exc:
-                            job.update(state="publication_error" if self._all_paid(job) else "failed",
-                                       error=self._error_code(exc))
-                            self._save(job)
-                        continue
+                            job.update(state="failed", error=self._error_code(exc))
+                            _json_write(self._directory(job["source_id"]) / "job.json", job)
+                            continue
+                        job.update(claim={"pid": os.getpid(), "started_at": time.time()})
+                        _json_write(self._directory(job["source_id"]) / "job.json", job)
+                    try:
+                        self._process(job)
+                    except Exception as exc:
+                        job.update(state="publication_error" if self._all_paid(job) else "failed",
+                                   error=self._error_code(exc))
+                        if self._all_paid(job):
+                            job.update(local_recovery_attempts=job.get('local_recovery_attempts', 0)+1,
+                                       next_local_retry_at=time.time()+30)
+                        self._save(job)
+                    continue
                 self._wake.wait(0.25)
         except Exception:
             self._drain_error = "worker_storage_error"
@@ -612,7 +638,7 @@ class RecordingASRService:
         return "local_or_source_operation_failed"
 
     def _restore_saved_response(self, job, chunk):
-        if chunk.get("state") not in {"sending", "outcome_unknown"} or not chunk.get("history"):
+        if chunk.get("state") not in {"sending", "outcome_unknown", "school_waiting"} or not chunk.get("history"):
             return
         attempt = chunk["history"][-1]
         response = self._directory(job["source_id"]) / attempt["response_file"]
@@ -623,6 +649,43 @@ class RecordingASRService:
                     and saved.get("http_status") == 200 and saved.get("response_sha256") == _hash(_read(response))):
                 attempt.update(saved)
                 chunk["state"] = "response_saved"
+
+    def _local_work(self, job):
+        if job.get('state') in {'completed', 'user_edit_protected', 'skipped_source_text'}:
+            return False
+        if job.get('state') == 'publication_error' and job.get('local_recovery_attempts', 0) >= 3:
+            return False
+        if self._all_paid(job):
+            return True
+        for chunk in job.get('chunks', []):
+            if chunk.get('state') == 'response_saved':
+                return True
+            if chunk.get('state') in {'sending', 'outcome_unknown', 'school_waiting'}:
+                try:
+                    self._restore_saved_response(job, chunk)
+                except Exception:
+                    continue
+                if chunk.get('state') == 'response_saved':
+                    return True
+        return False
+
+    def _eligible(self, job, allow_network):
+        if not job.get('source_id'):
+            return False
+        if self._local_work(job):
+            return float(job.get('next_local_retry_at') or 0) <= time.time()
+        if not allow_network:
+            return False
+        if job.get('provider') == 'sjtu':
+            if float(job.get('next_poll_at') or 0) > time.time():
+                return False
+            if any(chunk.get('school_task_id') and chunk.get('state') in {'school_waiting', 'sending', 'outcome_unknown'}
+                   for chunk in job.get('chunks', [])):
+                return True
+            if job.get('state') == 'outcome_unknown':
+                return any(not chunk.get('school_reconcile_checked') for chunk in job.get('chunks', [])
+                           if chunk.get('state') == 'outcome_unknown')
+        return job.get('state') in RUNNABLE
 
     def _recover(self):
         with self._locked():
@@ -638,6 +701,15 @@ class RecordingASRService:
             try:
                 dirty = False
                 for chunk in job.get("chunks", []):
+                    if chunk.get('state') in {'sending', 'outcome_unknown', 'school_waiting'}:
+                        before = chunk.get('state')
+                        self._restore_saved_response(job, chunk)
+                        if chunk.get('state') == 'response_saved':
+                            dirty |= before != 'response_saved'
+                            continue
+                        if job.get('provider') == 'sjtu' and self._restore_school_submission(job, chunk):
+                            dirty = True
+                            continue
                     if chunk.get("state") == "sending":
                         attempt = chunk["history"][-1]
                         response = self._directory(job["source_id"]) / attempt["response_file"]
@@ -654,7 +726,8 @@ class RecordingASRService:
                         dirty = True
                 if job["state"] in {"transcribing", "extracting", "checking_source", "publishing", "importing"} or dirty:
                     unknown = any(c.get("state") == "outcome_unknown" for c in job.get("chunks", []))
-                    job.update(state="outcome_unknown" if unknown else "queued",
+                    waiting = any(c.get('school_task_id') and c.get('state') != 'completed' for c in job.get('chunks', []))
+                    job.update(state="outcome_unknown" if unknown else "school_waiting" if waiting else "queued",
                                error="request_outcome_unknown" if unknown else None)
                     self._save(job)
             except Exception:
@@ -712,6 +785,240 @@ class RecordingASRService:
         if metadata["sha256"] != chunk["sha256"] or metadata["bytes"] != chunk["bytes"]:
             raise RecordingASRError("retained_audio_hash_mismatch")
 
+    def _configuration(self, job, *, key=None):
+        settings = self.settings()
+        provider = getattr(settings, 'asr_provider', 'siliconflow')
+        if provider == 'sjtu':
+            if self.school_backend is None:
+                raise RecordingASRError('school_backend_unavailable')
+            current = self.school_backend.identity()
+            scope = current.get('session_scope') or current.get('account_scope')
+            if current.get('provider') != 'sjtu' or not isinstance(scope, str) or not re.fullmatch(r'[a-f0-9]{64}', scope):
+                raise RecordingASRError('school_session_unavailable')
+            endpoint, model = validate_ai_base_url(current['endpoint']), current['model']
+        elif provider == 'siliconflow':
+            if not key:
+                raise RecordingASRError('independent_asr_key_required')
+            scope = _hash(key.encode())
+            endpoint = validate_ai_base_url(getattr(settings, 'asr_endpoint', None) or ENDPOINT)
+            model = validate_asr_model(getattr(settings, 'recording_asr_model', None)
+                                      or getattr(settings, 'asr_model', None) or DEFAULT_MODEL)
+        else:
+            raise RecordingASRError('recording_provider_unsupported')
+        if not isinstance(model, str) or not model.strip() or len(model) > 120:
+            raise RecordingASRError('recording_model_invalid')
+        return dict(provider=provider, endpoint=endpoint, model=model, session_scope=scope,
+                    source_id=job['source_id'], audio_sha256=job['audio']['sha256'])
+
+    def _bind_configuration(self, job, *, key=None):
+        previous = job.get('request_identity')
+        accepted = job.get('accepted_request_identity')
+        if (previous is not None and previous.get('provider') != getattr(self.settings(), 'asr_provider', 'siliconflow')
+                and not accepted):
+            job.update(state='configuration_changed', error='recording_configuration_changed')
+            self._save(job)
+            return False
+        if accepted and key is None and getattr(self.settings(), 'asr_provider', 'siliconflow') == 'siliconflow':
+            key = self.key_provider()
+        current = self._configuration(job, key=key)
+        if previous is not None and previous != current:
+            if accepted != current:
+                job.update(state='configuration_changed', error='recording_configuration_changed')
+                self._save(job)
+                return False
+        if previous is None or previous != current:
+            # Legacy paid results may be completed locally, but their unknown
+            # account binding is not evidence for uploading another chunk.
+            if previous is None and job.get('attempts', 0) and not job.get('configuration_accepted'):
+                job.update(state='configuration_changed', error='recording_legacy_configuration_unverified')
+                self._save(job)
+                return False
+            job.update(request_identity=current, provider=current['provider'],
+                       model=current['model'], asr_endpoint=current['endpoint'])
+            self._save(job)
+        return True
+
+    @staticmethod
+    def _school_receipt(job, chunk, receipt):
+        attempt = chunk['history'][-1]
+        if (not isinstance(receipt, dict) or set(receipt) != {
+                'version', 'provider', 'request_id', 'task_id', 'session_scope', 'audio_sha256'}
+                or receipt.get('version') != 1 or receipt.get('provider') != 'sjtu'
+                or receipt.get('request_id') != attempt.get('school_request_id')
+                or receipt.get('audio_sha256') != chunk.get('sha256')
+                or receipt.get('session_scope') != attempt.get('request_identity', job.get('request_identity', {})).get('session_scope')):
+            raise RecordingASRError('school_receipt_mismatch')
+        task_id = receipt.get('task_id')
+        if not isinstance(task_id, str) or not re.fullmatch(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', task_id):
+            raise RecordingASRError('school_task_id_invalid')
+        return str(UUID(task_id))
+
+    def _restore_school_submission(self, job, chunk):
+        if not chunk.get('history'):
+            return False
+        attempt = chunk['history'][-1]
+        name = attempt.get('school_receipt_file')
+        if not isinstance(name, str) or Path(name).name != name:
+            return False
+        path = self._directory(job['source_id']) / name
+        if not path.exists():
+            return False
+        receipt = json.loads(_read(path))
+        task_id = self._school_receipt(job, chunk, receipt)
+        chunk.update(school_task_id=task_id, school_receipt=receipt, state='school_waiting')
+        attempt.update(outcome='school_submitted', school_task_id=task_id)
+        return True
+
+    def _store_school_submission(self, job, chunk, result):
+        receipt = result.get('receipt')
+        task_id = self._school_receipt(job, chunk, receipt)
+        if result.get('task_id') != task_id:
+            raise RecordingASRError('school_receipt_mismatch')
+        attempt = chunk['history'][-1]
+        # UUID receipt is immutable and durable before the ordinary job update.
+        _json_write(self._directory(job['source_id']) / attempt['school_receipt_file'], receipt, immutable=True)
+        chunk.update(school_task_id=task_id, school_receipt=receipt, state='school_waiting')
+        attempt.update(outcome='school_submitted', school_task_id=task_id)
+        job.update(state='school_waiting', next_poll_at=time.time()+self.school_poll_seconds, error=None)
+        self._save(job)
+
+    def _store_school_result(self, job, chunk, result):
+        text = result.get('original_text')
+        if not isinstance(text, str) or not text.strip() or len(text) > 1_000_000:
+            raise RecordingASRError('school_result_invalid')
+        if result.get('task_id') != chunk['school_task_id']:
+            raise RecordingASRError('school_task_id_mismatch')
+        attempt = chunk['history'][-1]
+        raw = json.dumps(dict(text=text, provider='sjtu', task_id=chunk['school_task_id']),
+                         ensure_ascii=False, sort_keys=True).encode()
+        directory = self._directory(job['source_id'])
+        _atomic(directory / attempt['response_file'], raw, immutable=True)
+        attempt.update(http_status=200, response_sha256=_hash(raw), outcome='response_saved')
+        _json_write(directory / (attempt['response_file']+'.json'), attempt, immutable=True)
+        chunk['state'] = 'response_saved'
+        job.update(next_poll_at=None, error=None)
+        self._save(job)
+        self._consume_response(job, chunk)
+
+    def _process_school(self, job):
+        if self._cancelled():
+            job.update(state='school_waiting' if any(c.get('school_task_id') and c.get('state') != 'completed'
+                       for c in job['chunks']) else 'queued', error=None)
+            self._save(job)
+            return
+        if self.school_backend is None:
+            raise RecordingASRError('school_backend_unavailable')
+        directory = self._directory(job['source_id'])
+        for chunk in job['chunks']:
+            if chunk['state'] == 'completed':
+                continue
+            if chunk.get('school_task_id'):
+                if float(job.get('next_poll_at') or 0) > time.time():
+                    return
+                try:
+                    result = self.school_backend.poll(chunk['school_task_id'], receipt=chunk['school_receipt'])
+                except Exception:
+                    result = dict(status='pending', error_code='school_poll_unavailable')
+                if result.get('status') == 'completed':
+                    self._store_school_result(job, chunk, result)
+                    continue
+                if result.get('status') == 'failed':
+                    chunk['state'] = 'failed'
+                    job.update(state='failed', error=result.get('error_code') or 'school_task_failed')
+                    self._save(job)
+                    return
+                job.update(state='school_waiting', next_poll_at=time.time()+self.school_poll_seconds,
+                           error=result.get('error_code'))
+                self._save(job)
+                return
+            if chunk['state'] in {'sending', 'outcome_unknown'}:
+                if self._restore_school_submission(job, chunk):
+                    job.update(state='school_waiting', next_poll_at=None, error=None)
+                    self._save(job)
+                    return
+                attempt = chunk['history'][-1]
+                # The original protocol has no request-ID association. A GET
+                # reconciliation may confirm an existing receipt, never POST.
+                if not chunk.get('school_reconcile_checked'):
+                    try:
+                        result = self.school_backend.reconcile(attempt['school_request_id'], receipt=chunk.get('school_receipt'))
+                    except Exception:
+                        result = dict(status='outcome_unknown')
+                    chunk['school_reconcile_checked'] = True
+                    if result.get('status') == 'submitted':
+                        self._store_school_submission(job, chunk, result)
+                        return
+                chunk['state'] = 'outcome_unknown'
+                job.update(state='outcome_unknown', error='school_upload_unconfirmed')
+                self._save(job)
+                return
+            if self._cancelled():
+                job.update(state='queued', error=None)
+                self._save(job)
+                return
+            if not self._bind_configuration(job):
+                return
+            if job.get('provider') != 'sjtu':
+                job.update(state='queued', error=None)
+                self._save(job)
+                return
+            if _has_text(self.fetch_subtitles(job['source_id'])):
+                job.update(state='skipped_source_text', error=None)
+                self._save(job)
+                return
+            self._validate_audio(directory, chunk)
+            if chunk.get('attempts', 0) >= MAX_ATTEMPTS:
+                raise RecordingASRError('lifetime_attempt_budget_exhausted')
+            scope = job['request_identity']['session_scope']
+            runtime = self.runtime_factory(self.root.parent/'ai-runtime.sqlite3', 'asr:school:'+scope,
+                                           rpm=10, tpm=300000, max_inflight=1)
+            with runtime.request(dict(model=job['model'], max_tokens=8192, messages=[]), {}, cancelled=self._cancelled):
+                if self._cancelled():
+                    job.update(state='queued', error=None)
+                    self._save(job)
+                    return
+                if not self._bind_configuration(job):
+                    return
+                if not job['attempts'] or job.get('retry_round'):
+                    if job['attempts'] >= MAX_ATTEMPTS:
+                        raise RecordingASRError('lifetime_attempt_budget_exhausted')
+                    job['attempts'] += 1
+                    job['retry_round'] = False
+                chunk['attempts'] += 1
+                job['request_count'] += 1
+                attempt = dict(attempt=chunk['attempts'], started_at=time.time(), outcome='sending',
+                    response_file=f"chunk-{chunk['index']:03d}-attempt-{chunk['attempts']}.response",
+                    school_receipt_file=f"chunk-{chunk['index']:03d}-attempt-{chunk['attempts']}.school.json",
+                    school_request_id=uuid4().hex, request_identity=job['request_identity'], audio_sha256=chunk['sha256'])
+                chunk['history'].append(attempt)
+                chunk['state'] = 'sending'
+                job.update(state='transcribing', error=None)
+                self._save(job)  # Reservation and lifetime counts precede POST.
+                try:
+                    result = self.school_backend.submit(directory/chunk['file'], attempt['school_request_id'],
+                                                        expected_scope=attempt['request_identity']['session_scope'])
+                    if result.get('status') == 'submitted':
+                        self._store_school_submission(job, chunk, result)
+                        return
+                    if result.get('status') == 'failed' and result.get('submitted') is False:
+                        chunk['state'] = 'failed'
+                        job.update(state='configuration_changed' if result.get('error_code') == 'school_session_changed' else 'failed',
+                                   error=result.get('error_code') or 'school_submit_failed')
+                        self._save(job)
+                        return
+                except Exception:
+                    # A retained UUID receipt can be restored on restart; an
+                    # unknown upload must never silently become pending again.
+                    if self._restore_school_submission(job, chunk):
+                        job.update(state='school_waiting', next_poll_at=None, error=None)
+                        self._save(job)
+                        return
+                chunk['state'] = 'outcome_unknown'
+                job.update(state='outcome_unknown', error='school_upload_unconfirmed')
+                self._save(job)
+                return
+        self._publish(job)
+
     def _process(self, job):
         directory = self._directory(job["source_id"])
         if not job.get("markdown_root"):
@@ -725,6 +1032,9 @@ class RecordingASRService:
                     return
         if self._all_paid(job):
             self._publish(job)
+            return
+        if job.get('provider') == 'sjtu' and job.get('chunks'):
+            self._process_school(job)
             return
         if any(c.get("state") == "outcome_unknown" for c in job.get("chunks", [])):
             job.update(state="outcome_unknown", error="request_outcome_unknown")
@@ -757,14 +1067,17 @@ class RecordingASRService:
             job.update(state="queued", error=None)
             self._save(job)
             return
+        if getattr(self.settings(), 'asr_provider', 'siliconflow') == 'sjtu':
+            if not self._bind_configuration(job):
+                return
+            self._process_school(job)
+            return
         key = self.key_provider()
         if not key:
             raise RecordingASRError("independent_asr_key_required")
-        if not job.get("model"):
-            settings = self.settings()
-            job["model"] = validate_asr_model(getattr(settings, "recording_asr_model", None) or getattr(settings, "asr_model", None) or DEFAULT_MODEL)
-        endpoint = validate_ai_base_url(getattr(self.settings(), "asr_endpoint", None) or ENDPOINT)
-        job["asr_endpoint"] = endpoint
+        if not self._bind_configuration(job, key=key):
+            return
+        endpoint = job['asr_endpoint']
         runtime = self.runtime_factory(self.root.parent / "ai-runtime.sqlite3",
                                        "asr:" + _hash((urlsplit(endpoint).netloc.lower() + ":" + key).encode()),
 
@@ -777,6 +1090,10 @@ class RecordingASRService:
                 job.update(state="queued", error=None)
                 self._save(job)
                 return
+            current_key = self.key_provider()
+            if not self._bind_configuration(job, key=current_key):
+                return
+            key = current_key
             # Remote/cached source may appear while extracting or waiting on quota.
             if _has_text(self.fetch_subtitles(job["source_id"])):
                 job.update(state="skipped_source_text", error=None)
@@ -807,7 +1124,8 @@ class RecordingASRService:
                     chunk["attempts"] += 1
                     job["request_count"] += 1
                     attempt = {"attempt": chunk["attempts"], "started_at": time.time(), "outcome": "sending",
-                               "response_file": f"chunk-{chunk['index']:03d}-attempt-{chunk['attempts']}.response"}
+                               "response_file": f"chunk-{chunk['index']:03d}-attempt-{chunk['attempts']}.response",
+                               "request_identity": job['request_identity'], "audio_sha256": chunk['sha256']}
                     chunk["history"].append(attempt)
                     chunk["state"] = "sending"
                     job.update(state="transcribing", error=None, claim={"pid": os.getpid(), "started_at": time.time()})

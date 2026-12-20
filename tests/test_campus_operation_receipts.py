@@ -147,3 +147,58 @@ def test_verified_library_pending_review_is_recorded_without_claiming_reservatio
     row = service.ai_chat_session(scope)['operation_receipts'][0]
     assert row['business_status'] == 'awaiting_review'
     assert not service._record_campus_receipt(scope, 'library_reserve', dict(value, verified=False), 'unknown')
+
+
+def test_verified_early_end_receipt_survives_reload_and_keeps_its_distinct_action(service):
+    scope, _ = binding(service)
+    result = dict(library_result(), status='verified', ended=True,
+                  cancellation_mode='end_early', business_status='ended')
+    assert service._record_campus_receipt(scope, 'library_cancel', result, 'end-owned')
+    row = service.ai_chat_session(scope)['operation_receipts'][0]
+    assert row['ended'] and row['cancellation_mode'] == 'end_early' and row['business_status'] == 'ended'
+    assert not service._record_campus_receipt(scope, 'library_cancel', dict(result, ended=False), 'end-unknown')
+
+
+def existing_library_result():
+    return dict(library_result(), status='verified', existing_booking=True, reserved=True,
+                cancelled=False, auth_verified=True, complete_verified=True, submitted=False,
+                business_status='approved', seat_id='101', area_id='201')
+
+
+def test_existing_booking_receipt_is_trusted_persisted_and_keeps_old_task_terminal(service, tmp_path):
+    scope, task = binding(service)
+    before = service.ai_chat_session(scope)['messages']
+    value = dict(existing_library_result(), token='private-token', uuid='private-uuid', owner='private-account')
+    assert service._record_campus_receipt(scope, 'library_reserve', value, 'existing-owned')
+    assert service._record_campus_receipt(scope, 'library_reserve', value, 'existing-owned')
+    reloaded = DashboardService(service.engine, archive_root=tmp_path / 'reload-existing',
+                                settings_store=SettingsStore(tmp_path / 'reload-existing/settings.json'))
+    try:
+        records = reloaded.ai_chat_session(scope)['operation_receipts']
+        assert len(records) == 1
+        row = records[0]
+        assert row['existing_booking'] and row['auth_verified'] and row['complete_verified'] and row['reserved']
+        assert row['submitted'] is False and row['seat_id'] == '101' and row['area_id'] == '201'
+        assert row['booking_id'] == '987654' and row['business_status'] == 'approved'
+        assert 'private-' not in __import__('json').dumps(records)
+        assert reloaded.ai_chat_session(scope)['messages'] == before
+        with Session(service.engine) as session:
+            assert session.get(AITask, task).status == 'completed'
+    finally:
+        reloaded.close()
+
+
+@pytest.mark.parametrize('change', [dict(verified=False), dict(auth_verified=False), dict(complete_verified=False),
+    dict(reserved=False), dict(submitted=True), dict(submitted=None), dict(status='unknown'),
+    dict(business_status='awaiting_review'), dict(business_status='ended'), dict(source='web_click'),
+    dict(seat_id=''), dict(area_id=''), dict(seat_id='bad'), dict(area_id='bad'), dict(booking_id='1' * 17)])
+def test_existing_booking_receipt_rejects_unverified_partial_or_new_write(service, change):
+    scope, _ = binding(service)
+    assert not service._record_campus_receipt(scope, 'library_reserve', dict(existing_library_result(), **change), 'invalid-existing')
+    assert service.ai_chat_session(scope)['operation_receipts'] == []
+
+
+@pytest.mark.parametrize('action', ['library_query', 'library_cancel'])
+def test_existing_marker_cannot_impersonate_query_or_cancel_receipt(service, action):
+    scope, _ = binding(service)
+    assert not service._record_campus_receipt(scope, action, existing_library_result(), 'wrong-action')

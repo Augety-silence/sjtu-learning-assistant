@@ -359,22 +359,23 @@ export function ASRSettingsPanel({
           </section>
           <p>
             录音最多 60
-            秒，取消录音不上传；请在系统设置中允许麦克风权限。交大转录用于语音输入和手动音频转写，课堂录播批量转写使用独立的硅基流动配置。
+            秒，取消录音不上传；请在系统设置中允许麦克风权限。无字幕录播使用已保存的来源转写。
           </p>
         </details>
-        {!guided && provider === "siliconflow" && (
+        {!guided && (
           <RecordingASRPanel
             settings={status}
             active={active}
             disabled={
               Boolean(busy) ||
               provider !== (status.asr_provider ?? "siliconflow") ||
-              Boolean(secret) ||
-              endpoint.trim() !==
-                (status.asr_endpoint ??
-                  "https://api.siliconflow.cn/v1/audio/transcriptions") ||
-              model.trim() !==
-                (status.asr_model ?? "XingChenAGI/XingChenASR-V3.2-Ultra")
+              (provider === "siliconflow" &&
+                (Boolean(secret) ||
+                  endpoint.trim() !==
+                    (status.asr_endpoint ??
+                      "https://api.siliconflow.cn/v1/audio/transcriptions") ||
+                  model.trim() !==
+                    (status.asr_model ?? "XingChenAGI/XingChenASR-V3.2-Ultra")))
             }
           />
         )}

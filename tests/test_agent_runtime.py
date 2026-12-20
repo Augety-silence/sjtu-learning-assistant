@@ -135,6 +135,143 @@ class AgentRuntimeTests(unittest.TestCase):
         self.engine.dispose()
         self.temporary.cleanup()
 
+    def _library_finish_case(self, action='reserve', *, receipt_changes=None, question=None,
+                             extra_calls=None, steering=None, on_write=None, configuration_wait=None):
+        calls = []
+        receipt = dict(status='verified', verified=True, booking_id='5047981', date='2030-01-02',
+                       start_time='10:00', end_time='10:30', seat='TEST-A-001',
+                       source='library_platform_api', **{('reserved' if action == 'reserve' else 'cancelled'): True})
+        receipt.update(receipt_changes or {})
+        class Campus:
+            def call(inner, operation, arguments, scope):
+                calls.append(operation)
+                if operation == 'library_query':
+                    return dict(status='ready', verified=True, items=[], date='2030-01-02', complete_verified=True)
+                self.assertEqual('library_' + action, operation)
+                if on_write is not None:
+                    on_write()
+                return dict(proposal_id='web-fixture', target='campus_web', status='pending' if configuration_wait else 'applied',
+                            execution={} if configuration_wait else receipt)
+        tool = 'propose_campus_library_' + action
+        args = dict(date='2030-01-02', start_time='10:00', end_time='10:30', seat='TEST-A-001') if action == 'reserve' else dict(booking_id='5047981')
+        call = dict(id='write-1', type='function', function=dict(name=tool, arguments=json.dumps(args)))
+        client = ScriptedClient([dict(content='正在处理预约。', tool_calls=[call, *(extra_calls or [])]),
+                                 *[dict(content='模型后续摘要。', tool_calls=[]) for _ in range(6)]])
+        registry = ReadOnlyToolRegistry(self.engine, campus_web=Campus(), config_scope='fixture-session')
+        question = question or ('请帮我预约图书馆座位2030-01-02 10:00到10:30 TEST-A-001' if action == 'reserve'
+                                else '请帮我取消图书馆座位预约5047981')
+        result = AgentLoop(client, registry, preset('campus_library_query', tool)).run(
+            [dict(role='user', content=question)], user_text=question, max_tokens=500, temperature=0,
+            steering_control=steering, configuration_wait=configuration_wait)
+        return result, client, calls
+
+    def test_verified_library_write_finishes_from_actual_receipt_without_second_model_request(self):
+        for action in ('reserve', 'cancel'):
+            with self.subTest(action=action):
+                result, client, calls = self._library_finish_case(action)
+                self.assertEqual('completed', result.status)
+                self.assertEqual(1, len(client.requests))
+                self.assertEqual(['library_' + action], calls)
+                self.assertEqual(1, result.steps)
+                for value in ('5047981', '2030-01-02', '10:00', '10:30', 'TEST-A-001'):
+                    self.assertIn(value, result.content)
+                self.assertLess(len(result.content), 120)
+                self.assertNotIn('模型后续摘要', result.content)
+                self.assertEqual('write-1', result.tool_runs[0]['call_id'])
+                self.assertTrue(result.tool_runs[0]['result_summary']['verified'])
+                self.assertTrue(result.tool_runs[0]['result_summary']['reserved' if action == 'reserve' else 'cancelled'])
+
+    def test_library_short_finish_executes_remaining_same_round_read_and_keeps_both_runs(self):
+        read = dict(id='read-1', type='function', function=dict(name='campus_library_query',
+                    arguments=json.dumps(dict(action='bookings', date='2030-01-02'))))
+        result, client, calls = self._library_finish_case(extra_calls=[read], question=(
+            '帮我预约2030-01-02 10:00–10:30的图书馆座位TEST-A-001。'
+            '先查我的预约，再核实这个座位是否可约。已授权这次预约，'
+            '请直接完成并告诉我结果，保留原有预约。'))
+        self.assertEqual(['library_reserve', 'library_query'], calls)
+        self.assertEqual(1, len(client.requests))
+        self.assertEqual(['write-1', 'read-1'], [row['call_id'] for row in result.tool_runs])
+        self.assertEqual('completed', result.status)
+
+    def test_library_confirmed_card_can_finish_from_returned_actual_execution(self):
+        def accept(proposal):
+            self.assertEqual('pending', proposal['status'])
+            return dict(proposal, status='applied', execution=dict(status='verified', verified=True, reserved=True,
+                booking_id='5047981', date='2030-01-02', start_time='10:00', end_time='10:30', seat='TEST-A-001'))
+        result, client, _ = self._library_finish_case(configuration_wait=accept)
+        self.assertEqual('completed', result.status)
+        self.assertEqual(1, len(client.requests))
+        self.assertTrue(result.tool_runs[0]['result_summary']['reserved'])
+
+    def test_library_unverified_failed_or_awaiting_review_never_uses_short_success_finish(self):
+        for change in (dict(status='unknown', verified=False, reserved=False),
+                       dict(status='failed', verified=False, reserved=False),
+                       dict(status='unknown', verified=True, reserved=True),
+                       dict(status='verified', verified=True, reserved=False, submitted=True, business_status='awaiting_review'),
+                       dict(status='verified', verified=True, reserved=True, business_status='awaiting_review')):
+            with self.subTest(change=change):
+                result, client, _ = self._library_finish_case(receipt_changes=change)
+                self.assertGreater(len(client.requests), 1)
+                self.assertFalse(result.content.startswith('已预约 '))
+
+    def test_library_multiple_requested_targets_need_original_loop_to_continue(self):
+        for question in ('请帮我预约图书馆两个座位',
+                         '请帮我预约图书馆座位10:00到10:30以及11:00到11:30',
+                         '请帮我预约图书馆TEST-A-001和TEST-A-002',
+                         '请帮我预约图书馆座位并查询我的其他预约'):
+            with self.subTest(question=question):
+                _, client, _ = self._library_finish_case(question=question)
+                self.assertGreater(len(client.requests), 1)
+
+    def test_library_pending_supplement_after_success_is_applied_before_original_loop_finishes(self):
+        from sjtu_learning_assistant.chat_steering import ChatSteeringInterrupt
+        class Control:
+            def __init__(inner):
+                inner.pending = []; inner.applied = []; inner.sealed = False
+            def has_pending(inner): return bool(inner.pending)
+            def take_pending(inner):
+                changes, inner.pending = inner.pending, []
+                inner.applied.extend(changes)
+                return changes
+            def check_request(inner):
+                if inner.pending: raise ChatSteeringInterrupt('补充已到达')
+            def record_response(inner, response): pass
+            def seal_if_idle(inner):
+                if inner.pending: return False
+                inner.sealed = True; return True
+            def finish_pending(inner):
+                inner.sealed = True
+                return inner.take_pending()
+        control = Control()
+        def supplement():
+            control.pending.append(dict(content='查看图书馆座位预约记录', request_id='supplement-1'))
+        _, client, calls = self._library_finish_case(steering=control, on_write=supplement)
+        self.assertEqual(1, calls.count('library_reserve'))
+        self.assertGreater(len(client.requests), 1)
+        self.assertEqual('supplement-1', control.applied[0]['request_id'])
+        self.assertTrue(control.sealed)
+
+    def test_library_supplement_at_sealing_boundary_prevents_early_finish(self):
+        class Control:
+            def __init__(inner): inner.pending=[]; inner.applied=[]; inner.first_seal=True
+            def has_pending(inner): return bool(inner.pending)
+            def take_pending(inner):
+                changes,inner.pending=inner.pending,[];inner.applied.extend(changes);return changes
+            def check_request(inner): pass
+            def record_response(inner,response): pass
+            def seal_if_idle(inner):
+                if inner.first_seal:
+                    inner.first_seal=False
+                    inner.pending.append(dict(content='查看图书馆座位预约记录',request_id='late-supplement'))
+                    return False
+                return not inner.pending
+            def finish_pending(inner): return inner.take_pending()
+        control=Control()
+        _,client,calls=self._library_finish_case(steering=control)
+        self.assertEqual(1,calls.count('library_reserve'))
+        self.assertGreater(len(client.requests),1)
+        self.assertEqual('late-supplement',control.applied[0]['request_id'])
+
     def test_manifest_rejects_path_traversal_and_illegal_tools(self) -> None:
         preset_root = self.root / "manifest-case" / "agent_presets"
         (preset_root / "skills").mkdir(parents=True)

@@ -20,6 +20,13 @@ AUTH_HOSTS = frozenset({'translate.sjtu.edu.cn', 'jaccount.sjtu.edu.cn'})
 COOKIE_DOMAINS = AUTH_HOSTS | {'sjtu.edu.cn'}
 
 
+class SchoolTranscriptionRequestError(ASRError):
+    """固定错误代码；不包含Cookie、音频、HTTP响应正文或账户标识。"""
+    def __init__(self, message, error_code):
+        super().__init__(message)
+        self.error_code = error_code
+
+
 def identity(rows):
     selected = [(r.get('domain'), r.get('name'), r.get('value')) for r in rows
                 if r.get('name') == 'JAAuthCookie' and r.get('domain', '').lstrip('.') in COOKIE_DOMAINS]
@@ -63,15 +70,15 @@ class TranscriptionClient:
     @staticmethod
     def _json(response):
         if response.status_code in (401, 403):
-            raise ASRError('交大转录登录已失效，请重新登录。已创建的任务保留，不会重复上传。')
+            raise SchoolTranscriptionRequestError('交大转录登录已失效，请重新登录。已创建的任务保留，不会重复上传。', 'school_login_required')
         if response.status_code != 200:
-            raise ASRError(f'交大转录请求失败（HTTP {response.status_code}），未自动重试。')
+            raise SchoolTranscriptionRequestError(f'交大转录请求失败（HTTP {response.status_code}），未自动重试。', 'school_http_error')
         try:
             data = response.json()
         except ValueError:
-            raise ASRError('交大转录返回格式无效，请重新登录或稍后重试。') from None
+            raise SchoolTranscriptionRequestError('交大转录返回格式无效，请重新登录或稍后重试。', 'school_response_format') from None
         if not isinstance(data, dict) or str(data.get('errno')) != '0':
-            raise ASRError('交大转录服务返回业务错误，未自动重试。')
+            raise SchoolTranscriptionRequestError('交大转录服务返回业务错误，未自动重试。', 'school_business_error')
         return data.get('data')
 
     def records(self):
@@ -97,8 +104,174 @@ class TranscriptionClient:
         result = self._json(response)
         match = re.fullmatch(r'([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})\.[a-zA-Z0-9]+', result) if isinstance(result, str) else None
         if not match:
-            raise ASRError('交大转录未返回有效任务ID，请先核对官方任务列表，避免重复上传。')
+            raise SchoolTranscriptionRequestError('交大转录未返回有效任务ID，请先核对官方任务列表，避免重复上传。', 'school_task_id_invalid')
         return str(uuid.UUID(match[1]))
+
+
+class SchoolRecordingBackend:
+    """录播队列的无密钥适配；调用方在POST前预约、收到UUID后立即持久化收据。
+
+    本适配器不保存任务、不轮询阻塞、不自动重发上传；已知UUID可跨重启查询。
+    缺失列表记录不证明任务丢失，未知POST没有可靠关联时始终保持未知。
+    """
+    def __init__(self, snapshot, *, client_factory=TranscriptionClient):
+        self.snapshot, self.client_factory = snapshot, client_factory
+
+    @staticmethod
+    def _error_code(error):
+        if isinstance(error, SchoolTranscriptionRequestError):
+            return error.error_code
+        if isinstance(error, httpx.HTTPError):
+            return 'school_network_error'
+        return 'school_source_error'
+
+    def _session(self):
+        try:
+            rows = self.snapshot()
+            scope = identity(rows)
+            return rows, scope
+        except ASRError:
+            raise SchoolTranscriptionRequestError('交大转录需要已保存的本机学校登录会话。', 'school_login_required') from None
+        except Exception:
+            raise SchoolTranscriptionRequestError('交大转录本机会话暂不可读取。', 'school_session_unavailable') from None
+
+    def identity(self):
+        """只读取限定域的已保存会话，不连接平台、不请求任何密钥。"""
+        _, scope = self._session()
+        # account_scope仅兼容旧队列字段；该哈希代表会话，不代表稳定用户身份。
+        return dict(provider='sjtu', endpoint=BASE, model='交大转录',
+                    session_scope=scope, scope_kind='session', account_scope=scope)
+
+    @staticmethod
+    def _task_id(task_id):
+        if not isinstance(task_id, str) or not re.fullmatch(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', task_id):
+            raise SchoolTranscriptionRequestError('交大转录任务ID无效。', 'school_task_id_invalid')
+        return str(uuid.UUID(task_id))
+
+    @staticmethod
+    def _request_id(request_id):
+        if not isinstance(request_id, str) or not re.fullmatch(r'[A-Za-z0-9_.-]{8,128}', request_id):
+            raise SchoolTranscriptionRequestError('交大转录请求ID无效。', 'school_request_id_invalid')
+        return request_id
+
+    def _receipt(self, receipt, task_id=None, request_id=None):
+        if (not isinstance(receipt, dict)
+                or set(receipt) != {'version', 'provider', 'request_id', 'task_id', 'session_scope', 'audio_sha256'}
+                or type(receipt.get('version')) is not int or receipt.get('version') != 1 or receipt.get('provider') != 'sjtu'
+                or not re.fullmatch(r'[0-9a-f]{64}', str(receipt.get('session_scope', '')))
+                or not re.fullmatch(r'[0-9a-f]{64}', str(receipt.get('audio_sha256', '')))):
+            raise SchoolTranscriptionRequestError('交大转录收据无效，未重新上传。', 'school_receipt_invalid')
+        canonical = self._task_id(receipt.get('task_id'))
+        request = self._request_id(receipt.get('request_id'))
+        if (task_id is not None and canonical != task_id) or (request_id is not None and request != request_id):
+            raise SchoolTranscriptionRequestError('交大转录收据与任务不一致，未重新上传。', 'school_receipt_mismatch')
+        return canonical
+
+    def submit(self, path, request_id, *, expected_scope=None):
+        client, posted = None, False
+        try:
+            request_id = self._request_id(request_id)
+            if expected_scope is not None and (not isinstance(expected_scope, str)
+                    or not re.fullmatch(r'[0-9a-f]{64}', expected_scope)):
+                raise SchoolTranscriptionRequestError('交大转录预约会话无效，未上传。', 'school_session_scope_invalid')
+            path = Path(path)
+            if path.suffix.lower() not in SUPPORTED_AUDIO or any(parent.is_symlink() for parent in (path, *path.parents)):
+                raise SchoolTranscriptionRequestError('交大转录音频文件无效。', 'school_audio_invalid')
+            with _open_audio_file(path) as audio:
+                digest, size = hashlib.sha256(), 0
+                while piece := audio.read(1024 * 1024):
+                    size += len(piece)
+                    if size > MAX_AUDIO_BYTES:
+                        raise SchoolTranscriptionRequestError('交大转录音频超过50 MiB。', 'school_audio_invalid')
+                    digest.update(piece)
+                if not size:
+                    raise SchoolTranscriptionRequestError('交大转录音频为空。', 'school_audio_invalid')
+                audio.seek(0)
+                if path.suffix.lower() == '.wav':
+                    try:
+                        with wave.open(audio, 'rb') as wav:
+                            duration = wav.getnframes() / wav.getframerate()
+                            if not 0 < duration <= 3600:
+                                raise ValueError()
+                    except (ValueError, wave.Error, EOFError, ZeroDivisionError):
+                        raise SchoolTranscriptionRequestError('交大转录WAV音频格式或时长无效。', 'school_audio_invalid') from None
+                    audio.seek(0)
+                rows, scope = self._session()
+                if expected_scope is not None and scope != expected_scope:
+                    raise SchoolTranscriptionRequestError('学校登录会话与预约不一致，未上传。', 'school_session_changed')
+                client = self.client_factory(rows)
+                client.connect()
+                current_scope = self._session()[1]
+                if current_scope != scope or (expected_scope is not None and current_scope != expected_scope):
+                    raise SchoolTranscriptionRequestError('学校登录会话已改变，未上传。', 'school_session_changed')
+                posted = True
+                task_id = self._task_id(client.upload(audio, path.suffix.lower()))
+            receipt = dict(version=1, provider='sjtu', request_id=request_id,
+                           task_id=task_id, session_scope=scope, audio_sha256=digest.hexdigest())
+            return dict(status='submitted', task_id=task_id, receipt=receipt,
+                        session_scope=scope, account_scope=scope, submitted=True)
+        except Exception as error:
+            return dict(status='outcome_unknown' if posted else 'failed',
+                        error_code=self._error_code(error), submitted=None if posted else False)
+        finally:
+            if client is not None:
+                try:
+                    client.close()
+                except Exception:
+                    pass  # UUID/已返回文字不能因清理客户端失败变成未知结果。
+
+    def poll(self, task_id, receipt=None):
+        client = None
+        try:
+            task_id = self._task_id(task_id)
+            if receipt is not None:
+                self._receipt(receipt, task_id=task_id)
+            rows, scope = self._session()
+            session_changed = receipt is not None and receipt['session_scope'] != scope
+            client = self.client_factory(rows)
+            records = client.connect()
+            matches = [row for row in records if isinstance(row, dict) and row.get('id') == task_id]
+            if len(matches) != 1:
+                # 列表可能分页、尚未可见或不完整；未猜测第二页参数或断言任务丢失。
+                return dict(status='pending', task_id=task_id,
+                            session_changed=session_changed,
+                            error_code=('school_session_changed' if session_changed else 'school_task_not_visible')
+                            if not matches else 'school_task_ambiguous')
+            record = matches[0]
+            state, text = str(record.get('dealMark')), record.get('originalText')
+            if state == '3' or isinstance(text, str) and text.strip() == '转录失败':
+                return dict(status='failed', task_id=task_id, error_code='school_task_failed')
+            if state == '2':
+                if not isinstance(text, str) or not text.strip() or len(text) > 1_000_000:
+                    return dict(status='pending', task_id=task_id, error_code='school_result_unavailable')
+                if self._session()[1] != scope:
+                    return dict(status='pending', task_id=task_id, error_code='school_session_changed')
+                # 续登后只查询原UUID；当前平台精确返回该ID才接受，绝不继续上传新分块。
+                return dict(status='completed', task_id=task_id, original_text=text.strip(),
+                            session_changed=session_changed, session_scope=scope)
+            return dict(status='pending', task_id=task_id,
+                        **({} if state in {'0', '1'} else dict(error_code='school_task_state_unknown')))
+        except Exception as error:
+            code = self._error_code(error)
+            return dict(status='failed' if code in {'school_task_id_invalid', 'school_receipt_invalid', 'school_receipt_mismatch'} else 'pending',
+                        task_id=task_id, error_code=code)
+        finally:
+            if client is not None:
+                try:
+                    client.close()
+                except Exception:
+                    pass
+
+    def reconcile(self, request_id, receipt=None):
+        """旧上传协议没有request_id关联字段；没有已确认收据便不能推断成功。"""
+        try:
+            request_id = self._request_id(request_id)
+            if receipt is None:
+                return dict(status='outcome_unknown', error_code='school_upload_unconfirmed')
+            task_id = self._receipt(receipt, request_id=request_id)
+            return self.poll(task_id, receipt=receipt)
+        except Exception as error:
+            return dict(status='outcome_unknown', error_code=self._error_code(error))
 
 
 class SchoolTranscription:

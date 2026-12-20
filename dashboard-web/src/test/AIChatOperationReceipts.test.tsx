@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { AIChatOperationReceipts } from "@/components/AIChatOperationReceipts";
 import type { CampusOperationReceipt } from "@/lib/types";
 import { cleanup, fireEvent, render, screen } from "@/test/render";
@@ -19,15 +19,45 @@ const receipt: CampusOperationReceipt = {
   created_at: "2026-12-14T10:00:00Z",
 };
 
+afterEach(cleanup);
+
 describe("生产应用操作回执", () => {
   it("显示真实操作状态及链接，不伪装为模型回复", () => {
     const open = vi.fn();
     render(<AIChatOperationReceipts receipts={[receipt]} onOpen={open} />);
+    expect(screen.getByLabelText("应用执行详情").closest("details")?.open).toBe(
+      false,
+    );
+    fireEvent.click(screen.getByLabelText("应用执行详情"));
     expect(screen.getByRole("region", { name: "应用执行回执" })).toBeTruthy();
     expect(screen.getByText(/15题、32个回答字段，0答卷/)).toBeTruthy();
     expect(screen.getByText(/问卷状态已核验/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "打开填写链接" }));
     expect(open).toHaveBeenCalledWith(receipt.fill_url);
+    cleanup();
+  });
+  it("多份回执默认只显示一行摘要，展开和收起均保留原记录与链接", () => {
+    const rows = [receipt, { ...receipt, id: "read-2", title: "课程反馈问卷" }];
+    const before = JSON.stringify(rows);
+    const open = vi.fn();
+    const view = render(
+      <AIChatOperationReceipts receipts={rows} onOpen={open} />,
+    );
+    const summary = screen.getByLabelText("应用执行详情");
+    const details = summary.closest("details");
+    expect(summary.textContent).toBe("执行详情 · 2 项应用回执");
+    expect(details?.open).toBe(false);
+    expect(view.container.querySelectorAll("article")).toHaveLength(2);
+    fireEvent.click(summary);
+    expect(details?.open).toBe(true);
+    const links = screen.getAllByRole("button", { name: "打开填写链接" });
+    expect(links).toHaveLength(2);
+    fireEvent.click(links[1]);
+    expect(open).toHaveBeenCalledWith(receipt.fill_url);
+    fireEvent.click(summary);
+    expect(details?.open).toBe(false);
+    expect(view.container.querySelectorAll("article")).toHaveLength(2);
+    expect(JSON.stringify(rows)).toBe(before);
     cleanup();
   });
   it("没有回执时保持原聊天界面", () => {
@@ -113,5 +143,34 @@ describe("生产应用操作回执", () => {
     expect(screen.getByText("已提交，等待审核")).toBeTruthy();
     expect(screen.queryByText(/预约已审核通过|预约生效中/)).toBeNull();
     cleanup();
+  });
+  it("提前结束的回执保留折叠摘要并显示准确动作", () => {
+    render(
+      <AIChatOperationReceipts
+        onOpen={vi.fn()}
+        receipts={[
+          {
+            id: "early-end",
+            action: "library_cancel",
+            title: "图书馆座位预约",
+            status: "verified",
+            verified: true,
+            ended: true,
+            cancellation_mode: "end_early",
+            business_status: "ended",
+            booking_id: "987654",
+            seat: "TEST-A-001",
+            source: "campus_native",
+            result_source: "library_platform_api",
+          },
+        ]}
+      />,
+    );
+    expect(screen.getByLabelText("应用执行详情").closest("details")?.open).toBe(
+      false,
+    );
+    expect(screen.getByText(/预约已提前结束/)).toBeTruthy();
+    expect(screen.getByText(/回读确认提前结束/)).toBeTruthy();
+    expect(screen.queryByText(/回读确认取消/)).toBeNull();
   });
 });

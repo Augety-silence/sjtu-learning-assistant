@@ -45,6 +45,10 @@ def library_schemas():
         'end_time': {'type': 'string', 'pattern': '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$'},
         'seat': {'type': 'string', 'maxLength': 200}, 'area': {'type': 'string', 'maxLength': 200,
             'description': '使用返回区域名称或编号精确切区；分页不能切区'},
+        'seat_id': {'type': 'string', 'pattern': '^[0-9]{1,20}$',
+            'description': '沿用本人预约或可约查询返回的准确座位编号，不猜测'},
+        'area_id': {'type': 'string', 'pattern': '^[0-9]{1,20}$',
+            'description': '沿用本人预约或可约查询返回的区域编号；已知编号时始终传入'},
         'booking_id': {'type': 'string', 'pattern': '^[0-9]{1,20}$'}}
     definitions = [
         (LIBRARY_TOOLS[0], '通过本机登录态请求图书馆座位结构化接口。bookings查询本人预约；availability查询指定日期完整时段的可约座位，并保留官方预约时长限制和不可约原因。保留分页、来源和queried_at；仅complete_verified才能判断目标不存在。不读取网页DOM。',
@@ -52,7 +56,7 @@ def library_schemas():
                 page={'type': 'integer', 'minimum': 1, 'maximum': 100,
                       'description': '仅指定区域内分页，从1开始'},
                 limit={'type': 'integer', 'minimum': 1, 'maximum': 50}), ['action']),
-        (LIBRARY_TOOLS[1], '按用户明确目标提议图书馆座位预约。完整日期、时间和准确座位先经官方接口预检；full直接执行，confirm等待具体卡片。仅execution.verified与reserved均为true才可报告预约成功。未知结果只回读，不重复提交；不点击网页。',
+        (LIBRARY_TOOLS[1], '按用户明确目标提议图书馆座位预约。沿用查询返回的area_id、seat_id和座位名，能力内部完成精确预检、一次提交和自动只读核对；full直接执行，confirm等待具体卡片。仅execution.verified与reserved均为true才可报告预约成功。原目标写入结果未知时再次调用只核对原请求，不重发；只读核对无需用户再次许可，不点击网页。',
             {key: value for key, value in dict(common, topic={'type': 'string', 'maxLength': 200}).items() if key != 'booking_id'},
             ['date', 'start_time', 'end_time', 'seat']),
         (LIBRARY_TOOLS[2], '按用户明确指令取消本人图书馆座位预约。先用官方接口读取准确编号的当前目标和revision；只取消这条。full执行，confirm等待具体卡片。仅execution.verified与cancelled均为true才可报告取消成功；不存在须基于完整查询核实。', common, ['booking_id'])]
@@ -206,8 +210,51 @@ class CampusWebBroker:
         from .campus_library import LibraryService
         self.library = LibraryService(self.root, service_provider)
         self.library_proposals = {}
+        self._library_retry_authorizations = {}
         self.survey_creations={}
         self.vault=SensitiveConfigVault(); self.rows={}; self.lock=threading.RLock();self.acceptance_provider=acceptance_provider;self.receipt_recorder=receipt_recorder
+        business = getattr(getattr(acceptance_provider, 'library_verification', None), 'business', None)
+        if business is not None:
+            business.bind_broker(self)
+        self.library_retry_intent = None
+        service = getattr(getattr(acceptance_provider, 'bridge', None), '_service', None)
+        if getattr(service, 'engine', None) is not None:
+            from .campus_library_retry_intent import CampusLibraryRetryIntent
+            self.library_retry_intent = CampusLibraryRetryIntent(self.root, service.engine,
+                self.library, self.bind_library_retry_authorization)
+            service._library_retry_authorizer = self.library_retry_intent.authorize
+
+    @staticmethod
+    def _library_exact_target(values):
+        fields = ('date', 'start_time', 'end_time', 'seat', 'area', 'seat_id', 'area_id')
+        return tuple(values.get(field) for field in fields)
+
+    def bind_library_retry_authorization(self, scope, profile, exact, nonce, *, trusted_host=False):
+        """应用对象私有入口；不在模型协议或工具 schema 中注册。"""
+        if (trusted_host is not True or type(scope) is not str or not scope
+                or type(nonce) is not str or not re.fullmatch(r'[a-f0-9]{32}', nonce)
+                or any(type(value) is not str or not value for value in self._library_exact_target(exact))):
+            raise CampusWebError('再次预约只能由可信宿主登记准确目标。', category='forbidden')
+        key = (scope, validate_profile(profile))
+        binding = (self._library_exact_target(exact), nonce)
+        with self.lock:
+            prior = self._library_retry_authorizations.get(key)
+            if prior is not None and prior != binding:
+                if prior[0] != binding[0] or any(row.get('scope') == scope
+                        and row.get('profile') == profile and row.get('status') == 'applying'
+                        for row in self.rows.values()):
+                    raise CampusWebError('当前会话目标已变化或仍在执行，不能更换重试授权。', category='forbidden')
+            self._library_retry_authorizations[key] = binding
+
+    def _library_retry_nonce(self, scope, profile, values):
+        binding = self._library_retry_authorizations.get((scope, profile))
+        if binding is None:
+            if any(key[0] == scope for key in self._library_retry_authorizations):
+                raise CampusWebError('再次预约不能切换登录档案。', category='forbidden')
+            return None
+        if self._library_exact_target(values) != binding[0] or values.get('topic'):
+            raise CampusWebError('再次预约必须使用宿主登记的准确目标。', category='forbidden')
+        return binding[1]
 
     def start(self):
         if _in_process_transport():
@@ -253,6 +300,8 @@ class CampusWebBroker:
         if type(op) is not str or type(args) is not dict or type(scope) is not str or len(scope)>80: raise CampusWebError('网页请求格式无效。')
         from .campus_library_business_execution import guard
         guard(self.root, scope, op, args, proposal_provider=self.rows.get)
+        if op in {'register_reserve_retry_authorization', 'retry_reserve', 'bind_library_retry_authorization'}:
+            raise CampusWebError('重试授权仅由应用宿主登记，模型只能提交普通预约提议。', category='forbidden')
         if op in {'read', 'propose'} and args.get('site') in STRUCTURED_SITES:
             raise CampusWebError('图书馆和会议室业务仅支持结构化能力接口，不读取网页控件或点击填写。', category='read_only')
         if op in {'library_query', 'library_reserve', 'library_cancel'}:
@@ -417,7 +466,7 @@ class CampusWebBroker:
     def library_dispatch(self, op, args, scope, *, cancel_check=None):
         if not scope:
             raise CampusWebError('图书馆能力未授权。')
-        allowed = {'profile', 'date', 'start_time', 'end_time', 'seat', 'area'}
+        allowed = {'profile', 'date', 'start_time', 'end_time', 'seat', 'area', 'seat_id', 'area_id'}
         allowed |= {'action', 'booking_id', 'page', 'limit'} if op == 'library_query' else {'booking_id'} if op == 'library_cancel' else {'topic'}
         if set(args) - allowed:
             raise CampusWebError('图书馆能力参数字段无效。')
@@ -430,19 +479,118 @@ class CampusWebBroker:
             record_result(self.root, scope, op, result)
             self.record_receipt(scope, op, result, 'library-query-' + uuid.uuid4().hex)
             return self.vault.safe(scope, safe_web(dict(result, untrusted_data=True)))
-        key = (scope, profile, op, json.dumps(values, ensure_ascii=False, sort_keys=True, separators=(',', ':')))
+        # 已有预约每次重新核验；只有官网确认原预约已取消才释放当前提议映射。
+        existing_key = (scope, profile, op, json.dumps(values, ensure_ascii=False, sort_keys=True, separators=(',', ':')), None)
         with self.lock:
+            prior = self.rows.get(self.library_proposals.get(existing_key))
+            inspect = getattr(self.library, 'inspect_existing_reserve', None)
+            inspected = False
+            existing = None
+            from . import campus_library_business_execution as library_business
+            existing_only = (op == 'library_reserve' and getattr(library_business,
+                'is_existing_booking_scope', lambda root, scope: False)(self.root, scope))
+            if existing_only:
+                if not callable(inspect):
+                    raise CampusWebError('尚未核实完整本人已有预约，本次只读核验，未提交预约。', category='verification')
+                existing = inspect(profile, cancel_check=cancel_check, **values)
+                inspected = True
+                if not self._library_existing_verified(existing):
+                    raise CampusWebError('尚未核实完整本人已有预约，本次只读核验，未提交预约。', category='verification')
+                if prior is not None:
+                    library_business.record_result(self.root, scope, op, existing)
+                    self.record_receipt(scope, op, existing, prior['proposal_id'])
+                    return self.public(dict(prior, status='applied', execution=existing, error=''))
+            if (not existing_only and op == 'library_reserve' and callable(inspect) and prior is not None
+                    and prior.get('status') == 'applied'
+                    and (prior.get('execution') or {}).get('verified') is True
+                    and (prior.get('execution') or {}).get('reserved') is True):
+                existing = inspect(profile, cancel_check=cancel_check, **values)
+                inspected = True
+                if self._library_existing_verified(existing):
+                    from .campus_library_business_execution import record_result
+                    record_result(self.root, scope, op, existing)
+                    self.record_receipt(scope, op, existing, prior['proposal_id'])
+                    # 历史提议保留原执行结果；此次返回独立的只读核验结果。
+                    return self.public(dict(prior, execution=existing))
+                if self._library_previous_cancelled(prior, profile, cancel_check):
+                    if self.library_proposals.get(existing_key) == prior['proposal_id']:
+                        self.library_proposals.pop(existing_key)
+                    prior = None
+                else:
+                    result = dict(prior.get('execution') or {}, status='unknown', verified=False,
+                        reserved=False, existing_booking=False,
+                        message='原预约状态尚未确认，本次只读核验，不重复提交。')
+                    self.record_receipt(scope, op, result, prior['proposal_id'])
+                    return self.public(dict(prior, status='conflict', execution=result, error=result['message']))
+            if op == 'library_reserve' and prior is None and callable(inspect):
+                if not inspected:
+                    existing = inspect(profile, cancel_check=cancel_check, **values)
+                if self._library_existing_verified(existing):
+                    identity = 'web-' + uuid.uuid4().hex
+                    fields = {'date', 'start_time', 'end_time', 'seat', 'area', 'seat_id', 'area_id',
+                              'booking_id', 'owner_fingerprint', 'booking_fingerprint', 'revision'}
+                    command = dict(operation=op, **{key: existing[key] for key in fields if key in existing})
+                    labels = {'date': '日期', 'start_time': '开始时间', 'end_time': '结束时间',
+                              'seat': '座位', 'area': '区域', 'booking_id': '预约编号'}
+                    changes = {'操作': '已有预约'}
+                    changes.update({label: existing[key] for key, label in labels.items() if key in existing})
+                    row = dict(proposal_id=identity, target='campus_web', title='图书馆 · 已有预约',
+                        changes=changes, before={}, status='applied', has_credential=False, error='', scope=scope,
+                        site='library_seat', profile=profile, command=command, execution=existing, created=time.monotonic())
+                    from .campus_library_business_execution import record_result
+                    record_result(self.root, scope, op, existing)
+                    self.record_receipt(scope, op, existing, identity)
+                    self.rows[identity] = row
+                    self.library_proposals[existing_key] = identity
+                    return self.public(row)
+            retry_nonce = self._library_retry_nonce(scope, profile, values) if op == 'library_reserve' else None
+        key = (scope, profile, op, json.dumps(values, ensure_ascii=False, sort_keys=True, separators=(',', ':')), retry_nonce)
+        reconcile_prior = None
+        with self.lock:
+            prior = self.rows.get(self.library_proposals.get(key))
+            if prior is not None:
+                execution = prior.get('execution') or {}
+                if (prior['status'] == 'conflict' and execution.get('status') == 'unknown'
+                        and execution.get('submitted') is not False):
+                    # 领取同目标的只读核验，不让网络等待阻塞其他会话。
+                    prior['status'] = 'applying'
+                    reconcile_prior = prior
+                else:
+                    return self.public(prior)
+        if reconcile_prior is not None:
+            try:
+                command = {name: value for name, value in reconcile_prior['command'].items() if name != 'operation'}
+                if command.get('authorization_nonce'):
+                    # 已消费授权仅恢复自己的新 attempt，不能回读原 operations 旧账。
+                    result = self.library.retry_reserve(profile, cancel_check=cancel_check, **command)
+                else:
+                    result = self.library.reconcile(profile,
+                        'reserve' if op == 'library_reserve' else 'cancel', cancel_check=cancel_check, **command)
+            except CampusWebError as error:
+                result = dict(status='unknown', verified=False, category=error.category,
+                    message='原预约请求的只读核验暂未完成，已保留原目标，不重复提交。')
+            self._library_execution_result(reconcile_prior, scope, op, result)
+            return self.public(reconcile_prior)
+        with self.lock:
+            # 其他调用可能在锁释放期间已经完成相同目标的准备。
             prior = self.rows.get(self.library_proposals.get(key))
             if prior is not None:
                 return self.public(prior)
             prepare = self.library.prepare_reserve if op == 'library_reserve' else self.library.prepare_cancel
             prepared = prepare(profile, cancel_check=cancel_check, **values)
             fields = {'date', 'start_time', 'end_time', 'seat', 'area', 'booking_id',
-                      'seat_id', 'area_id', 'revision', 'owner_fingerprint', 'topic'}
+                      'seat_id', 'area_id', 'revision', 'owner_fingerprint', 'topic',
+                      'cancellation_mode', 'endable', 'booking_fingerprint'}
             command = dict(operation=op, request_id=uuid.uuid4().hex,
                            **{field: prepared[field] for field in fields if field in prepared})
+            if retry_nonce:
+                if self._library_exact_target(prepared) != self._library_exact_target(values):
+                    raise CampusWebError('预检返回了不同的重试目标，未发送预约。', category='forbidden')
+                command['authorization_nonce'] = retry_nonce
             identity = 'web-' + uuid.uuid4().hex
             changes = {'操作': '预约座位' if op == 'library_reserve' else '取消预约'}
+            if op == 'library_cancel' and prepared.get('cancellation_mode') == 'end_early':
+                changes['操作'] = '提前结束预约'
             labels = {'date': '日期', 'start_time': '开始时间', 'end_time': '结束时间',
                       'seat': '座位', 'area': '区域', 'booking_id': '预约编号'}
             changes.update({label: prepared[field] for field, label in labels.items() if field in prepared})
@@ -452,6 +600,99 @@ class CampusWebBroker:
             self.rows[identity] = row
             self.library_proposals[key] = identity
         return self.proposal(identity, scope, 'apply') if self.access_provider() == 'full' else self.public(row)
+
+    @staticmethod
+    def _library_existing_verified(result):
+        return (type(result) is dict and result.get('status') == 'verified'
+                and result.get('verified') is True and result.get('reserved') is True
+                and result.get('submitted') is False and result.get('existing_booking') is True)
+
+    def _library_previous_cancelled(self, row, profile, cancel_check):
+        """只读绑定原预约；未知结果和仍在发送的提议不能获得新写身份。"""
+        reconcile = getattr(self.library, 'reconcile', None)
+        if not callable(reconcile) or row.get('status') != 'applied':
+            return False
+        fields = {'date', 'start_time', 'end_time', 'seat', 'area', 'seat_id', 'area_id',
+                  'booking_id', 'owner_fingerprint', 'booking_fingerprint', 'revision', 'cancellation_mode'}
+        target = {key: value for key, value in row['command'].items() if key in fields}
+        target.update({key: value for key, value in (row.get('execution') or {}).items() if key in fields})
+        required = ('date', 'start_time', 'end_time', 'seat', 'seat_id', 'area_id', 'booking_id', 'owner_fingerprint')
+        if any(type(target.get(key)) is not str or not target[key] for key in required):
+            return False
+        try:
+            result = reconcile(profile, 'cancel', cancel_check=cancel_check, **target)
+        except CampusWebError:
+            return False
+        coverage = result.get('coverage') if type(result) is dict else None
+        if (type(result) is not dict or result.get('status') != 'verified'
+                or result.get('verified') is not True or result.get('cancelled') is not True
+                or result.get('auth_verified') is not True or result.get('complete_verified') is not True
+                or result.get('has_more') is not False or type(coverage) is not dict
+                or coverage.get('account_verified') is not True
+                or coverage.get('begin_date') != target['date'] or coverage.get('end_date') != target['date']
+                or any(result.get(key) != target[key] for key in ('date', 'start_time', 'end_time', 'seat', 'booking_id'))
+                or type(result.get('items')) is not list):
+            return False
+        if 'booking_fingerprint' in target and result.get('booking_fingerprint') != target['booking_fingerprint']:
+            return False
+        if result.get('ended') is True:
+            matches = [item for item in result['items'] if type(item) is dict
+                       and all(item.get(key) == target[key] for key in required)]
+            cancelled = (len(matches) == 1 and matches[0].get('ended') is True
+                         and matches[0].get('business_status') == 'ended')
+        else:
+            cancelled = result.get('absence_verified') is True and not any(
+                type(item) is not dict or item.get('booking_id') == target['booking_id'] for item in result['items'])
+        if not cancelled:
+            return False
+        # 原编号消失不能排除同目标出现另一条未知预约；释放映射前再核验完整目标。
+        reserve_target = {key: value for key, value in target.items()
+                          if key not in {'booking_id', 'booking_fingerprint', 'cancellation_mode'}}
+        try:
+            read = reconcile(profile, 'reserve', cancel_check=cancel_check, **reserve_target)
+        except CampusWebError:
+            return False
+        coverage = read.get('coverage') if type(read) is dict else None
+        if (type(read) is not dict or read.get('auth_verified') is not True
+                or read.get('complete_verified') is not True or read.get('has_more') is not False
+                or read.get('status') not in {'ready', 'unknown', 'verified'}
+                or type(coverage) is not dict or coverage.get('account_verified') is not True
+                or coverage.get('begin_date') != target['date'] or coverage.get('end_date') != target['date']
+                or type(read.get('items')) is not list):
+            return False
+        for item in read['items']:
+            if (type(item) is not dict or any(type(item.get(key)) is not str or not item[key]
+                    for key in ('date', 'start_time', 'end_time', 'seat', 'seat_id', 'area_id', 'owner_fingerprint'))
+                    or item['owner_fingerprint'] != target['owner_fingerprint']):
+                return False
+            same_slot = all(item[key] == target[key] for key in ('date', 'start_time', 'end_time'))
+            same_device = item['seat_id'] == target['seat_id'] and item['area_id'] == target['area_id']
+            same_label = item['seat'] == target['seat'] and item['area_id'] == target['area_id']
+            if same_slot and (same_device or same_label):
+                return False
+        return True
+
+    def _library_execution_result(self, row, scope, operation, result):
+        from .campus_library_business_execution import record_result
+        record_result(self.root, scope, operation, result)
+        if operation == 'library_reserve' and self.library_retry_intent is not None:
+            try:
+                self.library_retry_intent.record(scope, row['profile'], row['command'], result)
+            except Exception:
+                # 官方结果保持真实；私有接续记录失败不能造成重复写或误报预约失败。
+                result['retry_history_recorded'] = False
+        success = (result.get('verified') is True and result.get('status') == 'verified'
+                   and result.get('reserved' if operation == 'library_reserve' else 'cancelled') is True)
+        awaiting = (operation == 'library_reserve' and result.get('verified') is True
+            and result.get('status') == 'verified' and result.get('submitted') is True
+            and result.get('reserved') is False
+            and result.get('business_status', result.get('booking_status')) == 'awaiting_review')
+        applied = success or awaiting
+        self.record_receipt(scope, operation, result, row['proposal_id'])
+        with self.lock:
+            row.update(status='applied' if applied else 'conflict', execution=result,
+                error='' if applied else result.get('message') or '官方业务结果尚未核实，已保留原目标，不重复提交。',
+                category=result.get('category', 'verification') if not applied else '')
 
     def record_receipt(self,scope,op,result,identity):
         if self.receipt_recorder is None:
@@ -480,22 +721,10 @@ class CampusWebBroker:
         try:
             if row['command']['operation'] in {'library_reserve', 'library_cancel'}:
                 operation = row['command']['operation']
-                execute = self.library.reserve if operation == 'library_reserve' else self.library.cancel
+                execute = (self.library.retry_reserve if row['command'].get('authorization_nonce')
+                           else self.library.reserve) if operation == 'library_reserve' else self.library.cancel
                 result = execute(row['profile'], **{key: value for key, value in row['command'].items() if key != 'operation'})
-                from .campus_library_business_execution import record_result
-                record_result(self.root, scope, operation, result)
-                success = (result.get('verified') is True and result.get('status') == 'verified'
-                           and result.get('reserved' if operation == 'library_reserve' else 'cancelled') is True)
-                awaiting_review = (operation == 'library_reserve' and result.get('verified') is True
-                    and result.get('status') == 'verified' and result.get('submitted') is True
-                    and result.get('reserved') is False
-                    and result.get('business_status', result.get('booking_status')) == 'awaiting_review')
-                applied = success or awaiting_review
-                self.record_receipt(scope, operation, result, identity)
-                with self.lock:
-                    row.update(status='applied' if applied else 'conflict', execution=result,
-                        error='' if applied else result.get('message') or '官方业务结果尚未核实，请查询原目标，不重复提交。',
-                        category=result.get('category', 'verification') if not applied else '')
+                self._library_execution_result(row, scope, operation, result)
                 return self.public(row)
             if row['command']['operation'] in {'survey_save','survey_publish'}:
                 result=self.surveys.execute(row)

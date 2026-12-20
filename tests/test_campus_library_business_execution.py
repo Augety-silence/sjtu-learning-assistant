@@ -1,17 +1,24 @@
 """固定用户目标的产品 AI 入口、业务边界和持久去重。"""
 import json
+import sqlite3
 from copy import deepcopy
+from types import SimpleNamespace
 
 import pytest
 
 from sjtu_learning_assistant.campus_library_business_execution import (
-    MARKER, SCOPE, CampusLibraryBusinessExecution, build_prompt, guard, read_target, record_result, register,
+    MARKER, SCOPE, CampusLibraryBusinessExecution, build_prompt, guard, is_existing_booking_scope,
+    read_target, record_result, register,
 )
 from sjtu_learning_assistant.campus_web import CampusWebError
 
 
 TARGET = dict(scenario='library_today_reserve', date='2030-01-02', start='10:00', end='10:30')
 ARGS = dict(date=TARGET['date'], start_time='10:00', end_time='10:30', seat='TEST-A-001')
+EXACT = dict(ARGS, area='TEST-A', seat_id='101', area_id='201')
+RETRY = dict(TARGET, seat=EXACT['seat'], area=EXACT['area'], seat_id='101', area_id='201',
+             original_request_id='c' * 32, authorization_ref='library-user-retry-20261220-1719')
+NONCE = 'd' * 32
 
 
 def setup_reads(root, scope):
@@ -35,8 +42,19 @@ def test_marker_is_independent_and_exact(tmp_path):
     assert read_target(tmp_path) is None
     (tmp_path / MARKER).write_text(json.dumps(TARGET))
     assert read_target(tmp_path) == TARGET
-    assert 'library_seat（libseat.sjtu.edu.cn）' in build_prompt(TARGET)
-    assert 'action=bookings' in build_prompt(TARGET) and '不能延长' in build_prompt(TARGET)
+    assert '2030-01-02 10:00–10:30' in build_prompt(TARGET)
+    assert 'campus_library_query' not in build_prompt(TARGET)
+
+
+@pytest.mark.parametrize('change', [dict(original_request_id='bad'), dict(authorization_ref='bad'),
+    dict(scenario='library_today_query'), dict(seat_id='bad'), dict(area_id=''), dict(booking_id='123')])
+def test_retry_marker_rejects_incomplete_or_wrong_scenario(tmp_path, change):
+    (tmp_path / MARKER).write_text(json.dumps(dict(RETRY, **change)))
+    assert read_target(tmp_path) is None
+    incomplete = dict(RETRY)
+    incomplete.pop('authorization_ref')
+    (tmp_path / MARKER).write_text(json.dumps(incomplete))
+    assert read_target(tmp_path) is None
 
 
 @pytest.mark.parametrize('operation,args', [
@@ -45,6 +63,7 @@ def test_marker_is_independent_and_exact(tmp_path):
     ('propose', dict(site='library_seat', operation='click')),
     ('library_query', dict(action='bookings', date='2030-01-01')),
     ('library_query', dict(action='bookings', date=TARGET['date'], booking_id='123')),
+    ('library_query', dict(action='bookings', date=TARGET['date'], profile='different')),
     ('library_reserve', dict(ARGS, end_time='11:00')),
 ])
 def test_private_business_session_blocks_wrong_routes_dates_and_mutations(tmp_path, operation, args):
@@ -109,8 +128,8 @@ def test_exact_marker_completes_request_targets_without_filtering_my_bookings(tm
     guard(tmp_path, 'session', 'library_reserve', reserve)
     assert reserve['area'] == target['area'] and reserve['seat'] == target['seat']
     prompt = build_prompt(target)
-    assert 'area=B200-中区（M）' in prompt and 'seat=TEST-A-001' in prompt
-    assert '分页只遍历同一区域' in prompt and '不再询问是否继续查询' in prompt
+    assert 'B200-中区（M）' in prompt and 'TEST-A-001' in prompt
+    assert 'area=' not in prompt and 'seat=' not in prompt
 
 
 @pytest.mark.parametrize('changes', [dict(area='C200-东区（E）'), dict(seat='TEST-A-002')])
@@ -161,6 +180,95 @@ def driver(tmp_path, target=TARGET):
     bridge = Bridge()
     value = CampusLibraryBusinessExecution(tmp_path, bridge)
     return value, bridge
+
+
+def test_retry_is_registered_by_host_before_real_ai_and_kept_private(tmp_path):
+    value, bridge = driver(tmp_path, RETRY)
+    calls = []
+    prepared = dict(EXACT, revision='a' * 24, owner_fingerprint='b' * 64)
+    def prepare(profile, **args):
+        calls.append(('prepare', profile, args))
+        return prepared
+    def authorize(profile, **args):
+        calls.append(('authorize', profile, args))
+        assert not bridge.calls
+        return dict(authorization_nonce=NONCE, status='authorized')
+    def bind(*args, **kwargs):
+        calls.append(('bind', args, kwargs))
+        assert not bridge.calls
+    value.bind_broker(SimpleNamespace(library=SimpleNamespace(prepare_reserve=prepare,
+        register_reserve_retry_authorization=authorize), bind_library_retry_authorization=bind))
+    task = value('test_ai_library_business_start', {}, SCOPE)
+    assert [row[0] for row in calls] == ['prepare', 'authorize', 'bind']
+    assert calls[1][2]['trusted_host'] is True
+    assert calls[1][2]['original_request_id'] == RETRY['original_request_id']
+    assert calls[2][1] == (task['session_id'], 'default', EXACT, NONCE)
+    status = value('test_ai_library_business_status', dict(task_id=task['task_id']), SCOPE)
+    public = json.dumps(dict(task=task, status=status, prompt=bridge.calls))
+    assert NONCE not in public and RETRY['authorization_ref'] not in public
+    assert RETRY['original_request_id'] not in public
+    assert '帮我预约' in bridge.calls[0]['content']
+    assert 'propose_campus_library_reserve' not in bridge.calls[0]['content']
+
+
+def test_retry_without_trusted_broker_never_starts_ai(tmp_path):
+    value, bridge = driver(tmp_path, RETRY)
+    with pytest.raises(CampusWebError):
+        value('test_ai_library_business_start', {}, SCOPE)
+    assert not bridge.calls and not value.tasks
+
+
+def test_real_application_acceptance_business_receives_its_broker(tmp_path, monkeypatch):
+    import httpx._client
+    from sjtu_learning_assistant.campus_web_acceptance import CampusAIAcceptance
+    from sjtu_learning_assistant.campus_web_automation import CampusWebBroker
+    monkeypatch.setattr(httpx._client, 'get_environment_proxies', lambda: {})
+    acceptance = CampusAIAcceptance(tmp_path, Bridge())
+    broker = CampusWebBroker(tmp_path, lambda: pytest.fail('不访问网页'), acceptance_provider=acceptance)
+    try:
+        assert acceptance.library_verification.business.broker is broker
+    finally:
+        broker.vault.close()
+
+
+def test_cancel_requires_persisted_success_for_exact_test_booking_and_owner(tmp_path):
+    target = dict(TARGET, scenario='library_today_cancel', booking_id='987654',
+                  **{k: EXACT[k] for k in ('seat', 'area', 'seat_id', 'area_id')})
+    value, bridge = driver(tmp_path, target)
+    prepared = dict(EXACT, booking_id=target['booking_id'], owner_fingerprint='b' * 64)
+    library = SimpleNamespace(prepare_cancel=lambda *args, **kw: prepared,
+                              _scope=lambda *args: 'fixture-scope')
+    value.bind_broker(SimpleNamespace(library=library))
+    directory = tmp_path / 'library-capabilities'
+    directory.mkdir()
+    with sqlite3.connect(directory / 'operations.sqlite3') as db:
+        db.execute('CREATE TABLE operations(scope TEXT,command TEXT,result TEXT)')
+        db.execute('CREATE TABLE reserve_retry_attempts(scope TEXT,command TEXT,result TEXT)')
+        result = dict(status='verified', verified=True, reserved=True, booking_id='987654')
+        # 原来的其他时段即使成功，也不能授予取消权限。
+        db.execute('INSERT INTO operations VALUES(?,?,?)', ('fixture-scope',
+            json.dumps(dict(prepared, start_time='11:00')), json.dumps(result)))
+    with pytest.raises(CampusWebError):
+        value('test_ai_library_business_start', {}, SCOPE)
+    assert not bridge.calls
+    with sqlite3.connect(directory / 'operations.sqlite3') as db:
+        db.execute('INSERT INTO reserve_retry_attempts VALUES(?,?,?)',
+            ('fixture-scope', json.dumps(prepared), json.dumps(result)))
+    task = value('test_ai_library_business_start', {}, SCOPE)
+    assert '取消刚刚预约' in bridge.calls[0]['content']
+    assert target['booking_id'] in bridge.calls[0]['content']
+    assert 'propose_campus_library_cancel' not in bridge.calls[0]['content']
+    assert '预约号 987654' in bridge.calls[0]['content']
+    register(tmp_path, 'cancel-exact', target)
+    with pytest.raises(CampusWebError):
+        guard(tmp_path, 'cancel-exact', 'library_cancel', prepared)
+    setup_reads(tmp_path, 'cancel-exact')
+    guard(tmp_path, 'cancel-exact', 'library_cancel', prepared)
+    with pytest.raises(CampusWebError):
+        guard(tmp_path, 'cancel-exact', 'library_cancel', dict(prepared, booking_id='123'))
+    with pytest.raises(CampusWebError):
+        guard(tmp_path, 'cancel-exact', 'library_reserve', prepared)
+    assert task['started']
 
 
 def test_product_ai_query_then_reserve_uses_separate_sessions_without_restart(tmp_path):
@@ -245,12 +353,153 @@ def test_product_prompt_keeps_exact_business_scope_and_concise_final_response(tm
     value, bridge = driver(tmp_path, target)
     value('test_ai_library_business_start', {}, SCOPE)
     prompt = bridge.calls[0]['content']
-    assert 'date=2030-01-02' in prompt and 'action=bookings' in prompt
-    assert '最终只用2–3句回答' in prompt and '业务状态和预约编号' in prompt
-    assert '不展示verified、auth_verified、JSON' in prompt
-    assert '不得提议更换或延长时段，不询问是否继续' in prompt
+    assert '2030-01-02' in prompt and '图书馆座位' in prompt
+    assert not any(value in prompt for value in ('campus_library_', 'verified', 'action=', 'seat_id', 'area_id'))
     if scenario == 'library_today_reserve':
-        assert '10:00–10:30' in prompt and 'area=B200-中区（M）' in prompt and 'seat=TEST-A-001' in prompt
-        assert '具体不可约规则' in prompt and '是否提交、是否改变已有预约' in prompt
+        assert '10:00–10:30' in prompt and 'B200-中区（M）' in prompt and 'TEST-A-001' in prompt
+        assert '已授权这次预约' in prompt and '保留原有预约' in prompt
     else:
-        assert '本轮只查询，不创建或修改任何预约' in prompt
+        assert '查看' in prompt and '帮我预约' not in prompt
+
+
+def test_user_authorized_existing_end_preserves_exact_target_without_retry_or_creation(tmp_path):
+    target = dict(TARGET, scenario='library_today_end', booking_id='987654',
+                  **{k: EXACT[k] for k in ('seat', 'area', 'seat_id', 'area_id')})
+    value, bridge = driver(tmp_path, target)
+    prepared = dict(EXACT, booking_id='987654', cancellation_mode='end_early', endable=True)
+    value.bind_broker(SimpleNamespace(library=SimpleNamespace(prepare_cancel=lambda *a, **kw: prepared)))
+    task = value('test_ai_library_business_start', {}, SCOPE)
+    assert read_target(tmp_path) == target
+    assert '提前结束' in bridge.calls[0]['content'] and '保留其他预约' in bridge.calls[0]['content']
+    register(tmp_path, 'end-owned', target)
+    setup_reads(tmp_path, 'end-owned')
+    guard(tmp_path, 'end-owned', 'library_cancel', dict(EXACT, booking_id='987654'))
+    with pytest.raises(CampusWebError):
+        guard(tmp_path, 'end-owned', 'library_cancel', dict(EXACT, booking_id='123'))
+    with pytest.raises(CampusWebError):
+        guard(tmp_path, 'end-owned', 'library_reserve', dict(EXACT))
+    assert task['started'] and not (tmp_path / 'library-capabilities').exists()
+
+
+@pytest.mark.parametrize('change', [dict(endable=False), dict(cancellation_mode='cancel'), dict(seat='TEST-A-002')])
+def test_existing_end_never_starts_ai_when_official_target_or_end_permission_differs(tmp_path, change):
+    target = dict(TARGET, scenario='library_today_end', booking_id='987654',
+                  **{k: EXACT[k] for k in ('seat', 'area', 'seat_id', 'area_id')})
+    value, bridge = driver(tmp_path, target)
+    prepared = dict(EXACT, booking_id='987654', endable=True, cancellation_mode='end_early')
+    prepared.update(change)
+    value.bind_broker(SimpleNamespace(library=SimpleNamespace(prepare_cancel=lambda *a, **kw: prepared)))
+    with pytest.raises(CampusWebError):
+        value('test_ai_library_business_start', {}, SCOPE)
+    assert not bridge.calls
+
+
+EXISTING = dict(TARGET, scenario='library_today_existing', booking_id='987654',
+                **{key: EXACT[key] for key in ('seat', 'area', 'seat_id', 'area_id')})
+
+
+def existing_bookings():
+    return dict(action='bookings', status='ready', date=TARGET['date'], verified=True,
+                auth_verified=True, complete_verified=True, source='library_platform_api', has_more=False,
+                items=[dict(EXACT, booking_id='987654', business_status='approved', ended=False)])
+
+
+@pytest.mark.parametrize('scenario', ['library_today_reserve', 'library_today_existing'])
+@pytest.mark.parametrize('with_availability', [False, True])
+def test_unique_existing_reservation_needs_no_availability_or_new_authorization(tmp_path, scenario, with_availability):
+    target = dict(EXISTING, scenario=scenario)
+    if scenario == 'library_today_reserve':
+        target.pop('booking_id')
+    register(tmp_path, 'existing', target)
+    record_result(tmp_path, 'existing', 'library_query', existing_bookings())
+    if with_availability:
+        record_result(tmp_path, 'existing', 'library_query', dict(action='availability',
+                      verified=True, auth_verified=True, items=[dict(EXACT, available=False)]))
+    guard(tmp_path, 'existing', 'library_reserve', dict(EXACT))
+    assert not (tmp_path / 'library-capabilities').exists()
+
+
+@pytest.mark.parametrize('changes', [dict(status='unknown'), dict(verified=False), dict(auth_verified=False),
+    dict(complete_verified=False), dict(source='web_click'), dict(has_more=True), dict(has_more=None),
+    dict(date='2030-01-03')])
+def test_existing_target_requires_latest_complete_authenticated_official_read(tmp_path, changes):
+    register(tmp_path, 'existing', EXISTING)
+    record_result(tmp_path, 'existing', 'library_query', existing_bookings())
+    record_result(tmp_path, 'existing', 'library_query', dict(existing_bookings(), **changes))
+    with pytest.raises(CampusWebError):
+        guard(tmp_path, 'existing', 'library_reserve', dict(EXACT))
+    assert not (tmp_path / 'library-capabilities').exists()
+
+
+@pytest.mark.parametrize('changes', [dict(booking_id='123'), dict(booking_id='0'), dict(date='2030-01-03'),
+    dict(start_time='11:00'), dict(end_time='11:30'), dict(seat='TEST-A-002'), dict(seat_id='102'),
+    dict(area_id='202'), dict(business_status='ended'), dict(business_status='rejected'), dict(ended=True)])
+def test_existing_target_rejects_inexact_or_invalid_booking(tmp_path, changes):
+    register(tmp_path, 'existing', EXISTING)
+    records = existing_bookings()
+    records['items'][0].update(changes)
+    record_result(tmp_path, 'existing', 'library_query', records)
+    with pytest.raises(CampusWebError):
+        guard(tmp_path, 'existing', 'library_reserve', dict(EXACT))
+    assert not (tmp_path / 'library-capabilities').exists()
+
+
+@pytest.mark.parametrize('duplicate_changes', [{}, dict(booking_id='123', business_status='rejected')])
+def test_existing_target_does_not_filter_duplicates_into_unique_success(tmp_path, duplicate_changes):
+    register(tmp_path, 'existing', EXISTING)
+    records = existing_bookings()
+    records['items'].append(dict(records['items'][0], **duplicate_changes))
+    record_result(tmp_path, 'existing', 'library_query', records)
+    with pytest.raises(CampusWebError):
+        guard(tmp_path, 'existing', 'library_reserve', dict(EXACT))
+
+
+@pytest.mark.parametrize('operation,args', [('library_query', dict(EXACT, action='availability')),
+    ('library_cancel', dict(EXACT, booking_id='987654')),
+    ('library_reserve', dict(EXACT, authorization_nonce='a' * 32)),
+    ('library_reserve', dict(EXACT, original_request_id='a' * 32))])
+def test_existing_scope_never_accepts_new_write_retry_or_cancel(tmp_path, operation, args):
+    register(tmp_path, 'existing', EXISTING)
+    record_result(tmp_path, 'existing', 'library_query', existing_bookings())
+    with pytest.raises(CampusWebError):
+        guard(tmp_path, 'existing', operation, args)
+    assert not (tmp_path / 'library-capabilities').exists()
+
+
+@pytest.mark.parametrize('missing', ['booking_id', 'seat', 'area', 'seat_id', 'area_id'])
+def test_existing_marker_requires_all_fixed_target_fields(tmp_path, missing):
+    target = dict(EXISTING)
+    target.pop(missing)
+    (tmp_path / MARKER).write_text(json.dumps(target))
+    assert read_target(tmp_path) is None
+
+
+def test_existing_host_scope_is_private_and_uses_normal_product_ai(tmp_path):
+    value, bridge = driver(tmp_path, EXISTING)
+    assert read_target(tmp_path) == EXISTING
+    assert not is_existing_booking_scope(tmp_path, 'unknown')
+    task = value('test_ai_library_business_start', {}, SCOPE)
+    assert is_existing_booking_scope(tmp_path, task['session_id'])
+    assert not is_existing_booking_scope(tmp_path, SCOPE)
+    prompt = bridge.calls[0]['content']
+    assert '帮我预约' in prompt and '本人已有预约号 987654' in prompt
+    assert '不取消、不重复提交' in prompt
+    assert not any(token in prompt for token in ('propose_campus', 'library_today_existing', 'authorization_nonce'))
+    record_result(tmp_path, task['session_id'], 'library_reserve', dict(EXACT, status='verified',
+        existing_booking=True, reserved=True, submitted=False, verified=True, auth_verified=True,
+        complete_verified=True, business_status='approved', booking_id='987654', source='library_platform_api',
+        token='private-token', uuid='private-uuid', owner_fingerprint='private-owner'))
+    result = value('test_ai_library_business_status', dict(task_id=task['task_id']), SCOPE)
+    row = result['execution_results'][0]
+    assert row['existing_booking'] and row['auth_verified'] and row['complete_verified']
+    assert row['submitted'] is False and row['seat_id'] == '101' and row['area_id'] == '201'
+    assert 'private-' not in json.dumps(result)
+    with pytest.raises(CampusWebError):
+        value('test_ai_library_business_confirm', dict(task_id=task['task_id']), SCOPE)
+    assert len(bridge.calls) == 1 and not (tmp_path / 'library-capabilities').exists()
+
+
+def test_existing_marker_cannot_install_retry_authorization(tmp_path):
+    (tmp_path / MARKER).write_text(json.dumps(dict(EXISTING, original_request_id='a' * 32,
+                                                authorization_ref='host-retry-fixture')))
+    assert read_target(tmp_path) is None

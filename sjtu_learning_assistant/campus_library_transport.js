@@ -10,9 +10,12 @@ const rows = x => Array.isArray(x) ? x.filter(v => v && typeof v === 'object' &&
 const validDate = x => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x) &&
   !Number.isNaN(Date.parse(x+'T00:00:00Z')) && new Date(x+'T00:00:00Z').toISOString().slice(0,10) === x;
 const validTime = x => typeof x === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(x);
-for (const key of ['date','start_time','end_time','seat','area','booking_id','seat_id','area_id','revision','owner_fingerprint','topic']) {
+for (const key of ['date','start_time','end_time','seat','area','booking_id','seat_id','area_id','revision','owner_fingerprint','booking_fingerprint','topic','cancellation_mode']) {
   if (request[key] !== undefined && (typeof request[key] !== 'string' || request[key].length > 200 || /[\u0000-\u001f]/.test(request[key]))) return bad('图书馆参数无效。');
 }
+if(request.cancellation_mode!==undefined && !['','cancel','end_early','delete'].includes(request.cancellation_mode))return bad('取消方式无效。');
+if(request.cancellation_mode==='delete')request.cancellation_mode='cancel';
+if(request.booking_fingerprint!==undefined && !/^[a-f0-9]{64}$/.test(request.booking_fingerprint))return bad('预约核验信息无效。');
 if (request.date !== undefined && !validDate(request.date)) return bad('图书馆日期无效。');
 if (['availability','reserve'].includes(action) && (!validDate(request.date) || !validTime(request.start_time) ||
     !validTime(request.end_time) || request.end_time <= request.start_time)) return bad('请提供完整日期和起止时间。');
@@ -37,7 +40,50 @@ try { const stored=JSON.parse(sessionStorage.getItem('userInfo') || 'null');
 } catch {}
 const hash = async value => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),
   byte=>byte.toString(16).padStart(2,'0')).join('');
-const api = async (path,{body,write=false,omitToken=false}={}) => {
+const safeUnknownReason = value => {
+  if(typeof value!=='string' || value.length>2000 || /^\s*[\[{]|"[^"\n]{1,80}"\s*:/.test(value))return '';
+  let clean=value.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,' ')
+    .replace(/<[^>]*>/g,' ').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g,' ')
+    .replace(/\b(?:https?:\/\/|ftp:\/\/|file:\/\/|javascript:|data:|www\.)[^\s<>'"（）()，。；;]+/gi,'[已隐藏]')
+    .replace(/[A-Z0-9.!#$%&'*+\/=?^_`{|}~-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,'[已隐藏]')
+    .replace(/\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}(?:\.[A-Za-z0-9_-]{5,})?\b/g,'[已隐藏]')
+    .replace(/\bBearer\s+[^\s,，;；]+/gi,'[已隐藏]')
+    .replace(/(?:用户(?:名)?|预约人|姓名|账户(?:名)?)\s*(?:[:：=]|为|是)?\s*[\u4e00-\u9fff·]{2,8}?(?=[，,。；;\s]|已|尚|仍|当前|未|不能|不允许|预约|$)/g,'[已隐藏]')
+    .replace(/(?:cookie|set-cookie|(?:access|refresh|id)[_-]?token|token|authorization|password|passwd|secret|api[_-]?key|session(?:id)?|ticket|signature|accno|logonname|jaccount|user[_-]?id|username|owner|real[_-]?name|email|邮箱|姓名|预约人|用户名|学号|工号|手机号|电话|身份证(?:号)?)\s*[:：=]\s*(?:"[^"\n]*"|'[^'\n]*'|\[[^\]]*\]|[^\s,，;；<>{}\[\]]+)/gi,'[已隐藏]')
+    .replace(/\bsynthetic[-_][A-Za-z0-9_-]+\b/gi,'[已隐藏]')
+    .replace(/[A-Za-z0-9_+=\/-]{20,}/g,'[已隐藏]')
+    .replace(/\d{4,}/g,'[已隐藏]')
+    .replace(/\[已隐藏\]/g,' ').replace(/\s+/g,' ').replace(/^[\s,，;；:.：…-]+|[\s,，;；:.：…-]+$/g,'');
+  if(!clean || !/[\u4e00-\u9fff]/.test(clean) && !/reservation|booking|seat|unavailable|invalid|denied|quota|limit|failed|error|credit|permission|not allowed|cannot|conflict|finish|sign.?out|reject/i.test(clean))return '';
+  return clean.slice(0,150)+(clean.length>150?'…':'');
+};
+const rejectionMessage = value => {
+  const message=typeof value==='string'?value.slice(0,2000):'';
+  // Known reasons use fixed wording; other business text is bounded and
+  // stripped of names, identifiers, credentials and raw response payloads.
+  if(/信用分|诚信分|信用积分|信誉分|积分不足|违约次数|黑名单/.test(message))return '官网拒绝：当前信用或违约记录不符合预约要求。';
+  if(/未完成.{0,12}预约|预约.{0,12}未完成|尚有.{0,12}未完成/.test(message))return '官网拒绝：当前仍有未完成的预约。';
+  if(/未签退|尚未签退|未退座|未完成签退/.test(message))return '官网拒绝：存在尚未签退的预约。';
+  if(/使用中|正在使用|仍在使用|生效中/.test(message))return '官网拒绝：当前仍有使用中的预约。';
+  if(/未结束.{0,12}预约|预约.{0,12}未结束|尚有.{0,12}预约|尚未结束/.test(message))return '官网拒绝：当前仍有未结束的预约。';
+  if(/当日|当天|每日|每天/.test(message) && /累计|累积|总时长|合计/.test(message) && /时长|时间|小时|分钟/.test(message))
+    return '官网拒绝：本次预约不符合当日累计时长限制。';
+  if(/每天只能|每日只能|每天最多|每日最多|一天只能|当日.{0,12}(只能|最多)|每日.{0,12}(次数|数量)|每天.{0,12}(次数|数量)/.test(message))
+    return '官网拒绝：本次预约不符合每日预约次数或数量限制。';
+  if(/时间间隔|预约间隔|间隔.{0,12}(分钟|小时)|预约.{0,12}间隔/.test(message))return '官网拒绝：与已有预约的时间间隔不符合规则。';
+  if(/验证码|验证.{0,6}(错误|失败|无效|过期)|captcha/i.test(message))return '官网拒绝：验证码未通过或需要重新验证。';
+  if(/加密|解密|密文|公钥|encrypt|decrypt/i.test(message))return '官网拒绝：预约加密参数未通过校验。';
+  if(/参数.{0,6}(错误|无效|异常|不正确|缺失)|缺少.{0,8}参数|参数校验|invalid parameter/i.test(message))return '官网拒绝：预约请求参数未通过校验。';
+  if(/用途|预约主题|使用主题|预约目的|testName|resvTheme/i.test(message))return '官网拒绝：预约用途不符合要求或尚未填写。';
+  if(/已有.{0,12}预约|重复预约|同一时间|时间.{0,12}冲突|预约.{0,12}冲突/.test(message))return '官网拒绝：所选时间与已有预约冲突。';
+  if(/预约次数|预约数量|预约上限|最多.{0,12}预约|已达.{0,12}上限/.test(message))return '官网拒绝：已达到预约次数或数量上限。';
+  if(/最[短少].{0,12}(分钟|时间|时长)|预约.{0,12}时长|时间.{0,12}范围/.test(message))return '官网拒绝：所选时段不符合预约时长或时间范围规则。';
+  if(/未开放|不开放|闭馆|不在.{0,12}开放|预约.{0,12}截止/.test(message))return '官网拒绝：所选时段当前未开放预约。';
+  if(/权限|无权|身份|角色/.test(message))return '官网拒绝：当前身份或权限不符合预约规则。';
+  const clean=safeUnknownReason(value);if(clean)return '官网拒绝：'+clean;
+  return '官网明确拒绝本次请求，尚未获得可展示的具体业务原因。';
+};
+const api = async (path,{body,write=false,omitToken=false,requireZero=false}={}) => {
   const wait=Math.max(0,throttle.nextAt-Date.now());
   if(wait) await new Promise(resolve=>{const done=()=>{clearTimeout(delay);controller.signal.removeEventListener('abort',done);resolve()};
     const delay=setTimeout(done,wait);controller.signal.addEventListener('abort',done,{once:true})});
@@ -59,10 +105,19 @@ const api = async (path,{body,write=false,omitToken=false}={}) => {
   const bytes=new Uint8Array(length);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length}
   let output;try{output=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes))}catch{throw {category:'invalid_response'}}
   if(!output || typeof output!=='object' || Array.isArray(output)) throw {category:'invalid_response'};
-  if([300,302,401,403].includes(output.code)) throw {category:'authentication'};
-  if(![0,200].includes(output.code) && (Number(output.code)===429 || /请求[过太]?于?频繁|操作[过太]?于?频繁|too many requests|rate.?limit/i.test(output.message || output.msg || '')))
-    throw {category:'rate_limited',retry_after_seconds:60};
-  if(![0,200].includes(output.code)) throw {category:'rejected'};
+  const code=typeof output.code==='number' && Number.isSafeInteger(output.code)?output.code:
+    typeof output.code==='string' && /^\d{1,6}$/.test(output.code)?Number(output.code):undefined;
+  if(code===undefined)throw {category:'invalid_response'};
+  const rejection={business_rejected:true,rejection_verified:write,request_write:write,
+    official_code:code>=0 && code<=999999?code:undefined};
+  if([300,302,401,403].includes(code)) throw {...rejection,category:'authentication',
+    message:'官网拒绝：当前登录状态尚未通过核验。'};
+  if(![0,200].includes(code) && (code===429 || /请求[过太]?于?频繁|操作[过太]?于?频繁|too many requests|rate.?limit/i.test(output.message || output.msg || '')))
+    throw {...rejection,category:'rate_limited',retry_after_seconds:60,
+      message:'官网拒绝：请求频率受到限制，需等待冷却后重试。'};
+  if(![0,200].includes(code)) throw {...rejection,category:'rejected',
+    message:rejectionMessage(output.message || output.msg)};
+  if(requireZero && code!==0)throw {category:'invalid_response'};
   return output;
 };
 const authenticate=async()=>{
@@ -98,31 +153,41 @@ const booking = async raw => {
   const device=devices[0], start=shanghai(raw.resvBeginTime), end=shanghai(raw.resvEndTime);
   if(start.date!==end.date || !short(device.devName))throw {category:'invalid_response'};
   const mine=raw.logonName===user.logonName;
+  const ended=Boolean(Number(raw.resvStatus)&128);
+  // 官网普通列表的提前结束判据；不调用特殊列表的 endReserve。
+  const allowEndEarly=[undefined,null,false,0,'0','false'].includes(globalThis.g?.isCloseEndEarly);
+  const endable=mine && id(raw.appAccNo)===id(user.accNo) && raw.endEarly===true && allowEndEarly && !ended;
+  const cancellable=mine && Number.isInteger(Number(raw.resvStatus)) && !(Number(raw.resvStatus)&4) && !ended;
+  let actualEnd;
+  if(raw.resvEndRealTime!==undefined && raw.resvEndRealTime!==null && raw.resvEndRealTime!=='' && raw.resvEndRealTime!==0)
+    actualEnd=shanghai(raw.resvEndRealTime);
   const value={booking_id:id(raw.resvId),date:start.date,start_time:start.time,end_time:end.time,seat:short(device.devName),
     seat_id:id(device.devId),area:short(device.roomName),area_id:id(device.roomId),status:statusLabels.filter(([bit])=>Number(raw.resvStatus)&bit).map(([,label])=>label).join('，'),status_code:Number(raw.resvStatus),
     booking_status:statusLabels.filter(([bit])=>Number(raw.resvStatus)&bit).map(([,label])=>label).join('，'),business_status:statusOf(Number(raw.resvStatus)),
-    cancellable:mine && Number.isInteger(Number(raw.resvStatus)) && !(Number(raw.resvStatus)&4) && !(Number(raw.resvStatus)&128),owner_fingerprint:owner};
-  value.revision=(await hash(JSON.stringify([owner,id(raw.uuid),id(raw.resvId),raw.resvStatus,start.epoch,end.epoch,id(device.devId),raw.logonName]))).slice(0,24);
+    cancellable,endable,ended,cancellation_mode:endable?'end_early':cancellable?'cancel':'',
+    ...(actualEnd?{actual_end_date:actualEnd.date,actual_end_time:actualEnd.time}:{}),owner_fingerprint:owner,
+    booking_fingerprint:await hash(JSON.stringify([owner,id(raw.uuid),id(raw.resvId)]))};
+  value.revision=(await hash(JSON.stringify([owner,id(raw.uuid),id(raw.resvId),raw.resvStatus,start.epoch,end.epoch,id(device.devId),raw.logonName,endable,cancellable,actualEnd?.epoch]))).slice(0,24);
   return {value,raw};
 };
 const today=()=>new Date(Date.now()+8*3600000).toISOString().slice(0,10);
-const bookings=async target=>{
+const bookings=async(target,collectAll=false)=>{
   const begin=request.date || today(), end=request.date || new Date(Date.parse(begin+'T00:00:00Z')+30*86400000).toISOString().slice(0,10);
-  let current=target?1:page, pageSize=target?50:limit, total=0, scanned=0, complete=false;const all=[];let found;
+  let current=target||collectAll?1:page, pageSize=target||collectAll?50:limit, total=0, scanned=0, complete=false;const all=[];let found;
   // 指定编号最多读取10页；不能从截断范围推断不存在。
-  for(let round=0;round<(target?10:1);round++){
+  for(let round=0;round<(target||collectAll?10:1);round++){
     const qs=new URLSearchParams({beginDate:begin,endDate:end,needStatus:'0',page:String(current),pageNum:String(pageSize),orderKey:'gmt_create',orderModel:'desc'});
     const response=await api('/ic-web/reserve/resvInfo?'+qs);
     if(!Array.isArray(response.data) || !Number.isInteger(Number(response.count)) || Number(response.count)<0)throw {category:'invalid_response'};
     if(rows(response.data).length!==response.data.length)throw {category:'invalid_response'};
     total=Number(response.count);scanned+=response.data.length;
     for(const raw of rows(response.data)){const parsed=await booking(raw);if(parsed){all.push(parsed.value);if(parsed.value.booking_id===target)found=parsed}}
-    complete=Boolean(current*pageSize>=total && (target || page===1));if(found || current*pageSize>=total)break;current++;
+    complete=Boolean(current*pageSize>=total && (target || collectAll || page===1));if(found || current*pageSize>=total)break;current++;
   }
   const selected=target?all.filter(row=>row.booking_id===target):all;
-  return {status:'ready',verified:true,auth_verified:true,items:selected,page:target?1:page,limit:pageSize,total,
+  return {status:'ready',verified:true,auth_verified:true,items:selected,page:target||collectAll?1:page,limit:pageSize,total,
     has_more:current*pageSize<total,complete_verified:complete,absence_verified:Boolean(target && !found && complete),
-    coverage:{begin_date:begin,end_date:end,status_mask:0,account_verified:true,scanned_rows:scanned,first_page:target?1:page,last_page:current},found};
+    coverage:{begin_date:begin,end_date:end,status_mask:0,account_verified:true,scanned_rows:scanned,first_page:target||collectAll?1:page,last_page:current},found};
 };
 const areaMenu=async()=>{
   const value=await api('/ic-web/seatMenu');if(!Array.isArray(value.data))throw {category:'invalid_response'};
@@ -132,14 +197,28 @@ const areaMenu=async()=>{
   if(!areas.length)throw {category:'invalid_response'};return areas;
 };
 const availability=async()=>{
-  const areas=await areaMenu();let selected=request.area?areas.filter(row=>row.area===request.area || row.area_id===request.area):areas.slice(0,1);
+  const areas=await areaMenu();let selected=request.area_id?areas.filter(row=>row.area_id===request.area_id):
+    request.area?areas.filter(row=>row.area===request.area || row.area_id===request.area):areas.slice(0,1);
+  if(request.area && request.area_id)selected=selected.filter(row=>row.area===request.area || row.area_id===request.area);
   if(selected.length!==1)return {status:'failed',verified:false,submitted:false,category:'invalid_params',message:'请使用区域菜单中的准确区域。',areas};
-  const area=selected[0], qs=new URLSearchParams({sysKind:'8',resvDates:request.date.replaceAll('-',''),roomIds:area.area_id,page:String(page),pageSize:String(limit)});
-  const response=await api('/ic-web/reserve?'+qs);if(!Array.isArray(response.data))throw {category:'invalid_response'};
+  const area=selected[0],targeted=Boolean(request.seat || request.seat_id),pageSize=targeted?50:limit;
+  let current=targeted?1:page,total=0,complete=false,hasMore=false;const records=[];
+  for(let round=0;round<(targeted?10:1);round++){
+    const qs=new URLSearchParams({sysKind:'8',resvDates:request.date.replaceAll('-',''),roomIds:area.area_id,page:String(current),pageSize:String(pageSize)});
+    const response=await api('/ic-web/reserve?'+qs);
+    if(!Array.isArray(response.data) || rows(response.data).length!==response.data.length)throw {category:'invalid_response'};
+    const counted=Number(response.count);if(response.count!==undefined && (!Number.isInteger(counted)||counted<0))throw {category:'invalid_response'};
+    total=response.count===undefined?Math.max(total,(current-1)*pageSize+response.data.length):counted;
+    records.push(...response.data);
+    hasMore=response.count===undefined?response.data.length>=pageSize:current*pageSize<total;
+    complete=!hasMore && (targeted || page===1);
+    if(!hasMore || request.seat_id && records.some(row=>id(row.devId)===request.seat_id && (!request.seat || short(row.devName)===request.seat)))break;
+    current++;
+  }
   const begin=Date.parse(request.date+'T'+request.start_time+':00+08:00'),end=Date.parse(request.date+'T'+request.end_time+':00+08:00'),duration=(end-begin)/60000;
   const items=[];
-  for(const raw of rows(response.data)){
-    if(!id(raw.devId) || !short(raw.devName) || request.seat && short(raw.devName)!==request.seat)continue;
+  for(const raw of records){
+    if(!id(raw.devId) || !short(raw.devName) || request.seat && short(raw.devName)!==request.seat || request.seat_id && id(raw.devId)!==request.seat_id)continue;
     const scalar=x=>x===null || ['number','boolean','string'].includes(typeof x)?typeof x==='string'?short(x):x:null;
     const minutes=x=>['number','string'].includes(typeof x) && x!=='' && Number.isFinite(Number(x)) && Number(x)>=0?Number(x):null;
     const reasons=[],windows=rows(raw.openTimes);
@@ -160,15 +239,24 @@ const availability=async()=>{
     for(const busy of rows(raw.resvInfo)){let a,b;try{a=shanghai(busy.startTime).epoch;b=shanghai(busy.endTime).epoch}catch{available=false;reasons.push('官网占用时段无法核验');break}
       if(a<end && b>begin){available=false;reasons.push('所选时间与已有占用冲突')}}
     const value={date:request.date,start_time:request.start_time,end_time:request.end_time,seat:short(raw.devName),seat_id:id(raw.devId),
-      area:area.area,area_id:area.area_id,rule_id:id(rule?.ruleId),available,owner_fingerprint:owner,
+      area:area.area,area_id:area.area_id,rule_id:id(rule?.ruleId),
+      rule_limit:rule?.limit!==undefined && Number.isInteger(Number(rule.limit))?Number(rule.limit):null,
+      available:available===true,owner_fingerprint:owner,
       availability_reasons:[...new Set(reasons)],min_reservation_minutes:minutes(rule?.minResvTime),max_reservation_minutes:minutes(rule?.maxResvTime),
       only_view:scalar(raw.onlyView),open_windows:windows.slice(0,50).map(t=>({start_time:scalar(t.openStartTime),end_time:scalar(t.openEndTime),open_limit:scalar(t.openLimit)}))};
-    value.revision=(await hash(JSON.stringify([owner,request.date,request.start_time,request.end_time,id(raw.devId),area.area_id,raw.onlyView,raw.resvRule,raw.openTimes,raw.resvInfo]))).slice(0,24);
+    const windowsIdentity=windows.map(t=>[short(t.openStartTime).slice(0,5),short(t.openEndTime).slice(0,5),t.openLimit===2 || t.openLimit==='2'])
+      .sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
+    // Bind the exact slot and effective rules, rather than incidental response
+    // order or unrelated reservations outside this requested slot.
+    value.revision=(await hash(JSON.stringify([owner,request.date,request.start_time,request.end_time,id(raw.devId),area.area_id,
+      value.available,Boolean(raw.onlyView),value.rule_id,value.rule_limit,value.min_reservation_minutes,value.max_reservation_minutes,windowsIdentity]))).slice(0,24);
     items.push(value);
   }
-  return {status:'ready',verified:true,auth_verified:true,items,areas,page,limit,total:Number(response.count)||response.data.length,
-    has_more:!request.area || response.data.length>=limit,complete_verified:Boolean(request.area && response.data.length<limit),
-    coverage:{date:request.date,area_id:area.area_id,account_verified:true,scanned_areas:1,total_areas:areas.length}};
+  const areaSpecified=Boolean(request.area || request.area_id);
+  return {status:'ready',verified:true,auth_verified:true,items,areas,page:targeted?1:page,limit:pageSize,total,
+    has_more:!areaSpecified || hasMore,complete_verified:areaSpecified && complete,
+    coverage:{date:request.date,area_id:area.area_id,account_verified:true,scanned_areas:1,total_areas:areas.length,
+      first_page:targeted?1:page,last_page:current}};
 };
 // 自实现标准 RSA PKCS#1 v1.5 公钥加密；不依赖官网框架或复制其打包模块。
 const rsaEncrypt=(pem,message)=>{
@@ -195,15 +283,27 @@ const encryptDevice=async(device,key)=>{
   const encrypted=new Uint8Array(await crypto.subtle.encrypt({name:'AES-CBC',iv:encoder.encode('ABCDEF1234123412')},imported,padded));
   return Array.from(encrypted.slice(0,-16),b=>b.toString(16).padStart(2,'0')).join('').toUpperCase();
 };
-const reconcile=async kind=>{
-  const result=await bookings(kind==='cancel'?request.booking_id:undefined);
+const reconcile=async(kind,expectedUuid,expectedMode)=>{
+  const result=await bookings(kind==='cancel'?request.booking_id:undefined,kind==='reserve');
   if(kind==='cancel'){
     const gone=result.absence_verified===true;
-    return {...result,status:gone?'verified':'unknown',verified:gone,cancelled:gone,booking_id:request.booking_id,
+    const entry=result.found;
+    // 稳定的匿名指纹包含本人账户、官网UUID及resvId；状态改变或应用重启后仍可核实原记录。
+    const same=entry && result.items.length===1 && id(entry.raw.resvId)===request.booking_id && request.booking_fingerprint &&
+      entry.value.booking_fingerprint===request.booking_fingerprint && (!expectedUuid || id(entry.raw.uuid)===expectedUuid) &&
+      ['date','start_time','end_time','seat','seat_id','area_id'].every(key=>request[key]===undefined || entry.value[key]===request[key]);
+    const ended=Boolean(same && entry.value.ended===true && entry.value.actual_end_date && entry.value.actual_end_time);
+    const mode=expectedMode || request.cancellation_mode || (ended?'end_early':'cancel');
+    const verified=ended || gone && mode!=='end_early';
+    return {...result,...(same?entry.value:{}),status:verified?'verified':'unknown',verified,cancelled:verified,ended,booking_id:request.booking_id,
+      // delete 后官网不再返回原行；只保留此前预检绑定并由宿主持久化的原目标指纹。
+      ...(verified && gone && mode==='cancel' && request.booking_fingerprint?{booking_fingerprint:request.booking_fingerprint}:{}),
+      cancellation_mode:mode,
       date:request.date,start_time:request.start_time,end_time:request.end_time,seat:request.seat,revision:request.revision,
-      message:gone?'已从完整本人预约查询确认原记录不存在。':'尚未确认原记录已取消，保持原目标只读核对。',found:undefined};
+      message:ended?'已从本人预约记录核实原预约已结束及实际结束时间。':gone && mode!=='end_early'?'已从完整本人预约查询确认原记录不存在；指纹来自原请求。':'尚未确认原记录已取消或结束，保持原目标只读核对。',found:undefined};
   }
-  const matched=result.items.filter(row=>row.date===request.date&&row.start_time===request.start_time&&row.end_time===request.end_time&&row.seat===request.seat);
+  const matched=result.items.filter(row=>row.date===request.date&&row.start_time===request.start_time&&row.end_time===request.end_time&&row.seat===request.seat &&
+    (!request.seat_id || row.seat_id===request.seat_id) && (!request.area_id || row.area_id===request.area_id));
   const verified=result.complete_verified===true && matched.length===1 && matched[0].business_status!=='unknown';
   const good=verified && ['approved','active','scheduled'].includes(matched[0].business_status);
   const messages={approved:'已从本人预约列表核实审核通过，预约时段尚未开始不表示已生效。',active:'已从本人预约列表核实预约生效中。',
@@ -223,12 +323,15 @@ try{
   if(action==='reconcile')return emit(await reconcile(request.write_action));
   if(action==='cancel'){
     const before=await bookings(request.booking_id),entry=before.found;
-    if(!entry || !entry.value.cancellable || entry.value.revision!==request.revision ||
+    if(!entry || before.items.length!==1 || (!entry.value.cancellable && !entry.value.endable) || entry.value.revision!==request.revision ||
+      entry.value.booking_fingerprint!==request.booking_fingerprint ||
+      request.cancellation_mode && request.cancellation_mode!==entry.value.cancellation_mode ||
       ['date','start_time','end_time','seat'].some(key=>entry.value[key]!==request[key]))return bad('预约已变化或当前不可取消，请重新查询。','conflict');
-    await api('/ic-web/reserve/delete',{body:{uuid:entry.raw.uuid},write:true});
-    return emit({...await reconcile('cancel'),submitted:true});
+    const mode=entry.value.cancellation_mode;
+    await api(mode==='end_early'?'/ic-web/reserve/endAhaed':'/ic-web/reserve/delete',{body:{uuid:entry.raw.uuid},write:true,requireZero:true});
+    return emit({...await reconcile('cancel',id(entry.raw.uuid),mode),submitted:true});
   }
-  const before=await availability(),matches=before.items?.filter(row=>row.seat===request.seat&&row.seat_id===request.seat_id&&row.area_id===request.area_id&&row.available);
+  const before=await availability(),matches=before.items?.filter(row=>row.seat===request.seat&&row.seat_id===request.seat_id&&row.area_id===request.area_id&&row.available===true);
   if(matches?.length!==1||matches[0].revision!==request.revision)return bad('座位可约状态已改变，请重新查询。','conflict');
   if(!matches[0].rule_id)return bad('官方座位规则编号尚未核验。','needs_input');
   const tips=new URLSearchParams({devId:request.seat_id,classKind:'8',resvRuleId:matches[0].rule_id,
@@ -237,19 +340,24 @@ try{
   const config=await api('/ic-web/sysConfig/public');if(!Array.isArray(config.data))throw {category:'invalid_response'};
   const settings=Object.fromEntries(rows(config.data).map(row=>[row.sysKey,row.sysValue]));
   if(String(settings.resvCode)!=='0')return bad('官网当前要求验证码，请先完成官方验证。','needs_input');
-  if((Number(settings.resvTheme)&2)&&!request.topic)return bad('官方规则要求预约用途，请补充用途。','needs_input');
+  if((Number(settings.resvthememust)&8) && !(Number(matches[0].rule_limit)&1024) && !request.topic)
+    return bad('官方规则要求预约用途，请补充用途。','needs_input');
   const pub=await api('/ic-web/login/publicKey');const publicKey=pub.data?.publicKey;
   const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';let key='';
   for(const byte of crypto.getRandomValues(new Uint8Array(16)))key+=alphabet[byte%alphabet.length];
   const encryptVlaue=rsaEncrypt(publicKey,key),resvDevEncrypts=[await encryptDevice(request.seat_id,key)];
   const payload={sysKind:8,appAccNo:user.accNo,memberKind:1,resvMember:[user.accNo],resvBeginTime:request.date+' '+request.start_time+':00',
     resvEndTime:request.date+' '+request.end_time+':00',testName:request.topic || '',captcha:'',resvProperty:0,resvDev:[0],memo:'',encryptVlaue,resvDevEncrypts};
-  await api('/ic-web/reserve',{body:payload,write:true});
+  await api('/ic-web/reserve/seat',{body:payload,write:true});
   return emit({...await reconcile('reserve'),submitted:true});
 }catch(error){
   if(error?.category==='rate_limited')throttle.cooldownUntil=Date.now()+Math.max(60,Math.min(3600,error.retry_after_seconds || 60))*1000;
-  return emit({status:writing?'unknown':'failed',verified:false,...(!writing?{submitted:false}:{}),
+  const businessRejected=error?.business_rejected===true;
+  const rejected=businessRejected && error?.rejection_verified===true && error?.request_write===true;
+  return emit({status:writing&&!rejected?'unknown':'failed',verified:false,...(!writing?{submitted:false}:rejected?{submitted:true}:{}),
     category:error?.category || (controller.signal.aborted?'cancelled':'network_error'),retryable:!writing&&['rate_limited','network_error'].includes(error?.category),
     ...(error?.category==='rate_limited'?{retry_after_seconds:Math.max(60,Math.min(3600,error.retry_after_seconds || 60))}:{}),
-    message:writing?'写请求可能已送达，请保持原目标只读核对，不重复提交。':'图书馆能力请求未完成，请检查登录或参数。'});
+    ...(businessRejected?{rejection_verified:rejected,official_code:error.official_code}:{}),
+    message:businessRejected?(writing&&!rejected?'写请求已发出，回读失败：'+error.message+'请保持原目标只读核对，不重复提交。':error.message):
+      writing?'写请求可能已送达，请保持原目标只读核对，不重复提交。':'图书馆能力请求未完成，请检查登录或参数。'});
 }finally{clearTimeout(timeout);requests.delete(request.transport_request_id);removeEventListener('pagehide',leave)}

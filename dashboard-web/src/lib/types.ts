@@ -308,7 +308,14 @@ export interface LibraryOperationReceipt {
   count?: number;
   source: "campus_native";
   result_source: "library_platform_api";
-  business_status?: "approved" | "active" | "scheduled" | "awaiting_review";
+  business_status?:
+    | "approved"
+    | "active"
+    | "scheduled"
+    | "awaiting_review"
+    | "ended";
+  ended?: boolean;
+  cancellation_mode?: "cancel" | "end_early";
   created_at?: string | null;
 }
 
@@ -1810,6 +1817,10 @@ export interface Phase1UncertainSpan {
 
 export interface RecordingASRJob {
   source_id: string;
+  provider?: "siliconflow" | "sjtu";
+  remote_task_id?: string | null;
+  next_poll_at?: number | string | null;
+  needs_check?: boolean;
   title?: string;
   course_name?: string;
   status: string;
@@ -1821,6 +1832,7 @@ export interface RecordingASRJob {
   retryable?: boolean;
 }
 export interface RecordingASRStatus {
+  provider?: "siliconflow" | "sjtu";
   state?: string;
   error?: string | null;
   account_blocked?: boolean;

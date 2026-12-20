@@ -997,9 +997,13 @@ class DesktopStartupLifecycleTests(unittest.TestCase):
         fixture = self._run_windows_frontend_fixture()
         self.assertEqual(0, fixture.code)
         self.assertEqual(
-            ("attach", "quit_guard", "scheduler", "current_term", "course_md", "transcript_md", "asr", "arm", "webview"),
+            ("attach", "quit_guard", "scheduler", "current_term", "course_md", "transcript_md", "arm", "webview"),
             tuple(fixture.order),
         )
+        # School cookies depend on the initialized native host. Before GUI
+        # startup only the callback is registered; it is not dispatched yet.
+        self.assertTrue(callable(fixture.window._sjtu_recording_asr_start))
+        fixture.dashboard.start_recording_asr_sync.assert_not_called()
         fixture.loader_factory.assert_called_once()
         fixture.scripts_factory.assert_called_once_with(fixture.window)
         fixture.scripts.close.assert_called_once_with()

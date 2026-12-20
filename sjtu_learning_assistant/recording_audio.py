@@ -97,8 +97,10 @@ def probe_audio(path: Path) -> tuple[float, str]:
 def _download(url: str, destination: Path) -> None:
     validate_media_url(url)
     temporary = destination.with_suffix(".download")
-    if temporary.exists() or temporary.is_symlink() or destination.exists() or destination.is_symlink():
+    if any(path.is_symlink() for path in (destination, *destination.parents)) or destination.exists():
         raise RecordingAudioError("unsafe_or_existing_video_destination")
+    if temporary.exists() or temporary.is_symlink():
+        _retain_interrupted_download(temporary, destination)
     try:
         with httpx.Client(timeout=httpx.Timeout(120, connect=20), follow_redirects=False,
                           trust_env=False) as client:
@@ -125,12 +127,42 @@ def _download(url: str, destination: Path) -> None:
             magic = stream.read(12)
         if len(magic) < 12 or magic[4:8] != b"ftyp":
             raise RecordingAudioError("recording_not_mp4")
-        os.replace(temporary, destination)
+        # 独占发布；其它执行者已完成的源文件不能被覆盖。
+        os.link(temporary, destination, follow_symlinks=False)
     except httpx.HTTPError:
         raise RecordingAudioError("playback_download_failed") from None
     finally:
         if temporary.exists() and not temporary.is_symlink():
             temporary.unlink()
+
+
+def _retain_interrupted_download(temporary: Path, destination: Path) -> None:
+    """只保留本任务固定命名的硬崩溃残留；不猜测Range或删除用户文件。"""
+    if not re.fullmatch(r"source-video-0[0-7]\.mp4", destination.name):
+        raise RecordingAudioError("unsafe_or_existing_video_destination")
+    descriptor = None
+    try:
+        before = temporary.lstat()
+        if (not stat.S_ISREG(before.st_mode) or not 0 <= before.st_size <= MAX_SOURCE_BYTES
+                or getattr(before, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)):
+            raise RecordingAudioError("unsafe_or_existing_video_destination")
+        descriptor = os.open(temporary, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        opened = os.fstat(descriptor)
+        if not os.path.samestat(before, opened) or not os.path.samestat(temporary.lstat(), opened):
+            raise RecordingAudioError("unsafe_or_existing_video_destination")
+        retained = temporary.with_name(destination.stem + ".interrupted-" + uuid4().hex + ".download")
+        os.link(temporary, retained, follow_symlinks=False)
+        if not os.path.samestat(retained.lstat(), opened):
+            retained.unlink()
+            raise RecordingAudioError("unsafe_or_existing_video_destination")
+        if not os.path.samestat(temporary.lstat(), opened):
+            raise RecordingAudioError("unsafe_or_existing_video_destination")
+        temporary.unlink()
+    except OSError:
+        raise RecordingAudioError("unsafe_or_existing_video_destination") from None
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
 
 def _convert(source: Path, destination: Path, *, copy=False, start=None, seconds=None, expected_duration=None):
     if destination.exists() or destination.is_symlink():

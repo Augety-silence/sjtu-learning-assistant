@@ -10,15 +10,17 @@ import re
 import sqlite3
 import threading
 import time
+from uuid import uuid4
 
 from .campus_facilities import FacilityRequestGate, fail, validate
 from .campus_web import CampusWebError, validate_profile
 
 SOURCE = 'library_platform_api'
 TARGET = 'library_seat'
-FIELDS = frozenset({'date', 'start_time', 'end_time', 'seat', 'area', 'booking_id', 'page', 'limit'})
+FIELDS = frozenset({'date', 'start_time', 'end_time', 'seat', 'area', 'seat_id', 'area_id', 'booking_id', 'page', 'limit'})
 PREPARED_FIELDS = frozenset({'date', 'start_time', 'end_time', 'seat', 'area', 'booking_id',
-                             'seat_id', 'area_id', 'revision', 'owner_fingerprint', 'topic'})
+                             'seat_id', 'area_id', 'revision', 'owner_fingerprint', 'topic',
+                             'cancellation_mode', 'endable', 'booking_fingerprint'})
 
 
 def _arguments(action, raw):
@@ -50,9 +52,14 @@ def _arguments(action, raw):
         raise fail('预约需要已查询到的准确座位。')
     if action == 'cancel' and not value.get('booking_id'):
         raise fail('取消需要准确的本人预约编号。')
-    for field, pattern in (('revision', r'[a-f0-9]{24}'), ('owner_fingerprint', r'[a-f0-9]{64}')):
+    for field, pattern in (('revision', r'[a-f0-9]{24}'), ('owner_fingerprint', r'[a-f0-9]{64}'),
+                           ('booking_fingerprint', r'[a-f0-9]{64}')):
         if field in value and (type(value[field]) is not str or not re.fullmatch(pattern, value[field])):
             raise fail('预约核验信息无效，请重新查询。', 'conflict')
+    if 'cancellation_mode' in value and value['cancellation_mode'] not in {'delete', 'cancel', 'end_early'}:
+        raise fail('取消方式无效。')
+    if 'endable' in value and type(value['endable']) is not bool:
+        raise fail('提前结束状态无效。')
     return value
 
 
@@ -66,6 +73,26 @@ class LibraryService:
         with self._db() as db:
             db.execute('CREATE TABLE IF NOT EXISTS operations(identity TEXT PRIMARY KEY, scope TEXT NOT NULL, result TEXT NOT NULL)')
             db.execute('CREATE UNIQUE INDEX IF NOT EXISTS operations_scope ON operations(scope)')
+            if 'command' not in {row[1] for row in db.execute('PRAGMA table_info(operations)')}:
+                db.execute('ALTER TABLE operations ADD COLUMN command TEXT')
+            db.execute('CREATE TABLE IF NOT EXISTS retry_authorizations('
+                       'nonce TEXT PRIMARY KEY,authorization_ref TEXT NOT NULL UNIQUE,scope TEXT NOT NULL,'
+                       'profile TEXT NOT NULL,original_identity TEXT NOT NULL,target TEXT NOT NULL,'
+                       'original_result TEXT NOT NULL,state TEXT NOT NULL,created_at REAL NOT NULL)')
+            db.execute('CREATE TABLE IF NOT EXISTS reserve_retry_attempts('
+                       'identity TEXT PRIMARY KEY,authorization_nonce TEXT NOT NULL UNIQUE,scope TEXT NOT NULL,'
+                       'original_identity TEXT NOT NULL,command TEXT NOT NULL,result TEXT NOT NULL,'
+                       'state TEXT NOT NULL,created_at REAL NOT NULL,updated_at REAL NOT NULL)')
+            db.execute("CREATE UNIQUE INDEX IF NOT EXISTS reserve_retry_sending_scope "
+                       "ON reserve_retry_attempts(scope) WHERE state='sending'")
+            db.execute('CREATE TABLE IF NOT EXISTS reserve_rebook_attempts('
+                       'identity TEXT PRIMARY KEY,scope TEXT NOT NULL,predecessor_identity TEXT NOT NULL,'
+                       'command TEXT NOT NULL,result TEXT NOT NULL,kind TEXT NOT NULL,state TEXT NOT NULL,'
+                       'observed_retry_rowid INTEGER NOT NULL,created_at REAL NOT NULL,updated_at REAL NOT NULL)')
+            db.execute("CREATE UNIQUE INDEX IF NOT EXISTS reserve_rebook_sending_scope "
+                       "ON reserve_rebook_attempts(scope) WHERE kind='write' AND state='sending'")
+            db.execute('CREATE TABLE IF NOT EXISTS verified_cancel_receipts('
+                       'identity TEXT PRIMARY KEY,command TEXT NOT NULL,result TEXT NOT NULL)')
         self.path.chmod(0o600)
 
     @contextmanager
@@ -81,6 +108,7 @@ class LibraryService:
     def _wait_for_read_auth(self, web, profile, cancel_check=None):
         """loaded 不代表自动 SSO 已完成；只等待同一账户的官方认证结果。"""
         deadline = time.monotonic() + 12
+        resumed = False
         while True:
             if cancel_check and cancel_check():
                 raise fail('图书馆查询已取消。', 'cancelled')
@@ -88,10 +116,18 @@ class LibraryService:
                           if row.get('profile') == profile), {})
             if (state.get('site') != TARGET
                     or state.get('phase') not in {'opening', 'loaded', 'authenticating'}
-                    or state.get('host') not in {None, '', 'libseat.sjtu.edu.cn'}):
+                    or state.get('host') not in ({None, '', 'libseat.sjtu.edu.cn', 'jaccount.sjtu.edu.cn'}
+                                                if resumed else {None, '', 'libseat.sjtu.edu.cn'})):
                 return False
             if state.get('auth') == 'signed_in' and state.get('phase') == 'loaded':
                 return True
+            if (not resumed and state.get('phase') == 'loaded'
+                    and state.get('auth') == 'needs_login'
+                    and state.get('host') == 'libseat.sjtu.edu.cn'):
+                # 显式恢复一次现成 SSO 能力；不点击、不无限重启认证。
+                resumed = True
+                web.open(TARGET, profile)
+                continue
             # 旧调用适配器未提供认证状态时，保留原有接口核验路径。
             if (state.get('auth') not in {'unknown', 'needs_login', 'signed_in'}
                     and not (state.get('phase') == 'opening' and state.get('auth') is None)):
@@ -146,7 +182,9 @@ class LibraryService:
                    'seat', 'seat_id', 'area', 'area_id', 'revision', 'owner_fingerprint', 'source', 'queried_at', 'items',
                    'areas', 'page', 'limit', 'total', 'has_more', 'complete_verified', 'coverage', 'absence_verified',
                    'booking_status', 'business_status', 'status_code',
-                   'category', 'retryable', 'retry_after_seconds', 'message', 'submitted', 'auth_verified'}
+                   'category', 'retryable', 'retry_after_seconds', 'message', 'submitted', 'auth_verified',
+                   'rejection_verified', 'official_code'}
+        allowed.update({'endable', 'cancellation_mode', 'ended', 'actual_end_time', 'actual_end_date', 'booking_fingerprint'})
         output = {key: value for key, value in result.items() if key in allowed}
         output.update(action=action, source=SOURCE, queried_at=datetime.now(timezone(timedelta(hours=8))).isoformat())
         if output.get('reserved') is True or output.get('cancelled') is True:
@@ -161,7 +199,41 @@ class LibraryService:
         result = self._call(profile, action, arguments, cancel_check=cancel_check)
         # 即使指定记录不存在，也留存本次实际查询的规范目标；原始响应不能替换它。
         return dict(result, **{key: arguments[key] for key in
-            ('date', 'start_time', 'end_time', 'seat', 'area', 'booking_id') if key in arguments})
+            ('date', 'start_time', 'end_time', 'seat', 'area', 'seat_id', 'area_id', 'booking_id') if key in arguments})
+
+    def inspect_existing_reserve(self, profile='default', cancel_check=None, **arguments):
+        """只读承接完整本人列表中唯一、准确且有效的已有预约，不改变写账。"""
+        target = _arguments('reserve', arguments)
+        if not target.get('area') and not target.get('area_id'):
+            return None
+        read = self._call(profile, 'reconcile', dict(write_action='reserve', **target), cancel_check=cancel_check)
+        coverage = read.get('coverage')
+        if (read.get('status') != 'verified' or read.get('verified') is not True
+                or read.get('reserved') is not True or read.get('auth_verified') is not True
+                or read.get('complete_verified') is not True or read.get('has_more') is not False
+                or type(coverage) is not dict or coverage.get('account_verified') is not True
+                or coverage.get('begin_date') != target['date'] or coverage.get('end_date') != target['date']
+                or type(read.get('items')) is not list):
+            return None
+        fields = ('date', 'start_time', 'end_time', 'seat', 'area', 'seat_id', 'area_id')
+        matches = [row for row in read['items'] if type(row) is dict
+                   and all(row.get(key) == target[key] for key in fields if key in target)]
+        if len(matches) != 1:
+            return None
+        row = matches[0]
+        if (row.get('business_status') not in {'approved', 'active', 'scheduled'}
+                or read.get('business_status') != row['business_status']
+                or row.get('ended') is True
+                or type(row.get('booking_id')) is not str
+                or not re.fullmatch(r'[0-9]{1,20}', row['booking_id'])
+                or type(row.get('owner_fingerprint')) is not str
+                or not re.fullmatch(r'[a-f0-9]{64}', row['owner_fingerprint'])
+                or any(type(row.get(key)) is not str or not row[key] for key in fields)
+                or any(read.get(key) != row.get(key) for key in (*fields, 'booking_id', 'owner_fingerprint'))
+                or ('owner_fingerprint' in target and target['owner_fingerprint'] != row['owner_fingerprint'])):
+            return None
+        return dict(read, action='reserve', submitted=False, existing_booking=True,
+                    message='已核实已有预约，不重复提交')
 
     def prepare_reserve(self, profile='default', cancel_check=None, **arguments):
         normalized = _arguments('reserve', arguments)
@@ -169,11 +241,25 @@ class LibraryService:
                           **{key: value for key, value in normalized.items() if key in FIELDS})
         if read.get('status') != 'ready' or read.get('verified') is not True:
             raise fail(read.get('message') or '尚未核验可约座位。', read.get('category', 'verification'), read.get('retryable') is True)
-        matches = [row for row in read.get('items', []) if row.get('seat') == normalized['seat']
-                   and row.get('available') is True]
+        matches = [row for row in read.get('items', []) if type(row) is dict
+                   and row.get('seat') == normalized['seat']
+                   and all(row.get(key) == normalized[key] for key in ('seat_id', 'area_id') if key in normalized)
+                   and (not normalized.get('area') or normalized['area'] in (row.get('area'), row.get('area_id')))]
         if len(matches) != 1:
             raise fail('尚未核验唯一可约座位，请指定区域和准确座位后查询。', 'conflict')
         selected = matches[0]
+        if selected.get('available') is not True:
+            reasons = selected.get('availability_reasons') or []
+            known = {'官网未返回可核验的预约规则', '官网 onlyView 字段当前限制预约',
+                     '官网最短预约时长无法核验', '所选时长低于官网最短预约时长',
+                     '所选时长超过官网最长预约时长', '官网未返回开放时段',
+                     '所选时间不在已核验的可预约开放时段内', '官网占用时段无法核验',
+                     '所选时间与已有占用冲突'}
+            message = '；'.join(reason for reason in reasons if type(reason) is str and reason in known)
+            raise fail(message or '当前座位未通过可约性核验，本次未发送预约。', 'conflict')
+        if any(type(selected.get(key)) is not str or not selected[key]
+               for key in ('seat_id', 'area_id', 'area', 'revision', 'owner_fingerprint')):
+            raise fail('官网未返回完整的座位核验信息，本次未发送预约。', 'verification')
         result = {key: selected[key] for key in PREPARED_FIELDS if key in selected}
         result.update(date=normalized['date'], start_time=normalized['start_time'], end_time=normalized['end_time'])
         if 'topic' in normalized:
@@ -192,12 +278,313 @@ class LibraryService:
         if len(matches) != 1:
             raise fail('本人预约列表中没有唯一对应记录，本次未发送取消请求。', 'conflict')
         selected = matches[0]
-        if selected.get('cancellable') is not True:
+        if selected.get('cancellable') is not True and selected.get('endable') is not True:
             raise fail('官网未确认该预约可取消，本次未发送取消请求。', 'conflict')
-        for key in ('date', 'start_time', 'end_time', 'seat', 'revision', 'owner_fingerprint'):
+        for key in ('date', 'start_time', 'end_time', 'seat', 'revision', 'owner_fingerprint', 'booking_fingerprint'):
             if key in normalized and normalized[key] != selected.get(key):
                 raise fail('预约目标或状态已改变，请重新读取。', 'conflict')
-        return {key: selected[key] for key in PREPARED_FIELDS if key in selected}
+        result = {key: selected[key] for key in PREPARED_FIELDS if key in selected}
+        if selected.get('endable') is True and selected.get('cancellable') is not True:
+            result.update(cancellation_mode='end_early', endable=True)
+        return result
+
+    @staticmethod
+    def _scope(profile, action, normalized):
+        identity_fields = ('owner_fingerprint', 'date', 'start_time', 'end_time', 'seat', 'seat_id', 'area_id', 'booking_id')
+        return hashlib.sha256(json.dumps(dict(profile=profile, action=action,
+                    **{key: normalized[key] for key in identity_fields if key in normalized}),
+                    ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+    def _reconcile(self, profile, action, normalized, cancel_check=None, prior=None):
+        try:
+            result = self._call(profile, 'reconcile', dict(write_action=action, **normalized), cancel_check=cancel_check)
+        except CampusWebError as exc:
+            result = dict(status='unknown', verified=False, category=exc.category,
+                          message='本次只读核对尚未完成，已保留原请求，不重复预约。')
+        result['action'] = action
+        if result.get('verified') is not True or result.get('status') != 'verified':
+            result.update(status='unknown', verified=False, reserved=False, cancelled=False)
+            result.pop('submitted', None)  # A GET failure cannot prove the original POST was unsent.
+            if prior and prior.get('submitted') is True:
+                result['submitted'] = True
+            if prior and prior.get('category') and prior['category'] != 'rejected':
+                result.setdefault('category', prior['category'])
+            if result.get('category') == 'rejected' and not (result.get('rejection_verified') is True
+                    and type(result.get('official_code')) is int):
+                result['category'] = 'verification'
+            result.setdefault('category', 'verification')
+            result['message'] = '软件尚未确认历史预约结果，本次只读核对，没有重新提交预约。'
+        return result
+
+    def reconcile(self, profile='default', action='reserve', request_id=None, cancel_check=None, **prepared):
+        """只读核对原目标；已有未知登记不会因查不到记录而释放。"""
+        profile = validate_profile(profile)
+        if action not in {'reserve', 'cancel'}:
+            raise fail('核对只支持预约和取消原目标。')
+        normalized = _arguments(action, prepared)
+        if request_id is not None and (type(request_id) is not str or not re.fullmatch(r'[a-f0-9]{32}', request_id)):
+            raise fail('预约请求标识无效。')
+        required = ('owner_fingerprint', 'date', 'start_time', 'end_time', 'seat')
+        if any(key not in normalized for key in required):
+            raise fail('请使用原请求的准确目标和账户核验信息。', 'conflict')
+        if action == 'reserve' and any(key not in normalized for key in ('seat_id', 'area_id')):
+            raise fail('核对预约需要原请求的座位和区域编号。', 'conflict')
+        scope = self._scope(profile, action, normalized)
+        with self.lock:
+            with self._db() as db:
+                row = db.execute('SELECT identity,scope,result,command FROM operations WHERE identity=? OR scope=?',
+                                 (request_id, scope)).fetchone()
+                if row and row[1] != scope:
+                    raise fail('同一请求不能变更预约目标。', 'forbidden')
+            original = json.loads(row[3]) if row and row[3] else normalized
+            result = self._reconcile(profile, action, original, cancel_check, json.loads(row[2]) if row else None)
+            if row:
+                with self._db() as db:
+                    descendants = action == 'reserve' and db.execute(
+                        "SELECT 1 FROM reserve_retry_attempts WHERE scope=? UNION ALL SELECT 1 FROM reserve_rebook_attempts WHERE scope=? AND kind='write' LIMIT 1",
+                        (scope, scope)).fetchone()
+                    if result.get('verified') is True and not descendants:
+                        db.execute('UPDATE operations SET result=? WHERE identity=?',
+                                   (json.dumps(result, ensure_ascii=False), row[0]))
+                    if action == 'cancel':
+                        self._record_cancel_receipt(db, row[0], original, result)
+            return result
+
+    @staticmethod
+    def _record_cancel_receipt(db, identity, command, result):
+        if (result.get('status') == 'verified' and result.get('verified') is True
+                and result.get('cancelled') is True and result.get('booking_id') == command.get('booking_id')):
+            db.execute('INSERT OR IGNORE INTO verified_cancel_receipts VALUES(?,?,?)',
+                       (identity, json.dumps(command, ensure_ascii=False), json.dumps(result, ensure_ascii=False)))
+
+    def _rebook_snapshot(self, db, scope, base):
+        retry = db.execute('SELECT rowid,identity,command,result,state FROM reserve_retry_attempts '
+                           'WHERE scope=? ORDER BY rowid DESC LIMIT 1', (scope,)).fetchone()
+        rebook = db.execute("SELECT rowid,identity,command,result,state,observed_retry_rowid FROM reserve_rebook_attempts "
+                            "WHERE scope=? AND kind='write' ORDER BY rowid DESC LIMIT 1", (scope,)).fetchone()
+        retry_rowid, rebook_rowid = retry[0] if retry else 0, rebook[0] if rebook else 0
+        if rebook and (not retry or retry_rowid <= rebook[5]):
+            latest = rebook[1:5]
+        elif retry:
+            latest = retry[1:5]
+        else:
+            latest = (base[0], base[3], base[2], 'original')
+        return latest, retry_rowid, rebook_rowid
+
+    def _rebook_cancelled(self, db, profile, scope, latest):
+        command = json.loads(latest[1]) if latest[1] else None
+        result = json.loads(latest[2])
+        if (type(command) is not dict or result.get('status') != 'verified'
+                or result.get('verified') is not True or result.get('reserved') is not True
+                or type(result.get('booking_id')) is not str
+                or not re.fullmatch(r'[0-9]{1,20}', result['booking_id'])):
+            return False
+        booking = result['booking_id']
+        proofs = db.execute('SELECT command,result FROM verified_cancel_receipts').fetchall()
+        proofs += db.execute('SELECT command,result FROM operations WHERE command IS NOT NULL').fetchall()
+        for encoded, payload in proofs:
+            target, proof = json.loads(encoded), json.loads(payload)
+            if (type(target) is not dict or target.get('booking_id') != booking
+                    or proof.get('booking_id') != booking or proof.get('status') != 'verified'
+                    or proof.get('verified') is not True or proof.get('cancelled') is not True):
+                continue
+            has_original = 'booking_fingerprint' in result
+            has_command = 'booking_fingerprint' in target
+            has_receipt = 'booking_fingerprint' in proof
+            if has_original or has_command or has_receipt:
+                fingerprint = result['booking_fingerprint'] if has_original else target.get('booking_fingerprint')
+                if (type(fingerprint) is not str or not re.fullmatch(r'[a-f0-9]{64}', fingerprint)
+                        or not has_command or not has_receipt
+                        or target['booking_fingerprint'] != fingerprint or proof['booking_fingerprint'] != fingerprint):
+                    continue
+            reserve_target = {key: value for key, value in target.items() if key != 'booking_id'}
+            if (self._scope(profile, 'reserve', reserve_target) == scope
+                    and all(target.get(key) == command.get(key) for key in
+                            ('owner_fingerprint', 'date', 'start_time', 'end_time', 'seat', 'seat_id', 'area_id'))):
+                return True
+        return False
+
+    def _save_rebook_result(self, identity, result, *, read_only=False):
+        with self._db() as db:
+            db.execute("UPDATE reserve_rebook_attempts SET result=?,state=CASE WHEN kind='readonly' THEN 'readonly' WHEN ? AND state='sending' THEN state ELSE ? END,updated_at=? WHERE identity=?",
+                       (json.dumps(result, ensure_ascii=False), read_only, result.get('status', 'unknown'), time.time(), identity))
+
+    def _read_rebook_attempt(self, profile, attempt, cancel_check):
+        command = json.loads(attempt[1])
+        result = self._reconcile(profile, 'reserve', command, cancel_check, json.loads(attempt[2]))
+        self._save_rebook_result(attempt[0], result, read_only=True)
+        return result
+
+    def _new_rebook(self, profile, scope, request_id, normalized, base, latest, observed_retry, observed_rebook, cancel_check):
+        read = self._call(profile, 'reconcile', dict(write_action='reserve', **normalized), cancel_check=cancel_check)
+        if not self._retry_absence_verified(read, normalized):
+            raise fail('完整本人查询尚未确认已取消目标为空，本次没有重新预约。', 'conflict')
+        fresh = self.prepare_reserve(profile, cancel_check=cancel_check,
+            **{key: value for key, value in normalized.items() if key in FIELDS or key == 'topic'})
+        if (self._scope(profile, 'reserve', fresh) != scope or any(fresh.get(key) != normalized.get(key)
+                for key in ('owner_fingerprint', 'date', 'start_time', 'end_time', 'seat', 'seat_id', 'area_id'))):
+            raise fail('重新预约的账户或准确座位已改变，本次没有提交。', 'conflict')
+        if cancel_check and cancel_check():
+            raise fail('重新预约已取消，本次没有提交。', 'cancelled')
+        initial = dict(status='unknown', verified=False, action='reserve', message='新的预约请求已登记，等待核验，不重复提交。')
+        with self._db() as db:
+            attempt = db.execute('SELECT identity,command,result FROM reserve_rebook_attempts WHERE identity=?', (request_id,)).fetchone()
+            if not attempt:
+                current, retry_rowid, rebook_rowid = self._rebook_snapshot(db, scope, base)
+                if (retry_rowid != observed_retry or rebook_rowid != observed_rebook or current[0] != latest[0]
+                        or not self._rebook_cancelled(db, profile, scope, current)
+                        or db.execute('SELECT 1 FROM operations WHERE identity=?', (request_id,)).fetchone()
+                        or db.execute("SELECT 1 FROM reserve_retry_attempts WHERE identity=? OR (scope=? AND state='sending')", (request_id, scope)).fetchone()
+                        or db.execute("SELECT 1 FROM reserve_rebook_attempts WHERE scope=? AND state='sending'", (scope,)).fetchone()):
+                    raise fail('同一目标已有新的预约请求正在核验，本次不重复提交。', 'conflict')
+                now = time.time()
+                db.execute('INSERT INTO reserve_rebook_attempts VALUES(?,?,?,?,?,?,?,?,?,?)',
+                    (request_id, scope, latest[0], json.dumps(fresh, ensure_ascii=False), json.dumps(initial),
+                     'write', 'sending', observed_retry, now, now))
+        if attempt:
+            return self._read_rebook_attempt(profile, attempt, cancel_check)
+        result = self._call(profile, 'reserve', dict(request_id=request_id, **fresh), cancel_check=cancel_check)
+        self._save_rebook_result(request_id, result)
+        if result.get('status') == 'unknown' and result.get('submitted') is not False:
+            result = self._reconcile(profile, 'reserve', fresh, cancel_check, result)
+            self._save_rebook_result(request_id, result)
+        return result
+
+    def register_reserve_retry_authorization(self, profile='default', *, authorization_ref,
+                                             original_request_id, trusted_host=False, **prepared):
+        """仅可信宿主根据新增用户明确授权登记；此入口不提供给模型。"""
+        if trusted_host is not True:
+            raise fail('再次预约需要本轮用户明确授权，由可信宿主登记。', 'forbidden')
+        profile = validate_profile(profile)
+        if (type(authorization_ref) is not str or not re.fullmatch(r'[A-Za-z0-9_.:-]{8,160}', authorization_ref)
+                or type(original_request_id) is not str or not re.fullmatch(r'[a-f0-9]{32}', original_request_id)):
+            raise fail('再次预约的授权或原请求标识无效。')
+        target = _arguments('reserve', prepared)
+        if any(not target.get(key) for key in ('owner_fingerprint', 'seat_id', 'area_id', 'revision')):
+            raise fail('再次预约需要原请求的完整准确目标。', 'conflict')
+        scope = self._scope(profile, 'reserve', target)
+        with self.lock, self._db() as db:
+            original = db.execute('SELECT scope,result FROM operations WHERE identity=?', (original_request_id,)).fetchone()
+            if not original or original[0] != scope:
+                raise fail('再次预约必须绑定已登记的同一账户和准确目标。', 'forbidden')
+            row = db.execute('SELECT nonce,scope,profile,original_identity,target,state FROM retry_authorizations '
+                             'WHERE authorization_ref=?', (authorization_ref,)).fetchone()
+            if row:
+                saved = json.loads(row[4])
+                if (row[1] != scope or row[2] != profile or row[3] != original_request_id
+                        or saved.get('topic') != target.get('topic')):
+                    raise fail('同一用户授权不能更换预约目标或用途。', 'forbidden')
+                return dict(authorization_nonce=row[0], authorization_ref=authorization_ref, status=row[5])
+            prior = json.loads(original[1])
+            if prior.get('status') not in {'unknown', 'failed'} or prior.get('verified') is True:
+                raise fail('原请求已有核验结果，不能登记未知预约重试。', 'conflict')
+            nonce = uuid4().hex
+            db.execute('INSERT INTO retry_authorizations VALUES(?,?,?,?,?,?,?,?,?)',
+                       (nonce, authorization_ref, scope, profile, original_request_id,
+                        json.dumps(target, ensure_ascii=False), original[1], 'authorized', time.time()))
+            return dict(authorization_nonce=nonce, authorization_ref=authorization_ref, status='authorized')
+
+    @staticmethod
+    def _retry_absence_verified(read, target):
+        coverage = read.get('coverage')
+        if (read.get('auth_verified') is not True or read.get('complete_verified') is not True
+                or read.get('has_more') is not False or read.get('status') not in {'ready', 'unknown'}
+                or type(coverage) is not dict or coverage.get('account_verified') is not True
+                or coverage.get('begin_date') != target['date'] or coverage.get('end_date') != target['date']
+                or type(read.get('items')) is not list):
+            return False
+        for row in read['items']:
+            if (type(row) is not dict or any(type(row.get(key)) is not str or not row[key]
+                    for key in ('date', 'start_time', 'end_time', 'seat', 'seat_id', 'area_id', 'owner_fingerprint'))
+                    or row['owner_fingerprint'] != target['owner_fingerprint']):
+                return False
+            same_slot = all(row[key] == target[key] for key in ('date', 'start_time', 'end_time'))
+            same_device = row['seat_id'] == target['seat_id'] and row['area_id'] == target['area_id']
+            same_label = row['seat'] == target['seat'] and row['area_id'] == target['area_id']
+            if same_slot and (same_device or same_label):
+                return False
+        return True
+
+    def _save_retry_result(self, attempt_id, result, *, read_only=False):
+        with self._db() as db:
+            db.execute("UPDATE reserve_retry_attempts SET result=?,state=CASE WHEN ? AND state='sending' THEN state ELSE ? END,updated_at=? WHERE identity=?",
+                       (json.dumps(result, ensure_ascii=False), read_only, result.get('status', 'unknown'), time.time(), attempt_id))
+
+    def _read_retry_attempt(self, profile, attempt, cancel_check):
+        original = json.loads(attempt[1])
+        result = self._reconcile(profile, 'reserve', original, cancel_check, json.loads(attempt[2]))
+        self._save_retry_result(attempt[0], result, read_only=True)
+        return dict(result, attempt_id=attempt[0], retry_authorized=True)
+
+    def retry_reserve(self, profile='default', *, authorization_nonce, request_id,
+                      cancel_check=None, **prepared):
+        """新增明确授权只允许一次新写；消费后的 nonce 永远只读恢复。"""
+        profile = validate_profile(profile)
+        if (type(authorization_nonce) is not str or not re.fullmatch(r'[a-f0-9]{32}', authorization_nonce)
+                or type(request_id) is not str or not re.fullmatch(r'[a-f0-9]{32}', request_id)):
+            raise fail('再次预约需要已登记的授权和尝试标识。', 'forbidden')
+        normalized = _arguments('reserve', prepared)
+        scope = self._scope(profile, 'reserve', normalized)
+        with self.lock:
+            with self._db() as db:
+                auth = db.execute('SELECT scope,profile,original_identity,target,state FROM retry_authorizations WHERE nonce=?',
+                                  (authorization_nonce,)).fetchone()
+                if not auth or auth[0] != scope or auth[1] != profile:
+                    raise fail('再次预约授权与当前账户或准确目标不一致。', 'forbidden')
+                target = json.loads(auth[3])
+                if target.get('topic') != normalized.get('topic'):
+                    raise fail('再次预约不能更换已授权的用途。', 'forbidden')
+                attempt = db.execute('SELECT identity,command,result FROM reserve_retry_attempts WHERE authorization_nonce=?',
+                                     (authorization_nonce,)).fetchone()
+                observed_attempt = db.execute('SELECT COALESCE(MAX(rowid),0) FROM reserve_retry_attempts WHERE scope=?',
+                                              (scope,)).fetchone()[0]
+                observed_rebook = db.execute("SELECT COALESCE(MAX(rowid),0) FROM reserve_rebook_attempts WHERE scope=? AND kind='write'",
+                                             (scope,)).fetchone()[0]
+                if auth[4] == 'consumed' and not attempt:
+                    raise fail('授权消费检查点无法核验，本次不发送预约。', 'conflict')
+            if attempt:
+                return self._read_retry_attempt(profile, attempt, cancel_check)
+            read = self._call(profile, 'reconcile', dict(write_action='reserve', **target), cancel_check=cancel_check)
+            if not self._retry_absence_verified(read, target):
+                raise fail('完整本人查询尚未确认原目标不存在，本次不发送再次预约。', 'conflict')
+            fresh = self.prepare_reserve(profile, cancel_check=cancel_check,
+                **{key: value for key, value in target.items() if key in FIELDS or key == 'topic'})
+            if self._scope(profile, 'reserve', fresh) != scope:
+                raise fail('再次预约预检的账户或座位已变化，本次不发送预约。', 'conflict')
+            if cancel_check and cancel_check():
+                raise fail('再次预约已取消，本次不发送预约。', 'cancelled')
+            initial = dict(status='unknown', verified=False, action='reserve',
+                           message='本次再次预约已登记，等待核对原目标，不重复发送。')
+            with self._db() as db:
+                # Another process can consume the same nonce while this one
+                # performs GET prechecks; the durable reservation decides.
+                attempt = db.execute('SELECT identity,command,result FROM reserve_retry_attempts WHERE authorization_nonce=?',
+                                     (authorization_nonce,)).fetchone()
+                if not attempt:
+                    if (db.execute('SELECT 1 FROM operations WHERE identity=?', (request_id,)).fetchone()
+                            or db.execute("SELECT 1 FROM reserve_rebook_attempts WHERE identity=? OR (scope=? AND kind='write' AND (state='sending' OR rowid>?))",
+                                          (request_id, scope, observed_rebook)).fetchone()
+                            or db.execute('SELECT 1 FROM reserve_retry_attempts WHERE identity=? OR '
+                                          '(scope=? AND (state=? OR rowid>?))',
+                                          (request_id, scope, 'sending', observed_attempt)).fetchone()):
+                        raise fail('已有同目标尝试正在核对或尝试标识已使用，本次不重复预约。', 'conflict')
+                    now = time.time()
+                    db.execute('INSERT INTO reserve_retry_attempts VALUES(?,?,?,?,?,?,?,?,?)',
+                               (request_id, authorization_nonce, scope, auth[2], json.dumps(fresh, ensure_ascii=False),
+                                json.dumps(initial, ensure_ascii=False), 'sending', now, now))
+                    db.execute("UPDATE retry_authorizations SET state='consumed' WHERE nonce=?", (authorization_nonce,))
+            if attempt:
+                return self._read_retry_attempt(profile, attempt, cancel_check)
+            try:
+                result = self._call(profile, 'reserve', dict(request_id=request_id, **fresh), cancel_check=cancel_check)
+            except Exception:
+                result = dict(status='unknown', verified=False, action='reserve', category='operation_error',
+                              message='本次尝试结果尚未确认，已保留检查点，不重复发送。')
+            self._save_retry_result(request_id, result)
+            if result.get('status') == 'unknown':
+                result = self._reconcile(profile, 'reserve', fresh, cancel_check, result)
+                self._save_retry_result(request_id, result)
+            return dict(result, attempt_id=request_id, retry_authorized=True)
 
     def _write(self, profile, action, request_id, arguments, cancel_check=None):
         profile = validate_profile(profile)
@@ -210,35 +597,78 @@ class LibraryService:
         if action == 'reserve' and any(key not in normalized for key in ('seat_id', 'area_id')):
             raise fail('预约缺少已核验的具体座位和区域编号。', 'conflict')
         # 核验版本变化不能让同一个未知写请求获得新的重试身份。
-        identity_fields = ('owner_fingerprint', 'date', 'start_time', 'end_time', 'seat', 'seat_id', 'area_id', 'booking_id')
-        scope = hashlib.sha256(json.dumps(dict(profile=profile, action=action,
-                    **{key: normalized[key] for key in identity_fields if key in normalized}),
-                    ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+        scope = self._scope(profile, action, normalized)
         with self.lock:
+            replay = retry_replay = rebook_plan = None
             with self._db() as db:
-                existing = db.execute('SELECT identity,scope,result FROM operations WHERE identity=? OR scope=?', (request_id, scope)).fetchone()
-                if existing:
+                known = db.execute('SELECT identity,scope,command,result FROM reserve_rebook_attempts WHERE identity=?', (request_id,)).fetchone()
+                retry = db.execute('SELECT identity,scope,command,result FROM reserve_retry_attempts WHERE identity=?', (request_id,)).fetchone()
+                if known or retry:
+                    if action != 'reserve' or (known or retry)[1] != scope:
+                        raise fail('同一请求不能变更预约目标。', 'forbidden')
+                    if known:
+                        replay = (known[0], known[2], known[3])
+                    else:
+                        retry_replay = (retry[0], retry[2], retry[3])
+                existing = db.execute('SELECT identity,scope,result,command FROM operations WHERE identity=? OR scope=?', (request_id, scope)).fetchone()
+                if existing and existing[1] != scope:
+                    raise fail('同一请求不能变更预约目标。', 'forbidden')
+                if not replay and not retry_replay and action == 'reserve' and existing and existing[0] != request_id:
+                    latest, observed_retry, observed_rebook = self._rebook_snapshot(db, scope, existing)
+                    if self._rebook_cancelled(db, profile, scope, latest):
+                        rebook_plan = (existing, latest, observed_retry, observed_rebook)
+                    else:
+                        command = json.loads(latest[1]) if latest[1] else normalized
+                        now = time.time()
+                        db.execute('INSERT INTO reserve_rebook_attempts VALUES(?,?,?,?,?,?,?,?,?,?)',
+                            (request_id, scope, latest[0], json.dumps(command, ensure_ascii=False), latest[2],
+                             'readonly', 'readonly', observed_retry, now, now))
+                        replay = (request_id, json.dumps(command, ensure_ascii=False), latest[2])
+                if replay or retry_replay or rebook_plan:
+                    prior = None
+                elif existing:
                     if existing[1] != scope:
                         raise fail('同一请求不能变更预约目标。', 'forbidden')
                     request_id = existing[0]
                     prior = json.loads(existing[2])
+                    original = json.loads(existing[3]) if existing[3] else normalized
                 else:
                     prior = None
                     initial = dict(status='unknown', verified=False, action=action,
                                    message='该请求已经登记，等待核对原目标，不重复写入。')
-                    db.execute('INSERT INTO operations VALUES(?,?,?)', (request_id, scope, json.dumps(initial)))
+                    db.execute('INSERT INTO operations(identity,scope,result,command) VALUES(?,?,?,?)',
+                               (request_id, scope, json.dumps(initial), json.dumps(normalized, ensure_ascii=False)))
+            if replay:
+                return self._read_rebook_attempt(profile, replay, cancel_check)
+            if retry_replay:
+                return self._read_retry_attempt(profile, retry_replay, cancel_check)
+            if rebook_plan:
+                return self._new_rebook(profile, scope, request_id, normalized, *rebook_plan, cancel_check)
             if prior is not None:
                 # 未知写只能查询原目标；即使进程重启仍不重新提交。
-                result = self._call(profile, 'reconcile', dict(write_action=action, **normalized), cancel_check=cancel_check)
-                result['action'] = action
+                result = self._reconcile(profile, action, original, cancel_check, prior)
             else:
                 result = self._call(profile, action, dict(request_id=request_id, **normalized), cancel_check=cancel_check)
+                not_sent = result.get('submitted') is False
+                if result.get('status') == 'unknown' and not not_sent:
+                    # Preserve the write result before a separate GET; a crash
+                    # during reconciliation must never permit another POST.
+                    with self._db() as db:
+                        db.execute('UPDATE operations SET result=? WHERE identity=?',
+                                   (json.dumps(result, ensure_ascii=False), request_id))
+                    result = self._reconcile(profile, action, normalized, cancel_check, result)
             with self._db() as db:
-                if prior is None and result.get('submitted') is False:
+                if prior is None and not_sent:
                     # 已证明写请求未发出时才释放；未知或缺少submitted字段仍保留。
                     db.execute('DELETE FROM operations WHERE identity=?', (request_id,))
-                else:
-                    db.execute('UPDATE operations SET result=? WHERE identity=?', (json.dumps(result, ensure_ascii=False), request_id))
+                elif prior is None or result.get('verified') is True:
+                    descendants = action == 'reserve' and prior is not None and db.execute(
+                        "SELECT 1 FROM reserve_retry_attempts WHERE scope=? UNION ALL SELECT 1 FROM reserve_rebook_attempts WHERE scope=? AND kind='write' LIMIT 1",
+                        (scope, scope)).fetchone()
+                    if not descendants:
+                        db.execute('UPDATE operations SET result=? WHERE identity=?', (json.dumps(result, ensure_ascii=False), request_id))
+                if action == 'cancel':
+                    self._record_cancel_receipt(db, request_id, original if prior is not None else normalized, result)
             return result
 
     def reserve(self, profile='default', request_id=None, cancel_check=None, **prepared):

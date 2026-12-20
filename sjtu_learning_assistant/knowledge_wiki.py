@@ -21,6 +21,7 @@ from sjtu_learning_assistant.knowledge_compiler import (
 from sjtu_learning_assistant.summary_policy import MAX_SUMMARY_CHARS, retry_delay_seconds
 from sjtu_learning_assistant.wiki_model_contract import extract_safe_validation_feedback, has_unsafe_wiki_markup, SEMANTIC_REPAIR_PROMPT, extract_safe_review_feedback, STRUCTURAL_REPAIR_PROMPT, REPAIR_REVISION
 from sjtu_learning_assistant.wiki_batch_executor import run_bounded_batches
+from sjtu_learning_assistant.ai_runtime import cancellation_scope
 
 CONTRACT = "course-wiki-v1"
 BUILD_REVISION = "reviewed-six-source-batches-v4"
@@ -305,7 +306,8 @@ class CourseWiki:
             return 1 if doc["source_id"] == "current-term-md" else 2
         selected, seen = [], set()
         for doc in sorted(documents, key=priority):
-            if doc["source_id"] not in {"automatic-courses", "automatic-transcripts", "current-term-md"}:
+            if (doc["source_id"] not in {"automatic-courses", "automatic-transcripts", "current-term-md"}
+                    and not doc["source_id"].startswith("automatic-recording-asr")):
                 continue
             file_id = doc.get("course_file_source_id")
             if file_id and file_id in seen:
@@ -325,7 +327,13 @@ class CourseWiki:
             group["documents"].append(entry)
             foundation = doc["source_id"] == "current-term-md" and doc.get("contract") == "local-foundation-md-v1"
             raw_auto = doc["source_id"] == "automatic-courses" and doc.get("contract") == "course-lecture-v2"
-            if not (foundation or raw_auto or doc["status"] == "completed"
+            raw_asr = (doc["source_id"].startswith("automatic-recording-asr")
+                       and doc.get("contract") == "recording-asr-raw-v1"
+                       and doc.get("wiki_input_contract") == "recording-asr-source-v1")
+            if raw_asr and not doc.get("wiki_eligible"):
+                entry.update(input_status="user-modified", input_limitation="机器转写原稿发生修改，保留人工修改，未作为自动 Wiki 输入。")
+                continue
+            if not (foundation or raw_auto or raw_asr or doc["status"] == "completed"
                     and doc.get("contract") in {"course-summary-v1", "classroom-notes-v1"}):
                 continue
             try:
@@ -337,6 +345,12 @@ class CourseWiki:
                 continue
             match = re.match(r"^---\r?\n([\s\S]*?)\r?\n---\r?\n", payload)
             body = payload[match.end():] if match else payload
+            if raw_asr:
+                if _hash(payload) != doc.get("content_sha256"):
+                    entry.update(input_status="unverified", input_limitation="机器转写原稿哈希发生变化，未作为 Wiki 输入。")
+                    continue
+                entry.update(input_mode="raw-unreviewed", provenance="machine-transcript-untimed",
+                             input_limitation="来源为机器转写、无时间戳、未经人工校对；Wiki 另经独立来源审校，不能代替原稿人工校对。")
             if raw_auto:
                 try:
                     self._verify_raw_auto(doc, payload, by_id[doc["source_id"]])
@@ -350,7 +364,7 @@ class CourseWiki:
                 # Wiki只组织精炼总结；相同引用文档ID仍可读取完整原始字幕。
                 body = body.split("## 当堂老师讲了什么\n", 1)[-1].split("\n## 原始字幕\n", 1)[0].strip()
             # 旧长稿不能借清单状态混入新的精炼 Wiki；人工正文保留，只读检查。
-            maximum = MAX_RAW_SOURCE_CHARS if foundation or raw_auto else MAX_SUMMARY_CHARS
+            maximum = MAX_RAW_SOURCE_CHARS if foundation or raw_auto or raw_asr else MAX_SUMMARY_CHARS
             if not 1 <= len(body) <= maximum:
                 entry.update(input_status="over-limit" if len(body) > maximum else "empty",
                              input_characters=len(body), input_character_limit=maximum)
@@ -427,7 +441,8 @@ class CourseWiki:
         sources, documents, _, _ = self.knowledge._catalog()
         roots = {source["id"]: Path(source["root"]) for source in sources}
         return {doc["id"]: _safe(roots[doc["source_id"]], doc["relative_path"])
-                for doc in documents if doc["source_id"] in {"automatic-courses", "automatic-transcripts", "current-term-md"}}
+                for doc in documents if (doc["source_id"] in {"automatic-courses", "automatic-transcripts", "current-term-md"}
+                                         or doc["source_id"].startswith("automatic-recording-asr"))}
 
     def _verified_publication(self, group, record):
         """只回传当前来源下可读的正式页面；partial不冒充全部来源完成。"""
@@ -540,7 +555,12 @@ class CourseWiki:
         sources = [{"id": ref, "title": item["title"], "citation": item["citation"], "text": item["text"],
                     **{key: item[key] for key in ("input_mode", "provenance", "input_limitation") if key in item}}
                    for ref, item in zip(references, group["ready"])]
-        return {"term": group["term"], "course": group["course"], "sources": sources}, references
+        data = {"term": group["term"], "course": group["course"], "sources": sources}
+        if any(item.get("provenance") == "machine-transcript-untimed" for item in group["ready"]):
+            data["input_policy"] = ("machine-transcript-untimed 来源为机器转写、无时间戳、未经人工校对。"
+                "此来源不是已审校总结，不得创造播放时间定位或声称原稿已人工校对；"
+                "生成后须独立对照机器原稿审校，拒绝无来源依据的断言。")
+        return data, references
 
     @staticmethod
     def _repair_count(record):
@@ -1425,14 +1445,19 @@ class CourseWiki:
                     encoded = json.dumps(data, ensure_ascii=False)
                     if len(encoded) > MAX_INPUT_CHARS:
                         raise CompiledKnowledgeError("课程 Wiki 来源超过单轮范围，未截断或冒充完成。")
-                    draft = self._draft(data, references, record, state, cancelled)
-                    if cancelled():
-                        break
-                    review = _model_json(self.runner("qwen3.8-27b", REVIEW_PROMPT, json.dumps({**data, "draft": draft}, ensure_ascii=False)))
-                    if review.get("approved") is not True or _ids(review.get("covered_documents"), set(references)) != set(references) or review.get("issues") != []:
-                        raise CompiledKnowledgeError("Wiki 来源审校未通过，旧正式页保留。")
-                    if cancelled():
-                        break
+                    with cancellation_scope(cancelled):
+                        draft = self._draft(data, references, record, state, cancelled)
+                        if cancelled():
+                            record.update(status="pending", build_status="pending")
+                            self._persist(state)
+                            break
+                        review = _model_json(self.runner("qwen3.8-27b", REVIEW_PROMPT, json.dumps({**data, "draft": draft}, ensure_ascii=False)))
+                        if cancelled():
+                            record.update(status="pending", build_status="pending")
+                            self._persist(state)
+                            break
+                        if review.get("approved") is not True or _ids(review.get("covered_documents"), set(references)) != set(references) or review.get("issues") != []:
+                            raise CompiledKnowledgeError("Wiki 来源审校未通过，旧正式页保留。")
                     expanded = self._expand_references(draft, references)
                     review = {**review, "covered_documents": [references[ref] for ref in review["covered_documents"]]}
                 # 发布前再核对所有原 MD，不能把旧快照伪装成当前知识。
@@ -1454,7 +1479,7 @@ class CourseWiki:
                 counts["built"] += 1
             except Exception as exc:
                 if cancelled():
-                    record["status"] = "pending"
+                    record.update(status="pending", build_status="pending")
                     self._persist(state)
                     break
                 record["status"] = "failed"
@@ -1580,7 +1605,30 @@ class CourseWiki:
         record["pages"] = moved
         return True
 
+    @staticmethod
+    def _validate_untimed_asr_draft(group: dict, draft: dict) -> None:
+        """An approved draft still cannot invent timing for untimed machine text."""
+        sources = {item["id"]: item for item in group["ready"]}
+        untimed = {key for key, item in sources.items()
+                   if item.get("provenance") == "machine-transcript-untimed"}
+        if not untimed:
+            return
+        fields = [draft["title"], draft["overview"]]
+        for item in draft["concepts"]:
+            fields.extend([item["name"], *item["aliases"], item["markdown"]])
+        fields.extend(item["reason"] for item in draft["relations"])
+        for body in fields:
+            cited = set(re.findall(r"\[source:([^\]\n]+)\]", body))
+            relevant = cited or set(sources)
+            if not relevant or not relevant <= untimed:
+                continue
+            original = "\n".join(sources[key]["text"] for key in relevant)
+            positions = re.findall(r"(?<!\d)\d{1,3}:[0-5]\d(?::[0-5]\d)?(?:[.,]\d{1,3})?(?!\d)", body)
+            if any(position not in original for position in positions) or "-->" in body:
+                raise CompiledKnowledgeError("Wiki 为无时间戳机器转写生成了不存在的时间定位，未发布。")
+
     def _publish(self, group: dict, draft: dict, review: dict) -> list[dict]:
+        self._validate_untimed_asr_draft(group, draft)
         layout = "readable-batches-v1" if group.get("batched") else "readable-v2"
         if group.get("partial"):
             layout += "/partial-" + group["publication_suffix"]
@@ -1616,6 +1664,8 @@ class CourseWiki:
         relations = "\n".join(f"- [{item['from']}](concepts/{quote(names[item['from']])}) → [{item['to']}](concepts/{quote(names[item['to']])})：{item['reason']}" for item in draft["relations"])
         sources = "\n".join(f"- [source:{item['id']}] {item['title']} · {item['citation']}" for item in group["ready"])
         scope = f"本版本发布时覆盖：{len(group['ready'])} 份已审校资料；当前覆盖以 App 状态为准。"
+        if any(item.get("provenance") == "machine-transcript-untimed" for item in group["ready"]):
+            scope = f"本版本发布时覆盖：{len(group['ready'])} 份来源，Wiki 已经独立来源审校；原始机器转写仍未经人工校对。"
         if group.get("partial"):
             scope = f"部分知识地图：已发布 {len(group['ready'])}/{group['total_documents']} 份来源；其余资料尚未发布。"
         write("index.md", index_id, draft["title"], scope + "\n\n" + draft["overview"] + "\n\n## 概念导航\n" + topics + "\n\n## 知识联系\n" + (relations or "未建立有来源依据的概念关系。") + "\n\n## 原始 Markdown 来源\n" + sources,

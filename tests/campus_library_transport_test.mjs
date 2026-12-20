@@ -14,31 +14,53 @@ const base={classKind:8,resvId:1234567,uuid:'synthetic-private-uuid',logonName:'
 const seatBase={devId:100,devName:'SYN-01',onlyView:false,resvRule:{ruleId:9,minResvTime:60,maxResvTime:180},
   openTimes:[{openStartTime:'08:00',openEndTime:'22:00',openLimit:1}],resvInfo:[]};
 let records=[structuredClone(base)],seatRecord=structuredClone(seatBase),countOverride,writeLost=false,writeLostAfterCreation=false,writeCount=0,calls=[],caps='0',owner='synthetic-owner',statusCode=1026;
+let availabilityPages,bookingPages,rejectMessage,rejectCode,responseCode,themeSettings={},rejectBookingAfterWrite=false,prewriteRejection;
+let endNoChange=false,endLostAfterWrite=false,endChangedUuid=false,endResponseCode=0;
+let deleteLostAfterWrite=false;
 const keys=generateKeyPairSync('rsa',{modulusLength:2048,publicKeyEncoding:{type:'spki',format:'pem'},privateKeyEncoding:{type:'pkcs8',format:'pem'}});
 const response=data=>new Response(JSON.stringify(data),{headers:{'Content-Type':'application/json'}});
 const fetch=async(path,options)=>{
   calls.push({path,options});
   assert.equal(options.credentials,'same-origin');assert.equal(options.redirect,'error');
+  if(prewriteRejection && path.startsWith(prewriteRejection.path))return response({code:prewriteRejection.code??77,message:prewriteRejection.message});
   if(path==='/ic-web/auth/userInfo')return response({code:0,data:{accNo:42,logonName:owner,token:'synthetic-token'}});
   if(path.startsWith('/ic-web/reserve/resvInfo?')){
+    if(rejectBookingAfterWrite && writeCount>0)return response({code:77,message:'synthetic-private-owner 查询权限不足'});
     const qs=new URL('https://libseat.sjtu.edu.cn'+path).searchParams;
     assert.equal(qs.get('needStatus'),'0');
-    return response({code:0,data:records,count:countOverride ?? records.length});
+    const entry=bookingPages?.[Number(qs.get('page'))];
+    return response({code:responseCode??0,data:entry?.data??records,count:entry?.count??countOverride ?? records.length});
   }
   if(path==='/ic-web/seatMenu')return response({code:0,data:[{id:3,name:'合成主馆',children:[{id:8,name:'二楼',children:[
     {id:35,name:'合成东区'},{id:36,name:'合成西区'}]}]}]});
-  if(path.startsWith('/ic-web/reserve?'))return response({code:0,count:1,data:[seatRecord]});
+  if(path.startsWith('/ic-web/reserve?')){
+    const qs=new URL('https://libseat.sjtu.edu.cn'+path).searchParams;
+    const entry=availabilityPages?.[Number(qs.get('page'))];
+    return response({code:responseCode??0,count:entry?.count??1,data:entry?.data??[seatRecord]});
+  }
   if(path.startsWith('/ic-web/device/tips?')){
     const qs=new URL('https://libseat.sjtu.edu.cn'+path).searchParams;assert.equal(qs.get('devId'),'100');assert.equal(qs.get('resvRuleId'),'9');
     assert.equal(qs.get('chooseBeginTime'),date+' 08:00:00');return response({code:0,data:{}});
   }
-  if(path==='/ic-web/sysConfig/public')return response({code:0,data:[{sysKey:'resvCode',sysValue:caps}]});
+  if(path==='/ic-web/sysConfig/public')return response({code:0,data:[{sysKey:'resvCode',sysValue:caps},
+    ...Object.entries(themeSettings).map(([sysKey,sysValue])=>({sysKey,sysValue}))]});
   if(path==='/ic-web/login/publicKey')return response({code:0,data:{publicKey:keys.publicKey}});
   if(path==='/ic-web/reserve/delete'){
     const body=JSON.parse(options.body);assert.deepEqual(body,{uuid:'synthetic-private-uuid'});assert.equal(options.method,'POST');
-    writeCount++;if(writeLost)throw Error('response lost');records=[];return response({code:0,data:{}});
+    writeCount++;if(writeLost)throw Error('response lost');records=[];
+    if(deleteLostAfterWrite)throw Error('response lost after server deleted reservation');
+    return response({code:0,data:{}});
   }
-  if(path==='/ic-web/reserve' && options.method==='POST'){
+  if(path==='/ic-web/reserve/endAhaed'){
+    const body=JSON.parse(options.body);assert.deepEqual(body,{uuid:'synthetic-private-uuid'});assert.equal(options.method,'POST');
+    writeCount++;if(writeLost)throw Error('response lost');
+    if(rejectMessage!==undefined)return response({code:rejectCode??77,message:rejectMessage});
+    if(!endNoChange)records=[{...structuredClone(records[0]),resvStatus:4|64|128,resvEndRealTime:epoch('08:15'),
+      ...(endChangedUuid?{uuid:'synthetic-different-uuid'}:{})}];
+    if(endLostAfterWrite)throw Error('response lost after server ended reservation');
+    return response({code:endResponseCode,data:{}});
+  }
+  if(path==='/ic-web/reserve/seat' && options.method==='POST'){
     const body=JSON.parse(options.body);assert.deepEqual(body.resvDev,[0]);assert.equal(body.appAccNo,42);assert.deepEqual(body.resvMember,[42]);
     assert.equal(options.headers.token,'synthetic-token');assert.equal(body.resvBeginTime,date+' 08:00:00');assert.equal(body.resvEndTime,date+' 09:00:00');
     const padded=privateDecrypt({key:keys.privateKey,padding:constants.RSA_NO_PADDING},Buffer.from(body.encryptVlaue,'base64'));
@@ -47,18 +69,23 @@ const fetch=async(path,options)=>{
     const decipher=createDecipheriv('aes-128-cbc',key,Buffer.from('ABCDEF1234123412'));decipher.setAutoPadding(false);
     const plain=Buffer.concat([decipher.update(Buffer.from(body.resvDevEncrypts[0],'hex')),decipher.final()]);
     assert.equal(plain.subarray(0,3).toString(),'100');assert.ok(plain.subarray(3).every(byte=>byte===0));
-    writeCount++;if(writeLost)throw Error('response lost');records=[{...structuredClone(base),resvStatus:statusCode}];
+    writeCount++;if(writeLost)throw Error('response lost');
+    if(rejectMessage!==undefined)return response({code:rejectCode??77,message:rejectMessage});
+    records=[{...structuredClone(base),resvStatus:statusCode}];
     if(writeLostAfterCreation)throw Error('response lost after server created reservation');
     return response({code:0,data:{}});
   }
   assert.fail('Unexpected path '+path);
 };
 const execute=async request=>JSON.parse(await run({transport_request_id:'fixture',...request},{origin:'https://libseat.sjtu.edu.cn'},fetch,storage,()=>{},()=>{}));
-const reset=()=>{records=[structuredClone(base)];seatRecord=structuredClone(seatBase);countOverride=undefined;writeLost=false;writeLostAfterCreation=false;writeCount=0;calls=[];caps='0';owner='synthetic-owner';statusCode=1026};
+const reset=()=>{records=[structuredClone(base)];seatRecord=structuredClone(seatBase);countOverride=undefined;writeLost=false;writeLostAfterCreation=false;writeCount=0;calls=[];caps='0';owner='synthetic-owner';statusCode=1026;
+  availabilityPages=undefined;bookingPages=undefined;rejectMessage=undefined;rejectCode=undefined;responseCode=undefined;themeSettings={};rejectBookingAfterWrite=false;prewriteRejection=undefined;
+  endNoChange=false;endLostAfterWrite=false;endChangedUuid=false;endResponseCode=0;deleteLostAfterWrite=false;delete globalThis.g};
 reset();
 let queried=await execute({action:'bookings',date,booking_id:'1234567'});
 assert.equal(queried.items[0].booking_id,'1234567');assert.equal(queried.items[0].seat,'SYN-01');assert.equal(queried.items[0].cancellable,true);
 assert.equal(queried.complete_verified,true);assert.equal(queried.items[0].revision.length,24);
+assert.equal(queried.items[0].booking_fingerprint.length,64);
 assert.equal(JSON.stringify(queried).includes('synthetic-private-uuid'),false);assert.equal(JSON.stringify(queried).includes('synthetic-token'),false);
 assert.equal(writeCount,0);
 const lastPage=await execute({action:'bookings',date,page:2,limit:20});
@@ -72,6 +99,27 @@ assert.equal(queried.verified,false);assert.equal(queried.category,'invalid_resp
 reset();queried=await execute({action:'bookings',date,booking_id:'1234567'});
 let cancelled=await execute({...queried.items[0],action:'cancel',request_id:'1'.repeat(32)});
 assert.equal(cancelled.status,'verified');assert.equal(cancelled.cancelled,true);assert.equal(cancelled.complete_verified,true);assert.equal(writeCount,1);
+assert.equal(cancelled.booking_fingerprint,queried.items[0].booking_fingerprint);
+assert.equal(cancelled.cancellation_mode,'cancel');assert.equal(cancelled.ended,false);
+assert.match(cancelled.message,/指纹来自原请求/);
+// delete 已执行但响应丢失：宿主持久化的原目标指纹跨重启由只读完整查询回执保留。
+reset();queried=await execute({action:'bookings',date,booking_id:'1234567'});deleteLostAfterWrite=true;
+const originalDeleteTarget=queried.items[0];
+const lostDelete=await execute({...originalDeleteTarget,action:'cancel',request_id:'1'.repeat(32)});
+assert.equal(lostDelete.status,'unknown');assert.equal(lostDelete.verified,false);assert.equal(lostDelete.booking_fingerprint,undefined);
+assert.equal(writeCount,1);assert.equal(records.length,0);
+const restartedRun=new AsyncFunction('request','location','fetch','sessionStorage','addEventListener','removeEventListener',source);
+const recoveredDeleteStart=calls.length;
+const recoveredDelete=JSON.parse(await restartedRun({transport_request_id:'restarted',...originalDeleteTarget,action:'reconcile',write_action:'cancel'},
+  {origin:'https://libseat.sjtu.edu.cn'},fetch,storage,()=>{},()=>{}));
+assert.equal(recoveredDelete.status,'verified');assert.equal(recoveredDelete.cancelled,true);assert.equal(recoveredDelete.ended,false);
+assert.equal(recoveredDelete.booking_fingerprint,originalDeleteTarget.booking_fingerprint);assert.equal(recoveredDelete.cancellation_mode,'cancel');
+assert.equal(recoveredDelete.complete_verified,true);assert.equal(recoveredDelete.absence_verified,true);assert.equal(writeCount,1);
+assert.ok(calls.slice(recoveredDeleteStart).every(row=>row.options.method==='GET'));
+countOverride=1000;
+const incompleteDelete=await execute({...originalDeleteTarget,action:'reconcile',write_action:'cancel'});
+assert.equal(incompleteDelete.verified,false);assert.equal(incompleteDelete.cancelled,false);
+assert.equal(incompleteDelete.booking_fingerprint,undefined);assert.equal(writeCount,1);
 reset();queried=await execute({action:'bookings',date,booking_id:'1234567'});owner='changed-owner';
 const changed=await execute({...queried.items[0],action:'cancel',request_id:'2'.repeat(32)});
 assert.equal(changed.category,'authentication');assert.equal(writeCount,0);
@@ -79,6 +127,74 @@ reset();queried=await execute({action:'bookings',date,booking_id:'1234567'});rec
 assert.equal((await execute({...queried.items[0],action:'cancel',request_id:'3'.repeat(32)})).category,'conflict');assert.equal(writeCount,0);
 reset();queried=await execute({action:'bookings',date,booking_id:'1234567'});writeLost=true;
 assert.equal((await execute({...queried.items[0],action:'cancel',request_id:'4'.repeat(32)})).status,'unknown');assert.equal(writeCount,1);
+// 本人正在使用且官网允许提前结束：固定 endAhaed(uuid)，同记录回读结束位与实际时间。
+reset();records=[{...structuredClone(base),resvStatus:4|64,appAccNo:42,endEarly:true}];
+queried=await execute({action:'bookings',date,booking_id:'1234567'});
+assert.equal(queried.items[0].cancellable,false);assert.equal(queried.items[0].endable,true);
+assert.equal(queried.items[0].cancellation_mode,'end_early');assert.equal(queried.items[0].ended,false);
+const activeTarget=queried.items[0];
+cancelled=await execute({...activeTarget,action:'cancel',request_id:'1'.repeat(32)});
+assert.equal(cancelled.status,'verified');assert.equal(cancelled.verified,true);assert.equal(cancelled.cancelled,true);
+assert.equal(cancelled.ended,true);assert.equal(cancelled.cancellation_mode,'end_early');
+assert.equal(cancelled.actual_end_time,'08:15');assert.equal(cancelled.actual_end_date,date);assert.equal(writeCount,1);
+assert.equal(calls.filter(row=>row.options.method==='POST').length,1);
+assert.equal(calls.find(row=>row.options.method==='POST').path,'/ic-web/reserve/endAhaed');
+assert.equal(JSON.stringify(cancelled).includes('synthetic-private-uuid'),false);
+// 本人账户、官网endEarly开关和关闭提前结束配置必须同时通过；禁止退回delete。
+for(const change of ['owner','flag','null_flag','string_flag','closed','string_closed','already_ended']){
+  reset();records=[{...structuredClone(base),resvStatus:4|64,appAccNo:42,endEarly:true}];
+  if(change==='owner')records[0].appAccNo=43;
+  if(change==='flag')records[0].endEarly=false;
+  if(change==='null_flag')records[0].endEarly=null;
+  if(change==='string_flag')records[0].endEarly='false';
+  if(change==='closed')globalThis.g={isCloseEndEarly:true};
+  if(change==='string_closed')globalThis.g={isCloseEndEarly:'true'};
+  if(change==='already_ended')records[0].resvStatus|=128;
+  queried=await execute({action:'bookings',date,booking_id:'1234567'});
+  assert.equal(queried.items[0].endable,false,change);
+  const denied=await execute({...queried.items[0],action:'cancel',request_id:'2'.repeat(32)});
+  assert.equal(denied.category,'conflict',change);assert.equal(writeCount,0,change);
+}
+reset();records=[{...structuredClone(base),resvStatus:4|64,appAccNo:42,endEarly:true}];globalThis.g={isCloseEndEarly:'false'};
+assert.equal((await execute({action:'bookings',date,booking_id:'1234567'})).items[0].endable,true);
+// 准备后权限变化拒绝写；官网code0但原记录未结束仍未知。
+reset();records=[{...structuredClone(base),resvStatus:4|64,appAccNo:42,endEarly:true}];
+queried=await execute({action:'bookings',date,booking_id:'1234567'});records[0].endEarly=false;
+assert.equal((await execute({...queried.items[0],action:'cancel',request_id:'3'.repeat(32)})).category,'conflict');assert.equal(writeCount,0);
+for(const change of ['no_change','uuid_changed','nonzero_success']){
+  reset();records=[{...structuredClone(base),resvStatus:4|64,appAccNo:42,endEarly:true}];
+  queried=await execute({action:'bookings',date,booking_id:'1234567'});
+  if(change==='no_change')endNoChange=true;
+  if(change==='uuid_changed')endChangedUuid=true;
+  if(change==='nonzero_success')endResponseCode=200;
+  const unverified=await execute({...queried.items[0],action:'cancel',request_id:'4'.repeat(32)});
+  assert.equal(unverified.status,'unknown',change);assert.equal(unverified.verified,false,change);assert.notEqual(unverified.cancelled,true,change);
+  assert.equal(writeCount,1,change);
+}
+// 提前结束响应丢失后仅GET恢复，原resvId已结束才确认，保留真实实际结束时间。
+reset();records=[{...structuredClone(base),resvStatus:4|64,appAccNo:42,endEarly:true}];
+queried=await execute({action:'bookings',date,booking_id:'1234567'});endLostAfterWrite=true;
+assert.equal((await execute({...queried.items[0],action:'cancel',request_id:'5'.repeat(32)})).status,'unknown');assert.equal(writeCount,1);
+const recoverReads=calls.length;
+const recoveredEnd=await execute({...queried.items[0],action:'reconcile',write_action:'cancel'});
+assert.equal(recoveredEnd.status,'verified');assert.equal(recoveredEnd.cancelled,true);assert.equal(recoveredEnd.ended,true);
+assert.equal(recoveredEnd.cancellation_mode,'end_early');assert.equal(recoveredEnd.actual_end_time,'08:15');assert.equal(writeCount,1);
+assert.ok(calls.slice(recoverReads).every(row=>row.options.method==='GET'));
+records[0].uuid='synthetic-different-uuid';
+assert.equal((await execute({...queried.items[0],action:'reconcile',write_action:'cancel'})).verified,false);assert.equal(writeCount,1);
+records[0].uuid='synthetic-private-uuid';
+// 无同源内存缓存也能凭持久指纹恢复；旧准备记录缺少指纹保持未知。
+assert.equal((await execute({...queried.items[0],action:'reconcile',write_action:'cancel'})).verified,true);assert.equal(writeCount,1);
+const withoutFingerprint={...queried.items[0],action:'reconcile',write_action:'cancel'};delete withoutFingerprint.booking_fingerprint;
+assert.equal((await execute(withoutFingerprint)).verified,false);assert.equal(writeCount,1);
+delete records[0].resvEndRealTime;
+assert.equal((await execute({...queried.items[0],action:'reconcile',write_action:'cancel'})).verified,false);assert.equal(writeCount,1);
+records=[];
+const absentEnd=await execute({...queried.items[0],action:'reconcile',write_action:'cancel'});
+assert.equal(absentEnd.absence_verified,true);assert.equal(absentEnd.verified,false);assert.equal(absentEnd.cancelled,false);assert.equal(absentEnd.ended,false);
+records=[{...structuredClone(base),resvStatus:4|64|128,resvEndRealTime:epoch('08:15')}];
+records[0].resvDevInfoList[0].devId=999;
+assert.equal((await execute({...queried.items[0],action:'reconcile',write_action:'cancel'})).verified,false);assert.equal(writeCount,1);
 reset();records=[];
 const target={date,start_time:'08:00',end_time:'09:00',seat:'SYN-01',area:'合成东区'};
 let available=await execute({action:'availability',...target});assert.equal(available.items[0].available,true);
@@ -126,7 +242,7 @@ const whole=await execute({action:'availability',date,start_time:'08:00',end_tim
 assert.equal(whole.complete_verified,false);assert.equal(whole.has_more,true);assert.equal(whole.coverage.total_areas,2);
 let reserved=await execute({...available.items[0],action:'reserve',request_id:'5'.repeat(32)});
 assert.equal(reserved.status,'verified');assert.equal(reserved.reserved,true);assert.equal(writeCount,1);
-assert.ok(calls.findIndex(row=>row.path.startsWith('/ic-web/device/tips?')) < calls.findIndex(row=>row.path==='/ic-web/reserve'&&row.options.method==='POST'));
+assert.ok(calls.findIndex(row=>row.path.startsWith('/ic-web/device/tips?')) < calls.findIndex(row=>row.path==='/ic-web/reserve/seat'&&row.options.method==='POST'));
 reset();records=[];caps='1';available=await execute({action:'availability',...target});
 assert.equal((await execute({...available.items[0],action:'reserve',request_id:'6'.repeat(32)})).category,'needs_input');assert.equal(writeCount,0);
 for(const [code,business,expected] of [[2,'scheduled',true],[256,'awaiting_review',false],[512,'rejected',false],
@@ -154,17 +270,190 @@ assert.equal(recoveredPending.business_status,'awaiting_review');assert.equal(re
 assert.equal(recoveredPending.reserved,false);assert.equal(recoveredPending.complete_verified,true);
 assert.equal(recoveredPending.booking_id,'1234567');assert.equal(writeCount,1);
 assert.ok(calls.slice(readsStart).every(row=>row.options.method==='GET'));
-for(const change of ['incomplete','wrong_time','wrong_date','wrong_seat','another_owner','duplicate']){
+for(const change of ['incomplete','wrong_time','wrong_date','wrong_seat','wrong_seat_id','wrong_area_id','another_owner','duplicate']){
   records=[{...structuredClone(base),resvStatus:256}];countOverride=undefined;
   if(change==='incomplete')countOverride=1000;
   if(change==='wrong_time')records[0].resvEndTime=epoch('10:00');
   if(change==='wrong_date'){records[0].resvBeginTime+=86400000;records[0].resvEndTime+=86400000}
   if(change==='wrong_seat')records[0].resvDevInfoList[0].devName='OTHER-01';
+  if(change==='wrong_seat_id')records[0].resvDevInfoList[0].devId=101;
+  if(change==='wrong_area_id')records[0].resvDevInfoList[0].roomId=36;
   if(change==='another_owner')records[0].logonName='another-owner';
   if(change==='duplicate')records.push(structuredClone(records[0]));
   const unverified=await execute({...pendingTarget,action:'reconcile',write_action:'reserve'});
   assert.equal(unverified.verified,false,change);assert.notEqual(unverified.submitted,true,change);
   assert.equal(unverified.reserved,false,change);assert.equal(writeCount,1,change);
+}
+// 已查询第二区的具体座位：重新核验不能丢ID回到默认第一区。
+reset();records=[];
+const west=await execute({action:'availability',date,start_time:'08:00',end_time:'09:00',seat:'SYN-01',seat_id:'100',area_id:'36'});
+assert.equal(west.items[0].area_id,'36');assert.equal(west.items[0].area,'合成西区');assert.equal(west.items[0].available,true);
+assert.ok(calls.filter(row=>row.path.startsWith('/ic-web/reserve?')).every(row=>new URL('https://libseat.sjtu.edu.cn'+row.path).searchParams.get('roomIds')==='36'));
+const inconsistent=await execute({action:'availability',date,start_time:'08:00',end_time:'09:00',seat:'SYN-01',seat_id:'100',area_id:'36',area:'合成东区'});
+assert.equal(inconsistent.status,'failed');assert.equal(writeCount,0);
+// 精确座位在同一区域第二页；只读翻页不会切区。
+reset();records=[];
+availabilityPages={1:{count:51,data:Array.from({length:50},(_,i)=>({...structuredClone(seatBase),devId:200+i,devName:'OTHER-'+i}))},
+  2:{count:51,data:[structuredClone(seatBase)]}};
+const secondPage=await execute({action:'availability',...target,seat_id:'100',area_id:'35'});
+assert.equal(secondPage.items.length,1);assert.equal(secondPage.items[0].available,true);assert.equal(secondPage.complete_verified,true);
+assert.deepEqual(calls.filter(row=>row.path.startsWith('/ic-web/reserve?')).map(row=>new URL('https://libseat.sjtu.edu.cn'+row.path).searchParams.get('page')),['1','2']);
+assert.equal(writeCount,0);
+// 回读目标在本人第二页，必须完整读取；同名其他ID不能冒充目标。
+reset();
+bookingPages={1:{count:51,data:Array.from({length:50},(_,i)=>({...structuredClone(base),resvId:2000000+i,uuid:'synthetic-'+i,
+  resvDevInfoList:[{devId:200+i,devName:'OTHER-'+i,roomId:35,roomName:'合成东区'}]}))},
+  2:{count:51,data:[structuredClone(base)]}};
+const recoveredSecondPage=await execute({action:'reconcile',write_action:'reserve',...target,seat_id:'100',area_id:'35'});
+assert.equal(recoveredSecondPage.verified,true);assert.equal(recoveredSecondPage.booking_id,'1234567');assert.equal(writeCount,0);
+assert.ok(calls.every(row=>row.options.method==='GET'));
+// 响应序列化/无关占用变化不会使有效目标的revision失效。
+reset();records=[];
+const originalSlot=await execute({action:'availability',...target,seat_id:'100',area_id:'35'});
+seatRecord.onlyView=0;seatRecord.resvInfo=[{startTime:epoch('10:00'),endTime:epoch('11:00'),logonName:'synthetic-other-owner'}];
+const stableSlot=await execute({action:'availability',...target,seat_id:'100',area_id:'35'});
+assert.equal(stableSlot.items[0].available,true);assert.equal(stableSlot.items[0].revision,originalSlot.items[0].revision);
+reserved=await execute({...originalSlot.items[0],action:'reserve',request_id:'a'.repeat(32)});
+assert.equal(reserved.reserved,true);assert.equal(writeCount,1);
+// 数值字符串状态码遵循同一协议，缺少合法code不得当成官网拒绝。
+reset();responseCode='0';
+assert.equal((await execute({action:'availability',...target})).items[0].available,true);
+reset();responseCode=false;
+assert.equal((await execute({action:'availability',...target})).category,'invalid_response');assert.equal(writeCount,0);
+// 官网明确拒绝有脱敏业务原因，区别于网络未知；原文身份不泄露。
+for(const message of ['synthetic-private-owner 已达到预约次数上限 token=synthetic-private-token',
+  'synthetic-private-owner 所选时间与已有预约冲突', 'synthetic-private-owner unexpected internal payload']){
+  reset();records=[];
+  available=await execute({action:'availability',...target});rejectMessage=message;
+  const refused=await execute({...available.items[0],action:'reserve',request_id:'b'.repeat(32)});
+  assert.equal(refused.status,'failed');assert.equal(refused.submitted,true);assert.equal(refused.rejection_verified,true);
+  assert.equal(refused.category,'rejected');assert.equal(refused.official_code,77);assert.equal(writeCount,1);
+  assert.equal(JSON.stringify(refused).includes('synthetic-private-owner'),false);
+  assert.equal(JSON.stringify(refused).includes('synthetic-private-token'),false);
+  assert.match(refused.message,/官网.*拒绝/);
+}
+// 官网实际用途必填位是resvthememust的8位，座位limit的1024位豁免。
+reset();records=[];themeSettings={resvthememust:'8'};seatRecord.resvRule.limit=0;
+available=await execute({action:'availability',...target});
+const missingTopic=await execute({...available.items[0],action:'reserve',request_id:'c'.repeat(32)});
+assert.equal(missingTopic.category,'needs_input');assert.equal(missingTopic.submitted,false);assert.equal(writeCount,0);
+const suppliedTopic=await execute({...available.items[0],action:'reserve',request_id:'c'.repeat(32),topic:'合成复习'});
+assert.equal(suppliedTopic.reserved,true);assert.equal(writeCount,1);
+assert.equal(JSON.parse(calls.find(row=>row.path==='/ic-web/reserve/seat'&&row.options.method==='POST').options.body).testName,'合成复习');
+reset();records=[];themeSettings={resvthememust:'8'};seatRecord.resvRule.limit=1024;
+available=await execute({action:'availability',...target});
+assert.equal((await execute({...available.items[0],action:'reserve',request_id:'d'.repeat(32)})).reserved,true);assert.equal(writeCount,1);
+reset();records=[];themeSettings={resvTheme:'2',resvthememust:'0'};
+available=await execute({action:'availability',...target});
+assert.equal((await execute({...available.items[0],action:'reserve',request_id:'e'.repeat(32)})).reserved,true);assert.equal(writeCount,1);
+// POST成功后GET被拒绝只说明回读未完成，不能伪装成官方拒绝写入。
+reset();records=[];rejectBookingAfterWrite=true;
+available=await execute({action:'availability',...target});
+const unconfirmedRead=await execute({...available.items[0],action:'reserve',request_id:'f'.repeat(32)});
+assert.equal(unconfirmedRead.status,'unknown');assert.equal(unconfirmedRead.verified,false);
+assert.equal(unconfirmedRead.rejection_verified,false);assert.notEqual(unconfirmedRead.submitted,false);
+assert.equal(unconfirmedRead.official_code,77);assert.match(unconfirmedRead.message,/回读失败/);
+assert.equal(writeCount,1);assert.equal(records.length,1);
+rejectBookingAfterWrite=false;
+const readAfterRefusal=await execute({...available.items[0],action:'reconcile',write_action:'reserve'});
+assert.equal(readAfterRefusal.verified,true);assert.equal(readAfterRefusal.reserved,true);assert.equal(writeCount,1);
+// 座位available=true仍可能被账户规则tips拒绝，保留固定原因且零POST。
+const safeReasons=[
+  ['当前尚有未结束预约','官网拒绝：当前仍有未结束的预约。'],
+  ['尚有一个未结束的预约','官网拒绝：当前仍有未结束的预约。'],
+  ['预约仍在使用中，不能再次预约','官网拒绝：当前仍有使用中的预约。'],
+  ['当前仍在使用，请先结束','官网拒绝：当前仍有使用中的预约。'],
+  ['预约尚未签退，不能预约','官网拒绝：存在尚未签退的预约。'],
+  ['当前未完成签退','官网拒绝：存在尚未签退的预约。'],
+  ['当日累计预约时长超过上限','官网拒绝：本次预约不符合当日累计时长限制。'],
+  ['每天预约总时长不能超过8小时','官网拒绝：本次预约不符合当日累计时长限制。'],
+  ['每天只能预约一次','官网拒绝：本次预约不符合每日预约次数或数量限制。'],
+  ['每日最多预约2次','官网拒绝：本次预约不符合每日预约次数或数量限制。'],
+  ['两次预约时间间隔不能少于30分钟','官网拒绝：与已有预约的时间间隔不符合规则。'],
+  ['预约间隔不足','官网拒绝：与已有预约的时间间隔不符合规则。'],
+  ['验证码错误，请重试','官网拒绝：验证码未通过或需要重新验证。'],
+  ['captcha validation failed','官网拒绝：验证码未通过或需要重新验证。'],
+  ['加密参数校验失败','官网拒绝：预约加密参数未通过校验。'],
+  ['decrypt data invalid','官网拒绝：预约加密参数未通过校验。'],
+  ['预约参数无效','官网拒绝：预约请求参数未通过校验。'],
+  ['预约用途不能为空','官网拒绝：预约用途不符合要求或尚未填写。'],
+  ['testName is required','官网拒绝：预约用途不符合要求或尚未填写。'],
+  ['unrecognized server business rejection','官网拒绝：unrecognized server business rejection'],
+  ['信用分不足无法申请','官网拒绝：当前信用或违约记录不符合预约要求。'],
+  ['当前尚有未完成预约','官网拒绝：当前仍有未完成的预约。'],
+];
+const privatePrefix='synthetic-private-owner token=synthetic-private-token email=synthetic-private@example.invalid ';
+for(const [reason,expected] of safeReasons){
+  reset();records=[];
+  available=await execute({action:'availability',...target});assert.equal(available.items[0].available,true);
+  prewriteRejection={path:'/ic-web/device/tips?',message:privatePrefix+reason};
+  const tipsRefused=await execute({...available.items[0],action:'reserve',request_id:'a'.repeat(32)});
+  assert.equal(tipsRefused.status,'failed',reason);assert.equal(tipsRefused.category,'rejected',reason);
+  assert.equal(tipsRefused.submitted,false,reason);assert.equal(tipsRefused.rejection_verified,false,reason);
+  assert.equal(tipsRefused.official_code,77,reason);assert.equal(tipsRefused.message,expected,reason);
+  assert.equal(writeCount,0,reason);assert.ok(calls.every(row=>row.options.method==='GET'),reason);
+  assert.equal(JSON.stringify(tipsRefused).includes('synthetic-private'),false,reason);
+  reset();records=[];
+  available=await execute({action:'availability',...target});rejectMessage=privatePrefix+reason;
+  const postRefused=await execute({...available.items[0],action:'reserve',request_id:'b'.repeat(32)});
+  assert.equal(postRefused.status,'failed',reason);assert.equal(postRefused.submitted,true,reason);
+  assert.equal(postRefused.rejection_verified,true,reason);assert.equal(postRefused.official_code,77,reason);
+  assert.equal(postRefused.message,expected,reason);assert.equal(writeCount,1,reason);
+  assert.equal(JSON.stringify(postRefused).includes('synthetic-private'),false,reason);
+}
+for(const path of ['/ic-web/sysConfig/public','/ic-web/login/publicKey']){
+  reset();records=[];
+  available=await execute({action:'availability',...target});
+  prewriteRejection={path,message:privatePrefix+'预约参数无效'};
+  const prewriteRefused=await execute({...available.items[0],action:'reserve',request_id:'c'.repeat(32)});
+  assert.equal(prewriteRefused.submitted,false);assert.equal(prewriteRefused.rejection_verified,false);
+  assert.equal(prewriteRefused.official_code,77);assert.equal(prewriteRefused.message,'官网拒绝：预约请求参数未通过校验。');
+  assert.equal(writeCount,0);assert.equal(JSON.stringify(prewriteRefused).includes('synthetic-private'),false);
+}
+// 官方code1未命中固定字典时保留有界脱敏业务文本，仍无私有身份或凭据。
+const unknownReasons=[
+  ['请先完成座位审核后再申请','请先完成座位审核后再申请'],
+  ['请在预约开始前15分钟内提交','请在预约开始前15分钟内提交'],
+  ['同一日期的申请必须关联有效的课程','同一日期的申请必须关联有效的课程'],
+  ['Booking temporarily unavailable for this slot','Booking temporarily unavailable for this slot'],
+  ['<b>当前申请不满足连续时段条件</b>','当前申请不满足连续时段条件'],
+];
+for(const [reason,expected] of unknownReasons){
+  reset();records=[];
+  available=await execute({action:'availability',...target});rejectCode=1;
+  rejectMessage=privatePrefix+reason;
+  const unknownRefused=await execute({...available.items[0],action:'reserve',request_id:'e'.repeat(32)});
+  assert.equal(unknownRefused.official_code,1);assert.equal(unknownRefused.rejection_verified,true);
+  assert.equal(unknownRefused.message,'官网拒绝：'+expected);assert.equal(writeCount,1);
+  assert.equal(JSON.stringify(unknownRefused).includes('synthetic-private'),false);
+}
+reset();records=[];
+available=await execute({action:'availability',...target});rejectCode=1;
+rejectMessage='预约人：张三，用户：李四，姓名：王五； token="short-secret" password=secret-value '
+  +'https://private.example.invalid/a?q=private-key private@example.invalid eyJabcdefghi.abcdefghijk.lmnopqrstuv '
+  +'AbCdEfGhIjKlMnOpQrStUvWxYz 998877665544 \u0001尚需管理员核查座位开放设置。';
+const sanitizedUnknown=await execute({...available.items[0],action:'reserve',request_id:'f'.repeat(32)});
+assert.match(sanitizedUnknown.message,/尚需管理员核查座位开放设置/);assert.equal(sanitizedUnknown.official_code,1);
+for(const secret of ['张三','李四','王五','short-secret','secret-value','private.example','private@example','eyJabcdefghi','AbCdEfGh','998877665544','\u0001'])
+  assert.equal(sanitizedUnknown.message.includes(secret),false,secret);
+assert.ok(sanitizedUnknown.message.length<=160);
+for(const raw of ['{"failure":"尚需管理员核查座位开放设置"}',
+  'token=synthetic-private-token synthetic-private-owner private@example.invalid 998877665544',
+  '待管理员核查'.repeat(500)]){
+  reset();records=[];
+  available=await execute({action:'availability',...target});rejectCode=1;rejectMessage=raw;
+  const suppressed=await execute({...available.items[0],action:'reserve',request_id:'a'.repeat(32)});
+  assert.equal(suppressed.message,'官网明确拒绝本次请求，尚未获得可展示的具体业务原因。');assert.equal(suppressed.official_code,1);
+}
+for(const [code,category,expected] of [[401,'authentication','官网拒绝：当前登录状态尚未通过核验。'],
+  [429,'rate_limited','官网拒绝：请求频率受到限制，需等待冷却后重试。']]){
+  reset();records=[];
+  available=await execute({action:'availability',...target});
+  prewriteRejection={path:'/ic-web/device/tips?',code,message:privatePrefix+'untrusted raw rejection'};
+  const rejectedApi=await execute({...available.items[0],action:'reserve',request_id:'d'.repeat(32)});
+  assert.equal(rejectedApi.category,category);assert.equal(rejectedApi.official_code,code);
+  assert.equal(rejectedApi.message,expected);assert.equal(rejectedApi.submitted,false);assert.equal(rejectedApi.rejection_verified,false);
+  assert.equal(writeCount,0);assert.equal(JSON.stringify(rejectedApi).includes('synthetic-private'),false);
 }
 assert.equal(source.includes('.click('),false);assert.equal(source.includes('dispatchEvent'),false);
 console.log('library API protocol, RSA PKCS1 v1.5 / AES CBC ZeroPadding, owner, coverage and unknown write scenarios passed');

@@ -864,6 +864,93 @@ class TranscriptService:
             automatic_retry_count=0,
         )
 
+    def retry_lesson_notes(self, source_id: str, request_id: str, *, content_recovery: bool = False) -> dict[str, Any]:
+        """仅补已保存讲稿；保留来源、审校检查点与全部恢复预约。"""
+        if type(source_id) is not str or re.fullmatch(r"sjtu-video:\d+:\d+", source_id) is None:
+            raise TranscriptError("课堂录像标识不正确。")
+        if type(request_id) is not str or re.fullmatch(r"[A-Za-z0-9_.-]{8,128}", request_id) is None:
+            raise TranscriptError("讲稿恢复请求标识不正确。")
+        if type(content_recovery) is not bool:
+            raise TranscriptError("讲稿恢复模式不正确。")
+        directory = self._video_dir(source_id)
+        if directory.is_symlink() or not directory.is_dir():
+            raise TranscriptError("本地课堂字幕不存在或不安全。")
+        with self._lesson_lock(directory) as acquired:
+            if not acquired:
+                return {"status": "blocked", "code": "lesson_busy", "source_id": source_id}
+            manifest = self._read_json(directory / "manifest.json")
+            if manifest.get("source", {}).get("source_id") != source_id:
+                raise TranscriptError("课堂字幕来源标识不一致。")
+            requests = manifest.get("lesson_recovery_requests", {})
+            if type(requests) is not dict:
+                raise TranscriptError("讲稿恢复记录格式无效。")
+            if request_id in requests:
+                previous = requests[request_id]
+                if type(previous) is not dict or previous.get("content_recovery") is not content_recovery:
+                    raise TranscriptError("同一恢复请求不能更改恢复模式。")
+                return {**previous, "replayed": True}
+            if len(requests) >= 128:
+                return {"status": "blocked", "code": "recovery_request_limit", "source_id": source_id}
+            notes = manifest.get("lesson_notes", {})
+            records = manifest.get("artifacts", {})
+            if type(notes) is not dict or type(records) is not dict:
+                raise TranscriptError("课堂讲稿清单格式无效。")
+            code = None
+            if self._stop.is_set():
+                code = "service_closed"
+            elif manifest.get("status") in ACTIVE_STATES:
+                code = "lesson_busy"
+            elif manifest.get("status") == "cancelled":
+                code = "lesson_cancelled"
+            elif not self._hashed_file_valid(directory / "raw.vtt", manifest.get("raw_sha256")):
+                code = "source_hash_mismatch"
+            elif notes.get("status") == "user_modified":
+                code = "user_modified"
+            else:
+                for kind in ("lesson", "lesson_summary", "original"):
+                    path = directory / ARTIFACT_FILES[kind]
+                    record = records.get(kind)
+                    if (path.exists() or path.is_symlink()) and (
+                            type(record) is not dict or not self._hashed_file_valid(path, record.get("sha256"))):
+                        code = "user_modified"
+                        break
+            result = {"status": "blocked", "source_id": source_id, "request_id": request_id,
+                      "content_recovery": content_recovery}
+            summary_record = records.get("lesson_summary")
+            completed = (notes.get("status") == "completed"
+                         and notes.get("raw_sha256") == manifest.get("raw_sha256")
+                         and type(summary_record) is dict
+                         and self._hashed_file_valid(directory / "lecture-summary.md", summary_record.get("sha256")))
+            if code is None and completed:
+                result.update(status="completed", code="already_completed")
+            elif code is None:
+                error = notes.get("error_code")
+                transient = {"timeout", "network", "connection", "service_unavailable", "upstream_service", "file_locked"}
+                repairable = {"validation", "schema", "format", "response_format"}
+                if error and error not in transient and not (content_recovery and error in repairable):
+                    code = "failure_requires_review"
+                elif sum(value.get("status") == "queued" for value in requests.values() if type(value) is dict) >= 2:
+                    code = "manual_recovery_limit"
+                else:
+                    context = self.notes_context_provider()
+                    if not context.enabled or context.client is None:
+                        code = "ai_unconfigured"
+                    else:
+                        # 不重置attempts、recovery_epoch或预约；明确恢复只解除本讲稿暂停。
+                        notes.update(status="pending", auto_paused=False, retry_after=None,
+                                     content_recovery=content_recovery,
+                                     recovery_request_id=request_id)
+                        manifest["lesson_notes"] = notes
+                        result.update(status="queued", code="content_review" if content_recovery else "retry_transient")
+            if code is not None:
+                result["code"] = code
+            manifest["lesson_recovery_requests"] = {**requests, request_id: result}
+            self._write_json(directory / "manifest.json", manifest)
+        if result["status"] == "queued":
+            self._next_notes_scan = 0
+            self._notes_wake.set()
+        return result
+
     def cancel(self, *, batch_id: str | None = None, job_id: str | None = None) -> dict[str, Any]:
         if (batch_id is None) == (job_id is None):
             raise TranscriptError("必须且只能指定一个待取消任务。")
@@ -3338,7 +3425,8 @@ class TranscriptService:
                             summary, report = compile_summary(raw, context.client, check=check, cached=cached, commit=commit,
                                                              max_calls=self.notes_slice_calls,
                                                              review_percent=REVIEW_SAMPLE_PERCENT, auto_recovery=self.notes_auto_recovery,
-                                                             recovery_epoch=int(notes.get('recovery_epoch') or 0))
+                                                             recovery_epoch=int(notes.get('recovery_epoch') or 0),
+                                                             content_recovery=bool(notes.get('content_recovery')))
                         check()
                         # API调用期间来源或人工正文发生变化时，不覆盖新内容。
                         current = self._read_json(directory / "manifest.json")

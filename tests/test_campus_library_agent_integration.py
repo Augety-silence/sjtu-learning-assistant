@@ -1,6 +1,9 @@
 """结构化图书馆工具、提议门禁与业务核验；不访问真实学校接口。"""
 import json
 import re
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from sqlalchemy import create_engine
@@ -45,6 +48,12 @@ class Library:
         self.calls.append(('cancel', profile, args))
         return dict(status='verified' if self.verified else 'unknown', verified=self.verified,
                     cancelled=self.verified, **TARGET, booking_id='987654')
+
+    def reconcile(self, profile, action, **args):
+        self.calls.append(('reconcile', profile, action, args))
+        return dict(status='verified' if self.verified else 'unknown', verified=self.verified,
+                    **{('reserved' if action == 'reserve' else 'cancelled'): self.verified},
+                    **TARGET, booking_id='987654')
 
 
 @pytest.fixture
@@ -103,6 +112,128 @@ def test_reserve_full_mode_prepares_once_and_keeps_private_owner_and_request(bro
     assert broker.test_receipts[0][1] == 'library_reserve'
 
 
+def test_unknown_proposal_rechecks_original_command_without_new_preparation_or_write(broker):
+    broker.library.verified = False
+    first = dispatch(broker, 'library_reserve', dict(TARGET, seat_id='101', area_id='201'))
+    command = dict(broker.rows[first['proposal_id']]['command'])
+    broker.library.verified = True
+    second = dispatch(broker, 'library_reserve', dict(TARGET, seat_id='101', area_id='201'))
+    assert second['proposal_id'] == first['proposal_id']
+    assert second['status'] == 'applied' and second['execution']['reserved'] is True
+    assert broker.rows[first['proposal_id']]['command'] == command
+    assert [row[0] for row in broker.library.calls] == ['prepare_reserve', 'reserve', 'reconcile']
+    original = broker.library.calls[-1][3]
+    assert original['request_id'] == command['request_id']
+    assert original['seat_id'] == '101' and original['area_id'] == '201'
+
+
+def test_library_schema_keeps_exact_ids_for_query_and_reservation():
+    for schema in library_schemas():
+        fields = schema['function']['parameters']['properties']
+        assert fields['seat_id']['pattern'] == '^[0-9]{1,20}$'
+        assert fields['area_id']['pattern'] == '^[0-9]{1,20}$'
+
+
+def test_retry_binding_is_private_and_same_scope_unknown_only_restores_attempt(broker):
+    exact = dict(TARGET, area='TEST-A', seat_id='101', area_id='201')
+    nonce = 'd' * 32
+    broker.library.prepare_reserve = lambda profile, **args: dict(PREPARED, area='TEST-A')
+    writes, reads = [], []
+    def retry(profile, **args):
+        assert args['authorization_nonce'] == nonce
+        if not writes:
+            writes.append(args['request_id'])
+            return dict(status='unknown', verified=False, reserved=False, submitted=True)
+        reads.append(args['request_id'])
+        return dict(status='verified', verified=True, reserved=True, **TARGET, booking_id='987654')
+    broker.library.retry_reserve = retry
+    broker.bind_library_retry_authorization('fixture-session', 'default', exact, nonce, trusted_host=True)
+    first = dispatch(broker, 'library_reserve', exact)
+    assert first['status'] == 'conflict'
+    second = dispatch(broker, 'library_reserve', exact)
+    assert second['proposal_id'] == first['proposal_id'] and second['status'] == 'applied'
+    assert len(writes) == len(reads) == 1 and writes == reads
+    assert nonce not in json.dumps(first) and nonce not in json.dumps(second)
+    assert not broker.library.calls  # 没有 ordinary reserve / 旧账 reconcile。
+    for field, value in [('seat', 'TEST-A-002'), ('area_id', '202'), ('profile', 'different')]:
+        with pytest.raises(CampusWebError):
+            dispatch(broker, 'library_reserve', dict(exact, **{field: value}))
+    ordinary = dispatch(broker, 'library_reserve', exact, scope='ordinary-session')
+    assert ordinary['status'] == 'applied'
+    assert [row[0] for row in broker.library.calls] == ['reserve']
+
+
+@pytest.mark.parametrize('private', ['authorization_nonce', 'authorization_ref', 'original_request_id', 'trusted_host'])
+def test_model_cannot_inject_or_register_retry_authorization(broker, private):
+    with pytest.raises(CampusWebError):
+        dispatch(broker, 'library_reserve', dict(TARGET, **{private: 'd' * 32}))
+    with pytest.raises(CampusWebError):
+        dispatch(broker, 'register_reserve_retry_authorization', dict(TARGET))
+    assert not broker.library.calls
+
+
+def test_retry_binding_requires_trusted_host_and_preserves_target(broker):
+    exact = dict(TARGET, area='TEST-A', seat_id='101', area_id='201')
+    with pytest.raises(CampusWebError):
+        broker.bind_library_retry_authorization('fixture-session', 'default', exact, 'd' * 32)
+    broker.bind_library_retry_authorization('fixture-session', 'default', exact, 'd' * 32, trusted_host=True)
+    broker.bind_library_retry_authorization('fixture-session', 'default', exact, 'e' * 32, trusted_host=True)
+    with pytest.raises(CampusWebError):
+        broker.bind_library_retry_authorization('fixture-session', 'default', dict(exact, seat='TEST-A-002'), 'f' * 32, trusted_host=True)
+
+
+def test_new_user_authorization_keeps_old_unknown_card_and_creates_one_retry_card(broker):
+    exact = dict(TARGET, area='TEST-A', seat_id='101', area_id='201')
+    broker.library.prepare_reserve = lambda profile, **args: dict(PREPARED, area='TEST-A')
+    broker.library.verified = False
+    old = dispatch(broker, 'library_reserve', exact)
+    assert old['status'] == 'conflict'
+    attempts = []
+    def retry(profile, **args):
+        attempts.append(args['request_id'])
+        return dict(status='verified', verified=True, reserved=True, **TARGET, booking_id='987654')
+    broker.library.retry_reserve = retry
+    broker.bind_library_retry_authorization('fixture-session', 'default', exact, 'd' * 32, trusted_host=True)
+    fresh = dispatch(broker, 'library_reserve', exact)
+    assert fresh['status'] == 'applied' and fresh['proposal_id'] != old['proposal_id']
+    assert broker.public(broker.rows[old['proposal_id']])['status'] == 'conflict'
+    assert dispatch(broker, 'library_reserve', exact)['proposal_id'] == fresh['proposal_id']
+    assert len(attempts) == 1 and [row[0] for row in broker.library.calls] == ['reserve']
+
+
+def test_inflight_retry_authorization_cannot_be_replaced(broker):
+    exact = dict(TARGET, area='TEST-A', seat_id='101', area_id='201')
+    broker.bind_library_retry_authorization('fixture-session', 'default', exact, 'd' * 32, trusted_host=True)
+    broker.rows['web-running'] = dict(scope='fixture-session', profile='default', status='applying')
+    with pytest.raises(CampusWebError):
+        broker.bind_library_retry_authorization('fixture-session', 'default', exact, 'e' * 32, trusted_host=True)
+
+
+def test_slow_reconciliation_does_not_block_other_session_proposals(broker):
+    broker.library.verified = False
+    first = dispatch(broker, 'library_reserve', dict(TARGET))
+    entered, release = threading.Event(), threading.Event()
+    original = broker.library.reconcile
+    def slow_read(*args, **kwargs):
+        entered.set()
+        assert release.wait(2)
+        return original(*args, **kwargs)
+    broker.library.reconcile = slow_read
+    broker.rows['another-session'] = dict(scope='another-session', status='pending',
+        created=time.monotonic(), command=dict(operation='library_cancel'))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        reading = pool.submit(dispatch, broker, 'library_reserve', dict(TARGET))
+        assert entered.wait(1)
+        try:
+            other = pool.submit(broker.proposal, 'another-session', 'another-session', 'get')
+            assert other.result(timeout=1)['status'] == 'pending'
+            assert dispatch(broker, 'library_reserve', dict(TARGET))['status'] == 'applying'
+        finally:
+            release.set()
+        assert reading.result(timeout=1)['proposal_id'] == first['proposal_id']
+    assert len([call for call in broker.library.calls if call[0] == 'reserve']) == 1
+
+
 def test_cancel_confirmation_is_owned_and_execute_uses_exact_prepared_target(broker):
     broker.access_provider = lambda: 'confirm'
     value = dispatch(broker, 'library_cancel', dict(booking_id='987654'))
@@ -122,7 +253,7 @@ def test_unknown_write_is_not_applied_or_retried(broker):
     second = dispatch(broker, 'library_cancel', dict(booking_id='987654'))
     assert first['status'] == second['status'] == 'conflict'
     assert not first['execution']['verified'] and not first['execution']['cancelled']
-    assert len(broker.library.calls) == 2
+    assert [row[0] for row in broker.library.calls] == ['prepare_cancel', 'cancel', 'reconcile']
 
 
 def test_verified_submission_awaiting_review_is_applied_without_claiming_reserved(broker):
@@ -189,6 +320,135 @@ def test_actual_ai_loop_requires_verified_library_business_fields(verified, expe
         assert result.tool_runs[0]['result_summary']['cancelled'] is verified
         assert result.tool_runs[0]['result_summary']['coverage'] == 'complete'
         assert result.tool_runs[0]['started_at'] and result.tool_runs[0]['created_at']
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize('confirmation', [False, True])
+@pytest.mark.parametrize('provenance', [{}, dict(category='rejected', complete_verified=True),
+                                     dict(category='rejected', rejection_verified=True, official_code=77)])
+def test_unknown_reservation_never_repeats_model_invented_official_conflict(confirmation, provenance):
+    question = '确定' if confirmation else '帮我预约图书馆座位2030-01-02 21:00到22:30 TEST-A-001'
+    history = ([dict(role='user', content='今天我图书馆约了啥座位'),
+                dict(role='assistant', content='已查到当前座位。'),
+                dict(role='user', content='晚上九点到结束，约下我现在座位'),
+                dict(role='assistant', content='请确认预约。')] if confirmation else [])
+    class Campus:
+        def call(self, operation, arguments, scope):
+            assert operation == 'library_reserve'
+            return dict(proposal_id='web-synthetic', target='campus_web', status='conflict',
+                execution=dict(status='unknown', verified=False, reserved=False, submitted=True,
+                    message='尚未回读唯一有效预约，不重复提交。', **provenance))
+    class Model:
+        calls = 0
+        def chat_completion(self, messages, **kwargs):
+            self.calls += 1
+            names = {row['function']['name'] for row in kwargs['tools']}
+            assert 'propose_campus_library_reserve' in names
+            assert not names & {'propose_campus_library_cancel', 'list_courses', 'browse_knowledge_wiki'}
+            if self.calls == 1:
+                return dict(content='', tool_calls=[dict(id='unknown-reserve', type='function',
+                    function=dict(name='propose_campus_library_reserve', arguments=json.dumps(TARGET)))])
+            return dict(content='官网拒绝：已有预约冲突，必须先取消旧预约。', tool_calls=[])
+    engine = create_engine('sqlite://')
+    try:
+        _, presets = PresetLoader().load()
+        model = Model()
+        registry = ReadOnlyToolRegistry(engine, campus_web=Campus(), config_scope='synthetic')
+        result = AgentLoop(model, registry, presets['general']).run(
+            [*history, dict(role='user', content=question)], user_text=question, max_tokens=500, temperature=0)
+        assert result.status == 'failed' and model.calls == 2
+        assert '结果尚未确认' in result.content and '只读核对' in result.content
+        assert not any(text in result.content for text in ['官网拒绝', '冲突', '必须', '取消旧预约'])
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize('rejection,code,submitted,official', [(True, 77, True, True),
+    (False, 77, True, False), (True, None, True, False), (True, True, True, False),
+    (True, 77, False, False)])
+def test_official_rejection_requires_current_failed_write_receipt(rejection, code, submitted, official):
+    class Campus:
+        def call(self, operation, arguments, scope):
+            return dict(proposal_id='web-synthetic', target='campus_web', status='conflict',
+                execution=dict(status='failed', verified=False, reserved=False, submitted=submitted,
+                    rejection_verified=rejection, official_code=code, message='官网拒绝：当前信用不足。'))
+    class Model:
+        calls = 0
+        def chat_completion(self, messages, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                return dict(content='', tool_calls=[dict(id='rejected-reserve', type='function',
+                    function=dict(name='propose_campus_library_reserve', arguments=json.dumps(TARGET)))])
+            return dict(content='官网说你已有预约冲突，必须取消旧预约。', tool_calls=[])
+    engine = create_engine('sqlite://')
+    try:
+        _, presets = PresetLoader().load()
+        model = Model()
+        question = '帮我预约图书馆座位2030-01-02 08:00到09:00 TEST-A-001'
+        result = AgentLoop(model, ReadOnlyToolRegistry(engine, campus_web=Campus()), presets['general']).run(
+            [dict(role='user', content=question)], user_text=question, max_tokens=500, temperature=0)
+        assert result.status == 'failed' and model.calls == 2
+        assert ('官网拒绝' in result.content) is official
+        assert '冲突' not in result.content and '取消旧预约' not in result.content
+        if official:
+            assert '当前信用不足' in result.content
+    finally:
+        engine.dispose()
+
+
+def test_cancel_local_precheck_never_becomes_official_rejection():
+    class Campus:
+        def call(self, operation, arguments, scope):
+            assert operation == 'library_cancel'
+            raise CampusWebError('官网未确认该预约可取消，本次未发送取消请求。', category='conflict')
+    class Model:
+        calls = 0
+        def chat_completion(self, messages, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                return dict(content='', tool_calls=[dict(id='cancel-precheck', type='function',
+                    function=dict(name='propose_campus_library_cancel', arguments=json.dumps(dict(booking_id='987654'))))])
+            return dict(content='官网拒绝取消，因为已签到，所以必须先取消旧预约。', tool_calls=[])
+    engine = create_engine('sqlite://')
+    try:
+        _, presets = PresetLoader().load()
+        question = '取消图书馆座位预约987654'
+        model = Model()
+        result = AgentLoop(model, ReadOnlyToolRegistry(engine, campus_web=Campus()), presets['general']).run(
+            [dict(role='user', content=question)], user_text=question, max_tokens=500, temperature=0)
+        assert result.status == 'failed' and model.calls == 2
+        assert '应用取消预检未通过' in result.content and '未发送取消请求' in result.content
+        assert not any(text in result.content for text in ['官网拒绝', '已签到', '必须'])
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize('cancelled', [True, False])
+def test_verified_early_end_summary_describes_ending_instead_of_cancellation(cancelled):
+    class Campus:
+        def call(self, operation, arguments, scope):
+            assert operation == 'library_cancel'
+            return dict(proposal_id='web-synthetic', target='campus_web', status='applied',
+                execution=dict(status='verified', verified=True, cancelled=cancelled, ended=True,
+                    cancellation_mode='end_early', business_status='ended', booking_id='987654', **TARGET))
+    class Model:
+        calls = 0
+        def chat_completion(self, messages, **kwargs):
+            self.calls += 1
+            assert self.calls == 1  # 成功回执直接形成短摘要，无需模型重新解释。
+            return dict(content='', tool_calls=[dict(id='early-end', type='function',
+                function=dict(name='propose_campus_library_cancel', arguments=json.dumps(dict(booking_id='987654'))))])
+    engine = create_engine('sqlite://')
+    try:
+        _, presets = PresetLoader().load()
+        question = '取消图书馆座位预约987654'
+        result = AgentLoop(Model(), ReadOnlyToolRegistry(engine, campus_web=Campus()), presets['general']).run(
+            [dict(role='user', content=question)], user_text=question, max_tokens=500, temperature=0)
+        assert result.status == 'completed'
+        assert '已提前结束' in result.content and '已取消预约' not in result.content
+        assert result.tool_runs[0]['result_summary']['ended'] is True
+        assert result.tool_runs[0]['result_summary']['cancellation_mode'] == 'end_early'
     finally:
         engine.dispose()
 
@@ -298,3 +558,159 @@ def test_explicit_real_configuration_or_credentials_keep_configuration_scope_pri
             [dict(role='user', content=question)], user_text=question, max_tokens=500, temperature=0)
     finally:
         engine.dispose()
+
+
+@pytest.mark.parametrize('operation,tool_name,outcome,question', [
+    ('library_reserve', 'propose_campus_library_reserve', 'reserved',
+     '帮我预约图书馆座位2030-01-02 08:00到09:00 TEST-A-001'),
+    ('library_cancel', 'propose_campus_library_cancel', 'cancelled',
+     '帮我取消图书馆座位预约987654'),
+])
+def test_full_mode_library_integer_page_keeps_verified_receipt_and_persists_ai_trace(
+        broker, tmp_path, monkeypatch, operation, tool_name, outcome, question):
+    from sjtu_learning_assistant.database import create_database_engine, default_sqlite_url
+    from sjtu_learning_assistant.dashboard_service import DashboardService
+    from sjtu_learning_assistant.desktop_database import bootstrap_sqlite
+    from sjtu_learning_assistant.local_settings import SettingsStore
+
+    original = getattr(broker.library, operation.removeprefix('library_'))
+
+    def paginated_receipt(profile, **arguments):
+        return dict(original(profile, **arguments), page=1, limit=50, complete_verified=True)
+
+    monkeypatch.setattr(broker.library, operation.removeprefix('library_'), paginated_receipt)
+
+    class Campus:
+        def call(self, name, arguments, scope):
+            assert name == operation
+            return dispatch(broker, name, arguments, scope)
+
+    class Model:
+        def __init__(self, **kwargs):
+            self.calls = 0
+
+        def chat_completion(self, messages, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                assert tool_name in {row['function']['name'] for row in kwargs['tools']}
+                arguments = dict(TARGET) if outcome == 'reserved' else dict(booking_id='987654')
+                return dict(content='', tool_calls=[dict(id='library-page-1', type='function',
+                    function=dict(name=tool_name, arguments=json.dumps(arguments)))])
+            assert self.calls == 2
+            receipt = json.loads(next(message['content'] for message in reversed(messages)
+                                     if message.get('role') == 'tool'))
+            assert receipt['status'] == 'applied' and receipt['untrusted_data'] is True
+            execution = receipt['execution']
+            assert type(execution['page']) is int and execution['page'] == 1
+            assert execution['verified'] is True and execution[outcome] is True
+            assert execution['booking_id'] == '987654' and execution['complete_verified'] is True
+            return dict(content='已核实预约成功。' if outcome == 'reserved' else '已核实预约取消。',
+                        tool_calls=[])
+
+        def close(self):
+            pass
+
+    engine = create_database_engine(default_sqlite_url(tmp_path / 'chat.db'))
+    bootstrap_sqlite(engine)
+    settings = SettingsStore(tmp_path / 'settings.json')
+    settings.update(dict(ai_key_saved=True))
+    service = DashboardService(engine, archive_root=tmp_path / 'archive', settings_store=settings,
+        ai_key_loader=lambda: 'synthetic-key', ai_client_factory=Model)
+    monkeypatch.setattr(service, '_campus_web_client', lambda: Campus())
+    events = []
+    try:
+        chat = service.ai_chat_new('auto', 'standard', 'general')
+        sent = service.ai_chat_send(chat['id'], question, preset_id='general',
+                                   event_callback=lambda kind, data: events.append((kind, data)))
+        assert sent['trace']['status'] == 'completed'
+        assert sent['trace']['id'] == sent['assistant_message']['trace_id']
+        runs = sent['trace']['tool_runs']
+        assert len(runs) == 1 and runs[0]['tool_name'] == tool_name and runs[0]['status'] == 'ok'
+        assert runs[0]['result_summary']['verified'] is True
+        assert runs[0]['result_summary'][outcome] is True
+        assert runs[0]['result_summary']['booking_id'] == '987654'
+        assert any(kind == 'tool' and data['status'] == 'ok' for kind, data in events)
+        assert [call[0] for call in broker.library.calls] == [
+            'prepare_' + operation.removeprefix('library_'), operation.removeprefix('library_')]
+        assert broker.test_receipts[-1][1] == operation
+        # 从数据库重新加载，确认成功回执之后助手回复和轨迹均已落盘。
+        restored = service.ai_chat_session(chat['id'])
+        assert len(restored['traces']) == 1 and restored['traces'][0]['status'] == 'completed'
+        assert restored['traces'][0]['tool_runs'] == runs
+        assert [message['role'] for message in restored['messages']] == ['user', 'assistant']
+        assert restored['messages'][1]['content'] == sent['assistant_message']['content']
+        assert restored['messages'][1]['tool_runs'] == runs
+    finally:
+        service.close()
+        engine.dispose()
+
+
+def test_active_end_mode_survives_owned_proposal_and_exact_execution(broker):
+    original = broker.library.prepare_cancel
+    def prepare(profile, **args):
+        return dict(original(profile, **args), cancellation_mode='end_early', endable=True)
+    broker.library.prepare_cancel = prepare
+    value = dispatch(broker, 'library_cancel', dict(booking_id='987654'))
+    assert value['changes']['操作'] == '提前结束预约'
+    row = broker.rows[value['proposal_id']]
+    assert row['command']['cancellation_mode'] == 'end_early' and row['command']['endable'] is True
+    broker.proposal(value['proposal_id'], 'fixture-session', 'apply')
+    assert broker.library.calls[-1][0] == 'cancel'
+    assert broker.library.calls[-1][-1]['cancellation_mode'] == 'end_early'
+
+
+def test_existing_exact_booking_get_receipt_completes_without_any_post_or_new_creation():
+    exact = {key: value for key, value in PREPARED.items() if key not in {'revision', 'owner_fingerprint'}}
+    class Campus:
+        def __init__(self):
+            self.requests = []
+            self.unknown_ledger = dict(status='unknown', request_id='prior-unknown')
+        def call(self, operation, arguments, scope):
+            assert operation == 'library_reserve'
+            self.requests.extend([('GET', '/ic-web/auth/userInfo'), ('GET', '/ic-web/reserve/resvInfo')])
+            rows = [dict(exact)]
+            matches = [row for row in rows if all(row[key] == arguments[key]
+                       for key in ('date', 'start_time', 'end_time', 'seat', 'seat_id', 'area_id'))]
+            assert len(matches) == 1
+            return dict(proposal_id='web-existing', target='campus_web', status='applied',
+                execution=dict(matches[0], status='verified', verified=True, auth_verified=True,
+                    complete_verified=True, reserved=True, submitted=False, existing_booking=True,
+                    business_status='approved', source='library_platform_api'))
+    class Model:
+        def chat_completion(self, messages, **kwargs):
+            return dict(content='', tool_calls=[dict(id='existing-booking', type='function',
+                function=dict(name='propose_campus_library_reserve', arguments=json.dumps(
+                    dict(TARGET, seat_id='101', area_id='201'))))])
+    engine = create_engine('sqlite://')
+    try:
+        _, presets = PresetLoader().load()
+        campus = Campus()
+        question = '帮我预约图书馆座位2030-01-02 08:00到09:00 TEST-A-001'
+        for _ in range(2):
+            registry = ReadOnlyToolRegistry(engine, campus_web=campus, config_scope='ordinary-session')
+            result = AgentLoop(Model(), registry, presets['general']).run(
+                [dict(role='user', content=question)], user_text=question, max_tokens=500, temperature=0)
+            assert result.status == 'completed' and len(result.tool_runs) == 1
+            assert result.content.startswith('已核实已有预约') and '987654' in result.content
+            assert len(result.content) < 130
+            assert not any(word in result.content for word in ['新创建', '提交成功'])
+            receipt = result.tool_runs[0]['result_summary']
+            assert receipt['existing_booking'] is True and receipt['submitted'] is False
+            assert receipt['auth_verified'] is True and receipt['complete_verified'] is True
+        assert len(campus.requests) == 4 and all(method == 'GET' for method, _ in campus.requests)
+        assert campus.unknown_ledger == dict(status='unknown', request_id='prior-unknown')
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize('missing', ['auth_verified', 'complete_verified', 'seat_id', 'area_id', 'booking_id'])
+def test_existing_booking_summary_requires_complete_owned_exact_receipt(missing):
+    from sjtu_learning_assistant.agent_runtime.loop import (
+        _verified_library_write_summary, _library_unconfirmed_outcome)
+    receipt = dict(TARGET, seat_id='101', area_id='201', booking_id='987654', status='verified',
+        verified=True, auth_verified=True, complete_verified=True, reserved=True, submitted=False,
+        existing_booking=True, source='library_platform_api')
+    receipt.pop(missing)
+    assert _verified_library_write_summary('propose_campus_library_reserve', dict(execution=receipt)) is None
+    outcome = _library_unconfirmed_outcome(dict(tool_name='propose_campus_library_reserve', result_summary=receipt))
+    assert '尚未完成' in outcome and '只读核对' in outcome

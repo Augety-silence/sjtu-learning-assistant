@@ -716,7 +716,17 @@ class CampusBrowser:
         if self.clearing: return
         if not self.session_ready:self.session_pending_site=site;self.show_primary();return
         if self.site == site and self.web.URL() is not None and self.phase in {'opening','loaded','authenticating'}:
-            self.show_primary();return
+            # 显式打开同一业务允许恢复后来过期的会话；周期探测仍只读，不循环续跳。
+            recover = (site in {'library_seat','library_space'} and self.phase == 'loaded'
+                and urlsplit(str(self.web.URL().absoluteString())).hostname == urlsplit(SITES[site][1]).hostname)
+            if recover:
+                self.sso_attempts.pop(site,None)
+                self.library_auth_probe_url=None
+                self.library_state_reload_key=None
+                self.auth='unknown'
+            self.show_primary()
+            if recover:self.resume_sso(self.web)
+            return
         self.site=site
         self.sso_revision+=1;self.sso_scan_pending=False
         self.sso_attempts.pop(site,None)
@@ -851,8 +861,15 @@ class CampusBrowser:
     def automation(self, value):
         identity = value.get('request_id'); arguments = value.get('arguments')
         if type(identity) is not str or len(identity) != 32 or type(arguments) is not dict: return
+        owns_busy = replied = False
         def reply(result):
-            self.rpc_busy = False
+            nonlocal owns_busy, replied
+            if replied:
+                return
+            replied = True
+            if owns_busy:
+                self.rpc_busy = False
+                owns_busy = False
             print(json.dumps({'request_id':identity,'result':result},ensure_ascii=False),file=self.event_stream,flush=True)
         if self.site == 'canvas':
             from .canvas_web_auth import canvas_address_is_private
@@ -882,6 +899,7 @@ class CampusBrowser:
                     self.site not in {'library_seat', 'library_space', 'meeting'} or self.site == 'library_seat' and arguments.get('operation') not in {'facilities_booking_request', 'library_request'}):
                 reply({'error': '业务查询只能在对应官方平台执行。', 'category': 'invalid_params'}); return
             self.rpc_busy = True
+            owns_busy = True
             generation = self.session_generation
             navigation = self.navigation_generation
             site = self.site
@@ -909,6 +927,7 @@ class CampusBrowser:
             if self.site != 'community':
                 reply({'error': '水源API只在水源社区平台执行。', 'category': 'invalid_params'}); return
             self.rpc_busy = True
+            owns_busy = True
             generation = self.session_generation
             source = Path(__file__).with_name('shuiyuan_transport.js').read_text(encoding='utf-8')
             def shuiyuan_completed(result, error):
@@ -936,6 +955,7 @@ class CampusBrowser:
                 reply({'status':'dispatched'});return
             source=Path(__file__).with_name('campus_questionnaire_transport.js').read_text(encoding='utf-8')
             self.rpc_busy=True
+            owns_busy=True
             def show_fill(result,error):
                 import re
                 try:
@@ -952,6 +972,7 @@ class CampusBrowser:
             except Exception: reply({'error':'导出文件无法读取，请检查格式或重新导出。'})
             return
         self.rpc_busy = True
+        owns_busy = True
         if arguments.get('operation') == 'survey_request':
             source=Path(__file__).with_name('campus_questionnaire_transport.js').read_text(encoding='utf-8')
             def completed(result,error):

@@ -1,4 +1,4 @@
-"""可重启的本学期临时下载转 MD 队列，与旧付费课件编译完全独立。"""
+"""可重启的本学期资料基础 MD 队列，与旧付费课件编译完全独立。"""
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -21,6 +21,7 @@ from .path_safety import is_macos_system_alias
 SOURCE = 'current-term-md'
 OUTPUT = 'Knowledge Markdown/Current Term'
 MAX_FILE_BYTES = 500 * 1024**2
+CONVERSION_REVISION = 'local-text-html-ipynb-20261220-v1'
 
 
 def safe_path(root: Path, relative: str = '') -> Path:
@@ -107,6 +108,25 @@ def verify_md(root: Path, job: dict, *, full: bool = False) -> Path:
     return path
 
 
+def local_original(root: Path, file: CourseFile) -> Path:
+    if file.download_status != 'downloaded' or not file.local_path:
+        raise ValueError('已下载原件状态发生变化，保留知识稿。')
+    path = Path(file.local_path)
+    relative = path.relative_to(root).as_posix() if path.is_absolute() else path.as_posix()
+    if PurePosixPath(relative).parts[:1] == ('Knowledge Markdown',):
+        raise ValueError('知识输出不能再次作为本地原件。')
+    return safe_path(root, relative)
+
+
+def verify_local_original(root: Path, file: CourseFile, job: dict) -> Path:
+    path = local_original(root, file)
+    actual = file_fingerprint(path)
+    expected = job['original_fingerprint']
+    if any(actual[key] != expected[key] for key in ('size', 'sha256')):
+        raise ValueError('已下载原件发生变化，保留原件与知识稿。')
+    return path
+
+
 def ready_records(engine, root: Path) -> list[dict]:
     if not callable(getattr(engine, 'connect', None)):
         return []
@@ -122,12 +142,129 @@ def ready_records(engine, root: Path) -> list[dict]:
                 continue
             try:
                 verify_md(root, job)
+                if job.get('originally_downloaded') is True:
+                    verify_local_original(root, pair[0], job)
             except (ValueError, OSError, KeyError, TypeError, UnicodeError):
                 continue
             term, label = term_identity(pair[1].raw_data or {}, pair[1].term_name)
             result.append(dict(job, course_id=pair[1].source_id, course_name=pair[1].name,
                 term_id=term, term_name=label, course_file_source_id=pair[0].source_id))
         return result
+
+
+def validate_current_term_bootstrap(engine, archive_root: Path) -> bool:
+    """只读验明基础 MD 的目录所有权，供首次课件索引创建前检查。"""
+    try:
+        root = Path(archive_root)
+        target = safe_path(root, 'Knowledge Markdown')
+        if not target.is_dir() or target.is_symlink():
+            return False
+        ready = ready_records(engine, root)
+        if not ready:
+            return False
+        with Session(engine) as session:
+            jobs = _jobs(session, root)
+        allowed_files, allowed_dirs = {}, {target}
+
+        def register(path, expected):
+            path = safe_path(root, path.relative_to(root).as_posix())
+            if not path.is_relative_to(target):
+                raise ValueError('基础 MD 不属于知识目录。')
+            previous = allowed_files.get(path)
+            if previous and any(previous[key] != expected[key] for key in ('size', 'sha256')):
+                raise ValueError('基础 MD 登记冲突。')
+            allowed_files[path] = expected
+            allowed_dirs.update(parent for parent in path.parents if parent.is_relative_to(target))
+
+        def read_receipt(path):
+            # 收据只含固定来源标识和哈希；拒绝链接、超大对象与非普通文件。
+            descriptor = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0)
+                                 | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_BINARY', 0))
+            try:
+                stream = os.fdopen(descriptor, 'rb')
+            except BaseException:
+                os.close(descriptor)
+                raise
+            with stream:
+                info = os.fstat(stream.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_size > 4096:
+                    raise ValueError('基础 MD 收据不可读。')
+                payload = stream.read(4097)
+            if len(payload) > 4096:
+                raise ValueError('基础 MD 收据超过上限。')
+            value = json.loads(payload)
+            register(path, dict(size=len(payload), sha256=hashlib.sha256(payload).hexdigest()))
+            return value
+
+        for job in jobs.values():
+            if job.get('state') not in {'complete', 'retained'}:
+                continue  # 未完成残留不会进入白名单，扫描时保留并拒绝。
+            expected_key = hashlib.sha256((str(root)+'\0'+job['source_id']+'\0'+job['version']).encode()).hexdigest()
+            if job['key'] != expected_key or type(job.get('originally_downloaded')) is not bool:
+                return False
+            md = verify_md(root, job, full=True)
+            document_root = safe_path(root, f'{OUTPUT}/Documents/{job["key"]}')
+            if (md.name != 'document.md' or md.parent.parent != document_root
+                    or len(md.parent.name) != 32 or any(char not in '0123456789abcdef' for char in md.parent.name)):
+                return False
+            register(md, job['md_fingerprint'])
+            for relative, fingerprint in job.get('assets', {}).items():
+                asset = safe_path(root, relative)
+                if not asset.is_relative_to(md.parent / 'assets'):
+                    return False
+                register(asset, fingerprint)
+            if job['originally_downloaded']:
+                if job.get('cache') or job.get('temporary_path'):
+                    return False
+                continue
+            token = job['token']
+            if (type(token) is not str or len(token) != 32
+                    or any(char not in '0123456789abcdef' for char in token)):
+                return False
+            cache_relative = f'{OUTPUT}/.cache/{job["key"]}/{token}'
+            if job.get('cache') != cache_relative or job.get('temporary_path') != cache_relative+'/source.bin':
+                return False
+            cache = safe_path(root, cache_relative)
+            if read_receipt(safe_path(cache, 'owner.json')) != dict(key=job['key'], token=token):
+                return False
+            receipt = read_receipt(safe_path(cache, 'download.json'))
+            fingerprint = job['temporary_fingerprint']
+            if (receipt.get('source_id') != job['source_id']
+                    or any(receipt.get(key) != fingerprint[key] for key in ('size', 'sha256'))):
+                return False
+            original = safe_path(root, job['temporary_path'])
+            if original.exists():
+                register(original, fingerprint)
+            elif job['state'] == 'retained':
+                return False
+
+        # 跨进程锁是已知脚手架；不接受其它系统目录内容。
+        lock = safe_path(root, 'Knowledge Markdown/99_System/Document-Compiler.lock')
+        if lock.exists():
+            register(lock, dict(size=1, sha256=hashlib.sha256(b'0').hexdigest()))
+        scanned, seen = 0, set()
+        def scan_error(error):
+            raise error
+        for folder, directories, files in os.walk(target, followlinks=False, onerror=scan_error):
+            scanned += 1 + len(directories) + len(files)
+            if scanned > 50000:
+                return False
+            for name in directories:
+                directory = Path(folder) / name
+                if directory.is_symlink() or directory not in allowed_dirs:
+                    return False
+            for name in files:
+                path = Path(folder) / name
+                if path.is_symlink() or path not in allowed_files:
+                    return False
+                actual = file_fingerprint(path)
+                if any(actual[key] != allowed_files[path][key] for key in ('size', 'sha256')):
+                    return False
+                seen.add(path)
+        return seen == set(allowed_files)
+    except Exception:
+        # 不删残留，不把不完整/损坏的登记视为目录所有权证明。
+        return False
 
 
 class CurrentTermMarkdown:
@@ -140,7 +277,7 @@ class CurrentTermMarkdown:
         self._stop, self._wake = threading.Event(), threading.Event()
         self._lock, self._thread = threading.Lock(), None
         self._active_root = None
-        self._status = dict(status='idle', total=0, existing=0, completed=0, pending=0, failed=0, issues=[])
+        self._status = dict(status='idle', total=0, existing=0, completed=0, pending=0, failed=0, unsupported=0, issues=[])
 
     def start(self):
         if self._thread is None:
@@ -210,6 +347,41 @@ class CurrentTermMarkdown:
             return path.exists() or path.is_symlink()
         return False
 
+    @staticmethod
+    def _local_foundation_candidate(file):
+        # PPT/PDF 保留既有强审校队列；仅补齐它没有接收的本地文档与文本。
+        from .course_inventory import AUTO_COURSE_SUFFIXES
+        from .current_term_md_conversion import DOCUMENT_EXTENSIONS, TEXT_SUFFIXES
+        name = file.display_name or file.filename or file.local_path or ''
+        suffix = Path(name).suffix.casefold()
+        return (file.download_status == 'downloaded' and bool(file.local_path)
+                and suffix in (DOCUMENT_EXTENSIONS | TEXT_SUFFIXES) - AUTO_COURSE_SUFFIXES)
+
+    @staticmethod
+    def _supported_source(file):
+        from .current_term_md_conversion import DOCUMENT_EXTENSIONS, TEXT_SUFFIXES
+        name = file.display_name or file.filename or file.local_path or ''
+        return Path(name).suffix.casefold() in DOCUMENT_EXTENSIONS | TEXT_SUFFIXES
+
+    @staticmethod
+    def _resume_text_conversion(root, file, job):
+        """仅唤醒本次新增格式的旧本地转换失败，不重新下载或泛化重试。"""
+        suffix = Path(file.display_name or file.filename or '').suffix.casefold()
+        error_types = {'.html': 'DocumentTextError', '.htm': 'DocumentTextError', '.ipynb': 'ValueError'}
+        if (job.get('state') != 'failed' or job.get('attempts', 0) < 3
+                or job.get('originally_downloaded') is not False or job.get('md_path')
+                or job.get('conversion_revision') == CONVERSION_REVISION
+                or suffix not in error_types or job.get('error_type') != error_types[suffix]
+                or not job.get('temporary_path') or not job.get('temporary_fingerprint')):
+            return False
+        try:
+            source = safe_path(root, job['temporary_path'])
+            cache = safe_path(root, job['cache'])
+            return (source.parent == cache and source.name == 'source.bin'
+                    and file_fingerprint(source) == job['temporary_fingerprint'])
+        except (ValueError, OSError, KeyError, TypeError):
+            return False
+
     def run_once(self):
         if self._cancelled():
             self._status = dict(self._status, status='disabled')
@@ -226,46 +398,70 @@ class CurrentTermMarkdown:
             self._active_root = root
             safe_path(root)
             rows, jobs = self._snapshot(root)
-            summary = dict(status='running', total=len(rows), existing=0, completed=0, pending=0, failed=0, issues=[], scanned_at=datetime.now(timezone.utc).isoformat())
+            summary = dict(status='running', total=len(rows), existing=0, completed=0, pending=0, failed=0,
+                unsupported=0, issues=[], scanned_at=datetime.now(timezone.utc).isoformat())
             for file in rows:
                 if self._cancelled():
                     break
                 version = version_of(file)
                 key = hashlib.sha256((str(root) + '\0' + file.source_id + '\0' + version).encode()).hexdigest()
                 job = jobs.get(key)
-                if self._existing(file, root) and not job:
+                local_foundation = self._local_foundation_candidate(file)
+                if self._existing(file, root) and not job and not local_foundation:
                     summary['existing'] += 1
                     continue
                 if job and job['state'] in {'complete', 'retained'}:
                     try:
                         verify_md(root, job)
+                        if job.get('originally_downloaded') is True:
+                            self._fresh_local_original(root, file, job)
                         summary['completed'] += 1
                     except Exception:
                         summary['failed'] += 1
                         summary['issues'].append('已有 MD 校验失败，保留记录和原件，请检查。')
                     continue
-                if job and job.get('state') == 'failed' and (job.get('attempts', 0) >= 3 or time.time() < job.get('retry_after', 0)):
-                    summary['failed'] += 1
-                    continue
                 if not job:
                     job = dict(schema=1, root=str(root), key=key, version=version,
-                        source_id=file.source_id, name=file.display_name or file.filename or '文件',
-                        originally_downloaded=False, state='pending', attempts=0)
+                        source_id=file.source_id, name=file.display_name or file.filename or (
+                            Path(file.local_path).name if local_foundation else '文件'),
+                        originally_downloaded=local_foundation, state='pending', attempts=0)
+                if not self._supported_source(file):
+                    reason = '此格式暂不支持完整转 MD；原件及已下载缓存保留，不再自动下载。'
+                    if job.get('state') != 'unsupported' or job.get('unsupported_reason') != reason:
+                        job.update(state='unsupported', unsupported_reason=reason)
+                        self._save(root, job)
+                    summary['unsupported'] += 1
+                    if reason not in summary['issues']:
+                        summary['issues'].append(reason)
+                    continue
+                resume_text = self._resume_text_conversion(root, file, job)
+                if job.get('state') == 'failed' and not resume_text and (
+                        job.get('attempts', 0) >= 3 or time.time() < job.get('retry_after', 0)):
+                    summary['failed'] += 1
+                    continue
+                if resume_text:
+                    # 先登记本次确定性续转，崩溃或失败也不能反复唤醒同一旧任务。
+                    job['conversion_revision'] = CONVERSION_REVISION
+                    self._save(root, job)
                 self._status = dict(summary, current_file=job['name'])
                 try:
-                    self._process(root, file, job)
+                    if job.get('originally_downloaded') is True:
+                        self._process_local(root, file, job)
+                    else:
+                        self._process(root, file, job)
                     summary['completed'] += 1
                 except InterruptedError:
                     summary['pending'] += 1
                     break
                 except Exception as exc:
                     # 不把下载 URL、正文、凭据或异常路径写进状态。
-                    job.update(state='failed', error='转换或校验未完成，临时原件保留。',
+                    job.update(state='failed', error='转换或校验未完成，原件与既有知识稿保留。',
                         error_type=type(exc).__name__, retry_after=time.time()+3600)
                     self._save(root, job)
                     summary['failed'] += 1
             summary.update(status='idle' if not self._cancelled() else 'paused', current_file=None)
-            summary['pending'] = max(summary['pending'], summary['total']-summary['existing']-summary['completed']-summary['failed'])
+            summary['pending'] = max(summary['pending'], summary['total']-summary['existing']-summary['completed']
+                -summary['failed']-summary['unsupported'])
             self._status = summary
             with Session(self.engine) as session, session.begin():
                 state = session.scalar(select(SyncState).where(SyncState.source == SOURCE, SyncState.resource == 'scan'))
@@ -288,6 +484,45 @@ class CurrentTermMarkdown:
             if fresh is None or not fresh.is_active or fresh.course_id not in latest_ids(session) or version_of(fresh) != version_of(file):
                 raise ValueError('来源版本或学期变化，临时原件保留。')
             return self._existing(fresh, root)
+
+    def _fresh_local_original(self, root, file, job):
+        with Session(self.engine) as session:
+            fresh = session.get(CourseFile, file.id)
+            if (fresh is None or not fresh.is_active or fresh.course_id not in latest_ids(session)
+                    or version_of(fresh) != version_of(file) or not self._local_foundation_candidate(fresh)):
+                raise ValueError('本地来源版本或学期变化，保留原件与知识稿。')
+            if job.get('original_fingerprint'):
+                return verify_local_original(root, fresh, job)
+            return local_original(root, fresh)
+
+    def _process_local(self, root, file, job):
+        """已有原件只读转换；不下载、不上传、不进入临时原件清理路径。"""
+        job['attempts'] += 1
+        self._save(root, job)
+        source = self._fresh_local_original(root, file, job)
+        if not job.get('original_fingerprint'):
+            job.update(original_path=source.relative_to(root).as_posix(),
+                       original_fingerprint=file_fingerprint(source), state='source_ready')
+            self._save(root, job)
+        if not job.get('md_path'):
+            if self._cancelled():
+                raise InterruptedError()
+            output = f'{OUTPUT}/Documents/{job["key"]}/{uuid.uuid4().hex}'
+            converted = self.converter(source, job['name'], safe_path(root, output), self._cancelled)
+            if self._cancelled():
+                raise InterruptedError()
+            self._fresh_local_original(root, file, job)
+            job.update(md_path=output+'/'+converted['md'], md_fingerprint=converted['md_fingerprint'],
+                       assets={output+'/'+p: fp for p, fp in converted['assets'].items()},
+                       units=converted['units'], state='md_ready')
+            verify_md(root, job, full=True)
+            self._save(root, job)
+        verify_md(root, job, full=True)
+        self._fresh_local_original(root, file, job)
+        if self._cancelled():
+            raise InterruptedError()
+        job.update(state='complete', cleaned=False, error=None)
+        self._save(root, job)
 
     def _process(self, root, file, job):
         job['attempts'] += 1

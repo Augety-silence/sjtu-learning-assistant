@@ -566,7 +566,7 @@ class DesktopBridge:
             "recording_asr_scan": self._recording_asr_scan,
             "recording_asr_start": self._recording_asr_start,
             "recording_asr_pause": lambda payload: self._without_payload(payload, service.recording_asr_pause),
-            "recording_asr_resume": lambda payload: self._without_payload(payload, service.recording_asr_resume),
+            "recording_asr_resume": self._recording_asr_resume,
             "recording_asr_retry": self._recording_asr_retry,
             "settings_credential_save": self._settings_credential_save,
             "settings_credential_delete": self._settings_credential_delete,
@@ -692,6 +692,7 @@ class DesktopBridge:
             "transcript_batch_get": self._transcript_batch_get,
             "transcript_jobs": self._transcript_jobs,
             "transcript_retry": self._transcript_retry,
+            "transcript_lesson_notes_retry": self._transcript_lesson_notes_retry,
             "transcript_cancel": self._transcript_cancel,
             "transcript_artifacts": self._transcript_artifacts,
             "transcript_v2_artifacts": self._transcript_v2_artifacts,
@@ -976,15 +977,49 @@ class DesktopBridge:
         _empty_payload(payload)
         return self._service.test_ai_connection()
 
+    def _school_transcription_snapshot(self):
+        """Use the canonical saved campus identity without needing a sidebar."""
+        from sjtu_learning_assistant.campus_sso import CampusSSOService
+        from sjtu_learning_assistant.asr_service import ASRError
+        source = None
+        try:
+            source = CampusSSOService(APP_SUPPORT_DIR, client=object())
+            rows = source._browser_session_rows(generation=source.generation())
+        except Exception:
+            raise ASRError("保存的交大登录态暂不可读取，请在应用中重新检查连接。") from None
+        finally:
+            if source is not None:
+                source.close()
+        if rows:
+            # TranscriptionClient performs the official SSO exchange using
+            # these private cookies; no browser actions or credentials leave it.
+            return rows
+        return self._campus_service().transcription_cookie_snapshot()
+
     def _school_transcription(self):
-        from sjtu_learning_assistant.sjtu_transcription import SchoolTranscription
+        from sjtu_learning_assistant.sjtu_transcription import SchoolTranscription, SchoolRecordingBackend
         campus = self._campus_service()
         with campus.lock:
             if not getattr(campus, '_transcription_service', None):
-                campus._transcription_service = SchoolTranscription(APP_SUPPORT_DIR, campus.transcription_cookie_snapshot)
+                campus._transcription_service = SchoolTranscription(APP_SUPPORT_DIR, self._school_transcription_snapshot)
             binding = campus._transcription_service
+            if not getattr(campus, '_recording_transcription_backend', None):
+                campus._recording_transcription_backend = SchoolRecordingBackend(self._school_transcription_snapshot)
+            recording_backend = campus._recording_transcription_backend
         self._service._sjtu_transcriber = binding
+        self._service.set_recording_school_backend(recording_backend)
         return binding
+
+    def _initialize_recording_asr(self):
+        if self._service._effective_settings().asr_provider == 'sjtu':
+            self._school_transcription()
+        return self._service.start_recording_asr_sync()
+
+    def _recording_asr_resume(self, payload):
+        _empty_payload(payload)
+        if self._service._effective_settings().asr_provider == 'sjtu':
+            self._school_transcription()
+        return self._service.recording_asr_resume()
 
     def _speech_provider_status(self, payload):
         _empty_payload(payload)
@@ -1055,6 +1090,8 @@ class DesktopBridge:
             raise DashboardError("请先明确授权将全部未完成录播音频发送到语音识别接口。")
         if payload.get("scope") not in (None, "current_term", "all_unfinished"):
             raise DashboardError("录播范围不正确。")
+        if self._service._effective_settings().asr_provider == 'sjtu':
+            self._school_transcription()
         return self._service.recording_asr_start(consent=True, scope=payload.get("scope"))
 
     def _recording_asr_retry(self, payload):
@@ -1067,6 +1104,8 @@ class DesktopBridge:
         confirm_unknown = payload.get("confirm_unknown", False)
         if type(confirm_unknown) is not bool:
             raise DashboardError("未知响应重试确认必须是布尔值。")
+        if self._service._effective_settings().asr_provider == 'sjtu':
+            self._school_transcription()
         return self._service.recording_asr_retry(source_id, confirm_unknown=confirm_unknown)
 
     def _settings_credential_save(self, payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -2519,6 +2558,21 @@ class DesktopBridge:
             _transcript_id(payload.get("job_id"), "字幕任务标识")
         )
 
+    def _transcript_lesson_notes_retry(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        _only_keys(payload, {"source_id", "request_id", "content_recovery"})
+        source_id = payload.get("source_id")
+        try:
+            parse_remote_source_id(source_id)
+        except (ValueError, TypeError, SJTUVideoError):
+            raise DashboardError("录播来源标识不正确。") from None
+        request_id = _bounded_text(payload.get("request_id"), limit=128, label="讲稿恢复请求标识")
+        content_recovery = payload.get("content_recovery", False)
+        if type(content_recovery) is not bool:
+            raise DashboardError("讲稿内容恢复选项必须是布尔值。")
+        return self._service.transcript_lesson_notes_retry(
+            source_id, request_id, content_recovery=content_recovery,
+        )
+
     def _transcript_cancel(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         _only_keys(payload, {"batch_id", "job_id"})
         has_batch = "batch_id" in payload
@@ -3501,6 +3555,12 @@ def _initialize_desktop_window(window: object) -> None:
                 worker.start()
         else:
             _install_native_file_drop_bridge(window)
+    start_recording = getattr(window, "_sjtu_recording_asr_start", None)
+    if callable(start_recording):
+        try:
+            start_recording()
+        except Exception as exc:
+            LOGGER.warning("录播ASR启动失败；exception_type=%s", type(exc).__name__)
 
 
 def _initialize_keychain(service, *, retry=False, migrate_interactively=False):
@@ -3838,12 +3898,9 @@ def _run_desktop_app(instance: DesktopInstance) -> int:
             except Exception as exc:
                 # 可选字幕存储不可用不能挡住整个App；不记录路径、正文或凭据。
                 LOGGER.warning("已保存字幕MD自动补齐启动失败；exception_type=%s", type(exc).__name__)
-        recording_asr_start = getattr(service, "start_recording_asr_sync", None)
-        if callable(recording_asr_start):
-            try:
-                recording_asr_start()
-            except Exception as exc:
-                LOGGER.warning("录播ASR启动失败；exception_type=%s", type(exc).__name__)
+        # Saved school cookies are read through the native host, which exists
+        # after webview.start initializes the window on both macOS and Windows.
+        window._sjtu_recording_asr_start = bridge._initialize_recording_asr
         start_options = {
             "debug": False,
             "private_mode": False,

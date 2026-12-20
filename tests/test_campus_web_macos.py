@@ -16,7 +16,8 @@ from sjtu_learning_assistant.campus_web import SITES, address_target, navigation
 def library_browser():
     tree=ast.parse((Path(__file__).resolve().parents[1]/'sjtu_learning_assistant/campus_web_macos.py').read_text())
     cls=next(node for node in tree.body if isinstance(node,ast.ClassDef) and node.name=='CampusBrowser')
-    methods=[node for node in cls.body if isinstance(node,ast.FunctionDef) and node.name in {'resume_sso','probe_status','automation'}]
+    names={'resume_sso','probe_status','automation','open_site','show_primary'}
+    methods=[node for node in cls.body if isinstance(node,ast.FunctionDef) and node.name in names]
     namespace=dict(__name__='sjtu_learning_assistant.campus_web_macos_test',__package__='sjtu_learning_assistant',
         json=json,Path=Path,urlsplit=urlsplit,SITES=SITES,AppHelper=SimpleNamespace(callLater=Mock()),
         Foundation=SimpleNamespace(NSURLRequest=SimpleNamespace(requestWithURL_=lambda url:url),
@@ -27,11 +28,84 @@ def library_browser():
         loadRequest_=Mock(),reload=Mock(),callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler_=lambda source,args,frame,world,completed:pending.append((args['request'],completed)))
     owner=SimpleNamespace(web=view,site='library_seat',phase='loaded',auth='unknown',stopping=False,clearing=False,
         rpc_busy=False,session_generation=0,navigation_generation=0,sso_revision=0,sso_attempts={},
-        automation_world=object(),emit=Mock())
+        automation_world=object(),emit=Mock(),session_ready=True,controlled=True,placement='hidden',
+        window=Mock(),host_container=Mock(),cancel_canvas_connection=Mock())
     namespace['__file__']=str(Path(__file__).resolve().parents[1]/'sjtu_learning_assistant/campus_web_macos.py')
     owner.event_stream=io.StringIO()
-    for name in ['resume_sso','probe_status','automation']:setattr(owner,name,MethodType(namespace[name],owner))
+    for name in names:setattr(owner,name,MethodType(namespace[name],owner))
     return owner,view,pending
+
+
+@pytest.mark.parametrize('ending', ['success', 'native_error', 'invalid_response'])
+def test_rejected_second_rpc_preserves_first_lock_until_its_own_completion(library_browser, ending):
+    owner, view, pending = library_browser
+    request = lambda identity: dict(request_id=identity * 32, site='library_seat',
+                                  arguments=dict(operation='library_request', action='bookings'))
+    owner.automation(request('a'))
+    assert owner.rpc_busy and len(pending) == 1
+    owner.automation(request('b'))
+    assert owner.rpc_busy and len(pending) == 1
+    response = json.loads(owner.event_stream.getvalue())
+    assert response['request_id'] == 'b' * 32 and response['result']['category'] == 'conflict'
+    result = 'invalid-json' if ending == 'invalid_response' else json.dumps(dict(status='ready'))
+    error = RuntimeError('synthetic native error') if ending == 'native_error' else None
+    pending[0][1](result, error)
+    assert not owner.rpc_busy
+    assert len(owner.event_stream.getvalue().splitlines()) == 2
+    owner.automation(request('c'))
+    assert owner.rpc_busy and len(pending) == 2
+    pending[0][1](result, error)
+    assert owner.rpc_busy and len(owner.event_stream.getvalue().splitlines()) == 2
+    pending[1][1](json.dumps(dict(status='ready')), None)
+    assert not owner.rpc_busy and len(owner.event_stream.getvalue().splitlines()) == 3
+
+
+@pytest.mark.parametrize('site', ['library_seat','library_space'])
+def test_explicit_same_page_library_open_renews_once_without_showing_hidden_surface(library_browser,site):
+    owner,view,pending=library_browser
+    owner.site=site
+    location=SITES[site][1]
+    view.URL=lambda:SimpleNamespace(absoluteString=lambda:location)
+    owner.auth='needs_login';owner.sso_attempts[site]=1
+    owner.library_auth_probe_url=location;owner.library_state_reload_key=(0,site)
+    owner.open_site(site);owner.open_site(site)
+    assert len(pending)==1 and pending[0][0]=={'allow_login':True}
+    assert owner.auth=='unknown' and owner.library_auth_probe_url is None
+    assert owner.library_state_reload_key is None and site not in owner.sso_attempts
+    assert owner.placement=='hidden'
+    owner.window.makeKeyAndOrderFront_.assert_not_called()
+    owner.host_container.setHidden_.assert_not_called()
+    address=location.rstrip('/')+'/authcenter/toLoginPage'
+    pending[0][1](json.dumps(dict(state='continuing',address=address)),None)
+    assert owner.sso_attempts[site]==1
+    view.loadRequest_.assert_called_once_with(address)
+    owner.probe_status();owner.resume_sso(view)
+    assert len(pending)==2 and pending[1][0]=={'allow_login':False}
+    pending[1][1](json.dumps(dict(state='needs_login')),None)
+    assert len(pending)==2
+    view.loadRequest_.assert_called_once_with(address)
+
+
+@pytest.mark.parametrize('phase,host', [('opening','libseat.sjtu.edu.cn'),('authenticating','jaccount.sjtu.edu.cn'),('loaded','jaccount.sjtu.edu.cn')])
+def test_same_page_open_does_not_restart_in_progress_or_real_login(library_browser,phase,host):
+    owner,view,pending=library_browser
+    owner.phase=phase;owner.auth='needs_login';owner.sso_attempts[owner.site]=1
+    view.URL=lambda:SimpleNamespace(absoluteString=lambda:'https://'+host+'/')
+    owner.open_site(owner.site)
+    assert not pending and owner.auth=='needs_login' and owner.sso_attempts[owner.site]==1
+    view.loadRequest_.assert_not_called()
+    assert owner.placement=='hidden'
+
+
+def test_explicit_same_page_open_can_refresh_browser_storage_again(library_browser):
+    owner,view,pending=library_browser
+    owner.auth='signed_in';owner.sso_attempts[owner.site]=1
+    owner.library_state_reload_key=(0,owner.site)
+    owner.library_auth_probe_url=str(view.URL().absoluteString())
+    owner.open_site(owner.site)
+    pending[0][1](json.dumps(dict(state='signed_in',browser_state_updated=True)),None)
+    view.reload.assert_called_once_with()
+    assert owner.auth=='unknown'
 
 
 @pytest.mark.parametrize('readonly_state', ['needs_login', 'network_error'])

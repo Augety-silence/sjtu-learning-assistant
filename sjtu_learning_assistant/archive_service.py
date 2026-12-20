@@ -1193,7 +1193,8 @@ class ArchiveService:
                 )
         return planned
 
-    def organize_current_term(self, *, all_courses: bool = False, only_changed_paths: bool = False) -> OrganizeSummary:
+    def organize_current_term(self, *, all_courses: bool = False, only_changed_paths: bool = False,
+                              lock_wait_seconds: float = 0) -> OrganizeSummary:
         """将最近 active 课程的已下载文件安全、幂等地整理到当前规划路径。"""
         loaded = self._load_contexts(course_ids=None if all_courses else self._active_course_ids())
         all_contexts, ai_summary = self._apply_ai_classification(loaded)
@@ -1207,7 +1208,8 @@ class ArchiveService:
         from .course_path_migration import sync_course_path_changes, record_course_moves
         knowledge_root = self.archive_root.expanduser().absolute() / "Knowledge Markdown"
         migration = dict(migrated=0, issues=[])
-        with target_lock(knowledge_root) if knowledge_root.is_dir() else nullcontext():
+        with target_lock(knowledge_root, wait_timeout=lock_wait_seconds,
+                         checkpoint=self.checkpoint) if knowledge_root.is_dir() else nullcontext():
             planned = self._planned_paths(all_contexts)
             results: list[DownloadResult] = []
             source_root = self.archive_root.expanduser().resolve()

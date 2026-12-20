@@ -115,6 +115,36 @@ def browser():
     return b
 
 
+@pytest.mark.parametrize('ending', ['success', 'native_error', 'invalid_response'])
+def test_rejected_second_rpc_preserves_first_lock_until_its_own_completion(ending):
+    b = browser()
+    b.site = 'library_seat'
+    b.current_url = lambda: 'https://libseat.sjtu.edu.cn/'
+    b._reply = Mock()
+    pending = []
+    b.evaluate_fixed = lambda source, args, completed, **kwargs: pending.append(completed)
+    request = lambda identity: dict(request_id=identity * 32, site='library_seat',
+                                  arguments=dict(operation='library_request', action='bookings'))
+    b.automation(request('a'))
+    assert b.rpc_busy and len(pending) == 1
+    b.automation(request('b'))
+    assert b.rpc_busy and len(pending) == 1
+    assert b._reply.call_args.args[0] == 'b' * 32
+    assert b._reply.call_args.args[1]['category'] == 'conflict'
+    result = 'invalid-json' if ending == 'invalid_response' else json.dumps(dict(status='ready'))
+    error = RuntimeError('synthetic native error') if ending == 'native_error' else None
+    pending[0](result, error)
+    assert not b.rpc_busy and b._reply.call_count == 2
+    assert b._reply.call_args.args[0] == 'a' * 32
+    b.automation(request('c'))
+    assert b.rpc_busy and len(pending) == 2
+    # 第一请求的迟到重复完成不能释放第三请求，也不重复回包。
+    pending[0](result, error)
+    assert b.rpc_busy and b._reply.call_count == 2
+    pending[1](json.dumps(dict(status='ready')), None)
+    assert not b.rpc_busy and b._reply.call_count == 3
+
+
 @pytest.mark.parametrize('changed', [None, 'session_generation', 'navigation_generation'])
 def test_library_auth_recovery_updates_only_current_native_session(changed):
     b = browser()
@@ -289,6 +319,54 @@ def test_authentication_width_is_measured_with_scroll_fallback_at_minimum_zoom()
     callbacks[0](1920,None)
     assert b.fit_reference_width==1440
     b.core.Navigate.assert_not_called()
+
+
+@pytest.mark.parametrize('site', ['library_seat','library_space'])
+def test_explicit_same_page_library_open_renews_once_without_showing_hidden_surface(site):
+    b=browser();b.site=site;b.web.Source=windows.SITES[site][1]
+    b.auth='needs_login';b.sso_attempts[site]=1
+    b.library_auth_probe_url=b.current_url();b.library_state_reload_key=(0,site)
+    pending=[];b.evaluate_fixed=lambda source,args,completed,**kwargs:pending.append((args,completed))
+    b.handle(dict(command='open',site=site));b.handle(dict(command='open',site=site))
+    assert len(pending)==1 and pending[0][0]=={'allow_login':True}
+    assert b.auth=='unknown' and b.library_auth_probe_url is None and b.library_state_reload_key is None
+    assert site not in b.sso_attempts
+    assert b.placement=='hidden' and not b.host_container.Visible and not b.web.Visible
+    events=[json.loads(line) for line in b.event_stream.getvalue().splitlines()]
+    assert events[-1]['phase']=='loaded' and events[-1]['auth']=='unknown' and events[-1]['visibility']=='hidden'
+    address=b.current_url().rstrip('/')+'/authcenter/toLoginPage'
+    pending[0][1](json.dumps(dict(state='continuing',address=address)),None)
+    assert b.sso_attempts[site]==1
+    b.core.Navigate.assert_called_once_with(address)
+    b.probe_status();b.resume_sso()
+    assert len(pending)==2 and pending[1][0]=={'allow_login':False}
+    pending[1][1](json.dumps(dict(state='needs_login')),None)
+    assert len(pending)==2
+    b.core.Navigate.assert_called_once_with(address)
+
+
+@pytest.mark.parametrize('phase,host', [('opening','libseat.sjtu.edu.cn'),('authenticating','jaccount.sjtu.edu.cn'),('loaded','jaccount.sjtu.edu.cn')])
+def test_same_page_open_does_not_restart_in_progress_or_real_login(phase,host):
+    b=browser();b.site='library_seat';b.phase=phase;b.auth='needs_login';b.sso_attempts[b.site]=1
+    b.web.Source='https://'+host+'/'
+    b.evaluate_fixed=Mock()
+    b.handle(dict(command='open',site=b.site))
+    b.evaluate_fixed.assert_not_called();b.core.Navigate.assert_not_called()
+    assert b.auth==('unknown' if phase=='opening' else 'needs_login')
+    assert b.sso_attempts[b.site]==1 and b.placement=='hidden'
+    # 原生 emit 将正在加载设为 unknown，并把 jAccount 页归为 authenticating。
+    assert json.loads(b.event_stream.getvalue().splitlines()[-1])['phase']==('authenticating' if host=='jaccount.sjtu.edu.cn' else phase)
+
+
+def test_explicit_same_page_open_can_refresh_browser_storage_again():
+    b=browser();b.site='library_seat';b.web.Source=windows.SITES[b.site][1]
+    b.auth='signed_in';b.sso_attempts[b.site]=1
+    b.library_state_reload_key=(0,b.site);b.library_auth_probe_url=b.current_url()
+    pending=[];b.evaluate_fixed=lambda source,args,completed,**kwargs:pending.append(completed)
+    b.handle(dict(command='open',site=b.site))
+    pending[0](json.dumps(dict(state='signed_in',browser_state_updated=True)),None)
+    b.core.Reload.assert_called_once_with()
+    assert b.auth=='unknown' and b.phase=='opening'
 
 
 def test_library_sso_updates_auth_only_from_verified_userinfo():

@@ -2327,11 +2327,18 @@ export function AIChatView({
     () => new Map(active?.traces.map((trace) => [trace.id, trace]) ?? []),
     [active?.traces],
   );
-  const navigationSessions = sessions.map((session) =>
-    session.id === active?.id && visibleBusy
-      ? { ...session, task_state: "running" as const }
-      : session,
-  );
+  const navigationSessions = sessions.map((session) => {
+    // 每段对话独立执行；切换页面不能让旧列表的完成状态覆盖在途任务。
+    if (
+      sessionTasks.tasks.current.has(session.id) ||
+      resumeTimersRef.current.has(session.id) ||
+      (session.id === active?.id && visibleBusy)
+    )
+      return { ...session, task_state: "running" as const };
+    if (resumeRetryRef.current.has(session.id))
+      return { ...session, task_state: "unknown" as const };
+    return session;
+  });
   return (
     <ContentReveal
       as="main"
@@ -2624,6 +2631,7 @@ export function AIChatView({
                   );
                 })}
                 <AIChatOperationReceipts
+                  key={active?.id}
                   receipts={active?.operation_receipts}
                   onOpen={(url) => {
                     void openExternal(url).catch((reason) =>

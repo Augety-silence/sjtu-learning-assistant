@@ -891,8 +891,15 @@ class WindowsCampusBrowser:
     def automation(self, value):
         identity, args = value.get('request_id'), value.get('arguments')
         if not self._valid_identity(identity) or type(args) is not dict: return
+        owns_busy = replied = False
         def reply(result):
-            self.rpc_busy = False
+            nonlocal owns_busy, replied
+            if replied:
+                return
+            replied = True
+            if owns_busy:
+                self.rpc_busy = False
+                owns_busy = False
             self._reply(identity, result)
         from .canvas_web_auth import canvas_address_is_private
         if self.site == 'canvas' and (self.canvas_private_navigation or canvas_address_is_private(self.current_url())):
@@ -921,6 +928,7 @@ class WindowsCampusBrowser:
             except Exception: reply({'error': '导出文件无法读取。', 'category': 'execution'})
             return
         self.rpc_busy = True
+        owns_busy = True
         if operation in {'survey_request', 'survey_view', 'shuiyuan_request', 'facilities_request', 'facilities_booking_request', 'library_request'}:
             name = 'campus_library_transport.js' if operation == 'library_request' else 'campus_facilities_booking_transport.js' if operation == 'facilities_booking_request' else 'campus_facilities_transport.js' if operation == 'facilities_request' else 'shuiyuan_transport.js' if operation == 'shuiyuan_request' else 'campus_questionnaire_transport.js'
             source = Path(__file__).with_name(name).read_text(encoding='utf-8')
@@ -1066,7 +1074,18 @@ class WindowsCampusBrowser:
         if command == 'open':
             site = value.get('site')
             if site not in SITES: return
-            if site == self.site and self.current_url(): return
+            if site == self.site and self.current_url():
+                # 父进程已置 opening；同页打开也须回报当前状态，并只恢复一次过期会话。
+                recover = (site in {'library_seat','library_space'} and self.phase == 'loaded'
+                    and urlsplit(self.current_url()).hostname == urlsplit(SITES[site][1]).hostname)
+                if recover:
+                    self.sso_attempts.pop(site,None)
+                    self.library_auth_probe_url=None
+                    self.library_state_reload_key=None
+                    self.auth='unknown'
+                self.emit(self.phase)
+                if recover:self.resume_sso()
+                return
             self.site = site
             self.core.Navigate(SITES[site][1])
         elif command == 'navigate':

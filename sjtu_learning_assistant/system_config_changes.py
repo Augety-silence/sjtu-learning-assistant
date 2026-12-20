@@ -37,7 +37,7 @@ FIELD_SCHEMAS = {
 
 def tool_schemas():
     return {
-        "get_system_config": ("读取当前生效的系统设置及可修改字段；语音来源以 active_service 为准，课堂录播配置独立，保留的自定义端点不代表当前语音输入来源。不返回任何密钥。", {"type":"object", "properties":{}, "additionalProperties":False}),
+        "get_system_config": ("读取当前生效的系统设置及可修改字段；语音输入与课堂录播跟随 active_service；保留的自定义端点不代表当前生效来源。不返回任何密钥。", {"type":"object", "properties":{}, "additionalProperties":False}),
         "propose_system_config": ("准备系统配置修改，用户确认后才保存。支持AI与语音来源、主题/字号/语言/快捷键、附件上下文、自动下载/归档、Canvas跳过课程、网页full/confirm权限。credential_ref只用于账户连接，必须原样引用本轮用户消息中的[masked_config_...]，禁止明文凭据。先读取get_system_config的editable_fields。不自动开启录播付费上传。", {"type":"object", "properties":{"target":{"type":"string", "enum":list(TARGETS)}, "changes":{"type":"object", "properties":{key:FIELD_SCHEMAS.get(key, {"type": "string"}) for _, keys in TARGETS.values() for key in keys}, "additionalProperties":False}, "credential_ref":{"type":"string", "pattern":r"^\[masked_config_[a-f0-9]{32}\]$"}}, "required":["target","changes"], "additionalProperties":False}),
     }
 
@@ -64,11 +64,11 @@ class SystemConfigChanges:
                     endpoint="https://translate.sjtu.edu.cn/ai/file/audioVideo/upload" if school else custom["endpoint"],
                     model="由交大转录服务管理" if school else custom["model"],
                     uses_api_key=not school, usage="AI 对话语音输入与手动音频转写")
-                item["classroom_recording_service"] = dict(custom, usage="课堂录播批量转写，独立于语音输入来源")
+                item["classroom_recording_service"] = dict(item["active_service"], usage="课堂录播批量转写，跟随已保存语音来源；持久断点自动接续")
                 if school:
-                    # 自定义字段仍保存供切回及课堂转写使用，不冒充当前生效端点。
+                    # 自定义字段仍保存供切回使用，不冒充当前生效端点。
                     item["values"] = {"asr_provider": "sjtu"}
-                item["instruction"] = "回答当前语音输入服务时使用 active_service；classroom_recording_service 是独立保留的课堂转写配置，不可据此断言语音输入仍使用硅基流动。保存来源不会自动切换备用服务。"
+                item["instruction"] = "语音输入和课堂录播均使用 active_service；交大来源复用保存的校内登录态，无需独立 Key。自定义端点仅保留供切回。课堂录播须在软件内启用一次，重启自动接续，手动暂停保留。"
             items.append(item)
         return {"items": items, "requires_confirmation": True}
 

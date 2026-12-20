@@ -9,7 +9,9 @@ from .document_text import DOCUMENT_EXTENSIONS, DocumentTextError, extract_docum
 from .media_features import _read_entry
 
 TEXT_SUFFIXES = frozenset({'.txt', '.md', '.markdown', '.csv', '.json', '.yaml', '.yml',
-                          '.py', '.m', '.r', '.c', '.cpp', '.h', '.java', '.tex'})
+                          '.py', '.m', '.r', '.c', '.cpp', '.h', '.java', '.tex',
+                          '.sql', '.css', '.html', '.htm', '.js', '.ts', '.sh',
+                          '.xml', '.ipynb'})
 MAX_ASSET_BYTES = 256 * 1024**2
 
 

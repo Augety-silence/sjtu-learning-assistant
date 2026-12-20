@@ -5,6 +5,7 @@ import json
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -35,6 +36,7 @@ class CourseMarkdownSync:
                  review_percent: int = 100, parallel_batches: int = 1, auto_recovery: bool = False,
                  static_pptx_policy: bool = False, deterministic_diagnostics: bool = False,
                  archive_migrator: Callable | None = None,
+                 bootstrap_validator: Callable[[Path, Path], bool] | None = None,
                  today: Callable = lambda: datetime.now().date().isoformat(),
                  now_provider: Callable = lambda: datetime.now(timezone.utc)):
         self.settings, self.paths, self.runner = settings, paths, runner
@@ -50,9 +52,11 @@ class CourseMarkdownSync:
         self.static_pptx_policy = static_pptx_policy
         self.deterministic_diagnostics = deterministic_diagnostics
         self.archive_migrator = archive_migrator
+        self.bootstrap_validator = bootstrap_validator
         self._stop, self._wake, self._cancel = threading.Event(), threading.Event(), threading.Event()
         self._thread: threading.Thread | None = None
         self._guard = threading.RLock()
+        self._archive_pauses = 0
         self._manual_requests = {}
         self._manual_results = {}
         self._wiki_retry_at: datetime | None = None
@@ -84,6 +88,21 @@ class CourseMarkdownSync:
         self._wake.set()
         if self._thread is not None:
             self._thread.join(timeout=2)
+
+    @contextmanager
+    def pause_for_archive(self):
+        """整理期间停止新增编译；在途响应仍由原 worker 保存检查点。"""
+        with self._guard:
+            self._archive_pauses += 1
+            self._cancel.set()
+            self._status["status"] = "paused"
+        try:
+            yield
+        finally:
+            with self._guard:
+                self._archive_pauses -= 1
+                if self._archive_pauses == 0:
+                    self._wake.set()
 
     def status(self) -> dict[str, Any]:
         with self._guard:
@@ -138,6 +157,10 @@ class CourseMarkdownSync:
     def run_once(self) -> None:
         """只由单一 worker 调用；测试可同步调用，不需要启动 UI。"""
         try:
+            with self._guard:
+                if self._archive_pauses:
+                    self._status["status"] = "paused"
+                    return
             settings = self.settings()
             if self._stop.is_set():
                 self._set(status="disabled")
@@ -159,7 +182,9 @@ class CourseMarkdownSync:
                 lock = safe_destination(source, system / "Document-Compiler.lock")
                 # 首次加锁后、清单落盘前中断只会留下这个确定的脚手架。
                 skeleton = set(target.iterdir()) == {system} and system.is_dir() and set(system.iterdir()) == {lock} and lock.is_file() and lock.read_bytes() == b"0"
-                if not skeleton:
+                foundation = (not skeleton and self.bootstrap_validator is not None
+                              and self.bootstrap_validator(source, target) is True)
+                if not skeleton and not foundation:
                     raise KnowledgeCompilerError("自动输出目录已有非本功能文件，未写入。")
             if not settings.course_markdown_enabled and not self._manual_requests:
                 if marker.is_file() and marker.stat().st_size <= MAX_MANIFEST_BYTES:
@@ -170,10 +195,14 @@ class CourseMarkdownSync:
                 return
             target.mkdir(exist_ok=True)
             with target_lock(target):
-                self._cancel = threading.Event()
-                if self._stop.is_set():
-                    self._cancel.set()
-                    return
+                with self._guard:
+                    if self._archive_pauses:
+                        self._status["status"] = "paused"
+                        return
+                    self._cancel = threading.Event()
+                    if self._stop.is_set():
+                        self._cancel.set()
+                        return
                 self._cycle(source, target, marker, settings)
         except (KnowledgeCompilerError, DocumentTextError) as exc:
             self._set(status="blocked", issues=[str(exc)])

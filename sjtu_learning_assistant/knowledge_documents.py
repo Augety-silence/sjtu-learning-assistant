@@ -2,14 +2,17 @@
 from __future__ import annotations
 
 import base64
+import errno
 import hashlib
 import io
 import json
+import math
 import os
 import shutil
 import subprocess
 import tempfile
 import threading
+import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
@@ -40,6 +43,10 @@ MAX_MANIFEST_BYTES = 2 * 1024**2
 
 class CompilationDeferred(DocumentTextError):
     """公平调度切片结束，不是 API 失败或每日额度。"""
+
+
+class KnowledgeTargetBusy(KnowledgeCompilerError):
+    """输出目录正在由另一个编译或整理任务持锁。"""
 
 
 def _rolling_page_results(inputs, build, workers):
@@ -111,25 +118,50 @@ def safe_destination(root: Path, path: Path) -> Path:
 
 
 @contextmanager
-def target_lock(target: Path) -> Iterator[None]:
+def target_lock(target: Path, *, wait_timeout: float = 0,
+                checkpoint: Callable[[], None] | None = None) -> Iterator[None]:
     """跨进程锁在崩溃后由 OS 释放；不删除锁文件，避免 inode 竞争。"""
+    wait_timeout = float(wait_timeout)
+    if not math.isfinite(wait_timeout) or wait_timeout < 0:
+        raise ValueError("wait_timeout 必须是非负有限秒数")
+    deadline = time.monotonic() + wait_timeout
+    if checkpoint is not None:
+        checkpoint()
     path = safe_destination(target, target / "99_System" / "Document-Compiler.lock")
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+b") as handle:
         if handle.tell() == 0:
             handle.write(b"0")
             handle.flush()
-        handle.seek(0)
-        try:
-            if os.name == "nt":
-                import msvcrt
-                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        while True:
+            if checkpoint is not None:
+                checkpoint()
+            handle.seek(0)
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as exc:
+                if os.name == "nt":
+                    winerror = getattr(exc, "winerror", None)
+                    contended = (winerror in (32, 33, 36) if winerror is not None else
+                                 exc.errno in (errno.EACCES, errno.EAGAIN, errno.EDEADLK))
+                else:
+                    contended = exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK)
+                if not contended:
+                    raise
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise KnowledgeTargetBusy("另一个进程正在编译此输出目录。") from None
+                time.sleep(min(.05, remaining))
             else:
-                import fcntl
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            raise KnowledgeCompilerError("另一个进程正在编译此输出目录。") from None
+                break
         try:
+            if checkpoint is not None:
+                checkpoint()
             yield
         finally:
             handle.seek(0)

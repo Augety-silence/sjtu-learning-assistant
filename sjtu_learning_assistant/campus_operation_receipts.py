@@ -24,20 +24,38 @@ def library_receipt(action, result, identity):
     if action == 'library_cancel' and result.get('cancelled') is not True:
         return None
     status = result.get('status')
+    existing = result.get('existing_booking') is True
+    if existing and (action != 'library_reserve' or status != 'verified'
+                     or result.get('verified') is not True or result.get('reserved') is not True
+                     or result.get('auth_verified') is not True or result.get('complete_verified') is not True
+                     or result.get('submitted') is not False
+                     or result.get('business_status') not in {'approved', 'active', 'scheduled'}):
+        return None
     if status not in {'ready', 'ok', 'absent', 'reserved', 'booked', 'awaiting_review', 'cancelled', 'verified'}:
         return None
     value = dict(id=identity, action=action, title='图书馆座位预约', status=status,
                  verified=True, source='campus_native', result_source='library_platform_api')
+    if existing:
+        value.update(existing_booking=True, auth_verified=True, complete_verified=True,
+                     reserved=True, submitted=False)
+    if action == 'library_cancel' and result.get('ended') is True:
+        if result.get('cancellation_mode') != 'end_early':
+            return None
+        value.update(ended=True, cancellation_mode='end_early')
+    elif action == 'library_cancel' and result.get('cancellation_mode') == 'end_early':
+        return None
     business_status = result.get('business_status')
-    if business_status in {'approved', 'active', 'scheduled', 'awaiting_review'}:
+    if business_status in {'approved', 'active', 'scheduled', 'awaiting_review', 'ended'}:
         value['business_status'] = business_status
-    for key in ('booking_id', 'date', 'start_time', 'end_time', 'seat'):
+    for key in ('booking_id', 'date', 'start_time', 'end_time', 'seat', 'seat_id', 'area_id'):
         item = result.get(key)
         if item is None or item == '':
             continue
         if type(item) is not str or len(item) > 100:
             return None
         if key == 'booking_id' and not re.fullmatch(r'[1-9][0-9]{0,15}', item):
+            return None
+        if key in {'seat_id', 'area_id'} and not re.fullmatch(r'[1-9][0-9]{0,19}', item):
             return None
         if key == 'date':
             try:
@@ -52,6 +70,8 @@ def library_receipt(action, result, identity):
             return None
         value[key] = item
     if action != 'library_query' and not all(value.get(key) for key in ('booking_id', 'date', 'start_time', 'end_time', 'seat')):
+        return None
+    if existing and not all(value.get(key) for key in ('seat_id', 'area_id')):
         return None
     if value.get('start_time') and value.get('end_time') and value['start_time'] >= value['end_time']:
         return None

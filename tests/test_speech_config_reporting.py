@@ -18,7 +18,8 @@ def test_report_matches_selected_service_and_separates_classroom_config(tmp_path
     active = report["active_service"]
     assert active["provider"] == provider
     assert active["uses_api_key"] is (provider != "sjtu")
-    assert report["classroom_recording_service"]["endpoint"] == settings.asr_endpoint
+    assert report["classroom_recording_service"]["endpoint"] == active["endpoint"]
+    assert report["classroom_recording_service"]["uses_api_key"] == active["uses_api_key"]
     if provider == "sjtu":
         assert active["provider_name"] == "交大转录"
         assert active["endpoint"] == "https://translate.sjtu.edu.cn/ai/file/audioVideo/upload"

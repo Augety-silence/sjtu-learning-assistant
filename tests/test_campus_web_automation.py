@@ -211,3 +211,205 @@ def test_click_button_name_value_is_ignored_but_invalid_values_still_blocked(bri
         with pytest.raises(CampusWebError):client.call('propose',dict(args,value=value),'regression')
     with pytest.raises(CampusWebError,match='缺少value'):
         client.call('propose',{k:v for k,v in dict(args,operation='fill').items() if k!='value'},'regression')
+
+
+@pytest.mark.parametrize('mode',['confirm','full'])
+def test_library_existing_reserve_is_scoped_readonly_receipt_and_idempotent(tmp_path,mode):
+    from types import SimpleNamespace
+    receipts=[];calls=[]
+    broker=CampusWebBroker(tmp_path,lambda:pytest.fail('no DOM'),access_provider=lambda:mode,
+        receipt_recorder=lambda *args:receipts.append(args) or True)
+    target=dict(date='2030-01-02',start_time='08:00',end_time='09:00',seat='TEST-01',area='东区')
+    def inspect(profile,**args):
+        calls.append((profile,args))
+        return dict(target,status='verified',verified=True,reserved=True,submitted=False,existing_booking=True,
+                    booking_id='1234567',owner_fingerprint='b'*64,seat_id='100',area_id='35',
+                    message='已核实已有预约，不重复提交')
+    broker.library=SimpleNamespace(inspect_existing_reserve=inspect,
+        prepare_reserve=lambda *a,**k:pytest.fail('no prepare'),reserve=lambda *a,**k:pytest.fail('no POST'))
+    broker._library_retry_nonce=lambda *a,**k:pytest.fail('no nonce')
+    try:
+        first=broker.library_dispatch('library_reserve',target,'session-one')
+        assert first['status']=='applied' and first['execution']['existing_booking']
+        assert first['execution']['submitted'] is False and first['execution']['history_recorded']
+        assert first['execution']['booking_id']=='1234567' and len(receipts)==1
+        assert receipts[0][1]=='library_reserve' and receipts[0][2]['booking_id']=='1234567'
+        assert 'request_id' not in broker.rows[first['proposal_id']]['command']
+        assert broker.library_dispatch('library_reserve',target,'session-one')['proposal_id']==first['proposal_id']
+        assert len(calls)==2 and len(receipts)==2
+        other=broker.library_dispatch('library_reserve',target,'session-two')
+        assert other['proposal_id']!=first['proposal_id'] and len(calls)==3
+    finally:broker.vault.close()
+
+
+@pytest.mark.parametrize('supports_inspect',[True,False])
+def test_library_missing_existing_reserve_or_old_callback_keeps_prepare_flow(tmp_path,supports_inspect):
+    from types import SimpleNamespace
+    calls=[];target=dict(date='2030-01-02',start_time='08:00',end_time='09:00',seat='TEST-01',area='东区')
+    broker=CampusWebBroker(tmp_path,lambda:pytest.fail('no DOM'))
+    def prepare(profile,**args):
+        calls.append('prepare');return dict(target,revision='a'*24,owner_fingerprint='b'*64,seat_id='100',area_id='35')
+    broker.library=SimpleNamespace(prepare_reserve=prepare)
+    if supports_inspect:broker.library.inspect_existing_reserve=lambda *a,**k:calls.append('inspect')
+    try:
+        result=broker.library_dispatch('library_reserve',target,'session-one')
+        assert result['status']=='pending' and 'execution' not in result
+        assert calls==(['inspect','prepare'] if supports_inspect else ['prepare'])
+    finally:broker.vault.close()
+
+
+@pytest.mark.parametrize('change',[dict(status='unknown'),dict(verified=False),dict(reserved=False),dict(submitted=True),dict(existing_booking=False)])
+def test_library_inspection_without_verified_readonly_proof_cannot_acknowledge(tmp_path,change):
+    from types import SimpleNamespace
+    target=dict(date='2030-01-02',start_time='08:00',end_time='09:00',seat='TEST-01',area='东区')
+    read=dict(target,status='verified',verified=True,reserved=True,submitted=False,existing_booking=True)
+    read.update(change)
+    broker=CampusWebBroker(tmp_path,lambda:pytest.fail('no DOM'))
+    broker.library=SimpleNamespace(inspect_existing_reserve=lambda *a,**k:read,
+        prepare_reserve=lambda *a,**k:dict(target,revision='a'*24,owner_fingerprint='b'*64,seat_id='100',area_id='35'))
+    try:
+        result=broker.library_dispatch('library_reserve',target,'session-one')
+        assert result['status']=='pending' and 'execution' not in result
+    finally:broker.vault.close()
+
+
+class LibraryLifecycleSite:
+    """官方协议的合成回读，保留真实 LibraryService 持久账与 broker 路径。"""
+    target=dict(date='2030-01-02',start_time='08:00',end_time='09:00',seat='TEST-01',area='东区',
+                seat_id='100',area_id='35',revision='a'*24,owner_fingerprint='b'*64)
+    def __init__(self):
+        self.items=[];self.posts=0;self.cancels=0;self.calls=[];self.unknown=False;self.cancelled=False
+    def status(self):return dict(states=[dict(site='library_seat',profile='default',phase='loaded')])
+    def summary(self,**values):
+        return dict(auth_verified=True,complete_verified=not self.unknown,has_more=False,
+                    coverage=dict(account_verified=True,begin_date=self.target['date'],end_date=self.target['date']),
+                    items=[dict(row) for row in self.items],**values)
+    def rpc(self,site,profile,command,**kwargs):
+        self.calls.append(dict(command));action=command['action']
+        if action=='availability':return dict(status='ready',verified=True,items=[dict(self.target,available=True)])
+        if action=='bookings':return self.summary(status='ready',verified=True)
+        if action=='reserve':
+            self.posts+=1;self.cancelled=False
+            self.items=[dict(self.target,booking_id=str(7000000+self.posts),booking_fingerprint='d'*64,
+                             business_status='approved',cancellable=True,cancellation_mode='cancel')]
+            return dict(self.items[0],status='verified',verified=True,reserved=True,submitted=True)
+        if action=='cancel':
+            self.cancels+=1;self.items=[];self.cancelled=True
+            return self.summary(status='verified',verified=True,cancelled=True,absence_verified=True,
+                **{key:value for key,value in command.items() if key in self.target or key in {'booking_id','booking_fingerprint'}})
+        assert action=='reconcile'
+        if self.unknown:return self.summary(status='unknown',verified=False,reserved=False)
+        if command['write_action']=='cancel':
+            return self.summary(status='verified' if self.cancelled else 'unknown',verified=self.cancelled,
+                cancelled=self.cancelled,absence_verified=self.cancelled,
+                **{key:value for key,value in command.items() if key in self.target or key in {'booking_id','booking_fingerprint'}})
+        if self.items:return self.summary(status='verified',verified=True,reserved=True,**self.items[0])
+        return self.summary(status='unknown',verified=False,reserved=False)
+
+
+@pytest.mark.parametrize('existing',[True,False])
+def test_library_same_scope_verified_cancel_allows_new_reserve_and_preserves_history(tmp_path,existing):
+    from copy import deepcopy
+    site=LibraryLifecycleSite();receipts=[]
+    broker=CampusWebBroker(tmp_path,lambda:site,access_provider=lambda:'full',
+        receipt_recorder=lambda *args:receipts.append(args) or True)
+    target={key:value for key,value in site.target.items() if key not in {'revision','owner_fingerprint'}}
+    if existing:
+        site.items=[dict(site.target,booking_id='6999999',booking_fingerprint='d'*64,
+                         business_status='approved',cancellable=True,cancellation_mode='cancel')]
+    try:
+        first=broker.library_dispatch('library_reserve',target,'session-one')
+        assert first['status']=='applied'
+        previous=deepcopy(broker.rows[first['proposal_id']])
+        with broker.library._db() as db:
+            old_reserve=db.execute('SELECT identity,result FROM operations WHERE scope=?',
+                (broker.library._scope('default','reserve',site.target),)).fetchall()
+        cancelled=broker.library_dispatch('library_cancel',dict(target,booking_id=first['execution']['booking_id']),'session-one')
+        assert cancelled['execution']['cancelled'] and cancelled['status']=='applied'
+        second=broker.library_dispatch('library_reserve',target,'session-one')
+        assert second['status']=='applied' and second['execution']['reserved']
+        assert second['proposal_id']!=first['proposal_id'] and second['execution']['booking_id']!=first['execution']['booking_id']
+        assert site.posts==(1 if existing else 2) and site.cancels==1
+        assert broker.rows[first['proposal_id']]==previous
+        with broker.library._db() as db:
+            for identity,result in old_reserve:
+                assert db.execute('SELECT result FROM operations WHERE identity=?',(identity,)).fetchone()[0]==result
+        posts=site.posts
+        refreshed=broker.library_dispatch('library_reserve',target,'session-one')
+        assert refreshed['proposal_id']==second['proposal_id'] and refreshed['execution']['existing_booking']
+        assert site.posts==posts
+    finally:broker.vault.close()
+
+
+@pytest.mark.parametrize('existing',[True,False])
+def test_library_cached_applied_unknown_refresh_never_releases_or_posts(tmp_path,existing):
+    from copy import deepcopy
+    site=LibraryLifecycleSite();broker=CampusWebBroker(tmp_path,lambda:site,access_provider=lambda:'full')
+    target={key:value for key,value in site.target.items() if key not in {'revision','owner_fingerprint'}}
+    if existing:site.items=[dict(site.target,booking_id='6999999',booking_fingerprint='d'*64,business_status='approved')]
+    try:
+        first=broker.library_dispatch('library_reserve',target,'session-one');previous=deepcopy(broker.rows[first['proposal_id']])
+        site.items=[];site.cancelled=True;site.unknown=True;posts=site.posts
+        for _ in range(2):
+            fresh=broker.library_dispatch('library_reserve',target,'session-one')
+            assert fresh['status']=='conflict' and fresh['execution']['status']=='unknown'
+            assert fresh['proposal_id']==first['proposal_id'] and site.posts==posts
+        assert broker.rows[first['proposal_id']]==previous
+        assert first['proposal_id'] in broker.library_proposals.values()
+    finally:broker.vault.close()
+
+
+def test_library_sending_proposal_remains_claimed_without_new_request(tmp_path):
+    site=LibraryLifecycleSite();broker=CampusWebBroker(tmp_path,lambda:site)
+    target={key:value for key,value in site.target.items() if key not in {'revision','owner_fingerprint'}}
+    try:
+        first=broker.library_dispatch('library_reserve',target,'session-one')
+        row=broker.rows[first['proposal_id']];row['status']='applying';command=dict(row['command']);calls=len(site.calls)
+        again=broker.library_dispatch('library_reserve',target,'session-one')
+        assert again['proposal_id']==first['proposal_id'] and again['status']=='applying'
+        assert row['command']==command and len(site.calls)==calls and site.posts==0
+        assert first['proposal_id'] in broker.library_proposals.values()
+    finally:broker.vault.close()
+
+
+@pytest.mark.parametrize('found',[True,False])
+def test_private_existing_only_scope_cannot_fall_back_to_write(tmp_path,monkeypatch,found):
+    from sjtu_learning_assistant import campus_library_business_execution as business
+    results=[];site=LibraryLifecycleSite();broker=CampusWebBroker(tmp_path,lambda:site,access_provider=lambda:'full')
+    target={key:value for key,value in site.target.items() if key not in {'revision','owner_fingerprint'}}
+    monkeypatch.setattr(business,'is_existing_booking_scope',lambda root,scope:scope=='private-scope',raising=False)
+    monkeypatch.setattr(business,'record_result',lambda *args:results.append(args))
+    if found:site.items=[dict(site.target,booking_id='6999999',business_status='approved')]
+    broker._library_retry_nonce=lambda *a,**k:pytest.fail('no nonce')
+    broker.library.prepare_reserve=lambda *a,**k:pytest.fail('no prepare')
+    broker.library.reserve=lambda *a,**k:pytest.fail('no POST')
+    try:
+        if found:
+            first=broker.library_dispatch('library_reserve',target,'private-scope')
+            assert first['status']=='applied' and first['execution']['existing_booking']
+            assert results[-1][1:3]==('private-scope','library_reserve')
+            site.items=[];site.cancelled=True
+        with pytest.raises(CampusWebError) as error:broker.library_dispatch('library_reserve',target,'private-scope')
+        assert error.value.category=='verification' and site.posts==0
+    finally:broker.vault.close()
+
+
+def test_cancelled_old_booking_with_unknown_replacement_keeps_scope_claim(tmp_path):
+    site=LibraryLifecycleSite();broker=CampusWebBroker(tmp_path,lambda:site,access_provider=lambda:'full')
+    target={key:value for key,value in site.target.items() if key not in {'revision','owner_fingerprint'}}
+    try:
+        first=broker.library_dispatch('library_reserve',target,'session-one')
+        site.cancelled=True
+        site.items=[dict(site.target,booking_id='8888888',booking_fingerprint='e'*64,business_status='unknown')]
+        native_rpc=site.rpc
+        def rpc(site_name,profile,command,**kwargs):
+            if command['action']=='reconcile' and command['write_action']=='cancel':
+                result=native_rpc(site_name,profile,command,**kwargs);result['items']=[];return result
+            if command['action']=='reconcile' and command['write_action']=='reserve':
+                return site.summary(status='unknown',verified=False,reserved=False)
+            return native_rpc(site_name,profile,command,**kwargs)
+        site.rpc=rpc;posts=site.posts
+        again=broker.library_dispatch('library_reserve',target,'session-one')
+        assert again['status']=='conflict' and again['proposal_id']==first['proposal_id']
+        assert site.posts==posts and first['proposal_id'] in broker.library_proposals.values()
+    finally:broker.vault.close()

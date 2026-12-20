@@ -53,7 +53,7 @@ def test_existing_original_never_downloaded_or_deleted(setup):
     engine,root,_,downloader,make=setup; original=root/'mine.txt'; original.write_bytes(b'preserved'); before=file_fingerprint(original)
     with Session(engine) as s,s.begin():
         f=s.get(CourseFile,2); f.local_path=str(original); f.download_status='downloaded'
-    assert make().run_once()['existing']==1; downloader.assert_not_called(); assert file_fingerprint(original)==before
+    assert make().run_once()['completed']==1; downloader.assert_not_called(); assert file_fingerprint(original)==before
 
 def test_unknown_term_has_no_download_fallback(setup):
     engine,_,_,downloader,make=setup

@@ -256,7 +256,7 @@ def test_dashboard_quit_drains_before_clients_or_engine_cleanup(tmp_path):
     service.settings_store.update = Mock(side_effect=OSError("settings disk unavailable"))
     service.close()
     worker.wait_closed.assert_called_once_with(timeout=None)
-    assert events == (list(("pause","close_requested","paid_response_drained","temporary_cleanup")))
+    assert events == (list(("close_requested","paid_response_drained","temporary_cleanup")))
     service.close()
     worker.close.assert_called_once()
 
@@ -379,7 +379,8 @@ def test_current_term_discovery_excludes_historical_courses(tmp_path):
     service._subtitle_courses = lambda: (('1','本学期'),('2','历史学期'))
     videos=Mock();videos.list_course_videos.return_value=(dict(source_id='sjtu-video:1:10',title='无字幕课堂'),)
     service._video_service=lambda:videos
-    with patch('sjtu_learning_assistant.dashboard_service.transcript_course_metadata', return_value={}), patch('sjtu_learning_assistant.dashboard_service.Session'), patch('sjtu_learning_assistant.current_term_markdown.latest_ids',return_value={1}):
+    with patch('sjtu_learning_assistant.dashboard_service.transcript_course_metadata', return_value={}), patch('sjtu_learning_assistant.dashboard_service.Session') as sessions, patch('sjtu_learning_assistant.current_term_markdown.latest_ids',return_value={1}):
+        sessions.return_value.__enter__.return_value.scalars.return_value = ('1',)
         sources=tuple(service._recording_asr_sources())
     assert len(sources)==1 and sources[0]['course_id']=='1'
     assert videos.list_course_videos.call_count==1

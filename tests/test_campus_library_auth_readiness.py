@@ -87,7 +87,8 @@ def test_cold_query_waits_for_same_profile_sso_before_first_request(
     assert calls[0]['states'][0]['auth'] == 'signed_in'
     assert calls[0]['command'] == dict(operation='library_request', action='bookings',
                                      date='2026-12-20', page=2, limit=10)
-    assert not opened
+    assert opened == ([('library_seat', 'default')]
+                      if initial_phase == 'loaded' and initial_auth == 'needs_login' else [])
 
 
 def test_ready_query_and_legacy_facade_do_not_wait(tmp_path, clock):
@@ -290,3 +291,39 @@ def test_write_is_never_waited_or_replayed(tmp_path, clock, action, response):
     assert output['status'] in {'failed', 'unknown'} and output.get('verified') is not True
     assert len(calls) == 1 and calls[0]['command']['action'] == action
     assert not clock.sleeps
+
+
+def test_expired_loaded_session_explicitly_resumes_once(tmp_path, clock):
+    adapter, _, calls, opened = browser(tmp_path, clock, lambda: [
+        state(auth='needs_login' if clock.now < .3 else 'signed_in')])
+    assert adapter.query(date='2026-12-20')['verified']
+    assert opened == [('library_seat', 'default')]
+    assert len(calls) == 1 and calls[0]['at'] >= .3
+
+
+def test_own_resumed_sso_may_pass_through_jaccount_boundedly(tmp_path, clock):
+    def states():
+        if clock.now == 0:
+            return [state(auth='needs_login')]
+        if clock.now < .3:
+            return [state(phase='authenticating', host='jaccount.sjtu.edu.cn', auth='unknown')]
+        return [state()]
+    adapter, _, calls, opened = browser(tmp_path, clock, states)
+    assert adapter.query()['verified']
+    assert opened == [('library_seat', 'default')]
+    assert len(calls) == 1 and calls[0]['at'] >= .3
+
+
+def test_failed_explicit_resume_does_not_loop_or_claim_empty(tmp_path, clock):
+    adapter, _, calls, opened = browser(tmp_path, clock, lambda: [state(auth='needs_login')])
+    assert_read_failure(adapter, 'not_ready')
+    assert opened == [('library_seat', 'default')]
+    assert not calls and 12 <= clock.now < 13
+
+
+def test_secondary_expired_resume_never_opens_default_account(tmp_path, clock):
+    adapter, _, calls, opened = browser(tmp_path, clock, lambda: [
+        state(), state('secondary', auth='needs_login' if clock.now < .3 else 'signed_in')])
+    assert adapter.query(profile='secondary')['verified']
+    assert opened == [('library_seat', 'secondary')]
+    assert len(calls) == 1 and calls[0]['profile'] == 'secondary'

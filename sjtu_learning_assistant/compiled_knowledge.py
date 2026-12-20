@@ -387,6 +387,10 @@ class CompiledKnowledge:
                             content_sha256=hashlib.sha256(raw).hexdigest(),
                             user_modified=hashlib.sha256(raw).hexdigest() != job.get("markdown_sha256"),
                             provenance=dict(source_id=identity, model=job.get("model"), timestamps="none", reviewed=False))
+                        # Wiki may organize this immutable machine source only through
+                        # its independent review pipeline; raw ASR remains unreviewed.
+                        entry.update(wiki_input_contract="recording-asr-source-v1",
+                                     wiki_eligible=not entry["user_modified"])
                         documents.append(entry)
                     except (CompiledKnowledgeError, ValueError, TypeError, AttributeError, IndexError, SJTUVideoError):
                         issues.append("部分录播ASR检查点或MD不可访问，已保留原件并跳过。")

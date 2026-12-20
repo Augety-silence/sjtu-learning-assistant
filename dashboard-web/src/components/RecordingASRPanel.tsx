@@ -21,7 +21,7 @@ const labels: Record<string, string> = {
   checking_source: "检查已有字幕和原文",
   publishing: "保存完整原文 MD",
   asr_completed: "识别已保存，等待生成MD",
-  outcome_unknown: "响应未知，禁止自动重发",
+  outcome_unknown: "响应未知，待核查；禁止自动重发",
   blocked_account: "账户余额不足，需手动重试",
   user_edit_protected: "人工修改已保护",
   checkpoint_error: "检查点不可读取，未重置",
@@ -34,9 +34,12 @@ const labels: Record<string, string> = {
   transcribing: "语音识别中",
   paused: "已暂停",
   failed: "失败，等待手动重试",
-  response_unknown: "响应未知，禁止自动重发",
+  response_unknown: "响应未知，待核查；禁止自动重发",
   skipped_caption: "已有字幕，已保留",
   skipped_completed: "已有完成稿，已保留",
+  school_waiting: "交大转录处理中，等待结果",
+  configuration_changed: "语音来源已变化，待核查",
+  recovering: "正在恢复未完成任务",
 };
 export function RecordingASRPanel({
   settings,
@@ -105,13 +108,27 @@ export function RecordingASRPanel({
     (state?.enabled ?? settings.recording_asr_enabled ?? false);
   const paused = state?.paused ?? settings.recording_asr_paused ?? true;
   const coverage = state?.coverage;
-  const unavailable = disabled || Boolean(busy) || !settings.asr_key_saved;
+  const schoolProvider = settings.asr_provider === "sjtu";
+  const unavailable =
+    disabled || Boolean(busy) || (!schoolProvider && !settings.asr_key_saved);
+  const needsCheck = jobs.items.some(
+    (job) =>
+      job.needs_check ||
+      job.status.includes("unknown") ||
+      job.status === "configuration_changed",
+  );
+  const schoolWaiting =
+    schoolProvider &&
+    (state?.state === "school_waiting" ||
+      jobs.items.some((job) => job.status === "school_waiting"));
+  const recovering =
+    state?.state === "recovering" || state?.status === "recovering";
   return (
     <section className="asr-purpose" aria-labelledby="recording-asr-title">
       <h4 id="recording-asr-title">课堂无字幕降级转写</h4>
       <p>
-        保留现有字幕、完成稿和付费检查点。只需语音密钥，不需要聊天密钥。无时间戳原文不进入字幕轨道或时间轴；MD完成不代表
-        AI 审阅或人工校对通过。
+        使用已保存的{schoolProvider ? "交大转录" : "语音接口"}。
+        重启自动接续未完成任务，手动暂停会保留。
       </p>
       <label className="asr-scope">
         转写范围
@@ -136,7 +153,8 @@ export function RecordingASRPanel({
             disabled={Boolean(busy)}
           />
           我同意将{scope === "current_term" ? "本学期" : "全部学期"}
-          无字幕且未完成转写的录播音频发送至已保存的语音接口。
+          无字幕且未完成转写的录播音频发送至已保存的
+          {schoolProvider ? "交大转录" : "语音接口"}。
         </label>
       )}
       <div className="settings-actions">
@@ -155,7 +173,9 @@ export function RecordingASRPanel({
             onClick={() => {
               if (
                 window.confirm(
-                  `将${scope === "current_term" ? "本学期" : "全部学期"}无字幕录播音频发送到 ${settings.asr_endpoint}，模型 ${settings.asr_model}，可能产生费用。授权后持续处理并在下次启动继续，直到暂停。确认开始？`,
+                  schoolProvider
+                    ? `将${scope === "current_term" ? "本学期" : "全部学期"}无字幕录播发送至交大转录。软件重启后自动接续，手动暂停会保留。确认开始？`
+                    : `将${scope === "current_term" ? "本学期" : "全部学期"}无字幕录播音频发送到 ${settings.asr_endpoint}，模型 ${settings.asr_model}，可能产生费用。授权后持续处理并在下次启动继续，直到暂停。确认开始？`,
                 )
               )
                 void run("start", () => startRecordingASR(true, scope));
@@ -170,7 +190,9 @@ export function RecordingASRPanel({
             onClick={() => {
               if (
                 window.confirm(
-                  `继续已授权范围，使用当前接口 ${settings.asr_endpoint} 和模型 ${settings.asr_model}；保留检查点，未知响应不自动重发。继续？`,
+                  schoolProvider
+                    ? "继续交大转录，查询已保存任务并接续剩余录播。继续？"
+                    : `继续已授权范围，使用当前接口 ${settings.asr_endpoint} 和模型 ${settings.asr_model}；保留检查点，未知响应不自动重发。继续？`,
                 )
               )
                 void run("resume", resumeRecordingASR);
@@ -189,7 +211,9 @@ export function RecordingASRPanel({
           </Button>
         )}
       </div>
-      {!settings.asr_key_saved && <p>请先保存自己的语音 API Key。</p>}
+      {!schoolProvider && !settings.asr_key_saved && (
+        <p>请先保存自己的语音 API Key。</p>
+      )}
       <div role="status" aria-live="polite">
         <p>
           {state?.scanning ? "扫描中… " : ""}
@@ -199,10 +223,18 @@ export function RecordingASRPanel({
               ? "排空存储失败，已暂停；不会自动重发"
               : enabled
                 ? paused
-                  ? "已暂停"
+                  ? needsCheck
+                    ? "已暂停，部分任务待核查"
+                    : "已暂停"
                   : state?.account_blocked
                     ? "账户余额不足，处理已阻止；充值后仅手动重试失败项"
-                    : "已授权，处理中"
+                    : needsCheck
+                      ? "部分任务待核查，已保留现有结果"
+                      : recovering
+                        ? "正在恢复未完成任务"
+                        : schoolWaiting
+                          ? "交大转录处理中，等待结果"
+                          : "已授权，处理中"
                 : "尚未授权批量外发"}
           {state?.busy &&
             paused &&
@@ -255,6 +287,9 @@ export function RecordingASRPanel({
                 {job.course_name} · {job.title || "未命名录播"}
               </strong>{" "}
               — {labels[job.status] ?? job.status_label ?? job.status}
+              {job.status === "school_waiting" && job.remote_task_id && (
+                <span>；正在接续查询已保存的交大任务</span>
+              )}
               {job.chunks_total != null &&
                 `；分片 ${job.chunks_completed ?? 0}/${job.chunks_total}`}
               {job.error && <p>{job.error}</p>}
@@ -270,7 +305,9 @@ export function RecordingASRPanel({
                     if (
                       window.confirm(
                         unknown
-                          ? "上次响应未知，可能已经扣费。重发未确认分片可能重复扣费；确认一次有界重试？"
+                          ? schoolProvider
+                            ? "交大提交结果待核查，重试可能产生重复任务。确认只重试未确认部分？"
+                            : "上次响应未知，可能已经扣费。重发未确认分片可能重复扣费；确认一次有界重试？"
                           : "保留响应和检查点，仅重试未完成部分；受服务预算限制。继续？",
                       )
                     )

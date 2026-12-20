@@ -146,3 +146,22 @@ for (const changed of ['disabled', 'secret', 'detached', 'dialog', 'refused']) {
   f.dom.window.close();
 }
 console.log('22 DOM focus, calendar, fill and authorization regression scenarios passed');
+
+// Vue router-link 的 tag=li 通过页面 click 处理器导航；只暴露有指针样式的短菜单。
+{
+  const f = fixture('<input aria-label="预约日期"><ul><li style="cursor:pointer">个人中心</li><li>普通说明</li></ul>');
+  const menu = f.window.document.querySelector('li');
+  let clicks = 0;
+  menu.addEventListener('click', () => { clicks += 1; f.window.location.hash = '/ic/userinfo'; });
+  const snapshot = f.read();
+  const item = snapshot.items.find(row => row.label === '个人中心');
+  assert.ok(item?.ref, '指针菜单须有可操作引用');
+  assert.equal(snapshot.items.some(row => row.label === '普通说明'), false);
+  assert.equal(f.execute({ operation: 'click', snapshot_id: snapshot.snapshot_id, ref: item.ref }).status, 'dispatched');
+  assert.equal(clicks, 1);
+  assert.equal(f.window.location.hash, '#/ic/userinfo');
+  assert.equal(f.execute({ operation: 'click', snapshot_id: snapshot.snapshot_id, ref: item.ref }).category, 'conflict');
+  assert.equal(clicks, 1);
+  f.dom.window.close();
+}
+console.log('Pointer li navigation and plain li exclusion regression scenarios passed');
