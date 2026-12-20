@@ -275,3 +275,45 @@ def test_progress_to_explicit_concept_rebuilds_the_body_route(service,tmp_path):
     assert '双端队列.pdf.md' in result.content
     assert any(r['tool_name']=='read_compiled_knowledge' and r['status']=='ok' for r in result.tool_runs)
     assert submitted and service.ai_chat_session(session_id)['messages'][-1]['content']==target
+
+
+def test_cloud_configuration_is_independent_of_course_listing(service,tmp_path):
+    from copy import deepcopy
+    from sqlalchemy.orm import Session
+    from sjtu_learning_assistant.agent_runtime.loop import _knowledge_progress_question
+    from sjtu_learning_assistant.models import Course
+    first='我没配交大云盘，下载课件和转录会被卡住吗，先别改设置'
+    second='那先列下我这学期的课程，不用备份'
+    assert not _knowledge_progress_question(first)
+    with Session(service.engine) as session,session.begin():
+        session.add(Course(source_id='DS1',name='数据结构',course_code='DS',term_name='秋',raw_data={}))
+    registry=ReadOnlyToolRegistry(service.engine,compiled_knowledge=corpus(tmp_path),
+        system_config=service._system_config_changes())
+    selected=AgentPreset('general','测试','',('get_system_config','get_app_guide','get_knowledge_status','list_courses'),'')
+    before=deepcopy(service.settings_store.load())
+    requests=[]
+    class ConfigClient:
+        def chat_completion(self,messages,**options):
+            names=[d['function']['name'] for d in options.get('tools',[])]
+            requests.append(names)
+            assert 'get_system_config' in names
+            if len(requests)==1:
+                return dict(content='',tool_calls=[dict(id='config',type='function',function=dict(name='get_system_config',arguments='{}'))])
+            if len(requests)==2:
+                return dict(content='',tool_calls=[dict(id='guide',type='function',function=dict(name='get_app_guide',arguments=json.dumps(dict(query='云盘下载'))))])
+            return dict(content='已读取配置与应用说明。云盘备份与课程下载、转录分别核验；本轮没有修改设置。')
+    result=AgentLoop(ConfigClient(),registry,selected).run([dict(role='user',content=first)],
+        user_text=first,max_tokens=500,temperature=0)
+    assert result.status=='completed'
+    assert {r['tool_name'] for r in result.tool_runs}=={'get_system_config','get_app_guide'}
+    history=[dict(role='user',content=first),dict(role='assistant',content=result.content),dict(role='user',content=second)]
+    assert AgentLoop._followup_question(history,second)==second
+    class CourseClient:
+        def chat_completion(self,messages,**options):
+            assert '数据结构' in json.dumps(messages,ensure_ascii=False)
+            return dict(content='本次课程列表：数据结构。')
+    courses=AgentLoop(CourseClient(),registry,selected).run(history,user_text=second,max_tokens=500,temperature=0)
+    assert courses.status=='completed' and '数据结构' in courses.content
+    assert any(r['tool_name']=='list_courses' and r['status']=='ok' for r in courses.tool_runs)
+    assert not any(r['tool_name'].startswith('propose_') for r in [*result.tool_runs,*courses.tool_runs])
+    assert service.settings_store.load()==before

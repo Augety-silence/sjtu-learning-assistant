@@ -75,7 +75,7 @@ _KNOWLEDGE_PROGRESS_GUIDANCE = ('本轮只查询知识库、Wiki、课件 Markdo
 def _knowledge_progress_question(text: str) -> bool:
     if re.search(r'重新|重试|继续|恢复|开始|启动|补齐|修复|暂停|停止|取消|全部弄|全量', text):
         return False
-    if re.search(r'图书馆|会议室|研讨室|预约|问卷|邮箱|邮件|作业提交', text) or EXAM_QUESTION.search(text):
+    if re.search(r'图书馆|会议室|研讨室|预约|问卷|邮箱|邮件|作业提交|云盘|下载|配置|设置', text) or EXAM_QUESTION.search(text):
         return False
     return bool((re.search(r'知识库|wiki|转录', text, re.I)
                  and re.search(r'进度|停|卡|漏|完成|剩|覆盖|多少|情况|状态', text))
@@ -877,6 +877,8 @@ class AgentLoop:
     @staticmethod
     def _followup_question(messages: list[dict[str, Any]], user_text: str) -> str:
         if _knowledge_progress_question(user_text):
+            return user_text
+        if re.search(r'列.{0,20}课程|课程(?:列表|目录)', user_text):
             return user_text
         previous = next((m['content'] for m in reversed(messages[:-1])
                          if m.get('role') == 'user' and isinstance(m.get('content'), str)
