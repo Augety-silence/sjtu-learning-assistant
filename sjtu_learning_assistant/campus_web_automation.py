@@ -638,8 +638,8 @@ class CampusWebBroker:
         if result.get('ended') is True:
             matches = [item for item in result['items'] if type(item) is dict
                        and all(item.get(key) == target[key] for key in required)]
-            cancelled = (len(matches) == 1 and matches[0].get('ended') is True
-                         and matches[0].get('business_status') == 'ended')
+            from .campus_library import LibraryService
+            cancelled = (len(matches) == 1 and LibraryService._official_ended_history(matches[0]))
         else:
             cancelled = result.get('absence_verified') is True and not any(
                 type(item) is not dict or item.get('booking_id') == target['booking_id'] for item in result['items'])
@@ -648,8 +648,11 @@ class CampusWebBroker:
         # 原编号消失不能排除同目标出现另一条未知预约；释放映射前再核验完整目标。
         reserve_target = {key: value for key, value in target.items()
                           if key not in {'booking_id', 'booking_fingerprint', 'cancellation_mode'}}
+        inspect_target = getattr(self.library, 'inspect_reserve_target', None)
+        if not callable(inspect_target):
+            return False
         try:
-            read = reconcile(profile, 'reserve', cancel_check=cancel_check, **reserve_target)
+            read = inspect_target(profile, cancel_check=cancel_check, **reserve_target)
         except CampusWebError:
             return False
         coverage = read.get('coverage') if type(read) is dict else None
@@ -669,6 +672,9 @@ class CampusWebBroker:
             same_device = item['seat_id'] == target['seat_id'] and item['area_id'] == target['area_id']
             same_label = item['seat'] == target['seat'] and item['area_id'] == target['area_id']
             if same_slot and (same_device or same_label):
+                from .campus_library import LibraryService
+                if LibraryService._official_ended_history(item):
+                    continue
                 return False
         return True
 

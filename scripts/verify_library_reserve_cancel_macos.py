@@ -65,6 +65,27 @@ def save(name, value, *, exclusive=False):
         os.fsync(stream.fileno())
 
 
+def new_booking_from_results(records, executions):
+    """只选择本轮实际新建并已独立回读的预约，保留同座位历史记录。"""
+    keys = ('date', 'start_time', 'end_time', 'seat', 'seat_id', 'area_id')
+    if (records.get('source') != 'library_platform_api' or records.get('status') != 'ready'
+            or records.get('has_more') is not False
+            or any(records.get(key) is not True for key in ('verified', 'auth_verified', 'complete_verified'))):
+        raise RuntimeError('本人预约查询尚未完整核实，不能取消。')
+    identities = {row.get('booking_id') for row in executions if type(row) is dict
+                  and row.get('verified') is True and row.get('reserved') is True
+                  and row.get('submitted') is True and row.get('existing_booking') is not True
+                  and all(row.get(key) == TARGET[key] for key in keys)}
+    identities.discard(None)
+    matches = [row for row in records.get('items', []) if type(row) is dict
+               and row.get('booking_id') in identities
+               and row.get('business_status') in {'approved', 'active', 'scheduled'}
+               and all(row.get(key) == TARGET[key] for key in keys)]
+    if len(matches) != 1:
+        raise RuntimeError('尚未核实本轮新建目标，不能取消其他预约。')
+    return matches[0]
+
+
 def verified_application(candidate):
     location = json.loads((candidate / 'location.json').read_text())
     evidence = Path(location['evidence'])
@@ -91,13 +112,19 @@ def verified_application(candidate):
 
 
 def main():
-    global EVIDENCE
+    global EVIDENCE, TARGET
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=('reserve', 'status', 'confirm', 'open', 'cancel', 'cleanup'))
     parser.add_argument('--candidate', type=Path, required=True)
     parser.add_argument('--stage', choices=('reserve', 'cancel'), default='reserve')
     parser.add_argument('--iteration', type=int, default=1)
+    parser.add_argument('--ordinary', action='store_true', help='使用普通预约能力，不登记测试重试授权')
+    parser.add_argument('--start-time', choices=('21:00', '21:15', '21:30'), default='21:00',
+                        help='本轮普通测试在用户今晚时间范围内的起始时间')
     args = parser.parse_args()
+    if args.start_time != '21:00' and not args.ordinary:
+        parser.error('原授权重试的目标不能改变，新的时段仅用于普通预约验收。')
+    TARGET = dict(TARGET, start_time=args.start_time)
     if args.iteration < 1:
         parser.error('迭代编号须为正整数。')
     if args.iteration > 1:
@@ -118,7 +145,7 @@ def main():
         if stage == 'reserve':
             if marker.exists() or marker.is_symlink():
                 raise RuntimeError('已有业务目标，保留原任务不覆盖。')
-            if args.iteration > 1:
+            if args.iteration > 1 and not args.ordinary:
                 ledger = PROFILE / 'library-capabilities/operations.sqlite3'
                 with sqlite3.connect(ledger.as_uri() + '?mode=ro', uri=True) as db:
                     prior = db.execute('SELECT result,command FROM reserve_retry_attempts '
@@ -126,8 +153,9 @@ def main():
                     finished = previous_attempt_finished(db, prior)
                 if not finished:
                     raise RuntimeError('上一尝试未确认失败，或成功预约尚未核验取消；保持只读核对。')
-            reference = AUTHORIZATION if args.iteration == 1 else AUTHORIZATION + '.iteration-' + str(args.iteration)
-            target.update(original_request_id=ORIGINAL, authorization_ref=reference)
+            if not args.ordinary:
+                reference = AUTHORIZATION if args.iteration == 1 else AUTHORIZATION + '.iteration-' + str(args.iteration)
+                target.update(original_request_id=ORIGINAL, authorization_ref=reference)
         else:
             final = json.loads((EVIDENCE / 'reserve-status.json').read_text())
             local = final.get('local_record', {})
@@ -136,14 +164,8 @@ def main():
                     for row in local.get('receipts', [])):
                 raise RuntimeError('先取得本轮真实预约执行回执；模型回复失败不替代业务结果。')
             records = client.call('library_query', dict(action='bookings', date=TARGET['date'], limit=50), final['session_id'])
-            matches = [row for row in records.get('items', []) if all(row.get(key) == TARGET[key]
-                       for key in ('date', 'start_time', 'end_time', 'seat', 'seat_id', 'area_id'))]
-            successes = [row for row in final.get('execution_results', []) if row.get('verified') is True
-                         and row.get('reserved') is True]
-            if records.get('complete_verified') is not True or len(matches) != 1 or not any(
-                    row.get('booking_id') == matches[0]['booking_id'] for row in successes):
-                raise RuntimeError('尚未核实本轮新建目标，不能取消其他预约。')
-            target['booking_id'] = matches[0]['booking_id']
+            selected = new_booking_from_results(records, final.get('execution_results', []))
+            target['booking_id'] = selected['booking_id']
             save('before-cancel-bookings.json', records)
             previous = json.loads((EVIDENCE / 'reserve-start-intent.json').read_text())['marker']
             if marker.is_symlink() or not marker.is_file() or json.loads(marker.read_text()) != previous:

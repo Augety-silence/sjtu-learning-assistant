@@ -413,3 +413,56 @@ def test_cancelled_old_booking_with_unknown_replacement_keeps_scope_claim(tmp_pa
         assert again['status']=='conflict' and again['proposal_id']==first['proposal_id']
         assert site.posts==posts and first['proposal_id'] in broker.library_proposals.values()
     finally:broker.vault.close()
+
+
+class EndedHistoryLifecycleSite(LibraryLifecycleSite):
+    target=dict(date='2026-12-20',start_time='21:00',end_time='22:30',seat='LB2-M-001',area='B200-中区（M）',
+                seat_id='3494',area_id='36',revision='a'*24,owner_fingerprint='b'*64)
+    def rpc(self,site,profile,command,**kwargs):
+        action=command['action']
+        if action=='cancel':
+            self.calls.append(dict(command));self.cancels+=1;self.cancelled=True
+            self.items[0].update(status_code=1217,ended=True,business_status='ended',
+                actual_end_date='2026-12-20',actual_end_time='20:31',cancellation_mode='end_early')
+            return self.summary(status='verified',verified=True,cancelled=True,**self.items[0])
+        if action=='reconcile' and self.cancelled:
+            self.calls.append(dict(command))
+            return self.summary(status='verified',verified=True,reserved=False,
+                **({'cancelled':True} if command['write_action']=='cancel' else {}),**self.items[0])
+        return super().rpc(site,profile,command,**kwargs)
+
+
+@pytest.mark.parametrize('existing',[True,False])
+def test_same_scope_rebook_with_official_ended_history_keeps_old_proposal_and_ledger(tmp_path,existing):
+    from copy import deepcopy
+    site=EndedHistoryLifecycleSite();broker=CampusWebBroker(tmp_path,lambda:site,access_provider=lambda:'full')
+    target={key:value for key,value in site.target.items() if key not in {'revision','owner_fingerprint'}}
+    if existing:site.items=[dict(site.target,booking_id='5048345',booking_fingerprint='d'*64,business_status='approved',cancellable=True)]
+    try:
+        first=broker.library_dispatch('library_reserve',target,'session-one')
+        old=deepcopy(broker.rows[first['proposal_id']])
+        with broker.library._db() as db:ledger=db.execute('SELECT identity,result FROM operations').fetchall()
+        cancelled=broker.library_dispatch('library_cancel',dict(target,booking_id=first['execution']['booking_id']),'session-one')
+        assert cancelled['execution']['cancelled'] and cancelled['execution']['ended']
+        assert site.items[0]['status_code']==1217
+        second=broker.library_dispatch('library_reserve',target,'session-one')
+        assert second['status']=='applied' and second['execution']['reserved']
+        assert second['proposal_id']!=first['proposal_id'] and site.posts==(1 if existing else 2)
+        assert broker.rows[first['proposal_id']]==old
+        with broker.library._db() as db:
+            for identity,result in ledger:assert db.execute('SELECT result FROM operations WHERE identity=?',(identity,)).fetchone()[0]==result
+    finally:broker.vault.close()
+
+
+@pytest.mark.parametrize('change',[dict(business_status='unknown'),dict(business_status='awaiting_review'),dict(ended=False),dict(status_code=1089),dict(status_code='1217')])
+def test_same_scope_unknown_history_never_releases_as_ended(tmp_path,change):
+    site=EndedHistoryLifecycleSite();broker=CampusWebBroker(tmp_path,lambda:site,access_provider=lambda:'full')
+    target={key:value for key,value in site.target.items() if key not in {'revision','owner_fingerprint'}}
+    try:
+        first=broker.library_dispatch('library_reserve',target,'session-one')
+        broker.library_dispatch('library_cancel',dict(target,booking_id=first['execution']['booking_id']),'session-one')
+        site.items[0].update(change);posts=site.posts
+        again=broker.library_dispatch('library_reserve',target,'session-one')
+        assert again['status']=='conflict' and again['proposal_id']==first['proposal_id'] and site.posts==posts
+        assert first['proposal_id'] in broker.library_proposals.values()
+    finally:broker.vault.close()

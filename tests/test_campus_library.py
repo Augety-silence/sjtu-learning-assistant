@@ -753,3 +753,99 @@ def test_inspect_existing_reserve_rejects_ambiguous_target_and_validates_before_
     assert len(calls)==1
     no_area={key:value for key,value in prepared().items() if key not in {'area','area_id'}}
     assert adapter.inspect_existing_reserve(**no_area) is None and len(calls)==1
+
+
+@pytest.fixture
+def ended_history_adapter(tmp_path):
+    target=dict(date='2026-12-20',start_time='21:00',end_time='22:30',seat='LB2-M-001',area='B200-中区（M）',
+                seat_id='3494',area_id='36',revision='a'*24,owner_fingerprint='b'*64)
+    ended=dict(target,booking_id='5048345',booking_fingerprint='e'*64,status_code=1217,
+               ended=True,business_status='ended',actual_end_date='2026-12-20',actual_end_time='20:31')
+    rows=[ended,dict(ended,booking_id='5047155',start_time='08:00',end_time='09:00'),
+          dict(ended,booking_id='5046000',seat='LB2-M-002',seat_id='3495')]
+    state=dict(posts=0,rows=rows,available=True)
+    calls=[]
+    def rpc(site,profile,command,**kwargs):
+        calls.append(dict(command))
+        if command['action']=='availability':return dict(status='ready',verified=True,items=[dict(target,available=state['available'])])
+        if command['action']=='reserve':
+            state['posts']+=1
+            return dict(target,status='verified',verified=True,reserved=True,booking_id='5049000',booking_fingerprint='f'*64)
+        assert command['action']=='reconcile'
+        return dict(ended,status='verified',verified=True,reserved=False,auth_verified=True,complete_verified=True,
+            has_more=False,absence_verified=False,items=state['rows'],
+            coverage=dict(account_verified=True,begin_date=target['date'],end_date=target['date']))
+    web=SimpleNamespace(status=lambda:dict(states=[dict(site='library_seat',profile='default',phase='loaded')]),rpc=rpc)
+    adapter=LibraryService(tmp_path,lambda:web)
+    original=dict(target,status='verified',verified=True,reserved=True,booking_id='5048345',booking_fingerprint='e'*64)
+    cancellation=dict(ended,status='verified',verified=True,cancelled=True)
+    cancel_target=dict(target,booking_id='5048345',booking_fingerprint='e'*64,cancellation_mode='end_early')
+    with adapter._db() as db:
+        db.execute('INSERT INTO operations(identity,scope,result,command) VALUES(?,?,?,?)',
+            ('1'*32,adapter._scope('default','reserve',target),json.dumps(original),json.dumps(target)))
+        db.execute('INSERT INTO operations(identity,scope,result,command) VALUES(?,?,?,?)',
+            ('c'*32,adapter._scope('default','cancel',cancel_target),json.dumps(cancellation),json.dumps(cancel_target)))
+    return SimpleNamespace(adapter=adapter,target=target,state=state,calls=calls,original=original,ended=ended)
+
+
+def test_known_cancelled_normal_rebook_accepts_official_1217_ended_history(ended_history_adapter):
+    f=ended_history_adapter
+    result=f.adapter.reserve(request_id='3'*32,**f.target)
+    assert result['reserved'] and result['verified'] and result['booking_id']=='5049000' and f.state['posts']==1
+    assert [call['action'] for call in f.calls]==['reconcile','availability','reserve']
+    with f.adapter._db() as db:
+        assert json.loads(db.execute('SELECT result FROM operations WHERE identity=?',('1'*32,)).fetchone()[0])==f.original
+        assert db.execute('SELECT kind,state FROM reserve_rebook_attempts').fetchone()==('write','verified')
+
+
+@pytest.mark.parametrize('change',[
+    dict(business_status='unknown'),dict(business_status='awaiting_review'),dict(business_status='active'),
+    dict(ended=False),dict(ended='true'),dict(status_code=1089),dict(status_code='1217'),dict(status_code=True),
+    dict(booking_fingerprint=None),dict(booking_id=None),dict(owner_fingerprint='c'*64),
+])
+def test_normal_rebook_does_not_guess_unknown_or_active_records_are_ended(ended_history_adapter,change):
+    f=ended_history_adapter;f.state['rows'][0]=dict(f.ended,**change)
+    with pytest.raises(CampusWebError):f.adapter.reserve(request_id='3'*32,**f.target)
+    assert f.state['posts']==0
+
+
+@pytest.mark.parametrize('guard',['unknown_original','unverified_cancel','unavailable','sending'])
+def test_ended_history_does_not_relax_original_cancel_availability_or_sending_guards(ended_history_adapter,guard):
+    f=ended_history_adapter
+    with f.adapter._db() as db:
+        if guard=='unknown_original':
+            original=dict(f.original,status='unknown',verified=False,reserved=False)
+            db.execute('UPDATE operations SET result=? WHERE identity=?',(json.dumps(original),'1'*32))
+        if guard=='unverified_cancel':
+            db.execute('UPDATE operations SET result=? WHERE identity=?',(json.dumps(dict(status='unknown',verified=False,cancelled=False)),'c'*32))
+        if guard=='sending':
+            db.execute('INSERT INTO reserve_rebook_attempts VALUES(?,?,?,?,?,?,?,?,?,?)',
+                ('9'*32,f.adapter._scope('default','reserve',f.target),'1'*32,json.dumps(f.target),
+                 json.dumps(dict(status='unknown',verified=False)),'write','sending',0,1,1))
+    if guard=='unavailable':f.state['available']=False
+    try:result=f.adapter.reserve(request_id='3'*32,**f.target)
+    except CampusWebError:pass
+    else:assert result.get('reserved') is not True
+    assert f.state['posts']==0
+    if guard=='sending':
+        with f.adapter._db() as db:assert db.execute('SELECT state FROM reserve_rebook_attempts WHERE identity=?',('9'*32,)).fetchone()[0]=='sending'
+
+
+def test_unknown_retry_authorization_still_rejects_ended_target_history(retry_adapter):
+    f=retry_adapter;nonce=f.authorize()['authorization_nonce']
+    row=dict(f.target,booking_id='5048345',booking_fingerprint='e'*64,status_code=1217,ended=True,business_status='ended')
+    f.state['read_overrides']=dict(items=[row])
+    with pytest.raises(CampusWebError):f.adapter.retry_reserve(authorization_nonce=nonce,request_id='2'*32,**f.target)
+    assert f.state['posts']==0
+
+
+def test_inspect_rebook_target_returns_complete_ended_history_without_changing_ledger(ended_history_adapter):
+    f=ended_history_adapter
+    with f.adapter._db() as db:before=db.execute('SELECT * FROM operations').fetchall()
+    result=f.adapter.inspect_reserve_target(**f.target)
+    assert result['complete_verified'] and result['auth_verified'] and result['status']=='verified'
+    assert result['reserved'] is False and result['items'][0]['status_code']==1217
+    with f.adapter._db() as db:assert db.execute('SELECT * FROM operations').fetchall()==before
+    assert len(f.calls)==1 and f.calls[0]['action']=='reconcile' and f.calls[0]['write_action']=='reserve'
+    with pytest.raises(CampusWebError):f.adapter.inspect_reserve_target(**dict(f.target,date='2026-02-30'))
+    assert len(f.calls)==1 and f.state['posts']==0

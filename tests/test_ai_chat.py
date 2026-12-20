@@ -307,6 +307,7 @@ class AIChatHistoryTests(unittest.TestCase):
         self.assertIn("用术语表解释概念", request)
         self.assertIn("宏观复习", request)
         self.assertIn("skill-notes.txt", request)
+        self.assertIn("当前技能「宏观复习」附带的参考资料", request)
         self.assertIn("AI 工作区「workspace」", request)
         self.assertNotIn(str(workspace), request)
         # 删除技能后，绑定该技能的会话回退到默认助手而不是报错。
@@ -318,6 +319,97 @@ class AIChatHistoryTests(unittest.TestCase):
         with self.assertRaises(DashboardError):
             self.service.ai_workspace_set(str(self.root / "archive"))
         self.assertFalse(self.service.ai_workspace_set("")["configured"])
+
+    def test_selected_skill_instructions_survive_long_default_guide(self) -> None:
+        from dataclasses import replace
+        from sjtu_learning_assistant.ai_limits import SYSTEM_MESSAGE_CHAR_BUDGET
+
+        saved = self.service.ai_skill_save({
+            'name': '选定的概念解释',
+            'instructions': '先用术语表解释概念。' + '保留必要的定义。' * 120 + '最后举一个可核验例子。',
+            'allowed_tools': ['read_ai_attachment_text'],
+        })
+        skill_id = saved['skill']['id']
+        preset = replace(self.service._get_preset('general'), skill_prompt='通用指导内容。' * 2500)
+        chat = self.service.ai_chat_new('deepseek-chat', 'standard')
+        with patch.object(self.service, '_get_preset', return_value=preset):
+            self.service.ai_chat_send(chat['id'], '解释乘数效应', 'deepseek-chat', 'standard',
+                                      'general', skill_ids=[skill_id])
+        systems = [row['content'] for row in FakeAIClient.requested_messages[-1] if row['role'] == 'system']
+        self.assertEqual(1, len(systems))
+        self.assertLessEqual(len(systems[0]), SYSTEM_MESSAGE_CHAR_BUDGET)
+        self.assertIn('已选技能 选定的概念解释', systems[0])
+        self.assertIn('先用术语表解释概念。', systems[0])
+        self.assertIn('最后举一个可核验例子。', systems[0])
+
+    def test_all_selected_skills_and_authorized_tools_survive_long_guide(self) -> None:
+        from dataclasses import replace
+        from sjtu_learning_assistant.agent_runtime.loop import AgentLoop
+        from sjtu_learning_assistant.ai_limits import SYSTEM_MESSAGE_CHAR_BUDGET
+
+        notes = self.root / 'selected-reference.txt'
+        notes.write_text('本轮参考术语表。', encoding='utf-8')
+        reference = self.service.ai_attachment_ingest(notes)
+        workspace = self.root / 'selected-workspace'
+        workspace.mkdir()
+        self.service.ai_workspace_set(str(workspace))
+        skills = [self.service.ai_skill_save({
+            'name': '概念技能' + str(index),
+            'instructions': '第' + str(index) + '项独立解释规则。' + '正文定义。' * 1000,
+            'allowed_tools': ['read_ai_attachment_text', 'list_workspace_files', 'propose_file_change'],
+            'reference_attachment_ids': [reference['id']] if index == 0 else [],
+        })['skill']['id'] for index in range(8)]
+        preset = replace(self.service._get_preset('general'), skill_prompt='通用默认指南。' * 2500)
+        original_run = AgentLoop.run
+        observed = []
+        def run(agent, messages, **kwargs):
+            definitions = {row['function']['name']: row['function']
+                           for row in agent.tools.definitions(agent.preset.allowed_tools)}
+            observed.append(definitions)
+            return original_run(agent, messages, **kwargs)
+        chat = self.service.ai_chat_new('deepseek-chat', 'standard')
+        with patch.object(self.service, '_get_preset', return_value=preset), patch.object(AgentLoop, 'run', run):
+            self.service.ai_chat_send(chat['id'], '解释这些概念', 'deepseek-chat', 'standard',
+                                      'general', skill_ids=skills)
+        systems = [row['content'] for row in FakeAIClient.requested_messages[-1] if row['role'] == 'system']
+        self.assertEqual(1, len(systems))
+        self.assertLessEqual(len(systems[0]), SYSTEM_MESSAGE_CHAR_BUDGET)
+        for index in range(8):
+            self.assertIn('已选技能 概念技能' + str(index), systems[0])
+            self.assertIn('第' + str(index) + '项独立解释规则。', systems[0])
+        self.assertIn('余下指令通过 read_skill_file 继续读取', systems[0])
+        self.assertIn('selected-reference.txt', systems[0])
+        self.assertIn('AI 工作区「selected-workspace」', systems[0])
+        self.assertNotIn(str(workspace), systems[0])
+        self.assertEqual(1, len(observed))
+        for name in ('read_ai_attachment_text', 'list_workspace_files', 'propose_file_change', 'read_skill_file'):
+            self.assertIn(name, observed[0])
+        skill_enum = observed[0]['read_skill_file']['parameters']['properties']['skill_id']['enum']
+        self.assertTrue(set(skills) <= set(skill_enum))
+        if 'run_skill_script' in observed[0]:
+            script_enum = observed[0]['run_skill_script']['parameters']['properties']['skill_id']['enum']
+            self.assertFalse(set(skills) & set(script_enum))
+
+    def test_selected_skill_keeps_knowledge_assistant_tool_boundary(self) -> None:
+        from dataclasses import replace
+        from sjtu_learning_assistant.agent_runtime.loop import AgentLoop
+
+        skill = self.service.ai_skill_save({
+            'name': '只读概念解释', 'instructions': '依据术语表解释概念。',
+            'allowed_tools': ['propose_file_change'],
+        })['skill']['id']
+        preset = replace(self.service._get_preset('knowledge'), skill_prompt='知识助手指导。' * 2500)
+        original_run = AgentLoop.run
+        observed = []
+        def run(agent, messages, **kwargs):
+            observed.append(set(agent.preset.allowed_tools))
+            return original_run(agent, messages, **kwargs)
+        chat = self.service.ai_chat_new('deepseek-chat', 'standard', 'knowledge')
+        with patch.object(self.service, '_get_preset', return_value=preset), patch.object(AgentLoop, 'run', run):
+            self.service.ai_chat_send(chat['id'], '解释乘数效应', 'deepseek-chat', 'standard',
+                                      'knowledge', skill_ids=[skill])
+        self.assertIn('依据术语表解释概念。', str(FakeAIClient.requested_messages[-1]))
+        self.assertNotIn('propose_file_change', observed[0])
 
     def test_file_change_apply_goes_through_the_service(self) -> None:
         workspace = self.root / "ws2"

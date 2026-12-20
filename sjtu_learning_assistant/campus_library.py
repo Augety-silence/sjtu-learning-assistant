@@ -201,6 +201,11 @@ class LibraryService:
         return dict(result, **{key: arguments[key] for key in
             ('date', 'start_time', 'end_time', 'seat', 'area', 'seat_id', 'area_id', 'booking_id') if key in arguments})
 
+    def inspect_reserve_target(self, profile='default', cancel_check=None, **arguments):
+        """固定完整本人目标回读；用于重订预检，保留原预约 operations 不变。"""
+        target = _arguments('reserve', arguments)
+        return self._call(profile, 'reconcile', dict(write_action='reserve', **target), cancel_check=cancel_check)
+
     def inspect_existing_reserve(self, profile='default', cancel_check=None, **arguments):
         """只读承接完整本人列表中唯一、准确且有效的已有预约，不改变写账。"""
         target = _arguments('reserve', arguments)
@@ -417,7 +422,7 @@ class LibraryService:
 
     def _new_rebook(self, profile, scope, request_id, normalized, base, latest, observed_retry, observed_rebook, cancel_check):
         read = self._call(profile, 'reconcile', dict(write_action='reserve', **normalized), cancel_check=cancel_check)
-        if not self._retry_absence_verified(read, normalized):
+        if not self._retry_absence_verified(read, normalized, allow_ended_history=True):
             raise fail('完整本人查询尚未确认已取消目标为空，本次没有重新预约。', 'conflict')
         fresh = self.prepare_reserve(profile, cancel_check=cancel_check,
             **{key: value for key, value in normalized.items() if key in FIELDS or key == 'topic'})
@@ -485,10 +490,24 @@ class LibraryService:
             return dict(authorization_nonce=nonce, authorization_ref=authorization_ref, status='authorized')
 
     @staticmethod
-    def _retry_absence_verified(read, target):
+    def _official_ended_history(row):
+        # 仅接受固定官网协议明确返回的结束位与一致业务状态，不能从描述猜测。
+        return (type(row) is dict and row.get('ended') is True
+                and row.get('business_status') == 'ended'
+                and type(row.get('status_code')) is int and row['status_code'] >= 0
+                and bool(row['status_code'] & 128)
+                and type(row.get('booking_id')) is str
+                and re.fullmatch(r'[0-9]{1,20}', row['booking_id']) is not None
+                and type(row.get('booking_fingerprint')) is str
+                and re.fullmatch(r'[a-f0-9]{64}', row['booking_fingerprint']) is not None)
+
+    @staticmethod
+    def _retry_absence_verified(read, target, *, allow_ended_history=False):
         coverage = read.get('coverage')
         if (read.get('auth_verified') is not True or read.get('complete_verified') is not True
-                or read.get('has_more') is not False or read.get('status') not in {'ready', 'unknown'}
+                or read.get('has_more') is not False
+                or read.get('status') not in ({'ready', 'unknown', 'verified'} if allow_ended_history else {'ready', 'unknown'})
+                or (allow_ended_history and read.get('reserved') is True)
                 or type(coverage) is not dict or coverage.get('account_verified') is not True
                 or coverage.get('begin_date') != target['date'] or coverage.get('end_date') != target['date']
                 or type(read.get('items')) is not list):
@@ -502,6 +521,8 @@ class LibraryService:
             same_device = row['seat_id'] == target['seat_id'] and row['area_id'] == target['area_id']
             same_label = row['seat'] == target['seat'] and row['area_id'] == target['area_id']
             if same_slot and (same_device or same_label):
+                if allow_ended_history and LibraryService._official_ended_history(row):
+                    continue
                 return False
         return True
 

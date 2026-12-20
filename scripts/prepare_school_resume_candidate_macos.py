@@ -28,7 +28,7 @@ TEST_PREFIXES = (
     "test_lesson_notes", "test_wiki", "test_knowledge_wiki", "test_current_term",
     "test_transcript", "test_speech_config_reporting", "test_dashboard_service",
     "test_desktop_instance", "test_prefetch_budget", "test_tool_definition_budget",
-    "test_agent_runtime", "test_additional_foundation_text", "test_markdown_bootstrap",
+    "test_agent_runtime", "test_ai_chat", "test_additional_foundation_text", "test_markdown_bootstrap",
     "test_desktop_app", "test_sjtu_transcription", "test_speech_input",
     "test_recording_audio_restart",
     "test_canvas_archive_coordination", "test_archive_compilation_coordination",
