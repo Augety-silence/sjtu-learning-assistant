@@ -388,6 +388,33 @@ class AgentRuntimeTests(unittest.TestCase):
             )
         return path
 
+    def test_missing_course_file_is_downloaded_by_application_loader_and_cached(self) -> None:
+        path = self._course_pptx("ppt-on-demand", local=False)
+        downloads: list[str] = []
+
+        def loader(source_id: str) -> Path:
+            downloads.append(source_id)
+            with Session(self.engine) as session, session.begin():
+                file = session.scalar(select(CourseFile).where(CourseFile.source_id == source_id))
+                file.local_path = str(path)
+                file.download_status = "downloaded"
+            return path
+
+        registry = ReadOnlyToolRegistry(self.engine, course_file_loader=loader)
+        allowed = ("read_course_file_text",)
+        for page in (1, 2):
+            result = registry.execute("read_course_file_text",
+                                      {"source_id": "ppt-on-demand", "start_page": page}, allowed).result
+            self.assertEqual("ready", result["status"])
+            self.assertTrue(result["text"])
+            self.assertNotIn(str(path), json.dumps(result, ensure_ascii=False))
+        self.assertEqual(["ppt-on-demand"], downloads)
+        with self.assertRaises(AgentToolError):
+            registry.execute("read_course_file_text", {"source_id": "ppt-on-demand"}, ())
+        with self.assertRaises(AgentToolError):
+            registry.execute("read_course_file_text", {"source_id": "missing"}, allowed)
+        self.assertEqual(["ppt-on-demand"], downloads)
+
     def test_course_file_text_tool_pages_redacts_and_never_returns_paths(self) -> None:
         path = self._course_pptx("ppt-1")
         self._course_pptx("ppt-remote", local=False)

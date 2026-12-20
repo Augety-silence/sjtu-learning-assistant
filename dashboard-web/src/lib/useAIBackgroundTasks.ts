@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { aiTaskSummary } from "@/lib/aiTaskSummary";
 import { AI_CHAT_STREAM_EVENT } from "@/lib/api";
 import { mayContainCredential } from "@/lib/sensitiveConfig";
 import type { AITaskNotice } from "@/lib/useAITaskNotifications";
@@ -19,13 +20,7 @@ export function taskNoticeFromEvent(
   let message: string | undefined;
   if (detail.type === "complete") {
     status = "completed";
-    if (typeof detail.summary === "string" && detail.summary.trim()) {
-      const text = detail.summary
-        .replace(/[#*_\x60]/g, "")
-        .replace(/\s+/g, " ")
-        .trim();
-      if (!mayContainCredential(text)) message = text.slice(0, 160);
-    }
+    message = aiTaskSummary(detail.summary) || undefined;
   } else if (detail.type === "failed") {
     status = "failed";
   } else if (detail.type === "unavailable") {

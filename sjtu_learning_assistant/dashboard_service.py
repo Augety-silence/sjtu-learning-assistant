@@ -2831,6 +2831,25 @@ class DashboardService:
             raise DashboardError("本地目标不是普通文件，已拒绝打开。")
         return resolved
 
+    def _resolve_ai_course_file(self, source_id: str) -> Path:
+        """通过现有下载服务取回本轮要读取的原课件，沿用路径和大小校验。"""
+        try:
+            return self._resolve_local_file(source_id)
+        except NotFoundError:
+            record = self._material_record(source_id)
+            if record.local_path:
+                candidate = Path(record.local_path).expanduser()
+                root = self.archive_root.expanduser().absolute()
+                if not candidate.is_absolute():
+                    candidate = root / candidate
+                try:
+                    candidate.absolute().relative_to(root)
+                except ValueError:
+                    # 归档外路径不能通过自动下载绕过原有拒绝规则。
+                    raise NotFoundError("本地文件不在归档目录内，已拒绝读取。") from None
+            self.download_material(source_id)
+            return self._resolve_local_file(source_id)
+
     def material_preview(self, source_id: str) -> dict[str, Any]:
         from sjtu_learning_assistant.pdf_preview_search import pdf_preview_search
 
@@ -3969,6 +3988,7 @@ class DashboardService:
                     ai_file_service=self.ai_files,
                     attachment_ids=scoped_attachment_ids,
                     course_file_resolver=self._resolve_local_file,
+                    course_file_loader=self._resolve_ai_course_file,
                     workspace=workspace,
                     office_workspace_factory=self._ensure_office_workspace if preset.id=='general' else None,
                     compiled_knowledge=self._compiled_knowledge_service(),
@@ -5523,7 +5543,7 @@ class DashboardService:
         else:
             command.append("--canvas-only")
         command.extend(("--archive-root", settings.archive_root))
-        if not settings.auto_download_current_term or settings.current_term_md_enabled:
+        if not settings.auto_download_current_term:
             command.append("--no-download")
         if not settings.organize_by_category:
             command.append("--no-organize-by-category")

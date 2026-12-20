@@ -126,6 +126,49 @@ class ToolBudgetTests(unittest.TestCase):
         self.assertEqual(3, len(requests))
 
 
+@pytest.mark.parametrize("requested,registered_alias", [(DISCOVER, False), ("sjdu_discover_tools", False), ("sjdu_discover_tools", True)])
+def test_catalogue_typo_recovery_is_limited_to_the_authorized_directory(requested, registered_alias):
+    from copy import deepcopy
+
+    class Registry:
+        names = frozenset([*(f"tool_{i}" for i in range(70)), *([requested] if registered_alias else [])])
+        def __init__(self):
+            self.calls = []
+        def definitions(self, allowed):
+            return [definition(n) for n in sorted(self.names) if n in allowed]
+        def execute(self, name, arguments, allowed):
+            if name not in allowed:
+                raise AgentToolError("未知或未授权工具。")
+            self.calls.append(name)
+            return ToolExecution(name, {"answer": "真实结果"}, {}, {})
+
+    class Client:
+        def __init__(self):
+            self.requests = []
+        def chat_completion(self, messages, **kwargs):
+            self.requests.append(deepcopy(messages))
+            if len(self.requests) < 3:
+                name = requested if len(self.requests) == 1 else "tool_69"
+                args = {"names": ["tool_69"]} if len(self.requests) == 1 else {}
+                return {"tool_calls": [{"id": str(len(self.requests)), "type": "function",
+                    "function": {"name": name, "arguments": json.dumps(args)}}]}
+            return {"content": "已读取真实结果。", "tool_calls": []}
+
+    registry, client = Registry(), Client()
+    selected = AgentPreset("general", "综合助手", "", tuple(registry.names), "")
+    result = AgentLoop(client, registry, selected).run([{"role": "user", "content": "执行查询"}],
+            user_text="执行查询", max_tokens=300, temperature=0)
+    expected = requested if registered_alias else DISCOVER
+    assert result.status == "completed"
+    assert all(run["status"] == "ok" for run in result.tool_runs)
+    assert [run["tool_name"] for run in result.tool_runs] == [expected, "tool_69"]
+    assert registry.calls == ([requested, "tool_69"] if registered_alias else ["tool_69"])
+    assistant = next(message for message in client.requests[1] if message.get("tool_calls"))
+    assert assistant["tool_calls"][0]["function"]["name"] == expected
+    if requested != expected:
+        assert result.tool_runs[0]["requested_tool_name"] == requested
+
+
 class HolidayTests(unittest.TestCase):
     def test_original_question_queries_whole_current_year(self):
         plan = official_query_plan('今年几号放假', datetime(2026,12,3,tzinfo=timezone.utc))

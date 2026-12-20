@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
 import { type ToastKind, useToast } from "@/components/Toast";
+import { aiTaskSummary } from "@/lib/aiTaskSummary";
 
 export interface AITaskNotice {
   id: string;
@@ -53,13 +54,13 @@ export function useAITaskNotifications(options: AITaskNotificationOptions) {
     (record: UnreadNotice) => {
       const { notice } = record;
       const presentation = noticePresentation[notice.status];
-      const title = noticeText(notice.sessionTitle, 36);
-      const message = noticeText(notice.message, 160) || presentation.message;
+      const title = noticeText(notice.sessionTitle, 12);
+      const message = aiTaskSummary(notice.message) || presentation.message;
       const toastId = `ai-task:${notice.taskId}`;
       showToast({
         id: toastId,
         kind: presentation.kind,
-        message: title ? `${title}：${message}` : message,
+        message: noticeText(title ? `${title}：${message}` : message, 56),
         duration: 15_000,
         action: {
           label: "返回对话",

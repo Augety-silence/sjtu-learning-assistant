@@ -1,3 +1,4 @@
+import { aiTaskSummary } from "@/lib/aiTaskSummary";
 import { applyChatDisplay, SETTINGS_CHANGED_EVENT } from "@/lib/chatDisplay";
 import type {
   BackupStartResult,
@@ -908,10 +909,7 @@ async function pollAiChatTask(
         task_id: taskId,
         session_id: sessionId,
         session_title: result.session?.title,
-        summary:
-          typeof result.assistant_message?.content === "string"
-            ? result.assistant_message.content.slice(0, 500)
-            : undefined,
+        summary: aiTaskSummary(result.assistant_message?.content) || undefined,
       });
       return result;
     }

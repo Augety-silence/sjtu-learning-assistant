@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  AI_CHAT_STREAM_EVENT,
   authorizeArchiveRoot,
   commitTimetableImport,
   createAiChatSession,
@@ -383,6 +384,65 @@ describe("pywebview bridge client", () => {
       source_id: "mail-1",
       attachment_id: "attachment-1",
     });
+  });
+
+  it("完成事件只带有摘要，500字之后的结果仍可提取且完整回复不受影响", async () => {
+    const content =
+      "已完成。" +
+      "背景说明".repeat(200) +
+      "\n## 提交方式\n- 通过邮件提交\n- 大附件使用云盘";
+    const chatResult = {
+      session: { id: "session-summary" },
+      trace: { id: "trace-summary" },
+      user_message: { id: "1", role: "user", content: "查询项目" },
+      assistant_message: { id: "2", role: "assistant", content },
+    };
+    const nativeBridge = {
+      api: {
+        invoke: vi.fn(async (action: string) => ({
+          ok: true,
+          data: {
+            task: {
+              id: "task-summary",
+              status:
+                action === "ai_chat_stream_start" ? "running" : "completed",
+              ...(action === "ai_task_status"
+                ? { result: { chat_result: chatResult } }
+                : {}),
+            },
+            events: [],
+            next_sequence: 1,
+          },
+        })),
+      },
+    };
+    vi.stubGlobal("pywebview", nativeBridge);
+    vi.stubGlobal(
+      "window",
+      Object.assign(new EventTarget(), {
+        pywebview: nativeBridge,
+        setTimeout,
+        clearTimeout,
+      }),
+    );
+    const receive = vi.fn();
+    window.addEventListener(AI_CHAT_STREAM_EVENT, receive);
+    try {
+      const result = await sendAiChatMessage(
+        "session-summary",
+        "查询项目",
+        "deepseek-chat",
+        "standard",
+        "general",
+      );
+      const complete = receive.mock.calls
+        .map(([event]) => (event as CustomEvent).detail)
+        .find((detail) => detail.type === "complete");
+      expect(complete.summary).toBe("通过邮件提交");
+      expect(result.assistant_message.content).toBe(content);
+    } finally {
+      window.removeEventListener(AI_CHAT_STREAM_EVENT, receive);
+    }
   });
 
   it("sends the complete agent preset contract for new sessions and turns", async () => {

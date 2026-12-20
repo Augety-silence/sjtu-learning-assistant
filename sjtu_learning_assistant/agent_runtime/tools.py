@@ -251,6 +251,7 @@ class ReadOnlyToolRegistry:
         ai_file_service: AIManagedFileService | None = None,
         attachment_ids: list[int] | tuple[int, ...] | None = None,
         course_file_resolver: Callable[[str], Path] | None = None,
+        course_file_loader: Callable[[str], Path] | None = None,
         workspace: AIWorkspace | None = None,
         office_workspace_factory=None,
         compiled_knowledge: CompiledKnowledge | None = None,
@@ -281,6 +282,7 @@ class ReadOnlyToolRegistry:
         self._turn_changes: dict[str, str] = {}
         # 只接受按 source_id 解析、已校验在归档目录内的普通文件；模型永远拿不到路径。
         self.course_file_resolver = course_file_resolver
+        self.course_file_loader = course_file_loader
         self._document_cache: dict[str, DocumentText] = {}
         self.now_provider = now_provider or (lambda: datetime.now(timezone.utc))
         self.ai_file_service = ai_file_service
@@ -298,7 +300,7 @@ class ReadOnlyToolRegistry:
             "search_ai_attachments": self._search_ai_attachments,
             "read_ai_attachment_text": self._read_ai_attachment_text,
         }
-        if course_file_resolver is not None:
+        if course_file_resolver is not None or course_file_loader is not None:
             self._handlers["read_course_file_text"] = self._read_course_file_text
         if official_queries is not None:
             from ..official_campus_queries import tool_definition
@@ -523,7 +525,7 @@ class ReadOnlyToolRegistry:
             "get_message_detail": ("读取消息正文，可按 next_offset 继续读取", {"type": "object", "properties": {"kind": {"type": "string", "enum": sorted(MESSAGE_KINDS)}, "ref": {"type": "string", "maxLength": 80}, "offset": {"type": "integer", "minimum": 0, "maximum": 10000000}, "max_chars": {"type": "integer", "minimum": 1, "maximum": 10000}}, "required": ["kind", "ref"], "additionalProperties": False}),
             "get_material_tree": ("读取截断后的资料树", {"type": "object", "properties": {"course_id": {"type": "string", "maxLength": 128}, "limit": {"type": "integer", "minimum": 1, "maximum": 200}}, "additionalProperties": False}),
             "search_ai_attachments": ("只搜索 AI 附件的名称、摘要和标签，先用它定位附件 ID", {"type": "object", "properties": {"query": {"type": "string", "maxLength": 160}, "limit": {"type": "integer", "minimum": 1, "maximum": 50}}, "additionalProperties": False}),
-            "read_course_file_text": ("按课程文件 source_id 分页读取已下载到本机的课件/文档正文（PPTX、DOCX、XLSX、PDF 与文本），返回带页码标记的文字、表格、图片替代文本和演讲者备注；不接受路径", {"type": "object", "properties": {"source_id": {"type": "string", "maxLength": 128}, "start_page": {"type": "integer", "minimum": 1, "maximum": MAX_DOCUMENT_UNIT}, "max_chars": {"type": "integer", "minimum": 500, "maximum": COURSE_FILE_TEXT_MAX_CHARS}}, "required": ["source_id"], "additionalProperties": False}),
+            "read_course_file_text": ("按课程文件 source_id 分页读取课件/文档正文（PPTX、DOCX、XLSX、PDF 与文本）；未下载的指定文件由应用按需下载。返回带页码标记的文字、表格、图片替代文本和演讲者备注；不接受路径", {"type": "object", "properties": {"source_id": {"type": "string", "maxLength": 128}, "start_page": {"type": "integer", "minimum": 1, "maximum": MAX_DOCUMENT_UNIT}, "max_chars": {"type": "integer", "minimum": 500, "maximum": COURSE_FILE_TEXT_MAX_CHARS}}, "required": ["source_id"], "additionalProperties": False}),
             "list_workspace_files": ("列出用户 AI 工作区内的文件与文件夹（相对路径、大小、是否可读/可编辑）", {"type": "object", "properties": {"folder": {"type": "string", "maxLength": 512, "description": "工作区内的相对文件夹，留空表示根目录"}, "limit": {"type": "integer", "minimum": 1, "maximum": 500}}, "additionalProperties": False}),
             "read_workspace_file": ("分页读取 AI 工作区内的文件正文（文本、Markdown、代码、PDF、PPTX、DOCX、XLSX），路径为工作区内相对路径", {"type": "object", "properties": {"path": {"type": "string", "maxLength": 512}, "start_page": {"type": "integer", "minimum": 1, "maximum": MAX_DOCUMENT_UNIT}, "max_chars": {"type": "integer", "minimum": 500, "maximum": COURSE_FILE_TEXT_MAX_CHARS}}, "required": ["path"], "additionalProperties": False}),
             "propose_file_change": ("在 AI 工作区内新建或修改文本文件。修改不会立即生效：会生成差异预览，由用户在界面确认后才写入。mode=create 新建；overwrite 整体替换；replace 按 edits 中每个 find（必须在文件中恰好出现一次）替换为 replace；append 在末尾追加（长文档请先 create 再多次 append，每次不超过约 6000 字）。", {"type": "object", "properties": {"path": {"type": "string", "maxLength": 512}, "mode": {"type": "string", "enum": ["create", "overwrite", "replace", "append"]}, "content": {"type": "string"}, "edits": {"type": "array", "maxItems": 30, "items": {"type": "object", "properties": {"find": {"type": "string"}, "replace": {"type": "string"}}, "required": ["find", "replace"], "additionalProperties": False}}, "summary": {"type": "string", "maxLength": 300, "description": "一句话说明这次修改做了什么"}}, "required": ["path", "mode"], "additionalProperties": False}),
@@ -981,23 +983,24 @@ class ReadOnlyToolRegistry:
             "course": _clip(course.name, 180),
         }
         arg_summary = {"start_page": start_page, "max_chars": max_chars}
-        if not file.local_path or self.course_file_resolver is None:
+        resolver = self.course_file_loader or self.course_file_resolver
+        if resolver is None or (not file.local_path and self.course_file_loader is None):
             return {
                 **base,
                 "status": "unavailable",
                 "availability": "cloud" if file.cloud_path else "remote",
-                "reason": "该文件尚未下载到本机，无法读取正文；请先在资料页下载后再试。",
+                "reason": "文件未下载，当前读取接口未接入按需下载。",
                 "text": "",
             }, arg_summary
         document = self._document_cache.get(file.source_id)
         if document is None:
             try:
-                path = self.course_file_resolver(file.source_id)
+                path = resolver(file.source_id)
             except Exception:
                 return {
                     **base,
                     "status": "unavailable",
-                    "reason": "本地文件不存在或不在归档目录内，已拒绝读取。",
+                    "reason": "课程文件未能取回或不在安全归档目录内，无法读取正文。",
                     "text": "",
                 }, arg_summary
             try:

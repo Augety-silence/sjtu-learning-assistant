@@ -620,7 +620,7 @@ def _main(argv: Sequence[str] | None = None) -> int:
                     canvas_result = sync_canvas(
                         engine,
                         notify=not args.no_notify and not (args.term_id or args.course_id),
-                        download=settings.auto_download_current_term and not settings.current_term_md_enabled,
+                        download=settings.auto_download_current_term,
                         archive_root=Path(settings.archive_root),
                         current_term=args.current_term,
                         **sync_options,

@@ -11,6 +11,35 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("完成事件提取一句短摘要，不保留长正文、代码块或原始链接", () => {
+  const notice = taskNoticeFromEvent({
+    task_id: "task",
+    session_id: "session",
+    type: "complete",
+    summary:
+      '```json\n{"debug":true}\n```\n[项目说明](https://example.com/project)通过Canvas提交。\n' +
+      "详细资料".repeat(300),
+  });
+  expect(notice?.message).toBe("项目说明通过Canvas提交。");
+  const long = taskNoticeFromEvent({
+    task_id: "task",
+    session_id: "session",
+    type: "complete",
+    summary: "摘要".repeat(300),
+  });
+  expect(long?.message?.length).toBeLessThanOrEqual(40);
+  expect(long?.message?.endsWith("…")).toBe(true);
+  const structured = taskNoticeFromEvent({
+    task_id: "task",
+    session_id: "session",
+    type: "complete",
+    summary:
+      "我找到了答案。\n\n## 提交方式\n- 通过邮件发送至 instructor@example.edu\n- 大附件使用交大云盘\n" +
+      "说明".repeat(300),
+  });
+  expect(structured?.message).toBe("通过邮件发送至 instructor@example.edu");
+});
+
 it("只有明确完成、失败、状态未知或等待确认事件产生通知", () => {
   const base = { task_id: "task", session_id: "session" };
   expect(

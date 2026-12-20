@@ -135,7 +135,7 @@ def test_material_view_and_original_download_option_after_cleanup(setup):
     service=DashboardService(engine,settings_store=store,command_runner=runner,local_projects_path=root.parent/'projects.json')
     assert 'markdown_ready' in str(service.material_tree()); assert '电磁感应' in service.material_preview('2')['text']
     assert service.open_material('2')['status']=='opened' and runner.call_args.args[0][-1].endswith('document.md')
-    assert '--no-download' in service._fallback_sync_command()
+    assert '--no-download' not in service._fallback_sync_command()
     progress=service.markdown_sync_progress()
     assert progress['courses']['inventory']['markdown_only']==1
     assert progress['courses']['inventory']['not_downloaded']==2

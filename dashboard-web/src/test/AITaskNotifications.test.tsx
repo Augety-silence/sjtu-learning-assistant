@@ -172,8 +172,8 @@ it("后台窗口不消耗恢复机会，长说明作为有界纯文本显示", (
   render(surface({ ...options, notices: [{ ...completed, message }] }));
   expect(screen.getByRole("status").querySelector("b")).toBeNull();
   expect(
-    screen.getByRole("status").querySelector("p")!.textContent!.length,
-  ).toBeLessThanOrEqual(161);
+    screen.getByRole("status").querySelector("p")?.textContent?.length,
+  ).toBeLessThanOrEqual(57);
   act(() => {
     vi.advanceTimersByTime(15_000);
   });
@@ -183,6 +183,28 @@ it("后台窗口不消耗恢复机会，长说明作为有界纯文本显示", (
   vi.mocked(document.hasFocus).mockReturnValue(true);
   restoreWindow();
   expect(screen.getByRole("status")).toBeTruthy();
+});
+
+it("完成通知只展示短摘要，正文和链接留在对话，仍能准确返回", () => {
+  const open = vi.fn();
+  const message =
+    "[大作业](https://example.com/project)通过Canvas提交。" +
+    "详细说明".repeat(300);
+  render(
+    surface({
+      ...options,
+      onOpenSession: open,
+      notices: [{ ...completed, sessionTitle: "文本分析", message }],
+    }),
+  );
+  const toast = screen.getByRole("status");
+  expect(toast.querySelector("p")?.textContent).toBe(
+    "文本分析：大作业通过Canvas提交。",
+  );
+  expect(toast.textContent).not.toContain("详细说明");
+  expect(toast.textContent).not.toContain("https://");
+  fireEvent.click(screen.getByRole("button", { name: "返回对话" }));
+  expect(open).toHaveBeenCalledWith("session-1");
 });
 
 it("多任务超过浮层容量时，未展出的提醒保留后续恢复机会", () => {

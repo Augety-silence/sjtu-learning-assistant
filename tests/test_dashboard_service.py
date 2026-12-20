@@ -354,6 +354,43 @@ class DashboardSettingsTests(unittest.TestCase):
 
 
 class DashboardActionTests(unittest.TestCase):
+    def test_ai_reader_downloads_only_missing_file_and_revalidates_saved_path(self) -> None:
+        service = DashboardService(SimpleNamespace())
+        from unittest.mock import Mock
+        saved = Path("/tmp/archive/project.pptx")
+        service._resolve_local_file = Mock(side_effect=[NotFoundError("文件未下载"), saved])
+        service._material_record = Mock(return_value=SimpleNamespace(local_path=None))
+        service.download_material = Mock(return_value={"status": "downloaded"})
+        self.assertEqual(saved, service._resolve_ai_course_file("project"))
+        service.download_material.assert_called_once_with("project")
+        self.assertEqual(2, service._resolve_local_file.call_count)
+        service._resolve_local_file = Mock(return_value=saved)
+        service.download_material.reset_mock()
+        self.assertEqual(saved, service._resolve_ai_course_file("project"))
+        service.download_material.assert_not_called()
+
+    def test_ai_reader_does_not_download_when_local_path_is_outside_archive_or_symlink(self) -> None:
+        from unittest.mock import Mock
+        service = DashboardService(SimpleNamespace(), archive_root=Path("/tmp/archive"))
+        service._resolve_local_file = Mock(side_effect=NotFoundError("归档外路径"))
+        service._material_record = Mock(return_value=SimpleNamespace(local_path="/tmp/private/project.pptx"))
+        service.download_material = Mock()
+        with self.assertRaises(NotFoundError):
+            service._resolve_ai_course_file("project")
+        service.download_material.assert_not_called()
+        service._resolve_local_file = Mock(side_effect=DashboardError("路径包含symlink"))
+        with self.assertRaises(DashboardError):
+            service._resolve_ai_course_file("project")
+        service.download_material.assert_not_called()
+
+    def test_original_auto_download_setting_survives_markdown_mode(self) -> None:
+        for enabled in (True, False):
+            settings = SimpleNamespace(resolve=lambda **_args: SimpleNamespace(
+                archive_root="/tmp/archive", auto_download_current_term=enabled,
+                current_term_md_enabled=True, organize_by_category=True, mail_account=""))
+            service = DashboardService(SimpleNamespace(), settings_store=settings)
+            self.assertEqual(not enabled, "--no-download" in service._fallback_sync_command())
+
     def test_download_calls_existing_archive_service(self) -> None:
         archive = SimpleNamespace(
             download_file_by_source_id=lambda source_id: SimpleNamespace(

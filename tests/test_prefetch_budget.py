@@ -141,7 +141,8 @@ def test_zero_budget_never_executes_tools(budget):
     messages, runs = loop._prefetch("有哪些课程？", char_budget=budget)
     assert messages == [] and tools.calls == []
     assert runs[0]["status"] == "rejected"
-    assert "未执行" in runs[0]["result_summary"]["error"]
+    assert runs[0]["result_summary"]["category"] == "context_budget"
+    assert runs[0]["result_summary"]["retryable"]
 
 
 def test_preset_and_turn_scope_authorization_are_both_required():
@@ -232,3 +233,34 @@ def test_facilities_request_keeps_existing_intent_without_course_prefetch():
     loop, tools, _ = loop_for({"campus_facilities_query": {"status": "ready"}, "list_courses": {"items": []}})
     assert loop._prefetch("图书馆位置在哪里？", char_budget=1000) == ([], [])
     assert tools.calls == []
+
+
+@pytest.mark.parametrize("caller", ["", "WORKSPACE_SENTINEL " + "附件摘要" * 600])
+def test_fresh_task_with_long_instructions_reserves_actual_course_and_assignment_queries(caller):
+    results = {
+        "list_courses": {"items": [course(name="文本分析")], "count": 1, "next_offset": None},
+        "browse_knowledge_wiki": {"items": [], "count": 0},
+        "get_deadlines": {"items": [{"title": "大作业", "due_at": "2026-12-25"}], "count": 1},
+        "search_messages": {"items": [{"title": "大作业提交方式", "content": "通过课程平台提交"}], "count": 1},
+    }
+    loop, tools, client = loop_for(results)
+    loop.system_prompt = "综合助手的通用能力说明。" * 2500
+    question = "文本分析有说过大作业提交方式吗"
+    messages = ([{"role": "system", "content": caller}] if caller else [])
+    result = loop.run([*messages, {"role": "user", "content": question}],
+                      user_text=question, max_tokens=300, temperature=0)
+    assert result.status == "completed"
+    assert tools.calls[0][0] == "list_courses"
+    assert {name for name, _ in tools.calls} == set(results)
+    assert all(run["status"] == "ok" and run["result_summary"]["context_included"]
+               for run in result.tool_runs)
+    system = client.requests[0][0][0]["content"]
+    assert len(system) <= SYSTEM_MESSAGE_CHAR_BUDGET
+    assert loop._time_hint() in system
+    if caller:
+        assert system.endswith(caller)
+    fetched = [json.JSONDecoder().raw_decode(part)[0]
+               for part in system.split(PREFETCH_PREFIX)[1:]]
+    courses = next(item for item in fetched if item["tool"] == "list_courses")
+    assert courses["result"]["items"][0]["course_id"] == "course-0"
+    assert sum(len(message["content"]) for message in client.requests[0][0]) <= CONTEXT_CHAR_BUDGET

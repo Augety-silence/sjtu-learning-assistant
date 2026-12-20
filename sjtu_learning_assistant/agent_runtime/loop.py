@@ -335,7 +335,8 @@ class AgentLoop:
             if remaining <= 0:
                 runs.append({"tool_name": name, "phase": "prefetch", "status": "rejected",
                              "arguments_summary": {}, "result_summary": {"status": "error",
-                             "error": "未执行：本轮没有可用的预检索上下文预算。"}, "duration_ms": 0})
+                             "error": "预检索空间不足，可按需查询。", "category": "context_budget",
+                             "retryable": True}, "duration_ms": 0})
                 continue
             share = remaining // (len(plans) - index)
             if name == "list_courses":
@@ -878,6 +879,9 @@ class AgentLoop:
             selected_system += '\n' + OFFICIAL_QUERY_GUIDANCE
         selected_system = reply_language_header(self.reply_language) + without_reply_language_header(selected_system)
         base_system = f"{selected_system}\n\n{time_hint}" if time_hint else selected_system
+        if "read_course_file_text" in allowed_tools:
+            base_system = ("文件目录只用于定位。回答指定课件的要求时，使用 read_course_file_text 核验正文；"
+                           "该接口会按需取回未下载的指定文件。取得成功正文后依据原页回答。\n\n" + base_system)
         if scope.web_only:
             base_system = WEB_GUIDANCE + '\n' + base_system
             if scope.brief:
@@ -898,9 +902,14 @@ class AgentLoop:
         # 在固定总预算中先为调用方保留空间，再裁剪通用说明。
         caller_chars = sum(len(part) + len(_SYSTEM_PART_SEPARATOR) for part in caller_system)
         reserved = min(caller_chars, max(0, SYSTEM_MESSAGE_CHAR_BUDGET - 6000))
-        base_limit = SYSTEM_MESSAGE_CHAR_BUDGET - reserved
+        # 通用说明不能先占满 system，使新任务连课程定位都没有空间。
+        # 保留调用方上下文和至少 6000 字符说明，基础查询共享最多 4000 字符。
+        prefetch_enabled = not scope.web_only and scope.kind not in {'mcp_configuration', 'office'}
+        prefetch_reserved = min(MAX_PREFETCH_TOOL_CHARS, max(0, SYSTEM_MESSAGE_CHAR_BUDGET - caller_chars - 6000)) if prefetch_enabled else 0
+        base_limit = SYSTEM_MESSAGE_CHAR_BUDGET - reserved - prefetch_reserved
         if len(base_system) > base_limit:
-            base_system = base_system[:base_limit - len(_TRUNCATED_MARKER)] + _TRUNCATED_MARKER
+            time_suffix = f"\n\n{time_hint}" if time_hint else ""
+            base_system = base_system[:base_limit - len(_TRUNCATED_MARKER) - len(time_suffix)] + _TRUNCATED_MARKER + time_suffix
         # 调用方上下文（附件摘要、页面上下文）优先；预检索同时受 system 与整轮预算约束。
         prefetch_room = SYSTEM_MESSAGE_CHAR_BUDGET - len(base_system) - sum(
             len(part) + len(_SYSTEM_PART_SEPARATOR) for part in caller_system
@@ -1543,6 +1552,11 @@ class AgentLoop:
                 function = call.get("function") if isinstance(call, dict) else None
                 name = function.get("name") if isinstance(function, dict) else None
                 raw_arguments = function.get("arguments") if isinstance(function, dict) else None
+                requested_name = name
+                # 仅兼容已观察到的目录拼写错误；不推测或改写任何业务工具名称。
+                if catalog.dynamic and name == "sjdu_discover_tools" and name not in catalog.all:
+                    name = DISCOVER
+                    function["name"] = name
                 tool_started = time.perf_counter()
                 tool_started_at = self._local_now().isoformat()
                 request_key = ""
@@ -1625,6 +1639,8 @@ class AgentLoop:
                         tool_result['next_action'] = '根据错误提示修正参数后继续；时间含时区，日历 id 原样复制。未指定提醒可使用 []，已有明确确认无需重复询问。'
                 else:
                     runs.append({"tool_name": execution.name, "phase": "model", "status": "ok", "arguments_summary": execution.arguments_summary, "result_summary": execution.result_summary, "duration_ms": _elapsed_ms(tool_started)})
+                    if requested_name != name:
+                        runs[-1]["requested_tool_name"] = requested_name
                     tool_result = execution.result
                     if scope.web_only and execution.name in getattr(self.tools, 'web_tool_names', ()):
                         items = tool_result.get('items')
