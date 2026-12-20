@@ -88,7 +88,7 @@ def test_cold_query_waits_for_same_profile_sso_before_first_request(
     assert calls[0]['command'] == dict(operation='library_request', action='bookings',
                                      date='2026-12-20', page=2, limit=10)
     assert opened == ([('library_seat', 'default')]
-                      if initial_phase == 'loaded' and initial_auth == 'needs_login' else [])
+                      if initial_phase == 'loaded' else [])
 
 
 def test_ready_query_and_legacy_facade_do_not_wait(tmp_path, clock):
@@ -115,7 +115,7 @@ def test_initial_open_without_auth_waits_through_load_and_sso_before_first_rpc(t
     assert len(calls) == 1 and calls[0]['at'] >= .4
     assert calls[0]['states'][0]['phase'] == 'loaded'
     assert calls[0]['states'][0]['auth'] == 'signed_in'
-    assert not opened
+    assert opened == [('library_seat', 'default')]
 
 
 def test_authenticated_session_still_waits_until_reload_has_finished(tmp_path, clock):
@@ -140,7 +140,7 @@ def test_wait_timeout_is_retryable_and_does_not_claim_empty_bookings(tmp_path, c
     adapter, _, calls, _ = browser(tmp_path, clock, lambda: [state(auth='unknown')])
     failure = assert_read_failure(adapter, 'not_ready', date='2026-12-20')
     assert failure.retryable and not calls
-    assert 12 <= clock.now < 13
+    assert 24 <= clock.now < 25
 
 
 def test_wait_cancellation_stops_before_business_rpc(tmp_path, clock):
@@ -153,8 +153,8 @@ def test_secondary_profile_cannot_use_default_authenticated_session(tmp_path, cl
     adapter, _, calls, opened = browser(tmp_path, clock, lambda: [
         state(), state('secondary', auth='unknown')])
     failure = assert_read_failure(adapter, 'not_ready', profile='secondary')
-    assert failure.retryable and not calls and not opened
-    assert 12 <= clock.now < 13
+    assert failure.retryable and not calls and opened == [('library_seat', 'secondary')]
+    assert 24 <= clock.now < 25
 
 
 def test_secondary_recovery_uses_only_selected_profile(tmp_path, clock):
@@ -170,7 +170,7 @@ def test_user_navigation_during_auth_wait_does_not_reopen_or_retry(tmp_path, clo
         state(auth='unknown') if clock.now < .2 else state(site='portal', auth='signed_in')],
         dict(status='failed', verified=False, submitted=False, category='cancelled'))
     assert_read_failure(adapter, 'cancelled')
-    assert len(calls) == 1 and not opened and .2 <= clock.now < 1
+    assert len(calls) == 1 and opened == [('library_seat', 'default')] and .2 <= clock.now < 1
 
 
 @pytest.mark.parametrize('action', ['bookings', 'availability', 'reconcile'])
@@ -318,7 +318,7 @@ def test_failed_explicit_resume_does_not_loop_or_claim_empty(tmp_path, clock):
     adapter, _, calls, opened = browser(tmp_path, clock, lambda: [state(auth='needs_login')])
     assert_read_failure(adapter, 'not_ready')
     assert opened == [('library_seat', 'default')]
-    assert not calls and 12 <= clock.now < 13
+    assert not calls and 24 <= clock.now < 25
 
 
 def test_secondary_expired_resume_never_opens_default_account(tmp_path, clock):

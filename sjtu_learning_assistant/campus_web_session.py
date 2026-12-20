@@ -32,6 +32,10 @@ SSO_ENTRY_SCRIPT = r"""JSON.stringify((()=>{
 LIBRARY_SSO_ENTRY_SCRIPT = r"""
 if (!['https://libseat.sjtu.edu.cn','https://libspace.sjtu.edu.cn'].includes(location.origin)) return JSON.stringify(false);
 const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),8000);
+let stage='identity_request',httpStatus=0,serviceCode;
+const failed=(result,retry)=>JSON.stringify({state:'probe_failed',probe:{stage,result,http_status:httpStatus,
+  ...(Number.isInteger(serviceCode)&&serviceCode>=0&&serviceCode<=9999?{service_code:serviceCode}:{}),
+  ...(Number.isInteger(retry)?{retry_after_seconds:retry}:{})}});
 try {
   const initialUrl=location.href;
   let token;
@@ -40,10 +44,13 @@ try {
     const headers={Accept:'application/json',lan:'1'};
     if(token&&!omitToken)headers.token=token;
     const response=await fetch(path,{credentials:'same-origin',redirect:'error',cache:'no-store',signal:controller.signal,headers});
+    httpStatus=response.status;
+    if(response.status===429){const raw=Number(response.headers.get('retry-after'));throw {probeResult:'rate_limited',retry:Number.isFinite(raw)&&raw>0?Math.max(1,Math.min(3600,Math.ceil(raw))):60};}
     if([401,403].includes(response.status))return {code:response.status};
-    if(!response.ok||!response.headers.get('content-type')?.includes('json'))return null;
-    const body=await response.text();if(body.length>65536)return null;
-    try{return JSON.parse(body)}catch{return null}
+    if(!response.ok)throw {probeResult:'http_error'};
+    if(!response.headers.get('content-type')?.includes('json'))throw {probeResult:'invalid_response'};
+    const body=await response.text();if(body.length>65536)throw {probeResult:'invalid_response'};
+    try{return JSON.parse(body)}catch{throw {probeResult:'invalid_response'}}
   };
   let user=await read('/ic-web/auth/userInfo');
   // 仅在明确认证失败时恢复Cookie会话；网络/格式失败不要求重新扫码。
@@ -51,6 +58,7 @@ try {
     await new Promise(resolve=>setTimeout(resolve,1000));
     user=await read('/ic-web/auth/userInfo',true);
   }
+  stage='identity_response';serviceCode=user?.code;
   if([0,200].includes(user?.code)&&['number','string'].includes(typeof user.data?.accNo)&&String(user.data.accNo).trim().length>0){
     if(location.href!==initialUrl)return JSON.stringify(false);
     if(typeof user.data.token!=='string'||user.data.token.length===0||user.data.token.length>=10000)
@@ -62,16 +70,18 @@ try {
       return JSON.stringify({state:'signed_in',browser_state_updated:updated});
     } catch {return JSON.stringify({state:'browser_state_failed',browser_state_updated:false,reason:'storage_unavailable'})}
   }
-  if(![300,302,401,403].includes(user?.code))return JSON.stringify(false);
+  if(![300,302,401,403].includes(user?.code))return failed([0,200].includes(user?.code)?'missing_identity':'invalid_response');
   if(request?.allow_login!==true)return JSON.stringify({state:'needs_login'});
   const params=new URLSearchParams({finalAddress:location.origin,manager:'false',consoleType:'16'});
+  stage='login_address';
   const address=await read('/ic-web/auth/address?'+params);
-  if(address?.code!==0||typeof address.data!=='string')return JSON.stringify(false);
+  serviceCode=address?.code;
+  if(address?.code!==0||typeof address.data!=='string')return failed('invalid_response');
   const target=new URL(address.data);
-  if(target.origin!==location.origin||target.pathname!=='/authcenter/toLoginPage'||target.username||target.password)return JSON.stringify(false);
+  if(target.origin!==location.origin||target.pathname!=='/authcenter/toLoginPage'||target.username||target.password)return failed('invalid_response');
   // 地址只交给当前原生回调；宿主核对页面代际后才导航，避免Promise因跳转取消。
   return JSON.stringify({state:'continuing',address:target.href});
-} catch {return JSON.stringify(false)} finally {clearTimeout(timer)}
+} catch(error) {return failed(error?.probeResult||(error?.name==='AbortError'?'timeout':'network_error'),error?.retry)} finally {clearTimeout(timer)}
 """
 
 
@@ -122,22 +132,22 @@ def sanitize_meeting_probe(value):
     return result
 
 
-def meeting_probe_due(owner):
-    return time.monotonic() >= getattr(owner, 'meeting_probe_next_at', 0)
+def meeting_probe_due(owner, *, prefix='meeting'):
+    return time.monotonic() >= getattr(owner, prefix + '_probe_next_at', 0)
 
 
-def begin_meeting_probe(owner, allow_login):
+def begin_meeting_probe(owner, allow_login, *, prefix='meeting'):
     identity = object()
-    owner.meeting_probe_identity = identity
-    owner.meeting_probe_started_at = time.monotonic()
-    owner.meeting_probe = sanitize_meeting_probe(dict(stage='native_pending', result='pending',
+    setattr(owner, prefix + '_probe_identity', identity)
+    setattr(owner, prefix + '_probe_started_at', time.monotonic())
+    setattr(owner, prefix + '_probe', sanitize_meeting_probe(dict(stage='native_pending', result='pending',
         allow_login=allow_login, callback_received=False,
-        background_execution_enabled=getattr(owner, 'meeting_background_execution', False)))
+        background_execution_enabled=getattr(owner, 'meeting_background_execution', False))))
     return identity
 
 
-def finish_meeting_probe(owner, identity, output, error, *, native_timeout=False):
-    if getattr(owner, 'meeting_probe_identity', None) is not identity:
+def finish_meeting_probe(owner, identity, output, error, *, native_timeout=False, prefix='meeting'):
+    if getattr(owner, prefix + '_probe_identity', None) is not identity:
         return False
     state = output.get('state') if type(output) is dict else None
     value = dict(output.get('probe') or {}) if type(output) is dict and type(output.get('probe')) is dict else {}
@@ -159,14 +169,71 @@ def finish_meeting_probe(owner, identity, output, error, *, native_timeout=False
         value.update(stage=state, result=state)
     elif state != 'probe_failed':
         value.update(stage='probe_failed', result='invalid_response')
-    value.update(allow_login=getattr(owner, 'meeting_probe', {}).get('allow_login') is True,
+    value.update(allow_login=getattr(owner, prefix + '_probe', {}).get('allow_login') is True,
         callback_received=not native_timeout,
-        elapsed_ms=min(120000, max(0, int((time.monotonic() - owner.meeting_probe_started_at) * 1000))),
+        elapsed_ms=min(120000, max(0, int((time.monotonic() - getattr(owner, prefix + '_probe_started_at')) * 1000))),
         background_execution_enabled=getattr(owner, 'meeting_background_execution', False))
-    owner.meeting_probe = sanitize_meeting_probe(value)
-    delay = owner.meeting_probe.get('retry_after_seconds', 5)
-    owner.meeting_probe_next_at = time.monotonic() + delay if state in {'probe_failed', 'needs_login'} or error is not None or native_timeout else 0
+    clean = sanitize_meeting_probe(value)
+    setattr(owner, prefix + '_probe', clean)
+    delay = clean.get('retry_after_seconds', 5)
+    setattr(owner, prefix + '_probe_next_at', time.monotonic() + delay
+            if state in {'probe_failed', 'needs_login'} or error is not None or native_timeout else 0)
     return True
+
+
+def library_reload_proof(owner, view, url):
+    """仅由服务器身份成功的原生回调创建；不保存 token 或 Cookie。"""
+    return dict(view=view, site=owner.site, url=url, profile=getattr(owner, 'profile', None),
+                session=owner.session_generation, revision=owner.sso_revision,
+                before=getattr(owner, 'navigation_generation', 0), navigation=None, started=None)
+
+
+def _same_library_reload(owner, view, proof):
+    return (type(proof) is dict and proof.get('view') == view and view == owner.web
+            and not owner.stopping and not owner.clearing
+            and owner.site in {'library_seat', 'library_space'} and proof.get('site') == owner.site
+            and proof.get('profile') == getattr(owner, 'profile', None)
+            and proof.get('session') == owner.session_generation
+            and proof.get('revision') == owner.sso_revision)
+
+
+def start_library_reload(owner, view, navigation):
+    proof = getattr(owner, 'library_reload_proof', None)
+    if proof is None or view != owner.web:
+        return
+    if (_same_library_reload(owner, view, proof) and proof.get('navigation') is not None
+            and proof['navigation'] == navigation
+            and proof.get('before', -2) + 1 == getattr(owner, 'navigation_generation', 0)):
+        proof['started'] = owner.navigation_generation
+    else:
+        owner.library_reload_proof = None
+
+
+def finish_library_reload(owner, view):
+    proof = getattr(owner, 'library_reload_proof', None)
+    if view != owner.web:
+        return False
+    owner.library_reload_proof = None
+    if not _same_library_reload(owner, view, proof):
+        return False
+    url = view.URL()
+    return (proof.get('started') is not None and proof['started'] == owner.navigation_generation
+            and url is not None and str(url.absoluteString()) == proof.get('url')
+            and not view.isLoading())
+
+
+def expire_library_reload(owner, proof):
+    if getattr(owner, 'library_reload_proof', None) is not proof:
+        return
+    owner.library_reload_proof = None
+    if not _same_library_reload(owner, owner.web, proof):
+        return
+    owner.library_state_reload_key = None
+    owner.library_auth_probe_url = None
+    owner.auth = 'unknown'
+    owner.library_probe = sanitize_meeting_probe(dict(stage='native_timeout', result='timeout',
+        callback_received=False, background_execution_enabled=getattr(owner, 'meeting_background_execution', False)))
+    owner.emit('failed', owner.web)
 
 
 MEETING_SSO_ENTRY_SCRIPT = r"""

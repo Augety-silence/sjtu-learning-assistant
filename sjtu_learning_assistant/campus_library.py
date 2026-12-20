@@ -107,13 +107,20 @@ class LibraryService:
 
     def _wait_for_read_auth(self, web, profile, cancel_check=None):
         """loaded 不代表自动 SSO 已完成；只等待同一账户的官方认证结果。"""
-        deadline = time.monotonic() + 12
+        # 冷启动可能串行经过身份探测、官方 SSO 和已核验的页面重载。
+        # 原生每一步均有 watchdog；这里为一次完整恢复留出有界时间。
+        deadline = time.monotonic() + 24
         resumed = False
         while True:
             if cancel_check and cancel_check():
                 raise fail('图书馆查询已取消。', 'cancelled')
             state = next((row for row in web.status().get('states', [])
                           if row.get('profile') == profile), {})
+            from .campus_web_session import sanitize_meeting_probe
+            probe = sanitize_meeting_probe(state.get('library_probe')) if state.get('site') == TARGET else {}
+            if probe.get('result') == 'rate_limited':
+                raise fail('图书馆服务请求频繁，请稍后重试。', 'rate_limited', True,
+                           probe.get('retry_after_seconds', 60))
             if (state.get('site') != TARGET
                     or state.get('phase') not in {'opening', 'loaded', 'authenticating'}
                     or state.get('host') not in ({None, '', 'libseat.sjtu.edu.cn', 'jaccount.sjtu.edu.cn'}
@@ -122,7 +129,7 @@ class LibraryService:
             if state.get('auth') == 'signed_in' and state.get('phase') == 'loaded':
                 return True
             if (not resumed and state.get('phase') == 'loaded'
-                    and state.get('auth') == 'needs_login'
+                    and state.get('auth') in {'unknown', 'needs_login'}
                     and state.get('host') == 'libseat.sjtu.edu.cn'):
                 # 显式恢复一次现成 SSO 能力；不点击、不无限重启认证。
                 resumed = True
@@ -133,7 +140,9 @@ class LibraryService:
                     and not (state.get('phase') == 'opening' and state.get('auth') is None)):
                 return False
             if time.monotonic() >= deadline:
-                raise fail('图书馆自动登录衔接尚未完成，请稍后再试。', 'not_ready', True)
+                error = fail('图书馆自动登录衔接尚未完成，请稍后再试。', 'not_ready', True)
+                if probe:error.library_probe = probe
+                raise error
             time.sleep(.1)
 
     def _call(self, profile, action, arguments, *, cancel_check=None):

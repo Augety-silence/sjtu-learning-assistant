@@ -26,10 +26,13 @@ calls=[];assigned=[];
 assert.deepEqual(await execute({code:300},null,false),{state:'needs_login'});
 assert.equal(calls.length,2);assert.equal(assigned.length,0);
 calls=[];
-assert.equal(await execute({code:300},{code:0,data:'https://outside.example/authcenter/toLoginPage'}),false);
+assert.deepEqual(await execute({code:300},{code:0,data:'https://outside.example/authcenter/toLoginPage'}),
+  {state:'probe_failed',probe:{stage:'login_address',result:'invalid_response',http_status:200,service_code:0}});
 assert.equal(assigned.length,0);
 calls=[];
-assert.equal(await execute({code:500},null),false);assert.equal(calls.length,1);
+assert.deepEqual(await execute({code:500},null),
+  {state:'probe_failed',probe:{stage:'identity_response',result:'invalid_response',http_status:200,service_code:500}});
+assert.equal(calls.length,1);
 const wrong=await run({allow_login:true},{origin:'https://jaccount.sjtu.edu.cn'},()=>assert.fail('wrong origin read'));
 assert.equal(JSON.parse(wrong),false);
 const noToken=JSON.parse(await run({allow_login:false},location,async (path,options)=>{
@@ -77,6 +80,9 @@ for(const fault of ['missing-token','long-token','invalid-identity','rejected','
   assert.equal(value,previous,fault);assert.equal(writes,0,fault);
   if(['missing-token','long-token','storage-write'].includes(fault)) {
     assert.equal(result.state,'browser_state_failed',fault);assert.equal(result.browser_state_updated,false,fault);
+  } else if(['invalid-identity','rejected'].includes(fault)) {
+    assert.equal(result.state,'probe_failed',fault);
+    assert.equal(result.probe.result,fault==='invalid-identity'?'missing_identity':'invalid_response',fault);
   } else assert.equal(result,false,fault);
   assert.equal(JSON.stringify(result).includes('test-token'),false,fault);
 }

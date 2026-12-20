@@ -395,6 +395,10 @@ class CampusWebService:
                                 from .campus_web_session import sanitize_meeting_probe
                                 probe = sanitize_meeting_probe(value.get('meeting_probe'))
                                 if probe:self.states[profile]['meeting_probe'] = probe
+                            elif site in {'library_seat', 'library_space'}:
+                                from .campus_web_session import sanitize_meeting_probe
+                                probe = sanitize_meeting_probe(value.get('library_probe'))
+                                if probe:self.states[profile]['library_probe'] = probe
                             visibility = value.get('visibility')
                             if visibility in {'visible', 'hidden'}:
                                 self.states[profile]['visibility'] = visibility
