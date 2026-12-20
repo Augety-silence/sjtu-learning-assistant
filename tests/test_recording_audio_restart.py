@@ -1,4 +1,7 @@
 """硬崩溃下载残留安全恢复，已完成媒体复用，无真实学校请求。"""
+import os
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import httpx
@@ -55,6 +58,123 @@ def test_repeated_crashes_keep_distinct_original_residues(tmp_path, monkeypatch)
         module._retain_interrupted_download(partial, destination)
     retained = tuple(path.read_bytes() for path in tmp_path.glob("*.interrupted-*.download"))
     assert len(retained) == 2 and set(retained) == {b"first crash", b"second crash"}
+
+
+def test_windows_delete_requires_closed_source_handle_after_retained_link_is_verified(tmp_path, monkeypatch):
+    destination = tmp_path / "source-video-00.mp4"
+    partial = destination.with_suffix(".download")
+    partial.write_bytes(b"interrupted original")
+    actual_open, actual_close, actual_unlink = os.open, os.close, Path.unlink
+    handles = set()
+    events = []
+
+    def tracked_open(path, flags, *args, **kwargs):
+        descriptor = actual_open(path, flags, *args, **kwargs)
+        if Path(path) == partial:
+            handles.add(descriptor)
+        return descriptor
+
+    def tracked_close(descriptor):
+        if descriptor in handles:
+            events.append("closed_source")
+            handles.remove(descriptor)
+        return actual_close(descriptor)
+
+    def windows_unlink(path, *args, **kwargs):
+        if path == partial:
+            if handles:
+                raise PermissionError("Windows source handle does not share delete")
+            retained = tuple(tmp_path.glob("*.interrupted-*.download"))
+            assert len(retained) == 1 and os.path.samestat(partial.stat(), retained[0].stat())
+            events.append("removed_original_name")
+        return actual_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(module.os, "open", tracked_open)
+    monkeypatch.setattr(module.os, "close", tracked_close)
+    monkeypatch.setattr(Path, "unlink", windows_unlink)
+    module._retain_interrupted_download(partial, destination)
+    assert events == ["closed_source", "removed_original_name"]
+    assert not handles and not partial.exists()
+    assert next(tmp_path.glob("*.interrupted-*.download")).read_bytes() == b"interrupted original"
+
+
+def test_residue_replaced_when_handle_closes_is_preserved_without_removing_replacement(tmp_path, monkeypatch):
+    destination = tmp_path / "source-video-00.mp4"
+    partial = destination.with_suffix(".download")
+    partial.write_bytes(b"original residue")
+    replacement = tmp_path / "replacement.download"
+    replacement.write_bytes(b"different owner contents")
+    actual_close = os.close
+
+    def replace_on_close(descriptor):
+        actual_close(descriptor)
+        os.replace(replacement, partial)
+
+    monkeypatch.setattr(module.os, "close", replace_on_close)
+    with pytest.raises(module.RecordingAudioError, match="unsafe_or_existing_video_destination"):
+        module._retain_interrupted_download(partial, destination)
+    assert partial.read_bytes() == b"different owner contents"
+    assert next(tmp_path.glob("*.interrupted-*.download")).read_bytes() == b"original residue"
+
+
+def test_foreign_residue_path_is_rejected_before_any_link(tmp_path, monkeypatch):
+    destination = tmp_path / "source-video-00.mp4"
+    foreign = tmp_path / "foreign.download"
+    foreign.write_bytes(b"user file")
+    link = Mock(side_effect=AssertionError("foreign paths must never be linked"))
+    monkeypatch.setattr(module.os, "link", link)
+    with pytest.raises(module.RecordingAudioError, match="unsafe_or_existing_video_destination"):
+        module._retain_interrupted_download(foreign, destination)
+    assert foreign.read_bytes() == b"user file"
+    link.assert_not_called()
+
+
+def test_parent_reparse_point_is_rejected_before_network_or_link(tmp_path, monkeypatch):
+    destination = tmp_path / "source-video-00.mp4"
+    partial = destination.with_suffix(".download")
+    partial.write_bytes(b"original residue")
+    actual_lstat = Path.lstat
+
+    def reparse_parent(path, *args, **kwargs):
+        info = actual_lstat(path, *args, **kwargs)
+        if path == tmp_path:
+            return SimpleNamespace(st_mode=info.st_mode, st_file_attributes=0x400)
+        return info
+
+    monkeypatch.setattr(Path, "lstat", reparse_parent)
+    link = Mock(side_effect=AssertionError("reparse parents must never be linked"))
+    monkeypatch.setattr(module.os, "link", link)
+    calls = install_network(monkeypatch)
+    with pytest.raises(module.RecordingAudioError, match="unsafe_or_existing_video_destination"):
+        module._download(URL, destination)
+    assert calls == [] and partial.read_bytes() == b"original residue"
+    link.assert_not_called()
+
+
+def test_parent_changed_to_reparse_point_after_handle_close_preserves_both_names(tmp_path, monkeypatch):
+    destination = tmp_path / "source-video-00.mp4"
+    partial = destination.with_suffix(".download")
+    partial.write_bytes(b"original residue")
+    actual_lstat, actual_close = Path.lstat, os.close
+    closed = False
+
+    def reparse_after_close(path, *args, **kwargs):
+        info = actual_lstat(path, *args, **kwargs)
+        if path == tmp_path and closed:
+            return SimpleNamespace(st_mode=info.st_mode, st_file_attributes=0x400)
+        return info
+
+    def close_source(descriptor):
+        nonlocal closed
+        actual_close(descriptor)
+        closed = True
+
+    monkeypatch.setattr(Path, "lstat", reparse_after_close)
+    monkeypatch.setattr(module.os, "close", close_source)
+    with pytest.raises(module.RecordingAudioError, match="unsafe_or_existing_video_destination"):
+        module._retain_interrupted_download(partial, destination)
+    assert partial.read_bytes() == b"original residue"
+    assert next(tmp_path.glob("*.interrupted-*.download")).read_bytes() == b"original residue"
 
 
 def test_invalid_new_media_keeps_original_interrupted_file(tmp_path, monkeypatch):

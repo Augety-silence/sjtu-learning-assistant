@@ -59,7 +59,9 @@ def test_default_lock_is_nonblocking_and_keeps_companion_file(held_target):
     assert time.monotonic() - started < .5
     release()
     with target_lock(target):
-        assert path.stat().st_ino == identity and path.read_bytes() == b"0"
+        assert path.stat().st_ino == identity
+    # Windows msvcrt 的字节锁禁止另一个句柄读取；解锁后验证仍是同一文件和原内容。
+    assert path.stat().st_ino == identity and path.read_bytes() == b"0"
 
 
 def test_waiting_lock_acquires_after_real_holder_releases(held_target):

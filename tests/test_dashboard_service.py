@@ -371,17 +371,21 @@ class DashboardActionTests(unittest.TestCase):
 
     def test_ai_reader_does_not_download_when_local_path_is_outside_archive_or_symlink(self) -> None:
         from unittest.mock import Mock
-        service = DashboardService(SimpleNamespace(), archive_root=Path("/tmp/archive"))
-        service._resolve_local_file = Mock(side_effect=NotFoundError("归档外路径"))
-        service._material_record = Mock(return_value=SimpleNamespace(local_path="/tmp/private/project.pptx"))
-        service.download_material = Mock()
-        with self.assertRaises(NotFoundError):
-            service._resolve_ai_course_file("project")
-        service.download_material.assert_not_called()
-        service._resolve_local_file = Mock(side_effect=DashboardError("路径包含symlink"))
-        with self.assertRaises(DashboardError):
-            service._resolve_ai_course_file("project")
-        service.download_material.assert_not_called()
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory).resolve() / "archive"
+            private = Path(directory).resolve() / "private"
+            archive.mkdir(); private.mkdir()
+            service = DashboardService(SimpleNamespace(), archive_root=archive)
+            service._resolve_local_file = Mock(side_effect=NotFoundError("归档外路径"))
+            service._material_record = Mock(return_value=SimpleNamespace(local_path=str(private / "project.pptx")))
+            service.download_material = Mock()
+            with self.assertRaises(NotFoundError):
+                service._resolve_ai_course_file("project")
+            service.download_material.assert_not_called()
+            service._resolve_local_file = Mock(side_effect=DashboardError("路径包含symlink"))
+            with self.assertRaises(DashboardError):
+                service._resolve_ai_course_file("project")
+            service.download_material.assert_not_called()
 
     def test_original_auto_download_setting_survives_markdown_mode(self) -> None:
         for enabled in (True, False):

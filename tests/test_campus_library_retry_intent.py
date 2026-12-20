@@ -3,6 +3,7 @@ from copy import deepcopy
 from datetime import datetime
 import json
 import sqlite3
+import threading
 from types import SimpleNamespace
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
@@ -220,7 +221,14 @@ def dashboard(tmp_path):
     settings.update(dict(ai_key_saved=True))
     service = DashboardService(engine, archive_root=tmp_path / 'archive', settings_store=settings,
                                ai_key_loader=lambda: 'fake', ai_client_factory=lambda **kw: None)
-    with patch('sjtu_learning_assistant.dashboard_service.threading.Thread.start', autospec=True):
+    original_start = threading.Thread.start
+    def start_infrastructure_thread(thread):
+        # 仅阻止此夹具的 AI worker；Windows subprocess 的管道读取线程必须真实启动。
+        if getattr(thread, '_target', None) == service._run_ai_chat_task:
+            return None
+        return original_start(thread)
+    with patch('sjtu_learning_assistant.dashboard_service.threading.Thread.start',
+               autospec=True, side_effect=start_infrastructure_thread):
         yield service
     service.close(); engine.dispose()
 
@@ -284,3 +292,11 @@ def test_failed_steering_authorization_keeps_input_and_never_queues(dashboard):
             dashboard.ai_chat_steer(scope, task, '重试预约', 'retry-request')
         queue.assert_not_called()
     assert dashboard.ai_chat_session(scope)['messages'][-1]['content'] == '重试预约'
+
+
+def test_dashboard_hook_fixture_keeps_infrastructure_threads_running(dashboard):
+    completed = threading.Event()
+    reader = threading.Thread(target=completed.set)
+    reader.start()
+    reader.join(timeout=2)
+    assert completed.is_set() and not reader.is_alive()

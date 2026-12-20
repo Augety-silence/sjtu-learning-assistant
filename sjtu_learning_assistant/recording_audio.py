@@ -138,10 +138,17 @@ def _download(url: str, destination: Path) -> None:
 
 def _retain_interrupted_download(temporary: Path, destination: Path) -> None:
     """只保留本任务固定命名的硬崩溃残留；不猜测Range或删除用户文件。"""
-    if not re.fullmatch(r"source-video-0[0-7]\.mp4", destination.name):
+    if (not re.fullmatch(r"source-video-0[0-7]\.mp4", destination.name)
+            or temporary != destination.with_suffix(".download") or destination.exists()
+            or destination.is_symlink()):
         raise RecordingAudioError("unsafe_or_existing_video_destination")
     descriptor = None
     try:
+        for parent in temporary.parents:
+            info = parent.lstat()
+            if (stat.S_ISLNK(info.st_mode)
+                    or getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)):
+                raise RecordingAudioError("unsafe_or_existing_video_destination")
         before = temporary.lstat()
         if (not stat.S_ISREG(before.st_mode) or not 0 <= before.st_size <= MAX_SOURCE_BYTES
                 or getattr(before, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)):
@@ -156,6 +163,18 @@ def _retain_interrupted_download(temporary: Path, destination: Path) -> None:
             retained.unlink()
             raise RecordingAudioError("unsafe_or_existing_video_destination")
         if not os.path.samestat(temporary.lstat(), opened):
+            raise RecordingAudioError("unsafe_or_existing_video_destination")
+        # Windows 的 os.open 句柄默认不共享删除权限。保留硬链接已固定原文件身份，
+        # 先关闭读句柄，再双重核对两个名称，最后移除固定临时名。
+        os.close(descriptor)
+        descriptor = None
+        for parent in temporary.parents:
+            info = parent.lstat()
+            if (stat.S_ISLNK(info.st_mode)
+                    or getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)):
+                raise RecordingAudioError("unsafe_or_existing_video_destination")
+        if (not os.path.samestat(temporary.lstat(), opened)
+                or not os.path.samestat(retained.lstat(), opened)):
             raise RecordingAudioError("unsafe_or_existing_video_destination")
         temporary.unlink()
     except OSError:

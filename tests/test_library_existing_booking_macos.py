@@ -3,6 +3,7 @@ from copy import deepcopy
 from datetime import datetime
 import hashlib
 import json
+import os
 import sqlite3
 import sys
 
@@ -160,7 +161,9 @@ def test_main_only_starts_actual_app_ai_then_reads_original_task_and_preserves_e
     run('start')
     assert [row[0] for row in calls] == ['library_query', 'test_ai_library_business_start']
     assert json.loads(marker.read_text()) == verification.TARGET
-    assert marker.stat().st_mode & 0o777 == 0o600
+    assert marker.is_file() and not marker.is_symlink()
+    if os.name == 'posix':
+        assert marker.stat().st_mode & 0o777 == 0o600
     with pytest.raises(RuntimeError, match='已有持久'):
         run('start')
     run('status')

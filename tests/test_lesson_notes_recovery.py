@@ -28,8 +28,10 @@ class LessonNotesRecoveryTests(unittest.TestCase):
         self.addCleanup(self.service.close)
         self.directory = self.service._video_dir(SOURCE)
         self.directory.mkdir()
-        (self.directory / "raw.vtt").write_text(RAW, encoding="utf-8")
-        raw_hash = hashlib.sha256(RAW.encode()).hexdigest()
+        # 与生产原稿存储一致，哈希和落盘使用同一字节，避免 Windows 文本换行转换。
+        raw_bytes = RAW.encode("utf-8")
+        (self.directory / "raw.vtt").write_bytes(raw_bytes)
+        raw_hash = hashlib.sha256(raw_bytes).hexdigest()
         self.manifest = {
             "source": {"source_id": SOURCE}, "course": {"id": "12", "name": "经济学"},
             "video": {"title": "第三讲"}, "raw_sha256": raw_hash,
@@ -103,14 +105,28 @@ class LessonNotesRecoveryTests(unittest.TestCase):
         self.assertEqual([], list((self.root / "batches").iterdir()))
 
     def test_source_hash_and_manual_edits_block_without_model_call(self):
-        (self.directory / "raw.vtt").write_text(RAW + "改动", encoding="utf-8")
+        (self.directory / "raw.vtt").write_bytes((RAW + "改动").encode("utf-8"))
         self.assertEqual("source_hash_mismatch", self.service.retry_lesson_notes(SOURCE, "bad-source-001")["code"])
-        (self.directory / "raw.vtt").write_text(RAW, encoding="utf-8")
+        (self.directory / "raw.vtt").write_bytes(RAW.encode("utf-8"))
         lesson = self.directory / "lesson.md"
         manual = lesson.read_text(encoding="utf-8") + "\n人工补充"
         lesson.write_text(manual, encoding="utf-8")
         self.assertEqual("user_modified", self.service.retry_lesson_notes(SOURCE, "manual-note-001")["code"])
         self.assertEqual(manual, lesson.read_text(encoding="utf-8"))
+        self.assertEqual([], self.client.calls)
+
+    def test_changed_raw_newline_bytes_remain_blocked_without_normalizing_hash(self):
+        raw = self.directory / "raw.vtt"
+        self.assertEqual(RAW.encode("utf-8"), raw.read_bytes())
+        modified = RAW.replace("\n", "\r\n").encode("utf-8")
+        self.assertNotEqual(self.manifest["raw_sha256"], hashlib.sha256(modified).hexdigest())
+        raw.write_bytes(modified)
+        lesson = (self.directory / "lesson.md").read_bytes()
+        result = self.service.retry_lesson_notes(SOURCE, "changed-newlines-001")
+        self.assertEqual("blocked", result["status"])
+        self.assertEqual("source_hash_mismatch", result["code"])
+        self.assertEqual(modified, raw.read_bytes())
+        self.assertEqual(lesson, (self.directory / "lesson.md").read_bytes())
         self.assertEqual([], self.client.calls)
 
     def test_authentication_and_unknown_failures_are_not_retried(self):
