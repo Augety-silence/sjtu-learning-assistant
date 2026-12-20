@@ -582,3 +582,74 @@ def test_knowledge_progress_trace_is_bounded_and_does_not_copy_arbitrary_fields(
     result['automatic_progress']['asr'].update(scope={}, requested_scope=[])
     malformed = ReadOnlyToolRegistry._knowledge_status_trace(result)['asr']
     assert malformed['scope'] == malformed['requested_scope'] == 'unknown'
+
+
+def test_observed_9rk_counts_do_not_claim_whole_recording_coverage_or_activity(tmp_path, forbid_execution):
+    """实机trace形态：已登记队列自洽，仍未扫描来源且没有前后变化/健康证据。"""
+    service = service_at(tmp_path)
+    seed_inventories(service)
+    service._recording_asr_coverage = dict(status='not_scanned', scanned_courses=0,
+        missing_sources=0, inaccessible_courses=[])
+    service._recording_asr_instance = SimpleNamespace(status=lambda: dict(state='running',
+        counts=dict(total=272, requests=5, completed=4, skipped_source_text=267, school_waiting=1),
+        jobs_preview=[dict(source_id='sjtu-video:1:2', state='school_waiting', remote_task_id='private-task')]))
+    service.markdown_sync_progress = lambda: dict(
+        courses=dict(total=105, completed=104, pending=1, ai_completed=80, ai_failed=7,
+            issues=[dict(code='ai_validation')]),
+        current_term_md=dict(status='running', total=235, existing=125, completed=104, failed=2, unsupported=4),
+        transcripts=dict(total=517, completed=267, unavailable=250, ai_completed=267),
+        current=dict(status='running', phase='wiki'))
+    registry, knowledge, original = registry_for(service._knowledge_progress_snapshot)
+    knowledge.compilation_status.return_value = {**original, 'wiki': dict(total_courses=11,
+        published_courses=10, completed_courses=2, partial_courses=8,
+        total_sources=475, covered_sources=251, pending_sources=224)}
+    before = file_snapshot(tmp_path)
+    execution = registry.execute('get_knowledge_status', {}, ('get_knowledge_status',))
+    progress = execution.result['automatic_progress']
+    assert progress['transcripts']['completed'] == progress['transcripts']['ai_completed'] == 267
+    assert progress['transcripts']['unavailable'] == 250
+    asr = progress['asr']
+    assert asr['counts'] == dict(total=272, requests=5, completed=4, skipped_source_text=267, school_waiting=1)
+    assert asr['counts_complete'] is True and asr['coverage_complete'] is False
+    assert asr['scope'] == 'current_term' and asr['state'] == 'running'
+    assert asr['counts_scope'] == 'registered_jobs_in_scope' and asr['gap_scope'] == 'registered_jobs_only'
+    assert asr['total_recordings'] is asr['missing_recordings'] is None
+    assert asr['unobserved_sources'] == 'unknown'
+    assert '已登记等待项不能称为唯一缺口' in asr['counting_note']
+    assert 'skipped_source_text为已有文本而跳过ASR，不计为ASR执行完成' in asr['counting_note']
+    assert progress['md']['courses']['counts_complete'] is False
+    assert progress['md']['current_term']['counts_complete'] is False
+    limits = progress['evidence_limits']
+    assert limits['observation'] == 'single_snapshot'
+    assert limits['activity_change_verified'] is limits['worker_health_verified'] is False
+    trace = execution.result_summary['knowledge_progress']
+    assert trace['evidence_limits'] == dict(observation='single_snapshot',
+        activity_change_verified=False, worker_health_verified=False)
+    assert trace['md']['current'] == dict(kind='worker_phase_snapshot', scope='course_summary_worker', status='running', phase='wiki')
+    assert trace['asr']['state'] == 'running' and trace['asr']['remote_verified'] is False
+    assert trace['asr']['missing_recordings'] is None and trace['asr']['unobserved_sources'] == 'unknown'
+    assert trace['wiki']['pending_sources'] == 224
+    assert file_snapshot(tmp_path) == before and 'private-task' not in json.dumps(execution.result)
+
+
+def test_single_snapshot_cannot_prove_worker_health_even_when_registered_queue_is_complete(tmp_path, forbid_execution):
+    service = service_at(tmp_path)
+    seed_inventories(service)
+    service._recording_asr_instance = SimpleNamespace(status=lambda: dict(state='running',
+        counts=dict(total=1, completed=1, requests=1), jobs_preview=[]))
+    registry, _, _ = registry_for(service._knowledge_progress_snapshot)
+    progress = call_status(registry)['automatic_progress']
+    assert progress['asr']['counts_complete'] is True and progress['asr']['coverage_complete'] is True
+    assert progress['evidence_limits']['worker_health_verified'] is False
+    assert progress['evidence_limits']['activity_change_verified'] is False
+    assert progress['asr']['total_recordings'] is progress['asr']['missing_recordings'] is None
+
+
+def test_status_tool_description_separates_publication_queue_and_single_observation():
+    registry, _, _ = registry_for()
+    description = registry.definitions(('get_knowledge_status',))[0]['function']['description']
+    assert 'pending_sources是待覆盖来源，不是已核卡住' in description
+    assert '课件worker的wiki阶段不证明全库Wiki正在构建' in description
+    assert '单次快照不能判断基本没动/已推进' in description
+    assert 'running不证明健康或没卡死' in description
+    assert '每轮状态问题重新读取' in description

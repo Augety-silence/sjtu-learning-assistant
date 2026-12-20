@@ -1,6 +1,9 @@
 """会议室官网 SSO、独立原生上下文与只读认证等待。"""
 from copy import deepcopy
+import ast
+import io
 import json
+from pathlib import Path
 import subprocess
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -10,7 +13,9 @@ import pytest
 from sjtu_learning_assistant import campus_facilities
 from sjtu_learning_assistant.campus_facilities import CampusFacilitiesService
 from sjtu_learning_assistant.campus_web import CampusWebError
-from sjtu_learning_assistant.campus_web_session import MEETING_SSO_ENTRY_SCRIPT, meeting_sso_address
+from sjtu_learning_assistant import campus_web_session
+from sjtu_learning_assistant.campus_web import CampusWebService
+from sjtu_learning_assistant.campus_web_session import MEETING_SSO_ENTRY_SCRIPT, meeting_sso_address, sanitize_meeting_probe
 from test_campus_web_macos import library_browser
 from test_campus_web_windows import browser
 
@@ -28,7 +33,7 @@ const address=new URL((c.origin||'https://scseat.sjtu.edu.cn')+(c.path||'/pc/hom
 const location={origin:address.origin,pathname:address.pathname,href:address.href};
 const context={location,document:{cookie:c.cookie||''},localStorage:store,sessionStorage:store,
 AbortController,setTimeout,clearTimeout,URL,URLSearchParams,JSON,
-fetch:async(path,opts)=>{calls.push({path,headers:opts.headers});return new Response(JSON.stringify(path.includes('getUserInfo')?c.identity:c.login),{headers:{'content-type':'application/json'}})}};
+fetch:async(path,opts)=>{calls.push({path,headers:opts.headers});if(c.fetchError)throw Error(c.fetchError);return new Response(c.rawBody??JSON.stringify(path.includes('getUserInfo')?c.identity:c.login),{status:c.status||200,headers:{'content-type':c.contentType||'application/json',...(c.retryAfter?{'retry-after':c.retryAfter}:{})}})}};
 const result=await vm.runInNewContext('(async function(request){'+c.script+'})(request)',{...context,request:{allow_login:c.allow!==false}});
 process.stdout.write(JSON.stringify({result:JSON.parse(result),calls,values,removed}));});
 """
@@ -50,7 +55,8 @@ def test_cookie_is_only_used_after_real_service_identity_succeeds():
 @pytest.mark.parametrize('identity', [dict(code=200,data={}),dict(code=500),None])
 def test_cookie_or_loaded_page_cannot_prove_service_login(identity):
     result=script(dict(cookie='JSESSIONID=synthetic-cookie',identity=identity))
-    assert result['result'] is False and len(result['calls'])==1
+    assert result['result']['state']=='probe_failed' and len(result['calls'])==1
+    assert result['result']['probe']['result'] in {'missing_identity','invalid_response'}
 
 
 def test_explicit_auth_failure_uses_verified_official_entry_and_clears_only_service_token():
@@ -73,7 +79,7 @@ def test_probe_and_in_progress_callback_do_not_restart_login(case):
 def test_redirect_must_preserve_exact_code_flow_and_official_callback(address):
     assert not meeting_sso_address(address)
     result=script(dict(identity=dict(code=403),login=dict(code=200,data=address)))
-    assert result['result'] is False and not result['removed']
+    assert result['result']['state']=='probe_failed' and not result['removed']
 
 
 def test_other_origin_cannot_read_tokens_or_call_service():
@@ -140,7 +146,7 @@ def service(monkeypatch,states,response=None):
 def test_cold_meeting_waits_for_service_authentication(monkeypatch):
     adapter,clock,calls,opened=service(monkeypatch,lambda c:[dict(state(),auth='unknown' if c.now<.4 else 'signed_in')])
     result=adapter.dispatch('rooms',{})
-    assert result['status']=='ok' and len(calls)==1 and calls[0]['time']>=.4 and not opened
+    assert result['status']=='ok' and len(calls)==1 and calls[0]['time']>=.4 and opened==[('meeting','default')]
 
 
 def test_expired_service_login_resumes_only_selected_business(monkeypatch):
@@ -164,7 +170,7 @@ def test_server_login_failure_remains_needs_login_without_repeated_reads(monkeyp
 def test_secondary_profile_cannot_inherit_primary_login(monkeypatch):
     adapter,clock,calls,opened=service(monkeypatch,lambda c:[state(),dict(state('secondary'),auth='unknown')])
     with pytest.raises(CampusWebError) as error:adapter.dispatch('rooms',dict(profile='secondary'))
-    assert error.value.category=='not_ready' and not calls and not opened
+    assert error.value.category=='not_ready' and not calls and opened==[('meeting','secondary')]
 
 
 def test_cancelled_auth_wait_never_sends_business_request(monkeypatch):
@@ -197,3 +203,150 @@ def test_query_does_not_take_over_parent_or_other_business_contexts(monkeypatch)
     result=CampusFacilitiesService(lambda:parent,session=Mock()).dispatch('rooms',dict(profile='secondary'))
     assert result['status']=='ok' and not held
     parent.for_site.assert_called_once_with('meeting','secondary');parent.open.assert_not_called()
+
+
+@pytest.mark.parametrize('case,reason', [
+    (dict(status=429,retryAfter='17'), 'rate_limited'),
+    (dict(status=500), 'http_error'),
+    (dict(contentType='text/plain'), 'invalid_response'),
+    (dict(rawBody='synthetic non-json secret'), 'invalid_response'),
+    (dict(fetchError='synthetic credential must not escape'), 'network_error'),
+])
+def test_meeting_unknown_and_http_errors_have_bounded_safe_diagnostics(case,reason):
+    result=script(dict(case,identity=dict(code=403)))['result']
+    assert result['state']=='probe_failed' and result['probe']['result']==reason
+    assert result['probe']==sanitize_meeting_probe(result['probe'])
+    assert 'secret' not in json.dumps(result) and 'credential' not in json.dumps(result)
+    if reason=='rate_limited':assert result['probe']['retry_after_seconds']==17
+
+
+def test_meeting_probe_sanitizer_drops_untrusted_fields_and_invalid_values():
+    value=dict(stage='identity_response',result='missing_identity',http_status=200,service_code=200,
+        callback_received=True,background_execution_enabled=False,token='synthetic-secret',
+        address='https://evil.example',native_error_domain='private-credential',elapsed_ms=999999,
+        retry_after_seconds=True,native_error_code='invalid',body='private document')
+    assert sanitize_meeting_probe(value)==dict(stage='identity_response',result='missing_identity',
+        http_status=200,service_code=200,callback_received=True,background_execution_enabled=False)
+    assert sanitize_meeting_probe([])=={} and sanitize_meeting_probe(dict(result='invented'))=={}
+
+
+def test_controlled_hidden_mac_webview_disables_suspension_before_creation():
+    tree=ast.parse((Path(__file__).parents[1]/'sjtu_learning_assistant/campus_web_macos.py').read_text())
+    cls=next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=='CampusBrowser')
+    method=next(n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name=='create_window')
+    prefs,config,view=Mock(),Mock(),Mock()
+    config.preferences.return_value=prefs
+    namespace=dict(WebKit=SimpleNamespace(WKInactiveSchedulingPolicyNone=2,
+        WKWebView=SimpleNamespace(alloc=lambda:SimpleNamespace(initWithFrame_configuration_=lambda *args:view))),
+        Foundation=SimpleNamespace(NSMakeRect=lambda *args:args),campus_scroll_surface=lambda *args:Mock())
+    exec(compile(ast.Module(body=[method],type_ignores=[]),'<hidden-meeting-webview>','exec'),namespace)
+    owner=SimpleNamespace(controlled=True,web=None,store=object(),delegate=object(),views={},
+        scroll_surfaces={},restore_session=Mock())
+    assert namespace['create_window'](owner,config=config,show=False) is view
+    prefs.setInactiveSchedulingPolicy_.assert_called_once_with(2)
+    assert owner.meeting_background_execution is True and owner.web is view
+    owner.restore_session.assert_called_once_with()
+
+
+@pytest.mark.parametrize('platform',['macos','windows'])
+def test_meeting_watchdog_releases_only_own_probe_and_late_callback_is_ignored(platform,library_browser):
+    pending,timers=[],[]
+    if platform=='macos':
+        owner,view,_=library_browser
+        view.URL=lambda:SimpleNamespace(absoluteString=lambda:'https://scseat.sjtu.edu.cn/')
+        view.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler_=lambda source,args,*rest:pending.append(rest[-1])
+        helper=owner.resume_sso.__func__.__globals__['AppHelper']
+        helper.callLater.side_effect=lambda delay,fn,*args:timers.append((delay,lambda:fn(*args)))
+        resume=lambda **kwargs:owner.resume_sso(view,**kwargs)
+        navigate=view.loadRequest_
+    else:
+        owner=browser();owner.web.Source='https://scseat.sjtu.edu.cn/'
+        owner.evaluate_fixed=lambda source,args,callback,**kwargs:pending.append(callback)
+        owner.schedule=lambda delay,fn:timers.append((delay,fn))
+        resume=owner.resume_sso;navigate=owner.core.Navigate
+    owner.site='meeting';resume()
+    assert owner.meeting_probe['result']=='pending' and len(pending)==1
+    assert timers[0][0]==9
+    timers[0][1]()
+    assert owner.library_sso_pending is None and owner.auth=='unknown'
+    assert owner.meeting_probe['stage']=='native_timeout' and owner.meeting_probe['callback_received'] is False
+    resume(allow_login=False)
+    assert len(pending)==1  # 失败冷却，周期探测不能紧接着重发。
+    resume(allow_login=True)
+    assert len(pending)==2 and owner.meeting_probe['result']=='pending'
+    pending[0](json.dumps(dict(state='continuing',address=ADDRESS)),None)
+    navigate.assert_not_called()
+    assert owner.library_sso_pending is not None and owner.meeting_probe['result']=='pending'
+    pending[1](json.dumps(dict(state='signed_in',browser_state_updated=False)),None)
+    assert owner.auth=='signed_in' and owner.meeting_probe['result']=='signed_in'
+    timers[-1][1]()
+    assert owner.auth=='signed_in'
+
+
+@pytest.mark.parametrize('site',['meeting','questionnaire'])
+@pytest.mark.parametrize('probe',[dict(stage='native_timeout',result='timeout',token='synthetic-secret'),
+                                 dict(stage='invented',result='invented',token='synthetic-secret')])
+def test_parent_event_consumer_retains_only_meeting_safe_probe(tmp_path,site,probe):
+    service=CampusWebService(tmp_path,supported=True)
+    event=dict(phase='loaded',site=site,host='scseat.sjtu.edu.cn' if site=='meeting' else 'wj.sjtu.edu.cn',
+               meeting_probe=probe)
+    process=SimpleNamespace(stdout=io.StringIO(json.dumps(event)+'\n'),poll=lambda:0)
+    service.processes['default']=process
+    service._read_events('default',process)
+    result=service.states['default']
+    expected=sanitize_meeting_probe(probe) if site=='meeting' else {}
+    assert result.get('meeting_probe',{})==expected
+    assert 'synthetic-secret' not in json.dumps(result)
+
+
+def test_meeting_probe_cooldown_expires_and_needs_login_is_not_permanent(monkeypatch):
+    clock=SimpleNamespace(now=10)
+    monkeypatch.setattr(campus_web_session.time,'monotonic',lambda:clock.now)
+    owner=SimpleNamespace()
+    identity=campus_web_session.begin_meeting_probe(owner,False)
+    campus_web_session.finish_meeting_probe(owner,identity,dict(state='needs_login'),None)
+    assert not campus_web_session.meeting_probe_due(owner)
+    clock.now=15
+    assert campus_web_session.meeting_probe_due(owner)
+    identity=campus_web_session.begin_meeting_probe(owner,False)
+    campus_web_session.finish_meeting_probe(owner,identity,dict(state='signed_in'),None)
+    assert campus_web_session.meeting_probe_due(owner)
+
+
+def test_native_error_diagnostic_excludes_localized_description_and_error_text():
+    owner=SimpleNamespace()
+    identity=campus_web_session.begin_meeting_probe(owner,True)
+    error=SimpleNamespace(domain=lambda:'WKErrorDomain',code=lambda:5,
+                          localizedDescription=lambda:'synthetic-secret private token')
+    assert campus_web_session.finish_meeting_probe(owner,identity,{},error)
+    assert owner.meeting_probe['native_error_domain']=='WKErrorDomain'
+    assert owner.meeting_probe['native_error_code']==5
+    assert 'synthetic-secret' not in json.dumps(owner.meeting_probe)
+
+
+def test_service_propagates_real_probe_rate_limit_without_business_request(monkeypatch):
+    adapter,clock,calls,opened=service(monkeypatch,lambda c:[dict(state(),auth='unknown',
+        meeting_probe=dict(stage='identity_request',result='rate_limited',retry_after_seconds=17))])
+    with pytest.raises(CampusWebError) as error:adapter.dispatch('rooms',{})
+    assert error.value.category=='rate_limited' and error.value.retry_after_seconds==17 and not calls and not opened
+
+
+@pytest.mark.parametrize('platform',['macos','windows'])
+def test_new_meeting_navigation_allows_one_probe_during_previous_page_cooldown(platform,library_browser):
+    pending=[]
+    if platform=='macos':
+        owner,view,_=library_browser
+        view.URL=lambda:SimpleNamespace(absoluteString=lambda:'https://scseat.sjtu.edu.cn/')
+        view.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler_=lambda source,args,*rest:pending.append(rest[-1])
+        resume=lambda:owner.resume_sso(view,allow_login=False)
+    else:
+        owner=browser();owner.web.Source='https://scseat.sjtu.edu.cn/'
+        owner.evaluate_fixed=lambda source,args,callback,**kwargs:pending.append(callback)
+        owner.schedule=Mock()
+        resume=lambda:owner.resume_sso(allow_login=False)
+    owner.site='meeting';resume()
+    pending[-1](json.dumps(dict(state='needs_login')),None)
+    resume();assert len(pending)==1
+    owner.navigation_generation+=1
+    resume();resume()
+    assert len(pending)==2 and owner.meeting_probe['result']=='pending'

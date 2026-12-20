@@ -516,7 +516,7 @@ class ReadOnlyToolRegistry:
     def definitions(self, allowed_tools: tuple[str, ...]) -> list[dict[str, Any]]:
         schemas: dict[str, tuple[str, dict[str, Any]]] = {
             "get_app_guide": ("读取本应用的功能知识树、真实导航入口、操作步骤、源码模块与能力边界。问功能在哪、设置怎么用或项目架构时优先使用；不读取课程、邮件、凭据或网络。留空列功能树，query 按功能检索，section_id 读取返回的节点。", {"type": "object", "properties": {"query": {"type": "string", "maxLength": 500}, "section_id": {"type": "string", "maxLength": 64}}, "additionalProperties": False}),
-            "get_knowledge_status": ("只读课件MD、总结、官方字幕、录播ASR与Wiki发布进度。按kind/scope分别说明：字幕completed为本地MD可读，unavailable为校方暂无字幕；ASR看独立asr组。Wiki published包含partial，全局完成数不能证明某门课完成。清单/扫描不全时漏处理数量未知；不同队列可能重叠，不能相加。", {"type": "object", "properties": {}, "additionalProperties": False}),
+            "get_knowledge_status": ("只读课件MD、总结、官方字幕、录播ASR与Wiki发布进度。按kind/scope说明：字幕completed为本地MD可读，unavailable为校方暂无字幕；ASR看独立组，skipped_source_text为已有文本跳过ASR。Wiki published包含partial，pending_sources是待覆盖来源，不是已核卡住；课件worker的wiki阶段不证明全库Wiki正在构建。ASR只描述已登记队列，覆盖不全时未扫描来源及缺口未知，不能说只有某个缺口。单次快照不能判断基本没动/已推进，running不证明健康或没卡死。每轮状态问题重新读取；不同队列可能重叠，不能相加。", {"type": "object", "properties": {}, "additionalProperties": False}),
             "browse_knowledge_wiki": ("浏览按学期和课程隔离的 LLM Wiki 概念导航，不需要关键词精确命中。留空 page_id 列课程、概念及 MD 文档ID；用 page_id 分页读取知识地图或概念页，再用 read_compiled_knowledge 按 source_ids 核对原 MD。pending 仅目录就绪，不表示 Wiki 编译完成。", {"type": "object", "properties": {"page_id": {"type": "string", "maxLength": 32}, "offset": {"type": "integer", "minimum": 0, "maximum": 60000}, "limit": {"type": "integer", "minimum": 1, "maximum": 20}, "max_chars": {"type": "integer", "minimum": 500, "maximum": 4000}, "term_id": {"type": "string", "maxLength": 140}, "course_id": {"type": "string", "maxLength": 128}}, "additionalProperties": False}),
             "list_compiled_knowledge": ("分页列出本机已编译 Markdown 知识来源；不重新编译。", {"type": "object", "properties": {"offset": {"type": "integer", "minimum": 0, "maximum": 100}, "limit": {"type": "integer", "minimum": 1, "maximum": 50}}, "additionalProperties": False}),
             "search_compiled_knowledge": ("课程 Wiki 不可用或无相关主题时的关键词降级（记录 fallback_reason），再读取原 MD。query 用空格/逗号分隔最多10个关键词，任一命中；不是整句语义检索。passages含早期/后部命中及原课件source_page，course_file_source_id可供 read_course_file_text 核对原页。空query列目录，不代表读过正文。", {"type": "object", "properties": {"query": {"type": "string", "maxLength": 160}, "source_id": {"type": "string", "maxLength": 128}, "offset": {"type": "integer", "minimum": 0, "maximum": 5000}, "limit": {"type": "integer", "minimum": 1, "maximum": 50}}, "additionalProperties": False}),
@@ -731,7 +731,7 @@ class ReadOnlyToolRegistry:
                 if type(progress) is not dict or progress.get("readonly") is not True:
                     raise ValueError("invalid_progress_snapshot")
                 result["automatic_progress"] = {key: progress[key] for key in
-                    ("readonly", "status", "md", "transcripts", "asr", "issues", "updated_at") if key in progress}
+                    ("readonly", "status", "md", "transcripts", "asr", "issues", "updated_at", "evidence_limits") if key in progress}
             except Exception:
                 result["automatic_progress"] = dict(readonly=True, status="unavailable",
                     md=None, transcripts=None, asr=None, issues=["progress_provider_unavailable"])
@@ -769,10 +769,20 @@ class ReadOnlyToolRegistry:
                 'kind': 'current_source_publication', 'scope': 'current_catalog'}
         automatic = result.get('automatic_progress')
         if type(automatic) is dict:
+            limits = automatic.get('evidence_limits')
+            if type(limits) is dict:
+                output['evidence_limits'] = dict(observation='single_snapshot',
+                    **flags(limits, ('activity_change_verified', 'worker_health_verified')))
             md = automatic.get('md')
             output['md'] = {key: group(md.get(key), kind, scope) for key, kind, scope in (
                 ('courses', 'local_original_markdown', 'local_course_files'),
                 ('current_term', 'course_markdown_worker', 'current_term_worker'))} if type(md) is dict else None
+            if type(md) is dict and type(md.get('current')) is dict:
+                output['md']['current'] = dict(kind='worker_phase_snapshot', scope='course_summary_worker',
+                    **{key: md['current'][key] for key in ('status', 'phase')
+                    if type(md['current'].get(key)) is str and md['current'][key] in
+                    {'running', 'idle', 'paused', 'failed', 'unknown', 'local_text', 'ai_summary',
+                     'wiki', 'page_saved', 'waiting_ai', 'waiting_model', 'model_returned'}})
             output['transcripts'] = group(automatic.get('transcripts'),
                 'official_subtitle_markdown', 'registered_subtitle_sources')
             asr = automatic.get('asr')
@@ -783,6 +793,11 @@ class ReadOnlyToolRegistry:
                     'checkpoint_error', 'configuration_changed', 'publication_error',
                     'user_edit_protected', 'blocked_account')
                 output['asr'] = dict(kind='recording_asr_jobs',
+                    counts_scope='registered_jobs_in_scope', gap_scope='registered_jobs_only',
+                    total_recordings=None, missing_recordings=None, unobserved_sources='unknown',
+                    state=asr.get('state') if type(asr.get('state')) is str and asr['state'] in
+                        {'running', 'discovering', 'idle', 'closed', 'draining', 'disabled',
+                         'paused', 'blocked_account', 'awaiting_consent', 'error'} else 'unknown',
                     scope=asr.get('scope') if type(asr.get('scope')) is str and asr['scope'] in {'all_registered', 'current_term', 'all_unfinished'} else 'unknown',
                     requested_scope=asr.get('requested_scope') if type(asr.get('requested_scope')) is str and asr['requested_scope'] in {'current_term', 'all_unfinished'} else 'unknown',
                     counts=numbers(asr.get('counts'), states),

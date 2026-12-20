@@ -351,14 +351,21 @@ class CampusFacilitiesService:
                         return True
                     if state.get('auth') is None and state.get('phase') == 'loaded':
                         return False  # 旧宿主没有身份探测；仍以实际接口回执判定。
+                    from .campus_web_session import sanitize_meeting_probe
+                    probe = sanitize_meeting_probe(state.get('meeting_probe'))
+                    if probe.get('result') == 'rate_limited':
+                        raise fail('会议室服务请求频繁，请稍后重试。', 'rate_limited', True,
+                                   probe.get('retry_after_seconds', 60))
                     if (not resumed and state.get('phase') == 'loaded'
-                            and state.get('auth') == 'needs_login' and state.get('host') == 'scseat.sjtu.edu.cn'):
+                            and state.get('auth') in {'needs_login', 'unknown'} and state.get('host') == 'scseat.sjtu.edu.cn'):
                         resumed = True
                         web.open('meeting', profile)
                     if time.monotonic() >= deadline:
                         if state.get('auth') == 'needs_login':
                             return False
-                        raise fail('会议室自动登录衔接尚未完成，请稍后再试。', 'not_ready', True)
+                        error = fail('会议室自动登录衔接尚未完成，请稍后再试。', 'not_ready', True)
+                        error.meeting_probe = probe
+                        raise error
                     time.sleep(.1)
 
             state = next((row for row in web.status().get('states', []) if row.get('profile') == profile), {})

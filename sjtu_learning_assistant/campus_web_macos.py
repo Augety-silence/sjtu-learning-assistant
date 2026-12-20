@@ -296,6 +296,12 @@ class CampusBrowser:
         config = config or WebKit.WKWebViewConfiguration.new()
         config.setWebsiteDataStore_(self.store)
         config.preferences().setJavaScriptCanOpenWindowsAutomatically_(False)
+        if self.controlled and not popup:
+            # macOS 14+ 的默认策略会挂起未挂到窗口的业务页，包括异步身份请求。
+            setter = getattr(config.preferences(), 'setInactiveSchedulingPolicy_', None)
+            self.meeting_background_execution = callable(setter)
+            if callable(setter):
+                setter(getattr(WebKit, 'WKInactiveSchedulingPolicyNone', 2))
         # 不注册脚本处理器或业务API；网页只能使用WebKit原生网页能力。
         view = WebKit.WKWebView.alloc().initWithFrame_configuration_(Foundation.NSMakeRect(0,0,1040,720), config)
         if self.controlled and not popup:
@@ -421,7 +427,9 @@ class CampusBrowser:
             safe_url=safe_canvas_address(parts._replace(query='',fragment='').geturl(), private=private) if host and parts else ''
             display_url=safe_canvas_address(actual_url, private=private) if host else ''
             navigation={'can_go_back':bool(self.web.canGoBack()),'can_go_forward':bool(self.web.canGoForward())}
-            print(json.dumps(dict(phase=phase,site=self.site,host=host,url=safe_url,display_url=display_url,auth=self.auth,quality=self.quality,session=dict(self.session_cache.status(),sso_attempts=sum(self.sso_attempts.values())),placement=self.placement,surface_mode=getattr(self,'surface_mode','embedded'),navigation=navigation,visibility='visible' if self.placement=='embedded' or self.window and self.window.isVisible() else 'hidden')),file=self.event_stream,flush=True)
+            from .campus_web_session import sanitize_meeting_probe
+            probe = sanitize_meeting_probe(getattr(self, 'meeting_probe', None)) if self.site == 'meeting' else {}
+            print(json.dumps(dict(phase=phase,site=self.site,host=host,url=safe_url,display_url=display_url,auth=self.auth,quality=self.quality,session=dict(self.session_cache.status(),sso_attempts=sum(self.sso_attempts.values())),placement=self.placement,surface_mode=getattr(self,'surface_mode','embedded'),navigation=navigation,visibility='visible' if self.placement=='embedded' or self.window and self.window.isVisible() else 'hidden',**({'meeting_probe':probe} if probe else {}))),file=self.event_stream,flush=True)
             if phase in {'loaded','authenticating','failed','blocked'} and getattr(self,'pending_navigation',None):
                 identity=self.pending_navigation;self.pending_navigation=None
                 print(json.dumps({'request_id':identity,'result':{'status':'ready' if phase=='loaded' else 'needs_login' if phase=='authenticating' else phase,'site':self.site,'url':safe_url,'navigation':navigation}},ensure_ascii=False),file=self.event_stream,flush=True)
@@ -542,19 +550,31 @@ class CampusBrowser:
             if getattr(self,'library_sso_pending',None)==probe:
                 if allow_login:self.library_sso_auto_pending=probe
                 return
+            from .campus_web_session import meeting_probe_due, begin_meeting_probe, finish_meeting_probe
+            if site == 'meeting' and not allow_login and not meeting_probe_due(self) and getattr(self,'meeting_probe_page',None)==probe:return
             self.library_sso_pending=probe
             self.library_sso_auto_pending=None
+            if site == 'meeting':self.meeting_probe_page=probe
+            meeting_identity = begin_meeting_probe(self, allow_login) if site == 'meeting' else None
+            if site == 'meeting':self.emit(self.phase,view)
             from .campus_web_session import LIBRARY_SSO_ENTRY_SCRIPT, MEETING_SSO_ENTRY_SCRIPT, meeting_sso_address
             sso_script = MEETING_SSO_ENTRY_SCRIPT if site == 'meeting' else LIBRARY_SSO_ENTRY_SCRIPT
-            def library_checked(result,error):
+            def library_checked(result,error,native_timeout=False):
                 if getattr(self,'library_sso_pending',None)!=probe:return
+                if site == 'meeting' and getattr(self,'meeting_probe_identity',None) is not meeting_identity:return
                 self.library_sso_pending=None
                 resume_auto=not allow_login and getattr(self,'library_sso_auto_pending',None)==probe
                 self.library_sso_auto_pending=None
                 current=view.URL()
                 if self.stopping or self.clearing or self.session_generation!=generation or getattr(self,'navigation_generation',0)!=navigation or self.sso_revision!=revision or self.site!=site or not current or str(current.absoluteString())!=url:return
+                output={}
                 try:output=json.loads(str(result)) if error is None else {};state=output.get('state')
                 except (ValueError,AttributeError):state=None
+                if site == 'meeting':
+                    finish_meeting_probe(self, meeting_identity, output if type(output) is dict else {}, error, native_timeout=native_timeout)
+                    if native_timeout or error is not None or state not in {'signed_in','needs_login','continuing','browser_state_failed'}:
+                        self.auth='unknown';self.emit(self.phase,view)
+                        return
                 if state=='browser_state_failed':
                     self.library_auth_probe_url=None;self.auth='unknown';self.emit('failed',view)
                     return
@@ -580,7 +600,12 @@ class CampusBrowser:
                 # 同页面的只读核验完成后，再串行执行被它挡住的自动续跳。
                 if resume_auto and state!='signed_in' and self.sso_attempts.get(site,0)<1:
                     self.resume_sso(view,remaining,revision,allow_login=True)
-            view.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler_(sso_script,{'request':{'allow_login':allow_login}},None,self.automation_world,library_checked)
+            if site == 'meeting':
+                AppHelper.callLater(9,library_checked,None,None,True)
+                try:view.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler_(sso_script,{'request':{'allow_login':allow_login}},None,self.automation_world,library_checked)
+                except Exception as error:library_checked(None,error)
+            else:
+                view.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler_(sso_script,{'request':{'allow_login':allow_login}},None,self.automation_world,library_checked)
             return
         if self.site!='questionnaire':return
         if parts.hostname!='wj.sjtu.edu.cn' or parts.path not in {'/','/questionnaire/list','/user/login'} or self.sso_attempts.get(self.site,0)>=1:return

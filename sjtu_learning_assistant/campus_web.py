@@ -391,6 +391,10 @@ class CampusWebService:
                             session=value.get('session')
                             if isinstance(session,dict):
                                 self.states[profile]['session']={k:v for k,v in session.items() if k in {'state','cached_cookies','encrypted','maximum_age_hours','sso_attempts','key_storage'} and type(v) in (str,int,bool)}
+                            if site == 'meeting':
+                                from .campus_web_session import sanitize_meeting_probe
+                                probe = sanitize_meeting_probe(value.get('meeting_probe'))
+                                if probe:self.states[profile]['meeting_probe'] = probe
                             visibility = value.get('visibility')
                             if visibility in {'visible', 'hidden'}:
                                 self.states[profile]['visibility'] = visibility

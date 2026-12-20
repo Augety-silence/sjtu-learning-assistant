@@ -235,11 +235,13 @@ class WindowsCampusBrowser:
         safe = safe_canvas_address(address, private=self.canvas_private_navigation) if host else ''
         navigation = {'can_go_back': bool(self.core and self.core.CanGoBack),
                       'can_go_forward': bool(self.core and self.core.CanGoForward)}
+        from .campus_web_session import sanitize_meeting_probe
         self._write(dict(phase=phase, site=self.site, host=host or '', url=safe,
             display_url=safe, auth=self.auth, quality=self.quality,
             session=dict(self.session_cache.status(), sso_attempts=sum(self.sso_attempts.values())),
             placement=self.placement, surface_mode=getattr(self, 'surface_mode', 'embedded'), navigation=navigation,
-            visibility='visible' if self.placement in {'embedded', 'detached'} else 'hidden'))
+            visibility='visible' if self.placement in {'embedded', 'detached'} else 'hidden',
+            **({'meeting_probe': sanitize_meeting_probe(getattr(self, 'meeting_probe', None))} if self.site == 'meeting' else {})))
         if phase in {'loaded', 'authenticating', 'failed', 'blocked'} and self.pending_navigation:
             identity, self.pending_navigation = self.pending_navigation, None
             self._reply(identity, {'status': 'ready' if phase == 'loaded' else
@@ -769,18 +771,30 @@ class WindowsCampusBrowser:
             if getattr(self,'library_sso_pending',None)==probe:
                 if allow_login:self.library_sso_auto_pending=probe
                 return
+            from .campus_web_session import meeting_probe_due, begin_meeting_probe, finish_meeting_probe
+            if site == 'meeting' and not allow_login and not meeting_probe_due(self) and getattr(self,'meeting_probe_page',None)==probe:return
             self.library_sso_pending=probe
             self.library_sso_auto_pending=None
+            if site == 'meeting':self.meeting_probe_page=probe
+            meeting_identity = begin_meeting_probe(self, allow_login) if site == 'meeting' else None
+            if site == 'meeting':self.emit(self.phase)
             from .campus_web_session import LIBRARY_SSO_ENTRY_SCRIPT, MEETING_SSO_ENTRY_SCRIPT, meeting_sso_address
             sso_script = MEETING_SSO_ENTRY_SCRIPT if site == 'meeting' else LIBRARY_SSO_ENTRY_SCRIPT
-            def checked(result,error):
+            def checked(result,error,native_timeout=False):
                 if getattr(self,'library_sso_pending',None)!=probe:return
+                if site == 'meeting' and getattr(self,'meeting_probe_identity',None) is not meeting_identity:return
                 self.library_sso_pending=None
                 resume_auto=not allow_login and getattr(self,'library_sso_auto_pending',None)==probe
                 self.library_sso_auto_pending=None
                 if self.stopping or self.clearing or self.session_generation!=generation or self.navigation_generation!=navigation or self.site!=site or self.current_url()!=location:return
+                output={}
                 try:output=json.loads(result) if error is None else {};state=output.get('state')
                 except (ValueError,TypeError,AttributeError):state=None
+                if site == 'meeting':
+                    finish_meeting_probe(self, meeting_identity, output if type(output) is dict else {}, error, native_timeout=native_timeout)
+                    if native_timeout or error is not None or state not in {'signed_in','needs_login','continuing','browser_state_failed'}:
+                        self.auth='unknown';self.emit(self.phase)
+                        return
                 if state=='browser_state_failed':
                     self.library_auth_probe_url=None;self.auth='unknown';self.emit('failed')
                     return
@@ -806,7 +820,12 @@ class WindowsCampusBrowser:
                 # 同页面的只读核验完成后，再串行执行被它挡住的自动续跳。
                 if resume_auto and state!='signed_in' and self.sso_attempts.get(site,0)<1:
                     self.resume_sso(remaining,allow_login=True)
-            self.evaluate_fixed(sso_script,{'allow_login':allow_login},checked,async_body=True)
+            if site == 'meeting':
+                self.schedule(9,lambda:checked(None,None,True))
+                try:self.evaluate_fixed(sso_script,{'allow_login':allow_login},checked,async_body=True)
+                except Exception as error:checked(None,error)
+            else:
+                self.evaluate_fixed(sso_script,{'allow_login':allow_login},checked,async_body=True)
             return
         if self.stopping or self.clearing or self.site != 'questionnaire' or self.sso_attempts.get(self.site, 0): return
         if parts.hostname != 'wj.sjtu.edu.cn' or parts.path not in {'/', '/questionnaire/list', '/user/login'}: return

@@ -94,9 +94,88 @@ def meeting_sso_address(address):
 
 # 当前 /assets/index-558d2dab.js：JSESSIONID 优先、getUserInfo 身份核验、
 # getSsoLoginUrl → jAccount → 官方 /ssologin 回调。仅恢复本业务会话。
+def sanitize_meeting_probe(value):
+    """身份诊断仅含固定阶段、分类和有界数字，绝不透传错误文字或凭据。"""
+    if type(value) is not dict:
+        return {}
+    result = {}
+    enums = {
+        'stage': {'native_pending', 'identity_request', 'identity_response', 'login_address',
+                  'signed_in', 'needs_login', 'continuing', 'browser_state_failed',
+                  'probe_failed', 'native_error', 'native_timeout', 'cooldown'},
+        'result': {'pending', 'signed_in', 'needs_login', 'continuing', 'missing_identity',
+                   'http_error', 'invalid_response', 'rate_limited', 'timeout', 'network_error',
+                   'native_error', 'browser_state_failed'},
+        'native_error_domain': {'WKErrorDomain', 'NSURLErrorDomain', 'other'},
+    }
+    for key, allowed in enums.items():
+        if type(value.get(key)) is str and value[key] in allowed:
+            result[key] = value[key]
+    for key, low, high in (('http_status', 0, 599), ('service_code', 0, 9999),
+                           ('retry_after_seconds', 1, 3600), ('elapsed_ms', 0, 120000),
+                           ('native_error_code', -100000, 100000)):
+        if type(value.get(key)) is int and low <= value[key] <= high:
+            result[key] = value[key]
+    for key in ('allow_login', 'callback_received', 'background_execution_enabled'):
+        if type(value.get(key)) is bool:
+            result[key] = value[key]
+    return result
+
+
+def meeting_probe_due(owner):
+    return time.monotonic() >= getattr(owner, 'meeting_probe_next_at', 0)
+
+
+def begin_meeting_probe(owner, allow_login):
+    identity = object()
+    owner.meeting_probe_identity = identity
+    owner.meeting_probe_started_at = time.monotonic()
+    owner.meeting_probe = sanitize_meeting_probe(dict(stage='native_pending', result='pending',
+        allow_login=allow_login, callback_received=False,
+        background_execution_enabled=getattr(owner, 'meeting_background_execution', False)))
+    return identity
+
+
+def finish_meeting_probe(owner, identity, output, error, *, native_timeout=False):
+    if getattr(owner, 'meeting_probe_identity', None) is not identity:
+        return False
+    state = output.get('state') if type(output) is dict else None
+    value = dict(output.get('probe') or {}) if type(output) is dict and type(output.get('probe')) is dict else {}
+    if native_timeout:
+        value.update(stage='native_timeout', result='timeout')
+    elif error is not None:
+        value.update(stage='native_error', result='native_error')
+        for key in ('domain', 'code'):
+            try:
+                field = getattr(error, key, None)
+                field = field() if callable(field) else field
+            except Exception:
+                field = None
+            if key == 'domain':
+                value['native_error_domain'] = field if type(field) is str and field in {'WKErrorDomain', 'NSURLErrorDomain'} else 'other'
+            elif type(field) is int:
+                value['native_error_code'] = field
+    elif state in {'signed_in', 'needs_login', 'continuing', 'browser_state_failed'}:
+        value.update(stage=state, result=state)
+    elif state != 'probe_failed':
+        value.update(stage='probe_failed', result='invalid_response')
+    value.update(allow_login=getattr(owner, 'meeting_probe', {}).get('allow_login') is True,
+        callback_received=not native_timeout,
+        elapsed_ms=min(120000, max(0, int((time.monotonic() - owner.meeting_probe_started_at) * 1000))),
+        background_execution_enabled=getattr(owner, 'meeting_background_execution', False))
+    owner.meeting_probe = sanitize_meeting_probe(value)
+    delay = owner.meeting_probe.get('retry_after_seconds', 5)
+    owner.meeting_probe_next_at = time.monotonic() + delay if state in {'probe_failed', 'needs_login'} or error is not None or native_timeout else 0
+    return True
+
+
 MEETING_SSO_ENTRY_SCRIPT = r"""
 if(location.origin!=='https://scseat.sjtu.edu.cn')return JSON.stringify(false);
 const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),8000);
+let stage='identity_request',httpStatus=0,serviceCode;
+const failed=(result,retry)=>JSON.stringify({state:'probe_failed',probe:{stage,result,http_status:httpStatus,
+  ...(Number.isInteger(serviceCode)&&serviceCode>=0&&serviceCode<=9999?{service_code:serviceCode}:{}),
+  ...(Number.isInteger(retry)?{retry_after_seconds:retry}:{})}});
 try {
   const initialUrl=location.href;
   const validToken=x=>typeof x==='string'&&x.length>0&&x.length<10000;
@@ -108,12 +187,16 @@ try {
   const read=async(path)=>{
     const headers={Accept:'application/json'};if(validToken(token))headers.Authorization='Bearer '+token;
     const response=await fetch(path,{credentials:'same-origin',redirect:'error',cache:'no-store',signal:controller.signal,headers});
+    httpStatus=response.status;
+    if(response.status===429){const raw=Number(response.headers.get('retry-after'));throw {probeResult:'rate_limited',retry:Number.isFinite(raw)&&raw>0?Math.max(1,Math.min(3600,Math.ceil(raw))):60};}
     if([401,403].includes(response.status))return {code:response.status};
-    if(!response.ok||!response.headers.get('content-type')?.includes('json'))return null;
-    const text=await response.text();if(text.length>65536)return null;
-    try{return JSON.parse(text)}catch{return null}
+    if(!response.ok)throw {probeResult:'http_error'};
+    if(!response.headers.get('content-type')?.includes('json'))throw {probeResult:'invalid_response'};
+    const text=await response.text();if(text.length>65536)throw {probeResult:'invalid_response'};
+    try{return JSON.parse(text)}catch{throw {probeResult:'invalid_response'}}
   };
   const user=await read('/web/appt/index/getUserInfo');
+  stage='identity_response';serviceCode=user?.code;
   if([0,200].includes(user?.code)&&[user.data?.code,user.data?.xgh].some(x=>['string','number'].includes(typeof x)&&String(x).trim().length>0)){
     if(location.href!==initialUrl)return JSON.stringify(false);
     let updated=false;
@@ -122,22 +205,24 @@ try {
     catch{return JSON.stringify({state:'browser_state_failed'});}
     return JSON.stringify({state:'signed_in',browser_state_updated:updated});
   }
-  if(![300,302,401,403].includes(user?.code))return JSON.stringify(false);
+  if(![300,302,401,403].includes(user?.code))return failed([0,200].includes(user?.code)?'missing_identity':'invalid_response');
   if(request?.allow_login!==true)return JSON.stringify({state:'needs_login'});
   // 官方回调还在兑换 code 时只等待，不再次兑换或续跳。
   if(location.pathname==='/ssologin'&&new URL(location.href).searchParams.has('code'))return JSON.stringify({state:'needs_login'});
+  stage='login_address';
   const login=await read('/web/sso/sjtuyy/getSsoLoginUrl?'+new URLSearchParams({url:location.origin}));
-  if(![0,200].includes(login?.code)||typeof login.data!=='string')return JSON.stringify(false);
+  serviceCode=login?.code;
+  if(![0,200].includes(login?.code)||typeof login.data!=='string')return failed('invalid_response');
   const target=new URL(login.data);const query=target.searchParams;
   if(target.origin!=='https://jaccount.sjtu.edu.cn'||target.pathname!=='/oauth2/authorize'||target.username||target.password||target.hash||
       query.getAll('response_type').length!==1||query.get('response_type')!=='code'||
-      query.getAll('redirect_uri').length!==1||query.get('redirect_uri')!=='https://scseat.sjtu.edu.cn/ssologin')return JSON.stringify(false);
+      query.getAll('redirect_uri').length!==1||query.get('redirect_uri')!=='https://scseat.sjtu.edu.cn/ssologin')return failed('invalid_response');
   if(location.href!==initialUrl)return JSON.stringify(false);
   // 仅明确失效的会议室 token；旧 JSESSIONID 会使官方回调错误地略过 code。
   try {localStorage.removeItem('token');sessionStorage.removeItem('token');
     document.cookie='JSESSIONID=; Max-Age=0; Path=/; Secure; SameSite=Lax';}catch{return JSON.stringify(false);}
   return JSON.stringify({state:'continuing',address:target.href});
-} catch{return JSON.stringify(false);} finally{clearTimeout(timer);}
+} catch(error){return failed(error?.probeResult|| (controller.signal.aborted?'timeout':'network_error'),error?.retry);} finally{clearTimeout(timer);}
 """
 
 

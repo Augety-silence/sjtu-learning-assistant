@@ -5026,7 +5026,10 @@ class DashboardService:
         """AI 状态查询只读既有进度，不构造 worker、启动扫描或接续模型请求。"""
         settings = self._effective_settings()
         result = dict(readonly=True, status='ready', md=None, transcripts=None, asr=None,
-                      issues=[], updated_at=self.now().isoformat())
+                      issues=[], updated_at=self.now().isoformat(),
+                      evidence_limits=dict(observation='single_snapshot', activity_change_verified=False,
+                          worker_health_verified=False,
+                          counting_note='单次本地快照，未验证worker健康或进度变化；running仅为队列报告，不能据此保证正在推进或没卡死。等待/失败状态也不等于已核卡死。'))
         try:
             progress = self.markdown_sync_progress()
             result['md'] = dict(courses=self._knowledge_progress_group(progress.get('courses')),
@@ -5035,6 +5038,7 @@ class DashboardService:
                 current={key: self._knowledge_progress_code(item) for key, item in progress.get('current', {}).items()
                          if key in {'status', 'phase'} and item is not None},
                 recoveries=[])
+            result['md']['current'].update(kind='worker_phase_snapshot', scope='course_summary_worker')
             result['transcripts'] = self._knowledge_progress_group(progress.get('transcripts'))
             if result['md']['courses'] is not None:
                 result['md']['courses']['scope'] = 'local_course_files'
@@ -5111,7 +5115,9 @@ class DashboardService:
             scope='all_registered', scope_applied=False,
             counts=None, counts_complete=False, jobs_preview=[], issues=[], coverage_complete=False,
             remote_verified=False,
-            counting_note='仅本机已登记录播ASR任务及已有worker状态，与字幕MD分开计数；coverage_complete=false时漏录数量未知。counts.completed为本地任务完成，remote_verified=false时不能据此宣称远端任务均已完成。')
+            counts_scope='registered_jobs_in_scope', gap_scope='registered_jobs_only',
+            total_recordings=None, missing_recordings=None, unobserved_sources='unknown',
+            counting_note='仅已登记且在scope内的ASR任务；counts_complete只表示这些计数完整，不证明学校录播全量或扫描完整。completed为本地任务完成；skipped_source_text为已有文本而跳过ASR，不计为ASR执行完成；requests为请求次数。coverage_complete=false时未扫描来源和漏录数未知，已登记等待项不能称为唯一缺口；remote_verified=false时不能保证远端全部完成。')
         coverage = getattr(self, '_recording_asr_coverage', {})
         coverage = coverage if type(coverage) is dict else {}
         result['coverage'] = {key: coverage[key] for key in ('total_courses', 'scanned_courses', 'missing_sources')
