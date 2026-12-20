@@ -1,6 +1,7 @@
 """本轮课程检索证据状态；目录、综合页和原始 MD 分别记账。"""
 from __future__ import annotations
 
+import hashlib
 import re
 
 from .tools import AgentToolError
@@ -42,6 +43,27 @@ class KnowledgeRoute:
         self.evidence = KnowledgeEvidence()
         self.targeted_sources = set()
         self.targeted_maps = {}
+        self.target_question = ''
+        self.course_queries = {}
+        self.raw_sections = {}
+
+    def bind_target(self, question):
+        self.target_question = question
+        self.engaged = True
+
+    def matches_target(self, result):
+        if not self.target_question:
+            return True
+        scope = (result.get('term_id'), result.get('course_id'))
+        course = self.courses.get(scope, self.catalogs.get(scope, {}))
+        name = (result.get('course_name') or result.get('course') or course.get('name')
+                or course.get('course_name') or course.get('course'))
+        if not isinstance(name, str) or not name:
+            return False
+        aliases = [name, re.split(r'与|和|[（(]', name, maxsplit=1)[0]]
+        return (any(len(alias) >= 2 and alias.casefold() in self.target_question.casefold() for alias in aliases)
+                or any(query.casefold() in self.target_question.casefold() and query.casefold() in name.casefold()
+                       for query in self.course_queries.get(scope, ()) if len(query) >= 2))
 
     def query_terms(self, question):
         text = question.casefold()
@@ -144,7 +166,7 @@ class KnowledgeRoute:
         return content if '考试范围' in content else content.rstrip() + '\n\n' + note
 
     def observe(self, name, args, result):
-        if not self.enabled:
+        if not self.enabled and not self.target_question:
             return
         if result.get("error"):
             if name == "browse_knowledge_wiki" and result.get("category") == "knowledge_unavailable":
@@ -154,16 +176,23 @@ class KnowledgeRoute:
             return
         if name == "list_courses":
             for item in result.get("items", []):
-                self.courses[(item.get("term_id"), item.get("course_id"))] = item
+                scope = (item.get("term_id"), item.get("course_id"))
+                self.courses[scope] = item
+                if isinstance(args.get('query'), str) and args['query'].strip():
+                    self.course_queries.setdefault(scope, set()).add(args['query'].strip())
         elif name == "browse_knowledge_wiki":
             if not args.get("page_id"):
                 for item in result.get("items", []):
                     scope = (item.get("term_id"), item.get("course_id"))
+                    if self.target_question and not self.matches_target(item):
+                        continue
                     if all(scope):
                         self.catalogs[scope] = item
                         if args.get("course_id") == scope[1] and args.get("term_id") == scope[0]:
                             self.located.add(scope)
             elif result.get("text", "").strip():
+                if not self.matches_target(result):
+                    return
                 self.engaged = True
                 scope = (result.get("term_id"), result.get("course_id"))
                 identity = result.get("id")
@@ -189,10 +218,26 @@ class KnowledgeRoute:
                     for identity in result.get("source_ids", []):
                         self.sources[identity] = (scope, result.get("source_sha256", {}).get(identity))
         elif name == "read_compiled_knowledge":
+            if not self.matches_target(result):
+                return
             self.engaged = True
             if result.get("read_status") == "ready" and result.get("text", "").strip():
                 self.reads[result.get("id")] = result
                 self.evidence.record(result)
+        elif name == 'read_course_file_text' and self.target_question:
+            if result.get('status') != 'ready' or not result.get('text', '').strip() or not self.matches_target(result):
+                return
+            text = result['text']
+            identity = 'course-file:' + str(result.get('source_id')) + ':' + str(result.get('start_page'))
+            complete = result.get('start_page') == 1 and result.get('next_page') is None and not any(
+                result.get(key) for key in ('page_text_clipped', 'document_truncated', 'context_truncated'))
+            section = f"原课程文件第 {result.get('start_page')}–{result.get('end_page')} 页（本轮已读）"
+            original = dict(id=identity, text=text, offset=0, total_chars=len(text) + (0 if complete else 1),
+                content_sha256=hashlib.sha256(text.encode()).hexdigest(), course_name=result.get('course'),
+                citation='原课程文件/' + str(result.get('name') or result.get('source_id')), section=section)
+            self.reads[identity] = original
+            self.raw_sections[identity] = section
+            self.evidence.record(original)
         elif name == "search_compiled_knowledge" and args.get("query"):
             self.engaged = True
             reason = result.get("fallback_reason") or args.get("fallback_reason", "wiki_tool_unavailable")
@@ -207,6 +252,11 @@ class KnowledgeRoute:
                     self.failures[item.get("id")] = reason
 
     def guard(self, name, args):
+        if self.target_question and name in {'browse_knowledge_wiki', 'search_compiled_knowledge'} and args.get('course_id'):
+            scope = (args.get('term_id'), args.get('course_id'))
+            known = self.courses.get(scope, self.catalogs.get(scope))
+            if known and not self.matches_target(dict(term_id=scope[0], course_id=scope[1])):
+                raise AgentToolError('所选课程不属于最新问题；请重新定位当前课程并读取其原始正文。', category='knowledge_route', retryable=True)
         if not self.enabled or name not in {"browse_knowledge_wiki", "read_compiled_knowledge", "search_compiled_knowledge"}:
             return
         if name == "browse_knowledge_wiki" and not args.get("page_id") and not args.get("course_id"):
@@ -286,9 +336,11 @@ class KnowledgeRoute:
                 and covered(self.topic_ranges.get(identity, []), page.get("total_topics", len(page.get("topics", [])))))
 
     def missing(self):
-        if not self.enabled or not self.engaged:
+        if self.target_question and not self.reads:
+            return '本轮尚未读取原始 MD 或课程文件正文，未核实最新问题对应课程；旧课程、目录或历史助手回答不能代替当前来源。'
+        if (not self.enabled and not self.target_question) or not self.engaged:
             return ""
-        if "read_compiled_knowledge" not in self.available:
+        if "read_compiled_knowledge" not in self.available and not (self.target_question and 'read_course_file_text' in self.available):
             return "当前助手没有原始 MD 读取权限，不能以 Wiki 目录或综合页声称已核验；请启用课程正文读取工具。"
         if not self.reads:
             return "本轮尚未读取原始 MD 正文，不能以 Wiki 综合页或目录声称查证。"
@@ -315,7 +367,8 @@ class KnowledgeRoute:
         return ""
 
     def citations(self):
-        return self.evidence.citations()
+        return [dict(item, section=self.raw_sections[item['id']]) if item['id'] in self.raw_sections else item
+                for item in self.evidence.citations()]
 
     def complete_for_answer(self):
         if not self.enabled or not self.engaged or not self.sources or self.missing():

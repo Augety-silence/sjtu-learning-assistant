@@ -759,7 +759,7 @@ class WindowsCampusBrowser:
 
     def resume_sso(self, remaining=40, *, allow_login=None):
         parts = urlsplit(self.current_url())
-        if self.site in {'library_seat','library_space'}:
+        if self.site in {'library_seat','library_space','meeting'}:
             if self.stopping or self.clearing or parts.hostname!=urlsplit(SITES[self.site][1]).hostname:return
             location=self.current_url()
             if getattr(self,'library_auth_probe_url',None)==location:return
@@ -771,7 +771,8 @@ class WindowsCampusBrowser:
                 return
             self.library_sso_pending=probe
             self.library_sso_auto_pending=None
-            from .campus_web_session import LIBRARY_SSO_ENTRY_SCRIPT
+            from .campus_web_session import LIBRARY_SSO_ENTRY_SCRIPT, MEETING_SSO_ENTRY_SCRIPT, meeting_sso_address
+            sso_script = MEETING_SSO_ENTRY_SCRIPT if site == 'meeting' else LIBRARY_SSO_ENTRY_SCRIPT
             def checked(result,error):
                 if getattr(self,'library_sso_pending',None)!=probe:return
                 self.library_sso_pending=None
@@ -794,7 +795,7 @@ class WindowsCampusBrowser:
                         return
                 if state=='continuing' and allow_login:
                     address=output.get('address');target=urlsplit(address) if type(address) is str else None
-                    if target and target.scheme=='https' and target.hostname==parts.hostname and target.port in {None,443} and not target.username and not target.password and target.path=='/authcenter/toLoginPage':
+                    if (meeting_sso_address(address) if site == 'meeting' else target and target.scheme=='https' and target.hostname==parts.hostname and target.port in {None,443} and not target.username and not target.password and target.path=='/authcenter/toLoginPage'):
                         try:self.core.Navigate(address)
                         except Exception:return
                         self.sso_attempts[site]=1
@@ -805,7 +806,7 @@ class WindowsCampusBrowser:
                 # 同页面的只读核验完成后，再串行执行被它挡住的自动续跳。
                 if resume_auto and state!='signed_in' and self.sso_attempts.get(site,0)<1:
                     self.resume_sso(remaining,allow_login=True)
-            self.evaluate_fixed(LIBRARY_SSO_ENTRY_SCRIPT,{'allow_login':allow_login},checked,async_body=True)
+            self.evaluate_fixed(sso_script,{'allow_login':allow_login},checked,async_body=True)
             return
         if self.stopping or self.clearing or self.site != 'questionnaire' or self.sso_attempts.get(self.site, 0): return
         if parts.hostname != 'wj.sjtu.edu.cn' or parts.path not in {'/', '/questionnaire/list', '/user/login'}: return
@@ -820,7 +821,7 @@ class WindowsCampusBrowser:
 
     def probe_status(self):
         if self.stopping or self.clearing or self.phase not in {'loaded', 'authenticating'}: return
-        if self.site in {'library_seat','library_space'}:
+        if self.site in {'library_seat','library_space','meeting'}:
             if not self.rpc_busy:self.resume_sso(allow_login=False)
             return
         if self.site == 'canvas':
@@ -1123,7 +1124,7 @@ class WindowsCampusBrowser:
             if site not in SITES: return
             if site == self.site and self.current_url():
                 # 父进程已置 opening；同页打开也须回报当前状态，并只恢复一次过期会话。
-                recover = (site in {'library_seat','library_space'} and self.phase == 'loaded'
+                recover = (site in {'library_seat','library_space','meeting'} and self.phase == 'loaded'
                     and urlsplit(self.current_url()).hostname == urlsplit(SITES[site][1]).hostname)
                 if recover:
                     self.sso_attempts.pop(site,None)

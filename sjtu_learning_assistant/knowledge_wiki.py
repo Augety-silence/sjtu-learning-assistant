@@ -195,7 +195,8 @@ class CourseWiki:
                 status = "failed" if current and record.get("status") == "failed" else "pending"
             statuses[status] += 1
         return {"available": True, **result, "courses_by_status": statuses, "stale_courses": stale,
-                "issues": sorted(set(issues)), "counting_note": "发布按当前来源核验，partial不代表构建完成；stale旧页面保留但不用于当前检索。"}
+                "kind": "current_source_publication", "scope": "current_catalog",
+                "issues": sorted(set(issues)), "counting_note": "发布按当前目录去重后的课程来源核验；published_courses包含partial，completed_courses仅该课程当前来源全部已发布。covered_sources/total_sources是发布覆盖，不是编译或转录完成率；全局计数不能证明某门课完成。catalog_complete=false时全库分母未知；stale旧页面保留但不用于当前检索。"}
 
     def recover_publications(self, *, only: str = "", cancelled: Callable = lambda: False) -> dict:
         """调用方持有输出锁；只从当前指纹下已独立审校的批次恢复发布，不调用模型。"""

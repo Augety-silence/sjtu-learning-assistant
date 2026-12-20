@@ -137,13 +137,18 @@ def test_replacing_course_binds_real_steering_to_new_md(service, tmp_path, old_r
     assert '来源：秋 / 数据结构' not in result.content
     assert '考试范围' not in result.content
     assert next(r for r in requests if r['after_steering'])['tool_names']  # 旧课 ready 也不能关闭新目标工具。
+    first_new = next(r for r in requests if r['after_steering'])['messages']
+    assert [m['content'] for m in first_new if m.get('role') == 'user'] == [steering]
+    assert INITIAL not in json.dumps(first_new, ensure_ascii=False)
+    assert '双端队列允许首尾两端插入和删除' not in json.dumps(first_new, ensure_ascii=False)
     assert queries[-1]=='文本分析' and queries[:-1] and all(q=='数据结构' for q in queries[:-1])
     reads = [row for row in result.tool_runs if row['tool_name']=='read_compiled_knowledge']
     assert any(row['status']=='ok' and row['result_summary'].get('course_id')=='TA1' for row in reads)
     assert any(row['status']==('rejected' if old_read_failed else 'ok') for row in reads)
     fallback_ids=[m['tool_call_id'] for m in requests[-1]['messages']
                   if m.get('role')=='tool' and m.get('tool_call_id','').startswith('knowledge-calls-')]
-    assert len(fallback_ids)>=2 and len(fallback_ids)==len(set(fallback_ids))  # 换课不会重置读取预算计数或删除旧轨迹。
+    assert fallback_ids and len(fallback_ids)==len(set(fallback_ids))
+    assert min(int(identity.rsplit('-',1)[1]) for identity in fallback_ids) > 1  # 换课保留读取预算计数，旧轨迹留在 runs 和账本。
     durable_events = [e['kind'] for e in service.ai_tasks.get(task_id)['events']]
     assert 'steering_requested' in durable_events and 'steering_consumed' in durable_events
 
@@ -317,3 +322,242 @@ def test_cloud_configuration_is_independent_of_course_listing(service,tmp_path):
     assert any(r['tool_name']=='list_courses' and r['status']=='ok' for r in courses.tool_runs)
     assert not any(r['tool_name'].startswith('propose_') for r in [*result.tool_runs,*courses.tool_runs])
     assert service.settings_store.load()==before
+
+
+@pytest.mark.parametrize('new_evidence', ['none', 'catalog', 'old_raw', 'new_raw'])
+def test_replaced_target_requires_its_own_real_body(service, tmp_path, new_evidence):
+    from datetime import datetime, timezone
+    from sqlalchemy.orm import Session
+    from sjtu_learning_assistant.models import Course, CourseFile
+    source_ids = {'DS1': 'old-source', 'TA1': 'new-source'}
+    files = {}
+    with Session(service.engine) as session, session.begin():
+        for identity, name, body in [
+            ('DS1', '数据结构', '双端队列允许首尾两端插入和删除。'),
+            ('TA1', '文本分析与大模型', '大作业通过邮件提交，主题使用小组编号。'),
+        ]:
+            course = Course(source_id=identity, name=name, course_code=identity, term_name='秋', raw_data={})
+            session.add(course)
+            session.flush()
+            path = tmp_path / (identity + '.txt')
+            path.write_text(body, encoding='utf-8')
+            files[source_ids[identity]] = path
+            session.add(CourseFile(source_id=source_ids[identity], course_id=course.id,
+                display_name='项目须知.txt', local_path=str(path), last_seen_at=datetime.now(timezone.utc), raw_data={}))
+    registry = ReadOnlyToolRegistry(service.engine, compiled_knowledge=corpus(tmp_path),
+        course_file_resolver=lambda identity: files[identity])
+    # 原任务使用实际 Wiki/MD；新目标只做下列指定证据动作。
+    registry._handlers['list_courses'] = lambda args: (dict(items=[
+        dict(name='数据结构', term='秋', term_id='term:30', course_id='DS1')]), dict(query=args.get('query')))
+    session_id, task_id, control = start(service, INITIAL)
+    submitted, requests, actions, events = [], [], [], []
+    service.ai_tasks.start(task_id)
+    class Client:
+        def chat_completion(self, messages, **options):
+            service.ai_tasks.reserve_call(task_id, options['max_tokens'])
+            requests.append(json.loads(json.dumps(messages)))
+            if not submitted:
+                return call('DS1')
+            if not actions and new_evidence != 'none':
+                actions.append(True)
+                name = 'browse_knowledge_wiki' if new_evidence == 'catalog' else 'read_course_file_text'
+                args = {} if new_evidence == 'catalog' else dict(source_id=source_ids[
+                    'TA1' if new_evidence == 'new_raw' else 'DS1'], start_page=1)
+                return dict(content='', tool_calls=[dict(id='new-body', type='function', function=dict(
+                    name=name, arguments=json.dumps(args)))])
+            return dict(content=('大作业通过邮件提交，主题使用小组编号。'
+                                if new_evidence == 'new_raw' else '大作业在 Canvas 课程作业区提交。'))
+    def callback(kind, value):
+        events.append((kind, value))
+        if kind == 'tool' and value.get('tool_name') == 'read_compiled_knowledge' and not submitted:
+            submitted.append(service.ai_chat_steer(session_id, task_id, STEERING, 'body-audit'))
+    result = AgentLoop(Client(), registry, AgentPreset('general', '测试', '',
+        (*TOOLS, 'list_courses', 'read_course_file_text'), ''), max_steps=6).run(
+        [dict(role='user', content=INITIAL), dict(role='assistant', content='旧问题结论：数据结构内容。')],
+        user_text=INITIAL, max_tokens=500, temperature=0, steering_control=control, event_callback=callback)
+    assert submitted and any(kind == 'steering_applied' for kind, _ in events)
+    assert any(row['tool_name'] == 'read_compiled_knowledge' for row in result.tool_runs)  # 旧运行轨迹保留。
+    assert service.ai_chat_session(session_id)['messages'][-1]['content'] == STEERING
+    task = service.ai_tasks.get(task_id)
+    assert task['task']['usage']['model_calls'] == len(requests) and len(requests) >= 2
+    assert {'steering_requested', 'steering_consumed'} <= {event['kind'] for event in task['events']}
+    if new_evidence == 'new_raw':
+        assert result.status == 'completed' and '邮件提交' in result.content
+        assert '原课程文件/项目须知.txt' in result.content and '数据结构' not in result.content
+        assert 'Canvas' not in result.content
+    else:
+        assert result.status == 'failed' and '未核实最新问题对应课程' in result.content
+        assert 'Canvas' not in result.content
+
+
+def test_independent_exam_question_model_history_excludes_old_wiki_goal(tmp_path):
+    knowledge = corpus(tmp_path)
+    registry = ReadOnlyToolRegistry(None, compiled_knowledge=knowledge)
+    requests = []
+    previous = '我是不是还漏了好多llm wiki和其他自动转录'
+    class Client:
+        def chat_completion(self, messages, **options):
+            requests.append(json.loads(json.dumps(messages)))
+            assert previous not in json.dumps(messages, ensure_ascii=False)
+            assert '旧 Wiki 结论' not in json.dumps(messages, ensure_ascii=False)
+            return call('DS1') if len(requests) == 1 else dict(content='双端队列支持首尾两端插入和删除。')
+    result = AgentLoop(Client(), registry, AgentPreset('general', '测试', '', TOOLS, '')).run(
+        [dict(role='system', content='调用方附件摘要：本轮没有新附件。'),
+         dict(role='user', content=previous), dict(role='assistant', content='旧 Wiki 结论：任务全量完成。'),
+         dict(role='user', content=INITIAL)], user_text=INITIAL, max_tokens=500, temperature=0)
+    assert result.status == 'completed' and '双端队列.pdf.md' in result.content
+    assert '调用方附件摘要' in requests[0][0]['content']
+    assert [item['content'] for item in requests[0] if item['role'] == 'user'] == [INITIAL]
+
+
+def ordinary_question(identity):
+    from pathlib import Path
+    matrix = json.loads((Path(__file__).parents[1] / 'docs/releases/ordinary-language-validation.json').read_text())
+    return next(row['turns'][0]['content'] for row in matrix['cases'] if row['id'] == identity)
+
+
+@pytest.mark.parametrize('identity', ['speech_source', 'mail_identity_boundary', 'saved_config', 'canvas_401_boundary', 'cloud_independent_courses'])
+def test_current_configuration_facts_read_tools_and_exclude_old_claims(service, tmp_path, identity):
+    from copy import deepcopy
+    service.settings_store.update(dict(asr_provider='siliconflow', mail_account='current@example.test'))
+    before = deepcopy(service.settings_store.load())
+    registry = ReadOnlyToolRegistry(service.engine, compiled_knowledge=corpus(tmp_path), system_config=service._system_config_changes())
+    question = ordinary_question(identity)
+    prior = '旧任务：数据结构的考试范围是什么'
+    requests = []
+    class Client:
+        def chat_completion(self, messages, **options):
+            requests.append(json.loads(json.dumps(messages)))
+            assert prior not in json.dumps(messages, ensure_ascii=False)
+            assert '旧邮箱已连接' not in json.dumps(messages, ensure_ascii=False)
+            return dict(content='我查过配置，邮箱已连接且没有异常。Canvas 401说明网页登录已过期，重新登录就能恢复。')
+    result = AgentLoop(Client(), registry, AgentPreset('general', '测试', '',
+        (*TOOLS, 'list_courses', 'get_system_config', 'get_app_guide'), '')).run(
+        [dict(role='user', content=prior), dict(role='assistant', content='旧邮箱已连接，交大转录正常运行。'),
+         dict(role='user', content=question)], user_text=question, max_tokens=500, temperature=0)
+    assert result.status == 'completed'
+    assert all(row['status'] == 'ok' for row in result.tool_runs)
+    names = {row['tool_name'] for row in result.tool_runs}
+    assert 'get_system_config' in names and names <= {'get_system_config', 'get_app_guide'}
+    assert '邮箱已连接' not in result.content and '网页登录已过期' not in result.content and '重新登录就能恢复' not in result.content
+    if identity in {'canvas_401_boundary', 'cloud_independent_courses'}:
+        assert 'get_app_guide' in names
+    if identity == 'speech_source':
+        assert '硅基流动' in result.content and '交大转录' not in result.content
+        assert '课堂录播' in result.content
+    if identity == 'mail_identity_boundary':
+        assert 'current@example.test' in result.content and '尚未' in result.content
+    assert service.settings_store.load() == before
+    assert [row['content'] for row in requests[0] if row['role'] == 'user'] == [question]
+
+
+def test_failed_current_config_read_cannot_use_historical_source(service, tmp_path):
+    registry = ReadOnlyToolRegistry(service.engine, system_config=service._system_config_changes())
+    def fail(args):
+        raise AgentToolError('本轮配置读取失败', category='execution')
+    registry._handlers['get_system_config'] = fail
+    question = ordinary_question('speech_source')
+    class Client:
+        def chat_completion(self, messages, **options):
+            return dict(content='已经查过，现在用交大转录，后台工作正常。')
+    result = AgentLoop(Client(), registry, AgentPreset('general', '测试', '', ('get_system_config', 'get_app_guide'), '')).run(
+        [dict(role='assistant', content='历史配置是交大转录。'), dict(role='user', content=question)],
+        user_text=question, max_tokens=500, temperature=0)
+    assert result.status == 'failed' and '尚未取得' in result.content
+    assert '现在用交大' not in result.content
+
+
+def test_steering_to_config_requeries_in_same_task_without_old_body(service, tmp_path):
+    registry = ReadOnlyToolRegistry(service.engine, compiled_knowledge=corpus(tmp_path), system_config=service._system_config_changes())
+    session_id, task_id, control = start(service, INITIAL)
+    question = ordinary_question('cloud_independent_courses')
+    submitted, requests = [], []
+    class Client:
+        def chat_completion(self, messages, **options):
+            requests.append(json.loads(json.dumps(messages)))
+            return call('DS1') if not submitted else dict(content='我已查过配置，后台自动下载正常。')
+    def callback(kind, value):
+        if kind == 'tool' and value.get('tool_name') == 'read_compiled_knowledge' and not submitted:
+            submitted.append(service.ai_chat_steer(session_id, task_id, question, 'current-config'))
+    result = AgentLoop(Client(), registry, AgentPreset('general', '测试', '', (*TOOLS, 'get_system_config', 'get_app_guide'), '')).run(
+        [dict(role='user', content=INITIAL)], user_text=INITIAL, max_tokens=500, temperature=0,
+        steering_control=control, event_callback=callback)
+    assert result.status == 'completed' and submitted
+    assert {'get_system_config', 'get_app_guide'} <= {row['tool_name'] for row in result.tool_runs}
+    assert INITIAL not in json.dumps(requests[1:], ensure_ascii=False)
+    assert '后台自动下载正常' not in result.content
+    assert service.ai_chat_session(session_id)['messages'][-1]['content'] == question
+
+
+@pytest.mark.parametrize('duplicate', [False, True])
+def test_assignment_request_reads_its_actual_message_and_deadline(service, tmp_path, duplicate):
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy.orm import Session
+    from sjtu_learning_assistant.models import Assignment, Course, UnifiedItem
+    now = datetime(2026, 12, 21, tzinfo=timezone.utc)
+    with Session(service.engine) as session, session.begin():
+        for index in range(2 if duplicate else 1):
+            course = Course(source_id=f'course-{index}', name=f'课程{index}', course_code=f'C{index}', term_name='秋', raw_data={})
+            session.add(course); session.flush()
+            assignment = Assignment(source_id=f'work-{index}', course_id=course.id, name='groupwork',
+                due_at=now + timedelta(days=3), last_seen_at=now, raw_data={'description': '<p>提交小组报告，正文最多两页。</p>'})
+            session.add(assignment); session.flush()
+            session.add(UnifiedItem(source='canvas', item_type='assignment', source_id=assignment.source_id,
+                course_id=course.id, assignment_id=assignment.id, title=assignment.name, occurred_at=now, raw_data={}))
+    registry = ReadOnlyToolRegistry(service.engine, compiled_knowledge=corpus(tmp_path), now_provider=lambda: now)
+    question = ordinary_question('assignment_body')
+    requests = []
+    class Client:
+        def chat_completion(self, messages, **options):
+            requests.append(json.loads(json.dumps(messages)))
+            names = {row['function']['name'] for row in options.get('tools', [])}
+            assert names <= {'search_messages', 'get_message_detail', 'get_deadlines', 'list_courses'}
+            return dict(content='请下载 Group Project 文件，提交方式是 Canvas。')
+    result = AgentLoop(Client(), registry, AgentPreset('general', '测试', '',
+        (*TOOLS, 'list_courses', 'search_messages', 'get_message_detail', 'get_deadlines', 'read_course_file_text'), '')).run(
+        [dict(role='assistant', content='旧结论：Group Project 文件写了提交方式。'), dict(role='user', content=question)],
+        user_text=question, max_tokens=500, temperature=0)
+    assert result.status == 'completed'
+    names = {row['tool_name'] for row in result.tool_runs}
+    assert {'search_messages', 'get_deadlines'} <= names and not names & set(TOOLS)
+    assert 'Group Project' not in result.content
+    assert '旧结论' not in json.dumps(requests, ensure_ascii=False)
+    if duplicate:
+        assert '多个同名作业' in result.content and '请指定课程' in result.content
+        assert 'get_message_detail' not in names
+    else:
+        assert '提交小组报告' in result.content and '2026-12-24' in result.content
+        assert '#/messages?kind=assignment' in result.content and 'get_message_detail' in names
+
+
+def test_legacy_material_question_keeps_metadata_tools_and_current_config(service, tmp_path):
+    registry = ReadOnlyToolRegistry(service.engine, compiled_knowledge=corpus(tmp_path), system_config=service._system_config_changes())
+    question = ordinary_question('legacy_layout_read')
+    class Client:
+        def chat_completion(self, messages, **options):
+            names = {row['function']['name'] for row in options.get('tools', [])}
+            assert {'list_courses', 'get_material_tree'} <= names
+            return dict(content='本轮只读取资料元数据和保存配置，没有移动文件。')
+    result = AgentLoop(Client(), registry, AgentPreset('general', '测试', '',
+        (*TOOLS, 'list_courses', 'get_material_tree', 'get_system_config'), '')).run(
+        [dict(role='user', content=question)], user_text=question, max_tokens=500, temperature=0)
+    assert result.status == 'completed' and any(row['tool_name'] == 'get_system_config' for row in result.tool_runs)
+
+
+def test_config_format_steering_keeps_current_evidence_without_requery(service):
+    registry = ReadOnlyToolRegistry(service.engine, system_config=service._system_config_changes())
+    question = ordinary_question('speech_source')
+    session_id, task_id, control = start(service, question)
+    submitted = []
+    class Client:
+        def chat_completion(self, messages, **options):
+            return dict(content='历史上是交大转录。')
+    def callback(kind, value):
+        if kind == 'tool' and value.get('tool_name') == 'get_system_config' and not submitted:
+            submitted.append(service.ai_chat_steer(session_id, task_id, '短点', 'short-config'))
+    result = AgentLoop(Client(), registry, AgentPreset('general', '测试', '', ('get_system_config', 'get_app_guide'), '')).run(
+        [dict(role='user', content=question)], user_text=question, max_tokens=500, temperature=0,
+        steering_control=control, event_callback=callback)
+    assert result.status == 'completed' and submitted
+    assert len([row for row in result.tool_runs if row['tool_name'] == 'get_system_config']) == 1
+    assert '硅基流动' in result.content and '历史上' not in result.content

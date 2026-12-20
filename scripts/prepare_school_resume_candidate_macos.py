@@ -46,6 +46,7 @@ TEST_PREFIXES = (
     "test_ordinary_language_suite",
     "test_ordinary_evidence_privacy",
     "test_ordinary_browser_contexts", "test_knowledge_progress_provider",
+    "test_steering_knowledge_binding", "test_knowledge_answer_evidence",
     "test_campus_library_retry_intent",
     "test_facilities_agent_integration",
     "test_assistant_local_api",
@@ -331,9 +332,12 @@ def main() -> int:
     parser.add_argument("--frontend-from", type=Path)
     parser.add_argument("--backend-from", type=Path, help="仅指定四文件变化时复用已验收完整后端，重跑座位门禁")
     parser.add_argument("--bundle-from", type=Path, help="复用同一已验收App，仅替换图书馆JS资源并完整签名/原生检查")
+    parser.add_argument("--full-backend", action="store_true", help="运行完整本地 Python 回归，含历史问题与本轮新能力测试")
     parser.add_argument("--frontend-workers", type=int, choices=(1, 2), default=2)
     parser.add_argument("--phase", choices=("prepare", "gates", "build", "native"), default="prepare")
     args = parser.parse_args()
+    if args.full_backend and args.backend_from is not None:
+        parser.error("完整后端回归不能复用既有后端结果。")
     if args.backend_from is not None and args.phase != "gates":
         parser.error("backend-from仅用于已准备候选的gates阶段。")
     if args.bundle_from is not None and args.phase != "build":
@@ -405,7 +409,8 @@ def main() -> int:
             for name, command in commands:
                 run_step(manifest, evidence, name, command, source, env)
         tests = sorted(path.relative_to(source).as_posix() for path in (source / "tests").iterdir()
-                       if path.suffix == ".py" and path.name.startswith(TEST_PREFIXES))
+                       if path.suffix == ".py" and (args.full_backend or path.name.startswith(TEST_PREFIXES)))
+        manifest["backend_scope"] = "full" if args.full_backend else "related"
         if not tests:
             raise ValueError("后端必要门禁用例缺失。")
         if args.backend_from is not None:

@@ -75,6 +75,72 @@ try {
 """
 
 
+def meeting_sso_address(address):
+    """仅接受当前官网签发的 jAccount code 授权及固定会议室回调。"""
+    from urllib.parse import urlsplit, parse_qs
+    if type(address) is not str or len(address) > 8000:
+        return False
+    try:
+        target = urlsplit(address)
+        query = parse_qs(target.query)
+        return (target.scheme == 'https' and target.hostname == 'jaccount.sjtu.edu.cn'
+                and target.port in {None, 443} and not target.username and not target.password
+                and target.path == '/oauth2/authorize' and not target.fragment
+                and query.get('response_type') == ['code']
+                and query.get('redirect_uri') == ['https://scseat.sjtu.edu.cn/ssologin'])
+    except ValueError:
+        return False
+
+
+# 当前 /assets/index-558d2dab.js：JSESSIONID 优先、getUserInfo 身份核验、
+# getSsoLoginUrl → jAccount → 官方 /ssologin 回调。仅恢复本业务会话。
+MEETING_SSO_ENTRY_SCRIPT = r"""
+if(location.origin!=='https://scseat.sjtu.edu.cn')return JSON.stringify(false);
+const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),8000);
+try {
+  const initialUrl=location.href;
+  const validToken=x=>typeof x==='string'&&x.length>0&&x.length<10000;
+  let cookieToken;
+  try {const row=document.cookie.split(';').map(x=>x.trim()).find(x=>x.startsWith('JSESSIONID='));
+    if(row)cookieToken=decodeURIComponent(row.slice('JSESSIONID='.length));} catch {}
+  let token;
+  try {token=validToken(cookieToken)?cookieToken:localStorage.getItem('token')||sessionStorage.getItem('token');}catch{}
+  const read=async(path)=>{
+    const headers={Accept:'application/json'};if(validToken(token))headers.Authorization='Bearer '+token;
+    const response=await fetch(path,{credentials:'same-origin',redirect:'error',cache:'no-store',signal:controller.signal,headers});
+    if([401,403].includes(response.status))return {code:response.status};
+    if(!response.ok||!response.headers.get('content-type')?.includes('json'))return null;
+    const text=await response.text();if(text.length>65536)return null;
+    try{return JSON.parse(text)}catch{return null}
+  };
+  const user=await read('/web/appt/index/getUserInfo');
+  if([0,200].includes(user?.code)&&[user.data?.code,user.data?.xgh].some(x=>['string','number'].includes(typeof x)&&String(x).trim().length>0)){
+    if(location.href!==initialUrl)return JSON.stringify(false);
+    let updated=false;
+    try {if(validToken(token)){for(const storage of [localStorage,sessionStorage]){
+      if(storage.getItem('token')!==token){storage.setItem('token',token);updated=true;}}}}
+    catch{return JSON.stringify({state:'browser_state_failed'});}
+    return JSON.stringify({state:'signed_in',browser_state_updated:updated});
+  }
+  if(![300,302,401,403].includes(user?.code))return JSON.stringify(false);
+  if(request?.allow_login!==true)return JSON.stringify({state:'needs_login'});
+  // 官方回调还在兑换 code 时只等待，不再次兑换或续跳。
+  if(location.pathname==='/ssologin'&&new URL(location.href).searchParams.has('code'))return JSON.stringify({state:'needs_login'});
+  const login=await read('/web/sso/sjtuyy/getSsoLoginUrl?'+new URLSearchParams({url:location.origin}));
+  if(![0,200].includes(login?.code)||typeof login.data!=='string')return JSON.stringify(false);
+  const target=new URL(login.data);const query=target.searchParams;
+  if(target.origin!=='https://jaccount.sjtu.edu.cn'||target.pathname!=='/oauth2/authorize'||target.username||target.password||target.hash||
+      query.getAll('response_type').length!==1||query.get('response_type')!=='code'||
+      query.getAll('redirect_uri').length!==1||query.get('redirect_uri')!=='https://scseat.sjtu.edu.cn/ssologin')return JSON.stringify(false);
+  if(location.href!==initialUrl)return JSON.stringify(false);
+  // 仅明确失效的会议室 token；旧 JSESSIONID 会使官方回调错误地略过 code。
+  try {localStorage.removeItem('token');sessionStorage.removeItem('token');
+    document.cookie='JSESSIONID=; Max-Age=0; Path=/; Secure; SameSite=Lax';}catch{return JSON.stringify(false);}
+  return JSON.stringify({state:'continuing',address:target.href});
+} catch{return JSON.stringify(false);} finally{clearTimeout(timer);}
+"""
+
+
 def saved_sso_rows(root, profile, generation, *, service_factory=None):
     """备用账户不读取或继承主账户；无网页SSO Cookie时不把OAuth当Cookie。"""
     if profile != 'default': return []

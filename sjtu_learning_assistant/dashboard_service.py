@@ -5038,9 +5038,16 @@ class DashboardService:
             result['transcripts'] = self._knowledge_progress_group(progress.get('transcripts'))
             if result['md']['courses'] is not None:
                 result['md']['courses']['scope'] = 'local_course_files'
+                result['md']['courses']['kind'] = 'local_original_markdown'
+                result['md']['courses']['counting_note'] = 'completed为本地原件对应MD可读，ai_completed为其中总结完成数；与本学期worker队列可能重叠，不能相加。'
+            if result['md']['current_term'] is not None:
+                result['md']['current_term']['scope'] = 'current_term_worker'
+                result['md']['current_term']['kind'] = 'course_markdown_worker'
+                result['md']['current_term']['counting_note'] = '本学期worker扫描的课程文件；completed为队列转MD完成，existing为已登记下载或本地已有原件，不等于MD完成；pending/failed仅属此队列。'
             if result['transcripts'] is not None:
                 result['transcripts']['scope'] = 'registered_subtitle_sources'
-                result['transcripts']['counting_note'] = '仅本机已登记字幕目录；课程录像总数及漏录数量仍需完整来源扫描。'
+                result['transcripts']['kind'] = 'official_subtitle_markdown'
+                result['transcripts']['counting_note'] = '仅本机已登记字幕目录；completed为lesson.md和original.md可读，ai_completed为其中总结完成；unavailable为校方暂无字幕(source_empty)，不是未完成或ASR失败。ASR见独立asr组；未扫描录像的漏录数量未知。'
             from .markdown_progress import _safe
             archive, videos = Path(settings.archive_root), self.local_projects_path.parent / 'transcripts/v1/videos'
             if not _safe(archive, archive) or not archive.is_dir():
@@ -5097,14 +5104,14 @@ class DashboardService:
 
     def _passive_recording_progress(self, settings):
         from .markdown_progress import _json, _safe
-        result = dict(status='unavailable', source='local_checkpoint',
+        result = dict(status='unavailable', source='local_checkpoint', kind='recording_asr_jobs',
             enabled=bool(settings.recording_asr_enabled), paused=bool(settings.recording_asr_paused),
             provider=settings.asr_provider if settings.asr_provider in {'sjtu', 'siliconflow'} else 'unknown',
             requested_scope=settings.recording_asr_scope if settings.recording_asr_scope in {'current_term', 'all_unfinished'} else 'unknown',
             scope='all_registered', scope_applied=False,
             counts=None, counts_complete=False, jobs_preview=[], issues=[], coverage_complete=False,
             remote_verified=False,
-            counting_note='仅本机已登记任务及已有worker状态；coverage_complete=false时漏录数量未知，不代表远端服务完成。')
+            counting_note='仅本机已登记录播ASR任务及已有worker状态，与字幕MD分开计数；coverage_complete=false时漏录数量未知。counts.completed为本地任务完成，remote_verified=false时不能据此宣称远端任务均已完成。')
         coverage = getattr(self, '_recording_asr_coverage', {})
         coverage = coverage if type(coverage) is dict else {}
         result['coverage'] = {key: coverage[key] for key in ('total_courses', 'scanned_courses', 'missing_sources')

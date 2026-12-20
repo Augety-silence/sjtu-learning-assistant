@@ -557,7 +557,14 @@ class CompiledKnowledge:
                                                 markdown_only=markdown_only)
         progress = course_progress(archive, candidates)
         result["local_course_files"] = progress
-        result["counting_note"] = "course_files 为编译清单登记数；local_course_files 为本地原件盘点。未下载与不支持自动编译的资料单独计数，发现原件不会触发编译。"
+        result["counting_note"] = "course_files 为编译清单登记数；local_course_files 为本地原件盘点，两组可重叠，不能相加。未下载与不支持自动编译的资料单独计数，发现原件不会触发编译。"
+        result["counting_semantics"] = {
+            "catalog_documents": "当前目录内可读MD文档数，不是课程文件或录像总数。",
+            "course_files": "编译清单：text_ready为原文MD就绪，summarized为总结完成；不等于Wiki发布完成。",
+            "classroom_documents": "目录内可读字幕MD文档数，不是ASR转录完成数；同一录像可有多份文档。",
+            "current_term_markdown": "目录内可读本学期MD文档数，与worker任务队列分母不同。",
+            "wiki": "当前来源的可读发布覆盖；published包含partial，completed只表示该课程当前分母内完整发布，不代表全库已编译。",
+        }
         return result
 
     def read(self, document_id: object, offset: object = 0, max_chars: object = 12000) -> dict:

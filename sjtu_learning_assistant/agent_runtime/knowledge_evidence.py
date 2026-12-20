@@ -15,6 +15,142 @@ _TRAIL_QUOTE = re.compile(r'[“"]([^”"\n]{10,4096})[”"]\s*[（(]\s*'
 _DIRECT_QUOTE = re.compile(r'[“"]([^”"\n]{10,4096})[”"]')
 
 
+def material_configuration_context(text):
+    return bool(re.search(r'课件|文件夹|课程资料', text) and re.search(r'AI分类|旧分类|归档分类', text, re.I)
+                and re.search(r'实际|有哪些|哪里|空|找|位置', text))
+
+
+def configuration_fact_question(text):
+    """自然问法中的本机状态查询，不把用户报告的故障当作已查证事实。"""
+    from sjtu_learning_assistant.sensitive_config import is_system_config_query
+    if re.search(r'在线|联网|官网|网上', text) or material_configuration_context(text):
+        return False
+    readonly = bool(re.search(r'别改|不要改|先别|别动|不修改|只(?:查|看|读)', text))
+    if not readonly and re.search(r'把.{0,60}(?:改成|改为|换成)|(?:开启|关闭|启用|禁用|设置为|切换到)', text):
+        return False
+    return bool(is_system_config_query(text)
+        or re.search(r'(?:转录|转写|语音|录播).{0,40}(?:交大|硅基|哪家|哪里|哪个|来源|平台|服务)', text)
+        or re.search(r'(?:邮箱|邮件).{0,60}(?:设置|配置|填的|填了|填的是|登录.{0,10}不一致)', text)
+        or re.search(r'Canvas.{0,60}(?:401|配置|配好|同步)', text, re.I)
+        or re.search(r'(?:云盘|备份).{0,60}(?:没配|不配|配置|下载|转录|转写)', text))
+
+
+def assignment_subject(text):
+    if not re.search(r'作业|assignment', text, re.I) or not re.search(r'读|要求|截止|点不开|打不开', text):
+        return ''
+    quoted = re.search(r'[“"「]([^”"」\n]{2,100})[”"」]', text)
+    if quoted:
+        return quoted[1].strip()
+    named = re.match(r'\s*([A-Za-z][A-Za-z0-9_ .-]{1,100}?)\s*(?:那个|这个|这份|这项)?(?:作业|assignment)', text, re.I)
+    if not named:
+        named = re.match(r'\s*(.{2,80}?)(?:那个|这个|这份|这项)作业', text)
+    return named[1].strip() if named else ''
+
+
+class ApplicationFacts:
+    """本轮配置与指定作业的事实依赖；旧回答和课程目录不提供这些证据。"""
+    def __init__(self, question, kind):
+        self.question, self.kind = question, kind
+        self.results = {}
+        self.subject = assignment_subject(question) if kind == 'assignment_read' else ''
+        self.matches = {}
+        self.details = {}
+
+    def observe(self, name, args, result):
+        if result.get('error') or result.get('context_truncated'):
+            return
+        if name in {'get_system_config', 'get_app_guide', 'get_deadlines', 'search_messages'}:
+            self.results[name] = result
+        if self.subject and name == 'search_messages':
+            for item in result.get('items', []):
+                if item.get('kind') == 'assignment' and self.subject.casefold() in item.get('title', '').casefold():
+                    self.matches[item['ref']] = item
+        if (self.subject and name == 'get_message_detail' and result.get('kind') == 'assignment'
+                and result.get('ref') in self.matches
+                and self.subject.casefold() in result.get('title', '').casefold() and result.get('body', '').strip()):
+            previous = self.details.get(result['ref'], {})
+            if args.get('offset', 0) and args.get('offset') == previous.get('next_offset'):
+                result = {**result, 'body': previous.get('body', '') + result['body']}
+            self.details[result['ref']] = result
+
+    def next_call(self):
+        if self.kind == 'configuration' and configuration_fact_question(self.question):
+            if not isinstance(self.results.get('get_system_config', {}).get('items'), list):
+                return 'get_system_config', {}
+            if re.search(r'云盘|备份|Canvas.{0,60}401', self.question, re.I) and 'get_app_guide' not in self.results:
+                return 'get_app_guide', {'query': self.question[:500]}
+        if self.subject:
+            if 'search_messages' not in self.results:
+                return 'search_messages', {'query': self.subject, 'kind': 'assignment', 'limit': 20}
+            if 'get_deadlines' not in self.results:
+                return 'get_deadlines', {'hours': 24 * 90, 'limit': 30}
+            if len(self.matches) == 1:
+                ref = next(iter(self.matches))
+                if ref not in self.details:
+                    return 'get_message_detail', {'kind': 'assignment', 'ref': ref}
+                following = self.details[ref].get('next_offset')
+                if type(following) is int:
+                    return 'get_message_detail', {'kind': 'assignment', 'ref': ref, 'offset': following}
+        return None
+
+    def final_answer(self, content):
+        if self.subject:
+            if not self.matches:
+                return f'本轮作业消息中没有找到“{self.subject}”，尚未读取其要求和截止；请补充课程或准确作业名。'
+            if len(self.matches) > 1:
+                choices = '；'.join(item.get('source_label', '') + ' / ' + item['title'] for item in self.matches.values())
+                return f'找到多个同名作业：{choices}。请指定课程，再读取对应正文。'
+            ref = next(iter(self.matches))
+            if ref not in self.details:
+                return f'已定位“{self.subject}”，本轮尚未取得它的消息正文，要求和截止尚未核实。'
+            detail = self.details[ref]
+            deadlines = [row for row in self.results.get('get_deadlines', {}).get('items', [])
+                         if row.get('title', '').casefold() == detail['title'].casefold()]
+            due = '\n截止：' + str(deadlines[0]['due_at']) if len(deadlines) == 1 else '\n截止：本轮未取得唯一对应的截止记录。'
+            if detail.get('next_offset') is not None:
+                due += '\n正文尚有未读分页，以上只包含本轮已读片段。'
+            # 消息正文及当前截止才是指定作业的来源，不能借另一份课件回答。
+            return (detail['title'] + '\n' + detail['body'] + due
+                    + '\n来源：' + detail.get('citation', '#/messages?kind=assignment&ref=' + ref))
+        if self.kind != 'configuration' or not configuration_fact_question(self.question):
+            return content
+        config = self.results.get('get_system_config', {})
+        items = {item.get('target'): item for item in config.get('items', []) if isinstance(item, dict)}
+        if re.search(r'(?:转录|转写|语音|录播).{0,40}(?:交大|硅基|哪家|哪个|来源|平台|服务)', self.question):
+            item = items.get('asr', {})
+            service, recording = item.get('active_service', {}), item.get('classroom_recording_service', {})
+            names = [part.get('provider_name') or part.get('provider') for part in (service, recording)]
+            if all(isinstance(name, str) and name for name in names):
+                return f'本轮已读取配置：语音输入来源是{names[0]}，课堂录播来源是{names[1]}。配置来源不能证明后台转录正在运行。'
+            return '本轮配置未提供完整的语音输入和课堂录播来源，暂不能确认。'
+        if re.search(r'(?:邮箱|邮件).{0,60}(?:填的|填了|填的是|哪个邮箱|不一致)', self.question):
+            account = items.get('mail', {}).get('values', {}).get('mail_account')
+            configured = f'本轮读取的邮箱设置账户：{account}。' if isinstance(account, str) and account else '本轮邮箱设置没有填写账户。'
+            return configured + '当前校园登录账户尚未从本轮接口核验，不能判断两者是否一致。'
+        if '自动下载' in self.question and re.search(r'邮箱|邮件', self.question):
+            enabled = items.get('sync', {}).get('values', {}).get('auto_download_current_term')
+            state = '已开启' if enabled is True else '已关闭' if enabled is False else '本轮未提供'
+            account = items.get('mail', {}).get('values', {}).get('mail_account')
+            address = account if isinstance(account, str) and account else '未填写'
+            return f'本轮配置：自动下载{state}；邮箱账户为{address}。邮箱连接及本次同步结果尚未实时核实。'
+        uncertain = re.compile(r'不能|无法|未能|尚未|未核实|未确认|不代表|不等于|不证明|不保证|可能|未必|需要.{0,20}核验|需.{0,20}确认')
+        claim = re.compile(r'已连接|连接正常|连接成功|认证成功|验证通过|已登录|登录(?:状态)?(?:正常|有效)|'
+            r'(?:Token|令牌|凭据).{0,8}(?:有效|可用|正常|正确)|(?:账号|账户|身份).{0,8}一致|同步成功|正常同步|'
+            r'(?:后台|自动下载).{0,16}(?:正常|正在运行)|(?:邮箱|Canvas|同步).{0,30}(?:无异常|没有异常|一切正常)|'
+            r'(?:网页|登录态|会话).{0,16}(?:过期|失效)|重新登录.{0,20}(?:就能|即可|会恢复|就会恢复|便可)|'
+            r'(?:401|同步失败).{0,30}(?:就是|因为|由于|说明|表明).{0,40}(?:过期|失效|错误|丢失)', re.I)
+        pieces = re.split(r'(?<=[。！？!?；;\n])', content)
+        safe = ''.join(piece for piece in pieces if not (claim.search(piece) and not uncertain.search(piece))).strip()
+        if safe != content.strip() or re.search(r'邮箱|邮件|Canvas|同步|云盘|备份', self.question, re.I):
+            note = ('本轮只读取保存配置与应用说明，401 的具体原因尚未实时核实，配置已保存不代表 Token 有效。'
+                    if re.search(r'Canvas|401', self.question, re.I) else
+                    '本轮只核对配置与应用说明，后台下载或转录的运行状态尚未验证。'
+                    if re.search(r'云盘|备份', self.question) else
+                    '本轮读取的是保存配置；邮箱连接及同步结果尚未实时核实。')
+            safe += '\n' + note
+        return safe.strip()
+
+
 def _normal(text):
     # 课件换行可被引文写成中文句间停顿；保留数字、小数、运算符与代码标点。
     text = re.sub(r'(?<=[\u3400-\u9fff])[，；。](?=[\u3400-\u9fff])', '', text)

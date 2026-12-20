@@ -469,3 +469,116 @@ def test_model_tool_round_receives_passive_progress(tmp_path, forbid_execution):
     payload = json.loads(message['content'])
     assert payload['automatic_progress']['asr']['counts']['school_waiting'] == 1
     assert payload['wiki']['pending_sources'] == 7
+
+
+def test_subtitle_source_empty_and_readable_markdown_are_separate_from_asr(tmp_path, forbid_execution):
+    service = service_at(tmp_path)
+    root = seed_inventories(service)
+    seed_job(root, 1, state='school_waiting')
+    transcripts = service.local_projects_path.parent / 'transcripts/v1'
+    empty_id, ready_id = 'sjtu-video:1:1', 'sjtu-video:1:2'
+    for identity in (empty_id, ready_id):
+        directory = transcripts / 'videos' / hashlib.sha256(identity.encode()).hexdigest()[:32]
+        directory.mkdir()
+        if identity == ready_id:
+            for name in ('lesson.md', 'original.md'):
+                (directory / name).write_text('本地字幕', encoding='utf-8')
+            write_json(directory / 'manifest.json', dict(artifacts={
+                kind: dict(path=name, sha256=hashlib.sha256('本地字幕'.encode()).hexdigest())
+                for kind, name in (('lesson', 'lesson.md'), ('original', 'original.md'))}))
+    write_json(transcripts / 'batches/source.json', dict(source_only=True,
+        jobs=[dict(source_id=empty_id, status='failed', fetch_error_code='source_empty')]))
+    before = file_snapshot(tmp_path)
+    registry, _, _ = registry_for(service._knowledge_progress_snapshot)
+    execution = registry.execute('get_knowledge_status', {}, ('get_knowledge_status',))
+    result = execution.result['automatic_progress']
+    subtitle = result['transcripts']
+    assert (subtitle['total'], subtitle['completed'], subtitle['unavailable'], subtitle['failed'],
+        subtitle['pending'], subtitle['ai_completed']) == (2, 1, 1, 0, 0, 0)
+    assert subtitle['kind'] == 'official_subtitle_markdown'
+    assert 'unavailable为校方暂无字幕(source_empty)' in subtitle['counting_note']
+    assert '不是未完成或ASR失败' in subtitle['counting_note']
+    assert result['asr']['kind'] == 'recording_asr_jobs'
+    assert result['asr']['counts'] == {'school_waiting': 1}
+    trace = execution.result_summary['knowledge_progress']
+    assert trace['transcripts']['completed'] == 1
+    assert trace['transcripts']['unavailable'] == 1
+    assert trace['asr']['counts'] == {'school_waiting': 1}
+    assert trace['asr']['remote_verified'] is False
+    assert file_snapshot(tmp_path) == before
+
+
+def test_local_markdown_and_worker_queue_preserve_their_own_denominators(tmp_path, forbid_execution):
+    service = service_at(tmp_path)
+    seed_inventories(service)
+    service.markdown_sync_progress = lambda: dict(
+        courses=dict(total=4, completed=3, pending=0, failed=1, ai_completed=2),
+        current_term_md=dict(status='idle', scanned_at='2026-12-21T08:30:00+08:00',
+            total=7, completed=2, existing=1, pending=3, failed=1),
+        transcripts=dict(total=0))
+    registry, _, _ = registry_for(service._knowledge_progress_snapshot)
+    execution = registry.execute('get_knowledge_status', {}, ('get_knowledge_status',))
+    md = execution.result['automatic_progress']['md']
+    assert md['courses']['scope'] == 'local_course_files'
+    assert md['current_term']['scope'] == 'current_term_worker'
+    assert '不能相加' in md['courses']['counting_note']
+    assert 'existing为已登记下载或本地已有原件' in md['current_term']['counting_note']
+    trace = execution.result_summary['knowledge_progress']['md']
+    assert trace['courses']['total'] == 4 and trace['courses']['completed'] == 3
+    assert trace['current_term']['total'] == 7 and trace['current_term']['pending'] == 3
+    assert trace['current_term']['existing'] == 1
+
+
+def test_publication_counts_do_not_equate_partial_with_complete():
+    from sjtu_learning_assistant.knowledge_wiki import CourseWiki
+    wiki = CourseWiki.__new__(CourseWiki)
+    groups = [dict(id='a', fingerprint='current', documents=[{}, {}]),
+              dict(id='b', fingerprint='current', documents=[{}, {}, {}])]
+    wiki._snapshot = lambda catalog, **kwargs: groups
+    wiki._state = lambda: dict(courses={'a': dict(fingerprint='current'), 'b': dict(fingerprint='current')})
+    wiki._verified_publication = lambda group, record: dict(
+        status='completed' if group['id'] == 'a' else 'partial', source_ids=['1', '2'])
+    result = wiki.publication_status(([], [], [], False))
+    assert (result['published_courses'], result['completed_courses'], result['partial_courses']) == (2, 1, 1)
+    assert (result['covered_sources'], result['total_sources'], result['pending_sources']) == (4, 5, 1)
+    assert result['kind'] == 'current_source_publication' and result['scope'] == 'current_catalog'
+    assert 'published_courses包含partial' in result['counting_note']
+    assert '全局计数不能证明某门课完成' in result['counting_note']
+    assert '不是编译或转录完成率' in result['counting_note']
+
+
+def test_compilation_status_explains_catalog_documents_and_queue_scope(tmp_path, forbid_execution):
+    from sjtu_learning_assistant.compiled_knowledge import CompiledKnowledge
+    service = service_at(tmp_path)
+    seed_inventories(service)
+    knowledge = CompiledKnowledge.__new__(CompiledKnowledge)
+    knowledge.settings = service._effective_settings
+    knowledge.engine = None
+    knowledge._catalog = lambda: ([], [], [], False)
+    result = knowledge.compilation_status()
+    assert '可重叠，不能相加' in result['counting_note']
+    assert '不是ASR转录完成数' in result['counting_semantics']['classroom_documents']
+    assert 'worker任务队列分母不同' in result['counting_semantics']['current_term_markdown']
+    assert '不等于Wiki发布完成' in result['counting_semantics']['course_files']
+
+
+def test_knowledge_progress_trace_is_bounded_and_does_not_copy_arbitrary_fields():
+    private = 'api_key=secret /Users/private/file'
+    large = dict(total=10**20, completed=True, failed=-1, pending=2, private=private, issues=[private] * 1000)
+    result = dict(catalog_documents=3, classroom_documents=6, current_term_markdown=2,
+        counting_note=private, course_files={**large, 'text_ready': 2}, wiki={**large,
+        'total_sources': 5, 'covered_sources': 4, 'courses_by_status': dict(completed=1, partial=1, private=private)},
+        automatic_progress=dict(md=dict(courses=large, current_term=large, recoveries=[private] * 1000),
+            transcripts=large, asr=dict(counts={**large, 'school_waiting': 1}, scope=private,
+                coverage_complete=False, remote_verified=False, jobs_preview=[private] * 1000)))
+    trace = ReadOnlyToolRegistry._knowledge_status_trace(result)
+    assert trace['transcripts'] == dict(pending=2, kind='official_subtitle_markdown', scope='registered_subtitle_sources')
+    assert trace['wiki']['courses_by_status'] == dict(completed=1, partial=1)
+    assert trace['asr']['counts'] == dict(pending=2, school_waiting=1)
+    assert trace['asr']['scope'] == 'unknown'
+    encoded = json.dumps(trace, ensure_ascii=False)
+    assert len(encoded) < 2500 and private not in encoded
+    assert ReadOnlyToolRegistry._knowledge_status_trace(dict(truncated=True, summary=private))['available'] is False
+    result['automatic_progress']['asr'].update(scope={}, requested_scope=[])
+    malformed = ReadOnlyToolRegistry._knowledge_status_trace(result)['asr']
+    assert malformed['scope'] == malformed['requested_scope'] == 'unknown'

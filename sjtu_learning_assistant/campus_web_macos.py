@@ -533,7 +533,7 @@ class CampusBrowser:
         if view!=self.web or self.stopping or self.clearing:return
         url=str(view.URL().absoluteString()) if view.URL() else ''
         parts=urlsplit(url)
-        if self.site in {'library_seat','library_space'}:
+        if self.site in {'library_seat','library_space','meeting'}:
             if parts.hostname!=urlsplit(SITES[self.site][1]).hostname or getattr(self,'library_auth_probe_url',None)==url:return
             site=self.site;generation=self.session_generation
             navigation=getattr(self,'navigation_generation',0);revision=self.sso_revision
@@ -544,7 +544,8 @@ class CampusBrowser:
                 return
             self.library_sso_pending=probe
             self.library_sso_auto_pending=None
-            from .campus_web_session import LIBRARY_SSO_ENTRY_SCRIPT
+            from .campus_web_session import LIBRARY_SSO_ENTRY_SCRIPT, MEETING_SSO_ENTRY_SCRIPT, meeting_sso_address
+            sso_script = MEETING_SSO_ENTRY_SCRIPT if site == 'meeting' else LIBRARY_SSO_ENTRY_SCRIPT
             def library_checked(result,error):
                 if getattr(self,'library_sso_pending',None)!=probe:return
                 self.library_sso_pending=None
@@ -568,7 +569,7 @@ class CampusBrowser:
                         return
                 if state=='continuing' and allow_login:
                     address=output.get('address');target=urlsplit(address) if type(address) is str else None
-                    if target and target.scheme=='https' and target.hostname==parts.hostname and target.port in {None,443} and not target.username and not target.password and target.path=='/authcenter/toLoginPage':
+                    if (meeting_sso_address(address) if site == 'meeting' else target and target.scheme=='https' and target.hostname==parts.hostname and target.port in {None,443} and not target.username and not target.password and target.path=='/authcenter/toLoginPage'):
                         try:view.loadRequest_(Foundation.NSURLRequest.requestWithURL_(Foundation.NSURL.URLWithString_(address)))
                         except Exception:return
                         self.sso_attempts[site]=1
@@ -579,7 +580,7 @@ class CampusBrowser:
                 # 同页面的只读核验完成后，再串行执行被它挡住的自动续跳。
                 if resume_auto and state!='signed_in' and self.sso_attempts.get(site,0)<1:
                     self.resume_sso(view,remaining,revision,allow_login=True)
-            view.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler_(LIBRARY_SSO_ENTRY_SCRIPT,{'request':{'allow_login':allow_login}},None,self.automation_world,library_checked)
+            view.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler_(sso_script,{'request':{'allow_login':allow_login}},None,self.automation_world,library_checked)
             return
         if self.site!='questionnaire':return
         if parts.hostname!='wj.sjtu.edu.cn' or parts.path not in {'/','/questionnaire/list','/user/login'} or self.sso_attempts.get(self.site,0)>=1:return
@@ -677,7 +678,7 @@ class CampusBrowser:
 
     def probe_status(self):
         if self.stopping:return
-        if self.site in {'library_seat','library_space'}:
+        if self.site in {'library_seat','library_space','meeting'}:
             if not self.clearing and not self.rpc_busy and self.phase in {'loaded','authenticating'}:self.resume_sso(self.web,allow_login=False)
             AppHelper.callLater(2,self.probe_status);return
         if self.site == 'canvas':
@@ -740,7 +741,7 @@ class CampusBrowser:
         if not self.session_ready:self.session_pending_site=site;self.show_primary();return
         if self.site == site and self.web.URL() is not None and self.phase in {'opening','loaded','authenticating'}:
             # 显式打开同一业务允许恢复后来过期的会话；周期探测仍只读，不循环续跳。
-            recover = (site in {'library_seat','library_space'} and self.phase == 'loaded'
+            recover = (site in {'library_seat','library_space','meeting'} and self.phase == 'loaded'
                 and urlsplit(str(self.web.URL().absoluteString())).hostname == urlsplit(SITES[site][1]).hostname)
             if recover:
                 self.sso_attempts.pop(site,None)

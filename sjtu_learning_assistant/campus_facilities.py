@@ -327,6 +327,72 @@ class CampusFacilitiesService:
                 exc.retry_after_seconds=gate.penalize(profile,target,getattr(exc,'retry_after_seconds',None))
             raise
 
+    def _meeting_rpc(self, web, profile, command, cancel_check=None):
+        """同一会议室上下文等待官网身份核验，只恢复一次，只读请求最多重读一次。"""
+        lease = getattr(web, 'profile_lease', None)
+        with lease(profile, cancel_check=cancel_check) if callable(lease) else nullcontext():
+            deadline = time.monotonic() + 12
+            resumed = False
+
+            def wait_auth():
+                nonlocal resumed
+                while True:
+                    if cancel_check and cancel_check():
+                        raise fail('会议室查询已取消。', 'cancelled')
+                    state = next((row for row in web.status().get('states', [])
+                                  if row.get('profile') == profile), {})
+                    if state.get('site') != 'meeting':
+                        return False
+                    if state.get('phase') not in {'loaded', 'opening', 'authenticating'}:
+                        return False
+                    if state.get('host') not in {None, '', 'scseat.sjtu.edu.cn', 'jaccount.sjtu.edu.cn'}:
+                        return False
+                    if state.get('auth') == 'signed_in' and state.get('phase') == 'loaded':
+                        return True
+                    if state.get('auth') is None and state.get('phase') == 'loaded':
+                        return False  # 旧宿主没有身份探测；仍以实际接口回执判定。
+                    if (not resumed and state.get('phase') == 'loaded'
+                            and state.get('auth') == 'needs_login' and state.get('host') == 'scseat.sjtu.edu.cn'):
+                        resumed = True
+                        web.open('meeting', profile)
+                    if time.monotonic() >= deadline:
+                        if state.get('auth') == 'needs_login':
+                            return False
+                        raise fail('会议室自动登录衔接尚未完成，请稍后再试。', 'not_ready', True)
+                    time.sleep(.1)
+
+            state = next((row for row in web.status().get('states', []) if row.get('profile') == profile), {})
+            if state.get('site') != 'meeting' or state.get('phase') not in {'loaded', 'opening', 'authenticating'}:
+                web.open('meeting', profile)
+            wait_auth()
+
+            def request():
+                return web.rpc('meeting', profile, dict(command, operation='facilities_request'),
+                               **({'cancel_check': cancel_check} if cancel_check is not None else {}))
+
+            def recover_auth():
+                nonlocal resumed
+                if resumed:
+                    return False
+                state = next((row for row in web.status().get('states', []) if row.get('profile') == profile), {})
+                if (state.get('site') != 'meeting' or state.get('phase') != 'loaded'
+                        or state.get('host') != 'scseat.sjtu.edu.cn'):
+                    return False
+                resumed = True
+                web.open('meeting', profile)
+                return wait_auth()
+
+            try:
+                result = request()
+            except CampusWebError as error:
+                if error.category not in {'authentication', 'not_ready'} or not recover_auth():
+                    raise
+                return request()
+            if (type(result) is dict and (result.get('status') == 'needs_login'
+                    or result.get('category') in {'authentication', 'not_ready'}) and recover_auth()):
+                return request()
+            return result
+
     def _dispatch(self, action, arguments, *, cancel_check=None):
         profile, command = validate(action, arguments)
         source, url = SOURCES[action]
@@ -380,10 +446,10 @@ class CampusFacilitiesService:
         if callable(getattr(web, 'for_site', None)): web = web.for_site(site, profile)
         if getattr(web, 'supported', True) is False: raise fail('当前系统不支持校园内嵌网页。', 'unsupported')
         state = next((row for row in web.status().get('states', []) if row.get('profile') == profile), {})
-        if state.get('site') != site or state.get('phase') not in {'loaded', 'opening', 'authenticating'}:
+        if site != 'meeting' and (state.get('site') != site or state.get('phase') not in {'loaded', 'opening', 'authenticating'}):
             web.open(site, profile)
         try:
-            result = web.rpc(site, profile, dict(command, operation='facilities_request'),
+            result = self._meeting_rpc(web, profile, command, cancel_check) if site == 'meeting' else web.rpc(site, profile, dict(command, operation='facilities_request'),
                              **({'cancel_check': cancel_check} if cancel_check is not None else {}))
         except CampusWebError as exc:
             if exc.category == 'authentication':
