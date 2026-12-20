@@ -65,7 +65,7 @@ assert.ok(!catalogue.some((row) => row.name === 'deep-reader'));
 assert.ok(curated.every((row) => row.importStatus === '导入通过'));
 assert.equal(manifest.importPassed, curated.filter((row) => row.importStatus === '导入通过').length);
 assert.equal(manifest.downloadBytes, manifest.downloads.reduce((sum, row) => sum + row.bytes, 0));
-for (const name of ['codex-work-memory', 'opportunity-commercial-research', 'user-research-cowork', 'personal-memory', 'figma-design-restore-skill', 'prd-to-figma-design', 'time-insight', 'offboarding-audit-report']) assert.ok(!catalogue.some((row) => row.name === name), '内部及强工作资源不可回流');
+for (const name of ['codex-work-memory', 'opportunity-commercial-research', 'user-research-cowork', 'personal-memory', 'figma-design-restore-skill', 'prd-to-figma-design', 'time-insight', 'offboarding-audit-report', 'build-dashboard']) assert.ok(!catalogue.some((row) => row.name === name), '内部及强工作资源不可回流');
 for (const id of ['mcp/linear', 'mcp/atlassian', 'mcp/asana', 'mcp/tapd']) assert.ok(!catalogue.some((row) => row.id === id), '企业项目管理MCP不可回流');
 const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
 assert.equal(enhanceSkillMarket(html), html, '入口增强必须幂等');
