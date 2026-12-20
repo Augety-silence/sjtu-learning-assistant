@@ -955,6 +955,15 @@ describe("AIChatView", () => {
     ) => void;
     let taskSignal: AbortSignal | undefined;
     vi.mocked(getAiChatSessions).mockResolvedValue({ items: [a, b] });
+    let loadInitialSessions!: (
+      result: Awaited<ReturnType<typeof getAiChatSessions>>,
+    ) => void;
+    vi.mocked(getAiChatSessions).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          loadInitialSessions = resolve;
+        }),
+    );
     vi.mocked(getAiChatSession).mockImplementation(async (id) => ({
       ...(id === b.id ? b : a),
       messages: [],
@@ -981,6 +990,14 @@ describe("AIChatView", () => {
     );
     const view = render(<AIChatView onBack={vi.fn()} />);
     const input = await screen.findByRole("textbox", { name: "输入问题" });
+    // 输入框在初始化期间也存在；等到本人会话真正加载并选中，再开始任务。
+    expect(screen.queryByRole("button", { name: "会话 A" })).toBeNull();
+    await act(async () => loadInitialSessions({ items: [a, b] }));
+    const sessionA = await screen.findByRole("button", { name: "会话 A" });
+    await screen.findByRole("button", { name: "会话 B" });
+    await waitFor(() =>
+      expect(sessionA.getAttribute("aria-current")).toBe("true"),
+    );
     const stateOf = (title: string) =>
       screen
         .getByRole("button", { name: title })
