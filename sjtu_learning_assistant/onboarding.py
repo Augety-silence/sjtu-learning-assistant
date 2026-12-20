@@ -283,7 +283,11 @@ class OnboardingRuntime:
                 value = self._stored(SESSION_SERVICE, account)
                 if not value: raise OnboardingError('credential_unavailable')
                 return value.encode('ascii')
-            rows = CampusSessionCache(self.root, 'default', key_provider=key).load()
+            cache = CampusSessionCache(self.root, 'default', key_provider=key)
+            if cache.path.parent.is_symlink() or cache.path.is_symlink():
+                raise OnboardingError('credential_unavailable')
+            # 状态查询没有既有缓存时保持空态，不创建目录、锁文件或密钥。
+            rows = cache.load() if cache.path.exists() else []
         now = time.time()
         return sorted([{'domain': row['domain'], 'path': row['path'], 'name': row['name'], 'value': row['value']}
             for row in rows if type(row) is dict and row.get('domain', '').lstrip('.') == 'oc.sjtu.edu.cn'

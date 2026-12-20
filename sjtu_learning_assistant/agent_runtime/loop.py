@@ -1143,7 +1143,9 @@ class AgentLoop:
             if is_app_guide_question(text):
                 return TurnScope("app_guide", text)
             return resolve_turn_scope(history, text)
-        scope = turn_scope(messages, question)
+        from .browser_intent import browser_display_intent, execute_browser_display
+        browser_display = browser_display_intent(messages, user_text)
+        scope = TurnScope('campus_web', user_text) if browser_display else turn_scope(messages, question)
         user_history = [m for m in messages if m.get('role') == 'user' and isinstance(m.get('content'), str)]
         baseline_allowed = self.preset.allowed_tools
         def route_tools(value):
@@ -1189,6 +1191,15 @@ class AgentLoop:
                          if not name.startswith('propose_campus_library_')
                          or name == 'propose_campus_library_' + str(write))
         allowed_tools = scoped_tools(scope)
+        if browser_display is not None:
+            def display_request_check():
+                if self.clock() - started >= self.timeout_seconds:
+                    raise AgentToolError('本轮窗口打开已达到时间上限，未继续发起请求。', category='timeout')
+                if steering_control: steering_control.check_request()
+            content, status, browser_runs = execute_browser_display(browser_display, self.tools, allowed_tools,
+                sleeper=self.sleeper, event_callback=event_callback,
+                check_request=display_request_check)
+            return AgentResult(content, None, status, 0, tuple(browser_runs))
         effective_question = scope.query if scope.web_only else self._followup_question(messages, user_text)
         time_hint = self._time_hint()
         selected_system = self.core_prompt[:SYSTEM_MESSAGE_CHAR_BUDGET - 4000] if scope.kind in {'campus_web', 'campus_survey', 'campus_facilities'} else self.system_prompt

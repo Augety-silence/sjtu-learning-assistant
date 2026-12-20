@@ -5,6 +5,7 @@ import json
 from contextlib import contextmanager
 import os
 import platform
+import re
 import subprocess
 import sys
 import threading
@@ -135,6 +136,7 @@ class CampusWebService:
         self.clearing_profiles = set()
         self.closing_contexts = set()
         self.context_profile = None
+        self.page_open_processes = {}
 
     def for_site(self, site, profile='default'):
         site = validate_site(site); profile = validate_profile(profile)
@@ -366,7 +368,12 @@ class CampusWebService:
                         if self.processes.get(profile) is process:
                             if self.states.get(profile, {}).get('phase') == 'clearing' and phase not in {'clearing', 'cleared', 'failed'}:
                                 continue
-                            self.states[profile] = dict(phase=phase, site=site, host=host)
+                            previous=self.states.get(profile,{})
+                            self.states[profile] = dict(phase=phase, site=site, host=host,
+                                **{key:previous[key] for key in ('presentation_requested_id','presentation_id') if key in previous})
+                            presentation=value.get('presentation_id')
+                            if isinstance(presentation,str) and re.fullmatch(r'[a-f0-9]{32}',presentation):
+                                self.states[profile]['presentation_id']=presentation
                             url=value.get('url')
                             if type(url) is str and len(url)<=2048 and navigation_kind(url) in {'campus','external'}:
                                 parts=urlsplit(url)
@@ -440,7 +447,9 @@ class CampusWebService:
             child = self.for_site(site, profile)
             with child.lock:
                 process = child.processes.get(profile); state = child.states.get(profile, {})
-                running = process is not None and process.poll() is None and state.get('phase') not in {'failed','closed','cleared'}
+                page_started = (state.get('phase') in {'opening', 'loaded', 'needs_login', 'authenticating'}
+                    and (child.page_open_processes.get(profile) is process or bool(state.get('host') or state.get('url'))))
+                running = process is not None and process.poll() is None and state.get('site') == site and page_started
             result = dict(status=state.get('phase', 'opening'), site=site, profile=profile) if running else child.open(site, profile)
             if activate: self.activate(site, profile)
             return dict(result, context=site)
@@ -466,6 +475,7 @@ class CampusWebService:
             self.states[profile] = dict(phase='opening', site=site, host='',
                 **{key: previous[key] for key in ('surface_mode', 'placement', 'visibility') if key in previous})
             self._send(profile, 'open', site)
+            self.page_open_processes[profile] = self.processes[profile]
         return dict(status='opening', site=site, profile=profile)
 
     def present(self, site, profile='default', mode='window'):
@@ -490,13 +500,15 @@ class CampusWebService:
                 raise CampusWebError('当前网页已切换，请刷新网页状态后再打开窗口。', category='conflict', retryable=True)
             if mode == 'hidden' and not running:
                 return dict(status='hidden', site=site, profile=profile, surface_mode='hidden', placement='hidden')
-            self._send(profile, 'present', site, {'mode': mode})
+            presentation_id=uuid.uuid4().hex
+            self._send(profile, 'present', site, {'mode': mode,'presentation_id':presentation_id})
             self.states[profile] = dict(state, phase=state.get('phase', 'opening') if running else 'opening',
                 site=site, host=state.get('host', ''), surface_mode=mode,
-                placement='detached' if mode == 'window' else 'hidden',
-                visibility='visible' if mode == 'window' else 'hidden')
+                placement=state.get('placement', 'hidden') if mode == 'window' else 'hidden',
+                visibility=state.get('visibility', 'hidden') if mode == 'window' else 'hidden',
+                presentation_requested_id=presentation_id)
             return dict(status='dispatched', site=site, profile=profile,
-                surface_mode=mode, placement=self.states[profile]['placement'])
+                surface_mode=mode, placement='detached' if mode == 'window' else 'hidden',presentation_id=presentation_id)
 
     def connect_canvas(self):
         if self.multi_context: return self.for_site('canvas').connect_canvas()
@@ -611,6 +623,7 @@ class CampusWebService:
                         self._send(profile,'navigate',site,dict(payload,request_id=identity))
                         self.pending[identity] = (self.processes[profile],ready,response)
                     else:self._send(profile,'navigate',site,payload)
+                    self.page_open_processes[profile] = self.processes[profile]
                 if not wait:return dict(status='dispatched',site=site,profile=profile,action=action)
                 if not ready.wait(18):
                     with self.lock: actual = self.states.get(profile, {}).get('site',site)

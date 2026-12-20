@@ -24,6 +24,7 @@ def running(root, site, profile='default', **state):
     child = root.for_site(site, profile)
     process = Process(); child.processes[profile] = process
     child.states[profile] = dict(phase='loaded', site=site, host='', **state)
+    child.page_open_processes[profile] = process
     return child, process
 
 

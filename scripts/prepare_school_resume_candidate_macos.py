@@ -25,6 +25,8 @@ SOURCE_FILES = (
     "docs/releases/ordinary-language-validation.json",
 )
 TEST_PREFIXES = (
+    "test_campus_web", "test_onboarding", "test_canvas_web_connection",
+    "test_windows_campus_startup_feedback", "test_ordinary_browser_windows_macos",
     "test_recording_asr", "test_school_recording_backend", "test_automatic_content",
     "test_lesson_notes", "test_wiki", "test_knowledge_wiki", "test_current_term",
     "test_transcript", "test_speech_config_reporting", "test_dashboard_service",

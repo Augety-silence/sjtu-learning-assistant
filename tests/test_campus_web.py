@@ -35,7 +35,10 @@ class CampusWebTests(unittest.TestCase):
         result = service.present('questionnaire', mode='window')
         self.assertEqual('detached', result['placement'])
         self.assertIs(process, service.processes['default'])
-        self.assertEqual({'command':'present', 'site':'questionnaire', 'mode':'window'}, json.loads(process.stdin.getvalue()))
+        command=json.loads(process.stdin.getvalue())
+        self.assertEqual({'command':'present', 'site':'questionnaire', 'mode':'window'},
+            {key:command[key] for key in ('command','site','mode')})
+        self.assertEqual(result['presentation_id'],command['presentation_id'])
         rect = dict(x=0,y=0,width=500,height=600)
         before = process.stdin.getvalue()
         self.assertEqual('ignored', service.mount('questionnaire', 'default', rect, visible=False)['status'])

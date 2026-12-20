@@ -27,6 +27,20 @@ def wait_for(predicate):
         time.sleep(.005)
 
 
+def assert_action_lock_released(lock):
+    """另一线程非阻塞获取成功才证明 RLock 已释放，不依赖 .locked()。"""
+    acquired = []
+    def probe():
+        owns = lock.acquire(blocking=False)
+        acquired.append(owns)
+        if owns:
+            lock.release()
+    worker = threading.Thread(target=probe, daemon=True)
+    worker.start()
+    worker.join(1)
+    assert not worker.is_alive() and acquired == [True], '动作锁未对另一线程释放'
+
+
 @pytest.mark.parametrize("stage", ("initialize", "eof"))
 def test_windows_native_failure_releases_waiter_and_never_restarts_on_mount(tmp_path, monkeypatch, stage):
     queue = []
@@ -63,8 +77,10 @@ def test_windows_native_failure_releases_waiter_and_never_restarts_on_mount(tmp_
         assert not worker.is_alive() and errors == []
         assert results[0]["status"] == "invalid_response"
         assert service.status()["states"][0]["phase"] == "failed"
-        assert service.pending == {} and not service.rpc_locks["default"].locked()
-        factory.assert_called_once_with(root.resolve(), "default", "canvas", controlled=True)
+        assert service.pending == {}
+        assert_action_lock_released(service.rpc_locks["default"])
+        factory.assert_called_once_with(root.resolve(), "default", "canvas", controlled=True,
+                                       context=None, session_cache=process.session_cache)
         assert service.mount("canvas", "default", dict(x=0, y=0, width=400, height=300), visible=False) == {"status": "hidden"}
         with pytest.raises(CampusWebError):
             service.mount("canvas", "default", dict(x=0, y=0, width=400, height=300))
@@ -346,10 +362,11 @@ def test_connection_timeout_returns_failure_and_releases_action_lock(tmp_path, m
     process = SimpleNamespace(poll=lambda: None)
     service.processes["default"] = process
     service._send = Mock()
-    monkeypatch.setattr(campus_web.threading, "Event", TimedOut)
-    assert service.connect_canvas()["status"] == "invalid_response"
+    with monkeypatch.context() as timeout_events:
+        timeout_events.setattr(campus_web.threading, "Event", TimedOut)
+        assert service.connect_canvas()["status"] == "invalid_response"
     assert waits == [42] and service.pending == {}
-    assert not service.rpc_locks["default"].locked()
+    assert_action_lock_released(service.rpc_locks["default"])
 
 
 def test_stale_failed_host_does_not_release_new_host_requests(tmp_path):

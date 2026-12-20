@@ -36,9 +36,20 @@ def test_fixed_connect_command_has_no_credential_or_caller_url(tmp_path):
 
 def test_duplicate_clear_unsupported_connect_do_not_start_native(tmp_path):
     service=CampusWebService(tmp_path,supported=True);service._send=lambda *_: (_ for _ in ()).throw(AssertionError('no native'))
-    service.rpc_locks['default'].acquire()
-    assert service.connect_canvas()['status']=='busy'
-    service.rpc_locks['default'].release()
+    held, release = threading.Event(), threading.Event()
+    def hold_other_thread():
+        with service.rpc_locks['default']:
+            held.set()
+            release.wait(2)
+    holder = threading.Thread(target=hold_other_thread, daemon=True)
+    holder.start()
+    try:
+        assert held.wait(1), '另一个线程未拿到动作锁'
+        assert service.connect_canvas()['status']=='busy'
+    finally:
+        release.set()
+        holder.join(1)
+    assert not holder.is_alive()
     service.states['default']={'phase':'clearing'}
     assert service.connect_canvas()['status']=='cancelled'
     service.states.clear();service.supported=False

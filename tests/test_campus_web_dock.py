@@ -64,7 +64,9 @@ def test_latest_layout_hide_applies_across_site_navigation_but_old_revision_does
 
 
 def test_address_navigation_uses_same_profile_and_selects_matching_platform():
+    from types import SimpleNamespace
     sent=[];service=CampusWebService(Path('/tmp/synthetic-address'),supported=True)
+    service.processes={profile:SimpleNamespace(poll=lambda:None) for profile in ('default','secondary')}
     service._send=lambda *args:sent.append(args)
     service.navigate('drive','secondary','url','wj.sjtu.edu.cn/questionnaire/list')
     assert sent==[('secondary','navigate','questionnaire',{'action':'url','url':'https://wj.sjtu.edu.cn/questionnaire/list'})]
@@ -96,6 +98,7 @@ def test_native_host_publishes_only_initialized_browser(monkeypatch, tmp_path, f
     from sjtu_learning_assistant.campus_web_native_host import NativeCampusProcess, EventPipe
     process=NativeCampusProcess.__new__(NativeCampusProcess)
     process.browser=None;process.root=tmp_path;process.profile='default';process.site='questionnaire'
+    process.context=None;process.session_cache=None
     process.view_provider=lambda:'host';process.stdout=EventPipe();process.returncode=None;process.done=threading.Event()
     instances=[]
     class Browser:
@@ -198,6 +201,7 @@ def test_native_closed_during_initialization_releases_unpublished_browser(monkey
     process=NativeCampusProcess.__new__(NativeCampusProcess)
     process.returncode=None;process.closing=False;process.browser=None;process.root=tmp_path
     process.profile='default';process.site='questionnaire';process.stdout=EventPipe();process.done=threading.Event()
+    process.context=None;process.session_cache=None
     process.view_provider=lambda:None
     instance=SimpleNamespace(create_window=Mock(side_effect=process.complete),shutdown=Mock())
     constructor=Mock(return_value=instance)

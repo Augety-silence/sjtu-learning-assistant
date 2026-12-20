@@ -242,6 +242,17 @@ class CampusSessionCache:
     def load(self):
         with self.lock:
             try:
+                if self.path.parent.is_symlink() or self.path.is_symlink():
+                    raise ValueError('cache symlink')
+                if self.path.parent.exists():
+                    self._directory_valid()
+                if not self.path.exists():
+                    epoch = self.account_epoch()
+                    if epoch != self.epoch:
+                        self.generation += 1
+                    self.epoch = epoch
+                    self.rows = []; self.digest = None; self.state = 'empty'
+                    return []
                 with self._disk_lock():
                     epoch=self.account_epoch()
                     if epoch!=self.epoch:

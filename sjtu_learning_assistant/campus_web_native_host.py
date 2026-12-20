@@ -8,12 +8,20 @@ import sys
 from pathlib import Path
 
 class EventPipe:
-    def __init__(self): self.queue=queue.Queue(); self.buffer=''; self.closed=False
+    def __init__(self): self.queue=queue.Queue(); self.buffer=''; self.closed=False; self.presentation_id=None
     def write(self,text):
         if self.closed:return
         self.buffer+=text
         while '\n' in self.buffer:
-            line,self.buffer=self.buffer.split('\n',1);self.queue.put(line+'\n')
+            line,self.buffer=self.buffer.split('\n',1)
+            if self.presentation_id:
+                try:
+                    value=json.loads(line)
+                    if isinstance(value,dict) and 'phase' in value and 'request_id' not in value and 'type' not in value:
+                        value['presentation_id']=self.presentation_id
+                        line=json.dumps(value,ensure_ascii=False)
+                except (ValueError,TypeError):pass
+            self.queue.put(line+'\n')
     def flush(self): pass
     def __iter__(self):
         while True:
@@ -110,6 +118,8 @@ class NativeCampusProcess:
             self.pending_commands.append(value)
             return
         if self.browser is not None and self.returncode is None:
+            if value.get('command')=='present':
+                self.stdout.presentation_id=value.get('presentation_id')
             if value.get('command')=='mount':
                 revision=value.get('revision')
                 if type(revision) is int:
