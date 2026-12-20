@@ -1,18 +1,13 @@
-name: Windows issue list preview
+name: Library and knowledge preview
 
 on:
-  push:
-    branches:
-      - aime/1797486194-wiki-retrieval
-    paths:
-      - .github/workflows/windows-canvas-preview.yml
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: windows-canvas-preview-${{ github.ref }}
+  group: library-knowledge-preview-${{ github.ref }}
   cancel-in-progress: false
 
 env:
@@ -24,10 +19,8 @@ jobs:
   windows-preview:
     runs-on: windows-latest
     timeout-minutes: 45
-    permissions:
-      contents: write
     steps:
-      - name: Preserve the verified FFmpeg recipe bytes
+      - name: 保留源码与固定资源摘要的原始字节
         shell: pwsh
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
@@ -41,36 +34,38 @@ jobs:
             requirements-windows.txt
       - uses: actions/setup-node@v4
         with:
-          node-version: 22.22.0
+          node-version: "22.22.0"
           cache: npm
           cache-dependency-path: dashboard-web/package-lock.json
-      - name: Install native test and packaging dependencies
+      - name: 校验 Node 与 npm 工具链
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ((node --version) -ne "v22.22.0") { throw "Node version mismatch" }
+          if ((npm --version) -ne "10.9.4") { throw "npm version mismatch" }
+      - name: 安装原生测试与打包依赖
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
           python -m venv .venv
           & .venv/Scripts/python.exe -m pip install -r requirements-dev.txt -r requirements-windows.txt
-      - name: Check background credentials and token replacement on Windows
+      - name: 验证图书馆业务与知识检索改动
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
-          & .venv/Scripts/python.exe -m pytest -q --junitxml=windows-canvas-tests.xml `
-            tests/test_frozen_sync_credentials.py tests/test_canvas_credentials_diagnostics.py `
-            tests/test_version_profiles.py tests/test_mainline_profile_seed.py `
-            tests/test_frozen_credentials.py tests/test_local_credential_store.py `
-            tests/test_unified_keychain.py tests/test_credential_migration.py `
-            tests/test_desktop_app.py::DesktopBackgroundSyncTests `
-            tests/test_canvas_client.py tests/test_mail_diagnostics.py tests/test_diagnostic_bundle.py `
-            tests/test_issue_list_sync.py tests/test_dashboard_sync_operations.py tests/test_sync_hang_recovery.py `
-            tests/test_agent_runtime.py tests/test_prefetch_budget.py tests/test_knowledge_wiki.py `
-            tests/test_campus_web_layout.py tests/test_campus_web_windows.py `
-            tests/test_windows_native_drop_recovery.py tests/test_windows_campus_self_test.py `
-            tests/test_material_tree.py tests/test_campus_embedded_visibility.py `
-            tests/test_desktop_app.py::WindowsNativeDropLifecycleTests `
-            tests/test_desktop_app.py::WindowsDropScriptSafetyTests
-      - name: Verify the source Windows WebView2 host before freezing
+          # 意图与口语短句用例位于 test_facilities_agent_integration.py；
+          # 同会话取消后重约另由实际 retry 意图用例覆盖。
+          & .venv/Scripts/python.exe -m pytest -vv -o faulthandler_timeout=120 `
+            --junitxml=library-knowledge-tests.xml `
+            tests/test_campus_library_business_execution.py tests/test_campus_web_automation.py `
+            tests/test_campus_library.py tests/test_campus_library_agent_integration.py `
+            tests/test_facilities_agent_integration.py tests/test_wiki_retrieval_route.py `
+            tests/test_knowledge_answer_evidence.py tests/test_agent_runtime.py tests/test_prefetch_budget.py `
+            tests/test_campus_library_retry_intent.py
+      - name: 验证源码 Windows WebView2 与会话
         shell: pwsh
         timeout-minutes: 3
         run: |
@@ -78,65 +73,73 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           & .venv/Scripts/python.exe -m sjtu_learning_assistant.windows_campus_self_test `
             --output "$env:RUNNER_TEMP/windows-campus-source-result.json"
-      - name: Reuse the pinned and natively verified FFmpeg distribution
+      - name: 复用固定 r6 FFmpeg 并执行完整原生校验
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
-          & .venv/Scripts/python.exe scripts/reuse_verified_windows_ffmpeg.py `
-            --stage "$env:RUNNER_TEMP/ffmpeg" --archive "$env:RUNNER_TEMP/canvas-ffmpeg.zip"
-          "SJTU_FFMPEG_STAGE=$env:RUNNER_TEMP/ffmpeg" >> $env:GITHUB_ENV
-          "SJTU_FFMPEG_SKIP_BUILD=1" >> $env:GITHUB_ENV
-      - name: Install Inno Setup
+          & .venv/Scripts/python.exe scripts/reuse_verified_windows_ffmpeg.py --source-release r6 `
+            --stage "$env:RUNNER_TEMP/library-knowledge-ffmpeg" `
+            --archive "$env:RUNNER_TEMP/library-knowledge-r6-ffmpeg.zip"
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value ("SJTU_FFMPEG_STAGE=$env:RUNNER_TEMP/library-knowledge-ffmpeg")
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "SJTU_FFMPEG_SKIP_BUILD=1"
+      - name: 安装 Inno Setup
         shell: pwsh
         run: choco install innosetup --yes --no-progress
-      - name: Build and verify the real Windows EXE and installer
+      - name: 完整构建与验收 Windows 主程序和安装器
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
           ./scripts/build_windows_app.ps1
-      - name: Preserve native checks and distributables
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-canvas-preview-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            windows-canvas-tests.xml
-            ${{ runner.temp }}/windows-campus-source-result.json
-            build/credential-storage-native.json
-            build/windows-normal-startup.json
-            build/windows-setup-native.json
-            build/windows-campus-native.json
-            build/windows-campus-native-report.json
-            build/runtime-logs-native.json
-            build/windows-asr-native.json
-            dist/SJTU-Learning-Assistant-*-Windows-x64-Setup.exe
-            dist/SJTU-Learning-Assistant-*-Windows-x64-Setup.exe.sha256
-            dist/SJTU-Learning-Assistant-*-Windows-x64-portable.zip
-            dist/SJTU-Learning-Assistant-*-Windows-x64-portable.zip.sha256
-          if-no-files-found: error
-          retention-days: 14
-      - name: Publish a separate Windows verification prerelease
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: 验证冻结前端与原生桥接
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
-          $Version = (& .venv/Scripts/python.exe -c "from sjtu_learning_assistant import __version__; print(__version__)").Trim()
-          $Tag = "windows-issue-list-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
-          $Assets = @(
-            "dist/SJTU-Learning-Assistant-$Version-Windows-x64-Setup.exe",
-            "dist/SJTU-Learning-Assistant-$Version-Windows-x64-Setup.exe.sha256",
-            "dist/SJTU-Learning-Assistant-$Version-Windows-x64-portable.zip",
-            "dist/SJTU-Learning-Assistant-$Version-Windows-x64-portable.zip.sha256"
-          )
-          foreach ($Asset in $Assets) {
-            if (-not (Test-Path -LiteralPath $Asset -PathType Leaf)) { throw "Missing preview asset" }
-          }
-          gh release create $Tag @Assets --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA `
-            --prerelease --latest=false --title "$Version Windows 问题清单修复验证版" `
-            --notes-file docs/development/windows-canvas-preview.md
-          "### Windows 问题清单修复验证版" >> $env:GITHUB_STEP_SUMMARY
-          "https://github.com/$env:GITHUB_REPOSITORY/releases/tag/$Tag" >> $env:GITHUB_STEP_SUMMARY
+          @'
+          import json
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, "scripts")
+          from prepare_release_evidence import frontend_startup_gate
+          bundle = Path("dist/SJTU Learning Assistant")
+          _, report = frontend_startup_gate(bundle / "SJTU Learning Assistant.exe", bundle, "windows")
+          Path("build/windows-frontend-native.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          print("Packaged EdgeChromium and bridge:", report["result"])
+          '@ | & .venv/Scripts/python.exe -
+      - name: 验证冻结 MCP 工具发现与 UTF-8 调用
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          & .venv/Scripts/python.exe scripts/check_packaged_mcp.py --bundle "dist/SJTU Learning Assistant"
+      - name: 保存测试、原生报告与安装包
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: library-knowledge-windows-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            library-knowledge-tests.xml
+            ${{ runner.temp }}/windows-campus-source-result.json
+            build/windows-campus-native.json
+            build/windows-campus-native-report.json
+            build/windows-normal-startup.json
+            build/windows-setup-native.json
+            build/windows-frontend-native.json
+            build/windows-asr-native.json
+            build/knowledge-mcp-smoke.json
+            build/credential-storage-native.json
+            build/runtime-logs-native.json
+            build/windows-signing-preflight.json
+            build/windows-executable-authenticode.json
+            build/windows-setup-authenticode.json
+            build/webview2/webview2-manifest.json
+            build/webview2/webview2-diagnostic.json
+            dist/SJTU-Learning-Assistant-*-Windows-x64-Setup.exe
+            dist/SJTU-Learning-Assistant-*-Windows-x64-Setup.exe.sha256
+            dist/SJTU-Learning-Assistant-*-Windows-x64-portable.zip
+            dist/SJTU-Learning-Assistant-*-Windows-x64-portable.zip.sha256
+            dist/windows-download-trust.json
+          if-no-files-found: error
+          retention-days: 14
