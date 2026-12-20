@@ -352,25 +352,73 @@ class KnowledgeRoute:
         answer = ''.join(kept).strip()
         if (len(self.target_question) <= 180 and re.search(r'提交|咋交|怎么交|如何交', self.target_question)
                 and not re.search(r'详细|逐条|完整总结|全部要求', self.target_question)):
-            # 简短提交问题直接摘取本轮项目原文相关句，避免复述旧答案和附带长篇项目说明。
-            sentences = [piece.strip(' *#-_\t') for piece in re.split(r'(?<=[。！？!?；;])|\n+', original)]
-            relevant = [piece for piece in sentences if piece and not re.match(r'^[【\[]?第\s*\d+\s*页', piece)
-                        and re.search(r'提交|上交|发送|邮件|邮箱|@|\bsubmit|\bsend|\be-?mail|截止|\bdeadline|\bdue\b', piece, re.I)]
-            if relevant:
+            excerpt = self.project_submission_excerpt(original)
+            if excerpt:
                 selected, size = [], 0
-                for piece in relevant:
+                for piece in excerpt:
                     if piece in selected or len(piece) > 400 or size + len(piece) > 500:
                         continue
+                    if (not re.search(r'组队|组员|拟选题', self.target_question)
+                            and re.search(r'截止|提交|deadline|\bdue\b', piece, re.I)
+                            and any(match[1] is None for match in date.finditer(piece))):
+                        piece += '（原文未注明年份）'
                     selected.append(piece); size += len(piece)
-                    if len(selected) >= 4:
+                    if len(selected) >= 8:
                         break
                 if selected:
                     answer = '\n'.join(selected)
+            elif re.search(r'组队|组员|拟选题|team\s+formation', original, re.I):
+                answer = '已读项目资料仅定位到组队或选题要求，尚未核实最终报告的提交方式与截止时间。'
             elif len(answer) > 500:
                 answer = '\n'.join(piece for piece in answer.splitlines() if piece.strip())[:450].rsplit('。', 1)[0] + '。'
         if messages:
             answer += '\n依据本轮已读项目消息；项目原课件尚未核验。'
         return answer
+
+    def project_submission_excerpt(self, original):
+        """按本轮原文交付阶段选块，组队通知不代替最终报告要求。"""
+        team = re.compile(r'组队|组员|组长|成员名单|拟选题|拟思路|拟研究|team\s+formation|form\s+(?:a\s+)?team', re.I)
+        final = re.compile(r'提交内容|提交材料|最终|期末报告|项目论文|小组报告|研究报告|技术报告|报告提交|数据.{0,4}代码|\bpaper\b|\breport\b|deliverables?', re.I)
+        method = re.compile(r'提交|上交|通过邮件|发送|邮件|邮箱|@|云盘|\bsubmit|\bsend|\be-?mail|upload|附件', re.I)
+        schedule = re.compile(r'\d+\s*(?:周|月|日)|deadline|\bdue\b', re.I)
+        team_query = bool(team.search(self.target_question))
+        blocks = re.split(r'(?mi)(?=^[ \t]*(?:#{1,6}[ \t]*)?[【\[]?(?:第[ \t]*\d+[ \t]*页|page[ \t]+\d+))', original)
+        candidates = []
+        for block in blocks:
+            lines = [piece.strip(' *#-_\t') for piece in re.split(r'(?<=[。！？!?；;])|\n+', block)]
+            lines = [line for line in lines if line and not re.match(r'^[【\[]?(?:第\s*\d+\s*页|page\s+\d+)', line, re.I)]
+            if not lines:
+                continue
+            finals, teams = sum(bool(final.search(line)) for line in lines), sum(bool(team.search(line)) for line in lines)
+            score = (teams * 4 if team_query else finals * 3 - teams * 4)
+            if not team_query:
+                score += min(3, sum(bool(method.search(line)) for line in lines))
+                score += 8 * bool(re.search(r'提交内容|提交材料|submission\s+requirements|deliverables?', block, re.I))
+                score += 6 * bool(re.search(r'提交方式|submission\s+method', block, re.I))
+                score += 4 * any(final.search(line) and schedule.search(line) for line in lines)
+            candidates.append((score, finals, lines))
+        if not candidates:
+            return []
+        score, finals, lines = max(candidates, key=lambda item: item[0])
+        plain_project = not any(team.search(line) for _, _, group in candidates for line in group)
+        if score <= 0 and not plain_project:
+            return []
+        selected = []
+        for line in lines:
+            if re.fullmatch(r'提交内容|提交材料|deliverables?', line, re.I):
+                continue
+            if team.search(line) and not team_query:
+                continue
+            if re.search(r'暂不|不用|无需.{0,20}(?:提交|分工)|等到.{0,20}提交', line):
+                continue
+            if (team_query and (team.search(line) or method.search(line) or schedule.search(line))
+                    or not team_query and (method.search(line) or final.search(line)
+                        or (finals or plain_project) and (schedule.search(line) or re.search(r'至少|页|字体|行距|分工|PPT|代码|数据', line, re.I)))):
+                selected.append(line)
+        # 同一交付块内先给提交渠道和截止，再给交付物，仍保留原文句子。
+        return sorted(selected, key=lambda line: (0 if method.search(line) else
+            1 if schedule.search(line) and (final.search(line) or plain_project) else
+            2 if re.search(r'页|PPT|代码|数据', line, re.I) else 3))
 
     def observe(self, name, args, result):
         if not self.enabled and not self.target_question:

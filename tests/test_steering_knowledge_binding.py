@@ -706,7 +706,10 @@ def test_progress_each_turn_reads_a_new_snapshot_and_reports_unknown_coverage():
     assert '校方等待 1' in result.content and '267' in result.content and '未知' in result.content
     assert '后台健康尚未核实' in result.content and '不能证明全量覆盖' in result.content
     assert 'Markdown AI 失败 7' in result.content and '当前学期 Markdown 失败 2' in result.content
-    assert '校方字幕不可用 250' in result.content and '当前学期 Markdown 不支持 4' in result.content
+    assert '本地 Markdown 可读 104' in result.content and '当前学期 Markdown 不支持 4' in result.content
+    assert '来源（已登记）：校方暂无字幕 250，不计作 ASR 失败。' in result.content
+    waiting = next(line for line in result.content.splitlines() if line.startswith('等待/失败'))
+    assert '250' not in waiting and 'ASR 4' in result.content and '已有文本跳过 ASR：267' in result.content
 
 
 def test_on_demand_english_project_ignores_old_answer_and_reads_real_file(service, tmp_path):
@@ -769,6 +772,58 @@ def test_project_real_yearless_deadline_is_supported_without_inventing_year():
     answer = route.ground_project_answer('提交到Canvas，2027-01-08截止。第三次作业2027-01-08截止。' + '无关说明。' * 200)
     assert '1月8日' in answer and 'project@example.test' in answer and len(answer) < 150
     assert not any(word in answer for word in ('2027', 'Canvas', '第三次作业', '未明确支持'))
+
+
+def project_phase_route(question, deadline='1月8日', *, only_team=False):
+    from sjtu_learning_assistant.agent_runtime.knowledge_route import KnowledgeRoute
+    route = KnowledgeRoute(('list_courses', 'read_course_file_text'))
+    route.bind_target(question)
+    route.observe('list_courses', {}, dict(items=[dict(name='文本分析与大模型', term_id='t', course_id='TA')]))
+    text = ('【第37页】\n组队要求\n11月6日23:59前发送组员与拟选题。\n'
+            '组队邮件：team@example.test。\n'
+            '【第38页】\n项目展示内容\n暂不用分工情况，这个等到最后项目论文提交时候才需要。\n')
+    if not only_team:
+        text += ('【第40页】\n提交内容\n16周展示的PPT（展示之后无需再修改，仅作归档）。\n'
+                 '小组项目论文：总结项目。\n单倍行距，字体大小11，至少18页（包括图表参考文献）。\n'
+                 '最后一部分包含小组分工情况。\n相应数据与代码。\n'
+                 '提交方式：通过邮件发送final@example.test。\n'
+                 '附件过大，可以使用云盘https://cloud.example.test/。\n'
+                 f'{deadline}：小组报告提交。\n')
+    route.observe('read_course_file_text', dict(source_id='phase-source'), dict(source_id='phase-source',
+        name='Group Project.pptx', course='文本分析与大模型', status='ready', start_page=1, end_page=41,
+        unit_count=41, next_page=None, text=text))
+    assert not route.missing() and route.complete_for_answer()
+    return route
+
+
+@pytest.mark.parametrize('question', [
+    '文本分析的Group Project好像没下，直接帮我看看咋交',
+    '文本分折那个大作业咋交\n课程澄清：我说文本分析与大模型那门',
+    '不看这个了，文本分析大作业提交办法呢'])
+@pytest.mark.parametrize('deadline', ['1月8日', '2月14日'])
+def test_project_submission_selects_final_delivery_phase_not_team_notice(question, deadline):
+    route = project_phase_route(question, deadline)
+    answer = route.ground_project_answer('请11月6日23:59发组队邮件到team@example.test。')
+    assert 'final@example.test' in answer and 'https://cloud.example.test/' in answer
+    assert deadline in answer and '16周' in answer and '至少18页' in answer and '数据与代码' in answer
+    assert '小组项目论文' in answer
+    assert '原文未注明年份' in answer
+    assert len(route.citations()) == 1 and route.citations()[0]['id'] == 'course-file:phase-source'
+    assert not any(value in answer for value in ('11月6日', '23:59', 'team@example.test', '拟选题', '暂不用', '2027'))
+    assert len(answer) < 400
+
+
+def test_project_submission_team_only_source_reports_unknown_final_delivery():
+    route = project_phase_route('文本分析大作业提交办法呢', only_team=True)
+    answer = route.ground_project_answer('11月6日23:59组队邮件就是最终报告提交要求。')
+    assert '尚未核实最终报告' in answer and '11月6日' not in answer
+
+
+def test_project_explicit_team_question_uses_team_phase():
+    route = project_phase_route('文本分析的Group Project组队材料咋交')
+    answer = route.ground_project_answer('最终报告发送final@example.test。')
+    assert '11月6日' in answer and 'team@example.test' in answer
+    assert 'final@example.test' not in answer and '1月8日' not in answer
 
 
 @pytest.mark.parametrize('identity', ['material_folder', 'legacy_layout_read'])

@@ -235,7 +235,8 @@ class ApplicationFacts:
                 display = {'字幕': 'Subtitles', 'Markdown': 'Markdown'}.get(label, label) if language == 'en' else label
                 if value is not None:
                     unit = ('fully published courses ' if language == 'en' else '完整发布课程 ') if label == 'Wiki' else ''
-                    finished.append(f'{display} ' + unit + str(value))
+                    readable = 'Local Markdown readable ' if language == 'en' else '本地 Markdown 可读 '
+                    finished.append((readable if label == 'Markdown' else f'{display} ' + unit) + str(value))
                 if waiting is not None:
                     unit = ('pending sources ' if label == 'Wiki' else 'pending ') if language == 'en' else ('待发布来源 ' if label == 'Wiki' else '待处理 ')
                     pending.append(f'{display} ' + unit + str(waiting))
@@ -244,7 +245,6 @@ class ApplicationFacts:
                      ((md.get('courses') or {}), 'failed', 'Markdown 失败', 'Markdown failed'),
                      ((md.get('current_term') or {}), 'failed', '当前学期 Markdown 失败', 'Current-term Markdown failed'),
                      ((md.get('current_term') or {}), 'unsupported', '当前学期 Markdown 不支持', 'Current-term Markdown unsupported'),
-                     ((automatic.get('transcripts') or {}), 'unavailable', '校方字幕不可用', 'School subtitles unavailable'),
                      ((automatic.get('transcripts') or {}), 'failed', '字幕失败', 'Subtitles failed')]
             for group, key, label, english in extra:
                 value = count(group, key)
@@ -260,13 +260,16 @@ class ApplicationFacts:
                     display = {'校方等待': 'School waiting', '失败': 'Failed', '结果未知': 'Outcome unknown'}.get(label, label) if language == 'en' else label
                     pending.append(f'{display} {value}')
             skipped = count(asr, 'skipped_source_text')
+            unavailable = count(automatic.get('transcripts'), 'unavailable')
             if language == 'en':
                 return ('Completed (registered): ' + ', '.join(finished or ['not provided'])
                         + '\nWaiting / failed (registered): ' + ', '.join(pending or ['not provided'])
+                        + (f'\nSources (registered): school subtitles unavailable {unavailable}; not counted as ASR failures.' if unavailable is not None else '')
                         + (f'\nSkipped because source text exists: {skipped}; counted separately from completed ASR.' if skipped is not None else '')
                         + '\nUnscanned sources, missing recordings, activity changes and worker health remain unverified; this snapshot does not prove full coverage.')
             return ('完成（已登记）：' + '、'.join(finished or ['本轮未提供计数'])
                     + '\n等待/失败（已登记）：' + '、'.join(pending or ['本轮未提供计数'])
+                    + (f'\n来源（已登记）：校方暂无字幕 {unavailable}，不计作 ASR 失败。' if unavailable is not None else '')
                     + (f'\n已有文本跳过 ASR：{skipped}，与 ASR 完成分开计数。' if skipped is not None else '')
                     + '\n未知：未扫描来源及漏录数、进度变化、后台健康尚未核实；本次快照不能证明全量覆盖。')
         if self.subject:
