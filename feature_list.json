@@ -280,10 +280,26 @@
         "知识库输入不误判旧结果完成",
         "正式部署及真实复测"
       ],
+      "status": "completed",
+      "test_status": "passed",
+      "passes": true,
+      "test_output": "候选云盘独立第三项[false,false,true]、知识库三项、100ms作品/资料/Back/Forward真实复测通过。320/390/768 CSS投影无横溢。轮播31项、runtime19组、历史6组、粒子4组及完整Biome/类型通过；保留可信手动/GPU/实机触控未验范围。等待本提交CI与正式部署，不记上线完成。 正式f4b19bb流水线50657955643完整检查及部署success，九项SHA与候选一致；正式Word/云盘第三项分别仅4/3步passed、[false,false,true]、errors=[]，首末4下载白字、轮播离屏暂停。"
+    },
+    {
+      "id": "site-page-restore-20261221",
+      "category": "functional",
+      "priority": 1,
+      "description": "缓存途中导航返回保持目标章节和原任务上下文",
+      "steps": [
+        "缓存前保存有效待到达目标",
+        "返回恢复章节并暂停",
+        "清理和非缓存离开不复活",
+        "正式部署与关键路径复验"
+      ],
       "status": "in_progress",
       "test_status": "candidate_passed",
       "passes": false,
-      "test_output": "候选云盘独立第三项[false,false,true]、知识库三项、100ms作品/资料/Back/Forward真实复测通过。320/390/768 CSS投影无横溢。轮播31项、runtime19组、历史6组、粒子4组及完整Biome/类型通过；保留可信手动/GPU/实机触控未验范围。等待本提交CI与正式部署，不记上线完成。"
+      "test_output": "先红复现assistant而非materials；修后9组路由/生命周期模型通过，runtime19组和DOM隔离通过，相关语法/lint通过。真实浏览离开未进入persisted BFCache，不能当作真实缓存验收。"
     }
   ]
 }

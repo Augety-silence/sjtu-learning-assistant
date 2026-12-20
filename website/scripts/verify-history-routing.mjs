@@ -11,6 +11,10 @@ assert.ok(start >= 0 && end > start);
 const routing = source.slice(start, end);
 const cleanup = source.split('\n').find(line => line.includes('function cleanup() {/* sjtu-task-cleanup */'));
 assert.ok(cleanup);
+const resizeStart = source.indexOf('  function onResize() {'), resizeEnd = source.indexOf('  function interruptNavigation()', resizeStart);
+const lifecycleStart = source.indexOf('  /* sjtu-flow-page-restore */'), lifecycleEnd = source.indexOf('  const started = performance.now();', lifecycleStart);
+assert.ok(resizeStart >= 0 && resizeEnd > resizeStart && lifecycleStart >= 0 && lifecycleEnd > lifecycleStart);
+const lifecycle = source.slice(lifecycleStart, lifecycleEnd);
 const settle = () => new Promise(resolve => setTimeout(resolve, 15));
 
 function fixture(hash = '#welcome', hasLanding = true, lateSmooth = false) {
@@ -44,14 +48,16 @@ function fixture(hash = '#welcome', hasLanding = true, lateSmooth = false) {
     const shell = document.querySelector('.story-shell'), live = document.querySelector('.story-live'), landing = ${hasLanding ? '{}' : 'null'};
     const modules = ['overview', 'assistant', 'materials'].map(id => ({ id, scenes: [{ id: id === 'assistant' ? 'survey-story' : id }, ...(id === 'assistant' ? [{ id: 'system-ai-artworks' }] : [])] }));
     const states = new Map(modules.map(module => [module.id, { page: document.getElementById(module.id), slot: document.getElementById(module.id).querySelector('.story-preview'), scene: module.scenes[0].id, manualRequested: false, playing: false }]));
-    let active = null, currentPage = 'welcome', closed = false, frameDocument = null, navigationTarget = null, navigationStartedAt = 0, navigationTimer = 0, readyTimer = 0, timer = 0, startupTimer = 0, scrollFrame = 0;
+    let active = null, currentPage = 'welcome', closed = false, frameDocument = null, navigationTarget = null, navigationStartedAt = 0, navigationTimer = 0, readyTimer = 0, timer = 0, startupTimer = 0, scrollFrame = 0, viewportWidth = innerWidth, viewportHeight = innerHeight;
     const observer = null, resizer = null, reduced = () => false;
-    const align = () => {}, taskDispose = () => {}, manualCleanup = () => {}, onScroll = () => {}, onResize = () => {}, visibility = () => {}, keydown = () => {}, dismissMenu = () => {}, pageHide = () => {}, pageShow = () => {};
+    const align = () => {}, taskDispose = () => {}, manualCleanup = () => {}, onScroll = () => {}, visibility = () => {}, keydown = () => {}, dismissMenu = () => {};
     function halt(reason, retain = true) { if (active) states.get(active.id).playing = false; if (!retain) active = null; }
     function activate(module, autoplay, force = false) { if (active === module && !force) return; if (active) halt('', false); active = module; currentPage = module.id; states.get(module.id).playing = Boolean(autoplay); window.__historyCalls.push({ kind: 'activate', id: module.id, scene: states.get(module.id).scene }); }
     ${routing}
+    ${source.slice(resizeStart, resizeEnd)}
     ${source.split('\n').find(line => line.includes('function interruptNavigation(){'))}
     ${cleanup}
+    ${lifecycle}
     window.addEventListener('hashchange', restoreHistory); window.addEventListener('popstate', restoreHistory);
     return { navigate, arbitrate, restoreHistory, syncPageHistory, interruptNavigation, cleanup, select(id, scene) { states.get(id).scene = scene; activate(modules.find(module => module.id === id), false, true); }, state: id => states.get(id), snapshot: () => ({ active: active?.id, currentPage, navigationTarget }), setPlaying(id, value) { states.get(id).playing = value; } };
   }());`);
@@ -170,6 +176,69 @@ const results = {};
     assert.equal(f.win.location.hash, '#materials');
     assert.equal(f.api.snapshot().active, f.win.__SJTU_FLOW__.snapshot().page);
     results.rapidHistoryCancellationAndDelayedScrollCorrection = 'passed';
+  } finally { f.close(); }
+}
+{
+  const f = fixture('#welcome', true, true);
+  try {
+    f.api.arbitrate(); f.api.select('assistant', 'system-ai-artworks'); f.api.navigate('assistant'); f.api.arbitrate();
+    f.api.state('assistant').records = [{ label: '作品已打开', status: 'passed' }];
+    f.api.state('materials').records = [];
+    f.api.navigate('materials');
+    assert.equal(f.api.snapshot().active, undefined, '新目标尚未被激活');
+    const length = f.win.history.length;
+    f.win.dispatchEvent(new f.win.PageTransitionEvent('pagehide', { persisted: true }));
+    assert.equal(f.api.snapshot().navigationTarget, null, '缓存前取消旧导航锁');
+    f.win.dispatchEvent(new f.win.PageTransitionEvent('pageshow', { persisted: true })); f.api.arbitrate();
+    assert.equal(f.api.snapshot().active, 'materials', 'BFCache恢复待到达章节而非旧active/currentPage');
+    assert.equal(f.win.__SJTU_FLOW__.snapshot().page, 'materials');
+    assert.equal(f.win.location.hash, '#materials'); assert.equal(f.win.scrollY, 2160);
+    assert.equal(f.api.state('materials').playing, false);
+    assert.equal(f.api.state('materials').manualRequested, true);
+    assert.equal(f.api.state('assistant').scene, 'system-ai-artworks');
+    assert.deepEqual(Array.from(f.api.state('assistant').records, row => row.label), ['作品已打开']);
+    assert.deepEqual(Array.from(f.api.state('materials').records, row => row.label), []);
+    assert.equal(f.win.history.length, length, '恢复不新增历史');
+    assert.equal(f.win.history.scrollRestoration, 'manual');
+    assert.equal(f.pendingSmooth.size, 0, '恢复取消被冻结的旧smooth');
+    results.bfcachePendingNavigationPreservesTargetAndContext = 'passed';
+  } finally { f.close(); }
+}
+{
+  const f = fixture();
+  try {
+    f.api.arbitrate(); f.api.select('assistant', 'system-ai-artworks'); f.api.navigate('assistant'); f.api.arbitrate();
+    f.api.state('assistant').records = [{ label: '预览已核验', status: 'passed' }]; f.api.setPlaying('assistant', true);
+    f.win.dispatchEvent(new f.win.PageTransitionEvent('pagehide', { persisted: true }));
+    f.win.dispatchEvent(new f.win.PageTransitionEvent('pageshow', { persisted: true })); f.api.arbitrate();
+    assert.equal(f.api.snapshot().active, 'assistant'); assert.equal(f.api.state('assistant').playing, false);
+    assert.equal(f.api.state('assistant').scene, 'system-ai-artworks');
+    assert.deepEqual(Array.from(f.api.state('assistant').records, row => row.label), ['预览已核验']);
+    f.win.dispatchEvent(new f.win.PageTransitionEvent('pagehide', { persisted: false }));
+    const stopped = f.calls.length;
+    f.win.dispatchEvent(new f.win.PageTransitionEvent('pageshow', { persisted: true }));
+    assert.equal(f.calls.length, stopped, '非缓存离开后不能被pageshow复活');
+    assert.equal(f.win.history.scrollRestoration, 'auto');
+    results.bfcacheStablePauseAndNonPersistedCleanup = 'passed';
+  } finally { f.close(); }
+}
+{
+  const f = fixture();
+  try {
+    f.api.arbitrate(); f.api.select('assistant', 'system-ai-artworks'); f.api.navigate('assistant'); f.api.arbitrate();
+    f.api.navigate('materials'); f.api.arbitrate();
+    f.win.history.back(); await settle();
+    assert.equal(f.api.snapshot().active, undefined);
+    assert.equal(f.api.snapshot().navigationTarget, 'assistant', '尚未激活的历史恢复也有待到达目标');
+    f.win.dispatchEvent(new f.win.PageTransitionEvent('pagehide', { persisted: true }));
+    assert.equal(f.api.snapshot().navigationTarget, null, 'BFCache取消旧history恢复锁');
+    f.win.dispatchEvent(new f.win.PageTransitionEvent('pageshow', { persisted: true })); f.api.arbitrate();
+    assert.equal(f.api.snapshot().active, 'assistant'); assert.equal(f.win.__SJTU_FLOW__.snapshot().page, 'assistant');
+    assert.equal(f.api.state('assistant').scene, 'system-ai-artworks'); assert.equal(f.api.state('assistant').playing, false);
+    assert.equal(f.win.location.hash, '#assistant');
+    f.api.navigate('overview'); f.api.arbitrate();
+    assert.equal(f.api.snapshot().active, 'overview', '恢复后新导航替换恢复锁');
+    results.bfcacheDuringHistoryRestorationAndSubsequentNavigation = 'passed';
   } finally { f.close(); }
 }
 console.log(JSON.stringify({ browserUsed: false, environment: 'jsdom actual History API and extracted runtime routing', results }));

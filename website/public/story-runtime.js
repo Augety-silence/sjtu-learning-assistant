@@ -1210,13 +1210,23 @@ function resourceUrl(path){
   document.addEventListener("visibilitychange",visibility);
   document.addEventListener("keydown",keydown);
   document.addEventListener("pointerdown",dismissMenu);
-  function cleanup() {/* sjtu-task-cleanup */taskDispose();history.scrollRestoration=previousScrollRestoration;closed=true;halt();window.__SJTU_SURVEY_STORY__?.cleanup();cancelAnimationFrame(scrollFrame);window.removeEventListener("scroll",onScroll);window.removeEventListener("resize",onResize);window.removeEventListener('hashchange',restoreHistory);window.removeEventListener('popstate',restoreHistory);window.removeEventListener("wheel",interruptNavigation);window.removeEventListener("sjtu-flow-input",interruptNavigation);clearTimeout(navigationTimer);window.__SJTU_FLOW__?.cleanup();window.removeEventListener("touchstart",interruptNavigation);navigationTarget=null;clearInterval(timer);clearTimeout(readyTimer);clearTimeout(startupTimer);observer?.disconnect();resizer?.disconnect();manualCleanup();document.removeEventListener("visibilitychange",visibility);document.removeEventListener("keydown",keydown);document.removeEventListener("pointerdown",dismissMenu);document.documentElement.classList.remove("story-ready");window.removeEventListener("pagehide",pageHide);window.removeEventListener("pageshow",pageShow);}
+  function cleanup() {/* sjtu-task-cleanup */taskDispose();bfcachePage=null;history.scrollRestoration=previousScrollRestoration;closed=true;halt();window.__SJTU_SURVEY_STORY__?.cleanup();cancelAnimationFrame(scrollFrame);window.removeEventListener("scroll",onScroll);window.removeEventListener("resize",onResize);window.removeEventListener('hashchange',restoreHistory);window.removeEventListener('popstate',restoreHistory);window.removeEventListener("wheel",interruptNavigation);window.removeEventListener("sjtu-flow-input",interruptNavigation);clearTimeout(navigationTimer);window.__SJTU_FLOW__?.cleanup();window.removeEventListener("touchstart",interruptNavigation);navigationTarget=null;clearInterval(timer);clearTimeout(readyTimer);clearTimeout(startupTimer);observer?.disconnect();resizer?.disconnect();manualCleanup();document.removeEventListener("visibilitychange",visibility);document.removeEventListener("keydown",keydown);document.removeEventListener("pointerdown",dismissMenu);document.documentElement.classList.remove("story-ready");window.removeEventListener("pagehide",pageHide);window.removeEventListener("pageshow",pageShow);}
   /* sjtu-flow-page-restore */
+  let bfcachePage = null;
   function pageHide(event) {
     if (!event.persisted) {cleanup();return;}
+    const requested = location.hash.slice(1);
+    bfcachePage = navigationTarget || (navigationPage(requested) ? requested : active?.id || currentPage);
     halt();interruptNavigation();cancelAnimationFrame(scrollFrame);scrollFrame=0;
   }
-  function pageShow(event) {if (event.persisted && !closed) onResize();}
+  function pageShow(event) {
+    if (!event.persisted || closed || !bfcachePage) return;
+    const id = bfcachePage; bfcachePage = null;
+    const state = states.get(id); if (state) state.manualRequested = true;
+    viewportWidth = innerWidth; viewportHeight = innerHeight;
+    navigate(id, { history: 'none', behavior: 'instant' });
+    align(); arbitrate();
+  }
   window.addEventListener("pagehide",pageHide);
   window.addEventListener("pageshow",pageShow);
   const started = performance.now();
