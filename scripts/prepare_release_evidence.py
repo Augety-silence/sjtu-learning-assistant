@@ -29,6 +29,8 @@ CODE_PATHS = (
     "scripts/prepare_release_evidence.py", "scripts/verify_release_assets.py",
     "scripts/build_macos_app.sh", "scripts/build_macos_dmg.sh",
     "scripts/build_windows_app.ps1", "scripts/verify_macos_bundle.py",
+    "scripts/windows_release_signing.py", "scripts/windows_release_signing.ps1",
+    "scripts/windows_signing_ci.py", "scripts/collect_windows_download_trust.py",
     "scripts/package_windows_portable.py", "scripts/verify_knowledge_mcp_bundle.py",
     "scripts/verify_runtime_logs_bundle.py", "sjtu_learning_assistant/diagnostic_bundle.py",
     ".github/workflows/windows-logs-release.yml",

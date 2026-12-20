@@ -54,6 +54,8 @@ jobs:
       eligible: ${{ steps.draft.outputs.eligible }}
       replace_published: ${{ steps.identity.outputs.replace_published }}
       macos_runner: ${{ steps.identity.outputs.macos_runner }}
+      windows_signing_mode: ${{ steps.windows_signing.outputs.windows_signing_mode }}
+      windows_signing_runner: ${{ steps.windows_signing.outputs.windows_signing_runner }}
       old_tag_object: ${{ steps.draft.outputs.old_tag_object }}
       old_tag_commit: ${{ steps.draft.outputs.old_tag_commit }}
       release_lease: ${{ steps.draft.outputs.release_lease }}
@@ -93,6 +95,16 @@ jobs:
           printf 'version=%s\n' "$VERSION" >> "$GITHUB_OUTPUT"
           python scripts/verify_release_assets.py identity --tag "$RELEASE_TAG" --release-commit "$COMMIT" "${CANDIDATE_ARGS[@]}"
           printf 'tag=%s\ncommit=%s\nuse_local_macos=%s\nreplace_published=%s\n' "$RELEASE_TAG" "$COMMIT" "$USE_LOCAL_MACOS" "$REPLACE_PUBLISHED" >> "$GITHUB_OUTPUT"
+      - name: Validate Windows signing configuration before creating a release
+        id: windows_signing
+        env:
+          SJTU_WINDOWS_SIGNING_MODE: ${{ vars.SJTU_WINDOWS_SIGNING_MODE }}
+          SJTU_WINDOWS_SIGNING_RUNNER: ${{ vars.SJTU_WINDOWS_SIGNING_RUNNER }}
+          SJTU_WINDOWS_CERTIFICATE_SHA1: ${{ vars.SJTU_WINDOWS_CERTIFICATE_SHA1 }}
+          SJTU_WINDOWS_PUBLISHER_SUBJECT: ${{ vars.SJTU_WINDOWS_PUBLISHER_SUBJECT }}
+          SJTU_WINDOWS_TIMESTAMP_URL: ${{ vars.SJTU_WINDOWS_TIMESTAMP_URL }}
+          SJTU_WINDOWS_SIGNTOOL_PATH: ${{ vars.SJTU_WINDOWS_SIGNTOOL_PATH }}
+        run: python scripts/windows_signing_ci.py --github-output "$GITHUB_OUTPUT"
       - name: Initialize draft only; leave an existing published release untouched
         id: draft
         env:
@@ -272,7 +284,7 @@ jobs:
     # Publication requires both, including the independent preflight result.
     needs: initialize
     if: needs.initialize.outputs.eligible == 'true'
-    runs-on: windows-latest
+    runs-on: ${{ fromJSON(needs.initialize.outputs.windows_signing_runner) }}
     timeout-minutes: 90
     permissions:
       contents: write
@@ -281,6 +293,11 @@ jobs:
       RELEASE_COMMIT: ${{ needs.initialize.outputs.commit }}
       REPLACE_PUBLISHED: ${{ needs.initialize.outputs.replace_published }}
       GH_TOKEN: ${{ github.token }}
+      SJTU_WINDOWS_SIGNING_MODE: ${{ needs.initialize.outputs.windows_signing_mode }}
+      SJTU_WINDOWS_CERTIFICATE_SHA1: ${{ vars.SJTU_WINDOWS_CERTIFICATE_SHA1 }}
+      SJTU_WINDOWS_PUBLISHER_SUBJECT: ${{ vars.SJTU_WINDOWS_PUBLISHER_SUBJECT }}
+      SJTU_WINDOWS_TIMESTAMP_URL: ${{ vars.SJTU_WINDOWS_TIMESTAMP_URL }}
+      SJTU_WINDOWS_SIGNTOOL_PATH: ${{ vars.SJTU_WINDOWS_SIGNTOOL_PATH }}
     steps:
       - name: Preserve exact recipe bytes across Windows and Mac checkouts
         shell: pwsh
@@ -300,6 +317,13 @@ jobs:
           node-version: "22.22.0"
           cache: npm
           cache-dependency-path: dashboard-web/package-lock.json
+      - name: Check Windows publisher identity before the native build
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          python scripts/windows_release_signing.py --preflight --output build/windows-signing-preflight.json
       - name: Verify version and toolchain
         shell: pwsh
         run: |
@@ -338,6 +362,18 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           if (-not (Test-Path -LiteralPath $env:SJTU_MSYS2_BASH)) { throw "setup-msys2 Bash not found" }
           ./scripts/build_windows_app.ps1
+      - name: Preserve Windows publisher identity and final signature reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-publisher-signatures-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/windows-signing-preflight.json
+            build/windows-executable-authenticode.json
+            build/windows-setup-authenticode.json
+            dist/windows-download-trust.json
+          if-no-files-found: warn
+          retention-days: 30
       - name: Preserve frozen candidate for isolated diagnostics before startup gates
         if: always()
         uses: actions/upload-artifact@v4

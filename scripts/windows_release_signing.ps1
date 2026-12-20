@@ -1,18 +1,25 @@
 param(
-    [Parameter(Mandatory=$true)][string]$TargetFile,
+    [string]$TargetFile = "",
     [ValidateSet("unsigned", "required")][string]$Mode = "unsigned",
     [string]$Thumbprint = "",
     [string]$PublisherSubject = "",
     [string]$TimestampUrl = "",
-    [string]$SignToolPath = ""
+    [string]$SignToolPath = "",
+    [switch]$CheckIdentity,
+    [switch]$VerifyOnly
 )
 $ErrorActionPreference = "Stop"
 $PSNativeCommandUseErrorActionPreference = $false
 Set-StrictMode -Version Latest
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-$target = Get-Item -LiteralPath $TargetFile
-if ($target.PSIsContainer -or ($target.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-    throw "Release target is not a regular file."
+if ($CheckIdentity -and ($TargetFile -or $VerifyOnly -or $Mode -ne "required")) {
+    throw "Identity preflight accepts only a required signing identity."
+}
+if (-not $CheckIdentity) {
+    $target = Get-Item -LiteralPath $TargetFile
+    if ($target.PSIsContainer -or ($target.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Release target is not a regular file."
+    }
 }
 $verified = $false
 if ($Mode -eq "required") {
@@ -43,8 +50,24 @@ if ($Mode -eq "required") {
         [IO.Path]::GetFileName($SignToolPath) -ine "signtool.exe") {
         throw "Windows SDK signtool.exe is required."
     }
-    & $SignToolPath sign /sha1 $Thumbprint /s My /fd SHA256 /tr $TimestampUrl /td SHA256 $target.FullName *> $null
-    if ($LASTEXITCODE -ne 0) { throw "Signing or RFC3161 timestamp failed." }
+    $chain = [Security.Cryptography.X509Certificates.X509Chain]::new()
+    try {
+        $chain.ChainPolicy.RevocationMode = [Security.Cryptography.X509Certificates.X509RevocationMode]::Online
+        $chain.ChainPolicy.UrlRetrievalTimeout = [TimeSpan]::FromSeconds(15)
+        $null = $chain.ChainPolicy.ApplicationPolicy.Add([Security.Cryptography.Oid]::new("1.3.6.1.5.5.7.3.3"))
+        if (-not $chain.Build($certificate)) { throw "Code-signing certificate trust chain failed." }
+    } finally { $chain.Dispose() }
+    if ($CheckIdentity) {
+        [ordered]@{ schema = 1; mode = "required"; identity_ready = $true
+            signer_subject = $certificate.Subject; signer_thumbprint = $certificate.Thumbprint.ToUpperInvariant()
+            certificate_chain_verified = $true; smartscreen_reputation = "not-measured"
+        } | ConvertTo-Json -Compress
+        return
+    }
+    if (-not $VerifyOnly) {
+        & $SignToolPath sign /sha1 $Thumbprint /s My /fd SHA256 /tr $TimestampUrl /td SHA256 $target.FullName *> $null
+        if ($LASTEXITCODE -ne 0) { throw "Signing or RFC3161 timestamp failed." }
+    }
     & $SignToolPath verify /pa /all /tw $target.FullName *> $null
     if ($LASTEXITCODE -ne 0) { throw "Authenticode trust or timestamp verification failed." }
     $verified = $true

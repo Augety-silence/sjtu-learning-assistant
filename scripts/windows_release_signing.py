@@ -38,7 +38,7 @@ def signing_config(environment: dict[str, str]) -> dict:
         raise ValueError("required 模式需要代码签名证书的完整 SHA-1 指纹。")
     if not subject or len(subject) > 1024 or any(char in subject for char in "\r\n\0"):
         raise ValueError("required 模式需要证书的完整发布者 Subject。")
-    timestamp = environment.get(CONFIG_KEYS[2], "http://timestamp.digicert.com")
+    timestamp = environment.get(CONFIG_KEYS[2]) or "http://timestamp.digicert.com"
     parsed = urlsplit(timestamp)
     if (parsed.scheme not in {"http", "https"} or not parsed.hostname or
             parsed.username or parsed.password or parsed.fragment or
@@ -52,13 +52,18 @@ def signing_config(environment: dict[str, str]) -> dict:
                 timestamp_url=timestamp, signtool=tool)
 
 
-def native_command(file: Path, config: dict) -> list[str]:
+def native_command(file: Path | None, config: dict, *, verify_only: bool = False) -> list[str]:
     shell = shutil.which("pwsh.exe") or shutil.which("pwsh") or shutil.which("powershell.exe")
     if not shell:
         raise RuntimeError("Windows 签名验证需要 PowerShell。")
     command = [shell, "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-               "-File", str(Path(__file__).with_suffix(".ps1")),
-               "-TargetFile", str(file), "-Mode", config["mode"]]
+               "-File", str(Path(__file__).with_suffix(".ps1")), "-Mode", config["mode"]]
+    if file is None:
+        command.append("-CheckIdentity")
+    else:
+        command.extend(["-TargetFile", str(file)])
+        if verify_only:
+            command.append("-VerifyOnly")
     if config["mode"] == "required":
         command.extend(["-Thumbprint", config["thumbprint"],
                         "-PublisherSubject", config["subject"],
@@ -66,6 +71,30 @@ def native_command(file: Path, config: dict) -> list[str]:
         if config["signtool"]:
             command.extend(["-SignToolPath", config["signtool"]])
     return command
+
+
+def check_identity(environment: dict[str, str] | None = None) -> dict:
+    """在耗时打包前核验配置、当前用户证书和系统信任链，不签署文件。"""
+    config = signing_config(dict(os.environ) if environment is None else environment)
+    if config["mode"] == "unsigned":
+        return dict(schema=1, mode="unsigned", identity_ready=False,
+                    smartscreen_reputation="not-measured")
+    if sys.platform != "win32":
+        raise RuntimeError("签名身份预检需要 Windows 签名环境。")
+    try:
+        result = subprocess.run(native_command(None, config), check=True, capture_output=True,
+                                text=True, encoding="utf-8-sig", timeout=90)
+        record = json.loads(result.stdout)
+    except (subprocess.SubprocessError, OSError, ValueError):
+        raise RuntimeError("签名身份预检失败；请核对证书、私钥提供器、Windows SDK 和信任链。") from None
+    expected = dict(schema=1, mode="required", identity_ready=True,
+                    signer_subject=config["subject"], signer_thumbprint=config["thumbprint"],
+                    certificate_chain_verified=True, smartscreen_reputation="not-measured")
+    if type(record) is not dict or set(record) != set(expected) or any(
+        type(record[key]) is not type(value) or record[key] != value for key, value in expected.items()
+    ):
+        raise ValueError("签名身份预检返回与固定发布者不符。")
+    return record
 
 
 def validate_native_record(record: dict, config: dict, digest: str) -> dict:
@@ -105,7 +134,8 @@ def validate_native_record(record: dict, config: dict, digest: str) -> dict:
                 smartscreen_reputation="not-measured")
 
 
-def verify_file(file: Path, output: Path, environment: dict[str, str] | None = None) -> dict:
+def verify_file(file: Path, output: Path, environment: dict[str, str] | None = None,
+                *, verify_only: bool = False) -> dict:
     if output.resolve() == file.resolve():
         raise ValueError("签名报告不能覆盖发行文件。")
     output.unlink(missing_ok=True)
@@ -116,7 +146,8 @@ def verify_file(file: Path, output: Path, environment: dict[str, str] | None = N
         raise ValueError("Windows 发行文件缺失或不是普通文件。")
     file = file.resolve(strict=True)
     try:
-        result = subprocess.run(native_command(file, config), check=True, capture_output=True,
+        command = native_command(file, config, verify_only=True) if verify_only else native_command(file, config)
+        result = subprocess.run(command, check=True, capture_output=True,
                                 text=True, encoding="utf-8-sig", timeout=180)
     except (subprocess.SubprocessError, OSError):
         raise RuntimeError("Windows 原生签名或验签失败，未生成通过报告。") from None
@@ -137,10 +168,23 @@ def verify_file(file: Path, output: Path, environment: dict[str, str] | None = N
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--file", type=Path, required=True)
+    parser.add_argument("--file", type=Path)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--preflight", action="store_true")
+    parser.add_argument("--verify-only", action="store_true")
     args = parser.parse_args()
-    report = verify_file(args.file, args.output)
+    if args.preflight:
+        if args.file is not None or args.verify_only:
+            parser.error("--preflight 不能与 --file 或 --verify-only 同用。")
+        args.output.unlink(missing_ok=True)
+        report = check_identity()
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print("Windows 签名身份预检通过。" if report["identity_ready"] else "Windows 当前未配置正式签名身份。")
+        return
+    if args.file is None:
+        parser.error("文件签名或验签需要 --file。")
+    report = verify_file(args.file, args.output, verify_only=args.verify_only)
     if report["publisher_verified"]:
         print("Windows 最终文件受信任签名、发布者和时间戳检查通过。")
     else:

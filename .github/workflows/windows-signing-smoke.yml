@@ -1,0 +1,68 @@
+name: Windows signing integration smoke
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - aime/library-interface-20261220
+    paths:
+      - .github/workflows/windows-signing-smoke.yml
+      - .github/workflows/release.yml
+      - scripts/windows_release_signing.py
+      - scripts/windows_release_signing.ps1
+      - scripts/windows_signing_ci.py
+      - scripts/collect_windows_download_trust.py
+      - tests/test_windows_release_signing.py
+      - tests/test_windows_signing_ci.py
+      - tests/test_windows_download_trust.py
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: utf-8
+
+jobs:
+  verify-windows-signing:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate PowerShell syntax without executing a signing command
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $env:GITHUB_WORKSPACE "scripts/windows_release_signing.ps1"),
+            [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count) { throw "Signing script syntax failed." }
+      - name: Install focused test dependency
+        run: python -m pip install pytest
+      - name: Verify native Authenticode and fail-closed release policy
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pytest -vv tests/test_windows_release_signing.py tests/test_windows_signing_ci.py tests/test_windows_download_trust.py tests/test_release_windows_preflight.py --junitxml=build/windows-signing-smoke.xml
+      - name: Record the actual unsigned configuration separately from signed releases
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          python scripts/windows_release_signing.py --preflight --output build/windows-signing-smoke.json
+      - name: Preserve test results without certificates or credentials
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-signing-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/windows-signing-smoke.xml
+            build/windows-signing-smoke.json
+          if-no-files-found: warn
+          retention-days: 30

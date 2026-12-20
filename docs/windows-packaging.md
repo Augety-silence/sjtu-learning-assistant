@@ -29,6 +29,8 @@ Edge 的“很少有人下载”和“发布者未知”属于 SmartScreen 下�
 
 构建默认使用 `SJTU_WINDOWS_SIGNING_MODE=unsigned`，不生成自签名证书，也不把它称为可信发行。有真实代码签名身份时，设置：
 
+GitHub 的证书申请、专用签名 runner、仓库变量和完整验收步骤见[正式代码签名接入](windows-code-signing.md)。配置不完整时停止初始化，证书缺失或验签失败时停止打包。
+
 ```powershell
 $env:SJTU_WINDOWS_SIGNING_MODE = "required"
 $env:SJTU_WINDOWS_CERTIFICATE_SHA1 = "代码签名证书的40位SHA1指纹"

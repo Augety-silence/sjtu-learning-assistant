@@ -1279,7 +1279,10 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("windows-campus-source-result.json", preflight)
         self.assertIn("windows-campus-native-report.json", windows)
         self.assertIn("if: always()", windows)
-        self.assertEqual(4, windows.count("uses: actions/upload-artifact@v4"))
+        self.assertEqual(5, windows.count("uses: actions/upload-artifact@v4"))
+        self.assertIn("windows-publisher-signatures-${{ github.run_id }}-${{ github.run_attempt }}", windows)
+        self.assertIn("build/windows-executable-authenticode.json", windows)
+        self.assertIn("build/windows-setup-authenticode.json", windows)
         candidate = windows.split("      - name: Preserve frozen candidate for isolated diagnostics before startup gates\n", 1)[1].split("      - name:", 1)[0]
         self.assertIn("if: always()", candidate)
         self.assertIn("windows-frozen-candidate-${{ github.run_id }}-${{ github.run_attempt }}", candidate)
