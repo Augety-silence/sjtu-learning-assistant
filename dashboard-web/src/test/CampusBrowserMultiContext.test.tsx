@@ -200,7 +200,13 @@ it.each([
   async (surfaceMode, requestedWindow) => {
     let status = {
       ...capability(),
-      contexts: [library, { ...transcription, surface_mode: surfaceMode }],
+      contexts: [
+        library,
+        {
+          ...transcription,
+          surface_mode: surfaceMode as "embedded" | "hidden" | "window",
+        },
+      ],
     };
     invoke.mockImplementation(async (name: string) => {
       if (name === "campus_web_activate") status = capability();
