@@ -29,10 +29,12 @@ class Incomplete(RuntimeError):
 
 
 def save(root, name, value, *, exclusive=False):
+    from sjtu_learning_assistant.evidence_privacy import private_evidence_directory, private_evidence_file, EvidencePrivacyError
     root = Path(root)
     if root.is_symlink():
         raise Incomplete("证据目录不能是符号链接。")
-    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:root=private_evidence_directory(root)
+    except EvidencePrivacyError as error:raise Incomplete(str(error)) from None
     path = root / name
     flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
     if path.is_symlink():
@@ -43,6 +45,11 @@ def save(root, name, value, *, exclusive=False):
     else:
         fd, temporary = tempfile.mkstemp(prefix=".suite-", dir=root)
     try:
+        try:private_evidence_file(path if temporary is None else temporary)
+        except EvidencePrivacyError as error:
+            os.close(fd)
+            if temporary is None:path.unlink(missing_ok=True)
+            raise Incomplete(str(error)) from None
         with os.fdopen(fd, "w", encoding="utf-8") as output:
             json.dump(value, output, ensure_ascii=False, indent=2)
             output.write("\n")
@@ -70,8 +77,10 @@ class OrdinaryCLI:
         self.profile, self.session_id = Path(profile), session_id
 
     def __call__(self, action, root, **arguments):
+        from sjtu_learning_assistant.evidence_privacy import private_evidence_directory, EvidencePrivacyError
         folder = Path(root) / (action + "-" + uuid.uuid4().hex)
-        folder.mkdir(parents=True, mode=0o700)
+        try:folder=private_evidence_directory(folder)
+        except EvidencePrivacyError as error:raise Incomplete(str(error)) from None
         command = [sys.executable, str(CLI), action, "--session-id", self.session_id,
                    "--profile", str(self.profile), "--evidence", str(folder)]
         for key in ("content", "task_id", "request_id"):

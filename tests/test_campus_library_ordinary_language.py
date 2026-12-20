@@ -283,3 +283,190 @@ def test_cancel_receipt_for_old_id_cannot_finish_current_new_id_request():
     result = invoke(history, current, Model(), campus)
     assert result.status == 'failed' and len(campus.calls) == 1
     assert '已取消' not in result.content and NEW not in result.content
+
+
+BARE_TARGET = '帮我预约图书馆座位 LB2-M-001，今天07:30–08:30'
+
+
+def bare_records():
+    result = official_records({})
+    result['items'][1].update(seat='LB2-M-030', start_time='09:30', end_time='10:30')
+    return result
+
+
+@pytest.mark.parametrize('current', ['取消下', '取消一下', '帮我取消下',
+                                  '刚约的给我取消下', '这个取消下'])
+def test_bare_cancel_inherits_user_target_and_reads_exact_official_record_before_once_cancel(current):
+    history = [dict(role='user', content=BARE_TARGET),
+        dict(role='assistant', content=f'建议取消{PROTECTED}，这个旧单更好处理。'),
+        dict(role='user', content=current)]
+    inherited = AgentLoop._followup_question(history, current)
+    assert library_write_requested(inherited) == 'cancel'
+    assert '\n当前指令：' + current in inherited and PROTECTED not in inherited
+    class Campus:
+        def __init__(self): self.calls = []
+        def call(self, operation, arguments, scope):
+            self.calls.append((operation, dict(arguments)))
+            if operation == 'library_query':
+                assert arguments == dict(action='bookings', date=DAY)
+                return bare_records()
+            assert operation == 'library_cancel' and arguments == dict(EXACT, booking_id=NEW)
+            return dict(proposal_id='bare-cancel', status='applied', target='campus_web',
+                execution=dict(EXACT, booking_id=NEW, status='verified', source='library_platform_api',
+                               verified=True, cancelled=True))
+    class Model:
+        calls = 0
+        def chat_completion(self, messages, **kwargs):
+            self.calls += 1
+            names = {row['function']['name'] for row in kwargs['tools']}
+            assert 'propose_campus_library_cancel' in names and 'propose_campus_library_reserve' not in names
+            return dict(content=f'已取消{PROTECTED}。', tool_calls=[])
+    campus, model = Campus(), Model()
+    result = invoke(history, current, model, campus)
+    assert result.status == 'completed' and model.calls == 2
+    assert [name for name, _ in campus.calls] == ['library_query', 'library_cancel']
+    assert NEW in result.content and PROTECTED not in result.content
+
+
+@pytest.mark.parametrize('current', ['这个不要了', '这个先别约了', '这个能取消吗',
+                                  '这个可以取消吗', '这个别取消', '这个不要再预约'])
+def test_generic_followup_marker_does_not_restore_old_reserve_for_negation_or_question(current):
+    history = [dict(role='user', content=BARE_TARGET), dict(role='user', content=current)]
+    inherited = AgentLoop._followup_question(history, current)
+    assert '\n追问：' in inherited and library_write_requested(inherited) is None
+    class Model:
+        def chat_completion(self, messages, **kwargs):
+            assert not any(row['function']['name'].startswith('propose_campus_library_') for row in kwargs['tools'])
+            return call('propose_campus_library_reserve', EXACT)
+    class Campus:
+        def call(self, *arguments): pytest.fail('否定或能力问句不得提交库写')
+    result = invoke(history, current, Model(), Campus())
+    assert all(row['status'] == 'rejected' for row in result.tool_runs)
+    assert all(row['result_summary']['category'] == 'workflow_route' for row in result.tool_runs)
+    assert '已预约' not in result.content
+
+
+@pytest.mark.parametrize('change', ['duplicate', 'other_time', 'other_seat', 'wrong_date',
+                                  'unverified', 'unauthenticated', 'incomplete', 'has_more', 'wrong_source'])
+def test_bare_cancel_never_chooses_old_or_inexact_or_incomplete_records(change):
+    current = '刚约的给我取消下'
+    history = [dict(role='user', content=BARE_TARGET), dict(role='user', content=current)]
+    class Campus:
+        def __init__(self): self.calls = []
+        def call(self, operation, arguments, scope):
+            self.calls.append(operation)
+            assert operation == 'library_query'
+            result = bare_records()
+            if change == 'duplicate': result['items'].append(dict(result['items'][0], booking_id='5050000'))
+            if change == 'other_time': result['items'][0]['start_time'] = '06:30'
+            if change == 'other_seat': result['items'][0]['seat'] = 'LB2-M-030'
+            if change == 'wrong_date': result['items'][0]['date'] = '2026-12-22'
+            if change == 'unverified': result['verified'] = False
+            if change == 'unauthenticated': result['auth_verified'] = False
+            if change == 'incomplete': result['complete_verified'] = False
+            if change == 'has_more': result['has_more'] = True
+            if change == 'wrong_source': result['source'] = 'historical_ledger'
+            return result
+    class Model:
+        def chat_completion(self, *arguments, **kwargs):
+            return dict(content='已取消刚约的，另外重新预约一个。', tool_calls=[])
+    campus = Campus()
+    result = invoke(history, current, Model(), campus)
+    assert campus.calls == ['library_query']
+    assert '已取消' not in result.content and '重新预约' not in result.content
+    if change in {'duplicate', 'other_time', 'other_seat', 'wrong_date'}:
+        assert result.content == '请提供要取消的预约编号；本轮未提交取消请求。'
+
+
+def test_bare_cancel_model_cannot_cancel_old_id_before_read_or_override_verified_target():
+    current = '取消下'
+    history = [dict(role='user', content=BARE_TARGET), dict(role='user', content=current)]
+    class Campus:
+        def __init__(self): self.calls = []
+        def call(self, operation, arguments, scope):
+            self.calls.append((operation, dict(arguments)))
+            if operation == 'library_query': return bare_records()
+            assert operation == 'library_cancel' and arguments['booking_id'] == NEW
+            return dict(proposal_id='guarded-bare', status='applied', target='campus_web',
+                execution=dict(EXACT, booking_id=NEW, status='verified', source='library_platform_api',
+                               verified=True, cancelled=True))
+    class Model:
+        calls = 0
+        def chat_completion(self, messages, **kwargs):
+            self.calls += 1
+            if self.calls in {1, 3}:
+                return call('propose_campus_library_cancel', dict(booking_id=PROTECTED), f'old-{self.calls}')
+            return dict(content='取消好了。', tool_calls=[])
+    campus = Campus()
+    result = invoke(history, current, Model(), campus)
+    assert result.status == 'completed'
+    assert [name for name, _ in campus.calls] == ['library_query', 'library_cancel']
+    assert len([row for row in result.tool_runs if row['status'] == 'rejected']) == 2
+    assert NEW in result.content and PROTECTED not in result.content
+
+
+@pytest.mark.parametrize('prior', ['查看今天图书馆座位预约',
+    '图书馆座位 LB2-M-001，07:30–08:30', '图书馆座位今天07:30–08:30'])
+def test_bare_cancel_without_user_full_target_reads_but_requires_number(prior):
+    current = '取消下'
+    history = [dict(role='user', content=prior),
+               dict(role='assistant', content='新单LB2-M-001今天07:30–08:30，编号5049999'),
+               dict(role='user', content=current)]
+    class Campus:
+        def call(self, operation, arguments, scope):
+            assert operation == 'library_query'
+            return bare_records()
+    class Model:
+        def chat_completion(self, *arguments, **kwargs):
+            return dict(content='已取消助手说明的新单。', tool_calls=[])
+    result = invoke(history, current, Model(), Campus())
+    assert result.content == '请提供要取消的预约编号；本轮未提交取消请求。'
+    assert not any(row['tool_name'] == 'propose_campus_library_cancel' for row in result.tool_runs)
+
+
+@pytest.mark.parametrize('current', ['取消下', '刚约的给我取消下'])
+def test_bare_cancel_never_inherits_assistant_only_library_or_after_new_knowledge_subject(current):
+    for history in ([dict(role='user', content='文本分析大作业咋交'), dict(role='assistant', content=BARE_TARGET)],
+                    [dict(role='user', content=BARE_TARGET), dict(role='user', content='文本分析大作业咋交')]):
+        history.append(dict(role='user', content=current))
+        assert AgentLoop._followup_question(history, current) == current
+        assert library_write_requested(current) is None
+
+
+def test_rejected_unprompted_cancel_after_topic_switch_cannot_claim_success():
+    current = '文本分析大作业咋交'
+    history = [dict(role='user', content=BARE_TARGET), dict(role='user', content=current)]
+    class Campus:
+        def call(self, *arguments): pytest.fail('无授权取消不能进入接口')
+    class Model:
+        calls = 0
+        def chat_completion(self, *arguments, **kwargs):
+            self.calls += 1
+            if self.calls == 1: return call('propose_campus_library_cancel', dict(booking_id=PROTECTED))
+            return dict(content=f'已取消{PROTECTED}。', tool_calls=[])
+    result = invoke(history, current, Model(), Campus())
+    assert result.status == 'failed' and '已取消' not in result.content
+
+
+@pytest.mark.parametrize('outcome', ['unknown', 'wrong_receipt'])
+def test_bare_cancel_unknown_or_inexact_receipt_is_not_replayed_or_reported_as_success(outcome):
+    current = '取消下'
+    history = [dict(role='user', content=BARE_TARGET), dict(role='user', content=current)]
+    class Campus:
+        def __init__(self): self.calls = []
+        def call(self, operation, arguments, scope):
+            self.calls.append(operation)
+            if operation == 'library_query': return bare_records()
+            assert operation == 'library_cancel' and arguments['booking_id'] == NEW
+            confirmed = outcome != 'unknown'
+            return dict(proposal_id='uncertain-bare', status='applied', target='campus_web',
+                execution=dict(EXACT, booking_id=PROTECTED if confirmed else NEW,
+                    status='verified' if confirmed else 'unknown', source='library_platform_api',
+                    verified=confirmed, cancelled=confirmed))
+    class Model:
+        def chat_completion(self, *arguments, **kwargs):
+            return dict(content='已取消刚约的。', tool_calls=[])
+    campus = Campus()
+    result = invoke(history, current, Model(), campus)
+    assert result.status == 'failed' and '已取消' not in result.content
+    assert campus.calls == ['library_query', 'library_cancel']

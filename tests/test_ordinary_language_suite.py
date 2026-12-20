@@ -96,7 +96,11 @@ def test_prepare_has_no_application_calls_and_retains_pending_status(tmp_path, m
     assert result["status"] == "prepared_not_executed"
     assert result["business_write_executed"] is False
     assert all(row["status"].startswith("pending_") for row in result["cases"])
-    assert stat.S_IMODE((runner.root / "suite-plan.json").stat().st_mode) == 0o600
+    from sjtu_learning_assistant.evidence_privacy import evidence_privacy
+    privacy=evidence_privacy(runner.root / "suite-plan.json")
+    assert privacy['private'] is True
+    if privacy['mechanism']=='posix_mode':assert privacy['mode']==0o600
+    else:assert privacy['mechanism']=='windows_acl' and privacy['protected_dacl'] is True
 
 
 def test_matrix_maps_existing_tests_and_keeps_imperfect_original_words(matrix):

@@ -42,6 +42,7 @@ TEST_PREFIXES = (
     "test_campus_web_sso", "test_campus_web_automation",
     "test_campus_web_multicontext", "test_campus_web_native_contexts", "test_campus_web_storage_epoch",
     "test_ordinary_language_suite",
+    "test_ordinary_evidence_privacy",
     "test_campus_library_retry_intent",
     "test_facilities_agent_integration",
     "test_assistant_local_api",

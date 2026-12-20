@@ -90,6 +90,8 @@ def library_seat_followup_requested(text):
         return True
     if library_retry_requested(value):
         return True
+    if library_cancel_followup_requested(value):
+        return True
     if (re.search(r'(?<!\d)\d{6,20}(?!\d)', value)
             and re.search(r'取消|撤销|退掉|退了', value)
             and not re.search(r'作业|课程|会议室|研讨', value)):
@@ -110,6 +112,17 @@ def library_seat_followup_requested(text):
 def library_confirmation_requested(text):
     return isinstance(text, str) and text.strip().strip('。！! ') in {
         '确定', '确认', '可以', '好', '好的', '同意', '就这样', '按这个', '确认执行', '确定执行'}
+
+
+def library_cancel_followup_requested(text):
+    """裸取消仅识别本轮动作，目标仍须来自用户语境及当轮完整本人记录。"""
+    if not isinstance(text, str) or len(text) > 80:
+        return False
+    value = text.strip().rstrip('。！! ')
+    return bool(re.fullmatch(r'(?:请|帮我|给我|替我)?(?:把)?(?:我)?'
+        r'(?:(?:刚约的|刚刚约的|刚才约的|刚刚|刚才|这个|那个|这一个|那一个)(?:的)?)?'
+        r'(?:座位)?(?:预约)?(?:给我|帮我)?(?:取消|撤销|退掉)'
+        r'(?:一下|下|掉|了)?(?:吧|呗)?', value))
 
 
 def _library_current_seat_requested(text):
@@ -171,7 +184,7 @@ def facilities_workflow_requested(text):
 
 def library_current_instruction(text):
     """接续时只用用户当前指令判断写授权，旧内容仅作目标语境。"""
-    return text.rsplit('\n当前指令：', 1)[-1].split('\n本轮用户确认：', 1)[0]
+    return re.split(r'\n(?:当前指令|追问)：', text)[-1].split('\n本轮用户确认：', 1)[0]
 
 
 def library_requested_booking_ids(text):
@@ -207,12 +220,16 @@ def library_write_requested(text):
         return None
     if re.search(r'查询|查看|列表|核实|核验|是否|有没有', candidate) and not explicit:
         return None
+    if library_cancel_followup_requested(candidate):
+        return 'cancel'
     if library_selection_requested(candidate):
         return 'reserve' if library_seat_context_requested(text) else None
     if re.search(r'(?<!\d)\d{6,20}(?!\d)', candidate) and re.search(r'取消|撤销|退掉|退了', candidate):
         return 'cancel'
     if re.search(r'(?<!已)(?:取消|撤销|提前结束).{0,20}(?:预约|预订)|(?:预约|预订).{0,20}(?:取消|撤销|提前结束)', candidate):
         return 'cancel'
+    if re.search(r'取消|撤销|退掉|退了|提前结束', candidate):
+        return None  # 取消字样不能落入通用 explicit 的预约分支。
     if (explicit or library_retry_requested(candidate) or _library_current_seat_requested(candidate)
             or library_seat_followup_requested(candidate) and not library_confirmation_requested(candidate)
             or re.search(r'(?:帮我|给我|请|直接|重新|再|在).{0,8}约(?:一下|下|个|一个)', candidate)

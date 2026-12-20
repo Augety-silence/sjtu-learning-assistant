@@ -262,10 +262,12 @@ def _library_cancel_workflow_call(text, runs, conversation, local_now, read_star
         return None
     identities = library_requested_booking_ids(text)
     day = library_booking_date(text, local_now)
-    if len(identities) != 1 or not day or any(
-            row.get('tool_name') == 'propose_campus_library_cancel' for row in runs):
+    if len(identities) > 1 or not day or any(
+            row.get('tool_name') == 'propose_campus_library_cancel'
+            and not (row.get('status') == 'rejected'
+                     and row.get('result_summary', {}).get('category') in {'workflow_route', 'duplicate_failure'}) for row in runs):
         return None
-    identity = next(iter(identities))
+    identity = next(iter(identities), None)
     queries = [row for row in runs[read_start:] if row.get('tool_name') == 'campus_library_query']
     if not queries:
         return 'campus_library_query', dict(action='bookings', date=day)
@@ -288,17 +290,36 @@ def _library_cancel_workflow_call(text, runs, conversation, local_now, read_star
         return None
     if (not isinstance(result, dict) or not isinstance(args, dict)
             or args.get('profile', 'default') != 'default'
-            or args.get('booking_id', identity) != identity or args.get('date', day) != day
+            or identity is not None and args.get('booking_id', identity) != identity
+            or args.get('date', day) != day
             or result.get('status') != 'ready' or result.get('action') != 'bookings'
             or result.get('date') != day or result.get('source') != 'library_platform_api'
             or any(result.get(field) is not True for field in ('verified', 'auth_verified', 'complete_verified'))
             or result.get('has_more') is not False or not isinstance(result.get('items'), list)):
         return None
-    matches = [row for row in result['items'] if isinstance(row, dict)
-               and row.get('booking_id') == identity and row.get('date') == day]
+    if identity is not None:
+        matches = [row for row in result['items'] if isinstance(row, dict)
+                   and row.get('booking_id') == identity and row.get('date') == day]
+    else:
+        # 没有当前编号时只匹配用户原文完整目标，不能根据助理文案、记录排序或旧账挑选。
+        seats = set(re.findall(r'(?<![A-Za-z0-9_])[A-Za-z][A-Za-z0-9]*(?:[-_.][A-Za-z0-9]+)+(?![A-Za-z0-9_])', text))
+        ranges = set(re.findall(r'(?<!\d)((?:[01]\d|2[0-3]):[0-5]\d)\s*[-–—至到]\s*'
+            r'((?:[01]\d|2[0-3]):[0-5]\d)(?!\d)', text))
+        if (len(seats) != 1 or len(ranges) != 1 or args.get('booking_id') is not None
+                or not re.search(r'今天|今日|明天|后天|(?<!\d)\d{4}[-年]\d{1,2}[-月]\d{1,2}', text)):
+            return 'library_cancel_target_unclear', {}
+        start, end = next(iter(ranges))
+        if start >= end:
+            return None
+        exact = dict(date=day, start_time=start, end_time=end, seat=next(iter(seats)))
+        matches = [row for row in result['items'] if isinstance(row, dict)
+                   and all(row.get(key) == value for key, value in exact.items())]
     if len(matches) != 1:
-        return None
+        return ('library_cancel_target_unclear', {}) if not identities else None
     target = matches[0]
+    identity = target.get('booking_id')
+    if not isinstance(identity, str) or not re.fullmatch(r'[1-9][0-9]{0,19}', identity):
+        return None
     if target.get('cancellable') is not True and target.get('endable') is not True:
         return None
     times = re.findall(r'(?<!\d)(?:[01]\d|2[0-3]):[0-5]\d(?!\d)', current)
@@ -1633,9 +1654,14 @@ class AgentLoop:
             if not tool_calls and campus_loss.blocked:
                 return finish(campus_loss.outcome(), None, 'failed', step)
             if not tool_calls:
+                from .facilities_intent import library_write_requested
                 last_library_write = next((row for row in reversed(runs) if row.get('tool_name') in {
                     'propose_campus_library_reserve', 'propose_campus_library_cancel'}), None)
                 unconfirmed = _library_unconfirmed_outcome(last_library_write) if last_library_write else None
+                if (scope.kind == 'campus_facilities' and library_write_requested(scope.query) == 'cancel'
+                        and last_library_write and last_library_write.get('status') == 'rejected'
+                        and last_library_write.get('result_summary', {}).get('category') in {'workflow_route', 'duplicate_failure'}):
+                    unconfirmed = None  # 仅明确取消的接口前拒绝可继续只读核验；真实未知写仍结束。
                 if unconfirmed:
                     return finish(unconfirmed, None, 'failed', step)
             if not tool_calls and scope.kind == 'campus_facilities':
@@ -1696,8 +1722,10 @@ class AgentLoop:
                     and (row['result_summary'].get('reserved' if write == 'reserve' else 'cancelled') is True
                          or write == 'cancel' and row['result_summary'].get('ended') is True
                          and row['result_summary'].get('cancellation_mode') == 'end_early')
-                    and (write != 'cancel' or not requested_ids or len(requested_ids) == 1
-                         and row['result_summary'].get('booking_id') in requested_ids)
+                    and (write != 'cancel' or (len(requested_ids) == 1
+                         and row['result_summary'].get('booking_id') in requested_ids if requested_ids
+                         else row['result_summary'].get('booking_id') is not None
+                         and row['result_summary'].get('booking_id') == row.get('arguments_summary', {}).get('booking_id')))
                     for row in relevant)
                 awaiting_review = write == 'reserve' and next((row.get('result_summary', {}) for row in reversed(relevant)
                     if row.get('tool_name') == 'propose_campus_library_reserve'
@@ -1735,6 +1763,8 @@ class AgentLoop:
                         library_workflow_call = 'cancel'
                         if event_callback is not None:
                             event_callback('response_reset', {})
+                    elif planned and planned[0] == 'library_cancel_target_unclear':
+                        return finish('请提供要取消的预约编号；本轮未提交取消请求。', None, 'completed', step)
                 if not tool_calls and write == 'reserve' and not success and not awaiting_review and not finalizing:
                     planned = _library_reserve_workflow_call(
                         scope.query, runs, conversation, self._local_now(), library_read_start)
@@ -2009,6 +2039,16 @@ class AgentLoop:
                         if requested_ids and (len(requested_ids) != 1 or arguments.get('booking_id') not in requested_ids):
                             raise AgentToolError('取消目标必须与当前用户指令的唯一预约编号一致；未提交取消请求。',
                                 category='workflow_route', retryable=False)
+                        if not requested_ids:
+                            planned = _library_cancel_workflow_call(
+                                scope.query, runs, conversation, self._local_now(), library_read_start)
+                            if (not planned or planned[0] != name
+                                    or arguments.get('booking_id') != planned[1].get('booking_id')
+                                    or any(arguments[key] != planned[1].get(key) for key in
+                                           ('date', 'start_time', 'end_time', 'seat', 'seat_id', 'area_id')
+                                           if key in arguments)):
+                                raise AgentToolError('未取得当轮完整本人记录中的唯一原目标；请提供预约编号，未提交取消请求。',
+                                    category='workflow_route', retryable=False)
                     if name == "search_compiled_knowledge" and arguments.get("query") and not knowledge_route.enabled:
                         arguments.setdefault("fallback_reason", "wiki_tool_unavailable")
                     knowledge_route.guard(name, arguments)
@@ -2204,6 +2244,9 @@ class AgentLoop:
                         and _single_library_write_request(library_current_instruction(scope.query))
                         and (library_write_summary[0] != 'propose_campus_library_cancel'
                              or not library_requested_booking_ids(scope.query)
+                             and runs[-1].get('result_summary', {}).get('booking_id') is not None
+                             and runs[-1].get('result_summary', {}).get('booking_id')
+                                 == runs[-1].get('arguments_summary', {}).get('booking_id')
                              or len(library_requested_booking_ids(scope.query)) == 1
                              and runs[-1].get('result_summary', {}).get('booking_id')
                                  in library_requested_booking_ids(scope.query))):
