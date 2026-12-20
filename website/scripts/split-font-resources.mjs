@@ -8,7 +8,8 @@ const fontExtension = /\.(?:ttf|otf|woff2?)$/i;
 // PDF Worker 的标准字体沿用离线 data 协议，CSS 字体交给浏览器按需加载。
 const externalFont = name => fontExtension.test(name) && !name.startsWith('pdf-assets/');
 const legacyBinary = 'const binary=path=>"data:"+resources[path].mime+";base64,"+resources[path].data+(path.endsWith(".css")?"#sjtu.css":"");';
-const staticBinary = '/* sjtu-static-fonts */ const binary=path=>resources[path].url?new URL(resources[path].url+"?sha="+resources[path].sha256,location.href).href:"data:"+resources[path].mime+";base64,"+resources[path].data+(path.endsWith(".css")?"#sjtu.css":"");';
+const previousStaticBinary = '/* sjtu-static-fonts */ const binary=path=>resources[path].url?new URL(resources[path].url+"?sha="+resources[path].sha256,location.href).href:"data:"+resources[path].mime+";base64,"+resources[path].data+(path.endsWith(".css")?"#sjtu.css":"");';
+const staticBinary = '/* sjtu-static-fonts */ const binary=path=>resources[path].url?new URL(resources[path].url+"?sha="+resources[path].sha256,location.href).href:"data:"+resources[path].mime+";base64,"+(typeof resources[path].text==="string"?btoa(Array.from(new TextEncoder().encode(path.endsWith(".css")?style(path):resources[path].text),c=>String.fromCharCode(c)).join("")):resources[path].data)+(path.endsWith(".css")?"#sjtu.css":"");';
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
 function atomicWrite(filename, contents) {
@@ -76,6 +77,7 @@ export function splitFontResources(directory) {
   const runtimeFile = path.join(directory, 'story-runtime.js');
   const originalRuntime = fs.readFileSync(runtimeFile, 'utf8');
   let runtime = originalRuntime;
+  if (runtime.includes(previousStaticBinary)) runtime = runtime.replace(previousStaticBinary, staticBinary);
   if (files.length && !runtime.includes('/* sjtu-static-fonts */')) {
     if (!runtime.includes(legacyBinary)) throw new Error('Gallery 字体资源入口缺失');
     runtime = runtime.replace(legacyBinary, staticBinary);

@@ -22,6 +22,8 @@ let timerSequence = 0, hidden = false;
 const timers = new Map(), animations = new Set(), mediaListeners = new Set(), intersections = [];
 const passed = [];
 function check(name, run) { run(); passed.push(name); }
+async function checkAsync(name, run) { await run(); passed.push(name); }
+const flush = async () => { await Promise.resolve(); await Promise.resolve(); };
 w.setTimeout = (fn, milliseconds) => {
   const id = ++timerSequence; timers.set(id, { fn, milliseconds }); return id;
 };
@@ -68,12 +70,23 @@ try {
   check('CSS解析和200px高度边界', () => {
     postcss.parse(css);
     assert.match(css, /max-height:\s*200px/);
+    assert.match(css, /grid-template-columns:\s*repeat\(5,\s*minmax\(0,\s*1fr\)\)/);
+    assert.match(css, /@media \(max-width: 760px\)[\s\S]*\.ls-tab\s*\{\s*min-height:\s*52px;\s*padding-block:\s*2px/);
+    assert.match(css, /\.ls-tab\s*\{[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere/);
+    assert.match(css, /\.ls-controls\s*\{[^}]*flex-wrap:\s*wrap/);
+    assert.match(css, /font-size:\s*var\(--story-body-size, 16px\)/);
+    assert.equal((css.match(/font-size:/g) || []).length, 1);
     assert.doesNotMatch(css, /transition:\s*all/);
   });
   check('首次双位置挂载与不同默认场景', () => {
     api = load(); assert.equal(api.snapshot().mounted, 2);
     assert.equal(state('welcome').scene, 'prepare'); assert.equal(state('footer').scene, 'outcome');
     assert.equal(api.snapshot().scenes[3].title, '问卷试看');
+    assert.deepEqual(Array.from(api.snapshot().scenes, scene => scene.id), ['prepare', 'reading', 'assignment', 'outcome', 'artwork']);
+    assert.equal(api.snapshot().scenes[4].title, 'AI 作品');
+    assert.equal(api.snapshot().scenes[3].demoScene, 'survey-story');
+    assert.equal(api.snapshot().scenes[4].demoScene, 'system-ai-artworks');
+    assert.equal(host('welcome').querySelectorAll('[role="tab"]').length, 5);
     assert.match(host('footer').textContent, /历史回放/);
   });
   check('mountAll幂等与统一输入隔离属性', () => {
@@ -100,21 +113,66 @@ try {
     tabs[1].dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
     assert.equal(state('welcome').scene, 'assignment'); assert.equal(w.document.activeElement, tabs[2]);
   });
-  const navigations = [];
+  const navigations = [], selections = [], operations = [];
+  const showcase = { modules: [{ id: 'assignments', scene: 'system-assignment-file' }, { id: 'calendar', scene: 'product-calendar-connect' }, { id: 'overview', scene: 'product-overview' }, { id: 'assistant', scene: 'survey-story', scenes: ['survey-story', 'system-ai-artworks'] }],
+    select: (module, scene, autoplay) => { selections.push({ module, scene, autoplay }); operations.push('select'); return true; },
+    navigate: id => { navigations.push(id); operations.push('navigate'); } };
   check('明确查看演示导航且不标任务完成', () => {
-    w.__SJTU_SCROLL_SHOWCASE__ = { modules: [{ id: 'assignments' }, { id: 'calendar' }, { id: 'overview' }, { id: 'assistant' }], navigate: id => navigations.push(id) };
+    w.__SJTU_SCROLL_SHOWCASE__ = showcase;
     host('welcome').querySelector('.ls-view').click();
     assert.equal(navigations.at(-1), 'assignments'); assert.match(state('welcome').message, /正在打开/); noDone('welcome');
+    assert.deepEqual(selections.at(-1), { module: 'assignments', scene: 'system-assignment-file', autoplay: false });
+    assert.deepEqual(operations.slice(-2), ['select', 'navigate']);
   });
   check('手动步骤切换现有模块入口', () => {
     api.select('prepare', host('welcome')); host('welcome').querySelectorAll('.ls-step')[2].click();
     assert.equal(state('welcome').module, 'calendar'); host('welcome').querySelector('.ls-view').click();
     assert.equal(navigations.at(-1), 'calendar'); noDone('welcome');
+    assert.equal(selections.at(-1).scene, 'product-calendar-connect');
+  });
+  check('AI作品三线索区分演示边界且显式选择同模块场景', () => {
+    api.select('artwork', host('welcome'));
+    assert.deepEqual([...host('welcome').querySelectorAll('.ls-step')].map(button => button.textContent), ['预览正文', '确认作品', '另存 Word']);
+    assert.equal(state('welcome').demoScene, 'system-ai-artworks');
+    assert.equal(host('welcome').querySelector('.ls-view').textContent, '查看作品');
+    assert.match(host('welcome').querySelector('.ls-detail').textContent, /演示.*并非实时模型/);
+    w.__SJTU_PENDING_DEMO__ = { module: 'assistant', scene: 'survey-story' };
+    for (let step = 0; step < 3; step++) {
+      host('welcome').querySelectorAll('.ls-step')[step].click(); host('welcome').querySelector('.ls-view').click();
+      assert.deepEqual(selections.at(-1), { module: 'assistant', scene: 'system-ai-artworks', autoplay: false });
+      assert.equal(navigations.at(-1), 'assistant'); assert.deepEqual(operations.slice(-2), ['select', 'navigate']); noDone('welcome');
+    }
+    assert.equal(w.__SJTU_PENDING_DEMO__, undefined);
+    host('welcome').querySelectorAll('.ls-step')[1].click(); assert.match(host('welcome').querySelector('.ls-detail').textContent, /只保留演示状态.*不写入真实账户/);
+    host('welcome').querySelectorAll('.ls-step')[2].click(); assert.match(host('welcome').querySelector('.ls-detail').textContent, /另存为 Word.*不调用实时模型或写入真实账户/);
+    api.select('outcome', host('welcome')); host('welcome').querySelector('.ls-view').click();
+    assert.equal(host('welcome').querySelector('.ls-view').textContent, '试看问卷');
+    assert.deepEqual(selections.at(-1), { module: 'assistant', scene: 'survey-story', autoplay: false });
+    const count = selections.length; host('welcome').querySelector('.ls-view').click();
+    assert.equal(selections.length, count + 1, '同module/scene再次进入仍调用显式select');
+  });
+  check('场景选择失败不导航、不冒泡触发shell二次导航', () => {
+    const count = navigations.length; let bubbled = 0;
+    const bubble = () => { bubbled++; }; host('welcome').parentElement.addEventListener('click', bubble);
+    w.__SJTU_SCROLL_SHOWCASE__ = { ...showcase, select: () => false };
+    host('welcome').querySelector('.ls-view').click();
+    assert.equal(navigations.length, count); assert.equal(bubbled, 0); assert.match(state('welcome').message, /暂不可用/); noDone('welcome');
+    host('welcome').parentElement.removeEventListener('click', bubble); w.__SJTU_SCROLL_SHOWCASE__ = showcase;
+  });
+  check('预启动AI作品与问卷同module按scene保存最新pending', () => {
+    w.__SJTU_SCROLL_SHOWCASE__ = undefined; api.select('artwork', host('welcome')); host('welcome').querySelector('.ls-view').click();
+    assert.deepEqual({ ...w.__SJTU_PENDING_DEMO__ }, { module: 'assistant', scene: 'system-ai-artworks' });
+    assert.equal(w.location.hash, '#assistant'); assert.match(state('welcome').message, /加载/); noDone('welcome');
+    api.select('outcome', host('welcome')); host('welcome').querySelector('.ls-view').click();
+    assert.deepEqual({ ...w.__SJTU_PENDING_DEMO__ }, { module: 'assistant', scene: 'survey-story' });
+    w.__SJTU_SCROLL_SHOWCASE__ = showcase; host('welcome').querySelector('.ls-view').click(); assert.equal(w.__SJTU_PENDING_DEMO__, undefined);
   });
   check('未启动写hash与加载态、不假完成', () => {
     w.__SJTU_SCROLL_SHOWCASE__ = undefined;
+    api.select('prepare', host('welcome')); host('welcome').querySelectorAll('.ls-step')[2].click();
     host('welcome').querySelector('.ls-view').click();
     assert.equal(w.location.hash, '#calendar'); assert.match(state('welcome').message, /加载/); noDone('welcome');
+    assert.deepEqual({ ...w.__SJTU_PENDING_DEMO__ }, { module: 'calendar', scene: 'product-calendar-connect' });
   });
   check('隐藏暂停并取消动效、显示后恢复', () => {
     w.document.activeElement.blur(); hidden = true; w.document.dispatchEvent(new w.Event('visibilitychange'));
@@ -171,6 +229,75 @@ try {
     assert.equal(rotationTimers().length, 0); assert.equal(api.snapshot().suspended, true);
     w.dispatchEvent(new w.PageTransitionEvent('pageshow', { persisted: true }));
     assert.equal(api.snapshot().suspended, false); assert.equal(rotationTimers().length, 1); assert.equal(state('welcome').auto, false);
+  });
+  check('sceneId优先于冲突index且旧index3仍对应问卷试看', () => {
+    api.cleanup();
+    const slots = w.__SJTU_LEARNING_SCENES_STATE__.slots;
+    slots.set('welcome', { sceneId: 'outcome', index: 4, step: 1, auto: false });
+    slots.set('footer', { index: 3, step: 2, auto: true });
+    api = load();
+    assert.equal(state('welcome').scene, 'outcome'); assert.equal(state('welcome').step, 1); assert.equal(state('welcome').auto, false);
+    assert.equal(state('footer').scene, 'outcome'); assert.equal(state('footer').step, 2);
+    assert.equal(slots.get('footer').sceneId, 'outcome');
+    api.cleanup(); slots.set('welcome', { sceneId: 'artwork', index: 3, step: 2, auto: false });
+    slots.set('footer', { sceneId: 'removed', index: 99, auto: true }); api = load();
+    assert.equal(state('welcome').scene, 'artwork'); assert.equal(state('welcome').demoScene, 'system-ai-artworks');
+    assert.equal(state('welcome').step, 2); assert.equal(state('footer').scene, 'outcome');
+  });
+  check('第五场景自动循环回到准备、数字select保持前四项映射', () => {
+    api.select('artwork', host('footer')); assert.equal(state('footer').scene, 'artwork');
+    fireRotation(); assert.equal(state('footer').scene, 'prepare');
+    assert.equal(api.select(3, host('welcome')), true); assert.equal(state('welcome').scene, 'outcome');
+    assert.equal(api.select(4, host('welcome')), true); assert.equal(state('welcome').scene, 'artwork');
+  });
+  check('同场景重复选择取消旧线索反馈并重置首步骤', () => {
+    api.select('reading', host('welcome')); host('welcome').querySelectorAll('.ls-step')[1].click();
+    assert.equal(state('welcome').step, 1); assert.equal(state('welcome').animationCount, 2);
+    api.select('reading', host('welcome')); assert.equal(state('welcome').step, 0); assert.equal(state('welcome').animationCount, 0);
+  });
+  check('快速切场景与线索每位置最多4个动画、后台不补播', () => {
+    for (let index = 0; index < 20; index++) {
+      api.select(index % 5, host('welcome')); assert.ok(state('welcome').animationCount <= 4);
+      host('welcome').querySelectorAll('.ls-step')[index % 3].click(); assert.equal(state('welcome').animationCount, 2);
+    }
+    hidden = true; w.document.dispatchEvent(new w.Event('visibilitychange')); assert.equal(animations.size, 0);
+    hidden = false; w.document.dispatchEvent(new w.Event('visibilitychange')); assert.equal(animations.size, 0);
+  });
+  await checkAsync('hidden/inert/aria-hidden及CSS隐藏立即暂停、恢复不补播', async () => {
+    const container = host('footer').parentElement;
+    for (const attribute of ['hidden', 'inert', 'aria-hidden']) {
+      api.select('artwork', host('footer')); container.setAttribute(attribute, attribute === 'aria-hidden' ? 'true' : '');
+      await flush(); assert.equal(state('footer').animationCount, 0); assert.equal(state('footer').visible, false);
+      assert.equal(state('footer').pausedBy.includes('hidden-container'), true); assert.equal(rotationTimers().length, 0);
+      api.select('reading', host('footer')); assert.equal(state('footer').animationCount, 0);
+      container.removeAttribute(attribute); await flush(); assert.equal(state('footer').animationCount, 0);
+      assert.equal(state('footer').visible, true); assert.equal(rotationTimers().length, 1);
+    }
+    for (const [property, value] of [['display', 'none'], ['visibility', 'hidden'], ['opacity', '0']]) {
+      api.select('artwork', host('footer')); container.style[property] = value; await flush();
+      assert.equal(state('footer').animationCount, 0); assert.equal(rotationTimers().length, 0);
+      container.style[property] = ''; await flush(); assert.equal(rotationTimers().length, 1); assert.equal(state('footer').animationCount, 0);
+    }
+  });
+  await checkAsync('隐藏后尚未触发观察回调的旧timer也不能自动换场景', async () => {
+    const [id, timer] = rotationTimers()[0], container = host('footer').parentElement, previous = state('footer').scene;
+    container.hidden = true; timers.delete(id); timer.fn(); assert.equal(state('footer').scene, previous);
+    await flush(); container.hidden = false; await flush(); assert.equal(rotationTimers().length, 1);
+  });
+  check('第五标签键盘循环和Home/End保留正确焦点与关联', () => {
+    const tabs = [...host('welcome').querySelectorAll('[role="tab"]')];
+    const press = (index, key) => tabs[index].dispatchEvent(new w.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    tabs[4].focus(); press(4, 'ArrowRight'); assert.equal(state('welcome').scene, 'prepare'); assert.equal(w.document.activeElement, tabs[0]);
+    press(0, 'ArrowLeft'); assert.equal(state('welcome').scene, 'artwork'); assert.equal(w.document.activeElement, tabs[4]);
+    press(4, 'Home'); assert.equal(state('welcome').scene, 'prepare'); press(0, 'End'); assert.equal(state('welcome').scene, 'artwork');
+    assert.equal(w.document.activeElement, tabs[4]); assert.equal(host('welcome').querySelector('[role="tabpanel"]').getAttribute('aria-labelledby'), tabs[4].id);
+    assert.equal(tabs.filter(tab => tab.getAttribute('aria-selected') === 'true').length, 1); tabs[4].blur();
+  });
+  check('hover与焦点同时暂停，单独移出指针不能恢复轮播', () => {
+    const region = host('footer').firstElementChild, tab = region.querySelector('[role="tab"]');
+    region.dispatchEvent(new w.Event('pointerenter')); tab.focus(); assert.equal(rotationTimers().length, 0);
+    region.dispatchEvent(new w.Event('pointerleave')); assert.equal(state('footer').pausedBy.includes('focus'), true); assert.equal(rotationTimers().length, 0);
+    tab.blur(); assert.equal(rotationTimers().length, 1);
   });
   console.log(JSON.stringify({ status: 'passed', checkCount: passed.length, checks: passed,
     environment: 'jsdom、模拟时钟/IntersectionObserver/WAAPI，无浏览器或真实网络',

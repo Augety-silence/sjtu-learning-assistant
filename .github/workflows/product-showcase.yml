@@ -48,6 +48,8 @@ jobs:
           node ../website/scripts/verify-survey-actions.mjs
           node ../website/scripts/verify-assistant-runtime-contracts.mjs
           node ../website/scripts/verify-chapter-motion.mjs
+          node ../website/scripts/verify-boot-routing.mjs
+          node --test ../scripts/explore_scene_guide.test.mjs
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:

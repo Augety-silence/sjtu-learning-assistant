@@ -5,6 +5,7 @@
   --ls-line: #d7d7d7;
   box-sizing: border-box;
   width: 100%;
+  min-width: 0;
   max-height: 200px;
   margin-block: 16px 0;
   overflow-y: auto;
@@ -19,7 +20,7 @@
 }
 .learning-scenes .ls-tabs {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   border-bottom: 1px solid var(--ls-line);
   gap: 4px;
 }
@@ -40,9 +41,11 @@
 }
 .learning-scenes .ls-tab {
   position: relative;
+  min-width: 0;
   min-height: 36px;
   padding-block: 4px;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
   color: var(--ls-muted);
 }
 .learning-scenes .ls-tab::after {
@@ -69,17 +72,19 @@
 .learning-scenes .ls-detail[data-state='loading'] { color: var(--ls-ink); }
 .learning-scenes .ls-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
 .learning-scenes .ls-step {
+  min-width: 0;
   min-height: 32px;
   padding-block: 4px;
   color: var(--ls-muted);
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .learning-scenes .ls-step[aria-pressed='true'] { color: var(--ls-ink); text-decoration: underline; text-underline-offset: 5px; }
 .learning-scenes .ls-merge { display: block; width: 100%; height: 20px; overflow: visible; }
 .learning-scenes .ls-merge path { opacity: .25; transition: opacity 160ms ease-out; }
 .learning-scenes .ls-merge path[data-selected='true'] { opacity: .7; }
 .learning-scenes .ls-clue { opacity: 0; transform-box: view-box; }
-.learning-scenes .ls-controls { display: flex; align-items: center; gap: 4px; min-height: 44px; }
+.learning-scenes .ls-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 44px; }
 .learning-scenes .ls-arrow { display: grid; place-items: center; width: 44px; min-width: 44px; height: 44px; }
 .learning-scenes .ls-arrow svg { width: 20px; height: 20px; }
 .learning-scenes .ls-rotation { min-width: 64px; min-height: 44px; color: var(--ls-muted); }
@@ -95,7 +100,7 @@
 }
 @media (max-width: 760px) {
   [data-learning-scenes] > .learning-scenes { margin-top: 8px; }
-  .learning-scenes .ls-tab { min-height: 44px; }
+  .learning-scenes .ls-tab { min-height: 52px; padding-block: 2px; }
   .learning-scenes .ls-step { min-height: 36px; }
   .learning-scenes .ls-panel { padding-top: 4px; }
   .learning-scenes .ls-merge { height: 12px; }

@@ -84,7 +84,7 @@
     });
   }
   function previewDocument(field) {
-    if (field.page.id === 'assistant') return field.page.querySelector('.story-preview') || field.demo;
+    if (field.page.id === 'assistant' && window.__SJTU_SCROLL_SHOWCASE__?.snapshot?.().scene !== 'system-ai-artworks') return field.page.querySelector('.story-preview') || field.demo;
     try {
       var frame = document.querySelector('.story-live:not([hidden]):not([inert]) iframe.gallery-frame');
       return visible(frame) ? frame.contentDocument : null;
@@ -110,7 +110,11 @@
       case 'media': return index === 1 ? node('h1,h2,h3,h4,p', '从问题到模型') : node('.video-transcript-segment[aria-current="true"]');
       case 'web': return node(['aside[aria-label="AI 辅助侧栏"]', '.shuiyuan-panel', '.shuiyuan-title'][index]);
       case 'mcp': return node(index === 1 ? '[aria-label="MCP 搜索结果"]' : '.extension-rows');
-      case 'assistant': return node(['.ss-info[aria-label="问卷内容提要"]', '.ss-result', '.ss-survey-host'][index]);
+      case 'assistant':
+        if (window.__SJTU_SCROLL_SHOWCASE__?.snapshot?.().scene === 'system-ai-artworks') {
+          return node(index === 0 ? '.ai-file-change.is-pending' : '.ai-file-change.is-applied', '课程复习计划.docx');
+        }
+        return node(['.ss-info[aria-label="问卷内容提要"]', '.ss-result', '.ss-survey-host'][index]);
       default: return null;
     }
   }

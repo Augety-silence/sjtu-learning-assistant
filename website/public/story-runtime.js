@@ -33,7 +33,7 @@ window.__SJTU_BOOT_GALLERY__ = (resources) => (function runtime(resources,excerp
 
  const decode=path=>{if(!decoded.has(path)){if(typeof resources[path].text==="string")decoded.set(path,resources[path].text);else{const raw=atob(resources[path].data);const bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));decoded.set(path,new TextDecoder().decode(bytes));}}return decoded.get(path);};
  const normalize=(from,to)=>{if(to.startsWith("data:")||to.startsWith("blob:")||to.startsWith("http"))return null;const parts=(to.startsWith("/")?to.slice(1):from.slice(0,from.lastIndexOf("/")+1)+to).split("/"),out=[];for(const p of parts){if(p==="..")out.pop();else if(p&&p!==".")out.push(p);}return out.join("/").split(/[?#]/)[0];};
- /* sjtu-static-fonts */ const binary=path=>resources[path].url?new URL(resources[path].url+"?sha="+resources[path].sha256,location.href).href:"data:"+resources[path].mime+";base64,"+resources[path].data+(path.endsWith(".css")?"#sjtu.css":"");
+ /* sjtu-static-fonts */ const binary=path=>resources[path].url?new URL(resources[path].url+"?sha="+resources[path].sha256,location.href).href:"data:"+resources[path].mime+";base64,"+(typeof resources[path].text==="string"?btoa(Array.from(new TextEncoder().encode(path.endsWith(".css")?style(path):resources[path].text),c=>String.fromCharCode(c)).join("")):resources[path].data)+(path.endsWith(".css")?"#sjtu.css":"");
 
   /* sjtu-task-gallery-start */
   const taskGalleryAdapterSource = "\n  let taskGallerySequence = 0;\n  function bindTaskGalleryApi(element, api) {\n    const container = element?.closest('[data-sjtu-task-gallery-instance]');\n    const instance = container?.__sjtuTaskGalleryInstance__;\n    if (instance && !instance.disposed) {\n      instance.api = api;\n      if (container.dataset.taskPreparation !== 'true') window.__SJTU_GALLERY__ = api;\n    }\n    return instance;\n  }\n  // Gallery 的组件 effect 会在同一派生模块内调用这个函数。\n  void bindTaskGalleryApi;\n  function mountTaskGallery(container) {\n    if (!container || container.ownerDocument !== document || !container.isConnected) {\n      throw new TypeError('Gallery 实例需要当前页面中已连接的容器。');\n    }\n    if (container.__sjtuTaskGalleryInstance__) throw new Error('这个容器已经挂载 Gallery。');\n    container.dataset.sjtuTaskGalleryInstance = String(++taskGallerySequence);\n    const reactRoot = ze.createRoot(container);\n    const instance = {\n      container,\n      api: null,\n      disposed: false,\n      getApi() { return instance.disposed ? null : instance.api; },\n      dispose() {\n        if (instance.disposed) return;\n        instance.disposed = true;\n        try { instance.api?.pause(); }\n        finally {\n          try { reactRoot.unmount(); }\n          finally {\n            instance.api = null;\n            delete container.__sjtuTaskGalleryInstance__;\n            container.removeAttribute('data-sjtu-task-gallery-instance');\n            container.remove();\n          }\n        }\n      }\n    };\n    container.__sjtuTaskGalleryInstance__ = instance;\n    try { reactRoot.render(l.jsx(Tt, {})); }\n    catch (error) { instance.dispose(); throw error; }\n    return instance;\n  }\n  window.__SJTU_TASK_GALLERY_MOUNT__ = mountTaskGallery;\n  const taskGalleryHost = document.getElementById('root');\n  if (taskGalleryHost) {\n    const container = document.createElement('div');\n    container.className = 'task-gallery-container';\n    container.style.cssText = 'width:100%;min-width:0';\n    taskGalleryHost.replaceChildren(container);\n    window.__SJTU_TASK_GALLERY_INSTANCE__ = mountTaskGallery(container);\n  }\n";
@@ -387,6 +387,7 @@ function resourceUrl(path){
     web: ['system-ai-community-sidebar', [[0, 8], [9, 14], [15, 29]]],
     mcp: ['system-ai-mcp', [[0, 8], [9, 15], [16, 17]]]
   };
+  const taskPlan = (id, scene = states.get(id)?.scene) => id === 'assistant' ? scene === 'system-ai-artworks' ? ['system-ai-artworks', [[0, 25], [26, 49], [50, 53]]] : null : taskPlans[id];
   const taskBooks = new Map();
   let taskRevision = 0, runningTask = null;
   function taskVisibility() {
@@ -400,11 +401,13 @@ function resourceUrl(path){
     for (const book of taskBooks.values()) book.cleanup?.();
   }
   document.addEventListener('visibilitychange', taskVisibility);
-  const taskScene = id => id === 'overview' ? 'product-overview' : id === 'assistant' ? 'survey-story' : taskPlans[id]?.[0];
+  const taskScene = id => id === 'overview' ? 'product-overview' : id === 'assistant' ? states.get(id)?.scene || 'survey-story' : taskPlan(id)?.[0];
+  const taskIsSurvey = id => id === 'assistant' && taskScene(id) === 'survey-story';
   function taskBook(id) {
     const scene = taskScene(id);
     let book = taskBooks.get(id);
-    if (!book) {
+    if (!book || book.scene !== scene) {
+      book?.cleanup?.();
       book = { scene, attempted: new Set(), seen: new Set(), actions: new Map(), manualSerial: 0, observedSerial: 0, fingerprints: new Map(), watch: null, cleanup: null, tasks: Array.from({ length: 3 }, (_, index) => ({ index, ok: false, verified: false, message: '', revision: 0 })) };
       taskBooks.set(id, book);
     }
@@ -430,13 +433,36 @@ function resourceUrl(path){
   const taskVisible = node => Boolean(node && !node.closest('[hidden],[inert],[aria-hidden="true"]') && node.getBoundingClientRect().width > 0 && node.getBoundingClientRect().height > 0);
   const taskNode = (doc, selector) => [...doc.querySelectorAll(selector)].find(taskVisible);
   const taskText = (doc, selector, text) => [...doc.querySelectorAll(selector)].some(node => taskVisible(node) && node.textContent.includes(text));
+  function taskFrameReady(frame, snapshot, scene) {
+    const doc = frame?.contentDocument;
+    if (!doc || doc.readyState !== 'complete' || !snapshot?.ready || snapshot.id !== scene) return false;
+    const app = doc.getElementById('root');
+    if (!app?.childElementCount) {
+      const errors = doc.defaultView?.__SJTU_GALLERY_ERRORS__ || [];
+      if (errors.length) throw new Error('应用预览加载失败：' + errors.slice(-3).join('；'));
+      return false;
+    }
+    return true;
+  }
   function taskCurrent(id) {
     if (closed || document.hidden || active?.id !== id || states.get(id)?.scene !== taskScene(id)) return null;
-    if (id === 'assistant') return states.get(id).slot;
-    return frameDocument && api()?.snapshot().ready && api()?.snapshot().id === taskScene(id) ? frameDocument : null;
+    if (taskIsSurvey(id)) return states.get(id).slot;
+    try {
+      const frame = root.querySelector('iframe.gallery-frame');
+      return frameDocument === frame?.contentDocument && taskFrameReady(frame, api()?.snapshot(), taskScene(id)) ? frameDocument : null;
+    } catch { return null; }
   }
   function taskFacts(id, doc, book) {
     const remember = (key, value) => { if (value) book.seen.add(key); };
+    if (id === 'assistant' && book.scene === 'system-ai-artworks') {
+      const card = taskNode(doc, '.ai-file-change[aria-label="文件修改提议：课程复习计划.docx"]');
+      const frame = taskNode(doc, '[role="dialog"] iframe');
+      let body = '';
+      try { body = frame?.contentDocument?.body?.textContent || ''; } catch { /* 只核验可读取的实际正文。 */ }
+      remember('artwork-preview-body', card && body.includes('AI 仿真作品 · 隔离演示工作区'));
+      remember('artwork-open-body', card?.classList.contains('is-applied') && body.includes('AI 仿真作品 · 隔离演示工作区') && body.includes('三个阶段'));
+      remember('artwork-download', card?.querySelector('[role="status"]')?.textContent.includes('已另存为 课程复习计划.docx') || taskText(doc, '[role="dialog"][aria-label="文件操作反馈"]', '已发起下载'));
+    }
     if (id === 'settings') {
       remember('model-check', taskText(doc, '.school-model-connection [role="status"]', '未匹配到已批准申请'));
       remember('speech-result', taskNode(doc, 'textarea[aria-label="语音识别结果，可选择复制"]')?.value.includes('【仿真转写结果】'));
@@ -493,12 +519,19 @@ function resourceUrl(path){
     }
     if (id === 'web') proof = index === 0 ? node('#ai-side-tab-community[aria-selected="true"]') && text('aside[aria-label="AI 辅助侧栏"]', '社区阅读') : index === 1 ? node('input[aria-label="搜索水源话题"]')?.value.trim() && book.seen.has('more-replies') && text('.shuiyuan-panel', '独立完成') : book.seen.has('original-web') && book.seen.has('topic-list') && node('.shuiyuan-title') && node('#ai-side-tab-community[aria-selected="true"]');
     if (id === 'mcp') proof = index === 0 ? text('.extension-rows', '本机只读资料') && text('.extension-library', 'DuckDuckGo') : index === 1 ? text('[aria-label="MCP 搜索结果"]', 'AI/MCP 仿真搜索结果') && node('input[aria-label="MCP 测试搜索词"]')?.value.trim() : book.seen.has('mcp-config') && !node('.extension-modal[role="dialog"]') && text('.extension-rows', '本机只读资料');
-    if (id === 'assistant') {
+    if (taskIsSurvey(id)) {
       const state = window.__SJTU_SURVEY_STORY__?.snapshot(), host = node('.ss-survey-host');
       proof = index === 0 ? doc.querySelectorAll('.ss-info[aria-label="问卷内容提要"] .ss-question-outline > li').length === 22 : index === 1 ? state?.sourceTime >= 277 && state.toolCount === 7 && node('.ss-result') && !state.error : state?.panelOpen && state.surveyReady && !state.error && window.__SJTU_SURVEY_PREVIEW__?.snapshot(host)?.questionCount === 22 && host?.querySelectorAll('.sjtu-survey-question').length === 22;
       fingerprint = [state?.phase, state?.panelOpen, state?.surveyReady].join('|');
     }
-    return { verified: Boolean(proof), fingerprint: fingerprint || 'completed', message: '已根据当前预览中的实际结果核验完成。' };
+    if (id === 'assistant' && book.scene === 'system-ai-artworks') {
+      const card = node('.ai-file-change[aria-label="文件修改提议：课程复习计划.docx"]');
+      const closedPreview = !node('button[aria-label="关闭文件预览"]');
+      const valid = card && !card.querySelector('[role="alert"]') && card.querySelector('small')?.textContent.includes('DOCX');
+      proof = valid && (index === 0 ? card.classList.contains('is-pending') && closedPreview && book.seen.has('artwork-preview-body') : index === 1 ? card.classList.contains('is-applied') && closedPreview && book.seen.has('artwork-open-body') : book.seen.has('artwork-download') && card.querySelector('[role="status"]')?.textContent.includes('已另存为 课程复习计划.docx') && !node('[role="dialog"][aria-label="文件操作反馈"]'));
+      fingerprint = [card?.className, card?.querySelector('[role="status"]')?.textContent].join('|');
+    }
+    return { verified: Boolean(proof), fingerprint: fingerprint || 'completed', message: id === 'assistant' && book.scene === 'system-ai-artworks' && index === 2 ? '已发起课程复习计划.docx 下载。' : '已根据当前预览中的实际结果核验完成。' };
   }
   function taskWatch(id, target = taskCurrent(id)) {
     const book = taskBook(id);
@@ -537,12 +570,19 @@ function resourceUrl(path){
       if (id === 'media') { action(0, element.closest('.video-transcript-segment')); action(1, /讲义|课件|文件预览/.test(label)); action(2, element.closest('.video-transcript-segment:first-child')); }
       if (id === 'web') { action(0, element.closest('#ai-side-tab-community')); action(1, element.closest('.shuiyuan-panel')); action(2, /原始主题|返回话题列表|最新话题/.test(label)); }
       if (id === 'mcp') { action(0, /导入配置/.test(label)); action(1, element.closest('input[aria-label="MCP 测试搜索词"]') || /测试搜索|重新连接/.test(label)); action(2, element.closest('button[aria-label="关闭配置窗口"]')); }
-      if (id === 'assistant') {
+      if (taskIsSurvey(id)) {
         const suggestion = element.closest('.ss-suggestion');
         const suggestionIndex = suggestion ? [...target.querySelectorAll('.ss-suggestion')].indexOf(suggestion) : -1;
         action(0, suggestionIndex === 0 || element.closest('.ss-input-filename,.ss-attachment-message'));
         action(1, suggestionIndex === 1 || element.closest('.ss-control-primary,.ss-controls .ss-control-button:not(.ss-fullscreen)'));
         action(2, suggestionIndex === 2 || element.closest('.ss-fill-link,.sjtu-survey-form'));
+      }
+      if (id === 'assistant' && book.scene === 'system-ai-artworks') {
+        const card = element.closest('.ai-file-change[aria-label="文件修改提议：课程复习计划.docx"]');
+        const preview = element.closest('button[aria-label="关闭文件预览"]');
+        action(0, card?.classList.contains('is-pending') && /预览文件/.test(label) || preview && !book.seen.has('artwork-open-body'));
+        action(1, card && /确认写入|打开文件/.test(label) || card?.classList.contains('is-applied') && /预览文件/.test(label) || preview && book.seen.has('artwork-open-body'));
+        action(2, card && /另存为/.test(label));
       }
       if (id === 'overview') for (let index = 0; index < 3; index++) action(index, book.seen.has('overview-' + index));
       taskFacts(id, target, book);
@@ -578,6 +618,10 @@ function resourceUrl(path){
     const doc = taskCurrent(id);
     if (!doc) return false;
     const node = selector => taskNode(doc, selector);
+    if (id === 'assistant' && taskScene(id) === 'system-ai-artworks') {
+      const card = node('.ai-file-change[aria-label="文件修改提议：课程复习计划.docx"]');
+      return Boolean(card && !node('button[aria-label="关闭文件预览"]') && card.classList.contains(index === 1 ? 'is-pending' : 'is-applied'));
+    }
     if (id === 'materials' || id === 'knowledge') {
       if (index === 1) return Boolean(node(id === 'materials' ? '.v2-material-row' : '.v2-knowledge-file-row'));
       return /^1\s*\//.test(node('.content-search-count')?.textContent.trim() || '') && Boolean(node('mark[data-search-current="true"]')) && Boolean(node('button[aria-label="下一个匹配"]:enabled'));
@@ -614,12 +658,18 @@ function resourceUrl(path){
     return { node, message };
   }
   function taskPostcondition(id, index) {
-    if (id === 'assistant') {
+    if (taskIsSurvey(id)) {
       const target = taskCurrent(id);
       return Boolean(target && taskManualEvidence(id, index, target, taskBook(id)).verified);
     }
     const doc = frameDocument;
     if (!doc) return false;
+    if (id === 'assistant' && taskScene(id) === 'system-ai-artworks') {
+      const card = taskNode(doc, '.ai-file-change[aria-label="文件修改提议：课程复习计划.docx"]');
+      if (!card || card.querySelector('[role="alert"]') || !card.querySelector('small')?.textContent.includes('DOCX')) return false;
+      if (index === 2) return Boolean(card.querySelector('[role="status"]')?.textContent.includes('已另存为 课程复习计划.docx') && !taskNode(doc, '[role="dialog"][aria-label="文件操作反馈"]'));
+      return card.classList.contains(index === 0 ? 'is-pending' : 'is-applied') && !taskNode(doc, 'button[aria-label="关闭文件预览"]');
+    }
     if (id === 'messages' && index === 0) {
       return doc.querySelector('.mail-compose-dialog label input')?.value === 'student@example.invalid' &&
         doc.querySelector('.mail-compose-dialog input[maxlength="200"]')?.value === '本机课件阅读问题清单' &&
@@ -644,8 +694,8 @@ function resourceUrl(path){
     try {
       const preparedApi = await waitFor(() => next.getApi());
       check(); preparedApi.select(scene, { reveal: false });
-      await waitFor(() => next.getApi()?.snapshot().id === scene && next.getApi().snapshot().ready);
-      const plan = taskPlans[id], first = plan[1][index][0];
+      await waitFor(() => taskFrameReady(container.querySelector('iframe.gallery-frame'), next.getApi()?.snapshot(), scene));
+      const plan = taskPlan(id, scene), first = plan[1][index][0];
       const prefix = Array.from({ length: first }, (_, step) => step);
       if (prefix.length) {
         let result, preparationError, settled = false;
@@ -694,7 +744,7 @@ function resourceUrl(path){
     const check = () => { if (aborted()) throw new DOMException('已停止操作', 'AbortError'); };
     const cancel = () => {
       if (runningTask === operation && active === module && token === sequence) {
-        if (id === 'assistant') window.__SJTU_SURVEY_STORY__?.pause();
+        if (taskIsSurvey(id)) window.__SJTU_SURVEY_STORY__?.pause();
         else api()?.pause();
       }
     };
@@ -707,8 +757,10 @@ function resourceUrl(path){
       throw new Error('操作暂未完成，请重试或手动体验。');
     }
     try {
-      const retry = id !== 'overview' && id !== 'assistant' && taskBook(id).attempted.has(index);
-      const prepare = id !== 'overview' && id !== 'assistant' && (retry || index > 0 && !taskCanContinue(id, index) || index === 0 && taskBook(id).manualSerial > 0);
+      if (id !== 'overview' && !taskIsSurvey(id) && !taskPlan(id, scene)) throw new Error('当前 AI 场景尚未提供这三项任务，请切换到问卷或 Word 作品。');
+      const galleryTask = id !== 'overview' && !taskIsSurvey(id);
+      const retry = galleryTask && taskBook(id).attempted.has(index);
+      const prepare = galleryTask && (retry || index > 0 && !taskCanContinue(id, index) || index === 0 && taskBook(id).manualSerial > 0);
       if (states.get(id).scene !== scene) {
         halt('切换到任务对应的预览', false);
         states.get(id).scene = scene; activate(module, false, true);
@@ -722,7 +774,7 @@ function resourceUrl(path){
       taskBook(id).attempted.add(index);
       taskPublish(id, index, { invalidated: true, ok: false, verified: false, message: '' });
       signal?.addEventListener('abort', cancel, { once: true });
-      if (id === 'assistant') {
+      if (taskIsSurvey(id)) {
         await waitFor(() => window.__SJTU_SURVEY_STORY__?.snapshot().ready);
         const story = window.__SJTU_SURVEY_STORY__;
         if (index === 0) {
@@ -748,11 +800,15 @@ function resourceUrl(path){
         check();
         return taskPublish(id, index, { ok: true, verified: true, message: ['已读取附件中的 22 道问题。', '已核对回放中的会话、工具调用和创建结果。', '22 题问卷已打开，可直接填写。'][index] });
       }
-      await waitFor(() => frameDocument && api()?.snapshot().ready && api()?.snapshot().id === scene);
       if (prepare) {
         await taskPrepareGallery(id, index, scene, check, waitFor);
         taskBook(id).attempted.add(index);
       }
+      const galleryReady = () => {
+        const frame = root.querySelector('iframe.gallery-frame');
+        return taskFrameReady(frame, api()?.snapshot(), scene) && frameDocument === frame?.contentDocument;
+      };
+      await waitFor(galleryReady);
       live.inert = false; live.dataset.manual = 'true';
       taskWatch(id, frameDocument);
       if (id === 'overview') {
@@ -761,7 +817,7 @@ function resourceUrl(path){
         check();
         return taskPublish(id, index, { ok: true, verified: true, message: evidence.message });
       }
-      const plan = taskPlans[id], book = taskBook(id);
+      const plan = taskPlan(id, scene), book = taskBook(id);
       const sceneData = api().scenes.find(item => item.id === scene);
       if (!sceneData) throw new Error('任务对应预览暂不可用。');
       {
@@ -774,8 +830,9 @@ function resourceUrl(path){
         setStatus(module, 'playing', '正在执行第 ' + (part + 1) + ' 项操作');
         const result = await api().run(scene, .65, { stepIndices: indices });
         check(); updateRecords(module, result);
+        if (!galleryReady()) throw new Error('当前任务预览已更换或尚未准备好，请重试。');
         const verified = result.length === indices.length && result.every(row => row.status === 'passed') && taskPostcondition(id, part);
-        const message = verified ? '已完成并核验：' + result.at(-1).label : result.find(row => row.status === 'failed')?.detail || '结果未能确认，可以重试或手动完成。';
+        const message = verified ? id === 'assistant' && scene === 'system-ai-artworks' && part === 2 ? '已发起课程复习计划.docx 下载。' : '已完成并核验：' + result.at(-1).label : result.find(row => row.status === 'failed')?.detail || '结果未能确认，可以重试或手动完成。';
         if (verified) {
           const evidence = taskManualEvidence(id, part, frameDocument, book);
           book.fingerprints.set(part, { fingerprint: evidence.fingerprint, serial: book.actions.get(part) || 0 });
@@ -849,15 +906,21 @@ function resourceUrl(path){
     shell.querySelector(".story-page-next").disabled = false;
     /* sjtu-survey-animation-adapter */
     if (module.id === "assistant") {
-      let select=state.page.querySelector(".ai-demo-select");
-      if(!select){
-        const label=document.createElement("label");label.className="ai-demo-picker";label.textContent="AI 功能演示";
-        select=document.createElement("select");select.className="ai-demo-select";select.setAttribute("aria-label","选择 AI 功能演示");
-        for(const scene of module.scenes){const option=document.createElement("option");option.value=scene.id;option.textContent=scene.name||scene.title||scene.id;select.append(option);}
-        select.addEventListener("change",()=>{halt("切换场景，已停止旧操作",false);state.scene=select.value;activate(module,false,true);});
-        label.append(select);state.page.querySelector(".story-copy>p").after(label);
+      const artworks = state.scene === 'system-ai-artworks';
+      const headline = artworks ? '从对话到 Word 作品' : module.headline;
+      const description = artworks ? '阅读生成的 Word 正文，确认后再次打开作品，或发起文件下载。作品保存在隔离演示工作区。' : module.description;
+      const heading = state.page.querySelector('.story-copy h1,.story-copy h2');
+      if (heading && heading.getAttribute('aria-label') !== headline) {
+        heading.setAttribute('aria-label', headline); heading.replaceChildren();
+        for (const [index, letter] of Array.from(headline).entries()) {
+          if (letter === '\n') { heading.append(document.createElement('br')); continue; }
+          const part = document.createElement('span'); part.className = 'story-letter'; part.textContent = letter; part.setAttribute('aria-hidden', 'true'); part.style.setProperty('--story-letter-index', index); heading.append(part);
+        }
       }
-      select.value=state.scene;
+      state.page.querySelector('.story-copy>p').textContent = description;
+      const title = state.page.querySelector('.story-windowbar span');
+      if (title) title.textContent = artworks ? 'AI 对话到 Word 作品' : module.title;
+      state.page.querySelectorAll('.ai-demo-picker').forEach(picker => picker.remove());
     }
     const isSurvey=module.id==="assistant" && state.scene==="survey-story";
     if(isSurvey){

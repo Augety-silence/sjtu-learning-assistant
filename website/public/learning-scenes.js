@@ -21,12 +21,20 @@
       { label: '选择文件', module: 'assignments', detail: '用演示文件预演附件选择，随时可取消。' },
       { label: '确认回执', module: 'assignments', detail: '预演确认与回执；演示不会提交真实作业。' }
     ] },
-    { id: 'outcome', title: '问卷试看', module: 'assistant', steps: [
+    { id: 'outcome', title: '问卷试看', module: 'assistant', scene: 'survey-story', steps: [
       { label: '附件内容', module: 'assistant', detail: '对照历史问卷流程中的附件内容。' },
       { label: '历史回放', module: 'assistant', detail: '观看历史流程回放，并非实时创建问卷。' },
       { label: '22题试看', module: 'assistant', detail: '试看真实公开问卷的22道题，填写仅在演示内。' }
+    ] },
+    { id: 'artwork', title: 'AI 作品', module: 'assistant', scene: 'system-ai-artworks', steps: [
+      { label: '预览正文', module: 'assistant', detail: '先预览正文，核对标题与段落；内容为演示示例，并非实时模型生成。' },
+      { label: '确认作品', module: 'assistant', detail: '核对正文后确认演示作品；确认只保留演示状态，不写入真实账户。' },
+      { label: '另存 Word', module: 'assistant', detail: '将演示作品另存为 Word，下载前核对正文；不调用实时模型或写入真实账户。' }
     ] }
   ];
+  const DEFAULT_SCENES = { overview: 'product-overview', calendar: 'product-calendar-connect',
+    materials: 'product-materials', knowledge: 'product-knowledge', assignments: 'system-assignment-file' };
+  const demoScene = (scene, step) => step.scene || scene.scene || DEFAULT_SCENES[step.module];
   // 只保留当前窗口内的界面选择；document.open 重建 DOM 时独立于实例存活。
   const saved = window.__SJTU_LEARNING_SCENES_STATE__;
   const memory = saved?.version === 1 && saved.slots instanceof Map ? saved : { version: 1, slots: new Map() };
@@ -63,12 +71,20 @@
     const rect = node.getBoundingClientRect();
     return rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < window.innerHeight && rect.right > 0 && rect.left < window.innerWidth;
   }
+  function rendered(node) {
+    if (!node.isConnected || node.closest('[hidden],[inert],[aria-hidden="true"]')) return false;
+    for (let parent = node; parent; parent = parent.parentElement) {
+      const css = getComputedStyle(parent);
+      if (css.display === 'none' || css.visibility === 'hidden' || css.visibility === 'collapse' || css.opacity === '0') return false;
+    }
+    return true;
+  }
   function cancelMotion(state) {
     state.animations.splice(0).forEach(animation => animation.cancel());
   }
   function animate(state, nodes) {
     cancelMotion(state);
-    if (reduced.matches || document.hidden || !state.visible || suspended) return;
+    if (reduced.matches || document.hidden || !state.visible || !rendered(state.region) || suspended) return;
     const remember = animation => {
       state.animations.push(animation);
       animation.onfinish = () => { state.animations = state.animations.filter(item => item !== animation); };
@@ -92,10 +108,11 @@
   }
   function reasons(state) {
     return [!state.auto && 'manual', reduced.matches && 'reduced-motion', document.hidden && 'hidden',
-      suspended && 'pagehide', !state.visible && 'offscreen', state.hover && 'hover', state.focus && 'focus'].filter(Boolean);
+      suspended && 'pagehide', !state.visible && 'offscreen', !rendered(state.region) && 'hidden-container',
+      state.hover && 'hover', state.focus && 'focus'].filter(Boolean);
   }
   function save(state) {
-    memory.slots.set(state.key, { index: state.index, step: state.step, auto: state.auto });
+    memory.slots.set(state.key, { sceneId: SCENES[state.index].id, index: state.index, step: state.step, auto: state.auto });
   }
   function schedule(state) {
     save(state);
@@ -132,7 +149,10 @@
     state.detail.setAttribute('aria-live', announce ? 'polite' : 'off');
     state.detail.textContent = state.message || selected.detail;
     state.detail.dataset.state = state.message ? 'loading' : 'idle';
+    state.view.textContent = scene.id === 'artwork' ? '查看作品' : scene.id === 'outcome' ? '试看问卷' : '查看演示';
     state.view.href = '#' + selected.module;
+    state.view.dataset.module = selected.module;
+    state.view.dataset.scene = demoScene(scene, selected) || '';
     state.view.setAttribute('aria-label', '查看演示：' + scene.title + '，' + selected.label);
     schedule(state);
   }
@@ -142,22 +162,29 @@
     state.index = index; state.step = 0; state.message = '';
     paint(state, manual);
     if (changed) animate(state, [0, 1, 2]);
+    else cancelMotion(state);
     return true;
   }
   function openDemo(state, event) {
     if (event.button > 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    const scene = SCENES[state.index], module = scene.steps[state.step].module;
+    event.stopPropagation();
+    const scene = SCENES[state.index], selected = scene.steps[state.step], module = selected.module;
     const showcase = window.__SJTU_SCROLL_SHOWCASE__;
-    if (typeof showcase?.navigate === 'function' && showcase.modules?.some(item => item.id === module)) {
+    const moduleInfo = showcase?.modules?.find(item => item.id === module);
+    const targetScene = demoScene(scene, selected) || moduleInfo?.scene;
+    if (typeof showcase?.select === 'function' && typeof showcase.navigate === 'function' && moduleInfo) {
       try {
+        if (showcase.select(module, targetScene, false) !== true) throw new Error('场景尚不可用');
         showcase.navigate(module);
+        delete window.__SJTU_PENDING_DEMO__;
         state.message = '正在打开' + scene.title + '演示。';
       } catch {
         state.message = '演示入口暂不可用，请再试一次。';
       }
     } else {
-      // Hash 是 boot 的现有延迟导航契约；不宣称尚未启动的演示已完成。
+      // boot 消费显式模块/场景；hash 提供页面定位，不表示演示已完成。
+      window.__SJTU_PENDING_DEMO__ = { module, scene: targetScene };
       window.location.hash = module;
       state.message = '演示正在加载，就绪后打开所选功能。';
       if (window.__SJTU_LOADING__?.snapshot?.().state === 'failed') window.__SJTU_LOADING__.retry?.();
@@ -170,7 +197,8 @@
       'slot-' + [...document.querySelectorAll('[data-learning-scenes]')].indexOf(host);
     const previous = memory.slots.get(key);
     const footer = key === 'footer' || key === 'story-end' || Boolean(host.closest('.story-footer'));
-    const index = Number.isInteger(previous?.index) && previous.index >= 0 && previous.index < SCENES.length ? previous.index : footer ? 3 : 0;
+    const savedIndex = SCENES.findIndex(scene => scene.id === previous?.sceneId);
+    const index = savedIndex >= 0 ? savedIndex : Number.isInteger(previous?.index) && previous.index >= 0 && previous.index < SCENES.length ? previous.index : SCENES.findIndex(scene => scene.id === (footer ? 'outcome' : 'prepare'));
     const step = Number.isInteger(previous?.step) && previous.step >= 0 && previous.step < SCENES[index].steps.length ? previous.step : 0;
     const id = 'learning-scenes-' + (++sequence);
     const region = element('section', 'learning-scenes');
@@ -248,9 +276,10 @@
     return instances.size;
   }
   function reschedule() {
+    if (stopped) return;
     instances.forEach(state => {
       if (!intersection) state.visible = inViewport(state.region);
-      if (reduced.matches || document.hidden || !state.visible || suspended) cancelMotion(state);
+      if (reduced.matches || document.hidden || !state.visible || !rendered(state.region) || suspended) cancelMotion(state);
       schedule(state);
     });
   }
@@ -286,16 +315,23 @@
     },
     snapshot: () => ({ active: !stopped, suspended, periodMilliseconds: PERIOD, reducedMotion: reduced.matches,
       mounted: instances.size, timers: [...instances.values()].filter(state => state.timer).length,
-      scenes: SCENES.map(scene => ({ id: scene.id, title: scene.title, module: scene.module })),
+      scenes: SCENES.map(scene => ({ id: scene.id, title: scene.title, module: scene.module,
+        demoScene: demoScene(scene, scene.steps[0]) })),
       instances: [...instances.values()].map(state => ({ key: state.key, scene: SCENES[state.index].id, step: state.step,
-        module: SCENES[state.index].steps[state.step].module, auto: state.auto, pausedBy: reasons(state),
-        visible: state.visible, message: state.message, animationCount: state.animations.length })) })
+        module: SCENES[state.index].steps[state.step].module,
+        demoScene: demoScene(SCENES[state.index], SCENES[state.index].steps[state.step]), auto: state.auto, pausedBy: reasons(state),
+        visible: state.visible && rendered(state.region), message: state.message, animationCount: state.animations.length })) })
   };
   function start() {
     if (stopped) return;
     mountAll();
-    observer = new MutationObserver(mountAll);
-    observer.observe(document.documentElement, { childList: true, subtree: true });
+    observer = new MutationObserver(entries => {
+      if (entries.some(entry => entry.type === 'childList')) mountAll();
+      if (entries.some(entry => entry.type === 'attributes' && [...instances.values()].some(state =>
+        entry.target === state.region || entry.target.contains(state.region)))) reschedule();
+    });
+    observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true,
+      attributeFilter: ['hidden', 'inert', 'aria-hidden', 'class', 'style'] });
   }
   if (document.readyState === 'loading') on(document, 'DOMContentLoaded', start, { once: true });
   else start();

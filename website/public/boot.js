@@ -132,11 +132,18 @@
         await new Promise(resolve => setTimeout(resolve, 100));
       }
       complete = true; metrics.state = 'started'; metrics.galleryReadyMs = performance.now();
-      if (pendingHash && pendingHash !== '#welcome') {
+      if (window.__SJTU_PENDING_DEMO__ || pendingHash && pendingHash !== '#welcome') {
         const started = performance.now();
         function restore() {
           const api = window.__SJTU_SCROLL_SHOWCASE__;
-          if (api?.modules?.length) api.navigate(pendingHash.slice(1));
+          if (api?.modules?.length) {
+            const requested = window.__SJTU_PENDING_DEMO__;
+            const module = requested && api.modules.find(item => item.id === requested.module);
+            if (module?.scenes.includes(requested.scene) && api.select(module.id, requested.scene, false)) {
+              if (window.__SJTU_PENDING_DEMO__ === requested) delete window.__SJTU_PENDING_DEMO__;
+              api.navigate(module.id);
+            } else if (pendingHash) api.navigate(pendingHash.slice(1));
+          }
           else if (performance.now() - started < 20000) setTimeout(restore, 100);
         }
         restore();

@@ -217,6 +217,16 @@ for (const [module, markup, selectors] of modules) await check(`${module}三项�
     assert.equal(f.calls.length, index + 1); assert.equal(f.running.size, 1);
   }
 });
+await check('assistant作品按当前scene定位iframe卡片，忽略问卷旧结果', f => {
+  f.activate('assistant');
+  f.w.__SJTU_SCROLL_SHOWCASE__ = { snapshot: () => ({ active: 'assistant', scene: 'system-ai-artworks' }) };
+  f.frame.contentDocument.body.innerHTML = '<div class="ai-file-change is-pending">课程复习计划.docx</div>';
+  const card = f.frame.contentDocument.querySelector('.ai-file-change');
+  f.emit({ module: 'assistant', index: 0 }); assert.equal(f.calls.at(-1)?.target, card);
+  card.className = 'ai-file-change is-applied';
+  for (const index of [1, 2]) { f.emit({ module: 'assistant', index }); assert.equal(f.calls.at(-1)?.target, card); }
+  assert.equal(f.calls.length, 3); assert.equal(f.running.size, 1);
+});
 await check('BFCache暂停、恢复接受新事件且不补播', f => {
   f.emit({ revision: 1 }); const hide = new f.w.Event('pagehide'); Object.defineProperty(hide, 'persisted', { value: true });
   f.w.dispatchEvent(hide); f.emit({ revision: 2 }); assert.equal(f.running.size, 0); assert.equal(f.api.snapshot().suspended, true);
