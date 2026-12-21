@@ -1,0 +1,50 @@
+---
+version: 1
+slug: "website-public-index-html"
+primary_target: "website/public/index.html"
+related_targets: ["website/public/learning-scenes.js","website/public/learning-scenes.css","website/public/boot.js","website/public/story-runtime.js","website/public/explore.js"]
+---
+
+## Direction contract
+
+MODE: Persuade。访客先了解主要功能，再进入对应演示或选择桌面应用下载。
+
+THESIS: 在主站既有黑白灰首末页中，以主要功能横向相册提供连续、可探索的产品入口。
+
+OWN-WORLD: 这是主站既有视觉世界的局部扩展，沿用黑白灰、系统字体、细分隔、背景曲线和首末下载布局。白色小画面置于浅灰内容面，功能标题与说明通过文字大小和明暗区分。保留已有设计文件与桌面 App 的蓝色表面记录；本 brief 不重设 App 配色，不修订全库历史设计漂移。
+
+STORY: 一张功能片展示一个主要能力及其真实演示样例，访客可横向翻片，或直接进入当前功能。相册包含 13 张片、12 个模块，AI 问卷与 Word 作品拆片。首屏默认学习概览，末页默认问卷试看；两处状态独立。功能片不是五主题菜单，不包含旧汇流 logo 或 1／2／3 编号步骤。
+
+FIRST VIEWPORT: 主站标题与介绍保持原位置，相册位于介绍下方，下载渠道保持独立。桌面相册占用固定 256px，预览区 192px；不超过 760px 宽时固定 320px，预览区 244px。桌面小画面与功能文案左右排列，窄屏上下排列。控制行独立承载箭头、13 个位置点、自动开关和当前功能入口；长内容局部滚动或换行，切片不移动页面标题或下载区。
+
+FORM: 横向单轨道翻片，400ms 过渡，默认每 5s 自动前进。过渡旧片隐藏并设为不可交互，结束或取消后清除副本。控制行 hover 与相册 focus 暂停自动翻片，小画面阅读视觉继续播放。手动关闭自动、后台、离屏、隐藏容器、页面挂起与减少动态效果执行硬暂停，同时停止轨道与小画面视觉；减少动态效果保留手动切片。
+
+FINISH: 功能入口按下表定位 module 与 scene。成功进入后不残留加载提示，返回相册不显示旧成功或加载消息；失败保留明确原因。首末下载与原功能目录继续可用。样例保留公开问卷、历史回放、仿真输出和已嵌入文件的真实边界，不显示真实账号完成率或虚构效率指标。
+
+## Functional mapping
+
+| 功能片 | module | scene |
+|---|---|---|
+| 学习概览（prepare） | overview | product-overview |
+| 课程资料（reading） | materials | product-materials |
+| 作业中心（assignment） | assignments | system-assignment-file |
+| 问卷试看（outcome） | assistant | survey-story |
+| AI 作品（artwork） | assistant | system-ai-artworks |
+| 日程安排（calendar） | calendar | product-calendar-connect |
+| 课程知识库（knowledge） | knowledge | product-knowledge |
+| 消息与邮件（messages） | messages | system-mail-send |
+| 文件分享（cloud） | cloud | workflow-cloud-share |
+| 视频与字幕（media） | media | workflow-media-results |
+| 网页与水源（web） | web | system-ai-community-sidebar |
+| MCP 接入（mcp） | mcp | system-ai-mcp |
+| 模型与语音（settings） | settings | system-settings-ai |
+
+## Evidence and review boundary
+
+视觉依据是用户提供的旧 logo 与五主题／编号步骤截图，以及本轮候选桌面截图 `browser_screenshots/44039794-cbfd-45f4-aa47-86738feebab4/feature-album-desktop.png`。独立审阅结论为 ship，仅覆盖此桌面画面：功能标题、样例、控制行和首屏下载操作层级清楚，无遮挡；黑白灰与既有背景保留。截图由本轮执行者捕获，审阅者只读比较图片，没有操作共享浏览器。结论不包含手机真机或末页视觉通过。
+
+本轮执行者已实测 5s 自动从 prepare 进入 reading、400ms 轨道变化、过渡副本清除，以及问卷进入／返回无残留提示。另对 320、390、768、1280、1470、1920px 六档宽度的全部 13 张卡执行 CSS 投影，切片前后相册高度、页面标题位置和下载区位置变化均为 0px。320／390px 档外框为 320px，其余档为 256px。这些结果是 CSS 投影，不是真机、硬件触摸或全部浏览器验收。
+
+## Scope preservation
+
+已有 `.impeccable/surfaces/dashboard-web-src-app-tsx.md` 记录蓝色 App 世界，`docs/development/DESIGN.md` 保留桌面 App 的现有 token 与历史增量。它们与本次主站表面具有不同目标和历史上下文，普通主站扩展保留这些文件。本轮只追加主站规范和本 brief，不创建替代全库设计世界，不修改旧记录或生成全库漂移修复。
