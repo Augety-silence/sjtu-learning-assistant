@@ -107,6 +107,25 @@ def test_service_reuses_validated_missing_material_download(tmp_path):
     service._resolve_ai_course_file.assert_called_once_with("id")
 
 
+def test_first_download_can_create_archive_before_packing(tmp_path):
+    root = tmp_path / "尚未创建的归档"
+    assert not root.exists()
+
+    def download_and_resolve(source_id):
+        assert source_id == "new-file"
+        path = root / "数据结构" / "课件.pdf"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"first-download")
+        return path
+
+    target = tmp_path / "资料.zip"
+    result = export_material_bundle(["new-file"], str(target), archive_root=root,
+                                    resolve_file=download_and_resolve)
+    assert result["file_count"] == 1
+    with ZipFile(target) as bundle:
+        assert bundle.read("数据结构/课件.pdf") == b"first-download"
+
+
 def test_bridge_cancel_keeps_selection_and_does_not_download():
     service = SimpleNamespace(download_material_bundle=Mock())
     bridge = DesktopBridge(service, save_file_picker=lambda _: None)

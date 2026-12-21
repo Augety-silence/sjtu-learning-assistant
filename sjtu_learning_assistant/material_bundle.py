@@ -35,7 +35,8 @@ def _portable_part(value: str) -> str:
 def export_material_bundle(source_ids: object, destination: str, *,
                            archive_root: Path, resolve_file: Callable[[str], Path]) -> dict:
     identities = validate_source_ids(source_ids)
-    root = archive_root.expanduser().resolve(strict=True)
+    # 首次批量下载时目录可能尚未创建；由现有归档下载服务创建并验证它。
+    root = archive_root.expanduser().resolve()
     selected = Path(destination).expanduser()
     target = selected.parent.resolve(strict=True) / selected.name
     if target.is_symlink() or (target.exists() and not target.is_file()):
