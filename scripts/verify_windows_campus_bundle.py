@@ -167,7 +167,9 @@ def print_native_checks(raw):
         'navigation_ready','navigation_failed','background_popup','window_open','window_close',
         'window_reopen','embedded_restore','user_click','popup_ready','popup_session','popup_close',
         'popup_embedded_restore','history_forward','history_back', 'contexts_ready','pages_ready',
-        'windows_ready','first_window_closed','first_context_closed','contexts_cleanup'}
+        'windows_ready','first_window_closed','first_context_closed','contexts_cleanup',
+        'secondary_core_wait','secondary_core_ready','secondary_session_wait',
+        'secondary_session_ready','secondary_cookie_read','secondary_cookie_complete'}
     phases = {'opening','loaded','authenticating','failed','blocked','clearing','cleared','closed','unknown'}
     web_errors = {'Unknown','ConnectionAborted','ConnectionReset','Disconnected','HostNameNotResolved',
         'CannotConnect','Timeout','OperationCanceled','RedirectFailed','UnexpectedError',

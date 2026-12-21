@@ -356,7 +356,9 @@ def _trace(value):
 
 def _initial_trace(step,browser,started,fixture=None,guard=None,progress=None):
     if step not in {'core_ready','session_wait','session_ready','session_failed',
-            'navigation_dispatch','navigation_ready','navigation_failed'}:
+            'navigation_dispatch','navigation_ready','navigation_failed',
+            'secondary_core_wait','secondary_core_ready','secondary_session_wait',
+            'secondary_session_ready','secondary_cookie_read','secondary_cookie_complete'}:
         raise ValueError('原生初始验收步骤无效')
     guard,progress = guard or {},progress or {}
     phase = browser.phase if browser.phase in {'opening','loaded','authenticating','failed','blocked','clearing','cleared','closed'} else 'unknown'
@@ -897,8 +899,17 @@ def _exercise(root, window, fixture, checks, host, diagnostics):
         secondary = service.launcher(["--profile", "secondary", "--site", "web"], env={"SJTU_APP_SUPPORT_DIR": str(root)})
         service.processes["secondary"] = secondary
         _wait(lambda: secondary.browser is not None)
-        _wait(lambda: run_ui(lambda: secondary.browser.web.CoreWebView2 is not None))
+        secondary_started = time.monotonic()
+        trace_secondary = lambda step: run_ui(lambda: _initial_trace(step, secondary.browser, secondary_started))
+        trace_secondary('secondary_core_wait')
+        _wait_native_core(host, secondary.browser, diagnostics)
+        trace_secondary('secondary_core_ready')
+        trace_secondary('secondary_session_wait')
+        _wait_native_session(host, secondary.browser, diagnostics)
+        trace_secondary('secondary_session_ready')
+        trace_secondary('secondary_cookie_read')
         checks["profile_isolation"] = not any(row.get("value") == fixture.nonce for row in secondary.browser.live_cookie_rows(timeout=5.0))
+        trace_secondary('secondary_cookie_complete')
 
         reason = "mount_failed"
         diagnostics.mark("mount")
