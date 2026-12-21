@@ -277,6 +277,11 @@ export function VideoSynchronizedLearning({
   ) {
     return (
       <SearchToolbarHost.Provider value={toolbarHost}>
+        {visible.errorMessage && (
+          <p role="alert" className="transcript-muted">
+            {visible.errorMessage}
+          </p>
+        )}
         <RichPreviewContent
           kind="markdown"
           title={visible.document.title}

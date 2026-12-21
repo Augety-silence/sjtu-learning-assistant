@@ -7,6 +7,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { Profiler } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { requestAIWebsite } from "@/lib/aiWebsiteNavigation";
 import { invoke } from "@/lib/api";
@@ -324,4 +325,140 @@ it("查询时间仅显示一处并使用上海时区，保留原始API值", asyn
   vi.mocked(invoke).mockResolvedValue({ ...ok, queried_at: "invalid-time" });
   fireEvent.click(screen.getByRole("button", { name: "刷新" }));
   await screen.findByText("查询于 时间待确认");
+});
+
+it("馆藏与会议室分别保留检索词，切换不继承另一个业务的条件", async () => {
+  render(<CampusFacilitiesView />);
+  await screen.findByText(/本次查询没有返回记录/);
+  fireEvent.click(screen.getByRole("tab", { name: "馆藏检索" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "检索词" }), {
+    target: { value: "数据库" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "查询" }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledTimes(2));
+  fireEvent.click(screen.getByRole("tab", { name: "会议室" }));
+  expect(
+    screen.getByRole<HTMLInputElement>("textbox", { name: "会议室名称" }).value,
+  ).toBe("");
+  await waitFor(() => expect(invoke).toHaveBeenCalledTimes(3));
+  fireEvent.change(screen.getByRole("textbox", { name: "会议室名称" }), {
+    target: { value: "C-301" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "查询" }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledTimes(4));
+  fireEvent.click(screen.getByRole("tab", { name: "馆藏检索" }));
+  expect(
+    screen.getByRole<HTMLInputElement>("textbox", { name: "检索词" }).value,
+  ).toBe("数据库");
+  expect(invoke).toHaveBeenCalledTimes(4);
+  fireEvent.click(screen.getByRole("tab", { name: "会议室" }));
+  expect(
+    screen.getByRole<HTMLInputElement>("textbox", { name: "会议室名称" }).value,
+  ).toBe("C-301");
+  await waitFor(() => expect(invoke).toHaveBeenCalledTimes(5));
+  expect(vi.mocked(invoke).mock.lastCall?.[1]).not.toHaveProperty(
+    "name",
+    "数据库",
+  );
+});
+
+it("每次提交渲染都不能把旧馆藏结果显示成会议室卡片", async () => {
+  let wrongCards = 0;
+  render(
+    <Profiler
+      id="facilities"
+      onRender={() => {
+        if (
+          document
+            .querySelector(".campus-facilities-grid")
+            ?.textContent?.includes("数据库原理") &&
+          screen.queryByRole("button", { name: "选择时段" })
+        )
+          wrongCards++;
+      }}
+    >
+      <CampusFacilitiesView />
+    </Profiler>,
+  );
+  await screen.findByText(/本次查询没有返回记录/);
+  fireEvent.click(screen.getByRole("tab", { name: "馆藏检索" }));
+  vi.mocked(invoke).mockResolvedValue({
+    ...ok,
+    items: [{ title: "数据库原理", record_id: "book-1" }],
+  });
+  fireEvent.change(screen.getByRole("textbox", { name: "检索词" }), {
+    target: { value: "数据库" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "查询" }));
+  await screen.findByText("数据库原理");
+  vi.mocked(invoke).mockResolvedValue({
+    ...ok,
+    items: [{ id: "room-1", name: "C-301" }],
+  });
+  fireEvent.click(screen.getByRole("tab", { name: "会议室" }));
+  await screen.findByText("C-301");
+  expect(wrongCards).toBe(0);
+});
+
+it("图书馆空间查询期间保留馆舍菜单和当前选择", async () => {
+  render(<CampusFacilitiesView />);
+  await screen.findByText(/本次查询没有返回记录/);
+  vi.mocked(invoke).mockResolvedValue({
+    ...ok,
+    campuses: [{ id: "1", name: "包玉刚馆" }],
+  });
+  fireEvent.click(screen.getByRole("tab", { name: "图书馆空间" }));
+  await screen.findByRole("option", { name: "包玉刚馆" });
+  fireEvent.change(screen.getByRole("combobox", { name: "馆舍" }), {
+    target: { value: "1" },
+  });
+  let finish: (value: unknown) => void = () => {};
+  vi.mocked(invoke).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "查询" }));
+  expect(
+    screen.getByRole<HTMLSelectElement>("combobox", { name: "馆舍" }).value,
+  ).toBe("1");
+  expect(screen.getByRole("option", { name: "包玉刚馆" })).toBeTruthy();
+  await act(async () =>
+    finish({ ...ok, items: [{ id: "space-1", name: "研讨空间" }] }),
+  );
+  expect(
+    screen.getByRole<HTMLSelectElement>("combobox", { name: "馆舍" }).value,
+  ).toBe("1");
+});
+
+it("选择会议室时段显示房间名称并滚到检查表单，请求仍使用原始ID", async () => {
+  const scroll = vi.fn();
+  const original = HTMLElement.prototype.scrollIntoView;
+  HTMLElement.prototype.scrollIntoView = scroll;
+  try {
+    render(<CampusFacilitiesView />);
+    await screen.findByText(/本次查询没有返回记录/);
+    vi.mocked(invoke).mockResolvedValue({
+      ...ok,
+      items: [{ id: "3494", name: "学生中心 C-301", number: "C-301" }],
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "会议室" }));
+    await screen.findByText("学生中心 C-301");
+    fireEvent.click(screen.getByRole("button", { name: "选择时段" }));
+    expect(
+      screen.getByRole<HTMLInputElement>("textbox", { name: "会议室" }).value,
+    ).toBe("学生中心 C-301");
+    expect(scroll).toHaveBeenCalled();
+    vi.mocked(invoke).mockResolvedValue({ ...ok, available: true });
+    fireEvent.click(screen.getByRole("button", { name: "检查时段" }));
+    await waitFor(() =>
+      expect(vi.mocked(invoke).mock.lastCall?.[1]).toHaveProperty(
+        "room",
+        "3494",
+      ),
+    );
+  } finally {
+    HTMLElement.prototype.scrollIntoView = original;
+  }
 });

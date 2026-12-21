@@ -442,9 +442,11 @@ export function ScheduleGrid({
                       onClick={() => onOpenDay(day)}
                     >
                       <strong>{p.count} 项安排</strong>
-                      <time>
-                        {stamp(Math.floor(p.groupStart))}–
-                        {stamp(Math.floor(p.groupEnd))}
+                      <time
+                        aria-label={`${stamp(Math.floor(p.groupStart))}至${stamp(Math.floor(p.groupEnd))}`}
+                      >
+                        <span>{stamp(Math.floor(p.groupStart))}</span>
+                        <span>{stamp(Math.floor(p.groupEnd))}</span>
                       </time>
                     </button>
                   ))}

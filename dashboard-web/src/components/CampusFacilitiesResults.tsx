@@ -1,4 +1,4 @@
-import type { Dispatch, SetStateAction } from "react";
+import { type Dispatch, type SetStateAction, useRef } from "react";
 import { requestAIWebsite } from "@/lib/aiWebsiteNavigation";
 import { V2Button } from "@/v2/primitives";
 import {
@@ -21,6 +21,7 @@ type Props = {
   profile: "default" | "secondary";
   campus: string;
   room: string;
+  roomLabel: string;
   start: string;
   end: string;
   date: string;
@@ -30,6 +31,7 @@ type Props = {
   page: number;
   offset: number;
   setRoom: Dispatch<SetStateAction<string>>;
+  setRoomLabel: Dispatch<SetStateAction<string>>;
   setStart: Dispatch<SetStateAction<string>>;
   setEnd: Dispatch<SetStateAction<string>>;
   invalidateCheck: () => void;
@@ -47,6 +49,7 @@ export function CampusFacilitiesResults({
   profile,
   campus,
   room,
+  roomLabel,
   start,
   end,
   date,
@@ -56,6 +59,7 @@ export function CampusFacilitiesResults({
   page,
   offset,
   setRoom,
+  setRoomLabel,
   setStart,
   setEnd,
   invalidateCheck,
@@ -64,6 +68,7 @@ export function CampusFacilitiesResults({
   setOffset,
   request,
 }: Props) {
+  const slotForm = useRef<HTMLFormElement>(null);
   const items = rows(result.items);
   const libraries = rows(result.libraries);
   const campuses = rows(result.campuses);
@@ -78,16 +83,18 @@ export function CampusFacilitiesResults({
           <div className="campus-facilities-grid">
             {libraries.map((library, index) => (
               <article key={text(library.id) || index}>
-                <h3>
-                  {rowName(library)} <span>{seatCount(library)}</span>
+                <h3 className="campus-facilities-count-title">
+                  <strong>{rowName(library)}</strong>{" "}
+                  <span>{seatCount(library)}</span>
                 </h3>
                 {rows(library.floors ?? library.children).map((floor, fi) => (
                   <div
                     className="campus-facilities-floor"
                     key={text(floor.id) || fi}
                   >
-                    <h4>
-                      {rowName(floor)} <span>{seatCount(floor)}</span>
+                    <h4 className="campus-facilities-count-title">
+                      <strong>{rowName(floor)}</strong>{" "}
+                      <span>{seatCount(floor)}</span>
                     </h4>
                     {rows(floor.areas ?? floor.children).map((area, ai) => (
                       <div
@@ -265,7 +272,15 @@ export function CampusFacilitiesResults({
                 <V2Button
                   onClick={() => {
                     setRoom(text(item.id ?? item.number ?? item.name));
+                    setRoomLabel(rowName(item));
                     invalidateCheck();
+                    slotForm.current?.scrollIntoView?.({
+                      block: "nearest",
+                      behavior: "smooth",
+                    });
+                    slotForm.current
+                      ?.querySelector<HTMLInputElement>("input")
+                      ?.focus({ preventScroll: true });
                   }}
                 >
                   选择时段
@@ -274,6 +289,7 @@ export function CampusFacilitiesResults({
             ))}
           </div>
           <form
+            ref={slotForm}
             className="campus-facilities-controls campus-facilities-slot"
             onSubmit={(event) => {
               event.preventDefault();
@@ -292,9 +308,10 @@ export function CampusFacilitiesResults({
             <label>
               会议室
               <input
-                value={room}
+                value={roomLabel || room}
                 onChange={(event) => {
                   setRoom(event.target.value);
+                  setRoomLabel("");
                   invalidateCheck();
                 }}
                 placeholder="房间编号或完整名称"

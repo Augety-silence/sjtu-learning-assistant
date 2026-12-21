@@ -18,6 +18,15 @@ EXAM_QUESTION = re.compile(r'考不考|会不会考|(?:会|要|必)考|考[吗�
 PROJECT_QUESTION = re.compile(r'大作业|课程项目|小组项目|(?<![A-Za-z])projects?(?![A-Za-z])', re.I)
 
 
+def explicit_md_requested(question):
+    """明确课程 Markdown 原文请求；不把普通公众、预约或日历问题拉入正文路由。"""
+    return bool(isinstance(question, str) and (
+        re.search(r'\.(?:pptx?|pdf|docx?)\.md(?![\w.])', question, re.I)
+        or re.search(r'\.md(?![\w.])', question, re.I)
+        and re.search(r'资料|课件|讲义|课程|知识库|markdown', question, re.I)
+        or re.search(r'(?:资料|课件|讲义|课程|知识库).{0,20}markdown|markdown.{0,20}(?:资料|课件|讲义|课程|知识库)', question, re.I)))
+
+
 def study_plan_requested(question):
     """纯复习安排与原文查证分开；同时要求核实考点时仍走正文证据流程。"""
     if not isinstance(question, str):
@@ -209,6 +218,10 @@ class KnowledgeRoute:
     def matches_target(self, result):
         if not self.target_question:
             return True
+        title = str(result.get('title') or result.get('name') or '')
+        if (result.get('read_status') and re.search(r'\.md(?![\w.])', self.target_question, re.I)
+                and title and title.casefold() not in self.target_question.casefold()):
+            return False
         result = dict(self.file_catalog.get(str(result.get('source_id')), {}), **result)
         nested = result.get('course') if isinstance(result.get('course'), dict) else {}
         scope = (result.get('term_id') or nested.get('term_id'), result.get('course_id') or nested.get('source_id') or nested.get('id'))
@@ -221,12 +234,33 @@ class KnowledgeRoute:
                 or course.get('course_name') or course.get('course'))
         if isinstance(name, dict):
             name = name.get('name') or name.get('course_name')
-        if not isinstance(name, str) or not name:
-            return False
-        aliases = [name, re.split(r'与|和|[（(]', name, maxsplit=1)[0]]
-        return (any(len(alias) >= 2 and alias.casefold() in self.target_question.casefold() for alias in aliases)
+        aliases = [name, re.split(r'与|和|[（(]', name, maxsplit=1)[0]] if isinstance(name, str) and name else []
+        if (any(len(alias) >= 2 and alias.casefold() in self.target_question.casefold() for alias in aliases)
                 or any(query.casefold() in self.target_question.casefold() and query.casefold() in name.casefold()
-                       for query in self.course_queries.get(scope, ()) if len(query) >= 2))
+                       for query in self.course_queries.get(scope, ()) if len(query) >= 2 and isinstance(name, str))):
+            return True
+        identity = result.get('id')
+        if (result.get('read_status') and identity in self.targeted_sources
+                and self.sources.get(identity, (None,))[0] == scope
+                and (not explicit_md_requested(self.target_question)
+                     or str(result.get('title') or result.get('name') or '').casefold() in self.target_question.casefold()
+                     and bool(result.get('title') or result.get('name')))
+                and any(identity in self.map_sources(page, self.target_question, len(page.get('source_ids', [])))
+                        for page in self.pages.values() if (page.get('term_id'), page.get('course_id')) == scope)):
+            return True
+        if not explicit_md_requested(self.target_question) or scope not in self.courses and scope not in self.catalogs:
+            return False
+        # 明确文件名允许先浏览已核实课程的目录；用户已指定其他课程时仍不混用。
+        if any(item.get('name') and item['name'].casefold() in self.target_question.casefold()
+               and key != scope for key, item in self.courses.items()):
+            return False
+        if result.get('read_status'):
+            title = str(result.get('title') or result.get('name') or '')
+            return (bool(title) and title.casefold() in self.target_question.casefold()
+                    and self.sources.get(result.get('id'), (None,))[0] == scope)
+        if result.get('text'):
+            return scope in self.located and result.get('id') == self.catalogs.get(scope, {}).get('page_id')
+        return True
 
     def query_terms(self, question):
         text = question.casefold()
@@ -236,8 +270,17 @@ class KnowledgeRoute:
                     text = text.replace(course[key].casefold(), ' ')
         text = EXAM_QUESTION.sub(' ', text)
         text = re.sub(r'是不是|那个|这个|有说过|说过|呢|[吗嘛么]', ' ', text)
-        text = re.sub(r'是什么|怎么|如何|为什么|解释|证明|推导|例子|比较|计算|总结|归纳|关系|课程|请问|是否', ' ', text)
-        return [word for word in re.split(r'[\s:：，,。？！?!；;]+', text) if len(word) >= 2]
+        text = re.sub(r'是什么|是啥|啥意思|什么意思|怎么|如何|为什么|解释|证明|推导|例子|比较|计算|总结|归纳|关系|课程|请问|是否'
+                      r'|说的是|原来的|别读|只读|资料|课件|讲义|里的|尽量|三句话|别新建', ' ', text)
+        text = re.sub(r'\.(?:pptx?|pdf|docx?|md|txt)(?![a-z])', ' ', text)
+        return [word for word in re.split(r'[\s:：，,。？！?!；;]+', text)
+                if len(word) >= 2 and word not in {'markdown', 'pptx', 'ppt', 'pdf', 'docx', 'doc', 'md', 'txt'}]
+
+    @staticmethod
+    def term_in_label(term, label):
+        if re.fullmatch(r'[a-z0-9_]+', term):
+            return bool(re.search(r'(?<![a-z0-9_])' + re.escape(term) + r'(?![a-z0-9_])', label))
+        return term in label
 
     def map_sources(self, page, question, limit=2):
         """只选择当前准确课程地图中明确引用的相关来源。"""
@@ -251,6 +294,11 @@ class KnowledgeRoute:
         if not terms:
             return []
         allowed = set(page.get('source_ids', []))
+        labels = [str(topic.get('title') or '').casefold()
+                  for topic in [*catalog.get('topics', []), *page.get('topics', [])]]
+        labels = [label for label in labels if len(label) >= 2 and label in question.casefold()]
+        named = {doc.get('id') for doc in catalog.get('documents', [])
+                 if doc.get('title') and str(doc['title']).casefold() in question.casefold()}
         selected = []
         for line in re.split(r'[\n。！？]', page.get('text', '')):
             previous = 0
@@ -259,23 +307,60 @@ class KnowledgeRoute:
                 previous = match.end()
                 expected = page.get('source_sha256', {}).get(identity)
                 if (identity in allowed and re.fullmatch(r'[a-f0-9]{64}', str(expected or ''))
-                        and any(term in phrase for term in terms) and identity not in selected):
+                        and (any(self.term_in_label(term, phrase) for term in terms)
+                             or any(label in phrase for label in labels) or identity in named)
+                        and identity not in selected):
                     selected.append(identity)
                     if len(selected) >= limit:
                         return selected
         return selected
 
-    def admit_map_sources(self, page, question, limit=2):
+    def admit_map_sources(self, page, question, limit=2, document_id=None):
         """地图只定位来源；必须读取已经提供给模型的地图和绑定指纹的原始 MD。"""
-        if self.pages.get(page.get('id'), {}).get('content_sha256') != page.get('content_sha256'):
+        observed = self.pages.get(page.get('id'), {})
+        if not observed or observed.get('content_sha256') != page.get('content_sha256'):
             return []
-        selected = self.map_sources(page, question, limit)
+        # 不能用相同声明指纹、不同正文的调用参数冒充已经读到的地图。
+        page = observed
+        selected = self.map_sources(page, question, len(page.get('source_ids', [])) if document_id else limit)
+        if document_id:
+            selected = [identity for identity in selected if identity == document_id]
         scope = (page['term_id'], page['course_id'])
         for identity in selected:
             self.sources[identity] = (scope, page['source_sha256'][identity])
             self.targeted_sources.add(identity)
         self.targeted_maps.setdefault(page['id'], set()).update(selected)
         return selected
+
+    def explicit_map_source(self, page, question):
+        """明确 MD 用本轮地图的精确声明 ID 规划读取，不依赖模型抄写 ID。"""
+        if not explicit_md_requested(question):
+            return None
+        observed = self.pages.get(page.get('id'), {})
+        if not observed or observed.get('content_sha256') != page.get('content_sha256'):
+            return None
+        map_scopes = {(item.get('term_id'), item.get('course_id')) for item in self.pages.values()
+            if (item.get('term_id'), item.get('course_id')) in self.located
+            and item.get('id') == self.catalogs.get((item.get('term_id'), item.get('course_id')), {}).get('page_id')
+            and item.get('status') in {'completed', 'partial'}
+            and re.fullmatch(r'[a-f0-9]{64}', str(item.get('content_sha256', '')))}
+        if len(map_scopes) != 1:
+            return None
+        candidates = self.map_sources(observed, question, len(observed.get('source_ids', [])))
+        catalog = self.catalogs.get((observed.get('term_id'), observed.get('course_id')), {})
+        documents = {doc.get('id'): str(doc.get('title') or '') for doc in catalog.get('documents', [])}
+        if len({identity for identity, title in documents.items()
+                if title and title.casefold() in question.casefold()}) > 1:
+            return None
+        named = [identity for identity in candidates if documents.get(identity)
+                 and documents[identity].casefold() in question.casefold()]
+        candidates = named or candidates
+        if len(candidates) != 1:
+            return None
+        identity = candidates[0]
+        if documents.get(identity) and documents[identity].casefold() not in question.casefold():
+            return None
+        return identity
 
     def relevant_topics(self, page, question, limit=2):
         scope = (page.get('term_id'), page.get('course_id'))
@@ -605,7 +690,17 @@ class KnowledgeRoute:
         scope = (args.get("term_id"), args.get("course_id"))
         if name == "read_compiled_knowledge":
             identity = args.get("document_id")
+            if identity not in self.sources and self.target_question:
+                # 普通原文问题不会触发考试预取；只从本轮已读、准确作用域的地图准入目标。
+                candidates = [page for page in self.pages.values()
+                    if identity in self.map_sources(page, self.target_question, len(page.get('source_ids', [])))
+                    and all(not args.get(key) or args[key] == page.get(key) for key in ('term_id', 'course_id'))]
+                if len({(page.get('term_id'), page.get('course_id')) for page in candidates}) == 1:
+                    self.admit_map_sources(candidates[0], self.target_question, document_id=identity)
             if identity in self.sources:
+                source_scope, _ = self.sources[identity]
+                if any(args.get(key) and args[key] != expected for key, expected in zip(('term_id', 'course_id'), source_scope)):
+                    raise AgentToolError('原始 MD 与所选学期课程不一致。', category='knowledge_route', retryable=True)
                 return
             candidates = [item for item in self.catalogs.values()
                           if any(doc.get("id") == identity for doc in item.get("documents", []))]

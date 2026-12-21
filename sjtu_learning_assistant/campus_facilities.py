@@ -327,6 +327,32 @@ class CampusFacilitiesService:
                 exc.retry_after_seconds=gate.penalize(profile,target,getattr(exc,'retry_after_seconds',None))
             raise
 
+    def _space_rpc(self, web, profile, command, cancel_check=None):
+        """打开后等同一空间业务加载完成；查询成功仍以官网回执为准。"""
+        lease = getattr(web, 'profile_lease', None)
+        with lease(profile, cancel_check=cancel_check) if callable(lease) else nullcontext():
+            deadline = time.monotonic() + 12
+            opened = False
+            while True:
+                if cancel_check and cancel_check():
+                    raise fail('图书馆空间查询已取消。', 'cancelled')
+                state = next((row for row in web.status().get('states', [])
+                              if row.get('profile') == profile and row.get('site') == 'library_space'), {})
+                phase = state.get('phase')
+                if phase == 'loaded':
+                    break
+                if phase == 'error':
+                    raise fail('图书馆空间页面加载失败，请在应用中检查该平台。', 'not_ready', True)
+                if not opened and phase not in {'opening', 'authenticating'}:
+                    web.open('library_space', profile)
+                    opened = True
+                    continue
+                if time.monotonic() >= deadline:
+                    raise fail('图书馆空间页面尚未就绪，请稍后继续查询。', 'not_ready', True)
+                time.sleep(.1)
+            return web.rpc('library_space', profile, dict(command, operation='facilities_request'),
+                           **({'cancel_check': cancel_check} if cancel_check is not None else {}))
+
     def _meeting_rpc(self, web, profile, command, cancel_check=None):
         """同一会议室上下文等待官网身份核验，只恢复一次，只读请求最多重读一次。"""
         lease = getattr(web, 'profile_lease', None)
@@ -466,12 +492,8 @@ class CampusFacilitiesService:
         web = self.provider()
         if callable(getattr(web, 'for_site', None)): web = web.for_site(site, profile)
         if getattr(web, 'supported', True) is False: raise fail('当前系统不支持校园内嵌网页。', 'unsupported')
-        state = next((row for row in web.status().get('states', []) if row.get('profile') == profile), {})
-        if site != 'meeting' and (state.get('site') != site or state.get('phase') not in {'loaded', 'opening', 'authenticating'}):
-            web.open(site, profile)
         try:
-            result = self._meeting_rpc(web, profile, command, cancel_check) if site == 'meeting' else web.rpc(site, profile, dict(command, operation='facilities_request'),
-                             **({'cancel_check': cancel_check} if cancel_check is not None else {}))
+            result = self._meeting_rpc(web, profile, command, cancel_check) if site == 'meeting' else self._space_rpc(web, profile, command, cancel_check)
         except CampusWebError as exc:
             if exc.category == 'authentication':
                 return dict(common, status='needs_login', site=site, items=[], message='请在应用右侧官方页面完成登录后重新查询。')

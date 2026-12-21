@@ -426,7 +426,11 @@ class AITaskLedger:
             row.status = 'failed' if failed else 'completed'
             row.result = dict(result)
             if failed:
-                row.error_text = '网页或会话任务尚未完成，请查看本轮执行记录。'
+                row.error_text = {
+                    'timeout': '本轮 AI 任务执行超时，已有结果已保留，请查看本轮执行记录后继续。',
+                    'max_steps': '本轮 AI 任务达到执行上限，已有结果已保留，请查看本轮执行记录后继续。',
+                }.get(chat.get('trace', {}).get('status'),
+                      '本轮 AI 任务尚未完成，已有结果已保留，请查看本轮执行记录。')
                 row.result['failure'] = {'message':row.error_text,'category':'execution','retryable':True}
             row.finished_at = self.now()
             self._event(session, task_id, row.status, row.result.get('failure',{}))

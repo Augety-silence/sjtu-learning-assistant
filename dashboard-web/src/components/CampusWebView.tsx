@@ -242,38 +242,40 @@ export function CampusWebView() {
                       回到侧栏
                     </V2Button>
                   )}
-                {browserAvailable && (
+                <div className="campus-web-open-actions">
+                  {browserAvailable && (
+                    <V2Button
+                      disabled={busy || state?.phase === "clearing"}
+                      onClick={() => {
+                        if (
+                          presentation !== "embedded" ||
+                          (site.id === "drive" && profile === "default")
+                        )
+                          setBrowserSite(site);
+                        else if (
+                          aiWebsites.some((website) => website.id === site.id)
+                        )
+                          requestAIWebsite(site.id as AIWebsiteId, profile);
+                        else setBrowserSite(site);
+                      }}
+                    >
+                      <RefreshCw size={15} />
+                      {site.id === "drive" && profile === "default"
+                        ? "登录并连接云盘"
+                        : presentation === "embedded"
+                          ? "在应用内打开"
+                          : "打开官方网页"}
+                    </V2Button>
+                  )}
                   <V2Button
-                    disabled={busy || state?.phase === "clearing"}
-                    onClick={() => {
-                      if (
-                        presentation !== "embedded" ||
-                        (site.id === "drive" && profile === "default")
-                      )
-                        setBrowserSite(site);
-                      else if (
-                        aiWebsites.some((website) => website.id === site.id)
-                      )
-                        requestAIWebsite(site.id as AIWebsiteId, profile);
-                      else setBrowserSite(site);
-                    }}
+                    disabled={busy}
+                    aria-label={`在系统浏览器打开${site.label}`}
+                    title="使用系统浏览器自己的登录态"
+                    onClick={() => setConfirm({ kind: "external", site })}
                   >
-                    <RefreshCw size={15} />
-                    {site.id === "drive" && profile === "default"
-                      ? "登录并连接云盘"
-                      : presentation === "embedded"
-                        ? "在应用内打开"
-                        : "打开官方网页"}
+                    <ArrowUpRight size={16} />
                   </V2Button>
-                )}
-                <V2Button
-                  disabled={busy}
-                  aria-label={`在系统浏览器打开${site.label}`}
-                  title="使用系统浏览器自己的登录态"
-                  onClick={() => setConfirm({ kind: "external", site })}
-                >
-                  <ArrowUpRight size={16} />
-                </V2Button>
+                </div>
               </div>
             </section>
           );

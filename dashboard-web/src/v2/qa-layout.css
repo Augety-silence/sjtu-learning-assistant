@@ -1,0 +1,37 @@
+/* 云盘使用真实路径导航类名；长目录仅在自身区域横向滚动。 */
+.drive-location { min-width: 0; }
+.drive-location > button { flex: none; }
+.drive-crumbs { flex: 1; min-width: 0; overflow: hidden; }
+.drive-crumbs ol { display: flex; align-items: center; flex-wrap: nowrap; gap: 7px; overflow-x: auto; overflow-y: hidden; margin: 0; padding: 2px 0; list-style: none; min-width: 0; overscroll-behavior-x: contain; }
+.drive-crumbs li { display: flex; align-items: center; flex: none; gap: 7px; min-width: 0; max-width: 240px; }
+.drive-crumbs svg { width: 14px; height: 14px; flex: none; }
+.drive-crumbs button { max-width: 220px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+.drive-location .drive-search-note { flex: 0 1 220px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+/* 作业选取云盘文件：图标和名称同排，类型和时间在独立的次级行。 */
+.pan-picker { min-width: 0; }
+.pan-toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; min-width: 0; }
+.pan-toolbar > button { flex: none; }
+.pan-toolbar > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pan-list { max-height: min(320px, 45dvh); overflow: auto; border: 1px solid var(--v2-line); border-radius: 7px; }
+.pan-row { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; min-height: 54px; padding: 9px 12px; text-align: left; border-radius: 0; }
+.pan-row > svg { width: 18px; height: 18px; flex: none; }
+.pan-row-copy { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
+.pan-row-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.pan-row-meta { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; font-size: 11px; color: var(--v2-muted); }
+.pan-pagination { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 12px; font-size: 12px; }
+
+/* 外链图标和对应的打开操作作为一个整体换行。 */
+.campus-web-open-actions { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+.campus-web-open-actions > button:first-child { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.campus-web-open-actions svg { flex: none; }
+.campus-web-open-actions > button:last-child { flex: none; width: 32px; padding-inline: 6px; }
+
+/* 窄周视图中两项重叠也使用可打开日视图的汇总，避免半列文字裁切。 */
+@media (max-width: 1050px) {
+  .v2-calendar-week .v2-timed-event.is-conflicting { display: none; }
+  .v2-calendar-week .v2-conflict-event { display: block; padding: 2px; }
+  .v2-calendar-week .v2-conflict-event strong { font-size: 10px; line-height: 13px; }
+  .v2-calendar-week .v2-conflict-event time { display: flex; flex-direction: column; font-size: 9px; line-height: 11px; letter-spacing: 0; white-space: normal; }
+  .v2-calendar-week .v2-conflict-event time span { display: block; white-space: nowrap; }
+}

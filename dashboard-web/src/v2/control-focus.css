@@ -1,6 +1,16 @@
 /* 键盘焦点由控件或复合外壳显示，页面标题仍由组件负责定位。 */
 :root[data-ui-release="2"] input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),
 :root[data-ui-release="2"] textarea { appearance: none; -webkit-appearance: none; }
+/* 搜索由含图标的外壳显示焦点，清除通用规则和浏览器在输入区的第二层框。 */
+:root[data-ui-release="2"] :is(.shuiyuan-search-input,.extension-search-test > label,.ui2-task-search,.search-control,.v2-search,.drive-search,.v2-settings-search,.ai-browser-address) input:is(:focus,:focus-visible) {
+  outline: none !important;
+  box-shadow: none !important;
+}
+:root[data-ui-release="2"] :is(.shuiyuan-search-input,.extension-search-test > label,.ui2-task-search,.search-control,.v2-search,.drive-search,.v2-settings-search,.ai-browser-address):focus-within {
+  border-color: var(--focus-ring);
+  outline: none;
+  box-shadow: none;
+}
 :root[data-ui-release="2"] :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),textarea,select):not(:where(.shuiyuan-search-input input,.extension-search-test > label input,.ui2-task-search input,.search-control input,.v2-search input,.drive-search input,.v2-settings-search input,.ai-browser-address input)):not([aria-invalid=true]):focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;

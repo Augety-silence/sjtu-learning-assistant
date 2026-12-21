@@ -511,6 +511,22 @@ def test_unfinished_trace_does_not_become_green_completed_task():
     assert value['events'][-1]['kind']=='failed'
 
 
+@pytest.mark.parametrize('status', ['failed', 'timeout', 'max_steps'])
+def test_unfinished_material_answer_keeps_text_and_does_not_claim_web_session_failure(status):
+    store = ledger()
+    tid = store.create({'page_id': 'ai-chat'})['task']['id']
+    store.start(tid)
+    content = '已读资料的未完成回答，正文和本轮来源仍保留。'
+    result = {'chat_result': {'trace': {'status': status},
+                             'assistant_message': {'content': content}}}
+    store.complete(tid, result)
+    task = store.get(tid)['task']
+    assert task['status'] == 'failed'
+    assert task['result']['chat_result']['assistant_message']['content'] == content
+    assert '网页' not in task['error'] and '已保留' in task['error']
+    assert task['result']['failure']['message'] == task['error']
+
+
 def test_repeated_running_cancel_preserves_one_request_event():
     store = ledger()
     task_id = store.create(None)["task"]["id"]

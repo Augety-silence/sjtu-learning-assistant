@@ -157,6 +157,11 @@ export function DriveBrowser({ active }: { active: boolean }) {
   const spaceRequestRef = useRef(0);
   const refreshNextRef = useRef(false);
   const searchRef = useRef<HTMLInputElement>(null);
+  const crumbsRef = useRef<HTMLOListElement>(null);
+  useEffect(() => {
+    if (crumbsRef.current)
+      crumbsRef.current.scrollLeft = crumbsRef.current.scrollWidth;
+  }, [path]);
   const uploadButtonRef = useRef<HTMLButtonElement>(null);
   const lastCompletionRef = useRef(completion.seq);
   const items = data?.items ?? [];
@@ -999,7 +1004,7 @@ export function DriveBrowser({ active }: { active: boolean }) {
           <ChevronLeft aria-hidden="true" />
         </Button>
         <nav className="drive-crumbs" aria-label="当前位置">
-          <ol>
+          <ol ref={crumbsRef}>
             <li>
               <button
                 type="button"

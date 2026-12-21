@@ -107,15 +107,21 @@ export function PanFilePicker({
                   ) : (
                     <File aria-hidden="true" />
                   )}
-                  <span>{item.name}</span>
-                  <small>
-                    {item.is_directory
-                      ? "文件夹"
-                      : item.size === null
-                        ? "—"
-                        : formatSize(item.size)}
-                  </small>
-                  <small>{item.modified_at || ""}</small>
+                  <span className="pan-row-copy">
+                    <span className="pan-row-name" title={item.name}>
+                      {item.name}
+                    </span>
+                    <span className="pan-row-meta">
+                      <small>
+                        {item.is_directory
+                          ? "文件夹"
+                          : item.size === null
+                            ? "—"
+                            : formatSize(item.size)}
+                      </small>
+                      {item.modified_at && <small>{item.modified_at}</small>}
+                    </span>
+                  </span>
                 </button>
               </div>
             ))}

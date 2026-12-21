@@ -1735,7 +1735,7 @@ class CourseWiki:
                topic_offset: object = 0, topic_limit: object = None, query: object = "",
                scope: object = "", include_topics: object = "preview") -> dict:
         from sjtu_learning_assistant.course_scope import validate_scope
-        if scope not in ("", "current_term") or include_topics not in ("preview", "all"):
+        if scope not in ("", "all", "current_term") or include_topics not in ("preview", "all"):
             raise CompiledKnowledgeError("Wiki 导航范围无效。")
         if type(query) is not str or len(query) > 160 or "\x00" in query:
             raise CompiledKnowledgeError("Wiki 搜索参数无效。")
@@ -1765,7 +1765,7 @@ class CourseWiki:
         scope_status = "explicit" if term_id or course_id else "all"
         if scope == "current_term" and not term_id and not course_id:
             # 先过滤课程，再读取/核验正文；历史学期不参与本学期导航的交叉核验。
-            from sjtu_learning_assistant.course_scope import latest_term_courses, term_identity
+            from sjtu_learning_assistant.course_scope import latest_term_courses
             engine = getattr(self.knowledge, "engine", None)
             if engine is not None:
                 from sqlalchemy import select
@@ -1783,7 +1783,8 @@ class CourseWiki:
                              term=dict(id=doc.get("term_id"), name=doc.get("term_name", ""))) for doc in documents]
                 selected = latest_term_courses(rows)
                 identified = bool(selected) and selected is not rows
-                selected_terms = {term_identity(row, row["term_name"])[0] for row in selected} if identified else set()
+                # catalog中的term_id已经规范化，不能再次添加term:前缀。
+                selected_terms = {row["term"]["id"] for row in selected} if identified else set()
                 documents = [doc for doc in documents if doc.get("term_id") in selected_terms]
             scope_status = "current_term" if identified else "unavailable"
             if not identified:

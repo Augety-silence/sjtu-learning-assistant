@@ -58,7 +58,13 @@ export interface CompiledKnowledgePage extends CompiledKnowledgeDocument {
 }
 
 export interface CompiledKnowledgeSearch {
-  folders?: { source_id: string; path: string; name: string; count: number }[];
+  folders?: {
+    source_id: string;
+    path: string;
+    name: string;
+    count: number;
+    source_names?: string[];
+  }[];
   items: CompiledKnowledgeDocument[];
   count: number;
   next_offset: number | null;

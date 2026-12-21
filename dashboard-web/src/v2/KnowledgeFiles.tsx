@@ -54,13 +54,16 @@ export function V2KnowledgeFiles({
           (!sourceId || item.source_id === sourceId),
       );
   const crumbs = folder.split("/").filter(Boolean);
-  const folderLabel = (path: string, fallback: string) => {
+  const folderLabel = (path: string, fallback: string, scope = sourceId) => {
     const known = folders.find(
-      (item) =>
-        item.path === path && (!sourceId || item.source_id === sourceId),
+      (item) => item.path === path && (!scope || item.source_id === scope),
     );
     const name = known?.name ?? fallback;
-    return /^[a-f0-9]{32,64}$/i.test(name) ? "待整理资料" : name;
+    const label = /^[a-f0-9]{32,64}$/i.test(name) ? "待整理资料" : name;
+    const ambiguous = folders.filter((item) => item.path === path).length > 1;
+    return ambiguous && known?.source_names?.length
+      ? `${label} · ${known.source_names.join("、")}`
+      : label;
   };
   const ungenerated = !query && !folder && !sourceId && search?.count === 0;
   return (
@@ -76,7 +79,7 @@ export function V2KnowledgeFiles({
           <KnowledgeFolders
             folders={folders.map((item) => ({
               ...item,
-              name: folderLabel(item.path, item.name),
+              name: folderLabel(item.path, item.name, item.source_id),
             }))}
             selected={folder}
             selectedSource={sourceId}
@@ -135,7 +138,9 @@ export function V2KnowledgeFiles({
                   onClick={() => onSelectFolder(item.source_id, item.path)}
                 >
                   <Folder />
-                  <span>{folderLabel(item.path, item.name)}</span>
+                  <span>
+                    {folderLabel(item.path, item.name, item.source_id)}
+                  </span>
                   <small>{item.count} 份资料</small>
                 </button>
               </div>

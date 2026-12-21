@@ -34,16 +34,29 @@ export function CampusFacilitiesView({
   active?: boolean;
 }) {
   const [tab, setTab] = useState<Tab>("seats");
-  const [action, setAction] = useState<Action>("seats");
-  const [result, setResult] = useState<Result | null>(null);
+  const [response, setResponse] = useState<{
+    tab: Tab;
+    profile: string;
+    action: Action;
+    data: Result;
+  } | null>(null);
+  // 结果按业务和账户归属显示，切换标签的首轮渲染也不能沿用旧结果。
+  const result =
+    response?.tab === tab && response.profile === profile
+      ? response.data
+      : null;
+  const action = response?.action ?? tab;
   const [checkResult, setCheckResult] = useState<Result | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [query, setQuery] = useState("");
+  const [queries, setQueries] = useState({ search: "", rooms: "" });
+  const query = tab === "search" || tab === "rooms" ? queries[tab] : "";
   const [appliedQuery, setAppliedQuery] = useState("");
   const [date, setDate] = useState(today);
   const [campus, setCampus] = useState("");
+  const [campusMenu, setCampusMenu] = useState<Row[]>([]);
   const [room, setRoom] = useState("");
+  const [roomLabel, setRoomLabel] = useState("");
   const [start, setStart] = useState("09:00");
   const [end, setEnd] = useState("10:00");
   const [bookingKind, setBookingKind] = useState<
@@ -64,7 +77,7 @@ export function CampusFacilitiesView({
       const identity = ++sequence.current;
       setBusy(true);
       setError("");
-      if (next !== "check") setResult(null);
+      if (next !== "check") setResponse(null);
       else setCheckResult(null);
       try {
         const value = await invoke<Result>("campus_facilities_query", {
@@ -77,8 +90,13 @@ export function CampusFacilitiesView({
           throw new Error("业务返回格式无效，请稍后重试。");
         if (next === "check") setCheckResult(value);
         else {
-          setAction(next);
-          setResult(value);
+          setResponse({ tab, profile, action: next, data: value });
+          if (
+            next === "spaces" &&
+            value.status === "ok" &&
+            Array.isArray(value.campuses)
+          )
+            setCampusMenu(rows(value.campuses));
           if (next === "search" || next === "rooms")
             setAppliedQuery(text(parameters.query ?? parameters.name));
         }
@@ -95,7 +113,7 @@ export function CampusFacilitiesView({
         if (mounted.current && sequence.current === identity) setBusy(false);
       }
     },
-    [profile],
+    [profile, tab],
   );
   useEffect(() => {
     mounted.current = true;
@@ -105,15 +123,20 @@ export function CampusFacilitiesView({
     };
   }, []);
   useEffect(() => {
+    setQueries({ search: "", rooms: "" });
+    setCampusMenu([]);
+    setCampus("");
+    setRoom("");
+    setRoomLabel("");
+  }, [profile]);
+  useEffect(() => {
     sequence.current++;
-    setResult(null);
+    setResponse(null);
     setCheckResult(null);
     setBusy(false);
     setError("");
     setPage(1);
     setOffset(0);
-    setCampus("");
-    setRoom("");
     if (tab === "search") return;
     void request(tab, tab === "rooms" || tab === "spaces" ? { date } : {});
     if (tab !== "seats") return;
@@ -123,7 +146,7 @@ export function CampusFacilitiesView({
     return () => window.clearInterval(timer);
     // The date is an editable draft; only an explicit query applies changes.
   }, [tab, request]);
-  const campuses = rows(result?.campuses);
+  const campuses = campusMenu;
   const officialSite =
     tab === "rooms" ||
     (tab === "meeting_bookings" && bookingKind === "meeting_bookings")
@@ -204,7 +227,12 @@ export function CampusFacilitiesView({
               <input
                 value={query}
                 maxLength={200}
-                onChange={(event) => setQuery(event.target.value)}
+                onChange={(event) =>
+                  setQueries((previous) => ({
+                    ...previous,
+                    [tab]: event.target.value,
+                  }))
+                }
                 placeholder={
                   tab === "search" ? "书名、作者或 ISBN" : "全部会议室"
                 }
@@ -251,7 +279,7 @@ export function CampusFacilitiesView({
                   value={bookingKind}
                   onChange={(event) => {
                     setBookingKind(event.target.value as typeof bookingKind);
-                    setResult(null);
+                    setResponse(null);
                     setPage(1);
                     invalidateCheck();
                   }}
@@ -267,7 +295,7 @@ export function CampusFacilitiesView({
                     value={bookingStatus}
                     onChange={(event) => {
                       setBookingStatus(event.target.value);
-                      setResult(null);
+                      setResponse(null);
                       setPage(1);
                       invalidateCheck();
                     }}
@@ -321,6 +349,7 @@ export function CampusFacilitiesView({
           profile={profile}
           campus={campus}
           room={room}
+          roomLabel={roomLabel}
           start={start}
           end={end}
           date={date}
@@ -332,6 +361,7 @@ export function CampusFacilitiesView({
           page={page}
           offset={offset}
           setRoom={setRoom}
+          setRoomLabel={setRoomLabel}
           setStart={setStart}
           setEnd={setEnd}
           invalidateCheck={invalidateCheck}

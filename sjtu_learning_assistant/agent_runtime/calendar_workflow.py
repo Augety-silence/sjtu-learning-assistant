@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 import json
 import re
-from uuid import NAMESPACE_URL, uuid5
+from uuid import NAMESPACE_URL, UUID, uuid5
 from zoneinfo import ZoneInfo
 
 
@@ -13,6 +13,20 @@ RETRIES = frozenset({'再试试', '再试一下', '再试一次', '重试', '重
                     '给你权限了', '权限给你了', '已经给你权限了', '已授权', '授权好了',
                     '允许了', '确认', '确定'})
 FIELDS = ('title', 'start_at', 'end_at', 'all_day', 'timezone', 'location', 'notes', 'alarms')
+
+
+def calendar_write_arguments(name, arguments, scope_id=''):
+    """应用生成写请求标识，模型的缺失或非法 UUID 不影响已明确的目标。"""
+    if name not in {'native_calendar_save', 'native_calendar_delete'}:
+        return arguments
+    result = dict(arguments)
+    try:
+        result['request_id'] = str(UUID(result.get('request_id')))
+    except (ValueError, TypeError, AttributeError):
+        command = {key: value for key, value in result.items() if key != 'request_id'}
+        result['request_id'] = str(uuid5(NAMESPACE_URL, 'sjtu-calendar-write:' + str(scope_id)
+            + ':' + name + ':' + json.dumps(command, sort_keys=True, ensure_ascii=False)))
+    return result
 
 
 def _clean(text):
@@ -153,7 +167,9 @@ def calendar_workflow_call(text, runs, conversation, local_now, scope_id='', rea
     writable = [row for row in calendars['items'] if isinstance(row, dict) and row.get('writable') is True
                 and isinstance(row.get('id'), str) and row['id']]
     default_id = status.get('default_calendar_id') or calendars.get('default_calendar_id')
-    selected = [row for row in writable if row['id'] == default_id] if default_id else writable if len(writable) == 1 else []
+    selected = [row for row in writable if row['id'] == default_id] if default_id else []
+    if not selected and len(writable) == 1:
+        selected = writable
     if len(selected) != 1:
         return failure('未找到唯一可写的默认日历，请指定要使用的日历；本次未创建。')
     calendar = selected[0]; calendar_id = calendar['id']

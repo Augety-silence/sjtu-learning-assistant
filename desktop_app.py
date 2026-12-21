@@ -1366,7 +1366,8 @@ class DesktopBridge:
         fields = {"search": {"query", "source_id", "offset", "limit", "folder", "term_id", "course_id", "direct_children"},
                   "read": {"document_id", "offset", "max_chars"},
                   "open": {"source_id", "document_id"},
-                  "wiki": {"page_id", "offset", "limit", "max_chars", "term_id", "course_id", "query"}}[operation]
+                  "wiki": {"page_id", "offset", "limit", "max_chars", "term_id", "course_id", "query",
+                           "scope", "include_topics", "topic_offset", "topic_limit"}}[operation]
         _only_keys(payload, fields)
         if operation == "read" and "document_id" not in payload:
             raise DashboardError("document_id 不能为空。")

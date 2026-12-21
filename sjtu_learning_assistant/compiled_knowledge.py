@@ -471,7 +471,7 @@ class CompiledKnowledge:
         limit = _integer(limit, "limit", 1, 50)
         sources, documents, issues, truncated = self._catalog()
         by_id = {source["id"]: source for source in sources}
-        from sjtu_learning_assistant.knowledge_navigation import navigation_scopes
+        from sjtu_learning_assistant.knowledge_navigation import navigation_scopes, natural_path_key
         navigation = navigation_scopes(documents)
         virtual_scope = source_id in set(navigation.values())
         if source_id and source_id not in by_id and not virtual_scope:
@@ -509,6 +509,8 @@ class CompiledKnowledge:
             matches.append({**doc, "match_offset": hit, "snippet": snippet,
                             "match_kind": "body" if passages else ("metadata" if needle else "catalog"),
                             "match_count": match_count, "passages": passages})
+        matches.sort(key=lambda doc: (natural_path_key(doc["folder"]),
+            natural_path_key(doc.get("title") or PurePosixPath(doc["relative_path"]).name), doc["source_id"], doc["id"]))
         end = offset + limit
         # 文件夹目录来自全部匹配结果，不能只按当前 20 份分页构造课程树。
         folders: dict[tuple[str, str], dict] = {}
@@ -521,13 +523,17 @@ class CompiledKnowledge:
                 key = (scope, prefix)
                 summary = folders.setdefault(key, {"source_id": scope, "path": prefix, "name": parts[index - 1], "count": 0})
                 summary["count"] += 1
+                summary.setdefault("source_names", [])
+                source_name = doc.get("source_name") or by_id[doc["source_id"]].get("name", doc["source_id"])
+                if source_name not in summary["source_names"]:
+                    summary["source_names"].append(source_name)
         if direct_children:
             # 在分页前选择直属文件，目录树仍来自完整匹配范围，避免漏掉后续页文件。
             matches = [doc for doc in matches if doc["folder"] == folder]
         elif folder:
             matches = [doc for doc in matches if doc["folder"] == folder or doc["folder"].startswith(folder + "/")]
         return {"items": matches[offset:end], "count": len(matches), "next_offset": end if end < len(matches) else None,
-                "folders": sorted(folders.values(), key=lambda entry: (entry["source_id"], entry["path"])),
+                "folders": sorted(folders.values(), key=lambda entry: (natural_path_key(entry["path"]), entry["source_id"])),
                 "issues": list(dict.fromkeys(issues)), "truncated": truncated,
                 "search_scope": "markdown_body_and_metadata" if needle else "catalog",
                 "query_terms": list(terms), "query_mode": "any_literal_term",

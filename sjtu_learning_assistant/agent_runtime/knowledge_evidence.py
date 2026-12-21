@@ -439,18 +439,20 @@ class KnowledgeEvidence:
                 flush()
         return result
 
-    def verify_answer(self, content, *, include_quotes=False):
+    def verify_answer(self, content, *, include_quotes=False, include_spans=False):
         """仅修正可在已读原文中唯一定位的直接引文页码，歧义和未读引用拒绝。"""
         pages = self.page_blocks()
         masked = re.sub(r'```.*?```', lambda match: ' ' * len(match.group()), content, flags=re.S)
         replacements, corrections, issues, citations = [], [], [], {}
         observed = set()
-        def issue(category, quote, claimed=None):
+        def issue(category, quote, claimed=None, span=None):
             item = dict(category=category)
             if claimed is not None:
                 item['claimed_page'] = claimed
             if include_quotes:
                 item['quote_excerpt'] = quote[:240]
+            if include_spans and span is not None:
+                item['span'] = span
             issues.append(item)
         def candidates_for(quote):
             fragments = [_normal(part) for part in re.split(r'…+|\.{3}', quote) if len(_normal(part)) >= 6]
@@ -458,7 +460,7 @@ class KnowledgeEvidence:
                 return set()
             return {(identity, page) for identity, blocks in pages.items() for page, texts in blocks.items()
                           if any(all(fragment in _normal(text) for fragment in fragments) for text in texts)}
-        def check(quote, claimed, span):
+        def check(quote, claimed, span, quote_span):
             candidates = candidates_for(quote)
             # 同一引文的页码在多个来源中均成立时，保留正确声明；错误且歧义时不猜。
             matching = {(identity, page) for identity, page in candidates if page in claimed}
@@ -471,10 +473,10 @@ class KnowledgeEvidence:
                 citations.setdefault(identity, set()).add(page)
                 corrections.append(dict(source_id=identity, claimed_page=min(claimed), verified_page=page))
             else:
-                issue('citation_unverified' if not candidates else 'citation_ambiguous', quote, min(claimed))
+                issue('citation_unverified' if not candidates else 'citation_ambiguous', quote, min(claimed), quote_span)
         for match in _QUOTE.finditer(masked):
             observed.add(match.span(2))
-            check(match.group(2), {int(match.group(1))}, match.span(1))
+            check(match.group(2), {int(match.group(1))}, match.span(1), match.span(2))
         for match in _TRAIL_QUOTE.finditer(masked):
             if match.span(1) in observed:
                 continue
@@ -484,7 +486,7 @@ class KnowledgeEvidence:
             for left, right in re.findall(r'(\d+)\s*[-–—]\s*(\d+)', expression):
                 if 0 <= int(right)-int(left) <= 200:
                     claimed.update(range(int(left), int(right)+1))
-            check(match.group(1), claimed, match.span(2))
+            check(match.group(1), claimed, match.span(2), match.span(1))
         for match in _DIRECT_QUOTE.finditer(masked):
             if match.span(1) in observed:
                 continue
@@ -493,7 +495,7 @@ class KnowledgeEvidence:
                 continue
             candidates = candidates_for(match.group(1))
             if not candidates:
-                issue('citation_unverified', match.group(1))
+                issue('citation_unverified', match.group(1), span=match.span(1))
             else:
                 for identity, page in candidates:
                     citations.setdefault(identity, set()).add(page)
@@ -502,6 +504,34 @@ class KnowledgeEvidence:
         if not issues:
             self.cited_pages = citations
         return content, corrections, issues
+
+    def retain_verified_paragraphs(self, content):
+        """删去含未核引文的整个段落，保留其余回答；绝不将虚构引文改成事实。"""
+        if not any(self.complete(identity) for identity in self.documents):
+            return None
+        _, _, issues = self.verify_answer(content, include_spans=True)
+        if not issues:
+            return None
+        spans = [item['span'] for item in issues if 'span' in item]
+        if len(spans) != len(issues):
+            return None
+        retained = []
+        removed = 0
+        # 按完整段落删除，避免删引号后把未核内容继续宣称为课程事实。
+        for match in re.finditer(r'[^\n]+(?:\n(?!\s*\n)[^\n]+)*', content):
+            if any(left < match.end() and right > match.start() for left, right in spans):
+                removed += 1
+            else:
+                retained.append(match.group())
+        safe = '\n\n'.join(retained).strip()
+        body = re.sub(r'(?m)^\s*#{1,6}\s+.*$|^\s*(?:来源|参考)[:：].*$', '', safe)
+        if not removed or not re.search(r'[A-Za-z0-9\u4e00-\u9fff]', body):
+            return None
+        checked, corrections, remaining = self.verify_answer(safe)
+        if remaining:
+            return None
+        checked += '\n\n部分直接引文无法核验，相关段落已省略；未将省略内容作为查证结果。'
+        return checked, corrections, len(issues)
 
     def explanatory_notes(self, content):
         symbols = set(re.findall(r'[α-ωΑ-Ω]', content))

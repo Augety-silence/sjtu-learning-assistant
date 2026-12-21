@@ -2,10 +2,17 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from collections import defaultdict
 from pathlib import PurePosixPath
 
-AUTOMATIC_SOURCES = frozenset({"automatic-courses", "automatic-transcripts", "automatic-recording-asr"})
+AUTOMATIC_SOURCES = frozenset({"automatic-courses", "automatic-transcripts", "automatic-recording-asr", "current-term-md"})
+
+
+def natural_path_key(value: str) -> tuple:
+    """数字文件名按实际数值排序，兼容大小写与混合中文路径。"""
+    return tuple((0, int(part)) if part.isdecimal() and part.isascii() else (1, part.casefold())
+                 for part in re.split(r"([0-9]+)", value))
 
 
 def navigation_scopes(documents: list[dict]) -> dict[str, str]:

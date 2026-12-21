@@ -104,7 +104,7 @@ from sjtu_learning_assistant.restore_service import RestoreService
 from sjtu_learning_assistant.canvas_client import CanvasClient
 from sjtu_learning_assistant.media_features import MediaFeatureService
 from sjtu_learning_assistant.update_service import UpdateService
-from sjtu_learning_assistant.transcript_service import AIContext, TranscriptError, TranscriptService
+from sjtu_learning_assistant.transcript_service import AIContext, TranscriptArtifactError, TranscriptError, TranscriptService
 from sjtu_learning_assistant.ai_capabilities import ai_capabilities as build_ai_capabilities
 from sjtu_learning_assistant.ai_tasks import (
     AITaskCancelled,
@@ -1447,7 +1447,24 @@ class DashboardService(UserMemoryService):
         self._transcript_playback_scope(course_id, source_id)
         try:
             service = self._transcript_service()
-            result = service.learning_segments(source_id)
+            try:
+                result = service.learning_segments(source_id)
+            except TranscriptArtifactError as exc:
+                # 字幕损坏不应隐藏已独立核验的本节讲义。明确保留分段失败，
+                # 仅回读现成讲义，不把字幕任务标为完成，也不触发重试。
+                document = service.learning_document(source_id) if hasattr(service, "learning_document") else None
+                if (type(document) is not dict or document.get("status") != "ready"
+                        or type(document.get("content")) is not str or not document["content"].strip()):
+                    raise
+                return {
+                    "status": "empty", "segments": [], "available_ranges": [],
+                    "document": document, "source_version": "original",
+                    "processing_state": "failed", "stage": "subtitle",
+                    "is_processing": False, "processing_done": False,
+                    "auto_retryable": False, "retryable": True,
+                    "error_code": exc.category, "error_message": str(exc),
+                    "message": "字幕分段读取失败，已保留本节归档讲义。",
+                }
             if hasattr(service, "learning_document"):
                 result["document"] = service.learning_document(source_id)
             return result

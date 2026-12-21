@@ -19,3 +19,4 @@ import "./ui/styles/components.css";
 import "./v2/small-screen.css";
 import "./v2/button-interaction.css";
 import "./v2/layout.css";
+import "./v2/qa-layout.css";
