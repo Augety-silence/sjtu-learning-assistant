@@ -363,6 +363,22 @@
       "test_status": "passed",
       "passes": true,
       "test_output": "正式dc2760d6f0fc01f69088165e10fbeb26952c1881，Product showcase 50709978727完整测试、lint、类型、构建与部署success，六项资源指纹一致。CSS lint与35项相册检查通过。独立AI作品桌面截图ship仅覆盖该图。六尺寸13卡CSS投影高度/title/download变化0、溢出0，非真机触控。本机1470x693正式主站临时预览已移除，首末外框均rgba白.56、blur18px、上下边0、圆角14px，13卡12模块14屏、组件高256、溢出0、过渡后单片及四下载白字通过。"
+    },
+    {
+      "id": "site-album-byte-hop-20261221",
+      "category": "ui",
+      "priority": 1,
+      "description": "相册底部取消横线伸缩，以固定短块错相上下跳动",
+      "steps": [
+        "5个固定4×8px中性短块，仅translateY与透明度",
+        "保留玻璃相册、自动横滑和稳定文字空间",
+        "后台/手动/离屏/减少动态暂停，装饰aria-hidden",
+        "同提交正式部署并回读"
+      ],
+      "status": "in_progress",
+      "test_status": "passed",
+      "passes": true,
+      "test_output": "35项组件与修改JS/CSS lint通过；本机后台候选暂停且布局稳定，云端前台5块y变化、x0、固定4×8px、布局不动、暂停稳定及恢复运行。玻璃白.56/blur18px、256高、溢出0、四下载白字保留。待正式部署回读。"
     }
   ]
 }

@@ -86,7 +86,11 @@
     scene.samples.slice(1).forEach(text => {
       const row = element('div', 'ls-mini-row'); row.append(element('span', 'ls-mini-mark'), element('span', 'ls-mini-label', text)); rows.append(row);
     });
-    mini.append(rows, element('div', 'ls-mini-bar')); const copy = element('div', 'ls-preview-copy');
+    const bytes = element('div', 'ls-mini-bar'); bytes.setAttribute('aria-hidden', 'true');
+    for (let index = 0; index < 5; index++) {
+      const byte = element('span', 'ls-byte'); byte.style.setProperty('--ls-byte-index', String(index)); bytes.append(byte);
+    }
+    mini.append(rows, bytes); const copy = element('div', 'ls-preview-copy');
     state.previewKind = element('h3', 'ls-preview-kind', scene.title); state.previewText = element('p', 'ls-preview-text', scene.description);
     copy.append(state.previewKind, state.previewText); slide.append(mini, copy); return slide;
   }
