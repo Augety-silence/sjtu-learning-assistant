@@ -266,13 +266,26 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           python -m pytest -q tests/test_frozen_credentials.py tests/test_local_credential_store.py tests/test_unified_keychain.py tests/test_school_model_api.py tests/test_credential_migration.py tests/test_campus_web_session.py tests/test_desktop_app.py tests/test_knowledge_wiki.py tests/test_onboarding.py tests/test_desktop_web_storage.py tests/test_desktop_onboarding_context.py tests/test_campus_web_layout.py
           python -m pytest -q tests/test_campus_web_multicontext.py tests/test_campus_web_multicontext_display.py tests/test_windows_campus_self_test.py tests/test_windows_campus_bundle.py tests/test_campus_web_native_contexts.py tests/test_campus_web_session_concurrency.py tests/test_campus_web_storage_epoch.py tests/test_ordinary_language_suite.py tests/test_ordinary_evidence_privacy.py tests/test_ordinary_browser_contexts.py tests/test_campus_multicontext_build_manifest.py tests/test_campus_library_ordinary_language.py tests/test_assistant_local_api.py tests/test_campus_web_automation.py tests/test_campus_library_retry_intent.py tests/test_campus_library_retry_lifecycle.py tests/test_campus_library_navigation_lease.py
-      - name: Check automatic course content, Wiki and school recording recovery first
+      - name: Check automatic course content recovery first
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pytest -q tests/test_automatic_content_drain.py tests/test_additional_foundation_text.py tests/test_markdown_bootstrap.py tests/test_current_term_bootstrap_validation.py tests/test_current_term_conversion_compatibility.py tests/test_current_term_local_foundation.py tests/test_archive_compilation_coordination.py tests/test_canvas_archive_coordination.py
+      - name: Check Wiki retrieval and context budget recovery
         timeout-minutes: 15
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
-          python -m pytest -q tests/test_automatic_content_drain.py tests/test_additional_foundation_text.py tests/test_markdown_bootstrap.py tests/test_current_term_bootstrap_validation.py tests/test_current_term_conversion_compatibility.py tests/test_current_term_local_foundation.py tests/test_archive_compilation_coordination.py tests/test_canvas_archive_coordination.py tests/test_wiki_cache_compatibility.py tests/test_wiki_single_cancellation.py tests/test_knowledge_progress_provider.py tests/test_wiki_retrieval_route.py tests/test_knowledge_answer_evidence.py tests/test_prefetch_budget.py tests/test_tool_definition_budget.py
+          python -m pytest -q tests/test_wiki_cache_compatibility.py tests/test_wiki_single_cancellation.py tests/test_knowledge_progress_provider.py tests/test_wiki_retrieval_route.py tests/test_knowledge_answer_evidence.py tests/test_prefetch_budget.py tests/test_tool_definition_budget.py
+      - name: Check school recording recovery
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           python -m pytest -q tests/test_recording_asr_app_resume.py tests/test_recording_asr_course_scope.py tests/test_recording_asr_scan_stop.py tests/test_recording_asr_school_resume.py tests/test_recording_asr_wiki.py tests/test_recording_audio_restart.py tests/test_school_recording_backend.py tests/test_lesson_notes_bridge.py tests/test_lesson_notes_recovery.py tests/test_speech_config_reporting.py
       - name: Windows runtime installer and setup argument checks
         timeout-minutes: 5
