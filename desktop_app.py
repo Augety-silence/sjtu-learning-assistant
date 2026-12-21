@@ -551,6 +551,7 @@ class DesktopBridge:
                 payload, service.trigger_sync
             ),
             "material_download": lambda payload: service.download_material(_source_id(payload)),
+            "material_download_bundle": self._material_download_bundle,
             "material_move": self._material_move,
             "material_restore_auto": self._material_restore_auto,
             "material_open": lambda payload: service.open_material(_source_id(payload)),
@@ -1511,6 +1512,23 @@ class DesktopBridge:
     ) -> dict[str, Any]:
         _empty_payload(payload)
         return self._service.pick_archive_root()
+
+    def _material_download_bundle(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        from sjtu_learning_assistant.material_bundle import MaterialBundleError, validate_source_ids
+        _only_keys(payload, {"source_ids"})
+        try:
+            source_ids = validate_source_ids(payload.get("source_ids"))
+        except MaterialBundleError as exc:
+            raise DashboardError(str(exc)) from None
+        if self._save_file_picker is None:
+            raise DashboardError("当前环境不支持选择保存位置。")
+        destination = self._save_file_picker(f"课件资料-{datetime.now():%Y%m%d-%H%M%S}.zip")
+        if not destination:
+            return dict(status="cancelled")
+        destination = _validated_local_attachment_path(destination)
+        if Path(destination).suffix.casefold() != ".zip":
+            destination += ".zip"
+        return self._service.download_material_bundle(source_ids, destination)
 
     def _archive_organize(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         _empty_payload(payload)

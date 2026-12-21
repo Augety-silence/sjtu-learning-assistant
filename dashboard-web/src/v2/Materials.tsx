@@ -18,6 +18,10 @@ import { FilePreviewContent } from "@/components/FilePreviewDialog";
 import { FloatingDocumentPreview } from "@/components/FloatingDocumentPreview";
 import { formatDateTime, formatSize } from "@/lib/format";
 import type { MaterialNode, MaterialPreview, MaterialTree } from "@/lib/types";
+import {
+  materialSourceIds,
+  useMaterialSelection,
+} from "@/lib/useMaterialSelection";
 import { V2Button } from "./primitives";
 export function V2Materials({
   tree,
@@ -33,6 +37,7 @@ export function V2Materials({
   onPreview,
   onClosePreview,
   onAct,
+  onDownloadBundle,
   onMove,
   onRestore,
   busy,
@@ -56,6 +61,7 @@ export function V2Materials({
     file: MaterialNode,
     action: "download" | "open" | "reveal",
   ) => Promise<void>;
+  onDownloadBundle: (sourceIds: string[]) => Promise<void>;
   onMove: (file: MaterialNode, category: string) => void;
   onRestore: (file: MaterialNode) => Promise<void>;
   busy: Record<string, string>;
@@ -64,8 +70,14 @@ export function V2Materials({
   onDragEnd: () => void;
 }) {
   const [selected, setSelected] = useState<string | null>(null),
-    [checked, setChecked] = useState<Set<string>>(() => new Set()),
     [downloading, setDownloading] = useState(false);
+  const { checked, select, state } = useMaterialSelection();
+  const allIds = useMemo(() => materialSourceIds([tree.root]), [tree.root]);
+  const scopeIds = useMemo(
+    () => materialSourceIds([...folders, ...files]),
+    [folders, files],
+  );
+  const scopeState = state(scopeIds);
   const [previewOpen, setPreviewOpen] = useState(false);
   const anchor = useRef<number | null>(null);
   const breadcrumb = useRef<HTMLOListElement>(null);
@@ -75,7 +87,6 @@ export function V2Materials({
   }, [directory?.id]);
   const [cache, setCache] = useState(false);
   useEffect(() => {
-    setChecked(new Set());
     setSelected(null);
     anchor.current = null;
     setPreviewOpen(false);
@@ -89,14 +100,6 @@ export function V2Materials({
       onClosePreview();
     }
   }, [selected, file, onClosePreview]);
-  useEffect(() => {
-    setChecked((current) => {
-      const next = new Set(
-        [...current].filter((id) => files.some((item) => item.id === id)),
-      );
-      return next.size === current.size ? current : next;
-    });
-  }, [files]);
   const closePreview = () => {
     setPreviewOpen(false);
     onClosePreview();
@@ -112,29 +115,25 @@ export function V2Materials({
     [files],
   );
   const toggle = (i: number, range: boolean) => {
-    setChecked((old) => {
-      const next = new Set(old);
-      if (range && anchor.current !== null) {
-        for (
-          let k = Math.min(i, anchor.current);
-          k <= Math.max(i, anchor.current);
-          k++
-        )
-          next.add(files[k].id);
-      } else {
-        const id = files[i].id;
-        if (next.has(id)) next.delete(id);
-        else next.add(id);
-      }
-      return next;
-    });
+    const sourceId = files[i].source_id;
+    if (!sourceId) return;
+    if (range && anchor.current !== null) {
+      select(
+        materialSourceIds(
+          files.slice(
+            Math.min(i, anchor.current),
+            Math.max(i, anchor.current) + 1,
+          ),
+        ),
+        true,
+      );
+    } else select([sourceId], !checked.has(sourceId));
     anchor.current = i;
   };
   const download = async () => {
     setDownloading(true);
     try {
-      for (const f of files.filter((f) => checked.has(f.id)))
-        await onAct(f, "download");
+      await onDownloadBundle([...checked]);
     } finally {
       setDownloading(false);
     }
@@ -174,13 +173,19 @@ export function V2Materials({
             />
           </label>
           <V2Button
+            disabled={downloading || !allIds.length || state(allIds).all}
+            onClick={() => select(allIds, true)}
+          >
+            全选全部文件夹
+          </V2Button>
+          <V2Button
             disabled={!checked.size || downloading}
             onClick={() => void download()}
           >
             <Download />
             {downloading
-              ? "下载中…"
-              : `下载${checked.size ? ` (${checked.size})` : ""}`}
+              ? "打包中…"
+              : `打包下载${checked.size ? ` (${checked.size})` : ""}`}
           </V2Button>
         </div>
         <nav className="v2-file-path" aria-label="资料路径">
@@ -214,28 +219,45 @@ export function V2Materials({
           <input
             type="checkbox"
             aria-label="全选资料"
-            checked={files.length > 0 && files.every((f) => checked.has(f.id))}
-            onChange={(e) =>
-              setChecked(
-                e.target.checked ? new Set(files.map((f) => f.id)) : new Set(),
-              )
-            }
+            checked={scopeState.all}
+            aria-checked={scopeState.partial ? "mixed" : scopeState.all}
+            ref={(input) => {
+              if (input) input.indeterminate = scopeState.partial;
+            }}
+            disabled={!scopeIds.length}
+            onChange={(e) => select(scopeIds, e.target.checked)}
           />
           <span>名称</span>
           <span>状态</span>
         </div>
         <div className="v2-material-file-scroll" role="list">
-          {folders.map((folder) => (
-            <button
-              type="button"
-              key={folder.id}
-              className="v2-material-folder-row"
-              onClick={() => onSelect(folder.id)}
-            >
-              <Folder />
-              <strong title={folder.name}>{folder.name}</strong>
-            </button>
-          ))}
+          {folders.map((folder) => {
+            const ids = materialSourceIds([folder]);
+            const folderState = state(ids);
+            return (
+              <div key={folder.id} className="v2-material-folder-selection">
+                <input
+                  type="checkbox"
+                  aria-label={`选择文件夹 ${folder.name}`}
+                  checked={folderState.all}
+                  aria-checked={folderState.partial ? "mixed" : folderState.all}
+                  ref={(input) => {
+                    if (input) input.indeterminate = folderState.partial;
+                  }}
+                  disabled={!ids.length}
+                  onChange={(e) => select(ids, e.target.checked)}
+                />
+                <button
+                  type="button"
+                  className="v2-material-folder-row"
+                  onClick={() => onSelect(folder.id)}
+                >
+                  <Folder />
+                  <strong title={folder.name}>{folder.name}</strong>
+                </button>
+              </div>
+            );
+          })}
           {files.map((f, i) => (
             <div
               key={f.id}
@@ -262,7 +284,8 @@ export function V2Materials({
               <input
                 type="checkbox"
                 aria-label={`选择资料 ${f.name}`}
-                checked={checked.has(f.id)}
+                checked={Boolean(f.source_id && checked.has(f.source_id))}
+                disabled={!f.source_id}
                 onChange={() => toggle(i, false)}
                 onClick={(e) => {
                   if (e.shiftKey) {

@@ -1,11 +1,23 @@
 // 原生几何验收夹具：只使用合成目录，不访问生产数据库。
 import { useRef, useState } from "react";
 import { MaterialTreeBranch } from "@/components/MaterialTreeBranch";
-import { containerChildren, findNodePath } from "@/lib/materialTree";
+import {
+  containerChildren,
+  directFiles,
+  filesBelow,
+  findNodePath,
+} from "@/lib/materialTree";
 import type { MaterialNode, MaterialTree } from "@/lib/types";
 import { V2Materials } from "@/v2/Materials";
 
 const noop = () => {};
+const material = (id: string, name: string): MaterialNode => ({
+  id,
+  source_id: `synthetic-${id}`,
+  name,
+  kind: "file",
+  download_status: "downloaded",
+});
 const nested: MaterialNode = {
   id: "deep-1",
   kind: "folder",
@@ -20,7 +32,7 @@ const nested: MaterialNode = {
           id: "deep-3",
           kind: "folder",
           name: "第三级学习目录".repeat(8),
-          children: [],
+          children: [material("nested", "深层合成课件.pdf")],
         },
       ],
     },
@@ -39,7 +51,12 @@ const courses: MaterialNode[] = [
   id: `course-${index}`,
   kind: "course",
   name,
-  children: index === 0 ? [nested] : [],
+  children:
+    index === 0
+      ? [nested, material("a", "合成课件甲.pdf")]
+      : index === 1
+        ? [material("b", "合成课件乙.pdf")]
+        : [],
 }));
 const tree: MaterialTree = {
   categories: [],
@@ -56,10 +73,15 @@ const tree: MaterialTree = {
 
 export function MaterialNavigationFixture() {
   const [selected, setSelected] = useState("root");
+  const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState(new Set(["root", "term"]));
   const search = useRef<HTMLInputElement>(null);
   const path = findNodePath(tree.root, selected)!;
   const directory = path[path.length - 1];
+  const searching = Boolean(query.trim());
+  const visibleFiles = (
+    searching ? filesBelow(tree.root) : directFiles(directory)
+  ).filter(({ file }) => !searching || file.name.includes(query.trim()));
   const select = (id: string) => {
     setSelected(id);
     setExpanded(
@@ -76,15 +98,16 @@ export function MaterialNavigationFixture() {
         tree={tree}
         directory={directory}
         path={path}
-        folders={containerChildren(directory)}
-        files={[]}
-        query=""
-        onQuery={noop}
+        folders={searching ? [] : containerChildren(directory)}
+        files={visibleFiles.map(({ file }) => file)}
+        query={query}
+        onQuery={setQuery}
         onSelect={select}
         preview={null}
         onPreview={async () => {}}
         onClosePreview={noop}
         onAct={async () => {}}
+        onDownloadBundle={async () => {}}
         onMove={noop}
         onRestore={async () => {}}
         busy={{}}

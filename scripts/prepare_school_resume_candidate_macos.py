@@ -26,6 +26,7 @@ SOURCE_FILES = (
     "docs/releases/ordinary-language-validation.json",
 )
 TEST_PREFIXES = (
+    "test_material_bundle",
     "test_automatic_update", "test_update_", "test_windows_update_delivery", "test_windows_setup",
     "test_search_quality_scope", "test_person_search_routing", "test_web_search_mcp",
     "test_library_",
@@ -482,6 +483,7 @@ def main() -> int:
         run_step(manifest, evidence, "bundle-startup", [str(bundle / "Contents/MacOS/SJTU Learning Assistant"), "--startup-self-test", str(evidence / "bundle-startup.json")], source, env)
         run_step(manifest, evidence, "bundle-office", [str(python), "scripts/verify_office_bundle.py", str(bundle)], source, env)
         run_step(manifest, evidence, "native-window-recovery", [str(python), "scripts/verify_desktop_instance_native.py", "--output", str(evidence / "native-window-recovery.json")], source, env)
+        run_step(manifest, evidence, "native-material-selection", [str(python), "scripts/verify_material_selection_wkwebview_macos.py", "--build", "--web-dist", str(evidence / "material-selection/web"), "--evidence", str(evidence / "material-selection/native")], source, env)
         check_source_unchanged(manifest, source)
         manifest["native_passed"] = True
     write_json(evidence / "manifest.json", manifest)

@@ -63,6 +63,7 @@ jobs:
             tests/test_campus_library_business_execution.py tests/test_campus_web_automation.py `
             tests/test_campus_library.py tests/test_campus_library_agent_integration.py `
             tests/test_library_cancel_receipt_followup.py tests/test_library_fuzzy_confirmation_execution.py `
+            tests/test_library_parameter_workflow.py tests/test_library_parameter_loop.py tests/test_material_bundle.py `
             tests/test_library_short_reserve_orchestration.py tests/test_calendar_natural_execution.py tests/test_calendar_sanitized_access.py `
             tests/test_native_calendar.py tests/test_ai_tool_failure_boundaries.py `
             tests/test_facilities_agent_integration.py tests/test_wiki_retrieval_route.py `

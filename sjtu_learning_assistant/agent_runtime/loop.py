@@ -423,6 +423,16 @@ def _single_library_write_request(text: str) -> bool:
             and len(seats) <= 1 and not re.search(r'和.{0,8}(?:预约|取消|预订|查)', text))
 
 
+def _library_parameter_cancel_requested(text):
+    from .facilities_intent import library_write_requested, library_requested_booking_ids, library_current_instruction
+    return (library_write_requested(text) == 'cancel'
+            and _single_library_write_request(library_current_instruction(text))
+            and re.search(r'图书馆|生效中|现在|当前', library_current_instruction(text)) is not None
+            and not library_requested_booking_ids(text)
+            and not re.search(r'(?<![A-Za-z0-9_])[A-Za-z][A-Za-z0-9]*(?:[-_.][A-Za-z0-9]+)+(?![A-Za-z0-9_])', text)
+            and not re.search(r'\d{1,2}[:：]\d{2}', text))
+
+
 def _library_cancel_workflow_call(text, runs, conversation, local_now, read_start=0):
     """补齐模型漏掉的单目标取消步骤；仍经过原提议及确认接口。"""
     from .facilities_intent import (library_write_requested, library_booking_date,
@@ -431,6 +441,28 @@ def _library_cancel_workflow_call(text, runs, conversation, local_now, read_star
     if library_write_requested(text) != 'cancel' or not _single_library_write_request(current):
         return None
     identities = library_requested_booking_ids(text)
+    # 模糊取消由参数脚本从完整官方本人记录定位，模型不选择工具或猜预约号。
+    # 已有完整座位/时段或真实回执指代继续使用原精确目标路径。
+    if _library_parameter_cancel_requested(text):
+        from ..library_parameter_workflow import LibraryParameterError, next_step, resolve_parameters
+        explicit = {'action': 'cancel'}
+        if re.search(r'今天|今日|现在|当前|明天|后天|(?<!\d)\d{4}[-年]\d{1,2}[-月]\d{1,2}', current):
+            explicit['date'] = library_booking_date(text, local_now)
+        if re.search(r'生效中|生效的|正在使用|正在用|已签到', current):
+            explicit['booking_state'] = 'active'
+        try:
+            planned = next_step(resolve_parameters(explicit, explicit=explicit),
+                                runs[read_start:], conversation, local_now)
+        except LibraryParameterError:
+            return None
+        if planned.get('tool_name'):
+            return planned['tool_name'], planned['arguments']
+        if planned.get('phase') == 'awaiting_authorization':
+            return 'library_cancel_target_unclear', {'content': '已准备具体取消提议，请在应用中确认。'}
+        if planned.get('phase') in {'needs_input', 'failed', 'unknown'}:
+            return 'library_cancel_target_unclear', {'content': planned.get('content') or
+                '本次取消尚未取得可核验结果，已保留原目标，不重复提交。'}
+        return None
     day = library_booking_date(text, local_now)
     if len(identities) > 1 or not day or any(
             row.get('tool_name') == 'propose_campus_library_cancel'
@@ -2377,6 +2409,13 @@ class AgentLoop:
                     candidate_mode = False
                     break
                 if (not finalizing and scope.kind == 'campus_facilities'
+                        and _library_parameter_cancel_requested(scope.query)
+                        and _library_cancel_workflow_call(scope.query, runs, conversation,
+                                                        self._local_now(), library_read_start) is not None):
+                    completion = {'content': '', 'tool_calls': []}
+                    candidate_mode = False
+                    break
+                if (not finalizing and scope.kind == 'campus_facilities'
                         and (_library_short_reserve_workflow_call(
                             scope.query, runs, conversation, self._local_now(), library_read_start) is not None
                             or (len(library_requested_booking_ids(scope.query)) == 1
@@ -2694,7 +2733,7 @@ class AgentLoop:
                         if event_callback is not None:
                             event_callback('response_reset', {})
                     elif planned and planned[0] == 'library_cancel_target_unclear':
-                        return finish('请提供要取消的预约编号；本轮未提交取消请求。', None, 'completed', step)
+                        return finish(planned[1].get('content') or '请提供要取消的预约编号；本轮未提交取消请求。', None, 'completed', step)
                     elif planned and planned[0] == 'library_cancel_already_resolved':
                         return finish(planned[1]['content'], None, 'completed', step)
                 if not tool_calls and write == 'reserve' and not success and not awaiting_review and not finalizing:

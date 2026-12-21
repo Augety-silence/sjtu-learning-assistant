@@ -104,6 +104,10 @@
 .v2-knowledge-folder-row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .v2-material-folder-row > strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .v2-material-folder-row > svg { flex: none; }
+.v2-material-folder-selection { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 8px; align-items: center; padding: 0 6px; }
+.v2-material-folder-selection > .v2-material-folder-row { padding: 12px 0; min-width: 0; }
+.v2-file-browser-materials .v2-feature-toolbar { flex-wrap: wrap; }
+.v2-file-browser-materials .v2-feature-toolbar .v2-search { flex: 1 1 180px; }
 .v2-material-tree .tree-name { min-width: 0; flex: 1; }
 .v2-material-tree svg { flex: none; }
 .v2-file-path > span { min-width: 0; max-width: 100%; }

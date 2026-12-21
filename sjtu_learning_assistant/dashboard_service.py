@@ -2780,6 +2780,16 @@ class DashboardService(UserMemoryService):
             "size": result.size,
         }
 
+    def download_material_bundle(self, source_ids: list[str], destination: str) -> dict[str, Any]:
+        from sjtu_learning_assistant.material_bundle import MaterialBundleError, export_material_bundle
+        try:
+            return export_material_bundle(source_ids, destination, archive_root=self.archive_root,
+                                          resolve_file=self._resolve_ai_course_file)
+        except MaterialBundleError as exc:
+            raise DashboardError(str(exc)) from None
+        except (OSError, ValueError) as exc:
+            raise DashboardError("课件打包未完成，请检查保存位置后重试。", retryable=True) from exc
+
     @contextmanager
     def _cloud_provider(self):
         provider = self.cloud_provider_factory()

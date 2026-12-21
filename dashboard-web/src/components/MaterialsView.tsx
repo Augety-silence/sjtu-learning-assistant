@@ -400,6 +400,44 @@ export function MaterialsView({
       restoreRowFocus(returnRow);
     }
   };
+  const downloadBundle = async (sourceIds: string[]) => {
+    const toastId = "material:bundle";
+    showToast({ id: toastId, kind: "info", message: "正在打包所选资料…" });
+    try {
+      const result = await invoke<{
+        status: "saved" | "cancelled";
+        file_count?: number;
+        message?: string;
+      }>("material_download_bundle", { source_ids: sourceIds });
+      if (result.status === "cancelled") {
+        showToast({
+          id: toastId,
+          kind: "info",
+          message: "已取消打包下载，所选资料已保留",
+        });
+        return;
+      }
+      if (result.status !== "saved")
+        throw new Error("打包未完成，所选资料已保留");
+      showToast({
+        id: toastId,
+        kind: "success",
+        message:
+          result.message ||
+          `已打包下载 ${result.file_count ?? sourceIds.length} 个文件`,
+      });
+      await load();
+    } catch (reason) {
+      showToast({
+        id: toastId,
+        kind: "error",
+        message:
+          reason instanceof Error
+            ? reason.message
+            : "打包下载失败，所选资料已保留",
+      });
+    }
+  };
   const previewFile = async (file: MaterialNode) => {
     if (!file.source_id) return;
     const returnRow = activeContentRow();
@@ -569,6 +607,7 @@ export function MaterialsView({
         onClosePreview={closeV2Preview}
         onPreview={previewFile}
         onAct={act}
+        onDownloadBundle={downloadBundle}
         onRestore={restoreAuto}
         busy={busy}
         onMove={(file, category) => {

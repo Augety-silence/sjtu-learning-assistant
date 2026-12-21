@@ -438,16 +438,26 @@ describe("当前资料目录与文件预览", () => {
     expect(screen.getByText("云盘/讲义.pdf")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "在文件夹中显示" })).toBeNull();
   });
-  it("复选框批量下载使用同一后端动作", async () => {
+  it("复选框批量下载只调用一次压缩包接口", async () => {
+    vi.mocked(invoke).mockImplementation(async (action) =>
+      action === "material_download_bundle"
+        ? { status: "saved", file_count: 1 }
+        : tree,
+    );
     await renderFile();
     fireEvent.click(
       screen.getByRole("checkbox", { name: "选择资料 讲义.pdf" }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "下载 (1)" }));
+    fireEvent.click(screen.getByRole("button", { name: "打包下载 (1)" }));
     await waitFor(() =>
-      expect(invoke).toHaveBeenCalledWith("material_download", {
-        source_id: "file-1",
+      expect(invoke).toHaveBeenCalledWith("material_download_bundle", {
+        source_ids: ["file-1"],
       }),
     );
+    expect(
+      vi
+        .mocked(invoke)
+        .mock.calls.filter(([action]) => action === "material_download_bundle"),
+    ).toHaveLength(1);
   });
 });
