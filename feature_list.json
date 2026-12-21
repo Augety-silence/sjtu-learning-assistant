@@ -359,10 +359,10 @@
         "去除上下边与缩略图实色边界，保持轮播和文字可读",
         "正式部署并核验资源指纹与本机效果"
       ],
-      "status": "in_progress",
-      "test_status": "candidate_passed",
-      "passes": false,
-      "test_output": "CSS standard-lint、35项相册检查通过。云端候选外框rgba(255,255,255,.56)、blur(18px)、上下边0px、14px圆角、256px固定高度、内部溢出0。保持13卡、原JS和首末下载；待独立视觉审阅与正式发布回读。"
+      "status": "completed",
+      "test_status": "passed",
+      "passes": true,
+      "test_output": "正式dc2760d6f0fc01f69088165e10fbeb26952c1881，Product showcase 50709978727完整测试、lint、类型、构建与部署success，六项资源指纹一致。CSS lint与35项相册检查通过。独立AI作品桌面截图ship仅覆盖该图。六尺寸13卡CSS投影高度/title/download变化0、溢出0，非真机触控。本机1470x693正式主站临时预览已移除，首末外框均rgba白.56、blur18px、上下边0、圆角14px，13卡12模块14屏、组件高256、溢出0、过渡后单片及四下载白字通过。"
     }
   ]
 }
