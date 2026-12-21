@@ -126,6 +126,7 @@ class BookingService:
 
     def _perform(self, action, plan, candidate=None, request_id=None, cancel_check=None, *, web=None):
         web = web if web is not None else self.provider(); target = plan['target']; profile = plan.get('profile', 'default')
+        if callable(getattr(web, 'for_site', None)): web = web.for_site(target, profile)
         state = next((row for row in web.status().get('states', []) if row.get('profile') == profile), {})
         if state.get('site') != target or state.get('phase') not in {'loaded', 'opening', 'authenticating'}:
             web.open(target, profile)
