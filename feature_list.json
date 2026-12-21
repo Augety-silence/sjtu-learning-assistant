@@ -327,10 +327,10 @@
         "深灰汇流信号与360ms切换可见且可暂停",
         "修复旧loading遮盖/长内容越界并正式发布"
       ],
-      "status": "in_progress",
-      "test_status": "candidate_passed",
-      "passes": false,
-      "test_output": "31项组件、启动4项、粒子4组、DOM隔离与相关lint/语法通过，机械检测为空。实际云端流线350ms内dashoffset变化且hover暂停；320/390/768投影位置稳定，短屏controls可达。静态无重叠但网络采集inconclusive。等待正式发布。"
+      "status": "completed",
+      "test_status": "passed",
+      "passes": true,
+      "test_output": "正式fc18fe0a1ab483ed08d34173550afc02d682b035，Product showcase 50704649407完整检查与部署success，六项资源SHA与候选一致。31项组件、启动4项、粒子4组、DOM隔离与相关lint/语法通过。正式云端14屏12模块，汇流dashoffset实际变化且hover暂停；进入问卷后返回welcome，message为空，组件高256px，横向溢出0，四下载白字。320/390/768及1280/1440/1920跨15条内容CSS投影位置稳定，短屏controls可达；不代表真机触控。静态无重叠但网络采集inconclusive，加载证据来自直接指纹与真实浏览器互动。"
     }
   ]
 }
