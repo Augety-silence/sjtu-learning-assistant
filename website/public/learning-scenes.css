@@ -18,7 +18,8 @@
   white-space: normal; overflow-wrap: anywhere; color: var(--ls-muted);
   transition: color 160ms ease-out, background-color 160ms ease-out;
 }
-.learning-scenes .ls-tab[aria-selected='true'] { color: #fff; background: var(--ls-ink); font-weight: 550; }
+/* 选中态高于宿主的通用 button:hover，点击后继续保持黑底白字。 */
+.story-shell .learning-scenes .ls-tab[aria-selected='true'] { color: #fff; background: var(--ls-ink); font-weight: 550; }
 .learning-scenes .ls-panel { position: relative; padding-top: 12px; }
 .learning-scenes .ls-preview {
   position: relative; display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 16px;
