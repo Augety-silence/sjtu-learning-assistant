@@ -81,16 +81,42 @@ class BookingService:
 
     def _call(self, action, plan, candidate=None, request_id=None, cancel_check=None):
         web=self.provider();target=plan['target'];profile=plan.get('profile','default')
+        if callable(getattr(web, 'for_site', None)):
+            web = web.for_site(target, profile)
+        lease = getattr(web, 'profile_lease', None)
+        with lease(profile, cancel_check=cancel_check) if callable(lease) else nullcontext():
+            return self._call_in_profile(web, action, plan, candidate, request_id, cancel_check)
+
+    def _call_in_profile(self, web, action, plan, candidate, request_id, cancel_check):
+        target=plan['target'];profile=plan.get('profile','default')
+        read_only_library = target == 'library_seat' and action in {'find', 'reconcile'}
+        if read_only_library:
+            from .campus_library import LibraryService
         gate=FacilityRequestGate(web.root) if getattr(web,'root',None) is not None else None
-        try:
+        def request(*, respect_interval=True):
             with gate.enter(profile,target,interval=30 if action=='find' else 0,
-                    respect_interval=action=='find') if gate else nullcontext():
+                    respect_interval=action=='find' and respect_interval) if gate else nullcontext():
                 output=self._perform(action,plan,candidate,request_id,cancel_check,web=web)
                 if gate and output.get('category')=='rate_limited':
                     output['retry_after_seconds']=gate.penalize(profile,target,output.get('retry_after_seconds'))
                 elif gate and output.get('status') in {'monitoring','available','booked','awaiting_review'}:
                     gate.succeeded(profile,target)
                 return output
+        try:
+            if read_only_library:
+                delay = gate.remaining(profile, target) if gate else 0
+                if delay:
+                    raise fail('官方服务请求频繁，正在冷却，稍后自动重试。',
+                               'rate_limited', True, delay)
+                LibraryService._wait_for_read_auth(web, profile, cancel_check)
+            output = request()
+            if read_only_library and (output.get('status') == 'needs_login'
+                    or output.get('category') in {'authentication', 'not_ready'}):
+                # 官方身份恢复与业务回读共享同一页面租约，最多重读一次；写请求不走此分支。
+                if LibraryService._wait_for_read_auth(web, profile, cancel_check):
+                    # 首次认证失败未进行业务扫描，不应让读取间隔阻止同轮恢复。
+                    output = request(respect_interval=False)
+            return output
         except CampusWebError as exc:
             if exc.category not in {'rate_limited','conflict'}: raise
             delay=getattr(exc,'retry_after_seconds',30)
@@ -100,7 +126,6 @@ class BookingService:
 
     def _perform(self, action, plan, candidate=None, request_id=None, cancel_check=None, *, web=None):
         web = web if web is not None else self.provider(); target = plan['target']; profile = plan.get('profile', 'default')
-        if callable(getattr(web, 'for_site', None)): web = web.for_site(target, profile)
         state = next((row for row in web.status().get('states', []) if row.get('profile') == profile), {})
         if state.get('site') != target or state.get('phase') not in {'loaded', 'opening', 'authenticating'}:
             web.open(target, profile)
@@ -113,12 +138,18 @@ class BookingService:
             if exc.category == 'authentication': return dict(status='needs_login', needs_login=True, available=False,
                 message='请在右侧官方页面完成登录。', **({'submitted': False} if action != 'reconcile' else {}))
             if action == 'book': return {'status': 'unknown', 'message': '预约回执尚未确认；不重复提交，继续只读核对。'}
+            if exc.category == 'not_ready':
+                return dict(status='failed', available=False, category='not_ready', retryable=True,
+                            message='图书馆页面正在恢复，稍后继续检查。')
             raise
         if type(output) is not dict: raise fail('预约接口返回无效。', 'invalid_response')
         if output.get('error'):
             if output.get('category') == 'authentication': return dict(status='needs_login', needs_login=True, available=False,
                 message='请在右侧官方页面完成登录。', **({'submitted': False} if action != 'reconcile' else {}))
             if action == 'book': return {'status': 'unknown', 'message': '预约回执尚未确认；不重复提交，继续只读核对。'}
+            if output.get('category') == 'not_ready':
+                return dict(status='failed', available=False, category='not_ready', retryable=True,
+                            message='图书馆页面正在恢复，稍后继续检查。')
             raise fail('预约查询未完成。', output.get('category', 'invalid_response'),output.get('retryable') is True,
                 output.get('retry_after_seconds'))
         # 脚本只返回业务事实；通用模型、UI及监测持久层不接收身份凭据。

@@ -54,6 +54,7 @@ TEST_PREFIXES = (
     "test_steering_knowledge_binding", "test_knowledge_answer_evidence",
     "test_campus_library_retry_intent",
     "test_facilities_agent_integration",
+    "test_facilities_booking", "test_facility_monitor", "test_campus_facilities",
     "test_assistant_local_api",
     "test_library_cancel_receipt_followup", "test_library_fuzzy_confirmation_execution",
     "test_library_short_reserve_orchestration", "test_calendar_natural_execution",

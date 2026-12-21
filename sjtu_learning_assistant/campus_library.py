@@ -105,7 +105,8 @@ class LibraryService:
         finally:
             db.close()
 
-    def _wait_for_read_auth(self, web, profile, cancel_check=None):
+    @staticmethod
+    def _wait_for_read_auth(web, profile, cancel_check=None):
         """loaded 不代表自动 SSO 已完成；只等待同一账户的官方认证结果。"""
         # 冷启动可能串行经过身份探测、官方 SSO 和已核验的页面重载。
         # 原生每一步均有 watchdog；这里为一次完整恢复留出有界时间。
