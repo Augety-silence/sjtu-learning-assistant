@@ -15,6 +15,7 @@ from webview.errors import JavascriptException, WebViewException
 from webview.util import js_bridge_call
 from webview.window import Window
 
+from sjtu_learning_assistant import windows_window_lifecycle as lifecycle_module
 from sjtu_learning_assistant.windows_window_lifecycle import (
     WindowsScriptCancelled,
     WindowsScriptError,
@@ -236,16 +237,46 @@ def join_call(thread, done, outcome):
     return outcome
 
 
+def semantic_call(callback):
+    # 成功语义由真实 UI 线程执行；不把主机调度时间计入合成脚本期限。
+    # 只替换产品模块的 time 绑定，调用收回和夹具清理仍有真实期限。
+    with patch.object(lifecycle_module, "time", SimpleNamespace(monotonic=lambda: 0.0)):
+        outcome = join_call(*call_in_thread(callback))
+        if outcome.error is not None:
+            raise outcome.error
+        return outcome.value
+
+
 @pytest.mark.parametrize("value", [None, True, 17, "text", "{broken", {"a": [1, "中文"]}, ["a", 2]])
 def test_real_window_json_wrapper_and_run_js_semantics(value):
     with native_window(result=json.dumps(value)) as native:
-        assert native.window.evaluate_js("source()") == value
-        assert native.window.run_js("plain()") == json.dumps(value)
+        assert semantic_call(lambda: native.window.evaluate_js("source()")) == value
+        assert semantic_call(lambda: native.window.run_js("plain()")) == json.dumps(value)
         assert all(thread is native.ui for thread in native.script_threads)
         assert native.other_renderer.evaluate_js() == "other-window"
         assert native.lifecycle.active_requests == 0
         assert len(native.tasks) == 2
         assert all(task.reads == 1 for task in native.tasks)
+
+
+@pytest.mark.parametrize("method,expected", [("evaluate_js", None), ("run_js", "null")])
+def test_success_semantics_are_independent_of_delayed_ui_dispatch(method, expected):
+    with native_window(result="null", deferred=True) as native:
+        # 超过夹具原 0.5 秒期限的可控排队，仍必须在真实 UI 线程读一次结果。
+        with patch.object(lifecycle_module, "time", SimpleNamespace(monotonic=lambda: 0.0)):
+            thread, done, outcome = call_in_thread(lambda: getattr(native.window, method)("source()"))
+            assert native.registered.wait(2)
+            assert not done.wait(0.6)
+            assert not native.scripts
+            assert native.lifecycle.active_requests == 1
+            native.flush()
+            join_call(thread, done, outcome)
+            assert outcome.error is None
+            assert outcome.value == expected
+        assert native.script_threads == [native.ui]
+        assert native.lifecycle.active_requests == 0
+        assert len(native.tasks) == 1
+        assert native.tasks[0].reads == 1
 
 
 def test_real_window_javascript_exception_is_preserved():
