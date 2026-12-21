@@ -343,10 +343,26 @@
         "保持首末下载、固定空间、输入隔离与暂停规范",
         "同提交正式部署并核对资源和页面互动"
       ],
+      "status": "completed",
+      "test_status": "passed",
+      "passes": true,
+      "test_output": "35项组件与相关lint/语法、启动4项、粒子4组、DOM隔离通过。实际云端候选自动prepare到reading、轨道变化、清副本、问卷跳转返回、14屏12模块及四下载白字通过。六尺寸13片CSS投影无位置漂移或横向溢出，非真机触控。独立桌面截图ship仅覆盖该图。待正式部署回读。 正式2f30a994b5c26eb6eecbdae7829503d10469b6a6与Actions50708939540完整检查及部署success，六项指纹一致。本机主站自动prepare到reading、13卡12模块14屏、横滑、副本归一、问卷跳转返回welcome、message空、固定256高度、无溢出和四下载白字通过。"
+    },
+    {
+      "id": "site-album-glass-20261221",
+      "category": "ui",
+      "priority": 1,
+      "description": "相册使用半透明玻璃态，移除突兀灰底和上下分隔线",
+      "steps": [
+        "核查现有代码组件和公开玻璃组件实现",
+        "固定外框半透明白与18px背景模糊，不动画模糊参数",
+        "去除上下边与缩略图实色边界，保持轮播和文字可读",
+        "正式部署并核验资源指纹与本机效果"
+      ],
       "status": "in_progress",
       "test_status": "candidate_passed",
       "passes": false,
-      "test_output": "35项组件与相关lint/语法、启动4项、粒子4组、DOM隔离通过。实际云端候选自动prepare到reading、轨道变化、清副本、问卷跳转返回、14屏12模块及四下载白字通过。六尺寸13片CSS投影无位置漂移或横向溢出，非真机触控。独立桌面截图ship仅覆盖该图。待正式部署回读。"
+      "test_output": "CSS standard-lint、35项相册检查通过。云端候选外框rgba(255,255,255,.56)、blur(18px)、上下边0px、14px圆角、256px固定高度、内部溢出0。保持13卡、原JS和首末下载；待独立视觉审阅与正式发布回读。"
     }
   ]
 }
