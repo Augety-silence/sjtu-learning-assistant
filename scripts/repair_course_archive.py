@@ -29,6 +29,16 @@ def digest(path):
     return value.hexdigest()
 
 
+def backup_system_indexes(system, destination):
+    for path in system.rglob('*'):
+        if path.is_symlink():
+            raise RuntimeError('系统索引包含符号链接；停止整理。')
+    # Windows 禁止读取正在持有字节锁的文件；只排除本次运行锁，保留所有资料。
+    lock_path = system / 'Document-Compiler.lock'
+    shutil.copytree(system, destination, ignore=lambda directory, names: [
+        name for name in names if Path(directory) / name == lock_path])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--profile', type=Path, required=True)
@@ -99,10 +109,7 @@ def main():
     with target_lock(knowledge_root, wait_timeout=30):
         system = knowledge_root / '99_System'
         if system.is_dir():
-            for path in system.rglob('*'):
-                if path.is_symlink():
-                    raise RuntimeError('系统索引包含符号链接；停止整理。')
-            shutil.copytree(system, backup / '99_System')
+            backup_system_indexes(system, backup / '99_System')
         originals = backup / 'originals'
         originals.mkdir()
         receipts = []

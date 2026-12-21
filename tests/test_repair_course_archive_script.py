@@ -6,10 +6,12 @@ import json
 from pathlib import Path
 import sys
 
+import pytest
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from sjtu_learning_assistant.local_settings import LocalSettings
+from sjtu_learning_assistant.knowledge_documents import KnowledgeTargetBusy, target_lock
 from sjtu_learning_assistant.models import Base, Course, CourseFile, CourseFolder
 
 
@@ -70,3 +72,52 @@ def test_preview_and_apply_preserve_profile_and_manual_original(tmp_path, monkey
         assert file.download_attempts == 2
     assert settings.read_bytes() == before_settings
     engine.dispose()
+
+
+def test_system_backup_keeps_metadata_and_manual_lock_files_under_active_lock(tmp_path, monkeypatch):
+    root = tmp_path / 'Knowledge Markdown'
+    system = root / '99_System'
+    system.mkdir(parents=True)
+    lock_path = system / 'Document-Compiler.lock'
+    lock_path.write_bytes(b'0manual lock contents')
+    manual_files = {
+        'Document-Compiler.json': b'{"sources": ["manual"]}',
+        'preferences.json': b'{"enabled": false}',
+        'manual.lock': b'manual course notes',
+        'nested/Document-Compiler.lock': b'manual nested document',
+        'nested/notes.md': '人工编辑索引'.encode('utf-8'),
+    }
+    for name, content in manual_files.items():
+        path = system / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(content)
+    script = Path(__file__).resolve().parents[1] / 'scripts/repair_course_archive.py'
+    spec = importlib.util.spec_from_file_location('repair_course_archive_lock_test', script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    copyfile = module.shutil.copyfile
+    copied = []
+
+    def windows_locked_copy(source, destination, **kwargs):
+        # 在所有平台模拟 Windows 另一句柄读取持有锁文件时的 WinError 33。
+        if Path(source) == lock_path:
+            error = PermissionError('运行锁的字节区域不可读')
+            error.winerror = 33
+            raise error
+        with pytest.raises(KnowledgeTargetBusy):
+            with target_lock(root):
+                pass
+        assert lock_path.is_file()
+        copied.append(Path(source))
+        return copyfile(source, destination, **kwargs)
+
+    monkeypatch.setattr(module.shutil, 'copyfile', windows_locked_copy)
+    backup = tmp_path / 'backup'
+    with target_lock(root):
+        module.backup_system_indexes(system, backup)
+    assert lock_path.read_bytes() == b'0manual lock contents'
+    assert not (backup / lock_path.name).exists()
+    assert len(copied) == len(manual_files)
+    for name, content in manual_files.items():
+        assert (backup / name).read_bytes() == content
+        assert (system / name).read_bytes() == content

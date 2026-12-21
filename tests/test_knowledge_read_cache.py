@@ -255,7 +255,8 @@ def seed_knowledge(tmp_path, *, count=1, raw=False, metadata=None):
             body = f'---\nconverted_by: local-text\nsource_sha256: {source_hash}\n---\n' + body
         mirror = archive / 'Knowledge Markdown/Courses' / (relative + '.md')
         mirror.parent.mkdir(parents=True, exist_ok=True)
-        mirror.write_text(body, encoding='utf-8')
+        # 清单哈希对应实际UTF-8字节，避免Windows默认换行翻译为CRLF。
+        mirror.write_bytes(body.encode('utf-8'))
         items[relative] = dict(text_ready=True, status='pending' if raw else 'completed',
             contract='course-lecture-v2' if raw else 'course-summary-v1', source_relative=relative,
             source_hash=source_hash, mirror_hash=hashlib.sha256(body.encode()).hexdigest())
@@ -264,6 +265,26 @@ def seed_knowledge(tmp_path, *, count=1, raw=False, metadata=None):
     knowledge = CompiledKnowledge(lambda: SimpleNamespace(archive_root=str(archive)),
         tmp_path / 'projects.json', metadata=metadata)
     return knowledge, items, marker
+
+
+@pytest.mark.parametrize('newline', ['\n', '\r\n'])
+def test_raw_source_accepts_exact_disk_hash_and_rejects_other_newline_hash(tmp_path, newline):
+    knowledge, items, marker = seed_knowledge(tmp_path, raw=True)
+    relative = next(iter(items))
+    mirror = Path(knowledge.settings().archive_root) / 'Knowledge Markdown/Courses' / (relative + '.md')
+    text = mirror.read_bytes().decode('utf-8')
+    raw = text.replace('\n', newline).encode('utf-8')
+    mirror.write_bytes(raw)
+    state = json.loads(marker.read_text(encoding='utf-8'))
+    state['items'][relative]['mirror_hash'] = hashlib.sha256(raw).hexdigest()
+    marker.write_text(json.dumps(state), encoding='utf-8')
+    wiki = CourseWiki(knowledge)
+    assert len(wiki.snapshot()[0]['ready']) == 1
+    other_newline = '\r\n' if newline == '\n' else '\n'
+    state['items'][relative]['mirror_hash'] = hashlib.sha256(
+        text.replace('\n', other_newline).encode('utf-8')).hexdigest()
+    marker.write_text(json.dumps(state), encoding='utf-8')
+    assert wiki.snapshot()[0]['ready'] == []
 
 
 def test_warm_reads_avoid_disk_and_new_material_is_visible(tmp_path):
