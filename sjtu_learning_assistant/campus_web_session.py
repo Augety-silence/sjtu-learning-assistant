@@ -33,13 +33,17 @@ LIBRARY_SSO_ENTRY_SCRIPT = r"""
 if (!['https://libseat.sjtu.edu.cn','https://libspace.sjtu.edu.cn'].includes(location.origin)) return JSON.stringify(false);
 const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),8000);
 let stage='identity_request',httpStatus=0,serviceCode;
+const identityProbe={identity_token_present:false,identity_token_rejected:false,identity_cookie_attempted:false,stale_browser_state_cleared:false};
+const outcome=(state,extra={})=>JSON.stringify({state,...extra,probe:{...identityProbe}});
 const failed=(result,retry)=>JSON.stringify({state:'probe_failed',probe:{stage,result,http_status:httpStatus,
+  ...identityProbe,
   ...(Number.isInteger(serviceCode)&&serviceCode>=0&&serviceCode<=9999?{service_code:serviceCode}:{}),
   ...(Number.isInteger(retry)?{retry_after_seconds:retry}:{})}});
 try {
   const initialUrl=location.href;
   let token;
   try {const stored=JSON.parse(sessionStorage.getItem('userInfo')||'null');if(typeof stored?.token==='string'&&stored.token.length>0&&stored.token.length<10000)token=stored.token}catch{}
+  identityProbe.identity_token_present=!!token;
   const read=async (path,omitToken=false)=>{
     const headers={Accept:'application/json',lan:'1'};
     if(token&&!omitToken)headers.token=token;
@@ -52,35 +56,52 @@ try {
     const body=await response.text();if(body.length>65536)throw {probeResult:'invalid_response'};
     try{return JSON.parse(body)}catch{throw {probeResult:'invalid_response'}}
   };
+  identityProbe.identity_cookie_attempted=!token;
   let user=await read('/ic-web/auth/userInfo');
+  if(!token&&Number.isInteger(user?.code)&&user.code>=0&&user.code<=9999)identityProbe.identity_cookie_code=user.code;
   // 仅在明确认证失败时恢复Cookie会话；网络/格式失败不要求重新扫码。
   if(token&&[300,302,401,403].includes(user?.code)){
+    identityProbe.identity_token_rejected=true;
     await new Promise(resolve=>setTimeout(resolve,1000));
+    identityProbe.identity_cookie_attempted=true;
     user=await read('/ic-web/auth/userInfo',true);
+    if(Number.isInteger(user?.code)&&user.code>=0&&user.code<=9999)identityProbe.identity_cookie_code=user.code;
   }
   stage='identity_response';serviceCode=user?.code;
   if([0,200].includes(user?.code)&&['number','string'].includes(typeof user.data?.accNo)&&String(user.data.accNo).trim().length>0){
     if(location.href!==initialUrl)return JSON.stringify(false);
     if(typeof user.data.token!=='string'||user.data.token.length===0||user.data.token.length>=10000)
-      return JSON.stringify({state:'browser_state_failed',browser_state_updated:false,reason:'missing_token'});
+      return outcome('browser_state_failed',{browser_state_updated:false,reason:'missing_token'});
     try {
-      const fresh=JSON.stringify(user.data),previous=sessionStorage.getItem('userInfo');
-      const updated=previous!==fresh;
-      if(updated)sessionStorage.setItem('userInfo',fresh);
-      return JSON.stringify({state:'signed_in',browser_state_updated:updated});
-    } catch {return JSON.stringify({state:'browser_state_failed',browser_state_updated:false,reason:'storage_unavailable'})}
+      const fresh=JSON.stringify(user.data),previous=sessionStorage.getItem('userInfo'),previousLogin=sessionStorage.getItem('isLogin');
+      const updated=previous!==fresh||previousLogin!=='true';
+      if(previous!==fresh)sessionStorage.setItem('userInfo',fresh);
+      if(previousLogin!=='true')sessionStorage.setItem('isLogin','true');
+      return outcome('signed_in',{browser_state_updated:updated});
+    } catch {return outcome('browser_state_failed',{browser_state_updated:false,reason:'storage_unavailable'})}
   }
   if(![300,302,401,403].includes(user?.code))return failed([0,200].includes(user?.code)?'missing_identity':'invalid_response');
-  if(request?.allow_login!==true)return JSON.stringify({state:'needs_login'});
+  if(location.href!==initialUrl)return JSON.stringify(false);
+  // 只有服务器明确拒绝 token 与 Cookie 身份后，清理本业务的失效登录标记。
+  // 周期只读探测不改浏览器状态；网络/格式/限流失败也不清理。
+  if(request?.allow_login===true){
+    try {
+      const present=sessionStorage.getItem('userInfo')!==null||sessionStorage.getItem('isLogin')!==null;
+      if(present){sessionStorage.removeItem('userInfo');sessionStorage.removeItem('isLogin');identityProbe.stale_browser_state_cleared=true;}
+      token=undefined;
+    } catch {return outcome('browser_state_failed',{browser_state_updated:false,reason:'storage_unavailable'})}
+  }
+  if(request?.allow_login!==true)return outcome('needs_login');
   const params=new URLSearchParams({finalAddress:location.origin,manager:'false',consoleType:'16'});
   stage='login_address';
-  const address=await read('/ic-web/auth/address?'+params);
+  const address=await read('/ic-web/auth/address?'+params,true);
   serviceCode=address?.code;
   if(address?.code!==0||typeof address.data!=='string')return failed('invalid_response');
   const target=new URL(address.data);
   if(target.origin!==location.origin||target.pathname!=='/authcenter/toLoginPage'||target.username||target.password)return failed('invalid_response');
   // 地址只交给当前原生回调；宿主核对页面代际后才导航，避免Promise因跳转取消。
-  return JSON.stringify({state:'continuing',address:target.href});
+  if(location.href!==initialUrl)return JSON.stringify(false);
+  return outcome('continuing',{address:target.href});
 } catch(error) {return failed(error?.probeResult||(error?.name==='AbortError'?'timeout':'network_error'),error?.retry)} finally {clearTimeout(timer)}
 """
 
@@ -117,16 +138,20 @@ def sanitize_meeting_probe(value):
                    'http_error', 'invalid_response', 'rate_limited', 'timeout', 'network_error',
                    'native_error', 'browser_state_failed'},
         'native_error_domain': {'WKErrorDomain', 'NSURLErrorDomain', 'other'},
+        'shared_cookie_restore': {'pending', 'not_available', 'injected', 'failed', 'timeout'},
     }
     for key, allowed in enums.items():
         if type(value.get(key)) is str and value[key] in allowed:
             result[key] = value[key]
     for key, low, high in (('http_status', 0, 599), ('service_code', 0, 9999),
                            ('retry_after_seconds', 1, 3600), ('elapsed_ms', 0, 120000),
+                           ('identity_cookie_code', 0, 9999),
                            ('native_error_code', -100000, 100000)):
         if type(value.get(key)) is int and low <= value[key] <= high:
             result[key] = value[key]
-    for key in ('allow_login', 'callback_received', 'background_execution_enabled'):
+    for key in ('allow_login', 'callback_received', 'background_execution_enabled',
+                'identity_token_present', 'identity_token_rejected', 'identity_cookie_attempted',
+                'stale_browser_state_cleared'):
         if type(value.get(key)) is bool:
             result[key] = value[key]
     return result
@@ -142,6 +167,7 @@ def begin_meeting_probe(owner, allow_login, *, prefix='meeting'):
     setattr(owner, prefix + '_probe_started_at', time.monotonic())
     setattr(owner, prefix + '_probe', sanitize_meeting_probe(dict(stage='native_pending', result='pending',
         allow_login=allow_login, callback_received=False,
+        **({'shared_cookie_restore':getattr(owner,'library_shared_cookie_restore',None)} if prefix=='library' else {}),
         background_execution_enabled=getattr(owner, 'meeting_background_execution', False))))
     return identity
 
@@ -173,6 +199,8 @@ def finish_meeting_probe(owner, identity, output, error, *, native_timeout=False
         callback_received=not native_timeout,
         elapsed_ms=min(120000, max(0, int((time.monotonic() - getattr(owner, prefix + '_probe_started_at')) * 1000))),
         background_execution_enabled=getattr(owner, 'meeting_background_execution', False))
+    if prefix=='library' and getattr(owner,'library_shared_cookie_restore',None) is not None:
+        value['shared_cookie_restore']=owner.library_shared_cookie_restore
     clean = sanitize_meeting_probe(value)
     setattr(owner, prefix + '_probe', clean)
     delay = clean.get('retry_after_seconds', 5)

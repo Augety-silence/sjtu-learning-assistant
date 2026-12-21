@@ -1,5 +1,6 @@
 """会议室官网 SSO、独立原生上下文与只读认证等待。"""
 from copy import deepcopy
+from contextlib import contextmanager
 import ast
 import io
 import json
@@ -161,10 +162,12 @@ def test_unknown_auth_timeout_does_not_request_or_claim_empty_success(monkeypatc
     assert error.value.category=='not_ready' and 12<=clock.now<13 and not calls
 
 
-def test_server_login_failure_remains_needs_login_without_repeated_reads(monkeypatch):
-    adapter,clock,calls,opened=service(monkeypatch,lambda c:[dict(state(),auth='needs_login')],lambda n,c:dict(category='authentication'))
+def test_verified_server_login_failure_remains_needs_login_without_business_reads(monkeypatch):
+    adapter,clock,calls,opened=service(monkeypatch,lambda c:[dict(state(),auth='needs_login',
+        meeting_probe=dict(stage='needs_login',result='needs_login',callback_received=True))])
     result=adapter.dispatch('rooms',{})
-    assert result['status']=='needs_login' and len(calls)==1 and opened==[('meeting','default')]
+    assert result['status']=='needs_login' and not calls and opened==[('meeting','default')]
+    assert 12<=clock.now<13
 
 
 def test_secondary_profile_cannot_inherit_primary_login(monkeypatch):
@@ -350,3 +353,69 @@ def test_new_meeting_navigation_allows_one_probe_during_previous_page_cooldown(p
     owner.navigation_generation+=1
     resume();resume()
     assert len(pending)==2 and owner.meeting_probe['result']=='pending'
+
+def cold_meeting_service(monkeypatch,initial,profile='default',ready=True):
+    clock=Clock();monkeypatch.setattr(campus_facilities,'time',clock)
+    held=[];calls=[];opened=[]
+    @contextmanager
+    def lease(selected,**kwargs):
+        held.append(selected)
+        try:yield
+        finally:held.pop()
+    def status():
+        row=dict(profile=profile,site='meeting',phase='closed',host='',auth='unknown')
+        if clock.now<.1 or not ready:
+            if initial=='absent':return dict(states=[])
+            if initial=='old_site':row.update(site='canvas',phase='loaded',host='oc.sjtu.edu.cn',auth='signed_in')
+            if initial=='jaccount':row.update(phase='authenticating',host='jaccount.sjtu.edu.cn',auth='needs_login')
+        elif clock.now<.2:row.update(phase='opening')
+        elif clock.now<.3:pass  # 原生 closed 事件迟于父宿主乐观 opening。
+        elif clock.now<.4:row.update(phase='opening',host='scseat.sjtu.edu.cn')
+        elif clock.now<.5:row.update(phase='authenticating',host='jaccount.sjtu.edu.cn',auth='needs_login')
+        elif clock.now<.6:row.update(phase='loaded',host='scseat.sjtu.edu.cn')
+        else:row.update(phase='loaded',host='scseat.sjtu.edu.cn',auth='signed_in')
+        other='secondary' if profile=='default' else 'default'
+        return dict(states=[state(other),row])
+    def rpc(site,selected,command,**kwargs):
+        assert held==[profile] and selected==profile and clock.now>=.6
+        calls.append((site,selected,command,clock.now))
+        return dict(status='ok',items=[dict(id='TEST-ROOM',name='测试会议室')],total=1)
+    child=SimpleNamespace(status=status,profile_lease=lease,
+        open=lambda site,selected:opened.append((site,selected)),rpc=Mock(side_effect=rpc))
+    parent=SimpleNamespace(for_site=Mock(return_value=child),open=Mock())
+    return CampusFacilitiesService(lambda:parent,session=Mock()),parent,child,clock,calls,opened,held
+
+
+@pytest.mark.parametrize('profile',['default','secondary'])
+@pytest.mark.parametrize('action',['rooms','check','meeting_bookings'])
+@pytest.mark.parametrize('initial',['absent','closed','old_site','jaccount'])
+def test_meeting_first_read_waits_through_native_closed_and_sso_before_one_rpc(monkeypatch,profile,action,initial):
+    adapter,parent,child,clock,calls,opened,held=cold_meeting_service(monkeypatch,initial,profile)
+    arguments=dict(profile=profile)
+    if action=='check':arguments.update(room='TEST-ROOM',date='2026-12-21',start_time='10:00',end_time='10:30')
+    result=adapter.dispatch(action,arguments)
+    assert result['status']=='ok' and result['items'][0]['id']=='TEST-ROOM'
+    assert len(calls)==1 and calls[0][0:2]==('meeting',profile) and .6<=clock.now<1
+    assert calls[0][2]['action']==action and calls[0][2]['operation']=='facilities_request'
+    assert opened==([] if initial=='jaccount' else [('meeting',profile)]) and not held
+    parent.for_site.assert_called_once_with('meeting',profile);parent.open.assert_not_called()
+
+
+@pytest.mark.parametrize('profile',['default','secondary'])
+@pytest.mark.parametrize('initial',['absent','closed','old_site','jaccount'])
+def test_meeting_unready_timeout_never_sends_rpc_or_claims_empty_records(monkeypatch,profile,initial):
+    adapter,parent,child,clock,calls,opened,held=cold_meeting_service(monkeypatch,initial,profile,ready=False)
+    with pytest.raises(CampusWebError) as error:adapter.dispatch('rooms',dict(profile=profile))
+    assert error.value.category=='not_ready' and 12<=clock.now<13 and not calls and not held
+    assert opened==([] if initial=='jaccount' else [('meeting',profile)])
+    child.rpc.assert_not_called();parent.open.assert_not_called()
+
+
+@pytest.mark.parametrize('profile',['default','secondary'])
+@pytest.mark.parametrize('initial',['absent','closed','old_site','jaccount'])
+def test_meeting_cancelled_startup_releases_selected_profile_without_rpc(monkeypatch,profile,initial):
+    adapter,parent,child,clock,calls,opened,held=cold_meeting_service(monkeypatch,initial,profile,ready=False)
+    with pytest.raises(CampusWebError) as error:
+        adapter.dispatch('rooms',dict(profile=profile),cancel_check=lambda:clock.now>=.2)
+    assert error.value.category=='cancelled' and .2<=clock.now<1 and not calls and not held
+    child.rpc.assert_not_called();parent.open.assert_not_called()

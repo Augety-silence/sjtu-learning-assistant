@@ -1301,7 +1301,7 @@ def test_running_natural_availability_steer_keeps_target_permissions_and_shared_
                         timer['now'] = 301.0
                 return dict(status='ready', action=arguments['action'], date=target['date'],
                     verified=True, auth_verified=True, complete_verified=True,
-                    source='library_platform_api', items=[dict(target, available=True)])
+                source='library_platform_api', items=[dict(target, available=True, booking_id='5049102')])
             assert current == '就这个吧' and operation == 'library_reserve' and arguments == target
             return dict(proposal_id='running-reserve', target='campus_web', status='applied',
                 execution=dict(target, status='verified', verified=True, reserved=True,
@@ -1536,8 +1536,12 @@ def test_automatic_cancel_never_replays_unknown_or_conflicting_proposal(receipt_
 ])
 def test_automatic_cancel_does_not_turn_readonly_or_multiple_targets_into_single_write(text):
     class Campus:
-        def call(self, *args):
-            pytest.fail('只读或不唯一请求不能启动自动取消流程')
+        def call(self, operation, arguments, scope):
+            assert text.startswith('只查询') and operation == 'library_query'
+            assert arguments == dict(action='bookings', date='2030-01-02', booking_id='987654')
+            return dict(status='ready', action='bookings', date='2030-01-02',
+                verified=True, complete_verified=True, absence_verified=True,
+                booking_id='987654', items=[])
 
     class Model:
         def chat_completion(self, messages, **kwargs):
@@ -1549,7 +1553,12 @@ def test_automatic_cancel_does_not_turn_readonly_or_multiple_targets_into_single
         result = AgentLoop(Model(), ReadOnlyToolRegistry(engine, campus_web=Campus()), presets['general']).run(
             [dict(role='assistant', content='可以取消其他预约987655。'), dict(role='user', content=text)],
             user_text=text, max_tokens=500, temperature=0)
-        assert not result.tool_runs
+        if text.startswith('只查询'):
+            assert result.status == 'completed' and len(result.tool_runs) == 1
+            assert result.tool_runs[0]['tool_name'] == 'campus_library_query'
+            assert '不在记录中' in result.content and '已取消' not in result.content
+        else:
+            assert not result.tool_runs
     finally:
         engine.dispose()
 

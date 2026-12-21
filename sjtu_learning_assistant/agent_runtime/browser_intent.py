@@ -6,12 +6,14 @@ from datetime import datetime
 import re
 import time
 import uuid
+from urllib.parse import urlsplit
 
 from .campus_intent import MARKERS
 from .tools import AgentToolError
 from ..campus_web import SITES
 
 DISPLAY_TOOLS=frozenset({'campus_web_open','campus_web_status'})
+DISPLAY_WAIT_DELAYS=(0,.25,.5,1,2,4,4,4,4,4)
 SITE_MARKERS={**MARKERS,'questionnaire':r'交大问卷|问卷|wj\.sjtu\.edu\.cn',
     'transcribe':r'交大转录|转录|translate\.sjtu\.edu\.cn',
     'library_seat':r'图书馆|座位预约系统'}
@@ -60,22 +62,47 @@ def observed_contexts(status,request):
     return result
 
 
+def display_error(row):
+    quality=row.get('quality')
+    return bool(row.get('error') or isinstance(quality,dict) and
+        (quality.get('error') or quality.get('status') in ('failed','error','blocked')))
+
+
+def initial_display_address(row):
+    target=SITES.get(row.get('site'))
+    if target is None:return False
+    host=row.get('host') or '';address=row.get('url') or ''
+    # WebView可先赋值启动地址、后发导航回调；地址必须仍属本业务固定入口。
+    return (isinstance(host,str) and host in ('',urlsplit(target[1]).hostname)
+        and isinstance(address,str) and (not address or address.rstrip('/')==target[1].rstrip('/')))
+
+
+def initial_display_pending(row,expected,navigation_seen):
+    # present回执可能先于首次导航；只等待本次已显示且仍在固定启动地址的窗口。
+    return (not navigation_seen and row.get('phase')=='closed' and not display_error(row)
+        and initial_display_address(row) and bool(expected)
+        and row.get('presentation_id')==expected and row.get('presentation_requested_id')==expected
+        and row.get('surface_mode')=='window' and row.get('placement')=='detached'
+        and row.get('visibility')=='visible')
+
+
 def display_verified(row,expected):
     return (row.get('phase')=='loaded' and bool(row.get('host') or row.get('url'))
+        and not display_error(row)
         and row.get('surface_mode')=='window' and row.get('placement')=='detached'
         and row.get('visibility')=='visible' and bool(expected)
         and row.get('presentation_id')==expected and row.get('presentation_requested_id')==expected)
 
 
 def execute_browser_display(request,tools,allowed_tools,*,sleeper=time.sleep,event_callback=None,check_request=None):
-    runs=[];latest={};errors={};expected={}
+    runs=[];latest={};errors={};expected={};navigation_seen=set()
     authorized=DISPLAY_TOOLS&set(allowed_tools)&set(tools.names)
     if authorized!=DISPLAY_TOOLS:
         return '当前助手没有完整的网页打开和状态查询权限，本轮未打开窗口。','failed',runs
     def execute(name,arguments):
         started=datetime.now().astimezone().isoformat();clock=time.perf_counter()
+        if check_request:check_request()
         try:
-            if check_request:check_request()
             value=tools.execute(name,arguments,tuple(authorized))
             result=value.result
             summary=dict(value.result_summary)
@@ -98,12 +125,22 @@ def execute_browser_display(request,tools,allowed_tools,*,sleeper=time.sleep,eve
         if result.get('error'):errors[site]=result['error']
         expected[site]=result.get('presentation',{}).get('presentation_id')
     # 只等待原生回执；不重复打开，不读取DOM，不提交任何业务。
-    for delay in (0,.25,.5,1,2,4,4,4):
-        if delay:sleeper(delay)
+    for delay in DISPLAY_WAIT_DELAYS:
+        remaining=delay
+        while remaining>0:
+            if check_request:check_request()
+            interval=min(.25,remaining);sleeper(interval);remaining-=interval
         latest=execute('campus_web_status',{})
         rows=observed_contexts(latest,request)
+        navigation_seen.update(site for site,row in rows.items()
+            if row.get('phase')=='loaded' and (row.get('host') or row.get('url'))
+            and row.get('presentation_id')==expected.get(site)
+            and row.get('presentation_requested_id')==expected.get(site))
         if all(display_verified(rows.get(site,{}),expected.get(site)) for site in request.sites):break
-        if errors or latest.get('error') or any(row.get('phase') in {'failed','closed','blocked','cleared','clearing'} for row in rows.values()):break
+        if errors or latest.get('error') or any(display_error(row)
+            or row.get('phase') in {'failed','blocked','cleared','clearing'}
+            or row.get('phase')=='closed' and not initial_display_pending(row,expected.get(site),site in navigation_seen)
+            for site,row in rows.items()):break
     rows=observed_contexts(latest,request)
     completed=[site for site in request.sites if display_verified(rows.get(site,{}),expected.get(site))]
     if len(completed)==len(request.sites) and not errors:
@@ -117,7 +154,8 @@ def execute_browser_display(request,tools,allowed_tools,*,sleeper=time.sleep,eve
         row=rows.get(site,{});label=SITES[site][0]
         reason=('已显示独立窗口' if site in completed else '打开失败：'+errors[site] if site in errors
             else '未收到业务页面状态' if not row else '页面尚未加载完成' if row.get('phase')=='opening'
-            else '页面加载失败' if row.get('phase') in {'failed','closed','blocked'}
+                or initial_display_pending(row,expected.get(site),site in navigation_seen)
+            else '页面加载失败' if display_error(row) or row.get('phase') in {'failed','closed','blocked'}
             else '独立窗口尚未显示或页面地址未核实')
         parts.append(label+'：'+reason)
     return '；'.join(parts)+'。本轮没有提交预约、问卷或录音操作。','failed',runs

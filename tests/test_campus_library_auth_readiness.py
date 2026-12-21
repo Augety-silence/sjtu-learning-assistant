@@ -127,13 +127,14 @@ def test_authenticated_session_still_waits_until_reload_has_finished(tmp_path, c
     assert not opened
 
 
-def test_actual_jaccount_login_does_not_wait_or_retry(tmp_path, clock):
+def test_existing_jaccount_login_waits_bounded_without_rpc_or_navigation(tmp_path, clock):
     adapter, _, calls, opened = browser(tmp_path, clock, lambda: [
         state(phase='authenticating', host='jaccount.sjtu.edu.cn', auth='needs_login')],
         dict(status='failed', verified=False, submitted=False, category='authentication'))
-    assert_read_failure(adapter, 'authentication')
-    # 现有宿主会直接返回具体的认证失败，不触发同源接口或新的导航。
-    assert len(calls) == 1 and not opened and not clock.sleeps
+    assert_read_failure(adapter, 'not_ready')
+    # 官方 SSO 页面本身不能证明登录失效；等待现有衔接，不发 RPC 或重开网页。
+    assert not calls and not opened and clock.sleeps
+    assert 24 <= clock.now < 25
 
 
 def test_wait_timeout_is_retryable_and_does_not_claim_empty_bookings(tmp_path, clock):

@@ -80,7 +80,9 @@ def test_primo_refresh_once_and_dynamic_library_names():
 
 def test_rpc_profile_and_cancel_propagation():
     calls = []; check = lambda: False
-    web = SimpleNamespace(supported=True, status=lambda: {'states': []},
+    # 旧适配器在 open 后提供 loaded 状态但没有 auth，仍由实际 RPC 回执核验。
+    web = SimpleNamespace(supported=True, status=lambda: {'states': [dict(profile='secondary',
+        site='meeting',phase='loaded',host='scseat.sjtu.edu.cn')] if calls else []},
         open=lambda site, profile: calls.append(('open', site, profile)),
         rpc=lambda site, profile, args, **kwargs: calls.append(('rpc', site, profile, args, kwargs)) or
         {'status': 'ok', 'items': [{'id': 'A', 'name': '会议室'}], 'total': 1, 'selected_campus': {'id': '3', 'name': '主馆'}})

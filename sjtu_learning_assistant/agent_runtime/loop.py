@@ -266,6 +266,143 @@ def _library_unconfirmed_outcome(run: dict[str, Any]) -> str | None:
     return None
 
 
+def _meeting_read_failure(runs, conversation, read_start=0):
+    """完成门禁读取本轮实际业务回执；工具摘要的默认 ok 不证明查询成功。"""
+    rows = [row for row in runs[read_start:] if row.get('tool_name') == 'campus_facilities_query']
+    if not rows:
+        return '学生中心会议室查询未完成，尚未取得本轮查询结果。'
+    row = rows[-1]
+    if row.get('status') != 'ok':
+        error = str(row.get('result_summary', {}).get('error') or '')[:240]
+        return '学生中心会议室查询未完成，' + (error or '尚未取得本轮查询结果。')
+    message = next((item for item in reversed(conversation) if item.get('role') == 'tool'
+        and item.get('name') == 'campus_facilities_query' and item.get('tool_call_id') == row.get('call_id')), None)
+    try:
+        receipt = json.loads(message.get('content', '')) if message else {}
+    except (TypeError, ValueError):
+        receipt = {}
+    if (not isinstance(receipt, dict) or receipt.get('status') != 'ok' or receipt.get('error')
+            or row.get('arguments_summary', {}).get('action') not in {'rooms', 'check', 'meeting_bookings'}
+            or receipt.get('site') not in {None, 'meeting'}
+            or not isinstance(receipt.get('items'), list)):
+        detail = str(receipt.get('error') or receipt.get('message') or '')[:240] if isinstance(receipt, dict) else ''
+        return '学生中心会议室查询未完成，' + (detail or '尚未取得本轮查询结果。')
+    return None
+
+
+def _library_read_answer(runs, conversation, read_start=0, expected_action=None):
+    """只使用本轮真实 tool 回执；历史助手文字不提供预约字段或成功状态。"""
+    rows = [row for row in runs[read_start:] if row.get('tool_name') == 'campus_library_query']
+    if not rows:
+        return '本人座位预约查询未完成，尚未取得本轮可核验结果。', False
+    latest = {}
+    for row in rows:
+        latest[row.get('result_summary', {}).get('action') or row.get('arguments_summary', {}).get('action')] = row
+    failed = next((row for row in reversed(list(latest.values())) if row.get('status') != 'ok'
+        or row.get('result_summary', {}).get('verified') is not True), None)
+    if failed:
+        error = str(failed.get('result_summary', {}).get('error') or '')[:240]
+        return '图书馆查询未完成，尚未取得本轮可核验结果。' + error, False
+    matching = [row for row in rows if not expected_action or
+        (row.get('result_summary', {}).get('action') or row.get('arguments_summary', {}).get('action')) == expected_action]
+    if not matching:
+        return '本人座位预约查询未完成，本轮返回的业务范围不匹配。', False
+    row = matching[-1]
+    error = str(row.get('result_summary', {}).get('error') or '')[:240]
+    if row.get('status') != 'ok':
+        return '图书馆查询未完成，尚未取得本轮可核验结果。' + error, False
+    response, response_index = None, len(conversation)
+    row_action = row.get('result_summary', {}).get('action') or row.get('arguments_summary', {}).get('action')
+    for index in range(len(conversation) - 1, -1, -1):
+        message = conversation[index]
+        if (message.get('role') != 'tool' or message.get('name') != 'campus_library_query'
+                or message.get('tool_call_id') != row.get('call_id')):
+            continue
+        try:
+            receipt = json.loads(message.get('content', ''))
+        except (TypeError, ValueError):
+            receipt = {}
+        if isinstance(receipt, dict) and receipt.get('action') not in (None, row_action):
+            continue
+        response, response_index = message, index
+        break
+    request = next((call for m in reversed(conversation[:response_index]) if m.get('role') == 'assistant'
+        for call in m.get('tool_calls', []) if call.get('id') == row.get('call_id')), None)
+    try:
+        result = json.loads(response['content']) if response else {}
+        args = json.loads(request['function']['arguments']) if request else {}
+        if isinstance(args, dict):
+            args.update(row.get('arguments_summary', {}))
+    except (TypeError, KeyError, ValueError):
+        result, args = {}, {}
+    if (not isinstance(result, dict) or not isinstance(args, dict) or result.get('error')
+            or result.get('verified') is not True or result.get('status') != 'ready'
+            or result.get('auth_verified') is False or args.get('profile', 'default') != 'default'
+            or result.get('source', 'library_platform_api') != 'library_platform_api'):
+        detail = result.get('error') if isinstance(result, dict) else ''
+        return '图书馆查询未完成，尚未取得本轮可核验结果。' + str(detail or error)[:240], False
+    action = result.get('action') or args.get('action')
+    if expected_action and action != expected_action:
+        return '本人座位预约查询未完成，本轮返回的业务范围不匹配。', False
+    day = result.get('date') or args.get('date') or ''
+    if result.get('date') and args.get('date') and result['date'] != args['date']:
+        return '本人座位预约查询未完成，本轮返回的日期不匹配。', False
+    items = result.get('items')
+    if not isinstance(items, list):
+        return '图书馆查询未完成，本轮未返回可核验的记录列表。', False
+    if (not items and result.get('count', 0) not in (0, None)
+            or items and result.get('count') == 0):
+        return '图书馆查询未完成，本轮记录数与返回列表不一致。', False
+    if not items:
+        identity = result.get('booking_id') or args.get('booking_id')
+        slot = '–'.join(str(result.get(key) or args.get(key) or '') for key in ('start_time', 'end_time')).strip('–')
+        message = re.sub(r'[\r\n\t]+', ' ', str(result.get('message') or '')).strip()[:200]
+        text = (f'已查询{day}的本人座位预约，本次官方接口未返回记录。' if action == 'bookings' else
+            f'{slot}：{message}。' if message else '本轮官方接口未返回可用座位。')
+        if action == 'bookings' and identity and result.get('complete_verified') is True and result.get('absence_verified') is True:
+            text = f'已完整核验{day}的本人座位预约，编号{identity}不在记录中。'
+        if result.get('complete_verified') is not True:
+            text += '分页尚未完整，不能判断是否还有其他记录。'
+        return text, True
+    def clean(value):
+        return re.sub(r'[\r\n\t]+', ' ', str(value)).strip()[:100] if value is not None else ''
+    lines = []
+    for item in items[:3]:
+        if not isinstance(item, dict):
+            return '图书馆查询未完成，本轮记录格式无法核验。', False
+        date = clean(item.get('date') or result.get('date'))
+        if day and item.get('date') and item['date'] != day:
+            return '本人座位预约查询未完成，本轮记录日期不匹配。', False
+        parts = [date, clean(item.get('seat')), clean(item.get('area') or item.get('area_name'))]
+        start, end = clean(item.get('start_time')), clean(item.get('end_time'))
+        if start and end:
+            parts.append(start + '–' + end)
+        if action == 'bookings':
+            if not all((date, item.get('seat'), start, end, item.get('booking_id'))):
+                return '本轮查到预约记录，但编号、座位、日期或时段信息不完整，尚不能核实具体预约。', False
+            if args.get('booking_id') and str(item['booking_id']) != str(args['booking_id']):
+                return '本人座位预约查询未完成，本轮记录编号与查询目标不匹配。', False
+            parts.append('预约号 ' + clean(item['booking_id']))
+        state = item.get('status_label') or item.get('business_status') or item.get('booking_status')
+        labels = {'not_started': '待生效', 'approved': '审核通过', 'awaiting_review': '待审核', 'active': '生效中', 'ended': '已结束', 'cancelled': '已取消'}
+        if state:
+            parts.append(labels.get(state, clean(state)))
+        lines.append(' · '.join(part for part in parts if part))
+    heading = '本轮本人座位预约：' if action == 'bookings' else '本轮可用座位：'
+    text = heading + '\n' + '。\n'.join(lines) + '。'
+    if result.get('complete_verified') is not True or result.get('has_more') is True:
+        text += '\n仅覆盖本轮已返回记录，尚未核实全部分页。'
+    if expected_action == 'bookings':
+        availability = [row for row in rows if (row.get('result_summary', {}).get('action')
+            or row.get('arguments_summary', {}).get('action')) == 'availability']
+        if availability:
+            extra, verified = _library_read_answer(availability, conversation, expected_action='availability')
+            if not verified:
+                return extra, False
+            text += '\n' + extra
+    return text, True
+
+
 def _single_library_write_request(text: str) -> bool:
     """复合任务交给原循环继续执行；仅对明确单目标写操作省去模型总结。"""
     if re.search(r'分别|多个|(?:两|二|三|四|五|六|七|八|九|十|[2-9])\s*(?:个|条|次|场|处|组|座位)'
@@ -527,6 +664,9 @@ class AgentLoop:
         from .facilities_intent import is_facilities_request
         if {'campus_facilities_query', 'campus_library_query'} & set(self.preset.allowed_tools) and is_facilities_request(text):
             return [], []
+        from .facilities_intent import library_booking_lookup_requested
+        if library_booking_lookup_requested(text) and 'campus_library_query' in self.preset.allowed_tools:
+            return [], []  # 本人预约通过正常能力执行留痕，不被网页状态或课程预取替代。
         from ..mcp_config_assistant import config_intent
         if config_intent(text) and 'get_mcp_config' in self.tools.names:
             return [], []
@@ -702,6 +842,64 @@ class AgentLoop:
                 }
             )
         return messages, runs
+
+    def _meeting_rooms_read(self, arguments, allowed_tools, conversation, runs, event_callback):
+        """在模型前执行有界只读查询；完整真实回执供本地短答及完成门禁。"""
+        name = 'campus_facilities_query'
+        call_id = f'meeting-rooms-{len(runs) + 1}'
+        started_at = self._local_now().isoformat()
+        tool_started = time.perf_counter()
+        try:
+            execution = self.tools.execute(name, arguments, allowed_tools)
+        except AgentToolError as exc:
+            receipt = {'status': 'error', 'error': str(exc)[:240], 'category': exc.category,
+                       'retryable': exc.retryable, 'executed': False}
+            run = {'tool_name': name, 'status': 'rejected', 'arguments_summary': dict(arguments),
+                   'result_summary': dict(receipt)}
+        else:
+            receipt = execution.result
+            run = {'tool_name': name, 'status': 'ok', 'arguments_summary': execution.arguments_summary,
+                   'result_summary': dict(execution.result_summary)}
+        run.update(phase='prefetch', reason='explicit_meeting_rooms_read', call_id=call_id,
+                   started_at=started_at, created_at=self._local_now().isoformat(),
+                   duration_ms=_elapsed_ms(tool_started))
+        runs.append(run)
+        conversation.extend([
+            {'role': 'assistant', 'content': '读取学生中心会议室名单。', 'tool_calls': [
+                {'id': call_id, 'type': 'function', 'function': {
+                    'name': name, 'arguments': json.dumps(arguments, ensure_ascii=False)}}]},
+            {'role': 'tool', 'name': name, 'tool_call_id': call_id,
+             'content': json.dumps(receipt, ensure_ascii=False, separators=(',', ':'))},
+        ])
+        if event_callback is not None:
+            event_callback('tool', dict(run))
+        failure = _meeting_read_failure(runs, conversation, len(runs) - 1)
+        if failure:
+            return failure, 'failed'
+        items = receipt['items']
+        if any(not isinstance(item, dict) or not isinstance(item.get('name'), str)
+               or not item['name'].strip() for item in items):
+            return '学生中心会议室查询未完成，名单字段不完整。', 'failed'
+        def label(value):
+            return re.sub(r'[\r\n\t]+', ' ', str(value)).strip()[:100]
+        if not items:
+            content = f"学生中心会议室（{arguments['date']}）：本次查询范围内没有记录。"
+        else:
+            lines = []
+            for item in items:
+                details = []
+                if type(item.get('capacity')) is int and item['capacity'] > 0:
+                    details.append(str(item['capacity']) + '人')
+                if item.get('open_time') and item.get('close_time'):
+                    details.append(label(item['open_time']) + '–' + label(item['close_time']))
+                lines.append('- ' + label(item['name']) + ('（' + '，'.join(details) + '）' if details else ''))
+            content = f"学生中心会议室（{arguments['date']}），本次返回 {len(items)} 间：\n" + '\n'.join(lines)
+        if receipt.get('has_more'):
+            content += '\n名单还有后续分页，本次只列已返回的会议室。'
+        content += '\n来源：学生中心会议室预约系统。'
+        if receipt.get('queried_at'):
+            content += ' 查询时间：' + label(receipt['queried_at']) + '。'
+        return content, 'completed'
 
     def _call_model(
         self,
@@ -1523,6 +1721,21 @@ class AgentLoop:
             return content
 
         def finish(content, reasoning, status, steps):
+            from .facilities_intent import library_booking_lookup_requested, library_write_requested
+            if (scope.kind == 'campus_facilities' and status == 'completed'
+                    and library_write_requested(scope.query) is None
+                    and (library_booking_lookup_requested(scope.query) or any(row.get('tool_name') == 'campus_library_query'
+                         for row in runs[library_read_start:]))):
+                content, verified = _library_read_answer(runs, conversation, library_read_start,
+                    'bookings' if library_booking_lookup_requested(scope.query) else None)
+                status = 'completed' if verified else 'failed'
+            if (scope.kind == 'campus_facilities' and status == 'completed'
+                    and re.search(r'会议室|学生中心.*(?:房间|预约)|scseat\.sjtu', scope.query, re.I)
+                    and (any(row.get('tool_name') == 'campus_facilities_query' for row in runs[library_read_start:])
+                         or re.search(r'查|看|有哪些|哪些|是否可用', scope.query))):
+                failure = _meeting_read_failure(runs, conversation, library_read_start)
+                if failure:
+                    content, status = failure, 'failed'
             clarification = knowledge_route.clarification()
             if clarification and status != 'timeout':
                 content, status = clarification, 'completed'
@@ -1660,8 +1873,30 @@ class AgentLoop:
                 event_callback('steering_applied', {'messages': changes,
                                                     'request_ids': [change['request_id'] for change in changes]})
         step = 0
+        meeting_terminal = None
         while step < step_limit:
             apply_steering()
+            from .facilities_intent import meeting_rooms_query_plan
+            meeting_plan = (meeting_rooms_query_plan(scope.query, self._local_now())
+                            if scope.kind == 'campus_facilities' else None)
+            if (meeting_plan and 'campus_facilities_query' in allowed_tools
+                    and 'campus_facilities_query' in self.tools.names):
+                key = (library_read_start, scope.query)
+                if meeting_terminal is None or meeting_terminal[0] != key:
+                    if self.clock() - started > timeout_limit:
+                        return finish('学生中心会议室查询超时，本轮尚未发起查询。', None, 'timeout', step)
+                    try:
+                        if steering_control is not None:
+                            steering_control.check_request()
+                        content, status = self._meeting_rooms_read(meeting_plan, allowed_tools,
+                            conversation, runs, event_callback)
+                    except ChatSteeringInterrupt:
+                        continue
+                    meeting_terminal = (key, content, status)
+                    step += 1
+                if steering_control is not None and not steering_control.seal_if_idle():
+                    continue
+                return finish(meeting_terminal[1], None, meeting_terminal[2], step)
             terminal_fact = application_facts.terminal_answer(self.reply_language)
             if terminal_fact:
                 if steering_control is not None and not steering_control.seal_if_idle():
@@ -1845,6 +2080,21 @@ class AgentLoop:
             metadata = completion.get("response_metadata")
             truncated = isinstance(metadata, dict) and metadata.get("finish_reason") == "length"
             segment = content if isinstance(content, str) else ""
+            if not tool_calls and scope.kind == 'campus_facilities' and not finalizing:
+                from .facilities_intent import library_booking_lookup_requested, library_booking_date, library_requested_booking_ids
+                if (library_booking_lookup_requested(scope.query) and 'campus_library_query' in allowed_tools
+                        and 'campus_library_query' in self.tools.names
+                        and not any(row.get('tool_name') == 'campus_library_query' for row in runs[library_read_start:])):
+                    day = library_booking_date(scope.query, self._local_now())
+                    if day:
+                        identities = library_requested_booking_ids(scope.query)
+                        arguments = dict(action='bookings', date=day,
+                            **({'booking_id': next(iter(identities))} if len(identities) == 1 else {}))
+                        tool_calls = [dict(id=f'library-current-read-{step}', type='function', function=dict(
+                            name='campus_library_query', arguments=json.dumps(arguments, ensure_ascii=False)))]
+                        content = segment = '查询本轮本人座位预约。'
+                        if event_callback is not None:
+                            event_callback('response_reset', {})
             if scope.kind == 'shuiyuan_read' and finalizing:
                 _, has_body, _ = _community_evidence(conversation)
                 unfinished_progress = len(segment.strip()) < 100 and re.search(
@@ -1871,13 +2121,12 @@ class AgentLoop:
             if not tool_calls and scope.kind == 'campus_facilities':
                 from .facilities_intent import (library_write_requested, library_seat_booking_requested,
                     library_seat_context_requested, library_readonly_followup_requested,
-                    library_requested_booking_ids)
+                    library_requested_booking_ids, library_booking_lookup_requested)
                 write = library_write_requested(scope.query)
                 requested_ids = library_requested_booking_ids(scope.query)
                 relevant = [row for row in runs if row.get('tool_name') in {
                     'campus_library_query', 'propose_campus_library_reserve', 'propose_campus_library_cancel'}]
-                booking_read = (library_seat_booking_requested(scope.query)
-                    and bool(re.search(r'查看|查询|核实|核验|列表|我的|本人|个人|约了', scope.query)))
+                booking_read = library_booking_lookup_requested(scope.query)
                 seat_read = library_seat_context_requested(scope.query) and write is None
                 if seat_read:
                     current = scope.query.rsplit('\n当前指令：', 1)[-1].split('\n本轮用户确认：', 1)[0]
@@ -2187,6 +2436,8 @@ class AgentLoop:
                 if scope.kind == 'shuiyuan_read':
                     visible = community_answer(visible)
                 combined = "\n\n".join(reasoning_parts)[:12_000] or None
+                if scope.kind == 'campus_facilities':
+                    return finish(visible, combined, 'completed', step)
                 return AgentResult(visible, combined, "completed", step, tuple(runs))
             available_slots = max(0, MAX_CHAT_MESSAGES - len(conversation) - 1)
             if available_slots == 0:
@@ -2251,7 +2502,7 @@ class AgentLoop:
                 try:
                     arguments = self._parse_arguments(raw_arguments)
                     if scope.kind == 'campus_facilities' and name == 'campus_library_query':
-                        from .facilities_intent import library_booking_date, library_seat_booking_requested, library_write_requested
+                        from .facilities_intent import library_booking_date, library_booking_lookup_requested, library_write_requested
                         if arguments.get('action') == 'availability':
                             requested_area = _library_requested_area_alias(scope.query)
                             model_area = arguments.get('area')
@@ -2264,7 +2515,7 @@ class AgentLoop:
                                 # 用户原区域优先；保留模型ID，矛盾由官网菜单唯一校验拒绝。
                                 # 同一区域的官网完整名称保持原值，无需改写为简称。
                                 arguments['area'] = requested_area
-                        if (library_seat_booking_requested(scope.query)
+                        if (library_booking_lookup_requested(scope.query)
                                 and library_write_requested(scope.query) is None
                                 and arguments.get('action', 'bookings') == 'bookings'):
                             requested_day = library_booking_date(scope.query, self._local_now())

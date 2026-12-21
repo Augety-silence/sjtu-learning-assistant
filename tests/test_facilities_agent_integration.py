@@ -442,3 +442,230 @@ def test_natural_seat_followups_do_not_cross_new_user_subject_or_eight_message_l
     for prefix in prefixes:
         question = AgentLoop._followup_question([*prefix, dict(role='user', content=current)], current)
         assert NATURAL_SEAT_QUERY not in question
+
+
+@pytest.mark.parametrize('outcome',['rejected','needs_login','invalid','success','recovered'])
+@pytest.mark.parametrize('action',['rooms','check','meeting_bookings'])
+def test_current_meeting_query_controls_agent_completion_and_trace_state(outcome,action,monkeypatch):
+    # 隔离原模型回执门禁；确定性名单读取另有真实注册链覆盖。
+    monkeypatch.setattr('sjtu_learning_assistant.agent_runtime.facilities_intent.meeting_rooms_query_plan', lambda *args: None)
+    from sjtu_learning_assistant.campus_web import CampusWebError
+    from sjtu_learning_assistant.chat_task_state import trace_state
+    class Campus:
+        def __init__(self):self.calls=0
+        def call(self,operation,arguments,scope):
+            assert operation=='facilities_query' and arguments['action']==action
+            self.calls+=1
+            if outcome=='rejected' or outcome=='recovered' and self.calls==1:
+                raise CampusWebError('页面尚未就绪，请先打开指定平台并等待加载。',category='not_ready',
+                    retryable=outcome=='recovered')
+            if outcome=='needs_login':return dict(status='needs_login',items=[],site='meeting',message='本轮尚未完成认证。')
+            if outcome=='invalid':return dict(status='ok',items=None,site='meeting')
+            return dict(status='ok',items=[],site='meeting',total=0,read_only=True)
+    class Model:
+        calls=0
+        def chat_completion(self,messages,**kwargs):
+            self.calls+=1
+            if self.calls==1 or outcome=='recovered' and self.calls==2:
+                arguments=dict(action=action)
+                if action=='check':arguments.update(room='TEST-ROOM',date='2026-12-21',start_time='10:00',end_time='10:30')
+                return dict(content='',tool_calls=[dict(id='meeting-'+str(self.calls),type='function',
+                    function=dict(name='campus_facilities_query',arguments=json.dumps(arguments)))])
+            return dict(content='没有会议室，查询已完成。',tool_calls=[])
+    engine=create_engine('sqlite://')
+    try:
+        _,presets=PresetLoader().load();campus=Campus()
+        registry=ReadOnlyToolRegistry(engine,campus_web=campus,config_scope='meeting-read-contract')
+        question={'rooms':'图书馆先放着 看看学生中心会议室有哪些',
+            'check':'查学生中心会议室TEST-ROOM今天10:00到10:30是否可用',
+            'meeting_bookings':'查我的学生中心会议室预约'}[action]
+        result=AgentLoop(Model(),registry,presets['general']).run(
+            [dict(role='user',content=question)],user_text=question,max_tokens=500,temperature=0)
+        expected='completed' if outcome in {'success','recovered'} else 'failed'
+        assert result.status==expected and trace_state(result.status,list(result.tool_runs))==expected
+        from sjtu_learning_assistant.ai_tasks import AITaskLedger
+        from sjtu_learning_assistant.models import Base
+        Base.metadata.create_all(engine);ledger=AITaskLedger(engine)
+        task=ledger.create(dict(page_id='ai-chat',source='assistant'),model='deepseek-chat')['task']
+        ledger.start(task['id'])
+        ledger.complete(task['id'],dict(chat_result=dict(trace=dict(status=result.status,
+            tool_runs=list(result.tool_runs)),assistant_message=dict(content=result.content))))
+        persisted=ledger.get(task['id'])['task']
+        assert persisted['status']==expected and persisted['result']['chat_result']['trace']['status']==expected
+        assert campus.calls==(2 if outcome=='recovered' else 1)
+        if expected=='failed':
+            assert '查询未完成' in result.content and '没有会议室' not in result.content
+        if outcome=='recovered':assert result.tool_runs[0]['status']=='rejected'
+    finally:engine.dispose()
+
+
+def test_current_explicit_meeting_read_cannot_complete_using_old_success_without_new_query():
+    class Campus:
+        calls=0
+        def call(self,*args):
+            self.calls+=1
+            return dict(status='needs_login',items=[],site='meeting',message='本轮认证未完成。')
+    class Model:
+        def chat_completion(self,messages,**kwargs):return dict(content='没有会议室，查询已完成。',tool_calls=[])
+    engine=create_engine('sqlite://')
+    try:
+        _,presets=PresetLoader().load()
+        question='图书馆先放着 看看学生中心会议室有哪些'
+        messages=[dict(role='user',content='查看会议室'),dict(role='assistant',content='',tool_calls=[
+            dict(id='old-meeting',type='function',function=dict(name='campus_facilities_query',arguments='{"action":"rooms"}'))]),
+            dict(role='tool',name='campus_facilities_query',tool_call_id='old-meeting',content='{"status":"ok","items":[]}'),
+            dict(role='assistant',content='上轮没有会议室。'),dict(role='user',content=question)]
+        campus=Campus()
+        result=AgentLoop(Model(),ReadOnlyToolRegistry(engine,campus_web=campus),presets['general']).run(
+            messages,user_text=question,max_tokens=500,temperature=0)
+        assert result.status=='failed' and len(result.tool_runs)==1 and '查询未完成' in result.content
+        assert campus.calls==1
+    finally:engine.dispose()
+
+
+@pytest.mark.parametrize('question', [
+    '图书馆先放着 看看学生中心会议室有哪些',
+    '不要查图书馆，看看学生中心会议室有哪些',
+    '不要查图书馆 看看学生中心会议室有哪些',
+    '查学生中心会议室', '学生中心会议室有哪些',
+])
+@pytest.mark.parametrize('budget', [0, 1, 40])
+def test_meeting_rooms_read_runs_once_without_model_or_prefetch_budget(question,budget,monkeypatch):
+    from datetime import datetime,timezone
+    monkeypatch.setattr('sjtu_learning_assistant.agent_runtime.loop.PREFETCH_CHAR_BUDGET',budget)
+    class Campus:
+        calls=[]
+        def call(self,operation,arguments,scope):
+            assert operation=='facilities_query'
+            self.calls.append(dict(arguments))
+            return dict(status='ok',site='meeting',items=[dict(name='TEST-会议室1',capacity=12,
+                open_time='08:00',close_time='22:00')],total=1,date=arguments['date'],
+                queried_at='2026-12-20T01:18:00+08:00',read_only=True)
+    class Model:
+        def chat_completion(self,*args,**kwargs):pytest.fail('名单查询不应等待模型选择工具')
+    engine=create_engine('sqlite://')
+    try:
+        _,presets=PresetLoader().load();campus=Campus()
+        registry=ReadOnlyToolRegistry(engine,campus_web=campus,config_scope='meeting-explicit-read')
+        registry.now_provider=lambda:datetime(2026,12,19,17,18,tzinfo=timezone.utc)
+        events=[]
+        result=AgentLoop(Model(),registry,presets['general']).run([dict(role='user',content=question)],
+            user_text=question,max_tokens=500,temperature=0,event_callback=lambda kind,value:events.append((kind,value)))
+        assert result.status=='completed' and len(campus.calls)==1 and len(result.tool_runs)==1
+        assert campus.calls[0]==dict(action='rooms',date='2026-12-20',limit=50,page=1)
+        assert 'TEST-会议室1（12人，08:00–22:00）' in result.content and '2026-12-20' in result.content
+        assert not any(word in result.content for word in ('可预约','可用','空闲'))
+        assert result.tool_runs[0]['call_id'] and result.tool_runs[0]['phase']=='prefetch'
+        assert [kind for kind,_ in events].count('tool')==1
+    finally:engine.dispose()
+
+
+@pytest.mark.parametrize('text', [
+    '不要查会议室', '不用查会议室，看看图书馆', '打开学生中心会议室独立窗口',
+    '帮我预约学生中心会议室', '查我的会议室预约',
+    '查学生中心会议室今天10:00到10:30是否可用', '如何查询会议室',
+    '修改会议室浏览器权限配置', '查容量20人的会议室', '查TEST101会议室',
+    '查会议室2026-02-30', '查会议室下周一',
+])
+def test_meeting_rooms_plan_preserves_complex_negative_display_and_write_routes(text):
+    from datetime import datetime
+    from sjtu_learning_assistant.agent_runtime.facilities_intent import meeting_rooms_query_plan
+    assert meeting_rooms_query_plan(text,datetime(2026,12,20)) is None
+
+
+@pytest.mark.parametrize('text,expected', [('查会议室明天','2026-12-21'),
+    ('查看2026-12-22学生中心会议室','2026-12-22')])
+def test_meeting_rooms_plan_keeps_explicit_date(text,expected):
+    from datetime import datetime
+    from sjtu_learning_assistant.agent_runtime.facilities_intent import meeting_rooms_query_plan
+    assert meeting_rooms_query_plan(text,datetime(2026,12,20))['date']==expected
+
+
+def test_meeting_rooms_plan_uses_current_instruction_only():
+    from datetime import datetime
+    from sjtu_learning_assistant.agent_runtime.facilities_intent import meeting_rooms_query_plan
+    assert meeting_rooms_query_plan('查会议室\n当前指令：不要查会议室',datetime(2026,12,20)) is None
+
+
+@pytest.mark.parametrize('outcome', ['error','invalid','missing_name','empty','more'])
+def test_meeting_rooms_local_short_answer_uses_only_current_complete_receipt(outcome):
+    from sjtu_learning_assistant.campus_web import CampusWebError
+    class Campus:
+        calls=0
+        def call(self,operation,arguments,scope):
+            self.calls+=1
+            if outcome=='error':raise CampusWebError('校方服务未就绪。',category='not_ready',retryable=True)
+            return dict(status='ok',site='meeting',items=(None if outcome=='invalid' else
+                [dict(capacity=10)] if outcome=='missing_name' else [] if outcome=='empty' else
+                [dict(name='TEST-ROOM')]),has_more=outcome=='more',total=70)
+    class Model:
+        def chat_completion(self,*args,**kwargs):pytest.fail('不能让模型替代当前回执')
+    engine=create_engine('sqlite://')
+    try:
+        _,presets=PresetLoader().load();campus=Campus();question='学生中心会议室有哪些'
+        result=AgentLoop(Model(),ReadOnlyToolRegistry(engine,campus_web=campus),presets['general']).run(
+            [dict(role='user',content=question)],user_text=question,max_tokens=500,temperature=0)
+        assert campus.calls==1 and len(result.tool_runs)==1
+        assert result.status==('completed' if outcome in {'empty','more'} else 'failed')
+        if outcome=='empty':assert '本次查询范围内没有记录' in result.content
+        if outcome=='more':assert '还有后续分页' in result.content and '70 间' not in result.content
+        if result.status=='failed':assert '查询未完成' in result.content and '没有记录' not in result.content
+    finally:engine.dispose()
+
+
+def test_meeting_rooms_read_does_not_extend_preset_authorization():
+    from dataclasses import replace
+    class Captured(BaseException):pass
+    class Campus:
+        def call(self,*args):pytest.fail('未授权能力不得触达远端')
+    class Model:
+        def chat_completion(self,messages,**kwargs):
+            assert 'campus_facilities_query' not in {d['function']['name'] for d in kwargs.get('tools',[])}
+            raise Captured()
+    engine=create_engine('sqlite://')
+    try:
+        _,presets=PresetLoader().load()
+        preset=replace(presets['general'],allowed_tools=tuple(
+            name for name in presets['general'].allowed_tools if name!='campus_facilities_query'))
+        loop=AgentLoop(Model(),ReadOnlyToolRegistry(engine,campus_web=Campus()),preset)
+        with pytest.raises(Captured):
+            loop.run([dict(role='user',content='学生中心会议室有哪些')],
+                user_text='学生中心会议室有哪些',max_tokens=500,temperature=0)
+    finally:engine.dispose()
+
+
+@pytest.mark.parametrize('boundary',['idle_race','interrupt','cancel'])
+def test_meeting_rooms_read_obeys_steering_and_never_duplicates_on_idle_race(boundary):
+    from sjtu_learning_assistant.chat_steering import ChatSteeringInterrupt
+    from sjtu_learning_assistant.ai_tasks import AITaskCancelled
+    class Control:
+        checks=0;seals=0
+        def take_pending(self):return []
+        def check_request(self):
+            self.checks+=1
+            if boundary=='cancel':raise AITaskCancelled('AI任务已取消。')
+            if boundary=='interrupt' and self.checks==1:raise ChatSteeringInterrupt('新补充到达。')
+        def seal_if_idle(self):
+            self.seals+=1
+            return boundary!='idle_race' or self.seals>1
+        def finish_pending(self):return []
+    class Campus:
+        calls=0
+        def call(self,*args):
+            self.calls+=1
+            return dict(status='ok',site='meeting',items=[dict(name='TEST-ROOM')])
+    class Model:
+        def chat_completion(self,*args,**kwargs):pytest.fail('稳定读取不应走模型')
+    engine=create_engine('sqlite://')
+    try:
+        _,presets=PresetLoader().load();campus=Campus();control=Control()
+        loop=AgentLoop(Model(),ReadOnlyToolRegistry(engine,campus_web=campus),presets['general'])
+        def run():return loop.run([dict(role='user',content='学生中心会议室有哪些')],
+            user_text='学生中心会议室有哪些',max_tokens=500,temperature=0,steering_control=control)
+        if boundary=='cancel':
+            with pytest.raises(AITaskCancelled):run()
+            assert campus.calls==0
+        else:
+            result=run()
+            assert result.status=='completed' and campus.calls==1 and len(result.tool_runs)==1
+    finally:engine.dispose()

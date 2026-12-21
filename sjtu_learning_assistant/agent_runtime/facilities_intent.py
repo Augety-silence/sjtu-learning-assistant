@@ -33,9 +33,23 @@ def library_seat_booking_requested(text):
                  or _library_current_seat_requested(text)))
 
 
+def library_booking_lookup_requested(text):
+    """本人记录口语只授予查询；位置、研讨空间、配置和预约流程不混入。"""
+    if (not is_facilities_request(text) or re.search(r'研讨|会议室|library_space|libspace', text, re.I)
+            or re.search(r'借阅|借书|还书|续借|馆藏|书目', text)
+            or library_selection_requested(library_current_instruction(text))
+            or explicit_configuration_requested(text) or library_write_requested(text) is not None
+            or re.search(r'预约流程|预约规则|怎么预约|如何预约|只(?:解释|说明|设计)', text)):
+        return False
+    order = re.search(r'(?:这|那|上一|上次|刚才)(?:一)?单(?=还有|还在|预约|是否|有没有|状态|记录|有效|生效|[，。？！!?\s]|$)', text)
+    target = (library_seat_booking_requested(text) or order or re.search(r'预约号|预约编号|预约记录', text)
+              or re.search(r'(?:本人|我的|我).{0,24}(?:预约|预订|约了|订单)', text))
+    return bool(target and re.search(r'查|看|核实|核验|列表|我的|本人|个人|约了|还有没|还在|有没有|状态|记录', text))
+
+
 def library_seat_context_requested(text):
     """普通指定时段空位问题也能锚定座位业务，不授予预约权限。"""
-    return (library_seat_booking_requested(text) or
+    return (library_seat_booking_requested(text) or library_booking_lookup_requested(text) or
             is_facilities_request(text) and not re.search(r'研讨|会议室|library_space|libspace', text, re.I)
             and bool(re.search(r'座位|空位|空位置|(?<![A-Za-z0-9])b200.{0,32}中区', text, re.I))
             and bool(re.search(r'今天|今日|明天|后天|\d{4}[-年]|\d{1,2}[:：点]|\d{1,2}\s*[-–—至到]\s*\d{1,2}', text)))
@@ -185,6 +199,28 @@ def facilities_workflow_requested(text):
 def library_current_instruction(text):
     """接续时只用用户当前指令判断写授权，旧内容仅作目标语境。"""
     return re.split(r'\n(?:当前指令|追问)：', text)[-1].split('\n本轮用户确认：', 1)[0]
+
+
+def meeting_rooms_query_plan(text, local_now):
+    """明确的会议室名单查询稳定执行一次，只用当前指令和上海参考日。"""
+    current = library_current_instruction(text)
+    if (not re.search(r'会议室', current) or explicit_configuration_requested(current)
+            or re.search(r'打开|弹出|新窗口|独立窗口|侧栏|网页|浏览器|只(?:解释|说明|设计)|怎么|如何', current)):
+        return None
+    # 否定仅作用于当前子句；“图书馆先放着 看看会议室”仍是独立读取要求。
+    current = re.sub(r'(?<=\S)\s+(?=(?:查|看|列))', '，', current)
+    candidate = re.sub(r'(?:禁止|不得|不要|无需|不必|先别|别再|不用|不许|暂时不|暂不|先不)'
+                       r'[^，。！？!?；;\n]*?(?=[，。！？!?；;\n]|$)', '', current)
+    if (not re.search(r'(?:查(?:询|看)?|看(?:看|下)?|列(?:出)?).{0,24}会议室|会议室.{0,16}(?:有哪些|有什么|名单|列表)', candidate)
+            or re.search(r'预约|预订|取消|撤销|可用|空闲|空位|时段|容量|人数|筛选|编号|profile|账号', candidate, re.I)
+            or re.search(r'[A-Za-z]+\d|\d+人|容纳|设备|投影|名称|叫做', candidate)
+            or re.search(r'(?<!\d)\d{1,2}[:：点]|\d{1,2}\s*[-–—至到]\s*\d{1,2}',
+                         re.sub(r'\d{4}[-年]\d{1,2}[-月]\d{1,2}日?', '', candidate))):
+        return None
+    requested_day = library_booking_date(candidate, local_now)
+    if not requested_day:
+        return None
+    return {'action': 'rooms', 'date': requested_day, 'limit': 50, 'page': 1}
 
 
 def library_requested_booking_ids(text):

@@ -111,6 +111,7 @@ class LibraryService:
         # 原生每一步均有 watchdog；这里为一次完整恢复留出有界时间。
         deadline = time.monotonic() + 24
         resumed = False
+        awaiting_open = False
         while True:
             if cancel_check and cancel_check():
                 raise fail('图书馆查询已取消。', 'cancelled')
@@ -121,26 +122,46 @@ class LibraryService:
             if probe.get('result') == 'rate_limited':
                 raise fail('图书馆服务请求频繁，请稍后重试。', 'rate_limited', True,
                            probe.get('retry_after_seconds', 60))
-            if (state.get('site') != TARGET
-                    or state.get('phase') not in {'opening', 'loaded', 'authenticating'}
-                    or state.get('host') not in ({None, '', 'libseat.sjtu.edu.cn', 'jaccount.sjtu.edu.cn'}
-                                                if resumed else {None, '', 'libseat.sjtu.edu.cn'})):
-                return False
-            if state.get('auth') == 'signed_in' and state.get('phase') == 'loaded':
-                return True
-            if (not resumed and state.get('phase') == 'loaded'
-                    and state.get('auth') in {'unknown', 'needs_login'}
-                    and state.get('host') == 'libseat.sjtu.edu.cn'):
-                # 显式恢复一次现成 SSO 能力；不点击、不无限重启认证。
+            if (not resumed and (state.get('site') != TARGET
+                    or state.get('phase') not in {'opening', 'loaded', 'authenticating'})):
+                # 初次打开由同一次读取管理；原生 closed/缺事件仍是启动过程。
                 resumed = True
+                awaiting_open = True
                 web.open(TARGET, profile)
                 continue
-            # 旧调用适配器未提供认证状态时，保留原有接口核验路径。
-            if (state.get('auth') not in {'unknown', 'needs_login', 'signed_in'}
-                    and not (state.get('phase') == 'opening' and state.get('auth') is None)):
-                return False
+            if (not resumed and state.get('site') == TARGET
+                    and state.get('phase') in {'opening', 'loaded', 'authenticating'}
+                    and state.get('host') == 'jaccount.sjtu.edu.cn'):
+                # 同账户的官方 SSO 已在进行；等待回到业务页，不重新打开认证。
+                resumed = True
+            opening = (resumed and (not state
+                or state.get('site') == TARGET and state.get('phase') in {None, 'closed'}
+                or awaiting_open and state.get('site') != TARGET))
+            if not opening:
+                awaiting_open = False
+                if (state.get('site') != TARGET
+                        or state.get('phase') not in {'opening', 'loaded', 'authenticating'}
+                        or state.get('host') not in ({None, '', 'libseat.sjtu.edu.cn', 'jaccount.sjtu.edu.cn'}
+                                                    if resumed else {None, '', 'libseat.sjtu.edu.cn'})):
+                    return False
+                if state.get('auth') == 'signed_in' and state.get('phase') == 'loaded':
+                    return True
+                if (not resumed and state.get('phase') == 'loaded'
+                        and state.get('auth') in {'unknown', 'needs_login'}
+                        and state.get('host') == 'libseat.sjtu.edu.cn'):
+                    # 显式恢复一次现成 SSO 能力；不点击、不无限重启认证。
+                    resumed = True
+                    web.open(TARGET, profile)
+                    continue
+                # 旧调用适配器未提供认证状态时，保留原有接口核验路径。
+                if (state.get('auth') not in {'unknown', 'needs_login', 'signed_in'}
+                        and not (state.get('phase') == 'opening' and state.get('auth') is None)):
+                    return False
             if time.monotonic() >= deadline:
-                error = fail('图书馆自动登录衔接尚未完成，请稍后再试。', 'not_ready', True)
+                if (state.get('auth')=='needs_login' and state.get('host')=='libseat.sjtu.edu.cn'
+                        and probe.get('stage')=='needs_login' and probe.get('callback_received') is True):
+                    error = fail('图书馆登录已失效，请在应用中重新登录校园账户。', 'authentication')
+                else:error = fail('图书馆自动登录衔接尚未完成，请稍后再试。', 'not_ready', True)
                 if probe:error.library_probe = probe
                 raise error
             time.sleep(.1)
@@ -155,11 +176,12 @@ class LibraryService:
             return self._call_in_profile(web, profile, action, arguments, cancel_check=cancel_check)
 
     def _call_in_profile(self, web, profile, action, arguments, *, cancel_check=None):
-        state = next((row for row in web.status().get('states', []) if row.get('profile') == profile), {})
-        if state.get('site') != TARGET or state.get('phase') not in {'loaded', 'opening', 'authenticating'}:
-            web.open(TARGET, profile)
-        gate = FacilityRequestGate(web.root) if getattr(web, 'root', None) is not None else None
         read_only = action in {'bookings', 'availability', 'reconcile'}
+        if not read_only:
+            state = next((row for row in web.status().get('states', []) if row.get('profile') == profile), {})
+            if state.get('site') != TARGET or state.get('phase') not in {'loaded', 'opening', 'authenticating'}:
+                web.open(TARGET, profile)
+        gate = FacilityRequestGate(web.root) if getattr(web, 'root', None) is not None else None
         if read_only:
             self._wait_for_read_auth(web, profile, cancel_check)
 

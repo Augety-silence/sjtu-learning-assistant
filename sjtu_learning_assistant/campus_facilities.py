@@ -333,44 +333,58 @@ class CampusFacilitiesService:
         with lease(profile, cancel_check=cancel_check) if callable(lease) else nullcontext():
             deadline = time.monotonic() + 12
             resumed = False
+            awaiting_open = False
 
             def wait_auth():
-                nonlocal resumed
+                nonlocal resumed, awaiting_open
                 while True:
                     if cancel_check and cancel_check():
                         raise fail('会议室查询已取消。', 'cancelled')
                     state = next((row for row in web.status().get('states', [])
                                   if row.get('profile') == profile), {})
-                    if state.get('site') != 'meeting':
-                        return False
-                    if state.get('phase') not in {'loaded', 'opening', 'authenticating'}:
-                        return False
-                    if state.get('host') not in {None, '', 'scseat.sjtu.edu.cn', 'jaccount.sjtu.edu.cn'}:
-                        return False
-                    if state.get('auth') == 'signed_in' and state.get('phase') == 'loaded':
-                        return True
-                    if state.get('auth') is None and state.get('phase') == 'loaded':
-                        return False  # 旧宿主没有身份探测；仍以实际接口回执判定。
                     from .campus_web_session import sanitize_meeting_probe
-                    probe = sanitize_meeting_probe(state.get('meeting_probe'))
+                    probe = sanitize_meeting_probe(state.get('meeting_probe')) if state.get('site') == 'meeting' else {}
                     if probe.get('result') == 'rate_limited':
                         raise fail('会议室服务请求频繁，请稍后重试。', 'rate_limited', True,
                                    probe.get('retry_after_seconds', 60))
-                    if (not resumed and state.get('phase') == 'loaded'
-                            and state.get('auth') in {'needs_login', 'unknown'} and state.get('host') == 'scseat.sjtu.edu.cn'):
+                    if (not resumed and (state.get('site') != 'meeting'
+                            or state.get('phase') not in {'loaded', 'opening', 'authenticating'})):
                         resumed = True
+                        awaiting_open = True
                         web.open('meeting', profile)
-                    if time.monotonic() >= deadline:
-                        if state.get('auth') == 'needs_login':
+                        continue
+                    if (not resumed and state.get('site') == 'meeting'
+                            and state.get('host') == 'jaccount.sjtu.edu.cn'):
+                        resumed = True  # 同账户官方 SSO 已在进行，不重新打开。
+                    opening = (resumed and (not state
+                        or state.get('site') == 'meeting' and state.get('phase') in {None, 'closed'}
+                        or awaiting_open and state.get('site') != 'meeting'))
+                    if not opening:
+                        awaiting_open = False
+                        if (state.get('site') != 'meeting'
+                                or state.get('phase') not in {'loaded', 'opening', 'authenticating'}
+                                or state.get('host') not in {None, '', 'scseat.sjtu.edu.cn', 'jaccount.sjtu.edu.cn'}):
                             return False
-                        error = fail('会议室自动登录衔接尚未完成，请稍后再试。', 'not_ready', True)
+                        if state.get('auth') == 'signed_in' and state.get('phase') == 'loaded':
+                            return True
+                        if state.get('auth') is None and state.get('phase') == 'loaded':
+                            return False  # 旧宿主没有身份探测；仍以实际接口回执判定。
+                        if (not resumed and state.get('phase') == 'loaded'
+                                and state.get('auth') in {'needs_login', 'unknown'}
+                                and state.get('host') == 'scseat.sjtu.edu.cn'):
+                            resumed = True
+                            web.open('meeting', profile)
+                            continue
+                    if time.monotonic() >= deadline:
+                        if (state.get('host') == 'scseat.sjtu.edu.cn' and state.get('auth') == 'needs_login'
+                                and probe.get('stage') == 'needs_login' and probe.get('callback_received') is True):
+                            error = fail('会议室登录已失效，请在应用中重新登录校园账户。', 'authentication')
+                        else:
+                            error = fail('会议室自动登录衔接尚未完成，请稍后再试。', 'not_ready', True)
                         error.meeting_probe = probe
                         raise error
                     time.sleep(.1)
 
-            state = next((row for row in web.status().get('states', []) if row.get('profile') == profile), {})
-            if state.get('site') != 'meeting' or state.get('phase') not in {'loaded', 'opening', 'authenticating'}:
-                web.open('meeting', profile)
             wait_auth()
 
             def request():

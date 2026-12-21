@@ -98,14 +98,15 @@ def test_incomplete_empty_page_cannot_be_reported_as_complete_absence_or_login_f
     assert '登录' not in result.content and '没有任何预约' not in result.content
 
 
-def test_unqueried_booking_answer_does_not_claim_success():
+def test_unqueried_booking_answer_executes_low_cost_query_before_answering():
     class Model:
         def chat_completion(self, *args, **kwargs):
             return dict(content='已经查过，你没有预约。', tool_calls=[])
     campus = Campus()
     result = run_booking_question('查看我上午的图书馆座位预约', Model(), campus)
-    assert result.status == 'failed' and not campus.calls
-    assert '查询未完成' in result.content and '已经查过' not in result.content
+    assert result.status == 'completed' and len(campus.calls) == 1
+    assert campus.calls[0] == dict(action='bookings', date='2026-12-20')
+    assert '未返回记录' in result.content and '已经查过' not in result.content
 
 
 def test_reserve_repairs_unqueried_target_area_without_extra_confirmation():

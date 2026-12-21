@@ -274,7 +274,7 @@ class CampusBrowser:
         self.delegate = CampusWebDelegate.alloc().init(); self.delegate.owner = self
         self.views = {}; self.scroll_surfaces = {}; self.window = None; self.web = None; self.clearing = False; self.stopping = False
         self.phase = 'opening'
-        self.host_parent = None; self.host_container = None; self.placement = 'hidden' if controlled else 'detached'; self.auth='unknown'; self.quality={}
+        self.host_parent = None; self.host_container = None; self.placement = 'hidden' if controlled else 'detached'; self.phase='closed'; self.auth='unknown'; self.quality={}
         self.on_host_shutdown=None; self.probe_started=False
         self.automation_world = WebKit.WKContentWorld.worldWithName_('SJTU Campus Automation')
         self.automation_source = Path(__file__).with_name('campus_web_dom.js').read_text(encoding='utf-8')
@@ -319,6 +319,10 @@ class CampusBrowser:
             self.scroll_surfaces[view] = scroll
             self.web = view; self.host_container = scroll
             self.restore_session()
+            # 隐藏业务窗口也要启动只读身份生命周期；不依赖后续展示或侧栏挂载。
+            if (getattr(self,'site',None) in {'library_seat','library_space'}
+                    and not getattr(self,'probe_started',False)):
+                self.probe_started=True;AppHelper.callLater(1,self.probe_status)
             return view
         scroll = campus_scroll_surface(view, Foundation.NSMakeRect(0,0,1040,720))
         view.setNavigationDelegate_(self.delegate); view.setUIDelegate_(self.delegate)
@@ -546,35 +550,50 @@ class CampusBrowser:
     def resume_sso(self, view, remaining=40, revision=None, *, allow_login=None):
         if revision is not None and revision!=self.sso_revision:return
         if view!=self.web or self.stopping or self.clearing:return
+        if getattr(self,'library_sso_refresh_pending',None) is not None:return
         url=str(view.URL().absoluteString()) if view.URL() else ''
         parts=urlsplit(url)
         if self.site in {'library_seat','library_space','meeting'}:
-            if parts.hostname!=urlsplit(SITES[self.site][1]).hostname or getattr(self,'library_auth_probe_url',None)==url:return
+            probe_prefix = 'meeting' if self.site == 'meeting' else 'library'
+            if parts.hostname!=urlsplit(SITES[self.site][1]).hostname:return
+            if getattr(self,probe_prefix+'_probe_view',view)!=view:
+                self.library_auth_probe_url=None;self.auth='unknown'
+            if (getattr(self,'library_auth_probe_url',None)==url
+                    and getattr(self,probe_prefix+'_probe_view',view)==view):return
             site=self.site;generation=self.session_generation
             navigation=getattr(self,'navigation_generation',0);revision=self.sso_revision
             probe=(generation,navigation,revision,url)
             allow_login=self.sso_attempts.get(site,0)<1 if allow_login is None else allow_login
-            if getattr(self,'library_sso_pending',None)==probe:
+            terminal=getattr(self,'library_identity_terminal',None) if site!='meeting' else None
+            if (not allow_login and type(terminal) is dict
+                    and terminal.get('view')==view and terminal.get('page')==probe):return
+            if (getattr(self,'library_sso_pending',None)==probe
+                    and getattr(self,'library_sso_pending_view',view)==view):
                 if allow_login:self.library_sso_auto_pending=probe
                 return
             from .campus_web_session import meeting_probe_due, begin_meeting_probe, finish_meeting_probe
-            probe_prefix = 'meeting' if site == 'meeting' else 'library'
-            if not allow_login and not meeting_probe_due(self, prefix=probe_prefix) and getattr(self,probe_prefix+'_probe_page',None)==probe:return
+            if (not allow_login and not meeting_probe_due(self, prefix=probe_prefix)
+                    and getattr(self,probe_prefix+'_probe_page',None)==probe
+                    and getattr(self,probe_prefix+'_probe_view',view)==view):return
             self.library_sso_pending=probe
+            self.library_sso_pending_view=view
             self.library_sso_auto_pending=None
+            if site!='meeting':self.library_identity_terminal=None
             setattr(self,probe_prefix+'_probe_page',probe)
+            setattr(self,probe_prefix+'_probe_view',view)
             probe_identity = begin_meeting_probe(self, allow_login, prefix=probe_prefix)
-            if site == 'meeting':self.emit(self.phase,view)
+            if site=='meeting' or getattr(self,'probe_started',False):self.emit(self.phase,view)
             from .campus_web_session import LIBRARY_SSO_ENTRY_SCRIPT, MEETING_SSO_ENTRY_SCRIPT, meeting_sso_address
             sso_script = MEETING_SSO_ENTRY_SCRIPT if site == 'meeting' else LIBRARY_SSO_ENTRY_SCRIPT
             def library_checked(result,error,native_timeout=False):
                 if getattr(self,'library_sso_pending',None)!=probe:return
                 if getattr(self,probe_prefix+'_probe_identity',None) is not probe_identity:return
                 self.library_sso_pending=None
+                self.library_sso_pending_view=None
                 resume_auto=not allow_login and getattr(self,'library_sso_auto_pending',None)==probe
                 self.library_sso_auto_pending=None
                 current=view.URL()
-                if self.stopping or self.clearing or self.session_generation!=generation or getattr(self,'navigation_generation',0)!=navigation or self.sso_revision!=revision or self.site!=site or not current or str(current.absoluteString())!=url:return
+                if view!=self.web or self.stopping or self.clearing or self.session_generation!=generation or getattr(self,'navigation_generation',0)!=navigation or self.sso_revision!=revision or self.site!=site or not current or str(current.absoluteString())!=url:return
                 output={}
                 try:output=json.loads(str(result)) if error is None else {};state=output.get('state')
                 except (ValueError,AttributeError):state=None
@@ -616,6 +635,7 @@ class CampusBrowser:
                         except Exception:return
                         self.sso_attempts[site]=1
                 if state in {'signed_in','needs_login'}:
+                    if site!='meeting':self.library_identity_terminal=dict(view=view,page=probe)
                     if state=='needs_login':self.library_state_reload_key=None
                     self.library_auth_probe_url=url if state=='signed_in' else None
                     self.auth=state;self.emit(self.phase,view)
@@ -776,6 +796,78 @@ class CampusBrowser:
         AppKit.NSApp.activateIgnoringOtherApps_(True)
         self.emit(self.phase,self.web)
 
+    def refresh_library_sso(self, view):
+        """显式恢复前只注入仍在有效期内的共享主账户 Cookie；不续期或清业务数据。"""
+        if getattr(self,'library_sso_refresh_pending',None) is not None:return
+        from .campus_web_session import saved_sso_rows
+        identity=object();self.library_sso_refresh_pending=identity
+        self.library_shared_cookie_restore='pending'
+        generation=self.session_generation;navigation=self.navigation_generation;revision=self.sso_revision
+        site=self.site;profile=self.profile;login_generation=self.campus_login_generation
+        url=str(view.URL().absoluteString())
+        def current():
+            active=view.URL()
+            return (self.library_sso_refresh_pending is identity and not self.stopping and not self.clearing
+                and view==self.web and self.session_generation==generation and self.navigation_generation==navigation
+                and self.sso_revision==revision and self.site==site and self.profile==profile
+                and self.campus_login_generation==login_generation and active and str(active.absoluteString())==url)
+        def finished(result):
+            if self.library_sso_refresh_pending is not identity:return
+            valid=current();self.library_sso_refresh_pending=None
+            if not valid:return
+            self.library_shared_cookie_restore=result
+            self.resume_sso(view)
+        def apply(rows):
+            if not current():finished('failed');return
+            if not rows:finished('not_available');return
+            # 读取期间改号/清登录/替换中央记录时，旧任务不能覆盖新账户。
+            if saved_sso_rows(self.support_root,profile,login_generation)!=rows:
+                finished('failed');return
+            def inject():
+                pending=[len(rows)]
+                def injected():
+                    pending[0]-=1
+                    if pending[0]==0:finished('injected')
+                try:
+                    for row in rows:
+                        if not current():finished('failed');return
+                        properties={Foundation.NSHTTPCookieDomain:row['domain'],Foundation.NSHTTPCookiePath:row['path'],
+                            Foundation.NSHTTPCookieName:row['name'],Foundation.NSHTTPCookieValue:row['value'],
+                            Foundation.NSHTTPCookieSecure:'TRUE'}
+                        if row.get('http_only'):properties['HttpOnly']='TRUE'
+                        cookie=Foundation.NSHTTPCookie.cookieWithProperties_(properties)
+                        if cookie is None:finished('failed');return
+                        self.store.httpCookieStore().setCookie_completionHandler_(cookie,injected)
+                except Exception:finished('failed')
+            def replace(cookies):
+                if not current() or saved_sso_rows(self.support_root,profile,login_generation)!=rows:
+                    finished('failed');return
+                # host-only 与带点 domain Cookie 可能并存；只删除将被同名新 SSO Cookie 替代的旧行。
+                values={row['name']:row['value'] for row in rows}
+                matching=[cookie for cookie in cookies if str(cookie.domain()).lstrip('.')=='jaccount.sjtu.edu.cn'
+                    and str(cookie.path())=='/' and str(cookie.name()) in values]
+                changed={str(cookie.name()) for cookie in matching if str(cookie.value())!=values[str(cookie.name())]}
+                prior=[cookie for cookie in matching if str(cookie.name()) in changed]
+                remaining=[len(prior)]
+                def deleted():
+                    remaining[0]-=1
+                    if remaining[0]==0:inject()
+                try:
+                    if not prior:inject();return
+                    for cookie in prior:
+                        if not current():finished('failed');return
+                        self.store.httpCookieStore().deleteCookie_completionHandler_(cookie,deleted)
+                except Exception:finished('failed')
+            try:self.store.httpCookieStore().getAllCookies_(replace)
+            except Exception:finished('failed')
+        def read():
+            try:rows=saved_sso_rows(self.support_root,profile,login_generation)
+            except Exception:rows=[]
+            AppHelper.callAfter(apply,rows)
+        AppHelper.callLater(5,finished,'timeout')
+        try:threading.Thread(target=read,daemon=True).start()
+        except Exception:finished('failed')
+
     def open_site(self, site):
         if getattr(self, 'context', None) is not None and site != self.context:
             self.emit(self.phase, self.web)
@@ -792,9 +884,17 @@ class CampusBrowser:
                 self.library_auth_probe_url=None
                 self.library_state_reload_key=None
                 self.library_reload_proof=None
+                self.library_identity_terminal=None
                 self.auth='unknown'
             self.show_primary()
-            if recover:self.resume_sso(self.web)
+            if recover:
+                if (site in {'library_seat','library_space'} and getattr(self,'profile',None)=='default'
+                        and getattr(self,'support_root',None) is not None):
+                    # 同页一次恢复重新读取中央会话，已过期记录仍由 saved_sso_rows 拒绝。
+                    if getattr(self,'library_sso_refresh_pending',None) is None:
+                        self.sso_revision+=1
+                    self.refresh_library_sso(self.web)
+                else:self.resume_sso(self.web)
             return
         self.site=site
         self.library_reload_proof=None

@@ -161,7 +161,7 @@ def test_foreground_or_model_claim_cannot_substitute_for_window_evidence(change)
     result=invoke(campus)
     assert result.status=='failed' and '本轮没有提交' in result.content
     assert len([row for row in campus.calls if row[0]=='open'])==2
-    assert len([row for row in campus.calls if row[0]=='status'])==8
+    assert len([row for row in campus.calls if row[0]=='status'])==10
 
 
 def test_open_failure_keeps_other_context_and_does_not_retry():
@@ -196,6 +196,155 @@ def test_old_loaded_visible_surface_cannot_prove_new_present_receipt():
     stale['contexts'][1]['presentation_id']='c'*32
     result=invoke(Campus([stale]))
     assert result.status=='failed' and '交大转录' in result.content
+
+
+def initial_closed_state():
+    value=status(opening=True)
+    value['contexts'][0].update(phase='closed',host='',url='')
+    return value
+
+
+def test_first_open_waits_for_same_new_visible_blank_presentation_before_navigation():
+    campus=Campus([status(opening=True),initial_closed_state(),status(opening=True),status()])
+    result=invoke(campus)
+    assert result.status=='completed' and '已分别打开' in result.content
+    assert [args['site'] for operation,args,scope in campus.calls if operation=='open']==['questionnaire','transcribe']
+    assert len([row for row in campus.calls if row[0]=='status'])==4
+    contexts=[run['result_summary']['browser_contexts'] for run in result.tool_runs if run['tool_name']=='campus_web_status']
+    assert contexts[1][0]['phase']=='closed' and contexts[-1][0]['phase']=='loaded'
+
+
+def test_initial_blank_presentation_has_bounded_wait_and_never_counts_as_loaded():
+    campus=Campus([initial_closed_state()])
+    result=invoke(campus)
+    assert result.status=='failed' and '页面尚未加载完成' in result.content
+    assert '已分别打开' not in result.content
+    assert len([row for row in campus.calls if row[0]=='open'])==2
+    assert len([row for row in campus.calls if row[0]=='status'])==10
+
+
+@pytest.mark.parametrize('change',[
+    dict(host='example.com'),dict(url='https://wj.sjtu.edu.cn/'),
+    dict(visibility='hidden'),dict(placement='hidden'),dict(surface_mode='embedded'),
+    dict(presentation_id='c'*32),dict(presentation_requested_id='c'*32),
+    dict(quality=dict(error='navigation failed')),dict(error='native host closed'),
+])
+def test_closed_context_outside_first_navigation_exception_still_fails_immediately(change):
+    closed=initial_closed_state();closed['contexts'][0].update(change)
+    campus=Campus([closed,status()])
+    result=invoke(campus)
+    assert result.status=='failed' and len(campus.calls)==3
+
+
+def test_closed_after_this_presentation_loaded_is_a_real_close_even_without_address():
+    previous=status();previous['contexts'][1]['phase']='opening'
+    campus=Campus([previous,initial_closed_state(),status()])
+    result=invoke(campus)
+    assert result.status=='failed' and '页面加载失败' in result.content
+    assert len([row for row in campus.calls if row[0]=='status'])==2
+
+
+@pytest.mark.parametrize('site',['questionnaire','transcribe'])
+@pytest.mark.parametrize('address_kind',['host_only','url_only','host_and_url'])
+def test_first_closed_context_with_its_fixed_startup_address_waits_for_navigation(site,address_kind):
+    closed=status(opening=True)
+    row=next(row for row in closed['contexts'] if row['site']==site)
+    row.update(phase='closed',host='',url='',navigation=dict(can_go_back=False,can_go_forward=False))
+    if address_kind in {'host_only','host_and_url'}:row['host']=SITES[site][1].split('/')[2]
+    if address_kind in {'url_only','host_and_url'}:row['url']=SITES[site][1]
+    campus=Campus([closed,status(opening=True),status()])
+    result=invoke(campus)
+    assert result.status=='completed' and len(campus.calls)==5
+    assert len([call for call in campus.calls if call[0]=='open'])==2
+
+
+def test_native_first_presentation_can_be_closed_with_one_blank_and_one_assigned_startup_host():
+    closed=status(opening=True)
+    closed['contexts'][0].update(phase='closed',host='',url='')
+    closed['contexts'][1].update(phase='closed',host='translate.sjtu.edu.cn',url=SITES['transcribe'][1])
+    campus=Campus([status(opening=True),closed,status(opening=True),status()])
+    result=invoke(campus)
+    assert result.status=='completed' and len(campus.calls)==6
+    assert len([call for call in campus.calls if call[0]=='open'])==2
+
+
+@pytest.mark.parametrize('change',[
+    dict(host='translate.sjtu.edu.cn'),dict(host='wj.sjtu.edu.cn.attacker.example'),
+    dict(url='https://wj.sjtu.edu.cn/other'),dict(url='http://wj.sjtu.edu.cn/questionnaire/list'),
+    dict(url='https://user@wj.sjtu.edu.cn/questionnaire/list'),
+    dict(url='https://wj.sjtu.edu.cn/questionnaire/list?token=synthetic'),
+    dict(url='https://wj.sjtu.edu.cn/questionnaire/list#other'),
+    dict(url=SITES['transcribe'][1]),dict(host='example.com',url=SITES['questionnaire'][1]),
+])
+def test_closed_startup_exception_rejects_foreign_host_or_noncanonical_initial_url(change):
+    closed=initial_closed_state();closed['contexts'][0].update(change)
+    campus=Campus([closed,status()])
+    result=invoke(campus)
+    assert result.status=='failed' and len(campus.calls)==3
+
+
+def test_assigned_startup_address_never_overrides_a_completed_navigation_then_close():
+    loaded=status(opening=True);loaded['contexts'][0]['phase']='loaded'
+    closed=initial_closed_state();closed['contexts'][0].update(host='wj.sjtu.edu.cn',url=SITES['questionnaire'][1])
+    campus=Campus([loaded,closed,status()])
+    result=invoke(campus)
+    assert result.status=='failed' and len(campus.calls)==4
+
+
+@pytest.mark.parametrize('change',[
+    dict(phase='failed'),dict(phase='blocked'),dict(phase='clearing'),dict(phase='cleared'),
+    dict(quality=dict(status='failed')),dict(quality=dict(error='page failed')),
+])
+def test_native_failure_or_quality_error_is_not_replaced_by_later_warm_success(change):
+    failed=status();failed['contexts'][0].update(change)
+    campus=Campus([failed,status()])
+    result=invoke(campus)
+    assert result.status=='failed' and len(campus.calls)==3
+
+
+def test_delayed_first_navigation_finishes_within_bound_without_reopening():
+    campus=Campus([initial_closed_state()]*9+[status()])
+    result=invoke(campus)
+    assert result.status=='completed' and len(campus.calls)==12
+
+
+def test_wait_checks_cancellation_every_quarter_second_and_does_not_issue_later_status():
+    from sjtu_learning_assistant.agent_runtime.tools import AgentToolError
+    campus=Campus([initial_closed_state()])
+    engine=create_engine('sqlite://')
+    elapsed=0
+    def sleep(delay):
+        nonlocal elapsed
+        assert delay<=.25
+        elapsed+=delay
+    def check():
+        if elapsed>=.5:raise AgentToolError('已取消',category='cancelled')
+    try:
+        registry=ReadOnlyToolRegistry(engine,campus_web=campus,config_scope='ordinary-browser-fixture')
+        with pytest.raises(AgentToolError,match='已取消'):
+            execute_browser_display(browser_display_intent([],FIRST),registry,
+                ('campus_web_open','campus_web_status'),sleeper=sleep,check_request=check)
+        assert elapsed==.5
+        assert len([row for row in campus.calls if row[0]=='open'])==2
+        assert len([row for row in campus.calls if row[0]=='status'])==2
+    finally:engine.dispose()
+
+
+def test_first_display_wait_has_a_fixed_limit_below_twenty_four_seconds():
+    from sjtu_learning_assistant.agent_runtime.browser_intent import DISPLAY_WAIT_DELAYS
+    assert sum(DISPLAY_WAIT_DELAYS)==23.75 and len(DISPLAY_WAIT_DELAYS)==10
+
+
+def test_library_active_record_reports_effective_without_claiming_sign_in():
+    from sjtu_learning_assistant.agent_runtime.loop import _library_read_answer
+    item=dict(date='2026-12-21',seat='TEST-A-001',start_time='08:00',end_time='09:00',
+        booking_id='synthetic-booking',business_status='active',status_code=1029)
+    result=dict(status='ready',action='bookings',items=[item],date='2026-12-21',verified=True,complete_verified=True)
+    run=dict(tool_name='campus_library_query',status='ok',call_id='current-booking',
+        arguments_summary=dict(action='bookings'),result_summary=result)
+    conversation=[dict(role='tool',name='campus_library_query',tool_call_id='current-booking',content=json.dumps(result))]
+    content,verified=_library_read_answer([run],conversation,expected_action='bookings')
+    assert verified and '生效中' in content and '使用中' not in content and '已签到' not in content
 
 
 def test_native_event_pipe_marks_only_events_after_actual_present_handling():

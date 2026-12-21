@@ -5,6 +5,7 @@ import io
 import json
 from pathlib import Path
 import subprocess
+import threading
 from types import MethodType, SimpleNamespace
 from unittest.mock import Mock
 
@@ -242,7 +243,7 @@ def test_library_probe_timeout_and_old_same_url_callback_cannot_clear_new_probe(
     assert owner.auth == 'signed_in'
 
 
-def test_library_failed_probe_cooldown_expires_and_new_navigation_recovers(native, monkeypatch):
+def test_library_definitive_rejection_stays_idle_until_new_page_or_explicit_recovery(native, monkeypatch):
     now = SimpleNamespace(value=10)
     monkeypatch.setattr(campus_web_session.time, 'monotonic', lambda:now.value)
     owner = native.owner
@@ -256,6 +257,8 @@ def test_library_failed_probe_cooldown_expires_and_new_navigation_recovers(nativ
     native.pending[-1][1](json.dumps(dict(state='needs_login')), None)
     now.value = 15
     owner.resume_sso(native.view, allow_login=False)
+    assert len(native.pending) == 2
+    owner.resume_sso(native.view, allow_login=True)
     assert len(native.pending) == 3
 
 
@@ -263,7 +266,7 @@ def library_script(**case):
     code = r"""
 const vm=require('node:vm');let input='';process.stdin.on('data',x=>input+=x);process.stdin.on('end',async()=>{
 const c=JSON.parse(input),calls=[],values={};if(c.token)values.userInfo=JSON.stringify({token:c.token});
-const storage={getItem:k=>values[k]??null,setItem:(k,v)=>values[k]=v};
+const storage={getItem:k=>values[k]??null,setItem:(k,v)=>values[k]=v,removeItem:k=>delete values[k]};
 const context={location:{origin:c.origin||'https://libseat.sjtu.edu.cn',href:'https://libseat.sjtu.edu.cn/'},
 sessionStorage:storage,AbortController,setTimeout:(fn,ms)=>setTimeout(fn,ms===1000?0:ms),clearTimeout,URL,URLSearchParams,JSON,
 fetch:async(path,options)=>{calls.push({path,headers:options.headers});if(c.fetchError)throw Error(c.fetchError);
@@ -281,7 +284,7 @@ process.stdout.write(JSON.stringify({result:JSON.parse(result),calls,values}));}
 def test_library_cookie_recovery_needs_server_identity_and_syncs_only_browser_storage():
     result = library_script(token='synthetic-stale', identity=[dict(code=300),
         dict(code=0, data=dict(accNo='synthetic-identity', token='synthetic-fresh'))])
-    assert result['result'] == dict(state='signed_in', browser_state_updated=True)
+    assert {k:v for k,v in result['result'].items() if k!='probe'} == dict(state='signed_in', browser_state_updated=True)
     assert len(result['calls']) == 2 and 'token' not in result['calls'][1]['headers']
     assert 'synthetic-' not in json.dumps(result['result'])
     assert json.loads(result['values']['userInfo'])['token'] == 'synthetic-fresh'
@@ -311,3 +314,368 @@ def test_event_consumer_keeps_library_probe_only_for_library_context(tmp_path, s
     expected = dict(stage='native_timeout', result='timeout') if site.startswith('library_') else {}
     assert service.states['default'].get('library_probe', {}) == expected
     assert 'synthetic-private' not in json.dumps(service.states['default'])
+
+
+@pytest.fixture
+def refreshing_native(native, tmp_path):
+    """执行实际原生恢复方法；控制线程、主线程派发与 Cookie 回调。"""
+    owner=native.owner
+    source=Path(__file__).parents[1]/'sjtu_learning_assistant/campus_web_macos.py'
+    cls=next(node for node in ast.parse(source.read_text()).body if isinstance(node,ast.ClassDef) and node.name=='CampusBrowser')
+    method=next(node for node in cls.body if isinstance(node,ast.FunctionDef) and node.name=='refresh_library_sso')
+    namespace=owner.resume_sso.__func__.__globals__
+    jobs=[];dispatch=[];cookies=[];callbacks=[];existing=[];deleted=[]
+    namespace['threading']=SimpleNamespace(Thread=lambda target,**kwargs:SimpleNamespace(start=lambda:jobs.append(target)))
+    namespace['AppHelper'].callAfter=lambda function,*args:dispatch.append(lambda:function(*args))
+    foundation=namespace['Foundation']
+    for name in ('Domain','Path','Name','Value','Secure'):setattr(foundation,'NSHTTPCookie'+name,name.lower())
+    foundation.NSHTTPCookie=SimpleNamespace(cookieWithProperties_=lambda properties:dict(properties))
+    exec(compile(ast.Module(body=[method],type_ignores=[]),'<native-refresh-library-sso>','exec'),namespace)
+    owner.refresh_library_sso=MethodType(namespace[method.name],owner)
+    owner.support_root=tmp_path;owner.campus_login_generation=1
+    def inject(cookie,callback):cookies.append(cookie);callbacks.append(callback)
+    def delete(cookie,callback):deleted.append(cookie);callback()
+    owner.store=SimpleNamespace(httpCookieStore=lambda:SimpleNamespace(setCookie_completionHandler_=inject,
+        getAllCookies_=lambda callback:callback(existing),deleteCookie_completionHandler_=delete))
+    return SimpleNamespace(**vars(native),jobs=jobs,dispatch=dispatch,cookies=cookies,callbacks=callbacks,existing=existing,deleted=deleted)
+
+
+def test_explicit_mac_recovery_refreshes_latest_shared_cookies_once_before_identity_probe(refreshing_native,monkeypatch):
+    native=refreshing_native;owner=native.owner
+    rows=[dict(name='JAAuthCookie',domain='jaccount.sjtu.edu.cn',path='/',value='synthetic-current',secure=True,http_only=True)]
+    reader=Mock(return_value=rows)
+    monkeypatch.setattr(campus_web_session,'saved_sso_rows',reader)
+    owner.open_site(owner.site);owner.open_site(owner.site)
+    assert len(native.jobs)==1 and not native.pending and owner.library_shared_cookie_restore=='pending'
+    owner.probe_status();assert not native.pending
+    native.jobs[0]();native.dispatch[0]()
+    assert len(native.cookies)==1 and native.cookies[0]['value']=='synthetic-current' and not native.pending
+    assert reader.call_args_list[0].args==(owner.support_root,'default',1)
+    native.callbacks[0]()
+    assert owner.library_shared_cookie_restore=='injected' and len(native.pending)==1
+    assert native.pending[0][0]==dict(allow_login=True) and owner.auth=='unknown'
+    native.pending[0][1](json.dumps(dict(state='needs_login')),None)
+    assert owner.auth=='needs_login' and owner.library_probe['shared_cookie_restore']=='injected'
+    assert 'synthetic-current' not in json.dumps(owner.library_probe)
+    assert not owner.sso_attempts
+
+
+@pytest.mark.parametrize('data_changes',[dict(captured_at=0),dict(needs_login=True),dict(disabled=True),dict(generation=2)])
+def test_mac_recovery_never_injects_expired_disabled_or_changed_account_shared_cookie(refreshing_native,monkeypatch,data_changes):
+    from sjtu_learning_assistant.campus_sso import CampusSSOService
+    native=refreshing_native
+    data=dict(version=2,cookies={'JAAuthCookie':'synthetic-stale'},captured_at=200000-100,generation=1)
+    data.update(data_changes)
+    service=SimpleNamespace(lock=threading.RLock(),_read=lambda:data,clock=lambda:200000)
+    monkeypatch.setattr(campus_web_session,'saved_sso_rows',lambda root,profile,generation:
+        CampusSSOService._browser_session_rows(service,generation=generation))
+    native.owner.open_site(native.owner.site);native.jobs[0]();native.dispatch[0]()
+    assert not native.cookies and native.owner.library_shared_cookie_restore=='not_available'
+    assert len(native.pending)==1 and native.pending[0][0]==dict(allow_login=True)
+    assert data['cookies']=={'JAAuthCookie':'synthetic-stale'} and not data.get('renewed')
+
+
+@pytest.mark.parametrize('changed',['session_generation','navigation_generation','sso_revision','campus_login_generation','profile','site','url'])
+def test_mac_shared_cookie_refresh_discards_changed_context_before_injection(refreshing_native,monkeypatch,changed):
+    native=refreshing_native;owner=native.owner
+    monkeypatch.setattr(campus_web_session,'saved_sso_rows',lambda *args:[dict(name='JAAuthCookie',domain='jaccount.sjtu.edu.cn',path='/',value='synthetic-old-context',secure=True,http_only=True)])
+    owner.open_site(owner.site);native.jobs[0]()
+    if changed=='url':native.view.URL=lambda:SimpleNamespace(absoluteString=lambda:'https://libseat.sjtu.edu.cn/#new')
+    elif changed=='site':owner.site='library_space'
+    elif changed=='profile':owner.profile='secondary'
+    else:setattr(owner,changed,getattr(owner,changed)+1)
+    native.dispatch[0]()
+    assert not native.cookies and not native.pending and owner.auth=='unknown'
+    assert owner.library_sso_refresh_pending is None
+
+
+def test_mac_shared_cookie_refresh_timeout_cannot_inject_from_late_worker(refreshing_native,monkeypatch):
+    native=refreshing_native
+    monkeypatch.setattr(campus_web_session,'saved_sso_rows',lambda *args:[dict(name='JAAuthCookie',domain='jaccount.sjtu.edu.cn',path='/',value='synthetic-late',secure=True,http_only=True)])
+    native.owner.open_site(native.owner.site)
+    assert native.timers[0][0]==5
+    native.timers[0][1]()
+    assert native.owner.library_shared_cookie_restore=='timeout' and len(native.pending)==1
+    native.jobs[0]();native.dispatch[0]()
+    assert not native.cookies and len(native.pending)==1
+
+
+def test_library_probe_exposes_only_safe_identity_recovery_metadata():
+    probe=dict(identity_token_present=True,identity_token_rejected=True,identity_cookie_attempted=True,
+        identity_cookie_code=300,stale_browser_state_cleared=True,shared_cookie_restore='not_available',
+        token='synthetic-private',address='synthetic-private',userInfo={'accNo':'synthetic-private'})
+    clean=campus_web_session.sanitize_meeting_probe(probe)
+    assert len(clean)==6 and 'synthetic-private' not in json.dumps(clean)
+
+
+def test_mac_shared_cookie_record_changed_during_read_cannot_overwrite_current_login(refreshing_native,monkeypatch):
+    native=refreshing_native
+    rows=[dict(name='JAAuthCookie',domain='jaccount.sjtu.edu.cn',path='/',value='synthetic-replaced',secure=True,http_only=True)]
+    monkeypatch.setattr(campus_web_session,'saved_sso_rows',Mock(side_effect=[rows,[]]))
+    native.owner.open_site(native.owner.site);native.jobs[0]();native.dispatch[0]()
+    assert not native.cookies and native.owner.library_shared_cookie_restore=='failed'
+    assert len(native.pending)==1 and native.owner.auth=='unknown'
+
+
+def test_mac_refresh_removes_only_duplicate_sso_cookie_before_injecting_current_record(refreshing_native,monkeypatch):
+    native=refreshing_native
+    rows=[dict(name='JAAuthCookie',domain='jaccount.sjtu.edu.cn',path='/',value='synthetic-new',secure=True,http_only=True)]
+    monkeypatch.setattr(campus_web_session,'saved_sso_rows',lambda *args:rows)
+    cookie=lambda domain,name,path='/':SimpleNamespace(domain=lambda:domain,name=lambda:name,path=lambda:path,value=lambda:'synthetic-old')
+    old=cookie('.jaccount.sjtu.edu.cn','JAAuthCookie');current=cookie('jaccount.sjtu.edu.cn','JAAuthCookie')
+    native.existing.extend([old,current,cookie('libseat.sjtu.edu.cn','ic-cookie'),
+        cookie('jaccount.sjtu.edu.cn','JSESSIONID'),cookie('jaccount.sjtu.edu.cn','JAAuthCookie','/other')])
+    native.owner.open_site(native.owner.site);native.jobs[0]();native.dispatch[0]()
+    assert native.deleted==[old,current] and len(native.cookies)==1
+    assert native.cookies[0]['value']=='synthetic-new' and native.owner.auth=='unknown'
+
+
+@pytest.mark.parametrize('fault',['none','exception'])
+def test_mac_shared_cookie_injection_failure_preserves_unknown_identity(refreshing_native,monkeypatch,fault):
+    native=refreshing_native
+    rows=[dict(name='JAAuthCookie',domain='jaccount.sjtu.edu.cn',path='/',value='synthetic-valid',secure=True,http_only=True)]
+    monkeypatch.setattr(campus_web_session,'saved_sso_rows',lambda *args:rows)
+    foundation=native.owner.refresh_library_sso.__func__.__globals__['Foundation']
+    foundation.NSHTTPCookie.cookieWithProperties_=Mock(return_value=None) if fault=='none' else Mock(side_effect=RuntimeError('synthetic-private'))
+    native.owner.open_site(native.owner.site);native.jobs[0]();native.dispatch[0]()
+    assert not native.cookies and native.owner.library_shared_cookie_restore=='failed'
+    assert len(native.pending)==1 and native.owner.auth=='unknown'
+    assert 'synthetic-private' not in json.dumps(native.owner.library_probe)
+
+
+@pytest.mark.parametrize('callback_received',[False,True])
+def test_cold_read_classifies_verified_server_login_rejection_after_single_bounded_recovery(tmp_path,monkeypatch,callback_received):
+    clock=Clock();monkeypatch.setattr(campus_library,'time',clock)
+    state=dict(profile='default',site='library_seat',phase='loaded',host='libseat.sjtu.edu.cn',auth='needs_login',
+        library_probe=dict(stage='needs_login',result='needs_login',callback_received=callback_received))
+    web=SimpleNamespace(status=lambda:dict(states=[state]),open=Mock(),rpc=Mock())
+    with pytest.raises(CampusWebError) as error:LibraryService(tmp_path,lambda:web).query()
+    assert error.value.category==('authentication' if callback_received else 'not_ready')
+    assert clock.now>=24 and web.open.call_count==1
+    web.rpc.assert_not_called()
+
+
+@pytest.mark.parametrize('site',['library_seat','library_space'])
+def test_hidden_library_creation_starts_one_readonly_probe_lifecycle_before_surface_mount(site):
+    source=Path(__file__).parents[1]/'sjtu_learning_assistant/campus_web_macos.py'
+    cls=next(node for node in ast.parse(source.read_text()).body if isinstance(node,ast.ClassDef) and node.name=='CampusBrowser')
+    method=next(node for node in cls.body if isinstance(node,ast.FunctionDef) and node.name=='create_window')
+    prefs,config,view,scroll=Mock(),Mock(),Mock(),Mock();config.preferences.return_value=prefs
+    scheduled=[]
+    namespace=dict(WebKit=SimpleNamespace(WKInactiveSchedulingPolicyNone=2,
+        WKWebView=SimpleNamespace(alloc=lambda:SimpleNamespace(initWithFrame_configuration_=lambda *args:view))),
+        Foundation=SimpleNamespace(NSMakeRect=lambda *args:args),campus_scroll_surface=lambda *args:scroll,
+        AppHelper=SimpleNamespace(callLater=lambda seconds,callback,*args:scheduled.append((seconds,callback,args))))
+    exec(compile(ast.Module(body=[method],type_ignores=[]),'<hidden-library-lifecycle>','exec'),namespace)
+    owner=SimpleNamespace(controlled=True,web=None,store=object(),delegate=object(),views={},site=site,
+        scroll_surfaces={},restore_session=Mock(),probe_status=Mock(),probe_started=False,phase='closed')
+    assert namespace['create_window'](owner,config=config,show=False) is view
+    assert owner.probe_started and scheduled==[(1,owner.probe_status,())]
+    scroll.setHidden_.assert_called_once_with(True)
+    owner.restore_session.assert_called_once_with()
+    assert namespace['create_window'](owner,config=config,show=False) is view
+    assert len(scheduled)==1
+
+
+def test_hidden_continuing_without_finish_starts_readonly_identity_probe_and_publishes_pending(native):
+    owner=native.owner;owner.probe_started=True;owner.sso_attempts[owner.site]=1
+    owner.library_probe=dict(stage='continuing',result='continuing',elapsed_ms=49,allow_login=True,callback_received=True)
+    observed=[];owner.emit=lambda *args:observed.append(dict(owner.library_probe))
+    owner.probe_status()
+    assert len(native.pending)==1 and native.pending[0][0]==dict(allow_login=False)
+    assert observed[-1]['stage']=='native_pending' and observed[-1]['callback_received'] is False
+    native.pending[0][1](json.dumps(dict(state='needs_login',probe=dict(identity_cookie_attempted=True,identity_cookie_code=300))),None)
+    assert owner.auth=='needs_login' and observed[-1]['stage']=='needs_login'
+    for _ in range(3):owner.probe_status()
+    assert len(native.pending)==1
+    native.view.loadRequest_.assert_not_called();native.view.reload.assert_not_called()
+
+
+@pytest.mark.parametrize('phase',['closed','clearing','cleared','failed'])
+def test_hidden_closed_or_unready_library_loop_never_sends_identity_request(native,phase):
+    native.owner.probe_started=True;native.owner.phase=phase
+    native.owner.probe_status()
+    assert not native.pending
+    native.view.loadRequest_.assert_not_called()
+
+
+def test_stopped_hidden_library_loop_does_not_reschedule(native):
+    native.owner.probe_started=True;native.owner.stopping=True
+    native.owner.probe_status()
+    assert not native.pending and not native.timers
+
+
+@pytest.mark.parametrize('changed',['session_generation','navigation_generation','sso_revision','url','replace'])
+def test_terminal_hidden_identity_is_not_reused_after_context_changes(native,changed):
+    owner=native.owner;owner.probe_started=True
+    owner.resume_sso(native.view,allow_login=False)
+    native.pending[0][1](json.dumps(dict(state='needs_login')),None)
+    owner.probe_status();assert len(native.pending)==1
+    if changed=='url':native.view.URL=lambda:SimpleNamespace(absoluteString=lambda:'https://libseat.sjtu.edu.cn/#new')
+    elif changed=='replace':owner.web=SimpleNamespace(**vars(native.view),view_identity=object())
+    else:setattr(owner,changed,getattr(owner,changed)+1)
+    owner.probe_status()
+    assert len(native.pending)==2 and native.pending[1][0]==dict(allow_login=False)
+    native.view.loadRequest_.assert_not_called()
+
+
+def test_replaced_hidden_view_cannot_publish_old_identity_callback(native):
+    owner=native.owner;owner.probe_started=True
+    owner.resume_sso(native.view,allow_login=False)
+    original_probe=dict(owner.library_probe)
+    owner.web=SimpleNamespace(**vars(native.view),view_identity=object())
+    native.pending[0][1](json.dumps(dict(state='signed_in',browser_state_updated=False)),None)
+    assert owner.auth=='unknown' and owner.library_probe==original_probe
+    assert getattr(owner,'library_identity_terminal',None) is None
+
+
+def test_replaced_hidden_view_never_coalesces_with_old_same_url_pending_probe(native):
+    owner=native.owner;owner.probe_started=True
+    owner.resume_sso(native.view,allow_login=False)
+    replacement=SimpleNamespace(**vars(native.view),view_identity=object());owner.web=replacement
+    owner.resume_sso(replacement,allow_login=False)
+    assert len(native.pending)==2
+    native.pending[0][1](json.dumps(dict(state='signed_in',browser_state_updated=False)),None)
+    assert owner.auth=='unknown' and owner.library_sso_pending_view==replacement
+    native.pending[1][1](json.dumps(dict(state='signed_in',browser_state_updated=False)),None)
+    assert owner.auth=='signed_in' and owner.library_sso_pending_view is None
+
+
+def test_replaced_hidden_view_does_not_inherit_old_verified_url(native):
+    owner=native.owner;owner.probe_started=True
+    owner.resume_sso(native.view,allow_login=False)
+    native.pending[0][1](json.dumps(dict(state='signed_in',browser_state_updated=False)),None)
+    owner.web=SimpleNamespace(**vars(native.view),view_identity=object())
+    owner.probe_status()
+    assert len(native.pending)==2 and native.pending[1][0]==dict(allow_login=False)
+    assert owner.auth=='unknown' and owner.library_auth_probe_url is None
+
+
+def boot_read_service(tmp_path,monkeypatch,initial,profile='default',ready=True):
+    """重放启动事件滞后：乐观opening之后仍可能收到原生closed。"""
+    clock=Clock();monkeypatch.setattr(campus_library,'time',clock)
+    opened=[];calls=[];held=[]
+    @contextmanager
+    def lease(selected,**kwargs):
+        held.append(selected)
+        try:yield
+        finally:held.pop()
+    def status():
+        row=dict(profile=profile,site='library_seat',host='libseat.sjtu.edu.cn',phase='closed',auth='unknown',
+            session=dict(cached_cookies=19,encrypted=True))
+        if clock.now<.1 or not ready:
+            if initial=='absent':return dict(states=[])
+            if initial=='old_site':row.update(site='portal',phase='loaded',host='my.sjtu.edu.cn',auth='signed_in')
+        elif clock.now<.2:row.update(phase='opening',host='')
+        elif clock.now<.4:pass
+        elif clock.now<.6:row.update(phase='opening')
+        elif clock.now<.8:row.update(phase='authenticating',host='jaccount.sjtu.edu.cn',auth='needs_login')
+        elif clock.now<.9:row.update(phase='loaded')
+        else:row.update(phase='loaded',auth='signed_in')
+        return dict(states=[row])
+    def rpc(site,selected,command,**kwargs):
+        assert held==[profile] and selected==profile
+        assert clock.now>=.9 and status()['states'][0]['auth']=='signed_in'
+        calls.append((site,selected,command,clock.now))
+        return dict(status='ready',verified=True,auth_verified=True,items=[dict(booking_id='1234567')])
+    web=SimpleNamespace(status=status,profile_lease=lease,rpc=Mock(side_effect=rpc),
+        open=lambda site,selected:opened.append((site,selected)))
+    return LibraryService(tmp_path,lambda:web),web,clock,opened,calls,held
+
+
+@pytest.mark.parametrize('initial',['absent','closed','old_site'])
+@pytest.mark.parametrize('profile',['default','secondary'])
+@pytest.mark.parametrize('action',['bookings','availability','reconcile'])
+def test_one_cold_read_waits_through_closed_and_sso_without_early_rpc_or_second_open(tmp_path,monkeypatch,initial,profile,action):
+    service,web,clock,opened,calls,held=boot_read_service(tmp_path,monkeypatch,initial,profile)
+    result=service._call(profile,action,dict(date='2026-12-21',booking_id='1234567',start_time='10:00',end_time='10:30'))
+    assert result['status']=='ready' and result['verified'] and result['auth_verified']
+    assert result['items']==[dict(booking_id='1234567')]
+    assert len(calls)==1 and calls[0][0:2]==('library_seat',profile) and calls[0][3]>=.9
+    assert opened==[('library_seat',profile)] and not held
+    assert calls[0][2]['action']==action
+
+
+@pytest.mark.parametrize('initial',['absent','closed'])
+def test_cold_absent_or_closed_timeout_never_sends_business_rpc_or_claims_empty(tmp_path,monkeypatch,initial):
+    service,web,clock,opened,calls,held=boot_read_service(tmp_path,monkeypatch,initial,ready=False)
+    with pytest.raises(CampusWebError) as error:service.query()
+    assert error.value.category=='not_ready' and 24<=clock.now<25
+    assert opened==[('library_seat','default')] and not calls and not held
+    web.rpc.assert_not_called()
+
+
+def test_cold_closed_cancellation_releases_profile_without_business_rpc(tmp_path,monkeypatch):
+    service,web,clock,opened,calls,held=boot_read_service(tmp_path,monkeypatch,'closed',ready=False)
+    with pytest.raises(CampusWebError) as error:service.query(cancel_check=lambda:clock.now>=.2)
+    assert error.value.category=='cancelled' and .2<=clock.now<1
+    assert opened==[('library_seat','default')] and not calls and not held
+    web.rpc.assert_not_called()
+
+
+def existing_sso_read_service(tmp_path,monkeypatch,profile='default',ready=True,phase='authenticating'):
+    """查询开始前同目标窗口已跳到官方 SSO，不由本次查询重新打开。"""
+    clock=Clock();monkeypatch.setattr(campus_library,'time',clock)
+    held=[];calls=[]
+    @contextmanager
+    def lease(selected,**kwargs):
+        held.append(selected)
+        try:yield
+        finally:held.pop()
+    def status():
+        row=dict(profile=profile,site='library_seat',phase=phase,
+            host='jaccount.sjtu.edu.cn',auth='needs_login')
+        if ready and clock.now>=.2:row.update(phase='loaded',host='libseat.sjtu.edu.cn',auth='unknown')
+        if ready and clock.now>=.4:row['auth']='signed_in'
+        # 另一账户已经就绪也不能代替所选账户的 SSO。
+        other='secondary' if profile=='default' else 'default'
+        return dict(states=[dict(profile=other,site='library_seat',phase='loaded',
+            host='libseat.sjtu.edu.cn',auth='signed_in'),row])
+    def rpc(site,selected,command,**kwargs):
+        assert held==[profile] and selected==profile and clock.now>=.4
+        calls.append((site,selected,command,clock.now))
+        return dict(status='ready',verified=True,auth_verified=True,items=[dict(booking_id='1234567')])
+    web=SimpleNamespace(status=status,profile_lease=lease,open=Mock(),rpc=Mock(side_effect=rpc))
+    return LibraryService(tmp_path,lambda:web),web,clock,calls,held
+
+
+@pytest.mark.parametrize('profile',['default','secondary'])
+@pytest.mark.parametrize('action',['bookings','availability','reconcile'])
+@pytest.mark.parametrize('phase',['opening','loaded','authenticating'])
+def test_existing_official_sso_read_waits_for_selected_account_and_sends_one_rpc_without_open(tmp_path,monkeypatch,profile,action,phase):
+    service,web,clock,calls,held=existing_sso_read_service(tmp_path,monkeypatch,profile,phase=phase)
+    result=service._call(profile,action,{})
+    assert result['status']=='ready' and result['verified'] and result['auth_verified']
+    assert result['items']==[dict(booking_id='1234567')]
+    assert .4<=clock.now<1 and len(calls)==1 and calls[0][0:2]==('library_seat',profile)
+    assert calls[0][2]['action']==action and not held
+    web.open.assert_not_called();web.rpc.assert_called_once()
+
+
+@pytest.mark.parametrize('profile',['default','secondary'])
+@pytest.mark.parametrize('action',['bookings','availability','reconcile'])
+def test_existing_official_sso_timeout_never_opens_or_sends_business_rpc(tmp_path,monkeypatch,profile,action):
+    service,web,clock,calls,held=existing_sso_read_service(tmp_path,monkeypatch,profile,ready=False)
+    with pytest.raises(CampusWebError) as error:service._call(profile,action,{})
+    assert error.value.category=='not_ready' and 24<=clock.now<25 and not calls and not held
+    web.open.assert_not_called();web.rpc.assert_not_called()
+
+
+@pytest.mark.parametrize('profile',['default','secondary'])
+@pytest.mark.parametrize('action',['bookings','availability','reconcile'])
+def test_existing_official_sso_cancel_releases_profile_without_open_or_business_rpc(tmp_path,monkeypatch,profile,action):
+    service,web,clock,calls,held=existing_sso_read_service(tmp_path,monkeypatch,profile,ready=False)
+    with pytest.raises(CampusWebError) as error:
+        service._call(profile,action,{},cancel_check=lambda:clock.now>=.2)
+    assert error.value.category=='cancelled' and .2<=clock.now<1 and not calls and not held
+    web.open.assert_not_called();web.rpc.assert_not_called()
+
+
+@pytest.mark.parametrize('host',['example.com','jaccount.sjtu.edu.cn.example.com','libspace.sjtu.edu.cn'])
+def test_existing_sso_wait_does_not_accept_other_hosts(tmp_path,monkeypatch,host):
+    clock=Clock();monkeypatch.setattr(campus_library,'time',clock)
+    web=SimpleNamespace(status=lambda:dict(states=[dict(profile='default',site='library_seat',
+        phase='authenticating',host=host,auth='needs_login')]),open=Mock(),rpc=Mock())
+    assert LibraryService(tmp_path,lambda:web)._wait_for_read_auth(web,'default') is False
+    assert clock.now==0
+    web.open.assert_not_called();web.rpc.assert_not_called()
