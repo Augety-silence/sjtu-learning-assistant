@@ -45,6 +45,7 @@
   animation: ls-byte-hop 1.25s cubic-bezier(.45, 0, .55, 1) infinite;
   animation-delay: calc(var(--ls-byte-index, 0) * -150ms);
 }
+.learning-scenes[data-transition='sliding'] .ls-mini-bar { animation: ls-card-beat 400ms cubic-bezier(.22, 1, .36, 1) both; }
 .learning-scenes .ls-mini[data-layout='document'] { padding-left: 22px; }
 .learning-scenes .ls-mini[data-layout='document'] .ls-mini-mark { border: 0; height: 2px; border-radius: 0; background: #999; }
 .learning-scenes .ls-mini[data-layout='assignment'] .ls-mini-row:last-child { color: var(--ls-ink); }
@@ -73,6 +74,7 @@
 .learning-scenes ::selection { color: #fff; background: var(--ls-ink); }
 .learning-scenes button:active:not(:disabled), .learning-scenes .ls-view:active { transform: scale(.98); }
 @keyframes ls-byte-hop { 0%, 100% { transform: translateY(2px); opacity: .35; } 45% { transform: translateY(-3px); opacity: .75; } 70% { transform: translateY(0); opacity: .55; } }
+@keyframes ls-card-beat { 0%, 100% { transform: translateY(0); } 45% { transform: translateY(-4px); } }
 @media (hover: hover) and (pointer: fine) {
   .story-shell .learning-scenes .ls-dot:hover { background: #eee; }
   .learning-scenes .ls-arrow:hover, .learning-scenes .ls-view:hover { color: var(--ls-ink); background: #eee; }
@@ -97,6 +99,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .learning-scenes .ls-mini-bar { animation: none; transform: none; }
+  .learning-scenes[data-transition='sliding'] .ls-mini-bar { animation: none; transform: none; }
   .learning-scenes .ls-byte { animation: none; transform: none; opacity: .55; }
   .learning-scenes button:active:not(:disabled), .learning-scenes .ls-view:active { transform: none; }
 }

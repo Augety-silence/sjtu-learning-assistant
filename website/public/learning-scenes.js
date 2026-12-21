@@ -59,6 +59,8 @@
   function reasons(state) { return visualReasons(state); }
   function save(state) { memory.slots.set(state.key, { sceneId: SCENES[state.index].id, index: state.index, step: 0, auto: true }); }
   function cancelMotion(state) {
+    delete state.region.dataset.transition;
+    state.motion = null;
     state.animations.splice(0).forEach(animation => animation.cancel());
     state.oldSlide?.remove(); state.oldSlide = null;
     if (state.slide) state.track.replaceChildren(state.slide);
@@ -102,20 +104,35 @@
     state.view.href = '#' + scene.module; state.view.dataset.module = scene.module; state.view.dataset.scene = scene.scene;
     state.view.setAttribute('aria-label', '查看功能：' + scene.title); schedule(state);
   }
-  function animate(state, oldSlide, direction) {
+  function animate(state, oldSlide, direction, waveTime) {
     if (!oldSlide || visualReasons(state).length || !state.track.animate) return;
     state.oldSlide = oldSlide; oldSlide.setAttribute('aria-hidden', 'true'); oldSlide.setAttribute('inert', '');
     if (direction > 0) state.track.replaceChildren(oldSlide, state.slide); else state.track.replaceChildren(state.slide, oldSlide);
+    if (typeof waveTime === 'number' && Number.isFinite(waveTime)) {
+      [oldSlide, state.slide].forEach(slide => {
+        slide.querySelectorAll('.ls-byte').forEach(byte => {
+          byte.getAnimations?.().filter(item => item.animationName === 'ls-byte-hop').forEach(item => { item.currentTime = waveTime; });
+        });
+      });
+    }
+    state.region.dataset.transition = 'sliding';
     const frames = direction > 0 ? [{ transform: 'translateX(0)' }, { transform: 'translateX(-100%)' }] : [{ transform: 'translateX(-100%)' }, { transform: 'translateX(0)' }];
-    const animation = state.track.animate(frames, { duration: 400, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'both' }); state.animations.push(animation);
-    animation.onfinish = () => { oldSlide.remove(); state.oldSlide = null; animation.oncancel = null; state.animations = state.animations.filter(item => item !== animation); animation.cancel(); };
-    animation.oncancel = () => { oldSlide.remove(); state.oldSlide = null; state.animations = state.animations.filter(item => item !== animation); };
+    const animation = state.track.animate(frames, { duration: 400, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'both' }); state.animations.push(animation); state.motion = animation;
+    const settle = () => {
+      if (state.motion === animation) { delete state.region.dataset.transition; state.motion = null; }
+      oldSlide.remove(); if (state.oldSlide === oldSlide) state.oldSlide = null;
+      state.animations = state.animations.filter(item => item !== animation);
+    };
+    animation.onfinish = () => { settle(); animation.oncancel = null; animation.cancel(); };
+    animation.oncancel = settle;
   }
   function selectScene(state, index, manual = true, direction) {
     if (stopped || !Number.isInteger(index) || index < 0 || index >= SCENES.length) return false;
-    const oldIndex = state.index; cancelMotion(state); const oldSlide = state.slide;
+    const oldIndex = state.index;
+    const waveTime = state.slide?.querySelector('.ls-byte')?.getAnimations?.().find(item => item.animationName === 'ls-byte-hop')?.currentTime;
+    cancelMotion(state); const oldSlide = state.slide;
     state.index = index; state.message = ''; paint(state, manual);
-    if (oldIndex !== index) animate(state, oldSlide, direction || (index > oldIndex ? 1 : -1)); return true;
+    if (oldIndex !== index) animate(state, oldSlide, direction || (index > oldIndex ? 1 : -1), waveTime); return true;
   }
   function openDemo(state, event) {
     if (event.button > 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;

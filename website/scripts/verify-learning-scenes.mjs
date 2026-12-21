@@ -139,10 +139,36 @@ await check('400ms轨道横滑方向相反，正文立即可读与副本隔离',
   assert.equal(backward.frames[0].transform, 'translateX(-100%)'); assert.equal(backward.frames.at(-1).transform, 'translateX(0)');
   assert.notEqual(backward.frames.map(frame => frame.transform).join(' '), transform); backward.finish(); assert.equal(f.host('welcome').querySelectorAll('.ls-slide').length, 1);
 });
+await check('横滑继承短块相位并同步400ms起伏，结束及中断清状态', f => {
+  const waves = new WeakMap();
+  f.w.Element.prototype.getAnimations = function () {
+    if (!this.classList.contains('ls-byte')) return [];
+    if (!waves.has(this)) waves.set(this, { animationName: 'ls-byte-hop', currentTime: 0 });
+    return [waves.get(this)];
+  };
+  liveSlide(f).querySelectorAll('.ls-byte').forEach(byte => { byte.getAnimations()[0].currentTime = 875; });
+  f.api.select('reading', f.host('welcome'));
+  assert.equal(region(f).dataset.transition, 'sliding');
+  for (const byte of liveSlide(f).querySelectorAll('.ls-byte')) assert.equal(byte.getAnimations()[0].currentTime, 875);
+  assert.match(css, /data-transition='sliding'[^}]*ls-card-beat 400ms/);
+  assert.equal(f.motionCalls.at(-1).options.duration, 400);
+  finishAll(f); assert.equal(region(f).dataset.transition, undefined);
+  f.api.select('artwork', f.host('welcome')); f.hidden(true);
+  assert.equal(region(f).dataset.transition, undefined); assert.equal(f.animations.size, 0);
+  f.hidden(false); f.media.set(true); f.api.select('settings', f.host('welcome'));
+  assert.equal(region(f).dataset.transition, undefined); assert.equal(f.animations.size, 0);
+});
+await check('旧取消回调迟到不清除新横滑与律动状态', f => {
+  f.api.select('reading', f.host('welcome')); const old = f.motionCalls.at(-1), lateCancel = old.oncancel;
+  f.api.select('artwork', f.host('welcome')); const current = f.motionCalls.at(-1);
+  lateCancel(); assert.equal(region(f).dataset.transition, 'sliding'); assert.equal(f.state('welcome').animationCount, 1);
+  assert.equal(current.cancelled, false); assert.equal(f.host('welcome').querySelectorAll('.ls-slide').length, 2);
+  finishAll(f); assert.equal(region(f).dataset.transition, undefined); assert.equal(f.host('welcome').querySelectorAll('.ls-slide').length, 1);
+});
 await check('快速连续翻片每位置至多一个WAAPI，打断清理旧副本', f => {
-  for (let index = 1; index <= 30; index++) { f.api.select(ids[index % ids.length], f.host('welcome')); assert.ok(f.state('welcome').animationCount <= 1); assert.ok(f.host('welcome').querySelectorAll('.ls-slide').length <= 2); }
+  for (let index = 1; index <= 30; index++) { f.api.select(ids[index % ids.length], f.host('welcome')); assert.ok(f.state('welcome').animationCount <= 1); assert.ok(f.host('welcome').querySelectorAll('.ls-slide').length <= 2); assert.equal(region(f).dataset.transition, 'sliding'); }
   assert.equal(f.motionCalls.slice(0, -1).every(animation => animation.cancelled), true); finishAll(f);
-  assert.equal(f.host('welcome').querySelectorAll('.ls-slide').length, 1); assert.equal(f.animations.size, 0);
+  assert.equal(f.host('welcome').querySelectorAll('.ls-slide').length, 1); assert.equal(f.animations.size, 0); assert.equal(region(f).dataset.transition, undefined);
 });
 await check('重复选择同卡无多余动画，未知ID不改状态', f => {
   finishAll(f); const before = f.motionCalls.length; assert.equal(f.api.select('prepare', f.host('welcome')), true); assert.equal(f.motionCalls.length, before);

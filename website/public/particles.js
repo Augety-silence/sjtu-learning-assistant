@@ -15,7 +15,7 @@
   var MAX_PARTICLES = 880, MAX_WAVES = 8, STRIDE = 10, POINTS = 20;
   var style = null, headerHeight = 0;
   var colors = ['rgba(23,23,23,.38)', 'rgba(65,65,65,.28)', 'rgba(115,115,115,.24)', 'rgba(255,255,255,.6)'];
-  var lineColors = ['rgba(23,23,23,.08)', 'rgba(70,70,70,.06)', 'rgba(115,115,115,.045)', 'rgba(115,115,115,.04)'];
+  var lineColors = ['rgba(23,23,23,.14)', 'rgba(70,70,70,.105)', 'rgba(115,115,115,.075)', 'rgba(115,115,115,.065)'];
   var ALPHA_STEPS = 7, FLOW_CELL = 16;
 
   function on(target, event, handler, options) {

@@ -410,7 +410,23 @@
       "status": "in_progress",
       "test_status": "passed",
       "passes": true,
-      "test_output": "更新35项组件回归与JS语法通过；云端候选无暂停按钮，hover/focus下reading→assignment自动切换，24块/220px、上下动效、稳定布局、玻璃、四下载白字及问卷进入返回无残留提示通过。六尺寸13片CSS投影无漂移/越界，非真机触控。待部署。"
+      "test_output": "更新35项组件回归与JS语法通过；云端候选无暂停按钮，hover/focus下reading→assignment自动切换，24块/220px、上下动效、稳定布局、玻璃、四下载白字及问卷进入返回无残留提示通过。六尺寸13片CSS投影无漂移/越界，非真机触控。待部署。 9008085的Actions50736405863完整检查及部署success；后续同步律动和加深流线候选继承该改动，正式综合回读待完成。"
+    },
+    {
+      "id": "site-wave-and-lines-20261221",
+      "category": "ui",
+      "priority": 1,
+      "description": "新旧片短块同步律动，贯穿墨流与章节线加深",
+      "steps": [
+        "换DOM前保留相位，双方在400ms内同步轻抬落回",
+        "清理完成及中断，迟到回调不影响新状态",
+        "加深中性线色且保留宽度/路径/正文避让",
+        "行为与真实候选核验后正式部署回读"
+      ],
+      "status": "in_progress",
+      "test_status": "passed",
+      "passes": true,
+      "test_output": "37项相册、4组粒子和38项章节回归通过。云端候选新旧相位差0、整组起伏与横滑同步、结束及快速切片清理、位置稳定、24块/无暂停保留。章节线opacity.2/宽.65，墨流单循环；首屏截图线条清楚且不遮文字与下载。待正式部署。"
     }
   ]
 }
