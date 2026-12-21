@@ -1,6 +1,7 @@
 import {
   Archive,
   Bot,
+  BrainCircuit,
   ChartNoAxesCombined,
   MessageSquare,
   Palette,
@@ -56,6 +57,12 @@ const sections = [
     label: "模型用量",
     icon: ChartNoAxesCombined,
     keywords: "token 开销 统计",
+  },
+  {
+    id: "user-memory-title",
+    label: "个人记忆",
+    icon: BrainCircuit,
+    keywords: "memory learning 偏好 常用 座位 区域 学习 习惯 记住 忘记",
   },
   {
     id: "mcp-settings-title",

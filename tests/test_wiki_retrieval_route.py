@@ -98,9 +98,29 @@ def test_semantic_cross_file_route_reads_map_concept_and_each_source(corpus):
         {'content': 'WHERE 对记录按条件过滤。'},
     ])
     assert result.status == 'completed'
-    names = [r['tool_name'] for r in result.tool_runs]
-    assert names == ['browse_knowledge_wiki'] * 4 + ['read_compiled_knowledge'] * 2
-    assert all(r.get('reason') == 'wiki_source_verification' for r in result.tool_runs[-2:])
+    # 课程目录、地图和选中概念各读一次即可；验收正文、来源和顺序，
+    # 不要求重复执行旧的全库 Wiki 预检索。
+    assert all(r['tool_name'] in {'browse_knowledge_wiki', 'read_compiled_knowledge'}
+               and r['status'] == 'ok' for r in result.tool_runs)
+    pages = [r['result_summary'] for r in result.tool_runs
+             if r['tool_name'] == 'browse_knowledge_wiki' and r['result_summary'].get('requested_page')]
+    assert [page['id'] for page in pages] == [item['page_id'], item['topics'][0]['id']]
+    assert all(page['term_id'] == 'term:30' and page['course_id'] == 'DB1'
+               and page['returned_chars'] > 0 and page['next_offset'] is None
+               and page['truncated'] is False for page in pages)
+    expected_sources = {document['id'] for document in item['documents'] if document['status'] == 'completed'}
+    assert all(set(page['source_ids']) == expected_sources for page in pages)
+    originals = [r for r in result.tool_runs if r['tool_name'] == 'read_compiled_knowledge']
+    assert len(originals) == len(expected_sources)
+    assert {r['result_summary']['id'] for r in originals} == expected_sources
+    assert all(r.get('reason') == 'wiki_source_verification'
+               and r['result_summary']['read_status'] == 'ready'
+               and r['result_summary']['offset'] == 0 and r['result_summary']['next_offset'] is None
+               and r['result_summary']['returned_chars'] == r['result_summary']['total_chars']
+               and r['result_summary']['content_sha256'] == pages[1]['source_sha256'][r['result_summary']['id']]
+               for r in originals)
+    assert result.tool_runs[-len(originals):] == tuple(originals)
+    assert len(client.requests) == 3, '目录、概念和最终答复之外不应增加模型调用'
     assert '选择运算按条件过滤行' in json.dumps(client.requests[-1], ensure_ascii=False)
     assert 'WHERE 条件对应选择运算' in json.dumps(client.requests[-1], ensure_ascii=False)
     assert '关系.pdf.md' in result.content and 'SQL.pdf.md' in result.content

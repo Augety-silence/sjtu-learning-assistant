@@ -18,6 +18,18 @@ EXAM_QUESTION = re.compile(r'考不考|会不会考|(?:会|要|必)考|考[吗�
 PROJECT_QUESTION = re.compile(r'大作业|课程项目|小组项目|(?<![A-Za-z])projects?(?![A-Za-z])', re.I)
 
 
+def study_plan_requested(question):
+    """纯复习安排与原文查证分开；同时要求核实考点时仍走正文证据流程。"""
+    if not isinstance(question, str):
+        return False
+    planning = re.search(r'复习计划|备考计划|学习计划|复习(?:日程|安排|时间表)'
+                         r'|(?:规划|制定|安排|生成|设计).{0,16}(?:复习|备考)', question)
+    return bool(planning and not re.search(r'考不考|会不会考|考[吗嘛么]|考试范围|考核范围'
+                                          r'|(?:核实|确认|查证|课件|资料|原文).{0,12}(?:必考|不考|会考|考点|考试重点)'
+                                          r'|(?:解释|核实|查证|讲解|证明|推导).{0,16}(?:定义|含义|原理|实现|性质|区别|复杂度)'
+                                          r'|(?:什么是|怎么实现|如何实现|为什么|怎么证明)', question))
+
+
 def course_query_hint(question):
     """只使用用户明确写在主题前的课程名，不猜测或替换课程名称。"""
     project = re.match(r'^\s*(.{2,32}?)的\s*(?:group\s*)?projects?(?![A-Za-z])', question, re.I)
@@ -49,6 +61,7 @@ class KnowledgeRoute:
         self.targeted_sources = set()
         self.targeted_maps = {}
         self.target_question = ''
+        self.planning_question = ''
         self.course_queries = {}
         self.raw_sections = {}
         self.file_catalog = {}
@@ -64,6 +77,9 @@ class KnowledgeRoute:
     def bind_target(self, question):
         self.target_question = question
         self.engaged = True
+
+    def bind_planning(self, question):
+        self.planning_question = question if study_plan_requested(question) else ''
 
     def project_question(self):
         return bool(PROJECT_QUESTION.search(self.target_question))
@@ -275,7 +291,8 @@ class KnowledgeRoute:
         return result[:limit]
 
     def ground_exam_answer(self, content, question):
-        if not EXAM_QUESTION.search(question) or not self.reads:
+        study_plan = study_plan_requested(question)
+        if not (EXAM_QUESTION.search(question) or study_plan) or not (self.reads or study_plan):
             return content
         original = '\n'.join(segment[1] for identity in self.evidence.documents
                              if identity in self.reads and self.evidence.complete(identity)
@@ -301,12 +318,20 @@ class KnowledgeRoute:
                 supported.update(assertions(clause))
         pieces = re.split(r'(?<=[。！？!?；;\n，,])', content)
         kept = [piece for piece in pieces if not any(kind not in supported for kind in assertions(piece))]
-        if len(kept) != len(pieces):
+        unsupported = len(kept) != len(pieces)
+        if unsupported:
             # 仅删除未经证实的考试断言，保留模型对已读概念和习题的说明。
             content = ''.join(kept).strip().rstrip('，,；;')
             if content and content[-1] not in '。！？!?':
                 content += '。'
         content = re.sub(r'(?m)^\s*(?:\*\*|__)\s*$', '', content).strip()
+        if study_plan:
+            # “下周考试，规划复习计划”要求完整安排；不能套用短问“考不考”
+            # 的字数裁剪，也不能把建议的复习任务当成老师已确认的考试范围。
+            if unsupported:
+                note = '复习安排是基于已读资料的建议；尚未核实老师明确的考试范围，不能据此确认具体知识点必考或不考。'
+                return content + '\n\n' + note if content else note
+            return content
         note = '本轮已读原始资料不足以确认这个知识点是否会考，仍需核对老师明确的考试范围说明。'
         if not content:
             return note
@@ -421,7 +446,7 @@ class KnowledgeRoute:
             2 if re.search(r'页|PPT|代码|数据', line, re.I) else 3))
 
     def observe(self, name, args, result):
-        if not self.enabled and not self.target_question:
+        if not self.enabled and not self.target_question and not self.planning_question:
             return
         if name == 'get_message_detail':
             self.message_attempts.add(args.get('ref'))
@@ -509,7 +534,7 @@ class KnowledgeRoute:
             if result.get("read_status") == "ready" and result.get("text", "").strip():
                 self.reads[result.get("id")] = result
                 self.evidence.record(result)
-        elif name == 'read_course_file_text' and self.target_question:
+        elif name == 'read_course_file_text' and (self.target_question or self.planning_question):
             nested_file = result.get('file') if isinstance(result.get('file'), dict) else {}
             result = dict(nested_file, **result)
             source = result.get('source_id') or args.get('source_id')
@@ -651,6 +676,18 @@ class KnowledgeRoute:
                 and covered(self.topic_ranges.get(identity, []), page.get("total_topics", len(page.get("topics", [])))))
 
     def missing(self):
+        if study_plan_requested(self.planning_question or self.target_question):
+            # 规划可使用用户日期及已读目录提出建议，未读正文不造成整份安排失败。
+            # 实际读到的来源冲突仍须报告，不能将旧指纹拼成已核验内容。
+            if self.evidence.invalid:
+                return '同一来源的原 MD 分页内容或指纹不一致，不能拼接为已核验的证据。'
+            for identity, (scope, expected) in self.sources.items():
+                read = self.reads.get(identity)
+                if read and expected and read.get('content_sha256') != expected:
+                    return 'Wiki 来源与本轮 MD 指纹不一致，来源已变化；不能使用旧 Wiki 的综合结论。'
+                if read and read.get('term_id') and (read.get('term_id'), read.get('course_id')) != scope:
+                    return '本轮原始 MD 与 Wiki 学期课程不一致，不能拼接作答。'
+            return ''
         if self.project_message_ready():
             return ''
         if self.target_question and not self.reads:

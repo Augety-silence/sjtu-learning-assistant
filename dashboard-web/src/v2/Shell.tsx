@@ -16,7 +16,13 @@ import {
   Video,
   X,
 } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import logo from "@/assets/app-logo.png";
 import { AIFloatingMenu } from "@/components/AIFloatingMenu";
 import { MarkdownSyncProgress } from "@/components/MarkdownSyncProgress";
@@ -182,6 +188,32 @@ export function V2Shell({
       heading.current?.focus({ preventScroll: true });
     previousView.current = view;
   }, [view]);
+  const content = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const element = content.current;
+    if (!element) return;
+    const measure = () => {
+      // Windows 的常规滚动条占据正文宽度，标题右侧使用相同余量。
+      const style = getComputedStyle(element);
+      const border =
+        parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth);
+      const width = Math.max(
+        0,
+        element.offsetWidth - element.clientWidth - (border || 0),
+      );
+      element.parentElement?.style.setProperty(
+        "--page-scrollbar-width",
+        `${width}px`,
+      );
+    };
+    measure();
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(measure);
+    observer?.observe(element);
+    return () => observer?.disconnect();
+  }, [view]);
   const select = (id: ViewName) => {
     if (id === "ai-chat") onOpenAI();
     else setView(id);
@@ -272,6 +304,11 @@ export function V2Shell({
       <div className="v2-main">
         <header className="v2-app-header">
           <div>
+            <h1 ref={heading} tabIndex={-1}>
+              {pageTitles[view]}
+            </h1>
+          </div>
+          <div>
             <V2Button
               className="v2-mobile-menu"
               aria-label="打开导航"
@@ -279,11 +316,6 @@ export function V2Shell({
             >
               <Menu size={18} />
             </V2Button>
-            <h1 ref={heading} tabIndex={-1}>
-              {pageTitles[view]}
-            </h1>
-          </div>
-          <div>
             {view === "overview" && (
               <V2Button
                 onClick={() => {
@@ -318,6 +350,7 @@ export function V2Shell({
           </div>
         </header>
         <main
+          ref={content}
           className={`v2-content v2-page-${view}`}
           id="main-content"
           tabIndex={-1}

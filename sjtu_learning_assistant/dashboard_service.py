@@ -397,7 +397,10 @@ from sjtu_learning_assistant.asr_service import (
 )
 
 
-class DashboardService:
+from .user_memory_service import UserMemoryService
+
+
+class DashboardService(UserMemoryService):
     def __init__(
         self,
         engine: Engine,
@@ -1228,6 +1231,10 @@ class DashboardService:
             school_session_unavailable="暂时无法读取保存的交大登录态，任务断点已保留。",
             school_network_error="交大转录连接暂时未完成，已保留任务，稍后自动继续查询。",
             school_task_not_visible="平台暂未返回原任务，已保留任务 ID，稍后继续查询。",
+            school_result_empty="校方显示转录完成，但原始正文为空；尚未生成 Markdown，原任务已保留。",
+            school_result_unavailable="校方显示转录完成，但尚未返回有效原始正文；原任务已保留。",
+            school_result_too_large="校方转录正文超过本次读取上限，未截断或标记为完成；原任务已保留。",
+            school_native_read_unavailable="应用内转录结果暂未读回，原任务已保留，可稍后继续查询。",
             school_upload_unconfirmed="上次上传结果待核查，不会自动重复上传。",
             school_session_changed="交大登录会话已变化，已保留原任务；核查后继续。",
             school_submission_unknown="交大上传结果待核查，已保留断点，不会自动重复上传。",
@@ -1269,6 +1276,8 @@ class DashboardService:
                         retryable=bool(job.get("source_id") and job.get("can_retry") and job.get("state") not in ("queued", "asr_completed")))
             if job.get("error"):
                 item.update(error=self._recording_asr_error(job.get("error")))
+                if job.get("error") == 'school_result_empty':
+                    item.update(status_label='校方已完成，正文为空，待核查', needs_check=True)
             items.append(item)
         total = self._recording_asr_call("status").get("counts", dict()).get("total", len(items))
         return dict(items=items, total=total, truncated=total > len(items))
@@ -1601,7 +1610,7 @@ class DashboardService:
             if discovery is None:
                 discovery = self._update_discovery_instance = UpdateDiscovery(self.update_service)
         payload = discovery.read()
-        payload["automatic_install"] = bool(getattr(self, "automatic_updater", None))
+        self._update_delivery(payload)
         return payload
 
     def update_check(self) -> dict[str, Any]:
@@ -1610,17 +1619,34 @@ class DashboardService:
 
         with diagnostic_run(source="update"), diagnostic_stage("update", "release_metadata"):
             updater = getattr(self, "automatic_updater", None)
-            result = self.update_service.check(prefer_portable=True) if updater else self.update_service.check()
+            result = self.update_service.check(prefer_portable=sys.platform != 'win32') if updater else self.update_service.check()
         payload = self._dto(result)
-        payload["automatic_install"] = bool(updater)
+        self._update_delivery(payload)
         if updater:
-            if result.update_available and result.download_plan:
+            if result.update_available and result.download_plan and payload['download_available']:
                 payload["installation"] = updater.start(result.download_plan)
             else:
                 payload["installation"] = updater.status()
                 if result.update_available:
                     payload["installation"] = dict(phase="failed", message="官方发布记录未提供可校验的本机安装包，请查看发布页。")
         return payload
+
+    def _update_delivery(self, payload: dict) -> None:
+        """平台决定交接方式；Windows下载Setup后由用户双击安装。"""
+        updater = getattr(self, 'automatic_updater', None)
+        manual = sys.platform == 'win32'
+        payload['delivery_mode'] = 'windows_manual' if manual else 'automatic'
+        payload['automatic_install'] = bool(updater) and not manual
+        plan = payload.get('download_plan') or {}
+        available = bool(updater) and bool(plan)
+        if manual:
+            from .windows_update_delivery import setup_name
+            from .update_service import UpdateServiceError
+            try:
+                available = available and plan.get('asset_name') == setup_name(plan.get('version'))
+            except UpdateServiceError:
+                available = False
+        payload['download_available'] = available
 
     @staticmethod
     def mcp_config() -> dict[str, Any]:
@@ -3892,6 +3918,11 @@ class DashboardService:
                 [(message.role, message.content) for message in reversed(history)]
             )
             older_exists = len(history) >= HISTORY_SCAN_LIMIT
+            from .agent_runtime.library_followup import attach_receipts
+            trace_ids = {message.trace_id for message in history if message.trace_id}
+            trace_rows = session.scalars(select(AIAgentTrace).where(
+                AIAgentTrace.session_id == session_id, AIAgentTrace.id.in_(trace_ids))).all() if trace_ids else []
+            attach_receipts(prompt, list(reversed(history)), {row.id: row for row in trace_rows})
         if prompt:
             prompt.insert(0, {"role": "system", "content":
                 "历史消息仅供理解本轮指代。当前任务由本轮用户原话及执行中补充决定；"
@@ -4078,6 +4109,7 @@ class DashboardService:
             options = CHAT_DEPTH_OPTIONS[selected_depth]
             registry = ReadOnlyToolRegistry(
                     self.engine,
+                    user_memory=self._user_memory(),
                     now_provider=self.now,
                     ai_file_service=self.ai_files,
                     attachment_ids=scoped_attachment_ids,
@@ -4742,8 +4774,13 @@ class DashboardService:
         return service
 
     def _compiled_knowledge_service(self) -> CompiledKnowledge:
-        return CompiledKnowledge(self._effective_settings, self.local_projects_path,
-                                 metadata=lambda: knowledge_metadata(self.engine, self._effective_settings().archive_root), engine=self.engine)
+        with self._client_lock:
+            service = getattr(self, '_compiled_knowledge_instance', None)
+            if service is None:
+                service = self._compiled_knowledge_instance = CompiledKnowledge(
+                    self._effective_settings, self.local_projects_path,
+                    metadata=lambda: knowledge_metadata(self.engine, self._effective_settings().archive_root), engine=self.engine)
+            return service
 
     def compiled_knowledge_sources(self) -> dict[str, Any]:
         try:
@@ -4909,7 +4946,10 @@ class DashboardService:
             "status": "disabled", "total": 0, "completed": 0, "pending": 0,
             "failed": 0, "calls_today": 0, "issues": [],
         }
+        active = state.get("status") == "running" and state.get("phase") in {"local_text", "ai_summary", "wiki"}
+        stage = state.get("phase") if active else "waiting_ai" if state.get("status") == "needs_ai" else "pending" if state.get("has_runnable") else "idle"
         return {**state, "enabled": settings.course_markdown_enabled,
+                "active": active, "stage": stage, "progress_semantics": "course_summary_worker",
                 "daily_limit": 0,
                 "output_root": str(Path(settings.archive_root) / "Knowledge Markdown")}
 

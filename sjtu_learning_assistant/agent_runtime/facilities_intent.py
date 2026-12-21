@@ -1,5 +1,6 @@
 """把校园设施业务与本地课程资料查询分开。"""
 import re
+import json
 from datetime import date, timedelta
 
 FACILITIES_TOOLS = frozenset({
@@ -71,9 +72,242 @@ def library_readonly_followup_requested(text):
     if not isinstance(text, str) or len(text) > 160:
         return False
     value = text.strip().rstrip('。！!？? ')
-    return (value in {'再试试', '再试一下', '再试', '重启', '重启一下', '重新打开', '为什么会这样', '怎么回事'}
+    return (_library_availability_short_read(value)
+            or bool(re.fullmatch(r'(?:你)?(?:确定|确认|核实|核验)(?:已经|真的|确实)?取消(?:了)?(?:吗|么)?', value))
+            or value in {'再试试', '再试一下', '再试', '重启', '重启一下', '重新打开', '为什么会这样', '怎么回事'}
             or bool(re.fullmatch(r'(?:我|现在|可是|但是|不是|已经|一直|不是已经|我不是|我已经|我一直|我不是已经|我不是一直)*'
                                 r'登录(?:了|了吗|了呀|了啊|了吗呀|的吗|状态)(?:呀|啊|吗)?', value)))
+
+
+def library_availability_read_requested(text):
+    """空位查询与缓存刷新只读；短句是否属于图书馆另由用户会话锚定。"""
+    if not isinstance(text, str) or len(text) > 2000:
+        return False
+    current = library_current_instruction(text)
+    current = re.sub(r'(?:禁止|不得|不要|无需|不必|别再|别|不用|暂不|先不)'
+                     r'[^，。！？!?；;\n]*', '', current)
+    if (explicit_configuration_requested(current)
+            or re.search(r'会议室|研讨|问卷|转录|课程|课件|作业|邮件|借阅|馆藏|书目|取消|撤销'
+                         r'|只(?:解释|说明|设计)|怎么预约|如何预约', current)
+            or re.search(r'(?:帮我|替我|给我|直接|自动|提交|发起).{0,20}(?:预约|预订|约(?:一个|个|下|一下))', current)):
+        return False
+    return bool(re.search(r'刷新(?:缓存)?|重新(?:查|查询)|再查|核实|核验|看(?:看|下|一下)|查(?:查|下|一下|询)?'
+                          r'|有没(?:有)?(?:空位|空位置|空)|有(?:空位|空位置|空)[吗么]|有没有冲突|是否可约|能(?:预约|约)吗', current))
+
+
+def _library_availability_short_read(text):
+    if not library_availability_read_requested(text):
+        return False
+    if (not re.search(r'刷新|缓存|空位|冲突|座位|可约', text)
+            and not re.fullmatch(r'\s*(?:请|帮我)?(?:看(?:看|下|一下)|查(?:查|下|一下|询)?|核实|核验|再查(?:一下)?)?\s*'
+                                r'(?:[A-Za-z]+\d+(?:[-_][A-Za-z]+)[-_]?)?\d{1,3}(?:号)?(?:座位)?'
+                                r'(?:看(?:看|下)|能约吗|是否可约)?\s*(?:今天|今日|今晚|明天|后天)?'
+                                r'(?:\d{1,2}[:：]\d{2}\s*[-–—至到]\s*\d{1,2}[:：]\d{2})?[。！？!?\s]*', text)):
+        return False
+    return True
+
+
+def library_availability_followup(messages, user_text):
+    """有界继承用户图书馆目标；旧助手回答只可供后续只读请求选取候选参数。"""
+    if not _library_availability_short_read(user_text) or is_facilities_request(user_text):
+        return user_text
+    previous = [m['content'] for m in messages
+                if m.get('role') == 'user' and isinstance(m.get('content'), str)]
+    if previous and previous[-1].strip() == user_text.strip():
+        previous.pop()
+    refinements = []
+    for content in reversed(previous[-8:]):
+        if is_facilities_request(content):
+            if re.search(r'会议室|研讨|借阅|馆藏|书目', content) or explicit_configuration_requested(content):
+                break
+            context = content[:2000]
+            if refinements:
+                context += '\n用户先前补充：' + '\n'.join(reversed(refinements))[:2000]
+            return context + '\n当前指令：' + user_text
+        if (_library_availability_short_read(content) or library_seat_followup_requested(content)
+                or len(content) <= 160 and re.search(r'座位|约(?:一个|个)|预约|预订', content)
+                and re.search(r'(?<!\d)\d{1,3}(?!\d)', content)
+                and not re.search(r'课程|问卷|会议室|研讨|转录|作业', content)):
+            refinements.append(content)
+            continue
+        break
+    return user_text
+
+
+def library_availability_query_plan(text, local_now, *, messages=()):
+    """生成本轮只读查询参数；历史参数均须通过新官网回执验证，不继承可约状态。"""
+    if (not is_facilities_request(text) or not library_availability_read_requested(text)
+            or library_write_requested(text) is not None):
+        return None
+    current = library_current_instruction(text)
+    # 多业务请求留在正常循环，不替用户挑选一个目标。
+    if re.search(r'会议室|研讨|问卷|转录|课程|借阅|馆藏|书目', current):
+        return None
+    user_parts = [part for part in re.split(r'\n(?:当前指令|用户先前补充)：|\n', text) if part.strip()]
+    candidates = []
+    # 不越过已经切换的用户业务读取旧回答。tool回执优先，但从不接受其旧available值。
+    active = []
+    for message in reversed(list(messages)):
+        if message.get('role') == 'user' and isinstance(message.get('content'), str):
+            value = message['content']
+            if is_facilities_request(value):
+                if not re.search(r'会议室|研讨|借阅|馆藏|书目', value):
+                    active.append(message)
+                break
+            if not (_library_availability_short_read(value) or library_seat_followup_requested(value)
+                    or len(value) <= 160 and re.search(r'座位|约(?:一个|个)|预约|预订', value)
+                    and re.search(r'(?<!\d)\d{1,3}(?!\d)', value)):
+                break
+        active.append(message)
+    for message in active:
+        content = message.get('content')
+        if message.get('role') == 'tool' and message.get('name') == 'campus_library_query':
+            try:
+                receipt = json.loads(content) if isinstance(content, str) else {}
+            except (TypeError, ValueError):
+                continue
+            if (isinstance(receipt, dict) and receipt.get('verified') is True
+                    and receipt.get('source', 'library_platform_api') == 'library_platform_api'):
+                candidates.append(str(receipt.get('date') or '') + ' ' + str(receipt.get('start_time') or '') + '–' + str(receipt.get('end_time') or ''))
+                candidates.extend(' '.join(str(item.get(key) or '') for key in ('date', 'seat')) + ' ' + str(item.get('start_time') or '') + '–' + str(item.get('end_time') or '')
+                                  for item in receipt.get('items', []) if isinstance(item, dict))
+        elif message.get('role') == 'assistant' and isinstance(content, str):
+            candidates.append(content[:4000])
+    date_markers = r'今天|今日|今晚|明天|后天|昨天|昨日|前天|(?<!\d)\d{4}[-年]\d{1,2}[-月]\d{1,2}'
+    day = next((library_booking_date(part.replace('今晚', '今天'), local_now)
+                for part in reversed(user_parts) if re.search(date_markers, part)), None)
+    if day is None and any(re.search(date_markers, part) for part in user_parts):
+        return None
+    if day is None:
+        day = next((library_booking_date(part, local_now) for part in candidates
+                    if re.search(r'(?<!\d)\d{4}[-年]\d{1,2}[-月]\d{1,2}', part)), local_now.date().isoformat())
+    def time_range(value):
+        value = re.sub(r'(?<!\d)\d{4}[-年]\d{1,2}[-月]\d{1,2}日?', '', value)
+        matches = re.findall(r'(?<![\d:：])(\d{1,2})(?:[:：](\d{2})|点(半)?)?\s*[-–—至到]\s*'
+                             r'(\d{1,2})(?:[:：](\d{2})|点(半)?)?(?!\d)', value)
+        ranges = {(f'{int(a):02d}:{ma or ("30" if ha else "00")}',
+                   f'{int(b):02d}:{mb or ("30" if hb else "00")}') for a, ma, ha, b, mb, hb in matches}
+        if len(ranges) != 1:
+            return None
+        start, end = next(iter(ranges))
+        return (start, end) if re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d', start) and re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d', end) and start < end else None
+    range_marker = r'(?<!\d)\d{1,2}(?:[:：]\d{2}|点半?)?\s*[-–—至到]\s*\d{1,2}(?:[:：]\d{2}|点半?)?(?!\d)'
+    times = None
+    for part in reversed(user_parts):
+        without_dates = re.sub(r'(?<!\d)\d{4}[-年]\d{1,2}[-月]\d{1,2}日?', '', part)
+        if any(not re.fullmatch(r'(?:[01]?\d|2[0-3])[:：][0-5]\d', stamp)
+               for stamp in re.findall(r'\d+[:：]\d+', without_dates)):
+            return None
+        if re.search(range_marker, without_dates):
+            times = time_range(part)
+            if times is None:
+                return None
+            break
+    inherited_times = times is None
+    if inherited_times:
+        times = next((value for part in candidates if (value := time_range(part))), None)
+    # 用户只给终点时，历史完整时段只能补起点，不能覆盖用户明确的终点。
+    for part in reversed(user_parts):
+        endpoint = re.search(r'(?:到|至)\s*(?:今天|今日|今晚|明天|后天)?\s*(\d{1,2})(?:[:：](\d{2})|点(半)?)', part)
+        if endpoint and times and inherited_times:
+            end = f'{int(endpoint[1]):02d}:{endpoint[2] or ("30" if endpoint[3] else "00")}'
+            if not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d', end) or times[0] >= end:
+                return None
+            times = times[0], end
+            break
+    areas = []
+    for part in reversed(user_parts):
+        found = set(a.upper() + zone for a, zone in re.findall(
+            r'(?<![A-Za-z0-9])([A-Za-z]\d{3})[^。！？!?；;\n]{0,48}?(中区|东区|西区|南区|北区)', part))
+        if found:
+            if len(found) != 1:
+                return None
+            areas = list(found)
+            break
+    if not day or not times or not areas:
+        return None
+    names = []
+    suffix = None
+    for part in reversed(user_parts):
+        full = set(re.findall(r'(?<![A-Za-z0-9])[A-Za-z]+\d+(?:[-_][A-Za-z]+)[-_]?\d{1,3}(?![A-Za-z0-9])', part))
+        short = re.findall(r'(?:看(?:看|下|一下)|查(?:查|下|一下|询)?|座位|约(?:一个|个))\s*(\d{1,3})(?!\d)', part)
+        short += re.findall(r'(?<!\d)(\d{1,3})\s*(?:号)?座位', part)
+        if full or short:
+            if len(full) > 1 or len(set(short)) > 1:
+                return None
+            names = list(full)
+            suffix = str(int(short[-1])) if short else None
+            break
+    if not names and suffix:
+        possible = {name for part in candidates for name in re.findall(
+            r'(?<![A-Za-z0-9])[A-Za-z]+\d+(?:[-_][A-Za-z]+)[-_]?\d{1,3}(?![A-Za-z0-9])', part)
+            if str(int(re.search(r'\d+$', name)[0])) == suffix}
+        if len(possible) == 1:
+            names = list(possible)
+    plan = dict(action='availability', date=day, start_time=times[0], end_time=times[1], area=areas[0], limit=50)
+    if names:
+        plan['seat'] = names[0]
+    if suffix:
+        plan['_seat_suffix'] = suffix
+    return plan
+
+
+def library_availability_answer(receipt, plan):
+    """仅按刚执行的官方座位查询回答；候选名称、旧冲突和图片不证明当前可约。"""
+    failure = '图书馆空位查询未完成，尚未取得与原目标匹配的本轮官网结果。'
+    if (not isinstance(receipt, dict) or receipt.get('status') != 'ready'
+            or receipt.get('verified') is not True or receipt.get('auth_verified') is not True
+            or receipt.get('source') != 'library_platform_api' or receipt.get('error')
+            or receipt.get('action', 'availability') != 'availability'
+            or not isinstance(receipt.get('items'), list)):
+        return failure, 'failed'
+    if receipt.get('items') and receipt.get('count') == 0:
+        return failure, 'failed'
+    for key in ('date', 'start_time', 'end_time'):
+        if receipt.get(key) is not None and receipt[key] != plan[key]:
+            return failure, 'failed'
+    selected = []
+    for item in receipt['items']:
+        if not isinstance(item, dict):
+            return failure, 'failed'
+        seat = item.get('seat')
+        if not isinstance(seat, str) or not seat:
+            return failure, 'failed'
+        suffix = re.search(r'\d+$', seat)
+        if plan.get('_seat_suffix') and (not suffix or str(int(suffix[0])) != plan['_seat_suffix']):
+            continue
+        if plan.get('seat') and seat != plan['seat']:
+            continue
+        if (any(item.get(key, receipt.get(key)) != plan[key] for key in ('date', 'start_time', 'end_time'))
+                or type(item.get('available')) is not bool):
+            return failure, 'failed'
+        area = item.get('area') or receipt.get('area')
+        requested = plan['area']
+        matches = re.findall(r'([A-Za-z]\d{3})[^\n]{0,48}?(中区|东区|西区|南区|北区)', str(area or ''))
+        if len(matches) != 1 or matches[0][0].upper() + matches[0][1] != requested:
+            return failure, 'failed'
+        selected.append(item)
+    if (plan.get('seat') or plan.get('_seat_suffix')) and len(selected) != 1:
+        return failure, 'failed'
+    if not selected:
+        return failure, 'failed'
+    if len(selected) == 1:
+        item = selected[0]
+        seat = re.sub(r'[\r\n\t]+', ' ', item['seat'])[:100]
+        slot = plan['date'] + ' ' + plan['start_time'] + '–' + plan['end_time']
+        if item['available']:
+            return f'已实时查询：{seat}，{slot}可预约。', 'completed'
+        reasons = item.get('availability_reasons')
+        reason = '；'.join(str(value)[:120] for value in reasons[:3] if isinstance(value, str)) if isinstance(reasons, list) else ''
+        return f'已实时查询：{seat}，{slot}当前不可预约。' + (reason + '。' if reason else ''), 'completed'
+    available = [item for item in selected if item['available']]
+    names = '、'.join(item['seat'][:100] for item in available[:3])
+    text = f'已实时查询{plan["area"]}，{plan["date"]} {plan["start_time"]}–{plan["end_time"]}，本轮返回{len(available)}个可约座位。'
+    if names:
+        text += names + '。'
+    if receipt.get('complete_verified') is not True or receipt.get('has_more') is True:
+        text += '尚未覆盖完整分页。'
+    return text, 'completed'
 
 
 def _library_command_time(text):
@@ -106,6 +340,13 @@ def library_seat_followup_requested(text):
         return True
     if library_cancel_followup_requested(value):
         return True
+    if library_reserve_short_requested(value):
+        return True
+    if library_reserve_command_requested(value):
+        return True
+    if re.fullmatch(r'(?:请|帮我|替我|给我)?(?:再|重新)?约(?:一个|个|一下|下)?\s*'
+                    r'(?:[A-Za-z]+\d+(?:[-_][A-Za-z]+)[-_]?\d{1,3}|\d{1,3})(?:号)?(?:座位)?(?:吧|呗)?', value):
+        return True
     if (re.search(r'(?<!\d)\d{6,20}(?!\d)', value)
             and re.search(r'取消|撤销|退掉|退了', value)
             and not re.search(r'作业|课程|会议室|研讨', value)):
@@ -123,9 +364,56 @@ def library_seat_followup_requested(text):
         r'(?:预约|预订)(?:(?:这个|同一|原来)(?:的)?)?座位', value))
 
 
+def library_reserve_short_requested(text):
+    """“帮我约了”是当前动作请求；“我约了/帮我约了吗”仍是历史查询。"""
+    if not isinstance(text, str) or len(text) > 80:
+        return False
+    value = text.strip().rstrip('。！! ')
+    return bool(re.fullmatch(r'(?:请(?:你)?|帮我|替我|给我)\s*(?:就|直接)?\s*'
+                            r'(?:约(?:了|一下|下)?|预约(?:了|一下|下)?)(?:吧|呗)?', value))
+
+
 def library_confirmation_requested(text):
-    return isinstance(text, str) and text.strip().strip('。！! ') in {
-        '确定', '确认', '可以', '好', '好的', '同意', '就这样', '按这个', '确认执行', '确定执行'}
+    if not isinstance(text, str):
+        return False
+    value = library_current_instruction(text).strip().strip('。！! ')
+    if len(value) > 160:
+        return False
+    if re.fullmatch(r'(?:我)?(?:确认|确定|同意)(?:你|您)?(?:预约|预订|执行|提交)'
+                    r'(?:[，,；;\n\s]+(?:请)?(?:直接执行|直接提交|执行|提交|我查过有空[^，。！？!?；;\n]{0,12}))*', value):
+        return True
+    return value in {'确定', '确认', '可以', '好', '好的', '同意', '就这样', '按这个', '确认执行', '确定执行'} or bool(
+        re.fullmatch(r'(?:我)?(?:确认|确定|同意)(?:预约|预订|执行|提交)?'
+                     r'(?:[，,\s]+(?:请|你|帮我)?(?:用|通过)(?:工具|工作|接口)(?:来)?(?:执行|提交|预约))?', value))
+
+
+def library_reserve_command_requested(text):
+    """识别有界的当前预约命令；地点与时段仍需独立核实。"""
+    if not isinstance(text, str) or len(text) > 160:
+        return False
+    value = text.strip().rstrip('。！! ')
+    if re.match(r'^(?:预约|预订)(?:号|编号)?\s*\d{6,20}(?!\d)', value):
+        return False  # 预约记录编号不能被当作新的口语预约命令。
+    if re.search(r'不要|禁止|不得|不能|无需|不必|先别|别约|别预约|暂时不|暂不|先不|不用|只读|只查询|只核实|只解释|只说明'
+                 r'|能否|是否|如何|怎么|为什么|能不能|可不可以|[？?]|吗|么'
+                 r'|课程|作业|会议室|研讨|借阅|问卷|转录|球场|医生|医院|挂号|餐厅|酒店|车票|机票|电影|理发', value):
+        return False
+    if re.search(r'(?:同时|并且|然后|和|并).{0,8}(?:取消|撤销|预约|预订|创建|删除|设置)', value):
+        return False
+    # “再约老位置”同样是明确动作；区域和座位仍由有界会话或已保存偏好补候选。
+    # 不把缺少目标的叙述、能力问句或其他业务当成授权。
+    if re.match(r'^(?:请(?:你)?|帮我|替我|给我)?\s*(?:再|重新|直接)?\s*'
+                r'约(?:一下|下)?(?:老位置|老座位|原来(?:的)?位置|常用(?:的)?座位|常坐(?:的)?座位|同一个座位)', value):
+        return True
+    # 裸“约”只在紧接明确时刻或图书馆位置时作为命令，不能把“我约了”
+    # 或任意“约…”叙述当作新预约授权。
+    if re.match(r'^(?:请(?:你)?|帮我|替我|给我)?\s*(?:再|重新|直接)?\s*约\s*'
+                r'(?:(?:今天|今日|今晚|明天)\s*)?'
+                r'(?:(?:下午|晚上|上午|早上|晚间)?\s*[\d零一二两三四五六七八九十]{1,3}'
+                r'(?:点|[:：]\d{2})|图书馆|主图|主馆|[A-Za-z]\d{3}(?!\d))', value):
+        return True
+    return bool(re.match(r'^(?:请(?:你)?|帮我|替我|给我)?\s*(?:再|重新|直接)?\s*'
+                         r'(?:预约|预订|约(?:一下|下|一个|个))', value))
 
 
 def library_cancel_followup_requested(text):
@@ -133,6 +421,8 @@ def library_cancel_followup_requested(text):
     if not isinstance(text, str) or len(text) > 80:
         return False
     value = text.strip().rstrip('。！! ')
+    if re.fullmatch(r'(?:请|帮我|给我|替我)?(?:取消|撤销|退掉)(?:这|那)(?:条|个)(?:预约)?(?:吧|一下|下)?', value):
+        return True
     return bool(re.fullmatch(r'(?:请|帮我|给我|替我)?(?:把)?(?:我)?'
         r'(?:(?:刚约的|刚刚约的|刚才约的|刚刚|刚才|这个|那个|这一个|那一个)(?:的)?)?'
         r'(?:座位)?(?:预约)?(?:给我|帮我)?(?:取消|撤销|退掉)'
@@ -198,7 +488,61 @@ def facilities_workflow_requested(text):
 
 def library_current_instruction(text):
     """接续时只用用户当前指令判断写授权，旧内容仅作目标语境。"""
-    return re.split(r'\n(?:当前指令|追问)：', text)[-1].split('\n本轮用户确认：', 1)[0]
+    current = re.split(r'\n(?:当前指令|追问)：', text)[-1].split('\n本轮用户确认：', 1)[0]
+    # 用户粘贴的工具定义只描述能力；保留其后的明确操作、否定和范围限制。
+    # 仅剔除精确名称及固定说明，不能把含真实参数的调用命令当成定义。
+    current = re.sub(r'(?m)(?:^|(?<=。))[ \t]*(?:[-*] +)?`?propose_campus_library_'
+                     r'(?:reserve`?[：:]\s*提交座位预约|cancel`?[：:]\s*取消或提前结束预约)'
+                     r'[。.;]', '\n', current)
+    current = re.sub(r'(?m)^\s*我们软件里的图书馆写入工具是[：:]\s*$', '', current)
+    return current.strip()
+
+
+def library_confirmed_tool_description_context(messages, user_text):
+    """说明后的明确同意绑定最近用户座位与时段，说明和旧助手文字不补目标。"""
+    current = library_current_instruction(user_text)
+    if (not library_confirmation_requested(current) or not re.search(r'预约|预订', current)
+            or 'propose_campus_library_' not in user_text
+            and not re.search(r'直接执行|直接提交|同意(?:你|您)', current)):
+        return None
+    prior = [m['content'] for m in messages if m.get('role') == 'user'
+             and isinstance(m.get('content'), str)]
+    if prior and prior[-1].strip() == user_text.strip():
+        prior.pop()
+    seat = area = slot = ''
+    for raw in reversed(prior[-32:]):
+        value = library_current_instruction(raw)
+        if not value or library_confirmation_requested(value) or value in {'继续', '再试试', '再试一下'}:
+            continue
+        if re.fullmatch(r'保留(?:原(?:来)?的?|现有的?)?(?:预约|座位)?[，,\s]+'
+                        r'新增(?:座位|预约)(?:[，,\s]+这又不冲突的)?[。！!\s]*', value):
+            continue
+        if re.search(r'课程|数据结构|课件|作业|会议室|研讨|转录|语音|邮件|取消|撤销|不约|不要约', value):
+            return None
+        if not (is_facilities_request(value) or library_seat_followup_requested(value)
+                or re.fullmatch(r'(?:请|帮我)?(?:找|选)\d{1,3}(?:号)?预约[。！!\s]*', value)
+                or re.fullmatch(r'(?:请|帮我)?(?:随便|任意)?(?:找|选)(?:一个|个)?空(?:座位|位置)预约[。！!\s]*', value)
+                or re.fullmatch(r'(?:请|帮我)?约\d{1,2}\s*[-–—至到]\s*\d{1,2}[。！!\s]*', value)):
+            return None
+        if not seat:
+            full = re.findall(r'(?<![A-Za-z0-9])[A-Za-z]+\d+(?:[-_][A-Za-z]+)[-_]\d{1,3}(?![A-Za-z0-9])', value)
+            suffix = re.findall(r'(?:找|选|看(?:看|下)?|座位|约(?:一个|个|下|一下)?)\s*(\d{1,3})(?![\d:：点]|\s*[-–—至到])', value)
+            if len(set(full)) > 1 or not full and len(set(suffix)) > 1:
+                return None
+            seat = full[0] if full else '座位' + suffix[0] if suffix else ''
+        if not area:
+            zones = re.findall(r'(?<![A-Za-z0-9])([A-Za-z]\d{3})[\s\-_·]*(中区|东区|西区|南区|北区)', value, re.I)
+            if len(set(zones)) > 1:
+                return None
+            area = ''.join(zones[0]) if zones else ''
+        if not slot and re.search(r'\d{1,2}(?:[:：]\d{2}|点(?:半)?)?\s*[-–—至到]\s*\d{1,2}', value):
+            slot = value
+        if seat and area and slot:
+            return '图书馆 ' + area + ' ' + seat + '\n用户原时段：' + slot + '\n当前指令：' + user_text
+    if seat and slot:
+        # 用户没有写区域时交给已有个人偏好补位，不能从助手文字猜区域。
+        return '图书馆 ' + seat + '\n用户原时段：' + slot + '\n当前指令：' + user_text
+    return None
 
 
 def meeting_rooms_query_plan(text, local_now):
@@ -237,6 +581,8 @@ def library_write_requested(text):
         return None
     # 禁止取消其他预约等范围限制不属于取消指令；真实写入后的只读回读也不撤销授权。
     current = library_current_instruction(text)
+    if re.search(r'(?:别|不要|不用|先不|暂不|暂时不)(?:再|重新)?(?:约|预约|预订|提交)(?:了)?(?:[，。！？!?；;\s]|$)', current):
+        return None
     if library_readonly_followup_requested(current):
         return None
     candidate = re.sub(r'(?:禁止|绝不|不得|不要|不能|无需|不必|不允许|不重复|不重发|先别|别再|别|不用|不许|不想|不打算|没打算|暂时不|暂不|先不|已经取消|已取消|已经提前结束|已提前结束|已经结束|已结束|没有提交|不(?:提交|创建|修改|取消|撤销|预约|预订|约))'
@@ -258,6 +604,8 @@ def library_write_requested(text):
         return None
     if library_cancel_followup_requested(candidate):
         return 'cancel'
+    if library_confirmation_requested(candidate) and re.search(r'预约|预订', candidate):
+        return 'reserve'
     if library_selection_requested(candidate):
         return 'reserve' if library_seat_context_requested(text) else None
     if re.search(r'(?<!\d)\d{6,20}(?!\d)', candidate) and re.search(r'取消|撤销|退掉|退了', candidate):
@@ -266,7 +614,7 @@ def library_write_requested(text):
         return 'cancel'
     if re.search(r'取消|撤销|退掉|退了|提前结束', candidate):
         return None  # 取消字样不能落入通用 explicit 的预约分支。
-    if (explicit or library_retry_requested(candidate) or _library_current_seat_requested(candidate)
+    if (explicit or library_reserve_command_requested(candidate) or library_retry_requested(candidate) or _library_current_seat_requested(candidate)
             or library_seat_followup_requested(candidate) and not library_confirmation_requested(candidate)
             or re.search(r'(?:帮我|给我|请|直接|重新|再|在).{0,8}约(?:一下|下|个|一个)', candidate)
             or re.search(r'(?:预约|预订).{0,8}(?:今天|明天|后天|\d{4}[-年]|\d{1,2}月|\d{1,2}[:：点])', candidate)):

@@ -330,14 +330,21 @@ const reconcile=async(kind,expectedUuid,expectedMode)=>{
     const mode=expectedMode || request.cancellation_mode || (ended?'end_early':'cancel');
     const verified=ended || gone && mode!=='end_early';
     return {...result,...(same?entry.value:{}),status:verified?'verified':'unknown',verified,cancelled:verified,ended,booking_id:request.booking_id,
-      // delete 后官网不再返回原行；只保留此前预检绑定并由宿主持久化的原目标指纹。
-      ...(verified && gone && mode==='cancel' && request.booking_fingerprint?{booking_fingerprint:request.booking_fingerprint}:{}),
+      // delete 后官网不再返回原行；保留预检绑定、宿主持久化的完整原目标，
+      // 使后续短句只读核验仍指向同一预约，不能从模型文字推测目标。
+      ...(verified && gone && mode==='cancel' && request.booking_fingerprint?{
+        booking_fingerprint:request.booking_fingerprint,
+        seat_id:request.seat_id,area_id:request.area_id,area:request.area}:{}),
       cancellation_mode:mode,
       date:request.date,start_time:request.start_time,end_time:request.end_time,seat:request.seat,revision:request.revision,
       message:ended?'已从本人预约记录核实原预约已结束及实际结束时间。':gone && mode!=='end_early'?'已从完整本人预约查询确认原记录不存在；指纹来自原请求。':'尚未确认原记录已取消或结束，保持原目标只读核对。',found:undefined};
   }
-  const matched=result.items.filter(row=>row.date===request.date&&row.start_time===request.start_time&&row.end_time===request.end_time&&row.seat===request.seat &&
+  const sameTarget=result.items.filter(row=>row.date===request.date&&row.start_time===request.start_time&&row.end_time===request.end_time&&row.seat===request.seat &&
     (!request.seat_id || row.seat_id===request.seat_id) && (!request.area_id || row.area_id===request.area_id));
+  // 同时段重订会保留已结束历史；有当前记录时只在未结束记录中判定唯一性。
+  // 未知的未结束记录仍参与歧义判断，完整历史继续随items返回。
+  const current=sameTarget.filter(row=>row.ended!==true);
+  const matched=current.length?current:sameTarget;
   const verified=result.complete_verified===true && matched.length===1 && matched[0].business_status!=='unknown';
   const good=verified && ['approved','active','scheduled'].includes(matched[0].business_status);
   const messages={approved:'已从本人预约列表核实审核通过，预约时段尚未开始不表示已生效。',active:'已从本人预约列表核实预约生效中。',
@@ -367,7 +374,8 @@ try{
     if(!entry || before.items.length!==1 || (!entry.value.cancellable && !entry.value.endable) || entry.value.revision!==request.revision ||
       entry.value.booking_fingerprint!==request.booking_fingerprint ||
       request.cancellation_mode && request.cancellation_mode!==entry.value.cancellation_mode ||
-      ['date','start_time','end_time','seat'].some(key=>entry.value[key]!==request[key]))return bad('预约已变化或当前不可取消，请重新查询。','conflict');
+      ['date','start_time','end_time','seat'].some(key=>entry.value[key]!==request[key]) ||
+      ['seat_id','area_id','area'].some(key=>request[key]!==undefined && entry.value[key]!==request[key]))return bad('预约已变化或当前不可取消，请重新查询。','conflict');
     const mode=entry.value.cancellation_mode;
     await api(mode==='end_early'?'/ic-web/reserve/endAhaed':'/ic-web/reserve/delete',{body:{uuid:entry.raw.uuid},write:true,requireZero:true});
     return emit({...await reconcile('cancel',id(entry.raw.uuid),mode),submitted:true});

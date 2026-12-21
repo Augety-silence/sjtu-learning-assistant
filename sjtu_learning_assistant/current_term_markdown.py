@@ -32,12 +32,18 @@ def safe_path(root: Path, relative: str = '') -> Path:
     path = root.joinpath(*parts)
     if any(p.is_symlink() and not is_macos_system_alias(p) for p in (path, *path.parents)):
         raise ValueError('临时转换路径包含符号链接，已停止。')
-    if not path.resolve().is_relative_to(root.resolve()):
+    # 逐层拒绝用户符号链接后，禁止..的相对路径始终在同一root内。
+    # 保留Windows junction的解析校验；Unix不用为每张资源重复双resolve。
+    if not path.is_relative_to(root) or os.name == 'nt' and not path.resolve().is_relative_to(root.resolve()):
         raise ValueError('临时转换路径越界。')
     return path
 
 
 def file_fingerprint(path: Path) -> dict:
+    from .knowledge_read_cache import current_read_cache
+    cache = current_read_cache()
+    if cache is not None:
+        return cache.fingerprint(path, MAX_FILE_BYTES)
     fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_BINARY', 0))
     try:
         stream = os.fdopen(fd, 'rb')
@@ -95,7 +101,12 @@ def verify_md(root: Path, job: dict, *, full: bool = False) -> Path:
     expected = job['md_fingerprint']
     if actual['sha256'] != expected['sha256'] or actual['size'] != expected['size']:
         raise ValueError('MD 内容发生变化；临时原件已保留。')
-    if actual['size'] > 24 * 1024**2 or not path.read_text(encoding='utf-8').strip():
+    from .compiled_knowledge import _read_bytes, CompiledKnowledgeError
+    try:
+        readable = actual['size'] <= 24 * 1024**2 and bool(_read_bytes(path, 24 * 1024**2).decode('utf-8').strip())
+    except CompiledKnowledgeError as exc:
+        raise ValueError('MD 不可读；临时原件已保留。') from exc
+    if not readable:
         raise ValueError('MD 为空或不可读；临时原件已保留。')
     for relative, expected_asset in job.get('assets', {}).items():
         asset = safe_path(root, relative)

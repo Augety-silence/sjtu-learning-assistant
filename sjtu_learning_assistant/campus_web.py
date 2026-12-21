@@ -796,6 +796,7 @@ class CampusWebService:
         site = validate_site(site); profile = validate_profile(profile)
         if self.multi_context: return self.for_site(site, profile).rpc(site, profile, arguments, cancel_check=cancel_check)
         shuiyuan = (site == 'community' and arguments.get('operation') == 'shuiyuan_request' or
+                    site == 'transcribe' and arguments.get('operation') == 'transcription_request' or
                     site in {'library_seat', 'library_space', 'meeting'} and arguments.get('operation') in {'facilities_request', 'facilities_booking_request', 'library_request'})
         with self._rpc_guard(profile, shuiyuan, cancel_check):
             deadline = time.monotonic() + 15

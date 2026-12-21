@@ -1,0 +1,50 @@
+/* 按控件语义保留背景反馈；选中态悬浮只加深，不退回普通浅色。 */
+:root[data-ui-release="2"] {
+  --control-selected-hover: color-mix(in srgb, var(--v2-selected) 90%, #000);
+}
+:root[data-ui-release="2"] .v2-button {
+  --control-rest-bg: transparent;
+  --control-rest-ink: var(--v2-ink);
+}
+:root[data-ui-release="2"] .v2-button-default,
+:root[data-ui-release="2"] .v2-button.primary {
+  --control-rest-bg: var(--button-primary);
+  --control-rest-ink: var(--button-primary-ink);
+}
+:root[data-ui-release="2"] .v2-button-outline { --control-rest-bg: var(--v2-bg); }
+:root[data-ui-release="2"] .v2-button-link { --control-rest-ink: var(--v2-accent); }
+:root[data-ui-release="2"] .v2-button:is(:hover, :active):not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--v2-ink);
+}
+:root[data-ui-release="2"] :is(.v2-sidebar nav, .v2-sidebar footer, .v2-settings-workspace nav) > button:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--v2-ink);
+}
+:root[data-ui-release="2"] :is(.v2-tabs, .ui2-tabbar, .assignment-filters) > button:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--v2-ink);
+}
+:root[data-ui-release="2"] :is(.v2-sidebar nav, .v2-sidebar footer, .v2-settings-workspace nav) > button[aria-current="page"]:is(:hover, :active):not(:disabled),
+:root[data-ui-release="2"] :is(.v2-tabs, .ui2-tabbar, .assignment-filters, .ui2-floating-menu) > button:is([aria-selected="true"], [data-state="active"]):is(:hover, :active):not(:disabled),
+:root[data-ui-release="2"] .aura-filter-chip[aria-pressed="true"]:is(:hover, :active):not(:disabled),
+:root[data-ui-release="2"] .ai-preference-options button[aria-checked="true"]:is(:hover, :active):not(:disabled),
+:root[data-ui-release="2"] .ai-history-item.active:hover {
+  background: var(--control-selected-hover);
+  color: var(--v2-ink);
+}
+/* 实心按钮沿用深色操作面和配套文字；链接保留链接自身的下划线。 */
+:root[data-ui-release="2"] :is(.v2-button-default, .v2-button.primary):is(:hover, :active):not(:disabled) {
+  background: var(--button-primary-hover);
+  color: var(--button-primary-ink);
+}
+:root[data-ui-release="2"] :is(.v2-button-outline, .v2-button-ghost):is(:hover, :active):not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--v2-ink);
+}
+:root[data-ui-release="2"] .v2-button-link:hover:not(:disabled) {
+  background: transparent;
+  color: var(--v2-accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

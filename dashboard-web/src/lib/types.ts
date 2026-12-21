@@ -46,6 +46,7 @@ export interface CompiledKnowledgeDocument {
 }
 
 export interface CompiledKnowledgePage extends CompiledKnowledgeDocument {
+  source_ids?: string[];
   content_sha256?: string;
   text: string;
   offset: number;
@@ -659,6 +660,30 @@ export interface CourseWikiTopic {
   aliases?: string[];
   source_ids?: string[];
 }
+
+export type UserMemoryDomain =
+  | "library"
+  | "study"
+  | "interaction"
+  | "productivity";
+export interface UserMemoryItem {
+  domain: UserMemoryDomain;
+  key: string;
+  value: string;
+  source: "user_explicit" | "verified_behavior";
+  confidence: number;
+  version: number;
+  updated_at: number;
+  expires_at: number;
+  enabled?: boolean;
+}
+export interface UserMemoryStatus {
+  enabled: boolean;
+  domain_enabled: Record<UserMemoryDomain, boolean>;
+  items: UserMemoryItem[];
+  total: number;
+  schema_version: number;
+}
 export interface CourseWikiCourse {
   id: string;
   term: string;
@@ -674,6 +699,7 @@ export interface CourseWikiCourse {
   coverage: string;
   error?: string;
   more_topics?: boolean;
+  total_topics?: number;
 }
 export interface CourseWikiDirectory {
   items: CourseWikiCourse[];
@@ -700,6 +726,8 @@ export interface CourseWikiPage {
   content_sha256?: string;
 }
 export interface CourseWikiQuery {
+  scope?: "current_term" | "all";
+  include_topics?: "all";
   query?: string;
   page_id?: string;
   term_id?: string;
@@ -733,6 +761,9 @@ export interface CourseWikiStatus {
 }
 
 export interface CourseMarkdownStatus {
+  active?: boolean;
+  stage?: string;
+  progress_semantics?: string;
   wiki?: CourseWikiStatus;
   text_ready?: number;
   enabled: boolean;
@@ -1568,6 +1599,9 @@ export interface MediaPreviewResult extends Record<string, unknown> {
 export interface AppInstallationStatus {
   phase: string;
   message: string;
+  delivery_mode?: "windows_manual" | "automatic";
+  package_path?: string;
+  file_name?: string;
   version?: string;
   received?: number;
   total?: number;
@@ -1587,6 +1621,8 @@ export interface UpdateCheckResult extends Record<string, unknown> {
   latest_version: string;
   update_available: boolean;
   automatic_install: boolean;
+  delivery_mode?: "windows_manual" | "automatic";
+  download_available?: boolean;
   release?: { page_url?: string; notes?: string; published_at?: string | null };
   download_plan?: {
     asset_name: string;

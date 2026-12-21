@@ -31,7 +31,7 @@ def _broker_key(root):
 
 from .shuiyuan import TOOL_NAMES as SHUIYUAN_TOOLS
 from .campus_facilities import TOOL_NAMES as FACILITIES_TOOLS
-READ_TOOLS = SHUIYUAN_TOOLS + ('facilities_query', 'library_query')
+READ_TOOLS = SHUIYUAN_TOOLS + ('facilities_query', 'library_query', 'transcription_query')
 LIBRARY_TOOLS = ('campus_library_query', 'propose_campus_library_reserve', 'propose_campus_library_cancel')
 STRUCTURED_SITES = frozenset({'library_seat', 'library_space', 'meeting'})
 
@@ -360,6 +360,18 @@ class CampusWebBroker:
             raise CampusWebError('图书馆和会议室业务仅支持结构化能力接口，不读取网页控件或点击填写。', category='read_only')
         if op in {'library_query', 'library_reserve', 'library_cancel'}:
             return self.library_dispatch(op, args, scope, cancel_check=cancel_check)
+        if op == 'transcription_query':
+            from .sjtu_transcription import SchoolRecordingBackend
+            if not scope or set(args) - {'action', 'task_id', 'profile'} or args.get('action') != 'task':
+                raise CampusWebError('转录任务查询参数无效。', category='invalid_params')
+            try:
+                task_id = SchoolRecordingBackend._task_id(args.get('task_id'))
+            except Exception:
+                raise CampusWebError('转录任务编号无效。', category='invalid_params') from None
+            profile = validate_profile(args.get('profile', 'default'))
+            web = self.provider().for_site('transcribe', profile)
+            return web.rpc('transcribe', profile, dict(operation='transcription_request', action='task', task_id=task_id),
+                           cancel_check=cancel_check)
         if op == 'facilities_query':
             if not scope: raise CampusWebError('校园业务查询未授权。')
             return self.vault.safe(scope, self.facilities.dispatch(args.get('action'), args, cancel_check=cancel_check))

@@ -16,6 +16,7 @@ PRESET_ID = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 KNOWN_TOOLS = frozenset(
     {
         "get_app_guide",
+        "recall_user_memory",
         "get_system_config", "propose_system_config",
         "get_mcp_config", "save_mcp_config", "verify_mcp_service", "read_mcp_setup_doc",
         "download_mcp_package", "read_mcp_package_file", "install_mcp_package", "campus_web_download",

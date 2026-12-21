@@ -286,7 +286,7 @@ export function RecordingASRPanel({
               <strong>
                 {job.course_name} · {job.title || "未命名录播"}
               </strong>{" "}
-              — {labels[job.status] ?? job.status_label ?? job.status}
+              — {job.status_label ?? labels[job.status] ?? job.status}
               {job.status === "school_waiting" && job.remote_task_id && (
                 <span>；正在接续查询已保存的交大任务</span>
               )}

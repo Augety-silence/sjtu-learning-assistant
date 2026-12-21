@@ -274,6 +274,60 @@ class SchoolRecordingBackend:
             return dict(status='outcome_unknown', error_code=self._error_code(error))
 
 
+class NativeSchoolRecordingBackend(SchoolRecordingBackend):
+    """已提交录播按原UUID走应用内同源只读接口；上传仍遵守原单次协议。"""
+    def __init__(self, snapshot, reader, *, client_factory=TranscriptionClient):
+        super().__init__(snapshot, client_factory=client_factory)
+        self.reader = reader
+
+    def poll(self, task_id, receipt=None):
+        try:
+            task_id = self._task_id(task_id)
+            if receipt is not None:
+                self._receipt(receipt, task_id=task_id)
+            result = self.reader(task_id)
+            if not isinstance(result, dict):
+                return dict(status='pending', task_id=task_id, error_code='school_response_format')
+            if result.get('category') == 'authentication' or result.get('status') == 'needs_login':
+                return dict(status='pending', task_id=task_id, error_code='school_login_required')
+            if result.get('status') == 'ready' and result.get('task_id') != task_id:
+                return dict(status='pending', task_id=task_id, error_code='school_response_format')
+            if result.get('status') != 'ready' or result.get('read_only') is not True:
+                return dict(status='pending', task_id=task_id, error_code=(
+                    'school_result_too_large' if result.get('category') == 'too_large'
+                    else 'school_native_read_unavailable'))
+            if result.get('task_id') != task_id:
+                return dict(status='pending', task_id=task_id, error_code='school_response_format')
+            records = result.get('rows')
+            if not isinstance(records, list) or any(not isinstance(row, dict) or row.get('id') != task_id for row in records):
+                return dict(status='pending', task_id=task_id, error_code='school_receipt_mismatch')
+            if len(records) != 1:
+                return dict(status='pending', task_id=task_id, error_code=(
+                    'school_task_not_visible' if not records else 'school_task_ambiguous'))
+            if result.get('auth_verified') is not True or result.get('verified') is not True:
+                return dict(status='pending', task_id=task_id, error_code='school_native_read_unavailable')
+            record = records[0]
+            state, text = str(record.get('dealMark')), record.get('originalText')
+            if state == '3' or isinstance(text, str) and text.strip() == '转录失败':
+                return dict(status='failed', task_id=task_id, error_code='school_task_failed')
+            if state == '2':
+                if isinstance(text, str) and not text.strip():
+                    return dict(status='pending', task_id=task_id, remote_state='completed_empty',
+                                error_code='school_result_empty')
+                if not isinstance(text, str) or len(text) > 1_000_000:
+                    return dict(status='pending', task_id=task_id, error_code='school_result_unavailable')
+                return dict(status='completed', task_id=task_id, original_text=text.strip(),
+                            source='native_transcription_api', auth_verified=True)
+            return dict(status='pending', task_id=task_id,
+                        **({} if state in {'0', '1'} else dict(error_code='school_task_state_unknown')))
+        except Exception as error:
+            code = self._error_code(error)
+            if getattr(error, 'category', None) == 'authentication':
+                code = 'school_login_required'
+            return dict(status='failed' if code in {'school_task_id_invalid', 'school_receipt_invalid', 'school_receipt_mismatch'} else 'pending',
+                        task_id=task_id, error_code=code)
+
+
 class SchoolTranscription:
     """文件摘要和任务ID可跨重启恢复；不持久化Cookie或音频文字。"""
     def __init__(self, root, snapshot, *, client_factory=TranscriptionClient,

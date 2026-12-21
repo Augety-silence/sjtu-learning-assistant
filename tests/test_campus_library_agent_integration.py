@@ -958,8 +958,11 @@ def test_realistic_full_library_history_cannot_replace_current_verified_read(cur
         def __init__(self): self.calls = []
         def call(self, operation, arguments, scope):
             assert operation == 'library_query' and scope == 'historical-read-session'
-            assert arguments == dict(action='availability', date='2030-01-02',
+            expected = dict(action='availability', date='2030-01-02',
                 start_time='14:00', end_time='15:00', area='b200中区')
+            if current == '就这个吧':
+                expected.update(area='B200中区', limit=50)
+            assert arguments == expected
             self.calls.append((operation, dict(arguments)))
             if outcome == 'rejected':
                 raise CampusWebError('官方查询暂时不可用。')
@@ -1001,10 +1004,16 @@ def test_realistic_full_library_history_cannot_replace_current_verified_read(cur
         result = AgentLoop(model, registry, presets['general']).run(history,
             user_text=current, max_tokens=500, temperature=0,
             event_callback=lambda kind, data: events.append((kind, data)))
-        assert len(campus.calls) == (0 if outcome == 'no_query' else 1)
-        assert model.calls == (2 if outcome == 'no_query' else 3)
-        assert len(result.tool_runs) == (0 if outcome == 'no_query' else 1)
-        assert any(kind == 'response_reset' for kind, _ in events)
+        deterministic_read = current == '就这个吧'
+        assert len(campus.calls) == (1 if deterministic_read else 0 if outcome == 'no_query' else 1)
+        assert model.calls == (0 if deterministic_read else 2 if outcome == 'no_query' else 3)
+        assert len(result.tool_runs) == (1 if deterministic_read else 0 if outcome == 'no_query' else 1)
+        if deterministic_read:
+            assert result.tool_runs[0]['tool_name'] == 'campus_library_query'
+            assert not any(row['tool_name'].startswith('propose_') for row in result.tool_runs)
+            assert any(kind == 'tool' for kind, _ in events)
+        else:
+            assert any(kind == 'response_reset' for kind, _ in events)
         assert all(text not in result.content for text in ['60', '暂无预约记录', '学工号为空', '扫码'])
         if outcome == 'verified':
             assert result.status == 'completed' and 'LB2-M-099' in result.content
@@ -1032,8 +1041,12 @@ def test_ordinary_availability_selection_rejection_and_short_followups_keep_same
                 assert arguments['date'] == target['date']
                 action = arguments['action']
                 if action == 'availability':
-                    assert arguments['area'] == 'b200中区'
+                    expected_area = 'B200中区' if arguments.get('limit') == 50 else 'b200中区'
+                    assert arguments['area'] == expected_area
                     assert arguments['start_time'] == '14:00' and arguments['end_time'] == '15:00'
+                    if arguments.get('limit') == 50:
+                        assert arguments == dict(action='availability', date=target['date'],
+                                                 start_time='14:00', end_time='15:00', area='B200中区', limit=50)
                     items = [dict(target, available=True)]
                 else:
                     assert action == 'bookings'
@@ -1112,7 +1125,13 @@ def test_ordinary_availability_selection_rejection_and_short_followups_keep_same
         assert all(row['tool_name'] not in {'list_courses', 'browse_knowledge_wiki'} for row in result.tool_runs)
         assert [operation for operation, _ in campus.calls] == ['library_query', 'library_reserve', 'library_query']
         assert '需要扫码' not in result.content and '身份信息缺失' not in result.content
-        assert any(row['status'] == 'rejected' for row in result.tool_runs)
+        if followup == '就这个吧':
+            assert result.status == 'completed'
+            assert len(result.tool_runs) == 1 and result.tool_runs[0]['status'] == 'ok'
+            assert result.tool_runs[0]['tool_name'] == 'campus_library_query'
+            assert not any(row['tool_name'].startswith('propose_') for row in result.tool_runs)
+        else:
+            assert any(row['status'] == 'rejected' for row in result.tool_runs)
     finally:
         engine.dispose()
 

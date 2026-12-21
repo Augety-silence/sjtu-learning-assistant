@@ -973,6 +973,8 @@ class WindowsCampusBrowser:
             reply({'error': '问卷接口只能在交大问卷平台执行。', 'category': 'invalid_params'}); return
         if operation == 'shuiyuan_request' and self.site != 'community':
             reply({'error': '水源接口只能在水源平台执行。', 'category': 'invalid_params'}); return
+        if operation == 'transcription_request' and self.site != 'transcribe':
+            reply({'error': '转录查询只能在交大转录平台执行。', 'category': 'invalid_params'}); return
         if operation in {'facilities_request', 'facilities_booking_request', 'library_request'} and (operation == 'library_request' and self.site != 'library_seat' or self.site not in {'library_seat', 'library_space', 'meeting'} or self.site == 'library_seat' and operation not in {'facilities_booking_request', 'library_request'}):
             reply({'error': '业务查询只能在对应官方平台执行。', 'category': 'invalid_params'}); return
         if operation == 'export':
@@ -981,13 +983,13 @@ class WindowsCampusBrowser:
             return
         self.rpc_busy = True
         owns_busy = True
-        if operation in {'survey_request', 'survey_view', 'shuiyuan_request', 'facilities_request', 'facilities_booking_request', 'library_request'}:
-            name = 'campus_library_transport.js' if operation == 'library_request' else 'campus_facilities_booking_transport.js' if operation == 'facilities_booking_request' else 'campus_facilities_transport.js' if operation == 'facilities_request' else 'shuiyuan_transport.js' if operation == 'shuiyuan_request' else 'campus_questionnaire_transport.js'
+        if operation in {'survey_request', 'survey_view', 'shuiyuan_request', 'facilities_request', 'facilities_booking_request', 'library_request', 'transcription_request'}:
+            name = 'sjtu_transcription_transport.js' if operation == 'transcription_request' else 'campus_library_transport.js' if operation == 'library_request' else 'campus_facilities_booking_transport.js' if operation == 'facilities_booking_request' else 'campus_facilities_transport.js' if operation == 'facilities_request' else 'shuiyuan_transport.js' if operation == 'shuiyuan_request' else 'campus_questionnaire_transport.js'
             source = Path(__file__).with_name(name).read_text(encoding='utf-8')
             generation = self.session_generation
             navigation = self.navigation_generation
             site = self.site
-            request = dict(args, transport_request_id=identity) if operation in {'facilities_booking_request', 'library_request'} else dict(args, request_id=identity) if operation in {'shuiyuan_request', 'facilities_request'} else args
+            request = dict(args, transport_request_id=identity) if operation in {'facilities_booking_request', 'library_request'} else dict(args, request_id=identity) if operation in {'shuiyuan_request', 'facilities_request', 'transcription_request'} else args
             if operation == 'survey_view':
                 qid, surface = args.get('questionnaire_id'), args.get('surface')
                 if type(qid) is not int or not 0 < qid < 2 ** 31 or surface not in {'edit', 'fill'}:
@@ -1002,9 +1004,17 @@ class WindowsCampusBrowser:
                         self.navigation_generation != navigation or self.site != site or
                         urlsplit(self.current_url()).hostname != urlsplit(SITES[site][1]).hostname):
                     reply({'error': '校园页面或会话已变化，稍后重试。', 'category': 'cancelled'}); return
+                if operation == 'transcription_request':
+                    current = urlsplit(self.current_url())
+                    if (self.stopping or self.clearing or self.session_generation != generation or
+                            self.navigation_generation != navigation or self.site != 'transcribe' or
+                            current.scheme != 'https' or current.netloc != 'translate.sjtu.edu.cn'):
+                        reply({'error': '转录页面或会话已变化，请重新查询。', 'category': 'cancelled'}); return
                 if error is not None: reply({'error': '网页原生传输未完成。', 'category': 'execution'}); return
                 try:
                     output = json.loads(result)
+                    if operation == 'transcription_request' and type(output) is not dict:
+                        raise ValueError()
                     if operation == 'survey_view':
                         import re
                         data = output['data']
@@ -1017,6 +1027,11 @@ class WindowsCampusBrowser:
                     self.auth='needs_login';self.library_auth_probe_url=None;self.emit(self.phase)
                 elif operation in {'facilities_request','facilities_booking_request','library_request'} and type(output) is dict and output.get('auth_verified') is True:
                     self.auth='signed_in';self.library_auth_probe_url=self.current_url();self.emit(self.phase)
+                if operation == 'transcription_request':
+                    if output.get('status') == 'needs_login' or output.get('category') == 'authentication':
+                        self.auth = 'needs_login'; self.emit(self.phase)
+                    elif output.get('auth_verified') is True:
+                        self.auth = 'signed_in'; self.emit(self.phase)
                 reply(output)
             self.evaluate_fixed(source, request, completed, async_body=True)
             return

@@ -4,6 +4,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import json
+import sys
 import threading
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -91,7 +92,7 @@ def test_success_cache_expires_at_four_hours_without_installing():
         cached=False, stale=False, error=None)
     clock.value = SUCCESS_CACHE_SECONDS - 0.01
     assert reader.read()['discovery']['cached']
-    service.check.assert_called_once_with(prefer_portable=True)
+    service.check.assert_called_once_with(prefer_portable=sys.platform != 'win32')
     clock.value = SUCCESS_CACHE_SECONDS
     assert not reader.read()['discovery']['cached']
     assert service.check.call_count == 2
@@ -249,10 +250,10 @@ def test_dashboard_discovery_does_not_start_or_poll_active_installation():
     service = SimpleNamespace(current_version='2.1.6', check=Mock(return_value=candidate()))
     instance = dashboard(service)
     first = instance.update_discover()
-    assert first['automatic_install']
+    assert first['automatic_install'] == (sys.platform != 'win32')
     assert first['update_available']
     assert instance.update_discover()['discovery']['cached']
-    service.check.assert_called_once_with(prefer_portable=True)
+    service.check.assert_called_once_with(prefer_portable=sys.platform != 'win32')
     instance.automatic_updater.start.assert_not_called()
     instance.automatic_updater.status.assert_not_called()
 

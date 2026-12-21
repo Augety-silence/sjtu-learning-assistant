@@ -802,6 +802,28 @@ def test_inspect_existing_reserve_rejects_ambiguous_target_and_validates_before_
     no_area={key:value for key,value in prepared().items() if key not in {'area','area_id'}}
     assert adapter.inspect_existing_reserve(**no_area) is None and len(calls)==1
 
+def test_inspect_existing_reserve_keeps_ended_history_but_accepts_unique_current_booking(tmp_path):
+    read=existing_reserve_read()
+    current=deepcopy(read['items'][0])
+    old=dict(current,booking_id='7654321',business_status='ended',ended=True,
+             status_code=1217,actual_end_date=current['date'],actual_end_time='07:55')
+    read['items']=[old,current,dict(old,booking_id='7654322')]
+    adapter,calls,_=service(tmp_path,read)
+    result=adapter.inspect_existing_reserve(**prepared())
+    assert result['verified'] and result['reserved'] and result['existing_booking']
+    assert result['booking_id']==current['booking_id'] and result['submitted'] is False
+    assert result['items']==read['items'] and len(result['items'])==3
+    assert len(calls)==1 and calls[0][2]['action']=='reconcile'
+
+@pytest.mark.parametrize('business',['approved','unknown'])
+def test_ended_history_cannot_hide_multiple_unended_target_records(tmp_path,business):
+    read=existing_reserve_read();current=deepcopy(read['items'][0])
+    read['items']=[dict(current,booking_id='7654321',business_status='ended',ended=True),
+                   current,dict(current,booking_id='7654322',business_status=business,ended=False)]
+    adapter,calls,_=service(tmp_path,read)
+    assert adapter.inspect_existing_reserve(**prepared()) is None
+    assert len(calls)==1 and calls[0][2]['action']=='reconcile'
+
 
 @pytest.fixture
 def ended_history_adapter(tmp_path):

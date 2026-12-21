@@ -284,6 +284,7 @@ class LibraryService:
             return None
         fields = ('date', 'start_time', 'end_time', 'seat', 'area', 'seat_id', 'area_id')
         matches = [row for row in read['items'] if type(row) is dict
+                   and row.get('ended') is not True
                    and all(row.get(key) == target[key] for key in fields if key in target)]
         if len(matches) != 1:
             return None
@@ -676,6 +677,52 @@ class LibraryService:
                 self._save_retry_result(request_id, result)
             return dict(result, attempt_id=request_id, retry_authorized=True)
 
+    def _cancel_state_transition(self, profile, request_id, original, prior, cancel_check=None):
+        """官网明确拒绝删除后，仅对同一原目标切换一次提前结束；先持久化再发送。"""
+        if (prior.get('status') != 'failed' or prior.get('category') != 'rejected'
+                or prior.get('rejection_verified') is not True
+                or type(prior.get('official_code')) is not int
+                or prior.get('submitted') is not True
+                or original.get('cancellation_mode') not in {'cancel', 'delete'}):
+            return None
+        read = self.query(profile=profile, action='bookings', date=original['date'],
+                          booking_id=original['booking_id'], cancel_check=cancel_check)
+        if (read.get('status') != 'ready' or read.get('source') != SOURCE or read.get('has_more') is not False
+                or any(read.get(key) is not True for key in ('verified', 'auth_verified', 'complete_verified'))):
+            return None
+        matches = [row for row in read.get('items', []) if row.get('booking_id') == original['booking_id']]
+        if len(matches) != 1:
+            return None
+        target = matches[0]
+        if (target.get('endable') is not True or target.get('cancellable') is not False
+                or target.get('ended') is not False or target.get('cancellation_mode') != 'end_early'
+                or not re.fullmatch(r'[a-f0-9]{24}', str(target.get('revision', '')))
+                or not re.fullmatch(r'[a-f0-9]{64}', str(original.get('booking_fingerprint', '')))
+                or any(target.get(key) != original.get(key) for key in
+                       ('booking_id', 'date', 'start_time', 'end_time', 'seat', 'seat_id', 'area_id',
+                        'owner_fingerprint', 'booking_fingerprint'))):
+            return None
+        fresh = {key: target[key] for key in PREPARED_FIELDS if key in target}
+        if self._scope(profile, 'cancel', fresh) != self._scope(profile, 'cancel', original):
+            return None
+        if cancel_check and cancel_check():
+            return None
+        initial = dict(status='unknown', verified=False, action='cancel', cancel_state_transition=True,
+                       message='原目标已切换提前结束，等待核验；不重复发送。')
+        with self._db() as db:
+            row = db.execute('SELECT result,command FROM operations WHERE identity=?', (request_id,)).fetchone()
+            if not row or json.loads(row[0]) != prior or json.loads(row[1]) != original:
+                return None
+            changed = db.execute('UPDATE operations SET command=?,result=? WHERE identity=? AND result=? AND command=?',
+                (json.dumps(fresh, ensure_ascii=False), json.dumps(initial), request_id, row[0], row[1])).rowcount
+            if changed != 1:
+                return None
+        try:
+            result = self._call(profile, 'cancel', dict(request_id=request_id, **fresh), cancel_check=cancel_check)
+        except Exception:
+            result = dict(initial, category='operation_error')
+        return fresh, dict(result, cancel_state_transition=True)
+
     def _write(self, profile, action, request_id, arguments, cancel_check=None):
         profile = validate_profile(profile)
         normalized = _arguments(action, arguments)
@@ -736,9 +783,21 @@ class LibraryService:
                 return self._new_rebook(profile, scope, request_id, normalized, *rebook_plan, cancel_check)
             if prior is not None:
                 # 未知写只能查询原目标；即使进程重启仍不重新提交。
-                result = self._reconcile(profile, action, original, cancel_check, prior)
+                transition = self._cancel_state_transition(profile, request_id, original, prior, cancel_check) if action == 'cancel' else None
+                if transition:
+                    original, result = transition
+                    if result.get('status') == 'unknown':
+                        result = self._reconcile(profile, action, original, cancel_check, result)
+                else:
+                    result = self._reconcile(profile, action, original, cancel_check, prior)
             else:
                 result = self._call(profile, action, dict(request_id=request_id, **normalized), cancel_check=cancel_check)
+                if action == 'cancel' and result.get('rejection_verified') is True:
+                    with self._db() as db:
+                        db.execute('UPDATE operations SET result=? WHERE identity=?', (json.dumps(result, ensure_ascii=False), request_id))
+                    transition = self._cancel_state_transition(profile, request_id, normalized, result, cancel_check)
+                    if transition:
+                        normalized, result = transition
                 not_sent = result.get('submitted') is False
                 if result.get('status') == 'unknown' and not not_sent:
                     # Preserve the write result before a separate GET; a crash

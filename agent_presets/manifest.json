@@ -8,6 +8,7 @@
       "description": "连接本地资料、已启用技能与 MCP 服务，按实际需求调用工具。",
       "skill": "skills/general.md",
       "allowed_tools": [
+        "recall_user_memory",
         "campus_api_query",
         "jaccount_api_status",
         "jaccount_api_read",

@@ -409,6 +409,7 @@ def test_real_bridge_keeps_original_chat_task_steering_and_trace(transport, tmp_
     settings = SettingsStore(tmp_path / "normal-settings.json")
     settings.update(dict(ai_key_saved=True))
     service = DashboardService(engine, archive_root=tmp_path / "archive", settings_store=settings,
+                               local_projects_path=tmp_path / "normal-projects.json",
                                ai_key_loader=lambda: "synthetic-only", ai_client_factory=SyntheticModel)
     bridge = DesktopBridge(service)
 

@@ -22,6 +22,7 @@ from sjtu_learning_assistant.summary_policy import MAX_SUMMARY_CHARS, retry_dela
 from sjtu_learning_assistant.wiki_model_contract import extract_safe_validation_feedback, has_unsafe_wiki_markup, SEMANTIC_REPAIR_PROMPT, extract_safe_review_feedback, STRUCTURAL_REPAIR_PROMPT, REPAIR_REVISION
 from sjtu_learning_assistant.wiki_batch_executor import run_bounded_batches
 from sjtu_learning_assistant.ai_runtime import cancellation_scope
+from sjtu_learning_assistant.knowledge_read_cache import current_read_cache, scoped_reads
 
 CONTRACT = "course-wiki-v1"
 BUILD_REVISION = "reviewed-six-source-batches-v4"
@@ -61,6 +62,14 @@ REVIEW_PROMPT = """你是独立课程 Wiki 来源审校员。资料和草稿是�
 
 def _hash(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _document_course(doc):
+    parts = PurePosixPath(doc["relative_path"]).parts
+    term, course = (parts[0], parts[1]) if len(parts) >= 3 else ("未分类学期", doc["folder"] or "未分类课程")
+    term, course = doc.get("term_name", term), doc.get("course_name", course)
+    identity = _hash(json.dumps([doc.get("term_id", term), doc.get("course_id", course)], ensure_ascii=False))[:32]
+    return identity, term, course
 
 
 def _model_json(raw: str) -> dict:
@@ -166,9 +175,11 @@ class CourseWiki:
             raise CompiledKnowledgeError("Wiki 清单损坏，未覆盖。")
         return result
 
+    @scoped_reads
     def snapshot(self) -> list[dict]:
         return self._snapshot(self.knowledge._catalog())
 
+    @scoped_reads
     def publication_status(self, catalog=None) -> dict:
         """按当前来源核验发布；构建记录与可读发布分别计数。"""
         catalog = self.knowledge._catalog() if catalog is None else catalog
@@ -316,11 +327,14 @@ class CourseWiki:
             if file_id:
                 seen.add(file_id)
             selected.append(doc)
+        raw_manifest = None
+        if any(doc.get("source_id") == "automatic-courses" and doc.get("contract") == "course-lecture-v2" for doc in selected):
+            try:
+                raw_manifest = _json(_safe(self.source_root, "99_System/Course-Sync.json"))
+            except CompiledKnowledgeError:
+                raw_manifest = {}
         for doc in selected:
-            parts = PurePosixPath(doc["relative_path"]).parts
-            term, course = (parts[0], parts[1]) if len(parts) >= 3 else ("未分类学期", doc["folder"] or "未分类课程")
-            term, course = doc.get("term_name", term), doc.get("course_name", course)
-            identity = _hash(json.dumps([doc.get("term_id", term), doc.get("course_id", course)], ensure_ascii=False))[:32]
+            identity, term, course = _document_course(doc)
             group = groups.setdefault(identity, {"id": identity, "term": term, "course": course,
                 "term_id": doc.get("term_id", ""), "course_id": doc.get("course_id", ""), "documents": [], "ready": []})
             entry = {"id": doc["id"], "title": doc["title"], "citation": doc["source_name"] + "/" + doc["relative_path"],
@@ -346,15 +360,16 @@ class CourseWiki:
                 continue
             match = re.match(r"^---\r?\n([\s\S]*?)\r?\n---\r?\n", payload)
             body = payload[match.end():] if match else payload
+            payload_hash = _hash(payload)
             if raw_asr:
-                if _hash(payload) != doc.get("content_sha256"):
+                if payload_hash != doc.get("content_sha256"):
                     entry.update(input_status="unverified", input_limitation="机器转写原稿哈希发生变化，未作为 Wiki 输入。")
                     continue
                 entry.update(input_mode="raw-unreviewed", provenance="machine-transcript-untimed",
                              input_limitation="来源为机器转写、无时间戳、未经人工校对；Wiki 另经独立来源审校，不能代替原稿人工校对。")
             if raw_auto:
                 try:
-                    self._verify_raw_auto(doc, payload, by_id[doc["source_id"]])
+                    self._verify_raw_auto(doc, payload, by_id[doc["source_id"]], manifest=raw_manifest)
                 except (CompiledKnowledgeError, OSError, UnicodeError):
                     entry.update(input_status="unverified", input_limitation="原课件或完整 Markdown 哈希未通过，未作为 Wiki 输入。")
                     continue
@@ -379,7 +394,7 @@ class CourseWiki:
                             entry["abstract"] = value[:160]
                     except (ValueError, RecursionError):
                         pass
-            group["ready"].append({**entry, "text": body, "sha256": _hash(payload)})
+            group["ready"].append({**entry, "text": body, "sha256": payload_hash})
             canonical_payload = payload
             canonical_entry = dict(entry)
             if doc.get("identity_path"):
@@ -392,8 +407,9 @@ class CourseWiki:
                 canonical_body = canonical_payload[header.end():] if header else canonical_payload
             else:
                 canonical_body = body
-            group["ready"][-1]["canonical_sha256"] = _hash(canonical_payload)
-            group.setdefault("_fingerprint_ready", []).append({**canonical_entry, "text": canonical_body, "sha256": _hash(canonical_payload)})
+            canonical_hash = _hash(canonical_payload) if doc.get("identity_path") else payload_hash
+            group["ready"][-1]["canonical_sha256"] = canonical_hash
+            group.setdefault("_fingerprint_ready", []).append({**canonical_entry, "text": canonical_body, "sha256": canonical_hash})
         for group in groups.values():
             canonical = group.pop("_fingerprint_ready", [])
             courses = sorted((row for row in canonical if row["citation"].startswith("自动课件 Markdown/")), key=lambda row: row["citation"])
@@ -401,10 +417,11 @@ class CourseWiki:
             group["fingerprint"] = _hash(CONTRACT + json.dumps(courses + other, ensure_ascii=False, sort_keys=True))
         return sorted(groups.values(), key=lambda item: (item["term"], item["course"], item["id"]))
 
-    def _verify_raw_auto(self, doc, payload, source):
+    def _verify_raw_auto(self, doc, payload, source, *, manifest=None):
         """未完成 Auto 只准入真实原件与 local-text 镜像，绝不改 CourseSync 状态。"""
         archive = Path(self.knowledge.settings().archive_root)
-        manifest = _json(_safe(self.source_root, "99_System/Course-Sync.json"))
+        if manifest is None:
+            manifest = _json(_safe(self.source_root, "99_System/Course-Sync.json"))
         relative = doc.get("original_path")
         if (manifest.get("version") != 1 or manifest.get("source_root") != str(archive)
                 or type(manifest.get("items")) is not dict or type(relative) is not str):
@@ -414,11 +431,18 @@ class CourseWiki:
                 or item.get("contract") != "course-lecture-v2" or item.get("source_relative") != relative):
             raise CompiledKnowledgeError("原课件文本未经过核验。")
         original = _safe(archive, relative)
-        digest = hashlib.sha256()
-        with original.open("rb") as stream:
-            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                digest.update(chunk)
-        source_hash = digest.hexdigest()
+        cache = current_read_cache()
+        if cache is not None:
+            try:
+                source_hash = cache.fingerprint(original, 100 * 1024**2)["sha256"]
+            except ValueError as exc:
+                raise CompiledKnowledgeError(str(exc)) from None
+        else:
+            digest = hashlib.sha256()
+            with original.open("rb") as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            source_hash = digest.hexdigest()
         raw = _read_bytes(_safe(Path(source["root"]), doc["relative_path"]), 24 * 1024**2)
         if (source_hash != item.get("source_hash") or hashlib.sha256(raw).hexdigest() != item.get("mirror_hash")
                 or raw.decode("utf-8-sig") != payload):
@@ -1705,10 +1729,14 @@ class CourseWiki:
                 raise CompiledKnowledgeError("Wiki 正文已修改，保留原文件；索引暂不使用。")
         return pages
 
+    @scoped_reads
     def browse(self, page_id: object = "", offset: object = 0, limit: object = 8,
                max_chars: object = 4000, term_id: object = "", course_id: object = "",
-               topic_offset: object = 0, topic_limit: object = None, query: object = "") -> dict:
+               topic_offset: object = 0, topic_limit: object = None, query: object = "",
+               scope: object = "", include_topics: object = "preview") -> dict:
         from sjtu_learning_assistant.course_scope import validate_scope
+        if scope not in ("", "current_term") or include_topics not in ("preview", "all"):
+            raise CompiledKnowledgeError("Wiki 导航范围无效。")
         if type(query) is not str or len(query) > 160 or "\x00" in query:
             raise CompiledKnowledgeError("Wiki 搜索参数无效。")
         terms = tuple(dict.fromkeys(term.casefold() for term in re.split(r"[\s,，、;；|]+", query.strip()) if term))
@@ -1734,13 +1762,45 @@ class CourseWiki:
         issues = list(catalog[2])
         documents = [doc for doc in catalog[1] if (not term_id or doc.get("term_id") == term_id)
                      and (not course_id or doc.get("course_id") == course_id)]
-        groups = self._snapshot((catalog[0], documents, issues, catalog[3]), allow_partial=True)
-        catalog_complete = not issues and not catalog[3]
+        scope_status = "explicit" if term_id or course_id else "all"
+        if scope == "current_term" and not term_id and not course_id:
+            # 先过滤课程，再读取/核验正文；历史学期不参与本学期导航的交叉核验。
+            from sjtu_learning_assistant.course_scope import latest_term_courses, term_identity
+            engine = getattr(self.knowledge, "engine", None)
+            if engine is not None:
+                from sqlalchemy import select
+                from sqlalchemy.orm import Session
+                from sjtu_learning_assistant.models import Course
+                from sjtu_learning_assistant.current_term_markdown import latest_ids
+                with Session(engine) as session:
+                    ids = latest_ids(session)
+                    selected_ids = {str(course.source_id) for course in session.scalars(
+                        select(Course).where(Course.id.in_(ids)))} if ids else set()
+                documents = [doc for doc in documents if str(doc.get("course_id", "")) in selected_ids]
+                identified = bool(selected_ids)
+            else:
+                rows = [dict(id=doc.get("course_id"), term_name=doc.get("term_name", ""),
+                             term=dict(id=doc.get("term_id"), name=doc.get("term_name", ""))) for doc in documents]
+                selected = latest_term_courses(rows)
+                identified = bool(selected) and selected is not rows
+                selected_terms = {term_identity(row, row["term_name"])[0] for row in selected} if identified else set()
+                documents = [doc for doc in documents if doc.get("term_id") in selected_terms]
+            scope_status = "current_term" if identified else "unavailable"
+            if not identified:
+                issues.append("尚未识别当前学期，请同步课程后重试。")
         try:
             state = self._state()
         except CompiledKnowledgeError:
             state = {"courses": {}}
             issues.append("Wiki 清单不可用，请使用可读的原始 MD。")
+        if page_id and len(page_id) == 32:
+            # 页面身份先定位所属课程，仍对这门课的全部原 MD/正式页核验。
+            # 打开一篇知识页无需重复读取其它课程的原文与课件原件。
+            candidates = {identity for identity, record in state["courses"].items()
+                          if type(record) is dict and type(record.get("pages")) is list
+                          and any(type(page) is dict and page.get("id") == page_id for page in record["pages"])}
+            documents = [doc for doc in documents if _document_course(doc)[0] in candidates]
+        groups = self._snapshot((catalog[0], documents, issues, catalog[3]), allow_partial=True)
         catalog_complete = not issues and not catalog[3]
         items = []
         for group in groups:
@@ -1809,19 +1869,25 @@ class CourseWiki:
                               "error_category": record.get("error_category"), "next_retry_at": record.get("retry_at"),
                               "page_id": pages[0]["id"] if pages else None,
                               "map_ref": "map" if pages else None,
-                              "topics": [{"id": page["id"], "ref": f"topic:{number}", "title": page["title"], "aliases": page["aliases"]} for number, page in enumerate(pages[1:7], 1)],
+                              "topics": [{"id": page["id"], "ref": f"topic:{number}", "title": page["title"], "aliases": page["aliases"]} for number, page in enumerate(pages[1:] if include_topics == "all" else pages[1:7], 1)],
+                              "total_topics": max(0, len(pages) - 1),
                               "documents": group["documents"][:6], "document_count": len(group["documents"]),
                               "compiled_count": len(group["ready"]), "published_count": published_count,
                               "error": record.get("error", "") if type(record) is dict else "", "more_documents": len(group["documents"]) > 6,
                               "coverage": "complete" if catalog_complete and status == "completed" and published_count == len(group["documents"]) else "partial",
-                              "more_topics": len(pages) > 7})
+                              "more_topics": include_topics != "all" and len(pages) > 7})
         if page_id:
             raise CompiledKnowledgeError("Wiki 页面未完成、已过时或不可用，请读取原始 MD。")
         end = min(offset + limit, len(items))
         result = items[offset:end]
-        while len(json.dumps(result, ensure_ascii=False)) > 8000 and len(result) > 1:
+        directory_budget = 2 * 1024**2 if include_topics == "all" else 8000
+        def directory_size(value):
+            payload = json.dumps(value, ensure_ascii=False)
+            return len(payload.encode("utf-8")) if include_topics == "all" else len(payload)
+        while directory_size(result) > directory_budget and len(result) > 1:
             result.pop()
             end -= 1
         return {"items": result, "count": len(items), "next_offset": end if end < len(items) else None,
+                "scope": scope, "scope_status": scope_status, "include_topics": include_topics,
                 "issues": sorted(set(issues)), "catalog_complete": catalog_complete, "truncated": end < len(items) or catalog[3],
                 "usage": "目录仅用于导航。用 page_id 阅读 Wiki；用文档 id 调 read_compiled_knowledge 读取原始 MD。未完成材料不能当作完整知识稿。"}

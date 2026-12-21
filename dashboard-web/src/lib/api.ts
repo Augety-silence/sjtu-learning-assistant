@@ -43,6 +43,34 @@ export type ProviderUsageSummary = {
 export const getProviderUsage = () =>
   invoke<ProviderUsageSummary>("provider_usage_summary");
 
+export const getUserMemory = (profile = "default") =>
+  invoke<import("@/lib/types").UserMemoryStatus>("user_memory_status", {
+    profile,
+  });
+export const saveUserMemory = (payload: {
+  domain: import("@/lib/types").UserMemoryDomain;
+  key: string;
+  value: string;
+  expected_version?: number;
+  profile?: string;
+}) =>
+  invoke<import("@/lib/types").UserMemoryItem>("user_memory_update", payload);
+export const deleteUserMemory = (payload: {
+  domain: import("@/lib/types").UserMemoryDomain;
+  key: string;
+  expected_version: number;
+  profile?: string;
+}) => invoke<{ deleted: boolean }>("user_memory_delete", payload);
+export const clearUserMemory = (profile = "default") =>
+  invoke<{ cleared: boolean; deleted_count: number }>("user_memory_clear", {
+    profile,
+  });
+export const setUserMemoryEnabled = (enabled: boolean, profile = "default") =>
+  invoke<import("@/lib/types").UserMemoryStatus>("user_memory_enabled", {
+    enabled,
+    profile,
+  });
+
 export type MailAttachment = {
   id: string;
   name: string;

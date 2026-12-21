@@ -23,6 +23,38 @@ class InstallerPreprocessorTests(unittest.TestCase):
         code = source.split("[Code]", 1)[1]
         self.assertEqual(re.findall(r"(?m)^\s*#\d[^\r\n]*", code), [])
 
+    def test_manual_upgrade_keeps_stable_identity_previous_directory_and_user_mode(self):
+        source = (Path(__file__).resolve().parents[1] / "packaging/windows-installer.iss").read_text(encoding="utf-8-sig")
+        setup = source.split("[Setup]", 1)[1].split("[InstallDelete]", 1)[0]
+        directives = dict(re.findall(r"(?m)^([A-Za-z]+)=(.+)$", setup))
+        self.assertEqual(directives["AppId"], "{{A167694E-E57C-4B43-9272-D97F94658C1D}")
+        self.assertEqual(directives["PrivilegesRequired"], "lowest")
+        self.assertEqual(directives["PrivilegesRequiredOverridesAllowed"], "dialog")
+        self.assertEqual(directives["UsePreviousAppDir"], "yes")
+        self.assertEqual(directives["UsePreviousPrivileges"], "yes")
+        self.assertEqual(directives["UsePreviousTasks"], "yes")
+        self.assertEqual(directives["CloseApplications"], "yes")
+        self.assertIn("*.pyd", directives["CloseApplicationsFilter"].split(","))
+        self.assertEqual(directives["RestartApplications"], "no")
+
+    def test_installer_only_deletes_program_internal_directory_never_user_profiles(self):
+        source = (Path(__file__).resolve().parents[1] / "packaging/windows-installer.iss").read_text(encoding="utf-8-sig")
+        install_delete = source.split("[InstallDelete]", 1)[1].split("[Files]", 1)[0]
+        self.assertEqual(re.findall(r'Name:\s*"([^"]+)"', install_delete), ["{app}\\_internal"])
+        self.assertNotIn("[UninstallDelete]", source)
+        self.assertNotRegex(source, r"(?i)\b(?:DelTree|DeleteFile|RegDeleteKeyIncludingSubkeys)\s*\(")
+        self.assertIn('Flags: ignoreversion recursesubdirs createallsubdirs', source)
+
+    def test_missing_runtime_cannot_be_silently_authorized(self):
+        source = (Path(__file__).resolve().parents[1] / "packaging/windows-installer.iss").read_text(encoding="utf-8-sig")
+        prepare = source.split("function PrepareToInstall", 1)[1].split("function CanLaunchApplication", 1)[0]
+        self.assertLess(prepare.index("if IsWebView2Installed then exit;"), prepare.index("if WizardSilent then begin"))
+        self.assertLess(prepare.index("if WizardSilent then begin"), prepare.index("RuntimeAttempted := True;"))
+        silent = prepare.split("if WizardSilent then begin", 1)[1].split("end;", 1)[0]
+        self.assertIn("Result :=", silent)
+        self.assertIn("exit;", silent)
+        self.assertIn("MB_YESNO) <> IDYES", prepare)
+
 
 def normal_proof(executable_sha="a" * 64, frontend_sha="b" * 64):
     profile = dict(version=__version__, line=".".join(__version__.split(".")[:2]),
@@ -56,13 +88,25 @@ class WindowsSetupTests(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 run_setup(Path("setup.exe"), Path("app"), Path("log"))
 
+    def test_repeated_setup_uses_installer_registry_directory_without_dir_override(self):
+        with mock.patch("scripts.verify_windows_setup.subprocess.run") as run:
+            run_setup(Path("安装器 空格.exe"), Path("原安装 目录"), Path("日志 空格.txt"),
+                      use_previous_directory=True)
+        command = run.call_args.args[0]
+        self.assertFalse(any(value.startswith("/DIR=") for value in command))
+        self.assertIn("/LOG=日志 空格.txt", command)
+        self.assertIn("/NORESTART", command)
+
     def test_real_install_is_refused_outside_isolated_ci(self):
         with mock.patch.dict("os.environ", {"GITHUB_ACTIONS": "false"}):
             with self.assertRaises(RuntimeError):
                 verify_setup(Path("setup.exe"), Path("bundle"), Path("report.json"))
 
     def exercise_isolated_setup(self, *, mutate_settings=False, gui_failure=False, gui_mutates_settings=False,
-                               bootstrap_failure=False, normal_failure=None, normal_mutates_settings=False):
+                               bootstrap_failure=False, normal_failure=None, normal_mutates_settings=False,
+                               ignores_previous_directory=False, uninstall_mutates_settings=False,
+                               uninstall_mutates_installed_config=False, uninstall_failure=False,
+                               missing_uninstaller=False, uninstall_removed_file=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             setup = root / "setup.exe"
@@ -77,13 +121,35 @@ class WindowsSetupTests(unittest.TestCase):
                 KEY_WOW64_32KEY=512, KEY_WOW64_64KEY=256, KEY_READ=1,
                 OpenKey=mock.Mock(side_effect=FileNotFoundError))
 
-            def install(_setup, destination, _log, *, env):
+            def install(_setup, destination, _log, *, env, use_previous_directory=False):
                 # 重建程序资料，保留安装目录的非程序文件；不触碰隔离数据根。
+                expected_previous = state.get("installed") is not None
+                self.assertEqual(use_previous_directory, expected_previous)
+                state["installed"] = destination
+                if use_previous_directory:
+                    self.assertEqual((destination / "SJTU Learning Assistant.exe").read_bytes(),
+                                     b"synthetic previous program bytes")
+                if ignores_previous_directory and use_previous_directory:
+                    destination = root / "wrong installation directory"
                 shutil.rmtree(destination / "_internal", ignore_errors=True)
                 shutil.copytree(bundle, destination, dirs_exist_ok=True)
+                if not missing_uninstaller:
+                    (destination / "unins000.exe").write_bytes(b"synthetic-uninstaller")
                 self.assertTrue((Path(env["SJTU_VERSION_ROOT"]) / "version-profiles/2.1/settings.json").is_file())
 
             def office(arguments, **kwargs):
+                if Path(arguments[0]).name == "unins000.exe":
+                    if uninstall_failure:
+                        raise subprocess.CalledProcessError(1, arguments)
+                    if uninstall_mutates_settings:
+                        (state["data_root"] / "version-profiles/2.1/settings.json").write_text("{}")
+                    if uninstall_mutates_installed_config:
+                        (state["installed"] / "version-profiles/2.1/config.json").unlink()
+                    if uninstall_removed_file:
+                        (state["data_root"] / uninstall_removed_file).unlink()
+                    shutil.rmtree(state["installed"] / "_internal", ignore_errors=True)
+                    (state["installed"] / "SJTU Learning Assistant.exe").unlink()
+                    return subprocess.CompletedProcess(arguments, 0)
                 data_root = Path(kwargs["env"]["SJTU_VERSION_ROOT"])
                 state["data_root"] = data_root
                 if mutate_settings:
@@ -127,8 +193,12 @@ class WindowsSetupTests(unittest.TestCase):
                  mock.patch("scripts.verify_windows_setup.verify_bundle", side_effect=campus) as campus_mock, \
                  mock.patch("scripts.verify_windows_setup.verify_installed_bootstrap", side_effect=bootstrap) as bootstrap_mock, \
                  mock.patch("scripts.verify_windows_setup.verify_installed_normal_startup", side_effect=normal) as normal_mock:
-                if mutate_settings or gui_failure or gui_mutates_settings or bootstrap_failure or normal_failure or normal_mutates_settings:
-                    with self.assertRaises(ValueError if gui_failure else RuntimeError):
+                if (mutate_settings or gui_failure or gui_mutates_settings or bootstrap_failure or normal_failure
+                        or normal_mutates_settings or ignores_previous_directory or uninstall_mutates_settings
+                        or uninstall_mutates_installed_config or uninstall_failure or missing_uninstaller
+                        or uninstall_removed_file):
+                    error = subprocess.CalledProcessError if uninstall_failure else ValueError if gui_failure else RuntimeError
+                    with self.assertRaises(error):
                         verify_setup(setup, bundle, output)
                 else:
                     verify_setup(setup, bundle, output)
@@ -211,6 +281,37 @@ class WindowsSetupTests(unittest.TestCase):
         self.assertFalse(report["configuration_preserved"])
         self.assertFalse(report["data_preserved_after_normal_startup"])
         self.assertFalse(report["ok"])
+
+    def test_ignored_previous_directory_cannot_pass_using_unchanged_first_install(self):
+        report = self.exercise_isolated_setup(ignores_previous_directory=True)
+        self.assertFalse(report["resources_match"])
+        self.assertFalse(report["obsolete_internal_removed"])
+        self.assertFalse(report["ok"])
+
+    def test_uninstall_mutating_user_settings_fails_saved_report(self):
+        report = self.exercise_isolated_setup(uninstall_mutates_settings=True)
+        self.assertFalse(report["configuration_preserved"])
+        self.assertFalse(report["ok"])
+
+    def test_uninstall_deleting_non_program_configuration_fails_saved_report(self):
+        report = self.exercise_isolated_setup(uninstall_mutates_installed_config=True)
+        self.assertFalse(report["non_program_files_preserved"])
+        self.assertFalse(report["ok"])
+
+    def test_uninstaller_failure_is_not_reported_as_success(self):
+        report = self.exercise_isolated_setup(uninstall_failure=True)
+        self.assertFalse(report["ok"])
+
+    def test_missing_uninstaller_cannot_skip_required_preservation_check(self):
+        report = self.exercise_isolated_setup(missing_uninstaller=True)
+        self.assertFalse(report["ok"])
+
+    def test_uninstall_deleting_credentials_or_browser_profile_fails_saved_report(self):
+        for relative_path in ("credentials/setup-test-encrypted.bin", "campus-browser/Default/Preferences"):
+            with self.subTest(relative_path=relative_path):
+                report = self.exercise_isolated_setup(uninstall_removed_file=relative_path)
+                self.assertFalse(report["configuration_preserved"])
+                self.assertFalse(report["ok"])
 
 
 class InstalledBootstrapTests(unittest.TestCase):

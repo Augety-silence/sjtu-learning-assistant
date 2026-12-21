@@ -374,6 +374,7 @@ class CourseMarkdownSync:
         retained = 0
         issues = []
         self._set(status="running", total=len(candidates), completed=0, failed=0, pending=0,
+                  progress_known=False, progress_semantics="course_summary_worker",
                   calls_today=quota["used"], output_root=str(target), text_ready=0, issues=[])
         prepared = []
         self._set(phase="local_text", current_file=None)
@@ -753,6 +754,7 @@ class CourseMarkdownSync:
             persist()
         self._set(status="paused" if self._cancel.is_set() else "running" if has_runnable else "completed_with_warnings" if failed or issues else "completed",
                   phase="idle", current_file=None,
+                  progress_known=True,
                   completed=completed, retained=retained, failed=failed, pending=pending, has_runnable=has_runnable,
                   next_retry_at=next_retry.isoformat() if next_retry else None,
                   calls_today=quota["used"], issues=issues[:20])

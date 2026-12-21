@@ -5,6 +5,7 @@ from concurrent.futures import Future
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 import threading
+import sys
 import time
 from typing import Callable
 
@@ -129,7 +130,7 @@ class UpdateDiscovery:
             error = None
             try:
                 with update_metadata_budget(cancel_event=self.cancel_event):
-                    result = self.service.check(prefer_portable=True)
+                    result = self.service.check(prefer_portable=sys.platform != 'win32')
             except UpdateServiceError as failure:
                 error = discovery_error(failure)
             with self.lock:

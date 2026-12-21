@@ -79,6 +79,10 @@ class EventKitAdapter:
         return [{"id": str(c.calendarIdentifier()), "title": str(c.title()), "writable": bool(c.allowsContentModifications()), "source": str(c.source().title())}
                 for c in self.store.calendarsForEntityType_(self.ek.EKEntityTypeEvent)]
 
+    def default_calendar_id(self):
+        calendar = self.store.defaultCalendarForNewEvents()
+        return str(calendar.calendarIdentifier()) if calendar and calendar.allowsContentModifications() else None
+
     def _nsdate(self, value):
         return self.f.NSDate.dateWithTimeIntervalSince1970_(_date(value).timestamp())
 
@@ -219,7 +223,11 @@ class NativeCalendarService:
                 if self.platform not in {"darwin", "win32"}:
                     return {"supported": False, "enabled": False, "authorization": "unsupported", "platform": self.platform, "fallback": "local_ics"}
                 adapter = self._adapter()
-                return {"supported": True, "enabled": self._enabled(), "authorization": adapter.authorization(), "generation": adapter.generation, "refresh_seconds": 5,
+                enabled, authorization = self._enabled(), adapter.authorization()
+                default_id = (adapter.default_calendar_id() if enabled and authorization == 'full_access'
+                              and hasattr(adapter, 'default_calendar_id') else None)
+                return {"supported": True, "enabled": enabled, "authorization": authorization, "generation": adapter.generation, "refresh_seconds": 5,
+                        "default_calendar_id": default_id,
                         "platform": self.platform, "storage": "local" if self.platform == "win32" else "eventkit",
                         "reminders_supported": getattr(adapter, "reminders_supported", True),
                         "system_calendar_sync": self.platform == "darwin"}

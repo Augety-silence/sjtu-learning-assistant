@@ -1,27 +1,20 @@
-import { ArrowUp, BookOpen, RefreshCw, Search } from "lucide-react";
+import { BookOpen, RefreshCw, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FloatingDocumentPreview } from "@/components/FloatingDocumentPreview";
 import { KnowledgeDocumentReader } from "@/components/KnowledgeDocumentReader";
-import { browseCourseWiki } from "@/lib/api";
+import { wikiTopicKind } from "@/components/wikiTopicKind";
+import { browseCourseWiki, readCompiledKnowledge } from "@/lib/api";
 import { knowledgeTextLength } from "@/lib/compiledKnowledgeCopy";
 import type {
   CompiledKnowledgePage,
   CourseWikiCourse,
   CourseWikiDirectory,
   CourseWikiPage,
+  CourseWikiTopic,
 } from "@/lib/types";
 import { Button, EmptyState, ErrorState, LoadingState } from "@/ui";
+import "@/components/knowledge-reading.css";
 
-function publication(course: CourseWikiCourse) {
-  if (
-    course.status === "completed" &&
-    course.coverage === "complete" &&
-    course.published_count === course.document_count
-  )
-    return "已完整发布";
-  if (course.published_count > 0) return "部分已发布 · 可阅读";
-  return course.status === "failed" ? "发布未完成" : "待发布";
-}
 function readable(course: CourseWikiCourse) {
   return Boolean(
     course.page_id &&
@@ -51,6 +44,11 @@ export function CourseWikiBrowser({
   const [open, setOpen] = useState<ReadPlan | null>(null);
   const [page, setPage] = useState<CourseWikiPage | null>(null);
   const [reading, setReading] = useState(false);
+  const [sourceId, setSourceId] = useState<string | null>(null);
+  const [sourcePage, setSourcePage] = useState<CompiledKnowledgePage | null>(
+    null,
+  );
+  const sourceDisplayed = useRef<CompiledKnowledgePage | null>(null);
   const [readError, setReadError] = useState("");
   const [readMessage, setReadMessage] = useState("");
   const listOwner = useRef(0),
@@ -58,6 +56,7 @@ export function CourseWikiBrowser({
   const listRequest = useRef<AbortController | null>(null),
     readRequest = useRef<AbortController | null>(null);
   const listPlan = useRef({ query: "", offset: 0 });
+  const [selectedCourseId, setSelectedCourseId] = useState("");
   const readPlan = useRef<ReadPlan | null>(null),
     displayed = useRef<CourseWikiPage | null>(null);
   const reader = useRef<HTMLDivElement>(null);
@@ -65,6 +64,9 @@ export function CourseWikiBrowser({
     ++readOwner.current;
     readRequest.current?.abort();
     setOpen(null);
+    setSourceId(null);
+    setSourcePage(null);
+    sourceDisplayed.current = null;
     setPage(null);
     displayed.current = null;
     setReading(false);
@@ -80,7 +82,11 @@ export function CourseWikiBrowser({
     listRequest.current = controller;
     listPlan.current = { query: keywords, offset };
     setSelected(null);
+    setSelectedCourseId("");
     setOpen(null);
+    setSourceId(null);
+    setSourcePage(null);
+    sourceDisplayed.current = null;
     setPage(null);
     displayed.current = null;
     setReading(false);
@@ -88,11 +94,50 @@ export function CourseWikiBrowser({
     setListError("");
     setListMessage("");
     try {
-      const result = await browseCourseWiki(
-        { query: keywords, offset, limit: 8 },
-        controller.signal,
+      let currentOffset = offset;
+      const accumulated: CourseWikiCourse[] = [];
+      const issues = new Set<string>();
+      let catalogComplete = true;
+      const seen = new Set<string>();
+      // 目录只读取概念元数据；后台自动接续全部页，不等待逐个读取正文。
+      for (let batch = 0; batch < 100; batch += 1) {
+        const result = await browseCourseWiki(
+          {
+            query: keywords,
+            offset: currentOffset,
+            limit: 20,
+            scope: "current_term",
+            include_topics: "all",
+          },
+          controller.signal,
+        );
+        if (owner !== listOwner.current || controller.signal.aborted) return;
+        if (
+          result.next_offset !== null &&
+          (!Number.isInteger(result.next_offset) ||
+            result.next_offset <= currentOffset)
+        )
+          throw new Error("Wiki 目录分页未前进，已读取的知识点保留。");
+        const added = result.items.filter((course) => {
+          if (seen.has(course.id)) return false;
+          seen.add(course.id);
+          return true;
+        });
+        accumulated.push(...added);
+        result.issues.forEach((issue) => issues.add(issue));
+        catalogComplete = catalogComplete && result.catalog_complete;
+        setDirectory({
+          ...result,
+          items: [...accumulated],
+          issues: [...issues],
+          catalog_complete: catalogComplete,
+        });
+        if (result.next_offset === null) return;
+        currentOffset = result.next_offset;
+      }
+      throw new Error(
+        "Wiki 目录范围过大，已读取的知识点保留，请缩小搜索范围。",
       );
-      if (owner === listOwner.current) setDirectory(result);
     } catch (error) {
       if (owner === listOwner.current && !controller.signal.aborted)
         setListError(
@@ -116,6 +161,9 @@ export function CourseWikiBrowser({
     readRequest.current?.abort();
     const controller = new AbortController();
     readRequest.current = controller;
+    setSourceId(null);
+    setSourcePage(null);
+    sourceDisplayed.current = null;
     readPlan.current = plan;
     setOpen(plan);
     setReading(true);
@@ -175,16 +223,78 @@ export function CourseWikiBrowser({
           : result;
       displayed.current = next;
       setPage(next);
-      if (result.topics?.length)
-        setSelected((current) =>
-          current?.id === plan.course.id
-            ? { ...current, topics: result.topics ?? [] }
+      const publishedTopics = result.topics ?? [];
+      if (publishedTopics.length) {
+        setOpen((current) =>
+          current?.course.id === plan.course.id &&
+          publishedTopics.length > current.course.topics.length
+            ? {
+                ...current,
+                course: { ...current.course, topics: publishedTopics },
+              }
             : current,
         );
+        setSelected((current) =>
+          current?.id === plan.course.id
+            ? { ...current, topics: publishedTopics }
+            : current,
+        );
+      }
     } catch (error) {
       if (owner === readOwner.current && !controller.signal.aborted)
         setReadError(
           error instanceof Error ? error.message : "Wiki 正文读取失败",
+        );
+    } finally {
+      if (owner === readOwner.current) setReading(false);
+    }
+  };
+  const readSource = async (id: string, offset = 0, append = false) => {
+    const owner = ++readOwner.current;
+    readRequest.current?.abort();
+    setSourceId(id);
+    if (!append) {
+      setSourcePage(null);
+      sourceDisplayed.current = null;
+    }
+    setReading(true);
+    setReadError("");
+    setReadMessage("");
+    try {
+      const result = await readCompiledKnowledge(id, offset);
+      if (owner !== readOwner.current) return;
+      const end = result.offset + knowledgeTextLength(result.text);
+      if (
+        result.id !== id ||
+        result.offset !== offset ||
+        end > result.total_chars ||
+        (result.next_offset !== null && result.next_offset !== end)
+      )
+        throw new Error("引用原文分页已变化，请重新读取；已读取正文保留。");
+      const previous = sourceDisplayed.current;
+      if (
+        append &&
+        (!previous ||
+          previous.id !== id ||
+          previous.offset + knowledgeTextLength(previous.text) !== offset ||
+          previous.content_sha256 !== result.content_sha256 ||
+          previous.total_chars !== result.total_chars)
+      )
+        throw new Error("引用原文版本已变化，请重新读取；已读取正文保留。");
+      const next =
+        append && previous
+          ? {
+              ...result,
+              offset: previous.offset,
+              text: previous.text + result.text,
+            }
+          : result;
+      sourceDisplayed.current = next;
+      setSourcePage(next);
+    } catch (reason) {
+      if (owner === readOwner.current)
+        setReadError(
+          reason instanceof Error ? reason.message : "引用原文读取失败",
         );
     } finally {
       if (owner === readOwner.current) setReading(false);
@@ -204,7 +314,16 @@ export function CourseWikiBrowser({
         : null,
     [page],
   );
-  const topics = page?.topics ?? selected?.topics ?? [];
+  const visibleCourses = (directory?.items ?? []).filter(
+    (course) => !selectedCourseId || course.id === selectedCourseId,
+  );
+  const flatTopics = visibleCourses
+    .flatMap((course) => course.topics.map((topic) => ({ course, topic })))
+    .sort((a, b) => a.topic.title.localeCompare(b.topic.title, "zh-CN"));
+  const pageTopics = page?.topics ?? [];
+  const courseTopics = open?.course.topics ?? [];
+  const topics: CourseWikiTopic[] =
+    pageTopics.length > courseTopics.length ? pageTopics : courseTopics;
   return (
     <section
       className="knowledge-config compiled-knowledge v2-knowledge-browser"
@@ -271,161 +390,128 @@ export function CourseWikiBrowser({
           retry={() => load(listPlan.current.query, listPlan.current.offset)}
         />
       )}
-      {directory?.issues.map((issue) => (
-        <p key={issue} role="alert">
-          {issue}
-        </p>
-      ))}
       {directory && !directory.catalog_complete && (
-        <p role="status">来源目录尚未完整扫描；仅展示当前可核对的发布覆盖。</p>
+        <p role="status" className="knowledge-reading-note">
+          已显示可阅读的知识点，其他资料仍在整理。
+        </p>
       )}
-      {loading ? (
-        <LoadingState label="正在读取 Wiki 目录…" />
-      ) : selected ? (
-        <section
-          className="v2-knowledge-directory-content"
-          aria-label="当前课程 Wiki"
-        >
-          <nav className="v2-file-path" aria-label="Wiki 课程路径">
-            <Button
-              variant="ghost"
-              onClick={() => {
-                close();
-                setSelected(null);
-              }}
-            >
-              <ArrowUp />
-              返回课程目录
-            </Button>
-            <span>
-              {selected.term} / {selected.course}
-            </span>
-          </nav>
-          <p role="status">
-            {publication(selected)} · 来源覆盖 {selected.published_count}/
-            {selected.document_count}
-          </p>
-          {selected.error && (
-            <p role="alert">{selected.error} 已发布页面仍可阅读。</p>
-          )}
-          {readable(selected) ? (
-            <>
-              <Button
-                variant="outline"
+      {loading && !directory ? (
+        <LoadingState label="正在读取本学期知识点…" />
+      ) : directory?.items.length ? (
+        <>
+          <div className="wiki-catalog-heading">
+            <h2>本学期知识点</h2>
+            <span>{flatTopics.length} 个知识点</span>
+            <label>
+              <span className="sr-only">筛选 Wiki 课程</span>
+              <select
+                value={selectedCourseId}
+                onChange={(event) => {
+                  const id = event.target.value;
+                  setSelectedCourseId(id);
+                  setSelected(
+                    directory.items.find((course) => course.id === id) ?? null,
+                  );
+                }}
+              >
+                <option value="">全部课程</option>
+                {directory.items.map((course) => (
+                  <option key={course.id} value={course.id}>
+                    {course.course}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <nav className="wiki-course-overviews" aria-label="课程概览">
+            {visibleCourses.filter(readable).map((course) => (
+              <button
+                key={course.id}
+                type="button"
+                className="wiki-overview-link"
                 onClick={() =>
                   void read({
-                    course: selected,
-                    id: selected.page_id as string,
-                    title: selected.course,
+                    course,
+                    id: course.page_id as string,
+                    title: course.course,
                     offset: 0,
                     append: false,
                   })
                 }
               >
-                <BookOpen />
-                阅读课程概览
-              </Button>
-              <div
-                className="v2-knowledge-file-scroll"
-                role="list"
-                aria-label="Wiki 概念列表"
-              >
-                {selected.topics.map((topic) => (
-                  <div key={topic.id} role="listitem">
-                    <button
-                      type="button"
-                      className="v2-knowledge-file-row"
-                      onClick={() =>
-                        void read({
-                          course: selected,
-                          id: topic.id,
-                          title: topic.title,
-                          offset: 0,
-                          append: false,
-                        })
-                      }
-                    >
-                      <BookOpen />
-                      <span>
-                        <strong>{topic.title}</strong>
-                      </span>
-                    </button>
-                  </div>
-                ))}
-              </div>
-              {selected.more_topics && <p>更多概念可在课程概览中查看。</p>}
-            </>
-          ) : (
+                <BookOpen aria-hidden="true" />
+                <span>{course.course}</span>
+                <span className="wiki-overview-action">课程概览</span>
+              </button>
+            ))}
+          </nav>
+          <div
+            className="wiki-topic-list"
+            role="list"
+            aria-label="Wiki 知识点列表"
+          >
+            {flatTopics.map(({ course, topic }) => {
+              const kind = wikiTopicKind(topic.title);
+              return (
+                <div
+                  key={`${course.id}:${topic.id}`}
+                  role="listitem"
+                  className="wiki-topic-item"
+                >
+                  <button
+                    type="button"
+                    className={`wiki-topic-button wiki-topic-${kind.id}`}
+                    onClick={() =>
+                      void read({
+                        course,
+                        id: topic.id,
+                        title: topic.title,
+                        offset: 0,
+                        append: false,
+                      })
+                    }
+                  >
+                    <span className="wiki-topic-title">{topic.title}</span>
+                    <span className="wiki-topic-kind">{kind.label}</span>
+                  </button>
+                  <span className="wiki-topic-course">{course.course}</span>
+                </div>
+              );
+            })}
+          </div>
+          {!flatTopics.length && (
             <EmptyState
-              title="Wiki 尚未发布"
-              description="可先在资料 Markdown 页阅读已有课件；自动同步会继续处理未完成来源。"
+              title="暂无已发布知识点"
+              description={
+                selected
+                  ? `${selected.course}的资料仍在整理，可先阅读资料 Markdown。`
+                  : "本学期课程资料仍在整理，可先阅读资料 Markdown。"
+              }
             />
           )}
-        </section>
-      ) : directory?.items.length ? (
-        <>
-          <div
-            className="v2-knowledge-file-scroll"
-            role="list"
-            aria-label="Wiki 课程列表"
-          >
-            {directory.items.map((course) => (
-              <div key={course.id} role="listitem">
-                <button
-                  type="button"
-                  className="v2-knowledge-folder-row"
-                  onClick={() => {
-                    close();
-                    setSelected(course);
-                  }}
-                >
-                  <BookOpen />
-                  <span>
-                    <strong>{course.course}</strong>
-                    <small>{course.term}</small>
-                  </span>
-                  <small>
-                    {publication(course)} · 来源覆盖 {course.published_count}/
-                    {course.document_count}
-                  </small>
-                </button>
-              </div>
-            ))}
-          </div>
-          <div className="v2-knowledge-file-pagination">
-            {listPlan.current.offset > 0 && (
-              <Button
-                variant="ghost"
-                onClick={() => void load(listPlan.current.query)}
-              >
-                返回首组课程
-              </Button>
-            )}
-            {directory.next_offset !== null && (
-              <Button
-                variant="ghost"
-                onClick={() =>
-                  void load(listPlan.current.query, directory.next_offset ?? 0)
-                }
-              >
-                下一组课程
-              </Button>
-            )}
-          </div>
+          {!!visibleCourses.filter((course) => !readable(course)).length && (
+            <p className="knowledge-reading-note" role="status">
+              {visibleCourses
+                .filter((course) => !readable(course))
+                .map((course) => course.course)
+                .join("、")}{" "}
+              · 待生成 Wiki
+            </p>
+          )}
+          {loading && (
+            <p className="knowledge-reading-note" role="status">
+              正在读取其余知识点…
+            </p>
+          )}
         </>
       ) : (
-        !listError &&
-        (directory?.issues.length ? (
-          <ErrorState
-            message={directory.issues.join("；")}
-            retry={() => load(listPlan.current.query)}
-          />
-        ) : (
+        !loading &&
+        !listError && (
           <EmptyState
             title="暂无课程 Wiki"
             description={
               listPlan.current.query
-                ? "未找到匹配课程，请调整关键词。"
+                ? "未找到匹配课程或知识点，请调整关键词。"
                 : "开启课件自动同步后，已审校批次会逐步发布；资料 Markdown 可继续阅读。"
             }
             action={
@@ -436,11 +522,11 @@ export function CourseWikiBrowser({
               ) : undefined
             }
           />
-        ))
+        )
       )}
       {open && (
         <FloatingDocumentPreview
-          title={open.title}
+          title={sourceId ? (sourcePage?.title ?? "引用原文") : open.title}
           onClose={close}
           detail={
             <span>
@@ -453,6 +539,22 @@ export function CourseWikiBrowser({
           }
           actions={
             <>
+              {sourceId && (
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    ++readOwner.current;
+                    setSourceId(null);
+                    setSourcePage(null);
+                    sourceDisplayed.current = null;
+                    setReading(false);
+                    setReadError("");
+                    setReadMessage("");
+                  }}
+                >
+                  返回 Wiki
+                </Button>
+              )}
               {reading ? (
                 <Button
                   variant="ghost"
@@ -469,7 +571,9 @@ export function CourseWikiBrowser({
                 <Button
                   variant="ghost"
                   onClick={() =>
-                    void read({ ...open, offset: 0, append: false })
+                    sourceId
+                      ? void readSource(sourceId)
+                      : void read({ ...open, offset: 0, append: false })
                   }
                 >
                   从头阅读
@@ -478,20 +582,26 @@ export function CourseWikiBrowser({
             </>
           }
         >
-          {reading && !page ? (
-            <LoadingState label="正在读取 Wiki 正文…" />
+          {reading && !(sourceId ? sourcePage : page) ? (
+            <LoadingState
+              label={sourceId ? "正在读取引用原文…" : "正在读取 Wiki 正文…"}
+            />
           ) : (
             <KnowledgeDocumentReader
-              page={adapted}
+              page={sourceId ? sourcePage : adapted}
+              onSource={sourceId ? undefined : (id) => void readSource(id)}
               reading={reading}
               position={{ ref: reader, onScroll: () => {} }}
               onContinue={() =>
-                page &&
-                void read({
-                  ...open,
-                  offset: page.next_offset ?? 0,
-                  append: true,
-                })
+                sourceId
+                  ? sourcePage &&
+                    void readSource(sourceId, sourcePage.next_offset ?? 0, true)
+                  : page &&
+                    void read({
+                      ...open,
+                      offset: page.next_offset ?? 0,
+                      append: true,
+                    })
               }
             />
           )}
@@ -500,7 +610,11 @@ export function CourseWikiBrowser({
               {readMessage}{" "}
               <Button
                 variant="ghost"
-                onClick={() => readPlan.current && void read(readPlan.current)}
+                onClick={() =>
+                  sourceId
+                    ? void readSource(sourceId)
+                    : readPlan.current && void read(readPlan.current)
+                }
               >
                 重新读取
               </Button>
@@ -510,16 +624,24 @@ export function CourseWikiBrowser({
             <ErrorState
               message={readError}
               retry={() =>
-                readPlan.current ? read(readPlan.current) : undefined
+                sourceId
+                  ? readSource(sourceId)
+                  : readPlan.current
+                    ? read(readPlan.current)
+                    : undefined
               }
             />
           )}
-          {!!topics.length && (
-            <nav aria-label="Wiki 概念导航">
+          {!sourceId && !!topics.length && (
+            <nav
+              className="wiki-reader-topic-navigation"
+              aria-label="Wiki 概念导航"
+            >
               {topics.map((topic) => (
                 <Button
                   key={topic.id}
                   variant="ghost"
+                  className={`wiki-topic-button wiki-topic-${wikiTopicKind(topic.title).id}`}
                   onClick={() =>
                     void read({
                       course: open.course,

@@ -116,20 +116,24 @@ export function CompiledKnowledgeBrowser({
           if (saved && saved.offset > 0)
             result = await readCompiledKnowledge(doc.id, saved.offset);
         }
-        if (
-          result.offset === 0 &&
-          result.content_sha256 &&
-          result.total_chars <= 240000 &&
-          result.next_offset !== null
-        ) {
-          const text = await completeKnowledgeText(
-            doc.id,
-            () => generation === readGeneration.current,
-            result,
-          );
-          result = { ...result, text, next_offset: null, truncated: false };
-        }
         if (generation === readGeneration.current) {
+          if (result.content_sha256) {
+            const end = result.offset + knowledgeTextLength(result.text);
+            if (
+              result.id !== doc.id ||
+              !Number.isInteger(result.offset) ||
+              result.offset < 0 ||
+              !Number.isInteger(result.total_chars) ||
+              end > result.total_chars ||
+              (result.next_offset === null
+                ? end !== result.total_chars
+                : result.next_offset !== end ||
+                  result.next_offset <= result.offset)
+            )
+              throw new Error(
+                "讲义正文或分页已变化，请重新打开文件；旧正文已保留。",
+              );
+          }
           const previous = displayedPage.current;
           if (
             append &&
@@ -154,6 +158,29 @@ export function CompiledKnowledgeBrowser({
           displayedPage.current = next;
           setPage(next);
           if (restart) readingPosition.restart();
+          // 首段到达即可阅读，全文在后台接续，避免等待完整课件。
+          if (
+            result.offset === 0 &&
+            result.content_sha256 &&
+            result.total_chars <= 240000 &&
+            result.next_offset !== null
+          ) {
+            const text = await completeKnowledgeText(
+              doc.id,
+              () => generation === readGeneration.current,
+              result,
+            );
+            if (generation === readGeneration.current) {
+              const complete = {
+                ...result,
+                text,
+                next_offset: null,
+                truncated: false,
+              };
+              displayedPage.current = complete;
+              setPage(complete);
+            }
+          }
         }
       } catch (reason) {
         if (generation === readGeneration.current)
@@ -282,7 +309,7 @@ export function CompiledKnowledgeBrowser({
       backgroundPending.current = false;
     }
   }, []);
-  const progress = useKnowledgeCatalogRefresh(syncing, refreshCurrent);
+  useKnowledgeCatalogRefresh(syncing, refreshCurrent);
   const open = async (doc?: CompiledKnowledgeDocument) => {
     setError("");
     try {
@@ -302,6 +329,10 @@ export function CompiledKnowledgeBrowser({
     setPage(null);
   };
   const previewDocument = (doc: CompiledKnowledgeDocument) => {
+    if (displayedPage.current?.id !== doc.id) {
+      displayedPage.current = null;
+      setPage(null);
+    }
     setOpenDocument(doc);
     void read(doc);
   };
@@ -362,11 +393,6 @@ export function CompiledKnowledgeBrowser({
       {error && <p role="alert">{error}</p>}
       {backgroundError && (
         <p role="alert">{backgroundError}，已保留当前目录。</p>
-      )}
-      {progress?.status === "running" && progress.total > 0 && (
-        <p role="status">
-          课件处理中 · 已完成 {progress.completed}/{progress.total}
-        </p>
       )}
       <p role="status" className="sr-only">
         {loading

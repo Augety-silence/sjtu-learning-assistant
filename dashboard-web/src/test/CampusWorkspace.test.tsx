@@ -254,7 +254,7 @@ it("存储不可读写时网站、设施事件和宽度调整仍工作", () => {
     screen
       .getByRole("separator", { name: "调整校园侧栏宽度" })
       .getAttribute("aria-valuenow"),
-  ).toBe("740");
+  ).toBe("560");
   act(() => requestFacilities());
   expect(screen.getByRole("region", { name: "设施任务" })).toBeTruthy();
 });
@@ -263,20 +263,26 @@ it("记住宽度并在窗体缩小时 clamp，增大窗口恢复用户偏好", (
   render(<Harness />);
   act(() => requestCampusBrowser());
   const separator = screen.getByRole("separator", { name: "调整校园侧栏宽度" });
-  expect(separator.getAttribute("aria-valuenow")).toBe("680");
+  expect(separator.getAttribute("aria-valuenow")).toBe("560");
   vi.stubGlobal("innerWidth", 1050);
   fireEvent(window, new Event("resize"));
-  expect(separator.getAttribute("aria-valuenow")).toBe("510");
+  expect(separator.getAttribute("aria-valuenow")).toBe("330");
   vi.stubGlobal("innerWidth", 1280);
   fireEvent(window, new Event("resize"));
-  expect(separator.getAttribute("aria-valuenow")).toBe("680");
+  expect(separator.getAttribute("aria-valuenow")).toBe("560");
   fireEvent.keyDown(separator, { key: "Home" });
   expect(separator.getAttribute("aria-valuenow")).toBe("320");
   expect(localStorage.getItem("sjtu.campus.panel-width")).toBe("320");
 });
 it("宽度边界涵盖窄窗、异常存储数值和极小视口", () => {
-  expect(campusPanelBounds(1280)).toEqual({ min: 320, max: 740 });
-  expect(clampCampusPanelWidth(9999, 1280)).toBe(740);
+  expect(campusPanelBounds(1280)).toEqual({ min: 320, max: 560 });
+  expect(clampCampusPanelWidth(9999, 1280)).toBe(560);
+  // 340px 主导航 + 8px 分隔条之后，仍为正文保留至少 372px。
+  for (const viewport of [1000, 1280, 1440]) {
+    expect(
+      viewport - campusPanelBounds(viewport).max - 340 - 8,
+    ).toBeGreaterThanOrEqual(372);
+  }
   expect(clampCampusPanelWidth(Number.NaN, 1280)).toBe(500);
   expect(clampCampusPanelWidth(500, 300)).toBe(276);
   expect(clampCampusPanelWidth(500, 10)).toBe(1);

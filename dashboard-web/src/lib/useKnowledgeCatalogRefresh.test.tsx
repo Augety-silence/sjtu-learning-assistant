@@ -82,3 +82,28 @@ it("回读未完成时不启动下一轮，卸载后不接收迟到状态", asyn
   });
   expect(refresh).toHaveBeenCalledOnce();
 });
+it("同步状态未变化时只轮询轻量状态，不重复扫描全部目录", async () => {
+  const refresh = vi.fn(async () => {});
+  render(<Harness syncing refresh={refresh} />);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(20000);
+  });
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(getCourseMarkdownStatus).toHaveBeenCalledTimes(5);
+});
+it("未启动的待处理数量不构成运行中状态", async () => {
+  vi.mocked(getCourseMarkdownStatus).mockResolvedValue({
+    ...idle,
+    status: "running",
+    active: false,
+    pending: 102,
+    total: 102,
+  });
+  const refresh = vi.fn(async () => {});
+  render(<Harness refresh={refresh} />);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(20000);
+  });
+  expect(getCourseMarkdownStatus).toHaveBeenCalledOnce();
+  expect(refresh).not.toHaveBeenCalled();
+});

@@ -1,6 +1,6 @@
 ﻿#define AppName "SJTU Learning Assistant"
 #ifndef AppVersion
-  #define AppVersion "2.1.6"
+  #define AppVersion "2.1.7"
 #endif
 #define RootDir SourcePath + "\.."
 
@@ -10,6 +10,10 @@ AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher=SJTU Learning Assistant
 DefaultDirName={autopf}\{#AppName}
+; 同版重装和旧版升级复用原安装目录及模式，不先卸载或清空资料。
+UsePreviousAppDir=yes
+UsePreviousPrivileges=yes
+UsePreviousTasks=yes
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 OutputDir={#RootDir}\dist
@@ -25,6 +29,8 @@ PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 MinVersion=10.0
 CloseApplications=yes
+; Python 扩展也可能被旧应用占用；由 Restart Manager 提示正常关闭。
+CloseApplicationsFilter=*.exe,*.dll,*.pyd,*.chm
 RestartApplications=no
 
 [InstallDelete]
@@ -169,6 +175,11 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
   if IsWebView2Installed then exit;
+  { 缺少运行时必须在交互式安装器中授权。CI 静默验收需预先准备运行时。 }
+  if WizardSilent then begin
+    Result := '未检测到 Microsoft Edge WebView2，请双击安装器并确认安装微软运行时后重试。';
+    exit;
+  end;
   if RuntimeAttempted then begin
     Result := RuntimeFailure;
     exit;

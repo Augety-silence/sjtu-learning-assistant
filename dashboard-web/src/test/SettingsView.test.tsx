@@ -149,6 +149,7 @@ const status: SettingsStatus = {
 describe("Canvas保存状态与实际验证", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(invoke).mockResolvedValue({ items: [] });
     localStorage.clear();
     sessionStorage.clear();
     vi.mocked(getSettings).mockResolvedValue({
@@ -553,6 +554,81 @@ describe("SettingsView", () => {
     fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
     expect(await screen.findByText("当前 1.8.9 · 最新 1.8.9")).toBeTruthy();
     expect(screen.queryByText(/未能确认最新版本/)).toBeNull();
+  });
+
+  it("Windows 从后台恢复桌面安装包，重新下载与打开文件夹均使用明确操作", async () => {
+    const ready = {
+      phase: "ready_to_install",
+      message: "安装包已校验",
+      delivery_mode: "windows_manual" as const,
+      file_name: "SJTU-Setup.exe",
+      package_path: "C:\\Users\\Student\\Desktop\\SJTU-Setup.exe",
+    };
+    vi.mocked(invoke).mockImplementation(async (action) => {
+      if (action === "update_status") return ready;
+      if (action === "update_reveal") return { status: "revealed" };
+      return { items: [] };
+    });
+    vi.mocked(checkForUpdates).mockResolvedValueOnce({
+      current_version: "2.1.6",
+      latest_version: "2.1.7",
+      update_available: true,
+      automatic_install: false,
+      delivery_mode: "windows_manual",
+      download_available: true,
+      installation: ready,
+    });
+    render(<SettingsView />);
+    const download = await screen.findByRole("button", { name: "重新下载" });
+    expect(screen.getByText("安装包：SJTU-Setup.exe")).toBeTruthy();
+    expect(checkForUpdates).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "打开所在文件夹" }));
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("update_reveal", {}),
+    );
+    fireEvent.click(download);
+    fireEvent.click(download);
+    await screen.findByText("当前 2.1.6 · 最新 2.1.7");
+    expect(checkForUpdates).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/已开始自动更新/)).toBeNull();
+    expect(screen.queryByText(/安装完成/)).toBeNull();
+  });
+
+  it("Windows 未下载时显示下载到桌面，下载期间禁用重复请求", async () => {
+    let downloading = false;
+    vi.mocked(invoke).mockImplementation(async (action) =>
+      action === "update_status"
+        ? {
+            phase: downloading ? "downloading" : "idle",
+            message: downloading ? "正在下载新版" : "",
+            delivery_mode: "windows_manual",
+          }
+        : { items: [] },
+    );
+    vi.mocked(checkForUpdates).mockImplementationOnce(async () => {
+      downloading = true;
+      return {
+        current_version: "2.1.6",
+        latest_version: "2.1.7",
+        update_available: true,
+        automatic_install: false,
+        delivery_mode: "windows_manual",
+        download_available: true,
+        installation: {
+          phase: "downloading",
+          message: "正在下载新版",
+          delivery_mode: "windows_manual",
+        },
+      };
+    });
+    render(<SettingsView />);
+    fireEvent.click(await screen.findByRole("button", { name: "下载到桌面" }));
+    await screen.findByText(/下载完成后请双击桌面安装包安装新版/);
+    expect(screen.getByRole("button", { name: "下载到桌面" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    expect(screen.queryByText(/自动安装并重启/)).toBeNull();
   });
 
   it("exports a debug bundle with loading, success, cancel, and failure states", async () => {

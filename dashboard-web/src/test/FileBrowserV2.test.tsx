@@ -47,13 +47,14 @@ const document = {
   folder: "学期/课程",
   status: "completed" as const,
 };
+const pageText = "# 课程讲义\n\n这是正文。";
 const page: CompiledKnowledgePage = {
   ...document,
-  text: "# 课程讲义\n\n这是正文。",
+  text: pageText,
   content_sha256: "version1",
   offset: 0,
   next_offset: null,
-  total_chars: 18,
+  total_chars: Array.from(pageText).length,
   citation: document.relative_path,
   section: "第1页",
   truncated: false,

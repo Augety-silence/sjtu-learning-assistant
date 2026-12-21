@@ -24,7 +24,7 @@ from sjtu_learning_assistant.update_service import (
 
 MAX_PACKAGE_BYTES = 2 * 1024 * 1024 * 1024
 ACTIVE_PHASES = frozenset({"downloading", "verifying", "preparing", "waiting", "installing"})
-RESTORED_PHASES = ACTIVE_PHASES | {"idle", "failed", "cancelled", "completed"}
+RESTORED_PHASES = ACTIVE_PHASES | {"idle", "failed", "cancelled", "completed", "ready_to_install"}
 
 
 def write_state(path: Path, state: dict) -> None:
@@ -94,13 +94,20 @@ def download_package(service: UpdateService, plan: DownloadPlan, destination: Pa
 
 class AutomaticUpdater:
     def __init__(self, service: UpdateService, root: Path, target: Path,
-                 shutdown: Callable[[Callable[[], None]], None]) -> None:
+                 shutdown: Callable[[Callable[[], None]], None], *,
+                 desktop_provider: Callable[[], Path] | None = None) -> None:
         self.service, self.root, self.target, self.shutdown = service, root, target, shutdown
+        from .windows_update_delivery import windows_desktop_directory
+        self.desktop_provider = desktop_provider or windows_desktop_directory
+        self.delivery_mode = 'windows_manual' if sys.platform == 'win32' else 'automatic'
+        self._ready_signature = None
         self.lock = threading.RLock()
         self.cancelled = threading.Event()
         self.thread: threading.Thread | None = None
         self.state_path = root / 'status.json'
         self.state = dict(phase='idle', message='检查到新版后会自动下载并安装。', received=0, total=0)
+        if self.delivery_mode == 'windows_manual':
+            self.state.update(delivery_mode=self.delivery_mode, message='发现新版后可下载到桌面，再双击安装包完成更新。')
         try:
             if not self.state_path.is_file():
                 return
@@ -117,12 +124,42 @@ class AutomaticUpdater:
             if saved.get('phase') in ACTIVE_PHASES:
                 saved.update(phase='failed', message='上次更新未完成，可重新检查更新。')
             self.state.update(saved)
-        except (ValueError, OSError, RecursionError):
-            pass
+            if self.delivery_mode == 'windows_manual':
+                self.state['delivery_mode'] = self.delivery_mode
+                if saved.get('phase') == 'ready_to_install':
+                    self.ready_package()
+        except (ValueError, OSError, RecursionError, UpdateServiceError, KeyError, TypeError):
+            if self.state.get('phase') == 'ready_to_install':
+                self.state.update(phase='failed', message='桌面安装包已丢失或被修改，请重新下载。')
 
     def status(self) -> dict:
         with self.lock:
+            if self.state.get('phase') == 'ready_to_install':
+                try:
+                    self.ready_package()
+                except (UpdateServiceError, OSError, ValueError, KeyError, TypeError):
+                    self.state.update(phase='failed', message='桌面安装包已丢失或被修改，请重新下载。')
             return dict(self.state)
+
+    def ready_package(self) -> Path:
+        """只能定位当前已校验的桌面安装包，不接受界面提供路径。"""
+        from .windows_update_delivery import setup_name, verify_setup
+        if self.delivery_mode != 'windows_manual' or self.state.get('phase') != 'ready_to_install':
+            raise UpdateServiceError('Windows 安装包尚未下载完成。')
+        name = setup_name(self.state.get('version'))
+        if (type(self.state.get('total')) is not int or not 0 < self.state['total'] <= MAX_PACKAGE_BYTES
+                or not isinstance(self.state.get('sha256'), str)):
+            raise UpdateServiceError('桌面安装包校验记录无效，请重新下载。')
+        desktop = self.desktop_provider().resolve(strict=True)
+        path = desktop / name
+        if self.state.get('package_path') != str(path) or self.state.get('file_name') != name:
+            raise UpdateServiceError('桌面安装包记录无效，请重新下载。')
+        info = path.lstat()
+        signature = (str(path), info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_ino)
+        if signature != self._ready_signature:
+            verify_setup(path, self.state['version'], self.state['total'], self.state['sha256'])
+            self._ready_signature = signature
+        return path
 
     def _state(self, **changes) -> None:
         with self.lock:
@@ -133,8 +170,22 @@ class AutomaticUpdater:
         with self.lock:
             if self.thread and self.thread.is_alive():
                 return dict(self.state)
+            if self.delivery_mode == 'windows_manual' and self.state.get('phase') == 'ready_to_install' and self.state.get('version') == plan.version:
+                try:
+                    self.ready_package()
+                    if self.state.get('sha256') == normalize_sha256(plan.sha256):
+                        return dict(self.state)
+                except (UpdateServiceError, OSError, ValueError, KeyError, TypeError):
+                    pass
             if not plan.sha256:
-                raise UpdateServiceError('官方安装包缺少 SHA-256，无法自动安装，请查看发布页。')
+                raise UpdateServiceError('官方安装包缺少 SHA-256，无法验证下载，请查看发布页。')
+            if self.delivery_mode == 'windows_manual':
+                from .windows_update_delivery import setup_name
+                if plan.asset_name != setup_name(plan.version):
+                    raise UpdateServiceError('Windows 更新需要官方 Setup.exe 安装包，请查看发布页。')
+            for field in ('package_path', 'file_name', 'sha256'):
+                self.state.pop(field, None)
+            self._ready_signature = None
             self.cancelled.clear()
             self._state(phase='downloading', version=plan.version, received=0, total=plan.size,
                         message=f'正在从 GitHub 下载 {plan.version}…')
@@ -154,6 +205,32 @@ class AutomaticUpdater:
         try:
             self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
             job = Path(tempfile.mkdtemp(prefix='job-', dir=self.root))
+            if self.delivery_mode == 'windows_manual':
+                from .windows_update_delivery import publish_setup, setup_name
+                if plan.asset_name != setup_name(plan.version):
+                    raise UpdateServiceError('Windows 更新需要官方 Setup.exe 安装包，请查看发布页。')
+                package = job / plan.asset_name
+                last_write = 0.0
+                def windows_progress(received):
+                    nonlocal last_write
+                    with self.lock:
+                        self.state['received'] = received
+                    if time.monotonic() - last_write >= 1:
+                        last_write = time.monotonic()
+                        self._state(received=received)
+                download_package(self.service, plan, package, windows_progress, self.cancelled)
+                self._state(phase='verifying', message='正在校验 Windows 安装包…')
+                # cancel与发布交接共用锁，已接受的取消不能留下可运行的桌面包。
+                with self.lock:
+                    if self.cancelled.is_set():
+                        raise UpdateServiceError('更新下载已取消。')
+                    final = publish_setup(package, plan, self.desktop_provider())
+                    self._state(phase='ready_to_install', delivery_mode=self.delivery_mode,
+                        package_path=str(final), file_name=final.name, sha256=normalize_sha256(plan.sha256),
+                        received=plan.size, total=plan.size,
+                        message='安装包已下载到桌面。请双击安装包，按安装向导替换原版本；首次启动时按提示检查授权。')
+                    self.ready_package()
+                return
             suffix = Path(plan.asset_name).suffix.casefold() if sys.platform == 'darwin' else '.zip'
             if suffix not in {'.zip', '.dmg'}:
                 raise UpdateServiceError('当前安装包格式不支持自动安装。')
@@ -184,12 +261,7 @@ class AutomaticUpdater:
                     raise UpdateServiceError('更新已取消。')
                 self._state(phase='waiting', message='新版已就绪，正在保存任务并等待应用安全退出…')
             # Windows helper must run from a separate onedir so it never locks the installation.
-            if sys.platform == 'win32':
-                helper = job / 'helper'
-                shutil.copytree(self.target, helper)
-                executable = helper / Path(sys.executable).name
-            else:
-                executable = Path(sys.executable)
+            executable = Path(sys.executable)
             def launch_helper():
                 subprocess.Popen([str(executable), '--apply-update', str(manifest)],
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -200,6 +272,9 @@ class AutomaticUpdater:
                 shutil.rmtree(staged, ignore_errors=True)
             message = str(exc) if isinstance(exc, UpdateServiceError) else '更新未安装，当前版本仍可使用。请重试或打开发布页。'
             self._state(phase='cancelled' if self.cancelled.is_set() else 'failed', message=message)
+        finally:
+            if self.delivery_mode == 'windows_manual' and 'job' in locals():
+                shutil.rmtree(job, ignore_errors=True)
 
 
 def installed_target() -> Path | None:

@@ -13,13 +13,19 @@ const active = new Set([
 export function AppUpdateStatus({
   initial,
   onChange,
+  hidden = false,
+  deliveryMode,
 }: {
   initial?: AppInstallationStatus;
   onChange?: (state: AppInstallationStatus) => void;
+  hidden?: boolean;
+  deliveryMode?: AppInstallationStatus["delivery_mode"];
 }) {
   const [state, setState] = useState(initial);
   const [error, setError] = useState("");
   const [cancelling, setCancelling] = useState(false);
+  const [revealing, setRevealing] = useState(false);
+  const revealPending = useRef(false);
   const [pollRevision, setPollRevision] = useState(0);
   const pollGeneration = useRef(0);
   const cancellation = useRef<AppInstallationStatus | null>(null);
@@ -89,8 +95,27 @@ export function AppUpdateStatus({
       if (mounted.current) setCancelling(false);
     }
   };
-  if (!state || state.phase === "idle") return null;
+  const reveal = async () => {
+    if (revealPending.current) return;
+    revealPending.current = true;
+    setRevealing(true);
+    setError("");
+    try {
+      await invoke("update_reveal", {});
+    } catch (reason) {
+      if (mounted.current)
+        setError(
+          reason instanceof Error ? reason.message : "安装包所在文件夹打开失败",
+        );
+    } finally {
+      revealPending.current = false;
+      if (mounted.current) setRevealing(false);
+    }
+  };
+  if (hidden || !state || state.phase === "idle") return null;
   const downloading = state.phase === "downloading";
+  const windowsManual =
+    (state.delivery_mode ?? deliveryMode) === "windows_manual";
   return (
     <div className="app-update-status" role="status" aria-live="polite">
       <p>{error || state.message}</p>
@@ -106,9 +131,28 @@ export function AppUpdateStatus({
               100,
               Math.round(((state.received || 0) / (state.total || 1)) * 100),
             )}
-            % · 下载完成后将自动安装并重启
+            % ·{" "}
+            {windowsManual
+              ? "下载完成后请双击桌面安装包安装新版"
+              : "下载完成后将自动安装并重启"}
           </span>
         </>
+      )}
+      {state.phase === "ready_to_install" && (
+        <div>
+          {state.file_name && <p>安装包：{state.file_name}</p>}
+          {state.package_path && <p>保存位置：{state.package_path}</p>}
+          <p>
+            安装包已保存到桌面。双击安装包，按提示替换旧版本。安装后如需授权或连接，请按应用提示重新完成。
+          </p>
+          <Button
+            variant="outline"
+            disabled={revealing}
+            onClick={() => void reveal()}
+          >
+            {revealing ? "正在打开…" : "打开所在文件夹"}
+          </Button>
+        </div>
       )}
       {["downloading", "verifying", "preparing"].includes(state.phase) && (
         <div>

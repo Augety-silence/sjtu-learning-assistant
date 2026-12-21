@@ -26,6 +26,10 @@ SOURCE_FILES = (
     "docs/releases/ordinary-language-validation.json",
 )
 TEST_PREFIXES = (
+    "test_automatic_update", "test_update_", "test_windows_update_delivery", "test_windows_setup",
+    "test_search_quality_scope", "test_person_search_routing", "test_web_search_mcp",
+    "test_library_",
+    "test_user_memory", "test_knowledge_read_cache", "test_repair_course_archive_script",
     "test_campus_web", "test_onboarding", "test_canvas_web_connection",
     "test_windows_campus_startup_feedback", "test_ordinary_browser_windows_macos",
     "test_recording_asr", "test_school_recording_backend", "test_automatic_content",
@@ -51,6 +55,9 @@ TEST_PREFIXES = (
     "test_campus_library_retry_intent",
     "test_facilities_agent_integration",
     "test_assistant_local_api",
+    "test_library_cancel_receipt_followup", "test_library_fuzzy_confirmation_execution",
+    "test_library_short_reserve_orchestration", "test_calendar_natural_execution",
+    "test_native_calendar", "test_ai_tool_failure_boundaries", "test_calendar_sanitized_access",
     "test_steering_knowledge_binding",
 )
 GENERATED_PARTS = {"__pycache__", ".pytest_cache", "node_modules", "dist", "build"}

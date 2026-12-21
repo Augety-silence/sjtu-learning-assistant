@@ -30,7 +30,7 @@ export function campusPanelBounds(viewport: number) {
   const available = Math.max(1, Number.isFinite(viewport) ? viewport : 1024);
   const max = Math.max(
     1,
-    available < 1000 ? available - 24 : Math.min(900, available - 540),
+    available < 1000 ? available - 24 : Math.min(900, available - 720),
   );
   return { min: Math.min(320, max), max };
 }

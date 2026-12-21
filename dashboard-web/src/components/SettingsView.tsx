@@ -51,6 +51,7 @@ import { ErrorState, LoadingState } from "@/components/States";
 import { ThemePreview } from "@/components/ThemePreview";
 import { useToast } from "@/components/Toast";
 import { TokenUsageDashboard } from "@/components/TokenUsageDashboard";
+import { UserMemoryPanel } from "@/components/UserMemoryPanel";
 import { Button } from "@/components/ui/Button";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import { SecretInput } from "@/components/ui/SecretInput";
@@ -78,7 +79,12 @@ import {
   takeCanvasSetupRequest,
   takeSchoolModelSetupRequest,
 } from "@/lib/schoolModelSetup";
-import type { SettingsStatus, ThemeMode, UpdateCheckResult } from "@/lib/types";
+import type {
+  AppInstallationStatus,
+  SettingsStatus,
+  ThemeMode,
+  UpdateCheckResult,
+} from "@/lib/types";
 import { useModalFocus } from "@/lib/useModalFocus";
 import { V2SettingsSurface } from "@/v2/Settings";
 
@@ -198,6 +204,24 @@ export function SettingsView({
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(
     null,
   );
+  const [updateInstallation, setUpdateInstallation] =
+    useState<AppInstallationStatus>();
+  const updatePending = useRef(false);
+  const handleUpdateInstallation = useCallback(
+    (next: AppInstallationStatus) => setUpdateInstallation(next),
+    [],
+  );
+  const windowsManualUpdate =
+    (updateResult?.delivery_mode ?? updateInstallation?.delivery_mode) ===
+    "windows_manual";
+  const updateReady = updateInstallation?.phase === "ready_to_install";
+  const updateActive = [
+    "downloading",
+    "verifying",
+    "preparing",
+    "waiting",
+    "installing",
+  ].includes(updateInstallation?.phase ?? "");
   const handleASRBusy = useCallback(
     (active: boolean) => setBusy(active ? "asr-task" : ""),
     [],
@@ -460,19 +484,25 @@ export function SettingsView({
   };
 
   const checkUpdate = async () => {
+    if (updatePending.current || updateActive) return;
+    updatePending.current = true;
     startBusy("update-check");
     setUpdateError("");
-    setUpdateResult(null);
     try {
       const result = await checkForUpdates();
       setUpdateResult(result);
+      if (result.installation) setUpdateInstallation(result.installation);
       showToast({
         id: "update-check",
         kind: result.update_available ? "info" : "success",
         message: result.update_available
-          ? result.automatic_install
-            ? `发现新版本 ${result.latest_version}，已开始自动更新。`
-            : `发现新版本 ${result.latest_version}。`
+          ? result.delivery_mode === "windows_manual" && result.installation
+            ? result.installation.phase === "ready_to_install"
+              ? `新版 ${result.latest_version} 安装包已保存到桌面，请双击安装。`
+              : `发现新版本 ${result.latest_version}，正在下载到桌面。`
+            : result.automatic_install
+              ? `发现新版本 ${result.latest_version}，已开始自动更新。`
+              : `发现新版本 ${result.latest_version}。`
           : "当前已是最新版本。",
       });
     } catch (reason) {
@@ -484,6 +514,7 @@ export function SettingsView({
         message,
       });
     } finally {
+      updatePending.current = false;
       setBusy("");
     }
   };
@@ -699,6 +730,9 @@ export function SettingsView({
         onChange={(changes) => void update(changes)}
         aria-labelledby="ai-preferences-title"
       />
+      <section className="settings-panel" aria-labelledby="user-memory-title">
+        <UserMemoryPanel />
+      </section>
       {status.credential_status_error && (
         <p className="settings-warning" role="status">
           {status.credential_status_error}
@@ -1038,11 +1072,15 @@ export function SettingsView({
           </div>
           <Button
             variant="outline"
-            disabled={Boolean(busy)}
+            disabled={Boolean(busy) || updateActive}
             loading={busy === "update-check"}
             onClick={() => void checkUpdate()}
           >
-            检查更新
+            {windowsManualUpdate
+              ? updateReady
+                ? "重新下载"
+                : "下载到桌面"
+              : "检查更新"}
           </Button>
         </div>
         <div className="settings-list">
@@ -1050,10 +1088,10 @@ export function SettingsView({
             <div>
               <strong>版本状态</strong>
               <span>
-                {updateResult
-                  ? `当前 ${updateResult.current_version} · 最新 ${updateResult.latest_version}`
-                  : updateError
-                    ? `未能确认最新版本：${updateError}`
+                {updateError
+                  ? `未能确认最新版本：${updateError}`
+                  : updateResult
+                    ? `当前 ${updateResult.current_version} · 最新 ${updateResult.latest_version}`
                     : "尚未检查"}
               </span>
             </div>
@@ -1065,7 +1103,11 @@ export function SettingsView({
             )}
           </div>
         </div>
-        <AppUpdateStatus initial={updateResult?.installation} />
+        <AppUpdateStatus
+          initial={updateResult?.installation}
+          onChange={handleUpdateInstallation}
+          deliveryMode={updateResult?.delivery_mode}
+        />
       </section>
 
       {asrEditing && (

@@ -136,4 +136,57 @@ describe("应用更新徽标与说明", () => {
     );
     expect(checkForUpdates).not.toHaveBeenCalled();
   });
+
+  it("Windows 不能自动安装时仍能下载到桌面，下载就绪后提供重新下载", async () => {
+    const windows = {
+      ...available,
+      automatic_install: false,
+      delivery_mode: "windows_manual" as const,
+      download_available: true,
+    };
+    const ready = {
+      phase: "ready_to_install",
+      message: "安装包已校验",
+      delivery_mode: "windows_manual" as const,
+      file_name: "SJTU-Setup.exe",
+    };
+    vi.mocked(checkForUpdates).mockResolvedValue({
+      ...windows,
+      installation: ready,
+    });
+    render(<AppUpdateNotice discovery={discovery(windows)} />);
+    fireEvent.click(screen.getByRole("button", { name: /发现新版本/ }));
+    vi.mocked(invoke).mockResolvedValue(ready);
+    fireEvent.click(screen.getByRole("button", { name: "下载到桌面" }));
+    await screen.findByRole("button", { name: "打开所在文件夹" });
+    expect(checkForUpdates).toHaveBeenCalledTimes(1);
+    expect(
+      await screen.findByRole("button", { name: "重新下载" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "更新并重启" })).toBeNull();
+    expect(openExternal).not.toHaveBeenCalled();
+  });
+
+  it("没有新版发现记录时也恢复已下载安装包，关闭再打开保留待安装入口", async () => {
+    vi.mocked(invoke).mockResolvedValue({
+      phase: "ready_to_install",
+      message: "安装包已校验",
+      delivery_mode: "windows_manual",
+      version: "2.1.7",
+      file_name: "SJTU-Setup.exe",
+    });
+    render(<AppUpdateNotice discovery={{ ...discovery(), result: null }} />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "安装包已下载，查看安装说明" }),
+    );
+    expect(await screen.findByText("安装包：SJTU-Setup.exe")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "关闭更新提示" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "安装包已下载，查看安装说明" }),
+    );
+    expect(
+      await screen.findByRole("button", { name: "打开所在文件夹" }),
+    ).toBeTruthy();
+    expect(checkForUpdates).not.toHaveBeenCalled();
+  });
 });

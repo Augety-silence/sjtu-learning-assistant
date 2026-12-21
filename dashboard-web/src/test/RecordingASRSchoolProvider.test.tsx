@@ -61,6 +61,25 @@ afterEach(() => {
 });
 
 describe("交大录播转写", () => {
+  it("校方完成但正文为空显示核查状态，不冒充处理中或MD完成", async () => {
+    vi.mocked(getRecordingASRJobs).mockResolvedValue({
+      items: [
+        {
+          source_id: "sjtu-video:1:2",
+          status: "school_waiting",
+          status_label: "校方已完成，正文为空，待核查",
+          error:
+            "校方显示转录完成，但原始正文为空；尚未生成 Markdown，原任务已保留。",
+        },
+      ],
+    });
+    render(<RecordingASRPanel settings={school} />);
+    expect(
+      await screen.findByText(/校方已完成，正文为空，待核查/),
+    ).toBeTruthy();
+    expect(screen.queryByText(/交大转录处理中，等待结果/)).toBeNull();
+    expect(screen.queryByText(/MD完成\/人工未校对/)).toBeNull();
+  });
   it("已保存的交大来源不需要独立Key，确认使用交大而非自定义端点", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<RecordingASRPanel settings={school} />);

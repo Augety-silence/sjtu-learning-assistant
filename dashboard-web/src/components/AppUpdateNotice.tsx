@@ -24,7 +24,8 @@ export function AppUpdateNotice({
   const [open, setOpen] = useState(false);
   const [starting, setStarting] = useState(false);
   const [installation, setInstallation] = useState<AppInstallationStatus>();
-  const [observedPhase, setObservedPhase] = useState<string>();
+  const [observedInstallation, setObservedInstallation] =
+    useState<AppInstallationStatus>();
   const [actionError, setActionError] = useState("");
   const anchor = useRef<HTMLButtonElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -32,9 +33,16 @@ export function AppUpdateNotice({
   const pending = useRef(false);
   const result = discovery.result;
   const installationChanged = useCallback((next: AppInstallationStatus) => {
-    setObservedPhase(next.phase);
+    setObservedInstallation(next);
   }, []);
-  const active = running.has(observedPhase ?? installation?.phase ?? "idle");
+  const currentInstallation =
+    observedInstallation ?? installation ?? result?.installation;
+  const active = running.has(currentInstallation?.phase ?? "idle");
+  const ready = currentInstallation?.phase === "ready_to_install";
+  const windowsManual =
+    (currentInstallation?.delivery_mode ?? result?.delivery_mode) ===
+    "windows_manual";
+  const downloadable = windowsManual && (result?.download_available || ready);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -45,8 +53,8 @@ export function AppUpdateNotice({
     if (open) closeButton.current?.focus({ preventScroll: true });
   }, [open]);
   useEffect(() => {
-    if (!result?.update_available && !active) setOpen(false);
-  }, [result?.update_available, active]);
+    if (!result?.update_available && !active && !ready) setOpen(false);
+  }, [result?.update_available, active, ready]);
   const close = () => {
     setOpen(false);
     anchor.current?.focus({ preventScroll: true });
@@ -60,11 +68,13 @@ export function AppUpdateNotice({
       const next = await checkForUpdates();
       if (!mounted.current) return;
       setInstallation(next.installation);
-      setObservedPhase(next.installation?.phase);
+      setObservedInstallation(next.installation);
       if (!next.update_available) void discovery.refresh();
       else if (!next.installation)
         setActionError(
-          "此环境暂时无法自动安装，请从设置中的官方发布页下载新版。",
+          windowsManual
+            ? "下载未能开始，请重试或从官方发布页下载安装包。"
+            : "此环境暂时无法自动安装，请从设置中的官方发布页下载新版。",
         );
     } catch (reason) {
       if (mounted.current)
@@ -76,7 +86,15 @@ export function AppUpdateNotice({
       if (mounted.current) setStarting(false);
     }
   };
-  if (!result?.update_available && !active) return null;
+  const observer = (
+    <AppUpdateStatus
+      hidden
+      initial={installation ?? result?.installation}
+      onChange={installationChanged}
+      deliveryMode={result?.delivery_mode}
+    />
+  );
+  if (!result?.update_available && !active && !ready) return observer;
   const notes =
     typeof result?.release?.notes === "string"
       ? result.release.notes.slice(0, 8000)
@@ -91,7 +109,9 @@ export function AppUpdateNotice({
         aria-label={
           active
             ? "查看更新进度"
-            : `发现新版本 ${result?.latest_version}，查看更新`
+            : ready
+              ? "安装包已下载，查看安装说明"
+              : `发现新版本 ${result?.latest_version}，查看更新`
         }
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -102,8 +122,9 @@ export function AppUpdateNotice({
         ) : (
           <ArrowUp size={16} aria-hidden="true" />
         )}
-        <span>{active ? "更新中" : "有更新"}</span>
+        <span>{active ? "更新中" : ready ? "待安装" : "有更新"}</span>
       </Button>
+      {!open && observer}
       {open && (
         <AIFloatingMenu
           anchorRef={anchor}
@@ -118,7 +139,10 @@ export function AppUpdateNotice({
           >
             <header>
               <div>
-                <h2 id="app-update-title">更新至 {result?.latest_version}</h2>
+                <h2 id="app-update-title">
+                  更新至{" "}
+                  {currentInstallation?.version ?? result?.latest_version}
+                </h2>
                 <p>当前版本 {result?.current_version}</p>
               </div>
               <Button
@@ -146,8 +170,9 @@ export function AppUpdateNotice({
               </p>
             )}
             <AppUpdateStatus
-              initial={installation}
+              initial={installation ?? result?.installation}
               onChange={installationChanged}
+              deliveryMode={result?.delivery_mode}
             />
             <footer>
               <Button
@@ -158,14 +183,18 @@ export function AppUpdateNotice({
               >
                 {discovery.checking ? "检查中…" : "重新检查"}
               </Button>
-              {result?.automatic_install ? (
+              {downloadable || result?.automatic_install ? (
                 <Button
                   type="button"
                   disabled={starting || Boolean(active)}
                   loading={starting}
                   onClick={() => void update()}
                 >
-                  更新并重启
+                  {downloadable
+                    ? ready
+                      ? "重新下载"
+                      : "下载到桌面"
+                    : "更新并重启"}
                 </Button>
               ) : (
                 <Button

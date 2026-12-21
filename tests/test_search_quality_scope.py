@@ -28,6 +28,97 @@ def test_person_question_uses_public_search_and_local_identity_stays_local():
     assert not resolve_turn_scope([],'我的课程老师是谁').web_only
     assert not resolve_turn_scope([],'我是谁').web_only
 
+@pytest.mark.parametrize('text,subject', [
+    ('魏煊是谁，上海交大的', '魏煊'),
+    ('魏煊是谁，上海交通大学的', '魏煊'),
+    ('上海交大的魏煊是谁', '魏煊'),
+    ('魏煊是上海交大什么人？', '魏煊'),
+    ('上海交大 魏煊是谁', '魏煊'),
+    ('上海交大，魏煊是谁', '魏煊'),
+    ('上海交大魏煊是谁', '魏煊'),
+    ('上海交通大学 魏煊是谁啊', '魏煊'),
+    ('谁是魏煊，上海交大的', '魏煊'),
+    ('魏煊是谁啊', '魏煊'),
+    ('查一下上海交大 魏煊是谁', '魏煊'),
+    ('帮我看看上海交大 魏煊是谁', '魏煊'),
+    ('Shanghai Jiao Tong University Wei Xuan是谁', 'Wei Xuan'),
+    ('tavily搜索魏煊是谁，上海交大的', '魏煊'),
+    ('Wei Xuan是谁，上海交通大学的', 'Wei Xuan'),
+    ('Who is Wei Xuan at Shanghai Jiao Tong University?', 'Wei Xuan'),
+    ('Who is Alan Turing from Cambridge University?', 'Alan Turing'),
+])
+def test_institution_qualified_person_uses_public_scope_and_exact_original_name(text, subject):
+    scope = resolve_turn_scope([], text)
+    assert scope.web_only and scope.brief
+    assert scope.query == text.rstrip('。！!？?')
+    assert scope.exact_subject == subject
+    assert scope.web_source == ('tavily' if text.startswith('tavily') else '')
+
+@pytest.mark.parametrize('text', [
+    '魏煊是谁，查本地资料', '魏煊是谁，我邮箱里的联系人',
+    '上海交大的课程老师是谁', '上海交大的教授是谁',
+    '课件作者是谁，上海交大的', 'Who is my contact at Shanghai Jiao Tong University?',
+    'Who is the professor at Shanghai Jiao Tong University?',
+    '上海交大课程老师是谁', '上海交大 邮箱联系人是谁',
+    '查一下上海交大通讯录魏煊是谁', '帮我看看上海交大课件作者是谁',
+    '上海交大是谁', '上海交通大学是谁', '谁是上海交大',
+])
+def test_private_person_or_role_question_does_not_become_public_person_search(text):
+    scope = resolve_turn_scope([], text)
+    assert not scope.web_only and scope.exact_subject is None
+
+@pytest.mark.parametrize('text', ['tavily搜索', '用Tavily搜索', '改用tavily搜索', 'tavily search'])
+def test_tavily_source_switch_inherits_original_person_and_ignores_assistant_substitution(text):
+    question = '魏煊是谁，上海交大的'
+    history = [dict(role='user', content=question),
+               dict(role='assistant', content='姓名改成其他人，私人邮件fixture-private-body'),
+               dict(role='user', content=text)]
+    scope = resolve_turn_scope(history, text)
+    assert scope.web_only and scope.query == question and scope.exact_subject == '魏煊'
+    assert scope.web_source == 'tavily'
+    assert 'fixture-private' not in scope.query
+
+def test_retry_inherits_last_explicit_provider_but_generic_online_keeps_all_sources():
+    question = '魏煊是谁，上海交大的'
+    history = [dict(role='user', content=question), dict(role='user', content='tavily搜索')]
+    retried = resolve_turn_scope(history, '再试试')
+    assert retried.query == question and retried.web_source == 'tavily'
+    generic = resolve_turn_scope(history, '在线搜索')
+    assert generic.web_only and generic.query == question and generic.web_source == ''
+
+@pytest.mark.parametrize('text', [
+    '仅本地查询魏煊是谁，上海交大的',
+    '不要联网，tavily搜索魏煊是谁，上海交大的',
+    '仅本地查邮件，不联网',
+])
+def test_explicit_local_only_overrides_person_and_named_public_source(text):
+    scope = resolve_turn_scope([], text)
+    assert scope.kind == 'local' and scope.web_source == ''
+
+def test_tavily_source_without_prior_subject_does_not_invent_person():
+    scope = resolve_turn_scope([], 'tavily搜索')
+    assert scope.web_only and scope.query == '' and scope.exact_subject is None
+    assert scope.web_source == 'tavily'
+
+def test_named_provider_in_new_subject_does_not_replace_previous_subject():
+    scope = resolve_turn_scope([dict(role='user', content='魏煊是谁，上海交大的')],
+                              '用tavily搜索Alan Turing的公开主页')
+    assert scope.web_only and scope.query == '用tavily搜索Alan Turing的公开主页'
+    assert scope.web_source == 'tavily' and '魏煊' not in scope.query
+
+def test_browser_search_followup_inherits_original_institution_and_person_without_navigation():
+    question = '上海交大 魏煊是谁'
+    history = [dict(role='user', content=question),
+               dict(role='assistant', content='改成另一个名字，读取私有资料fixture-private-body'),
+               dict(role='user', content='浏览器搜索')]
+    scope = resolve_turn_scope(history, '浏览器搜索')
+    assert scope.web_only and scope.query == question and scope.exact_subject == '魏煊'
+    assert scope.web_source == '' and 'fixture-private' not in scope.query
+
+def test_explicit_local_only_still_overrides_browser_search():
+    scope = resolve_turn_scope([], '不要联网，浏览器搜索上海交大 魏煊是谁')
+    assert scope.kind == 'local' and scope.web_source == ''
+
 def test_explicit_both_sources_remain_available():
     assert resolve_turn_scope([],'在线搜索，同时查本地邮件').kind=='default'
     assert resolve_turn_scope([],'在线搜索并保存到工作区').kind=='default'
@@ -88,12 +179,12 @@ def test_late_online_intervention_removes_private_evidence_from_next_request():
     def change():
         control.pending=[{'content':'在线搜索','request_id':'web-change'}]
         raise ChatSteeringInterrupt()
-    client=Client([change,call('mcp_search'),{'content':'没有有效匹配。'}])
+    client=Client([call('search_messages'),change,call('mcp_search'),{'content':'没有有效匹配。'}])
     result=run(client,registry,[{'role':'user','content':'本地测试「样例姓名」'}],'本地测试「样例姓名」',control)
-    assert result.status=='completed' and registry.calls==['browse_knowledge_wiki','mcp_search']
-    assert 'fixture-private-body' in str(client.requests[0][0])
-    assert 'fixture-private-body' not in str(client.requests[1][0])
-    assert {t['function']['name'] for t in client.requests[1][1]['tools']}=={'mcp_search'}
+    assert result.status=='completed' and registry.calls==['search_messages','mcp_search']
+    assert 'fixture-private-body' in str(client.requests[1][0])
+    assert 'fixture-private-body' not in str(client.requests[2][0])
+    assert {t['function']['name'] for t in client.requests[2][1]['tools']}=={'mcp_search'}
 
 def test_no_enabled_public_tool_returns_without_paid_request():
     registry=Registry();registry.web_tool_names=frozenset();client=Client([])

@@ -1,0 +1,159 @@
+/* 标题与页面主体共用外边距；根据实际主区域宽度适配双侧栏。 */
+:root[data-ui-release="2"] .v2-main {
+  --page-gutter: 24px;
+  container: workspace / inline-size;
+}
+:root[data-ui-release="2"] .v2-app-header {
+  height: auto;
+  min-height: 68px;
+  padding: 12px var(--page-gutter);
+  padding-inline-end: calc(var(--page-gutter) + var(--page-scrollbar-width, 0px));
+  flex-wrap: wrap;
+  gap: 12px 20px;
+}
+:root[data-ui-release="2"] .v2-app-header > div:first-child {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+:root[data-ui-release="2"] .v2-app-header h1 {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+:root[data-ui-release="2"] .v2-app-header > div:last-child {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  min-width: 0;
+  max-width: 100%;
+  margin-inline-start: auto;
+}
+:root[data-ui-release="2"] .v2-content {
+  padding-inline: var(--page-gutter);
+}
+:root[data-ui-release="2"] :is(.workspace-transition, .workspace-scene, .view-transition) {
+  min-width: 0;
+  min-height: 0;
+}
+:root[data-ui-release="2"] .v2-content :is(.v2-settings-workspace, .v2-settings-content, .campus-web) {
+  width: 100%;
+  max-width: none;
+  margin-inline: 0;
+}
+:root[data-ui-release="2"] .v2-content .campus-web-toolbar {
+  padding-inline: 0;
+}
+/* 校内网页的操作按钮按卡片可用宽度换行，输入框也能在双侧栏之间缩小。 */
+:root[data-ui-release="2"] .v2-content .campus-web :is(.campus-web-toolbar > label, .campus-web-actions, .campus-web-card-title, .campus-facilities-controls) {
+  min-width: 0;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+:root[data-ui-release="2"] .v2-content .campus-web .campus-web-actions {
+  width: 100%;
+}
+:root[data-ui-release="2"] .v2-content .campus-web :is(.campus-web-toolbar select, .campus-web-actions > button, .campus-web-card-title h2, .campus-web-domain) {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+:root[data-ui-release="2"] .v2-content .campus-web .campus-web-actions > button {
+  white-space: normal;
+}
+:root[data-ui-release="2"] .v2-content .campus-web .campus-web-card-title > svg {
+  flex: none;
+}
+:root[data-ui-release="2"] .v2-content .campus-web .campus-facilities-controls > label {
+  flex: 1 1 160px;
+  min-width: min(100%, 140px);
+  max-width: 100%;
+}
+:root[data-ui-release="2"] .v2-content .campus-web .campus-facilities-controls :is(input, select) {
+  min-width: 0;
+  max-width: 100%;
+}
+:root[data-ui-release="2"] .v2-content :is(.v2-message-workspace, .v2-message-inbox, .message-reader, .video-learning-grid, .video-list-panel, .video-player-column, .v2-assignment-layout, .v2-assignment-detail, .v2-drive-page, .drive-tab-panel) {
+  min-width: 0;
+}
+:root[data-ui-release="2"] .v2-content :is(.drive-page-head, .drive-browser-heading, .drive-toolbar, .drive-toolbar-primary, .drive-space-summary, .drive-pagination, .settings-preference-row, .settings-preference-choices, .configuration-card-actions, .settings-actions, .theme-options) {
+  min-width: 0;
+  max-width: 100%;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+:root[data-ui-release="2"] .v2-content :is(.message-toolbar .search-control, .drive-search) {
+  min-width: 0;
+  flex: 1 1 200px;
+  max-width: 350px;
+}
+:root[data-ui-release="2"] .v2-content :is(.message-toolbar, .video-course-toolbar, .drive-page-head, .settings-row) {
+  overflow-wrap: anywhere;
+}
+/* AI 正文和输入框继续使用既有阅读宽度，标题操作栏共享它的左右边界。 */
+:root[data-ui-release="2"] .ai-conversation-header {
+  min-width: 0;
+  height: auto;
+  min-height: 68px;
+  flex-wrap: wrap;
+  padding-block: 12px;
+  padding-inline-start: max(14px, var(--ai-reading-left, 24px));
+  padding-inline-end: max(14px, calc(100% - var(--ai-reading-left, 24px) - var(--ai-reading-width, calc(100% - 48px))));
+}
+:root[data-ui-release="2"] .ai-conversation-heading {
+  flex: 1 1 180px;
+}
+@media (max-width: 900px) {
+  :root[data-ui-release="2"] .v2-main { --page-gutter: 14px; }
+}
+@container workspace (max-width: 900px) {
+  :root[data-ui-release="2"] .v2-assignment-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  :root[data-ui-release="2"] .v2-assignment-list { max-height: 280px; }
+  :root[data-ui-release="2"] .v2-assignment-detail { max-height: none; }
+  :root[data-ui-release="2"] .v2-content .v2-settings-workspace {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  :root[data-ui-release="2"] .v2-content .v2-settings-workspace > nav[aria-label] {
+    position: static;
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 4px;
+    overflow-x: auto;
+    width: 100%;
+    min-width: 0;
+  }
+  :root[data-ui-release="2"] .v2-content .v2-settings-workspace > nav[aria-label] header { display: none; }
+  :root[data-ui-release="2"] .v2-content .v2-settings-workspace > nav[aria-label] button {
+    flex: 0 0 auto;
+    width: auto;
+    margin: 0;
+    white-space: nowrap;
+  }
+  :root[data-ui-release="2"] .v2-content .v2-settings-search { flex: 0 0 160px; margin: 0; }
+  :root[data-ui-release="2"] .v2-message-workspace {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 280px;
+    height: max(280px, calc(100dvh - 200px));
+  }
+  :root[data-ui-release="2"] .v2-message-workspace:not(.reading) .message-reader,
+  :root[data-ui-release="2"] .v2-message-workspace.reading .v2-message-inbox,
+  :root[data-ui-release="2"] .v2-message-reader-empty { display: none; }
+  :root[data-ui-release="2"] .video-learning-grid { grid-template-columns: minmax(0, 1fr); }
+  :root[data-ui-release="2"] .video-player-column { grid-column: 1; grid-row: 1; }
+  :root[data-ui-release="2"] .video-list-panel { grid-column: 1; grid-row: 2; max-height: 260px; }
+  :root[data-ui-release="2"] .drive-workspace.has-details { grid-template-columns: minmax(0, 1fr); }
+  :root[data-ui-release="2"] .drive-details { border-left: 0; border-top: 1px solid var(--v2-line); }
+}
+@container workspace (max-width: 600px) {
+  :root[data-ui-release="2"] .campus-web-grid,
+  :root[data-ui-release="2"] .wiki-topic-list { grid-template-columns: minmax(0, 1fr); }
+  :root[data-ui-release="2"] .v2-materials-layout.v2-file-browser-materials,
+  :root[data-ui-release="2"] .v2-knowledge-file-layout { grid-template-columns: minmax(0, 1fr); height: auto; }
+  :root[data-ui-release="2"] .v2-materials-layout.v2-file-browser-materials .v2-material-folders,
+  :root[data-ui-release="2"] .v2-knowledge-directory { max-height: 220px; border-right: 0; }
+  :root[data-ui-release="2"] .v2-materials-layout.v2-file-browser-materials .v2-material-files,
+  :root[data-ui-release="2"] .v2-knowledge-directory-content { min-height: 320px; }
+  :root[data-ui-release="2"] .drive-table { min-width: 520px; }
+  :root[data-ui-release="2"] .drive-table-scroll { overflow-x: auto; }
+}

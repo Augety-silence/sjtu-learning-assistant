@@ -14,6 +14,7 @@ from sjtu_learning_assistant.database import APP_SUPPORT_DIR
 from sjtu_learning_assistant.local_settings import SettingsStore
 from sjtu_learning_assistant.path_safety import is_macos_system_alias
 from sjtu_learning_assistant.video_service import parse_remote_source_id, SJTUVideoError
+from .knowledge_read_cache import KnowledgeReadCache, call_catalogs, current_read_cache, scoped_reads
 
 MAX_INDEX_BYTES = 2 * 1024**2
 MAX_DOCUMENT_BYTES = 24 * 1024**2
@@ -66,13 +67,25 @@ def _safe(root: Path, relative: str = "") -> Path:
     # 仅允许固定 macOS 系统别名；不把用户链接解析后的目录当作授权根。
     if any(path.is_symlink() and not is_macos_system_alias(path) for path in (target, *target.parents)):
         raise CompiledKnowledgeError("知识目录不能包含符号链接。")
-    if not target.resolve().is_relative_to(root.resolve()):
+    # relative已拒绝绝对路径和..，整条父链也已拒绝用户符号链接。
+    # 因而target必在同一授权root之内；固定macOS别名同样作用于root和target。
+    # 无需再双重resolve，两次逐层解析曾为每个文件重复大量stat。
+    if not target.is_relative_to(root):
+        raise CompiledKnowledgeError("知识路径越界。")
+    # Windows目录junction可能不被is_symlink识别，保留解析后的边界核验。
+    if os.name == "nt" and not target.resolve().is_relative_to(root.resolve()):
         raise CompiledKnowledgeError("知识路径越界。")
     return target
 
 
 def _read_bytes(path: Path, maximum: int) -> bytes:
     try:
+        cache = current_read_cache()
+        if cache is not None:
+            try:
+                return cache.read(path, maximum)
+            except ValueError as error:
+                raise CompiledKnowledgeError(str(error)) from None
         descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
         with os.fdopen(descriptor, "rb") as stream:
             info = os.fstat(stream.fileno())
@@ -141,6 +154,7 @@ class CompiledKnowledge:
                  projects_path: Path = APP_SUPPORT_DIR / "local-projects.json", metadata: Callable | None = None, engine=None,
                  transcript_root: Path | None = None, transcript_metadata: Callable | None = None, recording_asr_root: Path | None = None):
         self.settings = settings
+        self._read_cache = KnowledgeReadCache()
         self.engine = engine
         self.projects_path = projects_path
         if metadata is None and engine is not None:
@@ -155,6 +169,9 @@ class CompiledKnowledge:
         self.recording_asr_root = Path(recording_asr_root) if recording_asr_root is not None else projects_path.parent / "recording-asr" / "v1"
 
     def _catalog(self) -> tuple[list[dict], list[dict], list[str], bool]:
+        catalogs = call_catalogs()
+        if catalogs is not None and id(self) in catalogs:
+            return catalogs[id(self)]
         sources, documents, issues = [], [], []
         truncated = False
         archive = Path(self.settings().archive_root)
@@ -171,7 +188,8 @@ class CompiledKnowledge:
                     relative = Path(item["md_path"]).relative_to(Path(OUTPUT) / "Documents").as_posix()
                     entry = self._entry(source, relative, "compiled")
                     entry.update({key: item[key] for key in ("course_id", "course_name", "term_id", "term_name", "course_file_source_id")})
-                    entry.update(title=item["name"], contract="local-foundation-md-v1")
+                    entry.update(title=item["name"], contract="local-foundation-md-v1",
+                                 folder="/".join((item["term_name"], item["course_name"], "课程资料")))
                     documents.append(entry)
                 truncated = len(temporary_md) > MAX_ENTRIES
         try:
@@ -397,9 +415,19 @@ class CompiledKnowledge:
                 sources.extend(recording_sources.values())
         except (CompiledKnowledgeError, OSError):
             issues.append("录播原始转写目录不可访问，未将未知范围记作零。")
+        for document in documents:
+            # 临时编译的对象身份仍保留为读取路径；目录只呈现已知课程/资料名。
+            parts = PurePosixPath(document["folder"]).parts
+            if any(re.fullmatch(r"[0-9a-f]{32}|[0-9a-f]{64}", part) for part in parts):
+                labels = [document.get("term_name"), document.get("course_name")]
+                labels = [label for label in labels if type(label) is str and label.strip()]
+                document["folder"] = "/".join([*labels, "课程资料"] if labels else ["待关联资料"])
         for source in sources:
             source.update(count=sum(doc.get("source_id") == source.get("id") for doc in documents))
-        return sources, documents, list(dict.fromkeys(issues)), truncated
+        result = sources, documents, list(dict.fromkeys(issues)), truncated
+        if catalogs is not None:
+            catalogs[id(self)] = result
+        return result
 
     @staticmethod
     def _entry(source: dict, relative: str, status: str) -> dict:
@@ -408,10 +436,12 @@ class CompiledKnowledge:
                 "title": Path(relative).name, "folder": PurePosixPath(relative).parent.as_posix(),
                 "status": status if status in {"completed", "pending", "failed", "compiled"} else "pending"}
 
+    @scoped_reads
     def sources(self) -> dict[str, Any]:
         sources, documents, issues, truncated = self._catalog()
         return {"items": sources, "count": len(documents), "issues": issues, "truncated": truncated}
 
+    @scoped_reads
     def wiki(self, **arguments) -> dict[str, Any]:
         from sjtu_learning_assistant.knowledge_wiki import CourseWiki
         return CourseWiki(self).browse(**arguments)
@@ -422,6 +452,7 @@ class CompiledKnowledge:
         except UnicodeError:
             raise CompiledKnowledgeError("知识文件不是 UTF-8 Markdown。") from None
 
+    @scoped_reads
     def search(self, query: object = "", source_id: object = "", offset: object = 0, limit: object = 20, folder: object = "", term_id: object = "", course_id: object = "", direct_children: object = False) -> dict:
         from sjtu_learning_assistant.course_scope import validate_scope
         try:
@@ -511,6 +542,7 @@ class CompiledKnowledge:
             raise CompiledKnowledgeError("知识文档已失效，请刷新结果。")
         return next(item for item in sources if item["id"] == document["source_id"]), document
 
+    @scoped_reads
     def compilation_status(self) -> dict:
         """只读实际清单计数，未进入可读目录的失败/待处理课件也计入。"""
         sources, documents, issues, truncated = self._catalog()
@@ -556,6 +588,11 @@ class CompiledKnowledge:
                 result["database_files"] = dict(total=len(files), not_downloaded=len(missing)-markdown_only,
                                                 markdown_only=markdown_only)
         progress = course_progress(archive, candidates)
+        progress.update(state="ready" if progress["total"] and progress["completed"] == progress["total"]
+                        else "pending" if progress["pending"] else "failed" if progress["failed"] else "idle",
+                        progress_semantics="verified_source_markdown",
+                        label="原文已就绪" if progress["total"] and progress["completed"] == progress["total"]
+                        else "待处理资料" if progress["pending"] else "部分资料需处理" if progress["failed"] else "暂无本地课件")
         result["local_course_files"] = progress
         result["counting_note"] = "course_files 为编译清单登记数；local_course_files 为本地原件盘点，两组可重叠，不能相加。未下载与不支持自动编译的资料单独计数，发现原件不会触发编译。"
         result["counting_semantics"] = {
@@ -567,6 +604,7 @@ class CompiledKnowledge:
         }
         return result
 
+    @scoped_reads
     def read(self, document_id: object, offset: object = 0, max_chars: object = 12000) -> dict:
         offset = _integer(offset, "offset", 0, MAX_DOCUMENT_BYTES)
         max_chars = _integer(max_chars, "max_chars", 500, 16000)
@@ -582,6 +620,7 @@ class CompiledKnowledge:
                 "total_chars": len(text), "section": headings[-1][:200] if headings else "文档开头",
                 "citation": document["source_name"] + "/" + document["relative_path"], "truncated": end < len(text)}
 
+    @scoped_reads
     def open_path(self, source_id: object, document_id: object = "") -> Path:
         if document_id:
             source, document = self._resolve(document_id)

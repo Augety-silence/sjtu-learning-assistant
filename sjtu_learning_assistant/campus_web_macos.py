@@ -1066,6 +1066,36 @@ class CampusBrowser:
             reply({'status':'needs_login','instruction':'请在官方登录页手动完成认证，再读取指定平台。'});return
         if self.site=='web' and arguments.get('operation') in {'survey_request','survey_view'}:
             reply({'error':'问卷API只在交大问卷平台执行。','category':'invalid_params'});return
+        if arguments.get('operation') == 'transcription_request':
+            if self.site != 'transcribe':
+                reply({'error': '转录查询只能在交大转录平台执行。', 'category': 'invalid_params'}); return
+            self.rpc_busy = True
+            owns_busy = True
+            generation, navigation = self.session_generation, self.navigation_generation
+            source = Path(__file__).with_name('sjtu_transcription_transport.js').read_text(encoding='utf-8')
+            def transcription_completed(result, error):
+                current_url = self.web.URL()
+                current = urlsplit(str(current_url.absoluteString())) if current_url else None
+                if (self.stopping or self.clearing or self.session_generation != generation or
+                        self.navigation_generation != navigation or self.site != 'transcribe' or
+                        current is None or current.scheme != 'https' or current.netloc != 'translate.sjtu.edu.cn'):
+                    reply({'error': '转录页面或会话已变化，请重新查询。', 'category': 'cancelled'}); return
+                if error is not None:
+                    reply({'error': '交大转录原生查询未完成。', 'category': 'network_error'}); return
+                try:
+                    output = json.loads(str(result))
+                    if type(output) is not dict:
+                        raise ValueError()
+                except (TypeError, ValueError):
+                    output = {'error': '交大转录返回格式无效。', 'category': 'invalid_response'}
+                if output.get('status') == 'needs_login' or output.get('category') == 'authentication':
+                    self.auth = 'needs_login'; self.emit(self.phase, self.web)
+                elif output.get('auth_verified') is True:
+                    self.auth = 'signed_in'; self.emit(self.phase, self.web)
+                reply(output)
+            self.web.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler_(
+                source, {'request': dict(arguments, request_id=identity)}, None, self.automation_world, transcription_completed)
+            return
         if arguments.get('operation') in {'facilities_request', 'facilities_booking_request', 'library_request'}:
             if (arguments.get('operation') == 'library_request' and self.site != 'library_seat' or
                     self.site not in {'library_seat', 'library_space', 'meeting'} or self.site == 'library_seat' and arguments.get('operation') not in {'facilities_booking_request', 'library_request'}):

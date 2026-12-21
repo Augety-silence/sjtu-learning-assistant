@@ -143,10 +143,34 @@ it("同步期间刷新当前搜索，新增资料可见且不关闭正文或清�
     false,
   );
   const before = vi.mocked(searchCompiledKnowledge).mock.calls.length;
+  vi.mocked(getCourseMarkdownStatus).mockResolvedValue({
+    status: "running",
+    enabled: true,
+    total: 2,
+    completed: 1,
+    pending: 1,
+    failed: 0,
+    output_root: "/archive",
+    daily_limit: 0,
+    calls_today: 0,
+    issues: [],
+  });
   await act(async () => {
     await vi.advanceTimersByTimeAsync(5000);
   });
   expect(vi.mocked(searchCompiledKnowledge).mock.calls.length).toBe(before + 1);
+  vi.mocked(getCourseMarkdownStatus).mockResolvedValue({
+    status: "completed",
+    enabled: true,
+    total: 2,
+    completed: 2,
+    pending: 0,
+    failed: 0,
+    output_root: "/archive",
+    daily_limit: 0,
+    calls_today: 0,
+    issues: [],
+  });
   vi.mocked(searchCompiledKnowledge).mockRejectedValueOnce(
     new Error("目录暂时不可读"),
   );
@@ -414,4 +438,82 @@ describe("当前知识目录与悬浮阅读", () => {
     fireEvent.click(screen.getByRole("button", { name: "刷新结果" }));
     await screen.findByRole("button", { name: /第一讲/ });
   });
+});
+it("首段立即可阅读，慢速后续正文在后台补齐", async () => {
+  let complete!: (page: CompiledKnowledgePage) => void;
+  vi.mocked(readCompiledKnowledge)
+    .mockResolvedValueOnce({
+      ...page,
+      text: "首段可读",
+      total_chars: 8,
+      next_offset: 4,
+      content_sha256: "same",
+    })
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+    );
+  render(<CompiledKnowledgeBrowser />);
+  await openFirst();
+  await screen.findByText("首段可读");
+  expect(screen.queryByText("正在读取文件…")).toBeNull();
+  await act(async () =>
+    complete({
+      ...page,
+      text: "后续正文",
+      offset: 4,
+      total_chars: 8,
+      next_offset: null,
+      content_sha256: "same",
+    }),
+  );
+  await screen.findByText("首段可读后续正文");
+});
+it("资料目录不显示以库存作为已完成数量的假进度", async () => {
+  vi.mocked(getCourseMarkdownStatus).mockResolvedValue({
+    status: "running",
+    active: false,
+    enabled: true,
+    total: 102,
+    completed: 0,
+    pending: 102,
+    failed: 0,
+    output_root: "/archive",
+    daily_limit: 0,
+    calls_today: 0,
+    issues: [],
+  });
+  render(<CompiledKnowledgeBrowser />);
+  await screen.findByRole("button", { name: /第一讲/ });
+  expect(screen.queryByText(/课件处理中/)).toBeNull();
+  expect(screen.queryByText(/0\/102/)).toBeNull();
+});
+it("内部哈希目录显示真实课程名称，路径仍用于准确读取", async () => {
+  const hash = "f".repeat(64);
+  vi.mocked(searchCompiledKnowledge).mockResolvedValue({
+    items: [],
+    folders: [{ source_id: source.id, path: hash, name: "数据结构", count: 3 }],
+    count: 3,
+    next_offset: null,
+    issues: [],
+    truncated: false,
+  });
+  render(<CompiledKnowledgeBrowser />);
+  const files = await screen.findByRole("list", { name: "知识库文件列表" });
+  fireEvent.click(within(files).getByRole("button", { name: /数据结构/ }));
+  await waitFor(() =>
+    expect(searchCompiledKnowledge).toHaveBeenLastCalledWith(
+      "",
+      source.id,
+      0,
+      hash,
+      undefined,
+      true,
+    ),
+  );
+  const path = screen.getByRole("navigation", { name: "知识库路径" });
+  expect(path.textContent).toContain("数据结构");
+  expect(path.textContent).not.toContain(hash);
 });

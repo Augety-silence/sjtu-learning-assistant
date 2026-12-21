@@ -557,6 +557,11 @@ class DesktopBridge:
             "material_preview": lambda payload: service.material_preview(_source_id(payload)),
             "material_reveal": lambda payload: service.reveal_material(_source_id(payload)),
             "settings_status": self._settings_status,
+            "user_memory_status": lambda payload: self._user_memory_call(payload, 'status'),
+            "user_memory_update": lambda payload: self._user_memory_call(payload, 'update'),
+            "user_memory_delete": lambda payload: self._user_memory_call(payload, 'delete'),
+            "user_memory_clear": lambda payload: self._user_memory_call(payload, 'clear'),
+            "user_memory_enabled": lambda payload: self._user_memory_call(payload, 'enabled'),
             "settings_keychain_authorize": self._settings_keychain_authorize,
             "settings_update": self._settings_update,
             "settings_ai_import": self._settings_ai_import,
@@ -706,6 +711,7 @@ class DesktopBridge:
             "update_discover": self._update_discover,
             "update_status": self._update_status,
             "update_cancel": self._update_cancel,
+            "update_reveal": self._update_reveal,
             "mcp": self._mcp_config,
             "mcp_config": self._mcp_config,
             "knowledge_mcp_config": lambda payload: self._without_payload(payload, service.knowledge_mcp_config),
@@ -923,6 +929,23 @@ class DesktopBridge:
             raise DashboardError("恢复自动分类参数不完整。")
         return self._service.restore_material_auto(_source_id(payload))
 
+    def _user_memory_call(self, payload, action):
+        from sjtu_learning_assistant.user_memory import UserMemoryError
+        allowed = {
+            'status': {'profile'},
+            'update': {'profile', 'domain', 'key', 'value', 'expected_version'},
+            'delete': {'profile', 'domain', 'key', 'expected_version'},
+            'clear': {'profile', 'domain'},
+            'enabled': {'profile', 'domain', 'enabled'},
+        }
+        _only_keys(payload, allowed[action])
+        try:
+            return getattr(self._service, 'user_memory_' + action)(**dict(payload))
+        except UserMemoryError as error:
+            raise DashboardError(str(error)) from None
+        except TypeError:
+            raise DashboardError('记忆管理参数不完整。') from None
+
     def _settings_status(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         _empty_payload(payload)
         return self._service.settings_status()
@@ -1003,18 +1026,32 @@ class DesktopBridge:
         return self._campus_service().transcription_cookie_snapshot()
 
     def _school_transcription(self):
-        from sjtu_learning_assistant.sjtu_transcription import SchoolTranscription, SchoolRecordingBackend
+        from sjtu_learning_assistant.sjtu_transcription import SchoolTranscription, NativeSchoolRecordingBackend
         campus = self._campus_service()
         with campus.lock:
             if not getattr(campus, '_transcription_service', None):
                 campus._transcription_service = SchoolTranscription(APP_SUPPORT_DIR, self._school_transcription_snapshot)
             binding = campus._transcription_service
             if not getattr(campus, '_recording_transcription_backend', None):
-                campus._recording_transcription_backend = SchoolRecordingBackend(self._school_transcription_snapshot)
+                campus._recording_transcription_backend = NativeSchoolRecordingBackend(
+                    self._school_transcription_snapshot,
+                    lambda task_id: self._read_school_recording_task(task_id))
             recording_backend = campus._recording_transcription_backend
         self._service._sjtu_transcriber = binding
         self._service.set_recording_school_backend(recording_backend)
         return binding
+
+    def _read_school_recording_task(self, task_id):
+        """复用实际转录网页会话，只查询已有任务，不上传或点击。"""
+        from sjtu_learning_assistant.sjtu_transcription import SchoolRecordingBackend
+        task_id = SchoolRecordingBackend._task_id(task_id)
+        campus = self._campus_service().for_site('transcribe', 'default')
+        state = next((row for row in campus.status().get('states', [])
+                      if row.get('profile') == 'default'), {})
+        if state.get('site') != 'transcribe' or state.get('phase') not in {'loaded', 'opening', 'authenticating'}:
+            campus.open('transcribe', 'default')
+        return campus.rpc('transcribe', 'default',
+                          dict(operation='transcription_request', action='task', task_id=task_id))
 
     def _initialize_recording_asr(self):
         if self._service._effective_settings().asr_provider == 'sjtu':
@@ -2685,6 +2722,24 @@ class DesktopBridge:
         if not updater:
             raise DashboardError("当前环境不支持自动安装。")
         return updater.cancel()
+
+    def _update_reveal(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        _empty_payload(payload)
+        updater = getattr(self._service, 'automatic_updater', None)
+        if updater is None:
+            raise DashboardError('安装包尚未下载。')
+        from sjtu_learning_assistant.update_service import UpdateServiceError
+        try:
+            path = updater.ready_package()
+            command = _desktop_open_command(path, reveal=True)
+            result = self._command_runner(command, check=False)
+            if getattr(result, 'returncode', 0) != 0:
+                raise DashboardError('无法打开安装包所在文件夹，请到桌面查找安装包。')
+        except UpdateServiceError as exc:
+            raise DashboardError(str(exc)) from None
+        except OSError:
+            raise DashboardError('无法打开安装包所在文件夹，请到桌面查找安装包。') from None
+        return dict(status='revealed', file_name=path.name)
 
     def _mcp_config(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         _empty_payload(payload)

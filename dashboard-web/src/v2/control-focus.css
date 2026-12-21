@@ -11,14 +11,10 @@
 :root[data-ui-release="2"] :is(button,a):focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  text-decoration-thickness: 1px;
 }
 :root[data-ui-release="2"] :is(.extension-switch,.settings-preference-switch):focus-within,
 :root[data-ui-release="2"] .settings-preference-choices label:has(input:focus-visible) {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  text-decoration-thickness: 1px;
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 :root[data-ui-release="2"] .theme-preview-options .theme-preview-image { outline: 1px solid var(--v2-line); outline-offset: 0; }

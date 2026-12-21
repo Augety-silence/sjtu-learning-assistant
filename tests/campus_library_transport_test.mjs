@@ -102,6 +102,8 @@ let cancelled=await execute({...queried.items[0],action:'cancel',request_id:'1'.
 assert.equal(cancelled.status,'verified');assert.equal(cancelled.cancelled,true);assert.equal(cancelled.complete_verified,true);assert.equal(writeCount,1);
 assert.equal(cancelled.booking_fingerprint,queried.items[0].booking_fingerprint);
 assert.equal(cancelled.cancellation_mode,'cancel');assert.equal(cancelled.ended,false);
+for(const field of ['booking_id','date','start_time','end_time','seat','seat_id','area_id','area'])
+  assert.equal(cancelled[field],queried.items[0][field],`deleted receipt preserves ${field}`);
 assert.match(cancelled.message,/指纹来自原请求/);
 // delete 已执行但响应丢失：宿主持久化的原目标指纹跨重启由只读完整查询回执保留。
 reset();queried=await execute({action:'bookings',date,booking_id:'1234567'});deleteLostAfterWrite=true;
@@ -115,6 +117,8 @@ const recoveredDelete=JSON.parse(await restartedRun({transport_request_id:'resta
   {origin:'https://libseat.sjtu.edu.cn'},fetch,storage,()=>{},()=>{}));
 assert.equal(recoveredDelete.status,'verified');assert.equal(recoveredDelete.cancelled,true);assert.equal(recoveredDelete.ended,false);
 assert.equal(recoveredDelete.booking_fingerprint,originalDeleteTarget.booking_fingerprint);assert.equal(recoveredDelete.cancellation_mode,'cancel');
+for(const field of ['booking_id','date','start_time','end_time','seat','seat_id','area_id','area'])
+  assert.equal(recoveredDelete[field],originalDeleteTarget[field],`restarted receipt preserves ${field}`);
 assert.equal(recoveredDelete.complete_verified,true);assert.equal(recoveredDelete.absence_verified,true);assert.equal(writeCount,1);
 assert.ok(calls.slice(recoveredDeleteStart).every(row=>row.options.method==='GET'));
 countOverride=1000;
@@ -244,6 +248,22 @@ assert.equal(whole.complete_verified,false);assert.equal(whole.has_more,true);as
 let reserved=await execute({...available.items[0],action:'reserve',request_id:'5'.repeat(32)});
 assert.equal(reserved.status,'verified');assert.equal(reserved.reserved,true);assert.equal(writeCount,1);
 assert.ok(calls.findIndex(row=>row.path.startsWith('/ic-web/device/tips?')) < calls.findIndex(row=>row.path==='/ic-web/reserve/seat'&&row.options.method==='POST'));
+// 相同座位时段的旧提前结束行继续存在：一次重订回读只确认唯一未结束的新行。
+reset();records=[{...structuredClone(base),resvId:7654321,uuid:'synthetic-ended-history',
+  resvStatus:1217,resvEndRealTime:epoch('07:55')}];retainExistingAfterWrite=true;
+available=await execute({action:'availability',...target});
+const rebooked=await execute({...available.items[0],action:'reserve',request_id:'5'.repeat(32)});
+assert.equal(rebooked.status,'verified');assert.equal(rebooked.reserved,true);assert.equal(rebooked.booking_id,'1234567');
+assert.equal(writeCount,1);assert.equal(rebooked.items.length,2);
+assert.ok(rebooked.items.some(row=>row.booking_id==='7654321'&&row.ended===true));
+const rebookRead=await execute({...available.items[0],action:'reconcile',write_action:'reserve'});
+assert.equal(rebookRead.reserved,true);assert.equal(rebookRead.booking_id,'1234567');assert.equal(writeCount,1);
+for(const state of [1026,0]){
+  reset();records=[{...structuredClone(base),resvId:7654321,uuid:'synthetic-ended-history',resvStatus:1217},
+    structuredClone(base),{...structuredClone(base),resvId:7654322,uuid:'synthetic-other-current',resvStatus:state}];
+  const ambiguousCurrent=await execute({action:'reconcile',write_action:'reserve',...target,seat_id:'100',area_id:'35'});
+  assert.equal(ambiguousCurrent.verified,false);assert.equal(ambiguousCurrent.reserved,false);assert.equal(writeCount,0);
+}
 reset();records=[];caps='1';available=await execute({action:'availability',...target});
 assert.equal((await execute({...available.items[0],action:'reserve',request_id:'6'.repeat(32)})).category,'needs_input');assert.equal(writeCount,0);
 for(const [code,business,expected] of [[2,'scheduled',true],[256,'awaiting_review',false],[512,'rejected',false],

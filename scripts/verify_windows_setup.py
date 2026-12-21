@@ -1,4 +1,4 @@
-"""在 Windows CI 中验证真实 Setup 的中文目录同版覆盖和数据保留。"""
+"""在 Windows CI 验证真实 Setup 的旧目录回用、程序覆盖及卸载后资料保留。"""
 from __future__ import annotations
 
 import argparse
@@ -111,11 +111,25 @@ def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def run_setup(setup: Path, destination: Path, log: Path, *, env: dict | None = None) -> None:
-    subprocess.run([
+def run_setup(setup: Path, destination: Path, log: Path, *, env: dict | None = None,
+              use_previous_directory: bool = False) -> None:
+    """仅供隔离 CI 调用；重复安装不传 /DIR，验收安装器自身的旧目录识别。"""
+    command = [
         str(setup), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-",
-        f"/DIR={destination}", f"/LOG={log}",
-    ], check=True, timeout=420, capture_output=True, env=env)
+    ]
+    if not use_previous_directory:
+        command.append(f"/DIR={destination}")
+    command.append(f"/LOG={log}")
+    subprocess.run(command, check=True, timeout=420, capture_output=True, env=env)
+
+
+def files_preserved(sentinels: dict[Path, str]) -> bool:
+    """文件消失、换成链接或无法读取都不能当作配置保留。"""
+    try:
+        return all(path.is_file() and not path.is_symlink() and digest(path) == expected
+                   for path, expected in sentinels.items())
+    except OSError:
+        return False
 
 
 def verify_setup(setup: Path, bundle: Path, output: Path) -> dict:
@@ -158,23 +172,34 @@ def verify_setup(setup: Path, bundle: Path, output: Path) -> dict:
         learning = profile / "data" / "setup-test-learning-note.md"
         learning.parent.mkdir(parents=True)
         learning.write_text("# 合成学习资料\n安装前保存的中文内容。\n", encoding="utf-8")
-        sentinels = {item: digest(item) for item in (settings, metadata, learning)}
+        credentials = data_root / "credentials" / "setup-test-encrypted.bin"
+        credentials.parent.mkdir(parents=True)
+        credentials.write_bytes(b"synthetic encrypted credential fixture; no real login")
+        browser = data_root / "campus-browser" / "Default" / "Preferences"
+        browser.parent.mkdir(parents=True)
+        browser.write_text('{"setup_fixture":"preserve browser profile"}\n', encoding="utf-8")
+        sentinels = {item: digest(item) for item in (settings, metadata, learning, credentials, browser)}
         env = dict(os.environ, SJTU_VERSION_ROOT=str(data_root), SJTU_APP_SUPPORT_DIR=str(data_root))
         uninstaller = installed / "unins000.exe"
+        installed_sentinels: dict[Path, str] = {}
         try:
             run_setup(setup.resolve(), installed, root / "first.log", env=env)
             report["same_version_installs"] = 1
-            report["data_preserved_after_first_install"] = all(digest(path) == expected for path, expected in sentinels.items())
+            report["data_preserved_after_first_install"] = files_preserved(sentinels)
             config = installed / "version-profiles" / "2.1" / "config.json"
             config.parent.mkdir(parents=True)
             config.write_text('{"test_only":true,"keep":"中文配置"}\n', encoding="utf-8")
             config_digest = digest(config)
+            installed_sentinels[config] = config_digest
             obsolete = installed / "_internal" / "obsolete-setup-test.txt"
             obsolete.write_text("synthetic obsolete module", encoding="utf-8")
-            run_setup(setup.resolve(), installed, root / "second.log", env=env)
+            # 不是另一个真实旧发行包：这个合成字节标记只验证旧目录程序确实被替换。
+            (installed / "SJTU Learning Assistant.exe").write_bytes(b"synthetic previous program bytes")
+            run_setup(setup.resolve(), installed, root / "second.log", env=env,
+                      use_previous_directory=True)
             report["same_version_installs"] = 2
-            report["data_preserved_after_second_install"] = all(digest(path) == expected for path, expected in sentinels.items())
-            report["non_program_files_preserved"] = digest(config) == config_digest
+            report["data_preserved_after_second_install"] = files_preserved(sentinels)
+            report["non_program_files_preserved"] = files_preserved(installed_sentinels)
             report["obsolete_internal_removed"] = not obsolete.exists()
             resources = [item for item in bundle.rglob("*") if item.is_file()]
             report["resources_match"] = bool(resources) and all(
@@ -189,7 +214,7 @@ def verify_setup(setup: Path, bundle: Path, output: Path) -> dict:
             office = json.loads(self_test_output.read_text(encoding="utf-8"))
             report["installed_app_check"] = (office.get("ok") is True and
                                              office.get("production_writes") == 0)
-            report["data_preserved_after_office"] = all(digest(path) == expected for path, expected in sentinels.items())
+            report["data_preserved_after_office"] = files_preserved(sentinels)
             # 复用冻结包门禁：检查安装后的 CLR/JS 资源、真实 GUI、15 项导航/Cookie/退出。
             report["installed_campus_proof"] = verify_bundle(application)
             report["installed_campus_check"] = True
@@ -209,9 +234,8 @@ def verify_setup(setup: Path, bundle: Path, output: Path) -> dict:
                     "app_shell", "bridge_ready", "real_bridge_readback", "window_and_page_owned",
                     "argv_no_parameters", "normal_closed", "owned_children_reaped"))
                     for case in cases.values()))
-            report["data_preserved_after_normal_startup"] = all(
-                digest(path) == expected for path, expected in sentinels.items())
-            report["configuration_preserved"] = all(digest(path) == expected for path, expected in sentinels.items())
+            report["data_preserved_after_normal_startup"] = files_preserved(sentinels)
+            report["configuration_preserved"] = files_preserved(sentinels)
             report["ok"] = all(report[name] is True for name in (
                 "unicode_space_path", "configuration_preserved", "resources_match",
                 "obsolete_internal_removed", "installed_app_check", "non_program_files_preserved",
@@ -226,12 +250,23 @@ def verify_setup(setup: Path, bundle: Path, output: Path) -> dict:
                 if uninstaller.is_file():
                     subprocess.run([str(uninstaller), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"],
                                    check=True, timeout=120, capture_output=True)
+                    # 卸载仅移除安装器管理的程序；现有资料、配置、合成凭据和网页登录缓存继续保留。
+                    report["configuration_preserved"] = (report["configuration_preserved"]
+                        and files_preserved(sentinels))
+                    report["non_program_files_preserved"] = (report["non_program_files_preserved"]
+                        and files_preserved(installed_sentinels))
+                    if not report["configuration_preserved"] or not report["non_program_files_preserved"]:
+                        report["ok"] = False
+                elif report["same_version_installs"]:
+                    raise RuntimeError("真实 Setup 缺少卸载程序，无法验证卸载后资料保留。")
             except Exception:
                 report["ok"] = False
                 raise
             finally:
                 output.parent.mkdir(parents=True, exist_ok=True)
                 output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if not report["ok"]:
+        raise RuntimeError("真实 Setup 卸载后资料或配置保留验证失败。")
     return report
 
 

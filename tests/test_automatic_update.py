@@ -227,6 +227,10 @@ class AutomaticUpdateTests(unittest.TestCase):
         self.assertTrue(target.is_dir())
 
     def setUp(self):
+        # 自动安装路径仅保留在Mac；Windows手动下载由独立delivery套件验收。
+        platform = patch('sjtu_learning_assistant.automatic_update.sys.platform', 'darwin')
+        platform.start()
+        self.addCleanup(platform.stop)
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
         self.payload = b'official-package-bytes'
