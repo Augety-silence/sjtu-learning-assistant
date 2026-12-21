@@ -148,19 +148,25 @@ await check('重复选择同卡无多余动画，未知ID不改状态', f => {
   finishAll(f); const before = f.motionCalls.length; assert.equal(f.api.select('prepare', f.host('welcome')), true); assert.equal(f.motionCalls.length, before);
   assert.equal(f.api.select('missing', f.host('welcome')), false); assert.equal(f.state('welcome').scene, 'prepare'); assert.equal(f.api.select(-1, f.host('welcome')), false);
 });
-await check('控制区hover和全区focus暂停翻片，视觉不因两者暂停', f => {
+await check('控制区hover与键盘焦点不阻止自动轮播', f => {
   const controls = f.host('welcome').querySelector('.ls-controls'); controls.dispatchEvent(new f.w.Event('pointerenter')); dots(f)[0].focus();
-  assert.equal(f.state('welcome').pausedBy.includes('hover'), true); assert.equal(f.state('welcome').pausedBy.includes('focus'), true);
-  assert.equal(f.state('welcome').visualPausedBy.includes('hover'), false); assert.equal(f.state('welcome').visualPausedBy.includes('focus'), false); assert.equal(f.rotations().length, 1);
-  controls.dispatchEvent(new f.w.Event('pointerleave')); assert.equal(f.rotations().length, 1); dots(f)[0].blur(); assert.equal(f.rotations().length, 2);
+  assert.equal(f.state('welcome').pausedBy.length, 0); assert.equal(f.state('welcome').visualPausedBy.length, 0); assert.equal(f.rotations().length, 2);
+  f.fireRotation(); assert.equal(f.state('welcome').scene, 'reading'); assert.equal(f.d.activeElement, dots(f)[0]);
+  controls.dispatchEvent(new f.w.Event('pointerleave')); dots(f)[0].blur(); assert.equal(f.rotations().length, 2);
 });
 await check('画面hover不暂停自动翻片，静态指针不造成停滞', f => {
   f.host('welcome').querySelector('.ls-preview').dispatchEvent(new f.w.Event('pointerenter')); assert.equal(f.state('welcome').pausedBy.includes('hover'), false);
   assert.equal(f.rotations().length, 2); f.fireRotation(); assert.equal(f.state('welcome').scene, 'reading');
 });
-await check('手动暂停保存选择并停止视觉，恢复自动重新计时', f => {
-  f.host('welcome').querySelector('.ls-rotation').click(); assert.equal(f.state('welcome').auto, false); assert.equal(f.state('welcome').visualPausedBy.includes('manual'), true);
-  assert.equal(f.rotations().length, 1); assert.equal(f.state('footer').auto, true); f.host('welcome').querySelector('.ls-rotation').click(); assert.equal(f.rotations().length, 2);
+await check('首末相册无暂停或自动按钮，直接操作后继续轮播', f => {
+  for (const key of ['welcome', 'footer']) {
+    assert.equal(f.host(key).querySelector('.ls-rotation'), null);
+    assert.equal([...f.host(key).querySelectorAll('button')].some(button => /暂停|自动/.test(button.textContent + button.getAttribute('aria-label'))), false);
+    assert.equal(f.state(key).auto, true);
+  }
+  dots(f)[4].click(); finishAll(f); assert.equal(f.rotations().length, 2);
+  for (let count = 0; count < 2 && f.state('welcome').scene === 'artwork'; count++) f.fireRotation();
+  assert.equal(f.state('welcome').scene, 'calendar'); assert.equal(f.state('welcome').auto, true);
 });
 await check('后台隐藏取消横滑、清副本并停止视觉，恢复不补播', f => {
   f.api.select('artwork', f.host('welcome')); f.hidden(true); assert.equal(f.animations.size, 0); assert.equal(f.rotations().length, 0);
@@ -223,22 +229,22 @@ await check('未ready保留最新module/scene pending与hash，成功后清除',
     assert.equal(f.w.location.hash, '#' + modules[id]); assert.match(f.state('welcome').message, /加载/); noDone(f);
   } showcase(f); f.host('welcome').querySelector('.ls-view').click(); assert.equal(f.w.__SJTU_PENDING_DEMO__, undefined);
 });
-await check('用户暂停按位置保存sceneId，重载清理旧实例且保留选择', f => {
-  f.api.select('settings', f.host('welcome')); f.host('welcome').querySelector('.ls-rotation').click(); const old = f.api, next = f.load();
-  assert.equal(old.snapshot().mounted, 0); assert.equal(next.snapshot().mounted, 2); assert.equal(f.state('welcome').scene, 'settings'); assert.equal(f.state('welcome').auto, false);
+await check('重载保留sceneId并继续自动，清理旧实例和计时', f => {
+  f.api.select('settings', f.host('welcome')); const old = f.api, next = f.load();
+  assert.equal(old.snapshot().mounted, 0); assert.equal(next.snapshot().mounted, 2); assert.equal(f.state('welcome').scene, 'settings'); assert.equal(f.state('welcome').auto, true);
   assert.equal(f.state('welcome').step, 0); assert.equal(f.state('footer').scene, 'outcome'); assert.equal(f.state('footer').auto, true); assert.equal(f.media.listeners.size, 1);
-  assert.equal(f.host('welcome').querySelectorAll('.learning-scenes').length, 1); assert.equal(f.rotations().length, 1);
+  assert.equal(f.host('welcome').querySelectorAll('.learning-scenes').length, 1); assert.equal(f.rotations().length, 2);
 });
-await check('旧index和step兼容，sceneId优先避免前五迁移错位', f => {
+await check('旧index和step兼容，sceneId优先且旧暂停状态恢复自动', f => {
   f.api.cleanup(); const slots = f.w.__SJTU_LEARNING_SCENES_STATE__.slots;
   slots.set('welcome', { sceneId: 'artwork', index: 3, step: 2, auto: false }); slots.set('footer', { index: 3, step: 1, auto: true }); f.load();
-  assert.equal(f.state('welcome').scene, 'artwork'); assert.equal(f.state('welcome').step, 0); assert.equal(f.state('welcome').auto, false);
-  assert.equal(f.state('footer').scene, 'outcome'); assert.equal(f.state('footer').step, 0); assert.equal(slots.get('welcome').sceneId, 'artwork'); assert.equal(slots.get('footer').sceneId, 'outcome');
+  assert.equal(f.state('welcome').scene, 'artwork'); assert.equal(f.state('welcome').step, 0); assert.equal(f.state('welcome').auto, true);
+  assert.equal(f.state('footer').scene, 'outcome'); assert.equal(f.state('footer').step, 0); assert.equal(slots.get('welcome').sceneId, 'artwork'); assert.equal(slots.get('footer').sceneId, 'outcome'); assert.equal(slots.get('welcome').auto, true); assert.equal(f.rotations().length, 2);
 });
-await check('document.open颠倒位置仍按key恢复选卡和暂停', f => {
-  f.api.select('mcp', f.host('welcome')); f.host('welcome').querySelector('.ls-rotation').click(); f.api.select('artwork', f.host('footer')); f.api.cleanup();
+await check('document.open颠倒位置仍按key恢复选卡并自动轮播', f => {
+  f.api.select('mcp', f.host('welcome')); f.api.select('artwork', f.host('footer')); f.api.cleanup();
   f.d.open(); f.d.write('<!doctype html><footer class="story-footer"><div data-learning-scenes="footer"></div></footer><section><div data-learning-scenes="welcome"></div></section>'); f.d.close(); f.load();
-  assert.equal(f.state('welcome').scene, 'mcp'); assert.equal(f.state('welcome').auto, false); assert.equal(f.state('footer').scene, 'artwork'); assert.equal(f.state('footer').auto, true); assert.equal(f.rotations().length, 1);
+  assert.equal(f.state('welcome').scene, 'mcp'); assert.equal(f.state('welcome').auto, true); assert.equal(f.state('footer').scene, 'artwork'); assert.equal(f.state('footer').auto, true); assert.equal(f.rotations().length, 2);
 });
 await check('BFCache挂起清横滑与计时，恢复保持选卡且不补播', f => {
   f.api.select('artwork', f.host('welcome')); f.w.dispatchEvent(new f.w.PageTransitionEvent('pagehide', { persisted: true }));
@@ -271,16 +277,17 @@ await check('13个圆点键盘左右循环和Home/End，正确聚焦并关联当
 await check('控制区hover和键盘焦点不打断横滑，小幅标记动画继续', f => {
   f.api.select('artwork', f.host('welcome')); const controls = f.host('welcome').querySelector('.ls-controls');
   controls.dispatchEvent(new f.w.Event('pointerenter')); dots(f)[4].focus(); assert.equal(f.state('welcome').animationCount, 1);
-  assert.equal(region(f).dataset.rotation, 'paused'); assert.equal(region(f).dataset.visual, 'playing');
+  assert.equal(region(f).dataset.rotation, 'playing'); assert.equal(region(f).dataset.visual, 'playing');
   assert.notEqual(f.w.getComputedStyle(liveSlide(f).querySelector('.ls-mini-bar')).animationPlayState, 'paused');
   controls.dispatchEvent(new f.w.Event('pointerleave')); dots(f)[4].blur(); assert.equal(f.rotations().length, 2);
 });
-await check('手动暂停中直接选卡不创建横滑，标记动画也暂停', f => {
-  f.api.select('reading', f.host('welcome')); f.host('welcome').querySelector('.ls-rotation').click(); assert.equal(f.animations.size, 0);
-  const before = f.motionCalls.length; f.api.select('settings', f.host('welcome')); assert.equal(f.motionCalls.length, before);
-  assert.equal(f.host('welcome').querySelectorAll('.ls-slide').length, 1); assert.equal(region(f).dataset.visual, 'paused');
-  assert.equal(f.w.getComputedStyle(liveSlide(f).querySelector('.ls-mini-bar')).animationPlayState, 'paused');
-  assert.equal(f.state('welcome').scene, 'settings'); assert.equal(f.rotations().length, 1);
+await check('手动选片保留横滑和24个跳动短块，继续自动计时', f => {
+  f.api.select('reading', f.host('welcome')); const before = f.motionCalls.length;
+  f.api.select('settings', f.host('welcome')); assert.equal(f.motionCalls.length, before + 1);
+  assert.equal(region(f).dataset.visual, 'playing'); assert.equal(region(f).dataset.rotation, 'playing');
+  assert.equal(liveSlide(f).querySelectorAll('.ls-byte').length, 24);
+  assert.notEqual(f.w.getComputedStyle(liveSlide(f).querySelector('.ls-byte')).animationPlayState, 'paused');
+  assert.equal(f.state('welcome').scene, 'settings'); assert.equal(f.rotations().length, 2);
 });
 await check('全部卡片样例DOM可读、无旧图形或咖啡题冒充功能首页', f => {
   const fixtures = fs.readFileSync(path.join(root, 'dashboard-web/src/ui/product/fixtures.ts'), 'utf8');

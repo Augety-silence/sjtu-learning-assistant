@@ -65,7 +65,6 @@
 .story-shell .learning-scenes .ls-dot { display: grid; place-items: center; width: 14px; min-width: 14px; height: 44px; min-height: 44px; border-radius: 0; }
 .learning-scenes .ls-dot::after { content: ''; width: 4px; height: 4px; background: #aaa; border-radius: 50%; }
 .story-shell .learning-scenes .ls-dot[aria-current='true']::after { width: 12px; height: 4px; background: var(--ls-ink); border-radius: 3px; }
-.learning-scenes .ls-rotation { min-width: 48px; min-height: 44px; color: var(--ls-muted); }
 .learning-scenes .ls-view { display: inline-flex; align-items: center; justify-content: flex-end; gap: 10px; margin-left: auto; min-height: 44px; padding-inline: 8px; font-weight: 550; white-space: nowrap; }
 .learning-scenes .ls-view::after { content: ''; width: 7px; height: 7px; border-top: 1px solid currentColor; border-right: 1px solid currentColor; transform: rotate(45deg); }
 .learning-scenes[data-visual='paused'] .ls-mini-bar, .learning-scenes[data-visual='paused'] .ls-byte { animation-play-state: paused; }
@@ -91,7 +90,6 @@
   .learning-scenes .ls-dots { max-width: 130px; }
   .story-shell .learning-scenes .ls-dot { width: 10px; min-width: 10px; }
   .learning-scenes .ls-controls { gap: 0; }
-  .learning-scenes .ls-rotation { order: 4; }
   .learning-scenes .ls-view { order: 5; }
 }
 @media (max-height: 650px) and (min-width: 761px) {

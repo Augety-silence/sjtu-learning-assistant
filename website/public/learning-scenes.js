@@ -53,11 +53,11 @@
     return true;
   }
   function visualReasons(state) {
-    return [!state.auto && 'manual', reduced.matches && 'reduced-motion', document.hidden && 'hidden', suspended && 'pagehide',
+    return [reduced.matches && 'reduced-motion', document.hidden && 'hidden', suspended && 'pagehide',
       !state.visible && 'offscreen', !rendered(state.region) && 'hidden-container'].filter(Boolean);
   }
-  function reasons(state) { return [...visualReasons(state), state.hover && 'hover', state.focus && 'focus'].filter(Boolean); }
-  function save(state) { memory.slots.set(state.key, { sceneId: SCENES[state.index].id, index: state.index, step: 0, auto: state.auto }); }
+  function reasons(state) { return visualReasons(state); }
+  function save(state) { memory.slots.set(state.key, { sceneId: SCENES[state.index].id, index: state.index, step: 0, auto: true }); }
   function cancelMotion(state) {
     state.animations.splice(0).forEach(animation => animation.cancel());
     state.oldSlide?.remove(); state.oldSlide = null;
@@ -68,10 +68,6 @@
     const paused = reasons(state);
     state.region.dataset.rotation = paused.length ? 'paused' : 'playing';
     state.region.dataset.visual = visualReasons(state).length ? 'paused' : 'playing';
-    state.rotation.textContent = state.auto ? '暂停' : '自动';
-    state.rotation.setAttribute('aria-label', state.auto ? '暂停自动轮播功能' : '开启自动轮播功能');
-    state.rotation.setAttribute('aria-pressed', String(state.auto)); state.rotation.disabled = reduced.matches;
-    state.rotation.title = reduced.matches ? '已按系统设置减少动态效果；可手动翻片' : '每 5 秒切换；操作控件或使用键盘时暂停';
     if (paused.length || stopped || !state.host.isConnected) return;
     state.timer = setTimeout(() => {
       state.timer = 0; if (stopped || !state.host.isConnected || reasons(state).length) return;
@@ -147,9 +143,9 @@
     const controls = element('div', 'ls-controls'), prev = button('', 'ls-arrow'), next = button('', 'ls-arrow');
     prev.setAttribute('aria-label', '上一个功能'); next.setAttribute('aria-label', '下一个功能'); prev.append(icon(-1)); next.append(icon(1));
     const dots = element('div', 'ls-dots'); dots.setAttribute('role', 'group'); dots.setAttribute('aria-label', '选择功能');
-    const rotation = button('暂停', 'ls-rotation'), view = element('a', 'ls-view', '查看功能'); controls.append(prev, dots, next, rotation, view); region.append(preview, detail, controls);
-    const state = { host, key, region, preview, track, detail, controls, rotation, view, dots: [], slide: null, oldSlide: null, index,
-      auto: typeof previous?.auto === 'boolean' ? previous.auto : true, hover: false, focus: false, visible: false, timer: 0, message: '', animations: [], removers: [] };
+    const view = element('a', 'ls-view', '查看功能'); controls.append(prev, dots, next, view); region.append(preview, detail, controls);
+    const state = { host, key, region, preview, track, detail, controls, view, dots: [], slide: null, oldSlide: null, index,
+      visible: false, timer: 0, message: '', animations: [], removers: [] };
     SCENES.forEach((scene, index) => {
       const dot = button('', 'ls-dot'); dot.setAttribute('aria-label', '查看' + scene.title);
       on(dot, 'click', () => selectScene(state, index), undefined, state.removers);
@@ -165,12 +161,7 @@
     });
     on(prev, 'click', () => selectScene(state, (state.index + SCENES.length - 1) % SCENES.length, true, -1), undefined, state.removers);
     on(next, 'click', () => selectScene(state, (state.index + 1) % SCENES.length, true, 1), undefined, state.removers);
-    on(rotation, 'click', () => { state.auto = !state.auto; if (!state.auto) cancelMotion(state); schedule(state); }, undefined, state.removers);
     on(view, 'click', event => openDemo(state, event), undefined, state.removers);
-    on(controls, 'pointerenter', event => { if (event.pointerType !== 'touch') { state.hover = true; schedule(state); } }, undefined, state.removers);
-    on(controls, 'pointerleave', () => { state.hover = false; schedule(state); }, undefined, state.removers);
-    on(region, 'focusin', () => { state.focus = true; schedule(state); }, undefined, state.removers);
-    on(region, 'focusout', event => { if (!region.contains(event.relatedTarget)) { state.focus = false; schedule(state); } }, undefined, state.removers);
     instances.set(host, state); host.append(region); state.visible = inViewport(region); paint(state); intersection?.observe(region);
   }
   function remove(state) {
@@ -210,7 +201,7 @@
     snapshot: () => ({ active: !stopped, suspended, periodMilliseconds: PERIOD, reducedMotion: reduced.matches, mounted: instances.size,
       timers: [...instances.values()].filter(state => state.timer).length, scenes: SCENES.map(scene => ({ id: scene.id, title: scene.title, module: scene.module, demoScene: scene.scene })),
       instances: [...instances.values()].map(state => ({ key: state.key, scene: SCENES[state.index].id, step: 0, module: SCENES[state.index].module,
-        demoScene: SCENES[state.index].scene, auto: state.auto, pausedBy: reasons(state), visualPausedBy: visualReasons(state),
+        demoScene: SCENES[state.index].scene, auto: true, pausedBy: reasons(state), visualPausedBy: visualReasons(state),
         preview: { kind: state.previewKind.textContent, text: state.previewText.textContent, source: state.preview.dataset.source },
         visible: state.visible && rendered(state.region), message: state.message, animationCount: state.animations.length })) })
   };
