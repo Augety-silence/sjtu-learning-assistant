@@ -95,7 +95,8 @@ def test_system_backup_keeps_metadata_and_manual_lock_files_under_active_lock(tm
     spec = importlib.util.spec_from_file_location('repair_course_archive_lock_test', script)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    copyfile = module.shutil.copyfile
+    copytree = module.shutil.copytree
+    copy2 = module.shutil.copy2
     copied = []
 
     def windows_locked_copy(source, destination, **kwargs):
@@ -109,9 +110,18 @@ def test_system_backup_keeps_metadata_and_manual_lock_files_under_active_lock(tm
                 pass
         assert lock_path.is_file()
         copied.append(Path(source))
-        return copyfile(source, destination, **kwargs)
+        return copy2(source, destination, **kwargs)
 
-    monkeypatch.setattr(module.shutil, 'copyfile', windows_locked_copy)
+    def monitored_copytree(source, destination, symlinks=False, ignore=None,
+                           copy_function=None, ignore_dangling_symlinks=False,
+                           dirs_exist_ok=False):
+        # 注入 copytree 的公开复制契约，Windows CopyFile2 快速路径仍经过检查。
+        return copytree(source, destination, symlinks=symlinks, ignore=ignore,
+                        copy_function=windows_locked_copy if copy_function is None else copy_function,
+                        ignore_dangling_symlinks=ignore_dangling_symlinks,
+                        dirs_exist_ok=dirs_exist_ok)
+
+    monkeypatch.setattr(module.shutil, 'copytree', monitored_copytree)
     backup = tmp_path / 'backup'
     with target_lock(root):
         module.backup_system_indexes(system, backup)
