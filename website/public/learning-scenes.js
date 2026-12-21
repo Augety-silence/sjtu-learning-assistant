@@ -87,7 +87,7 @@
       const row = element('div', 'ls-mini-row'); row.append(element('span', 'ls-mini-mark'), element('span', 'ls-mini-label', text)); rows.append(row);
     });
     const bytes = element('div', 'ls-mini-bar'); bytes.setAttribute('aria-hidden', 'true');
-    for (let index = 0; index < 5; index++) {
+    for (let index = 0; index < 24; index++) {
       const byte = element('span', 'ls-byte'); byte.style.setProperty('--ls-byte-index', String(index)); bytes.append(byte);
     }
     mini.append(rows, bytes); const copy = element('div', 'ls-preview-copy');
