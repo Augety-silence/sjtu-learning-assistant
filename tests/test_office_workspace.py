@@ -86,6 +86,51 @@ def test_office_repair_retains_single_leading_system_and_generates_real_preview(
         engine.dispose()
 
 
+@pytest.mark.parametrize('format_name,path,document', [
+    ('Word', 'review.docx', word_spec()),
+    ('PowerPoint', 'review.pptx', {'title': '复习计划', 'slides': [
+        {'title': '每日安排', 'blocks': [{'type': 'paragraph', 'text': '下周三考试，按天复习。'}]}]}),
+    ('Excel', 'review.xlsx', {'title': '复习计划', 'sheets': [
+        {'name': '每日安排', 'rows': [['日期', '任务'], ['下周三', '考试']]}]}),
+])
+def test_office_study_plan_retains_document_workflow_and_caller_context(workspace, format_name, path, document):
+    from copy import deepcopy
+
+    class Client:
+        def __init__(self):
+            self.requests = []
+
+        def chat_completion(self, messages, **kwargs):
+            self.requests.append(deepcopy(messages))
+            assert [i for i, item in enumerate(messages) if item['role'] == 'system'] == [0]
+            assert '用户给定下周三考试' in messages[0]['content']
+            assert not any('本轮用户要求复习计划' in str(item.get('content')) for item in messages)
+            if len(self.requests) == 1:
+                return {'content': '正在生成文件。', 'tool_calls': [
+                    {'id': 'office-plan', 'type': 'function', 'function': {
+                        'name': 'propose_office_document', 'arguments': json.dumps({
+                            'path': path, 'mode': 'create', 'document': document})}}]}
+            return {'content': '已生成预览，等待确认保存。'}
+
+    engine = create_engine('sqlite://')
+    try:
+        client = Client()
+        request = f'生成一份 {format_name} 复习计划，下周三考试。'
+        result = AgentLoop(client, ReadOnlyToolRegistry(engine, workspace=workspace),
+                           PresetLoader().get('general')).run(
+            [{'role': 'system', 'content': '用户给定下周三考试，保留每日安排。'},
+             {'role': 'user', 'content': request}],
+            user_text=request, max_tokens=800, temperature=0)
+        assert result.status == 'completed' and len(client.requests) == 2
+        assert any(item['tool_name'] == 'propose_office_document' and item['status'] == 'ok'
+                   for item in result.tool_runs)
+        changes = list(workspace.changes_dir.glob('*.json'))
+        assert len(changes) == 1 and json.loads(changes[0].read_text())['status'] == 'pending'
+        assert not (workspace.root / path).exists()
+    finally:
+        engine.dispose()
+
+
 def test_conflict_rejection_and_workspace_switch_never_overwrite(workspace):
     change = propose_office(workspace, 'new.docx', mode='create', document=word_spec())
     (workspace.root/'new.docx').write_bytes(b'user-created')

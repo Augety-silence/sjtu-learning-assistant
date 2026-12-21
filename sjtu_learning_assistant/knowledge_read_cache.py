@@ -9,6 +9,7 @@ import hashlib
 import os
 from pathlib import Path
 import stat
+import sys
 import threading
 import time
 
@@ -18,6 +19,18 @@ _CATALOGS = ContextVar('knowledge_call_catalogs', default=None)
 
 def _identity(info):
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _path_identity(info):
+    # Windows路径stat的ctime仍表示创建时间，fd fstat的ctime表示ChangeTime。
+    # 打开路径时比较两者共有的创建时间；缓存身份仍保留fd的真正ChangeTime。
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns,
+            info.st_birthtime_ns)
+
+
+def _open_readonly(path):
+    return os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) |
+                   getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_BINARY', 0))
 
 
 class KnowledgeReadCache:
@@ -43,6 +56,18 @@ class KnowledgeReadCache:
         info = path.stat(follow_symlinks=False)
         if not stat.S_ISREG(info.st_mode) or info.st_size > maximum:
             raise ValueError('知识文件不是普通文件或超过读取上限。')
+        if sys.platform == 'win32':
+            descriptor = _open_readonly(path)
+            try:
+                opened = os.fstat(descriptor)
+                after = path.stat(follow_symlinks=False)
+                if (not stat.S_ISREG(opened.st_mode) or not stat.S_ISREG(after.st_mode)
+                        or _path_identity(info) != _path_identity(opened)
+                        or _path_identity(after) != _path_identity(opened)):
+                    raise ValueError('知识文件读取前发生变化。')
+                info = opened
+            finally:
+                os.close(descriptor)
         return (str(path.absolute()), _identity(info)), info
 
     def read(self, path, maximum):
@@ -53,8 +78,7 @@ class KnowledgeReadCache:
                 self._bytes.move_to_end(key)
                 self.cache_hits += 1
                 return self._bytes[key]
-        descriptor = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) |
-                             getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_BINARY', 0))
+        descriptor = _open_readonly(path)
         with os.fdopen(descriptor, 'rb') as stream:
             initial = os.fstat(stream.fileno())
             if not stat.S_ISREG(initial.st_mode) or _identity(initial) != _identity(info):
@@ -95,8 +119,7 @@ class KnowledgeReadCache:
         if payload is not None:
             digest = hashlib.sha256(payload).hexdigest()
         else:
-            descriptor = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) |
-                                 getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_BINARY', 0))
+            descriptor = _open_readonly(path)
             with os.fdopen(descriptor, 'rb') as stream:
                 initial = os.fstat(stream.fileno())
                 if not stat.S_ISREG(initial.st_mode) or _identity(initial) != _identity(info):

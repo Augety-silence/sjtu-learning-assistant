@@ -1976,7 +1976,8 @@ class AgentLoop:
         fallback_state = {"calls": 0, "navigation_calls": 0, "queries": set(), "reads": [], "originals": set(), "question": effective_question,
                           'auto_topics': bool(EXAM_QUESTION.search(effective_question))}
         from .knowledge_route import study_plan_requested
-        if study_plan_requested(effective_question):
+        # Office 复习计划沿用文件生成工作流，保留网关要求的单个首位 system。
+        if scope.kind != 'office' and study_plan_requested(effective_question):
             fallback_state['auto_topics'] = False
             conversation.append({'role': 'system', 'content':
                 '本轮用户要求复习计划。保留用户给定的考试日期，输出可执行的每日安排。'

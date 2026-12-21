@@ -15,6 +15,141 @@ from sjtu_learning_assistant.knowledge_read_cache import KnowledgeReadCache
 from sjtu_learning_assistant.knowledge_wiki import CourseWiki
 
 
+@pytest.fixture
+def windows_stat_semantics(monkeypatch):
+    """模拟CPython3.12路径ctime为创建时间、fd ctime为ChangeTime。"""
+    from sjtu_learning_assistant import knowledge_read_cache as module
+    real_stat, real_fstat = Path.stat, os.fstat
+    birthtimes = {}
+
+    def snapshot(info, *, path=False):
+        values = {name: getattr(info, name) for name in
+                  ('st_mode', 'st_dev', 'st_ino', 'st_size', 'st_mtime_ns', 'st_ctime_ns')}
+        birth = birthtimes.setdefault((info.st_dev, info.st_ino), info.st_ctime_ns - 100_000_000)
+        values['st_birthtime_ns'] = birth
+        if path:
+            values['st_ctime_ns'] = birth
+        return SimpleNamespace(**values)
+
+    def path_stat(path, *args, **kwargs):
+        return snapshot(real_stat(path, *args, **kwargs), path=True)
+
+    monkeypatch.setattr(Path, 'stat', path_stat)
+    monkeypatch.setattr(module.os, 'fstat', lambda fd: snapshot(real_fstat(fd)))
+    monkeypatch.setattr(module.sys, 'platform', 'win32')
+    return module
+
+
+def test_windows_path_and_descriptor_times_allow_verified_catalog(tmp_path, windows_stat_semantics):
+    knowledge, _, _ = seed_knowledge(tmp_path)
+    groups = CourseWiki(knowledge).snapshot()
+    assert len(groups) == 1 and len(groups[0]['ready']) == 1
+    result = knowledge.search()
+    assert result['issues'] == [] and len(result['items']) == 1
+    assert '选择运算' in knowledge.read(result['items'][0]['id'])['text']
+
+
+@pytest.mark.parametrize('operation', ['read', 'fingerprint'])
+def test_windows_change_time_invalidates_equal_size_restored_mtime(
+        tmp_path, windows_stat_semantics, operation):
+    path = tmp_path / 'course.md'
+    path.write_bytes(b'original')
+    stamp = path.stat()
+    cache = KnowledgeReadCache(stat_change_guard_ns=0)
+    perform = getattr(cache, operation)
+    old = perform(path, 100)
+    assert perform(path, 100) == old
+    warm = cache.disk_reads
+    time.sleep(0.002)
+    path.write_bytes(b'modified')
+    os.utime(path, ns=(stamp.st_mtime_ns, stamp.st_mtime_ns))
+    expected = b'modified' if operation == 'read' else hashlib.sha256(b'modified').hexdigest()
+    value = perform(path, 100)
+    assert (value if operation == 'read' else value['sha256']) == expected
+    assert cache.disk_reads == warm + 1
+
+
+@pytest.mark.parametrize('field', ['st_ino', 'st_size', 'st_mtime_ns', 'st_birthtime_ns'])
+def test_windows_key_rejects_path_descriptor_identity_change(
+        tmp_path, windows_stat_semantics, monkeypatch, field):
+    path = tmp_path / 'course.md'
+    path.write_bytes(b'original')
+    module = windows_stat_semantics
+    real_fstat = module.os.fstat
+
+    def changed(fd):
+        info = real_fstat(fd)
+        setattr(info, field, getattr(info, field) + 1)
+        return info
+
+    monkeypatch.setattr(module.os, 'fstat', changed)
+    cache = KnowledgeReadCache()
+    with pytest.raises(ValueError, match='读取前发生变化'):
+        cache.read(path, 100)
+    assert cache.disk_reads == 0 and cache.metrics()['cached_files'] == 0
+
+
+def test_windows_read_rejects_change_time_between_key_and_open(
+        tmp_path, windows_stat_semantics, monkeypatch):
+    path = tmp_path / 'course.md'
+    path.write_bytes(b'original')
+    module = windows_stat_semantics
+    real_fstat, calls = module.os.fstat, 0
+
+    def changed(fd):
+        nonlocal calls
+        calls += 1
+        info = real_fstat(fd)
+        if calls == 2:
+            info.st_ctime_ns += 1
+        return info
+
+    monkeypatch.setattr(module.os, 'fstat', changed)
+    with pytest.raises(ValueError, match='读取前发生变化'):
+        KnowledgeReadCache().read(path, 100)
+
+
+def test_windows_key_rejects_path_replacement_after_open(
+        tmp_path, windows_stat_semantics, monkeypatch):
+    path = tmp_path / 'course.md'
+    path.write_bytes(b'original')
+    real_stat, calls = Path.stat, 0
+
+    def replaced(current, *args, **kwargs):
+        nonlocal calls
+        info = real_stat(current, *args, **kwargs)
+        if current == path:
+            calls += 1
+            if calls == 2:
+                info.st_ino += 1
+        return info
+
+    monkeypatch.setattr(Path, 'stat', replaced)
+    with pytest.raises(ValueError, match='读取前发生变化'):
+        KnowledgeReadCache().read(path, 100)
+
+
+@pytest.mark.parametrize('operation', ['read', 'fingerprint'])
+def test_windows_change_time_during_read_is_rejected(
+        tmp_path, windows_stat_semantics, monkeypatch, operation):
+    path = tmp_path / 'course.md'
+    path.write_bytes(b'original')
+    module = windows_stat_semantics
+    real_fstat, calls = module.os.fstat, 0
+
+    def changed(fd):
+        nonlocal calls
+        calls += 1
+        info = real_fstat(fd)
+        if calls == 3:
+            info.st_ctime_ns += 1
+        return info
+
+    monkeypatch.setattr(module.os, 'fstat', changed)
+    with pytest.raises(ValueError, match='期间发生变化'):
+        getattr(KnowledgeReadCache(), operation)(path, 100)
+
+
 def test_same_size_edit_with_restored_mtime_invalidates_bytes_and_digest(tmp_path):
     path = tmp_path / 'course.md'
     path.write_bytes(b'original')
