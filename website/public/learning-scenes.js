@@ -53,9 +53,9 @@
       ['回执样例', '演示提交已验证（隔离状态）', 'story-runtime']
     ],
     outcome: [
-      ['问卷第1题', '每月生活费预算（元）', 'survey-data'],
+      ['问卷创建', '从一份附件，到一份问卷', 'survey-story'],
       ['历史回放', '30 秒问卷创建流程', 'survey-story'],
-      ['22题试看', '近30天瑞幸咖啡消费杯数', 'survey-data']
+      ['公开问卷', '22 道题，可以直接试填', 'survey-data']
     ],
     artwork: [
       ['Word示例', '课程复习计划.docx', 'artwork-preview'],
@@ -69,10 +69,9 @@
       const resource = window.__SJTU_LOCAL_RESOURCES__?.resources?.find(item => typeof item.name === 'string' && item.name.trim());
       if (resource) { kind = '附件示例'; text = resource.name; source = 'local-resource'; }
     }
-    if (scene.id === 'outcome' && index !== 1) {
-      const survey = window.__SJTU_SURVEY_DATA__, question = survey?.questions?.[index === 0 ? 0 : 2];
-      if (typeof question?.title === 'string') text = question.title;
-      if (index === 2 && Number.isInteger(survey?.question_count)) kind = survey.question_count + '题试看';
+    if (scene.id === 'outcome' && index === 2) {
+      const survey = window.__SJTU_SURVEY_DATA__;
+      if (Number.isInteger(survey?.question_count)) text = survey.question_count + ' 道题，可以直接试填';
     }
     return { kind, text, source };
   }
@@ -104,6 +103,18 @@
     svg.append(svgNode('path', { d: direction < 0 ? 'M14 6l-6 6 6 6' : 'M10 6l6 6-6 6', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.5', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
     return svg;
   }
+  function sceneGraphic() {
+    const svg = svgNode('svg', { viewBox: '0 0 112 92', class: 'ls-graphic', 'aria-hidden': 'true', focusable: 'false' });
+    const paths = ['M9 16H29Q42 16 42 31V39Q42 46 57 46H73', 'M9 46H73', 'M9 76H29Q42 76 42 61V53Q42 46 57 46H73'];
+    paths.forEach(d => {
+      svg.append(svgNode('path', { d, class: 'ls-wire', fill: 'none' }));
+      svg.append(svgNode('path', { d, class: 'ls-signal', fill: 'none' }));
+    });
+    [16, 46, 76].forEach(y => svg.append(svgNode('circle', { cx: '9', cy: String(y), r: '3', class: 'ls-source' })));
+    svg.append(svgNode('rect', { x: '71', y: '20', width: '33', height: '52', rx: '4', class: 'ls-document' }));
+    ['M79 32H96', 'M79 40H96', 'M79 48H91', 'M79 60H96'].forEach(d => svg.append(svgNode('path', { d, class: 'ls-document-line', fill: 'none' })));
+    return svg;
+  }
   function button(label, className) {
     const node = element('button', className, label);
     node.type = 'button'; return node;
@@ -128,8 +139,8 @@
     if (reduced.matches || document.hidden || !state.visible || !rendered(state.region) || suspended) return;
     if (!state.preview.animate) return;
     const animation = state.preview.animate(
-      [{ opacity: .65, transform: 'translateY(2px)' }, { opacity: 1, transform: 'translateY(0)' }],
-      { duration: 180, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'none' }
+      [{ opacity: .4, transform: 'translateY(8px)', filter: 'blur(3px)' }, { opacity: 1, transform: 'translateY(0)', filter: 'blur(0)' }],
+      { duration: 360, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'none' }
     );
     state.animations.push(animation);
     const release = () => { state.animations = state.animations.filter(item => item !== animation); };
@@ -170,12 +181,14 @@
     });
     state.steps.forEach((control, index) => {
       control.textContent = scene.steps[index].label;
+      control.dataset.step = String(index + 1);
       control.setAttribute('aria-pressed', String(index === state.step));
       control.setAttribute('aria-label', scene.title + '：' + scene.steps[index].label);
     });
     const sample = previewFor(scene, state.step);
     state.previewKind.textContent = sample.kind; state.previewText.textContent = sample.text;
     state.preview.dataset.source = sample.source;
+    state.preview.dataset.step = String(state.step + 1);
     state.panel.setAttribute('aria-labelledby', state.tabs[state.index].id);
     state.detail.setAttribute('aria-live', announce ? 'polite' : 'off');
     state.detail.textContent = state.message || selected.detail;
@@ -209,7 +222,7 @@
         if (showcase.select(module, targetScene, false) !== true) throw new Error('场景尚不可用');
         showcase.navigate(module);
         delete window.__SJTU_PENDING_DEMO__;
-        state.message = '正在打开' + scene.title + '演示。';
+        state.message = '';
       } catch {
         state.message = '演示入口暂不可用，请再试一次。';
       }
@@ -239,17 +252,19 @@
     const tablist = element('div', 'ls-tabs');
     tablist.setAttribute('role', 'tablist'); tablist.setAttribute('aria-label', '选择学习场景');
     const panel = element('div', 'ls-panel'); panel.id = id + '-panel'; panel.setAttribute('role', 'tabpanel');
-    const detail = element('p', 'ls-detail'); detail.setAttribute('aria-atomic', 'true'); detail.setAttribute('role', 'status');
+    const detail = element('p', 'ls-detail'); detail.id = id + '-detail'; detail.setAttribute('aria-atomic', 'true'); detail.setAttribute('role', 'status');
     const stepList = element('div', 'ls-steps'); stepList.setAttribute('role', 'group'); stepList.setAttribute('aria-label', '选择任务线索');
-    const preview = element('p', 'ls-preview'), previewKind = element('span', 'ls-preview-kind'), previewText = element('span', 'ls-preview-text');
-    preview.append(previewKind, previewText);
+    const preview = element('div', 'ls-preview'), previewKind = element('span', 'ls-preview-kind'), previewText = element('span', 'ls-preview-text');
+    const previewCopy = element('div', 'ls-preview-copy');
+    preview.setAttribute('aria-describedby', detail.id);
+    previewCopy.append(previewKind, previewText); preview.append(sceneGraphic(), previewCopy);
     const controls = element('div', 'ls-controls');
     const prev = button('', 'ls-arrow'), next = button('', 'ls-arrow');
     prev.setAttribute('aria-label', '上一个学习场景'); next.setAttribute('aria-label', '下一个学习场景');
     prev.append(icon(-1)); next.append(icon(1));
     const rotation = button('暂停', 'ls-rotation'), view = element('a', 'ls-view', '查看演示');
     controls.append(prev, next, rotation, view);
-    panel.append(detail, stepList, preview, controls); region.append(tablist, panel);
+    panel.append(preview, detail, stepList, controls); region.append(tablist, panel);
     const state = { host, key, region, panel, detail, preview, previewKind, previewText, rotation, view, tabs: [], steps: [],
       index, step, auto: typeof previous?.auto === 'boolean' ? previous.auto : true, hover: false, focus: false, visible: false,
       timer: 0, message: '', animations: [], removers: [] };

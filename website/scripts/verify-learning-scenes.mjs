@@ -74,16 +74,18 @@ function noDone(key) {
 }
 let api;
 try {
-  check('CSS解析和200px高度边界', () => {
+  check('场景舞台固定空间、内容层级与暂停流线', () => {
     postcss.parse(css);
-    assert.match(css, /max-height:\s*200px/);
+    assert.match(css, /height:\s*256px;\s*max-height:\s*256px/);
     assert.match(css, /grid-template-columns:\s*repeat\(5,\s*minmax\(0,\s*1fr\)\)/);
     assert.match(css, /@media \(max-width: 760px\)[\s\S]*\.ls-tab\s*\{\s*min-height:\s*52px;\s*padding-block:\s*2px/);
     assert.match(css, /\.ls-tab\s*\{[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere/);
     assert.match(css, /\.ls-controls\s*\{[^}]*flex-wrap:\s*wrap/);
     assert.match(css, /font-size:\s*var\(--story-body-size, 16px\)/);
-    assert.equal((css.match(/font-size:/g) || []).length, 1);
-    assert.match(css, /\.ls-preview\s*\{[^}]*grid-template-columns:\s*auto minmax\(0, 1fr\)[^}]*min-height:\s*24px/);
+    assert.match(css, /\.ls-preview-text\s*\{[^}]*font-size:\s*20px;[^}]*line-height:\s*28px/);
+    assert.match(css, /\.ls-preview\s*\{[^}]*grid-template-columns:\s*104px minmax\(0, 1fr\)[^}]*height:\s*100px/);
+    assert.match(css, /data-rotation='paused'[^}]*animation-play-state:\s*paused/);
+    assert.match(css, /prefers-reduced-motion: reduce[\s\S]*ls-signal[^}]*animation:\s*none/);
     assert.match(css, /\.ls-preview-text\s*\{[^}]*overflow-wrap:\s*anywhere/);
     assert.doesNotMatch(css, /ls-merge|ls-clue|text-overflow|line-clamp/);
     assert.doesNotMatch(css, /transition:\s*all/);
@@ -130,7 +132,7 @@ try {
   check('明确查看演示导航且不标任务完成', () => {
     w.__SJTU_SCROLL_SHOWCASE__ = showcase;
     host('welcome').querySelector('.ls-view').click();
-    assert.equal(navigations.at(-1), 'assignments'); assert.match(state('welcome').message, /正在打开/); noDone('welcome');
+    assert.equal(navigations.at(-1), 'assignments'); assert.equal(state('welcome').message, '', '成功打开不留下遮盖预览的旧加载提示'); noDone('welcome');
     assert.deepEqual(selections.at(-1), { module: 'assignments', scene: 'system-assignment-file', autoplay: false });
     assert.deepEqual(operations.slice(-2), ['select', 'navigate']);
   });
@@ -321,7 +323,7 @@ try {
       prepare: ['文本分析与大模型', '实验报告：文本分类基线', '文本表示与分类 · 第 3–4 节'],
       reading: ['第 3 周 · 文本表示与分类.pdf', '词袋模型将文本映射到词频向量', 'TF-IDF · 逆文档频率'],
       assignment: ['实验报告：文本分类基线', '仅使用已嵌入的本机资料', '演示提交已验证（隔离状态）'],
-      outcome: [w.__SJTU_SURVEY_DATA__.questions[0].title, '30 秒问卷创建流程', w.__SJTU_SURVEY_DATA__.questions[2].title],
+      outcome: ['从一份附件，到一份问卷', '30 秒问卷创建流程', '22 道题，可以直接试填'],
       artwork: ['课程复习计划.docx', '知识整理 / 练习复盘 / 成果检查', '课程复习计划.docx']
     };
     for (const [scene, texts] of Object.entries(expected)) {
@@ -346,12 +348,12 @@ try {
     delete w.__SJTU_LOCAL_RESOURCES__; host('welcome').querySelectorAll('.ls-step')[1].click();
     assert.equal(state('welcome').preview.text, '仅使用已嵌入的本机资料');
   });
-  check('只有内容条180ms过渡、正常结束清理且不抢焦点或滚动', () => {
+  check('内容舞台360ms过渡、正常结束清理且不抢焦点或滚动', () => {
     let scrollCalls = 0; w.scrollTo = () => { scrollCalls++; }; w.Element.prototype.scrollIntoView = () => { scrollCalls++; };
     const tab = host('welcome').querySelector('[role="tab"]'); tab.focus(); const focus = w.document.activeElement;
     const count = motionCalls.length; api.select('artwork', host('welcome')); assert.equal(motionCalls.length, count + 1);
     const animation = motionCalls.at(-1); assert.equal(animation.target, host('welcome').querySelector('.ls-preview'));
-    assert.equal(animation.options.duration, 180); assert.equal(animation.options.fill, 'none'); assert.equal(animation.frames.length, 2);
+    assert.equal(animation.options.duration, 360); assert.equal(animation.options.fill, 'none'); assert.equal(animation.frames.length, 2);
     assert.equal(w.document.activeElement, focus); assert.equal(scrollCalls, 0);
     assert.equal(animation.target.style.opacity, ''); assert.equal(animation.target.style.transform, '');
     animation.finish(); assert.equal(state('welcome').animationCount, 0); tab.blur();

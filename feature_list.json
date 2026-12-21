@@ -315,6 +315,22 @@
       "test_status": "passed",
       "passes": true,
       "test_output": "1280x844红实证组件高变化24px引发标题/入口12px漂移；固定200/174后320/390/768/1280/1440/1920跨15线索高/title/download变化均0。320/390x620底部控制可滚到。31项轮播通过；属于CSS投影，无真机触控证明。 正式72aa3c9流水线50659522671完整检查与部署success；九项资源SHA一致。正式1280/1440/1920跨15条内容无高度/标题/下载漂移；320/390x620控制可滚到。正式Word/云盘/问卷第三项均[false,false,true]、22题且暂停、错误空、下载白字；普通及100ms快速历史通过。"
+    },
+    {
+      "id": "site-home-stage-20261221",
+      "category": "ui",
+      "priority": 1,
+      "description": "按用户截图重新排布首页场景与增强可见动效",
+      "steps": [
+        "紧凑导航/内容舞台/编号步骤/控制分层",
+        "首页介绍产品流程而非孤立消费题",
+        "深灰汇流信号与360ms切换可见且可暂停",
+        "修复旧loading遮盖/长内容越界并正式发布"
+      ],
+      "status": "in_progress",
+      "test_status": "candidate_passed",
+      "passes": false,
+      "test_output": "31项组件、启动4项、粒子4组、DOM隔离与相关lint/语法通过，机械检测为空。实际云端流线350ms内dashoffset变化且hover暂停；320/390/768投影位置稳定，短屏controls可达。静态无重叠但网络采集inconclusive。等待正式发布。"
     }
   ]
 }
