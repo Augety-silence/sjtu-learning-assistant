@@ -331,6 +331,22 @@
       "test_status": "passed",
       "passes": true,
       "test_output": "正式fc18fe0a1ab483ed08d34173550afc02d682b035，Product showcase 50704649407完整检查与部署success，六项资源SHA与候选一致。31项组件、启动4项、粒子4组、DOM隔离与相关lint/语法通过。正式云端14屏12模块，汇流dashoffset实际变化且hover暂停；进入问卷后返回welcome，message为空，组件高256px，横向溢出0，四下载白字。320/390/768及1280/1440/1920跨15条内容CSS投影位置稳定，短屏controls可达；不代表真机触控。静态无重叠但网络采集inconclusive，加载证据来自直接指纹与真实浏览器互动。"
+    },
+    {
+      "id": "site-feature-album-20261221",
+      "category": "ui",
+      "priority": 1,
+      "description": "主要功能横向相册替换旧主题菜单、汇流图形与编号步骤",
+      "steps": [
+        "13片覆盖12模块并保持真实场景路由",
+        "5秒自动与400ms横滑，快速打断及副本清理",
+        "保持首末下载、固定空间、输入隔离与暂停规范",
+        "同提交正式部署并核对资源和页面互动"
+      ],
+      "status": "in_progress",
+      "test_status": "candidate_passed",
+      "passes": false,
+      "test_output": "35项组件与相关lint/语法、启动4项、粒子4组、DOM隔离通过。实际云端候选自动prepare到reading、轨道变化、清副本、问卷跳转返回、14屏12模块及四下载白字通过。六尺寸13片CSS投影无位置漂移或横向溢出，非真机触控。独立桌面截图ship仅覆盖该图。待正式部署回读。"
     }
   ]
 }

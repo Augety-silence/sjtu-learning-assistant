@@ -1,4 +1,4 @@
-/* 首末页学习场景舞台，保留中性色、真实内容与独立演示路径。 */
+/* 主要功能相册：固定视口横向翻片，保留主站中性色与下载空间。 */
 [data-learning-scenes] > .learning-scenes {
   --ls-ink: var(--story-ink, #171717); --ls-muted: #626262; --ls-line: #d7d7d7;
   box-sizing: border-box; position: relative; width: 100%; min-width: 0;
@@ -12,76 +12,79 @@
   color: var(--ls-ink); font: inherit; text-decoration: none; cursor: pointer;
   touch-action: manipulation; -webkit-tap-highlight-color: transparent;
 }
-.learning-scenes .ls-tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
-.learning-scenes .ls-tab {
-  min-width: 0; min-height: 40px; padding: 4px 2px; border-radius: 4px;
-  white-space: normal; overflow-wrap: anywhere; color: var(--ls-muted);
-  transition: color 160ms ease-out, background-color 160ms ease-out;
+.learning-scenes .ls-preview { position: relative; height: 192px; overflow: hidden; border-block: 1px solid var(--ls-line); background: #f7f7f7; }
+.learning-scenes .ls-track { display: flex; width: 100%; height: 100%; }
+.learning-scenes .ls-slide {
+  box-sizing: border-box; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  align-items: center; gap: 24px; flex: 0 0 100%; min-width: 0; height: 100%; padding: 20px;
 }
-/* 选中态高于宿主的通用 button:hover，点击后继续保持黑底白字。 */
-.story-shell .learning-scenes .ls-tab[aria-selected='true'] { color: #fff; background: var(--ls-ink); font-weight: 550; }
-.learning-scenes .ls-panel { position: relative; padding-top: 12px; }
-.learning-scenes .ls-preview {
-  position: relative; display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 16px;
-  align-items: center; height: 100px; margin: 0; padding: 0 12px;
-  border-block: 1px solid var(--ls-line); background: #f7f7f7; box-sizing: border-box;
+.learning-scenes .ls-preview-copy { min-width: 0; max-height: 152px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.learning-scenes .ls-preview-kind { margin: 0 0 12px; color: var(--ls-ink); font-size: 24px; line-height: 32px; font-weight: 550; }
+.learning-scenes .ls-preview-text { margin: 0; color: var(--ls-muted); font-size: 16px; line-height: 26px; overflow-wrap: anywhere; }
+.learning-scenes .ls-mini {
+  position: relative; box-sizing: border-box; min-width: 0; height: 148px; padding: 16px;
+  overflow: hidden; background: #fff; border: 1px solid #e2e2e2; border-radius: 4px;
 }
-.learning-scenes .ls-preview-copy { min-width: 0; max-height: 88px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; display: flex; flex-direction: column; gap: 4px; }
-.learning-scenes .ls-preview-kind { color: var(--ls-muted); font: inherit; }
-.learning-scenes .ls-preview-text { min-width: 0; color: var(--ls-ink); font-size: 20px; line-height: 28px; font-weight: 550; overflow-wrap: anywhere; }
-.learning-scenes .ls-graphic { width: 104px; height: 86px; overflow: visible; }
-.learning-scenes .ls-wire { stroke: #c9c9c9; stroke-width: 1; }
-.learning-scenes .ls-signal { stroke: #333; stroke-width: 1.5; stroke-dasharray: 7 87; animation: ls-stream 2.8s linear infinite; }
-.learning-scenes .ls-signal:nth-of-type(4) { animation-delay: -.9s; }
-.learning-scenes .ls-signal:nth-of-type(6) { animation-delay: -1.8s; }
-.learning-scenes .ls-source { fill: #fff; stroke: #777; stroke-width: 1; }
-.learning-scenes .ls-document { fill: #fff; stroke: #333; stroke-width: 1.2; }
-.learning-scenes .ls-document-line { stroke: #777; stroke-width: 1; }
+.learning-scenes .ls-mini-title { max-height: 44px; overflow: auto; font-size: 15px; font-weight: 550; line-height: 22px; overflow-wrap: anywhere; }
+.learning-scenes .ls-mini-rows { display: grid; gap: 10px; margin-top: 12px; }
+.learning-scenes .ls-mini-row { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px; line-height: 20px; color: var(--ls-muted); }
+.learning-scenes .ls-mini-label { min-width: 0; overflow-wrap: anywhere; }
+.learning-scenes .ls-mini-mark { display: block; flex: 0 0 6px; height: 6px; border: 1px solid #999; border-radius: 50%; }
+.learning-scenes .ls-mini-bar { position: absolute; inset: auto 16px 8px; height: 2px; background: #444; transform-origin: left; animation: ls-read 3.4s ease-in-out infinite; }
+.learning-scenes .ls-mini[data-layout='document'] { padding-left: 22px; }
+.learning-scenes .ls-mini[data-layout='document'] .ls-mini-mark { border: 0; height: 2px; border-radius: 0; background: #999; }
+.learning-scenes .ls-mini[data-layout='assignment'] .ls-mini-row:last-child { color: var(--ls-ink); }
+.learning-scenes .ls-mini[data-layout='calendar'] { background: repeating-linear-gradient(90deg, #fff 0, #fff calc(20% - 1px), #eee calc(20% - 1px), #eee 20%); }
+.learning-scenes .ls-mini[data-layout='calendar'] .ls-mini-title, .learning-scenes .ls-mini[data-layout='calendar'] .ls-mini-row { background: #fff; }
+.learning-scenes .ls-mini[data-layout='survey'] .ls-mini-mark { flex-basis: 10px; height: 10px; border-color: #555; }
+.learning-scenes .ls-mini[data-layout='search'] .ls-mini-title { border-bottom: 1px solid #d7d7d7; padding-bottom: 6px; }
+.learning-scenes .ls-mini[data-layout='media'] { color: #fff; background: #252525; border-color: #252525; }
+.learning-scenes .ls-mini[data-layout='media'] .ls-mini-row { color: #ddd; }
+.learning-scenes .ls-mini[data-layout='media'] .ls-mini-bar { background: #ddd; }
+.learning-scenes .ls-mini[data-layout='files'] .ls-mini-mark { flex-basis: 10px; height: 8px; border-radius: 1px; background: #eee; }
+.learning-scenes .ls-mini[data-layout='settings'] .ls-mini-mark { flex-basis: 20px; height: 10px; border-radius: 10px; background: #171717; border-color: #171717; }
 .learning-scenes .ls-detail { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; clip-path: inset(50%); overflow: hidden; }
-.learning-scenes .ls-detail[data-state='loading'] { width: auto; height: auto; inset: auto 0 44px; margin: 0; padding: 4px 8px; clip-path: none; background: #fff; color: var(--ls-ink); z-index: 2; }
-.learning-scenes .ls-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding-block: 12px 4px; }
-.learning-scenes .ls-step {
-  position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 40px;
-  padding: 2px; color: var(--ls-muted); white-space: normal; overflow-wrap: anywhere; text-align: left;
-}
-.learning-scenes .ls-step::before { content: attr(data-step); display: grid; place-items: center; width: 24px; height: 24px; flex-shrink: 0; border: 1px solid #c9c9c9; border-radius: 50%; font-size: 14px; line-height: 1; transition: color 180ms ease-out, background-color 180ms ease-out; }
-.learning-scenes .ls-step[aria-pressed='true'] { color: var(--ls-ink); font-weight: 550; }
-.learning-scenes .ls-step[aria-pressed='true']::before { color: #fff; background: var(--ls-ink); border-color: var(--ls-ink); }
-.learning-scenes .ls-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 44px; }
-.learning-scenes .ls-arrow { display: grid; place-items: center; width: 36px; min-width: 36px; height: 44px; border-radius: 4px; }
+.learning-scenes .ls-detail[data-state='loading'] { width: auto; height: auto; inset: auto 0 52px; margin: 0; padding: 4px 8px; clip-path: none; background: #fff; color: var(--ls-ink); z-index: 2; }
+.learning-scenes .ls-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; min-height: 56px; padding-top: 6px; }
+.learning-scenes .ls-arrow { display: grid; place-items: center; width: 32px; min-width: 32px; height: 44px; border-radius: 4px; }
 .learning-scenes .ls-arrow svg { width: 18px; height: 18px; }
-.learning-scenes .ls-rotation { min-width: 56px; min-height: 44px; color: var(--ls-muted); }
-.learning-scenes .ls-view { display: inline-flex; align-items: center; justify-content: flex-end; gap: 12px; margin-left: auto; min-height: 44px; padding-inline: 8px; font-weight: 550; white-space: nowrap; }
-.learning-scenes .ls-view::after { content: ''; width: 7px; height: 7px; border-top: 1px solid currentColor; border-right: 1px solid currentColor; transform: rotate(45deg); transition: transform 180ms ease-out; }
-.learning-scenes[data-rotation='paused'] .ls-signal { animation-play-state: paused; }
+.learning-scenes .ls-dots { display: flex; flex-wrap: wrap; align-items: center; max-width: 182px; }
+.story-shell .learning-scenes .ls-dot { display: grid; place-items: center; width: 14px; min-width: 14px; height: 44px; min-height: 44px; border-radius: 0; }
+.learning-scenes .ls-dot::after { content: ''; width: 4px; height: 4px; background: #aaa; border-radius: 50%; }
+.story-shell .learning-scenes .ls-dot[aria-current='true']::after { width: 12px; height: 4px; background: var(--ls-ink); border-radius: 3px; }
+.learning-scenes .ls-rotation { min-width: 48px; min-height: 44px; color: var(--ls-muted); }
+.learning-scenes .ls-view { display: inline-flex; align-items: center; justify-content: flex-end; gap: 10px; margin-left: auto; min-height: 44px; padding-inline: 8px; font-weight: 550; white-space: nowrap; }
+.learning-scenes .ls-view::after { content: ''; width: 7px; height: 7px; border-top: 1px solid currentColor; border-right: 1px solid currentColor; transform: rotate(45deg); }
+.learning-scenes[data-visual='paused'] .ls-mini-bar { animation-play-state: paused; }
 .learning-scenes button:disabled { opacity: .6; cursor: default; }
 .learning-scenes button:focus-visible, .learning-scenes .ls-view:focus-visible { outline: 2px solid var(--ls-ink); outline-offset: -2px; }
 .learning-scenes ::selection { color: #fff; background: var(--ls-ink); }
 .learning-scenes button:active:not(:disabled), .learning-scenes .ls-view:active { transform: scale(.98); }
-@keyframes ls-stream { to { stroke-dashoffset: -94; } }
+@keyframes ls-read { 0%, 100% { transform: scaleX(.12); opacity: .3; } 65% { transform: scaleX(1); opacity: .7; } }
 @media (hover: hover) and (pointer: fine) {
-  .learning-scenes button:hover:not(:disabled):not([aria-selected='true']), .learning-scenes .ls-view:hover { color: var(--ls-ink); background: #eee; }
-  .learning-scenes .ls-view:hover::after { transform: translateX(3px) rotate(45deg); }
+  .story-shell .learning-scenes .ls-dot:hover { background: #eee; }
+  .learning-scenes .ls-arrow:hover, .learning-scenes .ls-view:hover { color: var(--ls-ink); background: #eee; }
 }
 @media (max-width: 760px) {
-  [data-learning-scenes] > .learning-scenes { height: 280px; max-height: 280px; margin-top: 16px; }
-  .learning-scenes .ls-tab { min-height: 52px; padding-block: 2px; }
-  .learning-scenes .ls-preview { grid-template-columns: 68px minmax(0, 1fr); gap: 10px; padding-inline: 8px; }
-  .learning-scenes .ls-graphic { width: 68px; height: 68px; }
-  .learning-scenes .ls-preview-text { font-size: 18px; line-height: 26px; }
-  .learning-scenes .ls-step { flex-direction: column; gap: 2px; text-align: center; }
-  .learning-scenes .ls-steps { padding-block: 8px 0; }
+  [data-learning-scenes] > .learning-scenes { height: 320px; max-height: 320px; margin-top: 16px; }
+  .learning-scenes .ls-preview { height: 244px; }
+  .learning-scenes .ls-slide { grid-template-columns: minmax(0, 1fr); grid-template-rows: 116px minmax(0, 1fr); gap: 14px; padding: 14px; }
+  .learning-scenes .ls-mini { height: 116px; padding: 12px; }
+  .learning-scenes .ls-mini-title { max-height: 22px; white-space: nowrap; }
+  .learning-scenes .ls-mini-rows { gap: 4px; margin-top: 6px; }
+  .learning-scenes .ls-preview-kind { font-size: 22px; line-height: 28px; margin-bottom: 4px; }
+  .learning-scenes .ls-preview-copy { max-height: 92px; }
+  .learning-scenes .ls-preview-text { line-height: 24px; }
+  .learning-scenes .ls-dots { max-width: 130px; }
+  .story-shell .learning-scenes .ls-dot { width: 10px; min-width: 10px; }
+  .learning-scenes .ls-controls { gap: 0; }
+  .learning-scenes .ls-rotation { order: 4; }
+  .learning-scenes .ls-view { order: 5; }
 }
-@media (max-height: 650px) {
-  [data-learning-scenes] > .learning-scenes { height: 256px; max-height: 256px; margin-top: 12px; }
-  .learning-scenes .ls-panel { padding-top: 8px; }
-  .learning-scenes .ls-preview { height: 84px; }
-  .learning-scenes .ls-preview-copy { max-height: 72px; }
-  .learning-scenes .ls-graphic { height: 70px; }
-  .learning-scenes .ls-steps { padding-top: 8px; }
+@media (max-height: 650px) and (min-width: 761px) {
+  [data-learning-scenes] > .learning-scenes { margin-top: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .learning-scenes .ls-signal { animation: none; }
-  .learning-scenes .ls-tab, .learning-scenes .ls-step::before, .learning-scenes .ls-view::after { transition: none; }
+  .learning-scenes .ls-mini-bar { animation: none; transform: none; }
   .learning-scenes button:active:not(:disabled), .learning-scenes .ls-view:active { transform: none; }
 }
