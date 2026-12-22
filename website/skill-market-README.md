@@ -1,11 +1,19 @@
-# Skill 市场扩展
+# Skill 与 MCP 市场
 
-正式路径为 `/sjtu-learning-assistant/skill-market/`，首页与完整演示均有市场入口。恢复首版白灰界面，在首屏和页尾复用原黑色墨流。
+市场包含124个精选Skill与33个MCP，保留白灰风格、黑色墨流与统一导航。Skill与MCP分别筛选；每项提供独立下载和`sjtu-assistant://market/install?kind=mcp|skill&id=...`应用入口。
 
-保留 4,314 个 Skill 与 7 个 MCP。每项在卡片与详情提供独立 GitHub Release ZIP 下载地址，标注原作者、许可状态、静态质量、导入结果和使用条件。67 项下载失败、内场依赖、凭据或禁止分发等资源已剔除；包体验证与实际业务效果分别记录。
+MCP区依据服务方文档区分OAuth、API Key、本地配置和免登录服务，模板不包含服务源码或用户凭据。账号授权、客户端注册和连接验证在支持市场联动的SJTU应用内完成。公开旧版不支持协议时可下载模板手动导入，不能把打开链接当作连接成功。
 
-资源 ZIP 已公开托管在本仓库 `skills-20261219-01` 至 `05` 的非 Latest Release，包含清单和 SHA-256。网站只发布资源索引与界面，不复制大型 ZIP。既有介绍页、黑色墨流、组件库与旧入口继续使用原正式构建。
+保留资源的原包及SHA保持不变；MCP ZIP仅包含mcp.json、market-resource.json和README。下载托管于非Latest Release，避免影响稳定应用发行。
 
-发布通过 `.github/workflows/product-showcase.yml`：构建组件展示后运行 `website/scripts/assemble-site.mjs`，上传并部署 GitHub Pages。
+WorkBuddy的公开连接器说明与本机5.12.3安装包用于核查配置交互；标准MCP、CLI与Skill按实际形态区分，专用客户端授权不直接搬运。具体服务依赖和核验范围在详情中记录。
 
-本地预览：`node website/scripts/build-market.mjs`。包体验证：先将各 Release 原包放入按标签分组的缓存目录，再执行 `SKILL_DOWNLOADS_CACHE=/实际缓存目录 node website/scripts/verify-market.mjs`。
+通过既有Product showcase工作流组装并发布GitHub Pages。网站发布不能替代桌面协议注册、OAuth账号授权或本地服务验证。
+
+Mac市场支持版：`https://github.com/Augety-silence/sjtu-learning-assistant/releases/tag/market-preview-20261219`。使用独立应用标识、应用文件名与默认资料目录；初次从市场配置时暂时收起首次引导，关闭市场预览后恢复原进度与草稿。以严格签名、包内资源、ZIP解包一致和真实MCP初始化及工具发现证明支持范围；真实账号授权和Windows原生本轮未逐项验证。
+
+2026-12-20：移出24个面向客服、客户反馈、销售线索及专用商家业务的Skill与Intercom、HubSpot、Stripe三个MCP。该轮目录为976个Skill、47个MCP；下载清单和应用读取的在线目录同步精简。通用制图、会议、公开文档及产品分析保留，六项简介改为个人可用的功能表述。
+
+2026-12-20第二轮：逐项复核1023项资源，结合包体扫描及正文上下文，再移出370个Skill和4个MCP。删除字节内部业务流程、具体工作案例、经营绩效报销、组织管理和强企业项目用途；保留个人学习、学术研究、创作、生活、知识管理、通用开发及公开服务。该轮为606个Skill、43个MCP、14项推荐，每项仍有独立ZIP下载，目录、下载清单及应用联动同步生效。新增移出Linear、Atlassian、Asana、TAPD，以及国际电商Figma组件库、懂车帝主题、内部编译环境、固定团队工作模板及业务绩效仪表盘。来源或安全规则中出现内部字样不单独作为删除依据，业务和第三方授权未逐项实测。
+
+2026-12-20第三轮：复核全部649项功能与接入字段，对606个Skill主入口扫描并交叉比较同用途资源，原包复核保留疑点。移出482个Skill和10个MCP，当前保留124个Skill、33个MCP、11项推荐。重点精简知识库治理、浏览器/Figma附属包装、编排子步骤、专用宿主和固定案例；保留完整个人知识库、学习陪练、科研、原生可编辑图表与常用公共提供方。imagegen明确标注随包CLI及API Key条件，公开图像提供方不再误标为所有Agent都可零配置使用。保留原包与SHA不变，全部下载登记和应用联动同步精简，业务及第三方授权未逐项实测。

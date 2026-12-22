@@ -99,7 +99,7 @@ test('实际装配脚本复制字体并记录指纹，同时保留组件库首�
       .replace("const dist = path.join(repo, 'dashboard-web/storybook-static');", 'const dist = ' + JSON.stringify(directory) + ';')
       .replace("'./split-font-resources.mjs'", JSON.stringify(pathToFileURL(path.join(repo, 'website/scripts/split-font-resources.mjs')).href))
       .replace("'./enhance-skill-market.mjs'", JSON.stringify(pathToFileURL(path.join(repo, 'website/scripts/enhance-skill-market.mjs')).href));
-    const result = spawnSync(process.execPath, ['--input-type=module'], { input: source, encoding: 'utf8' });
+    const result = spawnSync(process.execPath, ['--input-type=module'], { input: source, encoding: 'utf8', cwd: path.join(repo, 'website/scripts') });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.equal(fs.readFileSync(path.join(directory, 'components.html'), 'utf8'), enhanceSiteNavigation(components));
     const resources = JSON.parse(fs.readFileSync(path.join(directory, 'story-resources.json'), 'utf8'));

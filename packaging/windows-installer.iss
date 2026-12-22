@@ -42,6 +42,11 @@ Source: "{#RootDir}\scripts\install_webview2_runtime.ps1"; Flags: dontcopy
 Source: "{#RootDir}\build\webview2\webview2-notice.txt"; DestDir: "{app}"; DestName: "WebView2-NOTICE.txt"; Flags: ignoreversion
 Source: "{#RootDir}\dist\SJTU Learning Assistant\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\sjtu-assistant"; ValueType: string; ValueName: ""; ValueData: "URL:SJTU Learning Assistant"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\sjtu-assistant"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\sjtu-assistant\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\SJTU Learning Assistant.exe"" ""%1"""
+
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\SJTU Learning Assistant.exe"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\SJTU Learning Assistant.exe"; Tasks: desktopicon

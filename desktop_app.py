@@ -467,6 +467,7 @@ class DesktopBridge:
         sync_scheduler: DesktopScheduler | None = None,
     ) -> None:
         self._service = service
+        self._market_setup = None
         self._campus_browser: CampusWebService | None = None
         self._campus_browser_lock = threading.Lock()
         self._facilities_monitor_lock = threading.RLock()
@@ -617,6 +618,7 @@ class DesktopBridge:
             "ai_skill_update": self._ai_skill_update,
             "ai_skill_read": self._ai_skill_read,
             "ai_skill_output_reveal": self._ai_skill_output_reveal,
+            **{f"market_{action}": (lambda payload, operation=action: self._market_action(operation, payload)) for action in ("pending", "prepare", "confirm", "oauth_start", "oauth_status", "oauth_cancel")},
             "ai_mcp_list": lambda payload: self._ai_mcp_action('list',payload),
             "ai_mcp_template": lambda payload: self._ai_mcp_action('template',payload),
             "ai_mcp_import": lambda payload: self._ai_mcp_action('import',payload),
@@ -1447,6 +1449,24 @@ class DesktopBridge:
     def _ai_skill_output_reveal(self,payload):
         _only_keys(payload,{'run_id'})
         return self._service.ai_skill_output_reveal(payload.get('run_id'))
+
+    def _market_action(self, action, payload):
+        from sjtu_learning_assistant.market_link import MarketSetup, MarketLinkError
+        from sjtu_learning_assistant.mcp_oauth import OAuthError, login_status, cancel_login
+        if self._market_setup is None:
+            self._market_setup = MarketSetup(self._service, APP_SUPPORT_DIR)
+        try:
+            if action == 'pending':
+                _empty_payload(payload)
+                return self._market_setup.pending()
+            if action == 'prepare': return self._market_setup.prepare(payload)
+            if action == 'confirm': return self._market_setup.confirm(payload)
+            if action == 'oauth_start': return self._market_setup.oauth_start(payload)
+            _only_keys(payload, {'jobId'})
+            job_id = _bounded_id(payload.get('jobId'), limit=32, label='登录流程标识')
+            return login_status(job_id) if action == 'oauth_status' else cancel_login(job_id)
+        except (MarketLinkError, OAuthError) as exc:
+            raise DashboardError(str(exc)) from None
 
     def _ai_mcp_action(self, action, payload):
         keys={'list':set(),'template':{'provider'},'import':{'config'},'connect':{'id'},'update':{'id','enabled','permission','tools'},'delete':{'id'},'test':{'id','query'}}
@@ -4206,7 +4226,8 @@ def main() -> int:
         from sync_data_to_db import main as sync_main
 
         return sync_main(sys.argv[2:])
-    return run_desktop_app()
+    from sjtu_learning_assistant.market_link import desktop_market_start
+    return desktop_market_start(APP_SUPPORT_DIR, sys.argv[1:], run_desktop_app)
 
 
 if __name__ == "__main__":

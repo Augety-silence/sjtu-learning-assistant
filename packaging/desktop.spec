@@ -173,6 +173,7 @@ app = PostSignedBundle(
     version=__version__,
     info_plist={
         "CFBundleDisplayName": APP_NAME,
+        "CFBundleURLTypes": [{"CFBundleURLName": "SJTU Market", "CFBundleURLSchemes": ["sjtu-assistant"]}],
         "CFBundleName": APP_NAME,
         "CFBundleShortVersionString": __version__,
         "CFBundleVersion": __version__,

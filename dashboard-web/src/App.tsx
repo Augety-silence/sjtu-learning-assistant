@@ -23,6 +23,7 @@ import { CourseMaterialsView } from "@/components/CourseMaterialsView";
 import { DeadlinesView } from "@/components/DeadlinesView";
 import { FacilityMonitorAlerts } from "@/components/FacilityMonitorAlerts";
 import { KnowledgeCompilerView } from "@/components/KnowledgeCompilerView";
+import { MarketSetupDialog } from "@/components/MarketSetupDialog";
 import { MessagesView } from "@/components/MessagesView";
 import { OnboardingWorkspace } from "@/components/OnboardingWorkspace";
 import { OverviewView } from "@/components/OverviewView";
@@ -871,6 +872,7 @@ export default function App() {
     { sessionId: string; revision: number } | undefined
   >();
   const [activeAISession, setActiveAISession] = useState<string | null>(null);
+  const [marketActive, setMarketActive] = useState(false);
   const { notices: aiNotices, foreground: aiForeground } =
     useAIBackgroundTasks();
   const readRequest = useBoundedReadRequests();
@@ -1393,6 +1395,7 @@ export default function App() {
     <>
       {guide.visible && (
         <StartupGuide
+          suspended={marketActive}
           initialStep={guideStep}
           canvasKeySaved={guide.credentials.canvas}
           aiKeySaved={guide.credentials.ai}
@@ -1601,6 +1604,10 @@ export default function App() {
           </AIComposerDraftContext.Provider>
         </RetainedView>
       </CampusWorkspace>
+      <MarketSetupDialog
+        onOpenSettings={() => setView("settings")}
+        onActiveChange={setMarketActive}
+      />
       <FacilityMonitorAlerts />
       <AITaskNotifications
         notices={aiNotices}

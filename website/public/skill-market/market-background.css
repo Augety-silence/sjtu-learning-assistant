@@ -1,5 +1,5 @@
 /* 原介绍页 particles.js 的墨流宿主；沿用完整绘制与文字避让算法。 */
-.market-intro.story-landing,.site-footer.story-footer.story-download{position:relative;isolation:isolate;overflow:hidden}
+.market-intro.story-landing,.site-footer.story-footer.story-download{position:relative;isolation:isolate;overflow:hidden;margin-inline:calc(-1 * var(--market-edge,0px));padding-inline:var(--market-edge,0px)}
 .market-intro.story-landing>.particle-canvas,.site-footer.story-footer.story-download>.particle-canvas{contain:layout paint;pointer-events:none!important}
 /* 页面主体继续使用首版白灰；墨流只在首屏和页尾的留白中呈现。 */
 @media(max-width:850px){.scope-nav button{min-width:0;white-space:nowrap}.scope-nav{overflow-x:auto}.scope-nav button{flex:1 0 auto}}
