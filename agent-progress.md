@@ -100,3 +100,4 @@
 - CI run 51023212283（97e3991）：windows-pytest / secret-scan / licenses / frontend / python-tests / macos-app / windows-app 全部 success。
 - 新资产 SHA-256：dmg b6ec7187…、macOS zip f1ea1ece…、source b130c909…、Windows Setup d8283c62…、portable 9f788b02…；sidecar 与 API digest 逐一相符，release 仍 published/Latest、10 个资产。
 - 发布说明已改为源码 c5f5b41、run 51013933066 与三条新 SHA，并注明应用功能与上一轮一致、已装 2.1.7 无需再次覆盖。
+- 追加（CI 稳定性）：托管 macOS arm64 runner 容量紧张时作业排队约 15 分钟即被取消（注解 `The job was not acquired by Runner of type hosted`），本轮 CI 因此连续变红四次。新增 `.github/workflows/ci-macos-retry.yml`：监听 CI 完成，只在“没有真实失败作业、且 cancelled 作业的注解确为 runner 获取失败”时自动重跑失败作业，最多 3 次；真实失败保持红色。run 51049259873 由该作业自动重跑到第 3 次尝试后 macos-app 成功，七个作业全绿。
