@@ -26,8 +26,17 @@ class WebsiteFontResourcesTests(unittest.TestCase):
         }
         for filename, digest in expected.items():
             item = resources['pdf-assets/standard_fonts/' + filename]
-            self.assertEqual({'mime', 'data'}, set(item))
-            self.assertEqual(digest, hashlib.sha256(base64.b64decode(item['data'], validate=True)).hexdigest())
+            # PDF worker 字体已改为外链静态文件，正文不再内联 base64；字节仍须与原始一致。
+            if 'data' in item:
+                self.assertEqual({'mime', 'data'}, set(item))
+                payload = base64.b64decode(item['data'], validate=True)
+            else:
+                self.assertEqual({'mime', 'bytes', 'sha256', 'url'}, set(item))
+                self.assertTrue(item['url'].startswith('story-static/'), item['url'])
+                payload = (ROOT / 'website/public' / item['url']).read_bytes()
+                self.assertEqual(len(payload), item['bytes'])
+                self.assertEqual(digest, item['sha256'])
+            self.assertEqual(digest, hashlib.sha256(payload).hexdigest())
 
     def test_actual_font_manifest_and_bytes_preserve_all_original_resource_keys(self):
         directory = ROOT / 'website/public'
