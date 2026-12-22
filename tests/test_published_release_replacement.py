@@ -286,6 +286,22 @@ class ReplacementTransactionTests(unittest.TestCase):
         self.assertEqual([], self.calls)
 
 
+    def test_stale_tag_read_after_lease_push_does_not_trigger_rollback(self):
+        stale = {"left": 2}
+        def tag_id(repo, tag):
+            if self.tag["commit"] != self.old_tag["commit"] and stale["left"]:
+                stale["left"] -= 1
+                return self.old_tag.copy()
+            return self.tag.copy()
+        with self.stack() as stack:
+            stack.enter_context(patch.object(replace, "tag_identity", side_effect=tag_id))
+            stack.enter_context(patch.object(replace.time, "sleep"))
+            plan = replace.apply_replacement(self.directory, retarget_tag=True)
+        self.assertEqual("completed", plan["state"])
+        self.assertEqual("b" * 40, self.tag["commit"])
+        self.assertEqual(1, sum(1 for call in self.calls if call[0] == "tag-lease"))
+
+
 class MacZipAndWorkflowTests(unittest.TestCase):
     def test_mac_zip_compares_native_tree_and_rejects_traversal(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -304,6 +320,19 @@ class MacZipAndWorkflowTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "危险"):
                 replace.verify_macos_zip(archive, "a" * 64)
 
+    def test_publisher_never_moves_the_tag_and_preflight_has_headroom(self):
+        source = (ROOT / ".github/workflows/release.yml").read_text()
+        publisher = source.split("  publish-release:\n", 1)[1]
+        permissions = publisher.split("    permissions:\n", 1)[1].split("    steps:\n", 1)[0]
+        self.assertIn("contents: write", permissions)
+        # GITHUB_TOKEN 无法推送含 workflow 变更的 tag；该键也不是合法的 permissions 字段。
+        self.assertNotIn("workflows:", permissions)
+        self.assertNotIn("--retarget-tag", publisher)
+        initialize = source.split("  initialize:\n", 1)[1].split("  release-checks:\n", 1)[0]
+        self.assertIn('test "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$COMMIT"', initialize)
+        preflight = source.split("  windows-preflight:\n", 1)[1].split("    steps:\n", 1)[0]
+        self.assertIn("timeout-minutes: 60", preflight)
+
     def test_workflow_default_false_native_jobs_and_persistent_backup_order(self):
         source = (ROOT / ".github/workflows/release.yml").read_text()
         option = source.split("      replace_published:\n", 1)[1].split("      use_local_macos:", 1)[0]
@@ -313,7 +342,6 @@ class MacZipAndWorkflowTests(unittest.TestCase):
         self.assertIn("needs.macos-release.result == 'success'", publisher)
         self.assertLess(publisher.index("replace_release_assets.py prepare"), publisher.index("SJTU-published-backup-"))
         self.assertLess(publisher.index("SJTU-published-backup-"), publisher.index("replace_release_assets.py apply"))
-        self.assertIn("--retarget-tag", publisher)
         self.assertIn("retention-days: 90", publisher)
         for job in ("windows-release", "macos-release"):
             following = "macos-release" if job == "windows-release" else "publish-release"
@@ -375,6 +403,38 @@ class MacZipAndWorkflowTests(unittest.TestCase):
                 self.assertIn('--latest=false' if preview else '--latest', arguments)
                 self.assertNotIn('--prerelease=false' if preview else '--prerelease', arguments)
                 self.assertNotIn('--latest' if preview else '--latest=false', arguments)
+
+
+class ReplayedAttemptTests(unittest.TestCase):
+    """只重跑失败作业时，产物仍属早先尝试；认证必须按该尝试回读产物。"""
+
+    run_payload = {"id": 77, "run_attempt": 2, "status": "completed", "conclusion": "success",
+           "head_sha": "b" * 40, "path": ".github/workflows/release.yml", "event": "workflow_dispatch",
+           "repository": {"full_name": "owner/repo", "id": 5}, "head_repository": {"full_name": "owner/repo"},
+           "actor": {"login": "owner"}}
+
+    def gh(self, repo, *arguments):
+        if arguments[1].endswith("/jobs?per_page=100"):
+            return json.dumps({"total_count": 0, "jobs": []})
+        return json.dumps(self.run_payload)
+
+    def test_authentication_accepts_the_attempt_that_produced_the_artifacts(self):
+        with patch.object(assets, "gh", side_effect=self.gh):
+            with self.assertRaisesRegex(ValueError, "Required native/check job did not succeed"):
+                assets.authenticate_native_run("owner/repo", "b" * 40, "77", "1", "owner")
+            with self.assertRaisesRegex(ValueError, "Release run/attempt mismatch"):
+                assets.authenticate_native_run("owner/repo", "b" * 40, "77", "3", "owner")
+
+    def test_replay_picks_newest_earlier_attempt_of_same_run_only(self):
+        listing = {"artifacts": [{"name": "SJTU-release-evidence-macos-77-1", "id": 1},
+                                 {"name": "SJTU-release-evidence-macos-77-2", "id": 2},
+                                 {"name": "SJTU-release-evidence-windows-77-1", "id": 3}]}
+        prefix = "SJTU-release-evidence-macos-77"
+        self.assertEqual(1, assets.replay_artifact(listing, prefix, "1")["id"])
+        self.assertEqual(2, assets.replay_artifact(listing, prefix, "2")["id"])
+        self.assertEqual(2, assets.replay_artifact(listing, prefix, "3")["id"])
+        self.assertIsNone(assets.replay_artifact(listing, "SJTU-macos-zip-77", "3"))
+        self.assertIsNone(assets.replay_artifact(listing, "SJTU-release-evidence-macos-78", "3"))
 
 
 if __name__ == "__main__":

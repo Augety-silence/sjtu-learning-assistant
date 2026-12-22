@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import zipfile
 from pathlib import Path, PurePosixPath
 
@@ -54,8 +55,12 @@ def authenticate_extra(repo, commit, run_id, attempt, name):
     listing = json.loads(assets.gh(repo, "api", f"repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100"))
     require(type(listing.get("total_count")) is int and listing["total_count"] <= 100 and len(listing.get("artifacts", [])) == listing["total_count"], "候选 artifact 清单不完整")
     matches = [item for item in listing["artifacts"] if item.get("name") == name]
-    require(len(matches) == 1, "候选 Mac ZIP artifact 缺失或重复")
-    item = matches[0]
+    if matches:
+        require(len(matches) == 1, "候选 Mac ZIP artifact 缺失或重复")
+        item = matches[0]
+    else:
+        item = assets.replay_artifact(listing, name.rsplit("-", 1)[0], attempt)
+        require(item is not None, "候选 Mac ZIP artifact 缺失")
     origin = item.get("workflow_run", {})
     repository_id = run.get("repository", {}).get("id")
     require(type(repository_id) is int and origin.get("id") == int(run_id) and origin.get("head_sha") == commit and origin.get("repository_id") == repository_id and origin.get("head_repository_id") == repository_id, "候选 Mac ZIP 来源不是同 run/SHA")
@@ -185,6 +190,18 @@ def _push_tag(tag, expected, target):
                     target + ":refs/tags/" + tag], check=True, timeout=120)
 
 
+def _settled_tag_identity(repo, tag, expected, *, attempts=8, delay=1.5):
+    """强推后立即回读 refs 会读到旧值（读后写延迟），短暂重试后再判定，避免误触发回滚。"""
+    identity = None
+    for attempt in range(attempts):
+        identity = tag_identity(repo, tag)
+        if identity == expected:
+            return identity
+        if attempt + 1 < attempts:
+            time.sleep(delay)
+    return identity
+
+
 def _asset(repo, tag, name):
     current = assets.release_metadata(repo, tag)
     require(current.get("draft") is False, "公开 Release 状态变化")
@@ -234,7 +251,7 @@ def restore(directory, plan):
         try:
             if tag_identity(repo, tag) != plan["old_tag"]:
                 _push_tag(tag, plan["commit"], plan["old_tag"]["object"])
-            require(tag_identity(repo, tag) == plan["old_tag"], "旧 tag 恢复校验失败")
+            require(_settled_tag_identity(repo, tag, plan["old_tag"]) == plan["old_tag"], "旧 tag 恢复校验失败")
         except Exception:
             failures.append("tag")
     plan["restored"] = not failures
@@ -316,7 +333,8 @@ def apply_replacement(directory, *, retarget_tag=False):
             plan["tag_changed"] = True
             write_json(directory / "transaction.json", plan)
             _push_tag(tag, plan["old_tag"]["object"], commit)
-            require(tag_identity(repo, tag) == {"object": commit, "commit": commit}, "候选 tag 更新后身份不一致")
+            require(_settled_tag_identity(repo, tag, {"object": commit, "commit": commit})
+                    == {"object": commit, "commit": commit}, "候选 tag 更新后身份不一致")
         final_tag = {"object": commit, "commit": commit} if plan["tag_changed"] else plan["old_tag"]
         for name in sorted(plan["candidates"]):
             require(tag_identity(repo, tag) == final_tag, "资产替换期间 tag lease 变化")

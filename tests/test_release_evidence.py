@@ -1092,13 +1092,34 @@ class NativeArtifactTransportTests(unittest.TestCase):
                 assets.authenticate_native_run("owner/repo", "a" * 40, "123", "1", "native-owner", allow_publish_recovery=True)
 
     def test_run_source_actor_workflow_and_attempt_mismatch_reject(self):
-        for key, value in (("id", 124), ("run_attempt", 2), ("head_sha", "b" * 40), ("path", ".github/workflows/ci.yml"),
+        for key, value in (("id", 124), ("run_attempt", 0), ("head_sha", "b" * 40), ("path", ".github/workflows/ci.yml"),
                            ("event", "pull_request"), ("status", "queued"), ("actor", {"login": "forged"}),
                            ("repository", {"full_name": "fork/repo"}), ("head_repository", {"full_name": "fork/repo"})):
             responses = self.responses()
             responses[0][key] = value
             with self.subTest(key=key), self.assertRaises(ValueError):
                 self.authenticate(responses)
+
+    def test_replayed_attempt_authenticates_its_own_artifact_even_after_rerun(self):
+        responses = self.responses()
+        responses[0]["run_attempt"] = 2
+        responses[0].update(status="completed", conclusion="success")
+        responses[1]["jobs"][-1].update(status="completed", conclusion="failure")
+        provenance, artifacts = self.authenticate(responses)
+        self.assertEqual("1", provenance["run_attempt"])
+        self.assertEqual({10, 11}, {item["id"] for item in artifacts.values()})
+        listing = {"total_count": 4, "artifacts": responses[2]["artifacts"] + [
+            {"id": item["id"] + 100, "name": assets.native_artifact_name(name, "123", "2"),
+             "expired": False, "size_in_bytes": 100, "digest": "sha256:" + "d" * 64,
+             "workflow_run": {"id": 123, "head_sha": "a" * 40, "repository_id": 7, "head_repository_id": 7}}
+            for name, item in zip(("macos", "windows"), responses[2]["artifacts"])]}
+        again = list(self.responses())
+        again[0].update(run_attempt=2, status="completed", conclusion="success")
+        again[1]["jobs"][-1].update(status="completed", conclusion="failure")
+        again[2] = listing
+        with patch.object(assets, "gh", side_effect=[json.dumps(item) for item in again]):
+            _, replayed = assets.authenticate_native_run("owner/repo", "a" * 40, "123", "1", "native-owner")
+        self.assertEqual({10, 11}, {item["id"] for item in replayed.values()})
 
     def test_both_native_and_check_jobs_must_succeed_this_attempt(self):
         for name in ("initialize", "release-checks", "windows-release", "macos-release"):

@@ -567,13 +567,35 @@ def native_artifact_name(platform_name, run_id, attempt):
     return f"SJTU-release-evidence-{platform_name}-{run_id}-{attempt}"
 
 
+def replay_artifact(listing, prefix, attempt):
+    """只重跑失败作业时产物仍属早先尝试；按同 run 的前缀回退到不晚于本次尝试的最新产物。"""
+    expected = f"{prefix}-{attempt}"
+    exact = [item for item in listing.get("artifacts", []) if item.get("name") == expected]
+    require(len(exact) <= 1, "Duplicate artifact name: " + expected)
+    if exact:
+        return exact[0]
+    replayed = []
+    for item in listing.get("artifacts", []):
+        name = item.get("name")
+        if not isinstance(name, str) or not name.startswith(prefix + "-"):
+            continue
+        suffix = name[len(prefix) + 1:]
+        if suffix.isdigit() and 0 < int(suffix) < int(attempt):
+            replayed.append((int(suffix), item))
+    replayed.sort(key=lambda pair: pair[0], reverse=True)
+    return replayed[0][1] if replayed else None
+
+
 def authenticate_native_run(repo, commit, run_id, attempt, actor, *, allow_publish_recovery=False):
     """Authenticate the origin of proof outside the untrusted proof JSON."""
     require(all(isinstance(value, str) and re.fullmatch(r"[1-9][0-9]*", value)
                 for value in (run_id, attempt)), "Explicit Release run/attempt required")
     require(isinstance(actor, str) and re.fullmatch(r"[A-Za-z0-9_.\[\]-]+", actor), "Pinned Release actor required")
     run = json.loads(gh(repo, "api", f"repos/{repo}/actions/runs/{run_id}"))
-    require(run.get("id") == int(run_id) and run.get("run_attempt") == int(attempt), "Release run/attempt mismatch")
+    # 只重跑失败作业时 run_attempt 会大于被认证的尝试；该尝试自身的作业与产物仍需全部验证。
+    require(run.get("id") == int(run_id)
+            and type(run.get("run_attempt")) is int and int(attempt) <= run["run_attempt"],
+            "Release run/attempt mismatch")
     require(run.get("head_sha") == commit and run.get("path") == ".github/workflows/release.yml"
             and run.get("event") in {"push", "workflow_dispatch"}, "Release workflow/source provenance mismatch")
     require(run.get("repository", {}).get("full_name") == repo
@@ -606,9 +628,8 @@ def authenticate_native_run(repo, commit, run_id, attempt, actor, *, allow_publi
     require(type(repository_id) is int and repository_id > 0, "Missing authenticated repository ID")
     for platform_name in ("macos", "windows"):
         name = native_artifact_name(platform_name, run_id, attempt)
-        matches = [item for item in listing["artifacts"] if item.get("name") == name]
-        require(len(matches) == 1, "Missing/duplicate native evidence artifact: " + name)
-        item = matches[0]
+        item = replay_artifact(listing, f"SJTU-release-evidence-{platform_name}-{run_id}", attempt)
+        require(item is not None, "Missing native evidence artifact: " + name)
         origin = item.get("workflow_run", {})
         require(origin.get("id") == int(run_id) and origin.get("head_sha") == commit
                 and origin.get("repository_id") == repository_id and origin.get("head_repository_id") == repository_id,

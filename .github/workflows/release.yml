@@ -86,6 +86,12 @@ jobs:
           if test "$REPLACE_PUBLISHED" = "true"; then
             COMMIT="$(git rev-parse "$GITHUB_SHA^{commit}")"
             CANDIDATE_ARGS=(--candidate-commit)
+            # GITHUB_TOKEN 不能推送含 workflow 变更的 tag，CI 只做校验与字节替换：
+            # 替换发布前，tag 必须已由有 workflow scope 的操作者指到候选提交。
+            test "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$COMMIT" || {
+              printf 'tag %s 未指向候选提交 %s。请先执行 git push origin --force %s:refs/tags/%s 后重新触发本工作流。\n' "$RELEASE_TAG" "$COMMIT" "$COMMIT" "$RELEASE_TAG" >&2
+              exit 1
+            }
           else
             COMMIT="$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")"
             test "$(git rev-parse "$GITHUB_SHA^{commit}")" = "$COMMIT" || { printf '%s\n' 'Dispatch --ref must resolve to the release tag commit.' >&2; exit 1; }
@@ -175,7 +181,7 @@ jobs:
     needs: initialize
     if: needs.initialize.outputs.eligible == 'true'
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
@@ -591,6 +597,9 @@ jobs:
     permissions:
       contents: write
       actions: read
+      # GITHUB_TOKEN 没有 workflows 权限（permissions 里也没有该键可开），
+      # 因此 CI 从不移动已有 tag：替换发布前必须由有 workflow scope 的操作者
+      # 把 tag 指到候选提交，本作业只校验并替换字节。
     steps:
       - uses: actions/checkout@v4
         with:
@@ -648,7 +657,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python scripts/replace_release_assets.py apply --replace-published --retarget-tag \
+          python scripts/replace_release_assets.py apply --replace-published \
             --directory dist/published-replacement
       - name: Preserve replacement or rollback state
         if: always() && needs.initialize.outputs.replace_published == 'true'
