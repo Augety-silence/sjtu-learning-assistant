@@ -1,0 +1,67 @@
+name: CI macOS retry
+
+# GitHub 托管 macOS runner 容量紧张时，作业会在排队约 15 分钟后被判 cancelled：
+# "The job was not acquired by Runner of type hosted even after multiple attempts"。
+# 这不是代码失败，但会让整条 CI 变红。这里只在这种获取失败时自动重跑失败作业，
+# 真实失败（测试、构建）保持红色不动，并且最多重跑 3 次。
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: ci-macos-retry-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  retry-macos-acquisition:
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt < 4
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Retry only runner acquisition cancellations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          jobs="$(gh api "repos/$REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100")"
+          if [ "$(printf '%s' "$jobs" | jq '[.jobs[] | select(.conclusion == "failure")] | length')" != "0" ]; then
+            printf '%s\n' '存在真实失败作业，保持红色，不自动重跑。'
+            exit 0
+          fi
+          cancelled="$(printf '%s' "$jobs" | jq -r '.jobs[] | select(.conclusion == "cancelled") | "\(.id):\(.name)"')"
+          if [ -z "$cancelled" ]; then
+            printf '%s\n' '没有 cancelled 作业，不自动重跑。'
+            exit 0
+          fi
+          retryable=true
+          for entry in $cancelled; do
+            job_id="${entry%%:*}"
+            job_name="${entry#*:}"
+            # 只接受 macOS 作业因 runner 获取失败被取消这一种情况。
+            if [ "$job_name" != "macos-app" ]; then
+              printf '作业 %s 被取消，原因不是 macOS runner 获取失败，保持红色。\n' "$job_name"
+              retryable=false
+              continue
+            fi
+            message="$(gh api "repos/$REPOSITORY/check-runs/$job_id/annotations" --jq '.[].message' 2>/dev/null || true)"
+            case "$message" in
+              *"not acquired by Runner"*) ;;
+              *) printf '作业 %s 被取消，但没有 runner 获取失败记录，保持红色。\n' "$job_name"; retryable=false ;;
+            esac
+          done
+          if [ "$retryable" != "true" ]; then
+            exit 0
+          fi
+          printf 'macOS runner 获取失败，自动重跑 run %s 的失败作业（第 %s 次尝试）。\n' \
+            "$RUN_ID" "$(( ${{ github.event.workflow_run.run_attempt }} + 1 ))"
+          gh run rerun "$RUN_ID" --repo "$REPOSITORY" --failed
