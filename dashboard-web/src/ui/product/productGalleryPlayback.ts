@@ -154,6 +154,7 @@ function stepEvidence(doc: Document) {
 export function pageEvidence(doc: Document) {
   const content = documents(doc)[0];
   return {
+    appFrameErrors: [...(doc.defaultView?.__SJTU_GALLERY_ERRORS__ || [])],
     text: (content.body?.innerText || "").slice(0, 6000),
     actions: [...(content.defaultView?.__SJTU_GALLERY_AUDIT__?.calls || [])],
     unsupported: [

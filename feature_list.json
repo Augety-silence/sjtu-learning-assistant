@@ -331,6 +331,247 @@
       "test_output": "full 6916 passed / 1514 subtests; 6 CI success / 2 skipped; 10 public assets / 5 sidecars; preserved backup/completed transaction; public Mac installed and postinstall library/multiwindow verified; semantics source qw_l9xfz的六案与新公开安装的三案 bound by core SHA. School waiting/signing/Windows现场/unknown business boundaries retained.",
       "status": "completed",
       "passes": true
+    },
+    {
+      "id": "site-scenes-20261221",
+      "category": "ui",
+      "priority": 1,
+      "description": "主站首页与末页加入可操作学习场景轮播",
+      "steps": [
+        "四组学习场景与明确入口",
+        "后台和离屏暂停、保留选择",
+        "实际窗口布局与上线"
+      ],
+      "test_command": "node website/scripts/verify-learning-scenes.mjs",
+      "status": "completed",
+      "test_status": "passed",
+      "passes": true,
+      "test_output": "17项模拟检查通过；云端浏览器两个位置挂载、真实模块跳转与重复入口去重通过。窄屏CSS投影无横溢，非真实触控验收。 正式发布50653721910的完整构建与部署成功，主站指纹/14页/12模块一致。正式站独立第三项[false,false,true]、22题与暂停通过。"
+    },
+    {
+      "id": "site-isolation-20261221",
+      "category": "ui",
+      "priority": 1,
+      "description": "主站全屏键盘与独立互动区滚动隔离",
+      "steps": [
+        "隔离容器和iframe发现",
+        "全屏键盘不翻章",
+        "惯性单步及真实操作"
+      ],
+      "test_command": "node website/scripts/verify-flow-dom-isolation.mjs && node website/scripts/verify-flow-isolation.mjs",
+      "status": "completed",
+      "test_status": "passed",
+      "passes": true,
+      "test_output": "原6组及新增3组DOM/手势检查通过；真实全屏需要用户可信点击，未以合成点击声称验收。 正式发布50653721910的完整构建与部署成功，主站指纹/14页/12模块一致。正式站独立第三项[false,false,true]、22题与暂停通过。"
+    },
+    {
+      "id": "site-actions-20261221",
+      "category": "ui",
+      "priority": 1,
+      "description": "学习路线与问卷动作内容准确匹配",
+      "steps": [
+        "入口与目标场景对齐",
+        "建议按钮执行实际动作",
+        "保留真实试看与回放边界"
+      ],
+      "test_command": "node website/scripts/verify-survey-actions.mjs",
+      "status": "completed",
+      "test_status": "passed",
+      "passes": true,
+      "test_output": "问卷动作4组和runtime契约3组通过；新页面浏览器仅执行第三项为[false,false,true]，22题打开且暂停。真人手动勾选需可信输入，合成点击不计完成。 正式发布50653721910的完整构建与部署成功，主站指纹/14页/12模块一致。正式站独立第三项[false,false,true]、22题与暂停通过。"
+    },
+    {
+      "id": "site-result-motion-20261221",
+      "category": "ui",
+      "priority": 2,
+      "description": "核验结果定位反馈替代重复窗口入场",
+      "steps": [
+        "真实状态事件与结果节点对应",
+        "仅新成功结果播放单个180ms反馈",
+        "离屏/焦点/后台/减少动画与清理"
+      ],
+      "test_command": "node website/scripts/verify-chapter-motion.mjs",
+      "status": "completed",
+      "test_status": "passed",
+      "passes": true,
+      "test_output": "37项模拟检查通过；实际浏览器新核验事件触发单个反馈，最多一个动画。两处重复窗口入场已取消。 正式发布50653721910的完整构建与部署成功，主站指纹/14页/12模块一致。正式站独立第三项[false,false,true]、22题与暂停通过。"
+    },
+    {
+      "id": "site-artwork-20261221",
+      "category": "functional",
+      "priority": 1,
+      "description": "AI作品独立探索、确认和下载流程",
+      "steps": [
+        "五场景明确选择作品或问卷",
+        "按场景切换清单与完成记录",
+        "预览确认下载三项独立核验",
+        "加载期间保留目标场景并上线"
+      ],
+      "test_command": "node website/scripts/verify-learning-scenes.mjs && node website/scripts/verify-assistant-runtime-contracts.mjs",
+      "status": "completed",
+      "test_status": "passed",
+      "passes": true,
+      "test_output": "候选真实Word三段26/24/4步通过，完整三项与全新独立第三项[false,false,true]核验，应用iframe errors=[]。懒CSS text/data根因修复；轮播28项、runtime13组、清单7项、启动4项、资源8项通过。320/390/768 CSS投影无横溢。待本提交正式部署，不记为上线完成。 正式c636779流水线50656353196完整检查与部署success，八项关键SHA及site-version一致。正式新页Word第三项仅四步passed、[false,false,true]、iframe errors=[]。"
+    },
+    {
+      "id": "site-preview-integrity-20261221",
+      "category": "functional",
+      "priority": 1,
+      "description": "真实内容动态预览、章节历史和任务证据修复",
+      "steps": [
+        "课程/讲义/问卷/Word样例内容条",
+        "浏览器历史与干净hash保持场景",
+        "云盘回读不在前置中复制链接",
+        "知识库输入不误判旧结果完成",
+        "正式部署及真实复测"
+      ],
+      "status": "completed",
+      "test_status": "passed",
+      "passes": true,
+      "test_output": "候选云盘独立第三项[false,false,true]、知识库三项、100ms作品/资料/Back/Forward真实复测通过。320/390/768 CSS投影无横溢。轮播31项、runtime19组、历史6组、粒子4组及完整Biome/类型通过；保留可信手动/GPU/实机触控未验范围。等待本提交CI与正式部署，不记上线完成。 正式f4b19bb流水线50657955643完整检查及部署success，九项SHA与候选一致；正式Word/云盘第三项分别仅4/3步passed、[false,false,true]、errors=[]，首末4下载白字、轮播离屏暂停。"
+    },
+    {
+      "id": "site-page-restore-20261221",
+      "category": "functional",
+      "priority": 1,
+      "description": "缓存途中导航返回保持目标章节和原任务上下文",
+      "steps": [
+        "缓存前保存有效待到达目标",
+        "返回恢复章节并暂停",
+        "清理和非缓存离开不复活",
+        "正式部署与关键路径复验"
+      ],
+      "status": "completed",
+      "test_status": "passed",
+      "passes": true,
+      "test_output": "先红复现assistant而非materials；修后9组路由/生命周期模型通过，runtime19组和DOM隔离通过，相关语法/lint通过。真实浏览离开未进入persisted BFCache，不能当作真实缓存验收。 正式657dee7流水线50658835024完整检查及部署success，九项SHA一致；正式普通Back恢复AI作品、Forward资料与100ms快速返回/前进保持materials/hash/FLOW、top72。"
+    },
+    {
+      "id": "site-scene-space-20261221",
+      "category": "ui",
+      "priority": 1,
+      "description": "轮播固定空间消除桌面标题和入口跨内容漂移",
+      "steps": [
+        "核对15条线索跨屏幕空间变化",
+        "原200/174边界固定高度并保留内滚",
+        "正式部署及跨场景复验"
+      ],
+      "status": "completed",
+      "test_status": "passed",
+      "passes": true,
+      "test_output": "1280x844红实证组件高变化24px引发标题/入口12px漂移；固定200/174后320/390/768/1280/1440/1920跨15线索高/title/download变化均0。320/390x620底部控制可滚到。31项轮播通过；属于CSS投影，无真机触控证明。 正式72aa3c9流水线50659522671完整检查与部署success；九项资源SHA一致。正式1280/1440/1920跨15条内容无高度/标题/下载漂移；320/390x620控制可滚到。正式Word/云盘/问卷第三项均[false,false,true]、22题且暂停、错误空、下载白字；普通及100ms快速历史通过。"
+    },
+    {
+      "id": "site-home-stage-20261221",
+      "category": "ui",
+      "priority": 1,
+      "description": "按用户截图重新排布首页场景与增强可见动效",
+      "steps": [
+        "紧凑导航/内容舞台/编号步骤/控制分层",
+        "首页介绍产品流程而非孤立消费题",
+        "深灰汇流信号与360ms切换可见且可暂停",
+        "修复旧loading遮盖/长内容越界并正式发布"
+      ],
+      "status": "completed",
+      "test_status": "passed",
+      "passes": true,
+      "test_output": "正式fc18fe0a1ab483ed08d34173550afc02d682b035，Product showcase 50704649407完整检查与部署success，六项资源SHA与候选一致。31项组件、启动4项、粒子4组、DOM隔离与相关lint/语法通过。正式云端14屏12模块，汇流dashoffset实际变化且hover暂停；进入问卷后返回welcome，message为空，组件高256px，横向溢出0，四下载白字。320/390/768及1280/1440/1920跨15条内容CSS投影位置稳定，短屏controls可达；不代表真机触控。静态无重叠但网络采集inconclusive，加载证据来自直接指纹与真实浏览器互动。"
+    },
+    {
+      "id": "site-feature-album-20261221",
+      "category": "ui",
+      "priority": 1,
+      "description": "主要功能横向相册替换旧主题菜单、汇流图形与编号步骤",
+      "steps": [
+        "13片覆盖12模块并保持真实场景路由",
+        "5秒自动与400ms横滑，快速打断及副本清理",
+        "保持首末下载、固定空间、输入隔离与暂停规范",
+        "同提交正式部署并核对资源和页面互动"
+      ],
+      "status": "completed",
+      "test_status": "passed",
+      "passes": true,
+      "test_output": "35项组件与相关lint/语法、启动4项、粒子4组、DOM隔离通过。实际云端候选自动prepare到reading、轨道变化、清副本、问卷跳转返回、14屏12模块及四下载白字通过。六尺寸13片CSS投影无位置漂移或横向溢出，非真机触控。独立桌面截图ship仅覆盖该图。待正式部署回读。 正式2f30a994b5c26eb6eecbdae7829503d10469b6a6与Actions50708939540完整检查及部署success，六项指纹一致。本机主站自动prepare到reading、13卡12模块14屏、横滑、副本归一、问卷跳转返回welcome、message空、固定256高度、无溢出和四下载白字通过。"
+    },
+    {
+      "id": "site-album-glass-20261221",
+      "category": "ui",
+      "priority": 1,
+      "description": "相册使用半透明玻璃态，移除突兀灰底和上下分隔线",
+      "steps": [
+        "核查现有代码组件和公开玻璃组件实现",
+        "固定外框半透明白与18px背景模糊，不动画模糊参数",
+        "去除上下边与缩略图实色边界，保持轮播和文字可读",
+        "正式部署并核验资源指纹与本机效果"
+      ],
+      "status": "completed",
+      "test_status": "passed",
+      "passes": true,
+      "test_output": "正式dc2760d6f0fc01f69088165e10fbeb26952c1881，Product showcase 50709978727完整测试、lint、类型、构建与部署success，六项资源指纹一致。CSS lint与35项相册检查通过。独立AI作品桌面截图ship仅覆盖该图。六尺寸13卡CSS投影高度/title/download变化0、溢出0，非真机触控。本机1470x693正式主站临时预览已移除，首末外框均rgba白.56、blur18px、上下边0、圆角14px，13卡12模块14屏、组件高256、溢出0、过渡后单片及四下载白字通过。"
+    },
+    {
+      "id": "site-album-byte-hop-20261221",
+      "category": "ui",
+      "priority": 1,
+      "description": "相册底部取消横线伸缩，以固定短块错相上下跳动",
+      "steps": [
+        "5个固定4×8px中性短块，仅translateY与透明度",
+        "保留玻璃相册、自动横滑和稳定文字空间",
+        "后台/手动/离屏/减少动态暂停，装饰aria-hidden",
+        "同提交正式部署并回读"
+      ],
+      "status": "completed",
+      "test_status": "passed",
+      "passes": true,
+      "test_output": "35项组件与修改JS/CSS lint通过；本机后台候选暂停且布局稳定，云端前台5块y变化、x0、固定4×8px、布局不动、暂停稳定及恢复运行。玻璃白.56/blur18px、256高、溢出0、四下载白字保留。待正式部署回读。 正式a5df680046a93bfed9bc03f89406467f5799655f与Actions50715651638完整检查及部署success，六项SHA一致。正式云端前台5块y变化、x0/4×8px固定、布局稳定、暂停及恢复通过；本机刷新新版本并恢复前台，首末各5块，y实际变化、x0/尺寸固定、布局稳定、暂停与恢复通过，玻璃保留。"
+    },
+    {
+      "id": "site-album-byte-length-20261221",
+      "category": "ui",
+      "priority": 1,
+      "description": "将过短的5块动效延长为24块，最长220px",
+      "steps": [
+        "24块和响应式固定区域，不做横向伸缩",
+        "保留玻璃及上下跳动/暂停",
+        "核查不同窗口下不越界不抖动",
+        "同提交部署和正式回读"
+      ],
+      "status": "completed",
+      "test_status": "passed",
+      "passes": true,
+      "test_output": "35项组件和JS语法通过；云端24块/220px、y变化、宽高稳定、布局不动、暂停/恢复通过。六尺寸13片CSS投影短块越界/高度/title/download漂移0，非真机触控。待部署。 正式d37e6d0372b387adcbf6d8926d860e01c83a0436、Actions50735174481完整检查及部署success，六项SHA匹配。正式云端24块/220px、上下动效、尺寸与布局稳定、暂停及恢复通过；本机后台24块/220px及暂停、玻璃和白字保留。"
+    },
+    {
+      "id": "site-album-automatic-20261221",
+      "category": "ui",
+      "priority": 1,
+      "description": "对外相册移除暂停按钮，hover与focus也持续自动轮播",
+      "steps": [
+        "删除首末自动开关DOM/事件/CSS",
+        "忽略旧暂停状态，选片/鼠标/焦点后继续自动",
+        "保留生命周期管理与真实功能入口",
+        "更新行为回归并正式部署回读"
+      ],
+      "status": "in_progress",
+      "test_status": "passed",
+      "passes": true,
+      "test_output": "更新35项组件回归与JS语法通过；云端候选无暂停按钮，hover/focus下reading→assignment自动切换，24块/220px、上下动效、稳定布局、玻璃、四下载白字及问卷进入返回无残留提示通过。六尺寸13片CSS投影无漂移/越界，非真机触控。待部署。 9008085的Actions50736405863完整检查及部署success；后续同步律动和加深流线候选继承该改动，正式综合回读待完成。"
+    },
+    {
+      "id": "site-wave-and-lines-20261221",
+      "category": "ui",
+      "priority": 1,
+      "description": "新旧片短块同步律动，贯穿墨流与章节线加深",
+      "steps": [
+        "换DOM前保留相位，双方在400ms内同步轻抬落回",
+        "清理完成及中断，迟到回调不影响新状态",
+        "加深中性线色且保留宽度/路径/正文避让",
+        "行为与真实候选核验后正式部署回读"
+      ],
+      "status": "in_progress",
+      "test_status": "passed",
+      "passes": true,
+      "test_output": "37项相册、4组粒子和38项章节回归通过。云端候选新旧相位差0、整组起伏与横滑同步、结束及快速切片清理、位置稳定、24块/无暂停保留。章节线opacity.2/宽.65，墨流单循环；首屏截图线条清楚且不遮文字与下载。待正式部署。"
     }
   ]
 }

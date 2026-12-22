@@ -9,13 +9,13 @@
   var enabled = true, mode = 'flow', density = 1, closed = false, initialized = false, suspended = false;
   var supported = true, interactionCount = 0, drawMilliseconds = 0, drawSamples = [];
   var startupObserver = null, startupTimer = null, intersectionObserver = null, resizeObserver = null;
-  var liveHost = null, liveObserver = null;
+  var liveHost = null, liveObserver = null, contentObserver = null;
   var media = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
   var reducedMotion = !!media.matches;
   var MAX_PARTICLES = 880, MAX_WAVES = 8, STRIDE = 10, POINTS = 20;
   var style = null, headerHeight = 0;
-  var colors = ['rgba(23,23,23,.64)', 'rgba(65,65,65,.52)', 'rgba(115,115,115,.46)', 'rgba(255,255,255,.78)'];
-  var lineColors = ['rgba(23,23,23,.29)', 'rgba(70,70,70,.23)', 'rgba(115,115,115,.17)', 'rgba(115,115,115,.17)'];
+  var colors = ['rgba(23,23,23,.38)', 'rgba(65,65,65,.28)', 'rgba(115,115,115,.24)', 'rgba(255,255,255,.6)'];
+  var lineColors = ['rgba(23,23,23,.14)', 'rgba(70,70,70,.105)', 'rgba(115,115,115,.075)', 'rgba(115,115,115,.065)'];
   var ALPHA_STEPS = 7, FLOW_CELL = 16;
 
   function on(target, event, handler, options) {
@@ -321,7 +321,7 @@
     if (!moving || !field.painted) ctx.clearRect(0, 0, field.width, field.height);
     else {
       ctx.globalCompositeOperation = 'destination-out';
-      ctx.fillStyle = 'rgba(0,0,0,.22)'; ctx.fillRect(0, 0, field.width, field.height);
+      ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.fillRect(0, 0, field.width, field.height);
       ctx.globalCompositeOperation = 'source-over';
     }
     // 固定七级墨色衰减，每个二次曲线片段采样首尾与中点；不擦出白色形状。
@@ -465,8 +465,24 @@
         field.host.querySelectorAll(".download-layout,.download-copy,.download-channels").forEach(function(node){resizeObserver.observe(node);});
       });
     }
+    // 轮播换文案时尺寸可能不变，按一批内容变更重新测量字行与按钮。
+    // 只观察内容区域，canvas 画布属性和逐帧绘制不会触发这一过程。
+    if (window.MutationObserver) {
+      contentObserver = new MutationObserver(function (entries) {
+        if (closed || suspended || document.hidden) return;
+        fields.forEach(function (field) {
+          if (entries.some(function (entry) { return field.host.contains(entry.target); })) measure(field);
+        });
+        refresh();
+      });
+      fields.forEach(function (field) {
+        field.host.querySelectorAll('.download-copy,.download-channels,.download-bottom').forEach(function (region) {
+          contentObserver.observe(region, { childList: true, characterData: true, subtree: true });
+        });
+      });
+    }
     on(window, 'resize', measureAll, { passive: true }); on(window, 'blur', clearPointers);
-    on(document, 'visibilitychange', function () { clearPointers(); lastTime = 0; waves.length = 0; refresh(); });
+    on(document, 'visibilitychange', function () { clearPointers(); lastTime = 0; waves.length = 0; if (!document.hidden) measureAll(); else refresh(); });
     if (media.addEventListener) on(media, 'change', function (event) { reducedMotion = event.matches; clearPointers(); lastTime = 0; waves.length = 0; refresh(); });
     else if (media.addListener) {
       var changed = function (event) { reducedMotion = event.matches; clearPointers(); lastTime = 0; waves.length = 0; refresh(); };
@@ -482,6 +498,7 @@
     if (intersectionObserver) intersectionObserver.disconnect();
     if (resizeObserver) resizeObserver.disconnect();
     if (liveObserver) liveObserver.disconnect();
+    if (contentObserver) contentObserver.disconnect();
     listeners.forEach(function (remove) { remove(); }); listeners.length = 0;
     fields.forEach(function (field) { field.canvas.remove(); }); fields.length = 0; waves.length = 0;
     if (style) style.remove();

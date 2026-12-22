@@ -17,19 +17,23 @@ window.__SJTU_BOOT_GALLERY__ = (resources) => (function runtime(resources,excerp
    const path=url.pathname.replace(/^\//,"");
    const asset=assets[path];
    if(!path.startsWith("pdf-assets/")||!asset)throw new Error("离线演示没有该资源："+path);
+   if(asset.url){
+    if(!nativeFetch)throw new Error("当前环境没有静态素材读取能力");
+    return nativeFetch(asset.url,{...init,signal});
+   }
    const bytes=Uint8Array.from(atob(asset.data),c=>c.charCodeAt(0));
    return new Response(bytes,{status:200,headers:{"Content-Type":asset.mime}});
   };
  }
- const pdfAssets=Object.fromEntries(Object.entries(resources).filter(([path])=>path.startsWith("pdf-assets/")));
+ const pdfAssets=Object.fromEntries(Object.entries(resources).filter(([path])=>path.startsWith("pdf-assets/")).map(([path,asset])=>[path,asset.url?{...asset,url:new URL(asset.url+"?sha="+asset.sha256,location.href).href}:asset]));
  window.__SJTU_GALLERY_RESOURCE_FETCH__=offlineFetch(pdfAssets,window.fetch?.bind(window));
  window.__SJTU_GALLERY_WORKER_ASSETS__=pdfAssets;
  window.__SJTU_GALLERY_FETCH_FACTORY__=offlineFetch.toString();
  window.__SJTU_GALLERY_MODULE_TEXT__={};
 
- const decode=path=>{if(!decoded.has(path)){const raw=atob(resources[path].data);const bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));decoded.set(path,new TextDecoder().decode(bytes));}return decoded.get(path);};
+ const decode=path=>{if(!decoded.has(path)){if(typeof resources[path].text==="string")decoded.set(path,resources[path].text);else{const raw=atob(resources[path].data);const bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));decoded.set(path,new TextDecoder().decode(bytes));}}return decoded.get(path);};
  const normalize=(from,to)=>{if(to.startsWith("data:")||to.startsWith("blob:")||to.startsWith("http"))return null;const parts=(to.startsWith("/")?to.slice(1):from.slice(0,from.lastIndexOf("/")+1)+to).split("/"),out=[];for(const p of parts){if(p==="..")out.pop();else if(p&&p!==".")out.push(p);}return out.join("/").split(/[?#]/)[0];};
- /* sjtu-static-fonts */ const binary=path=>resources[path].url?new URL(resources[path].url+"?sha="+resources[path].sha256,location.href).href:"data:"+resources[path].mime+";base64,"+resources[path].data+(path.endsWith(".css")?"#sjtu.css":"");
+ /* sjtu-static-fonts */ const binary=path=>resources[path].url?new URL(resources[path].url+"?sha="+resources[path].sha256,location.href).href:"data:"+resources[path].mime+";base64,"+(typeof resources[path].text==="string"?btoa(Array.from(new TextEncoder().encode(path.endsWith(".css")?style(path):resources[path].text),c=>String.fromCharCode(c)).join("")):resources[path].data)+(path.endsWith(".css")?"#sjtu.css":"");
 
   /* sjtu-task-gallery-start */
   const taskGalleryAdapterSource = "\n  let taskGallerySequence = 0;\n  function bindTaskGalleryApi(element, api) {\n    const container = element?.closest('[data-sjtu-task-gallery-instance]');\n    const instance = container?.__sjtuTaskGalleryInstance__;\n    if (instance && !instance.disposed) {\n      instance.api = api;\n      if (container.dataset.taskPreparation !== 'true') window.__SJTU_GALLERY__ = api;\n    }\n    return instance;\n  }\n  // Gallery 的组件 effect 会在同一派生模块内调用这个函数。\n  void bindTaskGalleryApi;\n  function mountTaskGallery(container) {\n    if (!container || container.ownerDocument !== document || !container.isConnected) {\n      throw new TypeError('Gallery 实例需要当前页面中已连接的容器。');\n    }\n    if (container.__sjtuTaskGalleryInstance__) throw new Error('这个容器已经挂载 Gallery。');\n    container.dataset.sjtuTaskGalleryInstance = String(++taskGallerySequence);\n    const reactRoot = ze.createRoot(container);\n    const instance = {\n      container,\n      api: null,\n      disposed: false,\n      getApi() { return instance.disposed ? null : instance.api; },\n      dispose() {\n        if (instance.disposed) return;\n        instance.disposed = true;\n        try { instance.api?.pause(); }\n        finally {\n          try { reactRoot.unmount(); }\n          finally {\n            instance.api = null;\n            delete container.__sjtuTaskGalleryInstance__;\n            container.removeAttribute('data-sjtu-task-gallery-instance');\n            container.remove();\n          }\n        }\n      }\n    };\n    container.__sjtuTaskGalleryInstance__ = instance;\n    try { reactRoot.render(l.jsx(Tt, {})); }\n    catch (error) { instance.dispose(); throw error; }\n    return instance;\n  }\n  window.__SJTU_TASK_GALLERY_MOUNT__ = mountTaskGallery;\n  const taskGalleryHost = document.getElementById('root');\n  if (taskGalleryHost) {\n    const container = document.createElement('div');\n    container.className = 'task-gallery-container';\n    container.style.cssText = 'width:100%;min-width:0';\n    taskGalleryHost.replaceChildren(container);\n    window.__SJTU_TASK_GALLERY_INSTANCE__ = mountTaskGallery(container);\n  }\n";
@@ -50,6 +54,12 @@ function resourceUrl(path){
   if(urls.has(path))return urls.get(path);
   if(!resources[path])return path;
   if(!path.endsWith(".js"))return binary(path);
+  if(resources[path].url){
+   const url=binary(path);
+   // Worker 仍使用原来的 fetch 适配，PDF 引擎在打开阅读模块后才导入。
+   if(/\.worker-[^/]+\.js$/.test(path))window.__SJTU_GALLERY_MODULE_TEXT__[url]="import("+JSON.stringify(url)+").catch(error=>{setTimeout(()=>{throw error;});});";
+   urls.set(path,url);return url;
+  }
   if(working.has(path))throw new Error("模块循环依赖无法离线导出："+path);
   working.add(path);
   let code=decode(path);
@@ -207,11 +217,11 @@ function resourceUrl(path){
  effectsStyle.rel='stylesheet';effectsStyle.href=new URL('motion.css?v=20261217-12',effectsBase).href;
  effectsStyle.dataset.sjtuEffects='true';document.head.append(effectsStyle);
  for(const filename of ['survey-preview.css','survey-story.css','chapter-motion.css','responsive.css']){
-  const sheet=document.createElement('link');sheet.rel='stylesheet';sheet.href=new URL(filename+'?v='+document.documentElement.dataset.siteRelease,effectsBase).href;document.head.append(sheet);
+  const sheet=document.createElement('link');sheet.rel='stylesheet';sheet.href=new URL(filename+'?sha='+(window.__SJTU_SITE_ASSET_HASHES__?.[filename]||document.documentElement.dataset.siteRelease),effectsBase).href;document.head.append(sheet);
  }
  for(const filename of ['particles.js','motion.js','survey-data.js','survey-preview.js','survey-story.js','chapter-motion.js']){
   const enhancement=document.createElement('script');
-  enhancement.src=new URL(filename+'?v=20261217-12',effectsBase).href;
+  enhancement.src=new URL(filename+'?sha='+(window.__SJTU_SITE_ASSET_HASHES__?.[filename]||'20261217-12'),effectsBase).href;
   enhancement.async=false;enhancement.dataset.sjtuEffects='true';
   document.body.append(enhancement);
  }
@@ -222,11 +232,11 @@ function resourceUrl(path){
   const contentRelease=document.documentElement.dataset.siteRelease||'content';
   if(!document.querySelector('link[data-sjtu-content="true"]')){
    const sheet=document.createElement('link');sheet.rel='stylesheet';sheet.dataset.sjtuContent='true';
-   sheet.href=new URL('explore.css?v='+contentRelease,contentBase).href;document.head.append(sheet);
+   sheet.href=new URL('explore.css?sha='+(window.__SJTU_SITE_ASSET_HASHES__?.['explore.css']||'20261217-12'),contentBase).href;document.head.append(sheet);
   }
   if(!document.querySelector('script[data-sjtu-content="true"]')){
    const script=document.createElement('script');script.async=false;script.dataset.sjtuContent='true';
-   script.src=new URL('explore.js?v='+contentRelease,contentBase).href;document.body.append(script);
+   script.src=new URL('explore.js?sha='+(window.__SJTU_SITE_ASSET_HASHES__?.['explore.js']||'20261217-12'),contentBase).href;document.body.append(script);
   }
  }
  /* sjtu-content-end */
@@ -245,8 +255,8 @@ function resourceUrl(path){
  /* sjtu-flow-assets */
  {
  const flowBase=new URL('./',location.href);
- const flowStyle=document.createElement('link');flowStyle.rel='stylesheet';flowStyle.href=new URL('flow.css?v=20261216-flow-3',flowBase).href;document.head.append(flowStyle);
- const flowScript=document.createElement('script');flowScript.src=new URL('flow.js?v=20261216-flow-3',flowBase).href;flowScript.async=false;document.body.append(flowScript);
+ const flowStyle=document.createElement('link');flowStyle.rel='stylesheet';flowStyle.href=new URL('flow.css?sha='+(window.__SJTU_SITE_ASSET_HASHES__?.['flow.css']||'20261217-12'),flowBase).href;document.head.append(flowStyle);
+ const flowScript=document.createElement('script');flowScript.src=new URL('flow.js?sha='+(window.__SJTU_SITE_ASSET_HASHES__?.['flow.js']||'20261217-12'),flowBase).href;flowScript.async=false;document.body.append(flowScript);
  }
  /* sjtu-flow-assets-end */
 
@@ -377,6 +387,7 @@ function resourceUrl(path){
     web: ['system-ai-community-sidebar', [[0, 8], [9, 14], [15, 29]]],
     mcp: ['system-ai-mcp', [[0, 8], [9, 15], [16, 17]]]
   };
+  const taskPlan = (id, scene = states.get(id)?.scene) => id === 'assistant' ? scene === 'system-ai-artworks' ? ['system-ai-artworks', [[0, 25], [26, 49], [50, 53]]] : null : taskPlans[id];
   const taskBooks = new Map();
   let taskRevision = 0, runningTask = null;
   function taskVisibility() {
@@ -390,11 +401,13 @@ function resourceUrl(path){
     for (const book of taskBooks.values()) book.cleanup?.();
   }
   document.addEventListener('visibilitychange', taskVisibility);
-  const taskScene = id => id === 'overview' ? 'product-overview' : id === 'assistant' ? 'survey-story' : taskPlans[id]?.[0];
+  const taskScene = id => id === 'overview' ? 'product-overview' : id === 'assistant' ? states.get(id)?.scene || 'survey-story' : taskPlan(id)?.[0];
+  const taskIsSurvey = id => id === 'assistant' && taskScene(id) === 'survey-story';
   function taskBook(id) {
     const scene = taskScene(id);
     let book = taskBooks.get(id);
-    if (!book) {
+    if (!book || book.scene !== scene) {
+      book?.cleanup?.();
       book = { scene, attempted: new Set(), seen: new Set(), actions: new Map(), manualSerial: 0, observedSerial: 0, fingerprints: new Map(), watch: null, cleanup: null, tasks: Array.from({ length: 3 }, (_, index) => ({ index, ok: false, verified: false, message: '', revision: 0 })) };
       taskBooks.set(id, book);
     }
@@ -420,13 +433,36 @@ function resourceUrl(path){
   const taskVisible = node => Boolean(node && !node.closest('[hidden],[inert],[aria-hidden="true"]') && node.getBoundingClientRect().width > 0 && node.getBoundingClientRect().height > 0);
   const taskNode = (doc, selector) => [...doc.querySelectorAll(selector)].find(taskVisible);
   const taskText = (doc, selector, text) => [...doc.querySelectorAll(selector)].some(node => taskVisible(node) && node.textContent.includes(text));
+  function taskFrameReady(frame, snapshot, scene) {
+    const doc = frame?.contentDocument;
+    if (!doc || doc.readyState !== 'complete' || !snapshot?.ready || snapshot.id !== scene) return false;
+    const app = doc.getElementById('root');
+    if (!app?.childElementCount) {
+      const errors = doc.defaultView?.__SJTU_GALLERY_ERRORS__ || [];
+      if (errors.length) throw new Error('应用预览加载失败：' + errors.slice(-3).join('；'));
+      return false;
+    }
+    return true;
+  }
   function taskCurrent(id) {
     if (closed || document.hidden || active?.id !== id || states.get(id)?.scene !== taskScene(id)) return null;
-    if (id === 'assistant') return states.get(id).slot;
-    return frameDocument && api()?.snapshot().ready && api()?.snapshot().id === taskScene(id) ? frameDocument : null;
+    if (taskIsSurvey(id)) return states.get(id).slot;
+    try {
+      const frame = root.querySelector('iframe.gallery-frame');
+      return frameDocument === frame?.contentDocument && taskFrameReady(frame, api()?.snapshot(), taskScene(id)) ? frameDocument : null;
+    } catch { return null; }
   }
   function taskFacts(id, doc, book) {
     const remember = (key, value) => { if (value) book.seen.add(key); };
+    if (id === 'assistant' && book.scene === 'system-ai-artworks') {
+      const card = taskNode(doc, '.ai-file-change[aria-label="文件修改提议：课程复习计划.docx"]');
+      const frame = taskNode(doc, '[role="dialog"] iframe');
+      let body = '';
+      try { body = frame?.contentDocument?.body?.textContent || ''; } catch { /* 只核验可读取的实际正文。 */ }
+      remember('artwork-preview-body', card && body.includes('AI 仿真作品 · 隔离演示工作区'));
+      remember('artwork-open-body', card?.classList.contains('is-applied') && body.includes('AI 仿真作品 · 隔离演示工作区') && body.includes('三个阶段'));
+      remember('artwork-download', card?.querySelector('[role="status"]')?.textContent.includes('已另存为 课程复习计划.docx') || taskText(doc, '[role="dialog"][aria-label="文件操作反馈"]', '已发起下载'));
+    }
     if (id === 'settings') {
       remember('model-check', taskText(doc, '.school-model-connection [role="status"]', '未匹配到已批准申请'));
       remember('speech-result', taskNode(doc, 'textarea[aria-label="语音识别结果，可选择复制"]')?.value.includes('【仿真转写结果】'));
@@ -439,6 +475,14 @@ function resourceUrl(path){
     if (id === 'cloud') {
       remember('share-target', taskNode(doc, '.drive-share-target')?.textContent.trim());
       remember('share-created', taskText(doc, '[role="dialog"]', '分享已创建并核验') && taskNode(doc, '.drive-share-body input[readonly][value^="https://example.invalid/share/"]'));
+    }
+    if (id === 'knowledge') {
+      const submitted = book.knowledgeSearch, browser = taskNode(doc, '.compiled-knowledge');
+      if (submitted && book.actions.get(0) === submitted.serial) {
+        if (browser?.getAttribute('aria-busy') === 'true') submitted.loading = true;
+        const matching = [...doc.querySelectorAll('.v2-knowledge-file-row mark.content-search-hit')].some(mark => taskVisible(mark) && mark.textContent.trim().toLocaleLowerCase() === submitted.query.toLocaleLowerCase());
+        remember('knowledge-query-result', submitted.loading && browser?.getAttribute('aria-busy') === 'false' && !browser.querySelector('[role="alert"]') && taskNode(doc, 'input[placeholder="课程名、知识点或公式关键词"]')?.value.trim() === submitted.query && taskText(doc, '.v2-file-path', '搜索结果') && matching);
+      }
     }
     if (id === 'media') {
       remember('lecture', taskText(doc, 'h1,h2,h3,h4,p', '从问题到模型'));
@@ -467,7 +511,7 @@ function resourceUrl(path){
       fingerprint = [connected, local?.textContent, manual?.textContent, title].join('|');
     }
     if (id === 'materials') proof = index === 0 ? text('.v2-material-row', '文本表示') : index === 1 ? highlighted && node('.pdf-rendered-page canvas') : highlighted && Number(match[1]) >= 2 && book.seen.has('next-match');
-    if (id === 'knowledge') proof = index === 0 ? node('input[placeholder="课程名、知识点或公式关键词"]')?.value.trim() && node('.v2-knowledge-file-row') : index === 1 ? highlighted : highlighted && Number(match[1]) >= 2 && book.seen.has('next-match');
+    if (id === 'knowledge') proof = index === 0 ? book.seen.has('knowledge-query-result') && node('input[placeholder="课程名、知识点或公式关键词"]')?.value.trim() === book.knowledgeSearch?.query : index === 1 ? highlighted : highlighted && Number(match[1]) >= 2 && book.seen.has('next-match');
     if (id === 'materials' || id === 'knowledge') fingerprint = [search?.value, match?.[0], node('.v2-material-row,.v2-knowledge-file-row')?.textContent].join('|');
     if (id === 'assignments') proof = index === 0 ? book.seen.has('file-picker') && book.seen.has('cancel-picker') && !text('[role="dialog"]', '取消选择文件') : index === 1 ? text('button', '准备提交本地文件') && book.seen.has('choose-file') : text('.submission-success[role="status"]', '演示提交已验证（隔离状态）');
     if (id === 'messages') {
@@ -483,12 +527,19 @@ function resourceUrl(path){
     }
     if (id === 'web') proof = index === 0 ? node('#ai-side-tab-community[aria-selected="true"]') && text('aside[aria-label="AI 辅助侧栏"]', '社区阅读') : index === 1 ? node('input[aria-label="搜索水源话题"]')?.value.trim() && book.seen.has('more-replies') && text('.shuiyuan-panel', '独立完成') : book.seen.has('original-web') && book.seen.has('topic-list') && node('.shuiyuan-title') && node('#ai-side-tab-community[aria-selected="true"]');
     if (id === 'mcp') proof = index === 0 ? text('.extension-rows', '本机只读资料') && text('.extension-library', 'DuckDuckGo') : index === 1 ? text('[aria-label="MCP 搜索结果"]', 'AI/MCP 仿真搜索结果') && node('input[aria-label="MCP 测试搜索词"]')?.value.trim() : book.seen.has('mcp-config') && !node('.extension-modal[role="dialog"]') && text('.extension-rows', '本机只读资料');
-    if (id === 'assistant') {
+    if (taskIsSurvey(id)) {
       const state = window.__SJTU_SURVEY_STORY__?.snapshot(), host = node('.ss-survey-host');
-      proof = index === 0 ? doc.querySelectorAll('.ss-info[aria-label="问卷内容提要"] .ss-question-outline > li').length === 22 : index === 1 ? state?.sourceTime >= 277 && state.toolCount === 7 && node('.ss-result') && !state.error : state?.panelOpen && state.surveyReady && !state.error && window.__SJTU_SURVEY_PREVIEW__?.snapshot(host)?.questionCount === 22;
+      proof = index === 0 ? doc.querySelectorAll('.ss-info[aria-label="问卷内容提要"] .ss-question-outline > li').length === 22 : index === 1 ? state?.sourceTime >= 277 && state.toolCount === 7 && node('.ss-result') && !state.error : state?.panelOpen && state.surveyReady && !state.error && window.__SJTU_SURVEY_PREVIEW__?.snapshot(host)?.questionCount === 22 && host?.querySelectorAll('.sjtu-survey-question').length === 22;
       fingerprint = [state?.phase, state?.panelOpen, state?.surveyReady].join('|');
     }
-    return { verified: Boolean(proof), fingerprint: fingerprint || 'completed', message: '已根据当前预览中的实际结果核验完成。' };
+    if (id === 'assistant' && book.scene === 'system-ai-artworks') {
+      const card = node('.ai-file-change[aria-label="文件修改提议：课程复习计划.docx"]');
+      const closedPreview = !node('button[aria-label="关闭文件预览"]');
+      const valid = card && !card.querySelector('[role="alert"]') && card.querySelector('small')?.textContent.includes('DOCX');
+      proof = valid && (index === 0 ? card.classList.contains('is-pending') && closedPreview && book.seen.has('artwork-preview-body') : index === 1 ? card.classList.contains('is-applied') && closedPreview && book.seen.has('artwork-open-body') : book.seen.has('artwork-download') && card.querySelector('[role="status"]')?.textContent.includes('已另存为 课程复习计划.docx') && !node('[role="dialog"][aria-label="文件操作反馈"]'));
+      fingerprint = [card?.className, card?.querySelector('[role="status"]')?.textContent].join('|');
+    }
+    return { verified: Boolean(proof), fingerprint: fingerprint || 'completed', message: id === 'assistant' && book.scene === 'system-ai-artworks' && index === 2 ? '已发起课程复习计划.docx 下载。' : '已根据当前预览中的实际结果核验完成。' };
   }
   function taskWatch(id, target = taskCurrent(id)) {
     const book = taskBook(id);
@@ -519,7 +570,17 @@ function resourceUrl(path){
       action(2, element.closest('button[aria-label="下一个匹配"]'));
       if (id === 'calendar') { action(0, label.includes('连接 Mac 日历')); action(1, element.closest('.v2-event-form')); action(2, label.includes('查看日程时段') || element.closest('[aria-label="日历视图"]')); }
       if (id === 'materials') { action(0, /秋季学期|文本分析与大模型|课件/.test(label) || element.closest('.v2-material-row')); action(1, element.closest('.v2-material-row') || inputChanged && element.closest('input[aria-label="搜索文档正文"]')); }
-      if (id === 'knowledge') { action(0, element.closest('input[placeholder="课程名、知识点或公式关键词"],button[aria-label="搜索正文"]')); action(1, element.closest('.v2-knowledge-file-row') || inputChanged && element.closest('input[aria-label="搜索文档"]')); }
+      if (id === 'knowledge') {
+        const submitted = event.type === 'submit' && element.matches('form[aria-label="知识点搜索"]') || event.type === 'click' && element.closest('button[aria-label="搜索正文"]');
+        if (submitted) {
+          const query = target.querySelector('input[placeholder="课程名、知识点或公式关键词"]')?.value.trim();
+          book.seen.delete('knowledge-query-result');
+          book.actions.delete(0);
+          book.knowledgeSearch = query ? { query, serial: book.manualSerial, loading: false } : null;
+          if (query) book.actions.set(0, book.manualSerial);
+        }
+        action(1, element.closest('.v2-knowledge-file-row') || inputChanged && element.closest('input[aria-label="搜索文档"]'));
+      }
       if (id === 'settings') { action(0, element.closest('.config-dialog,.school-model-connection')); action(1, element.closest('.speech-config-dialog')); action(2, element.closest('.theme-option')); }
       if (id === 'assignments') { action(0, /选择本地文件|取消选择文件/.test(label)); action(1, element.closest('[role="dialog"]')); action(2, /确认提交|准备提交/.test(label)); }
       if (id === 'messages') { action(0, element.closest('.mail-compose-dialog input,.mail-compose-dialog textarea')); action(1, /确认邮件|返回修改/.test(label)); action(2, /确认发送/.test(label)); }
@@ -527,13 +588,33 @@ function resourceUrl(path){
       if (id === 'media') { action(0, element.closest('.video-transcript-segment')); action(1, /讲义|课件|文件预览/.test(label)); action(2, element.closest('.video-transcript-segment:first-child')); }
       if (id === 'web') { action(0, element.closest('#ai-side-tab-community')); action(1, element.closest('.shuiyuan-panel')); action(2, /原始主题|返回话题列表|最新话题/.test(label)); }
       if (id === 'mcp') { action(0, /导入配置/.test(label)); action(1, element.closest('input[aria-label="MCP 测试搜索词"]') || /测试搜索|重新连接/.test(label)); action(2, element.closest('button[aria-label="关闭配置窗口"]')); }
-      if (id === 'assistant') { action(0, element.closest('.ss-input-filename,.ss-attachment-message')); action(1, element.closest('.ss-control-primary')); action(2, element.closest('.ss-fill-link,.sjtu-survey-form')); }
+      if (taskIsSurvey(id)) {
+        const suggestion = element.closest('.ss-suggestion');
+        const suggestionIndex = suggestion ? [...target.querySelectorAll('.ss-suggestion')].indexOf(suggestion) : -1;
+        action(0, suggestionIndex === 0 || element.closest('.ss-input-filename,.ss-attachment-message'));
+        action(1, suggestionIndex === 1 || element.closest('.ss-control-primary,.ss-controls .ss-control-button:not(.ss-fullscreen)'));
+        action(2, suggestionIndex === 2 || element.closest('.ss-fill-link,.sjtu-survey-form'));
+      }
+      if (id === 'assistant' && book.scene === 'system-ai-artworks') {
+        const card = element.closest('.ai-file-change[aria-label="文件修改提议：课程复习计划.docx"]');
+        const preview = element.closest('button[aria-label="关闭文件预览"]');
+        action(0, card?.classList.contains('is-pending') && /预览文件/.test(label) || preview && !book.seen.has('artwork-open-body'));
+        action(1, card && /确认写入|打开文件/.test(label) || card?.classList.contains('is-applied') && /预览文件/.test(label) || preview && book.seen.has('artwork-open-body'));
+        action(2, card && /另存为/.test(label));
+      }
       if (id === 'overview') for (let index = 0; index < 3; index++) action(index, book.seen.has('overview-' + index));
       taskFacts(id, target, book);
     };
-    const events = ['pointerdown', 'click', 'input', 'change', 'wheel', 'keydown'];
+    const events = ['pointerdown', 'click', 'input', 'change', 'wheel', 'keydown', 'submit'];
     events.forEach(type => target.addEventListener(type, handler, true));
-    book.cleanup = () => events.forEach(type => target.removeEventListener(type, handler, true));
+    const browser = id === 'knowledge' && target.querySelector('.compiled-knowledge');
+    const observer = browser ? new MutationObserver(records => {
+      if (runningTask || taskCurrent(id) !== target || !book.knowledgeSearch || book.actions.get(0) !== book.knowledgeSearch.serial) return;
+      if (records.some(record => record.target === browser && record.attributeName === 'aria-busy' && record.oldValue === 'true')) book.knowledgeSearch.loading = true;
+      taskObserve(id);
+    }) : null;
+    observer?.observe(browser, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-busy'], attributeOldValue: true });
+    book.cleanup = () => { events.forEach(type => target.removeEventListener(type, handler, true)); observer?.disconnect(); };
   }
   function taskObserve(id) {
     const target = taskCurrent(id), book = taskBook(id);
@@ -562,6 +643,10 @@ function resourceUrl(path){
     const doc = taskCurrent(id);
     if (!doc) return false;
     const node = selector => taskNode(doc, selector);
+    if (id === 'assistant' && taskScene(id) === 'system-ai-artworks') {
+      const card = node('.ai-file-change[aria-label="文件修改提议：课程复习计划.docx"]');
+      return Boolean(card && !node('button[aria-label="关闭文件预览"]') && card.classList.contains(index === 1 ? 'is-pending' : 'is-applied'));
+    }
     if (id === 'materials' || id === 'knowledge') {
       if (index === 1) return Boolean(node(id === 'materials' ? '.v2-material-row' : '.v2-knowledge-file-row'));
       return /^1\s*\//.test(node('.content-search-count')?.textContent.trim() || '') && Boolean(node('mark[data-search-current="true"]')) && Boolean(node('button[aria-label="下一个匹配"]:enabled'));
@@ -598,8 +683,18 @@ function resourceUrl(path){
     return { node, message };
   }
   function taskPostcondition(id, index) {
+    if (taskIsSurvey(id)) {
+      const target = taskCurrent(id);
+      return Boolean(target && taskManualEvidence(id, index, target, taskBook(id)).verified);
+    }
     const doc = frameDocument;
     if (!doc) return false;
+    if (id === 'assistant' && taskScene(id) === 'system-ai-artworks') {
+      const card = taskNode(doc, '.ai-file-change[aria-label="文件修改提议：课程复习计划.docx"]');
+      if (!card || card.querySelector('[role="alert"]') || !card.querySelector('small')?.textContent.includes('DOCX')) return false;
+      if (index === 2) return Boolean(card.querySelector('[role="status"]')?.textContent.includes('已另存为 课程复习计划.docx') && !taskNode(doc, '[role="dialog"][aria-label="文件操作反馈"]'));
+      return card.classList.contains(index === 0 ? 'is-pending' : 'is-applied') && !taskNode(doc, 'button[aria-label="关闭文件预览"]');
+    }
     if (id === 'messages' && index === 0) {
       return doc.querySelector('.mail-compose-dialog label input')?.value === 'student@example.invalid' &&
         doc.querySelector('.mail-compose-dialog input[maxlength="200"]')?.value === '本机课件阅读问题清单' &&
@@ -624,9 +719,9 @@ function resourceUrl(path){
     try {
       const preparedApi = await waitFor(() => next.getApi());
       check(); preparedApi.select(scene, { reveal: false });
-      await waitFor(() => next.getApi()?.snapshot().id === scene && next.getApi().snapshot().ready);
-      const plan = taskPlans[id], first = plan[1][index][0];
-      const prefix = Array.from({ length: first }, (_, step) => step);
+      await waitFor(() => taskFrameReady(container.querySelector('iframe.gallery-frame'), next.getApi()?.snapshot(), scene));
+      const plan = taskPlan(id, scene), first = plan[1][index][0];
+      const prefix = Array.from({ length: first }, (_, step) => step).filter(step => id !== 'cloud' || scene !== 'workflow-cloud-share' || step !== 13 && step !== 14);
       if (prefix.length) {
         let result, preparationError, settled = false;
         next.getApi().run(scene, .05, { stepIndices: prefix }).then(rows => {
@@ -674,7 +769,7 @@ function resourceUrl(path){
     const check = () => { if (aborted()) throw new DOMException('已停止操作', 'AbortError'); };
     const cancel = () => {
       if (runningTask === operation && active === module && token === sequence) {
-        if (id === 'assistant') window.__SJTU_SURVEY_STORY__?.pause();
+        if (taskIsSurvey(id)) window.__SJTU_SURVEY_STORY__?.pause();
         else api()?.pause();
       }
     };
@@ -687,8 +782,10 @@ function resourceUrl(path){
       throw new Error('操作暂未完成，请重试或手动体验。');
     }
     try {
-      const retry = id !== 'overview' && id !== 'assistant' && taskBook(id).attempted.has(index);
-      const prepare = id !== 'overview' && id !== 'assistant' && (retry || index > 0 && !taskCanContinue(id, index) || index === 0 && taskBook(id).manualSerial > 0);
+      if (id !== 'overview' && !taskIsSurvey(id) && !taskPlan(id, scene)) throw new Error('当前 AI 场景尚未提供这三项任务，请切换到问卷或 Word 作品。');
+      const galleryTask = id !== 'overview' && !taskIsSurvey(id);
+      const retry = galleryTask && taskBook(id).attempted.has(index);
+      const prepare = galleryTask && (retry || index > 0 && !taskCanContinue(id, index) || index === 0 && taskBook(id).manualSerial > 0);
       if (states.get(id).scene !== scene) {
         halt('切换到任务对应的预览', false);
         states.get(id).scene = scene; activate(module, false, true);
@@ -702,7 +799,7 @@ function resourceUrl(path){
       taskBook(id).attempted.add(index);
       taskPublish(id, index, { invalidated: true, ok: false, verified: false, message: '' });
       signal?.addEventListener('abort', cancel, { once: true });
-      if (id === 'assistant') {
+      if (taskIsSurvey(id)) {
         await waitFor(() => window.__SJTU_SURVEY_STORY__?.snapshot().ready);
         const story = window.__SJTU_SURVEY_STORY__;
         if (index === 0) {
@@ -726,13 +823,17 @@ function resourceUrl(path){
           }
         }
         check();
-        return taskPublish(id, index, { ok: true, verified: true, message: ['已读取附件中的 22 道问题。', '已核对会话、工具调用和问卷创建结果。', '22 题问卷已打开，可直接填写。'][index] });
+        return taskPublish(id, index, { ok: true, verified: true, message: ['已读取附件中的 22 道问题。', '已核对回放中的会话、工具调用和创建结果。', '22 题问卷已打开，可直接填写。'][index] });
       }
-      await waitFor(() => frameDocument && api()?.snapshot().ready && api()?.snapshot().id === scene);
       if (prepare) {
         await taskPrepareGallery(id, index, scene, check, waitFor);
         taskBook(id).attempted.add(index);
       }
+      const galleryReady = () => {
+        const frame = root.querySelector('iframe.gallery-frame');
+        return taskFrameReady(frame, api()?.snapshot(), scene) && frameDocument === frame?.contentDocument;
+      };
+      await waitFor(galleryReady);
       live.inert = false; live.dataset.manual = 'true';
       taskWatch(id, frameDocument);
       if (id === 'overview') {
@@ -741,7 +842,7 @@ function resourceUrl(path){
         check();
         return taskPublish(id, index, { ok: true, verified: true, message: evidence.message });
       }
-      const plan = taskPlans[id], book = taskBook(id);
+      const plan = taskPlan(id, scene), book = taskBook(id);
       const sceneData = api().scenes.find(item => item.id === scene);
       if (!sceneData) throw new Error('任务对应预览暂不可用。');
       {
@@ -754,8 +855,9 @@ function resourceUrl(path){
         setStatus(module, 'playing', '正在执行第 ' + (part + 1) + ' 项操作');
         const result = await api().run(scene, .65, { stepIndices: indices });
         check(); updateRecords(module, result);
+        if (!galleryReady()) throw new Error('当前任务预览已更换或尚未准备好，请重试。');
         const verified = result.length === indices.length && result.every(row => row.status === 'passed') && taskPostcondition(id, part);
-        const message = verified ? '已完成并核验：' + result.at(-1).label : result.find(row => row.status === 'failed')?.detail || '结果未能确认，可以重试或手动完成。';
+        const message = verified ? id === 'assistant' && scene === 'system-ai-artworks' && part === 2 ? '已发起课程复习计划.docx 下载。' : '已完成并核验：' + result.at(-1).label : result.find(row => row.status === 'failed')?.detail || '结果未能确认，可以重试或手动完成。';
         if (verified) {
           const evidence = taskManualEvidence(id, part, frameDocument, book);
           book.fingerprints.set(part, { fingerprint: evidence.fingerprint, serial: book.actions.get(part) || 0 });
@@ -809,13 +911,16 @@ function resourceUrl(path){
   }
   function activate(module, autoplay, force = false) {
     if (closed || document.hidden || active === module && !force) return;
+    const enteringModule = activate.lastModuleId !== module.id;
+    activate.lastModuleId = module.id;
     halt("滚离模块，演示已暂停", false);
     active = module;
     currentPage = module.id;
     const state = states.get(module.id);
-    /* sjtu-task-context */ taskReset(module.id);
+    /* sjtu-task-context */ if (module.id !== 'assistant' || enteringModule || force) taskReset(module.id);
     /* sjtu-task-autoplay-policy */
     autoplay ??= module.id === "assistant" && state.scene === "survey-story" && !reduced() && !state.manualRequested;
+    if (module.id === "assistant" && !enteringModule) autoplay = false;
     if (module.id === "overview") {autoplay = false;state.scene = "product-overview";}
     state.manualRequested = !autoplay;
     const token = ++sequence;
@@ -826,15 +931,21 @@ function resourceUrl(path){
     shell.querySelector(".story-page-next").disabled = false;
     /* sjtu-survey-animation-adapter */
     if (module.id === "assistant") {
-      let select=state.page.querySelector(".ai-demo-select");
-      if(!select){
-        const label=document.createElement("label");label.className="ai-demo-picker";label.textContent="AI 功能演示";
-        select=document.createElement("select");select.className="ai-demo-select";select.setAttribute("aria-label","选择 AI 功能演示");
-        for(const scene of module.scenes){const option=document.createElement("option");option.value=scene.id;option.textContent=scene.name||scene.title||scene.id;select.append(option);}
-        select.addEventListener("change",()=>{halt("切换场景，已停止旧操作",false);state.scene=select.value;activate(module,false,true);});
-        label.append(select);state.page.querySelector(".story-copy>p").after(label);
+      const artworks = state.scene === 'system-ai-artworks';
+      const headline = artworks ? '从对话到 Word 作品' : module.headline;
+      const description = artworks ? '阅读生成的 Word 正文，确认后再次打开作品，或发起文件下载。作品保存在隔离演示工作区。' : module.description;
+      const heading = state.page.querySelector('.story-copy h1,.story-copy h2');
+      if (heading && heading.getAttribute('aria-label') !== headline) {
+        heading.setAttribute('aria-label', headline); heading.replaceChildren();
+        for (const [index, letter] of Array.from(headline).entries()) {
+          if (letter === '\n') { heading.append(document.createElement('br')); continue; }
+          const part = document.createElement('span'); part.className = 'story-letter'; part.textContent = letter; part.setAttribute('aria-hidden', 'true'); part.style.setProperty('--story-letter-index', index); heading.append(part);
+        }
       }
-      select.value=state.scene;
+      state.page.querySelector('.story-copy>p').textContent = description;
+      const title = state.page.querySelector('.story-windowbar span');
+      if (title) title.textContent = artworks ? 'AI 对话到 Word 作品' : module.title;
+      state.page.querySelectorAll('.ai-demo-picker').forEach(picker => picker.remove());
     }
     const isSurvey=module.id==="assistant" && state.scene==="survey-story";
     if(isSurvey){
@@ -889,22 +1000,28 @@ function resourceUrl(path){
   function arbitrate(layoutOnly = false) {
     if (closed || document.hidden || !modules.length) return;
     const header = shell.querySelector(".story-header").getBoundingClientRect().height || (innerWidth <= 900 ? 60 : 72);
+    if (navigationTarget) {
+      const target = navigationPage(navigationTarget);
+      if (target && performance.now() - navigationStartedAt < (navigationRestoring ? 1400 : 1200)) {
+        if (Math.abs(target.getBoundingClientRect().top - header) > 3) {
+          if (navigationRestoring) scrollToPage(target);
+          else return;
+        }
+        // 历史恢复保留到 FLOW 转换锁结束；晚到的滚动先纠正位置再仲裁。
+        if (!navigationRestoring) {navigationTarget = null; clearTimeout(navigationTimer);}
+      } else {navigationTarget = null; navigationRestoring = false; clearTimeout(navigationTimer);}
+    }
     if (layoutOnly && active) {
       const box = states.get(active.id).page.getBoundingClientRect();
       const readingPoint = header + (innerHeight - header) * .35;
-      if (box.top <= readingPoint && box.bottom > readingPoint) {align();return;}
-    }
-    if (navigationTarget) {
-      const target = navigationTarget === "story-end" ? shell.querySelector(".story-footer") : navigationTarget === "welcome" ? shell.querySelector(".story-landing") : states.get(navigationTarget)?.page;
-      if (target && performance.now() - navigationStartedAt < 1200 && Math.abs(target.getBoundingClientRect().top - header) > 3) return;
-      navigationTarget = null; clearTimeout(navigationTimer);
+      if (box.top <= readingPoint && box.bottom > readingPoint) {syncPageHistory(active.id);align();return;}
     }
     if (landing) {
       const welcome = shell.querySelector(".story-landing").getBoundingClientRect();
       if (welcome.bottom > header + (innerHeight-header)*.55) {showLanding("welcome"); return;}
     }
     const end = shell.querySelector(".story-footer").getBoundingClientRect();
-    if (end.top < header + (innerHeight-header)*.35) { if (landing) {showLanding("story-end"); return;} if(active) halt("已到页尾",false); shell.querySelector(".story-position").textContent="完成"; shell.querySelector(".story-page-next").disabled=true; shell.querySelector(".story-page-prev").disabled=false; return; }
+    if (end.top < header + (innerHeight-header)*.35) { if (landing) {showLanding("story-end"); return;} if(active) halt("已到页尾",false); currentPage='story-end';syncPageHistory('story-end');shell.querySelector(".story-position").textContent="完成"; shell.querySelector(".story-page-next").disabled=true; shell.querySelector(".story-page-prev").disabled=false; return; }
     let candidate = null, best = -Infinity;
     for (const module of modules) {
       const state = states.get(module.id), box = state.slot.getBoundingClientRect();
@@ -914,27 +1031,71 @@ function resourceUrl(path){
       const score = ratio - distance * .3 + (active === module ? .14 : 0);
       if (ratio >= .42 && score > best) {candidate = module; best = score;}
     }
-    if (candidate) activate(candidate);
+    if (candidate) {activate(candidate);syncPageHistory(candidate.id);}
     else if (active) halt("滚离模块，演示已暂停", false);
   }
   function showLanding(id) {
     if (active) halt("已离开功能展示", false);
     currentPage = id; live.hidden = true; live.inert = true; frameDocument = null;
+    syncPageHistory(id);
     shell.querySelector(".story-position").textContent = (id === "welcome" ? "01" : String(modules.length+2).padStart(2,"0")) + " / " + (modules.length+2);
     shell.querySelector(".story-page-prev").disabled = id === "welcome";
     shell.querySelector(".story-page-next").disabled = id === "story-end";
     shell.querySelectorAll(".story-nav a").forEach(link => {if(link.hash === "#"+id)link.setAttribute("aria-current","page");else link.removeAttribute("aria-current");});
   }
-  function navigate(id) {
-    const target = id === "story-end" ? shell.querySelector(".story-footer") : id === "welcome" && landing ? shell.querySelector(".story-landing") : states.get(id)?.page;
+  let historyRestoration = null, navigationRestoring = false;
+  const previousScrollRestoration = history.scrollRestoration;
+  // 模块定位由运行时负责，避免浏览器在 popstate 后再恢复旧像素位置。
+  history.scrollRestoration = 'manual';
+  function navigationPage(id) {
+    return id === 'story-end' ? shell.querySelector('.story-footer') : id === 'welcome' && landing ? shell.querySelector('.story-landing') : states.get(id)?.page;
+  }
+  function scrollToPage(target, behavior = 'instant') {
+    const header = shell.querySelector('.story-header').getBoundingClientRect().height;
+    window.scrollTo({ top: Math.max(0, target.getBoundingClientRect().top + window.scrollY - header), left: window.scrollX, behavior });
+  }
+  function syncPageHistory(id, mode = 'replace') {
+    const url = new URL(location.href); url.hash = id;
+    const previous = history.state && typeof history.state === 'object' ? history.state : {};
+    const route = { page: id, scene: states.get(id)?.scene || null };
+    if (location.hash === url.hash && previous.sjtuStory?.page === route.page && previous.sjtuStory?.scene === route.scene) return;
+    const state = { ...previous, sjtuStory: route };
+    if (location.hash !== url.hash || historyRestoration && historyRestoration !== id + '|' + (route.scene || '')) historyRestoration = null;
+    if (mode === 'push' && location.hash !== url.hash) history.pushState(state, '', url.href);
+    else history.replaceState(state, '', url.href);
+  }
+  function restoreHistory() {
+    if (closed || !modules.length) return;
+    const id = location.hash.slice(1) || (landing ? 'welcome' : modules[0].id);
+    const module = modules.find(item => item.id === id);
+    if (!module && id !== 'story-end' && !(landing && id === 'welcome')) return;
+    const saved = history.state?.sjtuStory;
+    const scene = saved?.page === id && module?.scenes.some(item => item.id === saved.scene) ? saved.scene : states.get(id)?.scene || null;
+    const key = id + '|' + (scene || '');
+    if (historyRestoration === key) return;
+    historyRestoration = key;
+    if (module) {
+      const state = states.get(id); state.manualRequested = true;
+      if (scene && scene !== state.scene) {state.scene = scene;if (active === module) activate(module, false, true);}
+    }
+    navigate(id, { history: 'none', behavior: 'instant' });
+  }
+  function navigate(id, options = {}) {
+    const target = navigationPage(id);
     if (!target || closed) return;
+    if (options.history !== 'none') {historyRestoration = null;syncPageHistory(id, 'push');}
     /* sjtu-flow-chapter-control */
     window.__SJTU_FLOW__?.beginNavigation(id);
     navigationTarget=id; navigationStartedAt=performance.now(); clearTimeout(navigationTimer);
-    navigationTimer=setTimeout(()=>{navigationTarget=null;arbitrate();},1200);
+    navigationRestoring = options.history === 'none';
+    navigationTimer=setTimeout(()=>{
+      if (navigationRestoring) scrollToPage(target);
+      navigationTarget=null; navigationRestoring=false; arbitrate();
+    },navigationRestoring ? 1400 : 1200);
     if(active && active.id!==id)halt("切换模块，已停止旧操作",false);
-    const header=shell.querySelector(".story-header").getBoundingClientRect().height;
-    window.scrollTo({top:Math.max(0,target.getBoundingClientRect().top+window.scrollY-header),left:window.scrollX,behavior:reduced()?"instant":"smooth"});
+    // 先取消上一段 smooth，再定位新目标；快速 Back/Forward 不留下旧动画。
+    window.scrollTo({ top: window.scrollY, left: window.scrollX, behavior: 'instant' });
+    scrollToPage(target, options.behavior || (reduced()?"instant":"smooth"));
   }
   function nextPage(direction) {
     if (landing) {
@@ -1038,22 +1199,34 @@ function resourceUrl(path){
     }
     align(); onScroll();
   }
-  function interruptNavigation(){navigationTarget=null;clearTimeout(navigationTimer);}
+  function interruptNavigation(){navigationTarget=null;navigationRestoring=false;historyRestoration=null;clearTimeout(navigationTimer);}
   window.addEventListener("sjtu-flow-input",interruptNavigation);
   window.addEventListener("scroll",onScroll,{passive:true});
   window.addEventListener("resize",onResize,{passive:true});
+  window.addEventListener('hashchange', restoreHistory);
+  window.addEventListener('popstate', restoreHistory);
   // wheel 手势锁由 flow.js 统一持有，惯性不会解除正在进行的导航。
   // 窗口外 touch 控制章节，窗口内部始终隔离。
   document.addEventListener("visibilitychange",visibility);
   document.addEventListener("keydown",keydown);
   document.addEventListener("pointerdown",dismissMenu);
-  function cleanup() {/* sjtu-task-cleanup */taskDispose();closed=true;halt();window.__SJTU_SURVEY_STORY__?.cleanup();cancelAnimationFrame(scrollFrame);window.removeEventListener("scroll",onScroll);window.removeEventListener("resize",onResize);window.removeEventListener("wheel",interruptNavigation);window.removeEventListener("sjtu-flow-input",interruptNavigation);clearTimeout(navigationTimer);window.__SJTU_FLOW__?.cleanup();window.removeEventListener("touchstart",interruptNavigation);navigationTarget=null;clearInterval(timer);clearTimeout(readyTimer);clearTimeout(startupTimer);observer?.disconnect();resizer?.disconnect();manualCleanup();document.removeEventListener("visibilitychange",visibility);document.removeEventListener("keydown",keydown);document.removeEventListener("pointerdown",dismissMenu);document.documentElement.classList.remove("story-ready");window.removeEventListener("pagehide",pageHide);window.removeEventListener("pageshow",pageShow);}
+  function cleanup() {/* sjtu-task-cleanup */taskDispose();bfcachePage=null;history.scrollRestoration=previousScrollRestoration;closed=true;halt();window.__SJTU_SURVEY_STORY__?.cleanup();cancelAnimationFrame(scrollFrame);window.removeEventListener("scroll",onScroll);window.removeEventListener("resize",onResize);window.removeEventListener('hashchange',restoreHistory);window.removeEventListener('popstate',restoreHistory);window.removeEventListener("wheel",interruptNavigation);window.removeEventListener("sjtu-flow-input",interruptNavigation);clearTimeout(navigationTimer);window.__SJTU_FLOW__?.cleanup();window.removeEventListener("touchstart",interruptNavigation);navigationTarget=null;clearInterval(timer);clearTimeout(readyTimer);clearTimeout(startupTimer);observer?.disconnect();resizer?.disconnect();manualCleanup();document.removeEventListener("visibilitychange",visibility);document.removeEventListener("keydown",keydown);document.removeEventListener("pointerdown",dismissMenu);document.documentElement.classList.remove("story-ready");window.removeEventListener("pagehide",pageHide);window.removeEventListener("pageshow",pageShow);}
   /* sjtu-flow-page-restore */
+  let bfcachePage = null;
   function pageHide(event) {
     if (!event.persisted) {cleanup();return;}
+    const requested = location.hash.slice(1);
+    bfcachePage = navigationTarget || (navigationPage(requested) ? requested : active?.id || currentPage);
     halt();interruptNavigation();cancelAnimationFrame(scrollFrame);scrollFrame=0;
   }
-  function pageShow(event) {if (event.persisted && !closed) onResize();}
+  function pageShow(event) {
+    if (!event.persisted || closed || !bfcachePage) return;
+    const id = bfcachePage; bfcachePage = null;
+    const state = states.get(id); if (state) state.manualRequested = true;
+    viewportWidth = innerWidth; viewportHeight = innerHeight;
+    navigate(id, { history: 'none', behavior: 'instant' });
+    align(); arbitrate();
+  }
   window.addEventListener("pagehide",pageHide);
   window.addEventListener("pageshow",pageShow);
   const started = performance.now();
@@ -1354,8 +1527,6 @@ function resourceUrl(path){
       --story-base: 1280px; position: absolute; z-index: 3; overflow: hidden;
       border-radius: 0 0 12px 12px; background: #fff; pointer-events: auto;
     }
-    .story-live:not([hidden]) { animation: story-window-reveal 420ms var(--story-enter) both; }
-    @keyframes story-window-reveal { from { opacity: .001; } to { opacity: 1; } }
     .story-live[data-manual="true"] { pointer-events: auto; }
     .story-live[hidden] { display: none; }
     .story-live #root { width: var(--story-base); height: var(--story-preview-height, 792px); transform-origin: 0 0; }

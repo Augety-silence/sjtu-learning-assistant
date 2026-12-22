@@ -50,10 +50,14 @@
       tips: ['导入服务配置', '运行资料查询', '确认服务保留'],
     }
   };
+  const assistantTips = {
+    'survey-story': moduleCopy.assistant.tips,
+    'system-ai-artworks': ['预览 Word 正文', '确认并打开作品', '发起 Word 下载']
+  };
   const routes = [
-    { id: 'day', title: '学习一天', description: '从今天要学什么，看到安排、作业和通知。', steps: [['overview', '确认课程与资料入口', 'product-overview'], ['calendar', '补上一项个人计划', 'product-calendar-connect'], ['assignments', '读清要求并预演提交', 'product-assignments'], ['messages', '处理课程通知与回复', 'product-messages']] },
+    { id: 'day', title: '学习一天', description: '从今天要学什么，看到安排、作业和通知。', steps: [['overview', '确认课程与资料入口', 'product-overview'], ['calendar', '补上一项个人计划', 'product-calendar-connect'], ['assignments', '读清要求并预演提交', 'system-assignment-file'], ['messages', '处理课程通知与回复', 'system-mail-send']] },
     { id: 'reading', title: '资料到知识', description: '找到讲义，检索概念，再把复习资料整理好。', steps: [['materials', '打开课程讲义', 'product-materials'], ['knowledge', '搜索并定位相关段落', 'product-knowledge'], ['media', '对照字幕与课堂讲义', 'workflow-media-results'], ['cloud', '查看分享与同步', 'workflow-cloud-share']] },
-    { id: 'creation', title: 'AI 到作品', description: '先连接服务，再对照网页、查询资料和检查作品。', steps: [['settings', '查看 AI 与语音连接', 'system-settings-ai'], ['web', '在侧栏保留网页原文', 'system-ai-community-sidebar'], ['mcp', '了解工具与资料查询', 'system-ai-mcp'], ['assistant', '预览 AI 生成的 Word', 'system-ai-artworks']] }
+    { id: 'creation', title: 'AI 到作品', description: '先了解服务、网页与资料查询，再预览、确认并下载 Word 作品。', steps: [['settings', '查看 AI 与语音连接', 'system-settings-ai'], ['web', '在侧栏保留网页原文', 'system-ai-community-sidebar'], ['mcp', '了解工具与资料查询', 'system-ai-mcp'], ['assistant', '预览、确认并下载 Word', 'system-ai-artworks']] }
   ];
   const owned = [];
   const listeners = [];
@@ -83,9 +87,12 @@
     scheduleSync();
     return result === true;
   }
-  function taskEvidence(id, index) {
-    try { return api()?.taskSnapshot?.(id)?.tasks?.find(item => item.index === index); }
+  function taskContext(id) {
+    try { return api()?.taskSnapshot?.(id); }
     catch { return undefined; }
+  }
+  function taskEvidence(id, index) {
+    return taskContext(id)?.tasks?.find(item => item.index === index);
   }
   function paintTask(row) {
     row.item.dataset.status = row.status;
@@ -108,10 +115,30 @@
       paintTask(row);
     });
   }
+  function syncGuideScene(id, control, context = taskContext(id)) {
+    if (id !== 'assistant' || stopped || suspended) return;
+    const scene = context?.scene || api()?.snapshot().states.find(item => item.id === id)?.scene || 'survey-story';
+    if (control.scene === scene) return;
+    const changed = control.scene !== undefined;
+    control.scene = scene;
+    control.guide.dataset.exploreScene = scene;
+    const tips = assistantTips[scene] || moduleCopy.assistant.tips;
+    control.rows.forEach(row => {
+      row.generation++;
+      row.controller?.abort(); row.controller = null; row.pending = null;
+      row.checked = false; row.source = ''; row.status = 'idle'; row.message = '';
+      const revision = changed ? context?.tasks?.find(item => item.index === row.index)?.revision : undefined;
+      row.blockedRevision = revision; row.appliedRevision = revision;
+      row.label = tips[row.index]; row.labelNode.textContent = row.label;
+      paintTask(row);
+    });
+  }
   async function runTask(id, control, row) {
     const showcase = api();
     if (stopped || suspended || showcase?.snapshot().active !== id) return;
-    const previous = control.rows.map(item => item.pending).filter(Boolean);
+    syncGuideScene(id, control);
+    const scene = control.scene;
+    const previous = [...control.pendingTasks];
     stopTasks(control);
     if (typeof showcase.runTask !== 'function') {
       row.checked = false; row.source = '';
@@ -125,8 +152,11 @@
     try {
       await Promise.allSettled(previous);
       if (stopped || suspended || controller.signal.aborted || generation !== row.generation) return;
+      syncGuideScene(id, control);
+      if (scene !== control.scene || controller.signal.aborted || generation !== row.generation) return;
       if (showcase.snapshot().active !== id) { row.status = 'idle'; row.message = ''; return; }
       const result = await showcase.runTask(id, row.index, { signal: controller.signal });
+      syncGuideScene(id, control);
       if (stopped || suspended || controller.signal.aborted || generation !== row.generation) return;
       const evidence = taskEvidence(id, row.index);
       if (showcase.snapshot().active !== id) {
@@ -143,6 +173,7 @@
         row.message = typeof result?.message === 'string' && result.message ? result.message : '未确认完成，可以重试或在预览中手动操作。';
       }
     } catch (error) {
+      syncGuideScene(id, control);
       if (stopped || suspended || generation !== row.generation) return;
       const evidence = taskEvidence(id, row.index);
       if (evidence?.invalidated === true) {
@@ -174,6 +205,7 @@
     for (const [id, control] of controls) {
       const state = snapshot.states.find(item => item.id === id);
       if (!state) continue;
+      syncGuideScene(id, control);
       const isCurrent = snapshot.active === id;
       if (!isCurrent) stopTasks(control, '已停止操作，返回后可以重试。');
       control.rows.forEach(row => {
@@ -234,15 +266,20 @@
       check.setAttribute('aria-describedby', feedback.id);
       run.setAttribute('aria-describedby', feedback.id);
       item.append(check, label, run, feedback); list.append(item);
-      const row = { item, check, run, feedback, label: tip, index, checked: false, source: '', status: 'idle', message: '', generation: 0, controller: null, pending: null, blockedRevision: undefined, appliedRevision: undefined };
+      const row = { item, check, run, feedback, labelNode: label, label: tip, index, checked: false, source: '', status: 'idle', message: '', generation: 0, controller: null, pending: null, blockedRevision: undefined, appliedRevision: undefined };
       rows.push(row); paintTask(row);
       listen(check, 'click', () => {
+        syncGuideScene(module.id, controls.get(module.id));
         row.checked = !row.checked; row.source = 'manual'; row.status = row.checked ? 'complete' : 'idle';
         row.blockedRevision = taskEvidence(module.id, index)?.revision;
         row.message = row.checked ? '已手动标记完成。' : '';
         paintTask(row);
       });
-      listen(run, 'click', () => { row.pending = runTask(module.id, controls.get(module.id), row); });
+      listen(run, 'click', () => {
+        const control = controls.get(module.id), pending = runTask(module.id, control, row);
+        row.pending = pending; control.pendingTasks.add(pending);
+        pending.then(() => { control.pendingTasks.delete(pending); if (row.pending === pending) row.pending = null; });
+      });
     });
     container.querySelectorAll('.ai-demo-picker').forEach(picker => picker.remove());
     guide.append(heading, list);
@@ -250,7 +287,7 @@
     if (situation) { container.insertBefore(situation, next); owned.push(situation); }
     container.insertBefore(guide, next);
     owned.push(guide);
-    const control = { guide, container, rows };
+    const control = { guide, container, rows, pendingTasks: new Set() };
     controls.set(module.id, control);
   }
 
@@ -364,8 +401,11 @@
     showcase.modules.forEach(mountGuide);
     const welcome = shell.querySelector('.story-landing .download-copy');
     const closing = shell.querySelector('.story-footer .download-copy');
-    if (welcome) mountRoutes(welcome, false);
-    if (closing) { mountRoutes(closing, true); mountHelp(closing); }
+    if (welcome && !welcome.matches('[data-learning-scenes]') && !welcome.querySelector('[data-learning-scenes]')) mountRoutes(welcome, false);
+    if (closing) {
+      if (!closing.matches('[data-learning-scenes]') && !closing.querySelector('[data-learning-scenes]')) mountRoutes(closing, true);
+      mountHelp(shell.querySelector('.story-footer .download-channels') || closing);
+    }
     observer = new MutationObserver(scheduleSync);
     pickerObserver = new MutationObserver(removePickers);
     controls.forEach(control => pickerObserver.observe(control.container, { childList: true, subtree: true }));

@@ -38,6 +38,20 @@ jobs:
       - run: npm run build-storybook
       - name: 发布介绍首页并保留原组件库
         run: node ../website/scripts/assemble-site.mjs
+      - name: 验证资源完整性与按需加载
+        run: node --test ../website/scripts/optimize-story-resources.test.mjs ../website/scripts/split-font-resources.test.mjs
+      - name: 验证场景轮播、输入隔离与问卷动作
+        run: |
+          node ../website/scripts/verify-learning-scenes.mjs
+          node ../website/scripts/verify-flow-isolation.mjs
+          node ../website/scripts/verify-flow-dom-isolation.mjs
+          node ../website/scripts/verify-survey-actions.mjs
+          node ../website/scripts/verify-assistant-runtime-contracts.mjs
+          node ../website/scripts/verify-history-routing.mjs
+          node ../website/scripts/verify-particle-content.mjs
+          node ../website/scripts/verify-chapter-motion.mjs
+          node ../website/scripts/verify-boot-routing.mjs
+          node --test ../scripts/explore_scene_guide.test.mjs
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:

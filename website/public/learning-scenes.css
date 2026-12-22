@@ -1,0 +1,105 @@
+/* 主要功能相册：固定视口横向翻片，保留主站中性色与下载空间。 */
+[data-learning-scenes] > .learning-scenes {
+  --ls-ink: var(--story-ink, #171717); --ls-muted: #626262; --ls-line: #d7d7d7;
+  box-sizing: border-box; position: relative; width: 100%; min-width: 0;
+  height: 256px; max-height: 256px; margin-block: 24px 0;
+  overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain;
+  scrollbar-width: thin; scrollbar-color: #a0a0a0 transparent;
+  color: var(--ls-ink); font: inherit; font-size: var(--story-body-size, 16px); line-height: var(--story-body-leading, 24px);
+}
+.learning-scenes button, .learning-scenes .ls-view {
+  box-sizing: border-box; border: 0; margin: 0; padding: 0; background: transparent;
+  color: var(--ls-ink); font: inherit; text-decoration: none; cursor: pointer;
+  touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+}
+.learning-scenes .ls-preview {
+  position: relative; height: 192px; overflow: hidden; border: 0; border-radius: 14px;
+  background: rgba(255, 255, 255, .92); box-shadow: 0 8px 28px rgba(23, 23, 23, .045);
+}
+@supports ((backdrop-filter: blur(18px)) or (-webkit-backdrop-filter: blur(18px))) {
+  .learning-scenes .ls-preview {
+    background: rgba(255, 255, 255, .56);
+    -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
+  }
+}
+.learning-scenes .ls-track { display: flex; width: 100%; height: 100%; }
+.learning-scenes .ls-slide {
+  box-sizing: border-box; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  align-items: center; gap: 24px; flex: 0 0 100%; min-width: 0; height: 100%; padding: 20px;
+}
+.learning-scenes .ls-preview-copy { min-width: 0; max-height: 152px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.learning-scenes .ls-preview-kind { margin: 0 0 12px; color: var(--ls-ink); font-size: 24px; line-height: 32px; font-weight: 550; }
+.learning-scenes .ls-preview-text { margin: 0; color: var(--ls-muted); font-size: 16px; line-height: 26px; overflow-wrap: anywhere; }
+.learning-scenes .ls-mini {
+  position: relative; box-sizing: border-box; min-width: 0; height: 148px; padding: 16px;
+  overflow: hidden; background: rgba(255, 255, 255, .38); border: 0; border-radius: 10px;
+}
+.learning-scenes .ls-mini-title { max-height: 44px; overflow: auto; font-size: 15px; font-weight: 550; line-height: 22px; overflow-wrap: anywhere; }
+.learning-scenes .ls-mini-rows { display: grid; gap: 10px; margin-top: 12px; }
+.learning-scenes .ls-mini-row { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px; line-height: 20px; color: var(--ls-muted); }
+.learning-scenes .ls-mini-label { min-width: 0; overflow-wrap: anywhere; }
+.learning-scenes .ls-mini-mark { display: block; flex: 0 0 6px; height: 6px; border: 1px solid #999; border-radius: 50%; }
+.learning-scenes .ls-mini-bar { position: absolute; left: 16px; right: 16px; bottom: 8px; display: flex; align-items: center; gap: 3px; max-width: 220px; height: 12px; }
+.learning-scenes .ls-byte {
+  display: block; width: 4px; height: 8px; flex: 1 1 0; border-radius: 1px; background: #444;
+  animation: ls-byte-hop 1.25s cubic-bezier(.45, 0, .55, 1) infinite;
+  animation-delay: calc(var(--ls-byte-index, 0) * -150ms);
+}
+.learning-scenes[data-transition='sliding'] .ls-mini-bar { animation: ls-card-beat 400ms cubic-bezier(.22, 1, .36, 1) both; }
+.learning-scenes .ls-mini[data-layout='document'] { padding-left: 22px; }
+.learning-scenes .ls-mini[data-layout='document'] .ls-mini-mark { border: 0; height: 2px; border-radius: 0; background: #999; }
+.learning-scenes .ls-mini[data-layout='assignment'] .ls-mini-row:last-child { color: var(--ls-ink); }
+.learning-scenes .ls-mini[data-layout='calendar'] { background: repeating-linear-gradient(90deg, transparent 0, transparent calc(20% - 1px), rgba(23, 23, 23, .04) calc(20% - 1px), rgba(23, 23, 23, .04) 20%); }
+.learning-scenes .ls-mini[data-layout='calendar'] .ls-mini-title, .learning-scenes .ls-mini[data-layout='calendar'] .ls-mini-row { background: transparent; }
+.learning-scenes .ls-mini[data-layout='survey'] .ls-mini-mark { flex-basis: 10px; height: 10px; border-color: #555; }
+.learning-scenes .ls-mini[data-layout='search'] .ls-mini-title { border-bottom: 1px solid #d7d7d7; padding-bottom: 6px; }
+.learning-scenes .ls-mini[data-layout='media'] { color: var(--ls-ink); background: rgba(23, 23, 23, .035); }
+.learning-scenes .ls-mini[data-layout='media'] .ls-mini-row { color: var(--ls-muted); }
+.learning-scenes .ls-mini[data-layout='files'] .ls-mini-mark { flex-basis: 10px; height: 8px; border-radius: 1px; background: #eee; }
+.learning-scenes .ls-mini[data-layout='settings'] .ls-mini-mark { flex-basis: 20px; height: 10px; border-radius: 10px; background: #171717; border-color: #171717; }
+.learning-scenes .ls-detail { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; clip-path: inset(50%); overflow: hidden; }
+.learning-scenes .ls-detail[data-state='loading'] { width: auto; height: auto; inset: auto 0 52px; margin: 0; padding: 4px 8px; clip-path: none; background: #fff; color: var(--ls-ink); z-index: 2; }
+.learning-scenes .ls-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; min-height: 56px; padding-top: 6px; }
+.learning-scenes .ls-arrow { display: grid; place-items: center; width: 32px; min-width: 32px; height: 44px; border-radius: 4px; }
+.learning-scenes .ls-arrow svg { width: 18px; height: 18px; }
+.learning-scenes .ls-dots { display: flex; flex-wrap: wrap; align-items: center; max-width: 182px; }
+.story-shell .learning-scenes .ls-dot { display: grid; place-items: center; width: 14px; min-width: 14px; height: 44px; min-height: 44px; border-radius: 0; }
+.learning-scenes .ls-dot::after { content: ''; width: 4px; height: 4px; background: #aaa; border-radius: 50%; }
+.story-shell .learning-scenes .ls-dot[aria-current='true']::after { width: 12px; height: 4px; background: var(--ls-ink); border-radius: 3px; }
+.learning-scenes .ls-view { display: inline-flex; align-items: center; justify-content: flex-end; gap: 10px; margin-left: auto; min-height: 44px; padding-inline: 8px; font-weight: 550; white-space: nowrap; }
+.learning-scenes .ls-view::after { content: ''; width: 7px; height: 7px; border-top: 1px solid currentColor; border-right: 1px solid currentColor; transform: rotate(45deg); }
+.learning-scenes[data-visual='paused'] .ls-mini-bar, .learning-scenes[data-visual='paused'] .ls-byte { animation-play-state: paused; }
+.learning-scenes button:disabled { opacity: .6; cursor: default; }
+.learning-scenes button:focus-visible, .learning-scenes .ls-view:focus-visible { outline: 2px solid var(--ls-ink); outline-offset: -2px; }
+.learning-scenes ::selection { color: #fff; background: var(--ls-ink); }
+.learning-scenes button:active:not(:disabled), .learning-scenes .ls-view:active { transform: scale(.98); }
+@keyframes ls-byte-hop { 0%, 100% { transform: translateY(2px); opacity: .35; } 45% { transform: translateY(-3px); opacity: .75; } 70% { transform: translateY(0); opacity: .55; } }
+@keyframes ls-card-beat { 0%, 100% { transform: translateY(0); } 45% { transform: translateY(-4px); } }
+@media (hover: hover) and (pointer: fine) {
+  .story-shell .learning-scenes .ls-dot:hover { background: #eee; }
+  .learning-scenes .ls-arrow:hover, .learning-scenes .ls-view:hover { color: var(--ls-ink); background: #eee; }
+}
+@media (max-width: 760px) {
+  [data-learning-scenes] > .learning-scenes { height: 320px; max-height: 320px; margin-top: 16px; }
+  .learning-scenes .ls-preview { height: 244px; }
+  .learning-scenes .ls-slide { grid-template-columns: minmax(0, 1fr); grid-template-rows: 116px minmax(0, 1fr); gap: 14px; padding: 14px; }
+  .learning-scenes .ls-mini { height: 116px; padding: 12px; }
+  .learning-scenes .ls-mini-title { max-height: 22px; white-space: nowrap; }
+  .learning-scenes .ls-mini-rows { gap: 4px; margin-top: 6px; }
+  .learning-scenes .ls-preview-kind { font-size: 22px; line-height: 28px; margin-bottom: 4px; }
+  .learning-scenes .ls-preview-copy { max-height: 92px; }
+  .learning-scenes .ls-preview-text { line-height: 24px; }
+  .learning-scenes .ls-dots { max-width: 130px; }
+  .story-shell .learning-scenes .ls-dot { width: 10px; min-width: 10px; }
+  .learning-scenes .ls-controls { gap: 0; }
+  .learning-scenes .ls-view { order: 5; }
+}
+@media (max-height: 650px) and (min-width: 761px) {
+  [data-learning-scenes] > .learning-scenes { margin-top: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .learning-scenes .ls-mini-bar { animation: none; transform: none; }
+  .learning-scenes[data-transition='sliding'] .ls-mini-bar { animation: none; transform: none; }
+  .learning-scenes .ls-byte { animation: none; transform: none; opacity: .55; }
+  .learning-scenes button:active:not(:disabled), .learning-scenes .ls-view:active { transform: none; }
+}

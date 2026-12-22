@@ -56,7 +56,7 @@
   function insideDemo(event, doc) {
     if (doc !== document) return true;
     const path = event.composedPath?.() || [event.target];
-    return path.some(node => !!node?.closest?.('.story-demobox,.story-live'));
+    return path.some(node => !!node?.closest?.('.story-demobox,.story-live,[data-sjtu-input-isolation]'));
   }
   function isolate(event, doc, delta) {
     if (!canConsume(event.target, doc, delta) && event.cancelable) event.preventDefault();
@@ -87,6 +87,14 @@
     const editable = event.target.closest?.('input,textarea,select,[contenteditable]');
     let direction;
     if (dead || suspended || event.altKey || event.ctrlKey || event.metaKey || editable || event.defaultPrevented) return;
+    if (document.fullscreenElement) {
+      // 全屏控件保留自己的键盘事件；正文焦点也不能进入旧宿主的翻章处理。
+      if (['PageDown', 'PageUp', ' ', 'ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) &&
+          (event.target === document.body || event.target === document.documentElement || event.target.closest?.('.story-pagination'))) {
+        event.preventDefault(); event.stopPropagation();
+      }
+      return;
+    }
     // 预览和可滚动文案保留原生键盘阅读；到边缘也不穿透到下一章。
     direction = event.key === 'PageUp' || event.key === 'ArrowUp' || event.key === 'Home' || (event.key === ' ' && event.shiftKey) ? -1 : 1;
     if (['PageDown', 'PageUp', ' ', 'ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
@@ -154,7 +162,7 @@
   function discover() {
     let frame, pair;
     if (dead || suspended) return;
-    for (frame of document.querySelectorAll('.story-live iframe')) watch(frame);
+    for (frame of document.querySelectorAll('.story-live iframe,.story-demobox iframe,[data-sjtu-input-isolation] iframe')) watch(frame);
     for (pair of frames) if (!pair[0].isConnected) { pair[0].removeEventListener('load', pair[1]); frames.delete(pair[0]); }
     if (!pageId) pageId = ids().includes(window.location?.hash?.slice(1)) ? window.location.hash.slice(1) : nearest();
   }
@@ -178,7 +186,7 @@
   }
   function pageShow(event) { if (!event.persisted || dead) return; suspended = false; frames.forEach(loaded => loaded()); discover(); alignPage(); }
   window.__SJTU_FLOW__ = { cleanup, beginNavigation, snapshot: function () {
-    return { version: '20261217-flow-4', mode: 'chapters', demoIsolation: true, active: !dead && !suspended, suspended, page: pageId, target: targetId, locked: locked(), wheelGestureFired: wheelFired, wheelGestureOrigin: wheelOriginInside === null ? null : wheelOriginInside ? 'inside' : 'outside', wheelIdleMs: IDLE, threshold: THRESHOLD, documents: docs.size, frames: frames.size, ...counters, scrollY: window.scrollY };
+    return { version: '20261221-flow-5', mode: 'chapters', demoIsolation: true, active: !dead && !suspended, suspended, page: pageId, target: targetId, locked: locked(), wheelGestureFired: wheelFired, wheelGestureOrigin: wheelOriginInside === null ? null : wheelOriginInside ? 'inside' : 'outside', wheelIdleMs: IDLE, threshold: THRESHOLD, documents: docs.size, frames: frames.size, ...counters, scrollY: window.scrollY };
   } };
   window.addEventListener('pagehide', pageHide); window.addEventListener('pageshow', pageShow); window.addEventListener('scroll', onScroll, { passive: true }); window.addEventListener('resize', onResize, { passive: true }); window.addEventListener('keydown', keydown, true);
 }());
