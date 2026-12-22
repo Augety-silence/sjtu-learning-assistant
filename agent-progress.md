@@ -16,3 +16,47 @@
 - 多业务菜单恢复隐藏页面先present后mount；已有独立窗口保持独立，后台上下文不会抢前景。
 - PC 520ca60保持运行，所有待同步文件已与确定基线SHA核对，无未知覆盖冲突；v2.1.7公开发行尚不存在。
 - Windows仍未完成完整安装包，继续原生分阶段启动修复和新CI实证。
+
+## 2026-12-21 01:15 — 原会话口语预约取消完成
+
+- Mac候选_ip5j527：1618前端、2272后端及290子测试通过；完整构建和原生检查后安装PID28275。
+- 原用户会话dd8f4a7a/a94f4105/cf0a3fc8：原句查询→就这个吧→取消新单5049625，官方完整列表保留5049101。
+- 仅该单目标闭环已完成；多业务实测、知识案例及正式双端发行仍在进行。
+- db11a88补裸取消/否定/询问边界，Windows实际DACL与原生回归；PC112 focused通过1skip，新Windows50655401393待结果。
+- 下一步新候选完整门禁和安装，再测无编号取消与18项只读、多业务并行；最后正式2.1.7双端发布。
+
+## 2026-12-21 01:42 — 第二次预约取消与普通窗口缺陷
+
+- medps241 候选完整 gates/build/native 通过后正常安装，PID33975。
+- 原用户会话通过普通 assistant_chat_stream_start 保留原配置，完整日期时段原话成功新建5049638，再用“取消下”成功取消；独立官方完整回读保护5049101保持不变。
+- 长会话42条消息/21轨迹，重复详情超过本机250KB通道导致session读取零字节；本轮send尚未发出时已定位。新有界历史窗口/稳定分页及结构化超限补丁PC192项通过，原持久数据未删。
+- Group Project真实普通原话读取41页并给邮件提交/1月8日与清单；两个工具分页均ready，不再要求手动下载。
+- Windows db11源码Core、完整主程序/安装器、冻结frontend桥与MCP全部success，run50655401393；最终新增补丁仍需同commit正式CI。
+- 多业务普通原话失败证据保留：AI两次虚称页面/窗口成功，原生仅1主窗。后台transcription_cookie_snapshot创建活宿主但无states，multi_context.open误判已打开不发open；网页代理正在修真实生命周期与多业务口语目标继承/状态回读。
+- passive MD/字幕/ASR进度及5条优先停止样例PC103项通过；exam guard误伤否定/概念说明的修复和只读Mac窗口helperPC57项通过。
+- 下一步：合入多窗口及Windows真实双context检查，新候选完整门禁/安装，18项普通场景与原生窗口实测，最后2.1.7正式双端Release。未发布，未把局部通过当全部完成。
+
+
+## 2026-12-21 — 2.1.7 正式同 tag 替换与暂停
+
+<!-- release-2.1.7-replacement-310bfdaef56a-50705728540-1 -->
+- 状态：completed_paused；暂停额外代理迭代，没有新增定时代理任务。
+- 新提交：310bfdaef56a681b70b4adee0256fd1509ecc4f7；Release：https://github.com/Augety-silence/sjtu-learning-assistant/releases/tag/v2.1.7；run 50705728540 / attempt 1；6 success、2 skipped。
+- 正式十资产及五 sidecars 全部实下载验收，同 run 双端原生证明、持久旧备份和 completed 替换事务通过，新 tag/latest/正式说明及验收后资产稳定性通过。
+- full 原候选真实日志：6916 passed / 1514 subtests passed；生产/测试 tree 与新提交一致。仅 release.yml 精确拆步及 job 超时变化，完整本机测试仍属于原候选执行，新公开包来自新 CI。额外个人导出脚本 excluded_from_release：scripts/export_school_resume_code.py, website/public/story-resources.json.gz。
+- 必需语义案显式审阅通过：首次本人查单 1、项目 2、进度 1；旧六案在 qw_l9xfz 候选执行并按四个学业模块 SHA 复用；新公开三案单独绑定当前 runtime；未声称新公开包重跑旧六案。旧矩阵附加工具组不作为全部通过声明。
+- 新公开 Mac ZIP 安装 SHA 6b0a9cacbab9ab62b1efba5a73b881b4ba2eff608d410fcfe20fb17140022be6；安装后主程序 SHA fd5b21e0b1b92777b4c39a810b57dd746f7a3778fa43024e240ab60fde4884fb。安装后只读确认保护单保持、既有测试单已取消，并实测会议室和三上下文/双独立窗口；预约创建与取消的旧候选写入证据保留，未冒充新公开安装写入。安装报告确认原配置保留。
+- 校方转录仍 waiting，保持同一任务与一次上传，未声称转录完成；本地材料可读、AI 总结失败和校方暂无字幕分别记录。
+- 边界：Windows unsigned，下载信任未解决；Mac 未取得 Developer ID 或公证。Windows 本人校园账户及 200% DPI 未现场验证；Canvas401、未定位课程的下载/磁盘/同步结论保持未知，不声称全部业务成功。
+- 私有验收凭证：/Users/bytedance/Projects/sjtu-campus-services-2.1.7/worktrees/tomorrow-booking/evidence/night-iteration-20261221/replacement-release-split-preflight/public-final-binding/final-state.json；未发布原始用户证据；保留原用户文档、未提交修改和个人导出脚本，不提交或回退其他人的改动。
+
+## 2026-12-22 — 旧包进程残留修复与本地重装验收
+
+- 现象确认：PID 7938 的 argv 是 /Applications/SJTU Learning Assistant.app/...，但 lsof 实际可执行文件在 .SJTU Learning Assistant.app.backup-94e07.../ 下；安装器只按 bundleURL==target 检测，漏掉从 .backup-* 启动的旧进程，旧进程懒加载 PYZ 时按旧偏移读新二进制，产生 zlib.error: incorrect header check 与后续 _source_states 等 ImportError。
+- 正常退出：AppleScript quit（bundle id io.github.sjtu-learning-assistant），1 秒内退出，ps/lsof 扫描无残留，未使用 SIGKILL。
+- 安装器修复：update_installer 新增 macos_pid_executable（libproc proc_pidpath，ps 兜底）、macos_bundle_processes（target + 同目录 .backup-*/.update-* 包内进程）、stop_macos_bundle_processes（NSRunningApplication terminate→SIGTERM，超时抛错中止安装，不强制结束）、wait_macos_bundle_launch（核对运行进程路径与主程序 SHA）；atomic_install 在 macOS 真 bundle 上先停旧进程再换包，confirm_launch=True 时启动失败自动回滚；cleanup 删除后撤销 LaunchServices 登记。install_mainline_macos / install_school_resume_candidate_macos 改用共享检测，移除 SIGKILL 兜底，回执新增 stale_processes_closed/launched_pid/launched_main_sha256。
+- 测试：新增 5 项 StaleProcessGuard 用例；tests/ 全量 8312 passed、30 skipped、1523 subtests（8分10秒）；installer/update 相关 216 passed。
+- 新候选 yl4x83er：prepare/gates/build/native 四阶段通过（related 后端 142 用例、前端测试+lint+build、许可证、秘密扫描、签名、plist、bundle 内容/ffmpeg、启动/Office、窗口恢复、材料选择原生检查）。
+- 重装：backup c529275f...，新主程序 SHA b57367804070186d829ed308c5d851faceb20dbea76a35666b05066c5a6a875d，运行 PID 34171 路径为 /Applications/SJTU Learning Assistant.app/Contents/MacOS/...，lsof 无 .backup-* 引用，安装器自检 launched_main_sha256 与之一致。
+- 真实入口（重装后）：资料 Markdown 精准原句读到 SQL数据查询.pptx.md 原文并给出 SELECT 语法（31 秒、5 次工具调用、已读原 MD 全文）；交大云盘「我的分享」列表正常返回（只读，未新建/取消分享）。此前同一 build 系列已复测：资料 Markdown 根目录、云盘分享、PDF 预览加载（5 页文本层/搜索可用，页面画布在窗口截图中为空白，尚未归因）、记忆只读、日历只读、空间只读、人物检索、考试范围问答。
+- 未解决/待跟进：PDF 预览画布绘制与截图捕获需区分；每条回复会残留第二个“本轮执行详情”卡片停在等待模型响应；/Applications 下仍有 42 个 .backup-* 旧包与 LaunchServices 登记，需按既有清理入口回收。未写 DB、未新建分享、未做生产预约或日历写入，未发布。
