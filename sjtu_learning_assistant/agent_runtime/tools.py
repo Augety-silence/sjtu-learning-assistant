@@ -539,6 +539,8 @@ class ReadOnlyToolRegistry:
             return result, {'domain': args.get('domain'), 'has_query': bool(args.get('query'))}
         except UserMemoryError as error:
             raise AgentToolError(str(error)) from None
+        except (OSError, sqlite3.Error):
+            raise AgentToolError('个人记忆读取未完成，尚未核实已保存偏好。', category='execution', retryable=False) from None
 
     def definitions(self, allowed_tools: tuple[str, ...]) -> list[dict[str, Any]]:
         schemas: dict[str, tuple[str, dict[str, Any]]] = {
@@ -584,6 +586,29 @@ class ReadOnlyToolRegistry:
             if name in self._handlers
         ]
 
+    def _safe_memory_result(self, result):
+        """保留已知偏好字段名；值、未知key与嵌套凭据仍使用原脱敏器。"""
+        from ..user_memory import FIELDS
+        if (type(result) is not dict or result.get('source') != 'personal_memory'
+                or result.get('current_facts_verified') is not False
+                or type(result.get('items')) is not list):
+            return self.sanitizer(result)
+        keys, items = {}, []
+        for index, item in enumerate(result['items']):
+            row = dict(item) if type(item) is dict else item
+            if type(row) is dict:
+                domain, key = row.get('domain'), row.get('key')
+                if type(domain) is str and type(key) is str and key in FIELDS.get(domain, ()):
+                    keys[index] = row.pop('key')
+            items.append(row)
+        safe = self.sanitizer({**result, 'items': items})
+        if (type(safe) is dict and type(safe.get('items')) is list
+                and len(safe['items']) == len(items)):
+            for index, key in keys.items():
+                if type(safe['items'][index]) is dict:
+                    safe['items'][index]['key'] = key
+        return safe
+
     def execute(self, name: object, arguments: object, allowed_tools: tuple[str, ...]) -> ToolExecution:
         if type(name) is not str or name not in self._handlers:
             raise AgentToolError("未知工具。")
@@ -594,7 +619,8 @@ class ReadOnlyToolRegistry:
         except SQLAlchemyError:
             # loop 只捕获 AgentToolError；数据库锁/损坏不应让整轮对话失败。
             raise AgentToolError("本地数据库暂时不可用，请稍后重试。", category="execution") from None
-        result = self.sanitizer(result)
+        result = (self._safe_memory_result(result) if name == 'recall_user_memory'
+                  else self.sanitizer(result))
         if name.startswith('shuiyuan_'):
             result = _bounded_shuiyuan_payload(result)
         result = _bounded_payload(result, offset=arg_summary.get("offset", 0))

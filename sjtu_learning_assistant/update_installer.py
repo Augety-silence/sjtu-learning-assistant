@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import ctypes
+import hashlib
 import json
 import os
 import plistlib
 import posixpath
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -215,6 +217,156 @@ def parent_alive(pid: int) -> bool:
         return True
 
 
+_MACOS_LIBPROC = None
+
+
+def _macos_libproc():
+    """惰性加载 libproc；不可用时退回 ps 解析。"""
+    global _MACOS_LIBPROC
+    if _MACOS_LIBPROC is None:
+        try:
+            library = ctypes.CDLL('/usr/lib/libproc.dylib', use_errno=True)
+            library.proc_pidpath.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_uint32]
+            library.proc_pidpath.restype = ctypes.c_int
+        except (OSError, AttributeError):
+            library = False
+        _MACOS_LIBPROC = library
+    return _MACOS_LIBPROC
+
+
+def macos_pid_executable(pid: int) -> str | None:
+    """取进程当前真实可执行文件路径；bundle 被改名后仍返回改名后的路径。"""
+    library = _macos_libproc()
+    if library:
+        buffer = ctypes.create_string_buffer(4096)
+        if library.proc_pidpath(int(pid), buffer, len(buffer)) > 0:
+            return buffer.value.decode('utf-8', 'replace')
+        return None
+    try:
+        output = subprocess.run(['/bin/ps', '-o', 'comm=', '-p', str(int(pid))], check=True,
+                                capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return output or None
+
+
+def macos_bundle_processes(target: Path) -> list[dict[str, object]]:
+    """列出可执行文件属于 target 或同目录旧包/暂存包的进程。
+
+    仅按 target 路径匹配会漏掉安装器改名后仍在运行的 ``.backup-*`` 旧进程，
+    这些进程会继续按旧 TOC 偏移打开新二进制，产生 zlib/ImportError 链。
+    """
+    if sys.platform != 'darwin':
+        return []
+    try:
+        parent = target.parent.resolve()
+    except OSError:
+        return []
+    try:
+        listing = subprocess.run(['/bin/ps', '-axo', 'pid=,comm='], check=True, capture_output=True,
+                                 text=True, timeout=10).stdout.splitlines()
+    except (OSError, subprocess.SubprocessError):
+        return []
+    prefix = str(parent / target.name) + '/'
+    found: list[dict[str, object]] = []
+    for line in listing:
+        parts = line.strip().split(None, 1)
+        if len(parts) != 2 or not parts[0].isdigit():
+            continue
+        if target.name not in parts[1]:
+            continue
+        pid = int(parts[0])
+        path = macos_pid_executable(pid) or parts[1]
+        executable = Path(path)
+        try:
+            resolved = executable.resolve()
+        except OSError:
+            continue
+        if parent not in resolved.parents:
+            continue
+        bundle = None
+        for ancestor in resolved.parents:
+            if ancestor.parent == parent:
+                bundle = ancestor.name
+                break
+        if not bundle or not (bundle == target.name or bundle.startswith('.' + target.name + '.')):
+            continue
+        found.append(dict(pid=pid, executable=str(executable), bundle=bundle))
+    return found
+
+
+def _macos_terminate(pid: int) -> None:
+    """先请 GUI 正常退出，再退回 SIGTERM；绝不使用 SIGKILL。"""
+    try:
+        from AppKit import NSRunningApplication
+        application = NSRunningApplication.runningApplicationWithProcessIdentifier_(int(pid))
+        if application is not None and application.terminate():
+            return
+    except Exception:
+        pass
+    try:
+        os.kill(int(pid), signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+
+
+def stop_macos_bundle_processes(target: Path, *, timeout: float = 30.0,
+                                terminate=None) -> dict[str, object]:
+    """正常结束 target 与旧包内的进程并等待退出；超时抛错，由调用方中止安装。"""
+    running = macos_bundle_processes(target)
+    if not running:
+        return dict(stopped=[], waited=0.0)
+    request = terminate or _macos_terminate
+    started = time.monotonic()
+    for item in running:
+        request(int(item['pid']))
+    while macos_bundle_processes(target):
+        if time.monotonic() - started >= timeout:
+            raise UpdateServiceError('旧版本仍在运行，安装已中止；当前安装包和配置都没有改动。')
+        time.sleep(.2)
+    return dict(stopped=[item['pid'] for item in running],
+                waited=round(time.monotonic() - started, 1))
+
+
+def _sha256_file(path: Path) -> str:
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def macos_bundle_executable(bundle: Path) -> Path | None:
+    """返回真实 macOS 包的主程序路径；非 bundle 路径返回 None。"""
+    try:
+        info = plistlib.loads((bundle / 'Contents/Info.plist').read_bytes())
+    except (OSError, plistlib.InvalidFileException):
+        return None
+    name = info.get('CFBundleExecutable')
+    if not isinstance(name, str) or Path(name).name != name:
+        return None
+    binary = bundle / 'Contents/MacOS' / name
+    return binary if binary.is_file() else None
+
+
+def wait_macos_bundle_launch(target: Path, *, expected_sha256: str | None = None,
+                             timeout: float = 30.0) -> dict[str, object]:
+    """确认新包自身在运行且摘要正确，避免把旧包进程误判为启动成功。"""
+    binary = macos_bundle_executable(target)
+    if binary is None:
+        raise UpdateServiceError('新版本安装包不完整，已恢复原安装。')
+    deadline = time.monotonic() + timeout
+    while True:
+        running = [item for item in macos_bundle_processes(target)
+                   if item['bundle'] == target.name
+                   and str(item['executable']) == str(binary)]
+        if running:
+            digest = _sha256_file(binary)
+            if expected_sha256 and digest != expected_sha256:
+                raise UpdateServiceError('新版本主程序与安装包不一致，已恢复原安装。')
+            return dict(pid=running[0]['pid'], executable=str(binary), sha256=digest)
+        if time.monotonic() >= deadline:
+            raise UpdateServiceError('新版本启动未确认，已恢复原安装。')
+        time.sleep(.2)
+
+
 def _rename_package(source: Path, destination: Path) -> None:
     """等待 WebView2 子进程释放短暂文件锁，权限错误立即返回。"""
     deadline = time.monotonic() + 30
@@ -229,13 +381,28 @@ def _rename_package(source: Path, destination: Path) -> None:
             time.sleep(.2)
 
 
-def atomic_install(staged: Path, target: Path, launch) -> Path:
-    """保留旧包；替换或重启失败时恢复，绝不改动资料/配置。"""
+def atomic_install(staged: Path, target: Path, launch, *, confirm_launch: bool = False) -> Path:
+    """保留旧包；替换或重启失败时恢复，绝不改动资料/配置。
+
+    macOS 上先正常退出 target 与同目录旧包内的进程：bundle 被改名后旧进程仍按
+    原路径懒加载 PYZ，会在新二进制里按旧偏移解压失败（zlib incorrect header）。
+    ``confirm_launch`` 用于真实启动安装包的调用方：启动后核对运行进程的路径与主程序摘要。
+    """
+    guard = sys.platform == 'darwin' and macos_bundle_executable(target) is not None
+    expected = None
+    if guard:
+        staged_binary = macos_bundle_executable(staged)
+        if staged_binary is None:
+            raise UpdateServiceError('新版安装包缺少主程序，安装已中止。')
+        stop_macos_bundle_processes(target)
+        expected = _sha256_file(staged_binary)
     backup = target.with_name('.' + target.name + '.backup-' + uuid.uuid4().hex)
     _rename_package(target, backup)
     try:
         _rename_package(staged, target)
         launch(target)
+        if guard and confirm_launch:
+            wait_macos_bundle_launch(target, expected_sha256=expected)
     except Exception:
         if target.exists():
             _rename_package(target, staged)
@@ -295,10 +462,21 @@ def cleanup_macos_install_backups(target: Path) -> dict[str, object]:
                 retained.append(str(candidate))
                 continue
             shutil.rmtree(candidate)
+            _unregister_macos_bundle(candidate)
             deleted.append(str(candidate))
         except Exception:
             retained.append(str(candidate))
     return result
+
+
+def _unregister_macos_bundle(bundle: Path) -> None:
+    """尽力撤销旧包的 LaunchServices 登记，避免 open 再次解析到已删除的旧包。"""
+    helper = ('/System/Library/Frameworks/CoreServices.framework/Frameworks/'
+              'LaunchServices.framework/Support/lsregister')
+    try:
+        subprocess.run([helper, '-u', str(bundle)], check=False, capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 def apply_update(manifest: Path) -> int:

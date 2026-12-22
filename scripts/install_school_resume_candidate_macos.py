@@ -27,7 +27,10 @@ def main():
         parser.error('候选主程序摘要已改变')
     target = Path('/Applications/SJTU Learning Assistant.app')
     from sjtu_learning_assistant import __version__
-    from sjtu_learning_assistant.update_installer import validate_macos_bundle, atomic_install
+    from sjtu_learning_assistant.update_installer import (
+        validate_macos_bundle, atomic_install, macos_bundle_processes,
+        stop_macos_bundle_processes, wait_macos_bundle_launch,
+    )
     validate_macos_bundle(bundle, target, __version__)
     from AppKit import NSWorkspace
     from Foundation import NSRunLoop, NSDate
@@ -41,6 +44,8 @@ def main():
     deadline = time.monotonic()+60
     while running() and time.monotonic() < deadline: time.sleep(.2)
     if running(): raise RuntimeError('应用仍在正常保存，保留现有安装，未强制结束')
+    # 安装目录与 .backup-* 旧包内的进程一并正常退出；超时中止安装。
+    closed = stop_macos_bundle_processes(target, timeout=60)
     staged = target.with_name('.SJTU Learning Assistant.school-resume-'+uuid4().hex+'.app')
     shutil.copytree(bundle, staged, symlinks=True)
     validate_macos_bundle(staged, target, __version__)
@@ -56,10 +61,15 @@ def main():
             else: stable = None
             time.sleep(.25)
         raise RuntimeError('安装后未能确认稳定启动，将恢复旧包')
-    backup = atomic_install(staged, target, launch)
+    backup = atomic_install(staged, target, launch, confirm_launch=True)
+    launched = wait_macos_bundle_launch(
+        target, expected_sha256=hashlib.sha256((bundle/'Contents/MacOS/SJTU Learning Assistant').read_bytes()).hexdigest(),
+        timeout=60)
     report = dict(installed=True, target=str(target), backup=str(backup),
         version=__version__, executable_sha256=hashlib.sha256((target/'Contents/MacOS/SJTU Learning Assistant').read_bytes()).hexdigest(),
-        pids=tuple(app.processIdentifier() for app in running()), normal_shutdown=True)
+        pids=tuple(app.processIdentifier() for app in running()), normal_shutdown=True,
+        stale_processes_closed=len(closed['stopped']), launched_pid=launched['pid'],
+        launched_executable=launched['executable'], launched_main_sha256=launched['sha256'])
     (evidence/'installation.json').write_text(json.dumps(report, ensure_ascii=False, indent=2))
     print(json.dumps(report, ensure_ascii=False))
 

@@ -3,9 +3,7 @@ from pathlib import Path
 import argparse
 import hashlib
 import json
-import os
 import plistlib
-import signal
 import subprocess
 import sys
 import time
@@ -36,7 +34,8 @@ def main():
         parser.error('需要唯一的已验证安装 ZIP。')
     sys.path.insert(0, str(args.repo))
     from sjtu_learning_assistant.update_installer import (
-        atomic_install, cleanup_macos_install_backups, prepare_package, validate_macos_bundle,
+        atomic_install, cleanup_macos_install_backups, macos_bundle_processes, prepare_package,
+        stop_macos_bundle_processes, validate_macos_bundle, wait_macos_bundle_launch,
     )
     from AppKit import NSWorkspace
     from Foundation import NSDate, NSRunLoop
@@ -49,50 +48,29 @@ def main():
     staged = prepare_package(packages[0], target, version, job)
     identity = plistlib.loads((target / 'Contents/Info.plist').read_bytes())['CFBundleIdentifier']
     projects = Path.home() / 'Projects'
-    paths = {target}
-    apps = []
-    for app in NSWorkspace.sharedWorkspace().runningApplications():
-        if app.bundleIdentifier() != identity or not app.bundleURL():
-            continue
-        path = Path(str(app.bundleURL().path()))
-        if path == target or path.is_relative_to(projects):
-            paths.add(path)
-            apps.append(app)
 
-    def processes():
-        expected = {str(path / 'Contents/MacOS/SJTU Learning Assistant') for path in paths}
-        lines = subprocess.check_output(['/bin/ps', '-axo', 'pid=,comm='], text=True).splitlines()
+    def development_instances():
+        """同 bundle identifier 的开发工作副本；不属于安装目标，但会抢占启动。"""
+        pump_events(.1)
         result = []
-        for line in lines:
-            parts = line.strip().split(None, 1)
-            if len(parts) == 2 and parts[1] in expected:
-                result.append(int(parts[0]))
+        for app in NSWorkspace.sharedWorkspace().runningApplications():
+            if app.bundleIdentifier() != identity or not app.bundleURL() or app.isTerminated():
+                continue
+            path = Path(str(app.bundleURL().path()))
+            if path != target and path.is_relative_to(projects):
+                result.append((app, path))
         return result
 
-    before = processes()
-    for app in apps:
+    before = macos_bundle_processes(target)
+    for app, _ in development_instances():
         app.terminate()
-    deadline = time.monotonic() + 15
-    while processes() and time.monotonic() < deadline:
-        time.sleep(.2)
-    for pid in processes():
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
-    deadline = time.monotonic() + 5
-    while processes() and time.monotonic() < deadline:
-        time.sleep(.2)
-    for pid in processes():
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-    deadline = time.monotonic() + 5
-    while processes() and time.monotonic() < deadline:
-        time.sleep(.1)
-    if processes():
-        raise RuntimeError('主线进程未退出，保留当前安装。')
+    # 正常退出安装目录与 .backup-* 旧包内的进程；超时则中止，绝不强制结束。
+    closed = stop_macos_bundle_processes(target, timeout=30)
+    deadline = time.monotonic() + 30
+    while development_instances() and time.monotonic() < deadline:
+        pump_events(.2)
+    if development_instances():
+        raise RuntimeError('开发副本仍在运行，安装已中止；当前安装包未改动。')
 
     def launch(path):
         subprocess.run(['/usr/bin/open', str(path)], check=True)
@@ -102,18 +80,13 @@ def main():
             pump_events(.25)
             visible = any(app.bundleURL() and str(app.bundleURL().path()) == str(path)
                           for app in NSWorkspace.sharedWorkspace().runningApplications())
-            if visible and processes():
+            running = [item for item in macos_bundle_processes(target) if item['bundle'] == target.name]
+            if visible and running:
                 stable_since = stable_since or time.monotonic()
                 if time.monotonic() - stable_since >= 3:
                     return
             else:
                 stable_since = None
-        # 回退前先关闭失败的新进程，避免 open 被残余实例接管。
-        for pid in processes():
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
         raise RuntimeError('主线应用启动未确认，恢复旧包。')
 
     try:
@@ -121,18 +94,22 @@ def main():
     except Exception:
         subprocess.run(['/usr/bin/open', str(target)], check=True)
         raise
-    backup = atomic_install(staged, target, launch)
+    backup = atomic_install(staged, target, launch, confirm_launch=True)
     validate_macos_bundle(target, backup, version)
-    extra = [str(app.bundleURL().path()) for app in NSWorkspace.sharedWorkspace().runningApplications()
-             if app.bundleIdentifier() == identity and app.bundleURL()
-             and str(app.bundleURL().path()) != str(target)]
     with packages[0].open('rb') as stream:
         digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+    built_digest = hashlib.sha256((new / 'Contents/MacOS/SJTU Learning Assistant').read_bytes()).hexdigest()
+    # 安装后再次按 target 包内进程核对路径与主程序摘要，防止把旧包进程当成新包。
+    launched = wait_macos_bundle_launch(target, expected_sha256=built_digest, timeout=30)
+    extra = [str(path) for _, path in development_instances()]
     cleanup = (cleanup_macos_install_backups(target) if not extra else
                dict(deleted=[], retained=[str(backup)], error='仍有其他应用实例，未清理历史备份。'))
     receipt = dict(ok=not extra, version=version, installation=str(target),
                    backup=str(backup) if backup.exists() else None, backup_cleanup=cleanup,
-                   previous_processes_closed=len(before), extra_instances_running=len(extra),
+                   previous_processes_closed=len(before), stale_processes_closed=len(closed['stopped']),
+                   stale_processes_waited=closed['waited'], extra_instances_running=len(extra),
+                   launched_pid=launched['pid'], launched_executable=launched['executable'],
+                   launched_main_sha256=launched['sha256'], built_main_sha256=built_digest,
                    startup_self_test='passed', user_configuration_replaced=False,
                    github_upload_enabled=True, zip_sha256=digest, profile_preparation=profile)
     report_path.write_text(json.dumps(receipt, ensure_ascii=False, indent=2))

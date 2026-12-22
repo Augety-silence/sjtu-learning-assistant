@@ -515,3 +515,81 @@ class InstallBackupCleanupTests(unittest.TestCase):
         self.assertEqual([str(candidate)], result['retained'])
         self.assertEqual([], result['deleted'])
         self.assertEqual(1, opened.call_count)
+
+
+class StaleProcessGuardTests(unittest.TestCase):
+    """安装前必须清掉从 .backup-* 旧包运行的进程，且超时不得强制结束。"""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.target = self.root / 'SJTU Learning Assistant.app'
+        self.staged = self.root / ('.' + self.target.name + '.update-' + 'b' * 32 + '.app')
+        for bundle, payload in ((self.target, b'old-binary'), (self.staged, b'new-binary')):
+            (bundle / 'Contents/MacOS').mkdir(parents=True)
+            (bundle / 'Contents/MacOS/SJTU Learning Assistant').write_bytes(payload)
+            (bundle / 'Contents/Info.plist').write_bytes(plistlib.dumps(dict(
+                CFBundleExecutable='SJTU Learning Assistant',
+                CFBundleIdentifier='edu.sjtu.synthetic',
+            )))
+        (self.target / 'old.txt').write_text('preserved')
+        (self.staged / 'new.txt').write_text('ready')
+        self.backup = self.root / ('.' + self.target.name + '.backup-' + '9' * 32)
+        self.backup_executable = str(self.backup / 'Contents/MacOS/SJTU Learning Assistant')
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_process_running_from_backup_bundle_is_detected(self):
+        listing = '  901 /Applications/.SJTU Learning Assistant.app.backup-9/Contents/MacOS/SJTU Learning Assistant\n'
+        completed = type('Result', (), dict(stdout=listing))()
+        with patch.object(update_installer.subprocess, 'run', return_value=completed), \
+                patch.object(update_installer, 'macos_pid_executable', return_value=self.backup_executable):
+            found = update_installer.macos_bundle_processes(self.target)
+        self.assertEqual([901], [item['pid'] for item in found])
+        self.assertEqual('.' + self.target.name + '.backup-' + '9' * 32, found[0]['bundle'])
+
+    def test_install_quits_stale_process_before_replacing_bundle(self):
+        target_binary = str(self.target / 'Contents/MacOS/SJTU Learning Assistant')
+        stale = dict(pid=901, executable=self.backup_executable, bundle=self.backup.name)
+        launched = dict(pid=902, executable=target_binary, bundle=self.target.name)
+        terminated = []
+        with patch.object(update_installer, 'macos_bundle_processes',
+                          side_effect=[[stale], [], [launched]]), \
+                patch.object(update_installer, '_macos_terminate',
+                             side_effect=terminated.append):
+            backup = atomic_install(self.staged, self.target, lambda _: None)
+        self.assertEqual([901], terminated)
+        self.assertEqual('preserved', (backup / 'old.txt').read_text())
+        self.assertEqual('ready', (self.target / 'new.txt').read_text())
+
+    def test_install_aborts_without_killing_when_stale_process_ignores_quit(self):
+        stale = dict(pid=901, executable=self.backup_executable, bundle=self.backup.name)
+        with patch.object(update_installer, 'macos_bundle_processes', return_value=[stale]), \
+                patch.object(update_installer, '_macos_terminate') as terminate, \
+                patch.object(update_installer.time, 'monotonic', side_effect=[0, 31]), \
+                patch.object(update_installer.os, 'kill') as kill, \
+                patch.object(update_installer.time, 'sleep'):
+            with self.assertRaises(UpdateServiceError):
+                atomic_install(self.staged, self.target, lambda _: None)
+        terminate.assert_called_once_with(901)
+        kill.assert_not_called()
+        self.assertTrue((self.target / 'old.txt').is_file())
+        self.assertTrue((self.staged / 'new.txt').is_file())
+
+    def test_launch_confirmation_rejects_process_from_replaced_binary(self):
+        stale_backup = dict(pid=901, executable=self.backup_executable, bundle=self.backup.name)
+        with patch.object(update_installer, 'macos_bundle_processes', return_value=[stale_backup]), \
+                patch.object(update_installer.time, 'monotonic', side_effect=[0, 31]), \
+                patch.object(update_installer.time, 'sleep'):
+            with self.assertRaises(UpdateServiceError):
+                update_installer.wait_macos_bundle_launch(self.target, timeout=30)
+
+    def test_launch_confirmation_reports_pid_and_digest(self):
+        target_binary = str(self.target / 'Contents/MacOS/SJTU Learning Assistant')
+        running = dict(pid=902, executable=target_binary, bundle=self.target.name)
+        digest = hashlib.sha256((self.target / 'Contents/MacOS/SJTU Learning Assistant').read_bytes()).hexdigest()
+        with patch.object(update_installer, 'macos_bundle_processes', return_value=[running]):
+            result = update_installer.wait_macos_bundle_launch(self.target, expected_sha256=digest, timeout=30)
+        self.assertEqual(902, result['pid'])
+        self.assertEqual(digest, result['sha256'])

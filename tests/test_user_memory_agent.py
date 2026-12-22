@@ -95,13 +95,39 @@ def test_personal_recall_is_read_only_and_profile_bound(tmp_path):
 
 
 def test_failed_memory_storage_does_not_hallucinate_saved_state(tmp_path):
-    class BrokenStore:
+    class BrokenStore(UserMemoryStore):
+        def __init__(self, root):
+            super().__init__(root)
+            self.calls = []
+        def recall(self, query, **kwargs):
+            self.calls.append((query, dict(kwargs)))
+            # 通过真实 recall -> list 路径触发磁盘失败，保留实际读取尝试。
+            return super().recall(query, **kwargs)
         def list(self, **kwargs):
-            raise OSError('disk unavailable')
+            raise OSError('disk unavailable: /private/local-user/personal-memory.sqlite3')
+        def update(self, *args, **kwargs):
+            pytest.fail('只看记忆不能写入偏好')
+        observe = clear = delete = set_enabled = update
+    class NoCampus:
+        def call(self, *args, **kwargs):
+            pytest.fail('记忆读取失败不能查询本人预约或校园API')
     engine = create_engine('sqlite://')
     try:
-        result = run(make_loop(engine, BrokenStore()), '查看我的记忆')
-        assert result.status == 'failed' and '未完成' in result.content
-        assert not result.tool_runs
+        baseline = UserMemoryStore(tmp_path)
+        baseline.update('library', 'seat', 'LB2-M-030')
+        before = baseline.list(include_expired=True)
+        broken = BrokenStore(tmp_path)
+        result = run(make_loop(engine, broken, NoCampus()), '查看我的记忆')
+        assert result.status == 'failed' and '无法确认' in result.content
+        assert broken.calls == [('查看我的记忆', dict(domain=None, limit=12))]
+        assert len(result.tool_runs) == 1
+        receipt = result.tool_runs[0]
+        assert receipt['tool_name'] == 'recall_user_memory' and receipt['status'] == 'rejected'
+        assert receipt['result_summary']['category'] == 'execution'
+        assert receipt['result_summary']['retryable'] is False
+        assert '未完成' in receipt['result_summary']['error']
+        assert all(secret not in str(result) for secret in ('disk unavailable', '/private/local-user'))
+        assert all(claim not in result.content for claim in ('已记住', '已预约', '已取消', 'LB2-M-030'))
+        assert baseline.list(include_expired=True) == before
     finally:
         engine.dispose()

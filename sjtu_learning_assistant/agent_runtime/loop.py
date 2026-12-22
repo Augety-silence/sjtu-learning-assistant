@@ -1742,9 +1742,11 @@ class AgentLoop:
         question = self._followup_question(messages, user_text)
         from ..memory_learning import memory_command, memory_context, location_question
         from ..user_memory import UserMemoryError
+        from .memory_read_scope import memory_read_requested
         personal_memory = getattr(self.tools, 'user_memory', None)
         memory_notes = ''
-        if personal_memory is not None:
+        # 当前只读偏好问句独立处理，不先补位置、学习新偏好或查询官网预约。
+        if personal_memory is not None and not memory_read_requested(user_text):
             try:
                 command = memory_command(personal_memory, user_text)
             except (UserMemoryError, OSError, sqlite3.Error):
@@ -1776,6 +1778,9 @@ class AgentLoop:
         def turn_scope(history, text, raw_text=None):
             from .calendar_workflow import calendar_create_plan, calendar_status_requested
             from .library_space_scope import library_space_query_requested
+            current_text = raw_text if raw_text is not None else text
+            if memory_read_requested(current_text):
+                return TurnScope('memory_read', current_text)
             public_scope = resolve_turn_scope(history, text)
             if public_scope.web_only and public_scope.exact_subject:
                 return public_scope
@@ -1832,6 +1837,8 @@ class AgentLoop:
         user_history = [m for m in messages if m.get('role') == 'user' and isinstance(m.get('content'), str)]
         baseline_allowed = self.preset.allowed_tools
         def route_tools(value):
+            if value.kind == 'memory_read':
+                return tuple(n for n in baseline_allowed if n == 'recall_user_memory')
             if value.kind == 'library_space':
                 return tuple(n for n in baseline_allowed if n == 'campus_facilities_query')
             if value.kind == 'calendar_status':
@@ -1927,7 +1934,7 @@ class AgentLoop:
             return AgentResult(content, None, status, 0, tuple(browser_runs))
         effective_question = scope.query if scope.web_only or personal_memory is not None else self._followup_question(messages, user_text)
         time_hint = self._time_hint()
-        selected_system = self.core_prompt[:SYSTEM_MESSAGE_CHAR_BUDGET - 4000] if scope.web_only or scope.kind in {'campus_web', 'campus_survey', 'campus_facilities', 'calendar', 'calendar_status', 'library_space'} else self.system_prompt
+        selected_system = self.core_prompt[:SYSTEM_MESSAGE_CHAR_BUDGET - 4000] if scope.web_only or scope.kind in {'campus_web', 'campus_survey', 'campus_facilities', 'calendar', 'calendar_status', 'library_space', 'memory_read'} else self.system_prompt
         if scope.kind == 'knowledge_progress':
             selected_system = _KNOWLEDGE_PROGRESS_GUIDANCE + '\n' + selected_system
         if scope.kind == 'shuiyuan_read':
@@ -2010,7 +2017,7 @@ class AgentLoop:
                 or scope.kind in {'assignment_read', 'course_list', 'material_read'} or scope.kind == 'configuration' and configuration_fact_question(effective_question)):
             # 独立课程问题只把当前问题交给模型；完整用户历史仍用于接续和账本。
             conversation_tail = [{'role': 'user', 'content': effective_question}]
-        if scope.kind in {'calendar', 'calendar_status', 'library_space'} or scope.kind == 'campus_facilities' and _library_short_reserve_target(scope.query, self._local_now()):
+        if scope.kind in {'calendar', 'calendar_status', 'library_space', 'memory_read'} or scope.kind == 'campus_facilities' and _library_short_reserve_target(scope.query, self._local_now()):
             # 原messages、完整用户历史和持久会话均保留；发给模型的临时上下文只带
             # 已由用户原文唯一定位的当前任务，避免反复失败回复挤满消息预算。
             conversation_tail = [{'role': 'user', 'content': user_text}]
@@ -2020,7 +2027,7 @@ class AgentLoop:
         reserved = min(caller_chars, max(0, SYSTEM_MESSAGE_CHAR_BUDGET - 6000))
         # 通用说明不能先占满 system，使新任务连课程定位都没有空间。
         # 保留调用方上下文和至少 6000 字符说明，基础查询共享最多 4000 字符。
-        prefetch_enabled = not scope.web_only and scope.kind not in {'mcp_configuration', 'office', 'calendar', 'calendar_status', 'library_space'}
+        prefetch_enabled = not scope.web_only and scope.kind not in {'mcp_configuration', 'office', 'calendar', 'calendar_status', 'library_space', 'memory_read'}
         prefetch_reserved = min(MAX_PREFETCH_TOOL_CHARS, max(0, SYSTEM_MESSAGE_CHAR_BUDGET - caller_chars - 6000)) if prefetch_enabled else 0
         base_limit = SYSTEM_MESSAGE_CHAR_BUDGET - reserved - prefetch_reserved
         if len(base_system) > base_limit:
@@ -2246,7 +2253,7 @@ class AgentLoop:
                 user_history.append({'role': 'user', 'content': change['content']})
             # 运行中短接续使用与新一轮相同的用户历史锚定，不退回全库工具。
             new_question = self._followup_question(user_history, changes[-1]['content'])
-            if personal_memory is not None:
+            if personal_memory is not None and not memory_read_requested(changes[-1]['content']):
                 try:
                     from .facilities_intent import library_confirmation_requested, library_current_instruction
                     latest = changes[-1]['content']
@@ -2478,7 +2485,7 @@ class AgentLoop:
                 if self.clock() - started > timeout_limit:
                     return finish("智能体执行超时，已有证据和补充消息已保存，请继续发送。", None, "timeout", step - 1)
                 from .facilities_intent import library_booking_lookup_requested, library_requested_booking_ids
-                if scope.kind in {'calendar', 'calendar_status', 'library_space'}:
+                if scope.kind in {'calendar', 'calendar_status', 'library_space', 'memory_read'}:
                     completion = {'content': '', 'tool_calls': []}
                     candidate_mode = False
                     break
@@ -2664,6 +2671,19 @@ class AgentLoop:
             if read_answer_recoveries and tool_calls:
                 return finish(read_answer_partial + '\n\n（本轮答案恢复未完成；已读资料保留，'
                     '新增工具调用未执行。）', None, 'failed', step)
+            if scope.kind == 'memory_read':
+                from .memory_read_scope import memory_read_workflow_call
+                planned_memory = memory_read_workflow_call(scope.query, runs, conversation,
+                    read_start=library_read_start)
+                if planned_memory and planned_memory[0] in {'memory_read_completed', 'memory_read_failed'}:
+                    return finish(planned_memory[1]['content'], None,
+                        'completed' if planned_memory[0] == 'memory_read_completed' else 'failed', step)
+                if planned_memory and planned_memory[0] in allowed_tools and planned_memory[0] in self.tools.names:
+                    name, arguments = planned_memory
+                    tool_calls = [dict(id=f'memory-read-workflow-{step}', type='function', function=dict(
+                        name=name, arguments=json.dumps(arguments, ensure_ascii=False)))]
+                else:
+                    return finish('本轮个人记忆读取能力不可用，尚未核实已保存偏好。', None, 'failed', step)
             if scope.kind in {'calendar', 'calendar_status'}:
                 from .calendar_workflow import calendar_workflow_call, calendar_status_workflow_call
                 planned_calendar = (calendar_status_workflow_call(scope.query, runs, conversation, read_start=library_read_start)
