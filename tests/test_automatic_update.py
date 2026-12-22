@@ -543,7 +543,8 @@ class StaleProcessGuardTests(unittest.TestCase):
     def test_process_running_from_backup_bundle_is_detected(self):
         listing = '  901 /Applications/.SJTU Learning Assistant.app.backup-9/Contents/MacOS/SJTU Learning Assistant\n'
         completed = type('Result', (), dict(stdout=listing))()
-        with patch.object(update_installer.subprocess, 'run', return_value=completed), \
+        with patch.object(update_installer.sys, 'platform', 'darwin'), \
+                patch.object(update_installer.subprocess, 'run', return_value=completed), \
                 patch.object(update_installer, 'macos_pid_executable', return_value=self.backup_executable):
             found = update_installer.macos_bundle_processes(self.target)
         self.assertEqual([901], [item['pid'] for item in found])
@@ -554,8 +555,9 @@ class StaleProcessGuardTests(unittest.TestCase):
         stale = dict(pid=901, executable=self.backup_executable, bundle=self.backup.name)
         launched = dict(pid=902, executable=target_binary, bundle=self.target.name)
         terminated = []
-        with patch.object(update_installer, 'macos_bundle_processes',
-                          side_effect=[[stale], [], [launched]]), \
+        with patch.object(update_installer.sys, 'platform', 'darwin'), \
+                patch.object(update_installer, 'macos_bundle_processes',
+                             side_effect=[[stale], [], [launched]]), \
                 patch.object(update_installer, '_macos_terminate',
                              side_effect=terminated.append):
             backup = atomic_install(self.staged, self.target, lambda _: None)
@@ -565,7 +567,8 @@ class StaleProcessGuardTests(unittest.TestCase):
 
     def test_install_aborts_without_killing_when_stale_process_ignores_quit(self):
         stale = dict(pid=901, executable=self.backup_executable, bundle=self.backup.name)
-        with patch.object(update_installer, 'macos_bundle_processes', return_value=[stale]), \
+        with patch.object(update_installer.sys, 'platform', 'darwin'), \
+                patch.object(update_installer, 'macos_bundle_processes', return_value=[stale]), \
                 patch.object(update_installer, '_macos_terminate') as terminate, \
                 patch.object(update_installer.time, 'monotonic', side_effect=[0, 31]), \
                 patch.object(update_installer.os, 'kill') as kill, \
