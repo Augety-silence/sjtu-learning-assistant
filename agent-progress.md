@@ -76,3 +76,14 @@
 - 验证：后端 8323 passed / 30 skipped / 1523 subtests；前端 198 套件 1666 项；`tsc -b` 与 biome 通过；官网资源与场景脚本 8+7 项通过。
 - 已删除 5 条已合并远端分支（prefetch-summary a60b272、sso-210 a85901b、library-interface 48915a6、wiki-retrieval cce4d92、skill-market 22746f4），本地分支保留可回溯。
 - tag `v2.1.7` 仍指 0206a38 且已包含在 main 内；Latest 发行与 10 个资产未改动。
+## 2026-12-22 — 按 main 最新提交重新发布 2.1.7
+
+同 tag 再替换一次，资产换成 main `da7f2dd` 的构建（含官网场景轮播、站点资源外链化、PDF 字体测试修正）。
+
+- run 50999380777：initialize / release-checks / windows-preflight / macos-release / windows-release 全 success，publish-release failure。
+- 失败原因：apply 先强推 tag 0206a38→da7f2dd 成功，紧接着的身份回读拿到旧值触发 rollback；rollback 又被 GitHub 拒绝（App token 无 `workflows` 权限回推含 `.github/workflows/product-showcase.yml` 变更的 ref），事务停在 `restore_failed`，affected 为空、十个资产与说明均未被改动。
+- 二次尝试 `gh run rerun --failed` 不可行：artifact 名带 `run_attempt`，重跑后按 `-2` 找 `-1` 的候选，直接报缺少原生证据。
+- 处置：用同一 CI 产物（attempt 1 的 mac/win 证据包与 mac zip），本地逐项核对 sidecar 摘要后整体替换十个资产，source.zip 由 `git archive da7f2dd` 现场生成；API 复核 digest 与本地一致，说明改为新源码/新 run/新 SHA。
+- 新资产 SHA-256：dmg 95047e37…、macOS zip 90b0512f…、source ebf93aa1…、Windows Setup 35d4d382…、portable 392db980…。
+- 本机换装该发布包：主程序 SHA `744bd4e8cf2d5af487b97500c35b34cfbc5e567679d2586bc2618ab2064fd5dd`，PID 58730，`lsof` 无 `.backup-*` 引用，desktop.log 无新增 WARNING/ERROR。
+- 待修：发布工作流的 tag 身份回读需容忍 API 读后写延迟；artifact 命名带 attempt 使 rerun 无法复用同一 run 产物。
