@@ -1110,7 +1110,14 @@ class CampusBrowser:
             source = Path(__file__).with_name(source_name).read_text(encoding='utf-8')
             def facilities_completed(result, error):
                 current_url = self.web.URL()
-                current_host = urlsplit(str(current_url.absoluteString())).hostname if current_url else ''
+                current_address = urlsplit(str(current_url.absoluteString())) if current_url else None
+                current_host = current_address.hostname if current_address else ''
+                if (arguments.get('operation') == 'facilities_request' and site == 'library_space'
+                        and self.navigation_generation != navigation and not self.stopping and not self.clearing
+                        and self.session_generation == generation and self.site == site
+                        and current_address and current_address.scheme == 'https' and current_host == allowed_host):
+                    reply({'error': '图书馆空间页面导航已变化，请重新读取。',
+                           'category': 'navigation_changed', 'retryable': True}); return
                 if self.stopping or self.clearing or self.session_generation != generation or self.navigation_generation != navigation or self.site != site or current_host != allowed_host:
                     reply({'error': '校园会话或页面已变化，请重新读取。', 'category': 'cancelled'}); return
                 if error is not None:

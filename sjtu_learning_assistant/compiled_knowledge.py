@@ -453,7 +453,7 @@ class CompiledKnowledge:
             raise CompiledKnowledgeError("知识文件不是 UTF-8 Markdown。") from None
 
     @scoped_reads
-    def search(self, query: object = "", source_id: object = "", offset: object = 0, limit: object = 20, folder: object = "", term_id: object = "", course_id: object = "", direct_children: object = False) -> dict:
+    def search(self, query: object = "", source_id: object = "", offset: object = 0, limit: object = 20, folder: object = "", term_id: object = "", course_id: object = "", direct_children: object = False, filename: object = "") -> dict:
         from sjtu_learning_assistant.course_scope import validate_scope
         try:
             validate_scope(term_id, [course_id] if course_id else None)
@@ -463,6 +463,11 @@ class CompiledKnowledge:
             raise CompiledKnowledgeError("知识课程范围无效。") from None
         if type(query) is not str or len(query) > 160 or "\x00" in query or type(source_id) is not str or len(source_id) > 128:
             raise CompiledKnowledgeError("知识搜索参数无效。")
+        if (type(filename) is not str or len(filename) > 255
+                or filename and (query or len(filename) <= 3 or not filename.casefold().endswith('.md')
+                    or any(ord(character) < 32 for character in filename)
+                    or '/' in filename or '\\' in filename or ':' in filename or filename in {'.', '..'})):
+            raise CompiledKnowledgeError("知识文件名必须是准确 Markdown 文件名，不能同时查询正文。")
         if type(folder) is not str or len(folder) > 1024 or "\\" in folder or "\x00" in folder or PurePosixPath(folder).is_absolute() or ".." in PurePosixPath(folder).parts:
             raise CompiledKnowledgeError("知识文件夹参数无效。")
         if type(direct_children) is not bool:
@@ -488,6 +493,8 @@ class CompiledKnowledge:
                 continue
             if (term_id and doc.get("term_id") != term_id) or (course_id and doc.get("course_id") != course_id):
                 continue
+            if filename and PurePosixPath(doc['relative_path']).name.casefold() != filename.casefold():
+                continue
             hit, snippet, passages, match_count = 0, "", [], 0
             if needle:
                 try:
@@ -507,7 +514,7 @@ class CompiledKnowledge:
                     issues.append(str(exc))
                     continue
             matches.append({**doc, "match_offset": hit, "snippet": snippet,
-                            "match_kind": "body" if passages else ("metadata" if needle else "catalog"),
+                            "match_kind": "filename" if filename else "body" if passages else ("metadata" if needle else "catalog"),
                             "match_count": match_count, "passages": passages})
         matches.sort(key=lambda doc: (natural_path_key(doc["folder"]),
             natural_path_key(doc.get("title") or PurePosixPath(doc["relative_path"]).name), doc["source_id"], doc["id"]))
@@ -535,7 +542,8 @@ class CompiledKnowledge:
         return {"items": matches[offset:end], "count": len(matches), "next_offset": end if end < len(matches) else None,
                 "folders": sorted(folders.values(), key=lambda entry: (natural_path_key(entry["path"]), entry["source_id"])),
                 "issues": list(dict.fromkeys(issues)), "truncated": truncated,
-                "search_scope": "markdown_body_and_metadata" if needle else "catalog",
+                "search_scope": "markdown_filename" if filename else "markdown_body_and_metadata" if needle else "catalog",
+                **({"filename": filename} if filename else {}),
                 "query_terms": list(terms), "query_mode": "any_literal_term",
                 "coverage_note": "仅检索本地可读 MD；未编译、未下载或超出预算的原课件不在本次正文搜索范围内。"}
 

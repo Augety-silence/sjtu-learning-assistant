@@ -6,9 +6,9 @@ from types import SimpleNamespace
 import pytest
 
 from sjtu_learning_assistant.agent_runtime import AgentLoop, AgentPreset, ReadOnlyToolRegistry
-from sjtu_learning_assistant.agent_runtime.knowledge_route import KnowledgeRoute
+from sjtu_learning_assistant.agent_runtime.knowledge_route import KnowledgeRoute, explicit_md_filename
 from sjtu_learning_assistant.agent_runtime.tools import AgentToolError
-from sjtu_learning_assistant.compiled_knowledge import CompiledKnowledge
+from sjtu_learning_assistant.compiled_knowledge import CompiledKnowledge, CompiledKnowledgeError
 from test_wiki_retrieval_route import Client, call
 
 
@@ -38,6 +38,104 @@ def route_for(question=QUESTION, *, observed=True):
     if observed:
         route.observe('browse_knowledge_wiki', dict(SCOPE, page_id='map'), map_page())
     return route
+
+
+def filename_result(*identities, **changes):
+    return dict(filename='SQL数据查询.pptx.md', search_scope='markdown_filename',
+        count=len(identities), next_offset=None, issues=[], truncated=False,
+        items=[dict(SCOPE, id=identity, source_id='automatic-courses', title='SQL数据查询.pptx.md',
+                    course_name='数据库原理与系统', match_kind='filename') for identity in identities], **changes)
+
+
+def discovery_route():
+    route = KnowledgeRoute(TOOLS)
+    route.bind_target(QUESTION)
+    route.observe('list_courses', {}, dict(items=[dict(SCOPE, name='数据库原理与系统')]))
+    route.observe('browse_knowledge_wiki', {},
+        dict(items=[dict(SCOPE, course='数据库原理与系统', page_id=MAP_ID, status='partial', documents=[])]))
+    return route
+
+
+def test_exact_filename_discovery_precedes_scoped_map_without_guessing_course():
+    route = discovery_route()
+    assert route.next_explicit_md_call() == ('search_compiled_knowledge',
+        dict(filename='SQL数据查询.pptx.md', offset=0, limit=20))
+    route.observe('search_compiled_knowledge', dict(filename='SQL数据查询.pptx.md'), filename_result(MD_ID))
+    assert route.next_explicit_md_call() == ('browse_knowledge_wiki', SCOPE)
+    assert not route.sources and not route.reads
+
+
+def test_same_named_documents_only_locate_one_scope_and_do_not_admit_either_id():
+    route = discovery_route()
+    route.observe('search_compiled_knowledge', dict(filename='SQL数据查询.pptx.md'),
+                  filename_result(MD_ID, 'b' * 32))
+    assert route.next_explicit_md_call() == ('browse_knowledge_wiki', SCOPE)
+    assert not route.sources
+    with pytest.raises(AgentToolError):
+        route.guard('read_compiled_knowledge', dict(document_id=MD_ID))
+
+
+@pytest.mark.parametrize('changes', [dict(truncated=True), dict(context_truncated=True),
+    dict(next_offset=1), dict(issues=['目录不可访问']), dict(error='未执行'), dict(count=2),
+    dict(filename='另一个.md'), dict(search_scope='markdown_body_and_metadata')])
+def test_incomplete_or_unverified_filename_result_stops_discovery(changes):
+    route = discovery_route()
+    result = filename_result(MD_ID)
+    result.update(changes)
+    route.observe('search_compiled_knowledge', dict(filename='SQL数据查询.pptx.md'), result)
+    assert route.next_explicit_md_call() is None
+    assert not route.sources
+
+
+@pytest.mark.parametrize('item_change', [dict(term_id='term:27', course_id='95028'),
+    dict(id='not-an-id'), dict(title='类似SQL查询.pptx.md'), dict(match_kind='body'), dict(source_id='')])
+def test_filename_discovery_rejects_cross_scope_and_non_exact_metadata(item_change):
+    route = discovery_route()
+    result = filename_result(MD_ID, 'b' * 32)
+    result['items'][1].update(item_change)
+    route.observe('search_compiled_knowledge', dict(filename='SQL数据查询.pptx.md'), result)
+    assert route.next_explicit_md_call() is None
+    assert not route.sources
+
+
+def test_discovery_confirms_missing_course_from_metadata_once_before_wiki():
+    route = KnowledgeRoute(TOOLS)
+    route.bind_target(QUESTION)
+    route.observe('search_compiled_knowledge', dict(filename='SQL数据查询.pptx.md'), filename_result(MD_ID))
+    expected = dict(term_id='term:30', query='数据库原理与系统', limit=50)
+    assert route.next_explicit_md_call() == ('list_courses', expected)
+    route.observe('list_courses', expected, dict(items=[]))
+    assert route.next_explicit_md_call() is None
+
+
+def test_filename_discovery_respects_explicit_different_term():
+    route = discovery_route()
+    route.bind_target('term:27 ' + QUESTION)
+    route.observe('search_compiled_knowledge', dict(filename='SQL数据查询.pptx.md'), filename_result(MD_ID))
+    assert route.next_explicit_md_call() is None
+    assert not route.sources
+
+
+@pytest.mark.parametrize('question', ['上海交大 魏煊是谁', '看看 SQL',
+    '解释 SQL数据查询.pptx.md 和另一个.pptx.md。', '解释“SQL数据查询.pptx.md”和 另一个.pptx.md。',
+    '课程资料 ../SQL.pptx.md', '课程资料 sub/SQL.pptx.md', '课程资料 C:SQL.pptx.md'])
+def test_filename_discovery_never_guesses_from_topics_paths_or_multiple_names(question):
+    assert explicit_md_filename(question) == ''
+    route = route_for(question)
+    assert route.next_explicit_md_call() is None
+
+
+def test_quoted_exact_filename_with_spaces_is_preserved():
+    assert explicit_md_filename('读取课程资料“SQL 数据查询.pptx.md”，SELECT 是啥？') == 'SQL 数据查询.pptx.md'
+
+
+@pytest.mark.parametrize('arguments', [dict(filename='另一个.pptx.md'),
+    dict(filename='SQL数据查询.pptx.md', query='SELECT'), dict(filename='SQL数据查询.pptx.md', offset=20),
+    dict(filename='SQL数据查询.pptx.md', course_id='95027'),
+    dict(filename='SQL数据查询.pptx.md', source_id='automatic-courses')])
+def test_metadata_filename_guard_cannot_be_repurposed_as_unscoped_body_search(arguments):
+    with pytest.raises(AgentToolError):
+        route_for().guard('search_compiled_knowledge', arguments)
 
 
 @pytest.mark.parametrize('arguments', [dict(document_id=MD_ID, max_chars=6000), dict(SCOPE, document_id=MD_ID, max_chars=6000)])
@@ -117,6 +215,21 @@ def test_explicit_file_name_cannot_be_satisfied_by_a_different_md(question):
     route.observe('read_compiled_knowledge', {}, dict(SCOPE, id=MD_ID, title='另一个课件.pptx.md',
         read_status='ready', text=body, offset=0, total_chars=len(body), next_offset=None, content_sha256=MD_HASH))
     assert not route.reads and route.missing() and not route.complete_for_answer()
+
+
+def test_explicit_md_request_excluding_original_never_reads_original_course_file():
+    route = route_for()
+    with pytest.raises(AgentToolError) as rejected:
+        route.guard('read_course_file_text', dict(source_id='original-sql'))
+    assert rejected.value.category == 'knowledge_route'
+    assert not route.reads
+
+
+@pytest.mark.parametrize('question', ['数据库原理与系统 SELECT 是啥',
+    '对比 SQL数据查询.pptx.md 和原来的 pptx，读取两份资料。'])
+def test_original_course_read_without_explicit_exclusion_is_preserved(question):
+    route = route_for(question)
+    route.guard('read_course_file_text', dict(source_id='original-sql'))
 
 
 def test_explicit_read_plan_requires_one_observed_scope_and_one_source():
@@ -206,6 +319,210 @@ def explicit_corpus(tmp_path):
     registry = ReadOnlyToolRegistry(None, compiled_knowledge=knowledge)
     registry._handlers['list_courses'] = lambda args: (dict(items=[dict(SCOPE, name='数据库原理与系统', term='2026-2027 Fall')], next_offset=None), args)
     return registry, identity, navigation, archive
+
+
+def test_actual_compiled_filename_lookup_preserves_identity_without_reading_body(explicit_corpus):
+    registry, identity, navigation, archive = explicit_corpus
+    knowledge = registry.compiled_knowledge
+    knowledge._text = lambda *args: pytest.fail('准确文件名目录查询不应读取正文')
+    result = knowledge.search(filename='SQL数据查询.pptx.md', limit=20)
+    assert result['count'] == 1 and result['next_offset'] is None
+    assert result['search_scope'] == 'markdown_filename' and not result['issues']
+    assert result['items'][0]['id'] == identity
+    assert result['items'][0]['match_kind'] == 'filename'
+    assert result['items'][0]['term_id'] == SCOPE['term_id']
+    assert result['items'][0]['course_id'] == SCOPE['course_id']
+    assert not result['items'][0]['snippet'] and not result['items'][0]['passages']
+
+
+def test_filename_directory_counts_duplicates_across_all_metadata_before_paging(explicit_corpus):
+    registry, identity, navigation, archive = explicit_corpus
+    knowledge = registry.compiled_knowledge
+    catalog = knowledge._catalog()
+    document = catalog[1][0]
+    knowledge._catalog = lambda: (catalog[0], [document, dict(document, id='b' * 32,
+        term_id='term:27', course_id='95028')], catalog[2], catalog[3])
+    knowledge._text = lambda *args: pytest.fail('文件名分页不应读正文')
+    result = knowledge.search(filename='SQL数据查询.pptx.md', limit=1)
+    assert result['count'] == 2 and len(result['items']) == 1 and result['next_offset'] == 1
+    following = knowledge.search(filename='SQL数据查询.pptx.md', limit=1, offset=1)
+    assert following['count'] == 2 and following['next_offset'] is None
+    assert {result['items'][0]['term_id'], following['items'][0]['term_id']} == {'term:30', 'term:27'}
+
+
+@pytest.mark.parametrize('filename', ['../SQL.pptx.md', 'sub/SQL.pptx.md', 'sub\\SQL.md',
+    'C:SQL.md', '.md', 'SQL.pptx', 'SQL\x00.md', 'x' * 256 + '.md', None, 3])
+def test_exact_filename_lookup_rejects_paths_invalid_names_and_non_strings(explicit_corpus, filename):
+    registry, *_ = explicit_corpus
+    with pytest.raises(CompiledKnowledgeError):
+        registry.compiled_knowledge.search(filename=filename)
+
+
+def test_exact_filename_lookup_cannot_also_request_body_search(explicit_corpus):
+    registry, *_ = explicit_corpus
+    with pytest.raises(CompiledKnowledgeError):
+        registry.compiled_knowledge.search(filename='SQL数据查询.pptx.md', query='SELECT')
+
+
+def test_explicit_filename_prefetch_reads_md_before_model_requests_excluded_original(explicit_corpus):
+    registry, identity, navigation, archive = explicit_corpus
+    before = {str(path): path.read_bytes() for path in archive.rglob('*') if path.is_file()}
+    original_calls = []
+    registry._handlers['read_course_file_text'] = lambda args: original_calls.append(args)
+    client = Client([call('read_course_file_text', source_id='original-sql'),
+                     dict(content='SELECT 从表中读取记录。WHERE 可以筛选记录。')])
+    preset = AgentPreset('test', '测试', '', (*TOOLS, 'read_course_file_text'), '')
+    result = AgentLoop(client, registry, preset).run([dict(role='user', content=QUESTION)],
+        user_text=QUESTION, max_tokens=500, temperature=0)
+    assert result.status == 'completed'
+    assert not original_calls
+    assert 'SELECT 从表中读取记录' in json.dumps(client.requests[0], ensure_ascii=False)
+    reads = [row for row in result.tool_runs if row['tool_name'] == 'read_compiled_knowledge']
+    assert len(reads) == 1 and reads[0]['status'] == 'ok'
+    assert reads[0]['arguments_summary']['document_id'] == identity
+    assert reads[0]['result_summary']['returned_chars'] == reads[0]['result_summary']['total_chars'] == 3199
+    rejected = [row for row in result.tool_runs if row['tool_name'] == 'read_course_file_text']
+    assert len(rejected) == 1 and rejected[0]['status'] == 'rejected'
+    assert before == {str(path): path.read_bytes() for path in archive.rglob('*') if path.is_file()}
+
+
+def test_real_sentence_skips_global_prefetch_and_reads_exact_md_before_one_model_call(explicit_corpus):
+    registry, identity, navigation, archive = explicit_corpus
+    knowledge = registry.compiled_knowledge
+    browse = knowledge.wiki
+    def scoped_browse(**args):
+        assert args.get('term_id') == SCOPE['term_id']
+        assert args.get('course_id') == SCOPE['course_id']
+        return browse(**args)
+    knowledge.wiki = scoped_browse
+    def targeted_courses(args):
+        assert args == dict(term_id='term:30', query='数据库原理与系统', limit=50)
+        return dict(items=[dict(SCOPE, name='数据库原理与系统')], next_offset=None), args
+    registry._handlers['list_courses'] = targeted_courses
+    registry._handlers['get_material_tree'] = lambda args: pytest.fail('明确 MD 不应预取全局资料树')
+    registry._handlers['read_course_file_text'] = lambda args: pytest.fail('明确 MD 不应读取原 PPTX')
+    before = {str(path): path.read_bytes() for path in archive.rglob('*') if path.is_file()}
+    client = Client([dict(content='SELECT 从表中读取记录。WHERE 可以筛选记录。')])
+    preset = AgentPreset('test', '测试', '', (*TOOLS, 'get_material_tree', 'read_course_file_text'), '')
+    result = AgentLoop(client, registry, preset).run([dict(role='user', content=QUESTION)],
+        user_text=QUESTION, max_tokens=500, temperature=0)
+    assert result.status == 'completed' and result.steps == 1 and len(client.requests) == 1
+    assert [row['tool_name'] for row in result.tool_runs] == [
+        'search_compiled_knowledge', 'list_courses', 'browse_knowledge_wiki',
+        'browse_knowledge_wiki', 'read_compiled_knowledge']
+    assert all(row['status'] == 'ok' for row in result.tool_runs)
+    assert result.tool_runs[0]['arguments_summary']['filename'] == 'SQL数据查询.pptx.md'
+    assert result.tool_runs[-1]['arguments_summary']['document_id'] == identity
+    assert result.tool_runs[-1]['result_summary']['returned_chars'] == result.tool_runs[-1]['result_summary']['total_chars'] == 3199
+    assert 'SELECT 从表中读取记录' in json.dumps(client.requests[0], ensure_ascii=False)
+    assert before == {str(path): path.read_bytes() for path in archive.rglob('*') if path.is_file()}
+
+
+@pytest.mark.parametrize('missing', ['search_compiled_knowledge', 'read_compiled_knowledge', 'browse_knowledge_wiki'])
+@pytest.mark.parametrize('missing_from', ['permission', 'registry'])
+def test_missing_md_capability_keeps_existing_prefetch(explicit_corpus, missing, missing_from):
+    registry, identity, navigation, archive = explicit_corpus
+    registry._handlers['get_material_tree'] = lambda args: (dict(items=[], count=0), args)
+    allowed = tuple(tool for tool in (*TOOLS, 'get_material_tree') if missing_from == 'registry' or tool != missing)
+    if missing_from == 'registry':
+        registry._handlers.pop(missing)
+    loop = AgentLoop(Client([]), registry, AgentPreset('test', '测试', '', allowed, ''))
+    messages, runs = loop._prefetch(QUESTION, allowed_tools=allowed)
+    assert messages and runs
+    names = {row['tool_name'] for row in runs}
+    assert 'get_material_tree' in names
+    assert ('browse_knowledge_wiki' in names) == (missing != 'browse_knowledge_wiki')
+    assert not any(row.get('arguments_summary', {}).get('filename') for row in runs)
+
+
+@pytest.mark.parametrize('question, expected', [
+    ('SQL数据查询.pptx.md；Canvas 配置配好了没？只查别改。', {'get_system_config'}),
+    ('联网查 SQL数据查询.pptx.md 里的 SELECT，不读取本地资料。', set())])
+def test_configuration_and_online_requests_keep_their_own_prefetch_route(explicit_corpus, question, expected):
+    registry, identity, navigation, archive = explicit_corpus
+    registry._handlers['get_system_config'] = lambda args: (dict(status='ready'), args)
+    registry._handlers['get_material_tree'] = lambda args: pytest.fail('配置或联网请求不应转本地资料树')
+    allowed = (*TOOLS, 'get_material_tree', 'get_system_config')
+    loop = AgentLoop(Client([]), registry, AgentPreset('test', '测试', '', allowed, ''))
+    _, runs = loop._prefetch(question, allowed_tools=allowed)
+    assert {row['tool_name'] for row in runs} == expected
+    assert not navigation
+    assert not any(row.get('arguments_summary', {}).get('filename') for row in runs)
+
+
+@pytest.mark.parametrize('filename', ['../SQL数据查询.pptx.md',
+    'SQL数据查询.pptx.md 和另一个.pptx.md'])
+def test_invalid_or_ambiguous_filename_keeps_existing_prefetch(explicit_corpus, filename):
+    registry, identity, navigation, archive = explicit_corpus
+    registry._handlers['get_material_tree'] = lambda args: (dict(items=[], count=0), args)
+    allowed = (*TOOLS, 'get_material_tree')
+    loop = AgentLoop(Client([]), registry, AgentPreset('test', '测试', '', allowed, ''))
+    question = QUESTION.replace('SQL数据查询.pptx.md', filename)
+    _, runs = loop._prefetch(question, allowed_tools=allowed)
+    assert {'list_courses', 'browse_knowledge_wiki', 'get_material_tree'} <= {row['tool_name'] for row in runs}
+    assert not any(row.get('arguments_summary', {}).get('filename') for row in runs)
+
+
+def test_actual_two_filename_matches_read_only_the_single_map_declared_source(explicit_corpus):
+    registry, identity, navigation, archive = explicit_corpus
+    knowledge = registry.compiled_knowledge
+    catalog = knowledge._catalog
+    second_id = 'bb4fa4bf6717b993506654d368f671f7'
+    relative = '2026-2027 Fall/数据库原理与系统/另一来源/SQL数据查询.pptx.md'
+    second = archive / 'Knowledge Markdown' / 'Courses' / relative
+    second.parent.mkdir(parents=True)
+    second.write_text('SELECT 来自另一份不同内容的同名资料。\n' * 130, encoding='utf-8')
+    def two_documents():
+        sources, documents, issues, truncated = catalog()
+        return sources, [*documents, dict(documents[0], id=second_id, relative_path=relative,
+            folder='2026-2027 Fall/数据库原理与系统/另一来源', course_file_source_id='14195051')], issues, truncated
+    knowledge._catalog = two_documents
+    before = {str(path): path.read_bytes() for path in archive.rglob('*') if path.is_file()}
+    client = Client([dict(content='SELECT 从表中读取记录。WHERE 可以筛选记录。')])
+    result = AgentLoop(client, registry, AgentPreset('test', '测试', '', TOOLS, '')).run(
+        [dict(role='user', content=QUESTION)], user_text=QUESTION, max_tokens=500, temperature=0)
+    assert result.status == 'completed'
+    discoveries = [row for row in result.tool_runs if row['tool_name'] == 'search_compiled_knowledge'
+                   and row['arguments_summary'].get('filename')]
+    assert len(discoveries) == 1 and discoveries[0]['result_summary']['count'] == 2
+    reads = [row for row in result.tool_runs if row['tool_name'] == 'read_compiled_knowledge']
+    assert len(reads) == 1 and reads[0]['arguments_summary']['document_id'] == identity
+    assert reads[0]['result_summary']['returned_chars'] == reads[0]['result_summary']['total_chars'] == 3199
+    assert 'SELECT 从表中读取记录' in json.dumps(client.requests[0], ensure_ascii=False)
+    assert before == {str(path): path.read_bytes() for path in archive.rglob('*') if path.is_file()}
+
+
+def test_two_exact_named_map_declared_sources_remain_ambiguous():
+    route = discovery_route()
+    second_id = 'bb4fa4bf6717b993506654d368f671f7'
+    route.observe('search_compiled_knowledge', dict(filename='SQL数据查询.pptx.md'),
+                  filename_result(MD_ID, second_id))
+    assert route.next_explicit_md_call() == ('browse_knowledge_wiki', SCOPE)
+    route.observe('browse_knowledge_wiki', SCOPE,
+        dict(items=[dict(SCOPE, page_id=MAP_ID, status='partial',
+                        documents=[dict(id=doc, title='SQL数据查询.pptx.md') for doc in (MD_ID, second_id)])]))
+    page = dict(map_page(), source_ids=[MD_ID, second_id],
+        source_sha256={MD_ID: MD_HASH, second_id: 'f' * 64},
+        text=f'SELECT 查询 [source:{MD_ID}]；另一份 SELECT 查询 [source:{second_id}]。')
+    route.observe('browse_knowledge_wiki', dict(SCOPE, page_id='map'), page)
+    assert route.explicit_map_source(page, QUESTION) is None
+    assert not route.sources
+
+
+def test_map_semantic_match_outside_exact_filename_metadata_never_admits_source():
+    route = discovery_route()
+    route.observe('search_compiled_knowledge', dict(filename='SQL数据查询.pptx.md'), filename_result(MD_ID))
+    assert route.next_explicit_md_call() == ('browse_knowledge_wiki', SCOPE)
+    route.observe('browse_knowledge_wiki', SCOPE,
+        dict(items=[dict(SCOPE, page_id=MAP_ID, status='partial', documents=[])]))
+    other = 'b' * 32
+    page = dict(map_page(), source_ids=[other], source_sha256={other: 'b' * 64},
+                text=f'SELECT 数据查询 [source:{other}]。')
+    route.observe('browse_knowledge_wiki', dict(SCOPE, page_id='map'), page)
+    assert route.explicit_map_source(page, QUESTION) is None
+    with pytest.raises(AgentToolError):
+        route.guard('read_compiled_knowledge', dict(document_id=other))
+    assert not route.sources
 
 
 def test_installed_jdp_sequence_reads_exact_source_before_the_model_mistypes_id(explicit_corpus):

@@ -165,6 +165,42 @@ def test_library_auth_recovery_updates_only_current_native_session(changed):
     assert b.emit.call_count == (0 if changed else 1)
 
 
+@pytest.mark.parametrize('changed,operation,expected', [
+    ('navigation', 'facilities_request', 'navigation_changed'),
+    ('session', 'facilities_request', 'cancelled'),
+    ('clearing', 'facilities_request', 'cancelled'),
+    ('stopping', 'facilities_request', 'cancelled'),
+    ('site', 'facilities_request', 'cancelled'),
+    ('host', 'facilities_request', 'cancelled'),
+    ('scheme', 'facilities_request', 'cancelled'),
+    ('navigation', 'facilities_booking_request', 'cancelled'),
+])
+def test_space_navigation_recovery_never_accepts_old_native_result(changed, operation, expected):
+    from sjtu_learning_assistant.campus_web import SITES
+    b = browser()
+    b.site = 'library_space'
+    b.auth = 'needs_login'
+    address = SITES['library_space'][1]
+    b.current_url = lambda: address
+    b._reply, b.emit, b.evaluate_fixed = Mock(), Mock(), Mock()
+    b.automation(dict(request_id='a' * 32, site=b.site,
+                      arguments=dict(operation=operation, action='spaces')))
+    assert b.rpc_busy and b.evaluate_fixed.call_count == 1
+    callback = b.evaluate_fixed.call_args.args[2]
+    b.navigation_generation += 1
+    if changed == 'session': b.session_generation += 1
+    elif changed in {'clearing', 'stopping'}: setattr(b, changed, True)
+    elif changed == 'site': b.site = 'meeting'
+    elif changed == 'host': address = 'https://jaccount.sjtu.edu.cn/'
+    elif changed == 'scheme': address = address.replace('https:', 'http:')
+    callback(json.dumps(dict(status='ready', auth_verified=True, items=[dict(id='obsolete')])), None)
+    result = b._reply.call_args.args[1]
+    assert result['category'] == expected and 'items' not in result
+    assert result.get('retryable', False) is (expected == 'navigation_changed')
+    assert b.auth == 'needs_login' and not b.rpc_busy
+    b.emit.assert_not_called()
+
+
 def test_library_loading_is_retryable_without_invalidating_auth():
     b = browser()
     b.site = 'library_seat'

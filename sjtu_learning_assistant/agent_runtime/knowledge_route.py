@@ -27,6 +27,22 @@ def explicit_md_requested(question):
         or re.search(r'(?:资料|课件|讲义|课程|知识库).{0,20}markdown|markdown.{0,20}(?:资料|课件|讲义|课程|知识库)', question, re.I)))
 
 
+def explicit_md_filename(question):
+    """只提取用户原样写出的唯一 Markdown 文件名，不猜测课程或主题。"""
+    if not explicit_md_requested(question):
+        return ''
+    quoted = list(re.finditer(r'[「“"\']([^」”"\'\n]{1,255}\.md)[」”"\']', question, re.I))
+    unquoted = question
+    for match in reversed(quoted):
+        unquoted = unquoted[:match.start()] + ' ' * (match.end() - match.start()) + unquoted[match.end():]
+    plain = re.findall(r'(?<![A-Za-z]:)(?<![\w./\\])([^\s/\\，,。；;！？!?：:「」“”"\']{1,255}\.md)(?![\w.])', unquoted, re.I)
+    filenames = {match[1] for match in quoted} | set(plain)
+    if len(filenames) != 1:
+        return ''
+    filename = filenames.pop()
+    return filename if 3 < len(filename) <= 255 and not any(ord(c) < 32 for c in filename) and not any(c in filename for c in '/\\:') else ''
+
+
 def study_plan_requested(question):
     """纯复习安排与原文查证分开；同时要求核实考点时仍走正文证据流程。"""
     if not isinstance(question, str):
@@ -82,6 +98,10 @@ class KnowledgeRoute:
         self.message_reads = {}
         self.message_attempts = set()
         self.file_catalog_scopes = set()
+        self.md_filename_result = None
+        self.md_filename_query = ''
+        self.md_filename_candidates = {}
+        self.md_course_queries = set()
 
     def bind_target(self, question):
         self.target_question = question
@@ -89,6 +109,56 @@ class KnowledgeRoute:
 
     def bind_planning(self, question):
         self.planning_question = question if study_plan_requested(question) else ''
+
+    def next_explicit_md_call(self):
+        """文件名目录只定位唯一课程；正文仍经实际 Wiki 地图和指纹准入。"""
+        filename = explicit_md_filename(self.target_question)
+        if not filename or not self.enabled or 'search_compiled_knowledge' not in self.available:
+            return None
+        if self.md_filename_result is None or self.md_filename_query != filename:
+            return 'search_compiled_knowledge', dict(filename=filename, offset=0, limit=20)
+        result = self.md_filename_result
+        items = result.get('items')
+        if (result.get('error') or result.get('issues') or result.get('truncated')
+                or result.get('context_truncated') or result.get('next_offset') is not None
+                or result.get('search_scope') != 'markdown_filename' or result.get('filename') != filename
+                or type(items) is not list or not items or type(result.get('count')) is not int
+                or result['count'] != len(items)):
+            return None
+        if any(not isinstance(item, dict) or item.get('match_kind') != 'filename'
+               or not re.fullmatch(r'[a-f0-9]{32}', str(item.get('id', '')))
+               or not isinstance(item.get('source_id'), str) or not item['source_id']
+               or str(item.get('title', '')).casefold() != filename.casefold()
+               or not all(isinstance(item.get(key), str) and item[key] for key in ('term_id', 'course_id'))
+               for item in items):
+            return None
+        scopes = {(item['term_id'], item['course_id']) for item in items}
+        if len(scopes) != 1:
+            return None
+        scope = scopes.pop()
+        from sjtu_learning_assistant.course_scope import validate_scope
+        try:
+            validate_scope(scope[0], [scope[1]])
+        except ValueError:
+            return None
+        explicit_terms = set(re.findall(r'(?<![\w])(?:term:[A-Za-z0-9_-]{1,128}|legacy:[a-f0-9]{24})(?![\w-])',
+                                        self.target_question))
+        named_terms = {key[0] for key, course in self.courses.items()
+                       if course.get('term') and course['term'] in self.target_question}
+        if any(terms and terms != {scope[0]} for terms in (explicit_terms, named_terms)):
+            return None
+        self.md_filename_candidates = {scope: {item['id'] for item in items}}
+        if scope not in self.courses:
+            names = {item.get('course_name') for item in items} - {None, ''}
+            if len(names) != 1 or 'list_courses' not in self.available:
+                return None
+            name = names.pop()
+            if not isinstance(name, str) or (scope[0], name) in self.md_course_queries:
+                return None
+            return 'list_courses', dict(term_id=scope[0], query=name, limit=50)
+        if scope not in self.located:
+            return 'browse_knowledge_wiki', dict(term_id=scope[0], course_id=scope[1])
+        return None
 
     def project_question(self):
         return bool(PROJECT_QUESTION.search(self.target_question))
@@ -294,6 +364,10 @@ class KnowledgeRoute:
         if not terms:
             return []
         allowed = set(page.get('source_ids', []))
+        if explicit_md_requested(question) and self.md_filename_result is not None:
+            if self.md_filename_query != explicit_md_filename(question):
+                return []
+            allowed.intersection_update(self.md_filename_candidates.get(scope, set()))
         labels = [str(topic.get('title') or '').casefold()
                   for topic in [*catalog.get('topics', []), *page.get('topics', [])]]
         labels = [label for label in labels if len(label) >= 2 and label in question.casefold()]
@@ -535,6 +609,13 @@ class KnowledgeRoute:
             return
         if name == 'get_message_detail':
             self.message_attempts.add(args.get('ref'))
+        if name == 'search_compiled_knowledge' and args.get('filename'):
+            self.md_filename_query = args['filename']
+            self.md_filename_result = dict(result)
+            self.md_filename_candidates = {}
+            return
+        if name == 'list_courses' and args.get('term_id') and args.get('query'):
+            self.md_course_queries.add((args['term_id'], args['query']))
         if result.get("error") or name == 'read_course_file_text' and result.get('status') in {'failed', 'error', 'unavailable'}:
             if name == 'read_course_file_text' and args.get('source_id') is not None:
                 self.failed_file_sources.add(str(args['source_id']))
@@ -674,6 +755,18 @@ class KnowledgeRoute:
                     self.failures[item.get("id")] = reason
 
     def guard(self, name, args):
+        if (name == 'read_course_file_text' and explicit_md_requested(self.target_question)
+                and re.search(r'(?:别|不要|禁止|不用)读.{0,12}(?:原来|原始|原件|pptx?|pdf|docx?)',
+                              self.target_question, re.I)):
+            raise AgentToolError('用户明确要求读取 Markdown 并排除原课件；请定位该 MD，使用 read_compiled_knowledge。',
+                                 category='knowledge_route', retryable=True)
+        if name == 'search_compiled_knowledge' and args.get('filename'):
+            filename = explicit_md_filename(self.target_question)
+            if (not filename or args['filename'] != filename or args.get('query') or args.get('offset', 0) != 0
+                    or any(args.get(key) for key in ('source_id', 'term_id', 'course_id'))):
+                raise AgentToolError('只允许按本轮用户明确写出的唯一 Markdown 文件名定位目录。',
+                                     category='knowledge_route', retryable=True)
+            return  # 文件名元信息不提供正文证据，也不绕过后续地图准入。
         preferred = self.preferred_files() if self.project_question() else []
         if name == 'read_course_file_text' and len(preferred) == 1 and str(args.get('source_id')) != str(preferred[0]['source_id']):
             raise AgentToolError('已定位当前课程项目文件，请先读取该文件；课程介绍或其他作业不能代替它。', category='knowledge_route', retryable=True)

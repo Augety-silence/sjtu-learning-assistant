@@ -138,6 +138,39 @@ def test_library_recovery_native_callback_preserves_newer_page(library_browser, 
     assert result.get('category')==('cancelled' if changed else None)
 
 
+@pytest.mark.parametrize('changed,operation,expected', [
+    ('navigation', 'facilities_request', 'navigation_changed'),
+    ('session', 'facilities_request', 'cancelled'),
+    ('clearing', 'facilities_request', 'cancelled'),
+    ('stopping', 'facilities_request', 'cancelled'),
+    ('site', 'facilities_request', 'cancelled'),
+    ('host', 'facilities_request', 'cancelled'),
+    ('scheme', 'facilities_request', 'cancelled'),
+    ('navigation', 'facilities_booking_request', 'cancelled'),
+])
+def test_space_navigation_recovery_never_accepts_old_native_result(library_browser, changed, operation, expected):
+    owner, view, pending = library_browser
+    owner.site = 'library_space'
+    owner.auth = 'needs_login'
+    address = SITES['library_space'][1]
+    view.URL = lambda: SimpleNamespace(absoluteString=lambda: address)
+    owner.automation(dict(request_id='a' * 32, site=owner.site,
+                          arguments=dict(operation=operation, action='spaces')))
+    assert owner.rpc_busy and len(pending) == 1
+    owner.navigation_generation += 1
+    if changed == 'session': owner.session_generation += 1
+    elif changed in {'clearing', 'stopping'}: setattr(owner, changed, True)
+    elif changed == 'site': owner.site = 'meeting'
+    elif changed == 'host': address = 'https://jaccount.sjtu.edu.cn/'
+    elif changed == 'scheme': address = address.replace('https:', 'http:')
+    pending[0][1](json.dumps(dict(status='ready', auth_verified=True, items=[dict(id='obsolete')])), None)
+    result = json.loads(owner.event_stream.getvalue())['result']
+    assert result['category'] == expected and 'items' not in result
+    assert result.get('retryable', False) is (expected == 'navigation_changed')
+    assert owner.auth == 'needs_login' and not owner.rpc_busy
+    owner.emit.assert_not_called()
+
+
 def test_library_readonly_needs_login_does_not_cache_before_later_auto(library_browser):
     owner,view,pending=library_browser
     owner.probe_status();pending[0][1](json.dumps({'state':'needs_login'}),None)

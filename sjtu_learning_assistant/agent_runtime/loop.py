@@ -33,7 +33,7 @@ from .campus_intent import shuiyuan_intent, SHUIYUAN_READ_TOOLS, shuiyuan_workfl
 from .campus_loss_guard import CampusLossGuard
 from .tool_budget import ToolCatalog, DISCOVER
 from .official_intent import official_query_plan, OFFICIAL_QUERY_GUIDANCE
-from .knowledge_route import KnowledgeRoute, EXAM_QUESTION, PROJECT_QUESTION, course_query_hint, explicit_md_requested
+from .knowledge_route import KnowledgeRoute, EXAM_QUESTION, PROJECT_QUESTION, course_query_hint, explicit_md_requested, explicit_md_filename
 from .knowledge_evidence import ApplicationFacts, configuration_fact_question, assignment_subject, material_configuration_context, course_list_question, course_deadlines_question, material_course_query
 from .prefetch_budget import COURSE_CONTEXT_RESERVE, MAX_PREFETCH_TOOL_CHARS, fit_prefetch_result
 
@@ -897,6 +897,15 @@ class AgentLoop:
             return [], []
         external_only = any(word in text.casefold() for word in ('联网','网络搜索','互联网','网上','web search','online search','duckduckgo','bing')) and not any(word in text for word in ('本地','课件','资料库','作业'))
         progress_query = _knowledge_progress_question(text) or any(word in text for word in ("索引", "编译进度", "转换进度", "精炼进度", "总结进度"))
+        filename_tools = {'search_compiled_knowledge', 'read_compiled_knowledge', 'browse_knowledge_wiki', 'list_courses'}
+        if (not external_only and not (app_help or config_requested or campus or official or material_query
+                                      or progress_query or assignment_subject(text))
+                and explicit_md_filename(text)
+                and filename_tools <= set(allowed_tools if allowed_tools is not None else self.preset.allowed_tools)
+                & getattr(self.tools, 'names', frozenset())):
+            # 已有准确文件名时，由模型前的确定性流程查目录并核验所属课程。
+            # 全库 Wiki 和课件树预取不会帮助定位这份文件，也不应先读取其它课程。
+            return [], []
         if campus is not None and campus.site == 'community':
             official = None
         if config_requested:
@@ -1503,7 +1512,7 @@ class AgentLoop:
         成对追加 assistant/tool 消息满足网关协议；每次读取都经过权限校验、
         凭据脱敏，并记录在正常执行轨迹中。
         """
-        if not requests:
+        if not requests and not state.get('auto_md'):
             return
         available = set(self.preset.allowed_tools) & getattr(self.tools, "names", frozenset())
         route = state.get("route")
@@ -1580,6 +1589,23 @@ class AgentLoop:
             if route:
                 route.observe(name, args, result)
             return result
+
+        if route and state.get('auto_md'):
+            # 明确文件名先经过真实目录发现，再沿用课程地图与原 MD 的校验链。
+            # 每次计划均由本轮已观察结果推进，失败与分页不完整不重复查询。
+            explicit_plans = set()
+            while plan := route.next_explicit_md_call():
+                name, arguments = plan
+                key = json.dumps([name, arguments], ensure_ascii=False, sort_keys=True)
+                if key in explicit_plans:
+                    break
+                explicit_plans.add(key)
+                result = perform(name, arguments)
+                if not result or result.get('error'):
+                    break
+                if name == 'browse_knowledge_wiki':
+                    self._knowledge_fallback([(name, arguments, result)], conversation, runs,
+                                             state, started, event_callback)
 
         for name, arguments, result in requests:
             active_reason = result.get("fallback_reason") or ("wiki_source_verification" if route and route.enabled else "wiki_tool_unavailable")
@@ -1747,8 +1773,9 @@ class AgentLoop:
                 return False
             return (bool(re.search(r'(?:生成|制作|创建|输出|导出|保存为|编辑|修改|微调|generate|create|export).{0,30}(?:word|docx|pptx?|powerpoint|excel|xlsx)|(?:用|使用|采用)\s*(?:word|docx|pptx?|powerpoint|excel|xlsx).{0,20}(?:生成|制作|创建|输出|导出)', text, re.I))
                     and not bool(re.search(r'不要生成|不用生成|不生成|只(?:解释|介绍)|(?:如何|怎么|是否|能否).{0,10}(?:生成|制作|创建)', text)))
-        def turn_scope(history, text):
-            from .calendar_workflow import calendar_create_plan
+        def turn_scope(history, text, raw_text=None):
+            from .calendar_workflow import calendar_create_plan, calendar_status_requested
+            from .library_space_scope import library_space_query_requested
             public_scope = resolve_turn_scope(history, text)
             if public_scope.web_only and public_scope.exact_subject:
                 return public_scope
@@ -1756,6 +1783,10 @@ class AgentLoop:
                     and 'native_calendar_save' in self.preset.allowed_tools
                     and 'native_calendar_save' in self.tools.names):
                 return TurnScope('calendar', text)
+            if calendar_status_requested(text):
+                return TurnScope('calendar_status', text)
+            if library_space_query_requested(raw_text if raw_text is not None else text):
+                return TurnScope('library_space', raw_text if raw_text is not None else text)
             if course_list_question(text) and 'list_courses' in self.preset.allowed_tools and 'list_courses' in self.tools.names:
                 return TurnScope('course_list', text)
             if material_course_query(text) and 'list_courses' in self.preset.allowed_tools and 'get_material_tree' in self.preset.allowed_tools:
@@ -1797,10 +1828,14 @@ class AgentLoop:
             return resolve_turn_scope(history, text)
         from .browser_intent import browser_display_intent, execute_browser_display
         browser_display = browser_display_intent(messages, user_text)
-        scope = TurnScope('campus_web', user_text) if browser_display else turn_scope(messages, question)
+        scope = TurnScope('campus_web', user_text) if browser_display else turn_scope(messages, question, user_text)
         user_history = [m for m in messages if m.get('role') == 'user' and isinstance(m.get('content'), str)]
         baseline_allowed = self.preset.allowed_tools
         def route_tools(value):
+            if value.kind == 'library_space':
+                return tuple(n for n in baseline_allowed if n == 'campus_facilities_query')
+            if value.kind == 'calendar_status':
+                return tuple(n for n in baseline_allowed if n == 'native_calendar_status')
             if value.kind == 'calendar':
                 return tuple(n for n in baseline_allowed if n.startswith('native_calendar_'))
             if value.kind == 'knowledge_progress':
@@ -1892,7 +1927,7 @@ class AgentLoop:
             return AgentResult(content, None, status, 0, tuple(browser_runs))
         effective_question = scope.query if scope.web_only or personal_memory is not None else self._followup_question(messages, user_text)
         time_hint = self._time_hint()
-        selected_system = self.core_prompt[:SYSTEM_MESSAGE_CHAR_BUDGET - 4000] if scope.web_only or scope.kind in {'campus_web', 'campus_survey', 'campus_facilities', 'calendar'} else self.system_prompt
+        selected_system = self.core_prompt[:SYSTEM_MESSAGE_CHAR_BUDGET - 4000] if scope.web_only or scope.kind in {'campus_web', 'campus_survey', 'campus_facilities', 'calendar', 'calendar_status', 'library_space'} else self.system_prompt
         if scope.kind == 'knowledge_progress':
             selected_system = _KNOWLEDGE_PROGRESS_GUIDANCE + '\n' + selected_system
         if scope.kind == 'shuiyuan_read':
@@ -1975,7 +2010,7 @@ class AgentLoop:
                 or scope.kind in {'assignment_read', 'course_list', 'material_read'} or scope.kind == 'configuration' and configuration_fact_question(effective_question)):
             # 独立课程问题只把当前问题交给模型；完整用户历史仍用于接续和账本。
             conversation_tail = [{'role': 'user', 'content': effective_question}]
-        if scope.kind == 'calendar' or scope.kind == 'campus_facilities' and _library_short_reserve_target(scope.query, self._local_now()):
+        if scope.kind in {'calendar', 'calendar_status', 'library_space'} or scope.kind == 'campus_facilities' and _library_short_reserve_target(scope.query, self._local_now()):
             # 原messages、完整用户历史和持久会话均保留；发给模型的临时上下文只带
             # 已由用户原文唯一定位的当前任务，避免反复失败回复挤满消息预算。
             conversation_tail = [{'role': 'user', 'content': user_text}]
@@ -1985,7 +2020,7 @@ class AgentLoop:
         reserved = min(caller_chars, max(0, SYSTEM_MESSAGE_CHAR_BUDGET - 6000))
         # 通用说明不能先占满 system，使新任务连课程定位都没有空间。
         # 保留调用方上下文和至少 6000 字符说明，基础查询共享最多 4000 字符。
-        prefetch_enabled = not scope.web_only and scope.kind not in {'mcp_configuration', 'office', 'calendar'}
+        prefetch_enabled = not scope.web_only and scope.kind not in {'mcp_configuration', 'office', 'calendar', 'calendar_status', 'library_space'}
         prefetch_reserved = min(MAX_PREFETCH_TOOL_CHARS, max(0, SYSTEM_MESSAGE_CHAR_BUDGET - caller_chars - 6000)) if prefetch_enabled else 0
         base_limit = SYSTEM_MESSAGE_CHAR_BUDGET - reserved - prefetch_reserved
         if len(base_system) > base_limit:
@@ -2003,7 +2038,7 @@ class AgentLoop:
             _content_chars(message.get("content")) for message in conversation_tail
         )
         prefetch_room = min(prefetch_room, context_room)
-        prefetch_messages, runs = ([], []) if scope.web_only or scope.kind in {'mcp_configuration', 'office', 'calendar'} else self._prefetch(
+        prefetch_messages, runs = ([], []) if scope.web_only or scope.kind in {'mcp_configuration', 'office', 'calendar', 'calendar_status', 'library_space'} else self._prefetch(
             effective_question, attachment_ids, char_budget=max(0, prefetch_room), allowed_tools=allowed_tools
         )
         system_parts = [
@@ -2221,7 +2256,7 @@ class AgentLoop:
                     new_question = location_question(personal_memory, new_question, memory_request)
                 except (UserMemoryError, OSError, sqlite3.Error):
                     pass
-            new_scope = turn_scope(user_history, new_question)
+            new_scope = turn_scope(user_history, new_question, changes[-1]['content'])
             if new_scope.kind != scope.kind or new_scope.query != scope.query:
                 web_sources.clear()
             if scoped_tools(new_scope) != allowed_tools or finalizing:
@@ -2443,7 +2478,7 @@ class AgentLoop:
                 if self.clock() - started > timeout_limit:
                     return finish("智能体执行超时，已有证据和补充消息已保存，请继续发送。", None, "timeout", step - 1)
                 from .facilities_intent import library_booking_lookup_requested, library_requested_booking_ids
-                if scope.kind == 'calendar':
+                if scope.kind in {'calendar', 'calendar_status', 'library_space'}:
                     completion = {'content': '', 'tool_calls': []}
                     candidate_mode = False
                     break
@@ -2629,19 +2664,35 @@ class AgentLoop:
             if read_answer_recoveries and tool_calls:
                 return finish(read_answer_partial + '\n\n（本轮答案恢复未完成；已读资料保留，'
                     '新增工具调用未执行。）', None, 'failed', step)
-            if scope.kind == 'calendar':
-                from .calendar_workflow import calendar_workflow_call
-                planned_calendar = calendar_workflow_call(scope.query, runs, conversation, self._local_now(),
-                    scope_id=getattr(self.tools, 'config_scope', ''), read_start=library_read_start)
-                if planned_calendar and planned_calendar[0] in {'calendar_completed', 'calendar_failed'}:
+            if scope.kind in {'calendar', 'calendar_status'}:
+                from .calendar_workflow import calendar_workflow_call, calendar_status_workflow_call
+                planned_calendar = (calendar_status_workflow_call(scope.query, runs, conversation, read_start=library_read_start)
+                    if scope.kind == 'calendar_status' else calendar_workflow_call(scope.query, runs, conversation, self._local_now(),
+                        scope_id=getattr(self.tools, 'config_scope', ''), read_start=library_read_start))
+                if planned_calendar and planned_calendar[0] in {'calendar_completed', 'calendar_failed', 'calendar_status_completed', 'calendar_status_failed'}:
                     return finish(planned_calendar[1]['content'], None,
-                        'completed' if planned_calendar[0] == 'calendar_completed' else 'failed', step)
+                        'completed' if planned_calendar[0] in {'calendar_completed', 'calendar_status_completed'} else 'failed', step)
                 if planned_calendar and planned_calendar[0] in allowed_tools and planned_calendar[0] in self.tools.names:
                     name, arguments = planned_calendar
                     tool_calls = [dict(id=f'calendar-workflow-{step}', type='function', function=dict(
                         name=name, arguments=json.dumps(arguments, ensure_ascii=False)))]
                 else:
-                    return finish('本次日程执行尚未取得可核验结果，未重复提交。', None, 'failed', step)
+                    return finish('本轮日历实际状态接口不可用，尚未核实，未申请权限或修改日程。'
+                        if scope.kind == 'calendar_status' else '本次日程执行尚未取得可核验结果，未重复提交。',
+                        None, 'failed', step)
+            if scope.kind == 'library_space':
+                from .library_space_scope import library_space_workflow_call
+                planned_space = library_space_workflow_call(scope.query, runs, conversation,
+                    self._local_now(), read_start=library_read_start)
+                if planned_space and planned_space[0] in {'library_space_completed', 'library_space_failed'}:
+                    return finish(planned_space[1]['content'], None,
+                        'completed' if planned_space[0] == 'library_space_completed' else 'failed', step)
+                if planned_space and planned_space[0] in allowed_tools and planned_space[0] in self.tools.names:
+                    name, arguments = planned_space
+                    tool_calls = [dict(id=f'library-space-workflow-{step}', type='function', function=dict(
+                        name=name, arguments=json.dumps(arguments, ensure_ascii=False)))]
+                else:
+                    return finish('本轮图书馆空间实际查询接口不可用，尚未取得可核验结果。', None, 'failed', step)
             preferred_original = knowledge_route.next_project_read()
             preferred_catalog = knowledge_route.next_project_catalog()
             if preferred_original and not finalizing:

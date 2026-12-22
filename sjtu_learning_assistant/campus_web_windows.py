@@ -999,6 +999,14 @@ class WindowsCampusBrowser:
                     reply({'status': 'dispatched'}); return
                 request = {'action': 'metadata', 'questionnaire_id': qid}
             def completed(result, error):
+                current_address = urlsplit(self.current_url())
+                if (operation == 'facilities_request' and site == 'library_space'
+                        and self.navigation_generation != navigation and not self.stopping and not self.clearing
+                        and self.session_generation == generation and self.site == site
+                        and current_address.scheme == 'https'
+                        and current_address.hostname == urlsplit(SITES[site][1]).hostname):
+                    reply({'error': '图书馆空间页面导航已变化，请重新读取。',
+                           'category': 'navigation_changed', 'retryable': True}); return
                 if operation in {'facilities_request', 'facilities_booking_request', 'library_request'} and (
                         self.stopping or self.clearing or self.session_generation != generation or
                         self.navigation_generation != navigation or self.site != site or

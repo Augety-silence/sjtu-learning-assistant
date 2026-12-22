@@ -11,7 +11,7 @@ import time
 import uuid
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 
@@ -76,6 +76,21 @@ class FacilityRequestGate:
         with self._db() as db:
             row=db.execute('SELECT cooldown FROM gates WHERE scope=?',(self._scope(profile,target),)).fetchone()
         return max(0, math.ceil(row[0]-self.clock())) if row else 0
+
+    def local_read_interval(self, profile, target):
+        """只返回闲置且未冷却的本地两秒读间隔；不占用或释放其他查询租约。"""
+        with self._db() as db:
+            row = db.execute('SELECT cooldown,next_read,lease FROM gates WHERE scope=?',
+                             (self._scope(profile, target),)).fetchone()
+        if row is None:
+            return 0
+        now = self.clock()
+        cooldown, next_read, lease = row
+        if not all(type(value) in {int, float} and math.isfinite(value)
+                   for value in (now, cooldown, next_read, lease)):
+            return 0
+        delay = next_read - now
+        return delay if cooldown <= now and lease <= now and 0 < delay <= 2 else 0
 
     def penalize(self, profile, target, retry_after_seconds=None):
         scope=self._scope(profile,target); now=self.clock()
@@ -318,6 +333,19 @@ class CampusFacilitiesService:
         web=self.provider() if target else None
         gate=FacilityRequestGate(web.root) if target and getattr(web,'root',None) is not None else None
         try:
+            if gate and target == 'library_space' and action in {'spaces', 'library_bookings'}:
+                # 菜单和列表是两次正常读请求，保留原两秒节流；未发送请求无需错误重试。
+                # 只等待已确认的闲置本地间隔，之后仍由原 enter 原子核验冷却和租约。
+                delay = gate.local_read_interval(profile, target)
+                if delay:
+                    deadline = time.monotonic() + delay
+                    while True:
+                        if cancel_check and cancel_check():
+                            raise fail('图书馆空间查询已取消。', 'cancelled')
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            break
+                        time.sleep(min(.1, remaining))
             with gate.enter(profile,target,interval=2) if gate else nullcontext():
                 result=self._dispatch(action,arguments,cancel_check=cancel_check)
                 if gate and result.get('status')=='ok': gate.succeeded(profile,target)
@@ -328,30 +356,73 @@ class CampusFacilitiesService:
             raise
 
     def _space_rpc(self, web, profile, command, cancel_check=None):
-        """打开后等同一空间业务加载完成；查询成功仍以官网回执为准。"""
+        """同一空间身份就绪后只读；确认同上下文导航失效时最多重新读取一次。"""
         lease = getattr(web, 'profile_lease', None)
         with lease(profile, cancel_check=cancel_check) if callable(lease) else nullcontext():
             deadline = time.monotonic() + 12
             opened = False
-            while True:
-                if cancel_check and cancel_check():
-                    raise fail('图书馆空间查询已取消。', 'cancelled')
-                state = next((row for row in web.status().get('states', [])
-                              if row.get('profile') == profile and row.get('site') == 'library_space'), {})
-                phase = state.get('phase')
-                if phase == 'loaded':
-                    break
-                if phase == 'error':
-                    raise fail('图书馆空间页面加载失败，请在应用中检查该平台。', 'not_ready', True)
-                if not opened and phase not in {'opening', 'authenticating'}:
-                    web.open('library_space', profile)
-                    opened = True
-                    continue
-                if time.monotonic() >= deadline:
-                    raise fail('图书馆空间页面尚未就绪，请稍后继续查询。', 'not_ready', True)
-                time.sleep(.1)
-            return web.rpc('library_space', profile, dict(command, operation='facilities_request'),
-                           **({'cancel_check': cancel_check} if cancel_check is not None else {}))
+
+            def space_https(state):
+                try:
+                    address = urlsplit(state.get('url') or '')
+                except (TypeError, ValueError, AttributeError):
+                    return False
+                return address.scheme == 'https' and address.netloc == 'libspace.sjtu.edu.cn'
+
+            def wait_ready(recovery=False):
+                nonlocal opened
+                while True:
+                    if cancel_check and cancel_check():
+                        raise fail('图书馆空间查询已取消。', 'cancelled')
+                    state = next((row for row in web.status().get('states', [])
+                                  if row.get('profile') == profile), {})
+                    same_site = state.get('site') == 'library_space'
+                    phase, host, auth = state.get('phase'), state.get('host'), state.get('auth')
+                    if recovery:
+                        if (not same_site or phase not in {'loaded', 'opening', 'authenticating'}
+                                or host not in {'libspace.sjtu.edu.cn', 'jaccount.sjtu.edu.cn'}
+                                or time.monotonic() >= deadline):
+                            return False
+                        if phase == 'loaded':
+                            if (host != 'libspace.sjtu.edu.cn' or not space_https(state)
+                                    or auth not in {'signed_in', 'unknown', 'needs_login'}):
+                                return False
+                            if auth == 'signed_in':
+                                return True
+                    else:
+                        if same_site and phase in {'error', 'failed'}:
+                            raise fail('图书馆空间页面加载失败，请在应用中检查该平台。', 'not_ready', True)
+                        if same_site and phase == 'loaded':
+                            if auth is None:  # 旧适配器无身份探测，继续由实际接口回执核验。
+                                return True
+                            if auth == 'signed_in' and host == 'libspace.sjtu.edu.cn' and space_https(state):
+                                return True
+                        if (not opened and (not same_site or phase not in {'opening', 'authenticating', 'loaded'}
+                                or phase == 'loaded' and auth in {'unknown', 'needs_login'}
+                                and host == 'libspace.sjtu.edu.cn')):
+                            opened = True
+                            web.open('library_space', profile)
+                            continue
+                    if time.monotonic() >= deadline:
+                        if recovery:
+                            return False
+                        raise fail('图书馆空间页面或自动登录尚未就绪，请稍后继续查询。', 'not_ready', True)
+                    time.sleep(.1)
+
+            def request():
+                return web.rpc('library_space', profile, dict(command, operation='facilities_request'),
+                               **({'cancel_check': cancel_check} if cancel_check is not None else {}))
+
+            wait_ready()
+            try:
+                return request()
+            except CampusWebError as error:
+                # navigation_changed 仅由原生主页面在会话、平台和 HTTPS 域名不变时产生。
+                # 旧 cancelled、清除、关闭、写请求和未知状态不具备只读恢复条件。
+                if (error.category != 'navigation_changed' or command.get('action') not in {'spaces', 'library_bookings'}
+                        or not wait_ready(recovery=True)):
+                    raise
+                return request()
 
     def _meeting_rpc(self, web, profile, command, cancel_check=None):
         """同一会议室上下文等待官网身份核验，只恢复一次，只读请求最多重读一次。"""

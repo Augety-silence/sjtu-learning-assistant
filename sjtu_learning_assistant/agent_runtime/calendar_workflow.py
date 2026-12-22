@@ -33,16 +33,91 @@ def _clean(text):
     return text.strip().rstrip('。！!？? ')
 
 
+def _calendar_retry(text):
+    cleaned = _clean(text)
+    return cleaned in RETRIES or bool(re.fullmatch(
+        r'(?:日历)?(?:权限(?:给了|给你了|已给|已经给)|给你权限了|我已授权|已授权)'
+        r'[，, ]*(?:再试(?:试|一下)?|重试)(?:那个|这个)?(?:会议|日程)?', cleaned))
+
+
+def calendar_status_requested(text):
+    """仅当前用户询问本人日历现状；指南、资料及写指令不产生状态流程。"""
+    if not isinstance(text, str) or not text.strip() or len(text) > 2000:
+        return False
+    if not re.search(r'日历|个人日程|日程', text):
+        return False
+    if re.search(r'课程|课件|讲义|教材|材料|文档|论文|指南|知识点|数据结构|'
+                 r'\.(?:md|pptx?|pdf|docx?)\b|这(?:段|句)|例句|示例|代码|再试|重试|继续|'
+                 r'什么是|是什么|什么意思|如何|怎么(?:使用|用|设置|授权|连接|启用|开启)', text):
+        return False
+    # “别建别删”明确限制为只读，不能被其中的动词误认为写入要求。
+    request = re.sub(r'(?:不要|不用|别|不必|无需|禁止|暂不|先不|不能|不得|不)'
+                     r'(?:新建|创建|添加|修改|编辑|删除|移除|取消|连接|启用|开启|授权|建|删)', '', text)
+    if re.search(r'(?:创建|新建|添加|记录|保存|修改|编辑|删除|移除|取消).{0,16}(?:会议|日程|日历)|'
+                 r'(?:会议|日程|日历).{0,16}(?:创建|新建|添加|记录|保存|修改|编辑|删除|移除|取消)|'
+                 r'(?:请|帮我|立即|马上|我要|我想|我需要).{0,4}(?:授权|连接|启用|开启|开通|给.{0,4}权限)', request):
+        return False
+    status = re.search(r'权限|授权|完整访问|状态|连上|连接|启用|开启|开通|能用|可用', request)
+    question = re.search(r'我的|本应用|看下|看看|查下|查一下|只查|查询|核实|核验|检查|'
+                         r'确认|当前|现在|到底|真的|是否|有没有|有木有|有没|了吗|了没|上没|能用不|[？?]', request)
+    return bool(status and question)
+
+
+def calendar_status_workflow_call(text, runs, conversation, read_start=0):
+    """一次真实状态回读；不列事件、不连接、不请求权限、不读取指南。"""
+    if not calendar_status_requested(text):
+        return None
+    row = next((item for item in reversed(runs[read_start:])
+                if isinstance(item, dict) and item.get('tool_name') == 'native_calendar_status'), None)
+    if row is None:
+        return 'native_calendar_status', {}
+    status = _receipt(row, conversation) if row.get('status') == 'ok' else None
+    failure = ('calendar_status_failed', {'content': '本轮个人日程实际状态未核实，未申请权限或修改日程。'})
+    if not isinstance(status, dict) or type(status.get('supported')) is not bool:
+        return failure
+    if status['supported'] is False:
+        return 'calendar_status_completed', {'content': '当前平台不支持系统日历连接；本轮仅查询状态，未修改日程。'}
+    if type(status.get('enabled')) is not bool or type(status.get('full_access_granted')) is not bool:
+        return failure
+    enabled, granted = status['enabled'], status['full_access_granted']
+    parts = ['个人日程已启用' if enabled else '个人日程尚未启用']
+    if granted:
+        parts.append('当前读写授权已核实')
+    elif status.get('platform') == 'darwin':
+        parts.append('尚未获得本应用的系统日历完整访问')
+    else:
+        parts.append('尚未取得完整读写授权')
+    return 'calendar_status_completed', {'content': '，'.join(parts) + '。本轮仅查询状态，未申请权限或修改日程。'}
+
+
 def calendar_followup(messages, user_text):
     """只继承最近真实用户日程创建要求；助手的日历 ID、错误或建议不会产生授权。"""
-    if not isinstance(user_text, str) or _clean(user_text) not in RETRIES:
+    if not isinstance(user_text, str):
         return user_text
     previous = [row['content'] for row in messages if row.get('role') == 'user'
                 and isinstance(row.get('content'), str)]
     if previous and previous[-1].strip() == user_text.strip():
         previous.pop()
+    # 原日程仍待执行时，“确认下权限”只是当前的只读询问。仅从最近真实
+    # 用户请求恢复日历主题，不能把旧创建原话拼回当前状态指令。
+    status_question = '日历：' + user_text
+    status_followup = (not re.search(r'日历|个人日程|日程|会议', user_text)
+        and calendar_status_requested(status_question)
+        and bool(re.fullmatch(r'(?:确认|核实|检查|查|看)(?:一下|下|看)?(?:权限|授权|连接|状态)'
+                             r'(?:[，, ]*(?:只查(?:一下)?状态|只查|别建别删|(?:不要|不能|不得|别|不)(?:创建|删除)))*[。！？!?]*'
+                             r'|只查(?:一下)?状态(?:[，, ]*(?:别建别删|(?:不要|不能|不得|别|不)(?:创建|删除)))*[。！？!?]*',
+                             user_text.strip())))
+    if status_followup:
+        for text in reversed(previous[-32:]):
+            if _calendar_retry(text):
+                continue
+            if calendar_status_requested(text) or calendar_create_plan(text, datetime.now(SHANGHAI)) is not None:
+                return status_question
+            break
+    if not _calendar_retry(user_text):
+        return user_text
     for text in reversed(previous[-32:]):
-        if _clean(text) in RETRIES:
+        if _calendar_retry(text):
             continue
         if calendar_create_plan(text, datetime.now(SHANGHAI)) is not None:
             return text + '\n本轮日程接续：' + user_text
