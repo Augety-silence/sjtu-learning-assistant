@@ -37,7 +37,9 @@ jobs:
 
   windows-pytest:
     runs-on: windows-latest
-    timeout-minutes: 30
+    # Windows 全量套件实测 24-41 分钟（与 Release 预检共用 runner 池时更慢），
+    # 30 分钟会按超时被判 cancelled。
+    timeout-minutes: 60
     steps:
       - name: 保留源码与固定资源摘要的原始字节
         shell: pwsh
