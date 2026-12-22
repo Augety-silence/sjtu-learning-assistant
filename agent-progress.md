@@ -65,3 +65,14 @@
 - 发布说明已同步：源码提交改为 0206a38，构建记录改为 run 50973195943，三个主资产 SHA-256 换成实际值，并补一条安装器旧包进程修复说明。
 - 本机已用发布包覆盖安装：主程序 SHA 77f3249e8126c324ed5385b4573c30b013ef1cbb42d353999b9bd35c88891b74，PID 79863，lsof 无 .backup-* 引用；发布包实测资料 Markdown 精准原句 27 秒读完原文并引用页码。
 - 边界：Mac 仍为 ad-hoc 签名且未公证；Windows 安装器未使用受信任证书。main 分支仍在 fc3312e，本轮改动经 aime/20261220-prefetch-summary 与 tag 发布，未合并 main。
+## 2026-12-22 — 仓库归并与 main 对齐
+
+发布线、主线与各功能分支已合为一个 main（8e17d10），仓库只剩 main 一条远端分支，默认分支仍为 main。
+
+- 合并 `github/main`（技能市场精简、站点资源收缩）进 2.1.7 发布线；三处冲突按语义解决：路线文档并排保留、App.tsx 保留发布线 `CampusWorkspace` 结构并重新接回 `MarketSetupDialog`、字体装配测试保留两侧模块改写与 cwd。
+- 合并官网场景分支（原 `aime/1796044800-sso-210`）：站点资源改为外链后体积从 18.4 MB 降到 4.2 MB；站点侧记录单独归并到 `docs/development/website-progress.md`，根 `agent-progress.md` 仍记录应用侧。
+- `aime/library-interface-20261220` 的 7 项提交内容（座位预约、窗口恢复、Windows 签名 CI）在发布线中已存在且更新，以 ours 策略记录合并，避免旧站点资源回流。
+- 唯一代码级修正：`test_website_font_resources.py` 原按内联 base64 校验 PDF 字体，改为按外链静态文件字节核对原始摘要；`node --test` 的字体用例本已覆盖外链格式。
+- 验证：后端 8323 passed / 30 skipped / 1523 subtests；前端 198 套件 1666 项；`tsc -b` 与 biome 通过；官网资源与场景脚本 8+7 项通过。
+- 已删除 5 条已合并远端分支（prefetch-summary a60b272、sso-210 a85901b、library-interface 48915a6、wiki-retrieval cce4d92、skill-market 22746f4），本地分支保留可回溯。
+- tag `v2.1.7` 仍指 0206a38 且已包含在 main 内；Latest 发行与 10 个资产未改动。
