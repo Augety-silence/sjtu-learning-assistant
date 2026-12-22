@@ -60,3 +60,8 @@
 - 重装：backup c529275f...，新主程序 SHA b57367804070186d829ed308c5d851faceb20dbea76a35666b05066c5a6a875d，运行 PID 34171 路径为 /Applications/SJTU Learning Assistant.app/Contents/MacOS/...，lsof 无 .backup-* 引用，安装器自检 launched_main_sha256 与之一致。
 - 真实入口（重装后）：资料 Markdown 精准原句读到 SQL数据查询.pptx.md 原文并给出 SELECT 语法（31 秒、5 次工具调用、已读原 MD 全文）；交大云盘「我的分享」列表正常返回（只读，未新建/取消分享）。此前同一 build 系列已复测：资料 Markdown 根目录、云盘分享、PDF 预览加载（5 页文本层/搜索可用，页面画布在窗口截图中为空白，尚未归因）、记忆只读、日历只读、空间只读、人物检索、考试范围问答。
 - 未解决/待跟进：PDF 预览画布绘制与截图捕获需区分；每条回复会残留第二个“本轮执行详情”卡片停在等待模型响应；/Applications 下仍有 42 个 .backup-* 旧包与 LaunchServices 登记，需按既有清理入口回收。未写 DB、未新建分享、未做生产预约或日历写入，未发布。
+- 发布完成（同 tag 替换）：tag v2.1.7 现指向 0206a3825c091b1c8e01b2e8df4838e2e819d149；release run 50973195943 的 initialize/release-checks/macos-release/windows-preflight/windows-release/publish-release 全部 success，publish-macos-zip 与 publish-source 按工作流规则 skipped。
+- 十资产已实下载校验：dmg ad44e71f…、macOS zip cf8ca346…、source zip 5ab7ccc3…、Windows Setup 2d1945f7…、portable 78884169…，五个 sidecar 与文件摘要逐一相符；source zip 内 update_installer.py 含 4 个新守卫、test_automatic_update.py 含 StaleProcessGuardTests。
+- 发布说明已同步：源码提交改为 0206a38，构建记录改为 run 50973195943，三个主资产 SHA-256 换成实际值，并补一条安装器旧包进程修复说明。
+- 本机已用发布包覆盖安装：主程序 SHA 77f3249e8126c324ed5385b4573c30b013ef1cbb42d353999b9bd35c88891b74，PID 79863，lsof 无 .backup-* 引用；发布包实测资料 Markdown 精准原句 27 秒读完原文并引用页码。
+- 边界：Mac 仍为 ad-hoc 签名且未公证；Windows 安装器未使用受信任证书。main 分支仍在 fc3312e，本轮改动经 aime/20261220-prefetch-summary 与 tag 发布，未合并 main。
