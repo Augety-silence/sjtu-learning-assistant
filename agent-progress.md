@@ -87,3 +87,16 @@
 - 新资产 SHA-256：dmg 95047e37…、macOS zip 90b0512f…、source ebf93aa1…、Windows Setup 35d4d382…、portable 392db980…。
 - 本机换装该发布包：主程序 SHA `744bd4e8cf2d5af487b97500c35b34cfbc5e567679d2586bc2618ab2064fd5dd`，PID 58730，`lsof` 无 `.backup-*` 引用，desktop.log 无新增 WARNING/ERROR。
 - 待修：发布工作流的 tag 身份回读需容忍 API 读后写延迟；artifact 命名带 attempt 使 rerun 无法复用同一 run 产物。
+## 2026-12-22 — 修发布链路缺陷，同 tag 替换跑到全绿
+
+把上一轮暴露的三个发布链路缺陷正常修好，再用 `replace_published=true` 重新触发，直到 Release run 与 CI run 全部 success。
+
+- 缺陷 1（误回滚）：tag 强推后立刻回读 refs 会拿到旧值。新增 `_settled_tag_identity()`（最多 8 次、间隔 1.5 秒收敛重试），apply 与 restore 的 tag 判定都改用它。
+- 缺陷 2（rerun 无法复用产物）：artifact 名带 `run_attempt`，而 `authenticate_native_run` 要求 `run_attempt == attempt`。新增 `replay_artifact()`，按同 run 前缀回退到不晚于本次尝试的最新产物；run/attempt 校验放宽为 `attempt <= run_attempt`，作业与产物仍逐项校验到被认证的那次尝试。mac ZIP 候选同样走该回退。
+- 缺陷 3（CI 挪不动 tag）：`permissions` 里没有 `workflows` 键，GITHUB_TOKEN 也无法推送含 workflow 变更的 tag（上一轮回滚即被此拒绝）。改为 CI 从不移动已发布 tag：替换发布前由有 workflow scope 的操作者把 tag 指到候选提交，`initialize` 在 10 秒内校验并给出可执行提示，publish 只校验并替换字节。
+- 超时：windows-preflight 45→60 分钟（本轮实测 41 分钟）；CI 的 windows-pytest 30→60 分钟（满 30 分钟被判 cancelled，上一轮 CI 因此变红）。
+- 测试：新增 `_settled_tag_identity` 陈旧回读不触发回滚、`replay_artifact` 回退选取、replayed attempt 认证、发布作业不移动 tag 与 preflight 余量等用例；全量 8328 passed / 30 skipped / 1523 subtests。
+- run 51013933066（源码 c5f5b41、tag 已指向 c5f5b41）：initialize / release-checks / windows-preflight / windows-release / macos-release / publish-release 全 success，publish-macos-zip 与 publish-source 按规则 skipped；transaction 记录 state=completed、tag_changed=false、affected 覆盖十个资产。
+- CI run 51023212283（97e3991）：windows-pytest / secret-scan / licenses / frontend / python-tests / macos-app / windows-app 全部 success。
+- 新资产 SHA-256：dmg b6ec7187…、macOS zip f1ea1ece…、source b130c909…、Windows Setup d8283c62…、portable 9f788b02…；sidecar 与 API digest 逐一相符，release 仍 published/Latest、10 个资产。
+- 发布说明已改为源码 c5f5b41、run 51013933066 与三条新 SHA，并注明应用功能与上一轮一致、已装 2.1.7 无需再次覆盖。
