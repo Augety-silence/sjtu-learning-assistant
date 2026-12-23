@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>上海交通大学学习助手 · MGTS3605 交互式动态演示</title>
+  <link rel="stylesheet" href="./styles/deck.css" />
+</head>
+<body>
+  <main id="stage">
+    <div id="ctl">
+      <button id="bprev" title="上一步 (←)" aria-label="上一步"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <button id="bnext" title="下一步 (→ / Space)" aria-label="下一步"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+      <button id="breplay" title="重播本页动画 (R)">重播</button>
+      <button id="bgrid" title="总览网格 (G)">总览</button>
+      <button id="bedit" title="浏览器内直接改字 (E)">编辑</button>
+      <button id="bexport" title="导出修改后的 HTML">导出</button>
+      <button id="bfull" title="全屏 (F)" aria-label="全屏"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+      <button id="bnote" title="讲者视图 (S) / 提词条 (N)" aria-label="讲者视图"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H4zM9 20h6M12 16v4"/></svg></button>
+    </div>
+    <nav id="nav" aria-label="按模块跳转"></nav>
+  </main>
+
+  <div id="memo" aria-live="polite"></div>
+  <div id="grid-modal"><div class="grid-inner"></div></div>
+  <div id="lightbox"><img src="" alt="放大预览" /></div>
+  <div id="chart-tooltip"></div>
+
+  <!-- 独立可编辑配置与数据源 -->
+  <script src="./config.js"></script>
+  <script src="./data/notes.js"></script>
+  <script src="./data/versions-data.js"></script>
+  <script src="./data/charts-data.js"></script>
+  <script src="./data/xray-zones.js"></script>
+
+  <!-- 核心状态驱动引擎与分模块幻灯片定义 -->
+  <script src="./scripts/engine.js"></script>
+  <script src="./scripts/slides-part1.js"></script>
+  <script src="./scripts/slides-part2.js"></script>
+  <script>window.DeckCore.bootDeck();</script>
+</body>
+</html>

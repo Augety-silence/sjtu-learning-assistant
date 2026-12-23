@@ -51,6 +51,10 @@ fs.cpSync(path.join(publicDir, 'skill-market'), path.join(dist, 'skill-market'),
   const relative = path.relative(path.join(publicDir, 'skill-market'), file).split(path.sep).join('/');
   return relative !== 'downloads' && relative !== 'assets' && !['agentbuddy.css','agentbuddy.js'].includes(relative);
 }});
+const slidesDir = path.join(publicDir, 'slides');
+if (fs.existsSync(slidesDir)) {
+  fs.cpSync(slidesDir, path.join(dist, 'slides'), { recursive: true });
+}
 for (const filename of ['local-file-preview.js','local-file-preview.css','recording-demo.js','recording-demo.css','recording-flow.mp4','recording-poster.webp','brand-mark.svg','product-brand.css']) fs.rmSync(path.join(dist, filename), { force: true });
 fs.writeFileSync(path.join(dist, 'site-version.json'), JSON.stringify({ release, sha256: createHash('sha256').update(html).digest('hex'), pages: 14, modules: 12, source: '公开演示与实际问卷流程还原', effects: assetHashes, routes: ['./', 'brief.html', 'components.html', 'iframe.html', 'skill-market/'] }));
 console.log('14页介绍、粒子互动、组件库与旧入口均已准备');
