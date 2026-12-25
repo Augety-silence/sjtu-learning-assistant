@@ -154,64 +154,33 @@
     });
   }
 
-  function attachDualSourceVideo(frameEl, file) {
+  function createVideoWidget({ left, top, width, file, badge, badgeCls = "" }) {
+    const gifFile = file.replace(/\.mp4$/i, ".gif");
     const cfg = window.DECK_CONFIG || {};
     const mode = cfg.VIDEO_SOURCE_MODE || "local-first";
-    const localBase = (cfg.LOCAL_VIDEO_BASE || "./media/videos").replace(/\/$/, "");
-    const remoteBase = (cfg.REMOTE_VIDEO_BASE || "").replace(/\/$/, "");
-    const video = frameEl.querySelector("video");
-    if (!video || !file) return;
+    const localGif = `./media/gifs/${gifFile}`;
+    const remoteGif = cfg.REMOTE_VIDEO_BASE
+      ? cfg.REMOTE_VIDEO_BASE.replace(/\/videos\/?$/, "/gifs/") + gifFile
+      : "";
+    const primarySrc = mode === "remote-only" && remoteGif ? remoteGif : localGif;
 
-    const urls = mode === "remote-only" && remoteBase
-      ? [`${remoteBase}/${file}`]
-      : mode === "remote-first" && remoteBase
-        ? [`${remoteBase}/${file}`, `${localBase}/${file}`]
-        : remoteBase ? [`${localBase}/${file}`, `${remoteBase}/${file}`] : [`${localBase}/${file}`];
-
-    let idx = 0;
-    const setSrc = i => {
-      if (i >= urls.length) return;
-      idx = i;
-      video.src = urls[i];
-      video.load();
-    };
-    video.addEventListener("error", () => { if (idx + 1 < urls.length) setSrc(idx + 1); });
-    setSrc(0);
-    video.addEventListener("play", () => frameEl.classList.add("playing"));
-    video.addEventListener("pause", () => frameEl.classList.remove("playing"));
-    video.addEventListener("ended", () => frameEl.classList.remove("playing"));
-
-    const bar = frameEl.parentElement?.querySelector(".speed-group");
-    bar?.querySelectorAll(".spd-btn").forEach(btn => {
-      btn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        video.playbackRate = parseFloat(btn.dataset.rate || "1");
-        bar.querySelectorAll(".spd-btn").forEach(b => b.classList.toggle("active", b === btn));
-      });
-    });
-    video.addEventListener("click", e => e.stopPropagation());
-  }
-
-  function createVideoWidget({ left, top, width, file, poster, badge, badgeCls = "", caption }) {
     const box = document.createElement("div");
     box.className = "vid-box";
     box.style.cssText = `left:${left}px;top:${top}px;width:${width}px`;
     box.innerHTML = `
-      <div class="video-frame" data-video="${file}">
-        <video controls playsinline preload="metadata" poster="${poster}"></video>
-        <div class="video-play-overlay"><span class="video-badge ${badgeCls}">${badge}</span></div>
-      </div>
-      <div class="video-bar">
-        <span class="shot-cap" data-editable>${caption}</span>
-        <span class="speed-group">
-          <button class="spd-btn active" data-rate="1">1×</button>
-          <button class="spd-btn" data-rate="1.25">1.25×</button>
-          <button class="spd-btn" data-rate="1.5">1.5×</button>
-        </span>
+      <div class="video-frame">
+        <img class="gif-demo" src="${primarySrc}" alt="${esc(badge || gifFile)}" data-zoomable loading="eager" />
+        ${badge ? `<div class="video-play-overlay"><span class="video-badge ${badgeCls}">${esc(badge)}</span></div>` : ""}
       </div>
     `;
-    attachDualSourceVideo(box.querySelector(".video-frame"), file);
-    box.addEventListener("click", e => e.stopPropagation());
+    const img = box.querySelector("img.gif-demo");
+    if (mode !== "remote-only" && remoteGif) {
+      img.addEventListener("error", () => {
+        if (img.dataset.fallbackTried) return;
+        img.dataset.fallbackTried = "1";
+        img.src = remoteGif;
+      });
+    }
     return box;
   }
 
