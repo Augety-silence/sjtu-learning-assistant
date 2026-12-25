@@ -10,18 +10,18 @@
      P1 · 封面：国际杂志非对称编辑式构图（左：极简主标题、小组成员与项目入口；右：主工作台 + 官网双图）
      ========================================================================== */
   slide("cover", "", "", 1, (f, html) => {
-    // 左侧舒展编辑式主排印区 (x: 110..820)
-    f.t(110, 268, "上海交通大学", "serif b c", undefined, 99, { style: "font-size:88px;letter-spacing:2px" });
-    f.t(110, 380, "学习助手", "serif b c", undefined, 99, { style: "font-size:88px;letter-spacing:2px" });
-    f.t(486, 372, "v2.1.7", "mono b h", undefined, 99, { style: "font-size:34px" });
+    // 左侧舒展编辑式主排印区 (x: 110..816)
+    f.t(110, 204, "上海交通大学", "serif b c", undefined, 99, { style: "font-size:86px;letter-spacing:2px" });
+    f.t(110, 314, "学习助手", "serif b c", undefined, 99, { style: "font-size:86px;letter-spacing:2px" });
+    f.t(478, 306, "v2.1.7", "mono b h", undefined, 99, { style: "font-size:34px" });
 
-    f.t(110, 460, "本地优先的校园多源聚合与受控大模型工作台", "l m", undefined, 99, { style: "font-size:31px" });
-    f.line(110, 514, 816, 514, C.ink, 2.2);
+    f.t(110, 392, "本地优先的校园多源聚合与受控大模型工作台", "l m", undefined, 99, { style: "font-size:30px" });
+    f.line(110, 444, 816, 444, C.ink, 2.2);
     const accentRule = f.add("rect", { x: 0, y: 0, width: 92, height: 5, fill: C.red, class: "mv" });
 
-    f.t(110, 586, "汇报人：周济睿", "s b", undefined, 99, { style: "font-size:28px" });
-    f.t(110, 642, "小组成员：胡凌恺、姜一展、汪胜洋、柳越卿", "s m", undefined, 99, { style: "font-size:24px" });
-    f.line(110, 690, 816, 690, C.line, 1.4);
+    f.t(110, 514, "汇报人：周济睿", "s b", undefined, 99, { style: "font-size:27px" });
+    f.t(110, 568, "小组成员：胡凌恺、姜一展、汪胜洋、柳越卿", "s m", undefined, 99, { style: "font-size:23.5px" });
+    f.line(110, 610, 816, 610, C.line, 1.4);
 
     const links = document.createElement("div");
     links.className = "cover-links";
@@ -30,9 +30,20 @@
       <div class="r"><span class="l">展示官网</span><a href="https://augety.top/sjtu-learning-assistant/" target="_blank" rel="noopener">augety.top/sjtu-learning-assistant/</a></div>
       <div class="r"><span class="l">评估报告</span><a href="https://my.feishu.cn/docx/SaqNdz2rHoofdsxBmIlcNHwMnhh" target="_blank" rel="noopener">飞书 · 完整项目评估与提效证据报告</a></div>
     `;
-    html.append(links);
 
-    // 右侧：纯双图展示（上：软件首页截图；下：项目官网截屏；无多余数字编号与长句）
+    const qrBlock = document.createElement("div");
+    qrBlock.className = "cover-qr";
+    qrBlock.innerHTML = `
+      <img src="./media/shots/site_qr.png" alt="扫码访问展示官网 augety.top/sjtu-learning-assistant/" data-zoomable>
+      <div class="cover-qr-info">
+        <div class="cover-qr-title">扫码访问项目展示官网</div>
+        <div class="cover-qr-url">https://augety.top/sjtu-learning-assistant/</div>
+        <div class="cover-qr-sub">手机扫码直达 · 支持查看功能演示与下载双端安装包</div>
+      </div>
+    `;
+    html.append(links, qrBlock);
+
+    // 右侧：纯双图展示（上：软件首页截图；下：项目官网动态 GIF）
     f.line(874, 96, 874, 984, C.line, 1.5);
 
     const shotMain = document.createElement("div");
@@ -54,7 +65,7 @@
 
     return (k, fwd) => {
       if (fwd) {
-        put(accentRule, 110, 511, { sx: 0.05, o: 0 });
+        put(accentRule, 110, 441, { sx: 0.05, o: 0 });
         shotMain.style.transition = "none";
         shotWeb.style.transition = "none";
         shotMain.style.opacity = "0";
@@ -63,7 +74,7 @@
         shotWeb.style.transform = "translateX(36px)";
         shotMain.getBoundingClientRect();
         requestAnimationFrame(() => requestAnimationFrame(() => {
-          put(accentRule, 110, 511, { sx: 1, o: 1 });
+          put(accentRule, 110, 441, { sx: 1, o: 1 });
           shotMain.style.transition = "transform 0.85s cubic-bezier(0.22,1,0.36,1), opacity 0.65s ease";
           shotWeb.style.transition = "transform 0.85s cubic-bezier(0.22,1,0.36,1) 0.16s, opacity 0.65s ease 0.16s";
           shotMain.style.opacity = "1";
@@ -72,7 +83,7 @@
           shotWeb.style.transform = "translateX(0)";
         }));
       } else {
-        put(accentRule, 110, 511, { sx: 1, o: 1 });
+        put(accentRule, 110, 441, { sx: 1, o: 1 });
         shotMain.style.opacity = "1";
         shotMain.style.transform = "translateY(0)";
         shotWeb.style.opacity = "1";
