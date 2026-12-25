@@ -82,58 +82,10 @@ Storybook 使用独立 Vite 配置，构建在 `storybook-static`；PDF 的字�
 
 先用已有组件实现新页面，再为新增交互补默认、disabled、loading、error 与窄屏示例。跨两个产品复用时再拆 npm workspace 包，并将完整应用样式进一步缩减成独立组件主题。
 
-参考项目：Storybook、Radix Primitives；使用现有组件实现与公开框架接口，没有照搬其他产品代码。
-
-
-## 产品展示与实现映射（2026-12-08）
+## 产品展示
 
 入口为 Storybook 的「产品展示 / 产品与组件」，展示页只挂载一份生产 App，切换课程资料、视频、日程、AI 工作区和消息场景。51条Story入口共用现有组件和生产主题。五类组件目录可搜索，每组提供预览及代码；源码直接读取本项目组件。
 
-| Dela 已观察结构 | 本项目对应实现 |
-| --- | --- |
-| 主页交互区域与旁侧说明 | ProductShowcase、ProductPreview、生产 App |
-| 五类目录、搜索、预览/代码 | ProductShowcase、@/ui、原始组件源码 |
-| 按钮、表单、弹窗与反馈状态 | 本项目受控组件与既有状态API |
-| Agent发送/停止及事件回读 | PreviewBridge、aiPreview内存任务及生产对话UI |
-| 实际产品主题共享 | productionStyles、现有Storybook主题 |
-
-参考实读：https://dela.changyo.me/ 与 https://dela.changyo.me/components 。本地浏览器实测Button计数0→1及预览/代码切换；公开Dela src/ui/README确认基础组件、Agent层和tokens职责。REA6.4.0实际分析发布chunk 0cz1d0mv5g_q7.js（112594字节），Evidence ev_9839ce07c2f4643d9e4e097188c979f2ed1ca4a726e04252646405fda77ee473。单chunk静态结果只有6个graph节点，动态模块关系未完整恢复；没有服务器源码、全部源映射或全部运行态证据，不能声称全站代码1:1还原。
-
-修复演示版本为package实际版本、消息source_id回读、AI在途/停止/恢复及content_delta游标。新增8行为回归，关联28项及全量107文件778项通过；Storybook类型、lint368文件、生产构建和Storybook构建通过。宿主目录滚动不修改App路由hash；退出恢复宿主存储、桥接和主题。
-
 公开展示运行合成数据与内存状态；真实授权、系统日历、Keychain、文件操作和模型请求沿用桌面环境。演示结果不作为真实校园联调结果。
 
-GitHub Pages发布本仓库Storybook静态输出，前端测试、lint、类型及构建通过后部署；应用CI同步补充Storybook门禁。部署URL与浏览器截图按实际回执更新根README和交接。
-
-
-第三轮发布复核修复预览退出丢失宿主history.state及已有data-product-preview标记。新增1项实际状态恢复回归，基线1 failed/4 passed，修后关联29项、前端全量107文件779项通过（55.27秒）。
-
-REA追加完整发布资产10e3hixzufw28.js与05j7cwn_6n6rk.js共29195字节，Evidence ev_09383003452c1b8632e0510c7f4455fb87e3f10892a60654ee74680f9d016b10。普通静态字节观察可定位FeatureCard/FeaturesSection、DownloadButton和BackLink、减少动态效果分支、观察器disconnect及pointer/Escape监听释放。REA语义覆盖为unknown、1252项Unknown，未恢复Turbopack工厂和动态导入；2bes6f7l-e6b1.js只下载65708/103052字节，排除出成功证据。没有将静态推断表述成实际运行。
-
-## 2026-12-09 全页面交互与动效本机验收
-
-起点 `f388e4d94ac4abc0c645ca288c224b3002f4bb4f`；源码提交 `a5b41f358f1cabacd7ff6b9ec9f76ac74ece7331`。固定主仓库 `/Users/bytedance/Projects/sjtu-sso-2.1.0`、origin `https://github.com/Augety-silence/sjtu-learning-assistant.git`、分支 `aime/1796044800-sso-210` 保持。每个 Agent 实际五项 Git 核对，保留已有工作；共享索引、提交和文档由主 Agent 管理。维护 HEAD 为本节所在提交，完整身份由收尾 `git rev-parse HEAD` 回读定位。
-
-新增 `tests/fixtures/product-gallery.html` 与 `product-page.html`，继续复用生产App、既有组件和主题；11完整页、3状态及24旧入口提供逐步点击/输入/播放反馈。Gallery可选390/768/1024/1280/1440宽度；缩放只作用展示舞台，实际iframe布局按所选视口计算。
-
-`window.__SJTU_GALLERY__` 提供scenes、select、run、pause、snapshot，播放等待真实控件与状态；取消、切页和卸载抑制晚到写回。Storage、Bridge、导航与合成会话隔离；离线同源Blob文档在切页/重播/卸载释放，嵌套页同样释放。尊重减少动态效果，实际业务仍由桌面层执行。
-
-最终冻结源码：前端 114 文件/868 项全部通过；lint 386 文件、TypeScript与生产构建、Storybook类型、exporter 6 项及diff检查通过。全量/静态检查源码指纹 `550c4085e087ef6ec08e7e19e88fe067a307afafd04115778e43b9812c93ac79`，日志位于 `/private/tmp/sjtu-ui-final-20261209/blob-final-summary.json`；构建使用隔离 HOME、空 envDir 与仓库外 outDir。111/854、112/862、112/863和113/865等中间结果分别保留，不归作最后新增代码结果。Python及其测试本批未改，未重跑后端；上一轮2956/936/1仅作为接续基线。
-
-真实本机 Chrome：源码入口38/38和两种窄窗76/76对应离线Blob承载改造前，生产App/组件此后未变；最终Blob版单HTML另有38/38及390×600、768×500共76/76全部通过，严格对应06cfb6f产物。临时Vite停止后端口connect_ex=61，PDF、视频、AI对话与水源社区四条关键流程全部步骤再次通过，外部资源请求为0。主栏受控PointerEvent拖到左右、宽度340边界、取消恢复与cursor/userSelect清理均实际通过。 各页检查真实控件、输入回读、选中/展开/正文、错误和视口；PDF要求非白Canvas，视频要求实际加载并推进时间。媒体、社区与AI内容均为明确标注的自编合成数据，AI回复不调用真实模型。
-
-唯一最终交互文件：`/Users/bytedance/Downloads/SJTU-页面交互与动效验收-20261209.html`，20454311字节，SHA256 `06cfb6fbdc260740ee59d3101870355c6bddde930bbee68e08194cef72fb590e`；与工作区交付文件逐字节一致。包含11完整产品页、3反馈状态及24旧专项入口；可逐页自动演示或直接点击、输入、暂停及重播。434内嵌资源逐字节审计，动态JS/CSS、视频、PDF字体/CMap与Worker资源均在HTML内。源码及170个内嵌文本资源秘密模式扫描通过，仓库8个非UTF-8文件和264个内嵌二进制资源未作文本秘密扫描。
-
-本机file://自动导航明确返回url_not_allowed；没有更换浏览器引擎或绕过入口。最终验收使用同一单HTML原样本机加载，并在停止服务后完成关键流程，不将其记作file://直接自动导航成功。最终文件仍按用户指定HTML格式交付，位于下载目录。
-
-正常安装应用仍为2.1.4、此前2795f4b生产基线，本轮没有实装新源码或更改登录配置；旧正常软件水源授权/付费模型验收不套用于本批。此轮属于macOS Chrome合成交互及受控DOM事件验收，不扩展到Windows、真实触屏、全部原生WebView或复杂Office实机。Office夹具展示自编笔记的实际差异，未声称复杂DOCX/PPTX全量渲染。遵循用户暂停云端要求，无fetch、push、GitHub/CI请求或部署；本批提交仅留本机，没有对应新CI。临时Vite已停止，浏览器会话已归还；收尾工作区以本机Git核对为准。后续实装和云端同步按用户新任务接续，版本与发行标签保持。
-
-
-### 2026-12-09 HTML 显示纠错
-
-源码 `f807b0d1c3084f59bce8356b604cb0106a2c868f` 修复交付宿主及旧独立组件页缺少样式标记、空白加载误判和可见错误反馈。旧06cfb6fb外层漏验已明确更正；最终49a58802单HTML在本机Chrome全新加载，38入口、76窄子视口、2窄宿主、3失败/恢复和停服务4流程全部通过。115文件/875项、lint387、TS/生产构建/Storybook通过；之后仅两exporter变化，前端指纹保持，最后exporter10/10通过。更新下载目录同名HTML，20,460,893字节，完整SHA与责任/证据见PROJECT_HANDOFF及ablation-regressions最新节。仍仅本地提交，暂停云端；版本2.1.4、正常App/真实登录保持，合成演示不代替真实校园授权验收。
-
-
-### 2026-12-09 本地文件来源修复
-
-源码 `4be61c6e2b5c113ae2212d593c4435517002a5e2` 修复用户实际49a58802文件的内部白屏：file主/嵌套页使用srcdoc继承来源，HTTP保留Blob；来源异常与加载/重试在预览区可见。新115文件/879项、lint387、TS/生产构建/Storybook和exporter11项通过，HTTP38入口/76窄视口回归通过；**真实file仍待用户刷新原文件确认**，不以HTTP或合成测试替代。截图中的下载文件已直接更新，最终SHA c5d4edd10383800d88a73048e414ee32b11ed320f4ac8282b77636fdadbe3b85。七个今日云端审计均已完成，无当前挂起；旧GitHub CI6成功/Mac取消，未重跑或推送。本批仅本机提交，正常App/版本/登录保持，责任及边界详见PROJECT_HANDOFF与ablation-regressions最新节。
+GitHub Pages发布本仓库Storybook静态输出，前端测试、lint、类型及构建通过后部署；应用CI同步补充Storybook门禁。

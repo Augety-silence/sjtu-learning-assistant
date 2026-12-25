@@ -13,10 +13,8 @@ from sjtu_learning_assistant import __version__
 
 def main():
     docs = [ROOT / name for name in (
-        'README.md', 'CONTRIBUTING.md', 'PROJECT_HANDOFF.md',
-        'STUDENT_PRODUCT_ROADMAP.md', 'docs/README.md',
-        'docs/releases/README.md', 'docs/archive/README.md',
-        f'docs/releases/v{__version__}.md',
+        'README.md', 'CONTRIBUTING.md', 'docs/README.md',
+        'docs/releases/README.md', f'docs/releases/v{__version__}.md',
     )]
     for directory in ('docs/user-guide', 'docs/development'):
         docs.extend(sorted((ROOT / directory).glob('*.md')))
@@ -43,7 +41,7 @@ def main():
     lock = json.loads((ROOT / 'dashboard-web/package-lock.json').read_text())
     if not package['version'] == lock['version'] == lock['packages']['']['version'] == __version__:
         errors.append('Python、前端 package 与 lock 根包版本不一致')
-    for name in ('README.md', 'PROJECT_HANDOFF.md', 'docs/README.md'):
+    for name in ('README.md', 'docs/README.md'):
         if __version__ not in (ROOT / name).read_text():
             errors.append(f'{name} 没有当前版本 {__version__}')
     if errors:

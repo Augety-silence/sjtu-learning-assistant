@@ -6,8 +6,6 @@ MCP区依据服务方文档区分OAuth、API Key、本地配置和免登录服�
 
 保留资源的原包及SHA保持不变；MCP ZIP仅包含mcp.json、market-resource.json和README。下载托管于非Latest Release，避免影响稳定应用发行。
 
-WorkBuddy的公开连接器说明与本机5.12.3安装包用于核查配置交互；标准MCP、CLI与Skill按实际形态区分，专用客户端授权不直接搬运。具体服务依赖和核验范围在详情中记录。
-
 通过既有Product showcase工作流组装并发布GitHub Pages。网站发布不能替代桌面协议注册、OAuth账号授权或本地服务验证。
 
 Mac市场支持版：`https://github.com/Augety-silence/sjtu-learning-assistant/releases/tag/market-preview-20261219`。使用独立应用标识、应用文件名与默认资料目录；初次从市场配置时暂时收起首次引导，关闭市场预览后恢复原进度与草稿。以严格签名、包内资源、ZIP解包一致和真实MCP初始化及工具发现证明支持范围；真实账号授权和Windows原生本轮未逐项验证。

@@ -1,4 +1,4 @@
-"""应用自己的校园 SSO 适配；不依赖 Jaide 运行或其客户端密钥。"""
+"""应用自己的校园 SSO 适配。"""
 from __future__ import annotations
 
 from contextlib import closing, contextmanager

@@ -8,7 +8,7 @@ Windows全量4484项/1463子测试、38平台跳过，前端1496项通过。新f
 
 独立下载10公开资产，摘要/大小、4ZIP CRC、5sidecar、源码commit均通过；Win主EXE2c008c58a7508a0f46ed31fa11c8962a65109244cec0cfcce687c3a6d230b4c4和前端c70e85f27d0d59d801ce31c65d6ca73a11d1a7d827da300a79e03a3839c9a592与本轮原生报告一致，PYZ含新知识模块。Mac4498项/1453子测试、24跳过，公开ZIP/DMG在用户PC实际复核及中文空格隔离安装三次启动成功。准确课程覆盖3/345及复杂问答失败边界见[Wiki记录](wiki-retrieval-stage2.md)，真实学校账户不在CI合成范围。
 
-旧/var临时路径别名和Windows ZIP根路径导致的私有复验误报已定位并复核，原链接边界与产品不变；当前/843发行历史及846本机合并历史秘密扫描通过，未扩大规则。最终公开摘要和回执见[发行说明](../releases/v2.1.6.md)及[交接](../../PROJECT_HANDOFF.md)。
+旧/var临时路径别名和Windows ZIP根路径导致的私有复验误报已定位并复核，原链接边界与产品不变；当前/843发行历史及846本机合并历史秘密扫描通过，未扩大规则。最终公开摘要和回执见[发行说明](../releases/v2.1.6.md)。
 
 
 ## 2026-12-18 Wiki跨文件修复的封装边界
@@ -21,7 +21,7 @@ Windows全量4484项/1463子测试、38平台跳过，前端1496项通过。新f
 
 发行源码/公开标签0de677e、完整运行[50202618252](https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/50202618252)、attempt1全部8作业success。Windows全量4449项/1463子测试通过、38跳过；Linux4460项/1453子测试、前端1496项、Mac4463项/1453子测试通过。当前及840 commits历史扫描通过；两项新固定build指纹误报仅按完整提交/文件/规则/行精确排除。
 
-真正冻结EXE的无参数normal clean/corrupt-cache/bootstrap、Inno实际编译与2次中文空格路径安装、安装后浏览器/bootstrap/normal启动全部通过。Medium三次实际启动成功，父权限/策略保持；fallback对旧WebView2目录制造真实拒写，实际userdata匹配可写目录，正文/bridge、历史/学习保留、真实ACL恢复、子进程回收全部true。旧轮URL mismatch本轮未复现，未证明唯一机理；normal和canonical spec指纹保持，未采用备用失败分支改造。两个Windows原生归档已核digest/CRC，公开ZIP中EXE/前端摘要与同轮报告一致，具体摘要和完整范围见[交接](../../PROJECT_HANDOFF.md)。
+真正冻结EXE的无参数normal clean/corrupt-cache/bootstrap、Inno实际编译与2次中文空格路径安装、安装后浏览器/bootstrap/normal启动全部通过。Medium三次实际启动成功，父权限/策略保持；fallback对旧WebView2目录制造真实拒写，实际userdata匹配可写目录，正文/bridge、历史/学习保留、真实ACL恢复、子进程回收全部true。旧轮URL mismatch本轮未复现，未证明唯一机理；normal和canonical spec指纹保持，未采用备用失败分支改造。两个Windows原生归档已核digest/CRC，公开ZIP中EXE/前端摘要与同轮报告一致。
 
 Mac本轮DMG一次创建并完成原生核验；公开ZIP在正确PC匿名下载后，CRC/签名及隔离中文空格安装的三种无参数启动均通过，AX正文可读、退出0、进程和历史保留。7公开资产独立匿名下载的摘要/字节数、4ZIP CRC及2sidecar均通过；Release2.1.6已公开，稳定2.1.5不动，工作分支已推送、main尚未合并。Windows此轮是CI原生验收，朋友机器的真实校园账户及凭据授权仍需其实际验证；下方为历史失败和修复，不能当作最终仍未通过。
 
@@ -31,11 +31,11 @@ Mac本轮DMG一次创建并完成原生核验；公开ZIP在正确PC匿名下载
 
 独立被动TargetInfo分类新增响应形状、协议、同主机/同源、路径/查询类别，不保留原URL或查询值，不增加请求或修改门禁。33定向、196关联通过，旧33定向31失败/2通过。normal SHA仍 `2fec058104b33eaeb748fbe2efc35cd3dfe7f708fd30d3e726938b651aae016b`，canonical spec SHA仍 `4083dfde71403f00bb4966cb3ce1870c096bdb6c11005e7c51e0c73a0cc00d94`。独立instrumented运行[50201439717](https://github.com/Augety-silence/sjtu-learning-assistant/actions/runs/50201439717)、SHA7c840cc三次真正冻结启动均成功，TargetInfo均精确预期https同源，正文、bridge、正常退出与进程回收通过，trace未丢失/未失败。渲染首次空白过渡在原期限内恢复。回调记录partial，第三次错PID过滤32项，不能声称全量回调证据完整。没有复现旧URL mismatch，根因仍未确定，instrumented成功不替代正式Release。
 
-同轮Mac全量4424项/1453子测试通过、24项跳过，DMG因hdiutil Resource busy阻断。最小构建修复仅对该精确错误最多3次重试、每次120秒，校验成功后原子替换旧包。双环境100项/390子测试通过，Mac实际创建、完整性、只读挂载与应用树比对、FFmpeg和卸载成功；本地包应用仍5119a99。当前无公开2.1.6资产，完整双端发行仍需新同提交原生结果，稳定2.1.5不动。详细本地目录、摘要与资料边界见[交接](../../PROJECT_HANDOFF.md)，下方为先前记录。
+同轮Mac全量4424项/1453子测试通过、24项跳过，DMG因hdiutil Resource busy阻断。最小构建修复仅对该精确错误最多3次重试、每次120秒，校验成功后原子替换旧包。双环境100项/390子测试通过，Mac实际创建、完整性、只读挂载与应用树比对、FFmpeg和卸载成功；本地包应用仍5119a99。当前无公开2.1.6资产，完整双端发行仍需新同提交原生结果，稳定2.1.5不动。下方为先前记录。
 
 ## 2026-12-18 重新授权的本地验收
 
-用户要求自动编译先做Mac验收和Windows原理测试，再打包。正确PC已同步87f0429；Mac178项/9子测试通过，原Dashboard后台在隔离回归分析课程中完成Wiki生成、独立审校、10页面发布与重启缓存。首次两次真实请求完成构建，但总体保留夹具返回false且未保存差异，因此保留失败回执；随后缓存自动复验和全新根完整构建逐项核454文件全部保留，无新增HTTP，worker回收。实际课程、来源及限制见[交接](../../PROJECT_HANDOFF.md)。
+用户要求自动编译先做Mac验收和Windows原理测试，再打包。正确PC已同步87f0429；Mac178项/9子测试通过，原Dashboard后台在隔离回归分析课程中完成Wiki生成、独立审校、10页面发布与重启缓存。首次两次真实请求完成构建，但总体保留夹具返回false且未保存差异，因此保留失败回执；随后缓存自动复验和全新根完整构建逐项核454文件全部保留，无新增HTTP，worker回收。
 
 本轮Windows原理集356 passed/6 skipped/100 subtests，另6项字节/长路径/盘符/锁重试/取消/msvcrt/Wiki指纹探针通过，禁止真实外网请求。测试执行于Linux；5项真WindowsACL/junction/PowerShell和1项Mac目录专项跳过。已满足本轮进入打包条件，不替代新的Windows冻结包和安装验收；旧fallback page/wrong_target根因仍待新证据。版本保持2.1.6，稳定2.1.5及其他worktree保留。
 

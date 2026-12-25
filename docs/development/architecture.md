@@ -12,8 +12,6 @@
 | `docs/user-guide/` | 当前用户说明 |
 | `docs/development/` | 当前开发和发行说明 |
 | `docs/releases/` | 按版本的发布范围 |
-| `docs/verification/` | 已审阅的历史验收证据 |
-| `docs/archive/` | 历史实验、工作日志与旧交接 |
 
 ## 定位常见能力
 

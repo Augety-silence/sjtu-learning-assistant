@@ -52,7 +52,7 @@ SJTU 学习助手将学习数据和本地资料组织成可查询、可操作、
 - 2.0 页面：`dashboard-web/src/v2/{Shell,Overview,Schedule,Materials,MessageList,Settings}.tsx`；其他工作页由 `dashboard-web/src/App.tsx` 接入真实控制器与新版结构。
 - 新版样式：`dashboard-web/src/v2/{design,features,Schedule,video}.css` 与 `dashboard-web/src/ui-2.css`；隔离入口：`dashboard-web/postcss.config.js`。
 - AI 中央配置与能力提示：`dashboard-web/src/components/AIWorkspace{Navigation,Panel}.tsx`。
-- 页面契约：`.impeccable/surfaces/dashboard-web-src-app-tsx.md`；提取后的视觉规范：`DESIGN.md` 与 `.impeccable/design.json`。
+- 视觉规范：`DESIGN.md`。
 
 ## Product Principles
 

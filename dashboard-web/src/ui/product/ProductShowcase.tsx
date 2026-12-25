@@ -372,8 +372,7 @@ export function ProductShowcase({ theme = "light" }: { theme?: ThemeMode }) {
       </section>
       {tab === "components" && <ComponentExamples onAI={openAI} />}
       <footer>
-        所有示例复用本仓库组件。展示组织参考 Dela
-        的场景与组件目录；源码、视觉资产和交互均来自本项目。
+        所有示例复用本仓库组件；源码、视觉资产和交互均来自本项目。
       </footer>
     </div>
   );
