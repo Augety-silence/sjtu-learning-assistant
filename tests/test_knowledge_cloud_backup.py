@@ -189,15 +189,13 @@ def _build_valid_zip(entries: dict[str, bytes], *, course_metadata: dict | None 
 class KnowledgeCloudBackupUnitTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
         self.archive = self.root / "archive"
         self.km = self.archive / "Knowledge Markdown"
         self.pan = FakeCloudPan()
         self.clock_now = [100.0]
         self.settings = LocalSettings(archive_root=str(self.archive))
-
-    def tearDown(self):
-        self.temp.cleanup()
 
     def _service(self, **kwargs) -> KnowledgeCloudBackupService:
         return KnowledgeCloudBackupService(
@@ -820,19 +818,17 @@ class KnowledgeCloudBackupUnitTests(unittest.TestCase):
 class KnowledgeCloudBackupBridgeTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
         self.archive = self.root / "archive"
         self.archive.mkdir()
         self.db_path = self.root / "app.db"
         self.engine = create_engine(f"sqlite:///{self.db_path}")
+        self.addCleanup(self.engine.dispose)
         Base.metadata.create_all(self.engine)
         self.settings_store = SettingsStore(self.root / "settings.json")
         self.settings_store.update({"archive_root": str(self.archive)})
         self.pan = FakeCloudPan()
-
-    def tearDown(self):
-        self.engine.dispose()
-        self.temp.cleanup()
 
     def test_dashboard_auth_checker_and_close_wiring(self):
         # Default CampusCloudPanProvider checks user_token_saved() and CampusSSOService().has_login()

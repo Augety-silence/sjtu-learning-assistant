@@ -140,10 +140,8 @@ class KnowledgeCloudBackupChallengerTests(unittest.TestCase):
         import tempfile
 
         self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
-
-    def tearDown(self) -> None:
-        self.temp.cleanup()
 
     def test_backend_job_terminal_status_matches_frontend_contract(self) -> None:
         """Regression test: real backend terminal job status must be recognized by frontend panel & types."""
@@ -420,6 +418,17 @@ class KnowledgeCloudBackupChallengerTests(unittest.TestCase):
 
         stop = threading.Event()
         errors: list[str] = []
+        writes = [0]
+
+        def _replace_if_unlocked(src: Path, dst: Path) -> None:
+            try:
+                os.replace(src, dst)
+                writes[0] += 1
+            except PermissionError:
+                # Windows disallows replacing a file while the backup reader holds it open.
+                src.unlink(missing_ok=True)
+                if os.name != "nt":
+                    raise
 
         def writer():
             idx = 0
@@ -428,11 +437,11 @@ class KnowledgeCloudBackupChallengerTests(unittest.TestCase):
                     idx += 1
                     tmp = km / f"99_System/.sync-{idx}.tmp"
                     tmp.write_text(json.dumps({"version": 1, "source_root": str(arch), "items": {}, "quota": {"day": "2026-12-26", "used": idx}}), encoding="utf-8")
-                    os.replace(tmp, sync_path)
+                    _replace_if_unlocked(tmp, sync_path)
                     wtarget = km / f"Wiki/2026-2027 Fall/C1/p_{idx % 100:03d}.md"
                     wtmp = km / f"Wiki/2026-2027 Fall/C1/.p-{idx}.tmp"
                     wtmp.write_text(f"# P {idx}", encoding="utf-8")
-                    os.replace(wtmp, wtarget)
+                    _replace_if_unlocked(wtmp, wtarget)
                     pfile = km / f"99_System/t_{idx % 4}.part"
                     pfile.write_text("part", encoding="utf-8")
                     if idx % 2 == 0:
@@ -455,6 +464,7 @@ class KnowledgeCloudBackupChallengerTests(unittest.TestCase):
             t.join(timeout=2.0)
 
         self.assertEqual([], errors)
+        self.assertGreater(writes[0], 0)
         self.assertEqual("completed", job["status"], job)
         self.assertEqual("finished", job["phase"], job)
         raw_zip = pan.blobs[tuple(job["result"]["remote_path"])]

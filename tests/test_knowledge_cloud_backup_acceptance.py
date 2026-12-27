@@ -181,6 +181,7 @@ def _fake_wiki_runner(_model: str, _system: str, content: str) -> str:
 class KnowledgeCloudBackupAcceptanceTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
         app_support = self.root / "app_support"
         app_support.mkdir(parents=True, exist_ok=True)
@@ -191,9 +192,6 @@ class KnowledgeCloudBackupAcceptanceTests(unittest.TestCase):
         # Preserve existing cloud Archive area to verify isolation
         self.cloud.put_dir("SJTU Learning Assistant", "Archive")
         self.cloud.put_file("SJTU Learning Assistant", "Archive", "raw-course.pdf", data=b"%PDF-raw")
-
-    def tearDown(self) -> None:
-        self.temp.cleanup()
 
     def _create_device(self, name: str) -> tuple[Path, object, SettingsStore, DashboardService, DesktopBridge]:
         dev_root = self.root / name

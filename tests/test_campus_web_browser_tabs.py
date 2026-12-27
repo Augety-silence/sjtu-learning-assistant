@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from types import MethodType, SimpleNamespace
 from unittest.mock import Mock
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -18,9 +19,11 @@ from sjtu_learning_assistant.campus_web import (
     CampusWebService,
     address_target,
     is_browser_tab,
+    navigation_kind,
     validate_context,
     validate_site,
 )
+from sjtu_learning_assistant.campus_web_layout import clipped_scaled_rect
 
 
 class FakeProcess:
@@ -278,14 +281,41 @@ def test_cli_main_accepts_tab_contexts_and_rejects_invalid(monkeypatch):
     assert exc.value.code == 2
 
 
+def _load_macos_methods(class_name: str, method_names: set[str], extra_globals: dict | None = None) -> dict:
+    """Compile selected methods from campus_web_macos.py via AST without loading AppKit or native dylib."""
+    source_path = Path(__file__).resolve().parents[1] / "sjtu_learning_assistant" / "campus_web_macos.py"
+    tree = ast.parse(source_path.read_text(encoding="utf-8"))
+    cls = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == class_name)
+    methods = [node for node in cls.body if isinstance(node, ast.FunctionDef) and node.name in method_names]
+    assert {node.name for node in methods} == method_names
+    namespace = {
+        "__name__": "sjtu_learning_assistant.campus_web_macos_test",
+        "__package__": "sjtu_learning_assistant",
+        "__file__": str(source_path),
+        "json": json,
+        "Path": Path,
+        "urlsplit": urlsplit,
+        "SITES": SITES,
+        "address_target": address_target,
+        "navigation_kind": navigation_kind,
+        "clipped_scaled_rect": clipped_scaled_rect,
+        "AppHelper": SimpleNamespace(callLater=Mock()),
+        "Foundation": SimpleNamespace(NSMakeRect=lambda x, y, w, h: (x, y, w, h)),
+        "WebKit": SimpleNamespace(WKNavigationTypeLinkActivated=0),
+    }
+    if extra_globals:
+        namespace.update(extra_globals)
+    exec(compile(ast.Module(body=methods, type_ignores=[]), f"<campus_web_macos:{class_name}>", "exec"), namespace)
+    return namespace
+
+
 def test_macos_cold_start_tab_emits_opening_not_closed_and_raises_zorder():
-    import sys
+    method_names = {"accepts_context", "handle", "mount", "emit", "cancel_canvas_connection"}
+    ns = _load_macos_methods("CampusBrowser", method_names)
 
-    if sys.platform != "darwin":
-        pytest.skip("macOS-only native CampusBrowser contract")
-    from sjtu_learning_assistant import campus_web_macos as mac
-
-    b = mac.CampusBrowser.__new__(mac.CampusBrowser)
+    b = SimpleNamespace()
+    for name in method_names:
+        setattr(b, name, MethodType(ns[name], b))
     b.is_tab = True
     b.context = "tab_cold1"
     b.site = "tab_cold1"
@@ -431,36 +461,29 @@ def test_detached_tab_popups_do_not_swallow_blank_links_on_macos_and_windows():
     assert reply["request_id"] == "a" * 32
     assert reply["result"]["category"] == "conflict"
 
-    # macOS delegate check via AST/live import if darwin
-    import sys
+    # macOS delegate check via AST (works on clean checkouts without prebuilt native dylib)
+    method_name = "webView_createWebViewWithConfiguration_forNavigationAction_windowFeatures_"
+    ns = _load_macos_methods("CampusWebDelegate", {method_name})
+    owner = SimpleNamespace(
+        is_tab=True,
+        surface_mode="embedded",
+        popup_source_visible=lambda _v: True,
+        emit=Mock(),
+        emit_new_tab=Mock(),
+        create_window=Mock(return_value="native-popup"),
+    )
+    delegate = SimpleNamespace(owner=owner)
+    create_webview = MethodType(ns[method_name], delegate)
+    action = SimpleNamespace(
+        request=lambda: SimpleNamespace(URL=lambda: SimpleNamespace(absoluteString=lambda: "https://example.edu/article")),
+        navigationType=lambda: 0,
+    )
+    res_embedded = create_webview(object(), object(), action, object())
+    assert res_embedded is None
+    owner.emit_new_tab.assert_called_once_with("https://example.edu/article")
+    owner.create_window.assert_not_called()
 
-    if sys.platform == "darwin":
-        from sjtu_learning_assistant import campus_web_macos as mac
-
-        delegate = mac.CampusWebDelegate.alloc().init()
-        owner = SimpleNamespace(
-            is_tab=True,
-            surface_mode="embedded",
-            popup_source_visible=lambda _v: True,
-            emit=Mock(),
-            emit_new_tab=Mock(),
-            create_window=Mock(return_value="native-popup"),
-        )
-        delegate.owner = owner
-        action = SimpleNamespace(
-            request=lambda: SimpleNamespace(URL=lambda: SimpleNamespace(absoluteString=lambda: "https://example.edu/article")),
-            navigationType=lambda: 0,
-        )
-        res_embedded = delegate.webView_createWebViewWithConfiguration_forNavigationAction_windowFeatures_(
-            object(), object(), action, object()
-        )
-        assert res_embedded is None
-        owner.emit_new_tab.assert_called_once_with("https://example.edu/article")
-        owner.create_window.assert_not_called()
-
-        owner.surface_mode = "window"
-        res_window = delegate.webView_createWebViewWithConfiguration_forNavigationAction_windowFeatures_(
-            object(), object(), action, object()
-        )
-        assert res_window == "native-popup"
-        owner.create_window.assert_called_once()
+    owner.surface_mode = "window"
+    res_window = create_webview(object(), object(), action, object())
+    assert res_window == "native-popup"
+    owner.create_window.assert_called_once()
