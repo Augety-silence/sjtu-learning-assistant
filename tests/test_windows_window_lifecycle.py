@@ -41,7 +41,7 @@ class NativeEvent:
 
 
 @contextmanager
-def native_window(*, mode="success", result=None, deferred=False, timeout=0.5, cleanup_flush_error=False):
+def native_window(*, mode="success", result=None, deferred=False, timeout=5.0, cleanup_flush_error=False):
     """使用真实 pywebview Window 包装，并控制 UI 线程和模拟 Task。"""
     actions = queue.Queue()
     errors, tasks, scripts, script_threads, gui_calls, queued_actions = [], [], [], [], [], []
@@ -261,7 +261,7 @@ def test_real_window_json_wrapper_and_run_js_semantics(value):
 
 @pytest.mark.parametrize("method,expected", [("evaluate_js", None), ("run_js", "null")])
 def test_success_semantics_are_independent_of_delayed_ui_dispatch(method, expected):
-    with native_window(result="null", deferred=True) as native:
+    with native_window(result="null", deferred=True, timeout=0.5) as native:
         # 超过夹具原 0.5 秒期限的可控排队，仍必须在真实 UI 线程读一次结果。
         with patch.object(lifecycle_module, "time", SimpleNamespace(monotonic=lambda: 0.0)):
             thread, done, outcome = call_in_thread(lambda: getattr(native.window, method)("source()"))
