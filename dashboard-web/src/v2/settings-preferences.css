@@ -9,7 +9,7 @@
 :root[data-ui-release="2"] .v2-settings-workspace > nav[aria-label] button { min-height: 36px; padding: 7px 10px; margin-bottom: 2px; font-size: var(--v2-sidebar-font-size); }
 .v2-settings-workspace > nav button[aria-current="page"] { font-weight: 600; }
 .v2-settings-workspace > nav button[data-group-start="true"] { margin-top: 16px; }
-.v2-settings-search { display: flex; align-items: center; gap: 6px; padding: 0 8px; margin-bottom: 16px; border: 1px solid var(--v2-line); border-radius: 7px; background: var(--v2-soft); }
+.v2-settings-search { display: flex; align-items: center; gap: 6px; padding: 0 8px; margin-bottom: 14px; border: 1px solid var(--v2-line); border-radius: 8px; background: var(--v2-bg); box-shadow: var(--v2-card-shadow); }
 .v2-settings-search > svg { width: 14px; height: 14px; }
 :root[data-ui-release="2"] .v2-settings-search > input { width: 100%; padding: 7px 0!important; border: 0!important; border-radius: 0!important; background: transparent!important; font-size: 12px; }
 
@@ -19,19 +19,19 @@
 :root[data-ui-release="2"] .v2-settings-content .configuration-card :is(p,.config-status) { font-size: 13px; }
 :root[data-ui-release="2"] .v2-settings-content :is(button,input,textarea,select) { font-size: 13px; }
 :root[data-ui-release="2"] .v2-settings-content button.v2-button { font-size: 13px!important; }
-.v2-settings-search:focus-within { outline: 2px solid var(--v2-ink); outline-offset: 2px; }
+.v2-settings-search:focus-within { outline: none; }
 .v2-settings-search > input:focus-visible { outline: none; }
 .settings-preferences .section-header { margin-bottom: 4px; }
-.settings-preference-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 20px 0; border-bottom: 1px solid var(--v2-line); }
+.settings-preference-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 18px 0; border-bottom: 1px solid var(--v2-line-subtle); }
 .settings-preference-row > div:first-child { min-width: 0; }
 .settings-preference-row strong { font-size: 14px; }
 .settings-preference-row p { margin-top: 4px; font-size: 12px; line-height: 1.7; color: var(--v2-muted); }
-.settings-preference-choices { display: flex; gap: 3px; flex: none; padding: 3px; border-radius: 7px; background: var(--v2-soft); }
-.settings-preference-choices label { position: relative; padding: 4px 10px; min-width: 40px; text-align: center; font-size: 12px; line-height: 22px; cursor: pointer; border-radius: 5px; }
-.settings-preference-choices label.is-selected { background: var(--v2-bg); font-weight: 600; box-shadow: 0 1px 3px #00000014; }
-.settings-preference-choices label:has(input:focus-visible) { outline: 2px solid var(--v2-ink); outline-offset: 2px; }
+.settings-preference-choices { display: flex; gap: 3px; flex: none; padding: 3px; border-radius: 9px; background: var(--v2-soft); }
+.settings-preference-choices label { position: relative; padding: 4px 10px; min-width: 40px; text-align: center; font-size: 12px; line-height: 22px; cursor: pointer; border-radius: 7px; color: var(--v2-muted); }
+.settings-preference-choices label.is-selected { background: var(--v2-surface-active-pill); color: var(--v2-ink); font-weight: 600; box-shadow: var(--v2-pill-shadow); }
+:root[data-input-modality="keyboard"] .settings-preference-choices label:has(input:focus-visible) { outline: 1.5px solid color-mix(in srgb, var(--v2-ink) 42%, transparent); outline-offset: 2px; }
 .settings-preference-choices label:has(input:disabled) { cursor: default; opacity: .6; }
-.settings-reading-preview { padding: 16px; margin-top: 12px; background: var(--v2-soft); border-radius: 7px; }
+.settings-reading-preview { padding: 16px; margin-top: 12px; background: var(--v2-surface-subtle); border: 1px solid var(--v2-line); border-radius: 10px; }
 .settings-reading-preview small { display: block; margin-top: 8px; font-size: 11px; }
 .settings-preference-footnote { margin-top: 18px!important; font-size: 12px; line-height: 1.8; }
 .settings-preference-switch { cursor: pointer; }

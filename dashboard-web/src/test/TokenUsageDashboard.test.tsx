@@ -83,4 +83,73 @@ describe("TokenUsageDashboard", () => {
     expect(getProviderUsage).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(0);
   });
+  it("支持按用途分类筛选与按模型展示 Token 消耗", async () => {
+    const categorized: ProviderUsageSummary = {
+      ...report,
+      periods: {
+        ...report.periods,
+        today: {
+          calls: 3,
+          metrics: {
+            input: { tokens: 3000, reported_calls: 3, missing_calls: 0 },
+            output: { tokens: 500, reported_calls: 3, missing_calls: 0 },
+            cache: { tokens: 400, reported_calls: 1, missing_calls: 2 },
+            total: { tokens: 3500, reported_calls: 3, missing_calls: 0 },
+          },
+          by_category: [
+            {
+              id: "chat",
+              label: "AI 对话",
+              description: "日常问答、工具调用与附件分析",
+              calls: 1,
+              metrics: {
+                input: { tokens: 800, reported_calls: 1, missing_calls: 0 },
+                output: { tokens: 200, reported_calls: 1, missing_calls: 0 },
+                cache: { tokens: null, reported_calls: 0, missing_calls: 1 },
+                total: { tokens: 1000, reported_calls: 1, missing_calls: 0 },
+              },
+            },
+            {
+              id: "background_files",
+              label: "后台文件处理",
+              description: "课件转 Markdown、PDF/PPTX 解析与总结",
+              calls: 2,
+              metrics: {
+                input: { tokens: 2200, reported_calls: 2, missing_calls: 0 },
+                output: { tokens: 300, reported_calls: 2, missing_calls: 0 },
+                cache: { tokens: 400, reported_calls: 1, missing_calls: 1 },
+                total: { tokens: 2500, reported_calls: 2, missing_calls: 0 },
+              },
+            },
+          ],
+          by_model: [
+            {
+              model: "deepseek-chat",
+              calls: 3,
+              metrics: {
+                input: { tokens: 3000, reported_calls: 3, missing_calls: 0 },
+                output: { tokens: 500, reported_calls: 3, missing_calls: 0 },
+                cache: { tokens: 400, reported_calls: 1, missing_calls: 2 },
+                total: { tokens: 3500, reported_calls: 3, missing_calls: 0 },
+              },
+            },
+          ],
+        },
+      },
+    };
+    vi.mocked(getProviderUsage).mockResolvedValueOnce(categorized);
+    render(<TokenUsageDashboard />);
+    await screen.findAllByText("3,500");
+    expect(screen.getByText("按用途分布")).toBeTruthy();
+    expect(screen.getByText("按模型明细（1）")).toBeTruthy();
+    expect(screen.getByText("deepseek-chat")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("tab", { name: "后台文件处理" }));
+    expect(screen.getByText("2,500")).toBeTruthy();
+    expect(screen.getByText("2,200")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("tab", { name: "AI 对话" }));
+    expect(screen.getByText("1,000")).toBeTruthy();
+    expect(screen.getByText("800")).toBeTruthy();
+  });
 });

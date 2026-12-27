@@ -286,7 +286,11 @@ export function CampusBrowserScreen({
               width: box.width,
               height: box.height,
             },
-            visible: visible && active && !document.hidden,
+            visible:
+              visible &&
+              active &&
+              !document.hidden &&
+              !document.querySelector("[data-builtin-browser-modal]"),
           },
         );
         if (
@@ -320,6 +324,19 @@ export function CampusBrowserScreen({
     const update = () => void mount();
     const observer = new ResizeObserver(update);
     observer.observe(element);
+    let hadBuiltInModal = Boolean(
+      document.querySelector("[data-builtin-browser-modal]"),
+    );
+    const mutations = new MutationObserver(() => {
+      const currentModal = Boolean(
+        document.querySelector("[data-builtin-browser-modal]"),
+      );
+      if (currentModal !== hadBuiltInModal) {
+        hadBuiltInModal = currentModal;
+        void mount(!currentModal);
+      }
+    });
+    mutations.observe(document.body, { childList: true, subtree: true });
     window.addEventListener("resize", update);
     document.addEventListener("visibilitychange", update);
     const timer = window.setInterval(update, 1500);
@@ -327,6 +344,7 @@ export function CampusBrowserScreen({
     return () => {
       active = false;
       observer.disconnect();
+      mutations.disconnect();
       window.clearInterval(timer);
       window.removeEventListener("resize", update);
       document.removeEventListener("visibilitychange", update);

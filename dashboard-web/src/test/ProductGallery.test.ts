@@ -580,24 +580,24 @@ describe("逐页实际交互 Gallery", () => {
     expect(result.status).toBe("passed");
     expect(document.querySelector("section[aria-label='周视图']")).toBeTruthy();
   });
-  it("Aime模式解析为浅色，场景按themeMode核验实际切换", async () => {
+  it("深色模式与浅色模式按 themeMode 核验实际切换，旧 aime 兼容归并至浅色", async () => {
     const root = document.documentElement;
     const previousTheme = root.dataset.theme,
       previousMode = root.dataset.themeMode,
       previousScheme = root.style.colorScheme;
     try {
+      applyThemeMode("light");
+      expect(root.dataset.theme).toBe("light");
       applyThemeMode("dark");
       expect(root.dataset.theme).toBe("dark");
-      applyThemeMode("aime");
-      expect(root.dataset.theme).toBe("light");
-      expect(root.dataset.themeMode).toBe("aime");
-      expect(root.style.colorScheme).toBe("light");
+      expect(root.dataset.themeMode).toBe("dark");
+      expect(root.style.colorScheme).toBe("dark");
       const scene = galleryScenes.find(
         (scene) => scene.id === "fixture-aime-execution",
       )!;
       const step = scene.steps[scene.steps.length - 1];
       expect(step.selector).toBe(
-        "html[data-theme='light'][data-theme-mode='aime']",
+        "html[data-theme='dark'][data-theme-mode='dark']",
       );
       const result = await playGalleryStep(
         document,

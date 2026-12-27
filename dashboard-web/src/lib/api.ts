@@ -14,27 +14,52 @@ import type {
 } from "@/lib/types";
 import { AI_CONFIG_RESOLVED_EVENT } from "./aiConfigEvents";
 import { createBoundedReadPool } from "./boundedReadPool";
+import {
+  isBuiltInBrowserRegistered,
+  isSystemBrowserForced,
+  openInBuiltInBrowser,
+} from "./inAppBrowser";
 
 export interface BridgeError {
   code: string;
   message: string;
 }
 
+export type ProviderUsageMetric = {
+  tokens: number | null;
+  reported_calls: number;
+  missing_calls: number;
+};
+
+export type ProviderUsageMetrics = Record<
+  "input" | "output" | "cache" | "total",
+  ProviderUsageMetric
+>;
+
+export type ProviderUsageCategoryBucket = {
+  id: string;
+  label: string;
+  description: string;
+  calls: number;
+  metrics: ProviderUsageMetrics;
+};
+
+export type ProviderUsageModelBucket = {
+  model: string;
+  calls: number;
+  metrics: ProviderUsageMetrics;
+};
+
+export type ProviderUsagePeriod = {
+  calls: number;
+  metrics: ProviderUsageMetrics;
+  by_category?: ProviderUsageCategoryBucket[];
+  by_model?: ProviderUsageModelBucket[];
+};
+
 export type ProviderUsageSummary = {
-  periods: Record<
-    "today" | "week" | "all",
-    {
-      calls: number;
-      metrics: Record<
-        "input" | "output" | "cache" | "total",
-        {
-          tokens: number | null;
-          reported_calls: number;
-          missing_calls: number;
-        }
-      >;
-    }
-  >;
+  periods: Record<"today" | "week" | "all", ProviderUsagePeriod>;
+  categories?: Array<{ id: string; label: string; description: string }>;
   first_recorded_at: string | null;
   timezone: string;
   scope: string;
@@ -65,10 +90,21 @@ export const clearUserMemory = (profile = "default") =>
   invoke<{ cleared: boolean; deleted_count: number }>("user_memory_clear", {
     profile,
   });
-export const setUserMemoryEnabled = (enabled: boolean, profile = "default") =>
+export const previewUserMemory = (query: string, profile: string) =>
+  invoke<{ items: import("@/lib/types").UserMemoryItem[]; truncated: boolean }>(
+    "user_memory_preview",
+    { query, profile },
+  );
+
+export const setUserMemoryEnabled = (
+  enabled: boolean,
+  profile = "default",
+  domain?: import("@/lib/types").UserMemoryDomain,
+) =>
   invoke<import("@/lib/types").UserMemoryStatus>("user_memory_enabled", {
     enabled,
     profile,
+    ...(domain ? { domain } : {}),
   });
 
 export type MailAttachment = {
@@ -1245,7 +1281,11 @@ export function organizeArchive() {
   return invoke<import("@/lib/types").ArchiveActionResult>("archive_organize");
 }
 
-export function openExternal(url: string): Promise<{ status: string }> {
+export async function openExternal(url: string): Promise<{ status: string }> {
+  if (!isSystemBrowserForced() && isBuiltInBrowserRegistered()) {
+    const handled = await openInBuiltInBrowser(url);
+    if (handled) return handled;
+  }
   return invoke("open_external", { url });
 }
 
@@ -1484,7 +1524,43 @@ export function submitAssignmentCloudFile(
   });
 }
 
-export function openExternalAssignment(courseId: number, assignmentId: number) {
+export async function openExternalAssignment(
+  courseId: number,
+  assignmentId: number,
+) {
+  if (!isSystemBrowserForced() && isBuiltInBrowserRegistered()) {
+    try {
+      const detail = await invoke<import("@/lib/types").AssignmentItem>(
+        "detail",
+        {
+          course_id: courseId,
+          assignment_id: assignmentId,
+        },
+      );
+      const htmlUrl =
+        typeof detail?.html_url === "string" ? detail.html_url.trim() : "";
+      if (htmlUrl && /^https:\/\//i.test(htmlUrl)) {
+        const handled = await openInBuiltInBrowser(htmlUrl, {
+          title: detail.name || "Canvas 作业",
+        });
+        if (handled) {
+          return {
+            verified: false,
+            status: "requires_external_submission",
+            message: "已在内置浏览器打开 Canvas 作业页面。",
+            submission_type: detail.submission_types?.[0] ?? null,
+            submission_id: null,
+            submitted_at: null,
+            attempt: null,
+            attachments: [],
+            workflow_state: null,
+          } satisfies import("@/lib/types").SubmissionResult;
+        }
+      }
+    } catch {
+      // Fall back to backend handler if detail lookup or built-in browser fails.
+    }
+  }
   return invoke<import("@/lib/types").SubmissionResult>(
     "open_external_assignment",
     {
@@ -2153,3 +2229,24 @@ export type CanvasWebConnection = {
 };
 export const connectCanvasWeb = () =>
   invoke<CanvasWebConnection>("canvas_web_connect", {});
+
+export function getKnowledgeCloudBackupStatus(refresh?: boolean) {
+  return invoke<import("@/lib/types").KnowledgeCloudBackupStatus>(
+    "knowledge_cloud_backup_status",
+    refresh ? { refresh: true } : {},
+  );
+}
+
+export function startKnowledgeCloudBackup() {
+  return invoke<{ status: "started" | "already_running" }>(
+    "knowledge_cloud_backup_start",
+    {},
+  );
+}
+
+export function startKnowledgeCloudRestore(backupName?: string) {
+  return invoke<{ status: "started" | "already_running" }>(
+    "knowledge_cloud_restore_start",
+    backupName ? { backup_name: backupName } : {},
+  );
+}

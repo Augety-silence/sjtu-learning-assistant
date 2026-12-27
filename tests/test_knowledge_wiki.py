@@ -258,6 +258,16 @@ class KnowledgeWikiTests(unittest.TestCase):
             self.assertTrue(all(group["page_id"] for group in result["items"]))
             self.assertTrue(all(group["coverage"] == "partial" for group in result["items"]))
 
+    def test_publication_status_counts_each_course_from_one_verification(self):
+        from unittest.mock import patch
+        self.wiki.refresh()
+        with patch.object(self.wiki, "_verified_publication", wraps=self.wiki._verified_publication) as verify:
+            result = self.wiki.publication_status()
+        self.assertEqual(2, result["total_courses"])
+        self.assertEqual(2, verify.call_count)
+        self.assertEqual({"completed": 1, "partial": 1, "failed": 0, "pending": 0}, result["courses_by_status"])
+        self.assertEqual(3, result["covered_sources"])
+
     def test_compilation_status_counts_pending_and_failed_without_model_calls(self):
         self.state["items"]["秋/数据库/待重试.pdf"] = {"text_ready": False, "status": "failed"}
         self.marker.write_text(json.dumps(self.state), encoding="utf-8")

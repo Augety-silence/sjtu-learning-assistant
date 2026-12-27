@@ -91,9 +91,21 @@ def extract_static_pptx(path: Path, max_chars: int = 6000000) -> StaticPptx:
             tags = set(_local_tag(node) for node in root.iter())
             for node in root.iter():
                 if _local_tag(node) == 'graphicData' and node.get('uri') and not node.get('uri').endswith(('/table', '/chart')):
-                    raise DocumentUnsupportedError('Static PPTX contains unsupported graphic data.')
-            if tags & set(('AlternateContent', 'contentPart', 'relIds')):
+                    if node.get('uri').endswith('/ole') and 'oleObj' in tags:
+                        gaps.add('embedded_objects_unopened')
+                    else:
+                        raise DocumentUnsupportedError('Static PPTX contains unsupported graphic data.')
+            if tags & {'contentPart', 'relIds'}:
                 raise DocumentUnsupportedError('Static PPTX contains unsupported alternate/SmartArt content.')
+            # 只取明确的 OOXML 静态后备分支，防止 Choice 与 Fallback 重复计入。
+            for alternate in [n for n in root.iter() if _local_tag(n) == 'AlternateContent']:
+                choices = [n for n in alternate if _local_tag(n) == 'Choice']
+                fallback = [n for n in alternate if _local_tag(n) == 'Fallback']
+                if not choices or len(fallback) != 1 or len(choices) + 1 != len(alternate):
+                    raise DocumentUnsupportedError('Static PPTX contains unsupported alternate/SmartArt content.')
+                for node in choices:
+                    alternate.remove(node)
+                gaps.add('alternate_visual_not_reviewed')
             if tags & set(('oleObj', 'control')):
                 gaps.add('embedded_objects_unopened')
             if tags & set(('timing', 'transition', 'videoFile', 'audioFile', 'media')):
@@ -136,6 +148,8 @@ def extract_static_pptx(path: Path, max_chars: int = 6000000) -> StaticPptx:
                         previews[member] = payload
                         image_bytes += len(payload)
                     assets.append(member)
+                elif kind in ('vmlDrawing', 'hdphoto'):
+                    gaps.add('unsupported_image_preserved_unopened')
                 elif kind in ('oleObject', 'package'):
                     gaps.add('embedded_objects_unopened')
                 elif kind in ('slideLayout', 'slideMaster'):
@@ -145,6 +159,13 @@ def extract_static_pptx(path: Path, max_chars: int = 6000000) -> StaticPptx:
             if not lines:
                 gaps.add('no_static_text')
             text = '\n'.join(lines) or '（本页没有静态文字证据；不据此推断原页为空）'
+            if len(text) > 12000 and any(line.startswith('（图表缓存值；') for line in lines):
+                # 大型数值序列可能独占数万字。整组保留在原件，禁止用截断序列推断趋势。
+                text = '\n'.join(line for line in lines if not line.startswith('（图表缓存值；'))
+                gaps.add('chart_cache_over_budget_unreviewed')
+                if not text:
+                    gaps.add('no_static_text')
+                    text = '（本页只有超长的图表缓存，须回看原件。）'
             if len(text) > 12000:
                 raise DocumentTextError('Static PPTX page text exceeds the extraction budget.')
             gap_text = '、'.join(sorted(gaps)) or '仅静态文字；未进行原件整页视觉核验'

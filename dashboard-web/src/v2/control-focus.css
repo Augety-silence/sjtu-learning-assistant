@@ -1,30 +1,104 @@
-/* 键盘焦点由控件或复合外壳显示，页面标题仍由组件负责定位。 */
+/* 统一焦点反馈：搜索框与输入控件点击时保持原样，仅显示输入光标；弹窗与容器无蓝框；键盘 Tab 导航保留柔和提示。 */
 :root[data-ui-release="2"] input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),
 :root[data-ui-release="2"] textarea { appearance: none; -webkit-appearance: none; }
-/* 搜索由含图标的外壳显示焦点，清除通用规则和浏览器在输入区的第二层框。 */
-:root[data-ui-release="2"] :is(.shuiyuan-search-input,.extension-search-test > label,.ui2-task-search,.search-control,.v2-search,.drive-search,.v2-settings-search,.ai-browser-address) input:is(:focus,:focus-visible) {
+
+/* 清除 WKWebView 在弹窗、滚动容器、标题与 tabindex 容器上默认绘制的蓝色系统焦点框。 */
+:root[data-ui-release="2"] :is(
+  [role="dialog"],
+  [aria-modal="true"],
+  [role="region"],
+  [role="tabpanel"],
+  [role="document"],
+  [tabindex],
+  main,
+  section,
+  article,
+  aside,
+  dialog,
+  h1,
+  h2,
+  h3,
+  h4,
+  p,
+  div,
+  ul,
+  ol,
+  li,
+  table,
+  tr,
+  summary
+):is(:focus, :focus-visible) {
+  outline: none;
+}
+
+/* 指针交互及程序自动回焦期间禁止弹出任何外圈焦点框。 */
+:root[data-ui-release="2"]:not([data-input-modality="keyboard"]) *:is(:focus, :focus-visible) {
+  outline: none !important;
+}
+
+/* 所有搜索框与输入外壳点击聚焦时保持原样（不变色、不加阴影、不弹黑框/蓝框），仅保留输入光标。 */
+:root[data-ui-release="2"] :is(
+  .shuiyuan-search-input,
+  .extension-search-test > label,
+  .ui2-task-search,
+  .search-control,
+  .v2-search,
+  .drive-search,
+  .v2-settings-search,
+  .ai-browser-address,
+  .wiki-field,
+  .content-search-field,
+  .archive-search,
+  .compiled-knowledge-searchbar
+) input:is(:focus, :focus-visible) {
   outline: none !important;
   box-shadow: none !important;
 }
-:root[data-ui-release="2"] :is(.shuiyuan-search-input,.extension-search-test > label,.ui2-task-search,.search-control,.v2-search,.drive-search,.v2-settings-search,.ai-browser-address):focus-within {
-  border-color: var(--focus-ring);
-  outline: none;
-  box-shadow: none;
+
+:root[data-ui-release="2"] :is(
+  .shuiyuan-search-input,
+  .extension-search-test > label,
+  .ui2-task-search,
+  .search-control,
+  .v2-search,
+  .drive-search,
+  .v2-settings-search,
+  .ai-browser-address,
+  .wiki-field,
+  .content-search-field,
+  .archive-search
+):focus-within {
+  outline: none !important;
 }
-:root[data-ui-release="2"] :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),textarea,select):not(:where(.shuiyuan-search-input input,.extension-search-test > label input,.ui2-task-search input,.search-control input,.v2-search input,.drive-search input,.v2-settings-search input,.ai-browser-address input)):not([aria-invalid=true]):focus-visible {
-  outline: 2px solid var(--focus-ring);
+
+/* 独立输入框、文本域、下拉选择框聚焦时保持原有外观，仅显示光标，不加外框或变色。 */
+:root[data-ui-release="2"] :is(
+  input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),
+  textarea,
+  select
+):is(:focus, :focus-visible) {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+:root[data-ui-release="2"] .ai-composer-input:is(:focus, :focus-visible) {
+  outline: none !important;
+  box-shadow: none !important;
+  background: transparent;
+}
+
+/* 仅在真实键盘 Tab/方向键导航时为按钮、链接与开关显示柔和焦点轮廓。 */
+:root[data-ui-release="2"][data-input-modality="keyboard"] :is(button, a, summary):focus-visible {
+  outline: 1.5px solid color-mix(in srgb, var(--v2-ink) 42%, transparent);
+  outline-offset: 1px;
+}
+:root[data-ui-release="2"][data-input-modality="keyboard"] :is(.extension-switch, .settings-preference-switch):focus-within,
+:root[data-ui-release="2"][data-input-modality="keyboard"] .settings-preference-choices label:has(input:focus-visible),
+:root[data-ui-release="2"][data-input-modality="keyboard"] .theme-preview-options .theme-option:has(input:focus-visible) {
+  outline: 1.5px solid color-mix(in srgb, var(--v2-ink) 42%, transparent);
   outline-offset: 2px;
-  border-color: var(--focus-ring);
 }
-:root[data-ui-release="2"] .ai-composer-box:focus-within { border-color: var(--focus-ring); }
-:root[data-ui-release="2"] .ai-composer-input:focus-visible { outline: none; background: transparent; }
-:root[data-ui-release="2"] :is(button,a):focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
+:root[data-ui-release="2"] .theme-preview-options .theme-preview-image {
+  outline: 1px solid var(--v2-line);
+  outline-offset: 0;
 }
-:root[data-ui-release="2"] :is(.extension-switch,.settings-preference-switch):focus-within,
-:root[data-ui-release="2"] .settings-preference-choices label:has(input:focus-visible) {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
-:root[data-ui-release="2"] .theme-preview-options .theme-preview-image { outline: 1px solid var(--v2-line); outline-offset: 0; }

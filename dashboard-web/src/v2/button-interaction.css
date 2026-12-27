@@ -1,6 +1,6 @@
 /* 按控件语义保留背景反馈；选中态悬浮只加深，不退回普通浅色。 */
 :root[data-ui-release="2"] {
-  --control-selected-hover: color-mix(in srgb, var(--v2-selected) 90%, #000);
+  --control-selected-hover: color-mix(in srgb, var(--v2-selected) 92%, var(--v2-ink));
 }
 :root[data-ui-release="2"] .v2-button {
   --control-rest-bg: transparent;
@@ -26,12 +26,17 @@
   color: var(--v2-ink);
 }
 :root[data-ui-release="2"] :is(.v2-sidebar nav, .v2-sidebar footer, .v2-settings-workspace nav) > button[aria-current="page"]:is(:hover, :active):not(:disabled),
-:root[data-ui-release="2"] :is(.v2-tabs, .ui2-tabbar, .assignment-filters, .ui2-floating-menu) > button:is([aria-selected="true"], [data-state="active"]):is(:hover, :active):not(:disabled),
+:root[data-ui-release="2"] :is(.ui2-tabbar, .ui2-floating-menu) > button:is([aria-selected="true"], [data-state="active"]):is(:hover, :active):not(:disabled),
 :root[data-ui-release="2"] .aura-filter-chip[aria-pressed="true"]:is(:hover, :active):not(:disabled),
 :root[data-ui-release="2"] .ai-preference-options button[aria-checked="true"]:is(:hover, :active):not(:disabled),
 :root[data-ui-release="2"] .ai-history-item.active:hover {
   background: var(--control-selected-hover);
   color: var(--v2-ink);
+}
+:root[data-ui-release="2"] :is(.v2-tabs, .assignment-filters) > button:is([aria-selected="true"], [data-state="active"]):is(:hover, :active):not(:disabled) {
+  background: var(--v2-surface-active-pill);
+  color: var(--v2-ink);
+  box-shadow: var(--v2-pill-shadow);
 }
 /* 实心按钮沿用深色操作面和配套文字；链接保留链接自身的下划线。 */
 :root[data-ui-release="2"] :is(.v2-button-default, .v2-button.primary):is(:hover, :active):not(:disabled) {

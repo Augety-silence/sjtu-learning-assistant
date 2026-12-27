@@ -5,6 +5,7 @@ import {
   clearUserMemory,
   deleteUserMemory,
   getUserMemory,
+  previewUserMemory,
   saveUserMemory,
   setUserMemoryEnabled,
 } from "@/lib/api";
@@ -16,6 +17,7 @@ vi.mock("@/lib/api", () => ({
   clearUserMemory: vi.fn(),
   deleteUserMemory: vi.fn(),
   getUserMemory: vi.fn(),
+  previewUserMemory: vi.fn(),
   saveUserMemory: vi.fn(),
   setUserMemoryEnabled: vi.fn(),
 }));
@@ -96,6 +98,8 @@ it("关闭仍显示保存内容，删除带版本并只改变当前账户", asyn
     total: 0,
   });
   fireEvent.click(screen.getByRole("button", { name: "忘记常用座位" }));
+  expect(deleteUserMemory).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "确认忘记" }));
   expect(await screen.findByText("已忘记这条偏好。")).toBeTruthy();
   expect(deleteUserMemory).toHaveBeenCalledWith({
     domain: "library",
@@ -122,6 +126,8 @@ it("切换账户清除旧输入，清空仅作用于所选账户", async () => {
     "",
   );
   fireEvent.click(screen.getByRole("button", { name: "清空此账户记忆" }));
+  expect(clearUserMemory).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "确认清空" }));
   expect(await screen.findByText("该账户的个人记忆已清空。")).toBeTruthy();
   expect(clearUserMemory).toHaveBeenCalledWith("secondary");
 });
@@ -134,6 +140,13 @@ it("新偏好使用明确字段，服务失败显示错误而不生成虚假内�
   });
   render(<UserMemoryPanel />);
   const input = await screen.findByRole("textbox", { name: "记忆内容" });
+  fireEvent.click(screen.getByText(/分类与类型/));
+  fireEvent.change(screen.getByRole("combobox", { name: "记忆类型" }), {
+    target: { value: "library" },
+  });
+  fireEvent.change(screen.getByRole("combobox", { name: "偏好字段" }), {
+    target: { value: "area" },
+  });
   fireEvent.change(input, { target: { value: " B200中区 " } });
   vi.mocked(saveUserMemory).mockRejectedValueOnce(new Error("磁盘暂不可写"));
   fireEvent.click(screen.getByRole("button", { name: "添加记忆" }));
@@ -149,4 +162,61 @@ it("新偏好使用明确字段，服务失败显示错误而不生成虚假内�
     profile: "default",
   });
   expect(input).toHaveProperty("value", " B200中区 ");
+});
+
+it("本地调用预览不保存内容，切换账户清除预览", async () => {
+  vi.mocked(previewUserMemory).mockResolvedValue({
+    items: [{ ...baseline.items[0], value: "预览里的偏好" }],
+    truncated: false,
+  });
+  render(<UserMemoryPanel />);
+  await screen.findByText("LB2-M-030");
+  fireEvent.change(screen.getByRole("textbox", { name: "预览提问" }), {
+    target: { value: "图书馆座位" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "预览" }));
+  await screen.findByText("预览里的偏好");
+  expect(previewUserMemory).toHaveBeenCalledWith("图书馆座位", "default");
+  expect(saveUserMemory).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByRole("combobox", { name: "记忆账户" }), {
+    target: { value: "secondary" },
+  });
+  await waitFor(() =>
+    expect(getUserMemory).toHaveBeenLastCalledWith("secondary"),
+  );
+  expect(screen.queryByText("预览里的偏好")).toBeNull();
+});
+
+it("暂停类别不清除内容，搜索只过滤当前列表", async () => {
+  render(<UserMemoryPanel />);
+  await screen.findByText("LB2-M-030");
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "复习" },
+  });
+  expect(screen.queryByText("LB2-M-030")).toBeNull();
+  fireEvent.click(screen.getByRole("checkbox", { name: "座位偏好" }));
+  await waitFor(() =>
+    expect(setUserMemoryEnabled).toHaveBeenCalledWith(
+      false,
+      "default",
+      "library",
+    ),
+  );
+  expect(clearUserMemory).not.toHaveBeenCalled();
+});
+
+it("直接写一句话即可添加记忆，无需选择类型", async () => {
+  render(<UserMemoryPanel />);
+  const input = await screen.findByRole("textbox", { name: "记忆内容" });
+  fireEvent.change(input, { target: { value: "以后叫我小林" } });
+  fireEvent.click(screen.getByRole("button", { name: "添加记忆" }));
+  await waitFor(() =>
+    expect(saveUserMemory).toHaveBeenCalledWith({
+      domain: "interaction",
+      key: "note",
+      value: "以后叫我小林",
+      expected_version: 0,
+      profile: "default",
+    }),
+  );
 });

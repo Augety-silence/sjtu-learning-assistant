@@ -31,7 +31,7 @@ ARCHIVE_LAYOUT_VERSION = 1
 AI_CHAT_SEND_SHORTCUTS = frozenset({"enter", "cmd_enter"})
 AI_REPLY_LANGUAGES = frozenset({"auto", "zh", "en"})
 AI_ATTACHMENT_CONTEXT_BUDGETS = frozenset({"economy", "balanced", "deep"})
-THEME_MODES = frozenset({"light", "dark", "system", "aime"})
+THEME_MODES = frozenset({"light", "dark", "system"})
 PRE_PERSONALIZATION_KEYS = frozenset(
     {
         "archive_root",
@@ -478,6 +478,8 @@ class SettingsStore:
                 payload.setdefault(key, getattr(LocalSettings(), key))
         try:
             if isinstance(payload, dict):
+                if payload.get("theme_mode") == "aime":
+                    payload = {**payload, "theme_mode": "light"}
                 payload = {"canvas_skipped_course_ids": [], "asr_provider": "siliconflow", **payload}
             values = _validate_mapping(payload, partial=False)
         except SettingsError:

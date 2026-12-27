@@ -498,3 +498,75 @@ it("课程概览保留全部概念导航，短引用直读原文后可返回", a
   await screen.findByRole("link", { name: "来源 1" });
   expect(screen.queryByText("原始查证正文")).toBeNull();
 });
+
+it("类型筛选和紧凑视图只更新本地显示，切换课程重置类型", async () => {
+  const topics = [
+    ...course.topics,
+    { id: "theory", title: "概率公式" },
+    { id: "method", title: "预测模型" },
+  ];
+  mock.mockResolvedValueOnce({
+    ...directory,
+    items: [{ ...course, topics }, pending],
+  });
+  render(<CourseWikiBrowser />);
+  const list = await screen.findByRole("list", { name: "Wiki 知识点列表" });
+  expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+  fireEvent.click(screen.getByRole("button", { name: "理论 1" }));
+  fireEvent.click(screen.getByRole("button", { name: "紧凑列表" }));
+  expect(list.dataset.compact).toBe("true");
+  expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+  expect(within(list).getByText("概率公式")).toBeTruthy();
+  await chooseCourse();
+  expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+  expect(mock).toHaveBeenCalledTimes(1);
+});
+
+it("搜索时将别名命中置顶，保留课程内其他概念，清除后恢复目录", async () => {
+  const topics = [
+    { id: "aa", title: "案例" },
+    { id: "bb", title: "选择运算", aliases: ["WHERE"] },
+  ];
+  mock
+    .mockResolvedValueOnce(directory)
+    .mockResolvedValueOnce({ ...directory, items: [{ ...course, topics }] });
+  render(<CourseWikiBrowser />);
+  await screen.findByText("实践与认识");
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "where" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "搜索 Wiki" }));
+  await screen.findByText("匹配");
+  const items = screen.getAllByRole("listitem");
+  expect(items).toHaveLength(2);
+  expect(items[0].textContent).toContain("选择运算");
+  fireEvent.click(screen.getByRole("button", { name: "清空搜索" }));
+  await screen.findByText("实践与认识");
+  expect(mock.mock.calls.at(-1)?.[0]?.query).toBe("");
+});
+
+it("从知识点直接进入后，导航标识当前页并可返回课程概览", async () => {
+  render(<CourseWikiBrowser />);
+  fireEvent.click(await screen.findByRole("button", { name: /实践与认识/ }));
+  const dialog = await screen.findByRole("dialog");
+  const nav = within(dialog).getByRole("navigation", { name: "Wiki 概念导航" });
+  expect(
+    within(nav)
+      .getByRole("button", { name: "实践与认识" })
+      .getAttribute("aria-current"),
+  ).toBe("page");
+  fireEvent.click(within(dialog).getByRole("button", { name: "课程概览" }));
+  await within(dialog).findByText("已经审校的知识点。");
+  expect(mock.mock.calls.at(-1)?.[0]?.page_id).toBe(course.page_id);
+});
+
+it("区分来源已变化与首次待生成，旧版本没有阅读入口", async () => {
+  mock.mockResolvedValueOnce({
+    ...directory,
+    items: [{ ...pending, fallback_reason: "wiki_stale" }],
+  });
+  render(<CourseWikiBrowser />);
+  await screen.findByText("尚未发布课程 · 资料已更新，待重新生成");
+  expect(screen.queryByRole("button", { name: /课程概览/ })).toBeNull();
+  expect(mock).toHaveBeenCalledTimes(1);
+});

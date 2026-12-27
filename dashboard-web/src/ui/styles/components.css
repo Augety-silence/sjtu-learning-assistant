@@ -6,13 +6,13 @@
 .sjtu-ui-field label { font-size: var(--ui-font-size-body); font-weight: 500; }
 .sjtu-ui-hint { color: var(--text-secondary); font-size: var(--ui-font-size-caption); overflow-wrap: anywhere; }
 .sjtu-ui-error { color: var(--status-danger); font-size: var(--ui-font-size-caption); }
-.sjtu-ui-panel { min-width: 0; border: 1px solid var(--border-subtle); border-radius: var(--ui-radius-panel); background: var(--surface-page); }
+.sjtu-ui-panel { min-width: 0; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--surface-elevated); box-shadow: var(--v2-card-shadow); }
 .sjtu-ui-panel-header { display: flex; align-items: center; justify-content: space-between; gap: var(--ui-space-4); padding: var(--ui-space-4); flex-wrap: wrap; }
 .sjtu-ui-panel-header > div { min-width: 0; }
-.sjtu-ui-panel-content { padding: var(--ui-space-4); border-top: 1px solid var(--border-subtle); }
+.sjtu-ui-panel-content { padding: var(--ui-space-4); border-top: 1px solid var(--v2-line-subtle, var(--border-subtle)); }
 .sjtu-ui-actions { display: flex; gap: var(--ui-space-2); align-items: center; flex-wrap: wrap; }
-.sjtu-ui-dialog-layer { position: fixed; inset: 0; z-index: 400; display: flex; align-items: center; justify-content: center; padding: var(--ui-space-4); background: #0006; }
-.sjtu-ui-dialog { width: min(520px,100%); max-height: calc(100dvh - 32px); overflow: auto; min-width: 0; padding: var(--ui-space-6); border: 1px solid var(--border-subtle); border-radius: var(--ui-radius-dialog); background: var(--surface-overlay); color: var(--text-primary); box-shadow: var(--shadow-popover); }
+.sjtu-ui-dialog-layer { position: fixed; inset: 0; z-index: 400; display: flex; align-items: center; justify-content: center; padding: var(--ui-space-4); background: var(--v2-scrim, #0006); }
+.sjtu-ui-dialog { width: min(520px,100%); max-height: calc(100dvh - 32px); overflow: auto; min-width: 0; padding: var(--ui-space-6); border: 1px solid var(--border-subtle); border-radius: 14px; background: var(--surface-overlay); color: var(--text-primary); box-shadow: var(--shadow-popover); outline: none; }
 .sjtu-ui-dialog-header { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--ui-space-4); }
 .sjtu-ui-dialog-header > div { min-width: 0; }
 .sjtu-ui-dialog-content { margin-top: var(--ui-space-6); }

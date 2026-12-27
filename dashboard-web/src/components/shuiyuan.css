@@ -187,6 +187,7 @@
 .shuiyuan-loading span { display: block; height: 12px; border-radius: 3px; background: var(--v2-soft); }
 .shuiyuan-loading span:nth-child(2) { width: 78%; }
 .shuiyuan-loading span:nth-child(3) { width: 55%; }
-.shuiyuan-panel :is(button, input):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
+.shuiyuan-panel input:is(:focus, :focus-visible) { outline: none; }
+:root[data-input-modality="keyboard"] .shuiyuan-panel button:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--v2-ink) 42%, transparent); outline-offset: 2px; }
 .shuiyuan-panel input { caret-color: var(--v2-accent); }
 .shuiyuan-panel ::selection { background: var(--v2-selected); color: var(--v2-ink); }

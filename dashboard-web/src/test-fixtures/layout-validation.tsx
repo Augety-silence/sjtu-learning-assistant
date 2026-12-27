@@ -2,16 +2,21 @@ import { useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import App from "@/App";
 import { ToastProvider } from "@/components/Toast";
+import { installFocusModalityTracker } from "@/lib/focusModality";
 import type { ThemeMode, ViewName } from "@/lib/types";
 import { installPreviewEnvironment } from "@/ui/product/PreviewEnvironment";
 import { pageTitles } from "@/v2/Shell";
 import "@/productionStyles";
+
+installFocusModalityTracker();
 
 type Spec = {
   view: ViewName;
   theme: ThemeMode;
   panel: boolean;
   long: boolean;
+  sidebarSide: "left" | "right";
+  sidebarWidth: number;
   epoch: number;
 };
 const errors: string[] = [];
@@ -88,8 +93,22 @@ const roots: Record<string, string> = {
   "campus-web": ".campus-web",
 };
 export const layoutTest = {
-  async show(view: ViewName, theme: ThemeMode, panel = false, long = true) {
-    current = { view, theme, panel, long, epoch: ++epoch };
+  async show(
+    view: ViewName,
+    theme: ThemeMode,
+    panel = false,
+    long = true,
+    options?: { sidebarSide?: "left" | "right"; sidebarWidth?: number },
+  ) {
+    current = {
+      view,
+      theme,
+      panel,
+      long,
+      sidebarSide: options?.sidebarSide === "right" ? "right" : "left",
+      sidebarWidth: options?.sidebarWidth ?? 340,
+      epoch: ++epoch,
+    };
     errors.length = 0;
     select(current);
     await frame();
@@ -123,6 +142,88 @@ export const layoutTest = {
     button?.click();
     return Boolean(button);
   },
+  focusHygieneCheck() {
+    const input = [
+      ...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+        'input[type="search"], input[type="text"], textarea',
+      ),
+    ].find(visible);
+    if (!input) return { checked: false };
+    const wrapper = input.closest<HTMLElement>(
+      ".shuiyuan-search-input, .extension-search-test > label, .ui2-task-search, .search-control, .v2-search, .drive-search, .v2-settings-search, .ai-browser-address, .wiki-field, .content-search-field, .archive-search, .compiled-knowledge-searchbar, .ai-composer-box",
+    );
+    const snap = (el: HTMLElement) => {
+      const s = getComputedStyle(el);
+      return {
+        bg: s.backgroundColor,
+        border: s.borderColor,
+        shadow: s.boxShadow,
+        outline: s.outlineStyle,
+      };
+    };
+    const sameVisual = (
+      a: ReturnType<typeof snap>,
+      b: ReturnType<typeof snap>,
+    ) =>
+      a.bg === b.bg &&
+      a.border === b.border &&
+      a.shadow === b.shadow &&
+      b.outline === "none";
+
+    const beforeInput = snap(input);
+    const beforeWrapper = wrapper ? snap(wrapper) : null;
+    input.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    input.focus();
+    const afterPointerInput = snap(input);
+    const afterPointerWrapper = wrapper ? snap(wrapper) : null;
+    const pointerModality =
+      document.documentElement.dataset.inputModality ?? "";
+    const pointerOk = {
+      outlineStyle: afterPointerInput.outline,
+      bgUnchanged: afterPointerInput.bg === beforeInput.bg,
+      borderUnchanged: afterPointerInput.border === beforeInput.border,
+      shadowUnchanged: afterPointerInput.shadow === beforeInput.shadow,
+      wrapperUnchanged:
+        !beforeWrapper ||
+        !afterPointerWrapper ||
+        sameVisual(beforeWrapper, afterPointerWrapper),
+    };
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Tab", bubbles: true }),
+    );
+    const keyboardModality =
+      document.documentElement.dataset.inputModality ?? "";
+    const afterKeyboardInput = snap(input);
+    const afterKeyboardWrapper = wrapper ? snap(wrapper) : null;
+    const keyboardInputUnchanged =
+      sameVisual(beforeInput, afterKeyboardInput) &&
+      (!beforeWrapper ||
+        !afterKeyboardWrapper ||
+        sameVisual(beforeWrapper, afterKeyboardWrapper));
+    window.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    input.blur();
+    return {
+      checked: true,
+      modality: pointerModality,
+      keyboardModality,
+      keyboardInputUnchanged,
+      ...pointerOk,
+    };
+  },
+  isSettled() {
+    if (document.querySelector('[data-content-reveal="loading"]')) return false;
+    if (document.documentElement.dataset.themeTransition === "true")
+      return false;
+    const active = document
+      .getAnimations()
+      .filter((anim) => anim.playState === "running")
+      .filter((anim) => {
+        const effect = anim.effect as KeyframeEffect | null;
+        const timing = effect?.getComputedTiming?.();
+        return timing?.iterations !== Number.POSITIVE_INFINITY;
+      });
+    return active.length === 0;
+  },
   metrics() {
     const main = box(".v2-content");
     const heading = box(".v2-app-header h1");
@@ -132,6 +233,7 @@ export const layoutTest = {
     const reader = box(".compiled-knowledge-reader .rich-preview-markdown");
     const dialogHeader = box(".v2-file-preview-header");
     const topicNavigation = box(".wiki-reader-topic-navigation");
+    const wikiAside = box(".wiki-reader-aside");
     const sources = box(".knowledge-source-list");
     const aiHeader = box(".ai-conversation-header");
     const aiReading = box(".ai-chat-messages, .ai-chat-empty");
@@ -170,9 +272,13 @@ export const layoutTest = {
     if (
       reader &&
       topicNavigation &&
+      !wikiAside &&
+      topicNavigation.x < reader.right - 2 &&
       Math.abs(reader.x - topicNavigation.x - topicNavigation.paddingLeft) > 1
     )
       warnings.push("Wiki导航与正文边界不齐");
+    if (wikiAside && wikiAside.scroll > wikiAside.client + 1)
+      warnings.push("Wiki侧栏横向溢出");
     if (reader && sources && Math.abs(reader.x - sources.x) > 1)
       warnings.push("Wiki来源与正文边界不齐");
     if (reader && sources && Math.abs(reader.right - sources.right) > 1)
@@ -207,6 +313,18 @@ export const layoutTest = {
         scroll: node.scrollWidth,
       }))
       .slice(0, 30);
+    const computedSurface = (selector: string) => {
+      const el = [...document.querySelectorAll<HTMLElement>(selector)].find(
+        visible,
+      );
+      if (!el) return null;
+      const st = getComputedStyle(el);
+      return {
+        bg: st.backgroundColor,
+        color: st.color,
+        borderColor: st.borderColor,
+      };
+    };
     return {
       spec: current,
       readyEpoch: Number(
@@ -216,6 +334,21 @@ export const layoutTest = {
       ),
       width: innerWidth,
       height: innerHeight,
+      theme: document.documentElement.dataset.theme ?? "",
+      themeMode: document.documentElement.dataset.themeMode ?? "",
+      sidebarSide:
+        document
+          .querySelector(".v2-shell")
+          ?.getAttribute("data-sidebar-side") ?? null,
+      surfaces: {
+        body: {
+          bg: getComputedStyle(document.body).backgroundColor,
+          color: getComputedStyle(document.body).color,
+        },
+        sidebar: computedSurface(".v2-sidebar, .ai-sidebar"),
+        header: computedSurface(".v2-app-header, .ai-conversation-header"),
+        content: computedSurface(".v2-content, .ai-conversation"),
+      },
       main,
       heading,
       header,
@@ -263,7 +396,8 @@ function Case({ spec }: { spec: Spec }) {
     const runtime = installPreviewEnvironment(spec.view, spec.theme, "ready");
     for (const [view, title] of Object.entries(titles))
       pageTitles[view] = spec.long ? title + longText : title;
-    localStorage.setItem("sjtu-main-sidebar-width", "340");
+    localStorage.setItem("sjtu-main-sidebar-width", String(spec.sidebarWidth));
+    localStorage.setItem("sjtu-main-sidebar-side", spec.sidebarSide);
     localStorage.setItem(
       "ai-chat-last-active",
       runtime.bridge.data.aiSession.id,

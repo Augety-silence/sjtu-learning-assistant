@@ -26,7 +26,7 @@ export const Table = React.forwardRef<
     // 避免出现无名称的可聚焦元素（WCAG 4.1.2）和多余的停靠点。
     <div
       ref={scrollRef}
-      className="w-full overflow-x-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary focus-visible:[outline-style:solid]"
+      className="w-full overflow-x-auto focus:outline-none"
       role={scrollable ? "region" : undefined}
       aria-label={scrollable ? `${label ?? "表格"}，可横向滚动` : undefined}
       tabIndex={scrollable ? 0 : undefined}

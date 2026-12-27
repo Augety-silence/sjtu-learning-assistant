@@ -62,3 +62,22 @@ def test_desktop_bridge_rejects_spoofed_learning_source_before_store(service):
     assert service.user_memory_status()['items'] == []
     row = call(bridge, dict(domain='library', key='area', value='B200中区', expected_version=0), 'update')
     assert row['source'] == 'user_explicit'
+
+
+def test_notes_preview_dedup_pause_and_versioned_deletion(service):
+    note = dict(domain='study', key='note', value='概率论用树形图讲解', expected_version=0)
+    first = service.user_memory_update(**note)
+    with pytest.raises(UserMemoryError):
+        service.user_memory_update(**note)
+    assert service.user_memory_preview(query='概率论条件分布')['items'][0]['value'] == note['value']
+    assert not service.user_memory_preview(query='概率论', profile='secondary')['items']
+    service.user_memory_enabled(enabled=False, domain='study')
+    assert not service.user_memory_preview(query='概率论')['items']
+    service.user_memory_enabled(enabled=True, domain='study')
+    new = service.user_memory_update(domain='study', key=first['key'], value='概率论多举例', expected_version=1)
+    with pytest.raises(UserMemoryError):
+        service.user_memory_delete(domain='study', key=first['key'], expected_version=1)
+    service.user_memory_delete(domain='study', key=first['key'], expected_version=new['version'])
+    assert not service.user_memory_preview(query='概率论')['items']
+    with pytest.raises(UserMemoryError):
+        service.user_memory_update(domain='study', key=first['key'], value='旧表单', expected_version=0)

@@ -133,11 +133,159 @@ describe("主题切换的自然颜色过渡", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("Aime保持浅色语义，切回纯浅色仍显示颜色变化", () => {
-    useTheme("aime")();
-    useTheme("light");
+  it("旧版 aime 值自动归并至浅色模式，不产生冗余状态", () => {
+    useTheme("aime" as unknown as Parameters<typeof applyThemeMode>[0])();
     expect(document.documentElement.dataset.theme).toBe("light");
     expect(document.documentElement.dataset.themeMode).toBe("light");
-    expect(document.documentElement.dataset.themeTransition).toBe("true");
+  });
+
+  it("过渡计时结束后取消挂起的颜色 CSSTransition，避免 WebKit 遮挡窗口停留在旧色，同时不影响非颜色动画", () => {
+    const bgTransition = {
+      transitionProperty: "background-color",
+      cancel: vi.fn(),
+    };
+    const colorTransition = {
+      transitionProperty: "color",
+      cancel: vi.fn(),
+    };
+    const borderTransition = {
+      transitionProperty: "border-right-color",
+      cancel: vi.fn(),
+    };
+    const opacityAnimation = {
+      animationName: "content-reveal-in",
+      cancel: vi.fn(),
+    };
+    const originalGetAnimations = document.getAnimations;
+    Object.defineProperty(document, "getAnimations", {
+      configurable: true,
+      value: () => [
+        bgTransition,
+        colorTransition,
+        borderTransition,
+        opacityAnimation,
+      ],
+    });
+    try {
+      useTheme("light")();
+      bgTransition.cancel.mockClear();
+      colorTransition.cancel.mockClear();
+      borderTransition.cancel.mockClear();
+      opacityAnimation.cancel.mockClear();
+      useTheme("dark");
+      expect(bgTransition.cancel).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(300);
+      expect(document.documentElement.dataset.themeTransition).toBeUndefined();
+      expect(bgTransition.cancel).toHaveBeenCalledTimes(1);
+      expect(colorTransition.cancel).toHaveBeenCalledTimes(1);
+      expect(borderTransition.cancel).toHaveBeenCalledTimes(1);
+      expect(opacityAnimation.cancel).not.toHaveBeenCalled();
+    } finally {
+      if (originalGetAnimations) {
+        Object.defineProperty(document, "getAnimations", {
+          configurable: true,
+          value: originalGetAnimations,
+        });
+      } else {
+        Reflect.deleteProperty(document, "getAnimations");
+      }
+    }
+  });
+
+  it("页面处于 hidden 状态切换主题时跳过过渡并立即清理残留颜色过渡", () => {
+    const colorTransition = {
+      transitionProperty: "color",
+      cancel: vi.fn(),
+    };
+    const originalHidden = Object.getOwnPropertyDescriptor(
+      Document.prototype,
+      "hidden",
+    );
+    const originalGetAnimations = document.getAnimations;
+    Object.defineProperty(document, "getAnimations", {
+      configurable: true,
+      value: () => [colorTransition],
+    });
+    try {
+      useTheme("light")();
+      colorTransition.cancel.mockClear();
+      Object.defineProperty(document, "hidden", {
+        configurable: true,
+        get: () => true,
+      });
+      useTheme("dark");
+      expect(document.documentElement.dataset.theme).toBe("dark");
+      expect(document.documentElement.dataset.themeTransition).toBeUndefined();
+      expect(vi.getTimerCount()).toBe(0);
+      expect(colorTransition.cancel).toHaveBeenCalledTimes(1);
+    } finally {
+      if (originalHidden) {
+        Object.defineProperty(document, "hidden", originalHidden);
+      } else {
+        Reflect.deleteProperty(document, "hidden");
+      }
+      if (originalGetAnimations) {
+        Object.defineProperty(document, "getAnimations", {
+          configurable: true,
+          value: originalGetAnimations,
+        });
+      } else {
+        Reflect.deleteProperty(document, "getAnimations");
+      }
+    }
+  });
+
+  it("过渡进行中窗口被隐藏（visibilitychange）时立即中止过渡并清理计时器，不等待后台节流", () => {
+    const bgTransition = {
+      transitionProperty: "background-color",
+      cancel: vi.fn(),
+    };
+    const originalHidden = Object.getOwnPropertyDescriptor(
+      Document.prototype,
+      "hidden",
+    );
+    const originalGetAnimations = document.getAnimations;
+    let hidden = false;
+    Object.defineProperty(document, "hidden", {
+      configurable: true,
+      get: () => hidden,
+    });
+    Object.defineProperty(document, "getAnimations", {
+      configurable: true,
+      value: () => [bgTransition],
+    });
+    try {
+      useTheme("light")();
+      bgTransition.cancel.mockClear();
+      const cleanup = useTheme("dark");
+      expect(document.documentElement.dataset.themeTransition).toBe("true");
+      expect(vi.getTimerCount()).toBe(1);
+      expect(bgTransition.cancel).not.toHaveBeenCalled();
+
+      hidden = true;
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(document.documentElement.dataset.themeTransition).toBeUndefined();
+      expect(vi.getTimerCount()).toBe(0);
+      expect(bgTransition.cancel).toHaveBeenCalledTimes(1);
+
+      cleanup();
+      bgTransition.cancel.mockClear();
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(bgTransition.cancel).not.toHaveBeenCalled();
+    } finally {
+      if (originalHidden) {
+        Object.defineProperty(document, "hidden", originalHidden);
+      } else {
+        Reflect.deleteProperty(document, "hidden");
+      }
+      if (originalGetAnimations) {
+        Object.defineProperty(document, "getAnimations", {
+          configurable: true,
+          value: originalGetAnimations,
+        });
+      } else {
+        Reflect.deleteProperty(document, "getAnimations");
+      }
+    }
   });
 });

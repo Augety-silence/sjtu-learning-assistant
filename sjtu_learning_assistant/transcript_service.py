@@ -228,7 +228,9 @@ class _TaskAIClient:
                 raise exc
             attempt_started = time.monotonic()
             try:
-                result = self.client.chat_completion(*args, **kwargs)
+                from .provider_usage import usage_scope
+                with usage_scope("transcript"):
+                    result = self.client.chat_completion(*args, **kwargs)
                 self.service._check_cancel(self.batch, self.job)
                 self.service._record_ai_diagnostic(self.job, attempt + 1, attempt_started, None)
                 self._consecutive_failures = 0

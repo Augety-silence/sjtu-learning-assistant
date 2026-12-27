@@ -15,7 +15,7 @@ import Foundation
 import WebKit
 import objc
 from PyObjCTools import AppHelper
-from sjtu_learning_assistant.campus_web import SITES, PROFILES, navigation_kind, store_identifier, address_target, validate_profile, validate_site
+from sjtu_learning_assistant.campus_web import SITES, PROFILES, navigation_kind, store_identifier, address_target, validate_profile, validate_site, validate_context, is_browser_tab, site_label
 from sjtu_learning_assistant.campus_web_layout import clipped_scaled_rect, fit_page_surface, OFFICIAL_PAGE_WIDTH_SCRIPT, CANVAS_ACCESS_SECTION_SCRIPT
 
 # 新系统提供的WebKit block可能缺少PyObjC签名；由专用Objective-C库
@@ -142,7 +142,14 @@ class CampusWebDelegate(Foundation.NSObject, protocols=[objc.protocolNamed('WKNa
         if top and accept and accept(url):
             _policy(decide, WebKit.WKNavigationActionPolicyCancel)
             return
-        blob_download = (url.startswith('blob:' + SITES[self.owner.site][1]) and action.shouldPerformDownload())
+        blob_base = SITES[self.owner.site][1] if self.owner.site in SITES else None
+        blob_download = (
+            action.shouldPerformDownload()
+            and (
+                (blob_base is not None and url.startswith('blob:' + blob_base))
+                or (getattr(self.owner, 'is_tab', False) and url.startswith('blob:https://'))
+            )
+        )
         if blob_download:
             _policy(decide, WebKit.WKNavigationActionPolicyDownload)
             return
@@ -159,6 +166,12 @@ class CampusWebDelegate(Foundation.NSObject, protocols=[objc.protocolNamed('WKNa
         if kind not in {'campus', 'external', 'blank'}: self.owner.emit('blocked', view); return None
         # WebKit限制无用户激活的脚本弹窗；后台隐藏页面也不能唤起新窗口。
         if not self.owner.popup_source_visible(view): return None
+        if (getattr(self.owner, 'is_tab', False)
+                and getattr(self.owner, 'surface_mode', 'embedded') == 'embedded'
+                and kind in {'campus', 'external'}
+                and action.navigationType() == getattr(WebKit, 'WKNavigationTypeLinkActivated', 0)):
+            self.owner.emit_new_tab(url)
+            return None
         return self.owner.create_window(config=config, popup=True)
 
     def webView_didStartProvisionalNavigation_(self, view, navigation):
@@ -247,9 +260,11 @@ class CampusBrowser:
         return True
 
     def __init__(self, support_root, profile, site, *, controlled=False, session_cache=None, context=None):
-        profile, site = validate_profile(profile), validate_site(site)
-        if context is not None and validate_site(context) != site:
+        from .campus_web import is_browser_tab as _is_tab, validate_context as _validate_context
+        profile, site = validate_profile(profile), _validate_context(site)
+        if context is not None and _validate_context(context) != site:
             raise ValueError('业务上下文与初始平台不一致。')
+        self.is_tab = _is_tab(site)
         self.context = context
         self.support_root = Path(support_root)
         from .campus_sso import CampusSSOService
@@ -262,7 +277,8 @@ class CampusBrowser:
         self.session_ready=False;self.session_pending_site=None;self.session_generation=0
         self.navigation_generation=0
         self.sso_attempts={};self.sso_last_attempt={};self.sso_scan_pending=False;self.sso_revision=0
-        identity = store_identifier(support_root, profile, context=context)
+        storage_context = 'web' if self.is_tab else context
+        identity = store_identifier(support_root, profile, context=storage_context)
         from .campus_web_storage_epoch import NativeStorageEpoch
         self.storage_epoch = NativeStorageEpoch(support_root, identity, self.session_cache)
         identifier = Foundation.NSUUID.alloc().initWithUUIDString_(identity)
@@ -273,8 +289,8 @@ class CampusBrowser:
         self.store = WebKit.WKWebsiteDataStore.nonPersistentDataStore() if isolate_storage else WebKit.WKWebsiteDataStore.dataStoreForIdentifier_(identifier)
         self.delegate = CampusWebDelegate.alloc().init(); self.delegate.owner = self
         self.views = {}; self.scroll_surfaces = {}; self.window = None; self.web = None; self.clearing = False; self.stopping = False
-        self.phase = 'opening'
-        self.host_parent = None; self.host_container = None; self.placement = 'hidden' if controlled else 'detached'; self.phase='closed'; self.auth='unknown'; self.quality={}
+        self.host_parent = None; self.host_container = None; self.placement = 'hidden' if controlled else 'detached'
+        self.phase = 'opening' if self.is_tab else 'closed'; self.auth='unknown'; self.quality={}
         self.on_host_shutdown=None; self.probe_started=False
         self.automation_world = WebKit.WKContentWorld.worldWithName_('SJTU Campus Automation')
         self.automation_source = Path(__file__).with_name('campus_web_dom.js').read_text(encoding='utf-8')
@@ -339,7 +355,7 @@ class CampusBrowser:
         flags = AppKit.NSWindowStyleMaskTitled | AppKit.NSWindowStyleMaskClosable | AppKit.NSWindowStyleMaskResizable | AppKit.NSWindowStyleMaskMiniaturizable
         window = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(Foundation.NSMakeRect(160,140,1040,780),flags,AppKit.NSBackingStoreBuffered,False)
         window.setReleasedWhenClosed_(False); window.setMinSize_(Foundation.NSMakeSize(760,560)); window.setDelegate_(self.delegate)
-        window.setTitle_(SITES[self.site][0])
+        window.setTitle_(SITES[self.site][0] if self.site in SITES else '内置浏览器')
         content = window.contentView()
         scroll.removeFromSuperview()
         scroll.fit_content=False
@@ -402,6 +418,11 @@ class CampusBrowser:
         if self.alert('将通过系统浏览器访问 '+origin+'。系统浏览器使用独立的登录态。',confirm=True):
             AppKit.NSWorkspace.sharedWorkspace().openURL_(Foundation.NSURL.URLWithString_(url))
 
+    def emit_new_tab(self, url):
+        if not self.controlled or self.stopping or self.clearing: return
+        if navigation_kind(url) not in {'campus', 'external'}: return
+        print(json.dumps({'type': 'new_tab_request', 'url': url, 'source_site': self.site}, ensure_ascii=False), file=self.event_stream, flush=True)
+
     def emit(self, phase, view):
         if self.clearing and phase != 'clearing': return
         url=view.URL() if view is not None else None
@@ -421,11 +442,16 @@ class CampusBrowser:
         if phase == 'loaded' and host == 'pan.sjtu.edu.cn' and self.profile == 'default' and self.controlled and not self.cloud_cookie_polling:
             self.cloud_cookie_polling = True
             AppHelper.callLater(1, self.poll_cloud_token)
+        page_title = ' '.join(str((view.title() if hasattr(view, 'title') else '') or '').split())[:120] if view is not None else ''
         if view in self.views:
             window,address,picker=self.views[view]
             if address is not None:address.setStringValue_('https://'+host if host else '校内网页')
             if window is not None:
-                title=SITES[self.site][0] if view == self.web else ' '.join(str(view.title() or '').split())[:120] or SITES[self.site][0]
+                fallback_title = SITES[self.site][0] if self.site in SITES else '内置浏览器'
+                if getattr(self, 'is_tab', False):
+                    title = page_title or host or fallback_title
+                else:
+                    title = fallback_title if view == self.web else page_title or fallback_title
                 window.setTitle_(title)
         if self.controlled and view == self.web:
             if self.site == 'canvas' and getattr(self, 'latest_canvas_probe', None) is not None:
@@ -440,7 +466,7 @@ class CampusBrowser:
             from .campus_web_session import sanitize_meeting_probe
             probe_key = 'meeting_probe' if self.site == 'meeting' else 'library_probe' if self.site in {'library_seat','library_space'} else None
             probe = sanitize_meeting_probe(getattr(self, probe_key, None)) if probe_key else {}
-            print(json.dumps(dict(phase=phase,site=self.site,host=host,url=safe_url,display_url=display_url,auth=self.auth,quality=self.quality,session=dict(self.session_cache.status(),sso_attempts=sum(self.sso_attempts.values())),placement=self.placement,surface_mode=getattr(self,'surface_mode','embedded'),navigation=navigation,visibility='visible' if self.placement=='embedded' or self.window and self.window.isVisible() else 'hidden',**({probe_key:probe} if probe else {}))),file=self.event_stream,flush=True)
+            print(json.dumps(dict(phase=phase,site=self.site,host=host,url=safe_url,display_url=display_url,auth=self.auth,quality=self.quality,session=dict(self.session_cache.status(),sso_attempts=sum(self.sso_attempts.values())),placement=self.placement,surface_mode=getattr(self,'surface_mode','embedded'),navigation=navigation,visibility='visible' if self.placement=='embedded' or self.window and self.window.isVisible() else 'hidden',**({'title':page_title} if page_title else {}),**({probe_key:probe} if probe else {}))),file=self.event_stream,flush=True)
             if phase in {'loaded','authenticating','failed','blocked'} and getattr(self,'pending_navigation',None):
                 identity=self.pending_navigation;self.pending_navigation=None
                 print(json.dumps({'request_id':identity,'result':{'status':'ready' if phase=='loaded' else 'needs_login' if phase=='authenticating' else phase,'site':self.site,'url':safe_url,'navigation':navigation}},ensure_ascii=False),file=self.event_stream,flush=True)
@@ -698,6 +724,10 @@ class CampusBrowser:
         else:
             if scroll.superview() != parent:
                 scroll.removeFromSuperview();parent.addSubview_(scroll)
+            else:
+                subviews = parent.subviews() if hasattr(parent, 'subviews') else None
+                if subviews and subviews[-1] != scroll:
+                    parent.addSubview_(scroll)
             scroll.setAutoresizingMask_(0)
             height=parent.bounds().size.height
             x,top,width,view_height=fitted
@@ -742,6 +772,10 @@ class CampusBrowser:
 
     def probe_status(self):
         if self.stopping:return
+        if getattr(self, 'is_tab', False):
+            if not self.clearing and self.web is not None and self.phase in {'loaded', 'authenticating'}:
+                self.emit(self.phase, self.web)
+            AppHelper.callLater(2, self.probe_status); return
         if self.site in {'library_seat','library_space','meeting'}:
             if not self.clearing and not self.rpc_busy and self.phase in {'loaded','authenticating'}:self.resume_sso(self.web,allow_login=False)
             AppHelper.callLater(2,self.probe_status);return
@@ -875,6 +909,12 @@ class CampusBrowser:
         self.cancel_canvas_connection()
         if self.clearing: return
         if not self.session_ready:self.session_pending_site=site;self.show_primary();return
+        if site not in SITES:
+            from .campus_web import is_browser_tab as _is_tab
+            if _is_tab(site):
+                self.site = site
+                self.show_primary()
+            return
         if self.site == site and self.web.URL() is not None and self.phase in {'opening','loaded','authenticating'}:
             # 显式打开同一业务允许恢复后来过期的会话；周期探测仍只读，不循环续跳。
             recover = (site in {'library_seat','library_space','meeting'} and self.phase == 'loaded'
@@ -1050,7 +1090,7 @@ class CampusBrowser:
             if getattr(self, 'canvas_private_navigation', False) or canvas_address_is_private(address):
                 reply({'status': 'needs_login', 'instruction': 'Canvas 登录连接尚未完成，请等待账户设置页就绪。'})
                 return
-        if self.rpc_busy or self.clearing or value.get('site') != self.site:
+        if self.rpc_busy or self.clearing or value.get('site') != self.site or self.site not in SITES:
             reply({'error':'网页正在处理其他操作，请重新读取。','category':'conflict'});return
         url = self.web.URL()
         host = urlsplit(str(url.absoluteString())).hostname if url else ''
@@ -1207,9 +1247,10 @@ class CampusBrowser:
         if value.get('site', context) != context: return False
         if value.get('command') == 'canvas_connect' and context != 'canvas': return False
         if value.get('command') == 'navigate' and value.get('action') == 'url':
-            try: _, target = address_target(value.get('url'), context)
+            is_tab = context not in SITES
+            try: _, target = address_target(value.get('url'), 'web' if is_tab else context)
             except ValueError: return False
-            if context != 'web' and target != context: return False
+            if context != 'web' and not is_tab and target != context: return False
         return True
 
     def handle(self, value):
@@ -1257,9 +1298,14 @@ class CampusBrowser:
             self.present_surface(value.get('mode'))
         elif value.get('command') == 'mount':
             self.mount(value['rect'],value['visible'],value['detached'],value.get('lease_ms'),value.get('viewport'),value.get('fit_content',False))
-            if getattr(self,'surface_mode','embedded') == 'embedded' and value['visible'] and self.web.URL() is None:self.open_site(value['site'])
+            if getattr(self,'surface_mode','embedded') == 'embedded' and value['visible'] and self.web.URL() is None and value['site'] in SITES:self.open_site(value['site'])
         elif value.get('command') == 'navigate':
             if not self.session_ready:
+                previous_pending = getattr(self, 'session_pending_navigation', None)
+                previous_id = previous_pending.get('request_id') if type(previous_pending) is dict else None
+                if previous_id:
+                    print(json.dumps({'request_id':previous_id,'result':{'status':'superseded','site':self.site}}),file=self.event_stream,flush=True)
+                self.phase = 'opening'
                 self.session_pending_navigation=value
                 return
             action=value.get('action')
@@ -1274,7 +1320,7 @@ class CampusBrowser:
                 return
             same_document=False
             if action=='url':
-                target,site=address_target(value.get('url'),value.get('site',self.site))
+                target,site=address_target(value.get('url'),'web' if getattr(self,'is_tab',False) else value.get('site',self.site))
                 current=self.web.URL()
                 before=str(current.absoluteString()) if current else ''
                 same_document=(self.phase=='loaded' and bool(before) and not self.web.isLoading() and
@@ -1299,7 +1345,7 @@ class CampusBrowser:
             if action in {'back','forward'}:
                 # pushState/片段或缓存恢复不一定触发didFinish，按原生历史条目核对完成。
                 self.poll_history_navigation(identity,before_item,target_item)
-        elif value.get('command') == 'open' and value.get('site') in SITES: self.open_site(value['site'])
+        elif value.get('command') == 'open' and (value.get('site') in SITES or getattr(self, 'is_tab', False)): self.open_site(value['site'])
         elif value.get('command') == 'clear': self.clear(clear_account_session=value.get('clear_account_session', True) is not False)
         elif value.get('command') == 'automation': self.automation(value)
 

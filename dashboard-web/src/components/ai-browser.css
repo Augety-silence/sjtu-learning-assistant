@@ -6,10 +6,11 @@
 .ai-browser-heading>div{display:flex;gap:4px}
 .ai-browser-panel button{display:inline-flex;align-items:center;justify-content:center;min-width:28px;min-height:28px;padding:4px;background:transparent;border:0;border-radius:6px;color:var(--v2-muted);cursor:pointer}
 .ai-browser-panel button:hover{background:var(--v2-soft);color:var(--v2-ink)}
-.ai-browser-panel :is(button,select,input):focus-visible{outline:2px solid var(--focus-ring,#5279d1);outline-offset:2px}
+.ai-browser-panel :is(select,input):is(:focus,:focus-visible){outline:none}
+:root[data-input-modality="keyboard"] .ai-browser-panel button:focus-visible{outline:1.5px solid color-mix(in srgb,var(--v2-ink) 42%,transparent);outline-offset:1px}
 .ai-browser-toolbar{display:flex;align-items:center;gap:2px;padding:8px 10px 4px;flex-wrap:nowrap;min-width:0}
 .ai-browser-toolbar>button{flex:none}
-.ai-browser-address{display:flex;align-items:center;gap:6px;flex:1;min-width:0;padding:5px 7px;border-radius:6px;background:var(--v2-soft);color:var(--v2-muted)}
+.ai-browser-address{display:flex;align-items:center;gap:6px;flex:1;min-width:0;padding:5px 7px;border-radius:7px;background:var(--v2-bg);color:var(--v2-muted)}
 .ai-browser-address>svg{flex:none}
 .ai-browser-address input{width:100%;min-width:0;border:0;background:transparent;font-size:11px;color:var(--v2-ink);outline:none;padding:0;text-overflow:ellipsis}
 .ai-browser-site-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -85,16 +86,17 @@
 }
 .ai-side-resizer { grid-column: 4; cursor: col-resize; touch-action: none; position: relative; z-index: 12; }
 .ai-side-resizer.is-hidden { visibility: hidden; pointer-events: none; }
-.ai-side-resizer:hover, .ai-side-resizer:focus-visible { background: var(--v2-selected); outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.ai-side-resizer:hover { background: var(--v2-selected); outline: none; }
+:root[data-input-modality="keyboard"] .ai-side-resizer:focus-visible { background: var(--v2-selected); outline: 1.5px solid color-mix(in srgb, var(--v2-ink) 42%, transparent); outline-offset: -2px; }
 .ai-side-panel { grid-column: 5; min-width: 0; min-height: 0; height: 100%; display: flex; flex-direction: column; background: var(--v2-bg); border-left: 1px solid var(--v2-line); container-type: inline-size; }
 .ai-side-panel[hidden], .ai-side-content[hidden], .ai-browser-reader[hidden], .ai-browser-viewport[hidden] { display: none; }
 .ai-side-heading { display: flex; gap: 8px; align-items: center; min-height: 48px; padding: 0 12px; border-bottom: 1px solid var(--v2-line); background: var(--v2-sidebar); }
 .ai-side-tabs { display: flex; gap: 4px; align-items: center; min-width: 0; flex: 1; }
 .ai-side-tabs > button, .ai-side-close { appearance: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; border: 0; border-radius: 6px; padding: 5px 8px; background: transparent; color: var(--v2-muted); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
-.ai-side-tabs > button[aria-selected="true"] { color: var(--v2-ink); background: var(--v2-bg); font-weight: 600; box-shadow: 0 1px 3px rgb(0 0 0 / 7%); }
-.ai-side-tabs > button:hover, .ai-side-close:hover { color: var(--v2-ink); background: var(--v2-soft); }
+.ai-side-tabs > button[aria-selected="true"] { color: var(--v2-ink); background: var(--v2-surface-active-pill); font-weight: 600; box-shadow: var(--v2-pill-shadow); }
+.ai-side-tabs > button:hover, .ai-side-close:hover { color: var(--v2-ink); background: var(--surface-hover); }
 .ai-side-close { padding: 6px; min-width: 32px; flex: none; }
-.ai-side-heading button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+:root[data-input-modality="keyboard"] .ai-side-heading button:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--v2-ink) 42%, transparent); outline-offset: 1px; }
 .ai-side-content { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
 .ai-side-content > .ai-browser-panel, .ai-side-content > .ai-activity { width: 100%; height: 100%; min-height: 0; grid-column: auto; border: 0; position: static; inset: auto; box-shadow: none; }
 .ai-side-content > .ai-activity { background: var(--v2-bg); }

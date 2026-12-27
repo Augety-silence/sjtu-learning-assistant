@@ -186,7 +186,7 @@ def _alt_texts(root: ElementTree.Element) -> list[str]:
     return result
 
 
-def _open_ooxml(path: Path, *, list_active_parts: bool = False) -> tuple[zipfile.ZipFile, dict[str, zipfile.ZipInfo]]:
+def _open_ooxml(path: Path, *, list_active_parts: bool = False, pptx_text_only: bool = False) -> tuple[zipfile.ZipFile, dict[str, zipfile.ZipInfo]]:
     try:
         size = path.stat().st_size
     except OSError:
@@ -195,9 +195,11 @@ def _open_ooxml(path: Path, *, list_active_parts: bool = False) -> tuple[zipfile
         raise DocumentTextError("文档超过 512 MiB，暂不提取正文。")
     archive: zipfile.ZipFile | None = None
     try:
-        archive = zipfile.ZipFile(path)
+        from .media_features import PptxTextArchive
+        archive = PptxTextArchive(path) if pptx_text_only else zipfile.ZipFile(path)
         infos, _active = _validate_archive(archive, DOCUMENT_LIMITS)
-        names = {info.filename: info for info in infos}
+        names = {info.filename: info for info in infos
+                 if not pptx_text_only or not info.filename.lower().startswith("ppt/media/")}
         if not list_active_parts and any(_MACRO_PART.search(name) for name in names):
             raise DocumentUnsupportedError("文档包含宏，已拒绝提取正文。")
         return archive, names
@@ -307,8 +309,8 @@ def _notes_text(root: ElementTree.Element) -> str:
     return "\n".join(paragraphs)
 
 
-def _pptx(path: Path, max_chars: int) -> DocumentText:
-    archive, names = _open_ooxml(path)
+def _pptx(path: Path, max_chars: int, *, text_only: bool = False) -> DocumentText:
+    archive, names = _open_ooxml(path, pptx_text_only=text_only)
     budget = _Budget(max_chars)
     try:
         if "ppt/presentation.xml" not in names:
@@ -348,6 +350,8 @@ def _pptx(path: Path, max_chars: int) -> DocumentText:
             if not taken:
                 break
             units.append(taken)
+        if text_only and (not total or total != sum(bool(re.fullmatch(r"ppt/slides/slide[0-9]+\.xml", n)) for n in names)):
+            raise DocumentTextError("原件放映顺序与页面数量不一致。")
         images = tuple(
             image
             for member, image in candidates.items()
@@ -440,12 +444,12 @@ def _docx(path: Path, max_chars: int) -> DocumentText:
         archive.close()
 
 
-def _xlsx(path: Path, max_chars: int) -> DocumentText:
+def _xlsx(path: Path, max_chars: int, *, max_columns=DOCUMENT_LIMITS.max_sheet_columns) -> DocumentText:
     archive, names = _open_ooxml(path)
     try:
         if "xl/workbook.xml" not in names:
             raise DocumentTextError("XLSX 缺少 workbook.xml。")
-        limits = replace(DOCUMENT_LIMITS, max_text_chars=max(1, max_chars))
+        limits = replace(DOCUMENT_LIMITS, max_text_chars=max(1, max_chars), max_sheet_columns=max_columns)
         preview = _xlsx_preview(archive, list(names.values()), limits)
     except MediaFeatureError as exc:
         raise DocumentTextError(str(exc) or "XLSX 结构无效。") from None

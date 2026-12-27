@@ -84,7 +84,7 @@ export type AIThinkingDepth = "quick" | "standard" | "deep";
 export type AIChatSendShortcut = "enter" | "cmd_enter";
 export type AIReplyLanguage = "auto" | "zh" | "en";
 export type AIAttachmentContextBudget = "economy" | "balanced" | "deep";
-export type ThemeMode = "light" | "dark" | "system" | "aime";
+export type ThemeMode = "light" | "dark" | "system";
 
 export interface AIChatPreferences {
   ai_chat_send_shortcut: AIChatSendShortcut;
@@ -699,6 +699,7 @@ export interface CourseWikiCourse {
   status: string;
   page_id: string | null;
   topics: CourseWikiTopic[];
+  fallback_reason?: string;
   document_count: number;
   compiled_count: number;
   published_count: number;
@@ -785,6 +786,7 @@ export interface CourseMarkdownStatus {
   issue_items?: CourseSyncIssue[];
 }
 export interface CourseSyncIssue {
+  retryable?: boolean;
   source_id: string;
   name: string;
   course: string;
@@ -1942,4 +1944,71 @@ export interface DriveSharePage {
   total: number;
   page: number;
   page_size: number;
+}
+
+export interface KnowledgeCloudBackupLocalSummary {
+  total_files: number;
+  markdown_files: number;
+  wiki_files: number;
+  system_files: number;
+  estimated_bytes: number;
+}
+
+export interface KnowledgeCloudBackupRemoteItem {
+  name: string;
+  path: string[];
+  size: number | null;
+  created_at: string | null;
+  modified_at: string | null;
+}
+
+export interface KnowledgeCloudBackupJobResult {
+  remote_path: string[];
+  file_name: string;
+  size: number;
+  file_count: number;
+  raw_bytes: number;
+  sha256: string;
+  finished_at: string;
+}
+
+export interface KnowledgeCloudRestoreJobResult {
+  backup_name: string;
+  restored_files: number;
+  unchanged_files: number;
+  conflicted_files: number;
+  preserved_local_files: number;
+  conflict_backup_relpath: string | null;
+  finished_at: string;
+}
+
+export type KnowledgeCloudJobStatus =
+  | "idle"
+  | "running"
+  | "completed"
+  | "failed";
+
+export interface KnowledgeCloudJobState<TResult = unknown> {
+  status: KnowledgeCloudJobStatus;
+  phase: string;
+  message: string | null;
+  done: number;
+  total: number;
+  current_file: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  result: TResult | null;
+  error: string | null;
+}
+
+export interface KnowledgeCloudBackupStatus {
+  available: boolean;
+  availability_message: string | null;
+  remote_folder: string;
+  local_root_name: string;
+  local_exists: boolean;
+  local_summary: KnowledgeCloudBackupLocalSummary;
+  remote_backups: KnowledgeCloudBackupRemoteItem[];
+  backup_job: KnowledgeCloudJobState<KnowledgeCloudBackupJobResult>;
+  restore_job: KnowledgeCloudJobState<KnowledgeCloudRestoreJobResult>;
 }

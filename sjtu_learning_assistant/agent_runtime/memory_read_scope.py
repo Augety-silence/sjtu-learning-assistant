@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import re
 
-from ..user_memory import FIELDS, SOURCES, UserMemoryError, _value
+from ..user_memory import is_memory_field, SOURCES, UserMemoryError, _value
 
 
 TOOL = 'recall_user_memory'
@@ -28,7 +28,7 @@ _MEMORY_ONLY = re.compile(r'只(?:看|查|读|查看|查询|读取|检索)(?:一
 _LABELS = {
     'library': {'area': '图书馆区域', 'seat': '图书馆座位', 'campus': '馆舍'},
     'study': {'course': '课程', 'goal': '学习目标', 'review_style': '复习方式'},
-    'interaction': {'answer_style': '回答方式', 'language': '回复语言'},
+    'interaction': {'answer_style': '回答方式', 'language': '回复语言', 'nickname': '称呼'},
     'productivity': {'reminder_style': '提醒方式', 'work_style': '工作方式'},
 }
 
@@ -36,6 +36,8 @@ _LABELS = {
 def memory_read_requested(text):
     """仅识别当前原句，不从助手建议或历史任务继承记忆读取/写入意图。"""
     if type(text) is not str or not text.strip() or len(text) > 2000:
+        return False
+    if re.match(r'^(?:请)?(?:把(?:记忆|偏好)[「“][^」”]+[」”](?:改成|改为|换成)|(?:忘记|忘掉|删除)(?:记忆|偏好)?[「“])', text.strip()):
         return False
     request = _NEGATIVE_WRITE.sub('', text)
     explicit = bool(_MEMORY_ONLY.search(request))
@@ -149,7 +151,7 @@ def memory_read_workflow_call(text, runs, conversation, read_start=0):
         if type(item) is not dict:
             return _failure()
         domain, key = item.get('domain'), item.get('key')
-        if (type(domain) is not str or domain not in FIELDS or type(key) is not str or key not in FIELDS[domain]
+        if (not is_memory_field(domain, key)
                 or expected.get('domain', domain) != domain or type(item.get('source')) is not str or item['source'] not in SOURCES
                 or 'enabled' in item and item['enabled'] is not True or (domain, key) in identities):
             return _failure()
@@ -159,7 +161,7 @@ def memory_read_workflow_call(text, runs, conversation, read_start=0):
             return _failure()
         identities.add((domain, key))
         source = '你明确保存' if item['source'] == 'user_explicit' else '已核验经验'
-        rendered.append(f"{_LABELS[domain][key]}：{value.replace(chr(10), ' ').replace(chr(13), ' ')}（{source}）")
+        rendered.append(f"{_LABELS[domain].get(key, '个人记忆')}：{value.replace(chr(10), ' ').replace(chr(13), ' ')}（{source}）")
     content = ('已保存的个人偏好：\n' + '\n'.join(rendered) if rendered else
                '本轮记忆检索未返回已保存的偏好。' if result['truncated'] else
                '未找到与你询问相关的已保存偏好。')

@@ -117,6 +117,8 @@ PROBE = r"""
     input.blur();
     const normal = getComputedStyle(input);
     const outer = getComputedStyle(shell);
+    const beforeBorder = outer.borderTopColor;
+    const beforeBg = outer.backgroundColor;
     const row = { name, inner_border: normal.borderTopWidth, inner_radius: normal.borderTopLeftRadius, inner_padding: normal.padding, outer_border: outer.borderTopWidth };
     record(name + ".inner_border", normal.borderTopWidth, "0px");
     record(name + ".inner_radius", normal.borderTopLeftRadius, "0px");
@@ -143,8 +145,9 @@ PROBE = r"""
     row.focus_background = focused.backgroundColor;
     record(name + ".inner_outline_style", focused.outlineStyle, "none");
     record(name + ".outer_outline_style", focusedOuter.outlineStyle, "none");
-    record(name + ".outer_border_color", focusedOuter.borderTopColor, ink);
-    record(name + ".outer_background", focusedOuter.backgroundColor, soft);
+    // 搜索框聚焦保持原样，不变背景色、不变边框色，仅显示输入光标。
+    record(name + ".outer_border_color", focusedOuter.borderTopColor, beforeBorder);
+    record(name + ".outer_background", focusedOuter.backgroundColor, beforeBg);
     record(name + ".focus_background", focused.backgroundColor, "rgba(0, 0, 0, 0)");
     result.rows.push(row);
     input.blur();
@@ -159,7 +162,7 @@ PROBE = r"""
     record(name + ".border", style.borderTopWidth, "1px");
     record(name + ".padding", style.padding, name === "select-field" ? "0px" : "8px 10px");
     record(name + ".background", style.backgroundColor, bg);
-    record(name + ".radius", style.borderTopLeftRadius, name === "select-field" ? "5px" : "7px");
+    record(name + ".radius", style.borderTopLeftRadius, name === "select-field" ? "5px" : "8px");
   }
   for (const name of ["content", "archive"]) {
     const field = document.getElementById(name).querySelector("input");

@@ -24,7 +24,7 @@ TARGETS = {
 CREDENTIAL_TARGETS = frozenset({"ai", "asr", "canvas", "mail", "cloud"})
 FIELD_SCHEMAS = {
     "asr_provider": {"type": "string", "enum": ["sjtu", "siliconflow"]},
-    "theme_mode": {"type": "string", "enum": ["light", "dark", "system", "aime"]},
+    "theme_mode": {"type": "string", "enum": ["light", "dark", "system"]},
     "ai_chat_font_size": {"type": "string", "enum": ["small", "standard", "large"]},
     "ai_reply_language": {"type": "string", "enum": ["auto", "zh", "en"]},
     "ai_chat_send_shortcut": {"type": "string", "enum": ["enter", "cmd_enter"]},

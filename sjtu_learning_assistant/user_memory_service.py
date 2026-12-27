@@ -24,6 +24,9 @@ class UserMemoryService:
     def user_memory_status(self, *, profile='default'):
         return self._user_memory(profile).list()
 
+    def user_memory_preview(self, *, query, profile='default'):
+        return self._user_memory(profile).recall(query, context_only=True)
+
     def user_memory_update(self, *, domain, key, value, expected_version=None, profile='default'):
         return self._user_memory(profile).update(domain, key, value, expected_version=expected_version)
 

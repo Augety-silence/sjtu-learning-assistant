@@ -1,5 +1,9 @@
 import { Button } from "@/components/ui/Button";
 import { openExternal } from "@/lib/api";
+import {
+  isBuiltInBrowserRegistered,
+  runWithSystemBrowser,
+} from "@/lib/inAppBrowser";
 import { isHttpsUrl } from "@/lib/messageHtml";
 import { useModalFocus } from "@/lib/useModalFocus";
 import "@/v2/navigation-guard.css";
@@ -8,8 +12,14 @@ import { createPortal } from "react-dom";
 
 const EVENT = "sjtu-request-external-navigation";
 export function requestExternalNavigation(url: string) {
-  if (isHttpsUrl(url))
-    window.dispatchEvent(new CustomEvent(EVENT, { detail: url }));
+  if (!isHttpsUrl(url)) return;
+  if (isBuiltInBrowserRegistered()) {
+    void openExternal(url).catch(() => {
+      window.dispatchEvent(new CustomEvent(EVENT, { detail: url }));
+    });
+    return;
+  }
+  window.dispatchEvent(new CustomEvent(EVENT, { detail: url }));
 }
 function NavigationConfirmation({
   url,
@@ -22,6 +32,7 @@ function NavigationConfirmation({
   const cancel = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const builtInAvailable = isBuiltInBrowserRegistered();
   useModalFocus(root, onClose, { initialFocusRef: cancel });
   return createPortal(
     <div className="external-navigation-layer" data-modal-layer>
@@ -38,7 +49,9 @@ function NavigationConfirmation({
         tabIndex={-1}
       >
         <h2>访问外部内容</h2>
-        <p>即将在浏览器中打开</p>
+        <p>
+          {builtInAvailable ? "即将在内置浏览器中打开" : "即将在浏览器中打开"}
+        </p>
         <strong>{new URL(url).hostname}</strong>
         <code className="external-navigation-url">{url}</code>
         {error && <p role="alert">{error}</p>}
@@ -51,6 +64,27 @@ function NavigationConfirmation({
           >
             取消
           </Button>
+          {builtInAvailable && (
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  await runWithSystemBrowser(() => openExternal(url));
+                  onClose();
+                } catch (reason) {
+                  setError(
+                    reason instanceof Error ? reason.message : "链接打开失败",
+                  );
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              系统浏览器
+            </Button>
+          )}
           <Button
             disabled={busy}
             onClick={async () => {

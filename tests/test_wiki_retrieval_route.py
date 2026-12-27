@@ -460,7 +460,13 @@ def test_source_addition_recovers_only_independently_reviewed_batches_without_mo
     marker.write_bytes(json.dumps(state).encode())
     old_metadata = knowledge.metadata()
     knowledge.metadata = lambda: {**old_metadata, relative: dict(term_id='term:30', course_id='DB1', term_name='秋', course_name='数据库')}
-    assert catalog(wiki)['fallback_reason'] == 'wiki_stale'
+    # 仅新增未批准来源时，原发布引用的全部来源仍可独立核验，读操作不写入新页。
+    old_manifest = wiki.marker.read_bytes()
+    previous = catalog(wiki)
+    assert previous['status'] == 'partial' and previous['published_count'] == 2
+    assert previous['document_count'] == 4 and previous['build_status'] == 'pending'
+    assert wiki.browse(page_id=previous['page_id'])['status'] == 'partial'
+    assert wiki.marker.read_bytes() == old_manifest
     with patch.object(wiki, 'runner', side_effect=AssertionError('不能调用模型')):
         result = wiki.recover_publications(only=group['id'])
     assert result['recovered'] == 1

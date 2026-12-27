@@ -323,7 +323,7 @@ export function GradesView({
                           <div className="grid gap-1">
                             {editable ? (
                               <input
-                                className="h-9 w-full rounded-control border border-component bg-surface-elevated px-2 text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                                className="h-9 w-full rounded-control border border-component bg-surface-elevated px-2 text-ink focus:outline-none"
                                 aria-label={`${student.studentName}，${assignment.name}，分数`}
                                 inputMode="decimal"
                                 value={drafts[key] ?? String(cell?.score ?? "")}

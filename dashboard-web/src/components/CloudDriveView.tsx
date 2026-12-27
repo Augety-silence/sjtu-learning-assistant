@@ -1,7 +1,10 @@
-import { FolderSync, HardDrive } from "lucide-react";
+import { CloudUpload, FolderSync, HardDrive } from "lucide-react";
 import { useState } from "react";
 import { BackupView } from "@/components/BackupView";
 import { ContentReveal } from "@/components/ContentReveal";
+import { ExtensionConfigDialog } from "@/components/ExtensionConfigDialog";
+import { KnowledgeCloudBackupPanel } from "@/components/KnowledgeCloudBackupPanel";
+import { Button } from "@/components/ui/Button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/Tabs";
 import { DriveBrowser } from "./cloud-drive/DriveBrowser";
 import { ConflictDialog } from "./cloud-drive/DriveDialogs";
@@ -18,6 +21,7 @@ type DriveTab = "files" | "sync";
  */
 export function CloudDriveView() {
   const [tab, setTab] = useState<DriveTab>("files");
+  const [backupOpen, setBackupOpen] = useState(false);
   const { conflict } = useDriveTransfers();
   return (
     <ContentReveal className={"v2-drive-page"} afterLoad>
@@ -33,7 +37,18 @@ export function CloudDriveView() {
               本地同步
             </TabsTrigger>
           </TabsList>
-          {tab === "sync" && <TransferTray placement="header" />}
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setBackupOpen(true)}
+            >
+              <CloudUpload aria-hidden="true" size={16} />
+              知识库备份
+            </Button>
+            {tab === "sync" && <TransferTray placement="header" />}
+          </div>
         </header>
         {/* 文件浏览保持挂载：切到「本地同步」再回来时保留所在文件夹、选择与滚动位置。 */}
         <TabsContent
@@ -58,6 +73,15 @@ export function CloudDriveView() {
             driveTransfers.resolveConflict(choice, applyAll)
           }
         />
+      )}
+
+      {backupOpen && (
+        <ExtensionConfigDialog
+          title="知识库云盘备份与恢复"
+          onClose={() => setBackupOpen(false)}
+        >
+          <KnowledgeCloudBackupPanel />
+        </ExtensionConfigDialog>
       )}
     </ContentReveal>
   );

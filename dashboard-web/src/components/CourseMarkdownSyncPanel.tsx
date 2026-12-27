@@ -220,6 +220,55 @@ export function CourseMarkdownSyncPanel() {
     "CourseMarkdownSyncPanel.tsx:search",
     "",
   );
+  const candidates = (state?.issue_items ?? []).filter(
+    (item) =>
+      item.retryable &&
+      item.status === "failed" &&
+      !item.last_recovery &&
+      !actions[item.source_id] &&
+      (item.course + " " + item.name)
+        .toLowerCase()
+        .includes(search.trim().toLowerCase()),
+  );
+  const retryVisible = async () => {
+    if (busyRef.current || !state?.enabled || !candidates.length) return;
+    if (
+      !window.confirm(
+        `按当前筛选重试 ${candidates.length} 份课件？每份最多 10 次新增模型调用，沿用现有模型与限流。超时请求可能已计费，重复请求会产生费用。保留已完成的检查点，跳过已用尽预算或需要检查原件的课件。`,
+      )
+    )
+      return;
+    busyRef.current = true;
+    setBusy(true);
+    ++statusVersion.current;
+    setFeedback("");
+    setError("");
+    let accepted = 0;
+    for (const item of candidates) {
+      try {
+        const next = await recoverCourseMarkdown(item.source_id, "retry");
+        if (next.cancelled || next.status === "failed") continue;
+        setActions((rows) => ({
+          ...rows,
+          [item.source_id]: {
+            status: next.status ?? "queued",
+            action: "retry",
+            phase: next.status ?? "queued",
+          },
+        }));
+        accepted++;
+      } catch {
+        // Individual failures remain available for inspection.
+      }
+    }
+    setFeedback(
+      `已受理 ${accepted} / ${candidates.length} 份课件，完成情况以各文件进度为准。`,
+    );
+    if (accepted !== candidates.length)
+      setError("部分请求未确认，请核对文件状态，避免重复提交。");
+    busyRef.current = false;
+    setBusy(false);
+  };
   const rowsRef = useRef<Record<string, HTMLLIElement | null>>({});
   const lastActionRef = useRef("");
   const lastScrollStatus = useRef("");
@@ -367,6 +416,15 @@ export function CourseMarkdownSyncPanel() {
               placeholder="课程或文件名"
             />
           </label>
+          {state?.enabled && candidates.length > 0 && (
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() => void retryVisible()}
+            >
+              重试可恢复项（{candidates.length}）
+            </Button>
+          )}
           <ul className="course-sync-issues" aria-label="待处理课件">
             {state?.issue_items
               ?.filter((item) =>

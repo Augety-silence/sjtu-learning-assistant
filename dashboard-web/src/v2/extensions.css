@@ -30,15 +30,15 @@
 }
 :root[data-ui-release="2"] .extension-switch input {position:absolute;inset:0;margin:0;width:100%;height:100%;opacity:0;cursor:pointer;z-index:1
 }
-:root[data-ui-release="2"] .extension-switch>span {width:36px;height:22px;border-radius:12px;background:#c5c5c5;transition:background 120ms ease-out
+:root[data-ui-release="2"] .extension-switch>span {width:36px;height:22px;border-radius:12px;border:1px solid var(--v2-line);background:var(--v2-soft);transition:background 120ms ease-out,border-color 120ms ease-out
 }
-:root[data-ui-release="2"] .extension-switch>span::after {content:"";display:block;width:16px;height:16px;margin:3px;border-radius:50%;background:#fff;transition:transform 120ms ease-out
+:root[data-ui-release="2"] .extension-switch>span::after {content:"";display:block;width:14px;height:14px;margin:3px;border-radius:50%;background:var(--v2-ink);transition:transform 120ms ease-out,background 120ms ease-out
 }
-:root[data-ui-release="2"] .extension-switch input:checked+span {background:#222
+:root[data-ui-release="2"] .extension-switch input:checked+span {background:var(--button-primary);border-color:var(--button-primary)
 }
-:root[data-ui-release="2"] .extension-switch input:checked+span::after {transform:translateX(14px)
+:root[data-ui-release="2"] .extension-switch input:checked+span::after {transform:translateX(14px);background:var(--button-primary-ink)
 }
-:root[data-ui-release="2"] .extension-switch input:focus-visible+span {outline:2px solid var(--v2-ink);outline-offset:3px
+:root[data-ui-release="2"][data-input-modality="keyboard"] .extension-switch input:focus-visible+span {outline:1.5px solid color-mix(in srgb,var(--v2-ink) 42%,transparent);outline-offset:2px
 }
 :root[data-ui-release="2"] .extension-switch input:disabled+span {opacity:.65
 }
@@ -146,7 +146,7 @@
 /* 配置详情用独立窗口，服务和技能列表不随展开而增长。 */
 :root[data-ui-release="2"] .extension-modal-layer {position:fixed;inset:0;z-index:550;display:flex;align-items:center;justify-content:center;padding:24px}
 :root[data-ui-release="2"] .extension-modal-backdrop {position:absolute;inset:0;background:#0003;border:0}
-:root[data-ui-release="2"] .extension-modal {position:relative;display:flex;flex-direction:column;width:min(860px,100%);max-height:calc(100dvh - 48px);min-height:0;overflow:hidden;background:var(--v2-bg);color:var(--v2-ink);border:1px solid var(--v2-line);border-radius:12px;box-shadow:0 16px 48px #0003;font-size:13px}
+:root[data-ui-release="2"] .extension-modal {position:relative;display:flex;flex-direction:column;width:min(860px,100%);max-height:calc(100dvh - 48px);min-height:0;overflow:hidden;background:var(--v2-bg);color:var(--v2-ink);border:1px solid var(--v2-line);border-radius:12px;box-shadow:0 16px 48px #0003;font-size:13px;outline:none}
 :root[data-ui-release="2"] .extension-modal-header {display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 20px;border-bottom:1px solid var(--v2-line);flex:none}
 :root[data-ui-release="2"] .extension-modal-header h2 {font-size:16px;font-weight:600;line-height:1.5;overflow-wrap:anywhere}
 :root[data-ui-release="2"] .extension-modal-header>div {display:flex;align-items:center;gap:10px;flex:none}
@@ -158,7 +158,8 @@
 :root[data-ui-release="2"] .extension-modal-body .extension-error {margin:12px 14px}
 :root[data-ui-release="2"] .extension-modal .extension-switch {width:36px;height:22px}
 :root[data-ui-release="2"] .extension-modal input[type=checkbox] {accent-color:var(--v2-ink)}
-:root[data-ui-release="2"] .extension-modal :is(button,input,select,textarea):focus-visible {outline:2px solid var(--v2-ink);outline-offset:2px}
+:root[data-ui-release="2"] .extension-modal :is(input,select,textarea):is(:focus,:focus-visible) {outline:none}
+:root[data-ui-release="2"][data-input-modality="keyboard"] .extension-modal button:focus-visible {outline:1.5px solid color-mix(in srgb,var(--v2-ink) 42%,transparent);outline-offset:1px}
 @media(max-width:700px) {
 :root[data-ui-release="2"] .extension-modal-layer {padding:12px}
 :root[data-ui-release="2"] .extension-modal {max-height:calc(100dvh - 24px)}

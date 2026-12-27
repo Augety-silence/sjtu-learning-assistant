@@ -21,6 +21,45 @@ from desktop_app import DesktopBridge
 
 
 class CourseMarkdownSyncTests(unittest.TestCase):
+    def test_verified_large_slides_use_foundation_only_and_old_paths_leave_retry_list(self):
+        self.paths.clear()
+        path = self.path.with_suffix(".pptx")
+        path.write_bytes(b"downloaded")
+        self.paths.append(path)
+        self.worker.foundation_ready = Mock(return_value=True)
+        with patch("sjtu_learning_assistant.course_markdown_sync.MAX_SOURCE_BYTES", 5):
+            self.worker.run_once()
+        self.worker.foundation_ready.assert_called_once_with(self.source, path.relative_to(self.source).as_posix())
+        self.assertEqual(1, self.worker.status()["retained"])
+        self.assertEqual(0, self.worker.status()["failed"])
+        self.assertEqual([], self.worker.status()["issue_items"])
+        self.runner.assert_not_called()
+        self.worker.foundation_ready.return_value = False
+        with patch("sjtu_learning_assistant.course_markdown_sync.MAX_SOURCE_BYTES", 5):
+            self.worker.run_once()
+        self.assertEqual(1, len(self.worker.status()["issue_items"]))
+        self.paths.clear()
+        self.worker.run_once()
+        self.assertEqual([], self.worker.status()["issue_items"])
+
+    def test_changed_mirror_recovers_wiki_before_following_model_tasks(self):
+        observed = []
+        self.worker.max_documents_per_cycle = 1
+        def recover(*, cancelled):
+            self.assertFalse(cancelled())
+            self.assertIn("course-summary-v1", self.mirror.read_text())
+            observed.append("recover")
+            return dict(issues=[])
+        def build(*args):
+            observed.append("build")
+            return dict(issues=[])
+        self.worker.wiki_recover = recover
+        self.worker.wiki_rebuilder = build
+        self.worker.run_once()
+        self.assertEqual(["recover", "build"], observed)
+        self.worker.run_once()
+        self.assertEqual(["recover", "build", "build"], observed)
+
     def test_wiki_partial_and_complete_course_counts_reach_app(self):
         self.worker.wiki_rebuilder = lambda runner, cancelled: dict(
             status="partial", published_courses=2, completed_courses=1,

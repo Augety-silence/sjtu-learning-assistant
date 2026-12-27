@@ -18,6 +18,12 @@ def issue_items(state):
             advice = '可在课程资料中查看恢复后的 Markdown。'
         elif item.get('status') == 'source_only':
             advice = '已保存可阅读原文；图表、公式和视觉复核仍待处理。'
+        elif '压缩比' in reason:
+            advice = '压缩包安全校验未通过。请重新导出 PDF，或导入核对过的 Markdown。'
+        elif '100 MiB' in reason:
+            advice = '原件继续保留，超大 PPTX 仅提取静态文字。视觉复核需拆分原件。'
+        elif '超时' in reason:
+            advice = '上次请求结果不确定。重试会保留检查点，未返回的请求可能再次计费。'
         elif '人工' in reason or '损坏' in reason:
             advice = '先检查已有稿和检查点；不会覆盖人工修改。可另存人工 Markdown。'
         elif '余额' in reason or '402' in reason:
@@ -29,6 +35,12 @@ def issue_items(state):
         result.append(dict(source_id=digest(relative.encode())[:16], name=Path(relative).name,
                            course=str(Path(relative).parent), status=item.get('status'),
                            reason=reason, advice=advice, text_ready=bool(item.get('text_ready')),
+                           retryable=(item.get('status') == 'failed' and item.get('text_ready') is True
+                                      and not item.get('local_only') and not item.get('last_recovery')
+                                      and type(item.get('attempts')) is int and 0 < item['attempts'] < 8
+                                      and ('超时' in reason or 'DashboardError' in reason)
+                                      and (item.get('diagnosis') or {}).get('code') in
+                                      (None, 'ready', 'request_outcome_unknown')),
                            last_recovery=item.get('last_recovery')))
     return result[:200]
 
@@ -60,6 +72,8 @@ def recover_local(source, target, path, relative, item, publish, markdown=None):
                 + '\nmultimodal_status: unreviewed\n---\n\n# ' + path.stem
                 + '\n\n> 原文可阅读；图表、公式和视觉复核未完成。\n\n' + markdown + '\n')
         publish(item, mirror, body)
+        if method == 'local-text-fallback':
+            item.update(contract='course-lecture-v2', source_relative=relative, source_hash=source_hash)
     item.update(status='source_only', text_ready=True, local_only=True, quality_status='source-only')
     # Keep paid response files, attempts, diagnostics and retry budgets intact.
     return mirror

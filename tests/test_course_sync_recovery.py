@@ -135,3 +135,45 @@ def test_manual_retry_changes_strategy_and_persists_text_fallback(tmp_path):
     restored.run_once()
     assert restored.status()['issue_items'][0]['last_recovery']==recovery
     assert 'Retained local text' in (marker.parents[1]/'Courses'/(path.name+'.md')).read_text(encoding="utf-8")
+
+
+def test_recovery_filter_respects_budget_and_prior_requests():
+    base = dict(status="failed", text_ready=True, error="AI 请求超时", attempts=2,
+                diagnosis={"code": "request_outcome_unknown"})
+    items = {str(n): {**base, **changes} for n, changes in enumerate([
+        {}, {"attempts": 8}, {"last_recovery": {"status": "paused"}}, {"text_ready": False},
+        {"diagnosis": {"code": "requires_authorized_segmented_repair"}}, {"local_only": True},
+    ])}
+    assert [r["name"] for r in issue_items({"items": items}) if r["retryable"]] == ["0"]
+
+
+def test_excessive_emf_ratio_keeps_xml_only_and_blocks_visual_compiler(tmp_path):
+    import zipfile
+    from office_fixtures import build_pptx
+    from sjtu_learning_assistant.document_text import extract_document, _pptx
+    from sjtu_learning_assistant.media_features import PptxTextArchive, UnsafeArchiveError
+    source = tmp_path / "archive"
+    source.mkdir()
+    path = source / "课程.pptx"
+    build_pptx(path)
+    member = "ppt/media/image19.emf"
+    bomb = b"a" * (1024**2 + 1)
+    with zipfile.ZipFile(path, "a", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(member, bomb)
+    with pytest.raises(DocumentTextError, match="压缩比"):
+        extract_document(path, path.name)
+    with PptxTextArchive(path) as archive, pytest.raises(UnsafeArchiveError):
+        archive.open(member)
+    settings = LocalSettings(archive_root=str(source), course_markdown_enabled=True)
+    run = Mock()
+    job = CourseMarkdownSync(lambda: settings, lambda: [path], run)
+    job.run_once()
+    target = source / "Knowledge Markdown"
+    item = json.loads((target / "99_System/Course-Sync.json").read_text())["items"][path.name]
+    assert item["status"] == "source_only" and item["contract"] == "course-lecture-v2"
+    assert "弹性" in (target / "Courses" / (path.name + ".md")).read_text()
+    run.assert_not_called()
+    with zipfile.ZipFile(path, "a", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("ppt/slides/slide888.xml", bomb)
+    with pytest.raises(DocumentTextError, match="压缩比"):
+        _pptx(path, 6000000, text_only=True)

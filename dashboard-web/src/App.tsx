@@ -163,6 +163,12 @@ function initialView(): ViewName {
   const value = aliases[requested] ?? (requested as ViewName);
   return views.includes(value) ? value : "overview";
 }
+function initialThemeMode(): ThemeMode {
+  const value = document.documentElement.dataset.themeMode;
+  return value === "light" || value === "dark" || value === "system"
+    ? value
+    : "system";
+}
 function messageFrom(reason: unknown, fallback: string) {
   return reason instanceof Error ? reason.message : fallback;
 }
@@ -889,7 +895,7 @@ export default function App() {
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
   const [syncRequested, setSyncRequested] = useState(false);
   const [dataVersion, setDataVersion] = useState(0);
-  const [themeMode, setThemeMode] = useState<ThemeMode>("system");
+  const [themeMode, setThemeMode] = useState<ThemeMode>(initialThemeMode);
   const [settingsVisitKey] = useState(0);
   const [settingsInitialSection, setSettingsInitialSection] = useState<
     string | undefined

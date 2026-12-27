@@ -7,13 +7,13 @@
 }
 :root[data-ui-release="2"] .video-course-count {font-size:12px;white-space:nowrap
 }
-:root[data-ui-release="2"] .video-course-trigger, :root[data-ui-release="2"] .video-course-readonly {display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:200px;max-width:360px;padding:8px 12px;background:var(--v2-soft);border:1px solid var(--v2-line);border-radius:7px;font-size:14px
+:root[data-ui-release="2"] .video-course-trigger, :root[data-ui-release="2"] .video-course-readonly {display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:200px;max-width:360px;padding:8px 12px;background:var(--v2-bg);border:1px solid var(--v2-line);border-radius:8px;box-shadow:var(--v2-card-shadow);font-size:14px
 }
 :root[data-ui-release="2"] .video-course-trigger>span {min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:14px
 }
 :root[data-ui-release="2"] .video-course-trigger svg {width:16px;height:16px;flex:none
 }
-:root[data-ui-release="2"] .video-course-popup {position:fixed;z-index:350;overflow:auto;padding:6px;border:1px solid var(--v2-line);border-radius:8px;background:var(--v2-soft);box-shadow:var(--shadow-popover)
+:root[data-ui-release="2"] .video-course-popup {position:fixed;z-index:350;overflow:auto;padding:6px;border:1px solid var(--v2-line);border-radius:10px;background:var(--v2-bg);box-shadow:var(--shadow-popover)
 }
 :root[data-ui-release="2"] .video-course-popup button {display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;padding:9px 10px;border-radius:5px;text-align:left;font-size:13px
 }
@@ -27,7 +27,7 @@
 }
 :root[data-ui-release="2"] .video-player-column {min-width:0;grid-column:2;grid-row:1
 }
-:root[data-ui-release="2"] .video-list-panel {grid-column:1;grid-row:1;min-width:0;min-height:260px;max-height:calc(100dvh - 210px);overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;border:1px solid var(--v2-line);border-radius:8px;background:var(--v2-bg)
+:root[data-ui-release="2"] .video-list-panel {grid-column:1;grid-row:1;min-width:0;min-height:260px;max-height:calc(100dvh - 210px);overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;border:1px solid var(--v2-line);border-radius:12px;background:var(--v2-bg);box-shadow:var(--v2-card-shadow)
 }
 :root[data-ui-release="2"] .video-list-header {position:sticky;top:0;z-index:2;padding:12px;border-bottom:1px solid var(--v2-line);background:var(--v2-bg)
 }
@@ -246,7 +246,7 @@
 
 /* 整行命中真实按钮，更多操作独立可点；不再把播放热区留在空白位置。 */
 :root[data-ui-release="2"] .video-recording-play-target{position:absolute;inset:0;width:100%;height:100%;padding:0;z-index:1;border-radius:6px;background:transparent!important}
-:root[data-ui-release="2"] .video-recording-play-target:focus-visible{outline:2px solid var(--v2-ink);outline-offset:-2px}
+:root[data-ui-release="2"][data-input-modality="keyboard"] .video-recording-play-target:focus-visible{outline:1.5px solid color-mix(in srgb,var(--v2-ink) 42%,transparent);outline-offset:-2px}
 :root[data-ui-release="2"] .video-recording-copy{position:relative;z-index:2;pointer-events:none}
 :root[data-ui-release="2"] .video-more{position:relative;pointer-events:auto;z-index:3}
 /* 当前字幕自动显示，长段在两行高的局部区域内滚动，保留全文和原始时间。 */

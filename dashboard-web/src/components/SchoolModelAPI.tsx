@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { getSettings, invoke, openExternal } from "@/lib/api";
 import { createBoundedReadPool } from "@/lib/boundedReadPool";
+import { runWithSystemBrowser } from "@/lib/inAppBrowser";
 import type { SettingsStatus } from "@/lib/types";
 
 const statusReads = createBoundedReadPool();
@@ -261,7 +262,9 @@ export function SchoolModelAPI({
     setNavigation("external");
     setError("");
     try {
-      await openExternal(SCHOOL_MODEL_APPLICATION_URL);
+      await runWithSystemBrowser(() =>
+        openExternal(SCHOOL_MODEL_APPLICATION_URL),
+      );
       if (alive.current && navigationOperation.current === operation)
         setBrowserNotice(
           "已请求在系统浏览器打开申请；该浏览器不共享 App 认证。",

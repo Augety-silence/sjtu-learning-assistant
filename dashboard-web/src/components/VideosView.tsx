@@ -16,7 +16,7 @@ import {
   VideoSynchronizedLearning,
 } from "@/components/VideoSynchronizedLearning";
 import { VideoTranscript } from "@/components/VideoTranscript";
-import { authorizeUnifiedKeychain } from "@/lib/api";
+import { authorizeUnifiedKeychain, openExternal } from "@/lib/api";
 import { createBoundedReadPool } from "@/lib/boundedReadPool";
 import type { TranscriptArtifact, TranscriptJob } from "@/lib/types";
 import { useVideoPresentation } from "@/lib/useVideoPresentation";
@@ -2217,7 +2217,12 @@ export function VideosView({
         pdfResult?.open ??
         (pdfResult?.fileUrl || pdfResult?.url
           ? () => {
-              window.open(pdfResult.fileUrl ?? pdfResult.url ?? "", "_blank");
+              const target = pdfResult.fileUrl ?? pdfResult.url ?? "";
+              if (/^https:\/\//i.test(target)) {
+                void openExternal(target).catch(() => {});
+              } else if (target) {
+                window.open(target, "_blank");
+              }
             }
           : undefined);
       return (

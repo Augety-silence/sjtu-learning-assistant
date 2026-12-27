@@ -24,9 +24,10 @@ def memory_command(store, user_text):
     if store is None or not isinstance(user_text, str) or len(user_text) > 600:
         return None
     text = user_text.strip().rstrip('。！!？? ')
+    text = re.sub(r'^(?:请你|请帮我|帮我|麻烦你|麻烦帮我|请)?(?:记住|记一下|记下)(?:一下)?[：:，, ]*', '记住', text)
     domain = ('library' if re.search(r'图书馆|座位|主图|中区|B200', text, re.I) else
               'study' if re.search(r'学习|复习', text) else
-              'interaction' if re.search(r'回答|回复', text) else
+              'interaction' if re.search(r'回答|回复|称呼|叫我|说话|语气', text) else
               'productivity' if re.search(r'工作|提醒|任务', text) else None)
     if re.fullmatch(r'(?:请)?(?:查看|看看|列出)?(?:我的|已保存的|你的)?(?:图书馆|座位|学习|复习|回答|回复|工作|提醒|任务)?'
                     r'(?:记忆|偏好)(?:列表|记录)?|你(?:都)?记住(?:了)?我(?:什么|哪些)(?:偏好)?', text):
@@ -53,9 +54,34 @@ def memory_command(store, user_text):
     if domain == 'library' and re.fullmatch(r'(?:请)?(?:删除|忘掉|忘记)(?:我|我的)?'
                                           r'(?:图书馆|座位)(?:区域)?(?:偏好|记忆)?', text):
         return dict(content='已删除图书馆偏好。', action='clear_domain', result=store.clear(domain='library'))
-    explicit = bool(re.match(r'^(?:请)?(?:记住|记一下|以后|今后|我(?:一般|通常|习惯|常坐|偏好|喜欢))', text))
+    # 精确匹配整条内容再改写或删除；同文多条时由用户在设置中选择。
+    edit = re.fullmatch(r'(?:请)?把(?:记忆|偏好)[「“]([^」”]+)[」”](?:改成|改为|换成)(.+)', text)
+    forget = re.fullmatch(r'(?:请)?(?:忘记|忘掉|删除)(?:记忆|偏好)?[「“]([^」”]+)[」”]', text)
+    if edit or forget:
+        match = edit or forget
+        rows = [row for row in store.list()['items'] if row['value'] == match[1]]
+        if len(rows) != 1:
+            return dict(action='conflict', content='没有唯一匹配的记忆，请在个人记忆里选择。', result={})
+        row = rows[0]
+        try:
+            if forget:
+                result = store.delete(row['domain'], row['key'], expected_version=row['version'])
+                return dict(action='delete', content='已忘记这条记忆。', result=result)
+            saved = store.update(row['domain'], row['key'], edit[2].strip('「」“” '), expected_version=row['version'])
+            return dict(action='update', content='已改为「' + saved['value'] + '」。', result=dict(saved=True))
+        except UserMemoryError as exc:
+            return dict(action='failed', content=str(exc), result={}, failed=True)
+    if re.search(r'[?？]$|(?:然后|顺便|并且|同时|帮我|替我).{0,12}(?:预订|约|查|提交|发送|删除|创建|设置|提醒)', user_text.strip()):
+        return None
+    # 仅接受明确、长期的个人偏好。疑问句、临时要求和复合操作仍走普通对话。
+    lasting = re.match(r'^(?:我(?:(?:一直|平时|通常)(?:喜欢|倾向|习惯|偏好)|习惯|更喜欢|比较喜欢)|(?:以后|今后)(?:请)?(?:叫我|称呼我|跟我说话|回答时|回复时|我希望))', text)
+    if lasting and re.search(r'吗|呢|为什么|怎么|如何|哪[个些里种]|什么|能不能|可不可以|还是|是不是', text):
+        return None
+    explicit = lasting or bool(re.match(r'^(?:请)?(?:记住|记一下|记下|以后|今后|我(?:一般|通常|习惯|常坐|偏好|喜欢))', text))
     if not explicit or re.search(r'查(?:询|一下|下|查)|看(?:看|下)|有没(?:有)?(?:空位|空位置|空)|有没有|是否'
                                  r'|(?:帮我|替我|给我).{0,12}(?:预约|预订|约)|[？?]', text):
+        return None
+    if re.search(r'(?:这次|仅本次|就这一次|不要记|别记|不用记|暂时|密码|验证码|密钥|API[ _-]?Key)', text, re.I):
         return None
     entries = []
     area, seat = _area(text), _seat(text)
@@ -101,6 +127,16 @@ def memory_command(store, user_text):
             entries.append(('productivity', 'work_style', '上午集中处理'))
         elif re.search(r'晚上|晚间', text):
             entries.append(('productivity', 'work_style', '晚间集中处理'))
+    note = re.fullmatch(r'记住(.{1,256})', text)
+    if (note or lasting) and not entries:
+        value = note[1].strip() if note else text
+        if re.search(r'预约|预订|授权|密码|验证码|密钥|令牌|发送|提交|自动执行|取消|删除|不要记|不用记|别记|这次|本次|今天|明天|暂时|仅限|这一次|帮我|替我', value):
+            return None
+        if not lasting and not re.search(r'我|偏好|习惯|喜欢|擅长|希望|优先|倾向|目标|请用|回答|复习|学习|专业|基础|计划|方向|先看|先讲|例题|举例', value):
+            return None
+        if re.fullmatch(r'(?:以后|今后)?(?:请)?(?:叫我|称呼我)[^，。！？?,!]{1,32}', value):
+            domain = 'interaction'
+        entries = [(domain or 'study', 'note', value)]
     if not entries:
         return None
     # 一句里多个相同字段只能有一个明确值；不悄悄挑选矛盾偏好。
@@ -165,7 +201,7 @@ def location_question(store, question, user_text):
 def memory_context(store, query):
     if store is None:
         return ''
-    result = store.recall(query)
+    result = store.recall(query, context_only=True)
     if not result['items']:
         return ''
     rows = [{key: row[key] for key in ('domain', 'key', 'value', 'source')} for row in result['items']]

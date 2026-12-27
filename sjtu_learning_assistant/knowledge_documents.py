@@ -424,7 +424,8 @@ class DocumentCompiler:
     def __init__(self, runner: Callable[[str, str, Any], str], cancel: threading.Event, *, max_calls: int = 0,
                  slice_calls: int = 0, text_first: bool = False, renderer: Callable = page_images,
                  review_percent: int = 100, parallel_batches: int = 1, auto_recovery: bool = False,
-                 content_recovery: bool = False, authorized_recovery=None, static_pptx: bool = False,
+                 content_recovery: bool = False, auto_execute_errors: bool = False,
+                 authorized_recovery=None, static_pptx: bool = False,
                  progress_callback: Callable | None = None):
         if type(max_calls) is not int or not 0 <= max_calls <= 10_000:
             raise ValueError("max_calls 必须在 0—10000 内；0 表示不限")
@@ -434,7 +435,8 @@ class DocumentCompiler:
         self.text_first = text_first
         self.review_percent, self.parallel_batches = review_percent, parallel_batches
         self.auto_recovery = auto_recovery
-        self.content_recovery = content_recovery
+        self.content_recovery = content_recovery or auto_execute_errors
+        self.auto_execute_errors = auto_execute_errors
         if authorized_recovery is not None and not callable(authorized_recovery.runner):
             raise ValueError("Authorized recovery requires the explicit single-request CLI transport.")
         self.authorized_recovery = authorized_recovery
@@ -478,7 +480,90 @@ class DocumentCompiler:
                     request_model, fallback_category = VISION_MODEL, exc.category
                 if self.cancel.wait(12):
                     raise DocumentTextError("课件编译已取消。")
+            except Exception as exc:
+                if type(exc).__name__ != "DashboardError":
+                    raise
+                category = str(getattr(exc, "category", "") or "")
+                retryable = getattr(exc, "retryable", True)
+                non_retryable = (retryable is False
+                                 or category in {"authentication", "credential", "configuration",
+                                                 "endpoint_or_model", "request_parameters"})
+                effective_category = category if category and category != "application" else (
+                    "credential" if non_retryable else "upstream_service"
+                )
+                if attempt or non_retryable or not self.auto_execute_errors:
+                    failure = KnowledgeCompilerError(str(exc))
+                    failure.category = effective_category
+                    raise failure from None
+                if model == 'deepseek-chat' and effective_category in {'timeout', 'network', 'upstream_service'}:
+                    request_model, fallback_category = VISION_MODEL, effective_category
+                if self.cancel.wait(12):
+                    raise DocumentTextError("课件编译已取消。")
         raise DocumentTextError("课件接口不可用；已完成页面保留。")
+
+    def _validate_or_repair_page(
+        self, response: str, *, number: int, native: str, jpeg: bytes,
+        response_prefix: str, base_prompt: str, source_hash: str,
+        directory: Path, state: dict, state_lock: threading.RLock,
+        commit: Callable,
+    ) -> str:
+        try:
+            return page_markdown(response)
+        except ValueError as first_error:
+            if not self.auto_execute_errors:
+                raise DocumentTextError(str(first_error)) from None
+            repair_prompt = (
+                base_prompt
+                + "\n上次多模态页面输出未通过结构校验（"
+                + str(first_error)
+                + "）。请严格输出以下五个独立二级标题行，不能省略、合并或改名：\n"
+                "## 页面主题\n## 知识点\n## 公式与图表\n## 例题与易错点\n## 待确认项\n"
+                "每栏无内容时写“本页未提供”，总字数不超过 6000 字，不输出代码围栏。"
+            )
+            for attempt in (1, 2):
+                if self.cancel.is_set():
+                    raise DocumentTextError("课件编译已取消。")
+                repair_name = f"{response_prefix}-repair-{attempt}.json"
+                with state_lock:
+                    saved = (directory / repair_name).read_text(encoding="utf-8") if repair_name in state["outputs"] else None
+                if saved is not None:
+                    try:
+                        paid = json.loads(saved)
+                        if (type(paid) is not dict or paid.get("page") != number
+                                or paid.get("source_hash") != source_hash
+                                or paid.get("model") != VISION_MODEL
+                                or type(paid.get("response")) is not str):
+                            raise ValueError()
+                        candidate = paid["response"]
+                    except (ValueError, AttributeError, RecursionError):
+                        raise DocumentTextError("逐页修复响应检查点无效，未重新付费或覆盖。") from None
+                else:
+                    candidate = self._request(
+                        VISION_MODEL,
+                        repair_prompt,
+                        [
+                            {"type": "text", "text": f"第 {number} 页结构修复（第 {attempt} 次）；请结合整页图像与原始文字重新输出完整五栏 Markdown。\n<source>\n{native}\n</source>"},
+                            {"type": "image_url", "image_url": {"url": vision_page_url(jpeg)}},
+                        ],
+                    )
+                    commit({repair_name: json.dumps({
+                        "page": number, "source_hash": source_hash,
+                        "model": VISION_MODEL, "response": candidate,
+                    }, ensure_ascii=False)})
+                try:
+                    return page_markdown(candidate)
+                except ValueError:
+                    continue
+            # 多次视觉结构修复仍失败时，诚实保留原生文字并明确标注视觉未核验，不捏造内容。
+            clipped_native = native.strip()[:10_000] if native.strip() else "本页未提供"
+            fallback = (
+                "## 页面主题\n原生文本保留（视觉结构自动修复未通过）\n"
+                "## 知识点\n" + clipped_native + "\n"
+                "## 公式与图表\n视觉模型多次返回结构不完整，图表、版式与图片公式未完成视觉核验，请对照原图。\n"
+                "## 例题与易错点\n本页未提供\n"
+                "## 待确认项\n视觉模型多次返回结构不完整，本页仅保留原生提取文字，请对照原图复核。\n"
+            )
+            return page_markdown(fallback)
 
     def compile(self, source: Path, path: Path, target: Path, *, identity_relative: str | None = None) -> Path:
         self._progress('checking_source')
@@ -721,10 +806,27 @@ class DocumentCompiler:
                                     f"assets/page-{number:04d}.jpg": jpeg})
                     if self.cancel.is_set():
                         raise DocumentTextError("课件编译已取消。")
-                    try:
-                        response = page_markdown(response)
-                    except ValueError as exc:
-                        raise DocumentTextError(str(exc)) from None
+                    if number in native_pages:
+                        try:
+                            response = page_markdown(response)
+                        except ValueError as exc:
+                            raise DocumentTextError(str(exc)) from None
+                    else:
+                        asset_name = f"assets/page-{number:04d}.jpg"
+                        page_jpeg = jpeg if jpeg is not None else (directory / asset_name).read_bytes()
+                        response = self._validate_or_repair_page(
+                            response,
+                            number=number,
+                            native=native,
+                            jpeg=page_jpeg,
+                            response_prefix=f"responses/page-{number:04d}-" + digest(PAGE_PROMPT.encode())[:12],
+                            base_prompt=PAGE_PROMPT,
+                            source_hash=source_hash,
+                            directory=directory,
+                            state=state,
+                            state_lock=state_lock,
+                            commit=commit,
+                        )
                     if self.cancel.is_set():
                         raise DocumentTextError("课件编译已取消。")
                     evidence_model = "native-text" if number in native_pages else VISION_MODEL
@@ -777,7 +879,19 @@ class DocumentCompiler:
                                 raise ValueError()
                         except (ValueError, KeyError, TypeError, RecursionError):
                             raise DocumentTextError('原图复核响应检查点无效，未重新付费或覆盖。') from None
-                    response = page_markdown(response)
+                    response = self._validate_or_repair_page(
+                        response,
+                        number=number,
+                        native=entry['source_text'],
+                        jpeg=image.read_bytes(),
+                        response_prefix=raw_name.removesuffix('.json'),
+                        base_prompt=SOURCE_RECHECK_PROMPT,
+                        source_hash=source_hash,
+                        directory=directory,
+                        state=state,
+                        state_lock=state_lock,
+                        commit=commit,
+                    )
                     commit({name: response})
                 verification_outputs[number] = name
                 verified.append({**entry, 'text': response, 'visual_rechecked': True})
@@ -789,6 +903,7 @@ class DocumentCompiler:
                 verify_sources=None if recovery is not None else verify_sources,
                 review_percent=self.review_percent, parallel_batches=self.parallel_batches,
                 auto_recovery=self.auto_recovery, content_recovery=self.content_recovery,
+                auto_execute_errors=self.auto_execute_errors,
                 authorized_recovery=recovery).compile(entries)
             report['model_fallbacks'] = list(self.model_fallbacks)
         except ValueError as exc:
@@ -851,16 +966,23 @@ class DocumentCompiler:
             if name not in state.get('outputs', dict()):
                 save(name, payload)
         recovery = self.authorized_recovery.for_source(source_id) if self.authorized_recovery is not None else None
-        self._progress('summarizing')
-        summary, plan, report = SummaryCompiler(self.runner if recovery is not None else self._request,
-            cached, commit, verify_sources=None, review_percent=self.review_percent,
-            parallel_batches=self.parallel_batches, auto_recovery=self.auto_recovery,
-            content_recovery=self.content_recovery, authorized_recovery=recovery).compile(list(static.pages))
         caveat = ('> 静态来源总结：仅依据本地文字、表格、备注和图表缓存值进行来源审校；'
                   '不是原件整页视觉复核。外链、嵌入对象、图片含义和版式未核验。'
                   '全部原件页（含隐藏页与无文字页）的证据缺口见静态清单与来源证据。\n\n')
         link = lambda title, name: chr(91) + title + chr(93) + '(' + name + ')'
-        summary = caveat + summary + '\n' + link('逐页静态证据', 'source-basis.md') + ' · ' + link('缺口清单', 'static-inventory.json') + '\n'
+        footer = '\n' + link('逐页静态证据', 'source-basis.md') + ' · ' + link('缺口清单', 'static-inventory.json') + '\n'
+        summary_limit = MAX_SUMMARY_CHARS - len(caveat) - len(footer) if self.auto_execute_errors else MAX_SUMMARY_CHARS
+        self._progress('summarizing')
+        try:
+            summary, plan, report = SummaryCompiler(self.runner if recovery is not None else self._request,
+                cached, commit, verify_sources=None, review_percent=self.review_percent,
+                parallel_batches=self.parallel_batches, auto_recovery=self.auto_recovery,
+                content_recovery=self.content_recovery, auto_execute_errors=self.auto_execute_errors,
+                max_summary_chars=summary_limit,
+                authorized_recovery=recovery).compile(list(static.pages))
+        except ValueError as exc:
+            raise DocumentTextError(str(exc)) from None
+        summary = caveat + summary + footer
         if len(summary) > MAX_SUMMARY_CHARS:
             raise DocumentTextError('静态精炼总结超过5000字符；保留检查点，不截断。')
         if self.cancel.is_set() or digest(original.read_bytes()) != source_hash:

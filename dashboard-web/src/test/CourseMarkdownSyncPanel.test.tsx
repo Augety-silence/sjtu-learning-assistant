@@ -814,3 +814,44 @@ it("仅正式发布阶段使用正在发布，审校完成不代表已经发布"
   expect(progress.textContent).not.toContain("已完整发布");
   expect(progress.textContent).not.toContain("正在构建");
 });
+
+it("批量重试只提交用户确认的、筛选范围内可恢复的课件", async () => {
+  const file = {
+    source_id: "abc1",
+    name: "讲义.pdf",
+    course: "物理",
+    reason: "超时",
+    advice: "",
+    status: "failed",
+    text_ready: true,
+    retryable: true,
+  };
+  vi.mocked(getCourseMarkdownStatus).mockResolvedValue({
+    ...state,
+    enabled: true,
+    issue_items: [
+      file,
+      { ...file, course: "英语", source_id: "abc2" },
+      { ...file, retryable: false, source_id: "abc3" },
+    ],
+  });
+  vi.mocked(recoverCourseMarkdown).mockResolvedValue({
+    status: "queued",
+  } as never);
+  const confirm = vi
+    .spyOn(window, "confirm")
+    .mockReturnValueOnce(false)
+    .mockReturnValueOnce(true);
+  render(<CourseMarkdownSyncPanel />);
+  fireEvent.change(await screen.findByPlaceholderText("课程或文件名"), {
+    target: { value: "物理" },
+  });
+  const button = screen.getByText("重试可恢复项（1）");
+  fireEvent.click(button);
+  expect(recoverCourseMarkdown).not.toHaveBeenCalled();
+  fireEvent.click(button);
+  await screen.findByText(/已受理 1 \/ 1/);
+  expect(confirm).toHaveBeenCalledTimes(2);
+  expect(recoverCourseMarkdown).toHaveBeenCalledTimes(1);
+  expect(recoverCourseMarkdown).toHaveBeenCalledWith("abc1", "retry");
+});

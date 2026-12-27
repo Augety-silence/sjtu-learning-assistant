@@ -23,7 +23,7 @@ const choices: Record<string, readonly string[]> = {
   ai_reply_language: ["auto", "zh", "en"],
   ai_attachment_context_budget: ["economy", "balanced", "deep"],
   asr_provider: ["siliconflow", "sjtu"],
-  theme_mode: ["light", "dark", "system", "aime"],
+  theme_mode: ["light", "dark", "system"],
 };
 const strings = new Set([
   "mail_account",

@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import unquote, urlsplit
 
-from .campus_web import SITES, address_target, navigation_kind, store_identifier, validate_profile, validate_site
+from .campus_web import SITES, address_target, is_browser_tab, navigation_kind, site_label, store_identifier, validate_context, validate_profile, validate_site
 
 CORE_STARTUP_SECONDS = 20.0
 SESSION_STARTUP_SECONDS = 12.0
@@ -49,9 +49,10 @@ def main_client_origin(parent, main, point):
 
 class WindowsCampusBrowser:
     def __init__(self, support_root, profile, site, *, controlled=False, session_cache=None, context=None):
-        site = validate_site(site)
-        if context is not None and validate_site(context) != site:
+        site = validate_context(site)
+        if context is not None and validate_context(context) != site:
             raise ValueError('业务上下文与初始平台不一致。')
+        self.is_tab = is_browser_tab(site)
         self.context = context
         from .campus_web_session import CampusSessionCache
         from .campus_web_exports import CampusExports
@@ -126,11 +127,12 @@ class WindowsCampusBrowser:
         if self.web is not None: return self.web
         if self.host_parent is None: raise RuntimeError('校园网页需要主窗口宿主')
         context = getattr(self, 'context', None)
-        identity = store_identifier(self.support_root, self.profile, context=context)
+        storage_context = 'web' if getattr(self, 'is_tab', False) else context
+        identity = store_identifier(self.support_root, self.profile, context=storage_context)
         from .campus_web_storage_epoch import NativeStorageEpoch
         self.storage_epoch = NativeStorageEpoch(self.support_root, identity, self.session_cache)
         from .windows_browser_storage import prepare_browser_storage
-        storage = prepare_browser_storage(self.support_root, purpose='campus', profile=self.profile, context=context,
+        storage = prepare_browser_storage(self.support_root, purpose='campus', profile=self.profile, context=storage_context,
             preferred=self.support_root / 'campus-webview2' / identity)
         self.net = _load_dotnet()
         panel = self.net.forms.Panel()
@@ -236,11 +238,17 @@ class WindowsCampusBrowser:
         navigation = {'can_go_back': bool(self.core and self.core.CanGoBack),
                       'can_go_forward': bool(self.core and self.core.CanGoForward)}
         from .campus_web_session import sanitize_meeting_probe
+        page_title = ' '.join(str(getattr(self.core, 'DocumentTitle', '') or '').split())[:120] if self.core is not None else ''
+        form = getattr(self, 'surface_window', None)
+        if form is not None and not form.IsDisposed and getattr(self, 'is_tab', False):
+            fallback_title = SITES[self.site][0] if self.site in SITES else '内置浏览器'
+            form.Text = page_title or host or fallback_title
         self._write(dict(phase=phase, site=self.site, host=host or '', url=safe,
             display_url=safe, auth=self.auth, quality=self.quality,
             session=dict(self.session_cache.status(), sso_attempts=sum(self.sso_attempts.values())),
             placement=self.placement, surface_mode=getattr(self, 'surface_mode', 'embedded'), navigation=navigation,
             visibility='visible' if self.placement in {'embedded', 'detached'} else 'hidden',
+            **({'title': page_title} if page_title else {}),
             **({'meeting_probe': sanitize_meeting_probe(getattr(self, 'meeting_probe', None))} if self.site == 'meeting' else {})))
         if phase in {'loaded', 'authenticating', 'failed', 'blocked'} and self.pending_navigation:
             identity, self.pending_navigation = self.pending_navigation, None
@@ -295,9 +303,18 @@ class WindowsCampusBrowser:
         args.Handled = True
         if self.stopping or self.clearing: return
         target = str(args.Uri)
+        kind = navigation_kind(target)
+        features = getattr(args, 'WindowFeatures', None)
+        if (getattr(self, 'is_tab', False)
+                and getattr(self, 'surface_mode', 'embedded') == 'embedded'
+                and bool(getattr(args, 'IsUserInitiated', False))
+                and kind in {'campus', 'external'}
+                and not bool(getattr(features, 'HasSize', False))):
+            self._write({'type': 'new_tab_request', 'url': target, 'source_site': self.site})
+            return
         # WebView2保留window.open的opener关系；不把临时表单覆盖到主页面。
         if (not bool(getattr(args, 'IsUserInitiated', False))
-                or navigation_kind(target) not in {'campus', 'external', 'blank'}
+                or kind not in {'campus', 'external', 'blank'}
                 or len(getattr(self, '_popups', ())) >= 3):
             return
         record = None
@@ -840,6 +857,9 @@ class WindowsCampusBrowser:
 
     def probe_status(self):
         if self.stopping or self.clearing or self.phase not in {'loaded', 'authenticating'}: return
+        if getattr(self, 'is_tab', False):
+            self.emit(self.phase)
+            return
         if self.site in {'library_seat','library_space','meeting'}:
             if not self.rpc_busy:self.resume_sso(allow_login=False)
             return
@@ -956,7 +976,7 @@ class WindowsCampusBrowser:
         from .canvas_web_auth import canvas_address_is_private
         if self.site == 'canvas' and (self.canvas_private_navigation or canvas_address_is_private(self.current_url())):
             reply({'status': 'needs_login', 'instruction': 'Canvas 登录连接尚未完成。'}); return
-        if self.rpc_busy or self.clearing or value.get('site') != self.site:
+        if self.rpc_busy or self.clearing or value.get('site') != self.site or self.site not in SITES:
             reply({'error': '网页正在处理其他请求。', 'category': 'conflict'}); return
         host = urlsplit(self.current_url()).hostname
         generic = self.site == 'web' and navigation_kind(self.current_url()) in {'campus', 'external'}
@@ -1135,9 +1155,10 @@ class WindowsCampusBrowser:
         if value.get('site', context) != context: return False
         if value.get('command') == 'canvas_connect' and context != 'canvas': return False
         if value.get('command') == 'navigate' and value.get('action') == 'url':
-            try: _, target = address_target(value.get('url'), context)
+            is_tab = context not in SITES
+            try: _, target = address_target(value.get('url'), 'web' if is_tab else context)
             except ValueError: return False
-            if context != 'web' and target != context: return False
+            if context != 'web' and not is_tab and target != context: return False
         return True
 
     def _handle(self, value):
@@ -1153,7 +1174,7 @@ class WindowsCampusBrowser:
         if command == 'mount':
             self.mount(value['rect'], value['visible'], value.get('detached', False),
                 value.get('lease_ms'), value.get('viewport'), value.get('fit_content', False))
-            if value['visible'] and self.placement == 'embedded' and not self.current_url():
+            if value['visible'] and self.placement == 'embedded' and not self.current_url() and value['site'] in SITES:
                 self.handle({'command': 'open', 'site': value['site']})
             return
         if self.clearing: return
@@ -1163,6 +1184,10 @@ class WindowsCampusBrowser:
         if command in {'open', 'navigate', 'clear'}: self.cancel_canvas_connection()
         if command == 'open':
             site = value.get('site')
+            if is_browser_tab(site):
+                self.site = site
+                self.emit(self.phase)
+                return
             if site not in SITES: return
             if site == self.site and self.current_url():
                 # 父进程已置 opening；同页打开也须回报当前状态，并只恢复一次过期会话。
@@ -1190,7 +1215,7 @@ class WindowsCampusBrowser:
             elif action == 'forward': self.core.GoForward()
             elif action == 'reload': self.core.Reload()
             elif action == 'url':
-                target, site = address_target(value.get('url'), value.get('site', self.site))
+                target, site = address_target(value.get('url'), 'web' if getattr(self, 'is_tab', False) else value.get('site', self.site))
                 if getattr(self, 'context', None) is None:self.site = site
                 self.core.Navigate(target)
         elif command == 'clear': self.clear(clear_account_session=value.get('clear_account_session', True) is not False)

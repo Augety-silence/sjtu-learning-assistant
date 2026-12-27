@@ -17,8 +17,8 @@
 :root[data-ui-release="2"] :is(.settings-toggle-row input[role="switch"], .ai-preference-toggle input):checked::after {
   transform: translateX(15px); background: var(--button-primary-ink);
 }
-:root[data-ui-release="2"] :is(.settings-toggle-row input[role="switch"], .ai-preference-toggle input):focus-visible {
-  outline: 2px solid var(--focus-ring); outline-offset: 3px;
+:root[data-ui-release="2"][data-input-modality="keyboard"] :is(.settings-toggle-row input[role="switch"], .ai-preference-toggle input):focus-visible {
+  outline: 1.5px solid color-mix(in srgb, var(--v2-ink) 42%, transparent); outline-offset: 2px;
 }
 :root[data-ui-release="2"] .settings-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 16px; }
 :root[data-ui-release="2"] .settings-actions > :is(p,span,small) { flex-basis: 100%; font-size: 12px; line-height: 1.6; }

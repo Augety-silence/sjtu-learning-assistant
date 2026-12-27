@@ -24,7 +24,7 @@
 .video-slide-pane-edge.edge-nw { top: 0; left: 0; cursor: nwse-resize; }
 .video-slide-pane-edge.edge-se { bottom: 0; right: 0; cursor: nwse-resize; }
 .video-slide-pane-edge.edge-sw { bottom: 0; left: 0; cursor: nesw-resize; }
-.video-slide-pane-edge:focus-visible { outline: 2px solid #ddd; outline-offset: -2px; background: #ffffff30; }
+:root[data-input-modality="keyboard"] .video-slide-pane-edge:focus-visible { outline: 1.5px solid #ddd; outline-offset: -2px; background: #ffffff30; }
 /* 课件就是浮层画面：去掉外框和重复备注，操作图标悬停/键盘聚焦时出现。 */
 :root .video-slide-pane.video-slide-pane-free.video-slide-pane-minimal {
   border: 0; border-radius: 0; background: transparent; box-shadow: none;

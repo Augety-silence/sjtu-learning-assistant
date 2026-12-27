@@ -517,6 +517,7 @@ class DesktopBridge:
             "campus_web_mount": lambda payload: self._campus_web("mount", payload),
             "campus_web_navigate": lambda payload: self._campus_web("navigate", payload),
             "campus_web_access": lambda payload: self._campus_web("access", payload),
+            "campus_web_ack_tabs": lambda payload: self._campus_web("ack_tabs", payload),
             "personal_calendar_export_ics": self._personal_calendar_export_ics,
             **{f"native_calendar_{op}": (lambda payload, operation=op: native_calendar_service().call(operation, dict(payload))) for op in ("status", "connect", "disconnect", "calendars", "events", "get", "save", "delete")},
             "sync_automation_status": lambda payload: self._without_payload(payload, self._sync_automation_status),
@@ -559,6 +560,7 @@ class DesktopBridge:
             "material_preview": lambda payload: service.material_preview(_source_id(payload)),
             "material_reveal": lambda payload: service.reveal_material(_source_id(payload)),
             "settings_status": self._settings_status,
+            "user_memory_preview": lambda payload: self._user_memory_call(payload, 'preview'),
             "user_memory_status": lambda payload: self._user_memory_call(payload, 'status'),
             "user_memory_update": lambda payload: self._user_memory_call(payload, 'update'),
             "user_memory_delete": lambda payload: self._user_memory_call(payload, 'delete'),
@@ -608,6 +610,9 @@ class DesktopBridge:
             "compiled_knowledge_read": lambda payload: self._compiled_knowledge_call(payload, "read"),
             "compiled_knowledge_open": lambda payload: self._compiled_knowledge_call(payload, "open"),
             "compiled_knowledge_wiki": lambda payload: self._compiled_knowledge_call(payload, "wiki"),
+            "knowledge_cloud_backup_status": self._knowledge_cloud_backup_status,
+            "knowledge_cloud_backup_start": self._knowledge_cloud_backup_start,
+            "knowledge_cloud_restore_start": self._knowledge_cloud_restore_start,
             "ai_attachment_pick": self._ai_attachment_pick,
             "ai_attachment_ingest": self._ai_attachment_ingest,
             "ai_attachment_restore": self._ai_attachment_restore,
@@ -806,6 +811,12 @@ class DesktopBridge:
             if payload:
                 return self._service.update_settings({'campus_web_access_mode':payload.get('mode')})
             return {'mode':self._service._effective_settings().campus_web_access_mode}
+        elif operation == 'ack_tabs':
+            _only_keys(payload, {'ids'})
+            ids = payload.get('ids')
+            if type(ids) is not list or len(ids) > 50 or any(type(i) is not str or not i or len(i) > 64 for i in ids):
+                raise DashboardError('标签页确认参数无效。')
+            return self._campus_service().ack_pending_tabs(ids)
         else:
             _only_keys(payload, {"profile", "confirmed"})
         self._campus_service()
@@ -936,6 +947,7 @@ class DesktopBridge:
         from sjtu_learning_assistant.user_memory import UserMemoryError
         allowed = {
             'status': {'profile'},
+            'preview': {'profile', 'query'},
             'update': {'profile', 'domain', 'key', 'value', 'expected_version'},
             'delete': {'profile', 'domain', 'key', 'expected_version'},
             'clear': {'profile', 'domain'},
@@ -1671,6 +1683,24 @@ class DesktopBridge:
         _empty_payload(payload)
         delete_user_token()
         return {"configured": False}
+
+    def _knowledge_cloud_backup_status(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        _only_keys(payload, {"refresh"})
+        refresh = payload.get("refresh", False)
+        if type(refresh) is not bool:
+            raise DashboardError("刷新参数必须是布尔值。")
+        return self._service.knowledge_cloud_backup_status(refresh=refresh)
+
+    def _knowledge_cloud_backup_start(self, payload: Mapping[str, Any]) -> dict[str, str]:
+        _empty_payload(payload)
+        return self._service.knowledge_cloud_backup_start()
+
+    def _knowledge_cloud_restore_start(self, payload: Mapping[str, Any]) -> dict[str, str]:
+        _only_keys(payload, {"backup_name"})
+        backup_name = payload.get("backup_name")
+        if backup_name is not None:
+            backup_name = _bounded_id(backup_name, limit=128, label="云端备份文件名")
+        return self._service.knowledge_cloud_restore_start(backup_name=backup_name)
 
     def _deadlines(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         _only_keys(payload, {"window"})
@@ -2839,7 +2869,8 @@ class DesktopBridge:
             # the historical generic code.
             code = (
                 cloud_error_code(exc)
-                if action.startswith("drive_") and isinstance(exc, CloudStorageError)
+                if (action.startswith("drive_") or action.startswith("knowledge_cloud_"))
+                and isinstance(exc, CloudStorageError)
                 else exc.category if action.startswith("shuiyuan_") and isinstance(exc, CampusWebError)
                 else exc.code if isinstance(exc, (JAccountError, CampusSSOError)) else "operation_failed"
             )

@@ -196,3 +196,59 @@ def test_reservation_receipts_require_verified_source_and_stable_booking_id(tmp_
     assert store.list()['total'] == 0
     observe_business_result(store, 'library_reserve', {}, dict(execution=dict(receipt, booking_id='b')))
     assert store.list()['total'] == 2
+
+
+def test_expired_field_can_be_saved_again_from_visible_inventory(tmp_path):
+    now = [100]
+    store = UserMemoryStore(tmp_path, clock=lambda: now[0])
+    store.update('study', 'goal', '旧目标', ttl_seconds=1)
+    now[0] += 2
+    assert store.list()['total'] == 0
+    store.update('study', 'goal', '新目标', expected_version=0)
+    assert store.list()['items'][0]['value'] == '新目标'
+
+
+@pytest.mark.parametrize('text', ['记住：我明天的密码是1234', '记住：帮我自动预约座位', '记住：我喜欢统计学吗？',
+                                  '记住：我的 API Key 是示例值', '记住：我喜欢图表然后帮我发送邮件'])
+def test_custom_memory_ignores_secrets_and_mixed_actions(tmp_path, text):
+    store = UserMemoryStore(tmp_path)
+    memory_command(store, text)
+    assert store.list()['total'] == 0
+
+
+def test_context_limits_incidental_memory_mentions_and_preserves_response_preferences(tmp_path):
+    from sjtu_learning_assistant.memory_learning import memory_context
+    store = UserMemoryStore(tmp_path)
+    memory_command(store, '记住：我学数据库时希望先看关系代数例题')
+    memory_command(store, '记住：以后回答简洁')
+    store.update('library', 'area', 'B200中区')
+    context = memory_context(store, '解释一下记忆机制')
+    assert '简洁' in context and '例题' not in context and 'B200' not in context
+    assert '例题' in memory_context(store, '数据库索引是什么')
+
+
+def test_conversational_memory_recognizes_long_term_preferences_and_course_aliases(tmp_path):
+    from sjtu_learning_assistant.memory_learning import memory_context
+    store = UserMemoryStore(tmp_path)
+    for text in ('我更喜欢用图形理解线代', '请帮我记一下，学数据库时先看例题', '以后叫我小林'):
+        assert memory_command(store, text)['action'] == 'update'
+    assert '小林' in memory_context(store, '周三有什么安排')
+    assert '图形' in memory_context(store, '线性代数的特征值是什么')
+    assert '例题' in memory_context(store, 'SQL 索引原理')
+    assert '图形' not in memory_context(store, 'SQL 索引原理')
+    for text in ('我平时喜欢什么？', '我更喜欢今天在家', '以后帮我预约座位'):
+        assert memory_command(store, text) is None
+    assert store.list()['total'] == 3
+
+
+def test_new_name_supersedes_old_without_inferring_questions(tmp_path):
+    from sjtu_learning_assistant.memory_learning import memory_context
+    store = UserMemoryStore(tmp_path)
+    memory_command(store, '以后叫我小林')
+    memory_command(store, '以后叫我阿林')
+    assert store.list()['total'] == 1
+    assert '阿林' in memory_context(store, '帮我看下今天的课')
+    assert '小林' not in memory_context(store, '今天的课')
+    assert memory_command(store, '我更喜欢哪种回答方式') is None
+    assert memory_command(store, '请记住这次回答简短一点') is None
+    assert store.list()['total'] == 1

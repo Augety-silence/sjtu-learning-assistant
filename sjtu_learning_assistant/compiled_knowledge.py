@@ -99,9 +99,9 @@ def _read_bytes(path: Path, maximum: int) -> bytes:
         raise CompiledKnowledgeError("知识文件不可访问，请刷新结果。") from None
 
 
-def _json(path: Path) -> dict:
+def _json(path: Path, *, limit: int = MAX_INDEX_BYTES) -> dict:
     try:
-        value = json.loads(_read_bytes(path, MAX_INDEX_BYTES).decode("utf-8"))
+        value = json.loads(_read_bytes(path, limit).decode("utf-8"))
         if type(value) is not dict:
             raise ValueError()
         return value
@@ -168,6 +168,9 @@ class CompiledKnowledge:
         self.transcript_metadata = transcript_metadata or (lambda: dict())
         self.recording_asr_root = Path(recording_asr_root) if recording_asr_root is not None else projects_path.parent / "recording-asr" / "v1"
 
+    def invalidate_cache(self) -> None:
+        self._read_cache = KnowledgeReadCache()
+
     def _catalog(self) -> tuple[list[dict], list[dict], list[str], bool]:
         catalogs = call_catalogs()
         if catalogs is not None and id(self) in catalogs:
@@ -208,9 +211,9 @@ class CompiledKnowledge:
                         continue
                     try:
                         path = _safe(automatic / "Courses", relative + ".md")
-                        # 已失效或被移出归档的源，不再默默作为当前课程知识。
+                        # 已失效或被移出归档的源，不再默默作为当前课程知识；云盘跨设备恢复的文档在原件尚未同步前仍允许读取。
                         original = _safe(archive, relative)
-                        if path.is_file() and original.is_file():
+                        if path.is_file() and (original.is_file() or bool(item.get("restored_from_cloud"))):
                             entry = self._entry(source, relative + ".md", item.get("status", "pending"))
                             if item.get("compilation_source"):
                                 identity_path = item["compilation_source"] + ".md"
@@ -219,6 +222,14 @@ class CompiledKnowledge:
                                 entry["identity_path"] = identity_path
                             entry.update(error=item.get("error") if type(item.get("error")) is str else None,
                                          contract=item.get("contract"), original_path=relative)
+                            restored_meta = item.get("restored_course_metadata")
+                            if isinstance(restored_meta, dict):
+                                for meta_key in ("course_id", "course_name", "term_id", "term_name", "course_file_source_id"):
+                                    meta_val = restored_meta.get(meta_key)
+                                    if type(meta_val) is str and meta_val:
+                                        entry[meta_key] = meta_val
+                            if item.get("restored_from_cloud") and not original.is_file():
+                                entry["restored_from_cloud"] = True
                             entry.update(metadata.get(relative, {}))
                             documents.append(entry)
                     except (CompiledKnowledgeError, TypeError):

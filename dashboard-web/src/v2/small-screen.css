@@ -33,7 +33,7 @@
     display: none;
     width: min(248px, 85vw);
   }
-  :root[data-ui-release="2"] .v2-sidebar.open { display: flex; }
+  :root[data-ui-release="2"] .v2-sidebar.open { display: flex; box-shadow: var(--shadow-popover); }
   :root[data-ui-release="2"] .v2-shell[data-sidebar-side="right"] .v2-sidebar { inset: 0 0 0 auto; }
   :root[data-ui-release="2"] .v2-sidebar-grip,
   :root[data-ui-release="2"] .v2-sidebar-resizer { display: none; }
@@ -43,7 +43,7 @@
     position: fixed;
     inset: 0;
     z-index: 150;
-    background: #14203344;
+    background: var(--v2-scrim);
   }
   :root[data-ui-release="2"] .v2-app-header { padding-inline: 14px; }
   :root[data-ui-release="2"] .v2-content { padding: 12px 14px 20px; }

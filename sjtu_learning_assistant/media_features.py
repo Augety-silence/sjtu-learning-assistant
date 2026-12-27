@@ -332,6 +332,18 @@ def _safe_member_name(name: str, limits: PreviewLimits) -> str:
     return "/".join(parts) + ("/" if name.endswith("/") else "")
 
 
+class PptxTextArchive(zipfile.ZipFile):
+    """本地文字恢复专用。只允许读取放映顺序、幻灯片、备注和相应关系 XML。"""
+    def open(self, name, mode="r", *args, **kwargs):
+        member = getattr(name, "filename", name)
+        if mode != "r" or not re.fullmatch(
+            r"ppt/(?:presentation|slides/slide[0-9]+|notesSlides/notesSlide[0-9]+)\.xml"
+            r"|ppt/(?:_rels/presentation|slides/_rels/slide[0-9]+)\.xml\.rels", member
+        ):
+            raise UnsafeArchiveError("静态文字恢复禁止打开媒体及其他附件。")
+        return super().open(name, mode, *args, **kwargs)
+
+
 def _validate_archive(
     archive: zipfile.ZipFile, limits: PreviewLimits
 ) -> tuple[list[zipfile.ZipInfo], bool]:
@@ -367,7 +379,10 @@ def _validate_archive(
             info.compress_size == 0
             or info.file_size > info.compress_size * limits.max_compression_ratio
         ):
-            raise UnsafeArchiveError("ZIP 条目压缩比异常，疑似解压炸弹。")
+            # 仅隔离只读 XML 模式下绝对不可打开的 EMF，仍计入包的大小与条目限制。
+            if not (type(archive) is PptxTextArchive and info.compress_size > 0
+                    and re.fullmatch(r"ppt/media/image[0-9]+\.emf", safe_name, re.I)):
+                raise UnsafeArchiveError("ZIP 条目压缩比异常，疑似解压炸弹。")
         active_content = active_content or bool(_ACTIVE_ARCHIVE_NAMES.search(safe_name))
     return infos, active_content
 

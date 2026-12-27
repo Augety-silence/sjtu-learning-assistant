@@ -151,3 +151,20 @@ def test_unverified_original_and_recorded_manual_markdown_prevent_legacy_resume(
         assert source.read_bytes() == b'changed user original'
     elif change == 'markdown':
         assert markdown.read_text(encoding='utf-8') == '人工知识稿不得覆盖'
+
+
+def test_failed_notebook_uses_identical_downloaded_copy_without_deleting_cache(local_setup):
+    payload = b'{"cells": [], "nbformat": 4}'
+    engine, root, downloader, make, old, before = failed_temporary(local_setup, '.ipynb', 'ValueError', payload)
+    original = root / before["name"]
+    original.write_bytes(payload)
+    with Session(engine) as session, session.begin():
+        file = session.get(CourseFile, 1)
+        file.local_path = str(original)
+        file.download_status = "downloaded"
+    result = make().run_once()
+    assert result["completed"] == 1 and result["failed"] == 0
+    assert stored_job(engine)["originally_downloaded"] is True
+    assert len(ready_records(engine, root)) == 1
+    assert original.read_bytes() == old.read_bytes() == payload
+    downloader.assert_not_called()

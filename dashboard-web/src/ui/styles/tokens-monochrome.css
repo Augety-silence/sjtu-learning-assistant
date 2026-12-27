@@ -1,47 +1,33 @@
-/* 中性表面和黑白操作色；状态与正文来源链接保留语义色。 */
+/* 中性表面与高效黑白操作色；状态与正文来源链接保留语义色。 */
 :root[data-ui-release="2"] {
-  --primary: #171717;
-  --primary-foreground: #fff;
+  --primary: #18181b;
+  --primary-foreground: #ffffff;
   --app-blue: var(--v2-ink);
   --action-primary: var(--v2-ink);
   --focus-ring: var(--v2-ink);
-  --button-soft: #f3f3f3;
-  --button-ink: #171717;
-  --button-hover: #eaeaea;
-  --button-primary: #171717;
-  --button-primary-hover: #080808;
-  --button-primary-ink: #fff;
-  --button-disabled-surface: #f1f1f1;
-  --button-disabled-ink: #757575;
-  --ai-source-link: #2563a8;
-  --ai-source-link-hover: #1f518b;
-}
-:root[data-ui-release="2"][data-theme-mode="aime"] {
-  --v2-accent: var(--v2-ink);
-  --action-primary: var(--v2-ink);
-  --v2-sidebar: #f7f7f7;
-  --v2-soft: #f3f3f3;
-  --v2-selected: #eaeaea;
-  --v2-line: #e2e2e2;
-  --focus-ring: var(--v2-ink);
-  --status-info: var(--v2-ink);
+  --button-soft: var(--v2-soft);
+  --button-ink: var(--v2-ink);
+  --button-hover: var(--surface-hover);
+  --button-primary: #18181b;
+  --button-primary-hover: #2c2c32;
+  --button-primary-ink: #ffffff;
+  --button-disabled-surface: #f4f4f6;
+  --button-disabled-ink: #9a9aa6;
+  --ai-source-link: #2563eb;
+  --ai-source-link-hover: #1d4ed8;
 }
 :root[data-ui-release="2"][data-theme="dark"] {
-  --primary: #f1f1f1;
-  --primary-foreground: #191919;
-  --v2-accent: #f1f1f1;
-  --v2-sidebar: #151515;
-  --v2-soft: #252525;
-  --v2-selected: #363636;
-  --v2-line: #3d3d3d;
-  --button-soft: #252525;
-  --button-ink: #f1f1f1;
-  --button-hover: #363636;
-  --button-primary: #f1f1f1;
-  --button-primary-hover: #d9d9d9;
-  --button-primary-ink: #191919;
-  --button-disabled-surface: #292929;
-  --button-disabled-ink: #929292;
-  --ai-source-link: #9bc0ef;
-  --ai-source-link-hover: #c6dcfa;
+  --primary: #f2f2f5;
+  --primary-foreground: #16161a;
+  --v2-accent: #f2f2f5;
+  --button-soft: #232328;
+  --button-ink: #f2f2f5;
+  --button-hover: #303038;
+  --button-primary: #f2f2f5;
+  --button-primary-hover: #dcdce2;
+  --button-primary-ink: #16161a;
+  --button-disabled-surface: #242429;
+  --button-disabled-ink: #72727e;
+  --ai-source-link: #7db4fa;
+  --ai-source-link-hover: #a8cefc;
 }

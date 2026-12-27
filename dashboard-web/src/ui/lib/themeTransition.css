@@ -1,19 +1,35 @@
-/* 主题变化只过渡既有表面的颜色；不移动窗口，也不延迟点击或焦点。 */
+/* 主题变化只过渡既有表面的颜色；避免多层继承 color 叠加导致 WebKit 文字变暗滞后。 */
+/* 非过渡态显式设为 transition-property: none（而非回退到初始值 all），按 CSS Transitions L1 §3
+   让 WebKit 在移除 data-theme-transition 时从样式引擎层立即取消挂起中的颜色过渡。
+   保留 .v2-summary > button 自身的悬浮过渡，由 theme.ts 在结束时按需清理。 */
+:root:not([data-theme-transition="true"]) body,
+:root:not([data-theme-transition="true"]) :is(
+  .v2-shell, .v2-sidebar, .v2-main, .v2-app-header, .v2-content,
+  .v2-section,
+  .v2-settings-workspace, .v2-settings-workspace > nav,
+  .v2-settings-content, .settings-panel, .v2-dialog,
+  .ai-chat-workspace, .ai-chat-main, .ai-sidebar, .ai-side-panel,
+  .ai-conversation, .ai-composer-box
+) {
+  transition-property: none;
+}
+
 @media (prefers-reduced-motion: no-preference) {
-  :root[data-theme-transition="true"] body,
+  :root[data-theme-transition="true"] body {
+    transition:
+      background-color 240ms cubic-bezier(0.22, 1, 0.36, 1),
+      color 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
   :root[data-theme-transition="true"] :is(
     .v2-shell, .v2-sidebar, .v2-main, .v2-app-header, .v2-content,
+    .v2-section, .v2-summary > button,
     .v2-settings-workspace, .v2-settings-workspace > nav,
     .v2-settings-content, .settings-panel, .v2-dialog,
-    .ai-chat-workspace, .ai-chat-main, .ai-sidebar, .ai-side-panel
-  ),
-  :root[data-theme-transition="true"] .v2-sidebar :is(button, footer, strong, small),
-  :root[data-theme-transition="true"] .v2-settings-workspace :is(
-    button, label, input, select, h2, h3, h4, p, small, strong
+    .ai-chat-workspace, .ai-chat-main, .ai-sidebar, .ai-side-panel,
+    .ai-conversation, .ai-composer-box
   ) {
     transition:
-      background-color 300ms cubic-bezier(0.22, 1, 0.36, 1),
-      color 300ms cubic-bezier(0.22, 1, 0.36, 1),
-      border-color 300ms cubic-bezier(0.22, 1, 0.36, 1);
+      background-color 240ms cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 240ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 }

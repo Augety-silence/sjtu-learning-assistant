@@ -23,6 +23,7 @@ import {
   type CampusBrowserCapability,
 } from "@/lib/campusBrowserPresentation";
 import { presentCampusBrowser } from "@/lib/campusBrowserWindow";
+import { runWithSystemBrowser } from "@/lib/inAppBrowser";
 import { V2Button, V2Dialog } from "@/v2/primitives";
 import "./campus-web.css";
 
@@ -332,7 +333,9 @@ export function CampusWebView() {
                         profile: request.profile,
                         confirmed: true,
                       })
-                    : openExternal(request.site.url),
+                    : runWithSystemBrowser(() =>
+                        openExternal(request.site.url),
+                      ),
                 );
               }}
             >

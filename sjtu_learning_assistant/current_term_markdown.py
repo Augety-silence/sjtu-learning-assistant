@@ -225,9 +225,14 @@ def validate_current_term_bootstrap(engine, archive_root: Path) -> bool:
                     return False
                 register(asset, fingerprint)
             if job['originally_downloaded']:
-                if job.get('cache') or job.get('temporary_path'):
+                if not job.get('cache') and not job.get('temporary_path'):
+                    continue
+                # 转为使用归档原件后，旧缓存仍须通过下方完整的所有权与文件校验。
+                if job.get('local_resume_revision') != 1:
                     return False
-                continue
+                if any(job['original_fingerprint'][key] != job['temporary_fingerprint'][key]
+                       for key in ('size', 'sha256')):
+                    return False
             token = job['token']
             if (type(token) is not str or len(token) != 32
                     or any(char not in '0123456789abcdef' for char in token)):
@@ -365,8 +370,9 @@ class CurrentTermMarkdown:
         from .current_term_md_conversion import DOCUMENT_EXTENSIONS, TEXT_SUFFIXES
         name = file.display_name or file.filename or file.local_path or ''
         suffix = Path(name).suffix.casefold()
+        large_slides = suffix == '.pptx' and 100 * 1024**2 < (file.downloaded_size or file.size or 0) <= MAX_FILE_BYTES
         return (file.download_status == 'downloaded' and bool(file.local_path)
-                and suffix in (DOCUMENT_EXTENSIONS | TEXT_SUFFIXES) - AUTO_COURSE_SUFFIXES)
+                and (large_slides or suffix in (DOCUMENT_EXTENSIONS | TEXT_SUFFIXES) - AUTO_COURSE_SUFFIXES))
 
     @staticmethod
     def _supported_source(file):
@@ -445,7 +451,24 @@ class CurrentTermMarkdown:
                     if reason not in summary['issues']:
                         summary['issues'].append(reason)
                     continue
-                resume_text = self._resume_text_conversion(root, file, job)
+                # 旧临时任务失败后，若正式归档已接管同一原件，改走只读本地转换。
+                # 要求当时的下载摘要与当前本机原件完全相同，保留旧缓存、次数和所有权记录。
+                resume_local = False
+                if (local_foundation and job.get('state') == 'failed' and not job.get('md_path')
+                        and not job.get('local_resume_revision')
+                        and (Path(job['name']).suffix.lower(), job.get('error_type')) in
+                        {('.xlsx', 'DocumentTextError'), ('.ipynb', 'ValueError')}):
+                    try:
+                        actual = file_fingerprint(local_original(root, file))
+                        expected = job.get('original_fingerprint') or job.get('temporary_fingerprint') or {}
+                        resume_local = all(actual[k] == expected.get(k) for k in ('size', 'sha256'))
+                    except (OSError, ValueError, TypeError, AttributeError):
+                        pass
+                    if resume_local:
+                        job.update(originally_downloaded=True, local_resume_revision=1,
+                                   original_fingerprint=actual, original_path=local_original(root, file).relative_to(root).as_posix())
+                        self._save(root, job)
+                resume_text = resume_local or (not local_foundation and self._resume_text_conversion(root, file, job))
                 if job.get('state') == 'failed' and not resume_text and (
                         job.get('attempts', 0) >= 3 or time.time() < job.get('retry_after', 0)):
                     summary['failed'] += 1

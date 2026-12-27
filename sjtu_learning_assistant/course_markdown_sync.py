@@ -25,6 +25,33 @@ from sjtu_learning_assistant.summary_policy import retry_delay_seconds, recovery
 
 OUTPUT_FOLDER = "Knowledge Markdown"
 RECOVERY_VERSION = "pdfium-citations-structure-20261123-v1"
+AUTO_EXECUTE_RECOVERY_VERSION = "auto-execute-errors-20261226-v1"
+AUTO_EXECUTE_MAX_ATTEMPTS = 12
+HARD_BLOCK_DIAGNOSIS_CODES = frozenset({
+    "account_payment_required",
+    "manual_edit",
+    "manifest_corrupt",
+    "source_unavailable",
+    "source_changed",
+    "static_source_only",
+})
+HARD_STOP_CATEGORIES = frozenset({
+    "authentication",
+    "credential",
+    "endpoint_or_model",
+    "request_parameters",
+    "storage",
+})
+
+
+def _is_hard_stop_error(error: object, category: str = "") -> bool:
+    if category in HARD_STOP_CATEGORIES:
+        return True
+    lowered = str(error or "").casefold()
+    return any(token in lowered for token in (
+        "402", "余额", "insufficient_balance", "人工修改", "人工编辑", "损坏",
+        "100 mib", "压缩比", "符号链接", "越界", "未登记文件", "已被删除",
+    ))
 
 
 class CourseMarkdownSync:
@@ -32,9 +59,11 @@ class CourseMarkdownSync:
                  runner: Callable, *, interval: float = 60,
                  compiler_factory: Callable = DocumentCompiler,
                  wiki_rebuilder: Callable | None = None, wiki_progress: bool = False,
+                 wiki_recover: Callable | None = None, foundation_ready: Callable | None = None,
                  max_documents_per_cycle: int = 0, slice_calls: int = 0, workers: int = 1,
                  review_percent: int = 100, parallel_batches: int = 1, auto_recovery: bool = False,
                  static_pptx_policy: bool = False, deterministic_diagnostics: bool = False,
+                 auto_execute_errors: bool = False,
                  archive_migrator: Callable | None = None,
                  bootstrap_validator: Callable[[Path, Path], bool] | None = None,
                  today: Callable = lambda: datetime.now().date().isoformat(),
@@ -42,6 +71,8 @@ class CourseMarkdownSync:
         self.settings, self.paths, self.runner = settings, paths, runner
         self.interval, self.compiler_factory, self.today = interval, compiler_factory, today
         self.wiki_rebuilder = wiki_rebuilder
+        self.wiki_recover = wiki_recover
+        self.foundation_ready = foundation_ready
         self.wiki_progress = wiki_progress
         self.now_provider = now_provider
         self.max_documents_per_cycle = max(0, int(max_documents_per_cycle))
@@ -51,6 +82,7 @@ class CourseMarkdownSync:
         self.auto_recovery = auto_recovery
         self.static_pptx_policy = static_pptx_policy
         self.deterministic_diagnostics = deterministic_diagnostics
+        self.auto_execute_errors = auto_execute_errors
         self.archive_migrator = archive_migrator
         self.bootstrap_validator = bootstrap_validator
         self._stop, self._wake, self._cancel = threading.Event(), threading.Event(), threading.Event()
@@ -228,6 +260,8 @@ class CourseMarkdownSync:
         if quota["day"] != self.today():
             quota.update(day=self.today(), used=0)
 
+        active_ids = None
+
         def persist():
             with state_lock:
                 payload = json.dumps(state, ensure_ascii=False, indent=2) + "\n"
@@ -236,7 +270,11 @@ class CourseMarkdownSync:
                 _atomic_write(safe_destination(target, marker), payload)
                 with self._guard:
                     rows = issue_items(state)
+                    if active_ids is not None:
+                        rows = [row for row in rows if row["source_id"] in active_ids]
                     for row in rows:
+                        if active_ids is None:
+                            row['retryable'] = False
                         request = self._manual_requests.get(row['source_id'])
                         if request:
                             row['last_recovery'] = dict(request_id=request['request_id'], action=request['action'], status='queued', phase='queued', calls=0, max_calls=10 if request['action'] == 'retry' else 0)
@@ -275,7 +313,11 @@ class CourseMarkdownSync:
             item.pop("pending_hash", None)
             persist()
 
+        wiki_has_more = False
+        wiki_next_retry: datetime | None = None
+
         def update_wiki():
+            nonlocal wiki_has_more, wiki_next_retry
             if self.wiki_rebuilder is None:
                 return
             cancelled = lambda: self._stop.is_set() or self._cancel.is_set()
@@ -314,6 +356,17 @@ class CourseMarkdownSync:
                 self._set(wiki=values)
                 self._wiki_waiting_since = self.now_provider()
                 self._wiki_retry_at = None
+                wiki_has_more = bool(result.get("has_more_batches"))
+                wiki_next_retry = None
+                if result.get("next_retry_at"):
+                    try:
+                        parsed = datetime.fromisoformat(result["next_retry_at"])
+                        if parsed.tzinfo is None:
+                            parsed = parsed.replace(tzinfo=timezone.utc)
+                        if parsed > self.now_provider():
+                            wiki_next_retry = parsed
+                    except (ValueError, TypeError):
+                        pass
                 issues.extend(result.get("issues", []))
             except Exception:
                 if cancelled():
@@ -333,6 +386,9 @@ class CourseMarkdownSync:
         quota = state["quota"]
         candidates = sorted(set(paths), key=lambda path: str(path).casefold())
         candidates = [path for path in candidates if path.suffix.casefold() in AUTO_COURSE_SUFFIXES]
+        active_ids = {digest(path.relative_to(source).as_posix().encode())[:16]
+                      for path in candidates if path.is_relative_to(source) and path.is_file() and not path.is_symlink()}
+        persist()  # 路径变化后，即便无需新转换，也要更新活跃来源与可重试项。
         with self._guard:
             requests = self._manual_requests
             self._manual_requests = {}
@@ -386,9 +442,22 @@ class CourseMarkdownSync:
             self._set(current_file=path.name)
             try:
                 safe_destination(source, path)
-                if not path.is_file() or path.stat().st_size > MAX_SOURCE_BYTES:
-                    raise DocumentTextError("来源不存在或超过单文件 100 MiB 上限。")
                 relative = path.relative_to(source).as_posix()
+                if not path.is_file():
+                    raise DocumentTextError("来源不存在。")
+                if path.stat().st_size > MAX_SOURCE_BYTES:
+                    if (path.suffix.casefold() == ".pptx" and self.foundation_ready is not None
+                            and self.foundation_ready(source, relative)):
+                        item = state["items"].setdefault(relative, {})
+                        if not item.get("mirror_hash") and not item.get("last_recovery"):
+                            # 文本与完整性收据属于本学期队列，视觉队列不虚构第二份镜像。
+                            item.update(status="retained", quality_status="source-only",
+                                        skipped_parts=["oversize_pptx_foundation"], text_ready=False)
+                            item.pop("error", None)
+                            retained += 1
+                            persist()
+                            continue
+                    raise DocumentTextError("原件超过 100 MiB，已停止视觉编译。超大 PPTX 的文字进度请查看本学期本地转换。")
                 if path.is_relative_to(target):
                     raise DocumentTextError("自动输出不能再次作为来源。")
                 source_hash = digest(path.read_bytes())
@@ -397,10 +466,33 @@ class CourseMarkdownSync:
                 item = adopt_course_path(source, target, relative, source_hash, state, persist)
                 item.update(source_hash=source_hash, source_relative=relative)
                 if item.get("local_only"):
-                    text_ready += int(bool(item.get("text_ready")))
-                    retained += 1
+                    # 仅恢复因重试命中单次额度/超时而被降级为 local_only 的课件；
+                    # 用户主动选择 local_text / import_md 以及压缩比异常的原件保持只读隔离。
+                    recovery_action = (item.get("last_recovery") or {}).get("action")
+                    if (self.auto_execute_errors and item.get("status") == "source_only"
+                            and recovery_action == "retry"
+                            and not _is_hard_stop_error(item.get("error", ""))):
+                        item.pop("local_only", None)
+                        item.pop("auto_paused", None)
+                        item.pop("retry_after", None)
+                        item.update(status="pending", auto_execute_version=AUTO_EXECUTE_RECOVERY_VERSION,
+                                    auto_execute_attempts=0)
+                        persist()
+                    else:
+                        text_ready += int(bool(item.get("text_ready")))
+                        retained += 1
+                        persist()
+                        continue
+                if (self.auto_execute_errors
+                        and item.get("status") != "retained"
+                        and (item.get("status") in ("failed", "pending") or item.get("auto_paused"))
+                        and item.get("auto_execute_version") != AUTO_EXECUTE_RECOVERY_VERSION
+                        and not _is_hard_stop_error(item.get("error", ""))):
+                    # 保留已有 attempts 与付费检查点，仅唤醒可自动恢复的编译错误一次。
+                    item.update(auto_execute_version=AUTO_EXECUTE_RECOVERY_VERSION, auto_execute_attempts=0)
+                    item.pop("auto_paused", None)
+                    item.pop("retry_after", None)
                     persist()
-                    continue
                 if (not self.deterministic_diagnostics and self.auto_recovery and item.get('status') in ('failed', 'pending')
                         and item.get('auto_recovery_version') != AUTO_RECOVERY_VERSION
                         and any(reason in str(item.get('error', '')) for reason in
@@ -428,17 +520,56 @@ class CourseMarkdownSync:
                     text_ready += 1
                     prepared.append((path, relative, fingerprint, item, mirror))
                     continue
-                skipped = skipped_active_content(path)
+                try:
+                    skipped = skipped_active_content(path)
+                except DocumentTextError as exc:
+                    if path.suffix.casefold() != '.pptx' or '压缩比' not in str(exc):
+                        raise
+                    # 有异常媒体的包绝不交给 Office、图片处理器或模型。仅取逐页 XML 正文。
+                    from .document_text import _pptx
+                    extracted = _pptx(path, MAX_COMPILED_TEXT_CHARS, text_only=True)
+                    if extracted.truncated or not any('（本页没有可提取文字）' not in u for u in extracted.units):
+                        raise DocumentTextError('压缩比异常；未取得完整的逐页文字，已保留原件。')
+                    if digest(path.read_bytes()) != source_hash:
+                        raise DocumentTextError('提取期间课件已变化，请等待下次同步。')
+                    body = ('---\ntype: course-document\nsource: ' + json.dumps(relative, ensure_ascii=False)
+                            + '\nsource_sha256: ' + source_hash + '\nconverted_by: local-text-fallback'
+                            + '\nmultimodal_status: unreviewed\n---\n\n# ' + path.stem
+                            + '\n\n原件含压缩比异常的媒体，仅提取逐页文字。图片、附件及公式未经视觉核验。\n\n'
+                            + '\n\n'.join(extracted.units) + '\n')
+                    publish(item, mirror, body)
+                    item.update(fingerprint=fingerprint, status='source_only', text_ready=True,
+                                contract=CONTRACT, local_only=True, quality_status='source-only',
+                                error='已恢复逐页文字。媒体压缩比异常，未解压，视觉编译暂停。')
+                    retained += 1
+                    text_ready += 1
+                    persist()
+                    continue
                 if self.static_pptx_policy and path.suffix.casefold() == '.pptx' and skipped and set(skipped) <= set(('external_link', 'embedded_object')):
                     from .pptx_static import extract_static_pptx, STATIC_PPTX_POLICY
                     static_fingerprint = digest((fingerprint + STATIC_PPTX_POLICY).encode())
                     same_source = item.get('fingerprint') in (fingerprint, static_fingerprint)
                     if same_source and (item.get('status') == 'retained' or item.get('static_policy') == STATIC_PPTX_POLICY):
-                        if item.get('static_policy') != STATIC_PPTX_POLICY:
+                        retry_ole = (not item.get('static_parser_complete') and not item.get('ole_check_v1')
+                                     and item.get('static_reason') in ('Static PPTX contains unsupported graphic data.',
+                                                                        'Static PPTX contains unsupported alternate/SmartArt content.',
+                                                                        'Static PPTX page text exceeds the extraction budget.'))
+                        if item.get('static_policy') != STATIC_PPTX_POLICY or retry_ole:
+                            if retry_ole:
+                                item['ole_check_v1'] = True
                             try:
                                 extracted_static = extract_static_pptx(path)
                                 if not extracted_static.complete or digest(path.read_bytes()) != source_hash:
                                     raise DocumentTextError('Static source identity or page coverage is incomplete.')
+                                if not item.get('contract'):
+                                    body = ('---\ntype: course-document\nsource: ' + json.dumps(relative, ensure_ascii=False)
+                                            + '\nsource_sha256: ' + source_hash + '\nconverted_by: local-text'
+                                            + '\nmultimodal_status: unreviewed\n---\n\n# ' + path.stem
+                                            + '\n\n仅收录静态证据，图表及嵌入对象须对照原件。\n\n'
+                                            + '\n\n'.join(page['source_text'] for page in extracted_static.pages) + '\n')
+                                    publish(item, mirror, body)
+                                    item.update(contract=CONTRACT, text_ready=True)
+                                item.pop('static_reason', None)
                                 item.update(static_policy=STATIC_PPTX_POLICY, static_parser_complete=True,
                                             fingerprint=static_fingerprint, source_hash=source_hash, status='pending')
                                 persist()
@@ -548,17 +679,23 @@ class CourseMarkdownSync:
                         from .compilation_diagnostics import REASONS
                         code = diagnosis.get('code')
                         diagnosis = _result(code, item) if code in REASONS else None
-                    if item.get('auto_paused') or item.get('attempts', 0) >= 8:
+                    if not self.auto_execute_errors and (item.get('auto_paused') or item.get('attempts', 0) >= 8):
                         diagnosis = _result('requires_authorized_segmented_repair', item)
-                    if item.get('diagnostic_identity') != check_key or item.get('diagnostic_policy') != DIAGNOSTIC_POLICY or diagnosis is None:
-                        if item.get('diagnostic_checks', 0) >= 3:
+                    needs_refresh = (item.get('diagnostic_identity') != check_key
+                                     or item.get('diagnostic_policy') != DIAGNOSTIC_POLICY
+                                     or diagnosis is None
+                                     or (self.auto_execute_errors and diagnosis.get('code') == 'requires_authorized_segmented_repair'))
+                    if needs_refresh:
+                        if not self.auto_execute_errors and item.get('diagnostic_checks', 0) >= 3:
                             diagnosis = _result('requires_authorized_segmented_repair', item)
                         else:
                             diagnosis = diagnose_source(source, path, target, item)
-                            item['diagnostic_checks'] = item.get('diagnostic_checks', 0) + 1
+                            item['diagnostic_checks'] = min(3, item.get('diagnostic_checks', 0) + 1)
                         item.update(diagnosis=diagnosis, diagnostic_identity=check_key, diagnostic_policy=DIAGNOSTIC_POLICY)
                         persist()
-                    if not diagnosis.get('automatic_allowed'):
+                    blocked_by_diag = (diagnosis.get('code') in HARD_BLOCK_DIAGNOSIS_CODES
+                                       if self.auto_execute_errors else not diagnosis.get('automatic_allowed'))
+                    if blocked_by_diag:
                         failed += 1
                         item['auto_paused'] = True
                         item['status'] = 'failed'
@@ -567,11 +704,16 @@ class CourseMarkdownSync:
                         continue
                 # 失败逐步退避，不设每日调用总额，也不因3次失败锁死任务。
                 attempts = item.get("attempts", 0) if item.get("fingerprint") == fingerprint or relative in manual_retries else 0
-                if self.auto_recovery and attempts >= 8 and relative not in manual_retries:
+                if self.auto_execute_errors and relative not in manual_retries:
+                    auto_attempts = item.get("auto_execute_attempts", 0)
+                    if auto_attempts >= AUTO_EXECUTE_MAX_ATTEMPTS:
+                        item.update(auto_paused=True, status='failed')
+                        persist()
+                elif self.auto_recovery and attempts >= 8 and relative not in manual_retries:
                     # 版本唤醒也不能补充失败预算；局部兼容修复可离线复验检查点。
                     item.update(auto_paused=True, status='failed')
                     persist()
-                if self.auto_recovery and item.get('fingerprint') == fingerprint and item.get('auto_paused') and relative not in manual_retries:
+                if (self.auto_recovery or self.auto_execute_errors) and item.get('fingerprint') == fingerprint and item.get('auto_paused') and relative not in manual_retries:
                     failed += 1
                     issues.append(relative + '：自动恢复已暂停；已有内容保留。')
                     continue
@@ -635,6 +777,8 @@ class CourseMarkdownSync:
             def scoped_call(model, system, content):
                 if tracking:
                     with state_lock:
+                        if recovery.get('calls', 0) >= recovery['max_calls']:
+                            raise DocumentTextError('本次模型调用额度已用尽，已保存现有进度。')
                         progress(dict(phase='waiting_model', model=model, calls=recovery.get('calls', 0)+1))
                 response = call(model, system, content)
                 progress(dict(phase='model_returned'))
@@ -649,7 +793,9 @@ class CourseMarkdownSync:
             if self.compiler_factory is DocumentCompiler:
                 kwargs.update(review_percent=self.review_percent, parallel_batches=self.parallel_batches,
                               auto_recovery=self.auto_recovery or entry[1] in manual_retries,
-                              content_recovery=entry[1] in manual_retries, static_pptx=self.static_pptx_policy,
+                              content_recovery=(entry[1] in manual_retries or self.auto_execute_errors),
+                              auto_execute_errors=self.auto_execute_errors,
+                              static_pptx=self.static_pptx_policy,
                               progress_callback=progress)
             if self.slice_calls and entry[1] not in manual_retries:
                 kwargs.update(slice_calls=effective_slice_calls, text_first=True)
@@ -659,11 +805,22 @@ class CourseMarkdownSync:
                 options = {"identity_relative": item["compilation_source"]} if item.get("compilation_source") else {}
                 return local.compile(source, path, target, **options)
 
+        # 在输出锁内及时重新发布可复用批次。其它模型请求可能持续数分钟。
+        def recover_wiki():
+            if self.wiki_recover is None or self._stop.is_set() or self._cancel.is_set():
+                return
+            try:
+                result = self.wiki_recover(cancelled=lambda: self._stop.is_set() or self._cancel.is_set())
+                issues.extend(result.get("issues", []))
+            except Exception:
+                issues.append("课程索引暂未刷新，已完成的课件和审校证据保留。")
+
         # 只有不同文件的编译进入线程池；清单、镜像发布和计数由协调线程串行提交。
         with ThreadPoolExecutor(max_workers=self.workers, thread_name_prefix='course-compile') as pool:
             futures = {pool.submit(compile_one, entry): entry for entry in selected}
             for future in as_completed(futures):
                 path, relative, item, mirror, attempts = futures[future]
+                previous_hash = item.get("mirror_hash")
                 with state_lock:
                     try:
                         note = future.result()
@@ -678,6 +835,7 @@ class CourseMarkdownSync:
                         item.pop('retry_after', None)
                         item.pop('error', None)
                         item.pop('auto_paused', None)
+                        item.pop('auto_execute_attempts', None)
                         persist()
                         completed += 1
                     except CompilationDeferred:
@@ -695,12 +853,35 @@ class CourseMarkdownSync:
                             persist()
                             pending += 1
                             continue
+                        if (self.auto_execute_errors and relative in manual_retries
+                                and ('API 调用上限' in str(exc) or '模型调用额度已用尽' in str(exc))):
+                            # 大课件单次手选重试耗尽 10 次调用时保留检查点，由自动同步继续续编，不降级为 local_only。
+                            item.update(status='pending', attempts=attempts)
+                            item.pop('retry_after', None)
+                            item.pop('auto_paused', None)
+                            if item.get('last_recovery', {}).get('status') in ('queued', 'running'):
+                                item['last_recovery'].update(status='paused', phase='paused',
+                                                             outcome='已保存最新页面进度，将由自动同步继续完成。')
+                            persist()
+                            pending += 1
+                            has_runnable = True
+                            continue
                         failed += 1
                         category = str(getattr(exc, 'category', ''))
-                        delay = recovery_delay_seconds(item.get('attempts', 1), str(exc) + category) if self.auto_recovery else retry_delay_seconds(item.get('attempts', 1))
+                        if self.auto_execute_errors:
+                            auto_attempts = item.get('auto_execute_attempts', 0) + 1
+                            item['auto_execute_attempts'] = auto_attempts
+                            delay = recovery_delay_seconds(auto_attempts, str(exc) + category)
+                        else:
+                            delay = recovery_delay_seconds(item.get('attempts', 1), str(exc) + category) if self.auto_recovery else retry_delay_seconds(item.get('attempts', 1))
                         retry_at = self.now_provider() + timedelta(seconds=delay)
                         item.update(status='failed', error=str(exc), retry_after=retry_at.isoformat())
-                        if self.auto_recovery and ('自动修复额度已用尽' in str(exc) or item.get('attempts', 0) >= 8
+                        if self.auto_execute_errors:
+                            if _is_hard_stop_error(exc, category) or item.get('auto_execute_attempts', 0) >= AUTO_EXECUTE_MAX_ATTEMPTS:
+                                item['auto_paused'] = True
+                            else:
+                                next_retry = min(next_retry, retry_at) if next_retry else retry_at
+                        elif self.auto_recovery and ('自动修复额度已用尽' in str(exc) or item.get('attempts', 0) >= 8
                                 or category in ('authentication', 'credential', 'endpoint_or_model', 'request_parameters', 'storage')):
                             item['auto_paused'] = True
                         else:
@@ -709,16 +890,27 @@ class CourseMarkdownSync:
                         persist()
                     except Exception as exc:
                         failed += 1
-                        delay = recovery_delay_seconds(item.get('attempts', 1), type(exc).__name__) if self.auto_recovery else retry_delay_seconds(item.get('attempts', 1))
+                        if self.auto_execute_errors:
+                            auto_attempts = item.get('auto_execute_attempts', 0) + 1
+                            item['auto_execute_attempts'] = auto_attempts
+                            delay = recovery_delay_seconds(auto_attempts, type(exc).__name__)
+                        else:
+                            delay = recovery_delay_seconds(item.get('attempts', 1), type(exc).__name__) if self.auto_recovery else retry_delay_seconds(item.get('attempts', 1))
                         retry_at = self.now_provider() + timedelta(seconds=delay)
                         item.update(status='failed', error='处理失败；已有文件保留。', retry_after=retry_at.isoformat())
-                        if self.auto_recovery and item.get('attempts', 0) >= 8:
+                        if self.auto_execute_errors:
+                            if item.get('auto_execute_attempts', 0) >= AUTO_EXECUTE_MAX_ATTEMPTS:
+                                item['auto_paused'] = True
+                            else:
+                                next_retry = min(next_retry, retry_at) if next_retry else retry_at
+                        elif self.auto_recovery and item.get('attempts', 0) >= 8:
                             item['auto_paused'] = True
                         else:
                             next_retry = min(next_retry, retry_at) if next_retry else retry_at
                         issues.append(relative + '：处理失败；已有文件保留。')
                         persist()
-                    if relative in manual_retries and item.get('status') == 'failed':
+                    if relative in manual_retries and item.get('status') == 'failed' and not (
+                            self.auto_execute_errors and not _is_hard_stop_error(item.get('error', ''))):
                         recovery = item['last_recovery']
                         recovery.update(phase='local_text_fallback', fallback_reason=item.get('error'))
                         recovery.setdefault('steps', []).append(dict(phase='local_text_fallback', at=self.now_provider().isoformat()))
@@ -740,13 +932,20 @@ class CourseMarkdownSync:
                             item['last_recovery']['error'] = item['error']
                         persist()
                     self._set(completed=completed, failed=failed, pending=pending, issues=issues[:20])
+                if item.get("mirror_hash") != previous_hash:
+                    recover_wiki()
         # 先给首批正文时间；持续切片最多等待一个同步间隔，避免 Wiki 永久饥饿。
         if has_runnable and self._wiki_waiting_since is None:
             self._wiki_waiting_since = self.now_provider()
         wiki_due = self._wiki_waiting_since is not None and (self.now_provider() - self._wiki_waiting_since).total_seconds() >= self.interval
-        if not self.max_documents_per_cycle or not has_runnable or wiki_due:
+        if (not self.max_documents_per_cycle or not has_runnable or wiki_due) and not self._manual_requests:
             self._set(phase="wiki", current_file=None)
             update_wiki()
+        if self.auto_execute_errors:
+            if wiki_has_more:
+                has_runnable = True
+            if wiki_next_retry is not None:
+                next_retry = min(next_retry, wiki_next_retry) if next_retry else wiki_next_retry
         if self._stop.is_set() or self._cancel.is_set():
             for item in state['items'].values():
                 if item.get('last_recovery', {}).get('status') in ('queued', 'running'):

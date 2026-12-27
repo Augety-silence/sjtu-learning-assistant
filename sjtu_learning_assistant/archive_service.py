@@ -819,7 +819,9 @@ class ArchiveService:
                 reused=reused
             )
         try:
-            categories = self.ai_client.classify_many(pending)
+            from .provider_usage import usage_scope
+            with usage_scope("classification"):
+                categories = self.ai_client.classify_many(pending)
         except AIClassificationError:
             return [
                 output.get(item.source_id, item) for item in contexts

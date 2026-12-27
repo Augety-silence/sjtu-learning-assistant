@@ -11,7 +11,8 @@ export function useChatMeasure(enabled: boolean, visible: boolean) {
     if (!conversation || !thread) return;
     const measure = () => {
       if (!thread.clientWidth) return;
-      const inset = window.innerWidth < 1200 ? 40 : 64;
+      const inset =
+        window.innerWidth < 700 ? 28 : window.innerWidth < 1200 ? 40 : 64;
       const width = Math.max(0, Math.min(780, thread.clientWidth - inset));
       const left =
         thread.getBoundingClientRect().left -

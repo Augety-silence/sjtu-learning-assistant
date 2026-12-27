@@ -38,6 +38,27 @@ class KnowledgeWikiRecoveryTests(unittest.TestCase):
         doc.update(contract="local-foundation-md-v1", term_name="秋", course_name="数据库", course_file_source_id="new-file")
         return sources + [source], docs + [doc], issues, truncated
 
+    def test_segment_checkpoints_publish_only_complete_sources_across_cycles(self):
+        from test_wiki_batch_compilation import WikiBatchCompilationTests
+        from sjtu_learning_assistant.compiled_knowledge import CompiledKnowledgeError
+        catalog = self.foundation_catalog("证" * 100001)
+        self.knowledge._catalog = lambda: catalog
+        group = next(g for g in self.wiki.snapshot() if g["term"] == "秋")
+        identity = next(i["id"] for i in group["ready"] if i.get("segment_count"))
+        self.wiki.runner = lambda *args: WikiBatchCompilationTests.response(self, *args)
+        self.wiki.batches_per_cycle = 1
+        for cycle in range(4):
+            self.wiki.refresh(only=group["id"])
+            record = self.wiki._state()["courses"][group["id"]]
+            publication = self.wiki._verified_publication(group, record)
+            self.assertEqual(cycle == 3, identity in publication["source_ids"])
+            self.assertEqual(2 * (cycle + 1), len(self.calls))
+        self.wiki.refresh(only=group["id"])
+        self.assertEqual(8, len(self.calls))
+        record["batches"].pop()
+        with self.assertRaises(CompiledKnowledgeError):
+            self.wiki._verified_publication(group, record)
+
     def test_foundation_full_text_is_unreviewed_input_and_published_only_after_independent_review(self):
         body = "完整课件正文" * 1600
         catalog = self.foundation_catalog(body)
@@ -54,7 +75,7 @@ class KnowledgeWikiRecoveryTests(unittest.TestCase):
         page = self.wiki._state()["courses"][group["id"]]["pages"][0]
         self.assertIn("文本范围", (self.target / page["relative_path"]).read_text())
 
-    def test_foundation_deduplicates_reviewed_auto_and_oversize_remains_pending_without_truncation(self):
+    def test_foundation_deduplicates_reviewed_auto_and_oversize_segments_without_truncation(self):
         catalog = self.foundation_catalog("原" * 60001)
         catalog[1][0]["course_file_source_id"] = "new-file"
         group = next(g for g in self.wiki._snapshot(catalog) if g["term"] == "秋")
@@ -63,9 +84,15 @@ class KnowledgeWikiRecoveryTests(unittest.TestCase):
         del catalog[1][0]["course_file_source_id"]
         group = next(g for g in self.wiki._snapshot(catalog) if g["term"] == "秋")
         item = next(row for row in group["documents"] if row.get("provenance") == "current-term-foundation")
-        self.assertEqual("over-limit", item["input_status"])
+        self.assertEqual("segmented", item["input_status"])
         self.assertEqual(60001, item["input_characters"])
-        self.assertEqual(2, len(group["ready"]))
+        self.assertEqual(3, len(group["ready"]))
+        plan = self.wiki._plan_batches(group, {})
+        parts = [b for b in plan if "segment" in b]
+        self.assertEqual(2, len(parts))
+        self.assertEqual("原"*60001, "".join(self.wiki._batch_group(group,b)["ready"][0]["text"] for b in parts))
+        self.assertNotIn(item["id"], self.wiki._complete_sources(group, parts[:1]))
+        self.assertIn(item["id"], self.wiki._complete_sources(group, parts))
 
     def test_raw_auto_requires_both_hashes_and_local_text_frontmatter_and_preserves_failed_state(self):
         from hashlib import sha256

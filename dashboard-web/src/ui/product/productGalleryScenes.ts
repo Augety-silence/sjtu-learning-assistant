@@ -899,14 +899,14 @@ const existingGalleryScenes: GalleryScene[] = [
       },
       {
         kind: "click",
-        label: "切换Aime主题",
-        text: "Aime 风格",
+        label: "切换深色主题",
+        text: "深色",
         exact: true,
       },
       {
         kind: "observe",
-        label: "确认Aime主题实际生效",
-        selector: "html[data-theme='light'][data-theme-mode='aime']",
+        label: "确认深色主题实际生效",
+        selector: "html[data-theme='dark'][data-theme-mode='dark']",
       },
     ],
   },

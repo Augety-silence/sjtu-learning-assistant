@@ -3,8 +3,8 @@
 :root[data-ui-release="2"] .v2-button {color:var(--v2-ink);background:transparent;border:1px solid transparent;box-shadow:none}
 :root[data-ui-release="2"] .v2-button-default {color:var(--button-primary-ink);background:var(--button-primary)}
 :root[data-ui-release="2"] .v2-button-default:hover:not(:disabled) {background:var(--button-primary-hover)}
-:root[data-ui-release="2"] .v2-button-outline {background:var(--v2-bg);border-color:var(--v2-line)}
-:root[data-ui-release="2"] :is(.v2-button-outline,.v2-button-ghost):hover:not(:disabled) {background:var(--v2-soft);color:var(--v2-ink)}
+:root[data-ui-release="2"] .v2-button-outline {background:var(--v2-bg);border-color:var(--v2-line);box-shadow:var(--v2-card-shadow)}
+:root[data-ui-release="2"] :is(.v2-button-outline,.v2-button-ghost):hover:not(:disabled) {background:var(--surface-hover);color:var(--v2-ink)}
 :root[data-ui-release="2"] .v2-button-link {background:transparent;color:var(--v2-accent)}
 :root[data-ui-release="2"] .v2-button.primary {color:var(--button-primary-ink);background:var(--button-primary)}
 :root[data-ui-release="2"] .v2-button.primary:hover:not(:disabled) {background:var(--button-primary-hover)}
@@ -12,14 +12,15 @@
 :root[data-ui-release="2"] :is(.startup-guide-footer,.startup-guide-actions,.config-dialog-footer,.drive-dialog-footer) .v2-button-default {color:var(--button-primary-ink);background:var(--button-primary)}
 :root[data-ui-release="2"] :is(.startup-guide-footer,.startup-guide-actions,.config-dialog-footer,.drive-dialog-footer) .v2-button-default:hover:not(:disabled) {background:var(--button-primary-hover)}
 :root[data-ui-release="2"] .v2-button:disabled {opacity:1;color:var(--button-disabled-ink);background:var(--button-disabled-surface);border-color:transparent;cursor:default}
-:root[data-ui-release="2"] button:focus-visible {outline-color:var(--focus-ring)}
+:root[data-ui-release="2"][data-input-modality="keyboard"] button:focus-visible {outline-color:color-mix(in srgb, var(--v2-ink) 42%, transparent)}
 :root[data-ui-release="2"] :is(button[aria-selected=true],button[data-state=active],button.is-selected), :root[data-ui-release="2"] .v2-sidebar button[aria-current=page] {font-weight:600}
 :root[data-ui-release="2"] .assignment-submit-workspace :is(h4,label,p,small), :root[data-ui-release="2"] .submission-forms {color:var(--v2-ink)}
 :root[data-ui-release="2"] .submission-forms button:hover:not(:disabled) {color:var(--button-ink);background:var(--button-hover)}
 :root[data-ui-release="2"] .ai-composer-actions>button:last-child {background:var(--button-primary);color:var(--button-primary-ink)}
 :root[data-ui-release="2"] .ai-composer-actions>button:last-child:disabled {background:var(--button-disabled-surface);color:var(--button-disabled-ink)}
 :root[data-ui-release="2"] .ai-composer-actions>.ai-stop-button:last-child {background:var(--v2-soft);color:var(--v2-ink)}
-:root[data-ui-release="2"] :is(.ui2-tabbar,.v2-tabs) :is([aria-selected=true],[data-state=active]) {background:var(--v2-selected);color:var(--v2-ink);font-weight:600;box-shadow:none}
+:root[data-ui-release="2"] .v2-tabs :is([aria-selected=true],[data-state=active]) {background:var(--v2-surface-active-pill);color:var(--v2-ink);font-weight:600;box-shadow:var(--v2-pill-shadow)}
+:root[data-ui-release="2"] .ui2-tabbar :is([aria-selected=true],[data-state=active]) {background:var(--v2-selected);color:var(--v2-ink);font-weight:600;box-shadow:none}
 :root[data-ui-release="2"] :is(input[type=checkbox],input[type=radio],input[type=range]) {accent-color:var(--v2-accent)}
 :root[data-ui-release="2"] .video-player-shell button:disabled {background:#333;color:#ddd;border-color:#555}
 :root[data-ui-release="2"] .video-player-shell .video-tool-panel button:not(:disabled) {color:#fff}
@@ -34,9 +35,9 @@
   color: var(--ai-source-link-hover);
   text-decoration-thickness: 2px;
 }
-:root[data-ui-release="2"] .ai-markdown a:is([href^="https://" i], [href^="http://" i]):focus-visible {
-  outline: 2px solid var(--ai-source-link);
-  outline-offset: 3px;
+:root[data-ui-release="2"][data-input-modality="keyboard"] .ai-markdown a:is([href^="https://" i], [href^="http://" i]):focus-visible {
+  outline: 1.5px solid color-mix(in srgb, var(--ai-source-link) 65%, transparent);
+  outline-offset: 2px;
   border-radius: 2px;
 }
 

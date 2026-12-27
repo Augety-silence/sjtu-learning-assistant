@@ -44,6 +44,19 @@ class StaticTests(unittest.TestCase):
         self.assertNotIn('https://unopened.invalid', content)
         self.calls.append((model, prompt, content))
         return knowledge_response(model, prompt, content)
+    def test_ole_fallback_and_large_chart_cache_do_not_drop_slide_text(self):
+        self.fixture({"ppt/slides/slide2.xml": '<slide><graphicData uri="urn:test/ole"><oleObj/></graphicData>'
+                      '<AlternateContent><Choice><p><t>IGNORE</t></p></Choice>'
+                      '<Fallback><p><t>静态后备文字</t></p></Fallback></AlternateContent></slide>',
+                      "ppt/charts/chart1.xml": '<chart><numCache><pt idx="0"><v>' + '1234' * 4000
+                      + '</v></pt></numCache></chart>'})
+        result = extract_static_pptx(self.path)
+        self.assertTrue(result.complete)
+        self.assertIn('chart_cache_over_budget_unreviewed', result.pages[1]['gaps'])
+        self.assertIn('embedded_objects_unopened', result.pages[0]['gaps'])
+        self.assertIn('静态后备文字', result.pages[0]['source_text'])
+        self.assertNotIn('IGNORE', result.pages[0]['source_text'])
+
     def test_all_pages_notes_tables_cached_chart_no_payload_reads(self):
         before, original_open = self.path.read_bytes(), zipfile.ZipFile.open
         def spy(archive, name, mode='r', pwd=None, force_zip64=False):

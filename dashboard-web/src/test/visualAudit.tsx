@@ -51,12 +51,7 @@ declare global {
 }
 
 const params = new URLSearchParams(window.location.search);
-const theme: ThemeMode =
-  params.get("theme") === "aime"
-    ? "aime"
-    : params.get("theme") === "dark"
-      ? "dark"
-      : "light";
+const theme: ThemeMode = params.get("theme") === "dark" ? "dark" : "light";
 const requestedReadDelay = Number(params.get("read_delay") ?? 0);
 const readDelayMs = Number.isFinite(requestedReadDelay)
   ? Math.min(2000, Math.max(0, requestedReadDelay))

@@ -42,16 +42,23 @@ class LocalSettingsTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(SettingsError):
                 self.store.update({"mail_block_external_resources": value})
 
-    def test_all_four_theme_modes_persist_without_losing_archive_preferences(self) -> None:
+    def test_all_three_theme_modes_persist_and_legacy_aime_normalizes_to_light(self) -> None:
         archive = self.root / "archive"
         self.store.update({"archive_root": str(archive), "auto_download_current_term": False})
-        for mode in ("system", "light", "dark", "aime"):
+        for mode in ("system", "light", "dark"):
             with self.subTest(mode=mode):
                 self.store.update({"theme_mode": mode})
                 loaded = self.store.load()
                 self.assertEqual(mode, loaded.theme_mode)
                 self.assertEqual(str(archive), loaded.archive_root)
                 self.assertFalse(loaded.auto_download_current_term)
+        # Existing settings.json with removed "aime" migrates silently to "light".
+        raw = json.loads(self.store.path.read_text(encoding="utf-8"))
+        raw["theme_mode"] = "aime"
+        self.store.path.write_text(json.dumps(raw), encoding="utf-8")
+        migrated = self.store.load()
+        self.assertEqual("light", migrated.theme_mode)
+        self.assertEqual(str(archive), migrated.archive_root)
 
     def test_defaults_atomic_round_trip_and_no_temporary_file(self) -> None:
         defaults = self.store.load(environ={})

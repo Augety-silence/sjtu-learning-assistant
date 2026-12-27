@@ -95,9 +95,9 @@
 .ai-file-change button:hover {
   background: var(--v2-soft);
 }
-.ai-file-change button:focus-visible {
-  outline: 2px solid var(--v2-ink);
-  outline-offset: 3px;
+:root[data-input-modality="keyboard"] .ai-file-change button:focus-visible {
+  outline: 1.5px solid color-mix(in srgb, var(--v2-ink) 42%, transparent);
+  outline-offset: 2px;
 }
 .ai-file-change button:disabled {
   opacity: 0.55;

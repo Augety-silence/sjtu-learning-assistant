@@ -1022,69 +1022,76 @@ export function AssignmentsView({
                             </form>
                           )}
                           {hasType("online_upload") && (
-                            <div
-                              className={
-                                fileDragActive
-                                  ? "file-actions assignment-file-dropzone assignment-file-dropzone-active"
-                                  : "file-actions assignment-file-dropzone"
-                              }
-                              onDragEnter={handleFileDragEnter}
-                              onDragOver={handleFileDragOver}
-                              onDragLeave={handleFileDragLeave}
-                              onDrop={handleFileDrop}
-                            >
-                              <div className="assignment-method-title">
-                                <Upload aria-hidden="true" />
-                                <strong>文件作答</strong>
-                              </div>
-                              <p className="assignment-file-drop-hint">
-                                {fileDragActive
-                                  ? "松开即可添加文件"
-                                  : "可将本地文件拖到此处"}
-                              </p>
-                              <Button
-                                type="button"
-                                variant="outline"
-                                disabled={submitting}
-                                onClick={() => void chooseLocal()}
+                            <div className="assignment-upload-block">
+                              <div
+                                className={
+                                  fileDragActive
+                                    ? "file-actions assignment-file-dropzone assignment-file-dropzone-active"
+                                    : "file-actions assignment-file-dropzone"
+                                }
+                                onDragEnter={handleFileDragEnter}
+                                onDragOver={handleFileDragOver}
+                                onDragLeave={handleFileDragLeave}
+                                onDrop={handleFileDrop}
                               >
-                                <Upload aria-hidden="true" />
-                                选择本地文件
-                              </Button>
-                              {localFile?.path && (
-                                <>
-                                  <span>{localFile.name}</span>
+                                <div className="assignment-method-title">
+                                  <Upload aria-hidden="true" />
+                                  <strong>文件作答</strong>
+                                </div>
+                                <p className="assignment-file-drop-hint">
+                                  {fileDragActive
+                                    ? "松开即可添加文件"
+                                    : "可将本地文件拖到此处"}
+                                </p>
+                                <div className="assignment-file-drop-actions">
                                   <Button
                                     type="button"
+                                    variant="outline"
+                                    disabled={submitting}
+                                    onClick={() => void chooseLocal()}
+                                  >
+                                    <Upload aria-hidden="true" />
+                                    选择本地文件
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    variant={showPan ? "default" : "outline"}
                                     disabled={submitting}
                                     onClick={() =>
-                                      queue(
-                                        "online_upload",
-                                        localFile.name || "本地文件",
-                                        () =>
-                                          submitAssignmentLocalFile(
-                                            Number(selected.course_id),
-                                            Number(selected.id),
-                                            localFile.path as string,
-                                          ),
-                                      )
+                                      setShowPan((value) => !value)
                                     }
                                   >
-                                    准备提交本地文件
+                                    从交大云盘选择
                                   </Button>
-                                </>
-                              )}
-                              <Button
-                                type="button"
-                                variant="outline"
-                                disabled={submitting}
-                                onClick={() => setShowPan((value) => !value)}
-                              >
-                                从交大云盘选择
-                              </Button>
+                                </div>
+                                {localFile?.path && (
+                                  <div className="assignment-local-file-ready">
+                                    <span>{localFile.name}</span>
+                                    <Button
+                                      type="button"
+                                      disabled={submitting}
+                                      onClick={() =>
+                                        queue(
+                                          "online_upload",
+                                          localFile.name || "本地文件",
+                                          () =>
+                                            submitAssignmentLocalFile(
+                                              Number(selected.course_id),
+                                              Number(selected.id),
+                                              localFile.path as string,
+                                            ),
+                                        )
+                                      }
+                                    >
+                                      准备提交本地文件
+                                    </Button>
+                                  </div>
+                                )}
+                              </div>
                               {showPan && (
                                 <PanFilePicker
                                   disabled={submitting}
+                                  onClose={() => setShowPan(false)}
                                   onSelect={(item: PanItem) =>
                                     queue("online_upload", item.name, () =>
                                       submitAssignmentCloudFile(

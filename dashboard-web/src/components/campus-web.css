@@ -7,7 +7,7 @@
 .campus-web-note { margin: 0; color: var(--v2-muted); font-size: 13px; line-height: 1.65; }
 .campus-web-state { display: flex; align-items: center; gap: 8px; min-height: 24px; font-size: 13px; overflow-wrap: anywhere; }
 .campus-web-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; }
-.campus-web-card { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 20px; background: var(--v2-bg); border: 1px solid var(--v2-line); border-radius: 14px; min-width: 0; }
+.campus-web-card { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 20px; background: var(--v2-bg); border: 1px solid var(--v2-line); border-radius: 12px; box-shadow: var(--v2-card-shadow); min-width: 0; }
 .campus-web-card-title { display: flex; align-items: center; gap: 9px; }
 .campus-web-card-title h2 { margin: 0; font-size: 14px; font-weight: 400; }
 .campus-web-domain { font-size: 12px; color: var(--v2-muted); overflow-wrap: anywhere; }

@@ -17,7 +17,7 @@
 .theme-preview-options .is-selected .theme-preview-image { outline: 2px solid var(--text-primary); outline-offset: 2px; }
 .theme-preview-options .theme-option strong { font-size: 13px; line-height: 20px; font-weight: 400; }
 .theme-preview-options .is-selected strong { font-weight: 600; }
-.theme-preview-options .theme-option:has(input:focus-visible) { outline: 2px solid var(--focus-ring); outline-offset: 4px; }
+:root[data-input-modality="keyboard"] .theme-preview-options .theme-option:has(input:focus-visible) { outline: 1.5px solid color-mix(in srgb, var(--v2-ink) 42%, transparent); outline-offset: 3px; }
 @container (min-width: 560px) {
-  .theme-options.theme-preview-options { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .theme-options.theme-preview-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }

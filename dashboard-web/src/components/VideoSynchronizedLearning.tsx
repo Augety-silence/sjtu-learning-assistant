@@ -332,7 +332,7 @@ export function VideoSynchronizedLearning({
           {error && (
             <button
               type="button"
-              className="rounded-[8px] text-primary hover:text-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+              className="rounded-[8px] text-primary hover:text-primary-hover focus:outline-none"
               onClick={refresh}
             >
               重新检查
@@ -382,7 +382,7 @@ export function VideoSynchronizedLearning({
           {visible?.retryable && onRetry && (
             <button
               type="button"
-              className="rounded-[8px] text-primary hover:text-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+              className="rounded-[8px] text-primary hover:text-primary-hover focus:outline-none"
               onClick={() => void onRetry()}
             >
               {state === "finished_needs_review" ||
@@ -423,7 +423,7 @@ export function VideoSynchronizedLearning({
           >
             <button
               type="button"
-              className="rounded-[8px] text-primary hover:text-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+              className="rounded-[8px] text-primary hover:text-primary-hover focus:outline-none"
               aria-label={`跳转到 ${clock(segment.startMs / 1000)} ${segment.title}`}
               onClick={() => onSeek(segment.startMs / 1000)}
             >

@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import uuid
 import threading
 import time
 from contextlib import contextmanager
@@ -15,7 +16,7 @@ from contextlib import contextmanager
 FIELDS = {
     'library': {'area', 'seat', 'campus'},
     'study': {'course', 'goal', 'review_style'},
-    'interaction': {'answer_style', 'language'},
+    'interaction': {'answer_style', 'language', 'nickname'},
     'productivity': {'reminder_style', 'work_style'},
 }
 SOURCES = {'user_explicit', 'verified_behavior'}
@@ -28,8 +29,26 @@ class UserMemoryError(ValueError):
     pass
 
 
+def is_memory_field(domain, key):
+    return (isinstance(domain, str) and domain in FIELDS and isinstance(key, str)
+            and (key in FIELDS[domain] or bool(re.fullmatch(r'note_[a-f0-9]{32}', key))))
+
+
+def _terms(text):
+    """只索引当前查询与保存的偏好，不扫描历史会话。"""
+    text = re.sub(r'请记住|我喜欢|我希望|我习惯|我更喜欢|我平时|帮我|我的|学习|课程|复习|以后|记忆|偏好|回答|问题|时候|讲解|解释|喜欢|希望|请用|使用', ' ', text.casefold())
+    # 常见课程别名只在本地扩展；原文仍按用户输入显示。
+    text = re.sub(r'线代|linear algebra', '线性代数', text)
+    text = re.sub(r'高数', '高等数学', text)
+    text = re.sub(r'\bsql\b', 'sql 数据库', text)
+    words = set(re.findall(r'[a-z0-9]{2,}', text))
+    for part in re.findall(r'[\u4e00-\u9fff]{2,}', text):
+        words.update(part[i:i + 2] for i in range(len(part) - 1))
+    return words
+
+
 def _field(domain, key=None):
-    if domain not in FIELDS or key is not None and key not in FIELDS[domain]:
+    if not isinstance(domain, str) or domain not in FIELDS or key is not None and not is_memory_field(domain, key):
         raise UserMemoryError('记忆类型不支持。')
 
 
@@ -38,7 +57,7 @@ def _value(domain, key, value):
     if not isinstance(value, str) or not value.strip() or len(value) > 256:
         raise UserMemoryError('偏好须为1至256字。')
     value = value.strip()
-    if '\x00' in value or re.search(r'(?:https?://\S+|api[_ -]?key|cookie|password|access[_ -]?token|密码|验证码|密钥)', value, re.I):
+    if '\x00' in value or re.search(r'(?:https?://\S+|api[_ -]?key|cookie|password|(?:access|refresh)[_ -]?token|bearer\s+|sk-[a-z0-9_-]{12,}|密码|验证码|密钥|身份证号|银行卡号)', value, re.I):
         raise UserMemoryError('此信息不能作为个人偏好保存。')
     if domain == 'library' and key == 'area':
         match = re.fullmatch(r'([A-Za-z]\d{3})\s*[-_]?\s*(中区|东区|西区|南区|北区)(?:\s*[（(][A-Za-z][）)])?', value)
@@ -147,6 +166,14 @@ class UserMemoryStore:
         return dict(enabled=enabled, domain_enabled=domains, items=items, total=len(items), schema_version=1)
 
     def update(self, domain, key, value, *, source='user_explicit', expected_version=None, ttl_seconds=None):
+        if (domain == 'interaction' and key == 'note' and isinstance(value, str)
+                and re.fullmatch(r'(?:以后|今后)?(?:请)?(?:叫我|称呼我)[^，。！？?,!]{1,32}', value.strip())):
+            key = 'nickname'
+        adding = key == 'note'
+        if adding:
+            key = 'note_' + uuid.uuid4().hex
+        if not isinstance(key, str):
+            raise UserMemoryError('记忆字段无效。')
         value = _value(domain, key, value)
         if source not in SOURCES:
             raise UserMemoryError('记忆来源无效。')
@@ -163,7 +190,20 @@ class UserMemoryStore:
             if not self._enabled(db, domain):
                 raise UserMemoryError('此类记忆已关闭。')
             old = db.execute('SELECT * FROM preferences WHERE scope=? AND domain=? AND key=?', (self.scope, domain, key)).fetchone()
+            if key.startswith('note_'):
+                if source != 'user_explicit' or not adding and old is None:
+                    raise UserMemoryError('这条记忆已不存在，请刷新。')
+                duplicate = db.execute("SELECT key,version FROM preferences WHERE scope=? AND domain=? "
+                                       "AND key GLOB 'note_*' AND value=? AND expires_at>? AND key<>?",
+                                       (self.scope, domain, value, now, key)).fetchone()
+                if duplicate:
+                    raise UserMemoryError('已经保存了相同的记忆，无需重复添加。')
+            if old and old['expires_at'] <= now and expected_version == 0:
+                db.execute('DELETE FROM preferences WHERE scope=? AND domain=? AND key=?', (self.scope, domain, key))
+                old = None
             version = old['version'] if old else 0
+            if old is None:
+                db.execute('DELETE FROM preferences WHERE scope=? AND expires_at<=?', (self.scope, now))
             if old is None and db.execute('SELECT COUNT(*) FROM preferences WHERE scope=?', (self.scope,)).fetchone()[0] >= MAX_ENTRIES:
                 raise UserMemoryError('个人记忆已达到上限，请先整理。')
             if expected_version is not None and expected_version != version:
@@ -203,7 +243,7 @@ class UserMemoryStore:
             db.execute('DELETE FROM observations WHERE ' + clauses, params)
         return dict(cleared=True, deleted_count=count, domain=domain)
 
-    def recall(self, query, *, domain=None, limit=6, max_chars=1400):
+    def recall(self, query, *, domain=None, limit=6, max_chars=1400, context_only=False):
         if not isinstance(query, str) or len(query) > 6000 or type(limit) is not int or not 1 <= limit <= 12:
             raise UserMemoryError('记忆检索参数无效。')
         if type(max_chars) is not int or not 100 <= max_chars <= 4000:
@@ -211,13 +251,32 @@ class UserMemoryStore:
         if domain is not None:
             _field(domain)
         groups = {domain} if domain else {'interaction'}
+        inventory = not context_only and bool(domain or re.search(r'记忆|记住了我|已保存|我的偏好', query))
         if domain is None:
-            if re.search(r'图书馆|座位|主图|常坐|中区|B200|记忆|记住', query, re.I): groups.add('library')
-            if re.search(r'课程|学习|复习|知识|考试|课件|记忆', query): groups.add('study')
-            if re.search(r'提醒|任务|日程|安排|记忆', query): groups.add('productivity')
-        all_items = [x for x in self.list()['items'] if x['enabled'] and x['domain'] in groups]
-        all_items.sort(key=lambda x: (x['domain'] != domain if domain else x['domain'] == 'interaction',
-                                      x['source'] != 'user_explicit', -x['updated_at']))
+            if inventory:
+                groups.update(FIELDS)
+            if re.search(r'图书馆|座位|主图|常坐|中区|B200', query, re.I): groups.add('library')
+            if re.search(r'课程|学习|复习|知识|考试|课件', query): groups.add('study')
+            if re.search(r'提醒|任务|日程|安排', query): groups.add('productivity')
+        tokens = _terms(query)
+        ranked = []
+        for item in self.list()['items']:
+            if not item['enabled'] or domain and item['domain'] != domain:
+                continue
+            overlap = len(tokens & _terms(item['value']))
+            if item['key'].startswith('note_'):
+                # 只在主题匹配或主动查看时召回自由记忆，避免把整份档案塞进每轮对话。
+                general = item['domain'] == 'interaction' and re.match(
+                    r'^(?:请|以后|今后|以后请|今后请)?(?:跟我说话|每次回答|所有回答|(?:回答|回复)(?:时|都|先|尽量|简|直接|用|不要|请|详细))', item['value'])
+                if not (inventory or overlap or general):
+                    continue
+            elif item['domain'] not in groups and not (item['domain'] == 'study' and overlap):
+                continue
+            rank = (domain == 'library' and item['key'].startswith('note_'),
+                    item['source'] != 'user_explicit', -overlap,
+                    item['domain'] == 'interaction', -item['updated_at'])
+            ranked.append((rank, item))
+        all_items = [item for _, item in sorted(ranked, key=lambda pair: pair[0])]
         selected = []
         for item in all_items:
             candidate = selected + [item]
@@ -228,6 +287,8 @@ class UserMemoryStore:
                     truncated=len(selected) < len(all_items), source='personal_memory', current_facts_verified=False)
 
     def observe(self, domain, key, value, *, event_id):
+        if key not in FIELDS.get(domain, ()):
+            raise UserMemoryError('只能学习已核验的结构化偏好。')
         value = _value(domain, key, value)
         if not isinstance(event_id, str) or not event_id or len(event_id) > 256:
             raise UserMemoryError('经验来源标识无效。')
@@ -258,6 +319,11 @@ class UserMemoryStore:
                 db.execute('DELETE FROM preferences WHERE scope=? AND domain=? AND key=? AND source=?',
                            (self.scope, domain, key, 'verified_behavior'))
             if ready:
+                db.execute('DELETE FROM preferences WHERE scope=? AND expires_at<=?', (self.scope, now))
+                if not db.execute('SELECT 1 FROM preferences WHERE scope=? AND domain=? AND key=?',
+                                  (self.scope, domain, key)).fetchone() and db.execute(
+                        'SELECT COUNT(*) FROM preferences WHERE scope=?', (self.scope,)).fetchone()[0] >= MAX_ENTRIES:
+                    return dict(learned=False, full=True)
                 previous = db.execute('SELECT version FROM preferences WHERE scope=? AND domain=? AND key=?',
                                       (self.scope, domain, key)).fetchone()
                 version = previous['version'] + 1 if previous else 1

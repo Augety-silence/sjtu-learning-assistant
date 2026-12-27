@@ -1,6 +1,6 @@
 .mail-compose-layer { position: fixed; inset: 0; z-index: 140; display: flex; align-items: center; justify-content: center; padding: 20px; }
-.mail-compose-backdrop { position: absolute; inset: 0; background: rgb(0 0 0 / 28%); }
-.mail-compose-dialog { position: relative; width: min(660px, 100%); max-height: calc(100dvh - 40px); display: flex; flex-direction: column; background: var(--v2-bg, var(--surface)); color: var(--v2-ink, var(--text)); border: 1px solid var(--v2-line, var(--border)); border-radius: 12px; box-shadow: 0 16px 48px rgb(0 0 0 / 18%); overflow: hidden; }
+.mail-compose-backdrop { position: absolute; inset: 0; background: var(--v2-scrim, rgb(15 23 42 / 26%)); }
+.mail-compose-dialog { position: relative; width: min(660px, 100%); max-height: calc(100dvh - 40px); display: flex; flex-direction: column; background: var(--v2-bg, var(--surface)); color: var(--v2-ink, var(--text)); border: 1px solid var(--v2-line, var(--border)); border-radius: 14px; box-shadow: var(--shadow-popover, 0 10px 32px -8px rgb(15 23 42 / 12%)); overflow: hidden; }
 .mail-compose-dialog > header, .mail-compose-dialog > footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; flex: none; }
 .mail-compose-dialog > header { border-bottom: 1px solid var(--v2-line, var(--border)); }
 .mail-compose-dialog > header h2 { font-size: 16px; margin: 0; }

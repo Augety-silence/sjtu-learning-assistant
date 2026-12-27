@@ -67,7 +67,7 @@ CONCISE_COMPRESSION_PROMPT = """你是中文课程资料的精炼编辑。输入
 
 
 def validate_summary(result: dict, pages: list[int], topic_ids: list[str] | None = None,
-                     *, fragment: bool = False) -> dict:
+                     *, fragment: bool = False, max_summary_chars: int = MAX_SUMMARY_CHARS) -> dict:
     declared = result.get('covered_pages')
     if (type(declared) is list and all(type(n) is int for n in declared)
             and set(declared) == set(pages)):
@@ -119,8 +119,8 @@ def validate_summary(result: dict, pages: list[int], topic_ids: list[str] | None
     if set(represented) != set(topic_ids or ()):
         raise ValueError('精炼总结合并遗漏输入主题，不能切片。')
     body = '# ' + title + '\n\n' + markdown + '\n'
-    if len(body) > MAX_SUMMARY_CHARS:
-        raise ValueError('整份精炼总结正文超过5000字符，需重新压缩。')
+    if len(body) > max_summary_chars:
+        raise ValueError(f'整份精炼总结正文超过{max_summary_chars}字符，需重新压缩。')
     result['markdown'] = markdown
     return result
 
@@ -128,7 +128,9 @@ def validate_summary(result: dict, pages: list[int], topic_ids: list[str] | None
 class SummaryCompiler(StudyCompiler):
     def __init__(self, request: Callable, cached: Callable, commit: Callable, verify_sources: Callable | None = None,
                  *, review_percent: int = 100, parallel_batches: int = 1, auto_recovery: bool = False,
-                 content_recovery: bool = False, authorized_recovery=None):
+                 content_recovery: bool = False, auto_execute_errors: bool = False,
+                 max_summary_chars: int = MAX_SUMMARY_CHARS,
+                 authorized_recovery=None):
         super().__init__(request, cached, commit, SUMMARY_VERSION)
         self.prefix = 'summary/' + hashlib.sha256(SUMMARY_VERSION.encode()).hexdigest()[:12] + '/'
         self.verify_sources = verify_sources
@@ -140,8 +142,10 @@ class SummaryCompiler(StudyCompiler):
         self.skipped_parts = 0
         self._stats_lock = threading.Lock()
         self.auto_recovery = auto_recovery
-        # 只由显式选择失败资料的恢复工具开启；日常轮询不追加内容修复额度。
-        self.content_recovery = content_recovery
+        self.auto_execute_errors = auto_execute_errors
+        self.max_summary_chars = max(200, min(MAX_SUMMARY_CHARS, int(max_summary_chars)))
+        # 只由显式选择失败资料的恢复工具或自动错误执行开启；日常轮询不追加内容修复额度。
+        self.content_recovery = content_recovery or (auto_execute_errors and authorized_recovery is None)
         self.authorized_recovery = authorized_recovery
         if authorized_recovery is not None:
             self.request = authorized_recovery.wrap_request(self, self.request)
@@ -176,7 +180,7 @@ class SummaryCompiler(StudyCompiler):
         identity = 'qwen3.8-27b' + CONCISE_REVIEW_PROMPT + self._review_guidance(data) + json.dumps(data, ensure_ascii=False, sort_keys=True)
         return name.removesuffix('.json') + '-' + hashlib.sha256(identity.encode()).hexdigest()[:12] + '.json'
 
-    def _saved(self, name, prompt, data, validator, *, allow_coverage=True):
+    def _saved(self, name, prompt, data, validator, *, allow_coverage=True, model_override: str | None = None):
         """将响应先落盘，再校验；轮转/崩溃恢复到具体修复步，不重写初稿。"""
         base = self.prefix + name
         retained, error, legacy_steps = None, '', 0
@@ -249,7 +253,7 @@ class SummaryCompiler(StudyCompiler):
                 payload = {**data, 'draft': state.get('draft'), 'validation_error': state.get('error'),
                            'repair_attempt': step}
                 if automatic_repair:
-                    if data.get('content_recovery_stage') == '20261124':
+                    if data.get('content_recovery_stage') == '20261124' or data.get('auto_exec_stage') == '20261226-v1':
                         request_prompt += '\n这是有界的完整内容修复；逐项核实最新validation_error，对照全部原文或全部input_summaries返回完整JSON，不只回填覆盖编号。'
                     else:
                         request_prompt += '\n仅修复指定返回结构和校验错误；继续遵守最后约定的JSON补丁字段，不重抄其他内容。'
@@ -284,7 +288,8 @@ class SummaryCompiler(StudyCompiler):
                     actual_prompt, actual_payload = length_request(request_prompt, payload)
                     if not is_summary:
                         actual_prompt += '\n采用轻量事实审阅：仅列阻断发布的事实、公式或来源错误，最多3项，每项最多120字符；不做措辞润色和重复例题核对。'
-                    raw = self.request('deepseek-chat' if is_summary or automatic_repair else 'qwen3.8-27b',
+                    model = model_override or ('deepseek-chat' if is_summary or automatic_repair else 'qwen3.8-27b')
+                    raw = self.request(model,
                                        actual_prompt, json.dumps(cache_friendly_data(actual_payload), ensure_ascii=False))
                 except Exception as exc:
                     from .knowledge_documents import CompilationDeferred
@@ -317,7 +322,7 @@ class SummaryCompiler(StudyCompiler):
             return result
         # 只给已耗尽的“主题结构”草稿一次新的定向修复阶段，最多两请求。
         # 保留旧响应和全部原文；新阶段也持久化，重启/轮询不能重置额度。
-        if self.auto_recovery and not automatic_repair:
+        if (self.auto_recovery or (self.auto_execute_errors and is_summary and not is_compression and not structure_repair)) and not automatic_repair:
             return self._recover_patch(name, prompt, data, validator, state, base)
         if (is_summary and not is_compression and not structure_repair and not automatic_repair
                 and '完整主题结构' in state.get('error', '')):
@@ -421,9 +426,11 @@ class SummaryCompiler(StudyCompiler):
             return result
         known = ('精炼总结遗漏输入页面', '精炼总结合并遗漏输入主题', '精炼总结缺少完整主题结构',
                  '精炼总结主题无效', '主题讲义页码无效', '精炼总结缺少有效来源引用',
-                 '讲义引用页码无效', '精炼总结正文当前', '整份精炼总结正文超过5000字符',
+                 '讲义引用页码无效', '精炼总结正文当前', '整份精炼总结正文超过',
                  '讲义数学符号不一致')
         if retained is None or not error.startswith(known):
+            if self.auto_execute_errors and self.authorized_recovery is None:
+                return self._auto_execute_recover(name, prompt, data, validator, retained or draft, error, base)
             raise ValueError(error or '未识别的内容失败；不追加模型修复，检查点保留。')
         stage_name = name + '-content-recovery-20261124.json'
         input_key = self.prefix + stage_name + '-input.json'
@@ -446,12 +453,46 @@ class SummaryCompiler(StudyCompiler):
                                 '返回完整title、abstract、tags、synonyms、markdown、covered_pages、covered_topics、topics的JSON；仍须通过严格结构、来源和审校。')
             frozen = {'source_input': source_identity, 'prompt': recovery_prompt, 'data': recovery_data}
             self.commit({input_key: json.dumps(frozen, ensure_ascii=False)})
-        result = self._saved(stage_name, frozen['prompt'], frozen['data'], validator)
+        try:
+            result = self._saved(stage_name, frozen['prompt'], frozen['data'], validator)
+        except ValueError as exc:
+            if not self.auto_execute_errors or self.authorized_recovery is not None:
+                raise
+            return self._auto_execute_recover(name, prompt, data, validator, retained, str(exc), base)
         self.commit({base: json.dumps(result, ensure_ascii=False, indent=2)})
         return result
 
-    def _save_summary(self, name, prompt, data, pages, topic_ids, *, fragment=False):
-        validator = lambda value: validate_summary(value, pages, topic_ids, fragment=fragment)
+    def _auto_execute_recover(self, name, prompt, data, validator, draft, error, base):
+        """自动错误执行兜底：使用备用模型与稳定检查点，最多两次完整 JSON 重建，仍严格校验。"""
+        stage_name = name + '-auto-exec-v1.json'
+        input_key = self.prefix + stage_name + '-input.json'
+        source_identity = hashlib.sha256((prompt + json.dumps(data, ensure_ascii=False, sort_keys=True)).encode()).hexdigest()
+        saved = self.cached(input_key)
+        if saved is not None:
+            frozen = _json(saved)
+            if (frozen.get('source_input') != source_identity or type(frozen.get('data')) is not dict
+                    or type(frozen.get('prompt')) is not str
+                    or frozen['data'].get('auto_exec_stage') != '20261226-v1'):
+                raise ValueError('自动错误执行记录与当前输入不一致；保留检查点。')
+        else:
+            recovery_data = {**data, 'draft': draft, 'validation_error': error or '结构或来源校验未通过',
+                             'repair_kind': 'automatic-patch-v2', 'auto_exec_stage': '20261226-v1'}
+            recovery_prompt = (
+                prompt
+                + '\n自动编译错误执行20261226-v1：此前多次修复均未通过结构校验。'
+                + '请完整对照所有 pages 或 input_summaries，严格修正 validation_error；'
+                + '必须返回合法 JSON，包含完整 title、abstract、tags、synonyms、markdown、covered_pages、covered_topics、topics；'
+                + '正文 60–4300 字符、不含一级标题或逐页小节、引用页码真实且在输入范围内、数学符号规范、不添加来源外事实。'
+            )
+            frozen = {'source_input': source_identity, 'prompt': recovery_prompt, 'data': recovery_data}
+            self.commit({input_key: json.dumps(frozen, ensure_ascii=False)})
+        result = self._saved(stage_name, frozen['prompt'], frozen['data'], validator, model_override='qwen3.8-27b')
+        self.commit({base: json.dumps(result, ensure_ascii=False, indent=2)})
+        return result
+
+    def _save_summary(self, name, prompt, data, pages, topic_ids, *, fragment=False, model_override: str | None = None):
+        limit = MAX_SUMMARY_CHARS if fragment else self.max_summary_chars
+        validator = lambda value: validate_summary(value, pages, topic_ids, fragment=fragment, max_summary_chars=limit)
         base = self.prefix + name
         saved = self.cached(base)
         if saved is not None:
@@ -475,7 +516,9 @@ class SummaryCompiler(StudyCompiler):
                     draft = _json(raw)
                 except ValueError:
                     continue
-                if type(draft.get('markdown')) is str and len(draft['markdown']) > MAX_MARKDOWN_CHARS:
+                if type(draft.get('markdown')) is str and (
+                        len(draft['markdown']) > MAX_MARKDOWN_CHARS
+                        or len('# ' + str(draft.get('title', '')).strip() + '\n\n' + draft['markdown'] + '\n') > limit):
                     return draft
             return None
         if self.authorized_recovery is not None and self.authorized_recovery.registered(name):
@@ -483,17 +526,18 @@ class SummaryCompiler(StudyCompiler):
             retained = overlong_draft()
             if retained is not None:
                 return self.authorized_recovery.recover(self, name, prompt, data, validator, retained, base)
-            return self._saved(name, prompt, data, validator)
+            return self._saved(name, prompt, data, validator, model_override=model_override)
         retained = overlong_draft()
         if retained is None:
             try:
-                return self._saved(name, prompt, data, validator)
+                return self._saved(name, prompt, data, validator, model_override=model_override)
             except ValueError:
                 retained = overlong_draft()
                 if retained is None:
                     raise
         # 已有完整但超长草稿只做正文压缩；不再把全部源页和元数据送去重新生成同一讲稿。
-        target = min(4200, summary_budget(data['source_budget']['source_chars'])['target_chars']) if 'source_chars' in data.get('source_budget', {}) else min(4200, data.get('source_budget', {}).get('target_chars', 4200))
+        target_cap = min(4200, max(60, limit - 300))
+        target = min(target_cap, summary_budget(data['source_budget']['source_chars'])['target_chars']) if 'source_chars' in data.get('source_budget', {}) else min(target_cap, data.get('source_budget', {}).get('target_chars', target_cap))
         compact_data = {'draft_markdown': retained['markdown'], 'target_chars': target,
                         'compression_plan': {'current_markdown_chars': len(retained['markdown']),
                                              'target_markdown_chars': target,
@@ -501,7 +545,8 @@ class SummaryCompiler(StudyCompiler):
         compact_identity = hashlib.sha256(json.dumps(retained, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:12]
         try:
             result = self._saved(name + '-compact-' + compact_identity + '.json', CONCISE_COMPRESSION_PROMPT,
-                                 compact_data, lambda value: validator({**retained, 'markdown': value.get('markdown')}))
+                                 compact_data, lambda value: validator({**retained, 'markdown': value.get('markdown')}),
+                                 model_override=model_override)
         except ValueError:
             if not self.content_recovery:
                 raise
@@ -572,6 +617,29 @@ class SummaryCompiler(StudyCompiler):
                     draft = self._save_summary(name + '-visual-repair-' + source_identity + '.json', prompt, data,
                                               pages, topic_ids, fragment=fragment)
                     review = self._review(name + '-visual-repair-' + source_identity + '-review.json', {**data, 'draft': draft})
+        if not review['approved'] and self.auto_execute_errors and self.authorized_recovery is None:
+            for round_number in (1, 2):
+                auto_data = {**data, 'draft': draft, 'corrections': review['issues'], 'auto_review_round': round_number}
+                auto_id = hashlib.sha256(json.dumps(auto_data, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:12]
+                auto_name = f'{name}-auto-review-v1-r{round_number}-{auto_id}'
+                try:
+                    candidate_draft = self._save_summary(
+                        auto_name + '.json',
+                        prompt + '\n自动错误执行审校修订：逐条对照来源证据修正 corrections 中的全部事实、公式、条件、主题遗漏与引用问题；不添造来源外事实，不附纠错日志。',
+                        auto_data,
+                        pages,
+                        topic_ids,
+                        fragment=fragment,
+                        model_override='qwen3.8-27b' if round_number == 2 else None,
+                    )
+                except ValueError:
+                    if round_number == 2:
+                        raise
+                    continue
+                draft = candidate_draft
+                review = self._review(auto_name + '-review.json', {**data, 'draft': draft})
+                if review['approved']:
+                    break
         if not review['approved']:
             raise ValueError('精炼总结来源审校未通过；草稿与旧正式稿均保留。')
         # 只缓存真实审校过的同内容结果；恢复仍重新校验长度与覆盖。
@@ -620,18 +688,45 @@ class SummaryCompiler(StudyCompiler):
             batches.append(batch)
         from .ai_runtime import cancellation_scope, current_cancellation_check
         cancelled = current_cancellation_check()
-        def run_part(index: int, batch: list[dict]) -> tuple[dict, dict]:
+        def run_batch(name: str, batch: list[dict], *, fragment: bool) -> tuple[dict, dict]:
             selected = [entry['page'] for entry in batch]
             chars = sum(source_chars(e.get('source_text') or e.get('text', '')) for e in batch)
             data = {'kind': 'concise_course_summary', 'pages': batch, 'topic_ids': [], 'source_budget': summary_budget(chars, legacy=True)}
             # 原文、视觉复核证据与长度目标一同绑定身份，避免复用错误视觉锚定的旧稿。
             identity = hashlib.sha256(json.dumps(data, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:12]
-            with cancellation_scope(cancelled):
-                draft, review = self._summary(f'part-{index}-{identity}', data, selected, [],
-                                              always_review=False, fragment=len(batches) > 1)
-            with self._stats_lock:
-                verified = sorted(self.verified_visual_pages & set(selected))
-            return draft, {'pages': selected, 'verified_visual_pages': verified, **review}
+            try:
+                with cancellation_scope(cancelled):
+                    draft, review = self._summary(f'{name}-{identity}', data, selected, [],
+                                                  always_review=False, fragment=fragment)
+                with self._stats_lock:
+                    verified = sorted(self.verified_visual_pages & set(selected))
+                return draft, {'pages': selected, 'verified_visual_pages': verified, **review}
+            except ValueError:
+                if not self.auto_execute_errors or self.authorized_recovery is not None or len(batch) <= 1:
+                    raise
+                mid = len(batch) // 2
+                left_draft, _ = run_batch(f'split-{selected[0]}-{selected[mid - 1]}', batch[:mid], fragment=True)
+                right_draft, _ = run_batch(f'split-{selected[mid]}-{selected[-1]}', batch[mid:], fragment=True)
+                group = [left_draft, right_draft]
+                ids = [f's:{i}:{t}' for i, item in enumerate(group) for t in range(len(item['topics']))]
+                merge_data = {'kind': 'concise_course_summary', 'input_summaries': group, 'topic_ids': ids,
+                              'source_budget': summary_budget(chars, legacy=True)}
+                merge_identity = hashlib.sha256(json.dumps(merge_data, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:12]
+                with cancellation_scope(cancelled):
+                    draft, review = self._summary(
+                        f'split-merge-{selected[0]}-{selected[-1]}-{merge_identity}',
+                        merge_data,
+                        selected,
+                        ids,
+                        always_review=True,
+                        fragment=fragment,
+                    )
+                with self._stats_lock:
+                    verified = sorted(self.verified_visual_pages & set(selected))
+                return draft, {'pages': selected, 'topic_ids': ids, 'verified_visual_pages': verified, **review}
+
+        def run_part(index: int, batch: list[dict]) -> tuple[dict, dict]:
+            return run_batch(f'part-{index}', batch, fragment=len(batches) > 1)
 
         # 分段之间的输入互不依赖，并发发出才用得上 10 RPM 的并行额度；
         # 合并必须等待全部分段，仍按层串行。
@@ -651,6 +746,33 @@ class SummaryCompiler(StudyCompiler):
                 parts[index] = run_part(index, batch)
         summaries = [item[0] for item in parts]
         checks = [item[1] for item in parts]
+        def merge_group(name_prefix: str, group: list[dict], *, id_prefix: str) -> tuple[dict, list[dict]]:
+            if len(group) == 1:
+                return group[0], []
+            selected = sorted({n for item in group for n in item['covered_pages']})
+            ids = [f'{id_prefix}:{i}:{t}' for i, item in enumerate(group) for t in range(len(item['topics']))]
+            chars = sum(source_chars(e.get('source_text') or e.get('text', '')) for e in entries if e['page'] in selected)
+            data = {'kind': 'concise_course_summary', 'input_summaries': group, 'topic_ids': ids,
+                    'source_budget': summary_budget(chars, legacy=True)}
+            identity = hashlib.sha256(json.dumps(data, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:12]
+            try:
+                draft, review = self._summary(f'{name_prefix}-{identity}', data, selected, ids)
+                return draft, [{'pages': selected, 'topic_ids': ids, **review}]
+            except ValueError:
+                if not self.auto_execute_errors or self.authorized_recovery is not None or len(group) <= 2:
+                    raise
+                mid = len(group) // 2
+                left_draft, left_checks = merge_group(f'{name_prefix}-L', group[:mid], id_prefix=f'{id_prefix}L')
+                right_draft, right_checks = merge_group(f'{name_prefix}-R', group[mid:], id_prefix=f'{id_prefix}R')
+                pair = [left_draft, right_draft]
+                pair_ids = [f'{id_prefix}M:{i}:{t}' for i, item in enumerate(pair) for t in range(len(item['topics']))]
+                pair_data = {'kind': 'concise_course_summary', 'input_summaries': pair, 'topic_ids': pair_ids,
+                             'source_budget': summary_budget(chars, legacy=True)}
+                pair_identity = hashlib.sha256(json.dumps(pair_data, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:12]
+                draft, review = self._summary(f'{name_prefix}-pair-{pair_identity}', pair_data, selected, pair_ids,
+                                              always_review=True)
+                return draft, [*left_checks, *right_checks, {'pages': selected, 'topic_ids': pair_ids, **review}]
+
         level = 0
         while len(summaries) > 1:
             merged = []
@@ -663,14 +785,32 @@ class SummaryCompiler(StudyCompiler):
                 data = {'kind': 'concise_course_summary', 'input_summaries': group, 'topic_ids': ids,
                         'source_budget': summary_budget(chars, legacy=True)}
                 identity = hashlib.sha256(json.dumps(data, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:12]
-                draft, review = self._summary(f'merge-{level}-{start}-{identity}', data, selected, ids)
-                merged.append(draft)
-                checks.append({'pages': selected, 'topic_ids': ids, **review})
+                try:
+                    draft, review = self._summary(f'merge-{level}-{start}-{identity}', data, selected, ids)
+                    merged.append(draft)
+                    checks.append({'pages': selected, 'topic_ids': ids, **review})
+                except ValueError:
+                    if not self.auto_execute_errors or self.authorized_recovery is not None or len(group) <= 2:
+                        raise
+                    mid = len(group) // 2
+                    left_draft, left_checks = merge_group(f'merge-{level}-{start}-L', group[:mid], id_prefix=f'{level}:{start}L')
+                    right_draft, right_checks = merge_group(f'merge-{level}-{start}-R', group[mid:], id_prefix=f'{level}:{start}R')
+                    pair = [left_draft, right_draft]
+                    pair_ids = [f'{level}:{start}M:{i}:{t}' for i, item in enumerate(pair) for t in range(len(item['topics']))]
+                    pair_data = {'kind': 'concise_course_summary', 'input_summaries': pair, 'topic_ids': pair_ids,
+                                 'source_budget': summary_budget(chars, legacy=True)}
+                    pair_identity = hashlib.sha256(json.dumps(pair_data, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:12]
+                    draft, review = self._summary(f'merge-{level}-{start}-pair-{pair_identity}', pair_data, selected, pair_ids,
+                                                  always_review=True)
+                    merged.append(draft)
+                    checks.extend(left_checks)
+                    checks.extend(right_checks)
+                    checks.append({'pages': selected, 'topic_ids': pair_ids, **review})
             summaries = merged
             level += 1
         draft = summaries[0]
         # 最终阅读稿仍使用严格最小篇幅、非空主题、全页覆盖与引用规则。
-        validate_summary(draft, pages, draft['covered_topics'])
+        validate_summary(draft, pages, draft['covered_topics'], max_summary_chars=self.max_summary_chars)
         body = '# ' + draft['title'].strip() + '\n\n' + draft['markdown'] + '\n'
         report = {'contract': SUMMARY_CONTRACT, 'review_model': 'qwen3.8-27b', 'covered_pages': pages,
                   'checks': checks, 'summary_chars': len(body), 'max_summary_chars': MAX_SUMMARY_CHARS,

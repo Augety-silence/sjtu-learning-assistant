@@ -1,9 +1,10 @@
-import { Settings2 } from "lucide-react";
+import { CloudUpload, Settings2 } from "lucide-react";
 import { useState } from "react";
 import { CompiledKnowledgeBrowser } from "@/components/CompiledKnowledgeBrowser";
 import { CourseMarkdownSyncPanel } from "@/components/CourseMarkdownSyncPanel";
 import { CourseWikiBrowser } from "@/components/CourseWikiBrowser";
 import { ExtensionConfigDialog } from "@/components/ExtensionConfigDialog";
+import { KnowledgeCloudBackupPanel } from "@/components/KnowledgeCloudBackupPanel";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/ui";
 
 export function KnowledgeCompilerView({
@@ -12,6 +13,7 @@ export function KnowledgeCompilerView({
   syncing?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [backupOpen, setBackupOpen] = useState(false);
   return (
     <div className="knowledge-automatic-workspace">
       <Tabs defaultValue="markdown">
@@ -24,14 +26,24 @@ export function KnowledgeCompilerView({
             syncing={syncing}
             onConfigure={() => setOpen(true)}
             toolbarActions={
-              <button
-                type="button"
-                title="配置课件自动同步"
-                onClick={() => setOpen(true)}
-              >
-                <Settings2 size={17} />
-                自动同步
-              </button>
+              <>
+                <button
+                  type="button"
+                  title="知识库云盘备份与恢复"
+                  onClick={() => setBackupOpen(true)}
+                >
+                  <CloudUpload size={17} />
+                  云盘备份
+                </button>
+                <button
+                  type="button"
+                  title="配置课件自动同步"
+                  onClick={() => setOpen(true)}
+                >
+                  <Settings2 size={17} />
+                  自动同步
+                </button>
+              </>
             }
           />
         </TabsContent>
@@ -45,6 +57,14 @@ export function KnowledgeCompilerView({
           onClose={() => setOpen(false)}
         >
           <CourseMarkdownSyncPanel />
+        </ExtensionConfigDialog>
+      )}
+      {backupOpen && (
+        <ExtensionConfigDialog
+          title="知识库云盘备份与恢复"
+          onClose={() => setBackupOpen(false)}
+        >
+          <KnowledgeCloudBackupPanel />
         </ExtensionConfigDialog>
       )}
     </div>

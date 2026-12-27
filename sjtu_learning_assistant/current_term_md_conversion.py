@@ -54,7 +54,11 @@ def convert_local(source: Path, name: str, destination: Path, cancelled=lambda: 
         body += f'{fence}\n{text}\n{fence}\n'
         count = 1
     elif suffix in DOCUMENT_EXTENSIONS:
-        document = extract_document(source, name, max_chars=6_000_000)
+        if suffix == '.xlsx':
+            from .document_text import _xlsx
+            document = _xlsx(source, 6_000_000, max_columns=256)
+        else:
+            document = extract_document(source, name, max_chars=6_000_000)
         if document.truncated or not document.units or len(document.units) != document.unit_count:
             raise DocumentTextError('文档转换不完整；临时原件已保留。')
         count = document.unit_count
@@ -70,6 +74,10 @@ def convert_local(source: Path, name: str, destination: Path, cancelled=lambda: 
                 rendered += 1
             if rendered != count:
                 raise DocumentTextError('PDF 页数与正文不一致；原件已保留。')
+        elif suffix == '.pptx' and source.suffix.casefold() == '.pptx' and source.stat().st_size > 100 * 1024**2:
+            # 仅本地保留的超大原件走文字通道。临时下载文件仍必须完整保存附件。
+            body += '仅收录逐页文字。图片、视频及嵌入对象留在本机原件中，未作视觉核验。\n\n'
+            body += '\n\n'.join(f'## 第 {i} 页\n\n{unit}' for i, unit in enumerate(document.units, 1))
         else:
             body += '\n\n'.join(document.units) + '\n'
             # 提取器的模型候选会过滤小图/重复图；清理原件前额外持久化全部内嵌资源。

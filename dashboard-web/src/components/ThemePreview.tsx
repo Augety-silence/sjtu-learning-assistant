@@ -5,27 +5,19 @@ import { useId } from "react";
 const palettes = {
   light: {
     page: "#ffffff",
-    sidebar: "#f5f5f5",
-    soft: "#eeeeee",
-    line: "#dedede",
-    ink: "#222222",
-    accent: "#222222",
+    sidebar: "#f9f9fa",
+    soft: "#f4f4f6",
+    line: "#eaeaef",
+    ink: "#16161a",
+    accent: "#18181b",
   },
   dark: {
-    page: "#191919",
-    sidebar: "#151515",
-    soft: "#363636",
-    line: "#3d3d3d",
-    ink: "#f1f1f1",
-    accent: "#f1f1f1",
-  },
-  aime: {
-    page: "#ffffff",
-    sidebar: "#f6f8f7",
-    soft: "#dcece5",
-    line: "#dce5df",
-    ink: "#222222",
-    accent: "#171717",
+    page: "#161618",
+    sidebar: "#131315",
+    soft: "#232328",
+    line: "#2d2d34",
+    ink: "#f2f2f5",
+    accent: "#f2f2f5",
   },
 };
 

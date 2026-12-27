@@ -1,13 +1,14 @@
 .content-search { min-width: 0; min-height: 0; color: var(--v2-ink, var(--text-primary)); }
 .content-search-bar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 4px; min-height: 38px; padding: 5px 0; margin-bottom: 10px; background: var(--v2-bg, var(--surface)); border-bottom: 1px solid var(--v2-line, var(--border)); }
 .content-search-field { display: flex; align-items: center; flex: 1; min-width: 0; gap: 7px; }
-.content-search-bar .content-search-field input { width: 100%; min-width: 0; height: 28px; padding: 3px 6px; border: 1px solid var(--v2-line, var(--border)); border-radius: 5px; background: var(--v2-soft, var(--surface-hover)); color: inherit; font-size: 13px !important; line-height: 20px; }
+.content-search-bar .content-search-field input { width: 100%; min-width: 0; height: 28px; padding: 3px 6px; border: 1px solid var(--v2-line, var(--border)); border-radius: 7px; background: var(--v2-bg, var(--surface)); color: inherit; font-size: 13px !important; line-height: 20px; }
 .content-search-field input::-webkit-search-cancel-button { display: none; }
 .content-search-count { flex: none; min-width: 46px; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; }
 .content-search-bar button { display: flex; flex: none; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border-radius: 5px; color: var(--v2-ink, var(--text-primary)) !important; background: transparent; }
 .content-search-bar button:hover:not(:disabled) { background: var(--v2-soft, var(--surface-hover)); }
 .content-search-bar button:disabled { opacity: .4; }
-.content-search-bar :is(button,input):focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.content-search-bar input:is(:focus,:focus-visible) { outline: none; box-shadow: none; }
+:root[data-input-modality="keyboard"] .content-search-bar button:focus-visible { outline: 1.5px solid color-mix(in srgb, currentColor 42%, transparent); outline-offset: 1px; }
 .content-search-body { min-width: 0; }
 .content-search-note { display: block; margin: 0 0 8px; font-size: 12px; }
 /* 当前阅读项浅绿，其余搜索命中浅蓝；深色主题保留对应色相。 */

@@ -2,9 +2,9 @@
 
 面向上海交通大学学生的本地桌面学习助手，集中管理 Canvas 课程、消息、作业、资料、交大云盘和 AI 学习工作流。
 
-当前源码版本：**2.1.7**（正式下载与发布状态以 [GitHub Releases](https://github.com/Augety-silence/sjtu-learning-assistant/releases/latest) 为准）。
+当前源码版本：**2.1.8**（正式下载与发布状态以 [GitHub Releases](https://github.com/Augety-silence/sjtu-learning-assistant/releases/latest) 为准）。
 
-[下载最新正式版](https://github.com/Augety-silence/sjtu-learning-assistant/releases/latest) · [2.1.7 说明](docs/releases/v2.1.7.md) · [文档中心](docs/README.md)
+[下载最新正式版](https://github.com/Augety-silence/sjtu-learning-assistant/releases/latest) · [2.1.8 说明](docs/releases/v2.1.8.md) · [文档中心](docs/README.md)
 
 ## 产品展示与组件库
 

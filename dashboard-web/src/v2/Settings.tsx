@@ -44,7 +44,7 @@ const sections = [
     id: "appearance-title",
     label: "外观",
     icon: Palette,
-    keywords: "主题 深色 浅色 Aime 系统",
+    keywords: "主题 深色 浅色 系统",
   },
   {
     id: "ai-preferences-title",

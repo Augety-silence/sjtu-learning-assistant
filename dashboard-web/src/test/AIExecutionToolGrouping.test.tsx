@@ -190,9 +190,9 @@ describe("grouped execution records", () => {
     expect(container.textContent).toContain("等待你确认");
     expect(container.textContent).not.toContain("已写入");
   });
-  it("uses a light color scheme for Aime and removes its preset when switching modes", () => {
-    applyThemeMode("aime");
-    expect(document.documentElement.dataset.themeMode).toBe("aime");
+  it("normalizes legacy aime mode to light and switches cleanly to dark mode", () => {
+    applyThemeMode("aime" as unknown as Parameters<typeof applyThemeMode>[0]);
+    expect(document.documentElement.dataset.themeMode).toBe("light");
     expect(document.documentElement.dataset.theme).toBe("light");
     expect(document.documentElement.style.colorScheme).toBe("light");
     applyThemeMode("dark");

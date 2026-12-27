@@ -93,6 +93,7 @@ from sjtu_learning_assistant.database import APP_SUPPORT_DIR
 from sjtu_learning_assistant.sync_diagnostics import diagnostic_run, diagnostic_stage, exception_metadata, record_event
 from sjtu_learning_assistant.course_markdown_sync import CourseMarkdownSync
 from sjtu_learning_assistant.compiled_knowledge import CompiledKnowledge, CompiledKnowledgeError
+from sjtu_learning_assistant.knowledge_cloud_backup import KnowledgeCloudBackupService
 from sjtu_learning_assistant.archive_service import (
     DEFAULT_ARCHIVE_ROOT,
     ArchiveService,
@@ -1039,8 +1040,10 @@ class DashboardService(UserMemoryService):
         service = self
         class SummaryClient:
             def chat_completion(self, messages, **kwargs):
-                content = service._run_knowledge_compiler_ai('deepseek-chat', messages[0]['content'], messages[1]['content'],
-                    max_tokens=kwargs.get('max_tokens', 5000))
+                from .provider_usage import usage_scope
+                with usage_scope("transcript"):
+                    content = service._run_knowledge_compiler_ai('deepseek-chat', messages[0]['content'], messages[1]['content'],
+                        max_tokens=kwargs.get('max_tokens', 5000))
                 return {'content': content, 'finish_reason': 'stop'}
         fingerprint = hashlib.sha256(settings.ai_base_url.encode('utf-8')).hexdigest()
         return AIContext(SummaryClient(), 'deepseek-chat', fingerprint, True, False)
@@ -4124,10 +4127,13 @@ class DashboardService(UserMemoryService):
                     raw_client.usage_recorder = ProviderUsageLedger(self.engine).record
             else:
                 raw_client = self._get_ai_client(settings, required=True)
+            assert raw_client is not None
+            from .provider_usage import ScopedAIClient
+            scoped_client = ScopedAIClient(raw_client, "chat")
             client = (
-                BudgetedAIClient(raw_client, self.ai_tasks, task_id)
+                BudgetedAIClient(scoped_client, self.ai_tasks, task_id)
                 if task_id is not None
-                else raw_client
+                else scoped_client
             )
             assert client is not None
             from .sensitive_config import MaskedAIClient
@@ -4597,8 +4603,10 @@ class DashboardService(UserMemoryService):
         client = self._get_ai_client(settings, required=True)
         assert client is not None
         try:
+            from .provider_usage import usage_scope
             from .sensitive_config import MaskedAIClient
-            reply = MaskedAIClient(client,self._config_vault(),'legacy').chat(messages, context=self._learning_context())
+            with usage_scope("chat"):
+                reply = MaskedAIClient(client,self._config_vault(),'legacy').chat(messages, context=self._learning_context())
         except AIKeychainError:
             # 与 ai_chat_send / _run_knowledge_compiler_ai 保持同一凭据分类，
             # 否则 keychain 瞬时不可读会穿透成无文案的内部错误并被误判为可重试。
@@ -4845,6 +4853,68 @@ class DashboardService(UserMemoryService):
         except CompiledKnowledgeError as exc:
             raise DashboardError(str(exc)) from None
 
+    def _knowledge_cloud_backup_service(self) -> KnowledgeCloudBackupService:
+        with self._client_lock:
+            service = getattr(self, "_knowledge_cloud_backup_instance", None)
+            if service is None:
+                from contextlib import nullcontext
+
+                def auth_checker() -> bool:
+                    if self.cloud_provider_factory is not CampusCloudPanProvider:
+                        return True
+                    try:
+                        if user_token_saved():
+                            return True
+                    except Exception:
+                        pass
+                    try:
+                        from sjtu_learning_assistant.campus_sso import CampusSSOService
+                        sso = CampusSSOService()
+                        try:
+                            return bool(sso.has_login())
+                        finally:
+                            close = getattr(sso, "close", None)
+                            if callable(close):
+                                close()
+                    except Exception:
+                        return False
+
+                def pause_sync_context():
+                    worker = getattr(self, "_course_markdown_instance", None)
+                    pause = getattr(worker, "pause_for_archive", None)
+                    return pause() if callable(pause) else nullcontext()
+
+                def on_restored() -> None:
+                    compiled = getattr(self, "_compiled_knowledge_instance", None)
+                    if compiled is not None:
+                        compiled.invalidate_cache()
+                    self._notify_course_markdown_sync()
+
+                def metadata_getter() -> dict[str, dict[str, Any]]:
+                    if not isinstance(self.engine, Engine):
+                        return {}
+                    return knowledge_metadata(self.engine, self._effective_settings().archive_root)
+
+                service = self._knowledge_cloud_backup_instance = KnowledgeCloudBackupService(
+                    self._effective_settings,
+                    self.cloud_provider_factory,
+                    auth_checker=auth_checker,
+                    metadata_getter=metadata_getter,
+                    pause_sync_context=pause_sync_context,
+                    on_restored=on_restored,
+                    now_provider=self.now,
+                )
+            return service
+
+    def knowledge_cloud_backup_status(self, refresh: bool = False) -> dict[str, Any]:
+        return self._knowledge_cloud_backup_service().status(refresh=bool(refresh))
+
+    def knowledge_cloud_backup_start(self) -> dict[str, str]:
+        return self._knowledge_cloud_backup_service().start_backup()
+
+    def knowledge_cloud_restore_start(self, backup_name: str | None = None) -> dict[str, str]:
+        return self._knowledge_cloud_backup_service().start_restore(backup_name=backup_name)
+
     def _course_markdown_paths(self) -> list[Path]:
         with Session(self.engine) as session:
             return [Path(path) for path in session.scalars(select(CourseFile.local_path).where(
@@ -4858,10 +4928,12 @@ class DashboardService(UserMemoryService):
             from .current_term_markdown import validate_current_term_bootstrap
             self._course_markdown_instance = CourseMarkdownSync(
                 self._effective_settings, self._course_markdown_paths, self._run_knowledge_compiler_ai,
-                wiki_rebuilder=self._rebuild_course_wiki, wiki_progress=True,
+                wiki_rebuilder=self._rebuild_course_wiki, wiki_progress=True, wiki_recover=self._recover_course_wiki,
+                foundation_ready=self._local_foundation_ready,
                 max_documents_per_cycle=10, slice_calls=2, workers=6,
                 review_percent=REVIEW_SAMPLE_PERCENT, parallel_batches=SUMMARY_PARALLEL_BATCHES,
                 auto_recovery=True, static_pptx_policy=True, deterministic_diagnostics=True,
+                auto_execute_errors=True,
                 archive_migrator=self._migrate_course_archive,
                 bootstrap_validator=lambda source, target: validate_current_term_bootstrap(self.engine, source),
             )
@@ -4942,12 +5014,27 @@ class DashboardService(UserMemoryService):
                 self.engine, self._effective_settings, download, sync_lock=self._sync_lock)
         self._current_term_md_instance.start()
 
+    def _local_foundation_ready(self, root: Path, relative: str) -> bool:
+        from .current_term_markdown import ready_records
+        return any(row.get("originally_downloaded") and row.get("original_path") == relative
+                   and row.get("state") == "complete" for row in ready_records(self.engine, root))
+
+    def _recover_course_wiki(self, *, cancelled: Callable) -> dict:
+        from .knowledge_wiki import CourseWiki
+        return CourseWiki(self._compiled_knowledge_service()).recover_publications(cancelled=cancelled)
+
     def _rebuild_course_wiki(self, runner: Callable, cancelled: Callable, *, on_progress: Callable | None = None) -> dict:
         from sjtu_learning_assistant.knowledge_wiki import CourseWiki
-        wiki = CourseWiki(self._compiled_knowledge_service(), runner, batch_workers=3)
+        from .provider_usage import usage_scope
+        def wiki_runner(*args, **kwargs):
+            with usage_scope("course_wiki"):
+                return runner(*args, **kwargs)
+        wiki = CourseWiki(self._compiled_knowledge_service(), wiki_runner, batch_workers=3, batches_per_cycle=3,
+                          auto_execute_errors=True)
         recovered = wiki.recover_publications(cancelled=cancelled)
         result = wiki.refresh(cancelled=cancelled, on_progress=on_progress)
         result["recovered_publications"] = recovered["recovered"]
+        result["issues"] = list(dict.fromkeys([*recovered.get("issues", []), *result.get("issues", [])]))
         return result
 
     def _notify_course_markdown_sync(self, *, settings_changed: bool = False) -> None:
@@ -5324,19 +5411,19 @@ class DashboardService(UserMemoryService):
         elif system_prompt.startswith(CONCISE_COMPRESSION_PROMPT):
             max_tokens = min(max_tokens, 6500)
         if not settings.ai_enabled or not settings.ai_key_saved:
-            raise DashboardError("请先在设置中启用并保存 AI 连接。")
+            raise DashboardError("请先在设置中启用并保存 AI 连接。", category="configuration", retryable=False)
         client: Any | None = None
         pooled = False
         try:
             key = self.ai_key_loader()
             if not key:
-                raise DashboardError("未找到已保存的 AI API key。")
+                raise DashboardError("未找到已保存的 AI API key。", category="credential", retryable=False)
             if self.ai_client_factory is OpenAIClassificationClient:
                 import hashlib
                 identity = (model, settings.ai_base_url, hashlib.sha256(key.encode()).hexdigest())
                 with self._client_lock:
                     if getattr(self, "_closed", False):
-                        raise DashboardError("应用正在退出，模型请求已停止。")
+                        raise DashboardError("应用正在退出，模型请求已停止。", category="application", retryable=False)
                     pool = getattr(self, "_knowledge_ai_clients", None)
                     if pool is None:
                         pool = self._knowledge_ai_clients = {}
@@ -5353,13 +5440,15 @@ class DashboardService(UserMemoryService):
                 from .provider_usage import ProviderUsageLedger
                 client.usage_recorder = ProviderUsageLedger(self.engine).record
             def complete():
-                result = client.chat_completion(
-                    [{"role": "system", "content": system_prompt},
-                     {"role": "user", "content": user_content}],
-                    max_tokens=max_tokens, temperature=0.1, system_prompt=False,
-                    knowledge_compilation=True,
-                    response_format={"type": "json_object"} if "json" in system_prompt.casefold() else None,
-                )
+                from .provider_usage import usage_scope
+                with usage_scope("background_files", override=False):
+                    result = client.chat_completion(
+                        [{"role": "system", "content": system_prompt},
+                         {"role": "user", "content": user_content}],
+                        max_tokens=max_tokens, temperature=0.1, system_prompt=False,
+                        knowledge_compilation=True,
+                        response_format={"type": "json_object"} if "json" in system_prompt.casefold() else None,
+                    )
                 content = result.get("content")
                 if result.get('finish_reason') == 'length' or (result.get("response_metadata") or {}).get("finish_reason") == "length":
                     from .knowledge_compiler import KnowledgeResponseError
@@ -5488,6 +5577,9 @@ class DashboardService(UserMemoryService):
         automatic = getattr(self, "_course_markdown_instance", None)
         if automatic is not None:
             automatic.close()
+        kb_backup = getattr(self, "_knowledge_cloud_backup_instance", None)
+        if kb_backup is not None:
+            kb_backup.close()
         service = getattr(self, "_knowledge_compiler_instance", None)
         if service is not None:
             service.cancel()

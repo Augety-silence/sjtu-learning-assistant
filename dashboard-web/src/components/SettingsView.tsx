@@ -129,11 +129,6 @@ const themeOptions = [
   },
   { mode: "light", label: "浅色", description: "始终使用浅色外观" },
   { mode: "dark", label: "深色", description: "始终使用深色外观" },
-  {
-    mode: "aime",
-    label: "Aime 风格",
-    description: "黑白配色与简洁面板",
-  },
 ] as const;
 
 const configMeta = {

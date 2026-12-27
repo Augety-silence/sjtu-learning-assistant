@@ -62,7 +62,7 @@ describe("HTML 内存配置闭环", () => {
       ai_auto_open_activity: false,
       ai_code_line_numbers: true,
       mail_block_external_resources: true,
-      theme_mode: "aime",
+      theme_mode: "dark",
     };
     expect(await read("settings_update", changes)).toMatchObject(changes);
     expect(await read("settings_status")).toMatchObject(changes);
@@ -182,7 +182,7 @@ describe("HTML 内存配置闭环", () => {
       canvas_skipped_course_ids: ["1001"],
       theme_mode: "dark",
     });
-    response.theme_mode = "aime";
+    response.theme_mode = "light";
     response.canvas_skipped_course_ids?.push("1002");
     expect(await first.read("settings_status")).toMatchObject({
       theme_mode: "dark",

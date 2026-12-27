@@ -131,3 +131,28 @@ def test_failed_memory_storage_does_not_hallucinate_saved_state(tmp_path):
         assert baseline.list(include_expired=True) == before
     finally:
         engine.dispose()
+
+
+def test_free_memories_persist_recall_correct_and_forget_across_sessions(tmp_path):
+    from sjtu_learning_assistant.memory_learning import memory_context
+    engine = create_engine('sqlite://')
+    try:
+        store = UserMemoryStore(tmp_path)
+        loop = make_loop(engine, store)
+        for note in ('我学数据库时希望先看关系代数例题', '我复习宏观经济学时喜欢画图'):
+            assert '已记住' in run(loop, '记住：' + note).content
+        restarted = UserMemoryStore(tmp_path)
+        assert restarted.list()['total'] == 2
+        assert '例题' in memory_context(restarted, '帮我理解数据库索引')
+        assert '宏观经济学' not in memory_context(restarted, '帮我理解数据库索引')
+        assert not memory_context(restarted, '明天天气如何')
+        assert UserMemoryStore(tmp_path, profile='secondary').list()['total'] == 0
+        loop = make_loop(engine, restarted)
+        assert '已改为' in run(loop, '把记忆「我复习宏观经济学时喜欢画图」改成宏观经济学先读案例').content
+        receipt = run(loop, '查看我的学习记忆')
+        assert '宏观经济学先读案例' in receipt.content and '画图' not in receipt.content
+        assert '已忘记' in run(loop, '忘记「宏观经济学先读案例」').content
+        assert not memory_context(restarted, '宏观经济学')
+        assert restarted.list()['total'] == 1
+    finally:
+        engine.dispose()

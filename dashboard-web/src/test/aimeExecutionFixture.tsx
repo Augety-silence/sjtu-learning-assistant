@@ -88,9 +88,7 @@ const messages: MessageItem[] = [
     url: null,
   },
 ];
-applyThemeMode(
-  ["light", "dark", "system", "aime"].includes(mode) ? mode : "aime",
-);
+applyThemeMode(["light", "dark", "system"].includes(mode) ? mode : "light");
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <MotionConfig reducedMotion="always">
     <div
@@ -116,13 +114,13 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
       <div
         style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 20 }}
       >
-        {(["system", "light", "dark", "aime"] as const).map((value, index) => (
+        {(["system", "light", "dark"] as const).map((value, index) => (
           <button
             key={value}
             type="button"
             onClick={() => applyThemeMode(value)}
           >
-            {["跟随系统", "浅色", "深色", "Aime 风格"][index]}
+            {["跟随系统", "浅色", "深色"][index]}
           </button>
         ))}
       </div>

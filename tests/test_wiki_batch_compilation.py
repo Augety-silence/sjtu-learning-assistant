@@ -2,6 +2,7 @@
 import json
 import unittest
 import threading
+from unittest.mock import patch
 from datetime import date, datetime, timedelta, timezone
 import test_knowledge_wiki as fixtures
 from sjtu_learning_assistant.knowledge_compiler import KnowledgeAPIError
@@ -29,6 +30,45 @@ class WikiBatchCompilationTests(unittest.TestCase):
                          source_ids=[sid]) for i, sid in enumerate(ids, 1)]
         return json.dumps(dict(title="知识地图", overview=f"主线 [source:{ids[0]}]",
                                covered_documents=ids, concepts=concepts, relations=[]), ensure_ascii=False)
+
+    def test_paid_candidate_can_resume_before_new_long_queue(self):
+        self.expand(12)
+        batches = self.wiki._plan_batches(self.group, {})
+        data, refs = self.wiki._model_sources(self.wiki._batch_group(self.group, batches[1]))
+        draft = json.loads(self.response("model", "", json.dumps(data)))
+        self.wiki._save_review_candidate(self.group, batches[1], draft)
+        batches[1].update(status="failed", attempts=5, error_category="timeout",
+                          retry_at=(datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat())
+        initial = self.wiki._state()
+        initial["courses"][self.group["id"]] = dict(batches=batches)
+        self.wiki._persist(initial)
+        self.calls.clear()
+        self.wiki.runner = self.response
+        self.wiki.batches_per_cycle = 1
+        self.wiki.refresh(only=self.group["id"])
+        after = self.wiki._state()["courses"][self.group["id"]]
+        self.assertEqual(["pending", "completed"], [b["status"] for b in after["batches"]])
+        self.assertEqual(1, len(self.calls))
+        self.assertIn("draft", self.calls[0][1])
+
+    def test_reapproved_edition_preserves_original_and_checks_digest(self):
+        import copy
+        from sjtu_learning_assistant.compiled_knowledge import CompiledKnowledgeError
+        self.expand(8)
+        self.wiki.runner = self.response
+        self.wiki.refresh(only=self.group["id"])
+        old = self.wiki._state()["courses"][self.group["id"]]["batches"][0]
+        draft, review = self.wiki._verified_batch(self.group, old)
+        new = copy.deepcopy(old)
+        new["status"] = "pending"
+        revised = {**draft, "title": "再次审校的知识地图"}
+        self.wiki._cache_batch(self.group, new, revised, review)
+        self.assertNotEqual(old["evidence_path"], new["evidence_path"])
+        self.assertEqual(draft, self.wiki._verified_batch(self.group, old)[0])
+        self.assertEqual(revised, self.wiki._verified_batch(self.group, new)[0])
+        new["edition"] = "../escape"
+        with self.assertRaises(CompiledKnowledgeError):
+            self.wiki._verified_batch(self.group, new)
 
     def manual_candidate(self):
         from hashlib import sha256
@@ -124,6 +164,80 @@ class WikiBatchCompilationTests(unittest.TestCase):
         historical["manual_review_attempted"] = True
         self.assertEqual([historical], self.wiki._plan_batches(group, {"batches": [historical]}))
 
+    def test_growing_sources_split_only_the_invalidated_batch(self):
+        self.expand(12)
+        self.wiki.runner = self.response
+        self.wiki.refresh(only=self.group["id"])
+        before = self.wiki._state()["courses"][self.group["id"]]["batches"]
+        paths = self.wiki._source_paths()
+        for identity in before[0]["source_ids"]:
+            paths[identity].write_text('内容"原文"' * 600, encoding="utf-8")
+        self.calls.clear()
+        with patch("sjtu_learning_assistant.knowledge_wiki.MAX_FRESH_SOURCE_INPUT_CHARS", 11000), \
+             patch("sjtu_learning_assistant.knowledge_wiki.MAX_INPUT_CHARS", 16000):
+            result = self.wiki.refresh(only=self.group["id"])
+        self.assertEqual(12, result["covered_sources"], result)
+        batches = self.wiki._state()["courses"][self.group["id"]]["batches"]
+        self.assertEqual(before[1], batches[-1])
+        self.assertEqual(before[0]["source_ids"], [sid for b in batches[:-1] for sid in b["source_ids"]])
+        requests = [data for _, data in self.calls if "draft" not in data]
+        self.assertEqual([2, 2, 2], [len(data["sources"]) for data in requests])
+        self.assertTrue(all(len(json.dumps(data, ensure_ascii=False)) <= 11000 for data in requests))
+
+    def test_plan_overflow_preserves_reviewed_manifest_for_later_resume(self):
+        self.expand(12)
+        self.wiki.runner = self.response
+        self.wiki.refresh(only=self.group["id"])
+        before = self.wiki.marker.read_bytes()
+        self.add("秋/数据库/课件/新增.pdf", "新资料")
+        self.calls.clear()
+        with patch("sjtu_learning_assistant.knowledge_wiki.MAX_BATCHES", 2):
+            recovery = self.wiki.recover_publications(only=self.group["id"])
+            self.assertEqual(0, recovery["recovered"])
+            self.assertIn("超过可审校批次数", recovery["issues"][0])
+            result = self.wiki.refresh(only=self.group["id"])
+        self.assertEqual(1, result["failed"])
+        self.assertEqual(12, result["covered_sources"])
+        self.assertEqual(1, result["partial_courses"])
+        self.assertEqual(2, result["pending_sources"])  # 已有未完成原文和新增课件
+        self.assertFalse(self.calls)
+        self.assertEqual(before, self.wiki.marker.read_bytes())
+        self.assertEqual(13, self.wiki.refresh(only=self.group["id"])["covered_sources"])
+        self.assertEqual([1, 1], [len(data["sources"]) for _, data in self.calls])
+
+    def test_recovered_batch_count_matches_new_plan(self):
+        self.expand(12)
+        self.wiki.runner = self.response
+        self.wiki.refresh(only=self.group["id"])
+        self.add("秋/数据库/课件/新增.pdf", "新资料")
+        self.calls.clear()
+        self.assertEqual(12, self.wiki.recover_publications(only=self.group["id"])["covered_sources"])
+        record = self.wiki._state()["courses"][self.group["id"]]
+        self.assertEqual(3, record["batch_count"])
+        self.assertEqual(3, len(record["batches"]))
+        self.assertFalse(self.calls)
+
+    def test_previous_input_overflow_can_be_replanned_without_resetting_other_failures(self):
+        self.expand(12)
+        batches = self.wiki._plan_batches(self.group, {})
+        batches[0].update(status="failed", error="Wiki 单批输入超过范围，完整来源未截断。")
+        batches[1].update(status="failed", error="Wiki 模型连接失败，等待自动重试。",
+                          retry_at="2099-01-01T00:00:00+00:00", attempts=2)
+        with patch("sjtu_learning_assistant.knowledge_wiki.MAX_FRESH_SOURCE_INPUT_CHARS", 500):
+            plan = self.wiki._plan_batches(self.group, {"batches": batches})
+        self.assertGreater(len(plan), 2)
+        self.assertEqual(batches[1], plan[-1])
+        self.assertTrue(all(batch["status"] == "pending" for batch in plan[:-1]))
+        self.assertEqual(batches[0]["source_ids"], [sid for b in plan[:-1] for sid in b["source_ids"]])
+
+    def test_refresh_without_progress_only_collects_final_stats(self):
+        self.expand(12)
+        self.wiki.runner = self.response
+        with patch.object(self.wiki, "_batch_stats", wraps=self.wiki._batch_stats) as stats:
+            result = self.wiki.refresh(only=self.group["id"])
+        self.assertEqual(12, result["reviewed_sources"])
+        self.assertEqual(1, stats.call_count)
+
     def scaled_approved_record(self, name_extra=""):
         self.expand(44)
         ordered = sorted(self.group["ready"], key=lambda row: row["id"])
@@ -195,13 +309,24 @@ class WikiBatchCompilationTests(unittest.TestCase):
             self.assertLessEqual(offset, 60000)
         self.assertEqual(body, "".join(parts))
 
-    def test_valid_chinese_aggregate_exceeding_api_offset_range_is_rejected_without_truncation(self):
+    def test_large_aggregate_paginates_beyond_legacy_offset_without_truncation(self):
         from sjtu_learning_assistant.compiled_knowledge import CompiledKnowledgeError
         record = self.scaled_approved_record("经济增长与一般均衡模型的条件范围" * 2)
         self.wiki.runner = lambda *args: self.fail("聚合容量检查不能调用模型")
-        with self.assertRaisesRegex(CompiledKnowledgeError, "索引超过完整分页范围"):
-            self.wiki._publish_approved_subsets(self.group, record, True)
-        self.assertNotIn("pages", record)
+        self.assertTrue(self.wiki._publish_approved_subsets(self.group, record, True))
+        state = self.wiki._state()
+        state["courses"][self.group["id"]] = record
+        self.wiki._persist(state)
+        index = record["pages"][0]
+        body = (self.target / index["relative_path"]).read_text()
+        self.assertGreater(len(body), 60000)
+        offset, text = 0, ""
+        while offset is not None:
+            page = self.wiki.browse(page_id=index["id"], offset=offset, max_chars=4000)
+            self.assertLessEqual(len(page["text"]), 4000)
+            text += page["text"]
+            offset = page["next_offset"]
+        self.assertEqual(body, text)
         self.assertEqual(41, self.wiki._batch_stats(self.group, record)["reviewed_sources"])
 
     def test_36_sources_merge_more_than_20_concepts(self):
