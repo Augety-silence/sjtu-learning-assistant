@@ -4,7 +4,7 @@
   window.__SJTU_MARKET_ENTRY__?.disconnect();
   const base = new URL('./', document.currentScript.src);
   const marketHref = new URL('skill-market/', base).href;
-  const guideHref = 'https://github.com/Augety-silence/sjtu-learning-assistant/blob/v2.1.5/docs/user-guide/README.md';
+  const guideHref = 'https://github.com/Augety-silence/sjtu-learning-assistant/blob/v2.1.8/docs/user-guide/README.md';
   const isMarket = location.pathname.startsWith(new URL('skill-market/', base).pathname);
   const isProduct = [base.pathname, new URL('index.html', base).pathname, new URL('brief.html', base).pathname].includes(location.pathname);
   const observed = new WeakSet();

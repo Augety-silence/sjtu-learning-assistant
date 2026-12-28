@@ -13,7 +13,7 @@ export function enhanceSkillMarket(html) {
   let result = enhanceSiteNavigation(html);
   result = result.replace(/<a class="skill-market-entry"[\s\S]*?<\/a>/, '');
   if (!result.includes('class="sjtu-site-nav"')) {
-    const nav = '<nav class="sjtu-site-nav" aria-label="网站导航"><a href="./" aria-current="page">产品介绍</a><a href="./skill-market/">Skill 市场</a><a href="https://github.com/Augety-silence/sjtu-learning-assistant/blob/v2.1.5/docs/user-guide/README.md" target="_blank" rel="noopener noreferrer">使用指南 ↗</a></nav>';
+    const nav = '<nav class="sjtu-site-nav" aria-label="网站导航"><a href="./" aria-current="page">产品介绍</a><a href="./skill-market/">Skill 市场</a><a href="https://github.com/Augety-silence/sjtu-learning-assistant/blob/v2.1.8/docs/user-guide/README.md" target="_blank" rel="noopener noreferrer">使用指南 ↗</a></nav>';
     result = result.replace(/(<header class="story-header">[\s\S]*?)(<\/header>)/, '$1' + nav + '$2');
   }
   if (!result.includes('data-market-download-link')) result = result.replace('<div class="download-resources">', '<div class="download-resources"><a href="./skill-market/" data-market-download-link>探索 Skill 市场<span aria-hidden="true"> →</span></a>');
