@@ -214,6 +214,31 @@ def test_noncooperative_work_has_bounded_close_and_cannot_overwrite_previous_cac
             released.set()
 
 
+def test_dashboard_update_discover_returns_promptly_when_closing_during_network_wait(tmp_path):
+    from sjtu_learning_assistant.dashboard_service import DashboardError, DashboardService
+    from sjtu_learning_assistant.local_settings import SettingsStore
+    service = DashboardService(SimpleNamespace(), settings_store=SettingsStore(tmp_path / 'settings.json'))
+    entered, release = threading.Event(), threading.Event()
+    discovery = Mock()
+    def read():
+        entered.set()
+        release.wait(5)
+        return {'update_available': False}
+    discovery.read.side_effect = read
+    discovery.close.return_value = False
+    service._update_discovery_instance = discovery
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(service.update_discover)
+            assert entered.wait(2)
+            service.close()
+            with pytest.raises(DashboardError, match='关闭'):
+                pending.result(timeout=1)
+    finally:
+        release.set()
+        service.close()
+
+
 def test_dashboard_shutdown_closes_discovery_before_other_services(tmp_path):
     from sjtu_learning_assistant.dashboard_service import DashboardError, DashboardService
     from sjtu_learning_assistant.local_settings import SettingsStore

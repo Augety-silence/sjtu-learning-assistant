@@ -1643,7 +1643,30 @@ class DashboardService(KnowledgeProgressMixin, UserMemoryService):
             discovery = getattr(self, "_update_discovery_instance", None)
             if discovery is None:
                 discovery = self._update_discovery_instance = UpdateDiscovery(self.update_service)
-        payload = discovery.read()
+        # The pywebview JS bridge runs handlers on non-daemon threads. Keep a
+        # slow DNS/connect on a daemon worker so window close cannot be held up.
+        result: dict[str, Any] = {}
+        finished = threading.Event()
+
+        def read_discovery() -> None:
+            try:
+                result["payload"] = discovery.read()
+            except BaseException as exc:
+                result["error"] = exc
+            finally:
+                finished.set()
+
+        threading.Thread(
+            target=read_discovery, name="update-discovery", daemon=True
+        ).start()
+        while not finished.wait(0.05):
+            with self._client_lock:
+                closing = self._closed or getattr(self, "_update_discovery_closing", False)
+            if closing:
+                raise DashboardError("应用正在关闭，已停止版本检查。")
+        if "error" in result:
+            raise result["error"]
+        payload = result["payload"]
         self._update_delivery(payload)
         return payload
 
