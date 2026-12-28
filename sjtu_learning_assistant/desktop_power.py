@@ -79,7 +79,12 @@ def observe_occlusion(window, native, view, kit, call_after):
 
 
 def install_macos_occlusion(window):
-    from PyObjCTools import AppHelper
+    try:
+        from PyObjCTools import AppHelper
+    except ImportError:
+        # Tests may simulate darwin on hosts without PyObjC; never break startup.
+        logging.getLogger(__name__).warning("无法监听窗口可见性", exc_info=True)
+        return
 
     def install():
         try:
