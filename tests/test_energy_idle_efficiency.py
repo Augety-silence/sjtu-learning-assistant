@@ -224,26 +224,25 @@ def test_transcript_notes_backfill_skips_corrupt_artifacts_without_blocking_othe
     )
     try:
         videos = service.root / "videos"
-        raw = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nhello\n"
-        digest = _sha256(raw.encode("utf-8"))
+        raw_bytes = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nhello\n".encode("utf-8")
+        digest = _sha256(raw_bytes)
         broken = videos / ("1" * 32)
         broken.mkdir(parents=True)
-        (broken / "raw.vtt").write_text(raw, encoding="utf-8")
+        (broken / "raw.vtt").write_bytes(raw_bytes)
         broken_manifest = json.dumps(
             {"status": "completed", "raw_sha256": digest, "artifacts": ["sync-conflict"]}
-        )
-        (broken / "manifest.json").write_text(broken_manifest, encoding="utf-8")
+        ).encode("utf-8")
+        (broken / "manifest.json").write_bytes(broken_manifest)
         healthy = videos / ("2" * 32)
         healthy.mkdir(parents=True)
-        (healthy / "raw.vtt").write_text(raw, encoding="utf-8")
-        (healthy / "manifest.json").write_text(
-            json.dumps({"status": "completed", "raw_sha256": digest, "artifacts": {}}),
-            encoding="utf-8",
+        (healthy / "raw.vtt").write_bytes(raw_bytes)
+        (healthy / "manifest.json").write_bytes(
+            json.dumps({"status": "completed", "raw_sha256": digest, "artifacts": {}}).encode("utf-8")
         )
         service._next_notes_scan = 0.0
         service._backfill_next_lesson()
         assert (healthy / "lesson.md").is_file()
-        assert (broken / "manifest.json").read_text(encoding="utf-8") == broken_manifest
+        assert (broken / "manifest.json").read_bytes() == broken_manifest
         assert service._last_notes_wait == 1.0
     finally:
         service.close()
