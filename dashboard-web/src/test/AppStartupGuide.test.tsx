@@ -297,7 +297,7 @@ describe("App 实际配置引导", () => {
     const guide = await screen.findByRole("dialog", { name: "首次使用引导" });
     expect(within(guide).getByText("1 / 4")).toBeTruthy();
     expect(
-      within(guide).getByRole("region", { name: "校园登录配置" }),
+      await within(guide).findByRole("region", { name: "校园登录配置" }),
     ).toBeTruthy();
     expect(marker()).toEqual({ status: "active", step: 1 });
     expect(updateSettings).not.toHaveBeenCalled();
