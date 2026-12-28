@@ -17,6 +17,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 import httpx
 from sjtu_learning_assistant import media_features
+from .streaming_storage import remaining, StoragePaused
 from sjtu_learning_assistant.video_service import PLAYBACK_HOSTS
 
 MAX_CHUNK_BYTES = 50_000_000
@@ -96,6 +97,12 @@ def probe_audio(path: Path) -> tuple[float, str]:
 
 def _download(url: str, destination: Path) -> None:
     validate_media_url(url)
+    # Reserve room for a one-hour audio track and muxing overhead before
+    # accepting a video. Re-evaluate remaining space for each FFmpeg output.
+    reserve = MAX_CHUNK_BYTES + 8 * 1024**2
+    limit = remaining(MAX_SOURCE_BYTES + reserve) - reserve
+    if limit <= 0:
+        raise StoragePaused("临时空间不足，等待释放。")
     temporary = destination.with_suffix(".download")
     if any(path.is_symlink() for path in (destination, *destination.parents)) or destination.exists():
         raise RecordingAudioError("unsafe_or_existing_video_destination")
@@ -108,7 +115,7 @@ def _download(url: str, destination: Path) -> None:
                 if response.status_code != 200:
                     raise RecordingAudioError("playback_download_http_error")
                 declared = response.headers.get("content-length")
-                if declared and (not declared.isdecimal() or not 0 < int(declared) <= MAX_SOURCE_BYTES):
+                if declared and (not declared.isdecimal() or not 0 < int(declared) <= limit):
                     raise RecordingAudioError("recording_source_size_limit")
                 count = 0
                 started = time.monotonic()
@@ -116,7 +123,7 @@ def _download(url: str, destination: Path) -> None:
                     os.chmod(temporary, 0o600)
                     for data in response.iter_bytes(1024 * 1024):
                         count += len(data)
-                        if count > MAX_SOURCE_BYTES or time.monotonic() - started > 1800:
+                        if count > limit or time.monotonic() - started > 1800:
                             raise RecordingAudioError("recording_source_size_limit")
                         stream.write(data)
                     stream.flush()
@@ -196,7 +203,11 @@ def _convert(source: Path, destination: Path, *, copy=False, start=None, seconds
     if seconds is not None:
         arguments += ["-t", str(seconds)]
     arguments += (["-c:a", "copy"] if copy else ["-c:a", "aac", "-ac", "1", "-ar", "16000", "-b:a", "64000"])
-    arguments += ["-threads", "1", "-fs", str(MAX_AUDIO_BYTES), "-f", "ipod", str(temporary)]
+    # FFmpeg may finish the last packet and write its container index after -fs.
+    limit = remaining(MAX_AUDIO_BYTES + 8 * 1024**2) - 8 * 1024**2
+    if limit <= 0:
+        raise StoragePaused("临时空间不足，等待释放。")
+    arguments += ["-threads", "1", "-fs", str(limit), "-f", "ipod", str(temporary)]
     result = _run(arguments)
     if result.returncode != 0:
         raise RecordingAudioError("audio_extraction_failed")
@@ -239,6 +250,7 @@ def prepare_recording_audio(playback: dict, directory: Path) -> dict:
                     raise RecordingAudioError("audio_duration_mismatch")
                 audio = file_metadata(source, actual)
                 audio["copy_original_aac"] = codec == "aac"
+                audio["video_file"] = video.name
                 break
             except RecordingAudioError as exc:
                 last_error = exc

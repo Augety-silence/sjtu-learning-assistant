@@ -92,3 +92,24 @@ def test_execution_scope_includes_history_only_when_selected(discovery):
     service, _ = discovery
     service._effective_settings = lambda: SimpleNamespace(recording_asr_scope='all_unfinished')
     assert service._recording_asr_in_scope({'course_id': '100502'})
+
+
+def test_selected_history_filters_both_discovery_and_execution(discovery):
+    from sjtu_learning_assistant.course_scope import term_identity
+    service, videos = discovery
+    scope = term_identity({}, '2026 春')[0]
+    service._effective_settings = lambda: SimpleNamespace(recording_asr_scope=scope)
+    assert [row['course_id'] for row in service._recording_asr_sources()] == ['100502']
+    assert service._recording_asr_in_scope({'course_id': '100502'})
+    assert not service._recording_asr_in_scope({'course_id': '100501'})
+
+
+def test_scope_snapshot_reads_settings_once_per_status_batch(discovery):
+    service, _ = discovery
+    service._effective_settings = Mock(return_value=SimpleNamespace(recording_asr_scope="current_term"))
+    predicate = service._recording_asr_scope_snapshot()
+    assert sum(predicate({"course_id": "100501"}) for _ in range(291)) == 291
+    service._effective_settings.assert_called_once_with()
+    assert not predicate({"course_id": "100502"})
+    service._effective_settings.return_value.recording_asr_scope = "all_unfinished"
+    assert service._recording_asr_scope_snapshot()({"course_id": "100502"})

@@ -1,3 +1,4 @@
+import { uiClock } from "@/lib/uiClock";
 /**
  * 交大云盘传输队列（模块级存储）。
  *
@@ -80,7 +81,7 @@ const listeners = new Set<() => void>();
 let uploadQueue: string[] = [];
 let uploadRunning = false;
 let downloadChain: Promise<unknown> = Promise.resolve();
-let pollTimer: ReturnType<typeof setInterval> | null = null;
+let pollTimer: ReturnType<typeof uiClock.setInterval> | null = null;
 let conflictResolver:
   | ((choice: ConflictChoice, applyAll: boolean) => void)
   | null = null;
@@ -139,9 +140,9 @@ function syncPolling() {
     (item) => item.status === "running" || item.status === "preparing",
   );
   if (needsPoll && pollTimer === null) {
-    pollTimer = setInterval(() => void poll(), POLL_MS);
+    pollTimer = uiClock.setInterval(() => void poll(), POLL_MS);
   } else if (!needsPoll && pollTimer !== null) {
-    clearInterval(pollTimer);
+    uiClock.clearInterval(pollTimer);
     pollTimer = null;
   }
 }
@@ -569,7 +570,7 @@ export function isActiveTransfer(item: LocalTransfer) {
 
 /** 仅供测试：重置模块级状态。 */
 export function resetDriveTransfersForTest() {
-  if (pollTimer !== null) clearInterval(pollTimer);
+  if (pollTimer !== null) uiClock.clearInterval(pollTimer);
   pollTimer = null;
   uploadQueue = [];
   uploadRunning = false;

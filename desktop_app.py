@@ -68,7 +68,28 @@ from sjtu_learning_assistant.cloud_drive_service import (
 )
 from sjtu_learning_assistant.local_settings import LocalSettings, SettingsError
 from sjtu_learning_assistant.media_features import MediaFeatureError
-from sjtu_learning_assistant.transcript_service import ARTIFACT_FILES
+from sjtu_learning_assistant.desktop_validation import (
+    _require_payload,
+    _empty_payload,
+    _only_keys,
+    _bounded_id,
+    _validated_local_attachment_path,
+    _preset_id,
+    _source_id,
+    _target_node_id,
+    _message_kind,
+    _source_ids,
+    _transcript_id,
+    _artifact_id,
+    _v2_artifact_id,
+    _positive_id,
+    _bounded_text,
+    _safe_http_url,
+    _remote_path,
+    _remote_segments,
+    _drive_entries,
+    _transfer_id,
+)
 from sjtu_learning_assistant.video_service import parse_remote_source_id, SJTUVideoError
 from sjtu_learning_assistant.update_service import UpdateServiceError
 from sjtu_learning_assistant.timetable import TimetableError, TimetableService
@@ -226,218 +247,6 @@ def safe_message(value: object) -> str:
     return bounded or "操作失败，请稍后重试。"
 
 
-def _require_payload(payload: object) -> Mapping[str, Any]:
-    if payload is None:
-        return {}
-    if type(payload) is not dict or len(payload) > 20:
-        raise DashboardError("请求参数格式不正确。")
-    if any(type(key) is not str or len(key) > 80 for key in payload):
-        raise DashboardError("请求参数格式不正确。")
-    return payload
-
-
-def _empty_payload(payload: Mapping[str, Any]) -> None:
-    if payload:
-        raise DashboardError("该操作不接受参数。")
-
-
-def _only_keys(payload: Mapping[str, Any], allowed: set[str]) -> None:
-    if set(payload) - allowed:
-        raise DashboardError("请求包含不支持的参数。")
-
-
-def _bounded_id(value: object, *, limit: int, label: str) -> str:
-    if (
-        type(value) is not str
-        or not value.strip()
-        or len(value) > limit
-        or any(ord(character) < 32 or ord(character) == 127 for character in value)
-    ):
-        raise DashboardError(f"{label}不正确。")
-    return value.strip()
-
-
-def _validated_local_attachment_path(value: object) -> str:
-    if (
-        type(value) is not str
-        or not value
-        or len(value) > 4096
-        or any(ord(character) < 32 or ord(character) == 127 for character in value)
-        # Windows treats "/" like "\", so "/\server\share" is UNC and "/\.\pipe" a device.
-        # On POSIX, however, a path such as "/\lecture-notes.md" is a valid absolute path.
-        or (
-            sys.platform == "win32"
-            and (
-                value.startswith("\\")
-                or (len(value) > 1 and value[0] in "\\/" and value[1] in "\\/")
-            )
-        )
-        or not Path(value).is_absolute()
-    ):
-        raise DashboardError("拖入文件路径无效，请改用回形针按钮选择文件。")
-    return value
-
-
-def _preset_id(value: object) -> str:
-    result = _bounded_id(value, limit=32, label="Agent preset")
-    if re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", result) is None:
-        raise DashboardError("Agent preset 不正确。")
-    return result
-
-
-def _source_id(payload: Mapping[str, Any]) -> str:
-    _only_keys(payload, {"source_id"})
-    return _bounded_id(payload.get("source_id"), limit=255, label="资源标识")
-
-
-def _target_node_id(payload: Mapping[str, Any]) -> str:
-    value = payload.get("target_node_id")
-    if (
-        type(value) is not str
-        or not value.strip()
-        or len(value) > 512
-        or any(ord(character) < 32 or ord(character) == 127 for character in value)
-    ):
-        raise DashboardError("目标目录标识不正确。")
-    return value.strip()
-
-
-def _message_kind(payload: Mapping[str, Any], *, allow_all: bool = True) -> str:
-    value = payload.get("kind", "all")
-    allowed = {"email", "announcement", "assignment"}
-    if allow_all:
-        allowed.add("all")
-    if type(value) is not str or value not in allowed:
-        raise DashboardError("消息筛选条件无效。")
-    return value
-
-
-def _source_ids(value: object) -> list[str]:
-    if type(value) is not list or not 1 <= len(value) <= 500:
-        raise DashboardError("消息标识列表不正确。")
-    result: list[str] = []
-    for source_id in value:
-        if (
-            type(source_id) is not str
-            or not source_id.strip()
-            or len(source_id) > 255
-            or any(ord(character) < 32 or ord(character) == 127 for character in source_id)
-        ):
-            raise DashboardError("消息标识列表不正确。")
-        normalized = source_id.strip()
-        if normalized not in result:
-            result.append(normalized)
-    return result
-
-
-def _transcript_id(value: object, label: str) -> str:
-    result = _bounded_id(value, limit=80, label=label)
-    if len(result) != 32 or any(character not in "0123456789abcdef" for character in result):
-        raise DashboardError(f"{label}不正确。")
-    return result
-
-
-def _artifact_id(value: object) -> str:
-    result = _bounded_id(value, limit=110, label="字幕工件标识")
-    if re.fullmatch(r"[0-9a-f]{32}:v2:[0-9a-f]{32}", result) is not None:
-        return result
-    job_id, separator, kind = result.partition(":")
-    if (
-        not separator
-        or len(job_id) != 32
-        or any(character not in "0123456789abcdef" for character in job_id)
-        or kind not in ARTIFACT_FILES
-    ):
-        raise DashboardError("字幕工件标识不正确。")
-    return result
-
-
-def _v2_artifact_id(value: object) -> str:
-    result = _artifact_id(value)
-    if re.fullmatch(r"[0-9a-f]{32}:v2:[0-9a-f]{32}", result) is None:
-        raise DashboardError("Phase1 工件标识不正确。")
-    return result
-
-
-def _positive_id(value: object, label: str) -> int:
-    if type(value) is not int or value <= 0 or value > 9_007_199_254_740_991:
-        raise DashboardError(f"{label}不正确。")
-    return value
-
-
-def _bounded_text(value: object, *, limit: int, label: str, allow_empty: bool = False) -> str:
-    if type(value) is not str or len(value) > limit or "\x00" in value:
-        raise DashboardError(f"{label}不正确。")
-    clean = value.strip()
-    if not allow_empty and not clean:
-        raise DashboardError(f"{label}不能为空。")
-    return clean
-
-
-def _safe_http_url(value: object) -> str:
-    url = _bounded_text(value, limit=4096, label="链接")
-    parsed = urlparse(url)
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
-        raise DashboardError("链接必须是有效的 HTTP 或 HTTPS 地址。")
-    return url
-
-
-def _remote_path(value: object, *, allow_root: bool = True) -> str:
-    if type(value) is not list or len(value) > 128:
-        raise DashboardError("云盘路径必须是分段数组。")
-    if not value and not allow_root:
-        raise DashboardError("云盘文件路径不能为空。")
-    parts: list[str] = []
-    for raw_part in value:
-        if type(raw_part) is not str:
-            raise DashboardError("云盘路径分段不正确。")
-        part = raw_part.strip()
-        if (
-            not part
-            or len(part) > 255
-            or part in {".", ".."}
-            or "/" in part
-            or "\\" in part
-            or any(ord(character) < 32 or ord(character) == 127 for character in part)
-        ):
-            raise DashboardError("云盘路径分段不正确。")
-        parts.append(part)
-    if len("/".join(parts)) > 2048:
-        raise DashboardError("云盘路径过长。")
-    return "/".join(parts)
-
-
-def _remote_segments(value: object, *, allow_root: bool = True) -> tuple[str, ...]:
-    joined = _remote_path(value, allow_root=allow_root)
-    return tuple(joined.split("/")) if joined else ()
-
-
-def _drive_entries(value: object) -> list[tuple[tuple[str, ...], bool]]:
-    if type(value) is not list or not 1 <= len(value) <= 200:
-        raise DashboardError("请选择 1 到 200 个云盘项目。")
-    result: list[tuple[tuple[str, ...], bool]] = []
-    seen: set[tuple[str, ...]] = set()
-    for entry in value:
-        if type(entry) is not dict or set(entry) - {"path", "is_directory"}:
-            raise DashboardError("云盘项目格式不正确。")
-        path = _remote_segments(entry.get("path"), allow_root=False)
-        is_directory = entry.get("is_directory", False)
-        if type(is_directory) is not bool:
-            raise DashboardError("云盘项目类型不正确。")
-        if path not in seen:
-            seen.add(path)
-            result.append((path, is_directory))
-    return result
-
-
-def _transfer_id(value: object) -> str | None:
-    if value is None:
-        return None
-    if type(value) is not str or re.fullmatch(r"[A-Za-z0-9_-]{8,64}", value) is None:
-        raise DashboardError("传输任务标识不正确。")
-    return value
-
-
 DRIVE_MAX_PENDING_UPLOADS = 2000
 
 
@@ -572,6 +381,8 @@ class DesktopBridge:
             "settings_ai_test": self._settings_ai_test,
             "speech_input": self._speech_input,
             "settings_asr_transcribe": self._settings_asr_transcribe,
+            "storage_status": lambda payload: self._without_payload(payload, service.storage_status),
+            "storage_cleanup": lambda payload: self._without_payload(payload, lambda: service.storage_status(clean=True)),
             "recording_asr_status": lambda payload: self._without_payload(payload, service.recording_asr_status),
             "recording_asr_jobs": self._recording_asr_jobs,
             "recording_asr_scan": self._recording_asr_scan,
@@ -987,6 +798,8 @@ class DesktopBridge:
                 "archive_root",
                 "auto_download_current_term",
                 "current_term_md_enabled",
+                "material_scope",
+                "original_policy",
                 "course_markdown_enabled",
                 "course_markdown_daily_calls",
                 "organize_by_category",
@@ -1069,6 +882,9 @@ class DesktopBridge:
                           dict(operation='transcription_request', action='task', task_id=task_id))
 
     def _initialize_recording_asr(self):
+        maintenance = getattr(self._service, "storage_maintenance", None)
+        if callable(maintenance) and isinstance(getattr(self._service, "local_projects_path", None), Path):
+            threading.Thread(target=maintenance, name="storage-maintenance", daemon=True).start()
         if self._service._effective_settings().asr_provider == 'sjtu':
             self._school_transcription()
         return self._service.start_recording_asr_sync()
@@ -1136,18 +952,25 @@ class DesktopBridge:
             raise DashboardError("录播转写任务数量限制不正确。")
         return self._service.recording_asr_jobs(limit=limit)
 
+    @staticmethod
+    def _validate_recording_scope(payload):
+        from sjtu_learning_assistant.local_settings import validate_material_scope
+        if payload.get('scope') is not None:
+            try:
+                validate_material_scope(payload['scope'])
+            except ValueError:
+                raise DashboardError("录播范围不正确。") from None
+
     def _recording_asr_scan(self, payload):
         _only_keys(payload, {'scope'})
-        if payload.get('scope') not in (None, 'current_term', 'all_unfinished'):
-            raise DashboardError('录播范围不正确。')
+        self._validate_recording_scope(payload)
         return self._service.recording_asr_scan(scope=payload.get('scope'))
 
     def _recording_asr_start(self, payload):
         _only_keys(payload, set(("consent", "scope")))
         if payload.get("consent") is not True:
             raise DashboardError("请先明确授权将全部未完成录播音频发送到语音识别接口。")
-        if payload.get("scope") not in (None, "current_term", "all_unfinished"):
-            raise DashboardError("录播范围不正确。")
+        self._validate_recording_scope(payload)
         if self._service._effective_settings().asr_provider == 'sjtu':
             self._school_transcription()
         return self._service.recording_asr_start(consent=True, scope=payload.get("scope"))
@@ -3389,6 +3212,10 @@ class _WindowsNativeDropWorker:
                     self.pending.get_nowait()
                 except thread_queue.Empty:
                     break
+            try:
+                self.pending.put_nowait(None)
+            except thread_queue.Full:
+                pass
             document = getattr(self.window, "_sjtu_drop_document", None)
             handler = getattr(self.window, "_sjtu_drop_handler", None)
             if document is not None and handler is not None:
@@ -3411,6 +3238,12 @@ class _WindowsNativeDropWorker:
                     delattr(self.window, name)
         if self.thread.is_alive() and threading.current_thread() is not self.thread:
             self.thread.join(timeout=1.0)
+        with self.lock:
+            while True:
+                try:
+                    self.pending.get_nowait()
+                except thread_queue.Empty:
+                    break
 
     def submit(self, script: str) -> bool:
         with self.lock:
@@ -3453,11 +3286,8 @@ class _WindowsNativeDropWorker:
                 if self.closed.wait(.25):
                     return
             while not _native_drop_cancelled(self.window):
-                try:
-                    script = self.pending.get(timeout=0.1)
-                except thread_queue.Empty:
-                    continue
-                if _native_drop_cancelled(self.window):
+                script = self.pending.get()
+                if script is None or _native_drop_cancelled(self.window):
                     return
                 try:
                     self.scripts.evaluate_js(script)
@@ -3678,6 +3508,9 @@ def _initialize_desktop_window(window: object) -> None:
     if isinstance(instance, DesktopInstance):
         instance.watch(lambda: restore_window(window))
     _enable_macos_window_material(window)
+    if sys.platform == "darwin":
+        from sjtu_learning_assistant.desktop_power import install_macos_occlusion
+        install_macos_occlusion(window)
     if not _MACOS_NATIVE_DROP_HOOK_INSTALLED:
         if sys.platform == "win32":
             if getattr(window, "_sjtu_native_drop_worker", None) is None:
@@ -4033,6 +3866,7 @@ def _run_desktop_app(instance: DesktopInstance) -> int:
         # after webview.start initializes the window on both macOS and Windows.
         window._sjtu_recording_asr_start = bridge._initialize_recording_asr
         start_options = {
+            "http_server": False,
             "debug": False,
             "private_mode": False,
             "storage_path": str(browser_storage_path),

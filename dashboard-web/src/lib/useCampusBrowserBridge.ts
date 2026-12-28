@@ -18,6 +18,7 @@ import {
   type CampusBrowserMode,
   presentCampusBrowser,
 } from "@/lib/campusBrowserWindow";
+import { uiClock } from "@/lib/uiClock";
 
 type Mount = Record<string, unknown> & { visible: boolean };
 let viewportRevision = 0;
@@ -283,14 +284,14 @@ export function useCampusBrowserBridge<
       }
     };
     void read();
-    const timer = window.setInterval(() => void read(), 1500);
+    const timer = uiClock.setInterval(() => void read(), 1500);
     const visibility = () => {
       if (!document.hidden) void read();
     };
     document.addEventListener("visibilitychange", visibility);
     return () => {
       controller.abort();
-      window.clearInterval(timer);
+      uiClock.clearInterval(timer);
       document.removeEventListener("visibilitychange", visibility);
     };
   }, [active, profile]);
@@ -330,7 +331,7 @@ export function useCampusBrowserBridge<
     visualViewport?.addEventListener("resize", schedule);
     visualViewport?.addEventListener("scroll", schedule);
     document.addEventListener("visibilitychange", schedule);
-    const heartbeat = window.setInterval(schedule, 1000);
+    const heartbeat = uiClock.setInterval(schedule, 1000);
     schedule();
     return () => {
       alive = false;
@@ -341,7 +342,7 @@ export function useCampusBrowserBridge<
       visualViewport?.removeEventListener("resize", schedule);
       visualViewport?.removeEventListener("scroll", schedule);
       document.removeEventListener("visibilitychange", schedule);
-      window.clearInterval(heartbeat);
+      uiClock.clearInterval(heartbeat);
       window.cancelAnimationFrame(frame);
       mount(false);
     };

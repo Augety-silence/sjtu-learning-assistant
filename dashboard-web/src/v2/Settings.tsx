@@ -74,7 +74,7 @@ const sections = [
     id: "archive-settings-title",
     label: "本地存储",
     icon: Archive,
-    keywords: "归档 文件 下载 整理 文件夹",
+    keywords: "归档 文件 下载 整理 文件夹 存储空间管理 清理 缓存 云盘 学期",
   },
   {
     id: "debug-feedback-title",

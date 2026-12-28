@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { BrowserLauncher } from "@/components/BrowserLauncher";
 import { ExternalNavigationGuard } from "@/components/ExternalNavigationGuard";
 import { InAppBrowserModal } from "@/components/InAppBrowserModal";
 import { openExternal, openExternalAssignment } from "@/lib/api";
@@ -199,6 +200,29 @@ describe("InAppBrowserModal", () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+  });
+
+  it("loads the browser once and preserves both initial link requests", async () => {
+    render(<BrowserLauncher />);
+    expect(bridgeCalls).toHaveLength(0);
+    const urls = [
+      "https://oc.sjtu.edu.cn/courses/1",
+      "https://oc.sjtu.edu.cn/courses/2",
+    ];
+    let opened: ReturnType<typeof openExternal>[] = [];
+    act(() => {
+      opened = urls.map((url) => openExternal(url));
+    });
+    await screen.findByRole("dialog", { name: "内置浏览器" });
+    expect((await Promise.all(opened)).map((result) => result.status)).toEqual([
+      "opened_builtin",
+      "opened_builtin",
+    ]);
+    expect(
+      bridgeCalls
+        .filter((c) => c.action === "campus_web_navigate")
+        .map((c) => c.payload.url),
+    ).toEqual(urls);
   });
 
   it("opens external links in a popped-up multi-tab built-in browser instead of system browser", async () => {

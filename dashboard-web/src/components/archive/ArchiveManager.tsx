@@ -7,7 +7,6 @@ import {
   Search,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-
 import { ArchiveDetailDrawer } from "@/components/archive/ArchiveDetailDrawer";
 import { ArchiveJobsPanel } from "@/components/archive/ArchiveJobsPanel";
 import { ArchiveStatusChip } from "@/components/archive/ArchiveStatusChip";
@@ -30,6 +29,7 @@ import type {
   ArchiveListItem,
   ArchiveVersion,
 } from "@/lib/types";
+import { uiClock } from "@/lib/uiClock";
 
 const PAGE_SIZE = 20;
 const SEARCH_DEBOUNCE_MS = 300;
@@ -171,8 +171,8 @@ export function ArchiveManager() {
   const hasRunningJob = jobs.some((job) => runningStatuses.has(job.status));
   useEffect(() => {
     if (!hasRunningJob) return;
-    const timer = window.setInterval(() => void loadJobs(true), 1500);
-    return () => window.clearInterval(timer);
+    const timer = uiClock.setInterval(() => void loadJobs(true), 1500);
+    return () => uiClock.clearInterval(timer);
   }, [hasRunningJob, loadJobs]);
 
   const visibleEntries = entries ?? [];

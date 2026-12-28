@@ -59,6 +59,7 @@ from sjtu_learning_assistant.sqlite_recovery import (
     prepare_sqlite_database,
     read_sqlite_schema_version,
     sqlite_backup_paths,
+    snapshot_database,
 )
 
 
@@ -143,11 +144,9 @@ def seed_all(engine) -> None:
 class SQLiteRecoveryTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.addCleanup(gc.collect)
         self.path = Path(self.temporary.name) / "app.db"
-
-    def tearDown(self) -> None:
-        gc.collect()
-        self.temporary.cleanup()
 
     def _write_value(self, value: str) -> None:
         engine = create_database_engine(default_sqlite_url(self.path))
@@ -198,7 +197,12 @@ class SQLiteRecoveryTests(unittest.TestCase):
             create_sqlite_backup(self.path)
 
         backups = sqlite_backup_paths(self.path)
-        self.assertEqual(["four", "three", "two"], [self._read_value(path) for path in backups])
+        values = []
+        for path in backups:
+            self.assertEqual(path.read_bytes()[:2], b"\x1f\x8b")
+            with snapshot_database(path) as raw:
+                values.append(self._read_value(raw))
+        self.assertEqual(["four", "three", "two"], values)
         self.assertTrue(all(check_sqlite_integrity(path, full=True) for path in backups))
 
     def test_corrupt_database_is_quarantined_and_latest_backup_restored(self) -> None:
@@ -307,13 +311,11 @@ class SQLiteRecoveryTests(unittest.TestCase):
 class SQLiteIntegrationTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
         self.path = Path(self.temporary.name) / "app.db"
         self.engine = create_database_engine(default_sqlite_url(self.path))
+        self.addCleanup(self.engine.dispose)
         bootstrap_sqlite(self.engine)
-
-    def tearDown(self) -> None:
-        self.engine.dispose()
-        self.temporary.cleanup()
 
     def test_schema_pragmas_and_sqlite_primary_keys(self) -> None:
         tables = set(inspect(self.engine).get_table_names())
@@ -446,17 +448,15 @@ class SQLiteIntegrationTests(unittest.TestCase):
 class SQLiteImportTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
         root = Path(self.temporary.name)
         self.source = create_database_engine(default_sqlite_url(root / "source.db"))
+        self.addCleanup(self.source.dispose)
         self.target = create_database_engine(default_sqlite_url(root / "target.db"))
+        self.addCleanup(self.target.dispose)
         bootstrap_sqlite(self.source)
         bootstrap_sqlite(self.target)
         seed_all(self.source)
-
-    def tearDown(self) -> None:
-        self.source.dispose()
-        self.target.dispose()
-        self.temporary.cleanup()
 
     def test_empty_database_import_preserves_values_and_reports_exact_counts(self) -> None:
         summary = import_postgres_data(self.target, source_engine=self.source)

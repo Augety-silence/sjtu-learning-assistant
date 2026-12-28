@@ -5,6 +5,7 @@ import { SettingsView } from "@/components/SettingsView";
 import {
   authorizeUnifiedKeychain,
   checkForUpdates,
+  cleanStorage,
   connectCanvasWeb,
   deleteCredential,
   exportDebugBundle,
@@ -110,6 +111,26 @@ vi.mock("@/lib/api", () => ({
   checkForUpdates: vi.fn(),
   connectCanvasWeb: vi.fn(),
   getSettings: vi.fn(),
+  getStorage: vi.fn(async () => ({
+    sizes: {
+      "recording-asr": 2048,
+      updates: 0,
+      data: 0,
+      "video-slides": 0,
+      "Knowledge Markdown": 0,
+    },
+    released: 0,
+  })),
+  cleanStorage: vi.fn(async () => ({
+    sizes: {
+      "recording-asr": 0,
+      updates: 0,
+      data: 0,
+      "video-slides": 0,
+      "Knowledge Markdown": 0,
+    },
+    released: 2048,
+  })),
   openExternal: vi.fn(),
   organizeArchive: vi.fn(),
   pickArchiveRoot: vi.fn(),
@@ -893,6 +914,15 @@ describe("SettingsView explicit archive entry", () => {
     vi.mocked(getSettings).mockResolvedValue(status);
   });
   afterEach(cleanup);
+  it("shows storage and cleans only on explicit request", async () => {
+    render(<SettingsView initialSection="archive-settings-title" />);
+    await screen.findByText("2.0 KiB");
+    expect(cleanStorage).not.toHaveBeenCalled();
+    expect(screen.getByText(/不影响已生成的知识库 Markdown/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "一键清理" }));
+    await screen.findByText(/已释放 2.0 KiB/);
+    expect(cleanStorage).toHaveBeenCalledTimes(1);
+  });
   it("passes the archive category through and exposes directory selection without opening account configuration", async () => {
     render(<SettingsView initialSection="archive-settings-title" />);
     await screen.findByRole("heading", { name: "归档偏好" });

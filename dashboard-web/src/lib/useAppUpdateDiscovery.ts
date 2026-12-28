@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { discoverUpdates } from "@/lib/api";
 import type { UpdateCheckResult } from "@/lib/types";
+import { uiClock } from "@/lib/uiClock";
 
 export const UPDATE_DISCOVERY_INTERVAL_MS = 4 * 60 * 60 * 1000;
 export const UPDATE_DISCOVERY_RETRY_MS = 5 * 60 * 1000;
@@ -85,11 +86,11 @@ export function useAppUpdateDiscovery() {
   useEffect(() => {
     mounted.current = true;
     let disposed = false;
-    let timer: ReturnType<typeof setTimeout>;
+    let timer: ReturnType<typeof uiClock.setTimeout>;
     const schedule = () => {
       if (disposed) return;
-      clearTimeout(timer);
-      timer = setTimeout(
+      uiClock.clearTimeout(timer);
+      timer = uiClock.setTimeout(
         check,
         Math.max(
           1000,
@@ -107,7 +108,7 @@ export function useAppUpdateDiscovery() {
     };
     reschedule.current = schedule;
     // 在 effect 完成后开始，StrictMode 的重复装卸不会重复发起请求。
-    timer = setTimeout(check, 0);
+    timer = uiClock.setTimeout(check, 0);
     window.addEventListener("focus", foreground);
     document.addEventListener("visibilitychange", foreground);
     return () => {
@@ -115,7 +116,7 @@ export function useAppUpdateDiscovery() {
       if (reschedule.current === schedule) reschedule.current = null;
       mounted.current = false;
       generation.current += 1;
-      clearTimeout(timer);
+      uiClock.clearTimeout(timer);
       request.current?.abort();
       window.removeEventListener("focus", foreground);
       document.removeEventListener("visibilitychange", foreground);

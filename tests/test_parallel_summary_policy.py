@@ -16,7 +16,7 @@ from sjtu_learning_assistant.knowledge_documents import DocumentCompiler, digest
 from sjtu_learning_assistant.knowledge_summary import SummaryCompiler, SUMMARY_PROMPT, validate_summary
 from sjtu_learning_assistant.local_settings import LocalSettings
 from sjtu_learning_assistant.summary_policy import summary_budget
-from sjtu_learning_assistant.transcript_service import TranscriptService
+from sjtu_learning_assistant.transcript_service import AIContext, TranscriptService
 
 
 class ParallelSummaryPolicyTests(unittest.TestCase):
@@ -123,11 +123,21 @@ class ParallelSummaryPolicyTests(unittest.TestCase):
 
     def test_transcript_pool_dispatches_different_lessons(self):
         with tempfile.TemporaryDirectory() as temp:
-            service = TranscriptService(Path(temp) / 'transcripts/v1', autostart_worker=False, notes_workers=4)
+            service = TranscriptService(
+                Path(temp) / 'transcripts/v1', autostart_worker=False, notes_workers=4,
+                notes_context_provider=lambda: AIContext(Mock(), 'test', 'local', True),
+            )
             gate = threading.Barrier(4)
             names = []
             for index in range(4):
-                (service.root / 'videos' / str(index)).mkdir()
+                directory = service.root / 'videos' / f'{index:032x}'
+                directory.mkdir()
+                raw = f'WEBVTT\n\n{index}'.encode()
+                (directory / 'raw.vtt').write_bytes(raw)
+                (directory / 'manifest.json').write_text(json.dumps({
+                    'status': 'completed', 'raw_sha256': hashlib.sha256(raw).hexdigest(),
+                    'artifacts': {'lesson': {'path': 'lesson.md'}},
+                }))
             def process(directory):
                 gate.wait(timeout=5)
                 names.append(directory.name)

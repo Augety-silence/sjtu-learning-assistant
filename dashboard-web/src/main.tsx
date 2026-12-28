@@ -2,16 +2,18 @@ import { MotionConfig } from "motion/react";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
+import { BrowserLauncher } from "./components/BrowserLauncher";
 import { ExternalNavigationGuard } from "./components/ExternalNavigationGuard";
-import { InAppBrowserModal } from "./components/InAppBrowserModal";
 import { ToastProvider } from "./components/Toast";
 import { Button } from "./components/ui/Button";
 import { installFocusModalityTracker } from "./lib/focusModality";
+import { installWindowVisibility } from "./lib/uiClock";
 import { readUIRelease } from "./lib/uiRelease";
 import "./productionStyles";
 
 document.documentElement.dataset.uiRelease = readUIRelease();
 installFocusModalityTracker();
+installWindowVisibility();
 
 // Last-resort boundary: without it, any render error unmounts the whole tree
 // and the desktop window is left blank with no way to recover. React 19
@@ -50,7 +52,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
         <ToastProvider>
           <App />
           <ExternalNavigationGuard />
-          <InAppBrowserModal />
+          <BrowserLauncher />
         </ToastProvider>
       </MotionConfig>
     </RootErrorBoundary>

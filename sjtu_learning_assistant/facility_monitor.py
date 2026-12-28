@@ -447,11 +447,33 @@ class FacilityMonitorService:
     def tick(self):
         with self._db() as db:
             tasks = [json.loads(row[0]) for row in db.execute('SELECT body FROM tasks')]
+        ran = False
         for task in tasks:
             if self.stop_event.is_set(): break
             if task['state'] in ACTIVE and task['next_check_at'] <= self._iso():
+                ran = True
                 try: self.check(task['id'], force=False)
                 except MonitorError: pass
+        if ran and not self.stop_event.is_set():
+            with self._db() as db:
+                tasks = [json.loads(row[0]) for row in db.execute('SELECT body FROM tasks')]
+        now = self.now().astimezone(TZ)
+        earliest = None
+        for task in tasks:
+            if task.get('state') not in ACTIVE:
+                continue
+            try:
+                due = dt.datetime.fromisoformat(str(task.get('next_check_at') or ''))
+                if due.tzinfo is None:
+                    due = due.replace(tzinfo=TZ)
+                delay = (due - now).total_seconds()
+            except ValueError:
+                delay = 1.0
+            if earliest is None or delay < earliest:
+                earliest = delay
+        if earliest is None:
+            return 60.0
+        return max(1.0, min(60.0, earliest))
 
     def start(self):
         with self.lock:
@@ -462,9 +484,11 @@ class FacilityMonitorService:
 
     def _run(self):
         while not self.stop_event.is_set():
-            try: self.tick()
-            except Exception: pass  # 任务错误保留状态，下个周期再查；不重发预约。
-            self.wake.wait(1); self.wake.clear()
+            self.wake.clear()
+            wait_seconds = 60.0
+            try: wait_seconds = float(self.tick() or 60.0)
+            except Exception: wait_seconds = 5.0  # 任务错误保留状态，下个周期再查；不重发预约。
+            self.wake.wait(wait_seconds)
 
     def close(self):
         self.stop_event.set(); self.wake.set()

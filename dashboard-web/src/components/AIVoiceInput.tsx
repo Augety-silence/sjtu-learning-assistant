@@ -6,6 +6,7 @@ import {
   startDictation,
   uploadDictation,
 } from "@/lib/api";
+import { uiClock } from "@/lib/uiClock";
 
 type Capture = {
   nativeId?: string;
@@ -118,10 +119,10 @@ export function AIVoiceInput({
   finishRef.current = finish;
   useEffect(() => {
     if (state !== "recording") return;
-    const timer = window.setInterval(() => setSeconds((n) => n + 1), 1000);
+    const timer = uiClock.setInterval(() => setSeconds((n) => n + 1), 1000);
     const limit = window.setTimeout(() => void finishRef.current(), 60_000);
     return () => {
-      window.clearInterval(timer);
+      uiClock.clearInterval(timer);
       window.clearTimeout(limit);
     };
   }, [state]);

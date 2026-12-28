@@ -26,11 +26,9 @@ NOW = datetime(2026, 9, 22, tzinfo=timezone.utc)
 class LocalSettingsTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.store = SettingsStore(self.root / "support" / "settings.json")
-
-    def tearDown(self) -> None:
-        self.temp.cleanup()
 
     def test_mail_resource_default_migration_and_strict_switch(self):
         self.store.path.parent.mkdir(parents=True, exist_ok=True)
@@ -80,6 +78,8 @@ class LocalSettingsTests(unittest.TestCase):
                 "auto_download_current_term",
                 "course_markdown_enabled",
                 "current_term_md_enabled",
+                "material_scope",
+                "original_policy",
                 "course_markdown_daily_calls",
                 "organize_by_category",
                 "ai_enabled",
@@ -269,9 +269,11 @@ class LocalSettingsTests(unittest.TestCase):
 class ArchiveOrganizerTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name) / "archive"
         self.root.mkdir()
         self.client = httpx.Client(base_url="https://oc.sjtu.edu.cn", trust_env=False)
+        self.addCleanup(self.client.close)
         self.service = ArchiveService(
             SimpleNamespace(),
             self.client,
@@ -282,10 +284,6 @@ class ArchiveOrganizerTests(unittest.TestCase):
         self.service._update_local_path = lambda source_id, target: self.updates.append(
             (source_id, target)
         )
-
-    def tearDown(self) -> None:
-        self.client.close()
-        self.temp.cleanup()
 
     def context(self, source: Path, *, source_id: str = "42", content: bytes = b"same") -> ArchiveFileContext:
         return ArchiveFileContext(
@@ -520,16 +518,14 @@ class ArchiveOrganizerTests(unittest.TestCase):
 class ActiveCourseScopeTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
         self.engine = create_engine(
             f"sqlite+pysqlite:///{Path(self.temp.name) / 'scope.db'}"
         )
+        self.addCleanup(self.engine.dispose)
         Base.metadata.create_all(self.engine)
         self.client = httpx.Client(base_url="https://oc.sjtu.edu.cn", trust_env=False)
-
-    def tearDown(self) -> None:
-        self.client.close()
-        self.engine.dispose()
-        self.temp.cleanup()
+        self.addCleanup(self.client.close)
 
     def test_recent_canvas_sync_scope_excludes_historical_courses(self) -> None:
         old_time = datetime(2025, 9, 1, tzinfo=timezone.utc)

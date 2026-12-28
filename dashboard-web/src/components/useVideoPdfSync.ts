@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { CourseVideoItem, SlidesPdfResult } from "@/components/VideosView";
 import { createBoundedReadPool } from "@/lib/boundedReadPool";
+import { uiClock } from "@/lib/uiClock";
 
 /** Quiet, bounded, selected-video sync. Backend persists validated page checkpoints. */
 export function useVideoPdfSync(
@@ -89,7 +90,7 @@ export function useVideoPdfSync(
             reason instanceof Error ? reason.message : "课件同步暂未完成。",
           );
           if (++attempts < 3)
-            timer = window.setTimeout(() => void sync(), 30000);
+            timer = uiClock.setTimeout(() => void sync(), 30000);
         }
       } finally {
         if (active) setBusy(false);
@@ -99,7 +100,7 @@ export function useVideoPdfSync(
     return () => {
       active = false;
       controller.abort();
-      window.clearTimeout(timer);
+      uiClock.clearTimeout(timer);
     };
   }, [enabled, key, retry, Boolean(create), video?.supportsSlidesPdf]);
   return {

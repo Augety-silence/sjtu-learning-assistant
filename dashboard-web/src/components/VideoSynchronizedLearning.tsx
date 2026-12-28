@@ -10,6 +10,7 @@ import {
 } from "@/components/TranscriptPhase1Panels";
 import type { CourseVideoItem } from "@/components/VideosView";
 import type { TranscriptProcessingState } from "@/lib/types";
+import { uiClock } from "@/lib/uiClock";
 
 export interface VideoPlaybackPosition {
   positionSeconds: number;
@@ -199,7 +200,7 @@ export function VideoSynchronizedLearning({
           loaded.isProcessing ??
           (loaded.status === "processing" || refreshingRef.current)
         ) {
-          timer = window.setTimeout(() => {
+          timer = uiClock.setTimeout(() => {
             if (visibleRef.current) void load();
           }, 5000);
         }
@@ -215,7 +216,7 @@ export function VideoSynchronizedLearning({
     return () => {
       controller.abort();
       generationRef.current += 1;
-      window.clearTimeout(timer);
+      uiClock.clearTimeout(timer);
     };
   }, [attempt, courseId, revision, video.id]);
   const visible = sourceId === video.id ? result : undefined;

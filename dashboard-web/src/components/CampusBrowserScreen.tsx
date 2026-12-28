@@ -23,6 +23,7 @@ import {
   type CampusBrowserMode,
   presentCampusBrowser,
 } from "@/lib/campusBrowserWindow";
+import { uiClock } from "@/lib/uiClock";
 import { useModalFocus } from "@/lib/useModalFocus";
 import "./CampusBrowserScreen.css";
 
@@ -339,13 +340,13 @@ export function CampusBrowserScreen({
     mutations.observe(document.body, { childList: true, subtree: true });
     window.addEventListener("resize", update);
     document.addEventListener("visibilitychange", update);
-    const timer = window.setInterval(update, 1500);
+    const timer = uiClock.setInterval(update, 1500);
     update();
     return () => {
       active = false;
       observer.disconnect();
       mutations.disconnect();
-      window.clearInterval(timer);
+      uiClock.clearInterval(timer);
       window.removeEventListener("resize", update);
       document.removeEventListener("visibilitychange", update);
       void mount(false);
@@ -364,7 +365,7 @@ export function CampusBrowserScreen({
     let active = true;
     let polling = false;
     const poll = async () => {
-      if (polling) return;
+      if (polling || document.hidden) return;
       polling = true;
       try {
         const status = await invoke<CampusSessionStatus>(
@@ -410,11 +411,16 @@ export function CampusBrowserScreen({
         polling = false;
       }
     };
-    const timer = window.setInterval(() => void poll(), 1500);
+    const timer = uiClock.setInterval(() => void poll(), 1500);
+    const onVisibility = () => {
+      if (!document.hidden) void poll();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     void poll();
     return () => {
       active = false;
-      window.clearInterval(timer);
+      uiClock.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [
     started,
@@ -431,7 +437,7 @@ export function CampusBrowserScreen({
     let polling = false;
     let attempted: number | undefined | null = null;
     const poll = async () => {
-      if (polling) return;
+      if (polling || document.hidden) return;
       polling = true;
       try {
         if (oauth) {
@@ -502,11 +508,16 @@ export function CampusBrowserScreen({
         if (active) setConnecting(false);
       }
     };
-    const timer = window.setInterval(() => void poll(), 1500);
+    const timer = uiClock.setInterval(() => void poll(), 1500);
+    const onVisibility = () => {
+      if (!document.hidden) void poll();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     void poll();
     return () => {
       active = false;
-      window.clearInterval(timer);
+      uiClock.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [
     started,

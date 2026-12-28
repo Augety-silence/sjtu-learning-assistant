@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getCourseMarkdownStatus } from "@/lib/api";
 import type { CourseMarkdownStatus } from "@/lib/types";
+import { uiClock } from "@/lib/uiClock";
 
 /** 轮询轻量状态，只在目录变化时回读；串行等待，空闲不扫描知识文件。 */
 export function useKnowledgeCatalogRefresh(
@@ -16,7 +17,7 @@ export function useKnowledgeCatalogRefresh(
     let disposed = false;
     let pending = false;
     let processing = false;
-    let timer: ReturnType<typeof setTimeout>;
+    let timer: ReturnType<typeof uiClock.setTimeout>;
     const finishedSync = wasSyncing.current && !syncing;
     let firstCheck = true;
     wasSyncing.current = syncing;
@@ -55,21 +56,21 @@ export function useKnowledgeCatalogRefresh(
         firstCheck = false;
         pending = false;
         if (!disposed && (syncing || processing))
-          timer = setTimeout(() => void check(), 5000);
+          timer = uiClock.setTimeout(() => void check(), 5000);
       }
     };
     const foreground = () => {
       if (!document.hidden) {
-        clearTimeout(timer);
+        uiClock.clearTimeout(timer);
         void check(true);
       }
     };
-    timer = setTimeout(() => void check(), 0);
+    timer = uiClock.setTimeout(() => void check(), 0);
     window.addEventListener("focus", foreground);
     document.addEventListener("visibilitychange", foreground);
     return () => {
       disposed = true;
-      clearTimeout(timer);
+      uiClock.clearTimeout(timer);
       window.removeEventListener("focus", foreground);
       document.removeEventListener("visibilitychange", foreground);
     };

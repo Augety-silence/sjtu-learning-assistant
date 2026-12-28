@@ -2,6 +2,7 @@ import { Plus, RefreshCw, Save } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useToast } from "@/components/Toast";
 import { invoke } from "@/lib/api";
+import { uiClock } from "@/lib/uiClock";
 import { V2DatePicker } from "@/v2/DatePicker";
 import { V2Button } from "@/v2/primitives";
 import {
@@ -140,8 +141,8 @@ function CampusMonitorPanel({
   useEffect(() => {
     if (!active) return;
     void load(true);
-    const timer = window.setInterval(() => void load(), 10000);
-    return () => window.clearInterval(timer);
+    const timer = uiClock.setInterval(() => void load(), 10000);
+    return () => uiClock.clearInterval(timer);
   }, [active, load]);
   useEffect(() => {
     setGrant(false);

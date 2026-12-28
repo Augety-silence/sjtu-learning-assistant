@@ -7,35 +7,24 @@ import {
   useRef,
   useState,
 } from "react";
-import { AIChatView } from "@/components/AIChatView";
 import { AITaskNotifications } from "@/components/AITaskNotifications";
 import { AppShell } from "@/components/AppShell";
 import { AppUpdateNotice } from "@/components/AppUpdateNotice";
-import {
-  AssignmentsView,
-  type AssignmentTarget,
-} from "@/components/AssignmentsView";
+import type { AssignmentTarget } from "@/components/AssignmentsView";
 import type { CalendarEventItem } from "@/components/CalendarView";
-import { CampusWebView } from "@/components/CampusWebView";
 import { CampusWorkspace } from "@/components/CampusWorkspace";
-import { CloudDriveView } from "@/components/CloudDriveView";
-import { CourseMaterialsView } from "@/components/CourseMaterialsView";
 import { DeadlinesView } from "@/components/DeadlinesView";
 import { FacilityMonitorAlerts } from "@/components/FacilityMonitorAlerts";
-import { KnowledgeCompilerView } from "@/components/KnowledgeCompilerView";
+import { lazyView } from "@/components/lazyView";
 import { MarketSetupDialog } from "@/components/MarketSetupDialog";
-import { MessagesView } from "@/components/MessagesView";
-import { OnboardingWorkspace } from "@/components/OnboardingWorkspace";
 import { OverviewView } from "@/components/OverviewView";
 import { RetainedView } from "@/components/RetainedView";
-import { ScheduleView } from "@/components/ScheduleView";
-import { SettingsView } from "@/components/SettingsView";
 import type { SidebarAIRequest } from "@/components/SidebarAssistant";
 import { StartupGuide } from "@/components/StartupGuide";
 import { useToast } from "@/components/Toast";
 import { Button } from "@/components/ui/Button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/Tabs";
-import { type CourseVideoItem, VideosView } from "@/components/VideosView";
+import type { CourseVideoItem } from "@/components/VideosView";
 import { WorkspaceTransition } from "@/components/WorkspaceTransition";
 import { explainAIReadiness, getAICapabilities } from "@/lib/aiCapabilities";
 import { type AIComposerDraft, AIComposerDraftContext } from "@/lib/aiDrafts";
@@ -85,9 +74,58 @@ import type {
   TranscriptJob,
   ViewName,
 } from "@/lib/types";
+import { uiClock } from "@/lib/uiClock";
 import { useAIBackgroundTasks } from "@/lib/useAIBackgroundTasks";
 import { useAppUpdateDiscovery } from "@/lib/useAppUpdateDiscovery";
 import { useStartupGuide } from "@/lib/useStartupGuide";
+
+const AIChatView = lazyView(() =>
+  import("@/components/AIChatView").then((m) => m.AIChatView),
+);
+const VideosView = lazyView(
+  () => import("@/components/VideosView").then((m) => m.VideosView),
+  <section
+    className="video-workbench"
+    data-state="loading"
+    aria-label="课程视频学习工作台"
+    aria-busy="true"
+  >
+    <div role="status" className="state-box">
+      正在准备视频工作台
+    </div>
+  </section>,
+);
+const SettingsView = lazyView(() =>
+  import("@/components/SettingsView").then((m) => m.SettingsView),
+);
+const CloudDriveView = lazyView(() =>
+  import("@/components/CloudDriveView").then((m) => m.CloudDriveView),
+);
+const KnowledgeCompilerView = lazyView(() =>
+  import("@/components/KnowledgeCompilerView").then(
+    (m) => m.KnowledgeCompilerView,
+  ),
+);
+const OnboardingWorkspace = lazyView(() =>
+  import("@/components/OnboardingWorkspace").then((m) => m.OnboardingWorkspace),
+);
+const AssignmentsView = lazyView<
+  NonNullable<
+    Parameters<typeof import("@/components/AssignmentsView").AssignmentsView>[0]
+  >
+>(() => import("@/components/AssignmentsView").then((m) => m.AssignmentsView));
+const CourseMaterialsView = lazyView(() =>
+  import("@/components/CourseMaterialsView").then((m) => m.CourseMaterialsView),
+);
+const MessagesView = lazyView(() =>
+  import("@/components/MessagesView").then((m) => m.MessagesView),
+);
+const CampusWebView = lazyView(() =>
+  import("@/components/CampusWebView").then((m) => m.CampusWebView),
+);
+const ScheduleView = lazyView(() =>
+  import("@/components/ScheduleView").then((m) => m.ScheduleView),
+);
 
 const views: ViewName[] = [
   "overview",
@@ -619,13 +657,13 @@ function VideosAdapter({
       }
     };
     void refresh();
-    const timer = window.setInterval(() => void refresh(), 2500);
+    const timer = uiClock.setInterval(() => void refresh(), 2500);
     const onVisibilityChange = () => void refresh(true);
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       active = false;
       controller.abort();
-      window.clearInterval(timer);
+      uiClock.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [courseId, readRequest, taskRetry]);
@@ -1332,14 +1370,14 @@ export default function App() {
       }
     };
     void refresh();
-    const timer = window.setInterval(
+    const timer = uiClock.setInterval(
       () => void refresh(),
-      syncRequested || syncStatus?.status === "syncing" ? 1200 : 5000,
+      syncRequested || syncStatus?.status === "syncing" ? 1200 : 20000,
     );
     document.addEventListener("visibilitychange", refresh);
     return () => {
       active = false;
-      window.clearInterval(timer);
+      uiClock.clearInterval(timer);
       document.removeEventListener("visibilitychange", refresh);
     };
   }, [loadStatus, syncRequested, syncStatus?.status]);

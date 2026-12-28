@@ -14,6 +14,7 @@ import type {
   RecordingASRStatus,
   SettingsStatus,
 } from "@/lib/types";
+import { uiClock } from "@/lib/uiClock";
 
 const labels: Record<string, string> = {
   completed: "MD完成/人工未校对",
@@ -53,7 +54,7 @@ export function RecordingASRPanel({
   const [state, setState] = useState<RecordingASRStatus | null>(null);
   const [jobs, setJobs] = useState<RecordingASRJobs>({ items: [] });
   const [consent, setConsent] = useState(false);
-  const [scope, setScope] = useState<"current_term" | "all_unfinished">(
+  const [scope, setScope] = useState(
     settings.recording_asr_scope ?? "current_term",
   );
   const [busy, setBusy] = useState("");
@@ -62,7 +63,7 @@ export function RecordingASRPanel({
   useEffect(() => {
     if (!active) return;
     let cancelled = false;
-    let timer: ReturnType<typeof setTimeout>;
+    let timer: ReturnType<typeof uiClock.setTimeout>;
     const poll = async () => {
       try {
         const next = await getRecordingASRStatus();
@@ -77,13 +78,13 @@ export function RecordingASRPanel({
         if (!cancelled)
           setError(reason instanceof Error ? reason.message : "进度读取失败");
       } finally {
-        if (!cancelled) timer = setTimeout(() => void poll(), 3000);
+        if (!cancelled) timer = uiClock.setTimeout(() => void poll(), 3000);
       }
     };
     void poll();
     return () => {
       cancelled = true;
-      clearTimeout(timer);
+      uiClock.clearTimeout(timer);
     };
   }, [active, revision]);
   const run = async (
@@ -101,6 +102,13 @@ export function RecordingASRPanel({
       setBusy("");
     }
   };
+  const scopeName =
+    scope === "current_term"
+      ? "本学期"
+      : scope === "all_unfinished"
+        ? "全部学期"
+        : (settings.material_terms?.find((t) => t.id === scope)?.name ??
+          "所选学期");
   const scopeChanged =
     scope !== (state?.scope ?? settings.recording_asr_scope ?? "current_term");
   const enabled =
@@ -141,6 +149,11 @@ export function RecordingASRPanel({
           }}
         >
           <option value="current_term">本学期无字幕录播</option>
+          {settings.material_terms?.map((term) => (
+            <option key={term.id} value={term.id}>
+              {term.name}无字幕录播
+            </option>
+          ))}
           <option value="all_unfinished">全部学期无字幕录播</option>
         </select>
       </label>
@@ -152,7 +165,7 @@ export function RecordingASRPanel({
             onChange={(e) => setConsent(e.target.checked)}
             disabled={Boolean(busy)}
           />
-          我同意将{scope === "current_term" ? "本学期" : "全部学期"}
+          我同意将{scopeName}
           无字幕且未完成转写的录播音频发送至已保存的
           {schoolProvider ? "交大转录" : "语音接口"}。
         </label>
@@ -174,8 +187,8 @@ export function RecordingASRPanel({
               if (
                 window.confirm(
                   schoolProvider
-                    ? `将${scope === "current_term" ? "本学期" : "全部学期"}无字幕录播发送至交大转录。软件重启后自动接续，手动暂停会保留。确认开始？`
-                    : `将${scope === "current_term" ? "本学期" : "全部学期"}无字幕录播音频发送到 ${settings.asr_endpoint}，模型 ${settings.asr_model}，可能产生费用。授权后持续处理并在下次启动继续，直到暂停。确认开始？`,
+                    ? `将${scopeName}无字幕录播发送至交大转录。软件重启后自动接续，手动暂停会保留。确认开始？`
+                    : `将${scopeName}无字幕录播音频发送到 ${settings.asr_endpoint}，模型 ${settings.asr_model}，可能产生费用。授权后持续处理并在下次启动继续，直到暂停。确认开始？`,
                 )
               )
                 void run("start", () => startRecordingASR(true, scope));

@@ -16,6 +16,7 @@ import {
 } from "@/components/AIExecutionTools";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import type { AIAgentLiveStatus, AIAgentTrace, AIToolRun } from "@/lib/types";
+import { uiClock } from "@/lib/uiClock";
 
 export { ExecutionNote } from "@/components/AIExecutionNote";
 export { TraceRun } from "@/components/AIExecutionToolCard";
@@ -52,8 +53,8 @@ function useElapsed(startedAt: number | null, active: boolean) {
   useEffect(() => {
     if (!active || startedAt === null) return;
     setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
+    const timer = uiClock.setInterval(() => setNow(Date.now()), 1000);
+    return () => uiClock.clearInterval(timer);
   }, [active, startedAt]);
   if (startedAt === null) return null;
   return Math.max(0, now - startedAt);

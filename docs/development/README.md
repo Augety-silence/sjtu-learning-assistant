@@ -11,6 +11,8 @@ python3 -m pip install -r requirements-dev.txt
 python3 -m pytest -vv tests
 ```
 
+Windows 的 GitHub Actions 全量测试默认使用最多 4 个 pytest-xdist 进程。原生窗口、凭据和打包等共享资源测试集中在同一个进程，其余用例按文件分配。指定测试文件时仍串行执行。本地可以设置环境变量 `SJTU_TEST_WORKERS=4` 复现全量调度，显式传入 `-n 0` 可禁用并行。
+
 ### 前端测试、Lint 与构建
 
 ```bash

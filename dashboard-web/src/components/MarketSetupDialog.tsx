@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { ExtensionConfigDialog } from "@/components/ExtensionConfigDialog";
 import { Button } from "@/components/ui/Button";
 import { invoke } from "@/lib/api";
+import { uiClock } from "@/lib/uiClock";
 
 type Request = { kind: "mcp" | "skill"; id: string };
 type Field = {
@@ -92,20 +93,20 @@ export function MarketSetupDialog({
         reading = false;
       }
     };
-    const interval = window.setInterval(() => {
+    const interval = uiClock.setInterval(() => {
       void poll();
     }, 2000);
     void poll();
     return () => {
       alive.current = false;
-      window.clearInterval(interval);
+      uiClock.clearInterval(interval);
       onActiveChange?.(false);
     };
   }, [onActiveChange]);
   useEffect(() => {
     if (!job || job.status !== "waiting_login") return;
     let stopped = false;
-    const interval = window.setInterval(() => {
+    const interval = uiClock.setInterval(() => {
       void invoke<Job>("market_oauth_status", { jobId: job.jobId })
         .then((value) => {
           if (!stopped) {
@@ -119,7 +120,7 @@ export function MarketSetupDialog({
     }, 1500);
     return () => {
       stopped = true;
-      window.clearInterval(interval);
+      uiClock.clearInterval(interval);
     };
   }, [job]);
   const close = () => {

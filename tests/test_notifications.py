@@ -383,6 +383,11 @@ class NotificationServiceTests(unittest.TestCase):
 
 
 class NotificationCliTests(unittest.TestCase):
+    def setUp(self):
+        # CLI unit tests must never use the desktop user's active OAuth session.
+        self.enterContext(patch("sjtu_learning_assistant.jaccount_content.sync_jaccount_if_connected",
+                                return_value={"state": "not_connected"}))
+
     def test_sync_parser_supports_archive_options(self) -> None:
         args = sync_data_to_db.parse_args(
             [
@@ -436,6 +441,20 @@ class NotificationCliTests(unittest.TestCase):
             skipped_course_ids=(),
         )
         get_ai_api_key.assert_not_called()
+
+    def test_streaming_worker_owns_automatic_downloads(self):
+        engine = SimpleNamespace(dispose=lambda: None)
+        settings = SimpleNamespace(archive_root="/tmp/SJTU Archive", auto_download_current_term=True,
+                                   current_term_md_enabled=True, canvas_skipped_course_ids=(),
+                                   organize_by_category=True, ai_enabled=False, ai_key_saved=False)
+        with (
+            patch.object(sync_data_to_db.SettingsStore, "resolve", return_value=settings),
+            patch.object(sync_data_to_db, "create_database_engine", return_value=engine),
+            patch.object(sync_data_to_db, "check_database", return_value=SimpleNamespace(database="test", server_version="16")),
+            patch.object(sync_data_to_db, "sync_canvas") as sync_canvas,
+        ):
+            self.assertEqual(0, sync_data_to_db.main(["--canvas-only"]))
+        self.assertFalse(sync_canvas.call_args.kwargs["download"])
 
     def test_sync_main_propagates_no_download(self) -> None:
         engine = SimpleNamespace(dispose=lambda: None)

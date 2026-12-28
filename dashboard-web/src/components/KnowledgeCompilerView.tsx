@@ -2,10 +2,18 @@ import { CloudUpload, Settings2 } from "lucide-react";
 import { useState } from "react";
 import { CompiledKnowledgeBrowser } from "@/components/CompiledKnowledgeBrowser";
 import { CourseMarkdownSyncPanel } from "@/components/CourseMarkdownSyncPanel";
-import { CourseWikiBrowser } from "@/components/CourseWikiBrowser";
 import { ExtensionConfigDialog } from "@/components/ExtensionConfigDialog";
 import { KnowledgeCloudBackupPanel } from "@/components/KnowledgeCloudBackupPanel";
+import { lazyView } from "@/components/lazyView";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/ui";
+
+const CourseWikiBrowser = lazyView<
+  NonNullable<
+    Parameters<
+      typeof import("@/components/CourseWikiBrowser").CourseWikiBrowser
+    >[0]
+  >
+>(() => import("./CourseWikiBrowser").then((m) => m.CourseWikiBrowser));
 
 export function KnowledgeCompilerView({
   syncing = false,

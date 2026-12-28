@@ -15,11 +15,13 @@ import { Button } from "@/components/ui/Button";
 import { invoke, openExternal } from "@/lib/api";
 import { type CampusBrowserCapability } from "@/lib/campusBrowserPresentation";
 import {
+  type BuiltInBrowserHandler,
   type BuiltInBrowserRequest,
   registerBuiltInBrowserHandler,
   runWithSystemBrowser,
 } from "@/lib/inAppBrowser";
 import { isHttpsUrl } from "@/lib/messageHtml";
+import { uiClock } from "@/lib/uiClock";
 import { useModalFocus } from "@/lib/useModalFocus";
 import "./in-app-browser.css";
 
@@ -150,7 +152,11 @@ function hasHigherModalLayer(layer: HTMLElement | null): boolean {
   return false;
 }
 
-export function InAppBrowserModal() {
+export function InAppBrowserModal({
+  onReady,
+}: {
+  onReady?: (handler: BuiltInBrowserHandler) => void;
+}) {
   const [open, setOpen] = useState(false);
   const [tabs, setTabs] = useState<BrowserTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
@@ -436,10 +442,11 @@ export function InAppBrowserModal() {
     [commitTabs, reclaimOrphanedTabs],
   );
 
-  useEffect(
-    () => registerBuiltInBrowserHandler(openNewUrlTab),
-    [openNewUrlTab],
-  );
+  useEffect(() => {
+    const unregister = registerBuiltInBrowserHandler(openNewUrlTab);
+    onReady?.(openNewUrlTab);
+    return unregister;
+  }, [openNewUrlTab, onReady]);
 
   const createBlankTab = useCallback(() => {
     if (tabsRef.current.length >= MAX_TABS) {
@@ -655,11 +662,11 @@ export function InAppBrowserModal() {
         polling = false;
       }
     };
-    const timer = window.setInterval(() => void poll(), 1200);
+    const timer = uiClock.setInterval(() => void poll(), 1200);
     void poll();
     return () => {
       active = false;
-      window.clearInterval(timer);
+      uiClock.clearInterval(timer);
     };
   }, [open, tabs.length > 0, commitTabs, openNewUrlTab, reclaimOrphanedTabs]);
 
@@ -750,7 +757,7 @@ export function InAppBrowserModal() {
     });
     window.addEventListener("resize", schedule);
     document.addEventListener("visibilitychange", schedule);
-    const heartbeat = window.setInterval(() => syncMount(true), 1000);
+    const heartbeat = uiClock.setInterval(() => syncMount(true), 1000);
     schedule();
     return () => {
       alive = false;
@@ -759,7 +766,7 @@ export function InAppBrowserModal() {
       mutations.disconnect();
       window.removeEventListener("resize", schedule);
       document.removeEventListener("visibilitychange", schedule);
-      window.clearInterval(heartbeat);
+      uiClock.clearInterval(heartbeat);
       syncMount(false);
     };
   }, [activeCanMount, activeTab?.id, hideNativeTab]);

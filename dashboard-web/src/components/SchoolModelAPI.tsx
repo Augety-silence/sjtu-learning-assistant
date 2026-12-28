@@ -4,6 +4,7 @@ import { getSettings, invoke, openExternal } from "@/lib/api";
 import { createBoundedReadPool } from "@/lib/boundedReadPool";
 import { runWithSystemBrowser } from "@/lib/inAppBrowser";
 import type { SettingsStatus } from "@/lib/types";
+import { uiClock } from "@/lib/uiClock";
 
 const statusReads = createBoundedReadPool();
 
@@ -166,7 +167,7 @@ export function SchoolModelAPI({
     if (!importing) return;
     const controller = new AbortController();
     let pending = false;
-    const timer = window.setInterval(() => {
+    const timer = uiClock.setInterval(() => {
       if (pending) return;
       pending = true;
       void readStatus(
@@ -178,7 +179,7 @@ export function SchoolModelAPI({
     }, 1000);
     return () => {
       controller.abort();
-      window.clearInterval(timer);
+      uiClock.clearInterval(timer);
     };
   }, [importing, readStatus]);
 

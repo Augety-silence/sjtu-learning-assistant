@@ -24,6 +24,7 @@ import type {
   KnowledgeCloudJobStatus,
   KnowledgeCloudRestoreJobResult,
 } from "@/lib/types";
+import { uiClock } from "@/lib/uiClock";
 
 const POLL_INTERVAL_MS = 800;
 
@@ -286,10 +287,10 @@ export function KnowledgeCloudBackupPanel() {
 
   useEffect(() => {
     if (!anyRunning) return;
-    const timer = window.setInterval(() => {
+    const timer = uiClock.setInterval(() => {
       void load(false, { silent: true });
     }, POLL_INTERVAL_MS);
-    return () => window.clearInterval(timer);
+    return () => uiClock.clearInterval(timer);
   }, [anyRunning, load]);
 
   if (!status && loadError) {

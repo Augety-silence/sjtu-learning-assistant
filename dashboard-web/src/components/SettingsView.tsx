@@ -87,6 +87,7 @@ import type {
 } from "@/lib/types";
 import { useModalFocus } from "@/lib/useModalFocus";
 import { V2SettingsSurface } from "@/v2/Settings";
+import { StorageManagement } from "./StorageManagement";
 
 const AI_MODELS = [
   "deepseek-chat",
@@ -303,6 +304,9 @@ export function SettingsView({
       Pick<
         SettingsStatus,
         | "auto_download_current_term"
+        | "current_term_md_enabled"
+        | "material_scope"
+        | "original_policy"
         | "canvas_skipped_course_ids"
         | "organize_by_category"
         | "mail_account"
@@ -984,11 +988,74 @@ export function SettingsView({
             label="自动下载本学期资料"
             description="Canvas 同步后下载最近 active 课程资料。"
             checked={status.auto_download_current_term}
-            disabled={Boolean(busy)}
+            disabled={Boolean(busy) || Boolean(status.current_term_md_enabled)}
             onChange={(checked) =>
               void update({ auto_download_current_term: checked })
             }
           />
+          <ToggleRow
+            label="逐个拉取并生成知识稿"
+            description="启用后关闭上方批量下载。每次处理一份资料，与录播共享 1 GiB 临时空间。低电量时暂停新下载。"
+            checked={Boolean(status.current_term_md_enabled)}
+            disabled={Boolean(busy)}
+            onChange={(checked) =>
+              void update({
+                current_term_md_enabled: checked,
+                ...(checked ? { auto_download_current_term: false } : {}),
+              })
+            }
+          />
+          <label className="settings-row">
+            <strong>Canvas 资料范围</strong>
+            <select
+              value={status.material_scope ?? "current_term"}
+              disabled={Boolean(busy)}
+              onChange={(e) => void update({ material_scope: e.target.value })}
+            >
+              <option value="current_term">当前学期</option>
+              {status.material_terms?.map((term) => (
+                <option key={term.id} value={term.id}>
+                  {term.name}
+                </option>
+              ))}
+              <option value="all_unfinished">全部未转录资料</option>
+            </select>
+          </label>
+          <label className="settings-row">
+            <div>
+              <strong>处理后保留的原件</strong>
+              <span>
+                适用于新拉取的资料和录播。录播范围和授权在语音识别设置中单独管理。
+              </span>
+              {(status.original_policy ?? "knowledge") === "knowledge" && (
+                <span>
+                  仅收录文字。图片及附件可随原件重新下载，无法提取文字时保留临时文件。
+                </span>
+              )}
+              {status.original_policy === "cloud" && (
+                <span>将原件上传到交大云盘，回读校验通过后删除临时副本。</span>
+              )}
+            </div>
+            <select
+              value={status.original_policy ?? "knowledge"}
+              disabled={Boolean(busy)}
+              onChange={(e) => {
+                const policy = e.target
+                  .value as SettingsStatus["original_policy"];
+                if (
+                  policy !== "cloud" ||
+                  window.confirm(
+                    "将后续拉取的 Canvas 资料和已授权录播原件上传到交大云盘，回读校验后删除临时副本。确认启用？",
+                  )
+                )
+                  void update({ original_policy: policy });
+              }}
+            >
+              <option value="knowledge">仅留知识稿（推荐）</option>
+              <option value="cloud">转存交大云盘</option>
+              <option value="local">保留本地原件</option>
+            </select>
+          </label>
           <ToggleRow
             label="按类别整理"
             description="开启后按类别整理；关闭后保留 Canvas 文件夹层级和名称。"
@@ -1030,6 +1097,7 @@ export function SettingsView({
                 : "整理全部已下载课程，课程知识库同步更新；保留人工分类。"}
           </span>
         </div>
+        <StorageManagement />
       </section>
 
       <section

@@ -2,6 +2,7 @@ import { ChevronDown } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AIFloatingMenu } from "@/components/AIFloatingMenu";
 import { invoke } from "@/lib/api";
+import { uiClock } from "@/lib/uiClock";
 import type { PersonalEvent } from "./calendarData";
 import { V2Button } from "./primitives";
 
@@ -130,12 +131,12 @@ export function useNativeCalendar(month: Date) {
       }
     };
     void load();
-    const timer = window.setInterval(() => void load(), 5000);
+    const timer = uiClock.setInterval(() => void load(), 30000);
     window.addEventListener("focus", load);
     document.addEventListener("visibilitychange", load);
     return () => {
       ++generation.current;
-      window.clearInterval(timer);
+      uiClock.clearInterval(timer);
       window.removeEventListener("focus", load);
       document.removeEventListener("visibilitychange", load);
     };

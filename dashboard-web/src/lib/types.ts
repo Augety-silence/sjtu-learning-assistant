@@ -634,7 +634,10 @@ export interface SettingsStatus {
   asr_provider?: "siliconflow" | "sjtu";
   recording_asr_enabled?: boolean;
   recording_asr_paused?: boolean;
-  recording_asr_scope?: "all_unfinished" | "current_term";
+  recording_asr_scope?: string;
+  material_scope?: string;
+  material_terms?: { id: string; name: string }[];
+  original_policy?: "knowledge" | "cloud" | "local";
   course_markdown_enabled: boolean;
   current_term_md_enabled?: boolean;
   course_markdown_daily_calls: number;
@@ -854,6 +857,9 @@ export interface MarkdownProgressGroup {
 export interface MarkdownSyncProgressState {
   current_term_md?: {
     enabled: boolean;
+    scope?: string;
+    original_policy?: "knowledge" | "cloud" | "local";
+    issues?: string[];
     status: string;
     total: number;
     existing: number;

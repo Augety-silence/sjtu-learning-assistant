@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { invoke } from "@/lib/api";
 import type { AppInstallationStatus } from "@/lib/types";
+import { uiClock } from "@/lib/uiClock";
 
 const active = new Set([
   "downloading",
@@ -49,28 +50,29 @@ export function AppUpdateStatus({
     if (cancellation.current && !active.has(cancellation.current.phase)) return;
     let disposed = false;
     let observedPhase = cancellation.current?.phase ?? initial?.phase;
-    let timer: ReturnType<typeof setTimeout>;
+    let timer: ReturnType<typeof uiClock.setTimeout>;
     const poll = async () => {
       try {
         const next = await invoke<AppInstallationStatus>("update_status", {});
         if (disposed || epoch !== pollGeneration.current) return;
         observedPhase = next.phase;
         setState(next);
-        if (active.has(next.phase)) timer = setTimeout(() => void poll(), 1000);
+        if (active.has(next.phase))
+          timer = uiClock.setTimeout(() => void poll(), 1000);
       } catch {
         if (
           !disposed &&
           epoch === pollGeneration.current &&
           active.has(observedPhase ?? "")
         )
-          timer = setTimeout(() => void poll(), 1000);
+          timer = uiClock.setTimeout(() => void poll(), 1000);
       }
     };
     void poll();
     return () => {
       disposed = true;
       if (epoch === pollGeneration.current) pollGeneration.current += 1;
-      clearTimeout(timer);
+      uiClock.clearTimeout(timer);
     };
   }, [initial, pollRevision]);
   const cancel = async () => {

@@ -16,6 +16,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/Tabs";
 import { invoke, openExternal } from "@/lib/api";
 import { deadlineDistance, formatDateTime } from "@/lib/format";
 import type { Deadline } from "@/lib/types";
+import { uiClock } from "@/lib/uiClock";
 import { useCompactViewport } from "@/lib/useCompactViewport";
 
 const windows = [
@@ -114,8 +115,8 @@ export function DeadlinesView({ embedded = false }: { embedded?: boolean }) {
     void load();
   }, [load]);
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30000);
-    return () => window.clearInterval(timer);
+    const timer = uiClock.setInterval(() => setNow(Date.now()), 30000);
+    return () => uiClock.clearInterval(timer);
   }, []);
   const groups = useMemo(
     () => groupDeadlines(items ?? [], new Date(now)),

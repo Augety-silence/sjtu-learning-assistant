@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import { type ToastKind, useToast } from "@/components/Toast";
 import { aiTaskSummary } from "@/lib/aiTaskSummary";
+import { uiClock } from "@/lib/uiClock";
 
 export interface AITaskNotice {
   id: string;
@@ -127,7 +128,7 @@ export function useAITaskNotifications(options: AITaskNotificationOptions) {
     const restore = () => {
       if (timer !== null) return;
       // 等 App 同步实际可见会话，避免刚返回目标对话时重复提醒。
-      timer = window.setTimeout(() => {
+      timer = uiClock.setTimeout(() => {
         timer = null;
         if (document.hidden || !document.hasFocus()) return;
         const { isAIViewActive, activeSessionId } = latest.current;
@@ -150,7 +151,7 @@ export function useAITaskNotifications(options: AITaskNotificationOptions) {
     return () => {
       window.removeEventListener("focus", restore);
       document.removeEventListener("visibilitychange", restore);
-      if (timer !== null) window.clearTimeout(timer);
+      if (timer !== null) uiClock.clearTimeout(timer);
     };
   }, [dismissToast, show]);
 }

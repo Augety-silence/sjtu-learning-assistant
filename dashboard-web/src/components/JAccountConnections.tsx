@@ -10,6 +10,7 @@ import {
 import { Button } from "@/components/ui/Button";
 import { SecretInput } from "@/components/ui/SecretInput";
 import { invoke } from "@/lib/api";
+import { uiClock } from "@/lib/uiClock";
 import "./JAccountConnections.css";
 
 type Capability = { state: string; count: number; message?: string };
@@ -113,7 +114,7 @@ export function JAccountConnections() {
     if (!open || !waiting) return;
     let active = true;
     let polling = false;
-    const timer = window.setInterval(async () => {
+    const timer = uiClock.setInterval(async () => {
       if (polling) return;
       polling = true;
       try {
@@ -141,7 +142,7 @@ export function JAccountConnections() {
     }, 2000);
     return () => {
       active = false;
-      window.clearInterval(timer);
+      uiClock.clearInterval(timer);
     };
   }, [open, waiting]);
 

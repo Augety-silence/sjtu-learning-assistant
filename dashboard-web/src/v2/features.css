@@ -146,3 +146,16 @@
     animation: none;
   }
 }
+.storage-usage{margin-top:26px;padding-top:20px;border-top:1px solid var(--v2-line)}
+.storage-breakdown{display:grid;gap:12px;padding:16px 0;font-size:13px;font-variant-numeric:tabular-nums}
+.storage-breakdown>div{display:grid;grid-template-columns:minmax(120px,1fr) minmax(30px,2fr) 78px;align-items:center;gap:10px}
+.storage-breakdown>div span:last-child{text-align:right}
+.storage-breakdown progress{width:100%;height:8px;accent-color:var(--v2-accent)}
+.storage-usage p{font-size:13px;color:var(--v2-muted);line-height:1.6}
+.settings-row select{max-width:52%;padding:7px 10px;border:1px solid var(--v2-line);border-radius:7px;color:inherit;background:var(--v2-bg);font-size:13px}
+
+:root[data-occluded] *,
+:root[data-occluded] *::before,
+:root[data-occluded] *::after {
+  animation-play-state: paused !important;
+}

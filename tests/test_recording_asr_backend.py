@@ -34,8 +34,8 @@ class FakeRuntime:
 class BackendTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name).resolve()
-        self.instances = []
         self.requests = []
         self.responses = [(200, json.dumps({"text": "全文" * 4000}, ensure_ascii=False).encode())]
         self.configuration = SimpleNamespace(asr_model=service.DEFAULT_MODEL, recording_asr_enabled=True, recording_asr_paused=False)
@@ -43,10 +43,6 @@ class BackendTests(unittest.TestCase):
         self.subtitle = lambda source_id: dict(EMPTY)
         self.chunks = 1
         FakeRuntime.calls.clear()
-    def tearDown(self):
-        for instance in self.instances:
-            instance.close()
-        self.temp.cleanup()
     def extractor(self, playback, directory):
         source = directory / "source-audio.m4a"
         if not source.exists():
@@ -72,7 +68,7 @@ class BackendTests(unittest.TestCase):
              root=self.base / "queue", markdown_root=lambda: self.base / "Knowledge Markdown",
              extractor=self.extractor, request_runner=self.runner, key_provider=lambda: "synthetic-test-key",
              runtime_factory=FakeRuntime, **kwargs)
-        self.instances.append(instance)
+        self.addCleanup(instance.close)
         return instance
     def wait(self, predicate, timeout=4):
         end = time.monotonic() + timeout
@@ -101,6 +97,31 @@ class BackendTests(unittest.TestCase):
         with instance._locked():
             service._json_write(instance._directory(SOURCE) / "job.json", job)
 
+    def test_cloud_readback_failure_retains_paid_job_and_retry_does_not_resubmit(self):
+        from unittest.mock import Mock
+        from sjtu_learning_assistant.cloud_archive_service import CloudArchiveService
+        provider = Mock()
+        provider.exists.return_value = True
+        provider.download_stream.side_effect = [iter([b'corrupt']), iter([b'0000ftypvideo'])]
+        self.configuration.original_policy = 'cloud'
+        instance = self.create(cloud=CloudArchiveService(None, provider_factory=lambda: provider, mark_interrupted=False))
+        def extract(playback, directory):
+            (directory/'source-video-00.mp4').write_bytes(b'0000ftypvideo')
+            return self.extractor(playback, directory)
+        instance.extractor = extract
+        instance.start(consent=True)
+        self.state(instance, 'publication_error')
+        directory = instance._directory(SOURCE)
+        self.assertTrue((directory/'source-video-00.mp4').exists())
+        self.assertTrue((directory/'source-audio.m4a').exists())
+        instance.retry(SOURCE)
+        self.state(instance, 'completed')
+        self.wait(lambda: not (directory/'source-audio.m4a').exists())
+        self.assertFalse((directory/'source-video-00.mp4').exists())
+        self.assertEqual(len(self.requests), 1)
+        self.assertEqual(provider.download_stream.call_count, 2)
+        self.assertTrue(self.disk(instance)['original_archive']['readback_verified'])
+
     def test_full_literal_markdown_and_safe_status(self):
         instance = self.create()
         instance.start(consent=True)
@@ -110,6 +131,8 @@ class BackendTests(unittest.TestCase):
         markdown = (self.base / "Knowledge Markdown" / job["markdown_relative"]).read_text(encoding="utf-8")
         self.assertIn(text, markdown)
         self.assertEqual(8000, job["text_chars"])
+        self.wait(lambda: not list(instance._directory(SOURCE).glob('*.m4a')))
+        self.assertFalse((instance._directory(SOURCE)/'chunk-000.m4a').exists())
         self.assertIn('timestamps: "none"', markdown)
         self.assertIn('timed: false', markdown)
         self.assertNotIn("00:00", markdown)
@@ -870,7 +893,6 @@ class AudioSafetyTests(unittest.TestCase):
                 raise
             with self.assertRaises(audio.RecordingAudioError):
                 audio.file_metadata(linked, 1)
-
 
     def test_remote_redirect_is_rejected_without_following(self):
         with tempfile.TemporaryDirectory() as raw:

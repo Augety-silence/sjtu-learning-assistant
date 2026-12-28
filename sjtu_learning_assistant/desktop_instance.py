@@ -6,6 +6,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import select
 import stat
 import sys
 import threading
@@ -26,6 +27,7 @@ class DesktopInstance:
         self.fd = None
         self.stopped = threading.Event()
         self.worker = None
+        self._wake_pipe: tuple[int, int] | None = None
 
     def acquire(self) -> bool:
         """返回 False 表示已请求正在运行的实例展示窗口。锁文件永不删除。"""
@@ -159,22 +161,89 @@ class DesktopInstance:
         """仅在原生窗口就绪后调用；启动期间收到的请求保留到此时。"""
         if self.worker is not None:
             return
+
+        def consume():
+            try:
+                self._request_info()
+                self.request.unlink()
+                show()
+                LOGGER.info("重复启动已请求恢复主窗口。")
+            except FileNotFoundError:
+                pass
+            except Exception as error:
+                LOGGER.warning("主窗口恢复未完成；exception_type=%s", type(error).__name__)
+
         def run():
-            while not self.stopped.wait(0.2):
+            if hasattr(select, "kqueue"):
+                dir_fd = None
+                kq = None
+                read_fd = None
                 try:
-                    self._request_info()
-                    self.request.unlink()
-                    show()
-                    LOGGER.info("重复启动已请求恢复主窗口。")
-                except FileNotFoundError:
+                    self.directory.mkdir(parents=True, mode=0o700, exist_ok=True)
+                    flags = getattr(os, "O_EVTONLY", os.O_RDONLY)
+                    dir_fd = os.open(self.directory, flags)
+                    read_fd, write_fd = os.pipe()
+                    self._wake_pipe = (read_fd, write_fd)
+                    kq = select.kqueue()
+                    events = [
+                        select.kevent(
+                            dir_fd,
+                            filter=select.KQ_FILTER_VNODE,
+                            flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR,
+                            fflags=select.KQ_NOTE_WRITE | select.KQ_NOTE_RENAME | select.KQ_NOTE_EXTEND,
+                        ),
+                        select.kevent(
+                            read_fd,
+                            filter=select.KQ_FILTER_READ,
+                            flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR,
+                        ),
+                    ]
+                    kq.control(events, 0, 0)
+                    # Check any request written before kqueue registration.
+                    consume()
+                    while not self.stopped.is_set():
+                        fired = kq.control(None, 2, 30.0)
+                        if self.stopped.is_set():
+                            break
+                        if fired or self.request.exists():
+                            consume()
+                    return
+                except Exception:
+                    # Fall back to low-frequency polling if kqueue is unavailable.
                     pass
-                except Exception as error:
-                    LOGGER.warning("主窗口恢复未完成；exception_type=%s", type(error).__name__)
+                finally:
+                    if kq is not None:
+                        try:
+                            kq.close()
+                        except OSError:
+                            pass
+                    if dir_fd is not None:
+                        try:
+                            os.close(dir_fd)
+                        except OSError:
+                            pass
+                    pipe = self._wake_pipe
+                    self._wake_pipe = None
+                    if pipe is not None:
+                        for pfd in pipe:
+                            try:
+                                os.close(pfd)
+                            except OSError:
+                                pass
+            consume()
+            while not self.stopped.wait(0.5):
+                consume()
         self.worker = threading.Thread(target=run, name="desktop-instance-window", daemon=True)
         self.worker.start()
 
     def close(self):
         self.stopped.set()
+        pipe = self._wake_pipe
+        if pipe is not None:
+            try:
+                os.write(pipe[1], b"x")
+            except OSError:
+                pass
         if self.worker is not None and self.worker is not threading.current_thread():
             self.worker.join(timeout=1)
         if self.fd is not None:

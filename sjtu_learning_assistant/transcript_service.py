@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import errno
 import hashlib
 import inspect
@@ -32,6 +33,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
+from sjtu_learning_assistant.transcript_artifacts import (
+    ARTIFACT_FILES, V2_ARTIFACT_FILES, V2_ARTIFACT_LABELS, V2_JSON_KINDS,
+    V2_JSON_PREVIEW_LIMIT, V2_TEXT_PREVIEW_LIMIT, TranscriptArtifactsMixin,
+    TranscriptArtifactError, TranscriptError, _ARTIFACT_ID, _V2_ARTIFACT_ID, _sha256,
+)
 from sjtu_learning_assistant.course_learning_orchestrator import (
     PIPELINE_VERSION as COURSE_PIPELINE_VERSION,
     PROMPT_VERSION as COURSE_PROMPT_VERSION,
@@ -95,7 +101,6 @@ FINAL_STATES = frozenset(("completed", "completed_with_warnings", "partial", "fa
 # (an active remote wait keeps its re-check time in ``retry_after``).
 # Manual ``retryable`` is independent of this state.
 _STORAGE_ERRNOS = frozenset(code for code in (errno.ENOSPC, errno.EROFS, errno.EACCES, errno.EPERM, getattr(errno, "EDQUOT", None)) if code is not None)
-_REVEAL_TIMEOUT_SECONDS = 10
 _WORKER_ERROR_LOG_INTERVAL_SECONDS = 60.0
 LOGGER = logging.getLogger(__name__)
 
@@ -142,55 +147,8 @@ PROCESSING_STATES = (
 LEASE_SECONDS = 900
 MANIFEST_SCHEMA_VERSION = 2
 V2_MANIFEST_SCHEMA_VERSION = 1
-V2_JSON_PREVIEW_LIMIT = 2 * 1024 * 1024
-V2_TEXT_PREVIEW_LIMIT = 8 * 1024 * 1024
-ARTIFACT_FILES = {
-    "raw_vtt": "raw.vtt",
-    "cues": "cues.json",
-    "cleaned": "cleaned.md",
-    "summary_json": "summary.json",
-    "summary": "summary.md",
-    "lesson": "lesson.md",
-    "lesson_summary": "lecture-summary.md",
-    "original": "original.md",
-}
-V2_ARTIFACT_FILES = {
-    "semantic_chunks": "semantic_chunks.json",
-    "corrected_json": "corrected.json",
-    "corrected": "corrected.md",
-    "correction_diff": "correction_diff.json",
-    "uncertain": "uncertain.json",
-    "quality": "quality.json",
-    "course_memory_version": "course_memory_version.json",
-    "pipeline_events": "pipeline_events.json",
-    "training_examples": "training_examples.jsonl",
-}
-V2_ARTIFACT_LABELS = {
-    "semantic_chunks": "语义分块",
-    "corrected_json": "纠错数据",
-    "corrected": "纠错字幕",
-    "correction_diff": "纠错差异",
-    "uncertain": "待确认片段",
-    "quality": "质量报告",
-    "course_memory_version": "课程记忆版本",
-    "pipeline_events": "流水线事件",
-    "training_examples": "合格训练样本",
-}
-V2_JSON_KINDS = frozenset(set(V2_ARTIFACT_FILES) - {"corrected", "training_examples"})
 _ID = re.compile(r"^[0-9a-f]{32}$")
 _OPAQUE_ID = re.compile(r"^[0-9a-f]{32}$")
-_ARTIFACT_ID = re.compile(r"^([0-9a-f]{32}):(raw_vtt|cues|cleaned|summary_json|summary|lesson|lesson_summary|original)$")
-_V2_ARTIFACT_ID = re.compile(r"^([0-9a-f]{32}):v2:([0-9a-f]{32})$")
-
-
-class TranscriptError(RuntimeError):
-    pass
-
-
-class TranscriptArtifactError(TranscriptError):
-    category = "local_subtitle_corrupt"
-
-
 class _PlaybackYield(BaseException):
     """Keep saved work and let the foreground recording run next."""
 
@@ -327,15 +285,11 @@ def _safe_error(value: object) -> str:
     return text[:400] or "字幕任务失败，请稍后重试。"
 
 
-def _sha256(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
 def _json_bytes(value: object) -> bytes:
     return (json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
 
-class TranscriptService:
+class TranscriptService(TranscriptArtifactsMixin):
     def __init__(
         self,
         root: Path = DEFAULT_TRANSCRIPT_ROOT,
@@ -385,10 +339,14 @@ class TranscriptService:
         self.playback_auto_retry_limit = max(0, min(5, int(playback_auto_retry_limit)))
         self.revealer = revealer or self._default_reveal
         self._lock = threading.RLock()
+        self._cache_lock = threading.Lock()
+        self._batch_cache: dict[str, tuple[int, int, dict[str, Any]]] = {}
+        self._video_manifest_cache: dict[str, tuple[int, int, dict[str, Any]]] = {}
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._last_worker_error_log: float | None = None
         self._next_notes_scan = 0.0
+        self._last_notes_wait = 60.0
         self._thread: threading.Thread | None = None
         self._notes_thread: threading.Thread | None = None
         self._notes_wake = threading.Event()
@@ -543,6 +501,18 @@ class TranscriptService:
 
     def _write_json(self, path: Path, value: object) -> None:
         self._atomic_write(path, _json_bytes(value))
+        # Evict stat-keyed read caches so same-tick writes never serve stale dicts.
+        with self._cache_lock:
+            parent_name = path.parent.name
+            if parent_name == "batches":
+                self._batch_cache.pop(path.name, None)
+            elif path.name == "manifest.json" and path.parent.parent.name == "videos":
+                self._video_manifest_cache.pop(parent_name, None)
+
+    def notify_notes(self) -> None:
+        """Wake the idle lesson-notes worker immediately (e.g. after AI settings change)."""
+        self._next_notes_scan = 0.0
+        self._notes_wake.set()
 
     def _read_json(self, path: Path) -> dict[str, Any]:
         try:
@@ -793,21 +763,122 @@ class TranscriptService:
                                  _batch_lock_held=True, _batch_metadata={"origin": "prefetch", "source_only": True})
             return len(pending)
 
-    def _all_batches(self) -> list[dict[str, Any]]:
-        batches = []
-        for path in (self.root / "batches").glob("*.json"):
-            try:
-                batches.append(self._read_json(path))
-            except TranscriptError:
+    def _cached_batch_records(self) -> list[dict[str, Any]]:
+        """Read-only stat-keyed cache of batches/*.json; avoids re-parsing unchanged files."""
+        batches_dir = self.root / "batches"
+        seen: set[str] = set()
+        records: list[dict[str, Any]] = []
+        try:
+            entries = list(os.scandir(batches_dir))
+        except OSError:
+            return []
+        for entry in entries:
+            name = entry.name
+            if not name.endswith(".json"):
                 continue
+            seen.add(name)
+            path = Path(entry.path)
+            try:
+                st = entry.stat(follow_symlinks=False)
+                if not stat.S_ISREG(st.st_mode):
+                    raise TranscriptError("字幕任务工件不存在或不安全。")
+                key = (st.st_mtime_ns, st.st_size)
+                with self._cache_lock:
+                    cached = self._batch_cache.get(name)
+                if cached is not None and cached[0] == key[0] and cached[1] == key[1]:
+                    records.append(cached[2])
+                    continue
+                parsed = self._read_json(path)
+                with self._cache_lock:
+                    self._batch_cache[name] = (key[0], key[1], parsed)
+                records.append(parsed)
+            except (TranscriptError, OSError):
+                with self._cache_lock:
+                    self._batch_cache.pop(name, None)
+                continue
+        with self._cache_lock:
+            stale = [name for name in self._batch_cache if name not in seen]
+            for name in stale:
+                self._batch_cache.pop(name, None)
         return sorted(
-            batches,
+            records,
             # Explicit id tie-breaker: batches created in the same ISO-8601
             # second must not depend on filesystem glob order, which decides
             # the "latest job" semantics of learning_segments/prepare_for_playback.
             key=lambda item: (str(item.get("created_at", "")), str(item.get("id", ""))),
             reverse=True,
         )
+
+    def _all_batches(self) -> list[dict[str, Any]]:
+        return [copy.deepcopy(item) for item in self._cached_batch_records()]
+
+    def _read_cached_video_manifest(self, directory: Path) -> dict[str, Any] | None:
+        manifest_path = directory / "manifest.json"
+        try:
+            st = manifest_path.lstat()
+            if not stat.S_ISREG(st.st_mode):
+                return None
+            key = (st.st_mtime_ns, st.st_size)
+            with self._cache_lock:
+                cached = self._video_manifest_cache.get(directory.name)
+            if cached is not None and cached[0] == key[0] and cached[1] == key[1]:
+                return cached[2]
+            parsed = self._read_json(manifest_path)
+            with self._cache_lock:
+                self._video_manifest_cache[directory.name] = (key[0], key[1], parsed)
+            return parsed
+        except (TranscriptError, OSError):
+            with self._cache_lock:
+                self._video_manifest_cache.pop(directory.name, None)
+            return None
+
+    def _next_worker_wait(self, *, source_only: bool, idle_seconds: float = 60.0) -> float:
+        """Compute next wakeup delay without re-parsing unchanged batch files."""
+        min_wait = 2.0 if source_only else 1.0
+        now = self.now_provider()
+        earliest: float | None = None
+        for batch in self._cached_batch_records():
+            is_source_only = bool(batch.get("source_only"))
+            if is_source_only == source_only:
+                status = batch.get("status")
+                if status == "queued":
+                    return min_wait
+                if status == "waiting_remote":
+                    for job in batch.get("jobs", []):
+                        if job.get("status") != "waiting_remote":
+                            continue
+                        if batch.get("cancel_requested") or job.get("cancel_requested"):
+                            return min_wait
+                        retry_at = _parse_time(job.get("next_retry_at"))
+                        if retry_at is None or retry_at <= now:
+                            return min_wait
+                        delay = (retry_at - now).total_seconds()
+                        if earliest is None or delay < earliest:
+                            earliest = delay
+            if not source_only:
+                for item in batch.get("jobs", []):
+                    if (
+                        (batch.get("origin") != "playback" and item.get("status") not in {"completed", "completed_with_warnings"})
+                        or not item.get("retryable")
+                        or item.get("auto_retryable") is False
+                        or item.get("auto_retry_scheduled") is True
+                        or item.get("status") not in FINAL_STATES
+                        or int(item.get("automatic_retry_count") or 0) >= self.playback_auto_retry_limit
+                        or item.get("status") == "cancelled"
+                        or item.get("cancel_requested")
+                    ):
+                        continue
+                    due = _parse_time(item.get("next_retry_at"))
+                    if due is None:
+                        continue
+                    delay = (due - now).total_seconds()
+                    if delay <= 0:
+                        return min_wait
+                    if earliest is None or delay < earliest:
+                        earliest = delay
+        if earliest is None:
+            return idle_seconds
+        return max(min_wait, min(idle_seconds, earliest))
 
     def _public_job(self, job: Mapping[str, Any]) -> dict[str, Any]:
         result = dict(job)
@@ -1860,13 +1931,15 @@ class TranscriptService:
         raise TranscriptError("未找到字幕任务。")
 
     def _worker(self) -> None:
+        wait_seconds = 1.0
         while not self._stop.is_set():
-            self._wake.wait(1)
+            self._wake.wait(wait_seconds)
             self._wake.clear()
             if self._stop.is_set():
                 break
             try:
                 self.run_pending()
+                wait_seconds = self._next_worker_wait(source_only=False)
             except Exception as exc:
                 # A malformed batch or unavailable storage must not kill the only worker.
                 now = time.monotonic()
@@ -1880,26 +1953,37 @@ class TranscriptService:
                         self._diagnostic_code(exc),
                         type(exc).__name__,
                     )
+                wait_seconds = 5.0
                 continue
 
     def _notes_worker(self) -> None:
         # 与旧校对独立；同课堂仍由文件锁协调，关闭时共同停止。
         while not self._stop.is_set():
+            if self._notes_wake.is_set():
+                self._notes_wake.clear()
+                self._next_notes_scan = 0.0
+            wait_seconds = 60.0
             try:
                 self._backfill_next_lesson()
+                wait_seconds = self._last_notes_wait
             except Exception as exc:
                 LOGGER.warning("课堂总结队列异常；exception_type=%s", type(exc).__name__)
-            self._notes_wake.wait(1)
-            self._notes_wake.clear()
+                wait_seconds = 10.0
+            self._notes_wake.wait(wait_seconds)
 
     def _source_worker(self) -> None:
+        wait_seconds = 2.0
         while not self._stop.is_set():
-            self._source_wake.wait(2)
+            self._source_wake.wait(wait_seconds)
             self._source_wake.clear()
+            if self._stop.is_set():
+                break
             try:
                 self.run_pending(source_only=True)
+                wait_seconds = self._next_worker_wait(source_only=True)
             except Exception as exc:
                 LOGGER.warning("字幕预同步暂时失败；exception_type=%s", type(exc).__name__)
+                wait_seconds = 10.0
 
     def _claim_batch(self, batch_id: str) -> dict[str, Any] | None:
         with self._lock, self._batch_lock():
@@ -3256,7 +3340,13 @@ class TranscriptService:
         for key in ("term_id", "term_name"):
             if type(metadata.get(key)) is str:
                 manifest["course"][key] = metadata[key]
-        records = manifest.setdefault("artifacts", {})
+        records = manifest.get("artifacts")
+        if records is None:
+            records = manifest["artifacts"] = {}
+        elif not isinstance(records, dict):
+            # Sync-conflict copies or hand edits can corrupt this container;
+            # never overwrite them with a fresh map.
+            return False
         # 无生成哈希记录或已被人工修改的同名文件属于用户，即使更新来源也不覆盖。
         for kind in ("lesson", "lesson_summary", "original"):
             path = video_dir / ARTIFACT_FILES[kind]
@@ -3314,41 +3404,121 @@ class TranscriptService:
     def _backfill_next_lesson(self) -> None:
         """闲时补齐一堂已保存课程，不重跑V1/Phase1，也不设置每日调用上限。"""
         if time.monotonic() < self._next_notes_scan:
+            self._last_notes_wait = max(1.0, self._next_notes_scan - time.monotonic())
             return
         self._next_notes_scan = time.monotonic() + 1
-        directories = sorted((self.root / "videos").iterdir())[:5000]
-        # 先让全部已保存原始字幕可见，再逐堂调用模型；第一堂耗时不会挡住其余目录。
-        def priority(directory):
-            try:
-                notes = self._read_json(directory / "manifest.json").get("lesson_notes", {})
-                return str(notes.get("last_dispatched_at") or "")
-            except (TranscriptError, OSError, AttributeError):
-                return ""
-        for directory in sorted(directories, key=priority):
+        videos_root = self.root / "videos"
+        try:
+            directories = sorted(videos_root.iterdir())[:5000]
+        except OSError:
+            self._last_notes_wait = 60.0
+            return
+        # Single cached scan: avoid re-reading every manifest 4x and acquiring
+        # flock / spawning ThreadPoolExecutor when no lesson actually needs work.
+        seen_names: set[str] = set()
+        missing_lesson: list[tuple[str, Path]] = []
+        pending_notes: list[tuple[str, Path, dict[str, Any]]] = []
+        for directory in directories:
             if self._stop.is_set():
                 return
-            if not _ID.fullmatch(directory.name) or directory.is_symlink() or not directory.is_dir():
+            name = directory.name
+            if not _ID.fullmatch(name) or directory.is_symlink() or not directory.is_dir():
                 continue
+            seen_names.add(name)
+            manifest = self._read_cached_video_manifest(directory)
+            if manifest is None:
+                continue
+            status = manifest.get("status")
+            notes = manifest.get("lesson_notes", {}) if isinstance(manifest.get("lesson_notes"), dict) else {}
+            artifacts = manifest.get("artifacts") if isinstance(manifest.get("artifacts"), dict) else {}
+            dispatched_at = str(notes.get("last_dispatched_at") or "")
+            if status not in ACTIVE_STATES and not artifacts.get("lesson"):
+                missing_lesson.append((dispatched_at, directory))
+            if status in ACTIVE_STATES or status == "cancelled":
+                continue
+            if notes.get("status") == "user_modified":
+                continue
+            raw_sha = manifest.get("raw_sha256")
+            if not isinstance(raw_sha, str) or not raw_sha:
+                continue
+            if (notes.get("contract") == NOTES_CONTRACT and notes.get("status") == "completed"
+                    and notes.get("prompt_version") == NOTES_PROMPT_VERSION
+                    and notes.get("raw_sha256") == raw_sha):
+                continue
+            pending_notes.append((dispatched_at, directory, manifest))
+        with self._cache_lock:
+            stale = [name for name in self._video_manifest_cache if name not in seen_names]
+            for name in stale:
+                self._video_manifest_cache.pop(name, None)
+
+        worked = False
+        # 先让全部已保存原始字幕可见，再逐堂调用模型；第一堂耗时不会挡住其余目录。
+        for _, directory in sorted(missing_lesson, key=lambda item: item[0]):
+            if self._stop.is_set():
+                return
             try:
                 with self._lesson_lock(directory) as acquired:
                     if not acquired:
                         continue
                     manifest = self._read_json(directory / "manifest.json")
-                    if manifest.get("status") in ACTIVE_STATES or manifest.get("artifacts", {}).get("lesson"):
+                    artifacts = manifest.get("artifacts") if isinstance(manifest.get("artifacts"), dict) else {}
+                    if manifest.get("status") in ACTIVE_STATES or artifacts.get("lesson"):
                         continue
                     raw_path = directory / "raw.vtt"
                     if self._hashed_file_valid(raw_path, manifest.get("raw_sha256")):
-                        self._save_lesson_notes(directory, manifest, raw_path.read_text(encoding="utf-8"))
+                        if self._save_lesson_notes(directory, manifest, raw_path.read_text(encoding="utf-8")):
+                            worked = True
             except (OSError, TranscriptError, ValueError, TypeError, AttributeError):
                 continue
-        ordered = sorted(directories, key=priority)
-        if self.notes_workers == 1:
-            for directory in ordered:
-                if self._backfill_lesson(directory):
-                    return  # 保留同步单任务调用的原行为；生产使用有限并行池。
+
+        earliest_retry: float | None = None
+        eligible_notes: list[tuple[str, Path]] = []
+        if pending_notes:
+            context = self.notes_context_provider()
+            if context.enabled and context.client is not None:
+                fingerprint_prefix = NOTES_PROMPT_VERSION + context.model + context.endpoint_fingerprint
+                now = self.now_provider()
+                from .summary_policy import AUTO_RECOVERY_VERSION
+                for dispatched_at, directory, manifest in pending_notes:
+                    notes = manifest.get("lesson_notes", {}) if isinstance(manifest.get("lesson_notes"), dict) else {}
+                    raw_sha = str(manifest.get("raw_sha256") or "")
+                    fingerprint = _sha256((fingerprint_prefix + raw_sha).encode())
+                    needs_auto_reset = (
+                        self.notes_auto_recovery and notes.get("status") == "pending"
+                        and notes.get("auto_recovery_version") != AUTO_RECOVERY_VERSION
+                        and notes.get("error_code") in (
+                            "task_error", "validation", "schema", "format",
+                            "timeout", "network", "connection", "response_format",
+                        )
+                    )
+                    if not needs_auto_reset:
+                        if self.notes_auto_recovery and notes.get("fingerprint") == fingerprint and notes.get("auto_paused"):
+                            continue
+                        retry = _parse_time(notes.get("retry_after"))
+                        if notes.get("fingerprint") == fingerprint and retry and retry > now:
+                            delay = (retry - now).total_seconds()
+                            if earliest_retry is None or delay < earliest_retry:
+                                earliest_retry = delay
+                            continue
+                    eligible_notes.append((dispatched_at, directory))
+        if eligible_notes:
+            ordered = [directory for _, directory in sorted(eligible_notes, key=lambda item: item[0])]
+            if self.notes_workers == 1 or len(ordered) == 1:
+                for directory in ordered:
+                    if self._backfill_lesson(directory):
+                        worked = True
+                        break  # 保留同步单任务调用的原行为；生产使用有限并行池。
+            else:
+                with ThreadPoolExecutor(max_workers=min(self.notes_workers, len(ordered)), thread_name_prefix='lesson-summary') as pool:
+                    results = list(pool.map(self._backfill_lesson, ordered))
+                    if any(results):
+                        worked = True
+        if worked:
+            self._last_notes_wait = 1.0
+        elif earliest_retry is not None:
+            self._last_notes_wait = max(1.0, min(60.0, earliest_retry))
         else:
-            with ThreadPoolExecutor(max_workers=self.notes_workers, thread_name_prefix='lesson-summary') as pool:
-                list(pool.map(self._backfill_lesson, ordered))
+            self._last_notes_wait = 60.0
 
     def _backfill_lesson(self, directory: Path) -> bool:
         """单课堂锁和独立检查点；不同课堂可并行，同一课堂不能重复派发。"""
@@ -3365,6 +3535,8 @@ class TranscriptService:
                     if manifest.get("status") in ACTIVE_STATES or manifest.get("status") == "cancelled":
                         continue
                     notes = manifest.get("lesson_notes", {})
+                    if not isinstance(notes, dict):
+                        notes = {}
                     if notes.get("status") == "user_modified":
                         continue
                     if (notes.get("contract") == NOTES_CONTRACT and notes.get("status") == "completed"
@@ -3375,7 +3547,8 @@ class TranscriptService:
                     if not self._hashed_file_valid(path, manifest.get("raw_sha256")):
                         continue
                     raw = path.read_text(encoding="utf-8")
-                    if not manifest.get("artifacts", {}).get("lesson"):
+                    artifacts = manifest.get("artifacts") if isinstance(manifest.get("artifacts"), dict) else {}
+                    if not artifacts.get("lesson"):
                         if not self._save_lesson_notes(directory, manifest, raw):
                             continue
                     context = self.notes_context_provider()
@@ -3669,281 +3842,6 @@ class TranscriptService:
             return
         self._organize(batch, job)
         job["learning_sync"] = "corrected" if job.get("status") in {"completed", "completed_with_warnings"} else "sync_incomplete"
-
-    def _v2_artifact_items(self, job_id: str, video_dir: Path) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
-        manifest = self._v2_manifest(video_dir)
-        records = manifest.get("artifacts") if type(manifest) is dict else {}
-        if type(records) is not dict:
-            records = {}
-        items: list[dict[str, Any]] = []
-        for kind, name in V2_ARTIFACT_FILES.items():
-            record = records.get(kind)
-            available = bool(
-                self._safe_v2_record(record, kind)
-                and self._hashed_file_valid(
-                    self._v2_dir(video_dir) / name,
-                    record.get("sha256"),
-                    record.get("size"),
-                )
-            )
-            item: dict[str, Any] = {
-                "id": f"{job_id}:v2:{record.get('id')}" if available else None,
-                "kind": kind,
-                "label": V2_ARTIFACT_LABELS[kind],
-                "content_type": (
-                    "application/x-ndjson"
-                    if kind == "training_examples"
-                    else "text/markdown"
-                    if kind == "corrected"
-                    else "application/json"
-                ),
-                "available": available,
-                "version": "v2",
-            }
-            if available:
-                item["size"] = int(record.get("size"))
-                item["sha256"] = str(record.get("sha256"))
-            items.append(item)
-        return items, manifest
-
-    def list_v2_artifacts(self, job_id: str) -> dict[str, Any]:
-        _batch, job = self._find_job(job_id)
-        video_dir = self._job_video_dir(job)
-        items, manifest = self._v2_artifact_items(job_id, video_dir)
-        available = bool(manifest is not None and any(item["available"] for item in items))
-        return {
-            "available": available,
-            "status": manifest.get("status") if manifest is not None else None,
-            "pipeline_status": manifest.get("status") if manifest is not None else None,
-            "quality": manifest.get("quality") if manifest is not None else None,
-            "warnings": list(manifest.get("warnings") or []) if manifest is not None else [],
-            "items": items,
-        }
-
-    def list_artifacts(self, job_id: str) -> dict[str, Any]:
-        _batch, job = self._find_job(job_id)
-        video_dir = self._job_video_dir(job)
-        manifest = self._read_json(video_dir / "manifest.json")
-        items = []
-        # Sync-conflict copies / hand edits can leave "artifacts" as a list or
-        # string; fail soft like _v2_artifact_items instead of raising a raw
-        # AttributeError (HTTP 500) on the artifact-list UI endpoint.
-        artifacts = manifest.get("artifacts")
-        if type(artifacts) is not dict:
-            artifacts = {}
-        for kind, record in artifacts.items():
-            if kind not in ARTIFACT_FILES or type(record) is not dict:
-                continue
-            path = video_dir / str(record.get("path"))
-            if path.is_file() and not path.is_symlink():
-                items.append({"id": f"{job_id}:{kind}", "kind": kind, "label": {"raw_vtt": "原始字幕", "cues": "Cue 数据", "cleaned": "规整字幕", "summary_json": "要点数据", "summary": "本节要点", "lesson": "课堂资料", "lesson_summary": "当堂老师讲了什么", "original": "原始字幕"}[kind], "content_type": "application/json" if kind in {"cues", "summary_json"} else "text/vtt" if kind == "raw_vtt" else "text/markdown", "available": True, "version": "v1"})
-        v2_items, v2_manifest = self._v2_artifact_items(job_id, video_dir)
-        items.extend(v2_items)
-        return {
-            "items": items,
-            "v2": {
-                "available": bool(v2_manifest is not None and any(item["available"] for item in v2_items)),
-                "status": v2_manifest.get("status") if v2_manifest is not None else None,
-                "pipeline_status": v2_manifest.get("status") if v2_manifest is not None else None,
-                "quality": v2_manifest.get("quality") if v2_manifest is not None else None,
-                "warnings": list(v2_manifest.get("warnings") or []) if v2_manifest is not None else [],
-            },
-        }
-
-    def _resolve_v2_artifact(self, artifact_id: str) -> tuple[Path, str, Mapping[str, Any]]:
-        match = _V2_ARTIFACT_ID.fullmatch(artifact_id)
-        if match is None:
-            raise TranscriptError("Phase1 工件标识不正确。")
-        job_id, opaque_id = match.groups()
-        _batch, job = self._find_job(job_id)
-        video_dir = self._job_video_dir(job)
-        manifest = self._v2_manifest(video_dir)
-        if manifest is None:
-            raise TranscriptError("Phase1 工件不存在。")
-        records = manifest.get("artifacts")
-        if type(records) is not dict:
-            raise TranscriptError("Phase1 工件不存在。")
-        found = [
-            (kind, record)
-            for kind, record in records.items()
-            if kind in V2_ARTIFACT_FILES
-            and type(record) is dict
-            and record.get("id") == opaque_id
-        ]
-        if len(found) != 1:
-            raise TranscriptError("Phase1 工件不存在。")
-        kind, record = found[0]
-        if not self._safe_v2_record(record, kind):
-            raise TranscriptError("Phase1 工件记录无效。")
-        path = self._v2_dir(video_dir) / V2_ARTIFACT_FILES[kind]
-        try:
-            root = self._v2_dir(video_dir).resolve(strict=True)
-            resolved = path.resolve(strict=True)
-            resolved.relative_to(root)
-            mode = path.lstat().st_mode
-        except (OSError, ValueError):
-            raise TranscriptError("Phase1 工件路径不安全。") from None
-        if stat.S_ISLNK(mode) or not stat.S_ISREG(mode):
-            raise TranscriptError("Phase1 工件路径不安全。")
-        if not self._hashed_file_valid(path, record.get("sha256"), record.get("size")):
-            raise TranscriptError("Phase1 工件完整性校验失败。")
-        return path, kind, record
-
-    def learning_document(self, source_id: str) -> dict[str, Any]:
-        """直接复用本录像归档讲义；不生成新内容，也不匹配其他录像。"""
-        empty = {"status": "empty", "message": "这节录像尚未生成讲义，可先查看字幕。"}
-        directory = self._video_dir(source_id)
-        manifest_path = directory / "manifest.json"
-        if directory.is_symlink() or not manifest_path.is_file() or manifest_path.is_symlink():
-            return empty
-        try:
-            directory.resolve(strict=True).relative_to(self.root.resolve(strict=True))
-            manifest = self._read_json(manifest_path)
-            if manifest.get("source", {}).get("source_id") != source_id:
-                return {"status": "error", "message": "讲义来源绑定不一致，未读取该文件。"}
-            artifacts = manifest.get("artifacts", {})
-            for kind in ("lesson_summary", "lesson"):
-                record = artifacts.get(kind)
-                if type(record) is not dict or record.get("path") != ARTIFACT_FILES[kind]:
-                    continue
-                path = directory / ARTIFACT_FILES[kind]
-                if path.is_symlink() or not path.is_file() or path.stat().st_size > 2_000_000:
-                    return {"status": "error", "message": "讲义文件无法安全预览，请检查本地归档。"}
-                with path.open("rb") as stream:
-                    data = stream.read(2_000_001)
-                if len(data) > 2_000_000:
-                    return {"status": "error", "message": "讲义超过预览大小限制。"}
-                modified = _sha256(data) != record.get("sha256")
-                if modified and manifest.get("lesson_notes", {}).get("status") != "user_modified":
-                    return {"status": "error", "message": "讲义完整性校验失败，请检查本地归档。"}
-                content = data.decode("utf-8-sig")
-                return {"status": "ready", "kind": kind, "content": content,
-                        "user_modified": modified, "title": "课堂总结" if kind == "lesson_summary" else "课堂讲义"}
-            return empty
-        except (OSError, ValueError, TypeError, AttributeError, TranscriptError):
-            return {"status": "error", "message": "讲义文件读取失败，请检查本地归档。"}
-
-    def _resolve_artifact(self, artifact_id: str) -> tuple[Path, str]:
-        if type(artifact_id) is not str:
-            raise TranscriptError("工件标识不正确。")
-        match = _ARTIFACT_ID.fullmatch(artifact_id)
-        if match is None:
-            raise TranscriptError("工件标识不正确。")
-        job_id, kind = match.groups()
-        _batch, job = self._find_job(job_id)
-        video_dir = self._job_video_dir(job)
-        manifest = self._read_json(video_dir / "manifest.json")
-        artifacts = manifest.get("artifacts")
-        if type(artifacts) is not dict:
-            raise TranscriptError("字幕工件不存在。")
-        record = artifacts.get(kind)
-        if type(record) is not dict or record.get("path") != ARTIFACT_FILES[kind]:
-            raise TranscriptError("字幕工件不存在。")
-        path = video_dir / ARTIFACT_FILES[kind]
-        try:
-            root = self.root.resolve(strict=True)
-            resolved = path.resolve(strict=True)
-            resolved.relative_to(root)
-            mode = path.lstat().st_mode
-        except (OSError, ValueError):
-            raise TranscriptError("字幕工件路径不安全。") from None
-        if stat.S_ISLNK(mode) or not stat.S_ISREG(mode):
-            raise TranscriptError("字幕工件路径不安全。")
-        return path, kind
-
-    def read_artifact(self, artifact_id: str) -> dict[str, Any]:
-        is_v2 = type(artifact_id) is str and _V2_ARTIFACT_ID.fullmatch(artifact_id) is not None
-        if is_v2:
-            path, kind, record = self._resolve_v2_artifact(artifact_id)
-            limit = V2_JSON_PREVIEW_LIMIT if kind in V2_JSON_KINDS or kind == "training_examples" else V2_TEXT_PREVIEW_LIMIT
-        else:
-            path, kind = self._resolve_artifact(artifact_id)
-            record = None
-            limit = V2_TEXT_PREVIEW_LIMIT
-        try:
-            if path.stat().st_size > limit:
-                raise TranscriptError("字幕工件超过预览限制。")
-            # utf-8-sig tolerates a leading UTF-8 BOM (sync-drive/Windows
-            # editors) and behaves exactly like utf-8 without one.
-            content = path.read_text(encoding="utf-8-sig")
-        except TranscriptError:
-            raise
-        except (OSError, UnicodeError) as exc:
-            raise TranscriptError("字幕工件无法读取。") from exc
-        if len(content.encode("utf-8")) > limit:
-            raise TranscriptError("字幕工件超过预览限制。")
-        parsed: object | None = None
-        if is_v2 and kind in V2_JSON_KINDS:
-            try:
-                parsed = json.loads(content)
-            except (json.JSONDecodeError, TypeError):
-                raise TranscriptError("Phase1 JSON 工件格式无效。") from None
-            if type(parsed) not in (dict, list):
-                raise TranscriptError("Phase1 JSON 工件格式无效。")
-        elif is_v2 and kind == "training_examples":
-            rows: list[dict[str, Any]] = []
-            try:
-                for line in content.split("\n"):
-                    if not line.strip():
-                        continue
-                    value = json.loads(line)
-                    if type(value) is not dict:
-                        raise ValueError
-                    rows.append(value)
-            except (json.JSONDecodeError, ValueError, TypeError):
-                raise TranscriptError("Phase1 JSONL 工件格式无效。") from None
-            parsed = rows
-        result = {"id": artifact_id, "kind": kind, "content": content}
-        if is_v2:
-            result.update(
-                version="v2",
-                content_type=(
-                    "application/x-ndjson"
-                    if kind == "training_examples"
-                    else "text/markdown"
-                    if kind == "corrected"
-                    else "application/json"
-                ),
-                size=int(record.get("size")) if record is not None else len(content.encode("utf-8")),
-                sha256=str(record.get("sha256")) if record is not None else _sha256(content.encode("utf-8")),
-            )
-            if parsed is not None:
-                result["data"] = parsed
-        return result
-
-    def reveal_artifact(self, artifact_id: str) -> dict[str, str]:
-        path, _kind = self._resolve_artifact(artifact_id)
-        self.revealer(path)
-        return {"id": artifact_id, "status": "revealed"}
-
-    @staticmethod
-    def _default_reveal(path: Path) -> None:
-        target = str(path)
-        if sys.platform == "win32":
-            # explorer parses "/select," itself, so the object must carry its
-            # own quotation marks when the path contains spaces or symbols;
-            # a sequence argument would be quoted as one token by Windows
-            # command-line rules, which explorer rejects. Windows file names
-            # cannot contain literal double quotes.
-            command: str | tuple[str, ...] = f'explorer.exe /select,"{target}"'
-            # explorer.exe returns exit code 1 even on success; ignore it.
-            kwargs: dict[str, Any] = {}
-        elif sys.platform == "darwin":
-            open_command = shutil.which("open") or "/usr/bin/open"
-            command = (open_command, "-R", "--", target)
-            kwargs = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
-        else:
-            opener = shutil.which("xdg-open")
-            if not opener:
-                raise TranscriptError("当前系统未安装可用的文件管理器打开工具。")
-            command = (opener, str(path.parent))
-            kwargs = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
-        try:
-            subprocess.run(command, check=False, timeout=_REVEAL_TIMEOUT_SECONDS, **kwargs)
-        except subprocess.TimeoutExpired:
-            raise TranscriptError("打开文件管理器超时，请手动前往数据目录查看。") from None
-        except OSError:
-            raise TranscriptError("无法启动文件管理器，请手动前往数据目录查看。") from None
 
     def close(self) -> None:
         self._stop.set()

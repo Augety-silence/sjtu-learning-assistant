@@ -423,6 +423,9 @@ export function updateSettings(
     Pick<
       import("@/lib/types").SettingsStatus,
       | "auto_download_current_term"
+      | "current_term_md_enabled"
+      | "material_scope"
+      | "original_policy"
       | "canvas_skipped_course_ids"
       | "course_markdown_enabled"
       | "course_markdown_daily_calls"
@@ -2094,21 +2097,33 @@ export function cancelKnowledgeCompiler() {
     "knowledge_compiler_cancel",
   );
 }
+interface StorageStatus {
+  sizes: Record<string, number>;
+  released: number;
+  queue?: {
+    enabled: boolean;
+    total: number;
+    completed: number;
+    pending: number;
+    failed: number;
+    issues?: string[];
+  };
+}
+export const getStorage = () => invoke<StorageStatus>("storage_status");
+export const cleanStorage = () => invoke<StorageStatus>("storage_cleanup");
+
 export const getRecordingASRStatus = () =>
   invoke<import("@/lib/types").RecordingASRStatus>("recording_asr_status");
 export const getRecordingASRJobs = (limit = 100) =>
   invoke<import("@/lib/types").RecordingASRJobs>("recording_asr_jobs", {
     limit,
   });
-export const scanRecordingASR = (scope?: "current_term" | "all_unfinished") =>
+export const scanRecordingASR = (scope?: string) =>
   invoke<import("@/lib/types").RecordingASRStatus>(
     "recording_asr_scan",
     scope ? { scope } : {},
   );
-export const startRecordingASR = (
-  consent: boolean,
-  scope?: "current_term" | "all_unfinished",
-) =>
+export const startRecordingASR = (consent: boolean, scope?: string) =>
   invoke<import("@/lib/types").RecordingASRStatus>("recording_asr_start", {
     consent,
     ...(scope ? { scope } : {}),

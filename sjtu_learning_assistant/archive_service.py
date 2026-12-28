@@ -1834,6 +1834,11 @@ class ArchiveService:
     def _stream_to_temporary(
         self, download_url: str, directory: Path, *, checkpoint=None
     ) -> tuple[Path, int, str]:
+        from .streaming_storage import remaining, StoragePaused
+        # Leave room for the durable receipt in the shared temporary area.
+        limit = remaining(MAX_DOWNLOAD_BYTES + 4096) - 4096
+        if limit <= 0:
+            raise StoragePaused("临时空间不足，等待释放。")
         fd, temporary_name = tempfile.mkstemp(prefix=".sjtu-download-", dir=directory)
         temporary_path = Path(temporary_name)
         digest = hashlib.sha256()
@@ -1878,13 +1883,13 @@ class ArchiveService:
                                 raise ArchiveError(
                                     "下载响应 Content-Length 无效。"
                                 ) from exc
-                            if announced_size > MAX_DOWNLOAD_BYTES:
+                            if announced_size > limit:
                                 raise ArchiveError("文件超过 500 MiB 安全上限。")
                         for chunk in response.iter_bytes(chunk_size=65536):
                             if checkpoint is not None:
                                 checkpoint()
                             size += len(chunk)
-                            if size > MAX_DOWNLOAD_BYTES:
+                            if size > limit:
                                 raise ArchiveError("文件超过 500 MiB 安全上限。")
                             digest.update(chunk)
                             output.write(chunk)

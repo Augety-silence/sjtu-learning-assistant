@@ -669,6 +669,28 @@ class CloudArchiveService:
                 if not provider.exists(current):
                     raise
 
+    def upload_verified_original(self, path: Path, name: str, expected: str) -> str:
+        """Idempotent content-addressed upload. A metadata match never replaces readback."""
+        from .knowledge_cloud_backup import REMOTE_KB_FOLDER, KnowledgeCloudBackupService
+        size, _, checksum, identity = hash_local_file_snapshot(path)
+        if checksum != expected or size == 0:
+            raise CloudArchiveError("原件内容已变化。")
+        remote = REMOTE_KB_FOLDER + ("课程原件", expected, safe_filename(name))
+        provider = self.provider_factory()
+        try:
+            self._ensure_directories(provider, remote)
+            if not provider.exists(remote):
+                with path.open("rb") as stream:
+                    if not _same_file_identity(_stat_identity(os.fstat(stream.fileno())), identity):
+                        raise CloudArchiveError(SOURCE_CHANGED_DURING_UPLOAD)
+                    upload = provider.multipart_upload if size >= self.multipart_threshold else provider.simple_upload
+                    upload(remote, stream, overwrite=False)
+            if not self._remote_content_matches(provider, remote, ArchiveVersion(size=size, sha256=expected)):
+                raise CloudArchiveError("交大云盘回读校验失败，已保留原件。")
+            return "/".join(remote)
+        finally:
+            KnowledgeCloudBackupService._close_provider(provider)
+
     def _upload(self, job_id: str, path: Path) -> dict[str, Any]:
         provider = None
         uploaded = False

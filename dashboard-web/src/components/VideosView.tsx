@@ -19,8 +19,10 @@ import { VideoTranscript } from "@/components/VideoTranscript";
 import { authorizeUnifiedKeychain, openExternal } from "@/lib/api";
 import { createBoundedReadPool } from "@/lib/boundedReadPool";
 import type { TranscriptArtifact, TranscriptJob } from "@/lib/types";
+import { uiClock } from "@/lib/uiClock";
 import { useVideoPresentation } from "@/lib/useVideoPresentation";
 import { parseVttCues } from "@/lib/videoSubtitles";
+import { CoursePicker } from "./CoursePicker";
 import {
   type PlaybackRecovery,
   playbackCandidates,
@@ -39,10 +41,8 @@ import {
   RefreshCw,
 } from "lucide-react";
 import {
-  type KeyboardEvent as ReactKeyboardEvent,
   useCallback,
   useEffect,
-  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -240,14 +240,10 @@ type UnifiedStatus =
   | "partial"
   | "failed";
 type LearningTab = "transcript" | "summary" | "pdf";
-type VideoMenuPosition = {
+export type VideoMenuPosition = {
   top: number;
   left: number;
   direction: "up" | "down";
-};
-type CoursePopupPosition = VideoMenuPosition & {
-  width: number;
-  maxHeight: number;
 };
 export function videoOrganizationReason(video: CourseVideoItem) {
   if (video.source !== "video_space")
@@ -543,244 +539,6 @@ function formatRecordedAt(value?: string | null) {
     minute: "2-digit",
     hour12: false,
   }).format(date);
-}
-function findScrollContainer(element: HTMLElement): HTMLElement | Window {
-  let parent = element.parentElement;
-  while (parent) {
-    const { overflow, overflowY } = window.getComputedStyle(parent);
-    if (/(auto|scroll|overlay)/.test(`${overflow} ${overflowY}`)) return parent;
-    parent = parent.parentElement;
-  }
-  return element.closest<HTMLElement>(".workspace") ?? window;
-}
-function CoursePicker({
-  value,
-  options,
-  fallback,
-  onChange,
-}: {
-  value?: number | null;
-  options: Array<{
-    id: number;
-    name: string;
-  }>;
-  fallback: string;
-  onChange?: (courseId: number) => void;
-}) {
-  const id = useId();
-  const rootRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const popupRef = useRef<HTMLDivElement>(null);
-  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const selectedIndex = Math.max(
-    0,
-    options.findIndex((option) => option.id === value),
-  );
-  const [open, setOpen] = useState(false);
-  const [popupPosition, setPopupPosition] =
-    useState<CoursePopupPosition | null>(null);
-  const [activeIndex, setActiveIndex] = useState(selectedIndex);
-  const current = options.find((option) => option.id === value);
-  useEffect(() => setActiveIndex(selectedIndex), [selectedIndex]);
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (
-        !rootRef.current?.contains(target) &&
-        !popupRef.current?.contains(target)
-      )
-        setOpen(false);
-    };
-    document.addEventListener("mousedown", onPointerDown);
-    return () => document.removeEventListener("mousedown", onPointerDown);
-  }, [open]);
-  useEffect(() => {
-    if (!open || !rootRef.current) return;
-    const closeOnPositionChange = () => setOpen(false);
-    const scrollContainer = findScrollContainer(rootRef.current);
-    const visualViewport = window.visualViewport;
-    scrollContainer.addEventListener("scroll", closeOnPositionChange, {
-      passive: true,
-    });
-    window.addEventListener("resize", closeOnPositionChange);
-    visualViewport?.addEventListener("resize", closeOnPositionChange);
-    visualViewport?.addEventListener("scroll", closeOnPositionChange);
-    return () => {
-      scrollContainer.removeEventListener("scroll", closeOnPositionChange);
-      window.removeEventListener("resize", closeOnPositionChange);
-      visualViewport?.removeEventListener("resize", closeOnPositionChange);
-      visualViewport?.removeEventListener("scroll", closeOnPositionChange);
-    };
-  }, [open]);
-  useEffect(() => {
-    if (open) optionRefs.current[activeIndex]?.focus();
-  }, [activeIndex, open]);
-  const close = (restoreFocus = false) => {
-    setOpen(false);
-    setPopupPosition(null);
-    if (restoreFocus)
-      window.requestAnimationFrame(() => triggerRef.current?.focus());
-  };
-  const select = (index: number) => {
-    const option = options[index];
-    if (option) onChange?.(option.id);
-    close(true);
-  };
-  const move = (index: number) => {
-    if (options.length)
-      setActiveIndex((index + options.length) % options.length);
-  };
-  const positionPopup = () => {
-    const trigger = triggerRef.current;
-    if (!trigger) return;
-    const rect = trigger.getBoundingClientRect();
-    const viewport = window.visualViewport;
-    const viewportTop = viewport?.offsetTop ?? 0;
-    const viewportLeft = viewport?.offsetLeft ?? 0;
-    const viewportWidth = viewport?.width ?? window.innerWidth;
-    const viewportHeight = viewport?.height ?? window.innerHeight;
-    const edge = 8;
-    const gap = 6;
-    const width = Math.min(Math.max(280, rect.width), viewportWidth - edge * 2);
-    const desiredHeight = Math.min(320, options.length * 44 + 10);
-    const below = viewportTop + viewportHeight - rect.bottom - edge - gap;
-    const above = rect.top - viewportTop - edge - gap;
-    const direction =
-      below < Math.min(desiredHeight, 220) && above > below ? "up" : "down";
-    const maxHeight = Math.max(
-      96,
-      Math.min(desiredHeight, direction === "down" ? below : above),
-    );
-    const left = Math.min(
-      Math.max(rect.left, viewportLeft + edge),
-      viewportLeft + viewportWidth - width - edge,
-    );
-    setPopupPosition({
-      direction,
-      width,
-      maxHeight,
-      left,
-      top:
-        direction === "down"
-          ? rect.bottom + gap
-          : Math.max(viewportTop + edge, rect.top - gap - maxHeight),
-    });
-  };
-  const openPopup = () => {
-    positionPopup();
-    setOpen(true);
-  };
-  const onTriggerKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
-    if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
-      event.preventDefault();
-      setActiveIndex(
-        event.key === "ArrowUp" || event.key === "End"
-          ? options.length - 1
-          : event.key === "Home"
-            ? 0
-            : selectedIndex,
-      );
-      openPopup();
-    }
-    if (event.key === "Escape" && open) {
-      event.preventDefault();
-      close(true);
-    }
-  };
-  const onOptionKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      close(true);
-    } else if (event.key === "ArrowDown") {
-      event.preventDefault();
-      move(activeIndex + 1);
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault();
-      move(activeIndex - 1);
-    } else if (event.key === "Home") {
-      event.preventDefault();
-      move(0);
-    } else if (event.key === "End") {
-      event.preventDefault();
-      move(options.length - 1);
-    } else if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      select(activeIndex);
-    } else if (event.key === "Tab") {
-      event.preventDefault();
-      close(true);
-    }
-  };
-  if (options.length <= 1)
-    return (
-      <strong className="video-course-readonly">
-        {current?.name ?? fallback}
-      </strong>
-    );
-  return (
-    <div className="video-course-picker" ref={rootRef}>
-      <button
-        ref={triggerRef}
-        type="button"
-        className="video-course-trigger"
-        role="combobox"
-        aria-label="选择课程"
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-controls={`${id}-options`}
-        onClick={() => (open ? close() : openPopup())}
-        onKeyDown={onTriggerKeyDown}
-      >
-        <span title={current?.name ?? fallback}>
-          {current?.name ?? fallback}
-        </span>
-        <ChevronDown aria-hidden="true" />
-      </button>
-      {open &&
-        popupPosition &&
-        createPortal(
-          <div
-            ref={popupRef}
-            id={`${id}-options`}
-            className={`video-course-popup is-open-${popupPosition.direction}`}
-            style={{
-              top: popupPosition.top,
-              left: popupPosition.left,
-              width: popupPosition.width,
-              maxHeight: popupPosition.maxHeight,
-            }}
-            role="listbox"
-            aria-label="课程列表"
-          >
-            {options.map((option, index) => (
-              <button
-                key={option.id}
-                ref={(node) => {
-                  optionRefs.current[index] = node;
-                }}
-                id={`${id}-option-${option.id}`}
-                type="button"
-                role="option"
-                aria-label={option.name}
-                aria-selected={option.id === value}
-                tabIndex={index === activeIndex ? 0 : -1}
-                className={option.id === value ? "is-selected" : ""}
-                title={option.name}
-                onFocus={() => setActiveIndex(index)}
-                onMouseEnter={() => setActiveIndex(index)}
-                onKeyDown={onOptionKeyDown}
-                onClick={() => select(index)}
-              >
-                <span>{option.name}</span>
-                {option.id === value && <Check aria-hidden="true" />}
-              </button>
-            ))}
-          </div>,
-          document.body,
-        )}
-    </div>
-  );
 }
 export function VideosView({
   active = true,
@@ -1089,9 +847,9 @@ export function VideosView({
     const temporaryPlayback = temporaryPlaybackRef.current;
     if (temporaryPlayback) {
       if (temporaryPlayback.holdTimer !== null)
-        window.clearTimeout(temporaryPlayback.holdTimer);
+        uiClock.clearTimeout(temporaryPlayback.holdTimer);
       if (temporaryPlayback.rewindTimer !== null)
-        window.clearInterval(temporaryPlayback.rewindTimer);
+        uiClock.clearInterval(temporaryPlayback.rewindTimer);
       temporaryPlayback.media.playbackRate = temporaryPlayback.basePlaybackRate;
       temporaryPlaybackRef.current = null;
     }
@@ -1123,7 +881,7 @@ export function VideosView({
     setMenuPosition(null);
     setSpeedMenuOpen(false);
     setShortcutsOpen(false);
-    if (feedbackTimer.current) window.clearTimeout(feedbackTimer.current);
+    if (feedbackTimer.current) uiClock.clearTimeout(feedbackTimer.current);
     feedbackTimer.current = null;
     setPlayerFeedback(null);
   }, [courseId]);
@@ -1319,11 +1077,11 @@ export function VideosView({
     timedSlidePages,
   ]);
   const showPlayerFeedback = useCallback((text: string, persistent = false) => {
-    if (feedbackTimer.current) window.clearTimeout(feedbackTimer.current);
+    if (feedbackTimer.current) uiClock.clearTimeout(feedbackTimer.current);
     feedbackTimer.current = null;
     setPlayerFeedback((current) => ({ id: (current?.id ?? 0) + 1, text }));
     if (!persistent) {
-      feedbackTimer.current = window.setTimeout(
+      feedbackTimer.current = uiClock.setTimeout(
         () => setPlayerFeedback(null),
         1300,
       );
@@ -1445,8 +1203,8 @@ export function VideosView({
   }, [courseId, onLoadSlides, readVideo, selected]);
   useEffect(() => {
     if (!splitPaneOpen || slideStatus !== "processing") return;
-    const timer = window.setTimeout(() => void openSlidePane(), 5000);
-    return () => window.clearTimeout(timer);
+    const timer = uiClock.setTimeout(() => void openSlidePane(), 5000);
+    return () => uiClock.clearTimeout(timer);
   }, [openSlidePane, slideStatus, splitPaneOpen]);
   const stepPlaybackRate = useCallback(
     (direction: -1 | 1) => {
@@ -1496,8 +1254,8 @@ export function VideosView({
     (seekOnShortPress = false, clearFeedback = true) => {
       const state = temporaryPlaybackRef.current;
       if (!state) return;
-      if (state.holdTimer !== null) window.clearTimeout(state.holdTimer);
-      if (state.rewindTimer !== null) window.clearInterval(state.rewindTimer);
+      if (state.holdTimer !== null) uiClock.clearTimeout(state.holdTimer);
+      if (state.rewindTimer !== null) uiClock.clearInterval(state.rewindTimer);
       temporaryPlaybackRef.current = null;
       if (state.active) {
         state.media.playbackRate = state.basePlaybackRate;
@@ -1512,7 +1270,7 @@ export function VideosView({
         seekVideo(state.direction === "forward" ? 5 : -5);
       }
       if (clearFeedback && state.active) {
-        if (feedbackTimer.current) window.clearTimeout(feedbackTimer.current);
+        if (feedbackTimer.current) uiClock.clearTimeout(feedbackTimer.current);
         feedbackTimer.current = null;
         setPlayerFeedback(null);
       }
@@ -1540,7 +1298,7 @@ export function VideosView({
         wasPaused: media.paused,
       };
       temporaryPlaybackRef.current = state;
-      state.holdTimer = window.setTimeout(() => {
+      state.holdTimer = uiClock.setTimeout(() => {
         if (temporaryPlaybackRef.current !== state) return;
         state.holdTimer = null;
         state.active = true;
@@ -1555,7 +1313,7 @@ export function VideosView({
           }
         } else {
           media.pause();
-          state.rewindTimer = window.setInterval(() => {
+          state.rewindTimer = uiClock.setInterval(() => {
             media.currentTime = Math.max(
               0,
               media.currentTime - state.speed * (rewindIntervalMs / 1000),
@@ -1800,7 +1558,7 @@ export function VideosView({
       subtitleReadRequest.current += 1;
       playRequest.current += 1;
       if (subtitleBlobUrl.current) URL.revokeObjectURL(subtitleBlobUrl.current);
-      if (feedbackTimer.current) window.clearTimeout(feedbackTimer.current);
+      if (feedbackTimer.current) uiClock.clearTimeout(feedbackTimer.current);
       stopTemporaryPlayback(false, false);
     },
     [stopTemporaryPlayback],
@@ -1945,7 +1703,7 @@ export function VideosView({
     let timer: number;
     const request = playRequest.current;
     const schedule = () => {
-      timer = window.setTimeout(async () => {
+      timer = uiClock.setTimeout(async () => {
         if (!active || playRequest.current !== request) return;
         const reading = beginSubtitleRead(selected);
         try {
@@ -1974,7 +1732,7 @@ export function VideosView({
     schedule();
     return () => {
       active = false;
-      window.clearTimeout(timer);
+      uiClock.clearTimeout(timer);
     };
   }, [selected?.id, subtitleStatus, hasSubtitleLoader]);
   const loadSubtitles = (video: CourseVideoItem) => {

@@ -1,4 +1,4 @@
-"""可重启的本学期资料基础 MD 队列，与旧付费课件编译完全独立。"""
+"""可重启的分学期资料基础 MD 队列，与付费课件编译独立。"""
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -14,7 +14,8 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .course_scope import latest_term_courses, term_identity
+from .course_scope import latest_term_courses, term_identity, scoped_database_ids
+from .streaming_storage import download_window, place_original, StoragePaused, low_power, remaining
 from .models import Course, CourseFile, SyncState
 from .path_safety import is_macos_system_alias
 
@@ -81,6 +82,14 @@ def latest_ids(session) -> set[int]:
     selected = latest_term_courses(rows)
     # 无可靠学期时绝不把所有历史课程作为后备下载范围。
     return set() if selected is rows else {row['id'] for row in selected}
+
+
+def selected_ids(session, scope):
+    if scope == 'current_term':
+        return latest_ids(session)
+    if scope == 'all_unfinished':
+        return set(session.scalars(select(Course.id)))
+    return scoped_database_ids(session, scope) or set()
 
 
 def _jobs(session, root: Path) -> dict[str, dict]:
@@ -284,11 +293,12 @@ def validate_current_term_bootstrap(engine, archive_root: Path) -> bool:
 
 
 class CurrentTermMarkdown:
-    def __init__(self, engine, settings, downloader, *, converter=None, interval=300, sync_lock=None):
+    def __init__(self, engine, settings, downloader, *, converter=None, interval=300, sync_lock=None,
+                 recording_root=None, cloud=None, on_ready=None):
+        self.recording_root, self.cloud, self.on_ready = recording_root, cloud, on_ready
+        self._active_options = None
         self.engine, self.settings, self.downloader = engine, settings, downloader
-        if converter is None:
-            from .current_term_md_conversion import convert_local
-            converter = convert_local
+
         self.converter, self.interval, self.sync_lock = converter, interval, sync_lock
         self._stop, self._wake = threading.Event(), threading.Event()
         self._lock, self._thread = threading.Lock(), None
@@ -310,11 +320,20 @@ class CurrentTermMarkdown:
             self._thread.join()
 
     def status(self):
-        return dict(self._status, enabled=self.settings().current_term_md_enabled)
+        settings = self.settings()
+        return dict(self._status, enabled=settings.current_term_md_enabled,
+                    scope=getattr(settings, 'material_scope', 'current_term'),
+                    original_policy=getattr(settings, 'original_policy', 'knowledge'))
+
+    def _options(self):
+        settings = self.settings()
+        return (getattr(settings, 'material_scope', 'current_term'), getattr(settings, 'original_policy', 'knowledge'),
+                tuple(getattr(settings, 'canvas_skipped_course_ids', ())))
 
     def _cancelled(self):
         settings = self.settings()
         return self._stop.is_set() or not settings.current_term_md_enabled or (
+            self._active_options is not None and self._options() != self._active_options) or (
             self._active_root is not None and str(self._active_root) != settings.archive_root)
 
     def _run(self):
@@ -324,7 +343,12 @@ class CurrentTermMarkdown:
                 self.run_once()
             except Exception:
                 self._status = dict(self._status, status='blocked', issues=['后台队列暂不可用，等待下次扫描。'])
-            self._wake.wait(self.interval)
+            # No periodic full scans while idle. Only deferred work has a deadline.
+            delay = self.interval if self._status['status'] == 'blocked' else None
+            if self._status.get('next_retry'):
+                deadline = max(1, self._status['next_retry'] - time.time())
+                delay = min(delay, deadline) if delay else deadline
+            self._wake.wait(delay)
 
     def _save(self, root, job):
         now = datetime.now(timezone.utc)
@@ -341,12 +365,31 @@ class CurrentTermMarkdown:
             state.status = 'success' if job['state'] == 'complete' else 'idle'
             state.last_sync_at = now
             state.last_error = job.get('error')
+            if job['state'] == 'complete' and job.get('original_archive'):
+                receipt = job['original_archive']
+                row = session.scalar(select(CourseFile).where(CourseFile.source_id == job['source_id']))
+                if row and version_of(row) == job['version'] and not self._existing(row, root):
+                    size = job['temporary_fingerprint']['size']
+                    if receipt.get('cloud_path'):
+                        row.cloud_path, row.cloud_size, row.cloud_backed_up_at = receipt['cloud_path'], size, now
+                    elif receipt.get('local_path'):
+                        row.local_path, row.download_status = receipt['local_path'], 'downloaded'
+                        row.download_sha256, row.downloaded_size = receipt['sha256'], size
+                        row.downloaded_at, row.downloaded_source_updated_at = now, row.source_updated_at
+        if job['state'] == 'complete' and self.on_ready:
+            try:
+                self.on_ready()
+            except Exception:
+                pass  # A downstream notification cannot undo a committed publication.
 
     def _snapshot(self, root):
         with Session(self.engine) as session:
-            ids = latest_ids(session)
+            ids = selected_ids(session, self._options()[0])
+            skipped = getattr(self.settings(), 'canvas_skipped_course_ids', ())
+            if skipped:
+                ids -= set(session.scalars(select(Course.id).where(Course.source_id.in_(skipped))))
             rows = list(session.scalars(select(CourseFile).where(
-                CourseFile.is_active.is_(True), CourseFile.course_id.in_(ids)).order_by(CourseFile.id)))
+                CourseFile.is_active.is_(True), CourseFile.hidden.is_(False), CourseFile.course_id.in_(ids)).order_by(CourseFile.id)))
             for row in rows:
                 session.expunge(row)
             return rows, _jobs(session, root)
@@ -401,7 +444,7 @@ class CurrentTermMarkdown:
 
     def run_once(self):
         if self._cancelled():
-            self._status = dict(self._status, status='disabled')
+            self._status = dict(self._status, status='disabled', next_retry=None)
             return self.status()
         if not self._lock.acquire(blocking=False):
             return self.status()
@@ -410,9 +453,11 @@ class CurrentTermMarkdown:
             if self.sync_lock is not None:
                 sync_acquired = self.sync_lock.acquire(blocking=False)
                 if not sync_acquired:
+                    self._status = dict(self._status, status='blocked', issues=['等待课程同步结束。'])
                     return self.status()
             root = Path(self.settings().archive_root)
             self._active_root = root
+            self._active_options = self._options()
             safe_path(root)
             rows, jobs = self._snapshot(root)
             summary = dict(status='running', total=len(rows), existing=0, completed=0, pending=0, failed=0,
@@ -472,11 +517,16 @@ class CurrentTermMarkdown:
                 if job.get('state') == 'failed' and not resume_text and (
                         job.get('attempts', 0) >= 3 or time.time() < job.get('retry_after', 0)):
                     summary['failed'] += 1
+                    if job.get('attempts', 0) < 3:
+                        summary['next_retry'] = min(summary.get('next_retry', float('inf')), job['retry_after'])
                     continue
                 if resume_text:
                     # 先登记本次确定性续转，崩溃或失败也不能反复唤醒同一旧任务。
                     job['conversion_revision'] = CONVERSION_REVISION
                     self._save(root, job)
+                if low_power():
+                    summary.update(status='blocked', issues=['低电量模式下暂停批量拉取。'])
+                    break
                 self._status = dict(summary, current_file=job['name'])
                 try:
                     if job.get('originally_downloaded') is True:
@@ -484,6 +534,9 @@ class CurrentTermMarkdown:
                     else:
                         self._process(root, file, job)
                     summary['completed'] += 1
+                except StoragePaused as exc:
+                    summary.update(status='blocked', issues=[str(exc)])
+                    break
                 except InterruptedError:
                     summary['pending'] += 1
                     break
@@ -493,7 +546,13 @@ class CurrentTermMarkdown:
                         error_type=type(exc).__name__, retry_after=time.time()+3600)
                     self._save(root, job)
                     summary['failed'] += 1
-            summary.update(status='idle' if not self._cancelled() else 'paused', current_file=None)
+                    if job.get('md_path') and self._active_options[1] == 'cloud':
+                        summary['issues'] = ['云盘转存或校验未完成，原件已保留。']
+                    if job['attempts'] < 3:
+                        summary['next_retry'] = min(summary.get('next_retry', float('inf')), job['retry_after'])
+            if summary['status'] != 'blocked':
+                summary['status'] = 'idle' if not self._cancelled() else 'paused'
+            summary['current_file'] = None
             summary['pending'] = max(summary['pending'], summary['total']-summary['existing']-summary['completed']
                 -summary['failed']-summary['unsupported'])
             self._status = summary
@@ -507,7 +566,7 @@ class CurrentTermMarkdown:
                 state.last_sync_at = datetime.now(timezone.utc)
             return self.status()
         finally:
-            self._active_root = None
+            self._active_root = self._active_options = None
             if sync_acquired:
                 self.sync_lock.release()
             self._lock.release()
@@ -515,19 +574,26 @@ class CurrentTermMarkdown:
     def _fresh(self, root, file):
         with Session(self.engine) as session:
             fresh = session.get(CourseFile, file.id)
-            if fresh is None or not fresh.is_active or fresh.course_id not in latest_ids(session) or version_of(fresh) != version_of(file):
+            if fresh is None or not fresh.is_active or fresh.hidden or fresh.course_id not in selected_ids(session, self._options()[0]) or version_of(fresh) != version_of(file):
                 raise ValueError('来源版本或学期变化，临时原件保留。')
             return self._existing(fresh, root)
 
     def _fresh_local_original(self, root, file, job):
         with Session(self.engine) as session:
             fresh = session.get(CourseFile, file.id)
-            if (fresh is None or not fresh.is_active or fresh.course_id not in latest_ids(session)
+            if (fresh is None or not fresh.is_active or fresh.hidden or fresh.course_id not in selected_ids(session, self._options()[0])
                     or version_of(fresh) != version_of(file) or not self._local_foundation_candidate(fresh)):
                 raise ValueError('本地来源版本或学期变化，保留原件与知识稿。')
             if job.get('original_fingerprint'):
                 return verify_local_original(root, fresh, job)
             return local_original(root, fresh)
+
+    def _convert(self, source, job, destination, *, temporary=False):
+        if self.converter is not None:
+            return self.converter(source, job['name'], destination, self._cancelled)
+        from .current_term_md_conversion import convert_local
+        compact = temporary and job.get('original_policy') == 'knowledge'
+        return convert_local(source, job['name'], destination, self._cancelled, text_only=compact)
 
     def _process_local(self, root, file, job):
         """已有原件只读转换；不下载、不上传、不进入临时原件清理路径。"""
@@ -542,7 +608,7 @@ class CurrentTermMarkdown:
             if self._cancelled():
                 raise InterruptedError()
             output = f'{OUTPUT}/Documents/{job["key"]}/{uuid.uuid4().hex}'
-            converted = self.converter(source, job['name'], safe_path(root, output), self._cancelled)
+            converted = self._convert(source, job, safe_path(root, output))
             if self._cancelled():
                 raise InterruptedError()
             self._fresh_local_original(root, file, job)
@@ -580,27 +646,13 @@ class CurrentTermMarkdown:
                     job.update(temporary_path=recovered.relative_to(root).as_posix(), temporary_fingerprint=fingerprint, state='downloaded')
                     self._save(root, job)
         if not job.get('temporary_path'):
-            token = uuid.uuid4().hex
-            relative = f'{OUTPUT}/.cache/{job["key"]}/{token}'
-            directory = safe_path(root, relative)
-            directory.mkdir(parents=True, exist_ok=False, mode=0o700)
-            (directory / 'owner.json').write_text(json.dumps(dict(key=job['key'], token=token)))
-            job.update(state='downloading', cache=relative, token=token)
-            self._save(root, job)
-            path, size, digest = self.downloader(file.source_id, directory, file.size, self._cancelled)
-            path = Path(path)
-            if path.parent != directory or path.is_symlink():
-                raise ValueError('临时下载路径不属于当前任务。')
-            fingerprint = file_fingerprint(path)
-            if size != fingerprint['size'] or digest != fingerprint['sha256']:
-                raise ValueError('临时下载校验失败。')
-            job.update(temporary_path=path.relative_to(root).as_posix(), temporary_fingerprint=fingerprint, state='downloaded')
-            self._save(root, job)
+            with download_window(root, self.recording_root):
+                self._download(root, file, job)
         source = safe_path(root, job['temporary_path'])
         if file_fingerprint(source) != job['temporary_fingerprint']:
             raise ValueError('临时原件发生变化，停止转换。')
         output = f'{OUTPUT}/Documents/{job["key"]}/{uuid.uuid4().hex}'
-        converted = self.converter(source, job['name'], safe_path(root, output), self._cancelled)
+        converted = self._convert(source, job, safe_path(root, output), temporary=True)
         if self._cancelled():
             raise InterruptedError()
         if file_fingerprint(source) != job['temporary_fingerprint']:
@@ -611,6 +663,28 @@ class CurrentTermMarkdown:
         self._fresh(root, file)
         self._save(root, job)  # 正文、资源与来源版本确认后持久化，再执行清理。
         self._cleanup(root, file, job)
+
+    def _download(self, root, file, job):
+        if self._cancelled():
+            raise InterruptedError()
+        if 0 < (file.size or 0) <= MAX_FILE_BYTES and file.size + 4096 > remaining(MAX_FILE_BYTES + 4096):
+            raise StoragePaused("临时空间不足，等待释放。")
+        token = uuid.uuid4().hex
+        relative = f'{OUTPUT}/.cache/{job["key"]}/{token}'
+        directory = safe_path(root, relative)
+        directory.mkdir(parents=True, exist_ok=False, mode=0o700)
+        (directory / 'owner.json').write_text(json.dumps(dict(key=job['key'], token=token)))
+        job.update(state='downloading', cache=relative, token=token, original_policy=self._active_options[1])
+        self._save(root, job)
+        path, size, digest = self.downloader(file.source_id, directory, file.size, self._cancelled)
+        path = Path(path)
+        if path.parent != directory or path.name != 'source.bin' or path.is_symlink():
+            raise ValueError('临时下载路径不属于当前任务。')
+        fingerprint = file_fingerprint(path)
+        if size != fingerprint['size'] or digest != fingerprint['sha256']:
+            raise ValueError('临时下载校验失败。')
+        job.update(temporary_path=path.relative_to(root).as_posix(), temporary_fingerprint=fingerprint, state='downloaded')
+        self._save(root, job)
 
     def _cleanup(self, root, file, job):
         if self._cancelled():
@@ -625,12 +699,40 @@ class CurrentTermMarkdown:
         if owner != dict(key=job['key'], token=job['token']) or job.get('originally_downloaded') is not False:
             raise ValueError('临时原件所有权不匹配，停止清理。')
         path = safe_path(root, job['temporary_path'])
-        if path.parent != cache:
+        if (path.parent != cache or path.name != 'source.bin'
+                or job['cache'] != f'{OUTPUT}/.cache/{job["key"]}/{job["token"]}'):
             raise ValueError('临时原件不在任务缓存中。')
+        policy = job.get('original_policy', self._active_options[1])
+        if policy == 'cloud' and self._active_options[1] != 'cloud':
+            # A policy change must neither retroactively authorize an upload nor
+            # discard a file whose remote readback failed.
+            job.update(state='retained', error='已停用云盘转存，临时副本保留。')
+            self._save(root, job)
+            return
         if path.exists():
-            if file_fingerprint(path) != job['temporary_fingerprint']:
+            if path.stat().st_nlink != 1 or file_fingerprint(path) != job['temporary_fingerprint']:
                 raise ValueError('临时原件身份或内容变化，停止清理。')
+            if self._cancelled():
+                raise InterruptedError()
+            if policy != 'knowledge':
+                receipt = place_original(path, root, job['name'], job['temporary_fingerprint']['sha256'],
+                                         policy, self.cloud)
+                if receipt.get('cloud_path') and not receipt.get('readback_verified'):
+                    raise ValueError('云盘原件尚未回读校验。')
+                job.update(original_archive=receipt, original_policy=policy)
+                self._save(root, job)
+                verify_md(root, job, full=True)
+                if (self._cancelled() or self._fresh(root, file)
+                        or file_fingerprint(path) != job['temporary_fingerprint']):
+                    raise InterruptedError()
             # 只删除私有、逐任务隔离目录中本次下载的单个普通文件。
+            final = safe_path(root, job['temporary_path']).lstat()
+            if (self._cancelled() or final.st_nlink != 1 or not stat.S_ISREG(final.st_mode)
+                    or [final.st_dev, final.st_ino, final.st_size, final.st_mtime_ns]
+                    != job['temporary_fingerprint']['identity']):
+                raise InterruptedError()
             path.unlink()
+        if policy != 'knowledge' and not job.get('original_archive'):
+            raise ValueError('缺少原件归档收据。')
         job.update(state='complete', cleaned=True, error=None)
         self._save(root, job)

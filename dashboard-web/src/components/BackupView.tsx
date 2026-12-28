@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/Button";
 import { getBackupStatus, startCloudBackup } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import type { BackupFailure, BackupResult, BackupStatus } from "@/lib/types";
+import { uiClock } from "@/lib/uiClock";
 import { V2Dialog } from "@/v2/primitives";
 
 const POLL_INTERVAL_MS = 1000;
@@ -146,11 +147,11 @@ export function BackupView() {
 
   useEffect(() => {
     if (!watching && backup?.status !== "running") return;
-    const timer = window.setInterval(
+    const timer = uiClock.setInterval(
       () => void load({ silent: true }),
       POLL_INTERVAL_MS,
     );
-    return () => window.clearInterval(timer);
+    return () => uiClock.clearInterval(timer);
   }, [backup?.status, load, watching]);
 
   const start = async () => {

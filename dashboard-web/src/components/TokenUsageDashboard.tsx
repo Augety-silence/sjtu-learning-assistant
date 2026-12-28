@@ -7,6 +7,7 @@ import {
   type ProviderUsageMetrics,
   type ProviderUsageSummary,
 } from "@/lib/api";
+import { uiClock } from "@/lib/uiClock";
 import "./token-usage.css";
 
 function formatTokenCount(
@@ -53,11 +54,11 @@ export function TokenUsageDashboard() {
       }
     };
     void refresh();
-    const timer = window.setInterval(() => void refresh(), 30_000);
+    const timer = uiClock.setInterval(() => void refresh(), 30_000);
     document.addEventListener("visibilitychange", refresh);
     return () => {
       active = false;
-      window.clearInterval(timer);
+      uiClock.clearInterval(timer);
       document.removeEventListener("visibilitychange", refresh);
     };
   }, [attempt]);

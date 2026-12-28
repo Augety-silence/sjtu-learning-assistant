@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import gzip
+import hashlib
+import shutil
+import tempfile
+import zlib
 import os
 import sqlite3
 import time
@@ -56,9 +61,58 @@ def sqlite_backup_paths(database_path: Path, *, keep: int = SQLITE_BACKUP_COUNT)
     if keep < 1:
         raise ValueError("SQLite 备份数量必须至少为 1。")
     return tuple(
-        database_path.with_name(f"{database_path.name}.backup-{index}")
+        database_path.with_name(f"{database_path.name}.backup-{index}.gz")
         for index in range(1, keep + 1)
     )
+
+
+@contextmanager
+def snapshot_database(path: Path):
+    """Read both legacy SQLite snapshots and compressed slots, including mixed rotations."""
+    if path.suffix != ".gz":
+        yield path
+        return
+    if not path.exists():
+        yield path.with_suffix("")
+        return
+    with tempfile.TemporaryDirectory(dir=path.parent, prefix=".snapshot-") as folder:
+        target = Path(folder) / "snapshot.db"
+        try:
+            with gzip.open(path, "rb") as source, target.open("xb") as output:
+                shutil.copyfileobj(source, output, 1024 * 1024)
+        except (gzip.BadGzipFile, EOFError, zlib.error):
+            yield None
+            return
+        yield target
+
+
+def _compress_verified(source: Path, target: Path):
+    descriptor, name = tempfile.mkstemp(dir=target.parent, prefix=".backup-", suffix=".gz")
+    temporary = Path(name)
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            with source.open("rb") as raw, gzip.GzipFile(fileobj=stream, mode="wb", compresslevel=3) as archive:
+                shutil.copyfileobj(raw, archive, 1024 * 1024)
+            stream.flush()
+            os.fsync(stream.fileno())
+        with gzip.open(temporary, "rb") as check, source.open("rb") as raw:
+            if hashlib.file_digest(check, "sha256").digest() != hashlib.file_digest(raw, "sha256").digest():
+                raise SQLiteRecoveryError("快照压缩校验失败。")
+        stamp = source.stat().st_mtime_ns
+        os.utime(temporary, ns=(stamp, stamp))
+        _replace_file(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _migrate_snapshots_locked(database: Path, keep: int):
+    for target in sqlite_backup_paths(database, keep=keep):
+        legacy = target.with_suffix("")
+        if not legacy.is_file() or legacy.is_symlink() or target.is_symlink():
+            continue
+        if not target.exists() and check_sqlite_integrity(legacy, full=True):
+            _compress_verified(legacy, target)
+            legacy.unlink()
 
 
 def _sqlite_uri(path: Path) -> str:
@@ -157,7 +211,8 @@ def check_sqlite_integrity(database_path: Path, *, full: bool = False) -> bool:
     path = database_path.expanduser()
     if not path.exists() or path.stat().st_size == 0:
         return True
-    return _run_integrity_check(path, full=full)
+    with snapshot_database(path) as raw:
+        return raw is not None and _run_integrity_check(raw, full=full)
 
 
 def read_sqlite_schema_version(database_path: Path) -> str | None:
@@ -165,6 +220,9 @@ def read_sqlite_schema_version(database_path: Path) -> str | None:
     path = database_path.expanduser()
     if not path.exists() or path.stat().st_size == 0:
         return None
+    if path.suffix == ".gz":
+        with snapshot_database(path) as raw:
+            return read_sqlite_schema_version(raw) if raw else None
     try:
         with closing(
             sqlite3.connect(
@@ -261,6 +319,7 @@ def _create_sqlite_backup_locked(
     keep: int,
     minimum_interval_seconds: float,
 ) -> Path | None:
+    _migrate_snapshots_locked(path, keep)
     newest = sqlite_backup_paths(path, keep=keep)[0]
     if (
         minimum_interval_seconds > 0
@@ -276,7 +335,12 @@ def _create_sqlite_backup_locked(
         _copy_with_sqlite_backup(path, temporary_path)
         if not check_sqlite_integrity(temporary_path, full=True):
             raise SQLiteRecoveryError("新建的本地数据库快照未通过完整性校验。")
-        return _rotate_backups(path, temporary_path, keep=keep)
+        compressed = temporary_path.with_name(temporary_path.name + ".gz")
+        try:
+            _compress_verified(temporary_path, compressed)
+            return _rotate_backups(path, compressed, keep=keep)
+        finally:
+            compressed.unlink(missing_ok=True)
     finally:
         _cleanup_temporary_database(temporary_path)
 
@@ -322,7 +386,10 @@ def sqlite_migration_guard(
 
 
 def _restore_from_backup_locked(database_path: Path, backup_path: Path) -> bool:
-    if not backup_path.is_file() or not check_sqlite_integrity(backup_path, full=True):
+    if backup_path.suffix == ".gz":
+        with snapshot_database(backup_path) as raw:
+            return raw is not None and _restore_from_backup_locked(database_path, raw)
+    if not backup_path.is_file() or not backup_path.stat().st_size or not check_sqlite_integrity(backup_path, full=True):
         return False
     temporary_path = database_path.with_name(f"{database_path.name}.restore.tmp.{os.getpid()}")
     try:
@@ -430,6 +497,8 @@ def prepare_sqlite_database(database_path: Path) -> SQLiteRecoveryResult:
 def maintain_sqlite_database(database_path: Path) -> Path | None:
     """Run a daily integrity check and create a rotating snapshot when due."""
     path = database_path.expanduser()
+    with sqlite_maintenance_lock(path):
+        _migrate_snapshots_locked(path, SQLITE_BACKUP_COUNT)
     newest = sqlite_backup_paths(path)[0]
     if (
         newest.exists()
@@ -440,4 +509,21 @@ def maintain_sqlite_database(database_path: Path) -> Path | None:
     if not check_sqlite_integrity(path, full=True):
         _integrity_failure_marker(path).touch()
         raise SQLiteRecoveryError("本地数据库完整性校验失败，请重新启动应用以恢复。")
-    return create_sqlite_backup(path)
+    snapshot = create_sqlite_backup(path)
+    if snapshot:
+        # Enable page relocation only with a verified snapshot available. SQLite
+        # needs a one-time rebuild when switching an existing NONE database.
+        with sqlite_maintenance_lock(path), closing(sqlite3.connect(path, timeout=1)) as connection:
+            try:
+                mode = connection.execute("PRAGMA auto_vacuum").fetchone()[0]
+                if mode != 2:
+                    if mode == 0 and shutil.disk_usage(path.parent).free < 3 * path.stat().st_size:
+                        return snapshot
+                    connection.execute("PRAGMA auto_vacuum=INCREMENTAL")
+                    if mode == 0:
+                        connection.execute("VACUUM")
+                connection.execute("PRAGMA incremental_vacuum(2048)").fetchall()
+            except sqlite3.OperationalError:
+                # A busy database can defer optional reclamation to the next window.
+                pass
+    return snapshot

@@ -134,9 +134,15 @@ it("不同关键词筛选对应主题，未知主题不借用另一篇正文", (
 
 it("实际App保持AI摘要、右侧主题与原文一致，翻页后切换不串文", async () => {
   render(<ProductPreview view="ai-chat" />);
-  await screen.findByRole("button", { name: "打开对话导航" });
-  expect(document.querySelector(".ai-chat-thread")?.textContent).toContain(
-    "AI 仿真摘要",
+  await screen.findByRole(
+    "button",
+    { name: "打开对话导航" },
+    { timeout: 4000 },
+  );
+  await waitFor(() =>
+    expect(document.querySelector(".ai-chat-thread")?.textContent).toContain(
+      "AI 仿真摘要",
+    ),
   );
   expect(document.querySelector(".ai-chat-thread")?.textContent).toContain(
     first.title,

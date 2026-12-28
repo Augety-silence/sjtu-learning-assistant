@@ -17,6 +17,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .campus_web import CampusWebError, SITES, address_target, validate_profile, validate_site
+from .desktop_power import BlockingServerLoop
 from .sensitive_config import SensitiveConfigVault
 
 MAX_MESSAGE = 250_000
@@ -341,7 +342,7 @@ class CampusWebBroker:
             daemon_threads=True
         self.server=Server(str(self.path),Handler)
         os.chmod(self.path,0o600)
-        threading.Thread(target=self.server.serve_forever,daemon=True).start()
+        self._server_loop = BlockingServerLoop(self.server)
         return self
 
     def dispatch(self, request, *, cancel_check=None):
@@ -836,5 +837,7 @@ class CampusWebBroker:
             if _LOCAL_BROKERS.get(key) is self:
                 del _LOCAL_BROKERS[key]
         if self.server:
-            self.server.shutdown();self.server.server_close();self.path.unlink(missing_ok=True)
+            self._server_loop.close()
+            self.server = None
+            self.path.unlink(missing_ok=True)
         self.vault.close()

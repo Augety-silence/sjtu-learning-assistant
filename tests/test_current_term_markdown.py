@@ -1,4 +1,5 @@
 """临时转 MD 的范围、保护、中断恢复与检索；不连接真实账号或模型。"""
+from dataclasses import replace
 from datetime import datetime, timezone, timedelta
 import hashlib
 import json
@@ -116,7 +117,8 @@ def test_cleanup_rejects_changed_files_and_versions(setup,change):
     if change=='symlink': assert (root/'protected.txt').read_text(encoding='utf-8')=='保留'
 
 def test_pdf_page_images_survive_cleanup(setup):
-    engine,root,_,downloader,make=setup
+    engine,root,settings,downloader,_=setup
+    worker = CurrentTermMarkdown(engine, lambda: replace(settings, original_policy="local"), downloader)
     from pypdf import PdfWriter
     original=root/'fixture.pdf'; writer=PdfWriter(); writer.add_blank_page(width=300,height=300)
     with original.open('wb') as output: writer.write(output)
@@ -125,7 +127,7 @@ def test_pdf_page_images_survive_cleanup(setup):
     def download(source_id,directory,size,cancelled):
         source=directory/'source.bin'; source.write_bytes(payload); return source,len(payload),hashlib.sha256(payload).hexdigest()
     downloader.side_effect=download
-    assert make().run_once()['completed']==1; item=job(engine); assert item['units']==1 and item['assets']
+    assert worker.run_once()['completed']==1; item=job(engine); assert item['units']==1 and item['assets']
     assert all((root/p).is_file() for p in item['assets']) and not (root/item['temporary_path']).exists()
 
 def test_material_view_and_original_download_option_after_cleanup(setup):
@@ -148,7 +150,8 @@ def test_legacy_settings_upgrade_keeps_ai_and_asr_pause(tmp_path):
 
 @pytest.mark.parametrize('suffix',['.pptx','.docx','.xlsx'])
 def test_ooxml_text_and_all_assets_saved_before_cleanup(setup,suffix):
-    engine,root,_,downloader,make=setup
+    engine,root,settings,downloader,_=setup
+    worker = CurrentTermMarkdown(engine, lambda: replace(settings, original_policy="local"), downloader)
     from office_fixtures import build_pptx,build_docx,build_xlsx
     builder={'.pptx':build_pptx,'.docx':build_docx,'.xlsx':build_xlsx}[suffix]
     original=builder(root/('fixture'+suffix)); payload=original.read_bytes(); original.unlink()
@@ -156,7 +159,7 @@ def test_ooxml_text_and_all_assets_saved_before_cleanup(setup,suffix):
     def download(source_id,directory,size,cancelled):
         path=directory/'source.bin'; path.write_bytes(payload); return path,len(payload),hashlib.sha256(payload).hexdigest()
     downloader.side_effect=download
-    assert make().run_once()['completed']==1
+    assert worker.run_once()['completed']==1
     item=job(engine); text=(root/item['md_path']).read_text(encoding='utf-8')
     assert item['units']>0 and '未进行 AI' in text and not (root/item['temporary_path']).exists()
     assert all((root/relative).is_file() for relative in item['assets'])
@@ -316,3 +319,108 @@ def test_service_close_drains_blocked_local_worker_preserves_checkpoint_and_rest
     assert make().run_once()['completed'] == 1
     downloader.assert_called_once()
     assert len(ready_records(engine, root)) == 1 and file_fingerprint(original) == before
+
+
+def test_history_by_stable_id_and_all_terms(setup):
+    from dataclasses import replace
+    from sjtu_learning_assistant.course_scope import term_identity
+    engine, root, settings, downloader, make = setup
+    historical = term_identity({}, '2025-2026 Fall')[0]
+    worker = CurrentTermMarkdown(engine, lambda: replace(settings, material_scope=historical), downloader)
+    assert worker.run_once()['completed'] == 1
+    assert downloader.call_args.args[0] == '1'
+    worker.settings = lambda: replace(settings, material_scope='all_unfinished')
+    assert worker.run_once()['completed'] == 3
+    assert [call.args[0] for call in downloader.call_args_list] == ['1','2','3']
+
+
+@pytest.mark.parametrize('mismatch', [True, False])
+def test_stream_cloud_requires_readback_before_unlink(setup, mismatch):
+    from dataclasses import replace
+    from sjtu_learning_assistant.cloud_archive_service import CloudArchiveService
+    engine, root, settings, downloader, make = setup
+    provider = Mock()
+    provider.exists.return_value = False
+    stored = {}
+    def upload(remote, stream, overwrite):
+        assert not overwrite
+        stored[remote] = stream.read()
+    provider.simple_upload.side_effect = upload
+    provider.download_stream.side_effect = lambda path: iter([b'bad' if mismatch else stored[path]])
+    archive = CloudArchiveService(engine, provider_factory=lambda: provider, mark_interrupted=False)
+    worker = CurrentTermMarkdown(engine, lambda: replace(settings, original_policy='cloud'),
+                                 downloader, cloud=archive)
+    summary = worker.run_once()
+    item = job(engine)
+    assert provider.download_stream.call_count == 1
+    assert (root/item['temporary_path']).exists() == mismatch
+    assert (root/item['md_path']).is_file()
+    with Session(engine) as session:
+        row = session.get(CourseFile, 2)
+        if mismatch:
+            assert summary['failed'] == 1 and not row.cloud_path
+        else:
+            assert summary['completed'] == 1
+            assert row.cloud_path == '/'.join(next(iter(stored))) == item['original_archive']['cloud_path']
+
+
+def test_retain_original_and_protect_later_edits(setup):
+    from dataclasses import replace
+    from pathlib import Path
+    engine, root, settings, downloader, make = setup
+    worker = CurrentTermMarkdown(engine, lambda: replace(settings, original_policy='local'), downloader)
+    assert worker.run_once()['completed'] == 1
+    with Session(engine) as session:
+        row = session.get(CourseFile, 2)
+        assert row.download_status == 'downloaded'
+        path = Path(row.local_path)
+    assert path.is_file() and path.is_relative_to(root)
+    path.write_bytes(b'my edits')
+    make().run_once()
+    assert path.read_bytes() == b'my edits'
+    downloader.assert_called_once()
+
+
+def test_low_power_and_existing_cache_defer_network(setup, monkeypatch):
+    engine, root, settings, downloader, make = setup
+    monkeypatch.setattr('sjtu_learning_assistant.current_term_markdown.low_power', lambda: True)
+    assert make().run_once()['status'] == 'blocked'
+    monkeypatch.setattr('sjtu_learning_assistant.current_term_markdown.low_power', lambda: False)
+    monkeypatch.setattr('sjtu_learning_assistant.streaming_storage.LIMIT', 10)
+    cache = root/'Knowledge Markdown/Current Term/.cache'
+    cache.mkdir(parents=True)
+    (cache/'retained').write_bytes(b'0123456789')
+    assert make().run_once()['status'] == 'blocked'
+    downloader.assert_not_called()
+
+@pytest.mark.parametrize("kind", ["pdf", "pptx", "scan"])
+def test_knowledge_policy_saves_only_verified_text_or_preserves_unreadable_input(setup, kind):
+    from office_fixtures import build_pdf, build_pptx
+    engine, root, _, downloader, make = setup
+    name = "lecture.pptx" if kind == "pptx" else "lecture.pdf"
+    if kind == "pptx":
+        original = build_pptx(root / name)
+    else:
+        original = build_pdf(root / name, ("",) if kind == "scan" else ("Lecture One",))
+    payload = original.read_bytes()
+    with Session(engine) as session, session.begin():
+        file = session.get(CourseFile, 2)
+        file.display_name, file.size = name, len(payload)
+
+    def download(source_id, directory, size, cancelled):
+        path = directory / "source.bin"
+        path.write_bytes(payload)
+        return path, len(payload), hashlib.sha256(payload).hexdigest()
+
+    downloader.side_effect = download
+    result = make().run_once()
+    item = job(engine)
+    assert original.read_bytes() == payload
+    if kind == "scan":
+        assert result["failed"] == 1 and (root / item["temporary_path"]).exists()
+    else:
+        assert result["completed"] == 1 and not (root / item["temporary_path"]).exists()
+        md = root / item["md_path"]
+        assert not item["assets"] and list(md.parent.iterdir()) == [md]
+        assert file_fingerprint(md) == item["md_fingerprint"]
+        assert ("讲解重点" if kind == "pptx" else "Lecture One") in md.read_text(encoding="utf-8")

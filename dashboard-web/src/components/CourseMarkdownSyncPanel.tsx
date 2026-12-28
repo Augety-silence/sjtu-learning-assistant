@@ -11,6 +11,7 @@ import type {
   CourseMarkdownStatus,
   CourseRecoveryProgress as Recovery,
 } from "@/lib/types";
+import { uiClock } from "@/lib/uiClock";
 import { usePageDraft } from "@/lib/usePageDraft";
 
 const labels: Record<string, string> = {
@@ -307,11 +308,11 @@ export function CourseMarkdownSyncPanel() {
         });
     };
     void load();
-    const timer = window.setInterval(() => void load(), 2000);
+    const timer = uiClock.setInterval(() => void load(), 2000);
     return () => {
       active = false;
       ++statusVersion.current;
-      window.clearInterval(timer);
+      uiClock.clearInterval(timer);
     };
   }, []);
   const save = async (enabled: boolean) => {

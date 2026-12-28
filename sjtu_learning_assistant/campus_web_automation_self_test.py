@@ -28,7 +28,42 @@ def worker(root, cloud=False):
     from PyObjCTools import AppHelper
     from .campus_web_macos import CampusBrowser
     app=AppKit.NSApplication.sharedApplication();app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyProhibited)
-    browser=CampusBrowser(root,'default','drive' if cloud else 'questionnaire',controlled=True);browser.create_window()
+    import WebKit
+
+    class FixtureBrowser(CampusBrowser):
+        def open_site(self, site):
+            # Never race the worker's first open command against the real site.
+            if site != self.site:
+                raise ValueError("Unexpected synthetic site")
+            if self.web.URL() is None:
+                base = ('https://pan.sjtu.edu.cn/synthetic-test' if cloud else
+                        'https://wj.sjtu.edu.cn/questionnaire/edit/0')
+                self.web.loadHTMLString_baseURL_(HTML, Foundation.NSURL.URLWithString_(base))
+            else:
+                self.emit(self.phase, self.web)
+
+    # Permit only the loopback history fixture. No external HTTP(S) resources.
+    config = WebKit.WKWebViewConfiguration.new()
+    rules = [
+        {"trigger": {"url-filter": "^https?://"}, "action": {"type": "block"}},
+        {"trigger": {"url-filter": "^wss?://"}, "action": {"type": "block"}},
+        {"trigger": {"url-filter": "^ftp://"}, "action": {"type": "block"}},
+        {"trigger": {"url-filter": r"^http://127[.]0[.]0[.]1:"}, "action": {"type": "ignore-previous-rules"}},
+    ]
+    compiled = []
+    def finish(value, error):
+        compiled.append(value if error is None else None)
+    store = WebKit.WKContentRuleListStore.storeWithURL_(Foundation.NSURL.fileURLWithPath_(str(root)))
+    store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler_(
+        "isolated-automation", json.dumps(rules), finish)
+    deadline = time.monotonic() + 10
+    while not compiled and time.monotonic() < deadline:
+        Foundation.NSRunLoop.currentRunLoop().runUntilDate_(Foundation.NSDate.dateWithTimeIntervalSinceNow_(.05))
+    if not compiled or compiled[0] is None:
+        raise RuntimeError("Offline automation rules unavailable")
+    config.userContentController().addContentRuleList_(compiled[0])
+    browser=FixtureBrowser(root,'default','drive' if cloud else 'questionnaire',controlled=True)
+    browser.create_window(config=config)
     path=root/'演示导出.csv';path.write_text('分数,评价\n1,满意\n3,满意\n,一般\n',encoding='utf-8');browser.exports.completed(path)
     def commands():
         for line in (sys.stdin or os.fdopen(0,'r',encoding='utf-8',closefd=False)):
@@ -42,10 +77,8 @@ def worker(root, cloud=False):
     import threading
     threading.Thread(target=commands,daemon=True).start()
     if cloud:
-        import WebKit
         cookie=Foundation.NSHTTPCookie.cookieWithProperties_({Foundation.NSHTTPCookieDomain:'pan.sjtu.edu.cn',Foundation.NSHTTPCookieName:'USER_TOKEN',Foundation.NSHTTPCookieValue:'synthetic-cloud-user-token',Foundation.NSHTTPCookiePath:'/',Foundation.NSHTTPCookieSecure:'TRUE'})
         browser.store.httpCookieStore().setCookie_completionHandler_(cookie,lambda:None)
-    AppHelper.callAfter(browser.web.loadHTMLString_baseURL_,HTML,Foundation.NSURL.URLWithString_('https://pan.sjtu.edu.cn/synthetic-test' if cloud else 'https://wj.sjtu.edu.cn/questionnaire/edit/0'))
     AppHelper.runEventLoop()
     return 0
 

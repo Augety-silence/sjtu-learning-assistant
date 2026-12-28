@@ -24,6 +24,7 @@ import {
 } from "@/lib/campusBrowserPresentation";
 import { presentCampusBrowser } from "@/lib/campusBrowserWindow";
 import { runWithSystemBrowser } from "@/lib/inAppBrowser";
+import { uiClock } from "@/lib/uiClock";
 import { V2Button, V2Dialog } from "@/v2/primitives";
 import "./campus-web.css";
 
@@ -78,7 +79,8 @@ export function CampusWebView() {
   >(null);
   useEffect(() => {
     let active = true;
-    const read = () =>
+    const read = () => {
+      if (document.hidden) return;
       void invoke<Snapshot>("campus_web_status")
         .then((data) => {
           if (active) {
@@ -89,11 +91,14 @@ export function CampusWebView() {
         .catch(() => {
           if (active) setError("暂时无法读取网页服务，请重新进入这个页面。");
         });
+    };
     read();
-    const timer = window.setInterval(read, 2000);
+    const timer = uiClock.setInterval(read, 2500);
+    document.addEventListener("visibilitychange", read);
     return () => {
       active = false;
-      window.clearInterval(timer);
+      uiClock.clearInterval(timer);
+      document.removeEventListener("visibilitychange", read);
     };
   }, []);
   const presentation = snapshot

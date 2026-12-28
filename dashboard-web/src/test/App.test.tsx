@@ -533,7 +533,9 @@ describe("课程视频首帧导航", () => {
     });
 
     capabilityRequest.resolve(learnerCapabilities());
-    expect(await screen.findByText("A 专属录像")).toBeTruthy();
+    expect(
+      await screen.findByText("A 专属录像", {}, { timeout: 4000 }),
+    ).toBeTruthy();
     observer.disconnect();
 
     expect(announcedPermissionDenied).toBe(false);
@@ -562,7 +564,7 @@ describe("课程视频首帧导航", () => {
     render(<App />);
 
     await waitFor(() => expect(getCourseMedia).toHaveBeenCalledWith(12));
-    fireEvent.click(screen.getByRole("combobox", { name: "选择课程" }));
+    fireEvent.click(await screen.findByRole("combobox", { name: "选择课程" }));
     fireEvent.click(screen.getByRole("option", { name: "课程 B" }));
     expect(await screen.findByText("B 专属录像")).toBeTruthy();
 
@@ -740,7 +742,7 @@ describe("后台轮询状态回归", () => {
 
     render(<App />);
     await waitFor(() => expect(syncCalls).toBe(1));
-    const timer = timers.latest(5000);
+    const timer = timers.latest(20000);
     expect(timer).toBeTruthy();
     await act(async () => {
       timer?.tick();
@@ -764,7 +766,7 @@ describe("后台轮询状态回归", () => {
 
     render(<App />);
     await act(async () => {
-      timers.latest(5000)?.tick();
+      timers.latest(20000)?.tick();
       await Promise.resolve();
     });
     expect(statusCallCount()).toBe(0);
@@ -781,7 +783,7 @@ describe("后台轮询状态回归", () => {
     hidden = true;
     await act(async () => {
       document.dispatchEvent(new Event("visibilitychange"));
-      timers.latest(5000)?.tick();
+      timers.latest(20000)?.tick();
       await Promise.resolve();
     });
     expect(statusCallCount()).toBe(callsWhileVisible);
@@ -817,7 +819,7 @@ describe("后台轮询状态回归", () => {
     const commitsBeforeRefresh = onRender.mock.calls.length;
 
     await act(async () => {
-      timers.latest(5000)?.tick();
+      timers.latest(20000)?.tick();
       await Promise.resolve();
       await Promise.resolve();
     });
@@ -1331,7 +1333,7 @@ describe("global operation toast", () => {
     render(<App />);
     await screen.findByRole("button", { name: "同步模块" });
     await act(async () => {
-      timers.latest(5000)?.tick();
+      timers.latest(20000)?.tick();
       await Promise.resolve();
     });
     await beginSync();

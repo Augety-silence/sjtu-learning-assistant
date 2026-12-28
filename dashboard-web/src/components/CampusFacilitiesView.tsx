@@ -2,6 +2,7 @@ import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { requestAIWebsite } from "@/lib/aiWebsiteNavigation";
 import { invoke } from "@/lib/api";
+import { uiClock } from "@/lib/uiClock";
 import { V2DatePicker } from "@/v2/DatePicker";
 import { V2Button } from "@/v2/primitives";
 import { CampusFacilityMonitor } from "./CampusFacilityMonitor";
@@ -140,10 +141,10 @@ export function CampusFacilitiesView({
     if (tab === "search") return;
     void request(tab, tab === "rooms" || tab === "spaces" ? { date } : {});
     if (tab !== "seats") return;
-    const timer = window.setInterval(() => {
+    const timer = uiClock.setInterval(() => {
       void request("seats");
     }, 120000);
-    return () => window.clearInterval(timer);
+    return () => uiClock.clearInterval(timer);
     // The date is an editable draft; only an explicit query applies changes.
   }, [tab, request]);
   const campuses = campusMenu;

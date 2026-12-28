@@ -4,6 +4,7 @@ import { AI_CONFIG_RESOLVED_EVENT } from "@/lib/aiConfigEvents";
 import { getAiConfigChange } from "@/lib/api";
 import { SETTINGS_CHANGED_EVENT } from "@/lib/chatDisplay";
 import type { AIConfigChange, AIToolRun } from "@/lib/types";
+import { uiClock } from "@/lib/uiClock";
 
 export function configChangeIds(runs: AIToolRun[] | undefined): string[] {
   return [
@@ -114,7 +115,7 @@ export function AIConfigChangeCard({
     window.addEventListener(AI_CONFIG_RESOLVED_EVENT, resolved);
     const timer =
       value?.status === "pending"
-        ? window.setInterval(() => {
+        ? uiClock.setInterval(() => {
             getAiConfigChange(sessionId, proposalId)
               .then((row) => {
                 if (alive)
@@ -132,7 +133,7 @@ export function AIConfigChangeCard({
     return () => {
       alive = false;
       window.removeEventListener(AI_CONFIG_RESOLVED_EVENT, resolved);
-      if (timer !== undefined) window.clearInterval(timer);
+      if (timer !== undefined) uiClock.clearInterval(timer);
     };
   }, [sessionId, proposalId, value?.status]);
   const act = async (action: "apply" | "reject") => {

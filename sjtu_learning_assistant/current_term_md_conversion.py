@@ -1,9 +1,11 @@
-"""本地基础 MD 转换；保留图片与页图，不调用模型，不标记 AI 审校完成。"""
+"""本地基础 MD 转换。仅留知识稿时不复制大型嵌入资源。"""
 from __future__ import annotations
 
 import os
 from pathlib import Path
 import re
+import hashlib
+import tempfile
 
 from .document_text import DOCUMENT_EXTENSIONS, DocumentTextError, extract_document, _open_ooxml
 from .media_features import _read_entry
@@ -15,7 +17,7 @@ TEXT_SUFFIXES = frozenset({'.txt', '.md', '.markdown', '.csv', '.json', '.yaml',
 MAX_ASSET_BYTES = 256 * 1024**2
 
 
-def convert_local(source: Path, name: str, destination: Path, cancelled=lambda: False) -> dict:
+def convert_local(source: Path, name: str, destination: Path, cancelled=lambda: False, *, text_only=False) -> dict:
     from .current_term_markdown import safe_path, file_fingerprint
     if cancelled():
         raise InterruptedError()
@@ -32,11 +34,25 @@ def convert_local(source: Path, name: str, destination: Path, cancelled=lambda: 
             raise DocumentTextError('转换资源超过完整保存上限；临时原件已保留。')
         target = safe_path(destination, relative)
         target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with target.open('xb') as output:
-            output.write(payload)
-            output.flush()
-            os.fsync(output.fileno())
-        return file_fingerprint(target)
+        fd, temp = tempfile.mkstemp(dir=target.parent)
+        try:
+            with os.fdopen(fd, 'wb') as output:
+                output.write(payload)
+                output.flush()
+                os.fsync(output.fileno())
+            os.link(temp, target)
+        finally:
+            Path(temp).unlink(missing_ok=True)
+        if os.name != "nt":
+            directory = os.open(target.parent, os.O_RDONLY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        actual = file_fingerprint(target)
+        if actual['sha256'] != hashlib.sha256(payload).hexdigest():
+            raise DocumentTextError('知识稿写入校验失败。')
+        return actual
 
     title = re.sub(r'[\r\n\x00-\x1f<>]', ' ', name)[:240]
     body = f'# {title}\n\n本地基础转换；未进行 AI 总结或审校。\n\n'
@@ -62,7 +78,12 @@ def convert_local(source: Path, name: str, destination: Path, cancelled=lambda: 
         if document.truncated or not document.units or len(document.units) != document.unit_count:
             raise DocumentTextError('文档转换不完整；临时原件已保留。')
         count = document.unit_count
-        if suffix == '.pdf':
+        if text_only:
+            if any('没有可提取文字' in unit for unit in document.units):
+                raise DocumentTextError('部分页面没有可提取的文字，临时原件已保留。')
+            body += '仅收录可提取的文字。如需查看图片与内嵌附件，请从课程资料重新下载原件。\n\n'
+            body += '\n\n'.join(document.units) + '\n'
+        elif suffix == '.pdf':
             from .knowledge_documents import page_images
             rendered = 0
             for number, jpeg in page_images(source):

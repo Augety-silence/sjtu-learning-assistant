@@ -182,6 +182,7 @@ class DashboardCalendarTests(unittest.TestCase):
 class DashboardFileSafetyTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name) / "archive"
         self.root.mkdir()
         self.commands: list[list[str]] = []
@@ -190,9 +191,7 @@ class DashboardFileSafetyTests(unittest.TestCase):
             archive_root=self.root,
             command_runner=self.command_runner,
         )
-
-    def tearDown(self) -> None:
-        self.temp.cleanup()
+        self.addCleanup(self.service.close)
 
     def command_runner(self, command, **_kwargs):
         self.commands.append(list(command))
@@ -274,6 +273,9 @@ class DashboardSettingsTests(unittest.TestCase):
                 "auto_download_current_term",
                 "course_markdown_enabled",
                 "current_term_md_enabled",
+                "material_scope",
+                "material_terms",
+                "original_policy",
                 "course_markdown_daily_calls",
                 "organize_by_category",
                 "ai_enabled",

@@ -69,7 +69,7 @@ ALLOWED_KEYS = ALLOWED_KEYS | ASR_KEYS
 PRE_RECORDING_ASR_KEYS = ALLOWED_KEYS
 RECORDING_ASR_KEYS = frozenset(("recording_asr_enabled", "recording_asr_paused", "recording_asr_scope"))
 ALLOWED_KEYS = ALLOWED_KEYS | RECORDING_ASR_KEYS
-CURRENT_TERM_MD_KEYS = frozenset({"current_term_md_enabled"})
+CURRENT_TERM_MD_KEYS = frozenset({"current_term_md_enabled", "material_scope", "original_policy"})
 ALLOWED_KEYS = ALLOWED_KEYS | CURRENT_TERM_MD_KEYS
 CHAT_DISPLAY_KEYS = frozenset({"ai_chat_font_size"})
 MAIL_RESOURCE_KEYS = frozenset({"mail_block_external_resources"})
@@ -114,6 +114,8 @@ class LocalSettings:
     recording_asr_paused: bool = True
     recording_asr_scope: str = "current_term"
     current_term_md_enabled: bool = False
+    material_scope: str = "current_term"
+    original_policy: str = "knowledge"
     mail_block_external_resources: bool = True
     campus_web_access_mode: str = "full"
     canvas_skipped_course_ids: tuple[str, ...] = ()
@@ -237,6 +239,18 @@ def validate_canvas_skipped_courses(value):
     return tuple(normalized)
 
 
+def validate_material_scope(value):
+    from .course_scope import validate_scope
+    if value in ("current_term", "all_unfinished"):
+        return value
+    if isinstance(value, str) and value.startswith(("term:", "legacy:")):
+        try:
+            return validate_scope(value)[0]
+        except ValueError:
+            pass
+    raise SettingsError("学期范围不正确。")
+
+
 def _validate_mapping(payload: object, *, partial: bool) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise SettingsError("设置参数必须是对象。")
@@ -266,8 +280,12 @@ def _validate_mapping(payload: object, *, partial: bool) -> dict[str, Any]:
         result["ai_chat_font_size"] = _validate_choice(
             payload["ai_chat_font_size"], frozenset({"small", "standard", "large"}), "对话字号"
         )
-    if "recording_asr_scope" in payload:
-        result.update(recording_asr_scope=_validate_choice(payload.get("recording_asr_scope"), frozenset(("all_unfinished", "current_term")), "录播转写范围"))
+    for key in ("recording_asr_scope", "material_scope"):
+        if key in payload:
+            result[key] = validate_material_scope(payload[key])
+    if "original_policy" in payload:
+        result["original_policy"] = _validate_choice(payload["original_policy"],
+            frozenset(("knowledge", "cloud", "local")), "原件保存方式")
     if "asr_provider" in payload:
         result["asr_provider"] = _validate_choice(payload["asr_provider"], frozenset({"siliconflow", "sjtu"}), "语音输入来源")
     if "asr_endpoint" in payload:
@@ -374,7 +392,7 @@ def _salvage_settings(payload: object, mail_account: str) -> dict[str, Any]:
                 continue
             archive_valid = archive_valid or key == "archive_root"
     # Invalid or incomplete consent never authorizes uploads.
-    values.update(recording_asr_enabled=False, recording_asr_paused=True)
+    values.update(recording_asr_enabled=False, recording_asr_paused=True, current_term_md_enabled=False)
     if not archive_valid:
         # Missing or invalid archive_root means the default root was silently
         # substituted: never start bulk downloads into it.

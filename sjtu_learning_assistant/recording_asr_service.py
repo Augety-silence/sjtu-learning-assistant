@@ -5,6 +5,7 @@ The worker lock is held for its whole lifetime (including HTTP response drain),
 so another App/process cannot reclaim a slow paid request on lease expiry.
 """
 from __future__ import annotations
+import copy
 import errno
 import hashlib
 import json
@@ -19,6 +20,8 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import httpx
+from .storage_management import digest, reclaim_recordings
+from .streaming_storage import download_window, low_power, place_original, StoragePaused
 from sjtu_learning_assistant.ai_runtime import SharedAIRuntime
 from sjtu_learning_assistant.asr_service import get_asr_api_key
 from sjtu_learning_assistant.local_settings import validate_asr_model, validate_ai_base_url
@@ -222,8 +225,9 @@ class RecordingASRService:
     def __init__(self, *, settings, discover_sources, fetch_subtitles, fetch_playback,
                  root: Path, markdown_root, on_updated=None, extractor=None,
                  request_runner=None, key_provider=None, runtime_factory=None, in_scope=None,
-                 school_backend=None, school_poll_seconds=15.0):
-        self.in_scope = in_scope or (lambda job: True)
+                 school_backend=None, school_poll_seconds=15.0, cloud=None, scope_snapshot=None):
+        self.cloud = cloud
+        self.scope_snapshot = scope_snapshot or (lambda: in_scope or (lambda job: True))
         self.settings, self.discover_sources = settings, discover_sources
         self.fetch_subtitles, self.fetch_playback = fetch_subtitles, fetch_playback
         self.root = Path(root).absolute()
@@ -235,6 +239,7 @@ class RecordingASRService:
         self.school_poll_seconds = max(.01, float(school_poll_seconds))
         self._guard = threading.RLock()
         self._stop, self._wake = threading.Event(), threading.Event()
+        self._jobs_cache: dict[str, tuple[int, int, dict]] = {}
         self._thread = None
         self._owns_worker = False
         self._closed = threading.Event()
@@ -348,10 +353,21 @@ class RecordingASRService:
     def _directory(self, source_id):
         return self.root / "jobs" / _hash(source_id.encode())[:16]
 
+    def _write_job(self, path: Path, job: dict):
+        _json_write(path, job)
+        # Same-tick or coarse-timestamp filesystems must never serve a stale
+        # cached checkpoint after a job was persisted.
+        self._jobs_cache.pop(path.parent.name, None)
+
     def _save(self, job):
         job["updated_at"] = time.time()
         with self._locked():
-            _json_write(self._directory(job["source_id"]) / "job.json", job)
+            self._write_job(self._directory(job["source_id"]) / "job.json", job)
+        if job['state'] in {'completed', 'skipped_source_text', 'cancelled', 'canceled'}:
+            try:
+                reclaim_recordings(self.root, only=self._directory(job['source_id']).name)
+            except OSError:
+                pass  # Cleanup must never roll back publication or cause a paid retry.
         if self.on_updated:
             try:
                 self.on_updated()
@@ -359,9 +375,25 @@ class RecordingASRService:
                 pass
 
     def _load_jobs(self):
+        jobs_dir = self.root / "jobs"
         jobs = []
-        for path in sorted((self.root / "jobs").glob("*/job.json")):
+        seen: set[str] = set()
+        try:
+            subdirs = sorted(os.scandir(jobs_dir), key=lambda e: e.name)
+        except OSError:
+            return jobs
+        for entry in subdirs:
+            path = Path(entry.path) / "job.json"
+            if not path.exists() and not path.is_symlink():
+                continue
+            seen.add(entry.name)
             try:
+                st = path.lstat()
+                if stat.S_ISREG(st.st_mode):
+                    cached = self._jobs_cache.get(entry.name)
+                    if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+                        jobs.append(copy.deepcopy(cached[2]))
+                        continue
                 job = json.loads(_read(path, 2_000_000))
                 _record(job)
                 if (not isinstance(job.get("state"), str) or type(job.get("attempts")) is not int
@@ -371,11 +403,46 @@ class RecordingASRService:
                     raise RecordingASRError("invalid_job_checkpoint_schema")
                 if path.parent != self._directory(job["source_id"]):
                     raise RecordingASRError("job_identity_conflict")
+                if stat.S_ISREG(st.st_mode):
+                    self._jobs_cache[entry.name] = (st.st_mtime_ns, st.st_size, copy.deepcopy(job))
                 jobs.append(job)
             except Exception:
+                self._jobs_cache.pop(entry.name, None)
                 # Never overwrite a corrupt checkpoint or pretend it completed.
                 jobs.append({"source_id": "", "state": "checkpoint_error", "error": "unreadable_job_checkpoint", "attempts": 0})
+        for stale in [k for k in self._jobs_cache if k not in seen]:
+            self._jobs_cache.pop(stale, None)
         return jobs
+
+    def _scoped(self, jobs):
+        return list(filter(self.scope_snapshot(), jobs)) if jobs else []
+
+    def _next_wait_seconds(self, jobs, allow_network) -> float:
+        """The worker already filtered jobs against a single scope snapshot."""
+        now = time.time()
+        earliest: float | None = None
+        for job in jobs:
+            if not job.get("source_id"):
+                continue
+            if self._local_work(job):
+                due = float(job.get("next_local_retry_at") or 0)
+                delay = max(0.25, due - now)
+                if earliest is None or delay < earliest:
+                    earliest = delay
+                continue
+            if allow_network and job.get("provider") == "sjtu":
+                has_waiting = any(
+                    chunk.get("school_task_id") and chunk.get("state") in {"school_waiting", "sending", "outcome_unknown"}
+                    for chunk in job.get("chunks", [])
+                )
+                if has_waiting or job.get("state") in RUNNABLE:
+                    due = float(job.get("next_poll_at") or 0)
+                    delay = max(0.25, due - now)
+                    if earliest is None or delay < earliest:
+                        earliest = delay
+        if earliest is None:
+            return 30.0
+        return max(0.25, min(30.0, earliest))
 
     def _ensure_worker(self):
         with self._guard:
@@ -452,13 +519,13 @@ class RecordingASRService:
     def jobs(self, limit=100):
         limit = max(0, min(1000, int(limit)))
         with self._locked():
-            jobs = [j for j in self._load_jobs() if self.in_scope(j)]
+            jobs = self._scoped(self._load_jobs())
         return [self._preview(j) for j in sorted(jobs, key=lambda j: j.get("updated_at", 0), reverse=True)[:limit]]
 
     def status(self):
         with self._locked():
             manifest = self._manifest()
-            jobs = [j for j in self._load_jobs() if self.in_scope(j)]
+            jobs = self._scoped(self._load_jobs())
         counts = dict(Counter(j["state"] for j in jobs))
         counts["total"] = len(jobs)
         counts["requests"] = sum(j.get("request_count", 0) for j in jobs)
@@ -488,7 +555,7 @@ class RecordingASRService:
     def retry(self, source_id, confirm_unknown=False):
         with self._locked():
             existing = next((j for j in self._load_jobs() if j['source_id'] == source_id), None)
-        if existing is not None and not self.in_scope(existing):
+        if existing is not None and not self.scope_snapshot()(existing):
             raise RecordingASRError('source_outside_scope')
         _record({"source_id": source_id})
         with self._locked():
@@ -527,7 +594,7 @@ class RecordingASRService:
             if existing is not None and existing.get('state') == 'configuration_changed':
                 current_key = self.key_provider() if getattr(self.settings(), 'asr_provider', 'siliconflow') == 'siliconflow' else None
                 job['accepted_request_identity'] = self._configuration(job, key=current_key)
-            _json_write(path, job)
+            self._write_job(path, job)
             manifest = self._manifest()
             # Explicit retry after recharge only; start/resume/scan never clear 402.
             if job.get("http_status") == 402:
@@ -587,8 +654,18 @@ class RecordingASRService:
                     self._discover()
                 allow_network = not self._cancelled()
                 with self._locked():
-                    job = next((j for j in self._load_jobs() if self.in_scope(j)
-                                and self._eligible(j, allow_network)), None)
+                    jobs = self._load_jobs()
+                    pending = [j for j in jobs if self._local_work(j) or (allow_network and (
+                        j.get("state") in RUNNABLE or self._eligible(j, True)
+                        or any(c.get('school_task_id') and c.get('state') == 'school_waiting'
+                               for c in j.get('chunks', []))))]
+                    scoped = self._scoped(pending)
+                    # Finish submissions first. Do not start a second recording download
+                    # while the school service is still processing an earlier one.
+                    waiting = any(j.get('state') == 'school_waiting' for j in scoped)
+                    power_pause = bool(scoped) and low_power()
+                    job = next((j for j in scoped if self._eligible(j, allow_network)
+                                and (j.get('chunks') or not (waiting or power_pause))), None)
                 if job:
                     with self._locked():
                         latest = json.loads(_read(self._directory(job["source_id"]) / "job.json"))
@@ -599,12 +676,16 @@ class RecordingASRService:
                             self._pin_markdown_root(job, locked=True)
                         except Exception as exc:
                             job.update(state="failed", error=self._error_code(exc))
-                            _json_write(self._directory(job["source_id"]) / "job.json", job)
+                            self._write_job(self._directory(job["source_id"]) / "job.json", job)
                             continue
                         job.update(claim={"pid": os.getpid(), "started_at": time.time()})
-                        _json_write(self._directory(job["source_id"]) / "job.json", job)
+                        self._write_job(self._directory(job["source_id"]) / "job.json", job)
                     try:
                         self._process(job)
+                    except StoragePaused:
+                        job.update(state='queued', error='storage_or_power_paused')
+                        self._save(job)
+                        self._wake.wait(60)
                     except Exception as exc:
                         job.update(state="publication_error" if self._all_paid(job) else "failed",
                                    error=self._error_code(exc))
@@ -613,7 +694,9 @@ class RecordingASRService:
                                        next_local_retry_at=time.time()+30)
                         self._save(job)
                     continue
-                self._wake.wait(0.25)
+                active = [j for j in scoped if j.get('chunks') or not (waiting or power_pause)]
+                delay = self._next_wait_seconds(active, allow_network) if active else (60 if power_pause else None)
+                self._wake.wait(delay)
         except Exception:
             self._drain_error = "worker_storage_error"
             with self._locked():
@@ -759,7 +842,7 @@ class RecordingASRService:
                                "chunks": [], "error": None, "created_at": time.time(), "updated_at": time.time()}
                         if any(isinstance(raw.get(k), str) and raw[k].strip() for k in ("cached_text", "source_text", "raw_text")):
                             job["state"] = "skipped_source_text"
-                        _json_write(path, job)
+                        self._write_job(path, job)
                 except Exception:
                     errors.append("recording_discovery_error")
         except Exception:
@@ -1052,13 +1135,18 @@ class RecordingASRService:
             return
         if not job.get("chunks"):
             job["state"] = "extracting"
+            job.setdefault('original_policy', getattr(self.settings(), 'original_policy', 'knowledge'))
             self._save(job)
-            playback = self.fetch_playback(job["source_id"])
-            prepared = self.extractor(playback, directory)
+            with download_window(Path(job['markdown_root']).parent, self.root):
+                playback = self.fetch_playback(job["source_id"])
+                prepared = self.extractor(playback, directory)
+                job['video_sha256'] = {p.name: digest(p) for p in directory.glob('source-video-0[0-7].mp4')}
             chunks = prepared["chunks"]
             if not 1 <= len(chunks) <= 8:
                 raise RecordingASRError("chunk_count_limit")
             job["audio"] = prepared["audio"]
+            if not job['audio'].get('video_file') and len(job['video_sha256']) == 1:
+                job['audio']['video_file'] = next(iter(job['video_sha256']))
             job["chunks"] = [{**c, "index": i, "attempts": 0, "history": [], "state": "pending"} for i, c in enumerate(chunks)]
             for chunk in job["chunks"]:
                 self._validate_audio(directory, chunk)
@@ -1247,6 +1335,20 @@ class RecordingASRService:
             job.update(state="user_edit_protected", error="markdown_user_edit_protected")
             self._save(job)
             return
+        if _hash(_read(destination)) != _hash(content):
+            raise RecordingASRError('published_markdown_hash_mismatch')
+        policy = job.get('original_policy', 'knowledge')
+        if policy != 'knowledge' and not job.get('import_proof'):
+            video = job['audio'].get('video_file')
+            if not video or not re.fullmatch(r'source-video-0[0-7]\.mp4', video):
+                raise RecordingASRError('missing_recording_original')
+            if policy == 'cloud' and (self._cancelled() or getattr(self.settings(), 'original_policy', None) != policy):
+                raise RecordingASRError('archive_paused')
+            try:
+                job['original_archive'] = place_original(directory/video, root.parent, relative.stem+'.mp4',
+                                                         job['video_sha256'][video], policy, self.cloud)
+            except Exception:
+                raise RecordingASRError('original_archive_unverified') from None
         job.update(state="completed", error=None, markdown_relative=relative.as_posix(),
                    markdown_sha256=_hash(content), completed_at=time.time())
         self._save(job)
@@ -1355,7 +1457,7 @@ class RecordingASRService:
                            attempts=max(count, job.get("attempts", 0)), request_count=max(count, job.get("request_count", 0)),
                            error=None, import_proof=original["asr_response_sha256"],
                            chunks=[{**audio, "index": 0, "attempts": count, "history": history, "state": "response_saved"}])
-            _json_write(directory / "job.json", job)
+            self._write_job(directory / "job.json", job)
         try:
             for chunk in job["chunks"]:
                 # Reconstruct missing local text from a retained paid response;

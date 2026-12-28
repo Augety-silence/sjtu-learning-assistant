@@ -7,6 +7,7 @@ import type {
   MarkdownProgressGroup,
   MarkdownSyncProgressState,
 } from "@/lib/types";
+import { uiClock } from "@/lib/uiClock";
 import { CourseRecoveryProgress } from "./CourseRecoveryProgress";
 
 const reasons: Record<string, string> = {
@@ -171,7 +172,7 @@ export function MarkdownSyncProgress({
       }
     };
     void refresh();
-    const timer = window.setInterval(() => void refresh(), 5000);
+    const timer = uiClock.setInterval(() => void refresh(), 5000);
     document.addEventListener("visibilitychange", refresh);
     const outside = (event: PointerEvent) => {
       if (
@@ -184,12 +185,19 @@ export function MarkdownSyncProgress({
     document.addEventListener("pointerdown", outside);
     return () => {
       active = false;
-      window.clearInterval(timer);
+      uiClock.clearInterval(timer);
       document.removeEventListener("visibilitychange", refresh);
       document.removeEventListener("pointerdown", outside);
       window.removeEventListener("resize", position);
     };
   }, [open, attempt, embedded]);
+  const scope = data?.current_term_md?.scope;
+  const range =
+    !scope || scope === "current_term"
+      ? "本学期"
+      : scope === "all_unfinished"
+        ? "全部学期"
+        : "所选学期";
   return (
     <div
       ref={host}
@@ -297,10 +305,10 @@ export function MarkdownSyncProgress({
               {data.current_term_md && (
                 <section
                   className="markdown-progress-row"
-                  aria-label="本学期后台补齐"
+                  aria-label={`${range}后台补齐`}
                 >
                   <div className="markdown-progress-heading">
-                    <h3>本学期后台补齐</h3>
+                    <h3>{range}后台补齐</h3>
                     <span>
                       {data.current_term_md.enabled
                         ? "后台扫描已开启"
@@ -308,7 +316,7 @@ export function MarkdownSyncProgress({
                     </span>
                   </div>
                   <p>
-                    本学期资料 {data.current_term_md.total} · 原有下载{" "}
+                    {range}资料 {data.current_term_md.total} · 原有下载{" "}
                     {data.current_term_md.existing}
                   </p>
                   <dl>
@@ -325,12 +333,21 @@ export function MarkdownSyncProgress({
                       <dd>{data.current_term_md.failed}</dd>
                     </div>
                   </dl>
-                  <p>临时下载转为可读 MD 并校验后清理原件，原有下载保留。</p>
+                  <p>
+                    {data.current_term_md.original_policy === "cloud"
+                      ? "知识稿和云盘原件均校验通过后清理临时副本。"
+                      : data.current_term_md.original_policy === "local"
+                        ? "知识稿和原件均保留在本地。"
+                        : "临时下载转为可读 MD 并校验后清理原件，原有下载保留。"}
+                  </p>
                   {data.current_term_md.current_file && (
                     <p>正在处理：{data.current_term_md.current_file}</p>
                   )}
                   {data.current_term_md.status === "blocked" && (
-                    <p role="status">后台补齐暂不可用，等待下次扫描</p>
+                    <p role="status">
+                      {data.current_term_md.issues?.[0] ??
+                        "后台补齐暂不可用，等待下次扫描"}
+                    </p>
                   )}
                 </section>
               )}

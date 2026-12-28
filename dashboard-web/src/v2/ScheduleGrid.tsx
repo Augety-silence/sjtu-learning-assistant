@@ -1,6 +1,7 @@
 import { Plus } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CalendarEventItem } from "@/components/CalendarView";
+import { uiClock } from "@/lib/uiClock";
 import { dateKey } from "./calendarData";
 
 export type ScheduleMode = "day" | "week" | "month";
@@ -154,8 +155,8 @@ export function ScheduleGrid({
   };
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
-    const tick = window.setInterval(() => setNow(new Date()), 60000);
-    return () => window.clearInterval(tick);
+    const tick = uiClock.setInterval(() => setNow(new Date()), 60000);
+    return () => uiClock.clearInterval(tick);
   }, []);
   const periodKey = days.map(dateKey).join("|");
   const firstMinutes = Math.min(
