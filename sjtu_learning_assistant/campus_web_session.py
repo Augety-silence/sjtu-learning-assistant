@@ -14,6 +14,17 @@ from cryptography.fernet import Fernet
 SESSION_SERVICE = 'SJTU Learning Assistant - Campus Web Session'
 SESSION_MAX_AGE = 24 * 3600
 MAX_BYTES = 1_048_576
+_SESSION_DISK_LOCKS: dict[str, threading.RLock] = {}
+_SESSION_DISK_LOCKS_GUARD = threading.Lock()
+
+
+def _session_disk_lock(path):
+    key = os.path.normcase(os.path.abspath(str(path)))
+    with _SESSION_DISK_LOCKS_GUARD:
+        lock = _SESSION_DISK_LOCKS.get(key)
+        if lock is None:
+            lock = _SESSION_DISK_LOCKS[key] = threading.RLock()
+        return lock
 
 # 固定官方入口；不读取密码、验证码或 Cookie，不执行任意网页脚本。
 SSO_ENTRY_SCRIPT = r"""JSON.stringify((()=>{
@@ -422,22 +433,24 @@ class CampusSessionCache:
         self._directory_valid()
         path=self.path.with_suffix('.lock')
         if path.is_symlink():raise ValueError('cache lock symlink')
-        fd=os.open(path,os.O_RDWR|os.O_CREAT|getattr(os,'O_NOFOLLOW',0),0o600)
-        try:
-            info=os.fstat(fd)
-            if not stat.S_ISREG(info.st_mode) or (os.name=='posix' and (info.st_uid!=os.getuid() or stat.S_IMODE(info.st_mode)!=0o600)):raise ValueError('cache lock metadata')
-            if os.name=='nt':
-                import msvcrt
-                if info.st_size==0:os.write(fd,b'0')
-                os.lseek(fd,0,os.SEEK_SET);msvcrt.locking(fd,msvcrt.LK_LOCK,1)
-            else:
-                import fcntl
-                fcntl.flock(fd,fcntl.LOCK_EX)
-            try:yield
-            finally:
-                if os.name=='nt':os.lseek(fd,0,os.SEEK_SET);msvcrt.locking(fd,msvcrt.LK_UNLCK,1)
-                else:fcntl.flock(fd,fcntl.LOCK_UN)
-        finally:os.close(fd)
+        # Windows CRT byte locks do not serialize separate handles in one process.
+        with _session_disk_lock(path):
+            fd=os.open(path,os.O_RDWR|os.O_CREAT|getattr(os,'O_NOFOLLOW',0),0o600)
+            try:
+                info=os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode) or (os.name=='posix' and (info.st_uid!=os.getuid() or stat.S_IMODE(info.st_mode)!=0o600)):raise ValueError('cache lock metadata')
+                if os.name=='nt':
+                    import msvcrt
+                    if info.st_size==0:os.write(fd,b'0')
+                    os.lseek(fd,0,os.SEEK_SET);msvcrt.locking(fd,msvcrt.LK_LOCK,1)
+                else:
+                    import fcntl
+                    fcntl.flock(fd,fcntl.LOCK_EX)
+                try:yield
+                finally:
+                    if os.name=='nt':os.lseek(fd,0,os.SEEK_SET);msvcrt.locking(fd,msvcrt.LK_UNLCK,1)
+                    else:fcntl.flock(fd,fcntl.LOCK_UN)
+            finally:os.close(fd)
 
     def _replace(self, path, data):
         temp=self.path.parent/(uuid.uuid4().hex+'.tmp')

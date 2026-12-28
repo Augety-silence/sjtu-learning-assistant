@@ -81,6 +81,11 @@ def test_explicit_expired_cookie_removes_only_its_key_and_latest_value_wins(tmp_
     assert [r['domain'] for r in b.load()]==['translate.sjtu.edu.cn']
 
 
+def test_same_path_instances_share_process_disk_lock(tmp_path):
+    from sjtu_learning_assistant.campus_web_session import _session_disk_lock
+    assert _session_disk_lock(tmp_path / 'state.lock') is _session_disk_lock(tmp_path / 'state.lock')
+
+
 def test_clear_uses_no_key_and_profile_epoch_is_isolated(tmp_path):
     def denied(_):raise AssertionError('clear must not acquire encryption credential')
     a=CampusSessionCache(tmp_path,'default',key_provider=denied)
